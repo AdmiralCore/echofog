@@ -21,9 +21,13 @@ import (
 // set, signature algorithms, body lengths) is covered by TestProfileMatchesStoredChromeSample.
 const ws2KnownFile = "../reality2/chromefp/testdata/known-divergences.json"
 
-// The task that owns the ws2 divergences: SURV-3 (User-Agent from the profile version, ALPS/ALPN
-// consistent with the reference).
-const ws2FixTask = "SURV-3"
+// The task that owns the ws2 divergences (SURV-3: User-Agent from the profile version, ALPS/ALPN
+// consistent with the reference). "permanent" marks a divergence that is inherent to the carrier
+// and cannot be closed without changing the WebSocket transport; its reason says why.
+const (
+	ws2FixTask       = "SURV-3"
+	ws2PermanentTask = "permanent"
+)
 
 type ws2KnownEntry struct {
 	Divergence string `json:"divergence"`
@@ -100,18 +104,17 @@ func newestTCPReference(t *testing.T) chromeTCPReference {
 	return best
 }
 
-// outerHello is the hello dialTLS sends: the configured uTLS preset with ALPN narrowed to
-// http/1.1. It returns the final ALPN and the ALPS protocols the same spec advertises.
+// outerHello is the hello dialTLS sends, built by the same function the dialer uses. It returns
+// the final ALPN and the ALPS protocols the same spec advertises.
 func outerHello(t *testing.T) (ua, helloVersion string, alpn, alps []string) {
 	t.Helper()
 	d := NewDialer(DialerConfig{})
-	spec, err := utls.UTLSIdToSpec(d.cfg.Hello)
+	spec, err := outerHelloSpec(d.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ext := range spec.Extensions {
 		if a, ok := ext.(*utls.ALPNExtension); ok {
-			a.AlpnProtocols = []string{"http/1.1"}
 			alpn = slices.Clone(a.AlpnProtocols)
 		}
 	}
@@ -176,6 +179,13 @@ func TestWS2HelloMatchesReference(t *testing.T) {
 	if !slices.Equal(alpn, reference.ALPN) {
 		got = append(got, fmt.Sprintf("alpn: chrome %s, ours %s", strings.Join(reference.ALPN, ","), strings.Join(alpn, ",")))
 	}
+	// The narrowed list must stay a subset of what Chrome offers: http/1.1 is in the reference,
+	// so the hello is a valid Chrome hello with fewer protocols, not an unknown one.
+	for _, p := range alpn {
+		if !slices.Contains(reference.ALPN, p) {
+			t.Errorf("ws2 ALPN offers %q, which the reference Chrome %s does not: %v", p, reference.Chrome, reference.ALPN)
+		}
+	}
 	for _, p := range alps {
 		if !slices.Contains(alpn, p) {
 			got = append(got, fmt.Sprintf("alps_vs_alpn: alpn %s, alps %s", strings.Join(alpn, ","), strings.Join(alps, ",")))
@@ -196,8 +206,8 @@ func TestWS2HelloMatchesReference(t *testing.T) {
 		if strings.TrimSpace(e.Reason) == "" {
 			t.Errorf("%s: ws2 divergence has no reason: %s", ws2KnownFile, e.Divergence)
 		}
-		if e.Task != ws2FixTask {
-			t.Errorf("%s: ws2 divergence must point at %s: %s", ws2KnownFile, ws2FixTask, e.Divergence)
+		if e.Task != ws2FixTask && e.Task != ws2PermanentTask {
+			t.Errorf("%s: ws2 divergence must point at %s (or be permanent with a reason): %s", ws2KnownFile, ws2FixTask, e.Divergence)
 		}
 		if want[e.Divergence] {
 			t.Errorf("%s: ws2 divergence listed twice: %s", ws2KnownFile, e.Divergence)

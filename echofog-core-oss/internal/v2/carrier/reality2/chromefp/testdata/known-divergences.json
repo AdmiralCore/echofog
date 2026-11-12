@@ -66,19 +66,9 @@
   ],
   "ws2": [
     {
-      "divergence": "user_agent_chrome_major: profile 133, ours 131",
-      "reason": "ws2.DialerConfig's default User-Agent is the literal Chrome/131 while the hello it sends is the Chrome 133 uTLS preset (and the reference is Chrome 157). SURV-3 takes the UA from the profile version.",
-      "task": "SURV-3"
-    },
-    {
       "divergence": "alpn: chrome h2,http/1.1, ours http/1.1",
-      "reason": "dialTLS narrows ALPN to http/1.1 for the WebSocket upgrade; Chrome offers h2 and http/1.1. The reference is the stored Chrome TCP hello.",
-      "task": "SURV-3"
-    },
-    {
-      "divergence": "alps_vs_alpn: alpn http/1.1, alps h2",
-      "reason": "After ALPN is narrowed to http/1.1 the preset's ALPS still advertises h2: the two extensions of the same hello disagree.",
-      "task": "SURV-3"
+      "reason": "Permanent: the carrier upgrades to a WebSocket over HTTP/1.1, and the WebSocket client cannot use the RFC 8441 extended CONNECT over h2, so offering h2 would let the CDN select a protocol the upgrade cannot use. The reference Chrome also offers http/1.1, so our list is a subset of the reference rather than an unknown protocol. ALPS is narrowed to the same list, so the two extensions of one hello agree. The User-Agent now follows the hello version (Chrome 133), and the ALPS/ALPN contradiction is gone: both were SURV-3 findings.",
+      "task": "permanent"
     }
   ]
 }

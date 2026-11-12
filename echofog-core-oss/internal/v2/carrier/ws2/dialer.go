@@ -49,7 +49,7 @@ func NewDialer(cfg DialerConfig) *Dialer {
 		cfg.Hello = utls.HelloChrome_Auto
 	}
 	if cfg.UserAgent == "" {
-		cfg.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+		cfg.UserAgent = userAgentFor(cfg.Hello)
 	}
 	return &Dialer{cfg: cfg, inner: reality2.NewTCPDialer(reality2.TCPDialerConfig{Now: cfg.Now})}
 }
@@ -115,14 +115,9 @@ func (d *Dialer) dialTLS(req carrier.DialRequest) func(ctx context.Context, netw
 		if err != nil {
 			return nil, err
 		}
-		spec, err := utls.UTLSIdToSpec(d.cfg.Hello)
+		spec, err := outerHelloSpec(d.cfg)
 		if err != nil {
 			return nil, err
-		}
-		for _, ext := range spec.Extensions {
-			if alpn, ok := ext.(*utls.ALPNExtension); ok {
-				alpn.AlpnProtocols = []string{"http/1.1"}
-			}
 		}
 		raw, err := d.dialTCP(req)(ctx, network, addr)
 		if err != nil {
