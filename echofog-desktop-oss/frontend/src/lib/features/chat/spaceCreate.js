@@ -18,8 +18,10 @@ export const SPACE_TEMPLATES = {
       { nameKey: 'chats.space.channel.lounge', voice: true },
     ],
   },
-  // a place to broadcast: admins post announcements, everybody talks in the discussion. Newcomers
-  // come in as subscribers (read-only by default), so the discussion lets that role write.
+  // a place to broadcast: admins post announcements, everybody talks in the discussion. The role is
+  // chosen in the invitation form (on the creator's device the form opens on this template's role),
+  // so an invitation can let people in as subscribers (read-only by default), and the discussion
+  // lets that role write.
   broadcast: {
     channels: [
       { nameKey: 'chats.space.channel.announcements', readOnly: true },
