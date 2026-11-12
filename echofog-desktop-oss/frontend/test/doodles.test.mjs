@@ -141,6 +141,13 @@ test('the editor paints the lower layers under the new one and keeps the origina
   assert.equal(parseDoodle(editMeta).layer, 1);
 });
 
+test('automatic playback is off when either reduce-motion switch is on', () => {
+  assert.equal(autoPlayAllowed(false, false), true);
+  assert.equal(autoPlayAllowed(true, false), false, 'the system setting alone is enough');
+  assert.equal(autoPlayAllowed(false, true), false, 'so is the switch in the settings');
+  assert.equal(autoPlayAllowed(true, true), false);
+});
+
 test('playback is deterministic and respects the layer pauses', () => {
   const root = 'a1'.repeat(16);
   const a = layer(root, 0, { strokes: [stroke([{ t: 0, x: 1, y: 1, p: 128 }, { t: 100, x: 2, y: 2, p: 128 }])] });
