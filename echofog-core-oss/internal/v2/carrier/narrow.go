@@ -386,17 +386,21 @@ const (
 	// UDPBlockCooldown is the quiet period after a UDP success cleared a mark. Re-marking needs
 	// a whole fresh streak, so a flapping UDP path does not toggle the plan on every dial.
 	UDPBlockCooldown = 10 * time.Minute
+	// UDPSilentAfter is how long a UDP carrier must have been in the race before a TCP win counts
+	// it as not getting through. TCP usually wins in 300–600 ms: a younger UDP attempt is slower,
+	// not cut, and closing it because TCP was faster is not evidence about the network (M2).
+	UDPSilentAfter = NoAnswerAfter
 	// maxUDPNets bounds the table; an old network is dropped instead of growing it.
 	maxUDPNets = 64
 )
 
 // udpNetState is what the tracker knows about one network.
 type udpNetState struct {
-	fails    int
-	lastFail time.Time
-	peers    map[string]time.Time // peer host -> last TCP win
-	until    time.Time
-	clearAt  time.Time // when a UDP success cleared a mark
+	fails     int
+	firstFail time.Time
+	peers     map[string]time.Time // peer identity -> last TCP win
+	until     time.Time
+	clearAt   time.Time // when a UDP success cleared a mark
 }
 
 // UDPBlock is the per-network mark of a network that drops the UDP carriers (SURV-2). It is safe
@@ -431,11 +435,15 @@ func (u *UDPBlock) NoteFailure(netID string) {
 		u.mu.Unlock()
 		return
 	}
-	if !st.lastFail.IsZero() && now.Sub(st.lastFail) > UDPWindow {
-		st.fails = 0
+	// The window bounds the whole streak, not the gap between two failures: six failures nine
+	// minutes apart span 45 minutes and say nothing about the network the device is on now (M1).
+	if !st.firstFail.IsZero() && now.Sub(st.firstFail) > UDPWindow {
+		st.fails, st.firstFail = 0, time.Time{}
 	}
 	st.fails++
-	st.lastFail = now
+	if st.firstFail.IsZero() {
+		st.firstFail = now
+	}
 	fresh := u.readyLocked(st, now)
 	cb := u.onMark
 	u.mu.Unlock()
@@ -481,7 +489,7 @@ func (u *UDPBlock) NoteUDPSuccess(netID string) {
 		return
 	}
 	wasMarked := st.until.After(now)
-	st.fails, st.lastFail, st.peers = 0, time.Time{}, nil
+	st.fails, st.firstFail, st.peers = 0, time.Time{}, nil
 	st.until = time.Time{}
 	if wasMarked {
 		st.clearAt = now
@@ -579,6 +587,6 @@ func (u *UDPBlock) markLocked(st *udpNetState, now time.Time) bool {
 		return false
 	}
 	st.until = now.Add(UDPBlockTTL)
-	st.fails, st.lastFail, st.peers, st.clearAt = 0, time.Time{}, nil, time.Time{}
+	st.fails, st.firstFail, st.peers, st.clearAt = 0, time.Time{}, nil, time.Time{}
 	return true
 }

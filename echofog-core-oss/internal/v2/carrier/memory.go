@@ -50,6 +50,11 @@ type MemoryConfig struct {
 // Memory remembers the suite that last worked for a (network fingerprint, address) pair
 // (wire.md §1 rule 5). It is best effort: a missing store, an empty fingerprint or a KV error
 // never prevents a dial.
+//
+// Every record carries the generation it was written in. Forget starts a new generation, so the
+// records of the uplink that was left are not read any more, while the network the device is on now
+// writes and reads its own records at once (SURV-2, NetworkChanged: the callback reports the new
+// addresses before Forget runs, so muting "the current fingerprint" would mute the new network).
 type Memory struct {
 	kv    KV
 	addrs func() []netip.Addr
@@ -57,8 +62,19 @@ type Memory struct {
 	ttl   time.Duration
 
 	mu    sync.Mutex
-	muted string
+	epoch uint64
 }
+
+// memoryValueLen is the current record: timestamp (8), suite (4), generation (8). A 12-byte record
+// written by an older build has generation zero.
+const (
+	memoryValueLen  = 20
+	memoryLegacyLen = 12
+	memoryTimeLen   = 8
+	memorySuiteAt   = 8
+	memorySuiteLen  = 4
+	memoryEpochAt   = 12
+)
 
 // NewMemory builds the carrier memory. A nil KV makes it a no-op memory.
 func NewMemory(cfg MemoryConfig) *Memory {
@@ -82,15 +98,31 @@ func (m *Memory) Lookup(ctx context.Context, addr string) (uint32, bool, error) 
 	if err != nil {
 		return 0, false, err
 	}
-	if !found || len(value) != 12 {
+	if !found {
 		return 0, false, nil
 	}
-	suite := binary.BigEndian.Uint32(value[8:])
-	at := time.Unix(0, int64(binary.BigEndian.Uint64(value[:8])))
-	if m.now().Sub(at) > m.ttl {
+	suite, at, epoch, ok := decodeMemoryValue(value)
+	if !ok || epoch != m.generation() || m.now().Sub(at) > m.ttl {
+		// A record of the previous network or an expired one is dead weight: drop it instead of
+		// keeping the whole history per (fingerprint, address) forever (SURV-2, L1).
+		m.drop(ctx, key)
 		return 0, false, nil
 	}
 	return suite, true, nil
+}
+
+// decodeMemoryValue reads a record. A legacy 12-byte record belongs to generation zero.
+func decodeMemoryValue(value []byte) (suite uint32, at time.Time, epoch uint64, ok bool) {
+	switch len(value) {
+	case memoryValueLen:
+		epoch = binary.BigEndian.Uint64(value[memoryEpochAt:])
+	case memoryLegacyLen:
+	default:
+		return 0, time.Time{}, 0, false
+	}
+	at = time.Unix(0, int64(binary.BigEndian.Uint64(value[:memoryTimeLen])))
+	suite = binary.BigEndian.Uint32(value[memorySuiteAt : memorySuiteAt+memorySuiteLen])
+	return suite, at, epoch, true
 }
 
 // Remember records that suite worked for addr on the current network.
@@ -99,9 +131,10 @@ func (m *Memory) Remember(ctx context.Context, addr string, suite uint32) error 
 	if !ok {
 		return nil
 	}
-	value := make([]byte, 12)
-	binary.BigEndian.PutUint64(value[:8], uint64(m.now().UnixNano()))
-	binary.BigEndian.PutUint32(value[8:], suite)
+	value := make([]byte, memoryValueLen)
+	binary.BigEndian.PutUint64(value[:memoryTimeLen], uint64(m.now().UnixNano()))
+	binary.BigEndian.PutUint32(value[memorySuiteAt:memorySuiteAt+memorySuiteLen], suite)
+	binary.BigEndian.PutUint64(value[memoryEpochAt:], m.generation())
 	return m.kv.Put(ctx, key, value)
 }
 
@@ -114,29 +147,41 @@ func (m *Memory) key(addr string) ([]byte, bool) {
 	if fp == "" {
 		return nil, false
 	}
-	m.mu.Lock()
-	muted := m.muted == fp
-	m.mu.Unlock()
-	if muted {
-		// The uplink changed under the same addresses: what worked on the old one says nothing
-		// about this one (SURV-2, NetworkChanged).
-		return nil, false
-	}
 	sum := sha256.Sum256([]byte(addr))
 	return []byte(memoryPrefix + fp + "/" + hex.EncodeToString(sum[:16])), true
 }
 
-// Forget stops the memory from answering on the current network: a network change must not
-// carry over the preference of the old uplink, even when the local addresses look the same. The
-// entry comes back into use when the fingerprint changes with the next network.
+// generation is the current write generation of the memory.
+func (m *Memory) generation() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.epoch
+}
+
+// Forget drops what the memory learned on the network that was left: a network change must not
+// carry over the preference of the old uplink, even when the local addresses look the same. It
+// starts a new generation instead of remembering the current fingerprint, which the platform may
+// already report as the new network (SURV-2, H1).
 func (m *Memory) Forget() {
-	if m == nil || m.addrs == nil {
+	if m == nil {
 		return
 	}
-	fp := networkFingerprint(m.addrs())
 	m.mu.Lock()
-	m.muted = fp
+	m.epoch++
 	m.mu.Unlock()
+}
+
+// memoryDeleter is the optional part of KV that lets the memory remove a dead record.
+type memoryDeleter interface {
+	Delete(ctx context.Context, key []byte) error
+}
+
+// drop removes a dead record, best effort: a store without Delete or a failed delete only leaves
+// the record for the TTL check to reject again.
+func (m *Memory) drop(ctx context.Context, key []byte) {
+	if d, ok := m.kv.(memoryDeleter); ok {
+		_ = d.Delete(ctx, key)
+	}
 }
 
 // prefer moves the attempt of the remembered suite to the front, if one exists. KV errors are

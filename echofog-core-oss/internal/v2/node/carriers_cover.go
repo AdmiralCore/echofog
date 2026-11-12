@@ -243,6 +243,9 @@ func (k carrierKV) Get(_ context.Context, key []byte) ([]byte, bool, error) {
 
 func (k carrierKV) Put(_ context.Context, key, value []byte) error { return k.kv.Put(key, value) }
 
+// Delete lets the carrier memory drop an expired or previous-network record (SURV-2, L1).
+func (k carrierKV) Delete(_ context.Context, key []byte) error { return k.kv.Delete(key) }
+
 // coverCarrierListener turns the own-cover node into one carrier.Listener: TCP and QUIC admitted
 // connections are handed out through one channel in arrival order.
 type coverCarrierListener struct {

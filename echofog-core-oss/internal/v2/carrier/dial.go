@@ -2,6 +2,7 @@ package carrier
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	mrand "math/rand/v2"
@@ -253,9 +254,13 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 					if isUDP(o.a.Suite) {
 						cfg.UDP.NoteUDPSuccess(netID)
 					} else {
-						cfg.UDP.NoteTCPSuccess(netID, peerHost(o.a.Addr))
+						cfg.UDP.NoteTCPSuccess(netID, peerID(req.Card, o.a.Addr))
 						for j, a := range atts {
-							if isUDP(a.Suite) && !startedAt[j].IsZero() && !finished[j] {
+							// A UDP attempt still inside its race is slower, not cut: only silence
+							// for at least UDPSilentAfter while TCP wins is evidence against UDP
+							// (SURV-2, M2). An explicit error is counted where it is delivered.
+							if isUDP(a.Suite) && !startedAt[j].IsZero() && !finished[j] &&
+								clock.Now().Sub(startedAt[j]) >= UDPSilentAfter {
 								cfg.UDP.NoteFailure(netID)
 							}
 						}
@@ -315,6 +320,16 @@ func dropNoise3OnNarrow(atts []Attempt, n *NarrowPath, netID string) []Attempt {
 		return atts
 	}
 	return out
+}
+
+// peerID names the peer an outcome is counted against. With a signed card it is the card's
+// DeviceID: IPv4 and IPv6 (or a name and its IP) of one node are one peer, not two (SURV-2, M3).
+// Without a card, the host is the best identity available.
+func peerID(card *objects.Card, a *pb.Addr) string {
+	if card != nil {
+		return "device:" + hex.EncodeToString(card.DeviceID[:])
+	}
+	return peerHost(a)
 }
 
 // peerHost is the host of an attempt's address: the peer a silent noise3 is counted against.
