@@ -2,8 +2,12 @@
 
 Status: **application-layer format, version 1** (MSG-FUN-1). This document defines the optional
 drawing that travels inside a chat message. It is not a wire-protocol layer: the bytes are the
-`metadata` string of a `PersonalMessageProto` ([services.md](services.md) §4.3), already sealed and
-authenticated by chat/2. Nothing new is sent on the wire, and no server stores or inspects it.
+`metadata` string of a `convlog.MsgBody` (field 3), the body of a `convlog.Event`, and that event is
+what `PersonalMessageProto.conv_event` (field 9) carries ([services.md](services.md) §4.3, and the
+conversation log itself in
+[conversation-log.md](../../../echofog-core-oss/docs/design/conversation-log.md) §4). The event is
+already sealed and authenticated by chat/2. Nothing new is sent on the wire, and no server stores or
+inspects it.
 
 The same format is reused later by the pixel wall (MSG-FUN-2), doodles over a stream (MSG-FUN-4),
 voice with a drawing (MSG-FUN-5) and stickers made from drawings (MSG-FUN-6). Those features add
@@ -14,8 +18,14 @@ interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appe
 
 ## 1. Where a drawing lives
 
-`PersonalMessageProto.metadata` (field 6) is an OPTIONAL string. A drawing is a JSON object under the
-key `doodle`:
+The drawing is the `metadata` string of a `convlog.MsgBody` (field 3 of the `MSG` body in
+`internal/services/convlog/convlog.proto`). The `MsgBody` is `convlog.Event.body`, and the event
+travels in `PersonalMessageProto.conv_event` (field 9, [services.md](services.md) §4.3). It is
+**not** `PersonalMessageProto.metadata` (field 6): that field belongs to the v1 envelope and carries
+other things. The conversation log's `MSG` body has always had `metadata`; this format only gives it
+a meaning.
+
+The string is OPTIONAL. A drawing is a JSON object under the key `doodle`:
 
 ```json
 {"doodle":{"v":1,"layer":0,"strokes":[
