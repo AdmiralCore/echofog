@@ -3,9 +3,11 @@
   import { slide } from 'svelte/transition';
   import { preview, send, thread as threadStore } from '../../stores/chats.js';
   import { t, tr } from '../../i18n/index.js';
-  import { encodeDoodle } from '../../doodles.js';
   import Icon from '../../components/ui/Icon.svelte';
+  import Menu from '../../components/ui/Menu.svelte';
   import Doodle from './Doodle.svelte';
+  import { encodeDoodle } from '../../doodles.js';
+  import { TONES, quickInput, toneMetadata, withTone } from '../../tones.js';
 
   /** Where a message or a comment is written: the text, the answer or edit under way, a file. */
   export let text = '';
@@ -21,8 +23,16 @@
   let input;
   let drawing = false;
   let doodleError = '';
+  let tone = ''; // the tone of the next message ('' ordinary), docs/protocol/v2/tones.md
 
   $: if (editing) drawing = false;
+  $: if (editing) tone = '';
+  // two presses: the tone button opens this list, a pick chooses one
+  $: toneItems = [
+    { id: '', label: $t('chats.tone.none'), icon: 'message' },
+    { separator: true },
+    ...TONES.map((name) => ({ id: name, label: $t('chats.tone.' + name), hint: name === tone ? '✓' : '' })),
+  ];
 
   /** Sends a drawing as a new message: layer 0 of a chain, with the typed text as its caption. */
   async function sendDoodle(e) {
@@ -38,11 +48,12 @@
     const sent = await send(caption, {
       replyTo: replyTo ? replyTo.id : '',
       threadRoot: thread && $threadStore ? $threadStore.root : '',
-      metadata: meta,
+      metadata: tone ? withTone(meta, tone) : meta,
     });
     if (sent) {
       drawing = false;
       text = '';
+      tone = '';
     }
   }
 
@@ -63,7 +74,15 @@
 
   function submit() {
     if (!text.trim() || busy) return;
-    dispatch('submit');
+    if (editing) {
+      dispatch('submit', { text, metadata: '' });
+      return;
+    }
+    // a quick input wins over the menu: the person typed it just now
+    const q = quickInput(text);
+    const next = q.tone || tone;
+    dispatch('submit', { text: q.text, metadata: next ? toneMetadata(next) : '' });
+    tone = '';
   }
 
   function keydown(e) {
@@ -103,6 +122,25 @@
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
     {/if}
     <textarea bind:this={input} rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={grow} />
+    {#if !editing}
+      <Menu items={toneItems} align="end" label={$t('chats.tone')} on:select={(e) => (tone = e.detail)}>
+        <button slot="trigger" let:toggle let:open type="button" class="attach tone" class:on={!!tone || open}
+          title={$t('chats.tone.quick')} aria-label={$t('chats.tone')} aria-pressed={!!tone} on:click={toggle}>
+          <Icon name="smile" size={18} />
+          {#if tone}<span class="tone-dot" aria-hidden="true"></span>{/if}
+        </button>
+      </Menu>
+    {/if}
     <button class="send" class:ready={text.trim()} type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
   </div>
 </form>
+
+<style>
+  /* the tone button, the one of docs/protocol/v2/tones.md: a dot marks the tone of the next message */
+  .attach.tone { position: relative; }
+  .attach.on { color: var(--accent-fg); background: var(--accent-soft); }
+  .tone-dot {
+    position: absolute; right: 4px; top: 4px; width: 6px; height: 6px;
+    border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface-1);
+  }
+</style>

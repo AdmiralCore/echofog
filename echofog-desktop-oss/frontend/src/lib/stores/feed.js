@@ -106,9 +106,14 @@ export function doodleNextLayer(layers) {
   return next > 0 && next < MAX_LAYERS ? next : 0;
 }
 
+/** True when the system or the user asks for less motion; the static look still applies. */
+export function motionReduced(systemReduced = reducedMotionPreferred(), userReduced = get(reduceMotionPref)) {
+  return !!(systemReduced || userReduced);
+}
+
 /** Auto-play is off when the system or the user asks for less motion; a press still plays. */
 export function autoPlayAllowed(systemReduced = reducedMotionPreferred(), userReduced = get(reduceMotionPref)) {
-  return !(systemReduced || userReduced);
+  return !motionReduced(systemReduced, userReduced);
 }
 
 /** The system's "reduce motion" preference, false where there is no matchMedia. */

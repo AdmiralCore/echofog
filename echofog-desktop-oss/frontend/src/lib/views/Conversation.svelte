@@ -5,6 +5,7 @@
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
   import { messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
+  import { searchText } from '../tones.js';
   import { isCallActive, startCall, endCall, peerInfo } from '../stores/call.store.js';
   import { ask } from '../stores/dialog.js';
   import { view } from '../stores/nav.js';
@@ -114,15 +115,17 @@
   $: loadTransfers(conv.kind === 'direct' ? conv.peerId : '');
 
   // ---- composing ---------------------------------------------------------------------------------
-  async function submit() {
-    if (!text.trim() || sending || (!editing && slowLeft > 0)) return;
+  async function submit(e = {}) {
+    // the composer hands over the text without the quick-input prefix and the tone it chose
+    const outgoing = (typeof e.detail?.text === 'string' ? e.detail.text : text).trim();
+    if (!outgoing || sending || (!editing && slowLeft > 0)) return;
     sending = true;
     let ok;
     if (editing) {
-      ok = editing.text === text.trim() || (await editMessage(editing.id, text));
+      ok = editing.text === outgoing || (await editMessage(editing.id, outgoing));
       if (ok) editing = null;
     } else {
-      ok = await send(text, { replyTo: replyTo ? replyTo.id : '' });
+      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata: e.detail?.metadata || '' });
       if (ok) replyTo = null;
     }
     if (ok) text = '';
@@ -274,7 +277,7 @@
   let cur = -1; // index into matches (oldest first); a new search starts at the newest
   let lastQ = '';
   $: q = searching ? query.trim().toLowerCase() : '';
-  const haystack = (m) => ((m.file ? m.file.name + ' ' : '') + (m.text || '')).toLowerCase();
+  const haystack = (m) => searchText(m);
   $: matches = q ? $messages.filter((m) => !m.system && haystack(m).includes(q)).map((m) => m.id) : [];
   $: if (q !== lastQ) {
     lastQ = q;

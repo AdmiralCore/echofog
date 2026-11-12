@@ -68,12 +68,14 @@
     composer?.focus();
   }
 
-  async function submit() {
-    if (!text.trim() || sending || !$thread) return;
+  async function submit(e = {}) {
+    // the composer hands over the text without the quick-input prefix and the tone it chose
+    const outgoing = (typeof e.detail?.text === 'string' ? e.detail.text : text).trim();
+    if (!outgoing || sending || !$thread) return;
     sending = true;
     const ok = editing
-      ? editing.text === text.trim() || (await editMessage(editing.id, text))
-      : await send(text, { threadRoot: $thread.root });
+      ? editing.text === outgoing || (await editMessage(editing.id, outgoing))
+      : await send(outgoing, { threadRoot: $thread.root, metadata: e.detail?.metadata || '' });
     if (ok) { text = ''; editing = null; }
     sending = false;
   }
