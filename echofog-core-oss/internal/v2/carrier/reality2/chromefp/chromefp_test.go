@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -254,6 +255,33 @@ func entriesFor(diffs []string, old []knownEntry) []knownEntry {
 	return out
 }
 
+// acceptCapture is the write half of CHROMEFP_ACCEPT=1: it merges one captured transport into the
+// list on disk. Only the section of the transport that was just captured is rebuilt; the other
+// transport and the ws2 section keep their entries, and every entry that is still reported keeps the
+// reason and task someone wrote for it (SURV-1, Н1/Н2).
+func acceptCapture(name, chrome, transport string, diffs []string) (known, error) {
+	var cur known
+	b, err := os.ReadFile(name)
+	if err == nil {
+		if err := json.Unmarshal(b, &cur); err != nil {
+			return known{}, fmt.Errorf("%s: %w", name, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return known{}, err
+	}
+	cur.Chrome = chrome
+	if transport == "tcp" {
+		cur.TCP = entriesFor(diffs, cur.TCP)
+	} else {
+		cur.QUIC = entriesFor(diffs, cur.QUIC)
+	}
+	b, err = json.MarshalIndent(cur, "", "  ")
+	if err != nil {
+		return known{}, err
+	}
+	return cur, os.WriteFile(name, append(b, '\n'), 0o644)
+}
+
 func parseOurs(t *testing.T, hello []byte) *Sample {
 	t.Helper()
 	s, err := Parse(hello)
@@ -360,7 +388,6 @@ func TestLiveChrome(t *testing.T) {
 	update := os.Getenv("CHROMEFP_UPDATE") == "1"
 	accept := os.Getenv("CHROMEFP_ACCEPT") == "1"
 	k := loadKnown(t)
-	accepted := known{Chrome: ver, WS2: k.WS2}
 	for _, tc := range []struct {
 		transport string
 		capture   func(*testing.T, string) []byte
@@ -398,17 +425,13 @@ func TestLiveChrome(t *testing.T) {
 				t.Logf("%s", diffs.Drift)
 			}
 			if accept {
-				// Writes the current divergences as the list awaiting review; the diff of this
-				// file in git is the review. Reasons and tasks already written are kept: a new
-				// line lands with empty fields and the test keeps failing until a human fills
-				// them in.
-				if tc.transport == "tcp" {
-					accepted.TCP = entriesFor(diffs.Divergences, k.TCP)
-				} else {
-					accepted.QUIC = entriesFor(diffs.Divergences, k.QUIC)
+				// Merges the captured transport into the list awaiting review; the diff of this
+				// file in git is the review. Reasons and tasks already written are kept, the
+				// section this subtest did not capture keeps its entries, and a new line lands
+				// with empty fields, so the test keeps failing until a human fills them in.
+				if _, err := acceptCapture(knownFile, ver, tc.transport, diffs.Divergences); err != nil {
+					t.Fatal(err)
 				}
-				b, _ := json.MarshalIndent(accepted, "", " ")
-				_ = os.WriteFile(knownFile, append(b, 10), 0o644)
 				return
 			}
 			checkDivergences(t, diffs.Divergences, tc.listed)
@@ -528,4 +551,88 @@ func TestCheckLive(t *testing.T) {
 			t.Fatalf("a missing stored sample produced a stored comparison: %v", res.Stored)
 		}
 	})
+}
+
+// TestEntriesForKeepsReasonAndTask pins the draft-list rule of CHROMEFP_ACCEPT=1: an entry that is
+// still reported keeps the reason and task someone wrote, a new line starts with both empty (the
+// test keeps failing until they are filled in), and a line that is gone is dropped.
+func TestEntriesForKeepsReasonAndTask(t *testing.T) {
+	old := []knownEntry{
+		{Divergence: "still here", Reason: "uTLS preset is behind", Task: "SURV-5"},
+		{Divergence: "gone", Reason: "the fork greases", Task: "SURV-5"},
+	}
+	got := entriesFor([]string{"new line", "still here"}, old)
+	want := []knownEntry{
+		{Divergence: "new line"},
+		{Divergence: "still here", Reason: "uTLS preset is behind", Task: "SURV-5"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("entriesFor = %+v, want %+v", got, want)
+	}
+}
+
+// TestAcceptCapture writes the list the way CHROMEFP_ACCEPT=1 does, without a browser. The accept
+// path used to run only inside TestLiveChrome, which CI skips without Chrome, so nothing caught a
+// write that emptied the sections the run did not capture: -run TestLiveChrome/tcp wrote
+// "quic": null and dropped ws2 (SURV-1, Н1/Н2).
+func TestAcceptCapture(t *testing.T) {
+	old := known{
+		Chrome: "156.0.8078.81",
+		TCP:    []knownEntry{{Divergence: "tcp kept", Reason: "tcp reason", Task: "SURV-5"}},
+		QUIC:   []knownEntry{{Divergence: "quic kept", Reason: "quic reason", Task: "SURV-5"}},
+		WS2:    []knownEntry{{Divergence: "ws2 kept", Reason: "ws2 reason", Task: "SURV-3"}},
+	}
+	diffs := map[string][]string{
+		"tcp":  {"tcp kept", "tcp new"},
+		"quic": {"quic kept", "quic new"},
+	}
+	for _, transport := range []string{"tcp", "quic"} {
+		t.Run("only "+transport+" is rebuilt", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "known-divergences.json")
+			b, err := json.MarshalIndent(old, "", " ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := acceptCapture(path, "157.0.8103.51", transport, diffs[transport])
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			captured := []knownEntry{
+				{Divergence: transport + " kept", Reason: transport + " reason", Task: "SURV-5"},
+				{Divergence: transport + " new"},
+			}
+			want := old
+			want.Chrome = "157.0.8103.51"
+			switch transport {
+			case "tcp":
+				want.TCP = captured
+			case "quic":
+				want.QUIC = captured
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("acceptCapture = %+v, want %+v", got, want)
+			}
+			if len(got.WS2) != 1 || got.WS2[0].Task != "SURV-3" {
+				t.Fatalf("the ws2 section was not kept: %+v", got.WS2)
+			}
+
+			// The file on disk holds the merged list, not only the section of this run.
+			var onDisk known
+			b, err = os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(b, &onDisk); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			if !reflect.DeepEqual(onDisk, want) {
+				t.Fatalf("%s = %+v, want %+v", path, onDisk, want)
+			}
+		})
+	}
 }
