@@ -462,6 +462,7 @@ case "$*" in
 	exit 0
 	;;
 *"join-link.txt"*)
+	[ -n "${ECHOFOG_FAKE_WRITE_FAIL:-}" ] && exit 1
 	case "$*" in
 	*"umask 077"*) umask 077 ;;
 	*) umask 000 ;;
@@ -580,6 +581,56 @@ func TestUpScriptSaysWhenThereIsNoLink(t *testing.T) {
 	}
 	if !strings.Contains(lower, "invitation") {
 		t.Errorf("the output does not point at invitations instead:\n%s", out)
+	}
+}
+
+// The link is the valuable part: when the write into the container fails, the operator still sees
+// the link and a plain warning about the file, not the false "no cover, or hidden" reason.
+func TestUpScriptKeepsTheLinkWhenTheFileCannotBeWritten(t *testing.T) {
+	dir, docker, calls, data := joinLinkWorld(t)
+	const link = "echofog://join?v=2&card=Zm9v"
+	out, err := runUpAtEnv(t, dir, docker, []string{
+		"ECHOFOG_FAKE_CALLS=" + calls,
+		"ECHOFOG_FAKE_DATA=" + data,
+		"ECHOFOG_FAKE_LINK=" + link,
+		"ECHOFOG_FAKE_WRITE_FAIL=1",
+	}, "--advertise", "203.0.113.10")
+	if err != nil {
+		t.Fatalf("up.sh: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(data, "join-link.txt")); !os.IsNotExist(err) {
+		t.Errorf("join-link.txt exists although the write failed: %v", err)
+	}
+	lower := strings.ToLower(out)
+	if !strings.Contains(out, link) {
+		t.Errorf("the output lost the link %q:\n%s", link, out)
+	}
+	if strings.Contains(lower, "no join link") || strings.Contains(lower, "no cover") {
+		t.Errorf("a failed write is reported as a missing link:\n%s", out)
+	}
+	if !strings.Contains(lower, "not written") && !strings.Contains(lower, "could not write") {
+		t.Errorf("the output does not warn that the file was not written:\n%s", out)
+	}
+	section := joinLinkSection(t, out)
+	if strings.Contains(section, "also in /data/join-link.txt") {
+		t.Errorf("the output still promises the file:\n%s", section)
+	}
+}
+
+// The invitation hint is a host command: on a clean VPS the node binary exists only inside the
+// container, as on the neighbouring line about deleting the link file.
+func TestUpScriptInviteHintRunsFromTheHost(t *testing.T) {
+	dir, docker, calls, data := joinLinkWorld(t)
+	out, err := runUpAtEnv(t, dir, docker, []string{
+		"ECHOFOG_FAKE_CALLS=" + calls,
+		"ECHOFOG_FAKE_DATA=" + data,
+	}, "--advertise", "203.0.113.10")
+	if err != nil {
+		t.Fatalf("up.sh: %v\n%s", err, out)
+	}
+	const hint = "docker compose exec node echofog-node v2 invite create --data /data"
+	if !strings.Contains(out, hint) {
+		t.Errorf("the invitation hint is not a host command (%q missing):\n%s", hint, out)
 	}
 }
 
