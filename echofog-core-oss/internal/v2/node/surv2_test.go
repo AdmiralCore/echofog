@@ -158,14 +158,58 @@ func TestCarrierMemoryDoesNotSurviveANetworkChange(t *testing.T) {
 	}
 }
 
+// H1: NetworkChanged runs after the platform already reports the new addresses, and the runtime
+// keeps one Memory for the whole process. The old network must be forgotten, but the new one must
+// write and read at once instead of staying muted until the addresses change again.
+func TestCarrierMemoryWorksOnTheNewNetworkAfterANetworkChange(t *testing.T) {
+	addrs := []netip.Addr{netip.MustParseAddr("198.51.100.9")}
+	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
+		c.Profile.LocalAddrs = func() []netip.Addr { return addrs }
+	})
+	a.start(t)
+	mem := node.CarrierMemory(a.rt)
+	addr := &pb.Addr{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 443}
+	key := carrier.AddressKey(addr)
+	ctx := context.Background()
+	if err := mem.Remember(ctx, key, objects.SuiteReality2TCP); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	if _, ok, _ := mem.Lookup(ctx, key); !ok {
+		t.Fatal("the memory did not remember")
+	}
+	// The device already reports the new network when the change is noticed.
+	addrs = []netip.Addr{netip.MustParseAddr("198.51.100.77")}
+	if err := a.rt.NetworkChanged(ctx, node.DialOpt{}); err != nil {
+		t.Fatalf("NetworkChanged: %v", err)
+	}
+	if _, ok, _ := mem.Lookup(ctx, key); ok {
+		t.Fatal("the working-suite memory survived a network change")
+	}
+	if err := mem.Remember(ctx, key, objects.SuiteWS2); err != nil {
+		t.Fatalf("Remember on the new network: %v", err)
+	}
+	if suite, ok, _ := mem.Lookup(ctx, key); !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("the memory is dead on the new network after Forget: suite %d, ok %v", suite, ok)
+	}
+}
+
 // A record the user named is dialed as named: the cache does not reorder it, and the automatic
 // UDP mark does not remove the carrier it names (the manual setting still does).
 func TestExplicitDialIsNotReorderedByTheCache(t *testing.T) {
 	log := &surv2Log{}
 	q := newCarrierQueue()
-	a, b := surv2Nodes(t, log, q, nil, nil)
+	pair := memcarrier.NewQUIC()
+	q.push(pair.Server)
+	var tcpCalls atomic.Int32
+	tcp := func(context.Context, carrier.DialRequest) (mux.Carrier, error) {
+		if tcpCalls.Add(1) == 1 {
+			return pair.Client, nil
+		}
+		return nil, errors.New("surv2: redial is scripted to fail")
+	}
+	a, b := surv2Nodes(t, log, q, tcp, nil)
 	mem := node.CarrierMemory(a.rt)
-	addr := &pb.Addr{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 443}
+	addr := &pb.Addr{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 4431}
 	if err := mem.Remember(context.Background(), carrier.AddressKey(addr), objects.SuiteReality2TCP); err != nil {
 		t.Fatalf("Remember: %v", err)
 	}
@@ -173,14 +217,36 @@ func TestExplicitDialIsNotReorderedByTheCache(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	card := b.peerCard(t)
+	// The automatic half proves the cache is wired at all: without it this test passed on the commit
+	// where Memory was not connected to Dial and could not catch the reordering regression.
 	before := log.len()
-	_, _, _ = a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: card, Explicit: true})
+	_, sess, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: card})
+	if err != nil {
+		t.Fatalf("automatic Session: %v", err)
+	}
 	calls := log.since(before)
+	if len(calls) == 0 {
+		t.Fatal("the automatic dial made no carrier attempt")
+	}
+	if calls[0].suite != objects.SuiteReality2TCP {
+		t.Fatalf("the automatic dial started with suite %#x: the memory was not used", calls[0].suite)
+	}
+	_ = sess.Close()
+	select {
+	case <-sess.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the automatic session did not close")
+	}
+	time.Sleep(200 * time.Millisecond) // the H11 pair slot is released just after Done
+
+	before = log.len()
+	_, _, _ = a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: card, Explicit: true})
+	calls = log.since(before)
 	if len(calls) == 0 {
 		t.Fatal("the explicit dial made no carrier attempt")
 	}
 	if calls[0].suite != objects.SuiteNoise3 {
-		t.Fatalf("the explicit dial started with suite %#x: the cache reordered a named record", calls[0].suite)
+		t.Fatalf("the explicit dial started with suite %#x: the cache reordered a named record (%+v)", calls[0].suite, calls)
 	}
 
 	// The automatic mark does not take a named carrier out of an explicit dial.

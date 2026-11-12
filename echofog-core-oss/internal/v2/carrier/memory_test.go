@@ -36,6 +36,13 @@ func (k *fakeKV) Put(_ context.Context, key, value []byte) error {
 	return nil
 }
 
+func (k *fakeKV) Delete(_ context.Context, key []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.m, keyBytes(key))
+	return nil
+}
+
 func keyBytes(b []byte) string { return string(b) }
 
 func TestAddressKey(t *testing.T) {
@@ -150,6 +157,71 @@ func TestMemoryForgetDropsTheCurrentNetwork(t *testing.T) {
 	}
 	if suite, ok, _ := m2.Lookup(ctx, "peer:443"); !ok || suite != objects.SuiteWS2 {
 		t.Fatalf("the new network did not remember: %d %v", suite, ok)
+	}
+}
+
+// H1: Forget must forget the network that was left, not the one the device is on now. NetworkChanged
+// runs after the platform already reports the new addresses, and the process keeps one Memory: the
+// new network must remember and read its own entry at once.
+func TestMemoryForgetDoesNotKillTheNewNetwork(t *testing.T) {
+	cases := []struct {
+		name string
+		next []netip.Addr
+	}{
+		{"new addresses", []netip.Addr{ipBorder}},
+		{"the same addresses", []netip.Addr{ipLocal, ipLocal2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kv := newFakeKV()
+			now := time.Unix(1_700_000_000, 0)
+			ctx := context.Background()
+			addrs := []netip.Addr{ipLocal, ipLocal2}
+			m := NewMemory(MemoryConfig{
+				KV:         kv,
+				LocalAddrs: func() []netip.Addr { return addrs },
+				Now:        func() time.Time { return now },
+				TTL:        30 * time.Minute,
+			})
+			if err := m.Remember(ctx, "peer:443", objects.SuiteNoise3); err != nil {
+				t.Fatalf("Remember: %v", err)
+			}
+			if _, ok, _ := m.Lookup(ctx, "peer:443"); !ok {
+				t.Fatal("the entry was not remembered")
+			}
+			// The uplink changed; the callback already reports the new addresses when Forget runs.
+			addrs = tc.next
+			m.Forget()
+			if _, ok, _ := m.Lookup(ctx, "peer:443"); ok {
+				t.Fatal("Forget kept the preference of the old network")
+			}
+			if err := m.Remember(ctx, "peer:443", objects.SuiteWS2); err != nil {
+				t.Fatalf("Remember on the new network: %v", err)
+			}
+			if suite, ok, _ := m.Lookup(ctx, "peer:443"); !ok || suite != objects.SuiteWS2 {
+				t.Fatalf("the memory is dead on the new network after Forget: suite %d, ok %v", suite, ok)
+			}
+		})
+	}
+}
+
+func TestMemoryDeletesExpiredEntries(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	m := testMemory(t, kv, []netip.Addr{ipLocal}, func() time.Time { return now })
+	ctx := context.Background()
+	if err := m.Remember(ctx, "peer:443", objects.SuiteNoise3); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	now = now.Add(DefaultMemoryTTL + time.Minute)
+	if _, ok, _ := m.Lookup(ctx, "peer:443"); ok {
+		t.Fatal("a stale entry was returned")
+	}
+	kv.mu.Lock()
+	kept := len(kv.m)
+	kv.mu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d expired entries stayed in the store", kept)
 	}
 }
 

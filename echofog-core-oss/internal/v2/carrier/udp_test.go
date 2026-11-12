@@ -218,6 +218,7 @@ func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
 	clock := newFakeClock()
 	u := NewUDPBlock(clock, nil)
 	started := make(chan uint32, 4)
+	release := make(chan struct{})
 	r := NewRegistry()
 	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
 		started <- objects.SuiteNoise3
@@ -226,6 +227,7 @@ func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
 	}))
 	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
 		started <- objects.SuiteReality2TCP
+		<-release
 		return newTestCarrier(), nil
 	}))
 	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
@@ -239,6 +241,8 @@ func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
 	if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
 		t.Fatalf("second started: %d", got)
 	}
+	clock.Advance(NoAnswerAfter) // noise3 has now been silent for over the evidence window
+	close(release)
 	if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
 		t.Fatalf("Dial: %+v", got)
 	}
@@ -250,5 +254,123 @@ func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
 	u.mu.Unlock()
 	if fails != 1 {
 		t.Fatalf("%d UDP failures recorded, want 1 for the silent noise3", fails)
+	}
+}
+
+// M1: the window bounds the whole streak, not the gap between two failures. Six failures nine
+// minutes apart span 45 minutes and say nothing about the network the device is on now.
+func TestUDPFailuresSpreadOverTheWindowDoNotMark(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	for i := 0; i < UDPFailStreak; i++ {
+		u.NoteTCPSuccess("n1", "192.0.2.10")
+		u.NoteTCPSuccess("n1", "192.0.2.11")
+		u.NoteFailure("n1")
+		clock.Advance(9 * time.Minute)
+	}
+	if u.Blocked("n1") {
+		t.Fatal("six failures spanning 45 minutes marked the network")
+	}
+}
+
+// The same six failures inside the window still mark it: the window is a bound, not a bug.
+func TestUDPFailuresInsideTheWindowMark(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	for i := 0; i < UDPFailStreak; i++ {
+		u.NoteTCPSuccess("n1", "192.0.2.10")
+		u.NoteTCPSuccess("n1", "192.0.2.11")
+		u.NoteFailure("n1")
+		clock.Advance(time.Minute)
+	}
+	if !u.Blocked("n1") {
+		t.Fatal("six failures within the window did not mark the network")
+	}
+}
+
+// M2: TCP being faster than UDP is not evidence that the network cuts UDP. A UDP carrier that is
+// still in its race (here: ready to succeed as soon as TCP wins) has not failed.
+func TestDialDoesNotCountAYoungLiveUDP(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	started := make(chan uint32, 4)
+	release := make(chan struct{})
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteNoise3
+		select {
+		case <-release:
+			return newTestCarrier(), nil // slow, but alive
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}))
+	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteReality2TCP
+		return newTestCarrier(), nil
+	}))
+	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
+		UDP: u, NetworkID: func() string { return "n1" }}
+	for i := 0; i < UDPFailStreak; i++ {
+		host := "192.0.2.10"
+		if i%2 == 1 {
+			host = "192.0.2.11"
+		}
+		res := runDial(context.Background(), DialRequest{}, []Attempt{
+			dialAttemptHost(objects.SuiteNoise3, host), dialAttemptHost(objects.SuiteReality2TCP, host)}, cfg)
+		if got := waitStarted(t, started); got != objects.SuiteNoise3 {
+			t.Fatalf("dial %d: first started: %d", i, got)
+		}
+		clock.Advance(400 * time.Millisecond) // TCP starts; noise3 is younger than the silence window
+		if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
+			t.Fatalf("dial %d: second started: %d", i, got)
+		}
+		if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
+			t.Fatalf("Dial: %+v", got)
+		}
+		// Let the slower UDP finish if it is still in the race; nothing is queued for the next dial.
+		select {
+		case release <- struct{}{}:
+		default:
+		}
+	}
+	if u.Blocked("n1") {
+		t.Fatal("a slow but live UDP marked the network")
+	}
+}
+
+// M3: "two different peers" is two devices, not two addresses. IPv4 and IPv6 (or a name and its IP)
+// of one node are one peer; a second device is what completes the evidence.
+func TestUDPPeersAreDifferentDevicesNotAddresses(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
+		return nil, errors.New("noise3: no answer")
+	}))
+	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
+		return newTestCarrier(), nil
+	}))
+	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
+		UDP: u, NetworkID: func() string { return "n1" }}
+	dial := func(card *objects.Card, host string) {
+		t.Helper()
+		atts := []Attempt{dialAttemptHost(objects.SuiteNoise3, host), dialAttemptHost(objects.SuiteReality2TCP, host)}
+		if _, a, err := Dial(context.Background(), DialRequest{Card: card}, atts, cfg); err != nil || a.Suite != objects.SuiteReality2TCP {
+			t.Fatalf("dial %s: %+v %v", host, a, err)
+		}
+	}
+	one := &objects.Card{DeviceID: [32]byte{1}}
+	two := &objects.Card{DeviceID: [32]byte{2}}
+	for i := 0; i < UDPFailStreak; i++ {
+		dial(one, "192.0.2.10")
+	}
+	dial(one, "2001:db8::10") // the same device, another address
+	if u.Blocked("n1") {
+		t.Fatal("two addresses of one device counted as two peers")
+	}
+	dial(two, "192.0.2.12")
+	if !u.Blocked("n1") {
+		t.Fatal("TCP reaching a second device did not mark the network")
 	}
 }
