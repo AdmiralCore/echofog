@@ -82,6 +82,9 @@ type SendReq struct {
 	Text    string
 	ReplyTo string
 	Thread  string
+	// Metadata is the optional JSON block attached to the message (a drawing, see
+	// docs/protocol/v2/doodles.md). An empty value means none.
+	Metadata string
 	// Mentions are the hex node IDs the message names; MentionAll names everybody (needs the right).
 	Mentions   []string
 	MentionAll bool

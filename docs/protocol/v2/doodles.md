@@ -236,12 +236,12 @@ A small red line, two points, no pressure sensor:
 
 ```json
 {"doodle":{"v":1,"layer":0,"strokes":[
-  {"t":0,"w":6,"c":2,"tool":"pen","p":"AAgBAAAB8AHw"}
+  {"t":0,"w":6,"c":2,"tool":"pen","p":"ABAAgAICMAAA"}
 ]}}
 ```
 
 `p` decodes to absolute `(0, 8, 0, 128)` and the delta `(+1, +24, +0, +0)` — two points a little
-apart in x. (The example is illustrative; the exact bytes are produced by §4.)
+apart in x.
 
 ## 11. Not in this version
 

@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  encodePoints, decodePoints, encodeDoodle, parseDoodle,
+  GRID_W, GRID_H, MAX_META, MAX_LAYERS, MAX_STROKES, MAX_STROKE_POINTS,
+} from '../src/lib/doodles.js';
+import {
+  doodleLayers, doodleTimeline, doodleFrame, doodleNextLayer,
+  autoPlayAllowed, reducedMotionPreferred,
+} from '../src/lib/stores/feed.js';
+
+const pts = (n, step = 10) => Array.from({ length: n }, (_, i) => ({ t: i * step, x: (i * 37) % GRID_W, y: (i * 53) % GRID_H, p: 128 }));
+const stroke = (points, over = {}) => ({ t: points[0]?.t || 0, w: 6, c: 2, tool: 'pen', ...over, points });
+const layer = (id, n, { base = '', strokes } = {}) => ({ id, meta: encodeDoodle({ base, layer: n, strokes: strokes || [stroke(pts(3))] }) });
+
+test('points survive the delta encoding', () => {
+  const cases = [
+    [{ t: 0, x: 0, y: 0, p: 0 }],
+    [{ t: 0, x: 8, y: 0, p: 128 }, { t: 1, x: 32, y: 0, p: 128 }],
+    [{ t: 5, x: 1000, y: 700, p: 255 }, { t: 5, x: 900, y: 600, p: 1 }, { t: 9000, x: 0, y: 0, p: 128 }],
+  ];
+  for (const want of cases) assert.deepEqual(decodePoints(encodePoints(want)), want);
+  assert.throws(() => decodePoints('!'));
+  assert.throws(() => decodePoints('AAAA'));
+});
+
+test('unknown and broken metadata is plain text', () => {
+  for (const meta of ['', '{"tone":"shout"}', 'fogcall2:{"v":1}', '{"doodle":null}', 'not json']) {
+    assert.equal(parseDoodle(meta), null, meta);
+  }
+});
+
+test('a layer round-trips and carries its points', () => {
+  const meta = encodeDoodle({ base: 'a'.repeat(32), layer: 2, strokes: [stroke(pts(5))] });
+  const d = parseDoodle(meta);
+  assert.equal(d.layer, 2);
+  assert.equal(d.base, 'a'.repeat(32));
+  assert.equal(d.strokes.length, 1);
+  assert.deepEqual(d.strokes[0].points, pts(5));
+  assert.ok(meta.length <= MAX_META);
+});
+
+test('the limits are refused, not truncated silently', () => {
+  const bad = [
+    { v: 2, layer: 0, strokes: [stroke(pts(1))] },
+    { v: 1, layer: MAX_LAYERS, base: 'a'.repeat(32), strokes: [stroke(pts(1))] },
+    { v: 1, layer: 1, strokes: [stroke(pts(1))] }, // an edit without base
+    { v: 1, layer: 0, strokes: [stroke(Array.from({ length: MAX_STROKE_POINTS + 1 }, (_, i) => ({ t: i, x: 1, y: 1, p: 128 })))] },
+    { v: 1, layer: 0, strokes: Array.from({ length: MAX_STROKES + 1 }, (_, i) => stroke([{ t: i, x: 1, y: 1, p: 128 }])) },
+    { v: 1, layer: 0, strokes: [stroke([{ t: 0, x: GRID_W, y: 0, p: 128 }])] },
+    { v: 1, layer: 0, strokes: [stroke([{ t: 5, x: 1, y: 1, p: 128 }, { t: 4, x: 2, y: 2, p: 128 }])] },
+    { v: 1, layer: 0, strokes: [stroke([{ t: 0, x: 1, y: 1, p: 128 }], { c: 12 })] },
+  ];
+  for (const d of bad) assert.equal(parseDoodle(JSON.stringify({ doodle: d })), null, JSON.stringify(d).slice(0, 80));
+});
+
+test('layers are ordered the same on two independent reads', () => {
+  const root = 'r'.repeat(32);
+  const made = [layer(root, 0), layer('c3', 2, { base: root }), layer('c1', 1, { base: root }), layer('c2', 2, { base: root })];
+  const read = (list) => doodleLayers(list.map((m) => ({ ...m })), root).map((l) => l.id);
+  const one = read(made);
+  const two = read([made[2], made[3], made[1], made[0]]);
+  assert.deepEqual(one, [root, 'c1', 'c2', 'c3']);
+  assert.deepEqual(two, one);
+  assert.equal(doodleNextLayer(doodleLayers(made, root)), 3);
+  assert.equal(doodleNextLayer(Array.from({ length: MAX_LAYERS }, (_, i) => ({ layer: i }))), 0);
+});
+
+test('playback is deterministic and respects the layer pauses', () => {
+  const root = 'r'.repeat(32);
+  const a = layer(root, 0, { strokes: [stroke([{ t: 0, x: 1, y: 1, p: 128 }, { t: 100, x: 2, y: 2, p: 128 }])] });
+  const b = layer('b', 1, { base: root, strokes: [stroke([{ t: 0, x: 3, y: 3, p: 128 }, { t: 50, x: 4, y: 4, p: 128 }])] });
+  const layers = doodleLayers([a, b], root);
+  assert.deepEqual(doodleTimeline(layers).frames.map((f) => f.offset), [0, 400]);
+  const at = (ms) => doodleFrame(layers, ms).map((f) => f.strokes.map((s) => s.visible));
+  assert.deepEqual(at(50), [[1], [0]]);
+  assert.deepEqual(at(450), [[2], [2]]);
+  assert.deepEqual(at(450), at(450));
+  assert.equal(autoPlayAllowed(true), false);
+  assert.equal(autoPlayAllowed(false), true);
+  assert.equal(typeof reducedMotionPreferred(), 'boolean');
+});

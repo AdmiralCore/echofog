@@ -81,6 +81,10 @@ type SendRequest struct {
 	Text    string `json:"text"`
 	ReplyTo string `json:"replyTo,omitempty"` // the message answered
 	Thread  string `json:"thread,omitempty"`  // the root message of the thread (a comment)
+	// Metadata is the optional JSON block the sender attaches to the message: a drawing
+	// (docs/protocol/v2/doodles.md), a tone, and so on. It never changes how an older client shows
+	// the message: the text stays the fallback.
+	Metadata string `json:"metadata,omitempty"`
 }
 
 // ConvChange is pushed to the app when a chat changes: the chat-list entry and the messages that
