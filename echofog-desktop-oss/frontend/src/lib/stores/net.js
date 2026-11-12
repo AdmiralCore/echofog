@@ -15,13 +15,16 @@ export function netState(net) {
 }
 
 /** The one status line of the shell and the "you" card: a state, the peer count, and for a
- *  connecting node the class of the last failure — never an address. */
+ *  connecting node or an offline one the class of the last failure — never an address. */
 export function netText(net, t) {
   const state = netState(net);
   const n = Number(net?.peerCount) || 0;
   if (state === 'connected') return n > 0 ? t('shell.peers', { n }) : t('shell.connecting');
   if (state === 'connecting' && REASONS.includes(net?.reason)) {
     return t('shell.connectingWhy', { why: t('net.reason.' + net.reason) });
+  }
+  if (state === 'offline' && REASONS.includes(net?.reason)) {
+    return t('shell.offlineWhy', { why: t('net.reason.' + net.reason) });
   }
   return t('shell.offline');
 }

@@ -14,7 +14,7 @@
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { slide } from 'svelte/transition';
-  import { netStatus, netText } from '../stores/net.js';
+  import { netStatus, netState, netText } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
   import { displayName } from '../contact.js';
   import { bindSounds } from '../soundsBind.js';
@@ -120,7 +120,7 @@
   $: showSpaces = !bottom;
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
   $: unread = $chats.reduce((n, c) => n + (c.unread || 0), 0);
-  $: online = net.status === 'ONLINE' && net.peerCount > 0;
+  $: online = netState(net) === 'connected' && net.peerCount > 0;
   // a column on screen carries its own "you" card (the personal list, a space's channels), so the rail
   // does not repeat it
   $: railCard = railCardShown($selfCards);
