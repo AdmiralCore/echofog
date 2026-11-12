@@ -687,6 +687,12 @@ func recoveryPath(dataDir string) string {
 	return filepath.Join(dataDir, "recovery-phrase.txt")
 }
 
+// joinLinkFileName is the file the installer leaves next to the profile: the public join link and
+// the reminder to copy it and delete the file.
+const joinLinkFileName = "join-link.txt"
+
+func writeJoinLink(dir, link, lang string) error { return nil }
+
 // removeFile deletes a file and treats "already gone" as success.
 func removeFile(path string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

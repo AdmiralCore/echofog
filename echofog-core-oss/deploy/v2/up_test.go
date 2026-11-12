@@ -437,6 +437,27 @@ func TestUpScriptKeepsPreviousEnv(t *testing.T) {
 	}
 }
 
+// The installer leaves the join link in a private file inside the data volume, so the operator can
+// copy it after the terminal output is gone. The write path is the same fake-docker run as above.
+func TestUpScriptWritesJoinLinkFile(t *testing.T) {
+	dir, docker := upRoot(t)
+	out := runUpAt(t, dir, docker, "--advertise", "203.0.113.10")
+	for _, must := range []string{
+		"echofog-node v2 link --data /data",
+		"/data/join-link.txt",
+		"umask 077",
+		"delete this file",
+	} {
+		if !strings.Contains(out, must) {
+			t.Errorf("the run does not prepare %q:\n%s", must, out)
+		}
+	}
+	sh := read(t, upScript)
+	if !strings.Contains(sh, "join-link.txt") || !strings.Contains(sh, "umask 077") {
+		t.Error("up.sh does not write /data/join-link.txt under a private umask")
+	}
+}
+
 // firstShBlock returns the first fenced sh block of a guide: the quick-start commands.
 func firstShBlock(t *testing.T, doc string) string {
 	t.Helper()
