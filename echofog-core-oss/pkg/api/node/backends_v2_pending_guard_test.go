@@ -13,87 +13,90 @@ import (
 	"testing"
 )
 
-// v2PendingCallsAllowed lists the NodeApi methods the desktop still reaches but that answer
-// ErrV2NotBuilt while the node runs protocol 2. Every entry says why it is acceptable in step 0
-// ("путь v1" — the caller is a v1-only screen; "метод скрыт" — the caller is behind a protocol
-// check and its control is disabled or hidden on v2). A method that is neither must be fixed in
-// the interface, not added here.
-var v2PendingCallsAllowed = map[string]string{
-	// Calls: the control is behind a protocol check and is hidden or disabled on protocol 2.
-	"GetCallPath":           "метод скрыт: значок пути не показывается на protocol 2 (CallPathBadge)",
-	"GetCallRelays":         "метод скрыт: панель пути показывает нейтральный текст на protocol 2",
-	"SwitchCallRelay":       "метод скрыт: панель пути показывает нейтральный текст на protocol 2",
-	"AddRelay":              "путь v1: карточка релея и окно ссылок; в панели пути скрыт на protocol 2",
-	"MeasureUploadCapacity": "метод скрыт: измерение в звонках неактивно на protocol 2; раздача в Proxy — путь v1",
-	"SetGuardMode":          "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
-	"PinGuard":              "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
-	"UnpinGuard":            "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
-	"RefreshExitNodes":      "метод скрыт: повторный поиск выходов не запускается на protocol 2 (loadExits)",
-	// The rest are v1 network and market screens. The v1 market in Proxy is hidden on protocol 2 by
-	// UI-POLISH-1; the v1 network cards keep their place until their v2 counterparts exist.
-	"AcceptMessageRequest":  "путь v1: запросы на переписку в v1-чатах",
-	"DismissMessageRequest": "путь v1: запросы на переписку в v1-чатах",
-	"AddBootstrapNode":      "путь v1: карточка узлов входа v1 (BootstrapCard, OpenLink)",
-	"GetBootstrapNodes":     "путь v1: карточка узлов входа v1 (BootstrapCard)",
-	"RemoveBootstrapNode":   "путь v1: карточка узлов входа v1 (BootstrapCard)",
-	"GetRelayStatus":        "путь v1: карточка релея v1 (RelayCard)",
-	"SetRelaySettings":      "путь v1: карточка релея v1 (RelayCard)",
-	"GetSharingStatus":      "путь v1: раздача выхода v1 в Proxy",
-	"StartSharing":          "путь v1: раздача выхода v1 в Proxy",
-	"StopSharing":           "путь v1: раздача выхода v1 в Proxy",
-	"CheckSites":            "путь v1: проверка сайтов через выход v1 (SiteCheck)",
-	"GetSiteLists":          "путь v1: списки сайтов выхода v1 (SiteCheck)",
-	"GetProbeDomains":       "путь v1: домены проверки выхода v1 (SiteCheck)",
-	"SetProbeDomains":       "путь v1: домены проверки выхода v1 (SiteCheck)",
-	"SetCustomSites":        "путь v1: свои сайты выхода v1 (SiteCheck)",
-	"GetExitPayment":        "путь v1: оплата выхода v1 (рынок Proxy)",
-	"PayExit":               "путь v1: оплата выхода v1 (рынок Proxy)",
-	"ProbeExitNode":         "путь v1: проба выхода v1 (рынок Proxy)",
-	"SetPayAsset":           "путь v1: оплата выхода v1 (рынок Proxy)",
-	"SetAutoPay":            "путь v1: оплата выхода v1 (рынок Proxy)",
-	"SetVPNAutoSwitch":      "путь v1: автопереключение выхода v1 (рынок Proxy)",
-	"SetExitFreePeers":      "путь v1: бесплатные собеседники выхода v1 (рынок Proxy)",
+// v2PendingAllowance says why one desktop screen may still call a method that is not built for
+// protocol 2 (it answers ErrV2NotBuilt, or a zero value as GetSharingStatus and GetExitPayment do).
+// Every allowance names the desktop file with the call site, the kind of the reason, and a case of
+// the frontend test that proves it:
+//
+//   - "метод скрыт: …" — the control is behind a protocol check, so on protocol 2 it is hidden or
+//     disabled and the action does not run; the case shows that;
+//   - "путь v1: …" — the whole screen is not mounted on protocol 2; the case shows that;
+//   - "БЛОК: …" — the screen is mounted on protocol 2 and its file is outside this branch: the case
+//     shows the call site is reachable, and the report carries the block.
+//
+// The guard fails on a pending call site without an allowance and on an allowance that has no call
+// site, no pending method or no proof. A "метод скрыт" claim is not taken on trust: the named
+// frontend case has to assert the inactivity itself.
+type v2PendingAllowance struct {
+	Method string // NodeApi method
+	File   string // desktop source, relative to frontend/src
+	Why    string // starts with "метод скрыт", "путь v1" or "БЛОК"
+	Test   string // frontend test file, relative to frontend/test
+	Case   string // test case title; it must name the method
 }
+
+const (
+	v2PendingHidden = "метод скрыт"
+	v2PendingV1     = "путь v1"
+	v2PendingBlock  = "БЛОК"
+)
+
+var v2PendingCallsAllowed = []v2PendingAllowance{}
 
 var appCallRe = regexp.MustCompile(`\bApp\.([A-Za-z0-9_]+)\(`)
 
 // TestV2PendingBackendIsNotBehindDesktopButtons is the guard for CALLS-DESKTOP-1: an interface
-// action must not run into ErrV2NotBuilt. It takes the methods of v2PendingBackend, removes the
-// ones a v2 backend defines itself, takes every App.<Method>( call in the desktop sources and
-// fails on the remaining intersection unless the method is listed with a reason.
+// action must not run into "v2 is not built". It takes the methods v2PendingBackend answers and no
+// protocol 2 backend overrides, takes every App.<Method>( call in the desktop sources by file, and
+// fails when a call site is not allowed with a proven reason.
 func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
 	pendingAll := v2PendingMethods(t)
+	implemented := v2ImplementingMethods(t)
 	pending := make(map[string]bool, len(pendingAll))
 	for name := range pendingAll {
-		pending[name] = true
-	}
-	implemented := v2ImplementingMethods(t)
-	for name := range implemented {
-		delete(pending, name)
+		if !implemented[name] {
+			pending[name] = true
+		}
 	}
 	if len(pending) == 0 {
 		t.Fatal("no pending methods found: the guard would pass for the wrong reason")
 	}
 
 	calls := desktopAppCalls(t)
+	frontend := desktopFrontend(t)
+
+	allowed := make(map[string]v2PendingAllowance, len(v2PendingCallsAllowed))
 	var bad, stale []string
-	for name := range calls {
-		if !pending[name] {
+	for _, a := range v2PendingCallsAllowed {
+		key := a.Method + "\x00" + a.File
+		if _, dup := allowed[key]; dup {
+			stale = append(stale, a.Method+" in "+a.File+" (duplicate allowance)")
 			continue
 		}
-		reason, ok := v2PendingCallsAllowed[name]
-		if !ok || !allowedReason(reason) {
-			bad = append(bad, name)
+		allowed[key] = a
+	}
+	for method, files := range calls {
+		if !pending[method] {
+			continue
+		}
+		for file, lines := range files {
+			if _, ok := allowed[method+"\x00"+file]; ok {
+				continue
+			}
+			bad = append(bad, method+" — "+file+":"+strings.Join(lines, ", "))
 		}
 	}
-	for name, reason := range v2PendingCallsAllowed {
+	for _, a := range v2PendingCallsAllowed {
 		switch {
-		case !pendingAll[name]:
-			stale = append(stale, name+" (no longer pending)")
-		case len(calls[name]) == 0:
-			stale = append(stale, name+" (no call site)")
-		case !allowedReason(reason):
-			stale = append(stale, name+" (reason must start with «путь v1» or «метод скрыт»)")
+		case !pendingAll[a.Method]:
+			stale = append(stale, a.Method+" in "+a.File+" (no longer pending)")
+			continue
+		case len(calls[a.Method][a.File]) == 0:
+			stale = append(stale, a.Method+" in "+a.File+" (no call site)")
+			continue
+		}
+		if problem := v2ProofProblem(frontend, a); problem != "" {
+			stale = append(stale, a.Method+" in "+a.File+": "+problem)
 		}
 	}
 	sort.Strings(bad)
@@ -104,19 +107,14 @@ func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
 
 	var b strings.Builder
 	if len(bad) > 0 {
-		b.WriteString("these v2 methods answer ErrV2NotBuilt but the desktop calls them:\n")
-		for _, name := range bad {
-			b.WriteString("  " + name)
-			if sites := calls[name]; len(sites) > 0 {
-				b.WriteString(" — ")
-				b.WriteString(strings.Join(sites, ", "))
-			}
-			b.WriteString("\n")
+		b.WriteString("these v2 methods are not built but the desktop calls them:\n")
+		for _, line := range bad {
+			b.WriteString("  " + line + "\n")
 		}
-		b.WriteString("hide or disable the control on protocol 2, or add an explicit reason to v2PendingCallsAllowed\n")
+		b.WriteString("hide or disable the control on protocol 2, or allow the call site with a proven reason\n")
 	}
 	if len(stale) > 0 {
-		b.WriteString("these v2PendingCallsAllowed entries are stale and must go:\n")
+		b.WriteString("these v2PendingCallsAllowed entries are stale or unproven and must go:\n")
 		for _, line := range stale {
 			b.WriteString("  " + line + "\n")
 		}
@@ -124,8 +122,71 @@ func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
 	t.Fatal(b.String())
 }
 
-func allowedReason(reason string) bool {
-	return strings.HasPrefix(reason, "путь v1") || strings.HasPrefix(reason, "метод скрыт")
+// v2ProofProblem checks that the named frontend case exists and really proves the claim.
+func v2ProofProblem(frontend string, a v2PendingAllowance) string {
+	switch {
+	case strings.HasPrefix(a.Why, v2PendingHidden), strings.HasPrefix(a.Why, v2PendingV1), strings.HasPrefix(a.Why, v2PendingBlock):
+	default:
+		return "reason must start with «" + v2PendingHidden + "», «" + v2PendingV1 + "» or «" + v2PendingBlock + "»"
+	}
+	if a.Test == "" || a.Case == "" {
+		return "no frontend test proves it"
+	}
+	if !strings.HasSuffix(a.Test, ".test.mjs") {
+		return "the proof must be a frontend test (test/*.test.mjs)"
+	}
+	if !strings.Contains(a.Case, a.Method) {
+		return "the test case must name " + a.Method
+	}
+	data, err := os.ReadFile(filepath.Join(frontend, "test", filepath.Base(a.Test)))
+	if err != nil {
+		return "no frontend test " + a.Test
+	}
+	body, ok := testCaseBody(string(data), a.Case)
+	if !ok {
+		return "the test has no case «" + a.Case + "»"
+	}
+	if !strings.Contains(body, a.Method) {
+		return "the case does not name " + a.Method
+	}
+	switch {
+	case strings.HasPrefix(a.Why, v2PendingHidden):
+		if !containsAny(body, "v1only(", "!v1", "!v2", "$showPaid", "disabled={") {
+			return "the case does not show the control is inactive on protocol 2"
+		}
+	case strings.HasPrefix(a.Why, v2PendingV1):
+		if !containsAny(body, "!v2", "$showPaid", "not mounted") {
+			return "the case does not show the screen is not mounted on protocol 2"
+		}
+	case strings.HasPrefix(a.Why, v2PendingBlock):
+		if !containsAny(body, "Shell.svelte") {
+			return "the case does not show the screen stays mounted on protocol 2"
+		}
+	}
+	return ""
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// testCaseBody returns the text of one test('<title>' …) case.
+func testCaseBody(src, title string) (string, bool) {
+	marker := "test('" + title + "'"
+	at := strings.Index(src, marker)
+	if at < 0 {
+		return "", false
+	}
+	rest := src[at+len(marker):]
+	if next := strings.Index(rest, "\ntest("); next >= 0 {
+		rest = rest[:next]
+	}
+	return rest, true
 }
 
 // v2PendingMethods returns the NodeApi methods answered by v2PendingBackend (by AST, not by grep).
@@ -149,13 +210,15 @@ func v2PendingMethods(t *testing.T) map[string]bool {
 	return out
 }
 
-// v2ImplementingMethods returns every method declared by the other v2 backend files. Those
-// override the embedded v2PendingBackend, so they are not pending in practice.
+// v2ImplementingMethods returns every method declared on a protocol 2 receiver: a type whose name
+// starts with "v2" (v2NetBackend, v2MsgBackend, v2NetVPN …). Those types are embedded in the node's
+// v2 backends and override v2PendingBackend. Counting every method name in the package would let a
+// same-named helper — on NodeApi or on a v1 backend — hide a stub.
 func v2ImplementingMethods(t *testing.T) map[string]bool {
 	t.Helper()
-	files, err := filepath.Glob("backends_v2_*.go")
+	files, err := filepath.Glob("*.go")
 	if err != nil {
-		t.Fatalf("list backends_v2_*.go: %v", err)
+		t.Fatalf("list package files: %v", err)
 	}
 	fset := token.NewFileSet()
 	out := map[string]bool{}
@@ -172,7 +235,10 @@ func v2ImplementingMethods(t *testing.T) map[string]bool {
 			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
 				continue
 			}
-			out[fn.Name.Name] = true
+			recv := receiverName(fn.Recv.List[0].Type)
+			if strings.HasPrefix(recv, "v2") && recv != "v2PendingBackend" {
+				out[fn.Name.Name] = true
+			}
 		}
 	}
 	return out
@@ -188,16 +254,23 @@ func receiverName(expr ast.Expr) string {
 	return ""
 }
 
-// desktopAppCalls collects App.<Method>( call sites from the desktop sources, except the mock
-// bridge (it is the development stand-in for every method and is not shipped).
-func desktopAppCalls(t *testing.T) map[string][]string {
+// desktopFrontend is the desktop sources root, next to the core module.
+func desktopFrontend(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join("..", "..", "..", "..", "echofog-desktop-oss", "frontend", "src")
+	root := filepath.Join("..", "..", "..", "..", "echofog-desktop-oss", "frontend")
 	if _, err := os.Stat(root); err != nil {
 		t.Fatalf("desktop sources are not next to the core module: %v", err)
 	}
+	return root
+}
+
+// desktopAppCalls collects App.<Method>( call sites from the desktop sources by file, except the
+// mock bridge (it is the development stand-in for every method and is not shipped).
+func desktopAppCalls(t *testing.T) map[string]map[string][]string {
+	t.Helper()
+	root := filepath.Join(desktopFrontend(t), "src")
 	mock := filepath.Join(root, "lib", "dev", "mock.js")
-	out := map[string][]string{}
+	out := map[string]map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -220,11 +293,14 @@ func desktopAppCalls(t *testing.T) map[string][]string {
 		if err != nil {
 			rel = path
 		}
+		rel = filepath.ToSlash(rel)
 		lines := strings.Split(string(data), "\n")
 		for i, line := range lines {
 			for _, m := range appCallRe.FindAllStringSubmatch(line, -1) {
-				site := rel + ":" + strconv.Itoa(i+1)
-				out[m[1]] = append(out[m[1]], site)
+				if out[m[1]] == nil {
+					out[m[1]] = map[string][]string{}
+				}
+				out[m[1]][rel] = append(out[m[1]][rel], strconv.Itoa(i+1))
 			}
 		}
 		return nil
