@@ -33,11 +33,12 @@ const (
 	pathChecking  = "checking"  // this side's NAT is not known yet
 	pathRemote    = "remote"    // this side is reachable: the other side's network is in the way
 	pathTrying    = "trying"    // relayed a moment ago: a direct link is still being looked for
+	pathRelay     = "relay"     // v2: no direct path to the member, the call goes through a relay
 )
 
 // pathOrder ranks the reasons for a call's summary, the one that matters most first: what the
 // user chose explains every link, then what the user can act on, then what passes by itself.
-var pathOrder = []string{pathAnonymous, pathProxy, pathSettings, pathCarrier, pathRouter, pathChecking, pathRemote, pathTrying, pathGuard}
+var pathOrder = []string{pathAnonymous, pathProxy, pathSettings, pathCarrier, pathRouter, pathChecking, pathRemote, pathTrying, pathRelay, pathGuard}
 
 // pathTryingFor is how long a link counts as new after it was first seen going through a relay: a
 // direct attempt runs for up to 40 s (see tryDirectLater).

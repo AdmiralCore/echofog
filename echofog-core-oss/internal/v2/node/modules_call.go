@@ -68,9 +68,10 @@ func (r *Runtime) registerCall() {
 }
 
 // openCallStream opens (or reuses through the session table) a call/2 stream to a peer. Call
-// maintains one long-lived stream per peer; the runtime addresses peers by device ID.
+// maintains one long-lived stream per peer; the runtime addresses peers by device ID. The dial is
+// explicit: the call named this participant, so the country policy leaves it alone (V2-FIELD-1).
 func (r *Runtime) openCallStream(ctx context.Context, device [32]byte) (call.Peer, call.Stream, error) {
-	p, st, err := r.Open(ctx, DeviceID(device), service.Call, DialOpt{})
+	p, st, err := r.Open(ctx, DeviceID(device), service.Call, DialOpt{Explicit: true})
 	if err != nil {
 		return call.Peer{}, nil, err
 	}

@@ -406,10 +406,15 @@ func v2StepCall(t *testing.T, a, b *v2Peer) {
 	eventually(t, "the call is over on both sides", func() bool { return !inCall() })
 	require.Empty(t, a.api.GetCallRoster().CallID)
 
-	// The other side drops (the runtime stops as on a network loss) and comes back: a new call
-	// goes through, with a fresh secret and a voice frame.
+	// The other side drops (the runtime stops as on a network loss) and comes back: the keeper
+	// reconnects to the contact, and a new call goes through with a fresh secret and a voice frame.
+	bSt, err := b.api.GetAccessStatus()
+	require.NoError(t, err)
+	require.NotEmpty(t, bSt.Link)
 	b.api.stopV2()
 	require.NoError(t, b.api.startV2())
+	_, err = a.api.JoinInvite(bSt.Link) // the reconnect the keeper makes in a real network
+	require.NoError(t, err, "a reconnects to the restarted desktop")
 	b.api.v2l.Lock()
 	bc, brt = b.api.v2s.calls, b.api.v2s.rt
 	b.api.v2l.Unlock()

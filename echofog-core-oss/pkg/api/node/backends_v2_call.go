@@ -22,6 +22,8 @@ type v2Calls interface {
 	Join(callID, coordinator string, uploadKbps int, backdrop string) (string, error)
 	Leave() error
 	NetDrops() (out, in uint64)
+	Path() app.CallPath
+	Relays() []app.CallRelay
 }
 
 var _ v2Calls = (*app.Calls)(nil)
@@ -158,6 +160,45 @@ func (b *v2CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
 	out := []dto.CallMediaSlotDTO{}
 	for _, ev := range b.cm().MediaSlots() {
 		out = append(out, slotDTO(ev))
+	}
+	return out
+}
+
+func (b *v2CallBackend) GetCallPath() CallPath {
+	p := CallPath{Members: []CallPathMember{}}
+	f := b.calls.Path()
+	p.InCall, p.Route, p.SendKbps, p.PresetKbps = f.InCall, f.Route, f.SendKbps, f.PresetKbps
+	if !f.InCall {
+		return p
+	}
+	reason := pathRelay
+	switch {
+	case f.Proxy:
+		reason = pathProxy
+	case f.Route == "relay":
+		reason = pathSettings
+	}
+	for _, m := range f.Members {
+		cm := CallPathMember{Peer: m.Peer.String(), Link: m.Link}
+		if m.Link == "relay" {
+			cm.Reason = reason
+			p.Relayed++
+		}
+		p.Members = append(p.Members, cm)
+	}
+	if p.Relayed > 0 {
+		p.Reason = reason
+		p.Hurts = pathHurts(0, p.SendKbps, p.PresetKbps)
+	}
+	return p
+}
+
+// GetCallRelays lists the relays a call can go through: the connected relay sessions. A v2 call is
+// relayed by the sessions themselves, so these are the candidates, not a v1 relay market.
+func (b *v2CallBackend) GetCallRelays() []CallRelay {
+	out := []CallRelay{}
+	for _, r := range b.calls.Relays() {
+		out = append(out, CallRelay{PeerID: r.Peer.String(), Connected: r.Connected})
 	}
 	return out
 }

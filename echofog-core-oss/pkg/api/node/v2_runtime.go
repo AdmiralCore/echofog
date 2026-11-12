@@ -21,6 +21,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -712,6 +713,11 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	// The user's country choice outranks GeoIP. "none" leaves the policy on the unknown row.
 	rt.SetCountry(set.Country)
+	// network.call_route applies to v2 sessions too: media goes direct, through a relay, or as
+	// the setting says (a proxy still forces a relay when the runtime starts).
+	if r, err := route.Parse(n.node.Cfg.Network.CallRoute); err == nil {
+		rt.SetCallRoute(r)
+	}
 	ref.set(rt)
 	s.rt = rt
 
