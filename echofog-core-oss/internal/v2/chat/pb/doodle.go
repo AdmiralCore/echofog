@@ -9,8 +9,9 @@ import (
 )
 
 // This file is the Go side of docs/protocol/v2/doodles.md: the optional drawing a chat message
-// carries in PersonalMessageProto.metadata under the "doodle" key. The proto itself is unchanged:
-// metadata is an ordinary string, and a client that does not know the key shows the text.
+// carries in convlog.MsgBody.metadata under the "doodle" key (a MSG event in
+// PersonalMessageProto.conv_event). The proto itself is unchanged: metadata is an ordinary string,
+// and a client that does not know the key shows the text.
 
 const (
 	// DoodleVersion is the only format version this code understands.
