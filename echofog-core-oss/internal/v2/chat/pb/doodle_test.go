@@ -1,6 +1,7 @@
 package chatpb
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -36,6 +37,50 @@ func doodleMeta(t *testing.T, d *Doodle) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// encodeRawPoints writes the points exactly as the decoder reads them, without the encoder's
+// int sizes: a test can then name a value no 32-bit int can hold.
+func encodeRawPoints(groups ...[4]int64) string {
+	var buf []byte
+	for _, g := range groups {
+		for _, v := range g {
+			buf = appendVarint(buf, zigzag(v))
+		}
+	}
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func TestDoodleDecoderChecksRangesBeforeNarrowing(t *testing.T) {
+	// A delta of 2^32+5 is a legal varint and far outside the grid. A decoder that narrows it to
+	// int before the range check sees 5 on a 32-bit build and accepts the point; amd64 refuses it.
+	// Both builds must refuse (README 4: linux/386 and linux/arm are built and run).
+	over := int64(1)<<32 + 5
+	cases := []struct {
+		name string
+		p    string
+	}{
+		{"delta x past the 32-bit boundary", encodeRawPoints([4]int64{0, 0, 0, 128}, [4]int64{0, over, 0, 0})},
+		{"absolute x past the 32-bit boundary", encodeRawPoints([4]int64{0, over, 0, 128})},
+		{"absolute y past the 32-bit boundary", encodeRawPoints([4]int64{0, 0, over, 128})},
+		{"delta pressure past the 32-bit boundary", encodeRawPoints([4]int64{0, 1, 1, 128}, [4]int64{0, 0, 0, over})},
+		{"x just outside the grid", encodeRawPoints([4]int64{0, DoodleGridW, 0, 128})},
+		{"y just outside the grid", encodeRawPoints([4]int64{0, 0, DoodleGridH, 128})},
+		{"x negative", encodeRawPoints([4]int64{0, -1, 0, 128})},
+		{"time past the limit", encodeRawPoints([4]int64{DoodleMaxTime + 1, 0, 0, 128})},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := DecodeDoodlePoints(c.p); err == nil {
+				t.Fatalf("accepted %s: %q", c.name, c.p)
+			}
+		})
+	}
+	// the far corner of the grid is still inside it
+	ok := encodeRawPoints([4]int64{0, 0, 0, 128}, [4]int64{0, DoodleGridW - 1, DoodleGridH - 1, 127})
+	if _, err := DecodeDoodlePoints(ok); err != nil {
+		t.Fatalf("rejected the far corner of the grid: %v", err)
+	}
 }
 
 func TestDoodlePointsRoundTrip(t *testing.T) {
