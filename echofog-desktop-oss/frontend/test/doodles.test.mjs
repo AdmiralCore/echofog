@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   encodePoints, decodePoints, encodeDoodle, parseDoodle,
+  newDraft, beginStroke, extendStroke, endStroke,
   GRID_W, GRID_H, MAX_META, MAX_LAYERS, MAX_STROKES, MAX_STROKE_POINTS,
 } from '../src/lib/doodles.js';
 import {
@@ -66,6 +67,40 @@ test('layers are ordered the same on two independent reads', () => {
   assert.deepEqual(two, one);
   assert.equal(doodleNextLayer(doodleLayers(made, root)), 3);
   assert.equal(doodleNextLayer(Array.from({ length: MAX_LAYERS }, (_, i) => ({ layer: i }))), 0);
+});
+
+test('a real canvas sequence keeps the stroke starts and plays them in order', () => {
+  // the pointer sequence of one drawing: two strokes, the second after a pause. These are the
+  // same calls Doodle.svelte makes on pointerdown/move/up, in wall-clock order.
+  const draft = newDraft(5000);
+  beginStroke(draft, { at: 5000, x: 40, y: 60, color: 2 });
+  extendStroke(draft, { at: 5120, x: 140, y: 160 });
+  extendStroke(draft, { at: 5300, x: 240, y: 260 });
+  endStroke(draft);
+  beginStroke(draft, { at: 5900, x: 300, y: 320, color: 6 });
+  extendStroke(draft, { at: 6040, x: 500, y: 420 });
+  endStroke(draft);
+
+  assert.deepEqual(draft.strokes.map((s) => s.t), [0, 900], 't is the start of the stroke, from the start of the drawing');
+  assert.deepEqual(draft.strokes.map((s) => s.points.map((p) => p.t)), [[0, 120, 300], [900, 1040]]);
+
+  const id = 'a'.repeat(32);
+  const meta = encodeDoodle({ layer: 0, strokes: draft.strokes });
+  const read = () => doodleLayers([{ id, meta }], id)[0].doodle.strokes;
+  const first = read();
+  const second = read(); // a second client reading the same message
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.map((s) => s.t), [0, 900]);
+  assert.deepEqual(first.map((s) => s.points.map((p) => p.t - s.t)), [[0, 120, 300], [0, 140]]);
+
+  // the picture grows in the order it was drawn: the second stroke does not start early
+  const layers = doodleLayers([{ id, meta }], id);
+  const at = (ms) => doodleFrame(layers, ms)[0].strokes.map((s) => s.visible);
+  assert.deepEqual(at(50), [1, 0]);
+  assert.deepEqual(at(600), [3, 0]);
+  assert.deepEqual(at(950), [3, 1]);
+  assert.deepEqual(at(1100), [3, 2]);
+  assert.deepEqual(at(5000), [3, 2]);
 });
 
 test('playback is deterministic and respects the layer pauses', () => {

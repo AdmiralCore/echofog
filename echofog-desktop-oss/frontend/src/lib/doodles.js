@@ -178,3 +178,30 @@ export function encodeDoodle({ base = '', layer = 0, strokes = [] } = {}) {
   if (!normalizeLayer(doodle, meta.length)) throw new Error('doodle: over a limit');
   return meta;
 }
+
+// The recording helpers used by Doodle.svelte. Stubs while the behaviour is being fixed.
+export function newDraft(at = 0, strokes = []) {
+  return { startedAt: at, strokes: [...strokes], live: null };
+}
+
+export function beginStroke(draft, { at, x, y, tool = 'pen', color = 2, width = 6 }) {
+  draft.live = { t: 0, w: width, c: color, tool, points: [{ t: 0, x, y, p: 128 }], startedAt: at };
+  return draft.live;
+}
+
+export function extendStroke(draft, { at, x, y }) {
+  const s = draft && draft.live;
+  if (!s) return null;
+  s.points.push({ t: Math.max(0, Math.round(at - s.startedAt)), x, y, p: 128 });
+  return s;
+}
+
+export function endStroke(draft) {
+  const s = draft && draft.live;
+  draft.live = null;
+  if (!s) return null;
+  const stroke = { t: s.points[0].t, w: s.w, c: s.c, tool: s.tool, points: s.points };
+  draft.strokes.push(stroke);
+  return stroke;
+}
+
