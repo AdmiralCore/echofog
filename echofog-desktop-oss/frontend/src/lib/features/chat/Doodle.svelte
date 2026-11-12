@@ -2,7 +2,7 @@
   import { createEventDispatcher, afterUpdate, onDestroy } from 'svelte';
   import { t } from '../../i18n/index.js';
   import { GRID_W, GRID_H, PALETTE, MAX_STROKES, MAX_STROKE_POINTS } from '../../doodles.js';
-  import { newDraft, beginStroke, extendStroke, endStroke } from '../../doodles.js';
+  import { newDraft, beginStroke, extendStroke, endStroke, doodleEditFrames } from '../../doodles.js';
   import { doodleTimeline, doodleFrame, reducedMotionPreferred } from '../../stores/feed.js';
 
   /**
@@ -14,6 +14,11 @@
   export let autoplay = true; // the caller turns this off for "reduce motion"
   export let width = 360;
   export let strokes = []; // editable: the strokes already made
+  // the editor of an edit: the original's id, the layer being drawn and the lower layers of the
+  // chain (all of them, not just the original), painted under the new stroke
+  export let base = '';
+  export let layer = 0;
+  export let below = [];
 
   const dispatch = createEventDispatcher();
   let canvas;
@@ -78,7 +83,15 @@
     }
     const items = strokes.map((s) => ({ stroke: s, visible: s.points.length }));
     if (draft && draft.live) items.push({ stroke: draft.live, visible: draft.live.points.length });
-    paint(ctx, items);
+    // Every layer is painted on its own canvas and then composited: an eraser cuts its own layer
+    // only, and the lower layers stay visible through the hole (spec §3).
+    for (const frame of doodleEditFrames(below, layer, items.map((it) => it.stroke))) {
+      const off = document.createElement('canvas');
+      off.width = GRID_W;
+      off.height = GRID_H;
+      paint(off.getContext('2d'), frame.strokes);
+      ctx.drawImage(off, 0, 0);
+    }
   }
 
   afterUpdate(draw);

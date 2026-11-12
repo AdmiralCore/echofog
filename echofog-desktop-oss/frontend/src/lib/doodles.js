@@ -241,8 +241,24 @@ export function endStroke(draft) {
 }
 
 // Stub while the editor's lower layers are being implemented.
-export function doodleEditFrames() {
-  return [];
+export function doodleEditFrames(below, layer, strokes) {
+  const out = [];
+  for (const l of below || []) {
+    const d = l && l.doodle;
+    if (!d || typeof d.layer !== 'number' || d.layer >= layer) continue;
+    out.push({
+      id: l.id,
+      layer: d.layer,
+      strokes: (d.strokes || []).map((s) => ({ stroke: s, visible: (s.points || []).length })),
+    });
+  }
+  out.sort((a, b) => a.layer - b.layer || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  out.push({
+    id: '',
+    layer,
+    strokes: (strokes || []).map((s) => ({ stroke: s, visible: (s.points || []).length })),
+  });
+  return out;
 }
 
 

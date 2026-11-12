@@ -108,7 +108,7 @@
           {/if}
         </div>
         {#if doodleOpen}
-          <Doodle width={320} base={rootId} layer={nextLayer} on:send={sendLayer} on:close={() => { doodleOpen = false; doodleError = ''; }} />
+          <Doodle width={320} base={rootId} layer={nextLayer} below={chain} on:send={sendLayer} on:close={() => { doodleOpen = false; doodleError = ''; }} />
         {/if}
         {#if doodleError}<p class="small doodle-err">{doodleError}</p>{/if}
       </div>
