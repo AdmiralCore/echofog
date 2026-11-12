@@ -266,6 +266,21 @@ func TestJoinGuardPerDeviceLimit(t *testing.T) {
 	}
 }
 
+// A member that is not admitted retries its join every second; each attempt carries a new salt,
+// and a pair is remembered for two windows (120 s). The default per-device bound must hold that
+// whole run, or a member locked out for a minute would stay out for another one.
+func TestJoinGuardHoldsEveryRejoinAttemptOfTwoWindows(t *testing.T) {
+	c := newGuardClock()
+	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
+	dev := [32]byte{5}
+	for i := 0; i < 120; i++ {
+		if err := g.Admit(context.Background(), "room", dev, saltJoin(t, i), c.Now().UnixMilli()); err != nil {
+			t.Fatalf("rejoin attempt %d of a device that keeps trying: %v", i, err)
+		}
+		c.Advance(time.Second)
+	}
+}
+
 func TestDedupeEvictsOldestNotEverything(t *testing.T) {
 	signer := testSigner(t, 40)
 	s := newCallService(t, Config{Origin: signer.Public(), Sign: signFn(signer)})
