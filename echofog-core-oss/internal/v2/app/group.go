@@ -946,6 +946,25 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 // "quick", the default role, no limit, no approval and a day or more left. It makes nothing. An
 // invitation of somebody else, or one made with other terms, is not this link.
 func (a *App) GroupQuickLink(id string) (string, bool, error) {
+	b, cv, c, r, err := a.grp(id)
+	if err != nil {
+		return "", false, err
+	}
+	self := cv.Log().Self()
+	now := a.cfg.Clock.Now().Unix()
+	for _, i := range cv.Log().Invites(c) {
+		if i.Label != QuickInviteLabel || i.Issuer != self || i.Spent() || i.Role != "" || i.Uses != 0 || i.Approval {
+			continue
+		}
+		if i.Exp-now < int64(QuickInviteRenew/time.Second) {
+			continue
+		}
+		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval)
+		if err != nil {
+			return "", false, err
+		}
+		return link, true, nil
+	}
 	return "", false, nil
 }
 

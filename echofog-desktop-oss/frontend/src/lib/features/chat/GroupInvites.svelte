@@ -23,7 +23,7 @@
   const DEBOUNCE_MS = 350; // a burst of log events is one read of the list
   const QUICK = 'quick'; // the note of the quick invitation (the app marks it so)
   const RENEW_BEFORE = 24 * 60 * 60; // the next quick link takes over a day before the end
-  const MAX_ACTIVE = 20; // the app refuses the 21st: the panel says so before asking
+  const MAX_ACTIVE = 20; // the app refuses the 21st: one number for the panel and the refusal
   let quick = '';
   let list = null; // null: the group takes no managed invitations (an open one, an older core)
   let error = '';
@@ -94,7 +94,7 @@
   async function ensureQuick() {
     if (ensuring) return;
     if (atCap) {
-      error = $t('chats.inv.full');
+      error = capText;
       return;
     }
     ensuring = true;
@@ -130,6 +130,7 @@
   $: dups = duplicates(list);
   $: activeMine = (list || []).filter((i) => i.mine && i.state === 'active').length;
   $: atCap = activeMine >= MAX_ACTIVE;
+  $: capText = $t('chats.inv.full', { n: MAX_ACTIVE });
 
   // the log takes one event per revocation, so fifty duplicates go one after another in the
   // background: the screen stays alive, and the list is read once when they are gone
@@ -171,7 +172,7 @@
   }
   async function sendInvites() {
     if (atCap) {
-      error = $t('chats.inv.full');
+      error = capText;
       return;
     }
     inviting = { ...inviting, busy: true };
@@ -194,7 +195,7 @@
   }
   async function create() {
     if (atCap) {
-      error = $t('chats.inv.full');
+      error = capText;
       return;
     }
     busy = true;
@@ -251,7 +252,7 @@
       {/if}
     </div>
     {#if atCap && conv.can.invite && !making}
-      <p class="small faint">{$t('chats.inv.full')}</p>
+      <p class="small faint">{capText}</p>
     {/if}
     {#if conv.can.invite && !quick && !making && !atCap}
       <button class="link-btn small" on:click={ensureQuick}>{$t('chats.inv.quickMake')}</button>

@@ -219,6 +219,12 @@ func (f *fakeMsg) GroupInvites(id string) ([]app.GroupInvite, error) {
 		{Nonce: "d", Issuer: nodeBob, Exp: time.Now().Add(time.Hour).Unix(), Uses: 1, Used: 1},
 	}, f.fail
 }
+func (f *fakeMsg) GroupQuickLink(id string) (string, bool, error) {
+	if f.fail != nil {
+		return "", false, f.fail
+	}
+	return "echofog-group:2:xyz", true, nil
+}
 func (f *fakeMsg) InspectGroupInvite(link string) (app.InvitePreview, error) {
 	if f.fail != nil {
 		return app.InvitePreview{}, f.fail

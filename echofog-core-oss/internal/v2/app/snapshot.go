@@ -145,6 +145,13 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 		return ErrGroupClosed // its invitations are closed with it
 	}
 	inv, err := a.GroupInviteCreate(ctx, id, InviteSpec{TTL: snapInviteTTL, Uses: snapInviteUses, Label: "snapshot"})
+	if errors.Is(err, ErrTooManyInvites) {
+		// the ceiling is the panel's, not the group file's: the quick link the group already has
+		// lets the newcomer in as well, and no new invitation is made
+		if link, ok, qerr := a.GroupQuickLink(id); qerr == nil && ok {
+			inv, err = GroupInvite{Link: link}, nil
+		}
+	}
 	if err != nil {
 		return err
 	}
