@@ -1,9 +1,12 @@
 package node
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,12 +46,28 @@ func TestKeeperRedialsWhenTheTableHoldsOnlyDeadSessions(t *testing.T) {
 	})
 	before := keeperAttempts(a.api)
 
+	b.api.v2l.Lock()
+	bDevice := v2node.DeviceID(b.api.v2s.rt.Self().DeviceID)
+	b.api.v2l.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, sess, err := rt.Session(ctx, bDevice, v2node.DialOpt{})
+	require.NoError(t, err)
 	b.api.StopNode()
+	// Close the side we hold: the table keeps it until the sweep, which is exactly the state the
+	// keeper has to see through.
+	require.NoError(t, sess.Close())
 
 	deadtabled := false
+	last := ""
 	require.Eventually(t, func() bool {
 		st := rt.Status()
 		live := rt.LiveCount()
+		state := fmt.Sprintf("live=%d table=%d", live, len(st.Sessions))
+		if state != last {
+			t.Log(state)
+			last = state
+		}
 		if live == 0 && len(st.Sessions) > 0 {
 			deadtabled = true
 			return true

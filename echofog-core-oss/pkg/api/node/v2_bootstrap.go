@@ -214,7 +214,9 @@ func (s *v2Stack) applyBootstrapList(raw []byte) {
 	}
 }
 
-// runBootstrapEntries dials the entries once in the background, without logging their lines.
+// runBootstrapEntries dials the entries once through the connection keeper: the keeper owns the
+// one run at a time and the backoff, so adding an entry cannot start a second bootstrap beside it.
+// Nothing is logged for a run that changed no state.
 func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 	n.v2l.Lock()
 	s := n.v2s
@@ -226,13 +228,14 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s.keep != nil {
+		s.keep.dialNow(ctx)
+		return
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		rep := bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(n.Logger).Run(ctx)
-		if n.Logger != nil {
-			n.Logger.Info("v2 bootstrap finished", "entries", len(entries), "joined", rep.Joined, "failed", rep.Failed)
-		}
+		_ = bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(n.Logger).Run(ctx)
 	}()
 }
 

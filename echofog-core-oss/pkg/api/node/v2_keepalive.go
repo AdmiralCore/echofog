@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -85,33 +86,91 @@ type v2Iface struct {
 	Addrs []net.IP
 }
 
-func (v2Interfaces) Snapshot() (string, bool) {
-	ifs, err := net.Interfaces()
-	if err != nil {
-		return "", false
+// v2RouteProbeAddr is the destination of the route probe. A UDP connect only asks the routing
+// table for a source address; no packet is sent, so an outage spends no traffic.
+const v2RouteProbeAddr = "1.1.1.1:53"
+
+func (v v2Interfaces) Snapshot() (string, bool) {
+	provider, ok := v.provider()
+	if !ok {
+		return "no-route", false
 	}
-	var b strings.Builder
-	up := false
+	ifs, err := v.interfaces()
+	if err != nil {
+		return "route|" + provider.String(), true
+	}
 	for _, in := range ifs {
-		if in.Flags&net.FlagLoopback != 0 {
+		if in.Flags&net.FlagUp == 0 || in.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, _ := in.Addrs()
-		fmt.Fprintf(&b, "%d|%s|%d|%d|", in.Index, in.Name, in.MTU, in.Flags)
-		for _, a := range addrs {
-			fmt.Fprintf(&b, "%s,", a.String())
-			ip, _, err := net.ParseCIDR(a.String())
-			if err != nil || in.Flags&net.FlagUp == 0 {
-				continue
+		for _, a := range in.Addrs {
+			if a.Equal(provider) {
+				return v2IfaceFingerprint(in), true
 			}
-			if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			up = true
 		}
-		b.WriteString(";")
 	}
-	return b.String(), up
+	// The route exists but the owning interface is not listed (a platform detail): the provider
+	// address still changes when the uplink changes.
+	return "route|" + provider.String(), true
+}
+
+// provider returns the local address the default route sends from. A UDP connect never leaves the
+// host and fails with "network is unreachable" when there is no route: exactly the uplink signal.
+func (v v2Interfaces) provider() (net.IP, bool) {
+	dial := v.dial
+	if dial == nil {
+		dial = net.Dial
+	}
+	conn, err := dial("udp", v2RouteProbeAddr)
+	if err != nil {
+		return nil, false
+	}
+	defer conn.Close()
+	addr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || addr.IP == nil || addr.IP.IsUnspecified() {
+		return nil, false
+	}
+	return addr.IP, true
+}
+
+// interfaces reads the operating system interfaces when no list is injected.
+func (v v2Interfaces) interfaces() ([]v2Iface, error) {
+	if v.list != nil {
+		return v.list()
+	}
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]v2Iface, 0, len(ifs))
+	for _, in := range ifs {
+		addrs, _ := in.Addrs()
+		ips := make([]net.IP, 0, len(addrs))
+		for _, a := range addrs {
+			if ip, _, err := net.ParseCIDR(a.String()); err == nil {
+				ips = append(ips, ip)
+			}
+		}
+		out = append(out, v2Iface{Index: in.Index, Name: in.Name, MTU: in.MTU, Flags: in.Flags, Addrs: ips})
+	}
+	return out, nil
+}
+
+// v2IfaceFingerprint names one interface and its addresses. Addresses are sorted, so the order the
+// operating system returns them in is not a network change.
+func v2IfaceFingerprint(in v2Iface) string {
+	addrs := make([]string, 0, len(in.Addrs))
+	for _, a := range in.Addrs {
+		addrs = append(addrs, a.String())
+	}
+	sort.Strings(addrs)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|%s|%d|%d|", in.Index, in.Name, in.MTU, in.Flags)
+	for _, a := range addrs {
+		b.WriteString(a)
+		b.WriteString(",")
+	}
+	return b.String()
 }
 
 // v2KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
@@ -317,11 +376,10 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 	k.mu.Unlock()
 
 	// A new uplink says nothing about the old paths: migrate the live sessions before the keeper
-	// decides whether it has to dial.
-	if changed && k.cfg.networkChanged != nil {
-		if err := k.cfg.networkChanged(ctx); err != nil && k.cfg.log != nil {
-			k.cfg.log.Debug("v2 link: the network change left a path unmoved", "class", v2node.DialFailureClass(err))
-		}
+	// decides whether it has to dial. A migration is bounded: a carrier dial that hangs must not
+	// keep the watcher or Stop waiting.
+	if changed && up && k.cfg.networkChanged != nil {
+		k.migrate(ctx)
 	}
 
 	k.mu.Lock()
@@ -364,6 +422,7 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 }
 
 func (k *v2Keeper) beginDial(ctx context.Context) {
+	k.noteAttempt()
 	if k.cfg.syncDial {
 		k.dial(ctx)
 		return
@@ -375,9 +434,60 @@ func (k *v2Keeper) beginDial(ctx context.Context) {
 	}()
 }
 
+// migrate runs one NetworkChanged under the migrate timeout. The call is made on its own goroutine
+// and abandoned after the deadline, so a carrier dial that ignores the context cannot delay Stop;
+// the runtime's NetworkChanged returns on the context as a rule, the timeout is the safety net.
+func (k *v2Keeper) migrate(ctx context.Context) {
+	mctx, cancel := context.WithTimeout(ctx, k.cfg.migrateTimeout())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- k.cfg.networkChanged(mctx) }()
+	select {
+	case err := <-done:
+		if err != nil && k.cfg.log != nil {
+			k.cfg.log.Debug("v2 link: the network change left a path unmoved", "class", v2node.DialFailureClass(err))
+		}
+	case <-mctx.Done():
+		if k.cfg.log != nil {
+			k.cfg.log.Debug("v2 link: the network change did not finish", "class", v2node.FailTimeout)
+		}
+	}
+}
+
+// noteAttempt records the start of a dial run and drops the attempts older than a minute: the
+// offline budget of the feedback is then visible to tests and to an operator.
+func (k *v2Keeper) noteAttempt() {
+	now := k.cfg.nowTime()
+	cutoff := now.Add(-time.Minute)
+	k.mu.Lock()
+	kept := k.attempts[:0]
+	for _, at := range k.attempts {
+		if !at.Before(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	k.attempts = append(kept, now)
+	k.mu.Unlock()
+}
+
 // dialNow runs one dial at once unless another run is in flight: the entry added by the user is
-// dialed by the same keeper, never by a second bootstrap run.
-func (k *v2Keeper) dialNow(_ context.Context) {}
+// dialed by the same keeper, never by a second bootstrap run beside it.
+func (k *v2Keeper) dialNow(ctx context.Context) {
+	if k == nil || k.cfg.probe == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	k.mu.Lock()
+	if k.running {
+		k.mu.Unlock()
+		return
+	}
+	k.running = true
+	k.mu.Unlock()
+	k.beginDial(ctx)
+}
 
 // dial runs one attempt: the cards/DHT candidates first, the bootstrap entries second. It never
 // runs twice at a time: the running flag is set by step before this call.
@@ -473,7 +583,7 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 		log:         log,
 		now:         s.rt.Clock().Now,
 		probe:       v2Interfaces{},
-		sessions:    func() int { return len(s.rt.Status().Sessions) },
+		sessions:    s.rt.LiveCount,
 		background:  s.rt.Background,
 		dialCards:   s.dialCards,
 		dialEntries: s.dialEntries,
@@ -484,15 +594,32 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 	s.keep.start(ctx)
 }
 
-// dialCards dials the cards of the peer store, most recently reached first, and stops at the
-// first session: those peers are already known, so this is the cheapest way back.
+// dialCards dials the peers the node already knows: the card book and the DHT routing table first,
+// then the pex candidates, and stops at the first session. Those peers are already known, so this
+// is the cheapest way back.
 func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
-	if s.rt == nil || s.rt.Peers() == nil {
+	if s.rt == nil {
 		return 0, ""
 	}
-	cands := s.rt.Peers().DialCandidates(v2KeeperCandidates, s.rt.Clock().Now())
+	cands := s.rt.RedialCandidates(v2KeeperCandidates)
+	if peers := s.rt.Peers(); peers != nil {
+		seen := make(map[[32]byte]bool, len(cands))
+		for _, c := range cands {
+			seen[c.DeviceID] = true
+		}
+		for _, c := range peers.DialCandidates(v2KeeperCandidates, s.rt.Clock().Now()) {
+			if c == nil || seen[c.DeviceID] || len(cands) >= v2KeeperCandidates {
+				continue
+			}
+			seen[c.DeviceID] = true
+			cands = append(cands, c)
+		}
+	}
 	class := ""
 	for _, c := range cands {
+		if c == nil {
+			continue
+		}
 		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
 		_, _, err := s.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c})
 		cancel()
@@ -521,6 +648,13 @@ func (h *keeperHost) note(err error) {
 	if class == "" {
 		return
 	}
+	h.noteClass(class)
+}
+
+func (h *keeperHost) noteClass(class string) {
+	if class == "" {
+		return
+	}
 	h.mu.Lock()
 	h.class = class
 	h.mu.Unlock()
@@ -540,8 +674,24 @@ func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget
 
 // dialCandidateCards follows the cards a bare bootstrap address answered with: such a card is a
 // lead, not a verified peer, so it is dialed through the ordinary session path that checks it.
-func dialCandidateCards(_ context.Context, _ bootstrap.Host, _ []bootstrap.Candidate) (int, string) {
-	return 0, ""
+func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap.Candidate) (int, string) {
+	if h == nil {
+		return 0, ""
+	}
+	class := ""
+	for _, cand := range cands {
+		if cand.Card == nil {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
+		_, _, err := h.Session(dctx, v2node.DeviceID(cand.Card.DeviceID), v2node.DialOpt{Card: cand.Card})
+		cancel()
+		if err == nil {
+			return 1, ""
+		}
+		class = v2node.DialFailureClass(err)
+	}
+	return 0, class
 }
 
 // dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
@@ -556,8 +706,18 @@ func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
 	}
 	h := &keeperHost{rt: s.rt}
 	rep := bootstrap.New(h, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+	joined := rep.Joined
+	if joined == 0 && len(rep.Candidates) > 0 {
+		// A bare address answers with a card, not with a verified session: dial that card now,
+		// otherwise the keeper would repeat the same address forever.
+		n, c := dialCandidateCards(ctx, h, rep.Candidates)
+		joined += n
+		if c != "" {
+			h.noteClass(c)
+		}
+	}
 	h.mu.Lock()
 	class := h.class
 	h.mu.Unlock()
-	return rep.Joined, class
+	return joined, class
 }
