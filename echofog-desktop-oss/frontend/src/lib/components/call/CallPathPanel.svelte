@@ -24,7 +24,9 @@
     const dispatch = createEventDispatcher();
     let relays = null;
     let busy = ''; // '' | 'switch' | <relay peer id> | 'add'
-    let v2 = false;
+    // 1 or 2 once the core has answered; null while unknown, so the v1-only calls stay shut
+    let proto = null;
+    $: v1 = proto === 1;
     let error = '';
     let link = '';
     let linkError = '';
@@ -87,13 +89,13 @@
     }
 
     onMount(async () => {
-        v2 = (await protocolRunning()) === 2;
-        if (!v2 && path.reason !== 'anonymous') loadRelays();
+        proto = (await protocolRunning()) || null;
+        if (proto === 1 && path.reason !== 'anonymous') loadRelays();
     });
 </script>
 
 <div class="path">
-{#if v2}
+{#if !v1}
     <div class="head">
         <span class="ic"><Icon name="relay" size={16} /></span>
         <div class="grow">

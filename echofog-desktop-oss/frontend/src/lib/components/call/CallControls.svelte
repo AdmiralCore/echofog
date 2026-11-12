@@ -12,7 +12,10 @@
     export let compact = false;
 
     let menu = ''; // '' | 'audio' | 'camera' | 'quality'
-    let v2 = false;
+    // 1 or 2 once the core has answered; null while unknown, so the v1-only action stays shut
+    let proto = null;
+    let v1 = false;
+    let protoTimer = null;
     let micAnchor, camAnchor, shareAnchor;
     let measuring = false;
     let measuredKbps = 0;
@@ -43,9 +46,20 @@
         encTimer = setInterval(read, 2000);
     }
     onDestroy(() => clearInterval(encTimer));
+    $: v1 = proto === 1;
+    async function checkProtocol() {
+        proto = (await protocolRunning()) || null;
+    }
     onMount(async () => {
-        v2 = (await protocolRunning()) === 2;
+        await checkProtocol();
+        if (!proto) {
+            protoTimer = setInterval(async () => {
+                await checkProtocol(); // a refusal is retried, never remembered
+                if (proto) clearInterval(protoTimer);
+            }, 3000);
+        }
     });
+    onDestroy(() => clearInterval(protoTimer));
 
     let mode = $callState.screenMode;
     $: modeItems = [
@@ -62,7 +76,7 @@
     $: if (capture !== s.screenCapture) callService.setScreenCapture(capture);
 
     async function measure() {
-        if (v2) return;
+        if (!v1) return;
         measuring = true;
         measureError = '';
         try {
@@ -241,9 +255,9 @@
         <div class="upload">
             <div class="row">
                 <span class="grow">{#if measuring}{$t('call.measuring')}{:else if measuredKbps}{$t('call.yourUpload', { v: mbps(measuredKbps) + ' ' + $t('unit.mbps') })}{:else}{$t('call.uploadUnknown')}{/if}</span>
-                <button class="link" disabled={measuring || v2} title={v2 ? $t('call.v2Measure') : undefined} on:click={measure}>{$t('call.measure')}</button>
+                <button class="link" disabled={measuring || !v1} title={!v1 ? $t('call.v2Measure') : undefined} on:click={measure}>{$t('call.measure')}</button>
             </div>
-            {#if v2}<p class="note-text">{$t('call.v2Measure')}</p>{/if}
+            {#if !v1}<p class="note-text">{$t('call.v2Measure')}</p>{/if}
             {#if measureError}<p class="error">{measureError}</p>{/if}
             <form class="row" on:submit|preventDefault={applyManual}>
                 <input type="number" min="1" placeholder={$t('call.uploadPlaceholder')} aria-label={$t('call.uploadAria')} bind:value={manualMbps} />

@@ -13,6 +13,9 @@
   import { protocolRunning } from './call/protocol.js';
 
   let st = { mode: 'auto', active: false, connected: 0, wanted: 0, guards: [], pinned: [] };
+  // 1 or 2 once the core has answered; null while unknown, so the v1-only controls stay shut
+  let proto = null;
+  let v1 = false;
   let v2 = false;
   let error = '';
   let busy = false;
@@ -21,12 +24,19 @@
   let pinBusy = false;
   let pinError = '';
 
+  $: v1 = proto === 1;
+  $: v2 = proto === 2;
+
+  async function checkProtocol() {
+    proto = (await protocolRunning()) || null;
+  }
+
   async function load() {
     try { st = await App.GetGuardStatus(); error = ''; } catch (_) { /* node not started */ }
   }
 
   async function setMode(mode) {
-    if (busy || v2 || mode === st.mode) return;
+    if (busy || !v1 || mode === st.mode) return;
     busy = true;
     error = '';
     try {
@@ -41,7 +51,7 @@
 
   async function pin() {
     const entry = pinEntry.trim();
-    if (pinBusy || v2 || !entry) return;
+    if (pinBusy || !v1 || !entry) return;
     pinBusy = true;
     pinError = '';
     try {
@@ -56,7 +66,7 @@
   }
 
   async function unpin(p) {
-    if (pinBusy || v2) return;
+    if (pinBusy || !v1) return;
     pinBusy = true;
     pinError = '';
     try {
@@ -70,9 +80,12 @@
   }
 
   onMount(async () => {
-    v2 = (await protocolRunning()) === 2;
+    await checkProtocol();
     load();
-    timer = setInterval(load, 4000);
+    timer = setInterval(() => {
+      if (!proto) checkProtocol(); // the read is retried after a refusal, never remembered
+      load();
+    }, 4000);
   });
   onDestroy(() => clearInterval(timer));
 
@@ -93,7 +106,7 @@
   <div class="modes" role="radiogroup" aria-label={$t('guard.title')}>
     {#each MODES as m}
       <button class="mode" class:sel={st.mode === m} role="radio" aria-checked={st.mode === m}
-              disabled={busy || v2} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => setMode(m)}>
+              disabled={busy || !v1} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => setMode(m)}>
         <span class="name">{$t('guard.mode.' + m)}</span>
         <span class="small muted">{$t('guard.mode.' + m + 'Hint')}</span>
       </button>
@@ -134,16 +147,16 @@
           <li>
             <span class="dot" class:ok={st.guards.find((g) => g.peerId === p.peerId && g.connected)}></span>
             <span class="mono grow">{p.addr}</span>
-            <button class="link" disabled={pinBusy || v2} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => unpin(p)}>{$t('guard.pin.remove')}</button>
+            <button class="link" disabled={pinBusy || !v1} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => unpin(p)}>{$t('guard.pin.remove')}</button>
           </li>
         {/each}
       </ul>
     {/if}
     <div class="pin-add">
       <input type="text" bind:value={pinEntry} placeholder={$t('guard.pin.placeholder')}
-             disabled={pinBusy || v2} title={v2 ? $t('call.v2Guard') : undefined}
-             on:keydown={(e) => e.key === 'Enter' && !v2 && pin()} />
-      <button disabled={pinBusy || v2 || !pinEntry.trim()} title={v2 ? $t('call.v2Guard') : undefined} on:click={pin}>{$t('guard.pin.add')}</button>
+             disabled={pinBusy || !v1} title={v2 ? $t('call.v2Guard') : undefined}
+             on:keydown={(e) => e.key === 'Enter' && v1 && pin()} />
+      <button disabled={pinBusy || !v1 || !pinEntry.trim()} title={v2 ? $t('call.v2Guard') : undefined} on:click={pin}>{$t('guard.pin.add')}</button>
     </div>
     {#if pinError}<p class="small error">{pinError}</p>{/if}
   </div>
