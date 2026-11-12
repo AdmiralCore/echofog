@@ -489,19 +489,27 @@ compose exec -T node echofog-node v2 status --data /data --plain
 # "+ command" echo of compose(), and the write uses a private umask so the node user alone reads it.
 LINK=$(compose_quiet exec -T node echofog-node v2 link --data /data 2>/dev/null || true)
 LINK=$(printf '%s\n' "$LINK" | head -n 1)
+LINK_WRITTEN=0
 if [ -n "$LINK" ]; then
-	printf '%s\n%s\n' "$LINK" "Copy it and delete this file: rm /data/join-link.txt" |
-		compose_quiet exec -T node sh -c 'umask 077; cat > /data/join-link.txt' || LINK=''
+	if printf '%s\n%s\n' "$LINK" "Copy it and delete this file: rm /data/join-link.txt" |
+		compose_quiet exec -T node sh -c 'umask 077; cat > /data/join-link.txt'; then
+		LINK_WRITTEN=1
+	fi
 fi
-if [ -n "$LINK" ]; then
+if [ -n "$LINK" ] && [ "$LINK_WRITTEN" = 1 ]; then
 	printf '\nJoin link (also in /data/join-link.txt, readable by the node user only):\n  %s\n' "$LINK"
 	printf 'Copy it to the client, then delete the file: docker compose exec node rm /data/join-link.txt\n'
+	printf 'The link comes from: echofog-node v2 link --data /data (file mode 0600; copy it and delete the file).\n'
+elif [ -n "$LINK" ]; then
+	printf '\nJoin link:\n  %s\n' "$LINK"
+	printf 'The link was not written to /data/join-link.txt: the write into the container failed.\n'
+	printf 'Save it now; to print it again: docker compose exec node echofog-node v2 link --data /data\n'
 else
 	printf '\nNo join link: this node has no permanent public link (no cover, or hidden).\n'
-	printf 'Hand out an invitation instead: echofog-node v2 invite create --data /data --access 30d --out /data/invite.txt\n'
+	printf 'Hand out an invitation instead: docker compose exec node echofog-node v2 invite create --data /data --access 30d --out /data/invite.txt\n'
 	printf 'When the node has a cover and is running, its link appears here and in /data/join-link.txt.\n'
+	printf 'The link comes from: echofog-node v2 link --data /data (file mode 0600; copy it and delete the file).\n'
 fi
-printf 'The link comes from: echofog-node v2 link --data /data (file mode 0600; copy it and delete the file).\n'
 
 printf '\nRecovery phrase: /data/recovery-phrase.txt inside the volume, never in the log.\n'
 printf 'Copy it off the server, then delete it:\n'
