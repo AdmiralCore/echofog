@@ -82,6 +82,9 @@ type SendReq struct {
 	Text    string
 	ReplyTo string
 	Thread  string
+	// Metadata is the optional JSON block attached to the message (a drawing, see
+	// docs/protocol/v2/doodles.md). An empty value means none.
+	Metadata string
 	// Mentions are the hex node IDs the message names; MentionAll names everybody (needs the right).
 	Mentions   []string
 	MentionAll bool
@@ -534,9 +537,9 @@ func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.M
 		if m, err = a.mentionsOf(ctx, req); err != nil {
 			return convlog.Message{}, err
 		}
-		raw, id, err = cv.Log().AppendMessageMentioning(c, ref.Channel, req.Text, m, reply, thread)
+		raw, id, err = cv.Log().AppendMessageMentioningMeta(c, ref.Channel, req.Text, m, req.Metadata, reply, thread)
 	} else {
-		raw, id, err = cv.Log().AppendMessageIn(c, ref.Channel, req.Text, 0, "", reply, thread)
+		raw, id, err = cv.Log().AppendMessageIn(c, ref.Channel, req.Text, 0, req.Metadata, reply, thread)
 	}
 	if err != nil {
 		return convlog.Message{}, err

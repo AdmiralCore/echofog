@@ -19,10 +19,17 @@ type Mentions struct {
 
 // AppendMessageMentioning writes a message that names people (and, with the right, everybody).
 func (l *Log) AppendMessageMentioning(c Conv, channel, text string, m Mentions, replyTo, thread EventID) ([]byte, EventID, error) {
-	if channel != "" && (c.Kind != KindGroup || !validChannelID(channel)) || !validText(text) || len(m.Who) > MaxMentions {
+	return l.AppendMessageMentioningMeta(c, channel, text, m, "", replyTo, thread)
+}
+
+// AppendMessageMentioningMeta is AppendMessageMentioning with the optional metadata of the message
+// (a drawing, for one: docs/protocol/v2/doodles.md). An empty metadata means none.
+func (l *Log) AppendMessageMentioningMeta(c Conv, channel, text string, m Mentions, metadata string, replyTo, thread EventID) ([]byte, EventID, error) {
+	if channel != "" && (c.Kind != KindGroup || !validChannelID(channel)) || !validText(text) || len(m.Who) > MaxMentions ||
+		len(metadata) > MaxTextLen {
 		return nil, EventID{}, ErrBadBody
 	}
-	body := &MsgBody{Text: text, All: m.All}
+	body := &MsgBody{Text: text, All: m.All, Metadata: metadata}
 	for _, id := range m.Who {
 		body.Mentions = append(body.Mentions, append([]byte(nil), id[:]...))
 	}

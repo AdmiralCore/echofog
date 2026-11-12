@@ -109,7 +109,7 @@ func (f *fakeMsg) ChatSend(_ context.Context, ref app.ChatRef, req app.SendReq) 
 	if f.fail != nil {
 		return convlog.Message{}, f.fail
 	}
-	return convlog.Message{ID: eventAAA, Author: peerMe, Mine: true, Text: req.Text, Kind: "text"}, nil
+	return convlog.Message{ID: eventAAA, Author: peerMe, Mine: true, Text: req.Text, Metadata: req.Metadata, Kind: "text"}, nil
 }
 func (f *fakeMsg) ChatEdit(_ context.Context, _ app.ChatRef, id, text string) error {
 	f.note("edit:" + id + ":" + text)

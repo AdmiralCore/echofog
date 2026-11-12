@@ -6,6 +6,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -176,4 +177,28 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 	if ring != nil {
 		b.watchCalls(ring, n.callsWho)
 	}
+}
+
+// checkDoodle validates the optional drawing an outgoing message carries
+// (docs/protocol/v2/doodles.md). Metadata without a doodle block is ordinary text and passes
+// untouched. An edit (layer > 0) must name the original layer-0 message of the same chat, so a
+// client cannot bury a layer under a message that is not a drawing. The original message is never
+// changed here: a layer is a new message.
+func (b *v2MsgBackend) checkDoodle(ctx context.Context, ref ChatRef, req SendRequest) error {
+	d, ok, err := chatpb.ParseDoodleMetadata(req.Metadata)
+	if err != nil {
+		return err
+	}
+	if !ok || d.Layer == 0 {
+		return nil
+	}
+	base, err := b.app.ChatMessage(ctx, appRef(ref), d.Base)
+	if err != nil || base.Deleted {
+		return chatpb.ErrDoodleBase
+	}
+	root, ok, err := chatpb.ParseDoodleMetadata(base.Metadata)
+	if err != nil || !ok || root.Layer != 0 {
+		return chatpb.ErrDoodleBase
+	}
+	return nil
 }

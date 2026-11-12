@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/exit"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -204,6 +205,10 @@ func UserMessage(err error) string {
 		return "Сеть уже запущена"
 	case errors.Is(err, ErrNoChat), errors.Is(err, ErrNoGroup), errors.Is(err, convlog.ErrNotParticipant):
 		return "Такого чата нет" // a chat that is not there and one the user is not in read alike
+	case errors.Is(err, chatpb.ErrDoodleBase):
+		return "Исходный рисунок не найден: дорисовать можно только к нему"
+	case errors.Is(err, chatpb.ErrDoodle):
+		return "Рисунок не подходит: слишком большой или повреждён"
 	case errors.Is(err, ErrChatOff), errors.Is(err, ErrGroupOff), errors.Is(err, ErrNoVoice), errors.Is(err, ErrFilesOff), errors.Is(err, ErrVPNOff), errors.Is(err, ErrExitOff):
 		return "Эта возможность пока недоступна"
 	case errors.Is(err, ErrExitNoEntry):

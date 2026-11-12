@@ -120,7 +120,12 @@ func (b *v2MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) 
 func (b *v2MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	m, err := b.app.ChatSend(ctx, appRef(ref), app.SendReq{Text: req.Text, ReplyTo: req.ReplyTo, Thread: req.Thread})
+	// The optional drawing is checked before anything is written: a layer must point at the
+	// original, and no limit of docs/protocol/v2/doodles.md may be exceeded.
+	if err := b.checkDoodle(ctx, ref, req); err != nil {
+		return ChatMessage{}, v2Err(err)
+	}
+	m, err := b.app.ChatSend(ctx, appRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread})
 	if err != nil {
 		// the message is written and queued even when the send failed: the UI repeats the sending,
 		// it does not write the message again (the app returns it together with the error)

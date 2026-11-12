@@ -1,14 +1,17 @@
 <script>
-  import { react, preview } from '../../stores/chats.js';
+  import { react, preview, messages, send } from '../../stores/chats.js';
   import { savedIds } from '../../stores/saved.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
   import { linkify, mark, linkHost } from '../../linkify.js';
-  import { t, lang } from '../../i18n/index.js';
+  import { t, lang, tr } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
   import Avatar from '../../components/ui/Avatar.svelte';
   import FileCard from '../../components/FileCard.svelte';
   import InviteCard from './InviteCard.svelte';
+  import Doodle from './Doodle.svelte';
+  import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
+  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
 
@@ -28,6 +31,38 @@
   $: isSaved = $savedIds.has(conv.id + '/' + m.id);
   $: quoted = m.replyTo && !m.deleted ? $quoteOf(m.replyTo) : null;
   $: groupLink = !m.deleted && !m.file ? findGroupLink(m.text) : '';
+  // a drawing (docs/protocol/v2/doodles.md): the original (layer 0) shows the whole chain of
+  // layers; an edit itself is a compact line that leads back to the original
+  let doodleOpen = false;
+  let doodleError = '';
+  let doodleView;
+  $: doodle = !m.deleted && m.meta ? parseDoodle(m.meta) : null;
+  $: rootId = doodle ? (doodle.layer === 0 ? m.id : doodle.base) : '';
+  $: chain = doodle ? withCurrent(doodleLayers($messages, rootId), m, doodle) : [];
+  $: nextLayer = doodle && doodle.layer === 0 ? doodleNextLayer(chain) : 0;
+  $: canAdd = !!doodle && doodle.layer === 0 && nextLayer > 0 && (!conv.can || conv.can.send !== false);
+
+  // the open history normally holds the root; a thread panel or a half-loaded page may not
+  function withCurrent(list, msg, d) {
+    if (list.some((l) => l.id === msg.id)) return list;
+    const next = [...list, { id: msg.id, layer: d.layer, doodle: d, mine: msg.mine }];
+    next.sort((a, b) => a.layer - b.layer || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return next;
+  }
+
+  async function sendLayer(e) {
+    doodleError = '';
+    let meta;
+    try {
+      meta = encodeDoodle({ base: rootId, layer: nextLayer, strokes: e.detail.strokes });
+    } catch (_) {
+      doodleError = tr('chats.doodleTooBig');
+      return;
+    }
+    const sent = await send(tr('chats.doodleFallback'), { metadata: meta });
+    if (sent) doodleOpen = false;
+    else doodleError = tr('chats.doodleFailed');
+  }
 </script>
 
 <div class="mrow" class:mine={m.mine} class:first class:last class:grp={conv.kind === 'group'}>
@@ -57,6 +92,34 @@
     <span class="text gone-text">{$t('chats.withheld')}</span>
   {:else if m.file}
     <FileCard file={m.file} mine={m.mine} />
+  {:else if doodle}
+    {#if doodle.layer === 0}
+      {#if doodleIsRef(doodle)}
+        <p class="text doodle-ref"><Icon name="paperclip" size={13} /> {$t('chats.doodleRef')}</p>
+      {:else}
+        <div class="doodle-msg">
+        <Doodle readonly layers={chain} autoplay={autoPlayAllowed(reducedMotionPreferred(), $reduceMotionPref)} bind:this={doodleView} width={320} />
+        <div class="doodle-acts">
+          <button type="button" class="doodle-act" title={$t('chats.doodlePlay')} on:click|stopPropagation={() => doodleView?.play()}>
+            <Icon name="play" size={12} /> {$t('chats.doodlePlay')}
+          </button>
+          {#if canAdd}
+            <button type="button" class="doodle-act" title={$t('chats.doodleAdd')} on:click|stopPropagation={() => { doodleOpen = !doodleOpen; doodleError = ''; }}>
+              <Icon name="edit" size={12} /> {$t('chats.doodleAdd')}
+            </button>
+          {/if}
+        </div>
+        {#if doodleOpen}
+          <Doodle width={320} base={rootId} layer={nextLayer} below={chain} on:send={sendLayer} on:close={() => { doodleOpen = false; doodleError = ''; }} />
+        {/if}
+        {#if doodleError}<p class="small doodle-err">{doodleError}</p>{/if}
+        </div>
+      {/if}
+    {:else}
+      <button type="button" class="doodle-layer" on:click|stopPropagation={() => chat.goTo(rootId)}>
+        <Icon name="palette" size={13} /> {$t('chats.doodleLayer', { n: doodle.layer })}
+      </button>
+    {/if}
   {:else}
     <span class="text">{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} />{/if}
@@ -86,3 +149,35 @@
 </div>
 </div>
 {#if m.failed}<div class="fail-note small">{$t('chats.note.notSent')}</div>{:else if m.pending && last}<div class="fail-note small pend">{$t('chats.note.' + stateOf(m))}</div>{/if}
+
+<style>
+  .doodle-msg { max-width: 320px; }
+  .doodle-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .doodle-act {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .doodle-act:hover { color: var(--accent-fg); border-color: var(--accent); }
+  .doodle-layer {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border: 1px dashed var(--border);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .doodle-err { margin: 4px 0 0; color: var(--danger, #e5484d); }
+  .doodle-ref { display: inline-flex; align-items: center; gap: 6px; }
+</style>

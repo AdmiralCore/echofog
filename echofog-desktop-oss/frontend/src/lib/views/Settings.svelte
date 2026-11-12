@@ -20,7 +20,7 @@
   import Input from '../components/ui/Input.svelte';
   import Tabs from '../components/ui/Tabs.svelte';
   import Toggle from '../components/ui/Toggle.svelte';
-  import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
+  import { feedPref, reduceMotionPref, COMPACT_ABOVE } from '../stores/feed.js';
   import { focus } from '../stores/nav.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
@@ -55,7 +55,7 @@
   ];
   const SECTIONS = [
     { id: 'profile', g: 'profile', kw: ['settings.g.profile', 'settings.displayName', 'settings.yourKey', 'settings.signOut'] },
-    { id: 'appearance', g: 'look', kw: ['settings.appearance', 'settings.appearanceHint', 'settings.theme', 'settings.themeSystem', 'settings.themeLight', 'settings.themeDark', 'settings.feedTitle'] },
+    { id: 'appearance', g: 'look', kw: ['settings.appearance', 'settings.appearanceHint', 'settings.theme', 'settings.themeSystem', 'settings.themeLight', 'settings.themeDark', 'settings.feedTitle', 'settings.motionTitle'] },
     { id: 'language', g: 'look', kw: ['settings.language', 'settings.languageHint'] },
     { id: 'sounds', g: 'look', kw: ['settings.sounds', 'settings.soundsHint', 'settings.volume'] },
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
@@ -208,6 +208,13 @@
             </div>
             <Tabs variant="segment" label={$t('settings.feedTitle')} bind:value={$feedPref}
               items={[{ id: 'auto', label: $t('settings.feedAuto') }, { id: 'bubbles', label: $t('settings.feedBubbles') }, { id: 'compact', label: $t('settings.feedCompact') }]} />
+          </div>
+          <div class="field-row">
+            <div class="grow">
+              <h3>{$t('settings.motionTitle')}</h3>
+              <p class="small muted">{$t('settings.motionHint')}</p>
+            </div>
+            <Toggle label={$t('settings.motionTitle')} bind:checked={$reduceMotionPref} />
           </div>
         </section>
       {/if}
