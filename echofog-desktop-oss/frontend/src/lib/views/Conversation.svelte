@@ -182,6 +182,12 @@
     if (info) closeThread();
   }
 
+  // a raw "not built" from the core never reaches the chat: on v2 a call path says it in plain words
+  function callErrorText(err) {
+    const raw = String(err?.message || err || '');
+    return /not built|не собран/i.test(raw) ? $t('call.v2Soon') : errText(err, $t('chats.err.call'));
+  }
+
   async function call(video) {
     if (conv.kind === 'direct') {
       startCall({ alias: conv.name, peerId: conv.peerId, pubKey: conv.pubKey, chatId: conv.id }, video);
@@ -193,7 +199,7 @@
       if (!c || !c.callId) c = await App.StartGroupCall(conv.groupId);
       startCall({ alias: conv.name, callId: c.callId, coordinator: c.coordinator, chatId: conv.id }, video);
     } catch (err) {
-      chatError.set(errText(err, $t('chats.err.call')));
+      chatError.set(callErrorText(err));
     }
   }
   // a space's voice room: its call is joined (or started, without ringing anybody)
@@ -208,7 +214,7 @@
       const c = await App.StartRoomCall(conv.groupId, room.id);
       startCall({ alias: `${conv.name} · ${room.name}`, callId: c.callId, coordinator: c.coordinator, chatId: conv.id, room: room.id }, false);
     } catch (err) {
-      chatError.set(errText(err, $t('chats.err.call')));
+      chatError.set(callErrorText(err));
     }
   }
   $: shownChan = $activeChannel ? $channels.find((c) => c.id === $activeChannel) || null : null;

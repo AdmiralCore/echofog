@@ -18,7 +18,42 @@ import (
 // ("путь v1" — the caller is a v1-only screen; "метод скрыт" — the caller is behind a protocol
 // check and its control is disabled or hidden on v2). A method that is neither must be fixed in
 // the interface, not added here.
-var v2PendingCallsAllowed = map[string]string{}
+var v2PendingCallsAllowed = map[string]string{
+	// Calls: the control is behind a protocol check and is hidden or disabled on protocol 2.
+	"GetCallPath":           "метод скрыт: значок пути не показывается на protocol 2 (CallPathBadge)",
+	"GetCallRelays":         "метод скрыт: панель пути показывает нейтральный текст на protocol 2",
+	"SwitchCallRelay":       "метод скрыт: панель пути показывает нейтральный текст на protocol 2",
+	"AddRelay":              "путь v1: карточка релея и окно ссылок; в панели пути скрыт на protocol 2",
+	"MeasureUploadCapacity": "метод скрыт: измерение в звонках неактивно на protocol 2; раздача в Proxy — путь v1",
+	"SetGuardMode":          "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
+	"PinGuard":              "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
+	"UnpinGuard":            "метод скрыт: карточка защиты неактивна на protocol 2 (GuardCard)",
+	"RefreshExitNodes":      "метод скрыт: повторный поиск выходов не запускается на protocol 2 (loadExits)",
+	// The rest are v1 network and market screens. The v1 market in Proxy is hidden on protocol 2 by
+	// UI-POLISH-1; the v1 network cards keep their place until their v2 counterparts exist.
+	"AcceptMessageRequest":  "путь v1: запросы на переписку в v1-чатах",
+	"DismissMessageRequest": "путь v1: запросы на переписку в v1-чатах",
+	"AddBootstrapNode":      "путь v1: карточка узлов входа v1 (BootstrapCard, OpenLink)",
+	"GetBootstrapNodes":     "путь v1: карточка узлов входа v1 (BootstrapCard)",
+	"RemoveBootstrapNode":   "путь v1: карточка узлов входа v1 (BootstrapCard)",
+	"GetRelayStatus":        "путь v1: карточка релея v1 (RelayCard)",
+	"SetRelaySettings":      "путь v1: карточка релея v1 (RelayCard)",
+	"GetSharingStatus":      "путь v1: раздача выхода v1 в Proxy",
+	"StartSharing":          "путь v1: раздача выхода v1 в Proxy",
+	"StopSharing":           "путь v1: раздача выхода v1 в Proxy",
+	"CheckSites":            "путь v1: проверка сайтов через выход v1 (SiteCheck)",
+	"GetSiteLists":          "путь v1: списки сайтов выхода v1 (SiteCheck)",
+	"GetProbeDomains":       "путь v1: домены проверки выхода v1 (SiteCheck)",
+	"SetProbeDomains":       "путь v1: домены проверки выхода v1 (SiteCheck)",
+	"SetCustomSites":        "путь v1: свои сайты выхода v1 (SiteCheck)",
+	"GetExitPayment":        "путь v1: оплата выхода v1 (рынок Proxy)",
+	"PayExit":               "путь v1: оплата выхода v1 (рынок Proxy)",
+	"ProbeExitNode":         "путь v1: проба выхода v1 (рынок Proxy)",
+	"SetPayAsset":           "путь v1: оплата выхода v1 (рынок Proxy)",
+	"SetAutoPay":            "путь v1: оплата выхода v1 (рынок Proxy)",
+	"SetVPNAutoSwitch":      "путь v1: автопереключение выхода v1 (рынок Proxy)",
+	"SetExitFreePeers":      "путь v1: бесплатные собеседники выхода v1 (рынок Proxy)",
+}
 
 var appCallRe = regexp.MustCompile(`\bApp\.([A-Za-z0-9_]+)\(`)
 
@@ -27,7 +62,11 @@ var appCallRe = regexp.MustCompile(`\bApp\.([A-Za-z0-9_]+)\(`)
 // ones a v2 backend defines itself, takes every App.<Method>( call in the desktop sources and
 // fails on the remaining intersection unless the method is listed with a reason.
 func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
-	pending := v2PendingMethods(t)
+	pendingAll := v2PendingMethods(t)
+	pending := make(map[string]bool, len(pendingAll))
+	for name := range pendingAll {
+		pending[name] = true
+	}
 	implemented := v2ImplementingMethods(t)
 	for name := range implemented {
 		delete(pending, name)
@@ -37,33 +76,56 @@ func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
 	}
 
 	calls := desktopAppCalls(t)
-	var bad []string
+	var bad, stale []string
 	for name := range calls {
 		if !pending[name] {
 			continue
 		}
 		reason, ok := v2PendingCallsAllowed[name]
-		if !ok || strings.TrimSpace(reason) == "" {
+		if !ok || !allowedReason(reason) {
 			bad = append(bad, name)
 		}
 	}
+	for name, reason := range v2PendingCallsAllowed {
+		switch {
+		case !pendingAll[name]:
+			stale = append(stale, name+" (no longer pending)")
+		case len(calls[name]) == 0:
+			stale = append(stale, name+" (no call site)")
+		case !allowedReason(reason):
+			stale = append(stale, name+" (reason must start with «путь v1» or «метод скрыт»)")
+		}
+	}
 	sort.Strings(bad)
-	if len(bad) == 0 {
+	sort.Strings(stale)
+	if len(bad) == 0 && len(stale) == 0 {
 		return
 	}
 
 	var b strings.Builder
-	b.WriteString("these v2 methods answer ErrV2NotBuilt but the desktop calls them:\n")
-	for _, name := range bad {
-		b.WriteString("  " + name)
-		if sites := calls[name]; len(sites) > 0 {
-			b.WriteString(" — ")
-			b.WriteString(strings.Join(sites, ", "))
+	if len(bad) > 0 {
+		b.WriteString("these v2 methods answer ErrV2NotBuilt but the desktop calls them:\n")
+		for _, name := range bad {
+			b.WriteString("  " + name)
+			if sites := calls[name]; len(sites) > 0 {
+				b.WriteString(" — ")
+				b.WriteString(strings.Join(sites, ", "))
+			}
+			b.WriteString("\n")
 		}
-		b.WriteString("\n")
+		b.WriteString("hide or disable the control on protocol 2, or add an explicit reason to v2PendingCallsAllowed\n")
 	}
-	b.WriteString("hide or disable the control on protocol 2, or add an explicit reason to v2PendingCallsAllowed")
+	if len(stale) > 0 {
+		b.WriteString("these v2PendingCallsAllowed entries are stale and must go:\n")
+		for _, line := range stale {
+			b.WriteString("  " + line + "\n")
+		}
+	}
 	t.Fatal(b.String())
+}
+
+func allowedReason(reason string) bool {
+	return strings.HasPrefix(reason, "путь v1") || strings.HasPrefix(reason, "метод скрыт")
 }
 
 // v2PendingMethods returns the NodeApi methods answered by v2PendingBackend (by AST, not by grep).

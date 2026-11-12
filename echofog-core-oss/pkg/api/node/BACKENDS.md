@@ -402,3 +402,24 @@ DHT/relay/выхода; нет — если работает только с л�
   Копии у участников сами не исчезают (текст в диалоге изменён).
 - **Снимок `.fogzip`** несёт вложения и `group.close` как обычные события журнала; снимок закрытой группы не делается (`ErrGroupClosed`).
 - Файл в группе у держателей, не авторов (раздача с нескольких узлов), не сделан: отдаёт автор.
+
+## CALLS-DESKTOP-1 шаг 0: честный интерфейс v2
+
+Тест-сторож `backends_v2_pending_guard_test.go` собирает по AST методы `v2PendingBackend`, вычитает
+переопределения бэкендов `backends_v2_*.go`, собирает `App.<Метод>(` в `echofog-desktop-oss/frontend/src`
+(кроме `lib/dev/mock.js`) и падает на пересечении, если у метода нет явной причины в
+`v2PendingCallsAllowed`. Причина — `путь v1` (экран только для protocol 1) или `метод скрыт` (элемент за
+проверкой протокола, на v2 неактивен или скрыт). Список остатка после V2-FIELD-1:
+
+- **Звонки:** `GetCallPath` (значок пути скрыт), `GetCallRelays` и `SwitchCallRelay` (панель пути
+  показывает нейтральный текст), `MeasureUploadCapacity` в звонках (кнопка «Измерить» неактивна).
+  Настоящие и не отключаются: 1:1, группы, комнаты, ростер, слоты, стримы, качества, `SetCallBackdrop`.
+- **Сеть и защита:** `SetGuardMode`, `PinGuard`, `UnpinGuard` (карточка защиты неактивна), `RefreshExitNodes`
+  (повторный поиск выходов не запускается в `loadExits`); `GetGuardStatus` работает.
+- **Пути v1, ждут своих экранов v2:** bootstrap (`AddBootstrapNode`, `GetBootstrapNodes`,
+  `RemoveBootstrapNode`), релеи (`GetRelayStatus`, `SetRelaySettings`, `AddRelay`), запросы на переписку
+  (`AcceptMessageRequest`, `DismissMessageRequest`), рынок и раздача выходов (`GetSharingStatus`,
+  `StartSharing`, `StopSharing`, `GetExitPayment`, `PayExit`, `ProbeExitNode`, `SetPayAsset`, `SetAutoPay`,
+  `SetVPNAutoSwitch`, `SetExitFreePeers`, `CheckSites`, `GetSiteLists`, `GetProbeDomains`,
+  `SetProbeDomains`, `SetCustomSites`). Платный рынок в `Proxy.svelte` скрывает UI-POLISH-1 на protocol 2.
+

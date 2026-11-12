@@ -51,6 +51,7 @@
   let error = '';
   let notice = '';
   let copied = false;
+  let protocolForRescan = null;
   const offs = [];
   let timers = [];
 
@@ -155,7 +156,11 @@
   }
 
   async function loadExits(rescan) {
-    if (rescan) await App.RefreshExitNodes();
+    if (rescan) {
+      // protocol 2 has no exit scan yet: the list comes from saved exits, not from the v1 market
+      protocolForRescan ||= App.GetProtocol().then((st) => Number(st?.running) || 0).catch(() => 0);
+      if ((await protocolForRescan) !== 2) await App.RefreshExitNodes();
+    }
     exits = (await App.ListExitNodes()) || [];
   }
 

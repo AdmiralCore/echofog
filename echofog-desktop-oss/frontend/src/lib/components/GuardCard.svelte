@@ -10,8 +10,10 @@
   import { short } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
+  import { protocolRunning } from './call/protocol.js';
 
   let st = { mode: 'auto', active: false, connected: 0, wanted: 0, guards: [], pinned: [] };
+  let v2 = false;
   let error = '';
   let busy = false;
   let timer;
@@ -24,7 +26,7 @@
   }
 
   async function setMode(mode) {
-    if (busy || mode === st.mode) return;
+    if (busy || v2 || mode === st.mode) return;
     busy = true;
     error = '';
     try {
@@ -39,7 +41,7 @@
 
   async function pin() {
     const entry = pinEntry.trim();
-    if (pinBusy || !entry) return;
+    if (pinBusy || v2 || !entry) return;
     pinBusy = true;
     pinError = '';
     try {
@@ -54,7 +56,7 @@
   }
 
   async function unpin(p) {
-    if (pinBusy) return;
+    if (pinBusy || v2) return;
     pinBusy = true;
     pinError = '';
     try {
@@ -67,7 +69,8 @@
     }
   }
 
-  onMount(() => {
+  onMount(async () => {
+    v2 = (await protocolRunning()) === 2;
     load();
     timer = setInterval(load, 4000);
   });
@@ -85,11 +88,12 @@
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
+  {#if v2}<p class="small muted">{$t('call.v2Guard')}</p>{/if}
 
   <div class="modes" role="radiogroup" aria-label={$t('guard.title')}>
     {#each MODES as m}
       <button class="mode" class:sel={st.mode === m} role="radio" aria-checked={st.mode === m}
-              disabled={busy} on:click={() => setMode(m)}>
+              disabled={busy || v2} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => setMode(m)}>
         <span class="name">{$t('guard.mode.' + m)}</span>
         <span class="small muted">{$t('guard.mode.' + m + 'Hint')}</span>
       </button>
@@ -130,15 +134,16 @@
           <li>
             <span class="dot" class:ok={st.guards.find((g) => g.peerId === p.peerId && g.connected)}></span>
             <span class="mono grow">{p.addr}</span>
-            <button class="link" disabled={pinBusy} on:click={() => unpin(p)}>{$t('guard.pin.remove')}</button>
+            <button class="link" disabled={pinBusy || v2} title={v2 ? $t('call.v2Guard') : undefined} on:click={() => unpin(p)}>{$t('guard.pin.remove')}</button>
           </li>
         {/each}
       </ul>
     {/if}
     <div class="pin-add">
       <input type="text" bind:value={pinEntry} placeholder={$t('guard.pin.placeholder')}
-             disabled={pinBusy} on:keydown={(e) => e.key === 'Enter' && pin()} />
-      <button disabled={pinBusy || !pinEntry.trim()} on:click={pin}>{$t('guard.pin.add')}</button>
+             disabled={pinBusy || v2} title={v2 ? $t('call.v2Guard') : undefined}
+             on:keydown={(e) => e.key === 'Enter' && !v2 && pin()} />
+      <button disabled={pinBusy || v2 || !pinEntry.trim()} title={v2 ? $t('call.v2Guard') : undefined} on:click={pin}>{$t('guard.pin.add')}</button>
     </div>
     {#if pinError}<p class="small error">{pinError}</p>{/if}
   </div>
