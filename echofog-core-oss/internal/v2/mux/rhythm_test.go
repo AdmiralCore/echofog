@@ -185,17 +185,19 @@ func TestIdlePaddingPausesInLongSilence(t *testing.T) {
 		t.Fatalf("longest gap between PADDING frames is %v, want a quiet window of at least %v", pauseLen, pause/2)
 	}
 
-	// Keepalive continues inside the window: the path is quiet, not dead. The PINGs are the
-	// reason the session survives the pause.
+	// Keepalive traffic continues inside the window: the path is quiet, not dead. PINGs (and the
+	// PONGs that answer the peer's PINGs) are the reason the session survives the pause.
 	start, end := pads[pauseAt], pads[pauseAt+1]
-	pingsIn := 0
-	for _, p := range log.times(frame.TypePing) {
-		if p.After(start) && p.Before(end) {
-			pingsIn++
+	keepaliveIn := 0
+	for _, typ := range []uint64{frame.TypePing, frame.TypePong} {
+		for _, p := range log.times(typ) {
+			if p.After(start) && p.Before(end) {
+				keepaliveIn++
+			}
 		}
 	}
-	if pingsIn == 0 {
-		t.Fatalf("no PING during the %v padding pause: the path was left without a liveness check", pauseLen)
+	if keepaliveIn == 0 {
+		t.Fatalf("no PING or PONG during the %v padding pause: the path was left without a liveness check", pauseLen)
 	}
 
 	// Traffic ends the quiet window at once: a data frame brings padding back.

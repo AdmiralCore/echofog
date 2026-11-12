@@ -51,8 +51,16 @@ type Timers struct {
 	GoAwayDrain time.Duration // 15 s
 	BindTimeout time.Duration // 5 s: wait for PATH_BIND_OK (the handshake per-message wait)
 	NoPathGrace time.Duration // 60 s: a session without any path is closed after this
-	Tick        time.Duration // timer resolution, 500 ms
+	Tick        time.Duration // timer resolution, 500 ms (±20 % jitter, wire.md §7.1)
 }
+
+// Idle-padding quiet windows (wire.md §6.4, §9). A padding train every half a second for hours is
+// a machine pattern; after a minute without data the train stops for a random while and keepalive
+// PINGs, which are not periodic padding, keep the path alive (wire.md §7.1).
+const (
+	defaultIdlePadQuietAfter = 60 * time.Second
+	defaultIdlePadPause      = 90 * time.Second
+)
 
 // DefaultTimers returns the timer set with every zero value replaced by the specification
 // default (wire.md §7.1, §7.3, §8.3, §10).
@@ -236,9 +244,16 @@ type Session struct {
 	// and the instant the next padding-only frame is due.
 	idlePadGap time.Duration
 	idlePadAt  time.Time
-	closed     bool
-	closeErr   error
-	stats      SessionStats
+	// The quiet window of the padding train: while the session carries no data, padding stops
+	// for a random while, then resumes (wire.md §6.4, §9).
+	idlePadPauseUntil time.Time
+	idlePadNextPause  time.Time
+	// lastData is the last non-rhythm frame or datagram of the session: PING, PONG, GREASE and
+	// PADDING do not count, so a silent session can still take a quiet window.
+	lastData atomic.Int64
+	closed   bool
+	closeErr error
+	stats    SessionStats
 
 	accept  chan *Stream
 	dgrams  chan Datagram
@@ -258,6 +273,12 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	}
 	if cfg.DatagramQueue == 0 {
 		cfg.DatagramQueue = DefaultDatagramQueue
+	}
+	if cfg.IdlePadQuietAfter == 0 {
+		cfg.IdlePadQuietAfter = defaultIdlePadQuietAfter
+	}
+	if cfg.IdlePadPause == 0 {
+		cfg.IdlePadPause = defaultIdlePadPause
 	}
 	if cfg.LowPower {
 		cfg.MaxStandby = 0
@@ -288,6 +309,7 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	for _, f := range cfg.Features {
 		s.features[f] = true
 	}
+	s.lastData.Store(time.Now().UnixNano())
 	if cfg.Keys.Initiator() {
 		s.nextPathID = 2
 	} else {
@@ -630,6 +652,9 @@ func (s *Session) controlLoop(p *path) {
 }
 
 func (s *Session) handleControl(p *path, f frame.Frame) bool {
+	if !isRhythmFrame(f.Type) {
+		s.touchData()
+	}
 	bad := func(err error) bool {
 		p.ctrl.abuse(f.Type, err)
 		s.goAwayClose(frame.CodeProtocolViolation, err)
@@ -1047,6 +1072,7 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 		return err
 	}
 	p.touchSend()
+	s.touchData()
 	return nil
 }
 
@@ -1112,6 +1138,7 @@ func (s *Session) datagramLoop(p *path) {
 		if typ == frame.DgramPadding {
 			continue
 		}
+		s.touchData()
 		if !frame.DatagramKnown(typ) {
 			s.count(func(st *SessionStats) { st.DatagramsUnknown++ })
 			continue
@@ -1127,7 +1154,7 @@ func (s *Session) datagramLoop(p *path) {
 // ---- timers
 
 func (s *Session) tickLoop() {
-	t := time.NewTicker(s.cfg.Timers.Tick)
+	t := time.NewTimer(jitterTick(s.cfg.Timers.Tick))
 	defer t.Stop()
 	for {
 		select {
@@ -1136,7 +1163,23 @@ func (s *Session) tickLoop() {
 		case <-t.C:
 		}
 		s.tick(time.Now())
+		t.Reset(jitterTick(s.cfg.Timers.Tick))
 	}
+}
+
+// jitterTick spreads the timer resolution over ±20 % (wire.md §7.1: every periodic timer carries at
+// least that much uniform jitter). Without it every keepalive and every padding frame lands on the
+// same grid, which is a stable pattern in a long capture even when the intervals themselves are
+// drawn from a range.
+func jitterTick(d time.Duration) time.Duration {
+	if d <= 0 {
+		return time.Millisecond
+	}
+	span := int64(d / 5)
+	if span <= 0 {
+		return d
+	}
+	return d - time.Duration(span) + time.Duration(mrand.Int64N(2*span+1))
 }
 
 func (s *Session) tick(now time.Time) {
@@ -1236,6 +1279,9 @@ func (s *Session) idlePaddingDue(now time.Time) (bool, *path, int) {
 	if r := p.lastReceive(); r.After(last) {
 		last = r
 	}
+	if !s.idlePadAllowed(now) {
+		return false, nil, 0
+	}
 	if s.idlePadAt.IsZero() {
 		if d, _, ok := s.cfg.IdlePad(); ok && d > 0 {
 			s.idlePadGap = d
@@ -1264,6 +1310,62 @@ func (s *Session) idlePaddingDue(now time.Time) (bool, *path, int) {
 		n = 16384
 	}
 	return true, p, n
+}
+
+// idlePadAllowed reports whether the padding train is on the air now. After IdlePadQuietAfter with
+// no data it takes a random quiet window (uniform over half to one and a half of IdlePadPause),
+// then resumes for another quiet span. Keepalive PINGs are exempt from the counter, so a paused
+// path still proves it is alive and no path timer treats the pause as silence. A non-positive
+// setting disables the pause. Called with s.mu held.
+func (s *Session) idlePadAllowed(now time.Time) bool {
+	quietAfter, pause := s.cfg.IdlePadQuietAfter, s.cfg.IdlePadPause
+	if quietAfter <= 0 || pause <= 0 {
+		return true
+	}
+	lastData := time.Unix(0, s.lastData.Load())
+	if now.Sub(lastData) < quietAfter {
+		// Data cancels a quiet window and postpones the next one.
+		s.idlePadPauseUntil = time.Time{}
+		s.idlePadNextPause = lastData.Add(quietAfter)
+		return true
+	}
+	if !s.idlePadPauseUntil.IsZero() {
+		if now.Before(s.idlePadPauseUntil) {
+			return false
+		}
+		// The quiet window ended: pad for another quiet span before the next one.
+		s.idlePadPauseUntil = time.Time{}
+		s.idlePadNextPause = now.Add(quietAfter)
+		return true
+	}
+	if s.idlePadNextPause.IsZero() || !now.Before(s.idlePadNextPause) {
+		s.idlePadPauseUntil = now.Add(drawIdlePadPause(pause))
+		s.idlePadNextPause = time.Time{}
+		return false
+	}
+	return true
+}
+
+// drawIdlePadPause draws a quiet window from uniform(½·mean, 1½·mean).
+func drawIdlePadPause(mean time.Duration) time.Duration {
+	half := int64(mean / 2)
+	if half <= 0 {
+		return mean
+	}
+	return mean/2 + time.Duration(mrand.Int64N(half+1))
+}
+
+// touchData records traffic that is not part of the keepalive/padding rhythm.
+func (s *Session) touchData() { s.lastData.Store(time.Now().UnixNano()) }
+
+// isRhythmFrame reports frames the session emits or receives on its own schedule: they must not
+// postpone a padding quiet window, otherwise a session with keepalive can never go quiet.
+func isRhythmFrame(typ uint64) bool {
+	switch typ {
+	case frame.TypePadding, frame.TypePing, frame.TypePong, frame.TypeGrease:
+		return true
+	}
+	return false
 }
 
 // closeCarrier lets queued frames (a final GOAWAY) leave before the carrier closes, where the
