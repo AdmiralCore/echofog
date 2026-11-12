@@ -68,6 +68,12 @@ test('the panel speaks both languages about the ceiling and the duplicates', () 
       assert.ok(chats[lang][key] && chats[lang][key].length > 3, `${lang} ${key}`);
     }
   }
-  assert.match(chats.en['chats.inv.full'], /20/);
-  assert.match(chats.ru['chats.inv.full'], /20/);
+  // the ceiling is one number for the app and the panel: the text takes it, it does not spell it
+  const cap = component.match(/const MAX_ACTIVE = (\d+)/);
+  assert.ok(cap, 'the ceiling is one constant of the panel');
+  for (const lang of ['en', 'ru']) {
+    assert.match(chats[lang]['chats.inv.full'], /\{n\}/, `${lang} text takes the number`);
+    assert.doesNotMatch(chats[lang]['chats.inv.full'], /\d+ active invitations|\d+ действующих/, `${lang} text spells no number`);
+  }
+  assert.equal(component.split('MAX_ACTIVE').length - 1, 3, 'the constant is declared and used twice');
 });

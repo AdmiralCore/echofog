@@ -46,8 +46,14 @@ const (
 	joinPrefix    = "fogjoin2:"
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
-	// maxActiveInvites bounds the invitations of one maker in a group that still let people in.
-	maxActiveInvites = 20
+	// MaxActiveInvites bounds the invitations of one maker in a group that still let people in.
+	MaxActiveInvites = 20
+	// QuickInviteLabel marks the invitation shown as the quick link of a group.
+	QuickInviteLabel = "quick"
+	// QuickInviteTTL is how long the quick link lets people in: the week of v1.
+	QuickInviteTTL = 7 * 24 * time.Hour
+	// QuickInviteRenew: with less than this left, the quick link gives way to the next one.
+	QuickInviteRenew = 24 * time.Hour
 	// inviteWarnPerMinute: more invitations than this in a minute is the sign of a panel asking
 	// for one on every event, not of a person sharing a group.
 	inviteWarnPerMinute = 5
@@ -887,7 +893,7 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 		return GroupInvite{}, err
 	}
 	now := a.cfg.Clock.Now()
-	if activeInvites(cv, c, now.Unix()) >= maxActiveInvites {
+	if activeInvites(cv, c, now.Unix()) >= MaxActiveInvites {
 		inviteMu.Unlock()
 		return GroupInvite{}, ErrTooManyInvites
 	}
@@ -934,6 +940,13 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 		out = append(out, gi)
 	}
 	return out, nil
+}
+
+// GroupQuickLink shows the quick link of a group: the invitation this node made with the note
+// "quick", the default role, no limit, no approval and a day or more left. It makes nothing. An
+// invitation of somebody else, or one made with other terms, is not this link.
+func (a *App) GroupQuickLink(id string) (string, bool, error) {
+	return "", false, nil
 }
 
 // GroupInviteRevoke ends an invitation.

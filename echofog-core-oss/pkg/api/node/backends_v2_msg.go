@@ -64,6 +64,7 @@ type v2Messenger interface {
 	ChatThreadTitle(ctx context.Context, ref app.ChatRef, root, title string) error
 	GroupInviteCreate(ctx context.Context, id string, s app.InviteSpec) (app.GroupInvite, error)
 	GroupInvites(id string) ([]app.GroupInvite, error)
+	GroupQuickLink(id string) (string, bool, error)
 	GroupInviteRevoke(ctx context.Context, id, nonce string) error
 	GroupInviteContacts(ctx context.Context, id string, nodes []string, role string) (int, error)
 	InspectGroupInvite(link string) (app.InvitePreview, error)
