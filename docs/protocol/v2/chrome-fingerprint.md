@@ -109,7 +109,11 @@ SURV-5 updates the preset.
    sample. `GOWORK=off CHROMEFP_ACCEPT=1 go test … -run TestLiveChrome` drafts the list from the
    live result: it keeps the reason and task of lines that were already there, adds new lines with
    both empty, and the test keeps failing until they are written. The git diff of the file is the
-   review.
+   review. The run merges into the file instead of rewriting it: only the section of the transport
+   that was captured (`tcp` or `quic`) is rebuilt, the other section and `ws2` keep their entries,
+   and `chrome` is set to the installed version. A single-subtest run
+   (`-run TestLiveChrome/tcp`) therefore refreshes only `tcp`; run the other transport as well before
+   reviewing the diff.
 
 3. A divergence is a security-review item, not a quiet fix: decide the profile change (uTLS preset,
    fork patch `chrome_parrot.go` / `ECHOFOG-PATCH.md`), make it, and re-run both tests. Remove the

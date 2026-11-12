@@ -260,18 +260,26 @@ func entriesFor(diffs []string, old []knownEntry) []knownEntry {
 // transport and the ws2 section keep their entries, and every entry that is still reported keeps the
 // reason and task someone wrote for it (SURV-1, Н1/Н2).
 func acceptCapture(name, chrome, transport string, diffs []string) (known, error) {
-	// TODO(SURV-1-fix1): merge with the file on disk. The stub keeps the old behaviour of
-	// TestLiveChrome — only the captured section survives — so TestAcceptCapture is red before the
-	// fix: a single-subtest run writes quic as null and drops ws2.
-	out := known{Chrome: chrome}
-	switch transport {
-	case "tcp":
-		out.TCP = entriesFor(diffs, nil)
-	case "quic":
-		out.QUIC = entriesFor(diffs, nil)
+	var cur known
+	b, err := os.ReadFile(name)
+	if err == nil {
+		if err := json.Unmarshal(b, &cur); err != nil {
+			return known{}, fmt.Errorf("%s: %w", name, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return known{}, err
 	}
-	b, _ := json.MarshalIndent(out, "", " ")
-	return out, os.WriteFile(name, append(b, '\n'), 0o644)
+	cur.Chrome = chrome
+	if transport == "tcp" {
+		cur.TCP = entriesFor(diffs, cur.TCP)
+	} else {
+		cur.QUIC = entriesFor(diffs, cur.QUIC)
+	}
+	b, err = json.MarshalIndent(cur, "", "  ")
+	if err != nil {
+		return known{}, err
+	}
+	return cur, os.WriteFile(name, append(b, '\n'), 0o644)
 }
 
 func parseOurs(t *testing.T, hello []byte) *Sample {
@@ -380,7 +388,6 @@ func TestLiveChrome(t *testing.T) {
 	update := os.Getenv("CHROMEFP_UPDATE") == "1"
 	accept := os.Getenv("CHROMEFP_ACCEPT") == "1"
 	k := loadKnown(t)
-	accepted := known{Chrome: ver, WS2: k.WS2}
 	for _, tc := range []struct {
 		transport string
 		capture   func(*testing.T, string) []byte
@@ -418,17 +425,13 @@ func TestLiveChrome(t *testing.T) {
 				t.Logf("%s", diffs.Drift)
 			}
 			if accept {
-				// Writes the current divergences as the list awaiting review; the diff of this
-				// file in git is the review. Reasons and tasks already written are kept: a new
-				// line lands with empty fields and the test keeps failing until a human fills
-				// them in.
-				if tc.transport == "tcp" {
-					accepted.TCP = entriesFor(diffs.Divergences, k.TCP)
-				} else {
-					accepted.QUIC = entriesFor(diffs.Divergences, k.QUIC)
+				// Merges the captured transport into the list awaiting review; the diff of this
+				// file in git is the review. Reasons and tasks already written are kept, the
+				// section this subtest did not capture keeps its entries, and a new line lands
+				// with empty fields, so the test keeps failing until a human fills them in.
+				if _, err := acceptCapture(knownFile, ver, tc.transport, diffs.Divergences); err != nil {
+					t.Fatal(err)
 				}
-				b, _ := json.MarshalIndent(accepted, "", " ")
-				_ = os.WriteFile(knownFile, append(b, 10), 0o644)
 				return
 			}
 			checkDivergences(t, diffs.Divergences, tc.listed)
