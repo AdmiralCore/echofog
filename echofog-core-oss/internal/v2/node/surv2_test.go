@@ -115,6 +115,9 @@ func TestTheSecondDialStartsWithTheCarrierThatWon(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the first session did not close")
 	}
+	// The H11 pair slot is released by the runtime's session watcher just after Done; a redial
+	// that beats it would have its TCP attempt refused and prove nothing about the memory.
+	time.Sleep(200 * time.Millisecond)
 
 	before := log.len()
 	_, _, _ = a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: card})
@@ -123,7 +126,10 @@ func TestTheSecondDialStartsWithTheCarrierThatWon(t *testing.T) {
 		t.Fatal("the second dial made no carrier attempt")
 	}
 	if calls[0].suite != objects.SuiteReality2TCP {
-		t.Fatalf("the second dial started with suite %#x, want the winner reality2-tcp", calls[0].suite)
+		tcpAddr := carrier.AddressKey(&pb.Addr{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 4431})
+		suite, ok, err := node.CarrierMemory(a.rt).Lookup(ctx, tcpAddr)
+		t.Fatalf("the second dial started with suite %#x, want the winner reality2-tcp (calls %+v, memory %d %v %v)",
+			calls[0].suite, calls, suite, ok, err)
 	}
 }
 
