@@ -1,13 +1,14 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import QRCode from 'qrcode';
   import { me, profile } from '../stores/session.js';
   import { openLinkDialog } from '../links.js';
-  import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, createGroup, joinGroup } from '../stores/chats.js';
+  import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
+  import { canCreate, createSpace as makeSpace, DEFAULT_TEMPLATE } from '../features/chat/spaceCreate.js';
   import { isCallActive, peerInfo, stageExpanded } from '../stores/call.store.js';
   import CallStage from '../components/call/CallStage.svelte';
-  import { errText, copy } from '../api.js';
+  import { errText, copy, App } from '../api.js';
   import { when } from '../format.js';
   import { t, lang } from '../i18n/index.js';
   import { makeContactLink, parseContactInput, displayName, currentDisplayName } from '../contact.js';
@@ -29,7 +30,9 @@
   let panel = ''; // '' | 'contact' | 'group' | 'join' | 'me'
   let contactInput = '';
   let name = '';
-  let groupKind = 'group';
+  let about = '';
+  let template = DEFAULT_TEMPLATE;
+  let nameInput;
   let invite = '';
   let busy = false;
   let error = '';
@@ -42,6 +45,8 @@
   const listHidden = panelHidden.personal;
   // Ctrl+B hides or shows the column of what is open: the channels of a space, or the personal list
   function onKey(e) {
+    // SPACE-CREATE-1: Esc closes the new-space window; nothing else in it closes on the way out
+    if (e.key === 'Escape' && panel === 'group' && !newMenu) { e.preventDefault(); toggle('group'); return; }
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'b') return;
     if ($view !== 'chats' || narrow) return;
     e.preventDefault();
@@ -159,6 +164,13 @@
     panel = panel === p ? '' : p;
     contactInput = name = invite = error = '';
     scanning = false;
+    if (panel === 'group') {
+      // a fresh window every time: the community card, an empty description, the caret in the name
+      about = '';
+      template = DEFAULT_TEMPLATE;
+      await tick();
+      nameInput?.focus();
+    }
     if (panel === 'me' && myLink) {
       qr = await QRCode.toDataURL(myLink, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
     }
@@ -193,6 +205,17 @@
     const finalName = name.trim() || parsed.name;
     if (!finalName) { error = $t('chats.err.noName'); return; }
     run(() => addContact(parsed.key, finalName));
+  }
+
+  // SPACE-CREATE-1: the one step is a name (and a description under "More options"). The space is
+  // private; the card only lays out the first channels, and the core's own settings change them later.
+  function createSpace() {
+    if (!canCreate(name)) return;
+    run(async () => {
+      const g = await makeSpace(App, { name, about, template, nameOf: (key) => $t(key) });
+      await loadChats();
+      await openChat('g:' + g.id);
+    });
   }
 
   function scanned(e) {
@@ -255,14 +278,24 @@
               </form>
             {/if}
           {:else if panel === 'group'}
-            <form class="stack tight" on:submit|preventDefault={() => run(() => createGroup(name, groupKind))}>
-              <input placeholder={$t('chats.groupName')} bind:value={name} />
-              <div class="seg kind">
-                <button type="button" class:active={groupKind === 'group'} on:click={() => (groupKind = 'group')}>{$t('chats.group')}</button>
-                <button type="button" class:active={groupKind === 'channel'} on:click={() => (groupKind = 'channel')}>{$t('chats.channel')}</button>
+            <form class="stack tight space-form" on:submit|preventDefault={createSpace}>
+              <input bind:this={nameInput} placeholder={$t('chats.groupName')} bind:value={name} maxlength="64" />
+              <p class="small faint hint">{$t('chats.space.nameHint')}</p>
+              <div class="tpls" role="radiogroup" aria-label={$t('chats.space.template')}>
+                {#each ['empty', 'community', 'broadcast'] as tpl (tpl)}
+                  <label class="tpl" class:on={template === tpl}>
+                    <input type="radio" name="space-template" value={tpl} bind:group={template} />
+                    <span class="tpl-name">{$t('chats.space.' + tpl)}</span>
+                    <span class="tpl-hint">{$t('chats.space.' + tpl + 'Hint')}</span>
+                    {#if tpl === 'broadcast'}<span class="tpl-hint">{$t('chats.space.inviteRole')}</span>{/if}
+                  </label>
+                {/each}
               </div>
-              <p class="small faint">{groupKind === 'group' ? $t('chats.groupHint') : $t('chats.channelHint')}</p>
-              <button class="primary" type="submit" disabled={busy || !name.trim()}>{$t('common.create')}</button>
+              <details class="more">
+                <summary class="small faint">{$t('chats.space.more')}</summary>
+                <textarea rows="2" placeholder={$t('chats.space.about')} bind:value={about} maxlength="500"></textarea>
+              </details>
+              <button class="primary" type="submit" disabled={busy || !canCreate(name)}>{$t('common.create')}</button>
             </form>
           {:else if panel === 'join'}
             <form class="stack tight" on:submit|preventDefault={() => run(() => joinGroup(invite))}>
@@ -396,6 +429,22 @@
   .sheet-head { margin: -2px -4px -2px 2px; }
   .sheet-in .row { gap: 6px; }
   .sheet-in .row > button { min-width: 0; padding: 6px 8px; font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; }
+  /* SPACE-CREATE-1: the one-step window and its structure cards, at the D2 sizes */
+  .space-form { min-width: 0; }
+  .space-form .hint { margin-top: -4px; }
+  .tpls { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .tpl {
+    position: relative; display: block; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--surface-1); cursor: pointer; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  }
+  .tpl:hover { border-color: var(--border-strong); }
+  .tpl.on { border-color: var(--accent); background: var(--accent-soft); }
+  .tpl:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .tpl input { position: absolute; opacity: 0; pointer-events: none; }
+  .tpl-name { display: block; font-weight: var(--fw-medium); font-size: var(--fs-md); line-height: var(--lh-md); color: var(--text); }
+  .tpl-hint { display: block; font-size: var(--fs-xs); line-height: var(--lh-sm); color: var(--muted); }
+  .more summary { cursor: pointer; }
+  .more textarea { margin-top: 6px; background: var(--surface-1); }
   .icon.tiny { width: var(--ctl-xs); height: var(--ctl-xs); border-radius: var(--r-md); }
   .center { justify-content: center; }
   .qr { width: 176px; height: 176px; border-radius: var(--r-xl); align-self: center; padding: 8px; background: #fff; box-shadow: var(--shadow-sm); }
