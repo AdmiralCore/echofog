@@ -363,6 +363,54 @@ func TestStaleProfileIsRed(t *testing.T) {
 	}
 }
 
+// TestQUICInitialMatchesChromeReference is the SURV-5b gate: the QUIC Initial our client builds
+// must match the stored Chrome reference exactly. It deliberately does not consult
+// known-divergences.json, so a GREASE value the fork adds back, or any other new difference, fails
+// here even when the list would excuse it. The capture is loopback only: no browser, no network.
+func TestQUICInitialMatchesChromeReference(t *testing.T) {
+	want := newestSample(t, "quic")
+	got := parseOurs(t, ourQUIC(t))
+	if d := Compare(want, got); len(d) != 0 {
+		for _, line := range d {
+			t.Errorf("QUIC Initial differs from Chrome %s: %s", want.Chrome, line)
+		}
+	}
+	if g := greaseEntries(got); len(g) != 0 {
+		t.Errorf("our QUIC Initial greases %s; Chrome 156 and 157 send no GREASE over QUIC (SURV-5b)",
+			strings.Join(g, ", "))
+	}
+}
+
+// greaseEntries names each place a sample carries a GREASE value (RFC 8701). ECH is not included:
+// Chrome sends a GREASE-format ECH extension too, and Compare checks its shape rather than the
+// payload.
+func greaseEntries(s *Sample) []string {
+	var out []string
+	has := func(list []uint16) bool { return slices.Contains(list, GREASE) }
+	if has(s.Ciphers) {
+		out = append(out, "a cipher suite")
+	}
+	if has(s.Extensions) {
+		out = append(out, "an extension")
+	}
+	if has(s.Groups) {
+		out = append(out, "a supported group")
+	}
+	if has(s.Versions) {
+		out = append(out, "a version")
+	}
+	for _, ks := range s.KeyShares {
+		if ks.Group == GREASE {
+			out = append(out, "a key share")
+			break
+		}
+	}
+	if s.GreaseFirst || s.GreaseLast {
+		out = append(out, "the first or last extension position")
+	}
+	return out
+}
+
 // The profile of our own samples is stable from one build to the next.
 func TestOursIsDeterministicInShape(t *testing.T) {
 	a, b := parseOurs(t, ourTCP(t)), parseOurs(t, ourTCP(t))
