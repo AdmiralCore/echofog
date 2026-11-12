@@ -7,6 +7,7 @@
   import { App, errText } from '../api.js';
   import { openLink, classifyLink } from '../links.js';
   import { addContact, joinGroup, loadChats, openChat } from '../stores/chats.js';
+  import { showPaid } from '../stores/protocol.js';
   import { view } from '../stores/nav.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
@@ -79,7 +80,8 @@
   // the link as read, not the text around it: the core takes the bare link
   const useAsExit = () => act('exit', () => App.StartVPNVia(link.text), () => { view.set('proxy'); close(); });
   const joinHidden = () => act('join', () => App.JoinInvite(link.text), () => (done = $t('links.joined')));
-  const addRelay = () => act('relay', () => App.AddRelay(link.text), () => (done = $t('links.relayAdded')));
+  // adding a relay is a v1 action: on protocol 2 the button is absent and a stale click does nothing
+  const addRelay = () => ($showPaid ? act('relay', () => App.AddRelay(link.text), () => (done = $t('links.relayAdded'))) : undefined);
   const addBootstrap = () => act('boot', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')));
   const addPerson = () => act('contact', () => addContact(link.key, name.trim()), () => { view.set('chats'); close(); });
   const joinTheGroup = () => act('group', () => joinGroup(text.trim()), () => { view.set('chats'); close(); });
@@ -154,7 +156,11 @@
             <button disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner"></span>{/if}{$t('links.joinAndVpn')}</button>
           {:else if node}
             <button class="primary" disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner light"></span>{/if}<Icon name="shield" size={16} /> {$t('links.useAsExit')}</button>
-            <button disabled={!!busy} on:click={addRelay}>{#if busy === 'relay'}<span class="spinner"></span>{/if}<Icon name="relay" size={16} /> {$t('links.addRelay')}</button>
+            {#if $showPaid}
+              <button disabled={!!busy} on:click={addRelay}>{#if busy === 'relay'}<span class="spinner"></span>{/if}<Icon name="relay" size={16} /> {$t('links.addRelay')}</button>
+            {:else}
+              <span class="small faint">{$t('links.relayUnavailableV2')}</span>
+            {/if}
             <button disabled={!!busy} on:click={addBootstrap}>{#if busy === 'boot'}<span class="spinner"></span>{/if}<Icon name="globe" size={16} /> {$t('links.addBootstrap')}</button>
           {:else if link.kind === 'contact'}
             <input bind:value={name} maxlength="64" placeholder={$t('links.contactName')} on:keydown={(e) => e.key === 'Enter' && name.trim() && addPerson()} />

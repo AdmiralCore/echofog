@@ -20,17 +20,16 @@ import (
 //
 //   - "метод скрыт: …" — the control is behind a protocol check, so on protocol 2 it is hidden or
 //     disabled and the action does not run; the case shows that;
-//   - "путь v1: …" — the whole screen is not mounted on protocol 2; the case shows that;
-//   - "БЛОК: …" — the screen is mounted on protocol 2 and its file is outside this branch: the case
-//     shows the call site is reachable, and the report carries the block.
+//   - "путь v1: …" — the whole screen is not mounted on protocol 2; the case shows that.
 //
 // The guard fails on a pending call site without an allowance and on an allowance that has no call
 // site, no pending method or no proof. A "метод скрыт" claim is not taken on trust: the named
-// frontend case has to assert the inactivity itself.
+// frontend case has to assert the inactivity itself. There is no "blocked" kind: a screen mounted on
+// protocol 2 must gate or hide the action in this branch, not record the gap.
 type v2PendingAllowance struct {
 	Method string // NodeApi method
 	File   string // desktop source, relative to frontend/src
-	Why    string // starts with "метод скрыт", "путь v1" or "БЛОК"
+	Why    string // starts with "метод скрыт" or "путь v1"
 	Test   string // frontend test file, relative to frontend/test
 	Case   string // test case title; it must name the method
 }
@@ -38,7 +37,6 @@ type v2PendingAllowance struct {
 const (
 	v2PendingHidden = "метод скрыт"
 	v2PendingV1     = "путь v1"
-	v2PendingBlock  = "БЛОК"
 )
 
 var v2PendingCallsAllowed = []v2PendingAllowance{
@@ -198,12 +196,12 @@ var v2PendingCallsAllowed = []v2PendingAllowance{
 		Why:  "метод скрыт: отклонение запроса на переписку недоступно на protocol 2",
 		Test: "v2-gating.test.mjs", Case: "protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat",
 	},
-	// A recorded block: the link dialog is mounted on both protocols and still offers AddRelay. Its
-	// file is outside this branch (order №490), so the case proves the gap instead of hiding it.
+	// The link dialog is mounted on both protocols, but adding a relay is a v1 action: on protocol 2
+	// its button is not drawn, a neutral note says why, and a stale click does not reach the core.
 	{
 		Method: "AddRelay", File: "lib/components/OpenLink.svelte",
-		Why:  "БЛОК: окно ссылок работает на обоих протоколах и предлагает добавить релей; файл вне владения №490",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: the link dialog still offers AddRelay (known block)",
+		Why:  "метод скрыт: добавление релея в окне ссылок недоступно на protocol 2; кнопка не рисуется, вызов загейчен",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: the link dialog hides AddRelay",
 	},
 }
 
@@ -289,9 +287,9 @@ func TestV2PendingBackendIsNotBehindDesktopButtons(t *testing.T) {
 // v2ProofProblem checks that the named frontend case exists and really proves the claim.
 func v2ProofProblem(frontend string, a v2PendingAllowance) string {
 	switch {
-	case strings.HasPrefix(a.Why, v2PendingHidden), strings.HasPrefix(a.Why, v2PendingV1), strings.HasPrefix(a.Why, v2PendingBlock):
+	case strings.HasPrefix(a.Why, v2PendingHidden), strings.HasPrefix(a.Why, v2PendingV1):
 	default:
-		return "reason must start with «" + v2PendingHidden + "», «" + v2PendingV1 + "» or «" + v2PendingBlock + "»"
+		return "reason must start with «" + v2PendingHidden + "» or «" + v2PendingV1 + "»"
 	}
 	if a.Test == "" || a.Case == "" {
 		return "no frontend test proves it"
@@ -321,10 +319,6 @@ func v2ProofProblem(frontend string, a v2PendingAllowance) string {
 	case strings.HasPrefix(a.Why, v2PendingV1):
 		if !containsAny(body, "!v2", "$showPaid", "not mounted") {
 			return "the case does not show the screen is not mounted on protocol 2"
-		}
-	case strings.HasPrefix(a.Why, v2PendingBlock):
-		if !containsAny(body, "Shell.svelte") {
-			return "the case does not show the screen stays mounted on protocol 2"
 		}
 	}
 	return ""
