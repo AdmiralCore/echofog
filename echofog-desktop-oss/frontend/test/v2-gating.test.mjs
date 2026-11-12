@@ -95,7 +95,7 @@ test('protocol 2: GetExitPayment is not asked in refreshPay', () => {
 
 test('protocol 2: RefreshExitNodes is not called from the exit scan', () => {
   const scan = PROXY_SCRIPT.slice(PROXY_SCRIPT.indexOf('async function loadExits('), PROXY_SCRIPT.indexOf('const connect ='));
-  assert.match(scan, /!== 2\) await App\.RefreshExitNodes\(\)/, 'the v1 scan runs only when the protocol is not 2');
+  assert.match(scan, /if \(rescan && \$showPaid\) await App\.RefreshExitNodes\(\)/, 'the v1 scan runs only when the protocol is known to be 1');
 });
 
 // the site check dialog is a v1 screen: neither its button nor the dialog itself is on protocol 2

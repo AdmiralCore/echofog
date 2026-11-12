@@ -52,7 +52,6 @@
   let error = '';
   let notice = '';
   let copied = false;
-  let protocolForRescan = null;
   // protocol 2: exits are free, so no price, deposit or auto-pay is shown; a protocol that is not
   // known yet is not drawn as version 1 either, or the first frame would flash v1 money
   $: v2 = !$showPaid;
@@ -172,11 +171,9 @@
   }
 
   async function loadExits(rescan) {
-    if (rescan) {
-      // protocol 2 has no exit scan yet: the list comes from saved exits, not from the v1 market
-      protocolForRescan ||= App.GetProtocol().then((st) => Number(st?.running) || 0).catch(() => 0);
-      if ((await protocolForRescan) !== 2) await App.RefreshExitNodes();
-    }
+    // protocol 2 has no exit scan yet: the list comes from saved exits, not from the v1 market. An
+    // unknown protocol is not taken for version 1 either.
+    if (rescan && $showPaid) await App.RefreshExitNodes();
     exits = (await App.ListExitNodes()) || [];
   }
 
@@ -243,7 +240,7 @@
     if (sharing.enabled) {
       await App.StopSharing();
     } else if (sharing.access) {
-      // protocol 2: the exit is free; say whose address the traffic leaves with, then turn it on
+      // the invited exit is free: say whose address the traffic leaves with, then turn it on
       if (!(await ask({ title: $t('proxy.share.title'), message: $t('proxy.share.ipWarning'), confirm: $t('proxy.share.start') }))) return;
       await App.StartSharing({ pricePerMb: 0, freeTestKb: 0, uploadKbps: 0, freePeers: [] });
     } else {
