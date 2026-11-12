@@ -2,6 +2,7 @@ import { writable, get } from 'svelte/store';
 import { App, waitForBridge, errText } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { log } from '../uilog.js';
+import { loadProtocol } from './protocol.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -92,6 +93,9 @@ export async function restore(phrase, password, passphrase = '') {
 
 async function start() {
   await App.StartNode();
+  // the protocol is asked once, before the app screen: the screens draw prices, the deposit and
+  // auto-pay by it, and a later answer would show v1 money on protocol 2 for a moment
+  await loadProtocol();
   me.set({ id: await App.GetMyID(), pubKey: await App.GetMyPubKey() });
   screen.set('app');
 }

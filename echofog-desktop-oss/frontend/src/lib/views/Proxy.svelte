@@ -22,7 +22,7 @@
   import { ask } from '../stores/dialog.js';
   import { me } from '../stores/session.js';
   import { view } from '../stores/nav.js';
-  import { isV2, loadProtocol } from '../stores/protocol.js';
+  import { showPaid } from '../stores/protocol.js';
 
   let vpn = { running: false, listenAddr: '', relayPeerId: '', bytesRx: 0, bytesTx: 0, activeConns: 0, tunnelReady: false, tunnelNotice: '', exitState: '', refused: 0, lastRefusalReason: '', lastRefusalHost: '', lastRefusalAt: 0, autoSwitch: true, searching: false, switches: 0, lastSwitch: { from: '', to: '', reason: '', at: 0 }, wholeComputer: false, wholeComputerSupported: false, wholeComputerError: '' };
   let exits = [];
@@ -52,8 +52,9 @@
   let error = '';
   let notice = '';
   let copied = false;
-  // protocol 2: exits are free, so no price, deposit or auto-pay is shown
-  $: v2 = $isV2;
+  // protocol 2: exits are free, so no price, deposit or auto-pay is shown; a protocol that is not
+  // known yet is not drawn as version 1 either, or the first frame would flash v1 money
+  $: v2 = !$showPaid;
   const offs = [];
   let timers = [];
 
@@ -78,7 +79,6 @@
       vpn = await App.GetVPNStatus();
       checkHeld();
       sharing = await App.GetSharingStatus();
-      loadProtocol();
       try { accessMode = (await App.GetAccessStatus()).mode; } catch (_) { /* older core */ }
       try { vouchers = await App.GetVoucherEarnings(); } catch (_) { /* older core */ }
       if (!sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {

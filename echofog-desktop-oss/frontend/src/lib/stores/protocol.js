@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { writable, derived } from 'svelte/store';
 import { App } from '../api.js';
 
 /**
@@ -7,10 +7,22 @@ import { App } from '../api.js';
  */
 export const isV2 = writable(false);
 
+/** True once GetProtocol has answered: before that the protocol is unknown, not version 1. */
+export const protocolKnown = writable(false);
+
+/**
+ * Paid blocks are drawn only when the protocol is known to be 1. An unknown protocol draws nothing,
+ * so a protocol 2 node never shows v1 prices, a deposit or auto-pay, not even for a frame.
+ */
+export const showPaid = derived([isV2, protocolKnown], ([v2, known]) => known && !v2);
+
 export async function loadProtocol() {
+  let v2 = false;
   try {
-    isV2.set((await App.GetProtocol())?.running === 2);
+    v2 = (await App.GetProtocol())?.running === 2;
   } catch (_) {
-    isV2.set(false);
+    v2 = false; // a core without protocol 2 is version 1
   }
+  isV2.set(v2);
+  protocolKnown.set(true);
 }

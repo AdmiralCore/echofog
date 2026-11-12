@@ -13,7 +13,7 @@
   import { view, focus } from '../stores/nav.js';
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
-  import { slide } from 'svelte/transition';
+  import { fly, slide } from 'svelte/transition';
   import { netStatus } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
   import { displayName } from '../contact.js';

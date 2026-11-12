@@ -298,7 +298,7 @@ export default {
     'proxy.hist.connect': 'Подключиться',
     'proxy.hist.now': 'сейчас',
     'proxy.hist.copyLink': 'Скопировать ссылку на выход',
-    'proxy.hist.ready': 'заработал за {s} с',
+    'proxy.hist.ready': 'обслужил за {s} с',
     'proxy.hist.neverReady': 'так и не заработал',
     'proxy.hist.refused': 'отказов: {n}',
     'proxy.hist.siteFails': 'не открылось сайтов: {n}',

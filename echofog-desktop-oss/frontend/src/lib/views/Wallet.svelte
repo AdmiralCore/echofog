@@ -13,7 +13,7 @@
   import VaultCard from '../components/VaultCard.svelte';
   import TestnetNotice from '../components/TestnetNotice.svelte';
   import { pay } from '../stores/paygate.js';
-  import { isV2, loadProtocol } from '../stores/protocol.js';
+  import { isV2, showPaid } from '../stores/protocol.js';
   import { t, lang } from '../i18n/index.js';
 
   let wallet = null;
@@ -55,7 +55,6 @@
   }
 
   onMount(async () => {
-    loadProtocol();
     refresh();
     timer = setInterval(refresh, 15000);
     try { support = await App.GetSupport(); } catch (_) { /* hidden */ }
@@ -148,7 +147,7 @@
           {#if qr}<img class="qr" src={qr} alt={$t('wallet.qrAlt')} />{/if}
         </section>
 
-        {#if !$isV2}<VaultCard {explorer} balanceTon={balance ? balance.ton : null} on:changed={refresh} />{/if}
+        {#if $showPaid}<VaultCard {explorer} balanceTon={balance ? balance.ton : null} on:changed={refresh} />{/if}
 
         <section class="card stack">
           <div class="card-head">
@@ -225,7 +224,7 @@
           {/if}
         </section>
 
-        {#if support.available && !$isV2}
+        {#if support.available && $showPaid}
           <section class="card stack">
             <div class="card-head">
               <span class="ico ok"><Icon name="zap" size={18} /></span>
