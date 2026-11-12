@@ -34,6 +34,13 @@
     return (n.index ? 'b' + n.index : '') + (n.link || n.addr || n.peerId);
   }
 
+  // The core's "not built" is a state — the v2 stack is not up yet — not a fault of the person's
+  // entry: it never reaches the settings screen as raw text.
+  function bootError(err) {
+    const raw = String(err?.message || err || '');
+    return /not built|не собран/i.test(raw) ? '' : errText(err);
+  }
+
   async function load() {
     try {
       st = await App.GetBootstrapNodes();
@@ -52,7 +59,7 @@
       setTimeout(() => (added = ''), 4000);
       await load();
     } catch (err) {
-      error = errText(err);
+      error = bootError(err);
     } finally {
       busy = false;
     }
@@ -65,12 +72,12 @@
 
   async function remove(n) {
     error = '';
-    try { await App.RemoveBootstrapNode(removeEntry(n)); await load(); } catch (err) { error = errText(err); }
+    try { await App.RemoveBootstrapNode(removeEntry(n)); await load(); } catch (err) { error = bootError(err); }
   }
 
   async function setEnabled(n, on) {
     error = '';
-    try { await App.SetBootstrapNodeEnabled(n.index, on); await load(); } catch (err) { error = errText(err); }
+    try { await App.SetBootstrapNodeEnabled(n.index, on); await load(); } catch (err) { error = bootError(err); }
   }
 
   async function check(n) {
@@ -81,7 +88,7 @@
       const ok = await App.CheckBootstrapNode(n.link || n.addr);
       checked = { ...checked, [k]: ok };
     } catch (err) {
-      error = errText(err);
+      error = bootError(err);
     } finally {
       checking = { ...checking, [k]: false };
     }
