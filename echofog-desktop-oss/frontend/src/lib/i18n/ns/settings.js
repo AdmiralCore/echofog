@@ -81,7 +81,7 @@ export default {
     'settings.lockNow': 'Lock now',
   },
   ru: {
-    'settings.search': 'Поиск по настройкам',
+    'settings.search': 'Найти настройку',
     'settings.groups': 'Разделы настроек',
     'settings.noResults': 'Ничего не найдено. Попробуйте другое слово.',
     'settings.g.profile': 'Профиль',

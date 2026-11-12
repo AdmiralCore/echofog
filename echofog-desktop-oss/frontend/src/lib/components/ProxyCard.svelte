@@ -147,9 +147,9 @@
 </div>
 
 <style>
-  .opts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .opts { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   .opt {
-    flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+    display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
     padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-2); white-space: normal; height: auto; font-weight: var(--fw-regular); color: var(--text);
     cursor: pointer; text-align: left;
   }

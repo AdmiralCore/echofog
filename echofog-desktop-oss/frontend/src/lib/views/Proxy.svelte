@@ -22,6 +22,7 @@
   import { ask } from '../stores/dialog.js';
   import { me } from '../stores/session.js';
   import { view } from '../stores/nav.js';
+  import { isV2, loadProtocol } from '../stores/protocol.js';
 
   let vpn = { running: false, listenAddr: '', relayPeerId: '', bytesRx: 0, bytesTx: 0, activeConns: 0, tunnelReady: false, tunnelNotice: '', exitState: '', refused: 0, lastRefusalReason: '', lastRefusalHost: '', lastRefusalAt: 0, autoSwitch: true, searching: false, switches: 0, lastSwitch: { from: '', to: '', reason: '', at: 0 }, wholeComputer: false, wholeComputerSupported: false, wholeComputerError: '' };
   let exits = [];
@@ -51,6 +52,8 @@
   let error = '';
   let notice = '';
   let copied = false;
+  // protocol 2: exits are free, so no price, deposit or auto-pay is shown
+  $: v2 = $isV2;
   const offs = [];
   let timers = [];
 
@@ -75,6 +78,7 @@
       vpn = await App.GetVPNStatus();
       checkHeld();
       sharing = await App.GetSharingStatus();
+      loadProtocol();
       try { accessMode = (await App.GetAccessStatus()).mode; } catch (_) { /* older core */ }
       try { vouchers = await App.GetVoucherEarnings(); } catch (_) { /* older core */ }
       if (!sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {
@@ -188,7 +192,7 @@
 
   const probe = (id) => act('probe:' + id, async () => {
     const r = await App.ProbeExitNode(id);
-    notice = r.paymentRequired
+    notice = r.paymentRequired && !v2
       ? $t('proxy.probe.paid')
       : r.ok
         ? $t('proxy.probe.ok', { ok: r.domainsOk, n: r.domainsTried, mbps: (r.measuredKbps / 1000).toFixed(1) })
@@ -352,7 +356,7 @@
     <header class="head">
       <div class="grow">
         <h1>{$t('proxy.title')}</h1>
-        <p class="muted small">{$t('proxy.subtitle')}</p>
+        <p class="muted small">{$t(v2 ? 'proxy.subtitleV2' : 'proxy.subtitle')}</p>
       </div>
       <Button icon="globe" on:click={() => (checkingSites = true)} title={$t('proxy.checkSitesTitle')}>{$t('proxy.checkSites')}</Button>
     </header>
@@ -449,13 +453,13 @@
 
           {#if mode === 'auto'}
             <div class="auto">
-              <p class="small muted">{$t('proxy.autoBefore')}<b>{$t('proxy.checkSites')}</b>{$t('proxy.autoAfter')}</p>
+              <p class="small muted">{$t(v2 ? 'proxy.autoBeforeV2' : 'proxy.autoBefore')}<b>{$t('proxy.checkSites')}</b>{$t('proxy.autoAfter')}</p>
               {#if best}
                 <div class="exit pick-preview">
                   <span class="ex-ic"><Icon name="globe" size={16} /></span>
                   <span class="id mono">{whereExit(best)}</span>
                   <span class="chip ping {pingClass(best.latencyMs)}">{pingText(best.latencyMs)}</span>
-                  <span class="chip">{best.pricePerMb ? price(best.pricePerMb, $lang) : $t('common.Free')}</span>
+                  {#if !v2}<span class="chip">{best.pricePerMb ? price(best.pricePerMb, $lang) : $t('common.Free')}</span>{/if}
                   <span class="chip">{speed(best) ? mbit(best) : $t('proxy.speedUnknown')}</span>
                   <span class="chip">{sitesText(best)}</span>
                   <span class="grow"></span>
@@ -477,7 +481,7 @@
           {:else}
             <div class="row small sortrow">
               <span class="faint">{$t('proxy.sort')}</span>
-              {#each ['best', 'ping', 'price', 'speed'] as k}
+              {#each (v2 ? ['best', 'ping', 'speed'] : ['best', 'ping', 'price', 'speed']) as k}
                 <button class="chip-btn" class:on={sortBy === k} aria-pressed={sortBy === k} on:click={() => (sortBy = k)}>{$t('proxy.sort.' + k)}</button>
               {/each}
             </div>
@@ -488,10 +492,10 @@
                   <span class="radio"></span>
                   <span class="id mono">{short(e.peerId)}</span>
                   <span class="chip ping {pingClass(e.latencyMs)}" title={$t('proxy.pingTitle')}>{pingText(e.latencyMs)}</span>
-                  <span class="chip" title={$t('proxy.priceTitle')}>{e.pricePerMb ? price(e.pricePerMb, $lang) : $t('common.Free')}</span>
+                  {#if !v2}<span class="chip" title={$t('proxy.priceTitle')}>{e.pricePerMb ? price(e.pricePerMb, $lang) : $t('common.Free')}</span>{/if}
                   <span class="chip" title={e.measuredKbps ? $t('proxy.measured') : $t('proxy.claimed')}>{speed(e) ? (e.measuredKbps ? '' : '~') + mbit(e) : $t('proxy.speedUnknown')}</span>
                   <span class="chip" title={$t('proxy.sitesTitle')}>{sitesText(e)}</span>
-                  {#if e.paymentRequired}<span class="chip warn">{$t('proxy.needsPayment')}</span>{/if}
+                  {#if e.paymentRequired && !v2}<span class="chip warn">{$t('proxy.needsPayment')}</span>{/if}
                   <span class="grow"></span>
                   <Button size="sm" variant="ghost" on:click={(ev) => { ev.stopPropagation(); probe(e.peerId); }} disabled={!!busy}>{busy === 'probe:' + e.peerId ? $t('proxy.testing') : $t('proxy.test')}</Button>
                 </div>
@@ -501,7 +505,7 @@
             </div>
           {/if}
 
-          {#if target && target.pricePerMb > 0}
+          {#if !v2 && target && target.pricePerMb > 0}
             <div class="paid-ahead small">
               <b class="row"><Icon name="coin" size={14} /> {$t('proxy.paidAhead.title', { price: price(target.pricePerMb, $lang) })}</b>
               <TestnetNotice compact />
@@ -516,7 +520,7 @@
         </section>
       {/if}
 
-      {#if vpn.running && pay.active && Number(pay.pricePerGb) > 0}
+      {#if !v2 && vpn.running && pay.active && Number(pay.pricePerGb) > 0}
         <section class="card stack">
           <div class="card-head">
             <span class="ico"><Icon name="coin" size={16} /></span>
@@ -589,7 +593,7 @@
                       <IconButton icon="edit" size="sm" label={$t('proxy.hist.rename')} on:click={() => startRename(e)} />
                     {/if}
                     {#if e.active}<span class="chip ok">{$t('proxy.hist.now')}</span>{/if}
-                    {#if e.lastState && e.lastState !== 'ok'}<span class="chip warn">{$t('proxy.hist.state.' + e.lastState)}</span>{/if}
+                    {#if e.lastState && e.lastState !== 'ok' && !(v2 && e.lastState === 'quota')}<span class="chip warn">{$t('proxy.hist.state.' + e.lastState)}</span>{/if}
                   </span>
                   {#if e.countryCode}
                     <span class="small loc" title={e.addr}><Icon name="globe" size={12} /> {countryName(e.countryCode)}{e.city ? ', ' + e.city : ''}</span>
@@ -606,8 +610,8 @@
                   {#if e.refused && !refusals(e).known}<span class="faint" title={refusals(e).title}>{$t('proxy.hist.refused', { n: e.refused })}</span>{/if}
                   {#if refusals(e).exit}<span class="warn-text" title={refusals(e).title}>{$t('proxy.hist.exitFails', { n: refusals(e).exit })}</span>{/if}
                   {#if refusals(e).site}<span class="faint" title={refusals(e).title}>{$t('proxy.hist.siteFails', { n: refusals(e).site })}</span>{/if}
-                  <span class="faint">{priceText(e)}</span>
-                  {#if e.remainingAt && e.remaining >= 0}<span class="left" title={leftTitle(e)}>{leftText(e)}</span>{/if}
+                  {#if !v2}<span class="faint">{priceText(e)}</span>{/if}
+                  {#if !v2 && e.remainingAt && e.remaining >= 0}<span class="left" title={leftTitle(e)}>{leftText(e)}</span>{/if}
                 </div>
                 <div class="hist-actions">
                   <IconButton icon={copiedLink === e.peerId ? 'check' : 'copy'} size="sm" label={$t('proxy.hist.copyLink')} on:click={() => copyLink(e)} />
@@ -642,7 +646,7 @@
           <span class="ico" class:ok={sharing.enabled}><Icon name="upload" size={16} /></span>
           <div class="grow">
             <h2>{$t('proxy.share.title')} {#if sharing.enabled}<span class="chip ok live-chip"><span class="pulse"></span> {$t('proxy.share.live')}</span>{/if}</h2>
-            <p class="small muted">{$t('proxy.share.hint')}</p>
+            <p class="small muted">{$t(v2 ? 'proxy.share.hintV2' : 'proxy.share.hint')}</p>
           </div>
           <Button variant={sharing.enabled ? 'danger' : 'primary'} on:click={share} loading={busy === 'share'}>
             {busy === 'share' ? $t('common.working') : sharing.enabled ? $t('proxy.share.stop') : $t('proxy.share.start')}
@@ -650,10 +654,10 @@
         </div>
         {#if sharing.enabled}
           <div class="stats">
-            <div class="stat"><span class="eyebrow">{$t('proxy.share.price')}</span><span class="num">{price(sharing.config.pricePerMb, $lang)}</span></div>
+            {#if !v2}<div class="stat"><span class="eyebrow">{$t('proxy.share.price')}</span><span class="num">{price(sharing.config.pricePerMb, $lang)}</span></div>{/if}
             <div class="stat"><span class="eyebrow">{$t('proxy.share.sessions')}</span><span class="num">{sharing.accepted} <span class="faint small">{$t('proxy.share.refused', { n: sharing.refused })}</span></span></div>
             <div class="stat"><span class="eyebrow">{$t('proxy.share.carried')}</span><span class="num">{bytes(sharing.bytes, $lang)}</span></div>
-            {#if sharing.paymentsReady}<div class="stat"><span class="eyebrow">{$t('proxy.share.earned')}</span><span class="num ok">${sharing.earnedUsdt}</span></div>{/if}
+            {#if !v2 && sharing.paymentsReady}<div class="stat"><span class="eyebrow">{$t('proxy.share.earned')}</span><span class="num ok">${sharing.earnedUsdt}</span></div>{/if}
           </div>
           {#if accessMode === 'public'}
             <p class="small faint">{$t('proxy.share.published', { when: sharing.lastPublish ? when(sharing.lastPublish, $lang) : $t('proxy.share.notYet') })}</p>
@@ -662,7 +666,7 @@
           {/if}
           {#if sharing.lastError}<p class="small error">{sharing.lastError}</p>{/if}
         {/if}
-        {#if (sharing.enabled && sharing.paymentsReady) || Number(vouchers.owedTon) > 0 || Number(vouchers.cashedTon) > 0}
+        {#if !v2 && ((sharing.enabled && sharing.paymentsReady) || Number(vouchers.owedTon) > 0 || Number(vouchers.cashedTon) > 0)}
           <div class="sub">
             <div class="eyebrow">{$t('proxy.share.deposits')}</div>
             <div class="stats">
@@ -683,7 +687,7 @@
           </div>
         {/if}
         <ExitAccessCard access={sharing.access} enabled={sharing.enabled} on:change={refresh} />
-        {#if !sharing.enabled && !sharing.access}
+        {#if !v2 && !sharing.enabled && !sharing.access}
           <div class="row wrap fields">
             <div class="grow"><Input label={$t('proxy.share.priceLabel')} bind:value={form.price} /></div>
             <div class="grow"><Input type="number" label={$t('proxy.share.freeKb')} min="0" max="1024" bind:value={form.freeKb} /></div>
@@ -695,12 +699,12 @@
             {$t('proxy.share.wallet')}
           </p>
         {/if}
-        <div class="sub">
+        {#if !v2}<div class="sub">
           <div class="eyebrow">{$t('proxy.share.freeFor')}</div>
           <p class="small muted">{$t('proxy.share.freeHint')}</p>
           <PeerList ids={sharing.config.freePeers || []} {contacts} disabled={busy === 'free'} label={$t('proxy.share.freeFor')}
             empty={$t('proxy.share.freeEmpty')} on:change={(e) => setFreePeers(e.detail)} />
-        </div>
+        </div>{/if}
       </section>
 
       <AccessCard {contacts} />
