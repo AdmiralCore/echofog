@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { parseDoodle, MAX_LAYERS } from '../doodles.js';
 
 /**
@@ -106,9 +106,9 @@ export function doodleNextLayer(layers) {
   return next > 0 && next < MAX_LAYERS ? next : 0;
 }
 
-/** Auto-play is off when the system asks for reduced motion; a manual press still plays. */
-export function autoPlayAllowed(reduced) {
-  return !reduced;
+/** Auto-play is off when the system or the user asks for less motion; a press still plays. */
+export function autoPlayAllowed(systemReduced = reducedMotionPreferred(), userReduced = get(reduceMotionPref)) {
+  return !(systemReduced || userReduced);
 }
 
 /** The system's "reduce motion" preference, false where there is no matchMedia. */
@@ -119,3 +119,20 @@ export function reducedMotionPreferred() {
     return false;
   }
 }
+
+// The user's own "reduce motion" switch in the settings, independent of the system one. It is a
+// view preference (localStorage), so it costs nothing on the network and survives a restart.
+const MOTION_KEY = 'echofog.reduceMotion';
+
+function loadReduceMotion() {
+  try {
+    return localStorage.getItem(MOTION_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+export const reduceMotionPref = writable(loadReduceMotion());
+reduceMotionPref.subscribe((v) => {
+  try { localStorage.setItem(MOTION_KEY, v ? '1' : '0'); } catch (_) { /* private mode */ }
+});

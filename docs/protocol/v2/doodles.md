@@ -206,10 +206,11 @@ message as a text and costs nothing extra on the network. The point rate is enfo
 The animation depends only on the messages and `T`; a re-read or a second client produces the same
 frames. It is a view: a client MAY instead show the finished picture at once.
 
-**Reduce motion.** When the system asks for reduced motion (`prefers-reduced-motion: reduce`), a
-client MUST NOT start playback automatically; it MUST show the finished picture and MAY offer a
-"play" button. The setting only disables the automatic start; a deliberate press still plays. The
-same rule applies to any other animation in [E23].
+**Reduce motion.** When the system asks for reduced motion (`prefers-reduced-motion: reduce`), or
+the user has turned on the client's own **reduce motion** switch in the settings, a client MUST NOT
+start playback automatically; it MUST show the finished picture and MAY offer a "play" button. Either
+setting only disables the automatic start; a deliberate press still plays. The same rule applies to
+any other animation in [E23].
 
 ## 9. Reading and sending: the rules in one place
 

@@ -11,7 +11,7 @@
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
-  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred } from '../../stores/feed.js';
+  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
 
@@ -33,7 +33,6 @@
   $: groupLink = !m.deleted && !m.file ? findGroupLink(m.text) : '';
   // a drawing (docs/protocol/v2/doodles.md): the original (layer 0) shows the whole chain of
   // layers; an edit itself is a compact line that leads back to the original
-  const reduced = reducedMotionPreferred();
   let doodleOpen = false;
   let doodleError = '';
   let doodleView;
@@ -99,7 +98,7 @@
         <p class="text doodle-ref"><Icon name="paperclip" size={13} /> {$t('chats.doodleRef')}</p>
       {:else}
         <div class="doodle-msg">
-        <Doodle readonly layers={chain} autoplay={autoPlayAllowed(reduced)} bind:this={doodleView} width={320} />
+        <Doodle readonly layers={chain} autoplay={autoPlayAllowed(reducedMotionPreferred(), $reduceMotionPref)} bind:this={doodleView} width={320} />
         <div class="doodle-acts">
           <button type="button" class="doodle-act" title={$t('chats.doodlePlay')} on:click|stopPropagation={() => doodleView?.play()}>
             <Icon name="play" size={12} /> {$t('chats.doodlePlay')}
