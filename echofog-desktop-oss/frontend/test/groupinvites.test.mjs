@@ -45,7 +45,9 @@ test('fifty empty duplicates leave one', () => {
   for (let i = 0; i < 50; i++) {
     list.push({ n: 'n' + i, label: '', uses: 0, used: 0, role: '', approval: false, state: 'active', mine: true });
   }
+  const started = Date.now();
   const gone = duplicates(list);
+  assert.ok(Date.now() - started < 1000, 'the panel picks the duplicates in well under a second');
   assert.equal(gone.length, 49, 'all but one go');
   assert.ok(!gone.includes('n0'), 'the newest one stays');
   assert.deepEqual(duplicates(list.slice(0, 1)), [], 'a lone invitation is not a duplicate');
@@ -57,6 +59,7 @@ test('the duplicates go in the background, one after another', () => {
   assert.match(clean, /App\.GroupInviteRevoke\(/, 'each duplicate is revoked');
   assert.match(clean, /for \(const n of ids\)/, 'one at a time: the log takes one event each, and the panel stays alive');
   assert.doesNotMatch(clean, /Promise\.all/, 'fifty events at once would freeze the screen');
+  assert.equal(clean.split('refreshList(').length - 1, 1, 'one read of the list at the end, not one per revocation');
 });
 
 test('the panel speaks both languages about the ceiling and the duplicates', () => {
