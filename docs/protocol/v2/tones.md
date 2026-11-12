@@ -90,7 +90,8 @@ with "ordinary" means no `tone` member at all.
   the tone `shout`; the two characters and at most one following space are removed from the text;
 - the same with `..` and the tone `whisper`;
 - otherwise the characters are ordinary text. In particular `!!` alone, `..` alone, `!!   ` (only
-  spaces after the prefix), and a prefix in the middle of a line are not special;
+  spaces after the prefix), `!!!` and `...` (a third `!` or `.` right after the prefix) and a
+  prefix in the middle of a line are not special;
 - a quick prefix wins over the tone chosen in the menu: the person typed it just now;
 - the prefix is removed **before** sending, so recipients, the log and older clients see clean text
   without the two characters; the tone travels in `metadata`.
@@ -141,7 +142,7 @@ When the system asks for reduced motion (`prefers-reduced-motion: reduce`) or th
 the client's own **reduce motion** switch (the one of MSG-FUN-1), a client MUST NOT animate the
 tone. The static look of §2 stays: size, weight, colour, italics, glow and spacing still tell the
 tones apart. The same rule as for drawings: either setting disables the animation, never the text
-or the static look; a deliberate press may still play it, as with a drawing.
+or the static look. A tone never has an animation that a person must press to stop.
 
 Tone animation MUST NOT move other messages: it uses transform and opacity of the message's own
 text, not layout, height or scroll position.
