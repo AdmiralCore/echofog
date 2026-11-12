@@ -10,7 +10,7 @@
     import { peerName } from '../../stores/peers.store.js';
     import { parseRelayLink } from '../../contact.js';
     import { price } from '../../format.js';
-    import { chosen, fixesFor, leadOf, mySide, relayHost } from '../../callpath.js';
+    import { chosen, fixesFor, leadOf, mySide, pathKind, relayHost, titleOf } from '../../callpath.js';
     import { protocolRunning } from './protocol.js';
     import Icon from '../ui/Icon.svelte';
     import Button from '../ui/Button.svelte';
@@ -33,7 +33,9 @@
 
     $: group = path.members.length > 1;
     $: one = path.members.find((m) => m.link === 'relay');
+    $: kind = pathKind(path);
     $: lead = leadOf(path);
+    $: title = titleOf(path);
     $: onPurpose = chosen(path.reason);
     $: fixes = fixesFor(path.reason);
     $: sides = v1 && !onPurpose && path.reason !== 'checking';
@@ -95,9 +97,9 @@
 
 <div class="path">
     <div class="head">
-        <span class="ic" class:warn={!!path.hurts}><Icon name={path.relayed ? 'relay' : 'check'} size={16} /></span>
+        <span class="ic" class:warn={!!path.hurts}><Icon name={kind === 'relay' ? 'relay' : kind === 'direct' ? 'check' : 'clock'} size={16} /></span>
         <div class="grow">
-            <b>{$t(path.relayed ? 'callpath.title' : 'callpath.titleDirect')}</b>
+            <b>{$t(title.key, title.params)}</b>
             <p>{$t(lead.key, lead.params)}</p>
         </div>
     </div>
