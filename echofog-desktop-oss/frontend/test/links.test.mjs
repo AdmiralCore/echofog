@@ -142,6 +142,41 @@ test('a damaged, a long and a foreign link each have their own text', () => {
   assert.equal(L.linkProblem(''), '');
 });
 
+test('a damaged relay or contact link still opens the dialog that explains it', () => {
+  const peer = 'a'.repeat(64);
+  const relay = `echofog://relay/1.2.3.4:443/${peer}`;
+  assert.equal(classifyLink(relay)?.kind, 'node');
+  const relayBad = relay.slice(0, -5);
+  assert.equal(classifyLink(relayBad), null);
+  assert.equal(L.linkProblem(relayBad), 'damaged');
+  assert.ok(looksLikeLink(relayBad), 'a damaged relay link opens the dialog, which says what is missing');
+
+  // the https page form of a relay link, damaged the same way
+  const relayWeb = `https://join.example.org/join/#relay/1.2.3.4:443/${peer}`;
+  assert.equal(classifyLink(relayWeb)?.kind, 'node');
+  const relayWebBad = relayWeb.slice(0, -5);
+  assert.equal(classifyLink(relayWebBad), null);
+  assert.equal(L.linkProblem(relayWebBad), 'damaged');
+  assert.ok(looksLikeLink(relayWebBad));
+
+  const data = Buffer.from(JSON.stringify({ n: 'Аня', k: peer })).toString('base64url');
+  for (const form of [`fogcontact1:${data}`, `echofog://contact/${data}`]) {
+    assert.equal(classifyLink(form)?.kind, 'contact', form);
+    const bad = form.slice(0, -5);
+    assert.equal(classifyLink(bad), null, bad);
+    assert.equal(L.linkProblem(bad), 'damaged', bad);
+    assert.ok(looksLikeLink(bad), 'a damaged contact link opens the dialog, which says what is missing');
+  }
+
+  // other text and a bare key typed in a chat do not open the dialog; a foreign scheme is not
+  // an EchoFog link (the dialog would call it that), so a paste of it stays where it is
+  for (const s of ['hello', 'ftp://example.com/x', 'whatsapp://send?text=hi', peer]) {
+    assert.equal(looksLikeLink(s), false, s);
+  }
+  assert.equal(L.linkProblem('ftp://example.com/x'), 'foreign');
+  assert.equal(L.linkProblem('hello'), 'unknown');
+});
+
 test('the open-link window tells a damaged link from a foreign one', () => {
   const open = readFileSync(new URL('../src/lib/components/OpenLink.svelte', import.meta.url), 'utf8');
   assert.match(open, /linkProblem/);
