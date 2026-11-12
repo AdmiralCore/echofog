@@ -35,6 +35,7 @@ The string is OPTIONAL. A drawing is a JSON object under the key `doodle`:
 
 - The metadata of a drawing MUST be a JSON object with exactly one `doodle` member at the top level.
   Other top-level members are reserved and MUST be ignored, so a later feature can share the field.
+  The tone of the text is such a member ([tones.md](tones.md)); it never changes the drawing.
 - A client that does not know `doodle`, or cannot parse it, MUST show the message's `text` as an
   ordinary text message. It MUST NOT show an error or drop the message. The same rule covers an
   older client, an unsupported `v`, a malformed block and a `ref` the client cannot fetch.
