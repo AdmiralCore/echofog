@@ -2,10 +2,16 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"math/rand"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -27,11 +33,65 @@ type v2LinkStatus struct {
 	Sessions int         `json:"sessions"`
 }
 
+// Failure classes of the keeper that are not dial errors.
+const (
+	// v2ReasonNetwork means the interfaces have no uplink at all; nothing is dialed until one
+	// appears, so an outage spends no traffic.
+	v2ReasonNetwork = "network"
+	// v2ReasonBackground means the app is suspended in the background.
+	v2ReasonBackground = "background"
+)
+
+// Limits of one keeper run.
+const (
+	v2KeeperInterval   = 5 * time.Second
+	v2KeeperTimeout    = 45 * time.Second
+	v2KeeperOffline    = 30 * time.Second
+	v2KeeperMinBackoff = time.Second
+	v2KeeperMaxBackoff = 60 * time.Second
+	v2KeeperCandidates = 3
+	v2KeeperCardDial   = 8 * time.Second
+)
+
 // v2NetProbe is the platform part of the network watcher: a snapshot of the interfaces and
-// whether any of them is an uplink. A fingerprint is compared to the previous one; nothing about
-// it reaches the log.
+// whether any of them is an uplink. The fingerprint is compared with the previous one; nothing
+// about it reaches the log.
 type v2NetProbe interface {
 	Snapshot() (fingerprint string, up bool)
+}
+
+// v2Interfaces is the production probe: an ordinary poll of net.Interfaces every keeper tick.
+// It is deliberately not an OS event subscription, so Windows and Linux behave the same and the
+// watcher stays testable with fake snapshots (decision of 2026-11-12).
+type v2Interfaces struct{}
+
+func (v2Interfaces) Snapshot() (string, bool) {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return "", false
+	}
+	var b strings.Builder
+	up := false
+	for _, in := range ifs {
+		if in.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := in.Addrs()
+		fmt.Fprintf(&b, "%d|%s|%d|%d|", in.Index, in.Name, in.MTU, in.Flags)
+		for _, a := range addrs {
+			fmt.Fprintf(&b, "%s,", a.String())
+			ip, _, err := net.ParseCIDR(a.String())
+			if err != nil || in.Flags&net.FlagUp == 0 {
+				continue
+			}
+			if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			up = true
+		}
+		b.WriteString(";")
+	}
+	return b.String(), up
 }
 
 // v2KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
@@ -56,29 +116,407 @@ type v2KeeperConfig struct {
 	syncDial bool
 }
 
-// v2Keeper keeps the runtime connected: while no live sessions remain it redials the cards of the
-// peer store and then the bootstrap entries, with exponential backoff and jitter. A change of the
-// interface snapshot migrates live sessions through Runtime.NetworkChanged and retries at once.
-const (
-	v2ReasonNetwork    = "network"
-	v2ReasonBackground = "background"
-)
+func (c v2KeeperConfig) tick() time.Duration {
+	if c.interval > 0 {
+		return c.interval
+	}
+	return v2KeeperInterval
+}
 
+func (c v2KeeperConfig) dialTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return v2KeeperTimeout
+}
+
+func (c v2KeeperConfig) offline() time.Duration {
+	if c.offlineInterval > 0 {
+		return c.offlineInterval
+	}
+	return v2KeeperOffline
+}
+
+func (c v2KeeperConfig) grow(d time.Duration) time.Duration {
+	min := c.minBackoff
+	if min <= 0 {
+		min = v2KeeperMinBackoff
+	}
+	max := c.maxBackoff
+	if max <= 0 {
+		max = v2KeeperMaxBackoff
+	}
+	if d <= 0 {
+		return min
+	}
+	d *= 2
+	if d > max {
+		return max
+	}
+	return d
+}
+
+func (c v2KeeperConfig) spread(d time.Duration) time.Duration {
+	if c.jitter != nil {
+		return c.jitter(d)
+	}
+	return jitter(d)
+}
+
+func (c v2KeeperConfig) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c v2KeeperConfig) liveSessions() int {
+	if c.sessions != nil {
+		return c.sessions()
+	}
+	return 0
+}
+
+func (c v2KeeperConfig) appBackground() v2node.Background {
+	if c.background != nil {
+		return c.background()
+	}
+	return v2node.BackgroundForeground
+}
+
+// jitter spreads a delay by ±20 % (AD13): many nodes that lost the same bootstrap must not retry
+// in lockstep. A nil duration stays nil.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	span := int64(d / 5)
+	if span <= 0 {
+		return d
+	}
+	return d + time.Duration(rand.Int63n(2*span+1)-span)
+}
+
+// v2Keeper keeps the runtime connected: while no live sessions remain it redials the cards of
+// the peer store and then the bootstrap entries, with exponential backoff and jitter. A change of
+// the interface snapshot migrates live sessions through Runtime.NetworkChanged and retries at
+// once. Nothing here logs an address.
 type v2Keeper struct {
 	cfg v2KeeperConfig
 
-	mu       sync.Mutex
-	backoff  time.Duration
-	running  bool
-	attempts []time.Time
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	seen    bool
+	lastFP  string
+	up      bool
+	state   v2LinkStatus
+	backoff time.Duration
+	next    time.Time
+	running bool
+	logged  string
 }
 
 func newV2Keeper(cfg v2KeeperConfig) *v2Keeper { return &v2Keeper{cfg: cfg} }
 
-func (k *v2Keeper) start(context.Context) {}
+// start begins the watcher. It is idempotent: a second call during a run does nothing.
+func (k *v2Keeper) start(ctx context.Context) {
+	if k == nil || k.cfg.probe == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	k.mu.Lock()
+	if k.cancel != nil {
+		k.mu.Unlock()
+		return
+	}
+	k.ctx, k.cancel = context.WithCancel(ctx)
+	runctx := k.ctx
+	k.mu.Unlock()
+	k.wg.Add(1)
+	go func() {
+		defer k.wg.Done()
+		k.step(runctx, k.cfg.nowTime())
+		t := time.NewTicker(k.cfg.tick())
+		defer t.Stop()
+		for {
+			select {
+			case <-runctx.Done():
+				return
+			case <-t.C:
+				k.step(runctx, k.cfg.nowTime())
+			}
+		}
+	}()
+}
 
-func (k *v2Keeper) stop() {}
+// stop ends the watcher and waits for the dial in flight.
+func (k *v2Keeper) stop() {
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	cancel := k.cancel
+	k.cancel = nil
+	k.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	k.wg.Wait()
+}
 
-func (k *v2Keeper) step(context.Context, time.Time) {}
+// step observes the interfaces and the live sessions once. It never dials while there is no
+// uplink or while the app is suspended, keeps at most one run in flight, and retries at once after
+// a network change or when an uplink comes back.
+func (k *v2Keeper) step(ctx context.Context, now time.Time) {
+	if k == nil || k.cfg.probe == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fp, up := k.cfg.probe.Snapshot()
 
-func (k *v2Keeper) status() v2LinkStatus { return v2LinkStatus{} }
+	k.mu.Lock()
+	changed := k.seen && fp != k.lastFP
+	cameOnline := k.seen && up && !k.up
+	k.mu.Unlock()
+
+	// A new uplink says nothing about the old paths: migrate the live sessions before the keeper
+	// decides whether it has to dial.
+	if changed && k.cfg.networkChanged != nil {
+		if err := k.cfg.networkChanged(ctx); err != nil && k.cfg.log != nil {
+			k.cfg.log.Debug("v2 link: the network change left a path unmoved", "class", v2node.DialFailureClass(err))
+		}
+	}
+
+	k.mu.Lock()
+	k.seen, k.lastFP, k.up = true, fp, up
+	sessions := k.cfg.liveSessions()
+	background := k.cfg.appBackground()
+
+	dial := false
+	switch {
+	case sessions > 0:
+		k.state = v2LinkStatus{State: v2LinkConnected, Sessions: sessions}
+		k.backoff, k.next = 0, time.Time{}
+	case background == v2node.BackgroundSuspended:
+		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonBackground}
+		k.next = now.Add(k.cfg.offline())
+	case !up:
+		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+		k.next = now.Add(k.cfg.offline())
+	default:
+		reason := ""
+		if k.state.State == v2LinkConnecting {
+			reason = k.state.Reason
+		}
+		if changed || cameOnline {
+			reason = ""
+			k.backoff, k.next = 0, now
+		}
+		k.state = v2LinkStatus{State: v2LinkConnecting, Reason: reason}
+		if !k.running && !now.Before(k.next) {
+			dial = true
+			k.running = true
+		}
+	}
+	k.mu.Unlock()
+
+	k.logState()
+	if dial {
+		k.beginDial(ctx)
+	}
+}
+
+func (k *v2Keeper) beginDial(ctx context.Context) {
+	if k.cfg.syncDial {
+		k.dial(ctx)
+		return
+	}
+	k.wg.Add(1)
+	go func() {
+		defer k.wg.Done()
+		k.dial(ctx)
+	}()
+}
+
+// dial runs one attempt: the cards/DHT candidates first, the bootstrap entries second. It never
+// runs twice at a time: the running flag is set by step before this call.
+func (k *v2Keeper) dial(ctx context.Context) {
+	dctx, cancel := context.WithTimeout(ctx, k.cfg.dialTimeout())
+	defer cancel()
+
+	joined, class := 0, ""
+	if k.cfg.dialCards != nil {
+		joined, class = k.cfg.dialCards(dctx)
+	}
+	if joined == 0 && k.cfg.dialEntries != nil {
+		n, c := k.cfg.dialEntries(dctx)
+		if n > 0 {
+			joined = n
+		}
+		if c != "" {
+			class = c
+		}
+	}
+
+	now := k.cfg.nowTime()
+	k.mu.Lock()
+	k.running = false
+	switch {
+	case joined > 0:
+		k.backoff, k.next = 0, time.Time{}
+		k.state = v2LinkStatus{State: v2LinkConnected, Sessions: joined}
+	case !k.up:
+		k.backoff = k.cfg.grow(k.backoff)
+		k.next = now.Add(k.cfg.offline())
+		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+	default:
+		k.backoff = k.cfg.grow(k.backoff)
+		k.next = now.Add(k.cfg.spread(k.backoff))
+		k.state = v2LinkStatus{State: v2LinkConnecting, Reason: class}
+	}
+	k.mu.Unlock()
+	k.logState()
+}
+
+// status is the current connection state; the session count is read live so a dropped last
+// session never shows as connected for longer than one tick.
+func (k *v2Keeper) status() v2LinkStatus {
+	if k == nil {
+		return v2LinkStatus{}
+	}
+	k.mu.Lock()
+	st := k.state
+	k.mu.Unlock()
+	st.Sessions = k.cfg.liveSessions()
+	if st.State == v2LinkConnected && st.Sessions == 0 {
+		st.State = v2LinkConnecting
+	}
+	return st
+}
+
+// logState writes one line per change. It names the state, the failure class and the number of
+// sessions — never an address, a card or a list line.
+func (k *v2Keeper) logState() {
+	if k.cfg.log == nil {
+		return
+	}
+	k.mu.Lock()
+	st := k.state
+	key := string(st.State) + "/" + st.Reason
+	if k.logged == key {
+		k.mu.Unlock()
+		return
+	}
+	k.logged = key
+	k.mu.Unlock()
+
+	attrs := []any{"state", string(st.State)}
+	if st.Reason != "" {
+		attrs = append(attrs, "class", st.Reason)
+	}
+	if st.State == v2LinkConnected {
+		attrs = append(attrs, "sessions", st.Sessions)
+	}
+	k.cfg.log.Info("v2 link: "+string(st.State), attrs...)
+}
+
+// ---- the stack side ------------------------------------------------------------------------
+
+// startKeeper attaches the keeper to the running stack. It is called once, after the app layer
+// started and the entry list was offered.
+func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
+	if s == nil || s.rt == nil {
+		return
+	}
+	s.keep = newV2Keeper(v2KeeperConfig{
+		log:         log,
+		now:         s.rt.Clock().Now,
+		probe:       v2Interfaces{},
+		sessions:    func() int { return len(s.rt.Status().Sessions) },
+		background:  s.rt.Background,
+		dialCards:   s.dialCards,
+		dialEntries: s.dialEntries,
+		networkChanged: func(c context.Context) error {
+			return s.rt.NetworkChanged(c, v2node.DialOpt{})
+		},
+	})
+	s.keep.start(ctx)
+}
+
+// dialCards dials the cards of the peer store, most recently reached first, and stops at the
+// first session: those peers are already known, so this is the cheapest way back.
+func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
+	if s.rt == nil || s.rt.Peers() == nil {
+		return 0, ""
+	}
+	cands := s.rt.Peers().DialCandidates(v2KeeperCandidates, s.rt.Clock().Now())
+	class := ""
+	for _, c := range cands {
+		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
+		_, _, err := s.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c})
+		cancel()
+		if err == nil {
+			return 1, ""
+		}
+		class = v2node.DialFailureClass(err)
+	}
+	return 0, class
+}
+
+// keeperHost delegates a bootstrap run to the runtime and remembers the last failure class: the
+// bootstrap service itself reports only counts.
+type keeperHost struct {
+	rt *v2node.Runtime
+
+	mu    sync.Mutex
+	class string
+}
+
+func (h *keeperHost) note(err error) {
+	if err == nil {
+		return
+	}
+	class := v2node.DialFailureClass(err)
+	if class == "" {
+		return
+	}
+	h.mu.Lock()
+	h.class = class
+	h.mu.Unlock()
+}
+
+func (h *keeperHost) Session(ctx context.Context, peer v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
+	p, s, err := h.rt.Session(ctx, peer, opt)
+	h.note(err)
+	return p, s, err
+}
+
+func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget, opt v2node.DialOpt) (*v2node.BootstrapResult, error) {
+	res, err := h.rt.DialBootstrap(ctx, t, opt)
+	h.note(err)
+	return res, err
+}
+
+// dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
+// Explicit and keep their own policy exemption.
+func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
+	if s.boot == nil || s.rt == nil {
+		return 0, ""
+	}
+	entries := s.boot.Entries()
+	if len(entries) == 0 {
+		return 0, ""
+	}
+	h := &keeperHost{rt: s.rt}
+	rep := bootstrap.New(h, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+	h.mu.Lock()
+	class := h.class
+	h.mu.Unlock()
+	return rep.Joined, class
+}

@@ -5,6 +5,23 @@ import { writable } from 'svelte/store';
  *  read it. */
 export const netStatus = writable({ status: 'OFFLINE', peerCount: 0, state: 'offline', reason: '', sessions: 0 });
 
-export function netState() { return 'offline'; }
+/** The failure classes the core names in `reason`; anything else is treated as no reason. */
+const REASONS = ['network', 'policy', 'proxy', 'no-answer', 'timeout', 'bad-entry', 'background', 'other'];
 
-export function netText() { return ''; }
+/** offline / connecting / connected; a core that only sends the old ONLINE status still works. */
+export function netState(net) {
+  if (net && (net.state === 'offline' || net.state === 'connecting' || net.state === 'connected')) return net.state;
+  return net && net.status === 'ONLINE' ? 'connected' : 'offline';
+}
+
+/** The one status line of the shell and the "you" card: a state, the peer count, and for a
+ *  connecting node the class of the last failure — never an address. */
+export function netText(net, t) {
+  const state = netState(net);
+  const n = Number(net?.peerCount) || 0;
+  if (state === 'connected') return n > 0 ? t('shell.peers', { n }) : t('shell.connecting');
+  if (state === 'connecting' && REASONS.includes(net?.reason)) {
+    return t('shell.connectingWhy', { why: t('net.reason.' + net.reason) });
+  }
+  return t('shell.offline');
+}

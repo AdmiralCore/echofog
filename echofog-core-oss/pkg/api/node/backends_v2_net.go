@@ -84,7 +84,7 @@ func (n *NodeApi) AttachV2(a v2App) {
 	if a == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	n.backends.net = &v2NetBackend{app: a, api: n, check: n.v2CheckMode, restart: n.restartV2}
+	n.backends.net = &v2NetBackend{app: a, api: n, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
 	n.backends.contact = &v2ContactBackend{app: a}
 	n.v2n.attach(a)
 }
@@ -165,7 +165,22 @@ func (b *v2NetBackend) GetPeers() []dto.PeerDTO {
 
 func (b *v2NetBackend) GetNetworkStats() NetworkStats {
 	st := b.app.NetStatus()
-	return NetworkStats{Online: st.Running && st.Sessions > 0, ConnectedPeers: st.Sessions}
+	ls := v2LinkStatus{}
+	if b.link != nil {
+		ls = b.link()
+	}
+	if ls.State == "" {
+		if st.Running && st.Sessions > 0 {
+			ls.State = v2LinkConnected
+		} else {
+			ls.State = v2LinkOffline
+		}
+	}
+	if ls.State == v2LinkConnected && ls.Sessions == 0 {
+		ls.Sessions = st.Sessions
+	}
+	return NetworkStats{Online: st.Running && st.Sessions > 0, ConnectedPeers: st.Sessions,
+		State: string(ls.State), Reason: ls.Reason, Sessions: ls.Sessions}
 }
 
 // GetGuardStatus reports the route policy class as the mode and the sessions that run through a
