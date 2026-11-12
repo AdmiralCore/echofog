@@ -190,8 +190,11 @@
   $: quickApp = fromWebLink(quick);
   $: quickWeb = webLinkOf(quickApp) || (/^https:\/\//i.test(quick) ? quick : '');
   $: givable = roles.filter((r) => r.canEdit && r.rank < 100);
-  // SPACE-CREATE-1: a broadcast space opens its invitations on the subscriber role, which a
-  // private group does not list among its own built-in roles: it is offered here so it can be seen.
+  // SPACE-CREATE-1: the forms used to open on '' (the core's default, the member role), and a member
+  // without the right to manage roles gets no role pills at all. So the invitation form opens on the
+  // role this space remembered on this device (a template's role, a local preference, not a group
+  // setting), and that role is added to the pills when the list does not offer it — an older core, or
+  // a role above the caller. The v2 core itself lists every built-in role, subscriber included.
   $: spaceRole = defaultInviteRole(conv.groupId);
   $: roleItems = [
     { value: '', label: $t('chats.inv.defaultRole') },
@@ -232,6 +235,10 @@
       copied = what;
       setTimeout(() => (copied = ''), 1500);
     }
+  }
+  // the invitation with a role: the quick link cannot carry one (GetGroupInvite sends Role "")
+  function startInvite() {
+    making = { label: '', hours: 24 * 7, uses: 0, role: defaultInviteRole(conv.groupId), approval: false };
   }
   async function create() {
     if (atCap) {
@@ -292,7 +299,7 @@
     <div class="row inv-head">
       <span class="eyebrow grow">{$t('chats.invite')}</span>
       {#if list && conv.can.invite && !making}
-        <button class="ghost small with-icon" disabled={atCap} on:click={() => (making = { label: '', hours: 24 * 7, uses: 0, role: defaultInviteRole(conv.groupId), approval: false })}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
+        <button class="ghost small with-icon" disabled={atCap} on:click={startInvite}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
       {/if}
     </div>
     {#if atCap && conv.can.invite && !making}
@@ -317,6 +324,9 @@
         <button class="link-btn small" on:click={() => doCopy('quickApp', quickApp || quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>
       </div>
       <p class="small faint">{$t(list ? 'chats.inv.quickHint' : 'chats.inviteHint')}</p>
+      {#if list && conv.can.invite && !atCap}
+        <button class="link-btn small" on:click={startInvite}>{$t('chats.inv.withRole')}</button>
+      {/if}
     {/if}
 
     {#if list && conv.can.invite && dups.length && !making && !cleaning}

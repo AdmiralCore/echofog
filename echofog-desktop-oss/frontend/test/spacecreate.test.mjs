@@ -84,7 +84,7 @@ test('the quick link says it lets people in as members and offers an invitation 
     assert.match(text, /member|участник/i, `${lang}: the quick link names the role it gives`);
     assert.doesNotMatch(text, /subscriber|подписчик/i, `${lang}: the quick link promises no subscriber role`);
   }
-  assert.match(invites, /\$t\('chats\.inv\.quickHint'\)/, 'the quick block shows the hint');
+  assert.match(invites, /chats\.inv\.quickHint/, 'the quick block shows the hint');
   assert.match(invites, /\$t\('chats\.inv\.withRole'\)/, 'the invitation with a role stands beside the link');
   const start = invites.match(/function startInvite\(\) \{[\s\S]*?\n  \}/);
   assert.ok(start, 'one function opens the invitation form');

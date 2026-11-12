@@ -51,12 +51,16 @@ export function spaceChannelSpecs(template, nameOf = (key) => key) {
   }));
 }
 
-/** The role an invitation to this kind of space starts with ('' the core's default). */
+/**
+ * The role an invitation made from this template starts with on this device ('' — the core's
+ * default member role). The core has no place for a group-wide default, so it is not a setting of
+ * the space: another admin's form opens on the core's default.
+ */
 export const inviteRoleFor = (template) => templateOf(template).inviteRole || '';
 
 const inviteKey = (groupId) => 'echofog.inviteRole.' + groupId;
 
-/** Remembers which role invitations to this space should start with. */
+/** Remembers, on this device, which role the invitation form of this space opens on. */
 export function rememberInviteRole(groupId, role) {
   try {
     if (role) localStorage.setItem(inviteKey(groupId), role);
@@ -64,7 +68,7 @@ export function rememberInviteRole(groupId, role) {
   } catch (_) { /* private mode: the form falls back to the default one */ }
 }
 
-/** The role invitations to this space open on ('' the core's default). */
+/** The role this device's invitation form for this space opens on ('' — the core's default). */
 export function defaultInviteRole(groupId) {
   try {
     return localStorage.getItem(inviteKey(groupId)) || '';
