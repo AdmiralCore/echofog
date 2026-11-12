@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { classifyLink, fromWebLink, looksLikeLink, webLinkOf, joinInfo, MAX_LINK } from '../src/lib/links.js';
+import * as L from '../src/lib/links.js';
 
 const CARD = 'A'.repeat(300);
 const V2 = `echofog://join?v=2&card=${CARD}`;
@@ -94,6 +96,60 @@ test('a link above the size limit is not a link', () => {
 
 test('the https form of a link is made from the app form', () => {
   assert.ok(webLinkOf(V2).endsWith('#join?v=2&card=' + CARD));
+});
+
+// ---- a group link: one invitation in every form the app meets ---------------------------------
+const GROUP_DATA = Buffer.from(JSON.stringify({
+  g: { id: 'team', t: 'Команда' }, n: '0123456789abcdef0123456789abcdef', e: 0, i: 'ab', s: '',
+})).toString('base64url');
+const GROUP_APP = `echofog-group:2:${GROUP_DATA}`;
+const GROUP_WEB = `https://join.example.org/join/#group/${GROUP_DATA}`;
+const GROUP_WEB_SHORT = `https://join.example.org/#g/${GROUP_DATA}`;
+
+test('every form of a group link is the same group link', () => {
+  for (const s of [GROUP_APP, `echofog://group/${GROUP_DATA}`, GROUP_WEB, GROUP_WEB_SHORT, `Join: ${GROUP_APP}.`]) {
+    const c = classifyLink(s);
+    assert.equal(c?.kind, 'group', s);
+    assert.equal(c.text, GROUP_APP, s);
+  }
+  assert.equal(fromWebLink(`echofog://group/${GROUP_DATA}`), GROUP_APP);
+  assert.equal(fromWebLink(GROUP_WEB), GROUP_APP);
+  assert.ok(looksLikeLink(GROUP_WEB));
+  assert.ok(looksLikeLink(`see ${GROUP_APP}`));
+});
+
+test('a group link has its browser form, and both forms give it back', () => {
+  const web = webLinkOf(GROUP_APP);
+  assert.ok(web.startsWith('https://') && web.endsWith('/join/#group/' + GROUP_DATA), web);
+  assert.equal(webLinkOf(`echofog://group/${GROUP_DATA}`), web);
+  assert.equal(classifyLink(web)?.text, GROUP_APP);
+});
+
+test('a damaged, a long and a foreign link each have their own text', () => {
+  const truncated = GROUP_APP.slice(0, GROUP_APP.length - 5);
+  assert.equal(classifyLink(truncated), null);
+  assert.equal(L.linkProblem(truncated), 'damaged');
+  assert.ok(looksLikeLink(truncated), 'a damaged group link still opens the dialog that explains it');
+  assert.equal(L.linkProblem(`https://join.example.org/join/#group/${GROUP_DATA.slice(0, 10)}`), 'damaged');
+  assert.equal(L.linkProblem('echofog://what'), 'damaged');
+  assert.equal(L.classifyLink('echofog://what'), null);
+  assert.equal(L.MAX_GROUP_LINK, 4 * 1024);
+  const long = GROUP_APP + 'A'.repeat(L.MAX_GROUP_LINK);
+  assert.equal(L.linkProblem(long), 'long');
+  assert.equal(classifyLink(long), null);
+  assert.equal(L.linkProblem('https://example.com/page'), 'foreign');
+  assert.equal(L.linkProblem('hello'), 'unknown');
+  assert.equal(L.linkProblem(''), '');
+});
+
+test('the open-link window tells a damaged link from a foreign one', () => {
+  const open = readFileSync(new URL('../src/lib/components/OpenLink.svelte', import.meta.url), 'utf8');
+  assert.match(open, /linkProblem/);
+  assert.match(open, /links\.damaged/);
+  assert.match(open, /links\.tooLong/);
+  assert.match(open, /links\.foreign/);
+  // a group file without a password opens with the password field empty
+  assert.doesNotMatch(open, /disabled=\{\!\!busy \|\| \!filePass\}/);
 });
 
 // A parser that takes text from anywhere must never throw and never return an unbounded value.

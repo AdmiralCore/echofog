@@ -263,11 +263,12 @@ func TestGroupSnapshotRefusals(t *testing.T) {
 	g, _ := alice.app.CreateGroup(ctx, "Команда", "", app.GroupPrivate)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.fogzip")
-	if err := alice.app.GroupSnapshotExport(ctx, g.ID, path, "short"); !errors.Is(err, app.ErrSnapshotPassword) {
-		t.Fatalf("a short password: %v", err)
+	// any password is a password: one character is enough, and it still seals the file
+	if err := alice.app.GroupSnapshotExport(ctx, g.ID, path, "x"); err != nil {
+		t.Fatalf("a one-character password: %v", err)
 	}
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("a file was written")
+	if raw, err := os.ReadFile(path); err != nil || !strings.HasPrefix(string(raw), "FOGZIP2\n") {
+		t.Fatalf("a short-password file: %v %q", err, raw[:min(8, len(raw))])
 	}
 	if err := alice.app.GroupSnapshotExport(ctx, "nothing", path, "long enough pass"); err == nil {
 		t.Fatal("an unknown group")
@@ -297,7 +298,7 @@ func TestGroupSnapshotRefusals(t *testing.T) {
 	if gs, _ := bob.app.Groups(); len(gs) != 0 {
 		t.Fatalf("groups after refusals: %+v", gs)
 	}
-	for _, e := range []error{app.ErrSnapshotPassword, app.ErrSnapshotFile, app.ErrSnapshotVersion} {
+	for _, e := range []error{app.ErrSnapshotFile, app.ErrSnapshotVersion} {
 		if app.UserMessage(e) == app.UserMessage(errors.New("x")) {
 			t.Fatalf("no user text for %v", e)
 		}
