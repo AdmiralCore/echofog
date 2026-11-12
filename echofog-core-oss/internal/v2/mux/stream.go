@@ -161,6 +161,9 @@ func (st *Stream) WriteFrame(typ uint64, flags byte, payload []byte) error {
 	_, err := st.w.Write(st.wbuf)
 	if err == nil {
 		st.path.touchSend()
+		if h := st.sess.observeSend.Load(); h != nil {
+			(*h)(st.path.id, typ, time.Now())
+		}
 	}
 	return st.mapErr(err)
 }

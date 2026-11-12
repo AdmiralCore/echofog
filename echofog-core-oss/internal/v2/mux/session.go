@@ -102,6 +102,13 @@ type Config struct {
 	// idle-padding feature was negotiated (wire.md §6.4, §9). A nil function, a false result or
 	// a non-positive gap disables idle padding.
 	IdlePad func() (time.Duration, int, bool)
+	// IdlePadQuietAfter is how long the active path may stay without data before idle padding
+	// takes a random quiet window (wire.md §6.4, §9). Zero uses the default; a negative value
+	// disables the pause.
+	IdlePadQuietAfter time.Duration
+	// IdlePadPause is the mean length of the quiet window; the window is drawn from
+	// uniform(0.5×, 1.5×) of it. Zero uses the default; a negative value disables the pause.
+	IdlePadPause time.Duration
 	// OnPathFailed reports a path that just died. It is called without session locks held and
 	// must not block; the path policy uses it to release a carrier slot or start a backoff.
 	OnPathFailed func(PathFailure)
@@ -223,6 +230,8 @@ type Session struct {
 	goingAway    bool
 	noPathSince  time.Time
 	onFailing    atomic.Pointer[func(PathFailure)]
+	// observeSend is a test observer of frame writes (rhythm tests); nil in production.
+	observeSend atomic.Pointer[func(pathID, typ uint64, at time.Time)]
 	// idle padding of the active path (wire.md §6.4, §9): the gap drawn from the shape policy
 	// and the instant the next padding-only frame is due.
 	idlePadGap time.Duration
