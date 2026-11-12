@@ -20,14 +20,14 @@ import (
 // (CHROMEFP_UPDATE=1, see docs/protocol/v2/chrome-fingerprint.md). Divergences the architect has
 // seen and not yet decided on live in testdata/known-divergences.json: a divergence outside the
 // list fails, and so does a listed one that is gone, so the list cannot go stale unnoticed. Every
-// entry also names why it is accepted and the task that closes it (SURV-3/SURV-5/SURV-6): an
-// unexplained entry is a silent excuse and fails too (SURV-1).
+// entry also names why it is accepted and the task that closes it (SURV-3/SURV-5/SURV-5b/SURV-6):
+// an unexplained entry is a silent excuse and fails too (SURV-1).
 
 const knownFile = "testdata/known-divergences.json"
 
-// fixTasks are the tasks allowed to own a divergence: ws2/rhythm (SURV-3), the Chrome profile
-// (SURV-5) and TCP padding plus the Chrome h1 reference (SURV-6).
-var fixTasks = map[string]bool{"SURV-3": true, "SURV-5": true, "SURV-6": true}
+// fixTasks are the tasks allowed to own a divergence: ws2/rhythm (SURV-3), the Chrome TCP profile
+// (SURV-5), the QUIC Initial (SURV-5b) and TCP padding plus the Chrome h1 reference (SURV-6).
+var fixTasks = map[string]bool{"SURV-3": true, "SURV-5": true, "SURV-5b": true, "SURV-6": true}
 
 // knownEntry is one accepted divergence: the exact Compare line, the reason it is accepted and
 // the task that closes it.
@@ -219,7 +219,7 @@ func checkDivergences(t *testing.T, got []string, listed []knownEntry) {
 			t.Errorf("%s: divergence has no reason: %s", knownFile, e.Divergence)
 		}
 		if !fixTasks[e.Task] {
-			t.Errorf("%s: divergence has no fix task (want SURV-3, SURV-5 or SURV-6): %s", knownFile, e.Divergence)
+			t.Errorf("%s: divergence has no fix task (want SURV-3, SURV-5, SURV-5b or SURV-6): %s", knownFile, e.Divergence)
 		}
 		if want[e.Divergence] {
 			t.Errorf("%s: divergence listed twice: %s", knownFile, e.Divergence)
@@ -361,6 +361,54 @@ func TestStaleProfileIsRed(t *testing.T) {
 	if fmt.Sprint(diffs) == fmt.Sprint(listed) {
 		t.Fatal("the stale profile shows only the known divergences")
 	}
+}
+
+// TestQUICInitialMatchesChromeReference is the SURV-5b gate: the QUIC Initial our client builds
+// must match the stored Chrome reference exactly. It deliberately does not consult
+// known-divergences.json, so a GREASE value the fork adds back, or any other new difference, fails
+// here even when the list would excuse it. The capture is loopback only: no browser, no network.
+func TestQUICInitialMatchesChromeReference(t *testing.T) {
+	want := newestSample(t, "quic")
+	got := parseOurs(t, ourQUIC(t))
+	if d := Compare(want, got); len(d) != 0 {
+		for _, line := range d {
+			t.Errorf("QUIC Initial differs from Chrome %s: %s", want.Chrome, line)
+		}
+	}
+	if g := greaseEntries(got); len(g) != 0 {
+		t.Errorf("our QUIC Initial greases %s; Chrome 156 and 157 send no GREASE over QUIC (SURV-5b)",
+			strings.Join(g, ", "))
+	}
+}
+
+// greaseEntries names each place a sample carries a GREASE value (RFC 8701). ECH is not included:
+// Chrome sends a GREASE-format ECH extension too, and Compare checks its shape rather than the
+// payload.
+func greaseEntries(s *Sample) []string {
+	var out []string
+	has := func(list []uint16) bool { return slices.Contains(list, GREASE) }
+	if has(s.Ciphers) {
+		out = append(out, "a cipher suite")
+	}
+	if has(s.Extensions) {
+		out = append(out, "an extension")
+	}
+	if has(s.Groups) {
+		out = append(out, "a supported group")
+	}
+	if has(s.Versions) {
+		out = append(out, "a version")
+	}
+	for _, ks := range s.KeyShares {
+		if ks.Group == GREASE {
+			out = append(out, "a key share")
+			break
+		}
+	}
+	if s.GreaseFirst || s.GreaseLast {
+		out = append(out, "the first or last extension position")
+	}
+	return out
 }
 
 // The profile of our own samples is stable from one build to the next.

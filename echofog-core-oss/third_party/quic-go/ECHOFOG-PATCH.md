@@ -14,24 +14,30 @@ To review, diff this tree against the upstream module at that version
 gives the cache path). Nine files differ in total: §1–§4 explain seven of them, §5 the
 other two (`chrome_parrot.go`, `datagram_queue.go`).
 
-## 1. Real GREASE in the Chrome QUIC ClientHello
+## 1. No GREASE in the Chrome QUIC ClientHello
 `internal/handshake/chrome_client_hello.go`
 
-The `chromeQUICClientHelloSpec` deliberately omitted GREASE (a comment there said
-so). Real Chrome QUIC sends GREASE, and a JA3/JA4 censor flags its absence as "a
-library, not a browser". Added, all via uTLS's `GREASE_PLACEHOLDER` so uTLS fills
-each with a per-connection `0x?a?a` value from its GREASE seed:
+The `chromeQUICClientHelloSpec` used to add GREASE in five places (a GREASE cipher
+suite, two GREASE-typed extensions bracketing the list, a GREASE curve, a GREASE
+version and a GREASE key share) on the premise that real Chrome greases over QUIC.
+Live captures refute that premise: Chrome 156.0.8078.81 (2026-11-06) and
+157.0.8103.51 (2026-11-12, three connections each) carry no GREASE cipher,
+extension, curve, version or key share in the QUIC Initial. Chrome greases its
+*TCP* hello, not this one. SURV-5b therefore removed all five additions; the hello
+now matches the captured reference in every field the fingerprint comparison
+checks. `internal/v2/carrier/reality2/chromefp` gates that with a test that does
+not consult the accepted-divergence list.
 
-- a GREASE cipher suite, first in the list;
-- two GREASE-typed extensions bracketing the extension list (first and last —
-  `ShuffleChromeTLSExtensions` treats GREASE as positionally invariant, as Chrome
-  does);
-- a GREASE curve in supported_groups, a GREASE version in supported_versions, and
-  a GREASE key share (one zero byte of key data), each first in its list.
+Two things stay as they were. The ECH extension is still `BoringGREASEECH()` when
+no config comes from DNS: Chrome sends a GREASE-format ECH too. And the QUIC
+transport parameters still include one greased parameter id
+(`internal/wire/transport_parameters_chrome.go`): the captured Chrome Initial
+carries one as well.
 
-The GREASE values are drawn from uTLS's GREASE seed, which is read *after* the
-32-byte ClientHello random, so this does not disturb EchoFog's stealth token
-(carried as that random via `tls.Config.Rand`).
+uTLS still reads its GREASE seed (2 × `ssl_grease_last_index` bytes) from
+`tls.Config.Rand` even when the spec holds no `GREASE_PLACEHOLDER`, so the
+randomness stream of patch 4's two-pass build is unchanged by this patch: the
+pre-pass and the live handshake replay the same bytes.
 
 ## 2. Expose the TLS exporter from the uTLS (ChromeParrot) handshake
 `internal/handshake/tls_conn_utls.go`, `internal/handshake/crypto_setup.go`,
