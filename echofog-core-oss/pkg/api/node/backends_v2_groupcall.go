@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 
-	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -39,7 +38,7 @@ func (b *v2CallBackend) groupCalls() (v2GroupCalls, error) {
 	g := b.gc
 	b.mu.Unlock()
 	if g == nil {
-		return nil, ErrV2NotBuilt
+		return nil, errCallLayerOff
 	}
 	return g, nil
 }
@@ -129,27 +128,4 @@ func (b *v2CallBackend) LeaveRoomCall(groupID, room, callID string) error {
 	ctx, cancel := v2Ctx()
 	defer cancel()
 	return v2Err(g.LeaveRoomCall(ctx, groupID, room, callID))
-}
-
-// InviteToCall invites a contact to a call: a message of the chat that carries the secret of the call and
-// who coordinates it, the invitation of v1 (the chat shows it as a call, convlog.CallInvitePrefix).
-func (b *v2CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
-	g, err := b.groupCalls()
-	if err != nil {
-		return CallInvite{}, err
-	}
-	ctx, cancel := v2Ctx()
-	defer cancel()
-	id := call.NewInviteSecret()
-	coord := b.calls.Self().String()
-	text := convlog.CallInvitePrefix + id + "/" + coord
-	var m convlog.Message
-	err = asContact(pubKeyHex, func(node string) (err error) {
-		m, err = g.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
-		return err
-	})
-	if err != nil && m.ID == "" {
-		return CallInvite{}, v2Err(err)
-	}
-	return CallInvite{CallID: id, Coordinator: coord, MessageID: m.ID, State: m.State}, v2Err(err)
 }

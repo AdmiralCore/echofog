@@ -10,10 +10,13 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
+
+var errCallLayerOff = errors.New("the call layer is not attached")
 
 // v2Calls is the part of *app.Calls the protocol 2 calls backend uses (T9.4).
 type v2Calls interface {
@@ -201,6 +204,30 @@ func (b *v2CallBackend) GetCallRelays() []CallRelay {
 		out = append(out, CallRelay{PeerID: r.Peer.String(), Connected: r.Connected})
 	}
 	return out
+}
+
+// InviteToCall invites a contact to a call: a message of the chat that carries the secret of the call
+// and who coordinates it, the invitation of v1 (the chat shows it as a call, convlog.CallInvitePrefix).
+// It is part of the one-to-one path, so it never answers the not-built error.
+func (b *v2CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
+	g, err := b.groupCalls()
+	if err != nil {
+		return CallInvite{}, err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	id := call.NewInviteSecret()
+	coord := b.calls.Self().String()
+	text := convlog.CallInvitePrefix + id + "/" + coord
+	var m convlog.Message
+	err = asContact(pubKeyHex, func(node string) (err error) {
+		m, err = g.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
+		return err
+	})
+	if err != nil && m.ID == "" {
+		return CallInvite{}, v2Err(err)
+	}
+	return CallInvite{CallID: id, Coordinator: coord, MessageID: m.ID, State: m.State}, v2Err(err)
 }
 
 // GetCallRoster lists the members of the active call (empty when not in a call).

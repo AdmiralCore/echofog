@@ -176,9 +176,9 @@ func TestV2CallbacksReachTheManager(t *testing.T) {
 func TestV2GroupCallsAndRelayChoiceStayPending(t *testing.T) {
 	api, _ := newV2CallApi(t)
 	_, err := api.StartGroupCall("g")
-	require.ErrorIs(t, err, ErrV2NotBuilt)
+	require.ErrorIs(t, err, errCallLayerOff, "without the app layer the call domain says so, not that v2 is unbuilt")
 	_, err = api.StartRoomCall("g", "r")
-	require.ErrorIs(t, err, ErrV2NotBuilt)
+	require.ErrorIs(t, err, errCallLayerOff)
 	require.ErrorIs(t, api.SwitchCallRelay("x"), ErrV2NotBuilt)
 }
 
