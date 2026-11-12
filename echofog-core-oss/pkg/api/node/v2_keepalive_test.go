@@ -2,11 +2,19 @@ package node
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/stretchr/testify/require"
 )
 
@@ -247,6 +255,259 @@ func TestKeeperSingleFlight(t *testing.T) {
 		return !k.running
 	}, 2*time.Second, 10*time.Millisecond)
 	require.Equal(t, 1, link.dialsDone())
+}
+
+// TestKeeperRecordsAttempts: every dial run is counted, so the offline budget can be checked and
+// the counter is not a decorative field.
+func TestKeeperRecordsAttempts(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+
+	k.step(ctx, now)
+	require.Equal(t, 1, link.dialsDone())
+	k.mu.Lock()
+	n := len(k.attempts)
+	k.mu.Unlock()
+	require.Equal(t, 1, n, "a dial run must be counted")
+}
+
+// TestKeeperOfflineAttemptBudget: with no route a minute passes without more than two attempts and
+// without a single dial: an outage must not spend traffic.
+func TestKeeperOfflineAttemptBudget(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "wifi-a", up: false}
+	link := &fakeLink{join: true}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+
+	start := now
+	for now.Sub(start) <= time.Minute {
+		k.step(ctx, now)
+		now = now.Add(5 * time.Second)
+	}
+	require.Zero(t, link.dialsDone())
+	k.mu.Lock()
+	attempts := len(k.attempts)
+	k.mu.Unlock()
+	require.LessOrEqual(t, attempts, v2KeeperAttemptsLimit, "offline must not try more than twice a minute")
+}
+
+// TestKeeperStopDoesNotWaitForSlowNetworkChange: a NetworkChanged that hangs must be bounded by the
+// migrate timeout, so Stop is not delayed by a carrier dial of the migration.
+func TestKeeperStopDoesNotWaitForSlowNetworkChange(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+	k.cfg.interval = 10 * time.Millisecond
+	k.cfg.migrate = 40 * time.Millisecond
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	k.cfg.networkChanged = func(context.Context) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		time.Sleep(300 * time.Millisecond)
+		close(release)
+		return nil
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
+	})
+
+	k.start(ctx)
+	require.Eventually(t, func() bool {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return k.seen
+	}, time.Second, 5*time.Millisecond, "the keeper did not take its first snapshot")
+	probe.set("wifi-b", true)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the keeper did not call NetworkChanged")
+	}
+	began := time.Now()
+	k.stop()
+	require.Less(t, time.Since(began), 150*time.Millisecond,
+		"Stop waited for a hanging NetworkChanged instead of its own timeout")
+}
+
+// TestKeeperStartStopNoLeak: start and stop are idempotent and leave no watcher goroutine behind.
+func TestKeeperStartStopNoLeak(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	before := keeperGoroutines()
+	for i := 0; i < 3; i++ {
+		k := newKeeperForTest(probe, &fakeLink{}, func() time.Time { return now })
+		k.start(ctx)
+		k.start(ctx) // a second start during a run does nothing
+		k.stop()
+		k.stop() // a second stop is harmless
+	}
+	require.Eventually(t, func() bool { return keeperGoroutines() <= before }, 2*time.Second, 20*time.Millisecond,
+		"a keeper goroutine survived Stop")
+}
+
+// keeperGoroutines counts the watcher goroutines of the keeper in this process.
+func keeperGoroutines() int {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	n := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "pkg/api/node.(*v2Keeper).start") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestKeeperDialNowIsSingleFlight: an entry added by the user goes through the keeper's one run at
+// a time, not a second bootstrap run beside it.
+func TestKeeperDialNowIsSingleFlight(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{block: make(chan struct{}), started: make(chan struct{}, 2)}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+	k.cfg.syncDial = false
+	k.cfg.dialCards = link.dial
+	k.cfg.dialEntries = nil
+
+	k.dialNow(ctx)
+	select {
+	case <-link.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dialNow did not start a dial")
+	}
+	k.dialNow(ctx)
+	select {
+	case <-link.started:
+		t.Fatal("a second dial ran while the first was in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(link.block)
+	k.stop()
+	require.Equal(t, 1, link.dialsDone())
+}
+
+// routeConn is the connected UDP socket of the route probe: LocalAddr is the provider address and
+// no packet is ever sent.
+type routeConn struct{ local net.Addr }
+
+func (c routeConn) Read([]byte) (int, error)         { return 0, io.EOF }
+func (c routeConn) Write(p []byte) (int, error)      { return len(p), nil }
+func (c routeConn) Close() error                     { return nil }
+func (c routeConn) LocalAddr() net.Addr              { return c.local }
+func (c routeConn) RemoteAddr() net.Addr             { return c.local }
+func (c routeConn) SetDeadline(time.Time) error      { return nil }
+func (c routeConn) SetReadDeadline(time.Time) error  { return nil }
+func (c routeConn) SetWriteDeadline(time.Time) error { return nil }
+
+func ip(s string) net.IP { return net.ParseIP(s) }
+
+// TestInterfacesSnapshotUsesProviderRoute: up means there is a route, and the snapshot is the one
+// interface that provides it — a virtual adapter with an address of its own is not an uplink.
+func TestInterfacesSnapshotUsesProviderRoute(t *testing.T) {
+	p := v2Interfaces{
+		dial: func(network, address string) (net.Conn, error) {
+			require.Equal(t, "udp", network)
+			return routeConn{local: &net.UDPAddr{IP: ip("192.168.1.20")}}, nil
+		},
+		list: func() ([]v2Iface, error) {
+			return []v2Iface{
+				{Index: 1, Name: "Ethernet", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("192.168.1.20")}},
+				{Index: 9, Name: "Radmin VPN", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("26.252.194.58")}},
+				{Index: 12, Name: "vEthernet (WSL)", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("172.19.192.1")}},
+			}, nil
+		},
+	}
+	fp, up := p.Snapshot()
+	require.True(t, up, "a provider route is an uplink")
+	require.Contains(t, fp, "Ethernet")
+	require.Contains(t, fp, "192.168.1.20")
+	require.NotContains(t, fp, "Radmin")
+	require.NotContains(t, fp, "vEthernet")
+}
+
+// TestInterfacesSnapshotWithoutRouteIsOffline: no route at all means no uplink, whatever addresses
+// the virtual adapters carry.
+func TestInterfacesSnapshotWithoutRouteIsOffline(t *testing.T) {
+	p := v2Interfaces{
+		dial: func(string, string) (net.Conn, error) { return nil, errors.New("network is unreachable") },
+		list: func() ([]v2Iface, error) {
+			return []v2Iface{
+				{Index: 9, Name: "Radmin VPN", Flags: net.FlagUp, Addrs: []net.IP{ip("26.252.194.58")}},
+				{Index: 12, Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []net.IP{ip("172.19.192.1")}},
+			}, nil
+		},
+	}
+	fp, up := p.Snapshot()
+	require.False(t, up)
+	require.NotEmpty(t, fp)
+}
+
+// TestInterfacesSnapshotIgnoresVirtualAdapterFlaps: a change of a virtual adapter that is not the
+// provider does not look like a network change.
+func TestInterfacesSnapshotIgnoresVirtualAdapterFlaps(t *testing.T) {
+	provider := ip("192.168.1.20")
+	radmin := ip("26.252.194.58")
+	list := func() ([]v2Iface, error) {
+		return []v2Iface{
+			{Index: 1, Name: "Ethernet", Flags: net.FlagUp, Addrs: []net.IP{provider}},
+			{Index: 9, Name: "Radmin VPN", Flags: net.FlagUp, Addrs: []net.IP{radmin}},
+		}, nil
+	}
+	p := v2Interfaces{
+		dial: func(string, string) (net.Conn, error) {
+			return routeConn{local: &net.UDPAddr{IP: provider}}, nil
+		},
+		list: list,
+	}
+	first, up := p.Snapshot()
+	require.True(t, up)
+	radmin = ip("26.252.194.99")
+	second, up := p.Snapshot()
+	require.True(t, up)
+	require.Equal(t, first, second, "a virtual adapter must not fake a NetworkChanged")
+}
+
+// candidateHost records the cards the candidate path dials.
+type candidateHost struct {
+	mu   sync.Mutex
+	devs [][32]byte
+}
+
+func (h *candidateHost) Session(_ context.Context, peer v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
+	h.mu.Lock()
+	h.devs = append(h.devs, opt.Card.DeviceID)
+	h.mu.Unlock()
+	return v2node.Peer{}, nil, nil
+}
+
+func (h *candidateHost) DialBootstrap(context.Context, v2node.BootstrapTarget, v2node.DialOpt) (*v2node.BootstrapResult, error) {
+	return nil, nil
+}
+
+// TestDialCandidateCards: a bare bootstrap address gives a card, and the keeper must dial that card
+// instead of repeating the address forever.
+func TestDialCandidateCards(t *testing.T) {
+	host := &candidateHost{}
+	card := &objects.Card{DeviceID: [32]byte{7}}
+	joined, _ := dialCandidateCards(context.Background(), host, []bootstrap.Candidate{{Card: card}})
+	require.Equal(t, 1, joined)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Equal(t, [][32]byte{{7}}, host.devs)
 }
 
 // TestNetworkStatsReportsThreeLinkStates: the facade tells the UI offline, connecting and

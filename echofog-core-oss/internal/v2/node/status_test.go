@@ -74,6 +74,64 @@ func TestRuntimeStatusReportsSessions(t *testing.T) {
 	}
 }
 
+// TestRuntimeLiveCountIgnoresClosedAndDrainingSessions: the table keeps a closed or draining session
+// until the sweep (up to a minute); the keeper's count must not treat those as live.
+func TestRuntimeLiveCountIgnoresClosedAndDrainingSessions(t *testing.T) {
+	queue := newCarrierQueue()
+	a := newTestNode(t, cards.Hidden, false, nil, nil)
+	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
+	mod := &fakeModule{got: make(chan node.Peer, 1), errs: make(chan error, 1)}
+	registerFakeModule(t, a.rt, mod)
+	registerFakeModule(t, b.rt, mod)
+	b.start(t)
+	a.start(t)
+
+	pair := memcarrier.NewQUIC()
+	queue.push(pair.Server)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, stream, err := a.rt.Open(ctx, b.id.DeviceID, service.Chat, node.DialOpt{
+		Card:    b.peerCard(t),
+		Carrier: pair.Client,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer stream.Close()
+
+	established := node.TableSessions(a.rt)
+	if len(established) != 1 {
+		t.Fatalf("table keeps %d sessions, want 1", len(established))
+	}
+	if got := a.rt.LiveCount(); got != 1 {
+		t.Fatalf("LiveCount with a live session = %d, want 1", got)
+	}
+
+	// Draining: GOAWAY sets the mark before the drain ends, and the table still lists the session.
+	if err := established[0].Session.GoAway(0, "test", 0); err != nil {
+		t.Fatalf("GoAway: %v", err)
+	}
+	if got := a.rt.LiveCount(); got != 0 {
+		t.Fatalf("LiveCount with a draining session = %d, want 0", got)
+	}
+	if got := len(a.rt.Status().Sessions); got != 1 {
+		t.Fatalf("Status still lists %d sessions during the drain, want the table's 1", got)
+	}
+
+	// Closed: Done is shut, the table still keeps it until the next sweep.
+	if err := established[0].Session.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := a.rt.LiveCount(); got != 0 {
+		t.Fatalf("LiveCount with a closed session = %d, want 0", got)
+	}
+	if got := len(a.rt.Status().Sessions); got != 1 {
+		t.Fatalf("Status still lists %d sessions after the close, want the table's 1", got)
+	}
+}
+
 // TestRuntimeStatusBeforeStart is the snapshot of a node that has not started: no sessions and
 // no panic.
 func TestRuntimeStatusBeforeStart(t *testing.T) {

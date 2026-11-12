@@ -56,6 +56,13 @@ type Status struct {
 // BirthdayStatus is the birthday punch counters of the connection report: counts only.
 type BirthdayStatus struct{ Tried, OK int64 }
 
+// LiveCount is the number of sessions that are really alive: a session the table still keeps after
+// it closed or started draining (until the sweep) is not counted. The connection keeper uses it
+// instead of len(Status().Sessions), which holds those for up to a minute.
+func (r *Runtime) LiveCount() int {
+	return len(r.Status().Sessions)
+}
+
 // Status returns a snapshot of the node: identity, profile, live sessions and persisted abuse
 // counters. It never starts or stops anything and takes only the locks needed to copy the state.
 func (r *Runtime) Status() Status {

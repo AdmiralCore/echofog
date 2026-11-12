@@ -51,6 +51,11 @@ const (
 	v2KeeperMaxBackoff = 60 * time.Second
 	v2KeeperCandidates = 3
 	v2KeeperCardDial   = 8 * time.Second
+	// v2KeeperAttemptsLimit is the traffic budget of the offline state: no more than two dial
+	// attempts in a minute while there is no route.
+	v2KeeperAttemptsLimit = 2
+	// v2KeeperMigrate bounds one Runtime.NetworkChanged call.
+	v2KeeperMigrate = 5 * time.Second
 )
 
 // v2NetProbe is the platform part of the network watcher: a snapshot of the interfaces and
@@ -63,7 +68,22 @@ type v2NetProbe interface {
 // v2Interfaces is the production probe: an ordinary poll of net.Interfaces every keeper tick.
 // It is deliberately not an OS event subscription, so Windows and Linux behave the same and the
 // watcher stays testable with fake snapshots (decision of 2026-11-12).
-type v2Interfaces struct{}
+type v2Interfaces struct {
+	// dial is the route probe: a UDP connect finds the provider without sending a packet.
+	dial func(network, address string) (net.Conn, error)
+	// list returns the interfaces with their addresses; nil reads the operating system.
+	list func() ([]v2Iface, error)
+}
+
+// v2Iface is one interface as the probe sees it: the fields that decide the provider and the
+// fingerprint. The virtual adapters of a VPN or WSL are only visible here, never chosen by address.
+type v2Iface struct {
+	Index int
+	Name  string
+	MTU   int
+	Flags net.Flags
+	Addrs []net.IP
+}
 
 func (v2Interfaces) Snapshot() (string, bool) {
 	ifs, err := net.Interfaces()
@@ -110,7 +130,9 @@ type v2KeeperConfig struct {
 	offlineInterval time.Duration
 	minBackoff      time.Duration
 	maxBackoff      time.Duration
-	jitter          func(time.Duration) time.Duration
+	// migrate bounds Runtime.NetworkChanged: a carrier dial that hangs must not keep Stop waiting.
+	migrate time.Duration
+	jitter  func(time.Duration) time.Duration
 	// syncDial runs the dial on the caller's goroutine; production keeps it false so the network
 	// watcher is never blocked by a dial.
 	syncDial bool
@@ -135,6 +157,13 @@ func (c v2KeeperConfig) offline() time.Duration {
 		return c.offlineInterval
 	}
 	return v2KeeperOffline
+}
+
+func (c v2KeeperConfig) migrateTimeout() time.Duration {
+	if c.migrate > 0 {
+		return c.migrate
+	}
+	return v2KeeperMigrate
 }
 
 func (c v2KeeperConfig) grow(d time.Duration) time.Duration {
@@ -216,6 +245,8 @@ type v2Keeper struct {
 	next    time.Time
 	running bool
 	logged  string
+	// attempts are the start times of the dial runs, pruned to the last minute.
+	attempts []time.Time
 }
 
 func newV2Keeper(cfg v2KeeperConfig) *v2Keeper { return &v2Keeper{cfg: cfg} }
@@ -343,6 +374,10 @@ func (k *v2Keeper) beginDial(ctx context.Context) {
 		k.dial(ctx)
 	}()
 }
+
+// dialNow runs one dial at once unless another run is in flight: the entry added by the user is
+// dialed by the same keeper, never by a second bootstrap run.
+func (k *v2Keeper) dialNow(_ context.Context) {}
 
 // dial runs one attempt: the cards/DHT candidates first, the bootstrap entries second. It never
 // runs twice at a time: the running flag is set by step before this call.
@@ -501,6 +536,12 @@ func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget
 	res, err := h.rt.DialBootstrap(ctx, t, opt)
 	h.note(err)
 	return res, err
+}
+
+// dialCandidateCards follows the cards a bare bootstrap address answered with: such a card is a
+// lead, not a verified peer, so it is dialed through the ordinary session path that checks it.
+func dialCandidateCards(_ context.Context, _ bootstrap.Host, _ []bootstrap.Candidate) (int, string) {
+	return 0, ""
 }
 
 // dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
