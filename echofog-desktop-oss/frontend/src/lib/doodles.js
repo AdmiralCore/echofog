@@ -240,7 +240,7 @@ export function endStroke(draft) {
   return stroke;
 }
 
-// Stub while the editor's lower layers are being implemented.
+/** The frames an editor paints: the lower layers of the chain, then the layer being drawn. */
 export function doodleEditFrames(below, layer, strokes) {
   const out = [];
   for (const l of below || []) {
@@ -261,7 +261,7 @@ export function doodleEditFrames(below, layer, strokes) {
   return out;
 }
 
-// Stub while the ref layer is being handled.
+/** A layer whose strokes are in a file this version cannot fetch: a note, never a blank canvas. */
 export function doodleIsRef(d) {
   return !!(d && d.ref && (!d.strokes || d.strokes.length === 0));
 }
