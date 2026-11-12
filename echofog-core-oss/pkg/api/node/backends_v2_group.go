@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/base64"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -304,15 +305,49 @@ func (b *v2MsgBackend) GroupInviteRevoke(groupID, nonce string) error {
 	return v2Err(b.app.GroupInviteRevoke(ctx, groupID, nonce))
 }
 
-// GetGroupInvite is the quick link: an invitation of the default role that lets people in for a week.
+// GetGroupInvite is the quick link of a group: a week, the default role, no limit. Reading it makes
+// nothing while one is in place: the app finds its own quick invitation and shows it again, and a
+// new one appears only when there is none or when less than a day of it is left. The terms that
+// tell it apart (its maker, the default role, no limit, no approval, a day left) are checked in the
+// app (app.GroupQuickLink), so no field and no event of the wire changes. The quick invitation of
+// v1 (pkg/api/node/group_requests.go, quickInvite) is the same idea: one kept invitation instead of
+// one per read.
 func (b *v2MsgBackend) GetGroupInvite(groupID string) (string, error) {
+	l := quickLock(groupID)
+	l.Lock()
+	defer l.Unlock()
+	link, ok, err := b.app.GroupQuickLink(groupID)
+	if err != nil {
+		return "", v2Err(err)
+	}
+	if ok {
+		return link, nil
+	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	i, err := b.app.GroupInviteCreate(ctx, groupID, app.InviteSpec{TTL: 7 * 24 * time.Hour})
+	i, err := b.app.GroupInviteCreate(ctx, groupID, app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel})
 	if err != nil {
 		return "", v2Err(err)
 	}
 	return i.Link, nil
+}
+
+var (
+	// quickMu guards the locks below: one lock per group, so two reads of another group never wait.
+	quickMu    sync.Mutex
+	quickLocks = map[string]*sync.Mutex{}
+)
+
+// quickLock is the one lock of a group's quick link: two readers cannot make two invitations.
+func quickLock(group string) *sync.Mutex {
+	quickMu.Lock()
+	defer quickMu.Unlock()
+	l := quickLocks[group]
+	if l == nil {
+		l = &sync.Mutex{}
+		quickLocks[group] = l
+	}
+	return l
 }
 
 // AddGroupMember invites a contact: a personal invitation in their chat. They are a member once they

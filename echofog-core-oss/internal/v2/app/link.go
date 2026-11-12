@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -191,6 +192,8 @@ func UserMessage(err error) string {
 		return "Приглашения создаёт только скрытый узел"
 	case errors.Is(err, ErrRequest):
 		return "Неверные параметры: проверьте сроки и число входов"
+	case errors.Is(err, ErrTooManyInvites):
+		return fmt.Sprintf("В группе уже %d действующих приглашений: отзовите лишние", MaxActiveInvites)
 	case errors.Is(err, ErrNoPass):
 		return "Такого пропуска нет"
 	case errors.Is(err, node.ErrNoDomesticEntry):
