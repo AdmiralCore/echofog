@@ -69,22 +69,33 @@
       await fn();
     } catch (err) {
       const msg = errText(err);
-      error = NO_COVER.test(msg) ? $t('proxy.noCover') : msg;
+      // the core's "not built" never reaches the screen as raw text: the v1-only controls are
+      // hidden or disabled on protocol 2, and this is the last line of defence
+      error = /not built|не собран/i.test(msg) ? $t('proxy.v2Soon') : NO_COVER.test(msg) ? $t('proxy.noCover') : msg;
     } finally {
       busy = '';
     }
   }
 
+  // Protocol 2 has no exit market, sharing or site check yet. These v1-only actions do nothing
+  // there, so a stale click, a hotkey or a timer cannot reach a v1 backend that answers "not built";
+  // the screens hide or disable their controls as well.
+  const v1only = (fn) => (...args) => (v2 ? undefined : fn(...args));
+
   async function refresh() {
     try {
       vpn = await App.GetVPNStatus();
       checkHeld();
-      sharing = await App.GetSharingStatus();
+      // protocol 2 has no market or sharing yet: the v1 state of both is not drawn, so it is not
+      // asked for either
+      if (!v2) {
+        sharing = await App.GetSharingStatus();
+        if (!sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {
+          form = { ...form, price: usdPerGb(sharing.config.pricePerMb).toFixed(3), freeKb: sharing.config.freeTestKb };
+        }
+      }
       try { accessMode = (await App.GetAccessStatus()).mode; } catch (_) { /* older core */ }
       try { vouchers = await App.GetVoucherEarnings(); } catch (_) { /* older core */ }
-      if (!sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {
-        form = { ...form, price: usdPerGb(sharing.config.pricePerMb).toFixed(3), freeKb: sharing.config.freeTestKb };
-      }
       await refreshPay();
       await loadHistory();
     } catch (err) {
@@ -153,6 +164,7 @@
   }
 
   async function refreshPay() {
+    if (v2) return; // protocol 2 exits are free: there is no v1 payment state to show
     try {
       pay = await App.GetExitPayment();
       if (!payTouched) payForm = { chunk: pay.chunkUsdt || '1', cap: pay.dailyCapUsdt || '5' };
@@ -195,7 +207,7 @@
     await refresh();
   });
 
-  const probe = (id) => act('probe:' + id, async () => {
+  const probe = v1only((id) => act('probe:' + id, async () => {
     const r = await App.ProbeExitNode(id);
     notice = r.paymentRequired && !v2
       ? $t('proxy.probe.paid')
@@ -203,31 +215,31 @@
         ? $t('proxy.probe.ok', { ok: r.domainsOk, n: r.domainsTried, mbps: (r.measuredKbps / 1000).toFixed(1) })
         : $t('proxy.probe.fail');
     await loadExits(false);
-  });
+  }));
 
-  const payNow = (amount) => act('pay', async () => {
+  const payNow = v1only((amount) => act('pay', async () => {
     await App.PayExit(String(amount));
     notice = $t('proxy.pay.sent');
     await refreshPay();
-  });
+  }));
 
-  const setAsset = (asset) => act('asset', async () => {
+  const setAsset = v1only((asset) => act('asset', async () => {
     await App.SetPayAsset(asset);
     await refreshPay();
-  });
+  }));
 
-  const saveAutoPay = (enabled) => act('autopay', async () => {
+  const saveAutoPay = v1only((enabled) => act('autopay', async () => {
     await App.SetAutoPay(enabled, String(payForm.chunk), String(payForm.cap));
     payTouched = false;
     await refreshPay();
-  });
+  }));
 
-  const measure = () => act('measure', async () => {
+  const measure = v1only(() => act('measure', async () => {
     const kbps = await App.MeasureUploadCapacity();
     form = { ...form, mbps: Math.round(kbps / 100) / 10 };
-  });
+  }));
 
-  const share = () => act('share', async () => {
+  const share = v1only(() => act('share', async () => {
     if (sharing.enabled) {
       await App.StopSharing();
     } else if (sharing.access) {
@@ -243,19 +255,19 @@
       });
     }
     await refresh();
-  });
+  }));
 
-  const setAutoSwitch = (on) => act('autoswitch', async () => {
+  const setAutoSwitch = v1only((on) => act('autoswitch', async () => {
     await App.SetVPNAutoSwitch(on);
     await refresh();
-  });
+  }));
 
   const topUpDeposit = () => view.set('wallet');
 
-  const setFreePeers = (ids) => act('free', async () => {
+  const setFreePeers = v1only((ids) => act('free', async () => {
     await App.SetExitFreePeers(ids);
     await refresh();
-  });
+  }));
 
   const speed = (e) => e.measuredKbps || e.claimedKbps || 0;
   $: mbit = (e) => (speed(e) / 1000).toFixed(speed(e) < 10000 ? 1 : 0) + ' ' + $t('unit.mbps');
@@ -363,7 +375,7 @@
         <h1>{$t('proxy.title')}</h1>
         <p class="muted small">{$t(v2 ? 'proxy.subtitleV2' : 'proxy.subtitle')}</p>
       </div>
-      <Button icon="globe" on:click={() => (checkingSites = true)} title={$t('proxy.checkSitesTitle')}>{$t('proxy.checkSites')}</Button>
+      {#if !v2}<Button icon="globe" on:click={() => (checkingSites = true)} title={$t('proxy.checkSitesTitle')}>{$t('proxy.checkSites')}</Button>{/if}
     </header>
     {#if error}<p class="error small" role="alert">{error}</p>{/if}
     {#if notice}<p class="ok small" role="status">{notice}</p>{/if}
@@ -438,7 +450,9 @@
           {/if}
           {#if vpn.wholeComputerError}<p class="small error">{vpn.wholeComputerError}</p>{/if}
         {/if}
-        <Toggle label={$t('proxy.autoSwitch')} hint={$t('proxy.autoSwitchHint')} checked={vpn.autoSwitch} disabled={busy === 'autoswitch'} on:change={(e) => setAutoSwitch(e.detail)} />
+        {#if !v2}
+          <Toggle label={$t('proxy.autoSwitch')} hint={$t('proxy.autoSwitchHint')} checked={vpn.autoSwitch} disabled={busy === 'autoswitch'} on:change={(e) => setAutoSwitch(e.detail)} />
+        {/if}
       </div>
     </section>
 
@@ -502,7 +516,7 @@
                   <span class="chip" title={$t('proxy.sitesTitle')}>{sitesText(e)}</span>
                   {#if e.paymentRequired && !v2}<span class="chip warn">{$t('proxy.needsPayment')}</span>{/if}
                   <span class="grow"></span>
-                  <Button size="sm" variant="ghost" on:click={(ev) => { ev.stopPropagation(); probe(e.peerId); }} disabled={!!busy}>{busy === 'probe:' + e.peerId ? $t('proxy.testing') : $t('proxy.test')}</Button>
+                  {#if !v2}<Button size="sm" variant="ghost" on:click={(ev) => { ev.stopPropagation(); probe(e.peerId); }} disabled={!!busy}>{busy === 'probe:' + e.peerId ? $t('proxy.testing') : $t('proxy.test')}</Button>{/if}
                 </div>
               {:else}
                 <p class="small faint row">{#if busy === 'scan'}<span class="spinner"></span> {$t('proxy.looking')}{:else}{$t('proxy.noExits')}{/if}</p>
@@ -651,9 +665,10 @@
           <span class="ico" class:ok={sharing.enabled}><Icon name="upload" size={16} /></span>
           <div class="grow">
             <h2>{$t('proxy.share.title')} {#if sharing.enabled}<span class="chip ok live-chip"><span class="pulse"></span> {$t('proxy.share.live')}</span>{/if}</h2>
-            <p class="small muted">{$t(v2 ? 'proxy.share.hintV2' : 'proxy.share.hint')}</p>
+            <p class="small muted">{$t(v2 ? 'proxy.share.notYetV2' : 'proxy.share.hint')}</p>
           </div>
-          <Button variant={sharing.enabled ? 'danger' : 'primary'} on:click={share} loading={busy === 'share'}>
+          <Button variant={sharing.enabled ? 'danger' : 'primary'} on:click={share} loading={busy === 'share'}
+            disabled={v2} title={v2 ? $t('proxy.share.notYetV2') : undefined}>
             {busy === 'share' ? $t('common.working') : sharing.enabled ? $t('proxy.share.stop') : $t('proxy.share.start')}
           </Button>
         </div>
@@ -691,7 +706,7 @@
             <p class="small muted">{$t('proxy.share.depositNote')}</p>
           </div>
         {/if}
-        <ExitAccessCard access={sharing.access} enabled={sharing.enabled} on:change={refresh} />
+        {#if !v2}<ExitAccessCard access={sharing.access} enabled={sharing.enabled} on:change={refresh} />{/if}
         {#if !v2 && !sharing.enabled && !sharing.access}
           <div class="row wrap fields">
             <div class="grow"><Input label={$t('proxy.share.priceLabel')} bind:value={form.price} /></div>
@@ -714,12 +729,12 @@
 
       <AccessCard {contacts} />
 
-      <RelayCard {contacts} />
+      {#if !v2}<RelayCard {contacts} />{/if}
     {/if}
   </div>
 </div>
 
-{#if checkingSites}
+{#if checkingSites && !v2}
   <SiteCheck exit={checkExit} exitLabel={checkLabel} on:close={() => { checkingSites = false; loadExits(false).catch(() => {}); }} />
 {/if}
 

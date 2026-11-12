@@ -14,6 +14,7 @@
   import { nameOf } from '../stores/people.js';
   import { draftOf, keepDraft } from '../stores/drafts.js';
   import { t, intlLocale } from '../i18n/index.js';
+  import { isV2 } from '../stores/protocol.js';
   import Icon from '../components/ui/Icon.svelte';
   import ChatHeader from '../features/chat/ChatHeader.svelte';
   import FindBar from '../features/chat/FindBar.svelte';
@@ -47,6 +48,9 @@
   let list;
   let composer;
   let threadPanel;
+  // protocol 2 has no message requests: the request bar is not mounted there, while the blocked
+  // state it also shows belongs to both protocols
+  $: v2 = $isV2;
 
   // ---- what the parts share ----------------------------------------------------------------------
   const convStore = writable(conv);
@@ -363,7 +367,7 @@
     {#if $fileError}<p class="error small bar" transition:fly={{ y: 6, duration: 200 }}>{$fileError}</p>{/if}
     {#if $savedError}<p class="error small bar" transition:fly={{ y: 6, duration: 200 }}>{$savedError}</p>{/if}
 
-    {#if conv.kind === 'direct'}<RequestBar {conv} />{/if}
+    {#if conv.kind === 'direct' && (!v2 || conv.blocked || !conv.request)}<RequestBar {conv} />{/if}
 
     {#if conv.kind === 'direct' && conv.blocked}
       <!-- no composer: a blocked person gets nothing either way -->

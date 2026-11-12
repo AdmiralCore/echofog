@@ -60,6 +60,7 @@ export default {
     'proxy.subtitleV2': "Go online through another person's connection, or let others use yours. It is free.",
     'proxy.checkSites': 'Check sites',
     'proxy.checkSitesTitle': 'Check which sites open',
+    'proxy.v2Soon': 'This will arrive on v2 in an upcoming update.',
 
     'proxy.connect': 'Connect',
     'proxy.disconnect': 'Disconnect',
@@ -213,6 +214,7 @@ export default {
     'proxy.xa.close': 'Close now',
     'proxy.share.hint': 'Others can use your Internet connection as an exit and pay you for the traffic, in TON or USDT.',
     'proxy.share.hintV2': 'Others can go online through your connection, for free. Their traffic leaves with your address.',
+    'proxy.share.notYetV2': 'Sharing your connection on v2 will arrive in an upcoming update.',
     'proxy.share.start': 'Start sharing',
     'proxy.share.stop': 'Stop sharing',
     'proxy.share.price': 'Price',
@@ -333,6 +335,7 @@ export default {
     'proxy.subtitleV2': 'Выходите в интернет через чужое подключение или дайте другим пользоваться вашим. Это бесплатно.',
     'proxy.checkSites': 'Проверить сайты',
     'proxy.checkSitesTitle': 'Проверить, какие сайты открываются',
+    'proxy.v2Soon': 'На v2 это появится в ближайшем обновлении.',
 
     'proxy.connect': 'Подключить',
     'proxy.disconnect': 'Отключить',
@@ -491,6 +494,7 @@ export default {
     'proxy.xa.close': 'Закрыть сейчас',
     'proxy.share.hint': 'Другие могут выходить в интернет через ваше подключение и платить вам за трафик в TON или USDT.',
     'proxy.share.hintV2': 'Другие могут выходить в интернет через ваше подключение бесплатно. Их трафик выходит с вашим адресом.',
+    'proxy.share.notYetV2': 'Раздача подключения на v2 появится в ближайшем обновлении.',
     'proxy.share.start': 'Начать раздачу',
     'proxy.share.stop': 'Остановить',
     'proxy.share.price': 'Цена',
