@@ -162,15 +162,17 @@ func TestTheCeilingSpeaksOfItsNumber(t *testing.T) {
 // same note is somebody's own invitation, not the quick link.
 func TestTheQuickLinkIsOnlyTheOneMadeWithItsOwnTerms(t *testing.T) {
 	cases := []struct {
-		name string
-		spec app.InviteSpec
-		want bool
+		name   string
+		spec   app.InviteSpec
+		revoke bool
+		want   bool
 	}{
-		{"the quick one", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel}, true},
-		{"another note", app.InviteSpec{TTL: app.QuickInviteTTL, Label: "team"}, false},
-		{"a role", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Role: "member"}, false},
-		{"a limit", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Uses: 5}, false},
-		{"an approval", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Approval: true}, false},
+		{"the quick one", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel}, false, true},
+		{"a revoked one", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel}, true, false},
+		{"another note", app.InviteSpec{TTL: app.QuickInviteTTL, Label: "team"}, false, false},
+		{"a role", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Role: "member"}, false, false},
+		{"a limit", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Uses: 5}, false, false},
+		{"an approval", app.InviteSpec{TTL: app.QuickInviteTTL, Label: app.QuickInviteLabel, Approval: true}, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,6 +186,11 @@ func TestTheQuickLinkIsOnlyTheOneMadeWithItsOwnTerms(t *testing.T) {
 			inv, err := alice.app.GroupInviteCreate(ctx, g.ID, tc.spec)
 			if err != nil {
 				t.Fatalf("GroupInviteCreate: %v", err)
+			}
+			if tc.revoke {
+				if err := alice.app.GroupInviteRevoke(ctx, g.ID, inv.Nonce); err != nil {
+					t.Fatalf("GroupInviteRevoke: %v", err)
+				}
 			}
 			link, ok, err := alice.app.GroupQuickLink(g.ID)
 			if err != nil {
