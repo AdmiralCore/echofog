@@ -25,7 +25,10 @@ type JoinGuardConfig struct {
 	MaxPending int
 	// MaxSalts bounds the remembered (device, join_salt) pairs. Zero: 4096.
 	MaxSalts int
-	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 64.
+	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 256. Every JOIN
+	// attempt of a member that is not admitted yet carries a new salt and is retried about once a
+	// second; a pair lives two windows (120 s), so the bound must hold that whole run or a member
+	// locked out for a minute stays out for another one.
 	MaxSaltsPerDevice int
 	// Allowed says whether the device may join this call now: the call exists, the device is not
 	// kicked, the room has space. Nil allows all.
@@ -77,7 +80,7 @@ func NewJoinGuard(cfg JoinGuardConfig) *JoinGuard {
 		cfg.MaxSalts = 4096
 	}
 	if cfg.MaxSaltsPerDevice == 0 {
-		cfg.MaxSaltsPerDevice = 64
+		cfg.MaxSaltsPerDevice = 256
 	}
 	return &JoinGuard{cfg: cfg, pending: map[[32]byte]int{}, salts: map[saltKey]time.Time{}, perDev: map[[32]byte]int{}}
 }
