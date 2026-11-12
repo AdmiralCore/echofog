@@ -245,7 +245,7 @@ func TestScriptInstallsAVerifiedRelease(t *testing.T) {
 		t.Fatalf("the verified binary was not run: %v", err)
 	}
 	got := string(b)
-	for _, want := range []string{"v2 install", "--binary", "--manifest", "--platform linux-" + r.arch, "--preset relay", "--advertise 203.0.113.10"} {
+	for _, want := range []string{"v2 setup", "--binary", "--manifest", "--platform linux-" + r.arch, "--preset relay", "--advertise 203.0.113.10"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("installer arguments %q lack %q", got, want)
 		}
