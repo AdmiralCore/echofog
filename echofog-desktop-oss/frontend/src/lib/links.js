@@ -118,7 +118,8 @@ export function classifyLink(text) {
   return null;
 }
 
-/** Whether the text looks like a link worth offering to open (not a bare key typed in a chat). */
+/** Whether the text looks like a link worth offering to open; a bare 64-hex key counts too (the dialog
+ * offers to add the contact, and the person confirms the action). */
 export const looksLikeLink = (text) => {
   const t = (text || '').trim();
   if (!t || t.length >= 64 * 1024) return false;
