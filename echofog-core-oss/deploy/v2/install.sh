@@ -18,7 +18,7 @@
 # Download this file, read it and compare the SHA-256 of the whole file (sha256sum install.sh) with
 # the value published on the website and in the README. Do not pipe a download into a shell.
 #
-# Options of the script itself (every other argument goes to "echofog-node v2 install"):
+# Options of the script itself (every other argument goes to "echofog-node v2 setup"):
 #   --fingerprint     print the SHA-256 of this file and of the key block below, and exit (nothing is
 #                     downloaded). It is not a proof: a changed script can print anything.
 #   --allow-rollback  allow a version below the installed one (a warning is printed); a version below
