@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   encodePoints, decodePoints, encodeDoodle, parseDoodle,
   newDraft, beginStroke, extendStroke, endStroke,
-  doodleEditFrames,
+  doodleEditFrames, doodleIsRef,
   GRID_W, GRID_H, MAX_META, MAX_LAYERS, MAX_STROKES, MAX_STROKE_POINTS,
 } from '../src/lib/doodles.js';
 import {
@@ -102,6 +102,22 @@ test('a real canvas sequence keeps the stroke starts and plays them in order', (
   assert.deepEqual(at(950), [3, 1]);
   assert.deepEqual(at(1100), [3, 2]);
   assert.deepEqual(at(5000), [3, 2]);
+});
+
+test('a ref layer is a note, not an empty canvas', () => {
+  // this version cannot fetch the file: the layer carries no strokes and must never be painted
+  // as a blank canvas, nor be offered for an edit
+  const meta = JSON.stringify({ doodle: { v: 1, layer: 0, ref: { id: 't1', name: 'doodle.fogd', size: 12345, root: 'ab' } } });
+  const d = parseDoodle(meta);
+  assert.ok(d, 'the ref layer is recognised');
+  assert.equal(d.ref.name, 'doodle.fogd');
+  assert.deepEqual(d.strokes, []);
+  assert.equal(doodleIsRef(d), true);
+  const drawn = parseDoodle(encodeDoodle({ layer: 0, strokes: [stroke(pts(1))] }));
+  assert.equal(doodleIsRef(drawn), false);
+  // a ref layer yields no frames: there is nothing to paint or play
+  const frames = doodleFrame([{ id: 'a'.repeat(32), layer: 0, doodle: d }], 1000);
+  assert.deepEqual(frames[0].strokes, []);
 });
 
 test('the editor paints the lower layers under the new one and keeps the original', () => {

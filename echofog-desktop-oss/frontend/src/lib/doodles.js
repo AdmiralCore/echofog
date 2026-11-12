@@ -261,4 +261,9 @@ export function doodleEditFrames(below, layer, strokes) {
   return out;
 }
 
+// Stub while the ref layer is being handled.
+export function doodleIsRef() {
+  return false;
+}
+
 
