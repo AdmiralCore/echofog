@@ -1167,3 +1167,25 @@ func TestRoom_BackdropsReachEveryMember(t *testing.T) {
 	delete(want, nodes[2].id)
 	require.Eventually(t, backdropsAre(all, want), 5*time.Second, 20*time.Millisecond)
 }
+
+// A join carries a fresh 16-byte join_salt: the v2 call/2 mapping refuses a join without it
+// (ValidateJoin), and the media keys of a call derive from it (services.md 9.1).
+func TestJoinPayloadCarriesAFreshJoinSalt(t *testing.T) {
+	id := types.PeerID{7}
+	cm := newCallManager(nil, nil, id)
+	key := make([]byte, 32)
+	require.NoError(t, cm.JoinRoom("r1", id, key, tree.PeerNodeProfile{UploadKbps: 6000}))
+
+	cm.mu.Lock()
+	first := cm.joinPayloadLocked(cm.activeRoom)
+	cm.mu.Unlock()
+	require.Len(t, first.JoinSalt, 16, "a join must carry a 16-byte salt")
+
+	require.NoError(t, cm.LeaveRoom())
+	require.NoError(t, cm.JoinRoom("r2", id, key, tree.PeerNodeProfile{UploadKbps: 6000}))
+	cm.mu.Lock()
+	second := cm.joinPayloadLocked(cm.activeRoom)
+	cm.mu.Unlock()
+	require.Len(t, second.JoinSalt, 16)
+	require.NotEqual(t, first.JoinSalt, second.JoinSalt, "every join gets its own salt")
+}
