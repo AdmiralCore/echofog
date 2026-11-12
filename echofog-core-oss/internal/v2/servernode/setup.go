@@ -89,6 +89,7 @@ type FinalInfo struct {
 	// screen, so a lost phrase is an error there, never a pointer at a file that does not exist.
 	PhraseFileErr error
 	TokenFileErr  error
+	LinkFileErr   error
 }
 
 // DefaultAnswers are the answers Enter gives in the setup.
@@ -668,6 +669,13 @@ func printFinal(out io.Writer, plan *SetupPlan, info *FinalInfo, phraseFile bool
 		fmt.Fprintln(out, Message(plan.Lang, "setup.done.token-file", filepath.ToSlash(filepath.Join(dataDir, tokenFileName))))
 	}
 	fmt.Fprintln(out, Message(plan.Lang, "setup.done.status", dataDir))
+	if info.PublicLink != "" {
+		if info.LinkFileErr != nil {
+			fmt.Fprintln(out, Message(plan.Lang, "setup.done.join-file-error", info.LinkFileErr.Error()))
+		} else {
+			fmt.Fprintln(out, Message(plan.Lang, "setup.done.join-file-note", filepath.ToSlash(filepath.Join(dataDir, joinLinkFileName))))
+		}
+	}
 	for _, w := range info.Warnings {
 		fmt.Fprintln(out, "  "+w)
 	}
@@ -685,6 +693,16 @@ func printFinal(out io.Writer, plan *SetupPlan, info *FinalInfo, phraseFile bool
 // recoveryPath is where the phrase waits for the operator in the plain mode.
 func recoveryPath(dataDir string) string {
 	return filepath.Join(dataDir, "recovery-phrase.txt")
+}
+
+// joinLinkFileName is the file the installer leaves next to the profile: the public join link and
+// the reminder to copy it and delete the file.
+const joinLinkFileName = "join-link.txt"
+
+func writeJoinLink(dir, link, lang string) error {
+	path := filepath.Join(dir, joinLinkFileName)
+	text := link + "\n" + Message(lang, "setup.done.join-file", filepath.ToSlash(path)) + "\n"
+	return writePrivate(path, []byte(text))
 }
 
 // removeFile deletes a file and treats "already gone" as success.
@@ -748,6 +766,12 @@ func applySetup(ctx context.Context, d InstallDeps, plan SetupPlan, progress fun
 			if err := c.call("POST", "/v1/invites", map[string]any{"access": "30d", "link": "7d", "max_entries": 0}, &res); err == nil {
 				info.InviteLink = res.Link
 			}
+		}
+	}
+	if info.PublicLink != "" {
+		// The operator often loses the scrollback; the same line waits in a private file.
+		if err := writeJoinLink(dataDir, info.PublicLink, plan.Lang); err != nil {
+			info.LinkFileErr = err
 		}
 	}
 	return info, nil

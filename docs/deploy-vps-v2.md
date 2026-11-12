@@ -231,6 +231,20 @@ To add invitations to an existing profile, the key `server.json` needs is:
 
 Then publish the same port in the override (see below).
 
+### Entry lines, the link and its file
+
+`v2 entry --data /data` prints one permanent line per carrier: `noise3://…` for a noise3 listener
+and `reality2-tcp://…?mask=…&sni=…&device=…` / `reality2-quic://…` for the camouflaged listeners.
+The camouflaged lines carry the cover's masking key, not the noise3 key; `ws2` has no bare-address
+form and is not printed. With a cover these lines are a permanent entry for your own clients;
+without one they are an address only, and `entry` says so on stderr.
+
+`v2 status --plain` prints one field per line without the panel's frame, and `v2 link --data /data`
+prints the node's join link as one line. The installer also runs `v2 link` inside the container and
+writes the same link to `/data/join-link.txt` (mode 0600, readable by the node user only) with the
+reminder to copy it and delete the file; when the node has no public link, it says so and points at
+invitations instead of printing an empty line.
+
 ### The cover site and Docker
 
 `deploy/v2/docker-compose.yml` mounts nothing but the data volume, so a host folder is not visible
@@ -346,6 +360,13 @@ the process is running but the API does not answer, and `starting` is normal for
 `logs` is where the reason for a restart loop appears; the most common one is a missing or malformed
 `ECHOFOG_ADVERTISE_ADDR`.
 
+The node journals every refused incoming session by class (`no-cover`, `suite`, `handshake`,
+`access`, `rate-limit`, `policy`, `timeout`, `other`), never with an address or a key. The line is
+written at `debug`, so the journal is off at the default `info`: set `ECHOFOG_LOG_LEVEL=debug` in
+`deploy/v2/.env` (or pass `--log-level debug` to `echofog-node v2 run`) and restart the node when a
+peer cannot connect. The same flag takes `warn` and `error`; an unknown name is refused before the
+profile is opened.
+
 If `pull` is refused with a permission or "denied" error, the package may need an authenticated
 request. Create a GitHub personal access token with the `read:packages` scope and log in; the command
 asks for the token, so it does not land in the shell history:
@@ -408,13 +429,18 @@ time on this device differs from the node's: synchronise it and open the same li
 verdict is a doctor line: `v2 doctor --data /data --link LINK`.
 
 **The public card.** With a cover, `status` prints the public link (and the matching entry for a node
-list) once the card is issued. That needs the domain's DNS to point at `ECHOFOG_ADVERTISE_ADDR`, the
-site folder to have content, and the certificate to be issued. Without a cover there is no public
-card by design: the node works for its own people over noise3 only.
+list) once the card is issued. `v2 status --plain` prints each field on its own line and never
+breaks the link across lines; `v2 link --data /data` prints the link alone. That needs the domain's
+DNS to point at `ECHOFOG_ADVERTISE_ADDR`, the site folder to have content, and the certificate to be
+issued. Without a cover there is no public card by design: the node works for its own people over
+noise3 only.
 
 The installer's terminal screen draws a QR code for the link when a signed release makes it available
-(section 12). The Docker path has no QR command: take the link from `status` or `invite create` and
-encode it with any offline QR tool.
+(section 12) and writes the link to `/data/join-link.txt` (mode 0600) with the reminder to copy and
+delete the file. The Docker path has no QR command: `up.sh` runs `v2 link --data /data` inside the
+container, writes the same link to `/data/join-link.txt` under `umask 077` and prints the link
+itself; take it from `status --plain` or `v2 link --data /data` and encode it with any offline QR
+tool.
 
 Check that the port is open from outside, from another machine:
 

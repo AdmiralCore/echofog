@@ -299,6 +299,9 @@ type Server struct {
 	// coverLeaf is the certificate the cover serves; the operator status and the doctor read its
 	// expiry without opening the profile.
 	coverLeaf *x509.Certificate
+	// coverMask is the public half of the camouflaged carriers' masking key (deriveCoverMask). It is
+	// what the entry lines of reality2/ws2 carry, never the noise3 key.
+	coverMask keys.AKey
 	// meter counts carrier bytes for the operator panel (T12.4f).
 	meter    *trafficMeter
 	listener net.Listener
@@ -523,6 +526,24 @@ func deriveCoverMask(mask []byte) ([]byte, error) {
 	return out, nil
 }
 
+// coverMaskPublic is the public half of the camouflaged carriers' masking key, derived from the
+// profile's masking private key. It is what an entry line carries.
+func coverMaskPublic(idf *identityFile) (keys.AKey, error) {
+	priv, err := decodeKey(idf.MaskPrivate, "mask key")
+	if err != nil {
+		return keys.AKey{}, err
+	}
+	coverPriv, err := deriveCoverMask(priv)
+	if err != nil {
+		return keys.AKey{}, err
+	}
+	key, err := ecdh.X25519().NewPrivateKey(coverPriv)
+	if err != nil {
+		return keys.AKey{}, fmt.Errorf("cover masking key: %w", err)
+	}
+	return keys.New(keys.X25519, key.PublicKey().Bytes()), nil
+}
+
 // tokenAddr is the exact host:port a card advertises for a listener; tokens bind to it.
 func tokenAddr(l ListenSpec) string {
 	_, port, err := net.SplitHostPort(l.Bind)
@@ -612,6 +633,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 		return nil, err
 	}
 	coverPub := keys.New(keys.X25519, coverKey.PublicKey().Bytes())
+	s.coverMask = coverPub
 	var coverCert *tls.Certificate
 	if cfg.CoverCert != "" {
 		if coverCert, err = loadCoverCert(cfg.CoverCert); err != nil {
@@ -668,7 +690,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 
 	var sources []node.ListenerSource
 	var local []netip.Addr
-	gate := newGate(cfg.Limits, s.meter)
+	gate := newGate(cfg.Limits, s.meter, log)
 	seenReality := map[string]bool{}
 	for _, l := range cfg.Listen {
 		if a, err := netip.ParseAddr(l.Advertise); err == nil {
@@ -942,21 +964,31 @@ func (s *Server) Close(ctx context.Context) error {
 
 // ---- Backend
 
-// entryLines returns the permanent entry lines of a profile (T5.5): the address of every noise3
-// listener, the public masking key and the device id. The masking private key is never part of a
-// line, and only its public half leaves the node.
-func entryLines(cfg *Config, maskPub keys.AKey, deviceID [32]byte) []string {
+// entryLines returns the permanent entry lines of a profile (T5.5): the address of every listener
+// that has a bare-address form, its masking key and the device id. The masking private key is never
+// part of a line, and only its public half leaves the node. The camouflaged carriers (reality2-tcp,
+// reality2-quic) use the cover masking key (deriveCoverMask, wire.md §2.1), not the noise3 key; ws2
+// has no bare-address form in bootstrap.Parse and is therefore not printed.
+func entryLines(cfg *Config, noiseMask, coverMask keys.AKey, deviceID [32]byte) []string {
 	var out []string
+	device := hex.EncodeToString(deviceID[:])
 	for _, l := range cfg.Listen {
-		if l.Suite != "noise3" {
-			continue
-		}
 		_, port, err := net.SplitHostPort(l.Bind)
 		if err != nil {
 			continue // a saved configuration is validated; keep a bad line out of the output
 		}
-		out = append(out, "noise3://"+net.JoinHostPort(l.Advertise, port)+
-			"?mask="+hex.EncodeToString(maskPub.Key())+"&device="+hex.EncodeToString(deviceID[:]))
+		addr := net.JoinHostPort(l.Advertise, port)
+		switch l.Suite {
+		case "noise3":
+			out = append(out, "noise3://"+addr+"?mask="+hex.EncodeToString(noiseMask.Key())+"&device="+device)
+		case "reality2-tcp", "reality2-quic":
+			host := coverHost(cfg.Cover)
+			if host == "" {
+				continue
+			}
+			out = append(out, l.Suite+"://"+addr+"?mask="+hex.EncodeToString(coverMask.Key())+
+				"&sni="+host+"&device="+device)
+		}
 	}
 	return out
 }
@@ -1024,7 +1056,7 @@ func (s *Server) Status() StatusInfo {
 	for _, l := range s.cfg.Listen {
 		st.Listen = append(st.Listen, l.Suite+" "+l.Advertise+" ("+l.Bind+")")
 	}
-	if lines := entryLines(s.cfg, s.device.Masking().Public(), s.device.ID()); len(lines) > 0 {
+	if lines := entryLines(s.cfg, s.device.Masking().Public(), s.coverMask, s.device.ID()); len(lines) > 0 {
 		st.Entries = lines
 		if len(lines) == 1 {
 			st.Entry = lines[0]

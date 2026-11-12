@@ -1,6 +1,7 @@
 package servernode_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -8,8 +9,8 @@ import (
 // TestCLILinkCheck covers the offline support tool: it names the reason a link does not open,
 // without a profile and without the network, and never prints the secret.
 func TestCLILinkCheck(t *testing.T) {
-	if code, _, _ := runCLI(nil, "link"); code != 2 {
-		t.Fatalf("bare link: %d, want a usage error", code)
+	if code, _, errs := runCLI(nil, "link", "--data", filepath.Join(t.TempDir(), "none")); code == 0 {
+		t.Fatalf("bare link without a running profile: %d %q", code, errs)
 	}
 	if code, _, _ := runCLI(nil, "link", "check"); code != 2 {
 		t.Fatalf("link check without a link: %d, want a usage error", code)

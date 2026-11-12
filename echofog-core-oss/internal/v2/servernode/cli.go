@@ -33,7 +33,7 @@ usage:
                          [--domain NAME] [--site-dir DIR] [--cover-cert FILE] [--yes] [--lang ru|en]
   echofog-node v2 init   --data DIR --listen noise3=BIND:PORT --advertise IP [--invite-listen ...]
                          [--roles relay,mailbox,dht-server,exit] [--cover HOST:PORT --site-dir DIR]
-  echofog-node v2 run    --data DIR
+  echofog-node v2 run    --data DIR [--log-level debug|info|warn|error]
   echofog-node v2 entry  --data DIR                                permanent entry line for your clients
   echofog-node v2 status --data DIR [--json] [--watch [--interval 2s]] [--check-update] [--lang ru|en]
   echofog-node v2 install --binary FILE --manifest FILE [--preset ... --advertise IP]
@@ -45,6 +45,7 @@ usage:
   echofog-node v2 invite create --data DIR [--access 30d] [--link 7d] [--max-entries N] [--out FILE]
   echofog-node v2 invite list   --data DIR
   echofog-node v2 invite extend --data DIR ID --access 7d
+  echofog-node v2 link [--data DIR]                            print the node's join link as one line
   echofog-node v2 link check LINK                                  offline: does this link open?
   echofog-node v2 rotate-keys   --data DIR
 
@@ -55,7 +56,8 @@ the token in DIR/operator.token. entry reads the profile and needs no running no
 nothing out unless --dns is given; with --cover it sends DNS, one TCP probe, one TLS handshake and one
 GET to the cover's own name and address, so the cover can be checked before the profile exists.
 update installs nothing without a yes from the operator and never goes back to an older version.
-Every flag may also be set by the environment: --data is ECHOFOG_DATA_DIR.
+Every flag may also be set by the environment: --data is ECHOFOG_DATA_DIR, --log-level is
+ECHOFOG_LOG_LEVEL. The refusal journal is written at debug.
 `
 
 type usageError struct{ error }
@@ -143,7 +145,7 @@ func MainIO(args []string, env func(string) string, stdin io.Reader, stdout, std
 	case "invite":
 		err = cmdInvite(args[1:], env, stdout)
 	case "link":
-		err = cmdLink(args[1:], stdout)
+		err = cmdLink(args[1:], env, stdout)
 	case "rotate-keys":
 		err = cmdRotate(args[1:], env, stdout)
 	default:
@@ -179,23 +181,71 @@ func needData(data string) error {
 	return nil
 }
 
-func cmdRun(args []string, env func(string) string, out io.Writer) error {
+// runOptions is what the flags of `v2 run` mean after parsing.
+type runOptions struct {
+	Data  string
+	Level slog.Level
+}
+
+// runLogLevels are the names --log-level and ECHOFOG_LOG_LEVEL accept.
+var runLogLevels = map[string]slog.Level{
+	"debug": slog.LevelDebug,
+	"info":  slog.LevelInfo,
+	"warn":  slog.LevelWarn,
+	"error": slog.LevelError,
+}
+
+// parseLogLevel turns a level name into its slog level. An empty name is info: the node stays quiet
+// unless the operator asks for the refusal journal.
+func parseLogLevel(value string) (slog.Level, error) {
+	name := strings.ToLower(strings.TrimSpace(value))
+	if name == "" {
+		return slog.LevelInfo, nil
+	}
+	level, ok := runLogLevels[name]
+	if !ok {
+		return slog.LevelInfo, usageError{fmt.Errorf("--log-level %q: use debug, info, warn or error", value)}
+	}
+	return level, nil
+}
+
+// parseRun reads the flags of `v2 run`: --data and --log-level, the latter with ECHOFOG_LOG_LEVEL as
+// its default.
+func parseRun(args []string, env func(string) string) (runOptions, error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	data := dataFlag(fs, env)
+	level := fs.String("log-level", env("ECHOFOG_LOG_LEVEL"), "log level: debug, info, warn or error (default info)")
 	pos, err := parse(fs, args)
+	if err != nil {
+		return runOptions{}, err
+	}
+	if len(pos) != 0 {
+		return runOptions{}, usageError{fmt.Errorf("unexpected arguments: %v", pos)}
+	}
+	if err := needData(*data); err != nil {
+		return runOptions{}, err
+	}
+	lv, err := parseLogLevel(*level)
+	if err != nil {
+		return runOptions{}, err
+	}
+	return runOptions{Data: *data, Level: lv}, nil
+}
+
+// runLogger builds the logger the node writes its journal to.
+func runLogger(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
+}
+
+func cmdRun(args []string, env func(string) string, out io.Writer) error {
+	opts, err := parseRun(args, env)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return usageError{fmt.Errorf("unexpected arguments: %v", pos)}
-	}
-	if err := needData(*data); err != nil {
-		return err
-	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	log := runLogger(os.Stderr, opts.Level)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := Open(ctx, *data, log)
+	s, err := Open(ctx, opts.Data, log)
 	if err != nil {
 		return err
 	}
@@ -254,9 +304,13 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	}
 	defer account.Destroy()
 	defer device.Destroy()
-	lines := entryLines(cfg, device.Masking().Public(), device.ID())
+	coverMask, err := coverMaskPublic(idf)
+	if err != nil {
+		return err
+	}
+	lines := entryLines(cfg, device.Masking().Public(), coverMask, device.ID())
 	if len(lines) == 0 {
-		return errors.New("the profile has no noise3 listener: there is no permanent entry line")
+		return errors.New("the profile has no listener with a permanent entry line (noise3, reality2-tcp or reality2-quic)")
 	}
 	for _, l := range lines {
 		fmt.Fprintln(out, l)
@@ -268,18 +322,45 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	return nil
 }
 
-// cmdLink checks a link offline: no profile, no network. It is the support tool for "the link does
-// not open": the verdict says whether the card is fine, expired, too long for this device's clock,
-// damaged, or made by another version. The access secret is never printed.
-func cmdLink(args []string, out io.Writer) error {
-	if len(args) == 0 {
-		return usageError{errors.New("link needs check and a link: echofog-node v2 link check LINK")}
+// cmdLink has two forms. `link check LINK` checks a link offline: no profile, no network. It is the
+// support tool for "the link does not open": the verdict says whether the card is fine, expired, too
+// long for this device's clock, damaged, or made by another version. The access secret is never
+// printed. `link` without a subcommand prints the node's join link as one line, so it can be copied
+// from a terminal or redirected into a file without the panel's frame.
+func cmdLink(args []string, env func(string) string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "check" {
+		return cmdLinkCheck(args[1:], out)
 	}
-	if args[0] != "check" {
-		return usageError{fmt.Errorf("unknown link command %q", args[0])}
+	fs := flag.NewFlagSet("link", flag.ContinueOnError)
+	data := dataFlag(fs, env)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
 	}
+	if len(pos) != 0 {
+		return usageError{fmt.Errorf("unknown link command %q", pos[0])}
+	}
+	if *data == "" {
+		*data = defaultDataDir()
+	}
+	c, err := newClient(*data)
+	if err != nil {
+		return err
+	}
+	var st StatusInfo
+	if err := c.call("GET", "/v1/status", nil, &st); err != nil {
+		return err
+	}
+	if st.PublicLink == "" {
+		return errors.New("this node has no public link: it has no cover or is hidden; hand out an invitation link instead")
+	}
+	fmt.Fprintln(out, st.PublicLink)
+	return nil
+}
+
+func cmdLinkCheck(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("link check", flag.ContinueOnError)
-	pos, err := parse(fs, args[1:])
+	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}

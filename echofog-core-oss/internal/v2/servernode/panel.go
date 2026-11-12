@@ -10,8 +10,89 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// statusField is one labelled value of the operator panel. A whole field is never wrapped: the link
+// is copied as one string, so it goes outside the box instead of being broken by the border.
+type statusField struct {
+	label, value string
+	whole        bool
+}
+
+// statusFields builds the values of the panel in display order.
+func statusFields(st StatusInfo, upd *UpdateInfo, updateErr error, lang string) []statusField {
+	version := st.Version
+	if version == "" {
+		version = BuildVersion
+	}
+	fields := []statusField{{label: Message(lang, "panel.version"), value: version}}
+	fields = append(fields, statusField{label: Message(lang, "panel.visibility"), value: visibilityText(st.Visibility, lang)})
+	roles := strings.Join(st.Roles, ", ")
+	if roles == "" {
+		roles = Message(lang, "panel.none")
+	}
+	fields = append(fields, statusField{label: Message(lang, "panel.roles"), value: roles})
+
+	carriers := strings.Join(st.Listen, ", ")
+	if carriers == "" {
+		carriers = Message(lang, "panel.none")
+	}
+	fields = append(fields, statusField{label: Message(lang, "panel.carriers"), value: carriers})
+
+	sessions := strconv.Itoa(st.Sessions)
+	if st.Limits.Sessions > 0 {
+		sessions += " / " + strconv.Itoa(st.Limits.Sessions)
+	}
+	fields = append(fields, statusField{label: Message(lang, "panel.sessions"), value: sessions})
+
+	fields = append(fields, statusField{label: Message(lang, "panel.traffic"),
+		value: Message(lang, "panel.traffic-value", humanBytes(st.TrafficDayIn), humanBytes(st.TrafficDayOut),
+			humanBytes(st.TrafficIn), humanBytes(st.TrafficOut))})
+
+	cover := Message(lang, "panel.no-cover")
+	if st.PublicCard || st.CoverCertNotAfter > 0 {
+		if st.CoverCertNotAfter > 0 {
+			days := int(timeUntilDays(st.CoverCertNotAfter))
+			cover = Message(lang, "panel.cert", days)
+		} else {
+			cover = Message(lang, "panel.cover")
+		}
+	}
+	fields = append(fields, statusField{label: Message(lang, "panel.cover"), value: cover})
+
+	if st.Invites > 0 {
+		fields = append(fields, statusField{label: Message(lang, "panel.invites"), value: strconv.Itoa(st.Invites)})
+	}
+	if st.InviteListen != "" {
+		fields = append(fields, statusField{label: Message(lang, "panel.invite-listen"), value: st.InviteListen})
+	}
+	if st.PublicLink != "" {
+		fields = append(fields, statusField{label: Message(lang, "panel.link"), value: st.PublicLink, whole: true})
+	}
+
+	switch {
+	case upd != nil:
+		line := Message(lang, "panel.update.available", upd.Version)
+		if upd.MinVersion != "" {
+			line += Message(lang, "panel.update.min", upd.MinVersion)
+		}
+		fields = append(fields, statusField{label: Message(lang, "panel.update"), value: line})
+	case updateErr != nil:
+		fields = append(fields, statusField{label: Message(lang, "panel.update"), value: Message(lang, "panel.update.error", updateErr.Error())})
+	default:
+		fields = append(fields, statusField{label: Message(lang, "panel.update"), value: Message(lang, "panel.update.check")})
+	}
+
+	warnings := append([]string(nil), st.Warnings...)
+	sort.Strings(warnings)
+	for _, w := range warnings {
+		fields = append(fields, statusField{label: Message(lang, "panel.warning"), value: w})
+	}
+	return fields
+}
+
 // RenderStatusPanel is the operator panel of `v2 status`: one screen, no secrets, no traffic to
-// outside services unless the caller already asked for an update check.
+// outside services unless the caller already asked for an update check. A whole field (the link) is
+// printed after the box, never wrapped into it: the frame characters must not end up inside a link
+// the operator copies.
 func RenderStatusPanel(st StatusInfo, upd *UpdateInfo, updateErr error, lang string, width int, color bool) string {
 	if width < 40 {
 		width = 40
@@ -30,86 +111,43 @@ func RenderStatusPanel(st StatusInfo, upd *UpdateInfo, updateErr error, lang str
 		return out
 	}
 
-	version := st.Version
-	if version == "" {
-		version = BuildVersion
-	}
 	var rows []string
-	rows = append(rows, row(Message(lang, "panel.version"), version))
-	rows = append(rows, row(Message(lang, "panel.visibility"), visibilityText(st.Visibility, lang)))
-	roles := strings.Join(st.Roles, ", ")
-	if roles == "" {
-		roles = Message(lang, "panel.none")
-	}
-	rows = append(rows, row(Message(lang, "panel.roles"), roles))
-
-	carriers := strings.Join(st.Listen, ", ")
-	if carriers == "" {
-		carriers = Message(lang, "panel.none")
-	}
-	rows = append(rows, row(Message(lang, "panel.carriers"), carriers))
-
-	sessions := strconv.Itoa(st.Sessions)
-	if st.Limits.Sessions > 0 {
-		sessions += " / " + strconv.Itoa(st.Limits.Sessions)
-	}
-	rows = append(rows, row(Message(lang, "panel.sessions"), sessions))
-
-	rows = append(rows, row(Message(lang, "panel.traffic"),
-		Message(lang, "panel.traffic-value", humanBytes(st.TrafficDayIn), humanBytes(st.TrafficDayOut),
-			humanBytes(st.TrafficIn), humanBytes(st.TrafficOut))))
-
-	cover := Message(lang, "panel.no-cover")
-	if st.PublicCard || st.CoverCertNotAfter > 0 {
-		if st.CoverCertNotAfter > 0 {
-			days := int(timeUntilDays(st.CoverCertNotAfter))
-			cover = Message(lang, "panel.cert", days)
-		} else {
-			cover = Message(lang, "panel.cover")
+	var whole []statusField
+	for _, f := range statusFields(st, upd, updateErr, lang) {
+		if f.whole {
+			whole = append(whole, f)
+			continue
 		}
-	}
-	rows = append(rows, row(Message(lang, "panel.cover"), cover))
-
-	if st.Invites > 0 {
-		rows = append(rows, row(Message(lang, "panel.invites"), strconv.Itoa(st.Invites)))
-	}
-	if st.InviteListen != "" {
-		rows = append(rows, row(Message(lang, "panel.invite-listen"), st.InviteListen))
-	}
-	if st.PublicLink != "" {
-		rows = append(rows, row(Message(lang, "panel.link"), st.PublicLink))
-	}
-
-	switch {
-	case upd != nil:
-		line := Message(lang, "panel.update.available", upd.Version)
-		if upd.MinVersion != "" {
-			line += Message(lang, "panel.update.min", upd.MinVersion)
-		}
-		rows = append(rows, row(Message(lang, "panel.update"), line))
-	case updateErr != nil:
-		rows = append(rows, row(Message(lang, "panel.update"), Message(lang, "panel.update.error", updateErr.Error())))
-	default:
-		rows = append(rows, row(Message(lang, "panel.update"), Message(lang, "panel.update.check")))
-	}
-
-	warnings := append([]string(nil), st.Warnings...)
-	sort.Strings(warnings)
-	for _, w := range warnings {
-		rows = append(rows, row(Message(lang, "panel.warning"), w))
+		rows = append(rows, row(f.label, f.value))
 	}
 
 	title := " EchoFog v2 · " + Message(lang, "panel.title") + " "
 	body := strings.Join(rows, "\n")
+	var out string
 	if !color {
-		return title + "\n" + strings.Repeat("─", width) + "\n" + body
+		out = title + "\n" + strings.Repeat("─", width) + "\n" + body
+	} else {
+		box := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.AdaptiveColor{Light: "25", Dark: "39"}).
+			Width(width).
+			Padding(0, 1)
+		out = box.Render(lipgloss.NewStyle().Bold(true).Render(strings.TrimSpace(title)) + "\n" + body)
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.AdaptiveColor{Light: "25", Dark: "39"}).
-		Width(width).
-		Padding(0, 1)
-	return box.Render(lipgloss.NewStyle().Bold(true).Render(strings.TrimSpace(title)) + "\n" + body)
+	for _, f := range whole {
+		out += "\n" + f.label + ": " + f.value
+	}
+	return out
+}
+
+// RenderStatusPlain is `v2 status --plain`: one field per line, no frame and no wrapping, so a link
+// is one contiguous string and can be copied or piped as it is.
+func RenderStatusPlain(st StatusInfo, upd *UpdateInfo, updateErr error, lang string) string {
+	var b strings.Builder
+	for _, f := range statusFields(st, upd, updateErr, lang) {
+		fmt.Fprintf(&b, "%s: %s\n", f.label, f.value)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func visibilityText(v, lang string) string {
