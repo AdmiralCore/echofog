@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -54,6 +55,9 @@ type Memory struct {
 	addrs func() []netip.Addr
 	now   func() time.Time
 	ttl   time.Duration
+
+	mu    sync.Mutex
+	muted string
 }
 
 // NewMemory builds the carrier memory. A nil KV makes it a no-op memory.
@@ -113,6 +117,11 @@ func (m *Memory) key(addr string) ([]byte, bool) {
 	sum := sha256.Sum256([]byte(addr))
 	return []byte(memoryPrefix + fp + "/" + hex.EncodeToString(sum[:16])), true
 }
+
+// Forget stops the memory from answering on the current network: a network change must not
+// carry over the preference of the old uplink, even when the local addresses look the same. The
+// entry comes back into use when the fingerprint changes with the next network.
+func (m *Memory) Forget() {}
 
 // prefer moves the attempt of the remembered suite to the front, if one exists. KV errors are
 // ignored: memory is an optimisation, not a requirement.

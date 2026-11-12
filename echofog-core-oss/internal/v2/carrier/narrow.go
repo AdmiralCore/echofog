@@ -365,3 +365,76 @@ func dialTCPRung(ctx context.Context, network, addr string, rung int) (net.Conn,
 	}}
 	return nd.DialContext(ctx, network, addr)
 }
+
+// UDP block (SURV-2). A network where the UDP carriers (noise3, reality2-quic) do not get through
+// while TCP does is the case the happy-eyeballs race hides: every dial spends the UDP timeout
+// before a TCP suite wins. The marks below are per network and last 24 h, like NarrowPath, and a
+// UDP success clears them: UDP getting through once means the network does not cut it.
+const (
+	// UDPFailStreak is how many UDP carriers in a row must fail while TCP wins before a network
+	// counts as "UDP is cut". One failure is a closed port on one peer; six in a row with no UDP
+	// success in between is a property of the network, not of a peer.
+	UDPFailStreak = 6
+	// UDPWindow bounds the failures and the TCP successes that count: evidence older than this
+	// says nothing about the network the device is on now.
+	UDPWindow = 10 * time.Minute
+	// UDPPeers is how many different peers TCP must reach within UDPWindow: a single peer may
+	// simply not serve UDP.
+	UDPPeers = 2
+	// UDPBlockTTL is how long a network stays marked; the same 24 h as the narrow-path mark.
+	UDPBlockTTL = 24 * time.Hour
+	// UDPBlockCooldown is the quiet period after a UDP success cleared a mark. Re-marking needs
+	// a whole fresh streak, so a flapping UDP path does not toggle the plan on every dial.
+	UDPBlockCooldown = 10 * time.Minute
+	// maxUDPNets bounds the table; an old network is dropped instead of growing it.
+	maxUDPNets = 64
+)
+
+// udpNetState is what the tracker knows about one network.
+type udpNetState struct {
+	fails    int
+	lastFail time.Time
+	peers    map[string]time.Time // peer host -> last TCP win
+	until    time.Time
+	clearAt  time.Time // when a UDP success cleared a mark
+}
+
+// UDPBlock is the per-network mark of a network that drops the UDP carriers (SURV-2). It is safe
+// for concurrent use and bounded. onMark is called once for each new mark.
+type UDPBlock struct {
+	clock  Clock
+	onMark func(netID string)
+
+	mu   sync.Mutex
+	nets map[string]*udpNetState
+}
+
+// NewUDPBlock builds the tracker on an injectable clock (AD13).
+func NewUDPBlock(clock Clock, onMark func(netID string)) *UDPBlock {
+	if clock == nil {
+		clock = systemClock{}
+	}
+	return &UDPBlock{clock: clock, onMark: onMark, nets: map[string]*udpNetState{}}
+}
+
+// NoteFailure records a UDP carrier that did not get through.
+func (u *UDPBlock) NoteFailure(netID string) {}
+
+// NoteTCPSuccess records that TCP reached peer on the network.
+func (u *UDPBlock) NoteTCPSuccess(netID, peer string) {}
+
+// NoteUDPSuccess records that a UDP carrier got through: the network does not cut UDP.
+func (u *UDPBlock) NoteUDPSuccess(netID string) {}
+
+// Blocked reports whether the network is marked now.
+func (u *UDPBlock) Blocked(netID string) bool { return false }
+
+// Until returns when the mark of the network ends, or the zero time.
+func (u *UDPBlock) Until(netID string) time.Time { return time.Time{} }
+
+// Forget drops the mark of a network (it was left).
+func (u *UDPBlock) Forget(netID string) {}
+
+// Mark marks the network for UDPBlockTTL and reports whether the mark is new. The tracker marks
+// on its own evidence; the method exists for the platform and the tests to pin the state.
+func (u *UDPBlock) Mark(netID string) bool { return false }

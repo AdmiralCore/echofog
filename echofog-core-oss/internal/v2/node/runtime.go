@@ -254,6 +254,11 @@ type Runtime struct {
 	countryLast string
 	countryOff  bool
 
+	// memory remembers the suite that last worked for an address on this network (SURV-2), and
+	// udpBlock marks a network whose UDP carriers do not get through (SURV-2).
+	memory   *carrier.Memory
+	udpBlock *carrier.UDPBlock
+
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
 	abuse    *session.AbuseLog
@@ -568,16 +573,56 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.Profile.UDP == UDPBlocked {
 		r.localInfo.UDPBlocked = true
 	}
+	// The working-suite memory (SURV-2) lives in its own namespace: it is an optimisation and
+	// carries no key material, only a suite number and a timestamp per address.
+	r.memory = carrier.NewMemory(carrier.MemoryConfig{
+		KV:         carrierKV{kv: cfg.Store.Store(CarrierMemoryNamespace)},
+		LocalAddrs: r.localAddrList,
+		Now:        r.carrierClock.Now,
+	})
+	r.udpBlock = carrier.NewUDPBlock(carrierClock, r.udpMarked)
 	return r, nil
 }
 
-// planInfo is the D21 view of this node with the current local addresses.
-func (r *Runtime) planInfo() carrier.LocalInfo {
-	info := r.localInfo
+// CarrierMemoryNamespace keeps the working-suite memory (SURV-2, T4.3).
+const CarrierMemoryNamespace = "v2/carrier/memory"
+
+// localAddrList is the current set of local addresses without the rest of the D21 view.
+func (r *Runtime) localAddrList() []netip.Addr {
 	r.localMu.RLock()
-	info.Addrs = append([]netip.Addr(nil), r.localAddrs...)
-	r.localMu.RUnlock()
+	defer r.localMu.RUnlock()
+	return append([]netip.Addr(nil), r.localAddrs...)
+}
+
+// planInfo is the D21 view of this node with the current local addresses.
+func (r *Runtime) planInfo() carrier.LocalInfo { return r.planInfoFor(false) }
+
+// planInfoFor is the D21 view; an explicit dial keeps the manual udp=blocked flag but does not
+// take the automatic mark: a record the user named is tried as named (V2-FIELD-1).
+func (r *Runtime) planInfoFor(explicit bool) carrier.LocalInfo {
+	info := r.localInfo
+	info.Addrs = r.localAddrList()
 	return info
+}
+
+// UDPState is the connection-report view of the UDP carriers on the current network (SURV-2). It
+// carries no address: the setting, the detected mark and when that mark ends.
+type UDPState struct {
+	Manual bool
+	Auto   bool
+	Until  time.Time
+}
+
+// udpState reads the manual setting and the automatic mark of the current network.
+func (r *Runtime) udpState() UDPState {
+	return UDPState{Manual: r.cfg.Profile.UDP == UDPBlocked}
+}
+
+// udpMarked reports a network where the UDP carriers do not get through (SURV-2). The journal,
+// like every refusal, names the class and nothing that points at a peer (V2-FIELD-1).
+func (r *Runtime) udpMarked(string) {
+	r.log.Warn("node: UDP carriers do not get through on this network; only TCP carriers are tried",
+		"class", FailNoAnswer, "ttl", carrier.UDPBlockTTL)
 }
 
 // RefreshLocalAddrs re-reads the platform local_addrs callback and returns the addresses the

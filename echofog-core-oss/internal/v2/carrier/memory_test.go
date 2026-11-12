@@ -125,6 +125,34 @@ func TestMemoryWithoutLocalAddresses(t *testing.T) {
 	}
 }
 
+// A network change must not carry the preference of the old uplink, even when the local addresses
+// look the same (SURV-2, RECONNECT NetworkChanged). The next network starts without the entry.
+func TestMemoryForgetDropsTheCurrentNetwork(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	ctx := context.Background()
+	addrs := []netip.Addr{ipLocal, ipLocal2}
+	m := testMemory(t, kv, addrs, func() time.Time { return now })
+	if err := m.Remember(ctx, "peer:443", objects.SuiteReality2TCP); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	if _, ok, _ := m.Lookup(ctx, "peer:443"); !ok {
+		t.Fatal("the entry was not remembered")
+	}
+	m.Forget()
+	if _, ok, _ := m.Lookup(ctx, "peer:443"); ok {
+		t.Fatal("the memory survived a network change")
+	}
+	// The new network works normally.
+	m2 := testMemory(t, kv, []netip.Addr{ipBorder}, func() time.Time { return now })
+	if err := m2.Remember(ctx, "peer:443", objects.SuiteWS2); err != nil {
+		t.Fatalf("Remember on the new network: %v", err)
+	}
+	if suite, ok, _ := m2.Lookup(ctx, "peer:443"); !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("the new network did not remember: %d %v", suite, ok)
+	}
+}
+
 func TestMemoryExpires(t *testing.T) {
 	kv := newFakeKV()
 	now := time.Unix(1_700_000_000, 0)

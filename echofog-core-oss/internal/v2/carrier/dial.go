@@ -47,6 +47,9 @@ type DialConfig struct {
 	// stays silent for NoAnswerAfter while another suite wins marks the network.
 	Narrow    *NarrowPath
 	NetworkID func() string
+	// UDP (SURV-2), when set, learns from every attempt outcome: a UDP carrier that fails while
+	// a TCP carrier wins is evidence that the network drops UDP; a UDP success clears the mark.
+	UDP *UDPBlock
 }
 
 // DialTimeout is the carrier dial timeout of wire.md §10 (QUIC 4 s, TCP 6 s, ws2 8 s). Unknown

@@ -777,6 +777,30 @@ func TestAddByLinkKeepsAPolicyRefusalVisible(t *testing.T) {
 	}
 }
 
+func TestReportShowsTheUDPStateWithoutAddresses(t *testing.T) {
+	r := newRig(t, app.ModeHidden)
+	_ = r.a.Start(context.Background())
+
+	r.rt.status = node.Status{UDP: node.UDPState{Auto: true, Until: time.Now().Add(time.Hour)}}
+	rep := r.a.Report()
+	if !strings.Contains(rep, "udp: carriers do not get through on this network") {
+		t.Fatalf("the report does not name the detected UDP block:\n%s", rep)
+	}
+	if ipv4.MatchString(rep) {
+		t.Fatalf("the report leaks an address:\n%s", rep)
+	}
+
+	r.rt.status = node.Status{UDP: node.UDPState{Manual: true}}
+	if rep := r.a.Report(); !strings.Contains(rep, "udp: blocked by the setting") {
+		t.Fatalf("the report does not name the manual UDP setting:\n%s", rep)
+	}
+
+	r.rt.status = node.Status{}
+	if rep := r.a.Report(); !strings.Contains(rep, "udp: carriers are tried") {
+		t.Fatalf("the report does not show UDP as usable:\n%s", rep)
+	}
+}
+
 func TestReportCountsBirthdayWithoutAddresses(t *testing.T) {
 	r := newRig(t, app.ModeHidden)
 	r.rt.status = node.Status{Sessions: sessions(), Birthday: node.BirthdayStatus{Tried: 7, OK: 2}}
