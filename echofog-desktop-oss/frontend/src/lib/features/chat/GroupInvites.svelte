@@ -195,6 +195,8 @@
   // role this space remembered on this device (a template's role, a local preference, not a group
   // setting), and that role is added to the pills when the list does not offer it — an older core, or
   // a role above the caller. The v2 core itself lists every built-in role, subscriber included.
+  // Without that right the role pills are hidden, so the button that promises a role is hidden too:
+  // the member keeps the plain invitation.
   $: spaceRole = defaultInviteRole(conv.groupId);
   $: roleItems = [
     { value: '', label: $t('chats.inv.defaultRole') },
@@ -324,7 +326,7 @@
         <button class="link-btn small" on:click={() => doCopy('quickApp', quickApp || quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>
       </div>
       <p class="small faint">{$t(list ? 'chats.inv.quickHint' : 'chats.inviteHint')}</p>
-      {#if list && conv.can.invite && !atCap}
+      {#if list && conv.can.invite && !atCap && givable.length}
         <button class="link-btn small" on:click={startInvite}>{$t('chats.inv.withRole')}</button>
       {/if}
     {/if}
