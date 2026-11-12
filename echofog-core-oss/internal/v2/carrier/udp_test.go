@@ -117,6 +117,8 @@ func TestUDPBlockWindowAndNetworks(t *testing.T) {
 	u.NoteFailure("n1")
 	u.NoteTCPSuccess("n1", "192.0.2.10")
 	clock.Advance(UDPWindow + time.Minute)
+	// A peer and a failure from before the window do not count; a fresh pair does.
+	u.NoteTCPSuccess("n1", "192.0.2.10")
 	for i := 0; i < UDPFailStreak-1; i++ {
 		u.NoteFailure("n1")
 	}

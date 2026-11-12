@@ -602,6 +602,9 @@ func (r *Runtime) planInfo() carrier.LocalInfo { return r.planInfoFor(false) }
 func (r *Runtime) planInfoFor(explicit bool) carrier.LocalInfo {
 	info := r.localInfo
 	info.Addrs = r.localAddrList()
+	if !explicit && !info.UDPBlocked && r.udpBlock != nil && r.udpBlock.Blocked(r.NetworkID()) {
+		info.UDPBlocked = true
+	}
 	return info
 }
 
@@ -615,7 +618,12 @@ type UDPState struct {
 
 // udpState reads the manual setting and the automatic mark of the current network.
 func (r *Runtime) udpState() UDPState {
-	return UDPState{Manual: r.cfg.Profile.UDP == UDPBlocked}
+	st := UDPState{Manual: r.cfg.Profile.UDP == UDPBlocked}
+	if r.udpBlock != nil {
+		st.Until = r.udpBlock.Until(r.NetworkID())
+		st.Auto = !st.Until.IsZero()
+	}
+	return st
 }
 
 // udpMarked reports a network where the UDP carriers do not get through (SURV-2). The journal,

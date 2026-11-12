@@ -143,7 +143,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		carrierCard, card = opt.CarrierCard, nil
 	}
 	if len(attempts) == 0 && card != nil {
-		attempts = carrier.Plan(card, r.planInfo())
+		attempts = carrier.Plan(card, r.planInfoFor(opt.Explicit))
 	}
 	if r.egress != nil {
 		// Behind a proxy only the TCP suites can go out (T11.6a); with none left the dial fails.
@@ -176,7 +176,12 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		req.DialContext = r.probeDialContext(probeBudget)
 		req.DialMSS = nil
 	}
-	dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Narrow: r.narrow, NetworkID: r.NetworkID}
+	dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Narrow: r.narrow, NetworkID: r.NetworkID, UDP: r.udpBlock}
+	// The working-suite memory is a heuristic of automatic dials: a record the user named keeps
+	// the order it was given (SURV-2).
+	if !opt.Explicit {
+		dialCfg.Memory = r.memory
+	}
 
 	var reserved []session.Pair
 	var chosenPair session.Pair

@@ -92,8 +92,10 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 		atts = cfg.Memory.prefer(ctx, atts)
 	}
 	netID := ""
-	if cfg.Narrow != nil && cfg.NetworkID != nil {
+	if cfg.NetworkID != nil && (cfg.Narrow != nil || cfg.UDP != nil) {
 		netID = cfg.NetworkID()
+	}
+	if cfg.Narrow != nil && cfg.NetworkID != nil {
 		if req.Narrow == nil {
 			req.Narrow, req.NetworkID = cfg.Narrow, cfg.NetworkID
 		}
@@ -245,6 +247,20 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			finished[o.i] = true
 			if o.e == nil {
+				// SURV-2: the race itself is the evidence. A UDP success clears the mark; a TCP
+				// win with a UDP carrier that failed or was still silent counts against UDP.
+				if cfg.UDP != nil {
+					if isUDP(o.a.Suite) {
+						cfg.UDP.NoteUDPSuccess(netID)
+					} else {
+						cfg.UDP.NoteTCPSuccess(netID, peerHost(o.a.Addr))
+						for j, a := range atts {
+							if isUDP(a.Suite) && !startedAt[j].IsZero() && !finished[j] {
+								cfg.UDP.NoteFailure(netID)
+							}
+						}
+					}
+				}
 				if cfg.Narrow != nil && o.a.Suite != objects.SuiteNoise3 {
 					for j, a := range atts {
 						if a.Suite == objects.SuiteNoise3 && !startedAt[j].IsZero() && !finished[j] &&
@@ -264,6 +280,9 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			done++
 			errs = append(errs, o.e)
+			if cfg.UDP != nil && isUDP(o.a.Suite) && !errors.Is(o.e, ErrNoDialer) {
+				cfg.UDP.NoteFailure(netID)
+			}
 			if started < len(atts) {
 				stopTimer()
 				startAttempt(started)

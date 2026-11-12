@@ -114,6 +114,14 @@ func (m *Memory) key(addr string) ([]byte, bool) {
 	if fp == "" {
 		return nil, false
 	}
+	m.mu.Lock()
+	muted := m.muted == fp
+	m.mu.Unlock()
+	if muted {
+		// The uplink changed under the same addresses: what worked on the old one says nothing
+		// about this one (SURV-2, NetworkChanged).
+		return nil, false
+	}
 	sum := sha256.Sum256([]byte(addr))
 	return []byte(memoryPrefix + fp + "/" + hex.EncodeToString(sum[:16])), true
 }
@@ -121,7 +129,15 @@ func (m *Memory) key(addr string) ([]byte, bool) {
 // Forget stops the memory from answering on the current network: a network change must not
 // carry over the preference of the old uplink, even when the local addresses look the same. The
 // entry comes back into use when the fingerprint changes with the next network.
-func (m *Memory) Forget() {}
+func (m *Memory) Forget() {
+	if m == nil || m.addrs == nil {
+		return
+	}
+	fp := networkFingerprint(m.addrs())
+	m.mu.Lock()
+	m.muted = fp
+	m.mu.Unlock()
+}
 
 // prefer moves the attempt of the remembered suite to the front, if one exists. KV errors are
 // ignored: memory is an optimisation, not a requirement.

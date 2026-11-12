@@ -105,6 +105,14 @@ func (a *App) Report() string {
 	}
 	line("running: %s", yesNo(ns.Running))
 	line("sessions: %d  direct %d  relay %d  paths: %d  standby: %d", ns.Sessions, ns.Direct, ns.Relay, paths, standby)
+	switch {
+	case st.UDP.Manual:
+		line("udp: blocked by the setting; TCP carriers only")
+	case st.UDP.Auto:
+		line("udp: carriers do not get through on this network (detected); TCP carriers only")
+	default:
+		line("udp: carriers are tried")
+	}
 	a.routeLines(st, line)
 	line("birthday punch: tried %d, direct %d", st.Birthday.Tried, st.Birthday.OK)
 	ids := make([]int, 0, len(suites))
