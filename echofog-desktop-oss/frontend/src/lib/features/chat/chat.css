@@ -48,7 +48,7 @@
     position: relative; max-width: min(76%, 640px); min-width: 0; align-self: flex-start;
     background: var(--bubble-in); border: 1px solid var(--border); color: var(--text);
     border-radius: var(--r-bubble) var(--r-bubble) var(--r-bubble) var(--r-bubble); padding: 6px 12px 6px; font-size: var(--fs-chat); line-height: var(--lh-chat);
-    animation: chat-msg-in var(--dur-slow) var(--ease) both;
+    animation: chat-msg-in var(--dur-slow) var(--ease);
   }
 .chat-screen .mrow:not(.first) .msg { border-top-left-radius: 6px; }
 .chat-screen .mrow:not(.last) .msg { border-bottom-left-radius: 6px; }
@@ -64,7 +64,9 @@
 .chat-screen .msg.current { box-shadow: 0 0 0 2px var(--accent); }
 .chat-screen .msg.flash { animation: chat-flash 1.6s ease-out; }
 @keyframes chat-flash { 0%, 45% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
-@keyframes chat-msg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+/* the entrance only moves the bubble: an animation that cannot run (a hidden or throttled window) must never leave a message at opacity 0 */
+@keyframes chat-msg-in { from { transform: translateY(4px); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-screen .msg, .chat-screen .empty { animation: none; } }
 .chat-screen .msg .more {
     position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: var(--r-sm); border: none;
     display: grid; place-items: center; opacity: 0; background: var(--surface-3); color: var(--muted); box-shadow: var(--shadow-sm);

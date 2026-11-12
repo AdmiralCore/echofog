@@ -475,11 +475,13 @@ const autostartMock = (() => {
 const impl = {
   GetProfiles: () => ['demo'],
   AppVersion: () => '0.1.0',
-  // ?update=manifest|important: protocol 2 tells of a release from its signed manifest
+  // no update by default, so a preview never shows a banner that looks real;
+  // ?update=github: a newer GitHub release (protocol 1); ?update=manifest|important: protocol 2, from its signed manifest
   CheckForUpdate: () => {
     const u = new URLSearchParams(location.search).get('update');
     const base = { current: '0.1.0', latest: '0.1.1', url: 'https://github.com/AdmiralCore/EchoFog/releases/tag/v0.1.1', newer: true };
-    return u ? { ...base, manifest: true, important: u === 'important', components: ['app', 'core'] } : base;
+    if (!u) return { current: '0.1.0', newer: false };
+    return u === 'github' ? base : { ...base, manifest: true, important: u === 'important', components: ['app', 'core'] };
   },
   SelectProfile: () => null,
   // ?mock&fresh walks the first-run path: create, recovery phrase, access choice

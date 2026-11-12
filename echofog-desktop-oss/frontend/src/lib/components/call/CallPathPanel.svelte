@@ -12,6 +12,7 @@
     import { parseRelayLink } from '../../contact.js';
     import { price } from '../../format.js';
     import { chosen, fixesFor, leadOf, mySide, relayHost } from '../../callpath.js';
+    import { protocolRunning } from './protocol.js';
     import Icon from '../ui/Icon.svelte';
     import Button from '../ui/Button.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -23,6 +24,9 @@
     const dispatch = createEventDispatcher();
     let relays = null;
     let busy = ''; // '' | 'switch' | <relay peer id> | 'add'
+    // 1 or 2 once the core has answered; null while unknown, so the v1-only calls stay shut
+    let proto = null;
+    $: v1 = proto === 1;
     let error = '';
     let link = '';
     let linkError = '';
@@ -84,12 +88,22 @@
         }
     }
 
-    onMount(() => {
-        if (path.reason !== 'anonymous') loadRelays();
+    onMount(async () => {
+        proto = (await protocolRunning()) || null;
+        if (proto === 1 && path.reason !== 'anonymous') loadRelays();
     });
 </script>
 
 <div class="path">
+{#if !v1}
+    <div class="head">
+        <span class="ic"><Icon name="relay" size={16} /></span>
+        <div class="grow">
+            <b>{$t('callpath.title')}</b>
+            <p>{$t('call.v2Path')}</p>
+        </div>
+    </div>
+{:else}
     <div class="head">
         <span class="ic" class:warn={!!path.hurts}><Icon name={path.relayed ? 'relay' : 'check'} size={16} /></span>
         <div class="grow">
@@ -199,6 +213,7 @@
         </div>
         {#if linkError}<p class="err">{linkError}</p>{:else if added}<p class="hint ok">{$t('callpath.added')}</p>{/if}
     {/if}
+{/if}
 </div>
 
 <style>

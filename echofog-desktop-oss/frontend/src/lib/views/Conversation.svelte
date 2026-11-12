@@ -14,6 +14,7 @@
   import { nameOf } from '../stores/people.js';
   import { draftOf, keepDraft } from '../stores/drafts.js';
   import { t, intlLocale } from '../i18n/index.js';
+  import { isV2 } from '../stores/protocol.js';
   import Icon from '../components/ui/Icon.svelte';
   import ChatHeader from '../features/chat/ChatHeader.svelte';
   import FindBar from '../features/chat/FindBar.svelte';
@@ -47,6 +48,9 @@
   let list;
   let composer;
   let threadPanel;
+  // protocol 2 has no message requests: the request bar is not mounted there, while the blocked
+  // state it also shows belongs to both protocols
+  $: v2 = $isV2;
 
   // ---- what the parts share ----------------------------------------------------------------------
   const convStore = writable(conv);
@@ -182,6 +186,12 @@
     if (info) closeThread();
   }
 
+  // a raw "not built" from the core never reaches the chat: on v2 a call path says it in plain words
+  function callErrorText(err) {
+    const raw = String(err?.message || err || '');
+    return /not built|не собран/i.test(raw) ? $t('call.v2Soon') : errText(err, $t('chats.err.call'));
+  }
+
   async function call(video) {
     if (conv.kind === 'direct') {
       startCall({ alias: conv.name, peerId: conv.peerId, pubKey: conv.pubKey, chatId: conv.id }, video);
@@ -193,7 +203,7 @@
       if (!c || !c.callId) c = await App.StartGroupCall(conv.groupId);
       startCall({ alias: conv.name, callId: c.callId, coordinator: c.coordinator, chatId: conv.id }, video);
     } catch (err) {
-      chatError.set(errText(err, $t('chats.err.call')));
+      chatError.set(callErrorText(err));
     }
   }
   // a space's voice room: its call is joined (or started, without ringing anybody)
@@ -208,7 +218,7 @@
       const c = await App.StartRoomCall(conv.groupId, room.id);
       startCall({ alias: `${conv.name} · ${room.name}`, callId: c.callId, coordinator: c.coordinator, chatId: conv.id, room: room.id }, false);
     } catch (err) {
-      chatError.set(errText(err, $t('chats.err.call')));
+      chatError.set(callErrorText(err));
     }
   }
   $: shownChan = $activeChannel ? $channels.find((c) => c.id === $activeChannel) || null : null;
@@ -357,7 +367,7 @@
     {#if $fileError}<p class="error small bar" transition:fly={{ y: 6, duration: 200 }}>{$fileError}</p>{/if}
     {#if $savedError}<p class="error small bar" transition:fly={{ y: 6, duration: 200 }}>{$savedError}</p>{/if}
 
-    {#if conv.kind === 'direct'}<RequestBar {conv} />{/if}
+    {#if conv.kind === 'direct' && (!v2 || conv.blocked || !conv.request)}<RequestBar {conv} />{/if}
 
     {#if conv.kind === 'direct' && conv.blocked}
       <!-- no composer: a blocked person gets nothing either way -->

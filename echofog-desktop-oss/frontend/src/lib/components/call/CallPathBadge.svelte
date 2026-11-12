@@ -11,6 +11,7 @@
     import Icon from '../ui/Icon.svelte';
     import Popover from '../ui/Popover.svelte';
     import CallPathPanel from './CallPathPanel.svelte';
+    import { protocolRunning } from './protocol.js';
     import { t } from '../../i18n/index.js';
 
     // each look also pings the relayed links once, which the next look reports
@@ -20,8 +21,20 @@
     let open = false;
     let anchor;
     let timer;
+    let ready = false;
+    // 1 or 2 once the core has answered; null while unknown, so no v1-only call is made
+    let proto = null;
+    $: v1 = proto === 1;
+
+    async function checkProtocol() {
+        proto = (await protocolRunning()) || null;
+    }
 
     async function load() {
+        if (!v1 || !ready) {
+            path = null;
+            return;
+        }
         if (!inCall) {
             path = null;
             return;
@@ -35,17 +48,22 @@
 
     // the call state changes with every voice level; only joining and leaving matter here
     $: inCall = $callState.inCall;
-    $: inCall, load();
+    $: inCall, ready, load();
     $: badge = badgeOf(path);
     $: if (!badge) open = false;
 
-    onMount(() => {
-        timer = setInterval(load, EVERY_MS);
+    onMount(async () => {
+        await checkProtocol();
+        ready = true;
+        timer = setInterval(() => {
+            if (!proto) checkProtocol(); // a refusal is retried, never remembered
+            load();
+        }, EVERY_MS);
     });
     onDestroy(() => clearInterval(timer));
 </script>
 
-{#if badge}
+{#if badge && v1}
     <button
         bind:this={anchor}
         class="path-badge shrink-0"

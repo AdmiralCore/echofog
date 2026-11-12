@@ -3,7 +3,7 @@ export default {
   en: {
     'spaces.title': 'Spaces',
     'spaces.personal': 'Personal',
-    'spaces.add': 'Create or join a space',
+    'spaces.add': 'Create or join',
     'layout.filter.all': 'All',
     'layout.searchChannels': 'Search channels',
     'layout.membersLine': { one: '{n} member', other: '{n} members' },

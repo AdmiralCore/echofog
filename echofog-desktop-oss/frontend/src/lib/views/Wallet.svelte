@@ -13,6 +13,7 @@
   import VaultCard from '../components/VaultCard.svelte';
   import TestnetNotice from '../components/TestnetNotice.svelte';
   import { pay } from '../stores/paygate.js';
+  import { isV2, showPaid } from '../stores/protocol.js';
   import { t, lang } from '../i18n/index.js';
 
   let wallet = null;
@@ -116,14 +117,14 @@
     <header class="head">
       <div class="grow">
         <h1>{$t('wallet.title')} {#if testnet}<Badge variant="warn">testnet</Badge>{/if}</h1>
-        <p class="muted small">{$t('wallet.subtitle')}</p>
+        <p class="muted small">{$t($isV2 ? 'wallet.subtitleV2' : 'wallet.subtitle')}</p>
       </div>
     </header>
 
     <TestnetNotice />
     {#if netError}<p class="notice err small" role="alert"><Icon name="error" size={15} /> {netError}</p>{/if}
 
-    <p class="notice quiet small" role="note"><Icon name="info" size={15} /> <span>{$t('wallet.note')} {$t('wallet.noteFee')} {#if !onRamp}{$t('wallet.noteGetUsdt')}{/if}</span></p>
+    <p class="notice quiet small" role="note"><Icon name="info" size={15} /> <span>{$t($isV2 ? 'wallet.noteV2' : 'wallet.note')} {$t('wallet.noteFee')} {#if !onRamp}{$t('wallet.noteGetUsdt')}{/if}</span></p>
 
     <div class="cols">
       <div class="col">
@@ -146,7 +147,7 @@
           {#if qr}<img class="qr" src={qr} alt={$t('wallet.qrAlt')} />{/if}
         </section>
 
-        <VaultCard {explorer} balanceTon={balance ? balance.ton : null} on:changed={refresh} />
+        {#if $showPaid}<VaultCard {explorer} balanceTon={balance ? balance.ton : null} on:changed={refresh} />{/if}
 
         <section class="card stack">
           <div class="card-head">
@@ -223,7 +224,7 @@
           {/if}
         </section>
 
-        {#if support.available}
+        {#if support.available && $showPaid}
           <section class="card stack">
             <div class="card-head">
               <span class="ico ok"><Icon name="zap" size={18} /></span>
