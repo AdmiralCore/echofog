@@ -106,11 +106,11 @@ test('the browser form is the default and the app form is beside it', () => {
 
 test('the group file needs no password', () => {
   assert.doesNotMatch(component, /length < 8/, 'no length rule in the panel');
-  assert.match(component, /saving\.pass === saving\.again/);
+  assert.match(component, /disabled=\{busy \|\| saving\.pass !== saving\.again\}/);
   assert.match(component, /\{#if saving\.pass\}/, 'no repeat field for an empty password');
   for (const lang of ['en', 'ru']) {
     assert.doesNotMatch(chats[lang]['chats.file.pass'], /8/, `${lang} promises no length`);
-    assert.match(chats[lang]['chats.file.hint'], /без пароля|no password|without a password/i, `${lang} says what an empty password means`);
+    assert.match(chats[lang]['chats.file.hint'], /без пароля|no password|without (a password|one)/i, `${lang} says what an empty password means`);
   }
 });
 

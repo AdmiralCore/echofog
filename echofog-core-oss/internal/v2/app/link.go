@@ -252,8 +252,6 @@ func UserMessage(err error) string {
 		return "Сообщение нельзя сохранить: данные указаны неверно"
 	case errors.Is(err, ErrAlreadyMember):
 		return "Этот контакт уже в группе"
-	case errors.Is(err, ErrSnapshotPassword):
-		return "Пароль для файла группы слишком короткий: нужно не меньше 8 символов"
 	case errors.Is(err, ErrSnapshotVersion):
 		return "Файл группы создан другой версией EchoFog и не может быть открыт"
 	case errors.Is(err, ErrSnapshotFile):

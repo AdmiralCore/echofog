@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"golang.org/x/crypto/argon2"
@@ -20,19 +19,24 @@ import (
 
 // Group snapshots (.fogzip), protocol 2 (T11.3e). A member hands a newcomer a file instead of (or with)
 // a link: the group's invitation and the signed events of its log (members, roles, channels, threads,
-// messages), sealed with a password the member tells the newcomer apart. Importing joins by the
-// invitation, as the link does, and takes every event in as history, weighed as one that a member sends
-// by sync: a changed event, or one nobody in the group may write, is dropped. The file can be passed
-// around, never changed. It cannot let the newcomer in: the group's members decide that, as with a link.
+// messages), sealed with a password the member tells the newcomer apart, or, when the password is
+// empty, with the group's own key (its genesis digest) so that anyone who has the file opens it.
+// Importing joins by the invitation, as the link does, and takes every event in as history, weighed as
+// one that a member sends by sync: a changed event, or one nobody in the group may write, is dropped.
+// The file can be passed around, never changed. It cannot let the newcomer in: the group's members
+// decide that, as with a link.
 //
 //	"FOGZIP2\n" | salt (16) | nonce (24) | XChaCha20-Poly1305(gzip(JSON)), key = Argon2id(password, salt)
+//	"FOGZIP3\n" | group key (32) | salt (16) | nonce (24) | XChaCha20-Poly1305(gzip(JSON)),
+//	  key = Argon2id(group key, salt), AAD = magic ‖ group key
 //
-// The file of v1 ("FOGZIP1\n") is another format and is not taken: ErrSnapshotVersion, for the screen
-// "made by another version" (T11.5).
+// The magic is the version of the file's format: it tells a file with a password from one without, and
+// both carry the same JSON. Any password is a password, including one character; an empty one is the
+// flag of "no password", and only then is the file of the third version. The file of v1 ("FOGZIP1\n")
+// is another format and is not taken: ErrSnapshotVersion, for the screen "made by another version"
+// (T11.5).
 
 var (
-	// ErrSnapshotPassword reports a password that is too short.
-	ErrSnapshotPassword = errors.New("app: the snapshot password is too short")
 	// ErrSnapshotFile reports a file that is not a group snapshot, or a wrong password: one error for both.
 	ErrSnapshotFile = errors.New("app: not a group file, or the password is wrong")
 	// ErrSnapshotVersion reports a snapshot made by another version of the protocol (the v1 file).
@@ -40,17 +44,18 @@ var (
 )
 
 const (
-	snapMagic      = "FOGZIP2\n"
-	snapMagicStem  = "FOGZIP"
-	snapMinPass    = 8
-	snapEventBytes = 32 << 20 // the events of one file
-	snapMaxFile    = 48 << 20
-	snapMaxPlain   = 96 << 20 // what the file may unpack to
-	snapMaxEvents  = 200000
-	snapSalt       = 16
-	snapInviteTTL  = 7 * 24 * time.Hour
-	snapInviteUses = 10
-	snapVersion    = 2
+	snapMagic       = "FOGZIP2\n" // sealed with a password
+	snapMagicNoPass = "FOGZIP3\n" // sealed with the group's key: anybody with the file opens it
+	snapMagicStem   = "FOGZIP"
+	snapGroupKey    = 32 // the genesis digest of the group
+	snapEventBytes  = 32 << 20
+	snapMaxFile     = 48 << 20
+	snapMaxPlain    = 96 << 20 // what the file may unpack to
+	snapMaxEvents   = 200000
+	snapSalt        = 16
+	snapInviteTTL   = 7 * 24 * time.Hour
+	snapInviteUses  = 10
+	snapVersion     = 2
 )
 
 // snapshotDoc is what a snapshot holds.
@@ -66,7 +71,9 @@ func snapshotKey(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, chacha20poly1305.KeySize)
 }
 
-func sealSnapshot(d *snapshotDoc, password string) ([]byte, error) {
+// sealSnapshot writes the doc sealed with the password, or, when the password is empty, with the
+// group's key. The empty password is the explicit flag of "no password"; groupKey is its key.
+func sealSnapshot(d *snapshotDoc, password string, groupKey []byte) ([]byte, error) {
 	plain, err := json.Marshal(d)
 	if err != nil {
 		return nil, err
@@ -83,7 +90,21 @@ func sealSnapshot(d *snapshotDoc, password string) ([]byte, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
-	aead, err := chacha20poly1305.NewX(snapshotKey(password, salt))
+	magic := snapMagic
+	var key []byte
+	var aad []byte
+	if password == "" {
+		if len(groupKey) != snapGroupKey {
+			return nil, errors.New("app: a group file without a password needs the group's key")
+		}
+		magic = snapMagicNoPass
+		key = argon2.IDKey(groupKey, salt, 3, 64*1024, 4, chacha20poly1305.KeySize)
+		aad = append([]byte(magic), groupKey...)
+	} else {
+		key = snapshotKey(password, salt)
+		aad = []byte(magic)
+	}
+	aead, err := chacha20poly1305.NewX(key)
 	if err != nil {
 		return nil, err
 	}
@@ -91,28 +112,50 @@ func sealSnapshot(d *snapshotDoc, password string) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	out := append([]byte(snapMagic), salt...)
+	out := []byte(magic)
+	if password == "" {
+		out = append(out, groupKey...)
+	}
+	out = append(out, salt...)
 	out = append(out, nonce...)
-	return aead.Seal(out, nonce, zipped.Bytes(), []byte(snapMagic)), nil
+	return aead.Seal(out, nonce, zipped.Bytes(), aad), nil
 }
 
 func openSnapshot(raw []byte, password string) (*snapshotDoc, error) {
-	if !bytes.HasPrefix(raw, []byte(snapMagic)) {
+	noPass := bytes.HasPrefix(raw, []byte(snapMagicNoPass))
+	if !noPass && !bytes.HasPrefix(raw, []byte(snapMagic)) {
 		if bytes.HasPrefix(raw, []byte(snapMagicStem)) && len(raw) > len(snapMagic) && raw[len(snapMagic)-1] == '\n' {
 			return nil, ErrSnapshotVersion // v1 or a later one: another format
 		}
 		return nil, ErrSnapshotFile
 	}
-	body := raw[len(snapMagic):]
+	magic := snapMagic
+	aad := []byte(magic)
+	var groupKey []byte
+	if noPass {
+		magic = snapMagicNoPass
+		if len(raw) < len(magic)+snapGroupKey {
+			return nil, ErrSnapshotFile
+		}
+		groupKey = raw[len(magic) : len(magic)+snapGroupKey]
+		aad = append([]byte(magic), groupKey...)
+	}
+	body := raw[len(magic)+len(groupKey):]
 	if len(body) < snapSalt+chacha20poly1305.NonceSizeX+chacha20poly1305.Overhead {
 		return nil, ErrSnapshotFile
 	}
 	salt, nonce, sealed := body[:snapSalt], body[snapSalt:snapSalt+chacha20poly1305.NonceSizeX], body[snapSalt+chacha20poly1305.NonceSizeX:]
-	aead, err := chacha20poly1305.NewX(snapshotKey(password, salt))
+	var key []byte
+	if noPass {
+		key = argon2.IDKey(groupKey, salt, 3, 64*1024, 4, chacha20poly1305.KeySize)
+	} else {
+		key = snapshotKey(password, salt)
+	}
+	aead, err := chacha20poly1305.NewX(key)
 	if err != nil {
 		return nil, ErrSnapshotFile
 	}
-	zipped, err := aead.Open(nil, nonce, sealed, []byte(snapMagic))
+	zipped, err := aead.Open(nil, nonce, sealed, aad)
 	if err != nil {
 		return nil, ErrSnapshotFile
 	}
@@ -131,12 +174,10 @@ func openSnapshot(raw []byte, password string) (*snapshotDoc, error) {
 	return &d, nil
 }
 
-// GroupSnapshotExport writes the group's snapshot to path, sealed with password. It makes an invitation
-// for the newcomers (a week, ten uses), so it needs the right to make one.
+// GroupSnapshotExport writes the group's snapshot to path, sealed with password. An empty password is
+// the flag of "no password": the file is sealed with the group's key, and anyone who has it opens it.
+// The export makes an invitation for the newcomers (a week, ten uses), so it needs the right to make one.
 func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string) error {
-	if utf8.RuneCountInString(password) < snapMinPass {
-		return ErrSnapshotPassword
-	}
 	_, cv, c, r, err := a.grp(id)
 	if err != nil {
 		return err
@@ -157,7 +198,11 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 	}
 	doc := &snapshotDoc{V: snapVersion, Title: r.Genesis.Title, Invite: inv.Link, At: a.cfg.Clock.Now().Unix(),
 		Events: cv.Log().Export(c, snapEventBytes)}
-	sealed, err := sealSnapshot(doc, password)
+	var groupKey []byte
+	if password == "" {
+		groupKey = r.Genesis.CanonicalHash()
+	}
+	sealed, err := sealSnapshot(doc, password, groupKey)
 	if err != nil {
 		return err
 	}
