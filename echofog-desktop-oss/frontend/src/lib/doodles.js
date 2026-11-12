@@ -240,4 +240,9 @@ export function endStroke(draft) {
   return stroke;
 }
 
+// Stub while the editor's lower layers are being implemented.
+export function doodleEditFrames() {
+  return [];
+}
+
 

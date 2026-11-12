@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   encodePoints, decodePoints, encodeDoodle, parseDoodle,
   newDraft, beginStroke, extendStroke, endStroke,
+  doodleEditFrames,
   GRID_W, GRID_H, MAX_META, MAX_LAYERS, MAX_STROKES, MAX_STROKE_POINTS,
 } from '../src/lib/doodles.js';
 import {
@@ -101,6 +102,27 @@ test('a real canvas sequence keeps the stroke starts and plays them in order', (
   assert.deepEqual(at(950), [3, 1]);
   assert.deepEqual(at(1100), [3, 2]);
   assert.deepEqual(at(5000), [3, 2]);
+});
+
+test('the editor paints the lower layers under the new one and keeps the original', () => {
+  const root = 'a'.repeat(32);
+  const rootMeta = encodeDoodle({ layer: 0, strokes: [stroke(pts(3))] });
+  const editMeta = encodeDoodle({ base: root, layer: 1, strokes: [stroke([{ t: 0, x: 7, y: 8, p: 128 }, { t: 40, x: 9, y: 10, p: 128 }])] });
+  const chain = doodleLayers([{ id: root, meta: rootMeta }, { id: 'b'.repeat(32), meta: editMeta }], root);
+  const mine = [stroke([{ t: 0, x: 500, y: 500, p: 128 }])];
+  const frames = doodleEditFrames(chain, 2, mine);
+  assert.deepEqual(frames.map((f) => f.layer), [0, 1, 2], 'the layers are painted in the order of the chain');
+  assert.equal(frames[0].strokes.length, 1, 'the original is visible under the new stroke');
+  assert.equal(frames[1].strokes.length, 1, 'so is the previous edit');
+  assert.equal(frames[2].strokes.length, 1, 'and the layer being drawn');
+  assert.deepEqual(frames[0].strokes[0].stroke.points, pts(3));
+  assert.equal(frames[0].strokes[0].visible, 3);
+  // a half-loaded history arrives in another order: the editor still paints lower layers first
+  assert.deepEqual(doodleEditFrames([chain[1], chain[0]], 2, mine).map((f) => f.layer), [0, 1, 2]);
+  // the edit is a new layer: the bytes of the original message did not change
+  assert.equal(rootMeta, encodeDoodle({ layer: 0, strokes: [stroke(pts(3))] }));
+  assert.equal(parseDoodle(editMeta).base, root);
+  assert.equal(parseDoodle(editMeta).layer, 1);
 });
 
 test('playback is deterministic and respects the layer pauses', () => {
