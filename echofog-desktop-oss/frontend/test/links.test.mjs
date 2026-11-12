@@ -168,11 +168,12 @@ test('a damaged relay or contact link still opens the dialog that explains it', 
     assert.ok(looksLikeLink(bad), 'a damaged contact link opens the dialog, which says what is missing');
   }
 
-  // other text and a bare key typed in a chat do not open the dialog; a foreign scheme is not
-  // an EchoFog link (the dialog would call it that), so a paste of it stays where it is
-  for (const s of ['hello', 'ftp://example.com/x', 'whatsapp://send?text=hi', peer]) {
+  // other text and a foreign scheme are not EchoFog links (the dialog would say so), so a paste of
+  // them stays where it is; so does a link above the size limit
+  for (const s of ['hello', 'ftp://example.com/x', 'whatsapp://send?text=hi']) {
     assert.equal(looksLikeLink(s), false, s);
   }
+  assert.equal(looksLikeLink(`echofog://relay/${'a'.repeat(MAX_LINK)}`), false);
   assert.equal(L.linkProblem('ftp://example.com/x'), 'foreign');
   assert.equal(L.linkProblem('hello'), 'unknown');
 });

@@ -126,6 +126,9 @@ export const looksLikeLink = (text) => {
   // a damaged or too long group link still opens the dialog, whose text says what is wrong with it
   const l = fromWebLink(t).trim();
   if (l.length < 64 * 1024 && /^(echofog-group:2:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i.test(l)) return true;
+  // so does a damaged relay, contact or join link (a whole one was taken above): pasting it must
+  // not do nothing, the dialog says which characters are missing
+  if (l.length <= MAX_LINK && /^(echofog:\/\/|fogcontact1:)/i.test(l)) return true;
   return /^https:\/\/[^\s#]+\/(?:join\/#group\/|#g\/)/i.test(t);
 };
 
