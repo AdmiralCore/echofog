@@ -64,6 +64,8 @@ type v2NetBackend struct {
 	v2PendingBackend
 	app v2App
 	api *NodeApi // the saved settings (proxy, anonymous mode) live on the facade
+	// link reports the connection state of the keeper; nil falls back to the app's session count.
+	link func() v2LinkStatus
 	// check says whether the runtime can run in a mode; restart rebuilds it from the saved settings
 	// (T11.7). Both nil: the mode applies at the next start.
 	check   func(app.Mode) error
