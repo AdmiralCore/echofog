@@ -255,18 +255,19 @@ func (q *QuicTransport) dial(ctx context.Context, addr string) error {
 
 		// REALITY client dial: shape the first Initial like a real Chrome's first visit to a site.
 		//   - ChromeParrot makes quic-go send Chrome's ClientHello (via uTLS) and Chrome's transport
-		//     parameters: real GREASE (a GREASE cipher, GREASE-typed extensions, a GREASE key share
-		//     and version), the X25519MLKEM768 key share, and a GREASE transport parameter. Without
-		//     it the wire carried Go's crypto/tls fingerprint, which a JA3/JA4 censor blocks.
+		//     parameters: the captured Chrome 157 shape — no GREASE cipher, extension or key share,
+		//     the X25519MLKEM768 key share, ECH in GREASE form and one GREASE transport parameter.
+		//     Without it the wire carried Go's crypto/tls fingerprint, which a JA3/JA4 censor blocks.
 		//   - 1250-byte Initials (ChromeParrot also pins this), via InitialPacketSize.
 		//   - The stealth token rides in the ClientHello random (tls.Config.Rand below): uTLS reads
 		//     the 32-byte random as its first rand draw, so the token lands there and the Initial's
 		//     Token field stays empty, as Chrome's is (a token only follows a NEW_TOKEN from an
-		//     earlier visit). GREASE values are drawn from a later, fixed-size seed, so they do not
-		//     disturb the token.
+		//     earlier visit). uTLS still reads its GREASE seed from a later, fixed-size draw, so that
+		//     does not disturb the token.
 		// This needs the patched apernet/quic-go fork (see go.mod replace): stock ChromeParrot adds
-		// the GREASE but its uTLS handshake cannot carry the TLS exporter EchoFog's peer-auth channel
-		// binding needs; the fork exposes it (Conn.ExportKeyingMaterial, used by quicMuxConn). Only
+		// GREASE that real Chrome does not send over QUIC, and its uTLS handshake cannot carry the
+		// TLS exporter EchoFog's peer-auth channel binding needs; the fork drops the GREASE and
+		// exposes the exporter (Conn.ExportKeyingMaterial, used by quicMuxConn). Only
 		// this ephemeral, one-connection-per-dial config is reshaped; the shared listener and noise
 		// dials keep quic-go's own.
 		if q.realityConn != nil && haveExpected {

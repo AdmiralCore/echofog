@@ -322,9 +322,11 @@ cover, not by secrecy of the key.
 
 ### 3.1 Client hello
 
-- QUIC v1, ClientHello shaped like the current stable Chrome: GREASE, `X25519MLKEM768` and `X25519`
-  key shares, the Chrome extension set and order rules, ALPN `h3`, Chrome transport parameters. The
-  SNI is `Addr.params.sni` from the card. There is no fallback SNI.
+- QUIC v1, ClientHello shaped like the current stable Chrome: `X25519MLKEM768` and `X25519`
+  key shares, the Chrome extension set and order rules (no GREASE cipher, extension or key share:
+  Chrome sends none over QUIC; ECH in GREASE form and one GREASE transport parameter remain), ALPN
+  `h3`, Chrome transport parameters. The SNI is `Addr.params.sni` from the card. There is no
+  fallback SNI.
 - The client's X25519 key share (the `X25519` entry; if absent, the last 32 bytes of the
   `X25519MLKEM768` entry) has private key `c` and public key `C`. `c` MUST be fresh for every
   ClientHello.
