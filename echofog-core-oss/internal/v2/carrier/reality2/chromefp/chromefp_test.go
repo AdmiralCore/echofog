@@ -20,14 +20,14 @@ import (
 // (CHROMEFP_UPDATE=1, see docs/protocol/v2/chrome-fingerprint.md). Divergences the architect has
 // seen and not yet decided on live in testdata/known-divergences.json: a divergence outside the
 // list fails, and so does a listed one that is gone, so the list cannot go stale unnoticed. Every
-// entry also names why it is accepted and the task that closes it (SURV-3/SURV-5/SURV-6): an
-// unexplained entry is a silent excuse and fails too (SURV-1).
+// entry also names why it is accepted and the task that closes it (SURV-3/SURV-5/SURV-5b/SURV-6):
+// an unexplained entry is a silent excuse and fails too (SURV-1).
 
 const knownFile = "testdata/known-divergences.json"
 
-// fixTasks are the tasks allowed to own a divergence: ws2/rhythm (SURV-3), the Chrome profile
-// (SURV-5) and TCP padding plus the Chrome h1 reference (SURV-6).
-var fixTasks = map[string]bool{"SURV-3": true, "SURV-5": true, "SURV-6": true}
+// fixTasks are the tasks allowed to own a divergence: ws2/rhythm (SURV-3), the Chrome TCP profile
+// (SURV-5), the QUIC Initial (SURV-5b) and TCP padding plus the Chrome h1 reference (SURV-6).
+var fixTasks = map[string]bool{"SURV-3": true, "SURV-5": true, "SURV-5b": true, "SURV-6": true}
 
 // knownEntry is one accepted divergence: the exact Compare line, the reason it is accepted and
 // the task that closes it.
@@ -219,7 +219,7 @@ func checkDivergences(t *testing.T, got []string, listed []knownEntry) {
 			t.Errorf("%s: divergence has no reason: %s", knownFile, e.Divergence)
 		}
 		if !fixTasks[e.Task] {
-			t.Errorf("%s: divergence has no fix task (want SURV-3, SURV-5 or SURV-6): %s", knownFile, e.Divergence)
+			t.Errorf("%s: divergence has no fix task (want SURV-3, SURV-5, SURV-5b or SURV-6): %s", knownFile, e.Divergence)
 		}
 		if want[e.Divergence] {
 			t.Errorf("%s: divergence listed twice: %s", knownFile, e.Divergence)

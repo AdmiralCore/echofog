@@ -24,6 +24,9 @@ import (
 //
 // The extension order is permuted per connection, hence the shuffle.
 //
+// No GREASE: the live Chrome 156 and 157 captures carry no GREASE cipher,
+// extension, curve, version or key share in this hello (SURV-5b).
+//
 // alpn comes from the caller's tls.Config rather than being hardcoded:
 // advertising a protocol the peer doesn't speak breaks the connection outright,
 // which is worse than an imperfect fingerprint. The match is exact only for the
@@ -43,14 +46,10 @@ func chromeQUICClientHelloSpecSeeded(alpn []string, ech utls.TLSExtension, qtp *
 		alpn = []string{"h3"}
 	}
 	exts := []utls.TLSExtension{
-		// The first of Chrome's two GREASE extensions. ShuffleChromeTLSExtensions
-		// treats GREASE as positionally invariant, so this one stays first and its
-		// sibling below stays last, bracketing the list as Chrome does.
-		&utls.UtlsGREASEExtension{},
 		&utls.SNIExtension{},
-		// A GREASE curve first, as real Chrome sends.
+		// No GREASE here: the captured Chrome 156 and 157 QUIC Initials carry none
+		// (SURV-5b, chrome-fingerprint.md). Chrome greases its TCP hello, not this one.
 		&utls.SupportedCurvesExtension{Curves: []utls.CurveID{
-			utls.CurveID(utls.GREASE_PLACEHOLDER),
 			utls.X25519MLKEM768,
 			utls.X25519,
 			utls.CurveP256,
@@ -71,17 +70,15 @@ func chromeQUICClientHelloSpecSeeded(alpn []string, ech utls.TLSExtension, qtp *
 		&utls.UtlsCompressCertExtension{Algorithms: []utls.CertCompressionAlgo{
 			utls.CertCompressionBrotli,
 		}},
-		// TLS 1.3, preceded by a GREASE version, as real Chrome sends.
+		// TLS 1.3 only; Chrome's QUIC hello carries no GREASE version.
 		&utls.SupportedVersionsExtension{Versions: []uint16{
-			utls.GREASE_PLACEHOLDER,
 			utls.VersionTLS13,
 		}},
 		&utls.PSKKeyExchangeModesExtension{Modes: []uint8{utls.PskModeDHE}},
-		// A GREASE key share first (one zero byte of key data, as Chrome sends),
-		// then the real ones. The ML-KEM share is what pushes the ClientHello past
-		// a single packet, giving the characteristic two Initial datagrams.
+		// The ML-KEM share is what pushes the ClientHello past a single packet,
+		// giving the characteristic two Initial datagrams. One X25519 key serves
+		// both shares, as in Chrome, and there is no GREASE share.
 		&utls.KeyShareExtension{KeyShares: []utls.KeyShare{
-			{Group: utls.CurveID(utls.GREASE_PLACEHOLDER), Data: []byte{0}},
 			{Group: utls.X25519MLKEM768},
 			{Group: utls.X25519},
 		}},
@@ -92,24 +89,18 @@ func chromeQUICClientHelloSpecSeeded(alpn []string, ech utls.TLSExtension, qtp *
 		// ALPS at the newer codepoint; uTLS's presets use the older one.
 		&utls.ApplicationSettingsExtensionNew{SupportedProtocols: alpn},
 		// An ECH extension is always present: real when a config is available
-		// from DNS, GREASE otherwise. GREASE is right here, and is structurally
-		// indistinguishable from the real thing without decrypting it. Note its
-		// type (0xfe0d) is not a GREASE type, so it does not stand in for the
-		// GREASE cipher/extension/group above that a JA3/JA4 censor looks for.
+		// from DNS, GREASE otherwise. GREASE is right here: Chrome's QUIC hello
+		// carries a GREASE-format ECH too, so the extension itself is not a
+		// difference (Compare checks its outer shape, not the payload).
 		ech,
 		// uTLS has no native support for trust_anchors, so it goes out raw.
 		&utls.GenericExtension{Id: extensionTrustAnchors, Data: chromeTrustAnchorsData},
-		// The second of Chrome's two GREASE extensions, kept last by the shuffle.
-		&utls.UtlsGREASEExtension{},
 	}
 	shuffleChromeTLSExtensions(exts, seed)
 	return &utls.ClientHelloSpec{
-		// A GREASE cipher suite first, as real Chrome sends. uTLS rewrites the
-		// GREASE_PLACEHOLDER into a per-connection 0x?a?a value from its GREASE seed.
-		// A censor reading JA3/JA4 counts this as a browser tell; omitting it (as this
-		// spec once did) left the fingerprint of a library, not of Chrome.
+		// Chrome's QUIC cipher list, without GREASE: the live 156 and 157 captures
+		// carry exactly these three suites (SURV-5b).
 		CipherSuites: []uint16{
-			utls.GREASE_PLACEHOLDER,
 			utls.TLS_AES_128_GCM_SHA256,
 			utls.TLS_AES_256_GCM_SHA384,
 			utls.TLS_CHACHA20_POLY1305_SHA256,
@@ -133,10 +124,11 @@ func shuffleChromeTLSExtensions(exts []utls.TLSExtension, seed int64) {
 }
 
 // positionInvariant reports whether uTLS keeps an extension at its position, as Chrome does
-// with GREASE, padding and the pre-shared key.
+// with padding and the pre-shared key. The QUIC hello carries no GREASE extension (patch #1),
+// so there is no GREASE position to preserve.
 func positionInvariant(e utls.TLSExtension) bool {
 	switch e.(type) {
-	case *utls.UtlsGREASEExtension, *utls.UtlsPaddingExtension, utls.PreSharedKeyExtension:
+	case *utls.UtlsPaddingExtension, utls.PreSharedKeyExtension:
 		return true
 	}
 	return false

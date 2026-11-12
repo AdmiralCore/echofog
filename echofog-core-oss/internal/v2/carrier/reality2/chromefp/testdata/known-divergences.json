@@ -22,48 +22,7 @@
       "task": "SURV-5"
     }
   ],
-  "quic": [
-    {
-      "divergence": "ciphers: chrome 1301,1302,1303, ours 0a0a,1301,1302,1303",
-      "reason": "The quic-go fork adds a GREASE cipher suite (patch #1, ECHOFOG-PATCH.md) on the premise that Chrome greases over QUIC. Live Chrome 156.0.8078.81 and 157.0.8103.51 Initials captured on this machine (three connections each) carry no GREASE at all.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "extensions: chrome 0000,000a,000d,0010,001b,002b,002d,0033,0039,44cd,ca34,fe0d, ours 0000,000a,000d,0010,001b,002b,002d,0033,0039,0a0a,0a0a,44cd,ca34,fe0d",
-      "reason": "The fork brackets the QUIC extension list with two GREASE extensions; the captured Chrome QUIC Initial has none.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "grease_first: chrome false, ours true",
-      "reason": "The fork keeps a GREASE extension first; the captured Chrome QUIC Initial does not.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "grease_last: chrome false, ours true",
-      "reason": "The fork keeps a GREASE extension last; the captured Chrome QUIC Initial does not.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "groups: chrome 11ec,001d,0017,0018, ours 0a0a,11ec,001d,0017,0018",
-      "reason": "The fork adds a GREASE curve to supported_groups; the captured Chrome QUIC Initial has none.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "versions: chrome 0304, ours 0a0a,0304",
-      "reason": "The fork adds a GREASE version to supported_versions; the captured Chrome QUIC Initial has none.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "key_shares: chrome [{4588 1216} {29 32}], ours [{2570 1} {4588 1216} {29 32}]",
-      "reason": "The fork adds a GREASE key share with one byte of key data; the captured Chrome QUIC Initial carries only the ML-KEM and X25519 shares.",
-      "task": "SURV-5"
-    },
-    {
-      "divergence": "body_lens: chrome map[10:10 13:20 27:3 43:3 45:2 51764:186], ours map[10:12 13:20 27:3 43:5 45:2 51764:186]",
-      "reason": "Consequence of the GREASE curve and GREASE version: supported_groups is 12 bytes instead of 10 and supported_versions 5 instead of 3.",
-      "task": "SURV-5"
-    }
-  ],
+  "quic": [],
   "ws2": [
     {
       "divergence": "user_agent_chrome_major: profile 133, ours 131",

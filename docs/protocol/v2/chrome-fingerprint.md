@@ -39,31 +39,35 @@ so the set is compared. The ECH payload length is random and ignored.
 ```
 
 A divergence outside the list fails; a listed one that is gone fails; an entry without a reason or
-with a task other than `SURV-3`, `SURV-5` or `SURV-6` fails too. The `ws2` section uses the same
-shape and must point at `SURV-3`.
+with a task other than `SURV-3`, `SURV-5`, `SURV-5b` or `SURV-6` fails too. The `ws2` section uses
+the same shape and must point at `SURV-3`; QUIC entries point at `SURV-5b`.
 
 ## QUIC GREASE: the written answer
 
-**In our captures Chrome does not send GREASE in the QUIC Initial.** The stored Chrome
-156.0.8078.81 sample (2026-11-06) and a fresh capture of the installed Chrome 157.0.8103.51
-(2026-11-12, three connections, all identical) both have no GREASE cipher suite, no GREASE-typed
-extension, no GREASE curve, version or key share; `grease_first` and `grease_last` are false and
-the JA4 is `q13d0312h3_55b375c5d22e_178839b6cec1`. Chrome's *TCP* hello, by contrast, does grease
-(its GREASE cipher, group, version and two extensions are in `chrome-156...-tcp.json`).
+**Chrome does not send GREASE in the QUIC Initial, and our profile no longer does either.** The
+stored Chrome 156.0.8078.81 sample (2026-11-06) and a fresh capture of the installed Chrome
+157.0.8103.51 (2026-11-12, three connections, all identical) both have no GREASE cipher suite, no
+GREASE-typed extension, no GREASE curve, version or key share; `grease_first` and `grease_last`
+are false and the JA4 is `q13d0312h3_55b375c5d22e_178839b6cec1`. Chrome's *TCP* hello, by
+contrast, does grease (its GREASE cipher, group, version and two extensions are in
+`chrome-156...-tcp.json`).
 
-Our `reality2-quic` profile is the quic-go fork with patch #1 (`ECHOFOG-PATCH.md`), which adds a
-GREASE cipher, two bracketing GREASE extensions, a GREASE curve, version and key share to the QUIC
-hello. `Compare` therefore lists eight differences (ciphers, extensions, `grease_first`,
-`grease_last`, groups, versions, key shares, body lengths). The patch's premise — "real Chrome QUIC
-sends GREASE" — is not supported by these captures. This is not a protocol error: a peer must ignore
-GREASE. It is a fingerprint difference, and a JA3/JA4 observer that compares with a real Chrome can
-see it. The state is recorded as an accepted divergence; **SURV-5 decides whether to remove GREASE
-from the QUIC hello or to keep it** after a capture from another OS/network (SURV-9/SURV-10) shows
-Chrome greasing there. Repeat the capture on the next stable Chrome before deciding.
+The quic-go fork's patch #1 used to add a GREASE cipher, two bracketing GREASE extensions, a
+GREASE curve, version and key share on the premise that real Chrome greases over QUIC. The
+captures refute that premise, and SURV-5b removed those five additions
+(`third_party/quic-go/internal/handshake/chrome_client_hello.go`, `ECHOFOG-PATCH.md` §1). The hello
+now matches the reference in every field `Compare` checks: ciphers, extension set, GREASE
+positions, groups, versions, key shares and body lengths. `TestQUICInitialMatchesChromeReference`
+gates this with no allow-list, so a GREASE value added back fails the test directly rather than
+being excused by `known-divergences.json`.
 
-ECH-GREASE is in a different position and is **not** a divergence: our GREASE ECH has the same
-outer shape as Chrome's real ECH (outer type 0, KDF 1, AEAD 1); the payload is random per connection
-and `Compare` ignores its length by design.
+Two things stay as they are, on purpose. ECH is still sent in its GREASE form when no config comes
+from DNS: Chrome sends a GREASE-format ECH too, and `Compare` checks the outer shape only (payload
+length is random per connection). The QUIC *transport parameters* still carry one greased parameter
+id, because the captured Chrome Initial carries one as well (`id 2570` in the stored sample).
+
+GREASE is not a protocol error either way — a peer must ignore it — but it is a fingerprint
+difference, and a JA3/JA4 observer comparing with a real Chrome can see it.
 
 ## Current divergences (reference Chrome 157.0.8103.51, 2026-11-12)
 
@@ -75,12 +79,16 @@ Exact lines are in `internal/v2/carrier/reality2/chromefp/testdata/known-diverge
 | Chrome 157 TCP → profile | extension set has no `0xca34` (trust_anchors) | Chrome 157 sends trust anchor IDs; the 133 preset does not | SURV-5 |
 | Chrome 157 TCP → profile | `sig_algs` has 8 classical schemes, Chrome has GREASE + ML-DSA (`0904/0905/0906`) + 8 | preset predates the post-quantum signature schemes | SURV-5 |
 | Chrome 157 TCP → profile | `body_lens`: 13 is 18 vs 26, no `51764:186` | direct consequence of the two rows above | SURV-5 |
-| Chrome 157 QUIC → ChromeParrot | ciphers/extensions/`grease_first`/`grease_last`/groups/versions/key shares/body lengths | the fork adds GREASE in five places; our captures show none in Chrome (section above) | SURV-5 |
 | Chrome 157 TCP → ws2 outer hello | `User-Agent` Chrome/131 while the hello is Chrome 133 | the UA is a literal in `ws2/dialer.go:52` | SURV-3 |
 | Chrome 157 TCP → ws2 outer hello | ALPN `http/1.1` only, Chrome offers `h2,http/1.1` | `dialTLS` narrows ALPN for the upgrade | SURV-3 |
 | ws2 outer hello | ALPS advertises `h2` while ALPN is `http/1.1` | the preset's ALPS was not narrowed with ALPN | SURV-3 |
 
-The profile is more than one stable version behind, so the T15.3 release gate stays closed until
+The eight QUIC Initial divergences SURV-1 recorded were all consequences of the fork's GREASE; SURV-5b
+removed it, and the `quic` array in `known-divergences.json` is now empty. `TestQUICInitialMatchesChromeReference`
+compares the QUIC hello with the stored reference without consulting that list, so a new QUIC difference
+(including GREASE coming back) fails immediately.
+
+The TCP profile is more than one stable version behind, so the T15.3 release gate stays closed until
 SURV-5 updates the preset.
 
 ## When a new stable Chrome comes out (about every 4 weeks) and before each EchoFog release
