@@ -84,8 +84,9 @@
     const items = strokes.map((s) => ({ stroke: s, visible: s.points.length }));
     if (draft && draft.live) items.push({ stroke: draft.live, visible: draft.live.points.length });
     // Every layer is painted on its own canvas and then composited: an eraser cuts its own layer
-    // only, and the lower layers stay visible through the hole (spec §3).
-    for (const frame of doodleEditFrames(below, layer, items.map((it) => it.stroke))) {
+    // only, and the lower layers stay visible through the hole (spec §3). An edit (base set) shows
+    // the chain under it; a fresh drawing (base empty) has nothing below.
+    for (const frame of doodleEditFrames(base ? below : [], layer, items.map((it) => it.stroke))) {
       const off = document.createElement('canvas');
       off.width = GRID_W;
       off.height = GRID_H;
