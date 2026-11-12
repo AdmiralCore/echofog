@@ -18,14 +18,49 @@ import (
 // Stored Chrome samples live in testdata/chrome-<version>-<tcp|quic>.json, taken by the live test
 // (CHROMEFP_UPDATE=1, see docs/protocol/v2/chrome-fingerprint.md). Divergences the architect has
 // seen and not yet decided on live in testdata/known-divergences.json: a divergence outside the
-// list fails, and so does a listed one that is gone, so the list cannot go stale unnoticed.
+// list fails, and so does a listed one that is gone, so the list cannot go stale unnoticed. Every
+// entry also names why it is accepted and the task that closes it (SURV-3/SURV-5/SURV-6): an
+// unexplained entry is a silent excuse and fails too (SURV-1).
 
 const knownFile = "testdata/known-divergences.json"
 
+// fixTasks are the tasks allowed to own a divergence: ws2/rhythm (SURV-3), the Chrome profile
+// (SURV-5) and TCP padding plus the Chrome h1 reference (SURV-6).
+var fixTasks = map[string]bool{"SURV-3": true, "SURV-5": true, "SURV-6": true}
+
+// knownEntry is one accepted divergence: the exact Compare line, the reason it is accepted and
+// the task that closes it.
+type knownEntry struct {
+	Divergence string `json:"divergence"`
+	Reason     string `json:"reason"`
+	Task       string `json:"task"`
+}
+
+// UnmarshalJSON also accepts the bare-string form the file used before SURV-1, so the red test
+// reports a missing reason instead of a parse error. The file is written in the object form.
+func (e *knownEntry) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*e = knownEntry{Divergence: s}
+		return nil
+	}
+	type entry knownEntry
+	var v entry
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*e = knownEntry(v)
+	return nil
+}
+
 type known struct {
-	Chrome string   `json:"chrome"`
-	TCP    []string `json:"tcp"`
-	QUIC   []string `json:"quic"`
+	Chrome string       `json:"chrome"`
+	TCP    []knownEntry `json:"tcp"`
+	QUIC   []knownEntry `json:"quic"`
+	WS2    []knownEntry `json:"ws2,omitempty"`
 }
 
 func versionKey(v string) []int {
@@ -57,20 +92,26 @@ func storedSamples(t *testing.T, transport string) []storedSample {
 	return out
 }
 
-// newestSample loads the newest stored sample of a transport.
-func newestSample(t *testing.T, transport string) *Sample {
+// newestStored returns the newest stored sample of a transport with the version in its file name.
+func newestStored(t *testing.T, transport string) storedSample {
 	t.Helper()
 	stored := storedSamples(t, transport)
 	if len(stored) == 0 {
 		t.Fatalf("no stored Chrome %s sample in testdata; run the live test with CHROMEFP_UPDATE=1", transport)
 	}
-	best := &stored[0]
+	best := stored[0]
 	for i := range stored {
 		if lessVer(versionKey(best.Version), versionKey(stored[i].Version)) {
-			best = &stored[i]
+			best = stored[i]
 		}
 	}
-	return best.Sample
+	return best
+}
+
+// newestSample loads the newest stored sample of a transport.
+func newestSample(t *testing.T, transport string) *Sample {
+	t.Helper()
+	return newestStored(t, transport).Sample
 }
 
 func lessVer(a, b []int) bool {
@@ -158,18 +199,33 @@ func loadKnown(t *testing.T) known {
 	return k
 }
 
-// checkDivergences fails on a divergence that is not listed and on a listed one that is gone.
-func checkDivergences(t *testing.T, got, listed []string) {
+// checkDivergences fails on a divergence that is not listed, on a listed one that is gone, and on
+// an entry that does not say why it is accepted and which task closes it. The last part is what
+// keeps the list from becoming a blanket excuse (SURV-1).
+func checkDivergences(t *testing.T, got []string, listed []knownEntry) {
 	t.Helper()
 	have := map[string]bool{}
 	for _, d := range got {
 		have[d] = true
 	}
 	want := map[string]bool{}
-	for _, d := range listed {
-		want[d] = true
-		if !have[d] {
-			t.Errorf("listed divergence is gone (remove it from %s): %s", knownFile, d)
+	for _, e := range listed {
+		if strings.TrimSpace(e.Divergence) == "" {
+			t.Errorf("%s: entry without a divergence text", knownFile)
+			continue
+		}
+		if strings.TrimSpace(e.Reason) == "" {
+			t.Errorf("%s: divergence has no reason: %s", knownFile, e.Divergence)
+		}
+		if !fixTasks[e.Task] {
+			t.Errorf("%s: divergence has no fix task (want SURV-3, SURV-5 or SURV-6): %s", knownFile, e.Divergence)
+		}
+		if want[e.Divergence] {
+			t.Errorf("%s: divergence listed twice: %s", knownFile, e.Divergence)
+		}
+		want[e.Divergence] = true
+		if !have[e.Divergence] {
+			t.Errorf("listed divergence is gone (remove it from %s): %s", knownFile, e.Divergence)
 		}
 	}
 	for _, d := range got {
@@ -177,6 +233,25 @@ func checkDivergences(t *testing.T, got, listed []string) {
 			t.Errorf("NEW divergence from Chrome: %s", d)
 		}
 	}
+}
+
+// entriesFor rebuilds the accepted list from a live result, keeping the reason and task of lines
+// that were already there. A new divergence comes back with both empty, so CHROMEFP_ACCEPT=1 only
+// drafts the list; the test still fails until the reason and the task are written.
+func entriesFor(diffs []string, old []knownEntry) []knownEntry {
+	byDiv := map[string]knownEntry{}
+	for _, e := range old {
+		byDiv[e.Divergence] = e
+	}
+	out := make([]knownEntry, 0, len(diffs))
+	for _, d := range diffs {
+		e := knownEntry{Divergence: d}
+		if o, ok := byDiv[d]; ok {
+			e.Reason, e.Task = o.Reason, o.Task
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 func parseOurs(t *testing.T, hello []byte) *Sample {
@@ -192,15 +267,45 @@ func parseOurs(t *testing.T, hello []byte) *Sample {
 // The CI check: our profile against the stored Chrome sample. No browser needed.
 func TestProfileMatchesStoredChromeSample(t *testing.T) {
 	k := loadKnown(t)
+	if k.Chrome == "" {
+		t.Errorf("%s: no Chrome version", knownFile)
+	}
+	for _, transport := range []string{"tcp", "quic"} {
+		if s := newestStored(t, transport); k.Chrome != "" && s.Version != k.Chrome {
+			t.Errorf("%s: the list is for Chrome %s, the newest stored %s sample is %s", knownFile, k.Chrome, transport, s.Version)
+		}
+	}
 	for _, tc := range []struct {
 		transport string
 		ours      func(*testing.T) []byte
-		listed    []string
+		listed    []knownEntry
 	}{{"tcp", ourTCP, k.TCP}, {"quic", ourQUIC, k.QUIC}} {
 		t.Run(tc.transport, func(t *testing.T) {
 			want := newestSample(t, tc.transport)
 			checkDivergences(t, Compare(want, parseOurs(t, tc.ours(t))), tc.listed)
 		})
+	}
+}
+
+// A stored sample must describe the Chrome version its file name says: a hand-edited or
+// mislabelled sample is a fault, not an older reference.
+func TestStoredSamplesAreSelfConsistent(t *testing.T) {
+	for _, transport := range []string{"tcp", "quic"} {
+		stored := storedSamples(t, transport)
+		if len(stored) == 0 {
+			t.Errorf("no stored Chrome %s sample in testdata", transport)
+		}
+		for _, s := range stored {
+			if s.Sample.Source != "chrome" {
+				t.Errorf("chrome-%s-%s.json: source %q, want chrome", s.Version, transport, s.Sample.Source)
+			}
+			if s.Sample.Chrome != s.Version {
+				t.Errorf("chrome-%s-%s.json: chrome field %q does not match the file name", s.Version, transport, s.Sample.Chrome)
+			}
+			if s.Sample.Transport != transport {
+				t.Errorf("chrome-%s-%s.json: transport %q", s.Version, transport, s.Sample.Transport)
+			}
+		}
 	}
 }
 
@@ -221,7 +326,11 @@ func TestStaleProfileIsRed(t *testing.T) {
 		t.Fatal("a Chrome 120 profile compared equal to the current Chrome sample")
 	}
 	// ... and it is not the allowed list that excuses it
-	if fmt.Sprint(diffs) == fmt.Sprint(loadKnown(t).TCP) {
+	var listed []string
+	for _, e := range loadKnown(t).TCP {
+		listed = append(listed, e.Divergence)
+	}
+	if fmt.Sprint(diffs) == fmt.Sprint(listed) {
 		t.Fatal("the stale profile shows only the known divergences")
 	}
 }
@@ -251,12 +360,12 @@ func TestLiveChrome(t *testing.T) {
 	update := os.Getenv("CHROMEFP_UPDATE") == "1"
 	accept := os.Getenv("CHROMEFP_ACCEPT") == "1"
 	k := loadKnown(t)
-	accepted := known{Chrome: ver}
+	accepted := known{Chrome: ver, WS2: k.WS2}
 	for _, tc := range []struct {
 		transport string
 		capture   func(*testing.T, string) []byte
 		ours      func(*testing.T) []byte
-		listed    []string
+		listed    []knownEntry
 	}{{"tcp", captureChromeTCP, ourTCP, k.TCP}, {"quic", captureChromeQUIC, ourQUIC, k.QUIC}} {
 		t.Run(tc.transport, func(t *testing.T) {
 			var live []*Sample
@@ -290,11 +399,13 @@ func TestLiveChrome(t *testing.T) {
 			}
 			if accept {
 				// Writes the current divergences as the list awaiting review; the diff of this
-				// file in git is the review.
+				// file in git is the review. Reasons and tasks already written are kept: a new
+				// line lands with empty fields and the test keeps failing until a human fills
+				// them in.
 				if tc.transport == "tcp" {
-					accepted.TCP = diffs.Divergences
+					accepted.TCP = entriesFor(diffs.Divergences, k.TCP)
 				} else {
-					accepted.QUIC = diffs.Divergences
+					accepted.QUIC = entriesFor(diffs.Divergences, k.QUIC)
 				}
 				b, _ := json.MarshalIndent(accepted, "", " ")
 				_ = os.WriteFile(knownFile, append(b, 10), 0o644)

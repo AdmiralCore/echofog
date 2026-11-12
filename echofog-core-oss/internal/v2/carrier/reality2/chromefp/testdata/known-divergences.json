@@ -1,19 +1,84 @@
 {
- "chrome": "156.0.8078.81",
- "tcp": [
-  "ja4: chrome t13d1517h2_8daaf6152771_f10ceb9fcfd7, ours t13d1516h2_8daaf6152771_d8a2da3f94cd",
-  "extensions: chrome 0000,0005,000a,000b,000d,0010,0012,0017,001b,0023,002b,002d,0033,0a0a,0a0a,44cd,ca34,fe0d,ff01, ours 0000,0005,000a,000b,000d,0010,0012,0017,001b,0023,002b,002d,0033,0a0a,0a0a,44cd,fe0d,ff01",
-  "sig_algs: chrome 0a0a,0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601, ours 0403,0804,0401,0503,0805,0501,0806,0601",
-  "body_lens: chrome map[5:5 10:12 11:2 13:26 18:0 23:0 27:3 35:0 43:7 45:2 51764:186 65281:1], ours map[5:5 10:12 11:2 13:18 18:0 23:0 27:3 35:0 43:7 45:2 65281:1]"
- ],
- "quic": [
-  "ciphers: chrome 1301,1302,1303, ours 0a0a,1301,1302,1303",
-  "extensions: chrome 0000,000a,000d,0010,001b,002b,002d,0033,0039,44cd,ca34,fe0d, ours 0000,000a,000d,0010,001b,002b,002d,0033,0039,0a0a,0a0a,44cd,ca34,fe0d",
-  "grease_first: chrome false, ours true",
-  "grease_last: chrome false, ours true",
-  "groups: chrome 11ec,001d,0017,0018, ours 0a0a,11ec,001d,0017,0018",
-  "versions: chrome 0304, ours 0a0a,0304",
-  "key_shares: chrome [{4588 1216} {29 32}], ours [{2570 1} {4588 1216} {29 32}]",
-  "body_lens: chrome map[10:10 13:20 27:3 43:3 45:2 51764:186], ours map[10:12 13:20 27:3 43:5 45:2 51764:186]"
- ]
+  "chrome": "157.0.8103.51",
+  "tcp": [
+    {
+      "divergence": "ja4: chrome t13d1517h2_8daaf6152771_f10ceb9fcfd7, ours t13d1516h2_8daaf6152771_d8a2da3f94cd",
+      "reason": "uTLS HelloChrome_Auto is the Chrome 133 preset: it has no trust_anchors extension and three post-quantum signature schemes fewer than Chrome 157, so the extension and signature-algorithm hashes differ. The fingerprint lags the reference by more than one stable version (the T15.3 release gate).",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "extensions: chrome 0000,0005,000a,000b,000d,0010,0012,0017,001b,0023,002b,002d,0033,0a0a,0a0a,44cd,ca34,fe0d,ff01, ours 0000,0005,000a,000b,000d,0010,0012,0017,001b,0023,002b,002d,0033,0a0a,0a0a,44cd,fe0d,ff01",
+      "reason": "Chrome 157 sends the trust_anchors extension (0xca34); the Chrome 133 uTLS preset has no such extension.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "sig_algs: chrome 0a0a,0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601, ours 0403,0804,0401,0503,0805,0501,0806,0601",
+      "reason": "Chrome 157 offers GREASE and the ML-DSA schemes 0904/0905/0906 before the classical list; the Chrome 133 preset offers only the eight classical schemes.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "body_lens: chrome map[5:5 10:12 11:2 13:26 18:0 23:0 27:3 35:0 43:7 45:2 51764:186 65281:1], ours map[5:5 10:12 11:2 13:18 18:0 23:0 27:3 35:0 43:7 45:2 65281:1]",
+      "reason": "Consequence of the two entries above: signature_algorithms is 18 bytes instead of 26, and the 186-byte trust_anchors body is absent.",
+      "task": "SURV-5"
+    }
+  ],
+  "quic": [
+    {
+      "divergence": "ciphers: chrome 1301,1302,1303, ours 0a0a,1301,1302,1303",
+      "reason": "The quic-go fork adds a GREASE cipher suite (patch #1, ECHOFOG-PATCH.md) on the premise that Chrome greases over QUIC. Live Chrome 156.0.8078.81 and 157.0.8103.51 Initials captured on this machine (three connections each) carry no GREASE at all.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "extensions: chrome 0000,000a,000d,0010,001b,002b,002d,0033,0039,44cd,ca34,fe0d, ours 0000,000a,000d,0010,001b,002b,002d,0033,0039,0a0a,0a0a,44cd,ca34,fe0d",
+      "reason": "The fork brackets the QUIC extension list with two GREASE extensions; the captured Chrome QUIC Initial has none.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "grease_first: chrome false, ours true",
+      "reason": "The fork keeps a GREASE extension first; the captured Chrome QUIC Initial does not.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "grease_last: chrome false, ours true",
+      "reason": "The fork keeps a GREASE extension last; the captured Chrome QUIC Initial does not.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "groups: chrome 11ec,001d,0017,0018, ours 0a0a,11ec,001d,0017,0018",
+      "reason": "The fork adds a GREASE curve to supported_groups; the captured Chrome QUIC Initial has none.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "versions: chrome 0304, ours 0a0a,0304",
+      "reason": "The fork adds a GREASE version to supported_versions; the captured Chrome QUIC Initial has none.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "key_shares: chrome [{4588 1216} {29 32}], ours [{2570 1} {4588 1216} {29 32}]",
+      "reason": "The fork adds a GREASE key share with one byte of key data; the captured Chrome QUIC Initial carries only the ML-KEM and X25519 shares.",
+      "task": "SURV-5"
+    },
+    {
+      "divergence": "body_lens: chrome map[10:10 13:20 27:3 43:3 45:2 51764:186], ours map[10:12 13:20 27:3 43:5 45:2 51764:186]",
+      "reason": "Consequence of the GREASE curve and GREASE version: supported_groups is 12 bytes instead of 10 and supported_versions 5 instead of 3.",
+      "task": "SURV-5"
+    }
+  ],
+  "ws2": [
+    {
+      "divergence": "user_agent_chrome_major: profile 133, ours 131",
+      "reason": "ws2.DialerConfig's default User-Agent is the literal Chrome/131 while the hello it sends is the Chrome 133 uTLS preset (and the reference is Chrome 157). SURV-3 takes the UA from the profile version.",
+      "task": "SURV-3"
+    },
+    {
+      "divergence": "alpn: chrome h2,http/1.1, ours http/1.1",
+      "reason": "dialTLS narrows ALPN to http/1.1 for the WebSocket upgrade; Chrome offers h2 and http/1.1. The reference is the stored Chrome TCP hello.",
+      "task": "SURV-3"
+    },
+    {
+      "divergence": "alps_vs_alpn: alpn http/1.1, alps h2",
+      "reason": "After ALPN is narrowed to http/1.1 the preset's ALPS still advertises h2: the two extensions of the same hello disagree.",
+      "task": "SURV-3"
+    }
+  ]
 }
