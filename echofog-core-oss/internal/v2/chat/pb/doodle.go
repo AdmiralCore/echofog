@@ -235,18 +235,25 @@ func DecodeDoodlePoints(p string) ([]DoodlePoint, error) {
 			vals[i] = unzigzag(u)
 		}
 		var pt DoodlePoint
+		// Add and check in int64: narrowing to int first lets a 32-bit build wrap 2^32+5 into 5
+		// and accept a point that amd64 refuses.
+		var t, x, y, pressure int64
 		if len(out) == 0 {
-			pt = DoodlePoint{T: vals[0], X: int(vals[1]), Y: int(vals[2]), Pressure: int(vals[3])}
+			t, x, y, pressure = vals[0], vals[1], vals[2], vals[3]
 		} else {
-			pt = DoodlePoint{T: prev.T + vals[0], X: prev.X + int(vals[1]), Y: prev.Y + int(vals[2]), Pressure: prev.Pressure + int(vals[3])}
+			t = prev.T + vals[0]
+			x = int64(prev.X) + vals[1]
+			y = int64(prev.Y) + vals[2]
+			pressure = int64(prev.Pressure) + vals[3]
 		}
 		if vals[0] < 0 && len(out) > 0 {
 			return nil, ErrDoodle // time never goes back
 		}
-		if pt.T < 0 || pt.T > DoodleMaxTime || pt.X < 0 || pt.X >= DoodleGridW ||
-			pt.Y < 0 || pt.Y >= DoodleGridH || pt.Pressure < 0 || pt.Pressure > 255 {
+		if t < 0 || t > DoodleMaxTime || x < 0 || x >= DoodleGridW ||
+			y < 0 || y >= DoodleGridH || pressure < 0 || pressure > 255 {
 			return nil, ErrDoodle
 		}
+		pt = DoodlePoint{T: t, X: int(x), Y: int(y), Pressure: int(pressure)}
 		if len(out) > 0 && pt.T < prev.T {
 			return nil, ErrDoodle
 		}
