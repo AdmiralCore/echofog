@@ -180,6 +180,23 @@ func needData(data string) error {
 	return nil
 }
 
+// runOptions is what the flags of `v2 run` mean after parsing.
+type runOptions struct {
+	Data  string
+	Level slog.Level
+}
+
+// parseRun reads the flags of `v2 run`: --data and --log-level, the latter with ECHOFOG_LOG_LEVEL as
+// its default.
+func parseRun(args []string, env func(string) string) (runOptions, error) {
+	return runOptions{}, nil
+}
+
+// runLogger builds the logger the node writes its journal to.
+func runLogger(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+}
+
 func cmdRun(args []string, env func(string) string, out io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	data := dataFlag(fs, env)

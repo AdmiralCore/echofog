@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 
@@ -77,5 +78,34 @@ func TestIncomingRefusalLogCarriesNoSecrets(t *testing.T) {
 		if strings.Contains(out, bad) {
 			t.Errorf("the journal carries %q:\n%s", bad, out)
 		}
+	}
+}
+
+// The comment above IncomingRefusalClass must describe both sides of ErrSilent: the same error is
+// no-cover on a hidden node and handshake elsewhere. The code does that; the text has to say so.
+func TestIncomingRefusalCommentNamesTheHiddenCase(t *testing.T) {
+	src, err := os.ReadFile("incoming.go")
+	if err != nil {
+		t.Fatalf("read incoming.go: %v", err)
+	}
+	i := strings.Index(string(src), "func IncomingRefusalClass(")
+	if i < 0 {
+		t.Fatal("IncomingRefusalClass is not in incoming.go")
+	}
+	lines := strings.Split(string(src)[:i], "\n")
+	j := len(lines) - 1
+	for j >= 0 && strings.TrimSpace(lines[j]) == "" {
+		j--
+	}
+	var doc []string
+	for ; j >= 0; j-- {
+		if !strings.HasPrefix(strings.TrimSpace(lines[j]), "//") {
+			break
+		}
+		doc = append([]string{lines[j]}, doc...)
+	}
+	text := strings.Join(doc, "\n")
+	if !strings.Contains(text, "no-cover") || !strings.Contains(text, "hidden") {
+		t.Fatalf("the comment does not name the hidden/no-cover branch:\n%s", text)
 	}
 }
