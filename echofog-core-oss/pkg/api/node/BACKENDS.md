@@ -406,20 +406,37 @@ DHT/relay/выхода; нет — если работает только с л�
 ## CALLS-DESKTOP-1 шаг 0: честный интерфейс v2
 
 Тест-сторож `backends_v2_pending_guard_test.go` собирает по AST методы `v2PendingBackend`, вычитает
-переопределения бэкендов `backends_v2_*.go`, собирает `App.<Метод>(` в `echofog-desktop-oss/frontend/src`
-(кроме `lib/dev/mock.js`) и падает на пересечении, если у метода нет явной причины в
-`v2PendingCallsAllowed`. Причина — `путь v1` (экран только для protocol 1) или `метод скрыт` (элемент за
-проверкой протокола, на v2 неактивен или скрыт). Список остатка после V2-FIELD-1:
+переопределения любого бэкенда с приёмником `v2*` (не только файлов `backends_v2_*.go`: `v2_bootstrap.go`
+и `v2_*.go` тоже переопределяют заглушки), собирает `App.<Метод>(` в `echofog-desktop-oss/frontend/src`
+по файлам (кроме `lib/dev/mock.js`) и падает на каждом месте вызова, у которого нет записи в
+`v2PendingCallsAllowed`. Запись привязана к методу **и файлу** и несёт три поля: причина, файл
+фронтенд-теста и имя случая в нём. Сторож не верит причине на слово — случай обязан её доказывать:
 
-- **Звонки:** `GetCallPath` (значок пути скрыт), `GetCallRelays` и `SwitchCallRelay` (панель пути
-  показывает нейтральный текст), `MeasureUploadCapacity` в звонках (кнопка «Измерить» неактивна).
+- `метод скрыт` — элемент за проверкой протокола, на protocol 2 скрыт или неактивен; тест проверяет,
+  что действие не запускается (`v1only(`, `!v1`, `!v2`, `$showPaid`, `disabled=`);
+- `путь v1` — экран на protocol 2 не монтируется; тест проверяет условие монтирования (`!v2`, `$showPaid`);
+- `БЛОК` — экран на protocol 2 смонтирован, файл вне владения задачи; тест доказывает, что место
+  вызова достижимо (`Shell.svelte`), а блок записан в отчёте.
+
+Устаревшая запись (метода больше нет в заглушках, места вызова нет, теста или случая нет, случай не
+называет метод) валит тест. Причины для методов, которые отвечают нулём без ошибки (`GetSharingStatus`,
+`GetExitPayment`), — про честное состояние экрана, а не про текст ошибки.
+
+Остаток после V2-FIELD-1 и исправления 1:
+
+- **Звонки:** `GetCallPath` (значок пути не рисуется), `GetCallRelays`, `SwitchCallRelay`, `AddRelay` в
+  панели пути (нейтральный текст), `MeasureUploadCapacity` в звонках (кнопка «Измерить» неактивна).
   Настоящие и не отключаются: 1:1, группы, комнаты, ростер, слоты, стримы, качества, `SetCallBackdrop`.
-- **Сеть и защита:** `SetGuardMode`, `PinGuard`, `UnpinGuard` (карточка защиты неактивна), `RefreshExitNodes`
-  (повторный поиск выходов не запускается в `loadExits`); `GetGuardStatus` работает.
-- **Пути v1, ждут своих экранов v2:** bootstrap (`AddBootstrapNode`, `GetBootstrapNodes`,
-  `RemoveBootstrapNode`), релеи (`GetRelayStatus`, `SetRelaySettings`, `AddRelay`), запросы на переписку
-  (`AcceptMessageRequest`, `DismissMessageRequest`), рынок и раздача выходов (`GetSharingStatus`,
-  `StartSharing`, `StopSharing`, `GetExitPayment`, `PayExit`, `ProbeExitNode`, `SetPayAsset`, `SetAutoPay`,
-  `SetVPNAutoSwitch`, `SetExitFreePeers`, `CheckSites`, `GetSiteLists`, `GetProbeDomains`,
-  `SetProbeDomains`, `SetCustomSites`). Платный рынок в `Proxy.svelte` скрывает UI-POLISH-1 на protocol 2.
-
+- **Сеть и защита:** `SetGuardMode`, `PinGuard`, `UnpinGuard` (карточка защиты неактивна, пока протокол
+  не известен как 1), `RefreshExitNodes` (поиск выходов v1 не запускается на protocol 2); `GetGuardStatus`
+  работает. Карточка узлов входа — это и есть список v2 (`v2_bootstrap.go`), она остаётся.
+- **Общий экран VPN:** раздача и рынок v1 (`GetSharingStatus`, `StartSharing`, `StopSharing`,
+  `GetExitPayment`, `PayExit`, `ProbeExitNode`, `SetPayAsset`, `SetAutoPay`, `SetVPNAutoSwitch`,
+  `SetExitFreePeers`) на protocol 2 не вызываются, их элементы скрыты или неактивны с подсказкой;
+  «Поделиться» неактивна, `RelayCard` и `SiteCheck` не монтируются.
+- **Пути v1, ждут своих экранов v2:** релеи (`GetRelayStatus`, `SetRelaySettings`, `AddRelay` в
+  `RelayCard`), проверка сайтов (`CheckSites`, `GetSiteLists`, `GetProbeDomains`, `SetProbeDomains`,
+  `SetCustomSites`), запросы на переписку (`AcceptMessageRequest`, `DismissMessageRequest`; ветка
+  «заблокирован» у `RequestBar` работает на обоих протоколах).
+- **БЛОК:** `AddRelay` в `OpenLink.svelte` — окно ссылок работает на обоих протоколах и предлагает
+  добавить релей; файл вне владения приказа №490 (нужно расширение владения или гейт в окне ссылок).

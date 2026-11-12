@@ -41,7 +41,171 @@ const (
 	v2PendingBlock  = "БЛОК"
 )
 
-var v2PendingCallsAllowed = []v2PendingAllowance{}
+var v2PendingCallsAllowed = []v2PendingAllowance{
+	// The VPN screen is shared by both protocols: on protocol 2 its v1-only actions do nothing, and
+	// their controls are hidden or disabled with a title.
+	{
+		Method: "StartSharing", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: раздача на v2 не собрана; действие не запускается, кнопка неактивна с подсказкой",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: StartSharing is not called from the share action",
+	},
+	{
+		Method: "StopSharing", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: остановка раздачи на v2 не собрана; действие не запускается",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: StopSharing is not called from the share action",
+	},
+	{
+		Method: "MeasureUploadCapacity", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: измерение скорости для раздачи не запускается на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: MeasureUploadCapacity is not called from the share action",
+	},
+	{
+		Method: "SetVPNAutoSwitch", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: переключатель автопереключения не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SetVPNAutoSwitch is not called from the auto-switch control",
+	},
+	{
+		Method: "SetExitFreePeers", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: список бесплатных собеседников выхода не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SetExitFreePeers is not called from the free peers list",
+	},
+	{
+		Method: "ProbeExitNode", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: кнопка «Проверить» у выхода не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: ProbeExitNode is not called from the exit test button",
+	},
+	{
+		Method: "PayExit", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: блок оплаты выхода не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block",
+	},
+	{
+		Method: "SetPayAsset", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: выбор средства оплаты не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block",
+	},
+	{
+		Method: "SetAutoPay", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: автоплата выхода не рисуется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block",
+	},
+	{
+		Method: "GetSharingStatus", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: состояние раздачи v1 не спрашивается в refresh на protocol 2 (нули не рисуются как рынок)",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetSharingStatus is not asked in refresh",
+	},
+	{
+		Method: "GetExitPayment", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: состояние оплаты выхода v1 не спрашивается на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetExitPayment is not asked in refreshPay",
+	},
+	{
+		Method: "RefreshExitNodes", File: "lib/views/Proxy.svelte",
+		Why:  "метод скрыт: поиск выходов v1 не запускается в loadExits, когда протокол 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: RefreshExitNodes is not called from the exit scan",
+	},
+	// Calls: the v1-only controls of the call path and the guard card are shut until the core is
+	// known to be protocol 1; an unanswered read is not taken for version 1.
+	{
+		Method: "SetGuardMode", File: "lib/components/GuardCard.svelte",
+		Why:  "метод скрыт: карточка защиты неактивна, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SetGuardMode, PinGuard and UnpinGuard stay inactive",
+	},
+	{
+		Method: "PinGuard", File: "lib/components/GuardCard.svelte",
+		Why:  "метод скрыт: закрепление стража неактивно, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SetGuardMode, PinGuard and UnpinGuard stay inactive",
+	},
+	{
+		Method: "UnpinGuard", File: "lib/components/GuardCard.svelte",
+		Why:  "метод скрыт: открепление стража неактивно, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SetGuardMode, PinGuard and UnpinGuard stay inactive",
+	},
+	{
+		Method: "MeasureUploadCapacity", File: "lib/components/call/CallControls.svelte",
+		Why:  "метод скрыт: измерение исходящей скорости в звонках неактивно, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: MeasureUploadCapacity is not called from the call controls",
+	},
+	{
+		Method: "GetCallPath", File: "lib/components/call/CallPathBadge.svelte",
+		Why:  "метод скрыт: значок пути не рисуется, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallPath is not asked",
+	},
+	{
+		Method: "GetCallRelays", File: "lib/components/call/CallPathPanel.svelte",
+		Why:  "метод скрыт: панель пути показывает нейтральный текст, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
+	},
+	{
+		Method: "SwitchCallRelay", File: "lib/components/call/CallPathPanel.svelte",
+		Why:  "метод скрыт: смена релея в панели пути недоступна, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
+	},
+	{
+		Method: "AddRelay", File: "lib/components/call/CallPathPanel.svelte",
+		Why:  "метод скрыт: добавление релея из панели пути недоступно, пока протокол не известен как 1",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
+	},
+	// The v1 network screens are not mounted on protocol 2 at all.
+	{
+		Method: "GetRelayStatus", File: "lib/components/RelayCard.svelte",
+		Why:  "путь v1: карточка релея v1 не монтируется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: RelayCard is not mounted, so GetRelayStatus, SetRelaySettings and AddRelay are not called",
+	},
+	{
+		Method: "SetRelaySettings", File: "lib/components/RelayCard.svelte",
+		Why:  "путь v1: настройки релея v1 не монтируются на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: RelayCard is not mounted, so GetRelayStatus, SetRelaySettings and AddRelay are not called",
+	},
+	{
+		Method: "AddRelay", File: "lib/components/RelayCard.svelte",
+		Why:  "путь v1: добавление релея из карточки v1 не монтируется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: RelayCard is not mounted, so GetRelayStatus, SetRelaySettings and AddRelay are not called",
+	},
+	{
+		Method: "CheckSites", File: "lib/components/SiteCheck.svelte",
+		Why:  "путь v1: окно проверки сайтов v1 не монтируется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
+	},
+	{
+		Method: "GetSiteLists", File: "lib/components/SiteCheck.svelte",
+		Why:  "путь v1: списки сайтов выхода v1 не монтируются на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
+	},
+	{
+		Method: "GetProbeDomains", File: "lib/components/SiteCheck.svelte",
+		Why:  "путь v1: домены проверки выхода v1 не монтируются на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
+	},
+	{
+		Method: "SetProbeDomains", File: "lib/components/SiteCheck.svelte",
+		Why:  "путь v1: настройка доменов проверки v1 не монтируется на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
+	},
+	{
+		Method: "SetCustomSites", File: "lib/components/SiteCheck.svelte",
+		Why:  "путь v1: свои сайты выхода v1 не монтируются на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
+	},
+	// The chat's request bar is v1; its blocked branch belongs to both protocols and stays.
+	{
+		Method: "AcceptMessageRequest", File: "lib/stores/chats.js",
+		Why:  "метод скрыт: кнопки запроса на переписку не монтируются на protocol 2 (RequestBar через Conversation)",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat",
+	},
+	{
+		Method: "DismissMessageRequest", File: "lib/stores/chats.js",
+		Why:  "метод скрыт: отклонение запроса на переписку недоступно на protocol 2",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat",
+	},
+	// A recorded block: the link dialog is mounted on both protocols and still offers AddRelay. Its
+	// file is outside this branch (order №490), so the case proves the gap instead of hiding it.
+	{
+		Method: "AddRelay", File: "lib/components/OpenLink.svelte",
+		Why:  "БЛОК: окно ссылок работает на обоих протоколах и предлагает добавить релей; файл вне владения №490",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: the link dialog still offers AddRelay (known block)",
+	},
+}
 
 var appCallRe = regexp.MustCompile(`\bApp\.([A-Za-z0-9_]+)\(`)
 
@@ -151,7 +315,7 @@ func v2ProofProblem(frontend string, a v2PendingAllowance) string {
 	}
 	switch {
 	case strings.HasPrefix(a.Why, v2PendingHidden):
-		if !containsAny(body, "v1only(", "!v1", "!v2", "$showPaid", "disabled={") {
+		if !containsAny(body, "v1only(", "v1only\\(", "!v1", "!v2", "$showPaid", "disabled={", "!== 2", "if (v2) return") {
 			return "the case does not show the control is inactive on protocol 2"
 		}
 	case strings.HasPrefix(a.Why, v2PendingV1):

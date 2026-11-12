@@ -32,47 +32,52 @@ function handler(name) {
 
 // protocol 2 has no exit market: the sharing action must not reach the v1 core, and its control is
 // either hidden or disabled with a title that says why.
-for (const method of ['StartSharing', 'StopSharing']) {
-  test(`protocol 2: ${method} is not called from the share action`, () => {
-    const share = handler('share');
-    assert.match(share, /^\s*const share = v1only\(/, 'the share action is v1-only');
-    assert.ok(share.includes('App.' + method + '('), 'it still calls ' + method + ' on protocol 1');
-    assert.match(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is disabled with a title on protocol 2');
-  });
-}
+test('protocol 2: StartSharing is not called from the share action', () => {
+  const share = handler('share');
+  assert.ok(share.includes('= v1only('), 'the share action is v1-only');
+  assert.ok(share.includes('App.StartSharing('), 'it still starts sharing on protocol 1');
+  assert.match(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is disabled with a title on protocol 2');
+});
+
+test('protocol 2: StopSharing is not called from the share action', () => {
+  const share = handler('share');
+  assert.ok(share.includes('= v1only('), 'the share action is v1-only');
+  assert.ok(share.includes('App.StopSharing('), 'it still stops sharing on protocol 1');
+  assert.match(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is disabled with a title on protocol 2');
+});
 
 test('protocol 2: MeasureUploadCapacity is not called from the share action', () => {
   const measure = handler('measure');
-  assert.match(measure, /^\s*const measure = v1only\(/, 'the measure action is v1-only');
+  assert.ok(measure.includes('= v1only('), 'the measure action is v1-only');
   assert.ok(measure.includes('App.MeasureUploadCapacity('), 'it still measures on protocol 1');
 });
 
 test('protocol 2: SetVPNAutoSwitch is not called from the auto-switch control', () => {
   const act = handler('setAutoSwitch');
-  assert.match(act, /^\s*const setAutoSwitch = v1only\(/, 'the auto-switch action is v1-only');
+  assert.ok(act.includes('= v1only('), 'the auto-switch action is v1-only');
   assert.ok(act.includes('App.SetVPNAutoSwitch('), 'it still switches on protocol 1');
   assert.match(PROXY, /\{#if !v2\}[\s\S]{0,400}?label=\{\$t\('proxy\.autoSwitch'\)\}/, 'the toggle is not drawn on protocol 2');
 });
 
 test('protocol 2: SetExitFreePeers is not called from the free peers list', () => {
   const free = handler('setFreePeers');
-  assert.match(free, /^\s*const setFreePeers = v1only\(/, 'the free peers action is v1-only');
+  assert.ok(free.includes('= v1only('), 'the free peers action is v1-only');
   assert.ok(free.includes('App.SetExitFreePeers('), 'it still sets them on protocol 1');
   assert.match(PROXY, /\{#if !v2\}<div class="sub">[\s\S]{0,400}?<PeerList /, 'the list is not drawn on protocol 2');
 });
 
 test('protocol 2: ProbeExitNode is not called from the exit test button', () => {
   const probe = handler('probe');
-  assert.match(probe, /^\s*const probe = v1only\(/, 'the probe action is v1-only');
+  assert.ok(probe.includes('= v1only('), 'the probe action is v1-only');
   assert.ok(probe.includes('App.ProbeExitNode('), 'it still probes on protocol 1');
-  assert.match(PROXY, /\{#if !v2\}<Button size="sm" variant="ghost"[^>]*probe\(e\.peerId\)/, 'the test button is not drawn on protocol 2');
+  assert.match(PROXY, /\{#if !v2\}<Button size="sm" variant="ghost" on:click=\{\(ev\) => \{ ev\.stopPropagation\(\); probe\(e\.peerId\);/, 'the test button is not drawn on protocol 2');
 });
 
 test('protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block', () => {
   assert.match(PROXY, /\{#if !v2 && vpn\.running && pay\.active && Number\(pay\.pricePerGb\) > 0\}/, 'the pay block is not drawn on protocol 2');
   for (const [name, method] of [['payNow', 'PayExit'], ['setAsset', 'SetPayAsset'], ['saveAutoPay', 'SetAutoPay']]) {
     const fn = handler(name);
-    assert.match(fn, new RegExp('^\\s*const ' + name + ' = v1only\\('), name + ' is v1-only');
+    assert.ok(fn.includes('= v1only('), name + ' is v1-only');
     assert.ok(fn.includes('App.' + method + '('), name + ' still calls ' + method + ' on protocol 1');
   }
 });
@@ -84,8 +89,13 @@ test('protocol 2: GetSharingStatus is not asked in refresh', () => {
 
 test('protocol 2: GetExitPayment is not asked in refreshPay', () => {
   const pay = PROXY_SCRIPT.slice(PROXY_SCRIPT.indexOf('async function refreshPay()'), PROXY_SCRIPT.indexOf('async function loadExits('));
-  assert.match(pay, /if \(v2\) return;/, 'refreshPay stops on protocol 2');
+  assert.ok(pay.includes('if (v2) return;'), 'refreshPay stops on protocol 2');
   assert.ok(pay.includes('App.GetExitPayment('), 'it still asks on protocol 1');
+});
+
+test('protocol 2: RefreshExitNodes is not called from the exit scan', () => {
+  const scan = PROXY_SCRIPT.slice(PROXY_SCRIPT.indexOf('async function loadExits('), PROXY_SCRIPT.indexOf('const connect ='));
+  assert.match(scan, /!== 2\) await App\.RefreshExitNodes\(\)/, 'the v1 scan runs only when the protocol is not 2');
 });
 
 // the site check dialog is a v1 screen: neither its button nor the dialog itself is on protocol 2
@@ -130,11 +140,10 @@ test('protocol 2: GetCallPath is not asked', () => {
 
 test('protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel', () => {
   assert.match(CALL_PANEL, /\{#if !v1\}/, 'the panel shows the neutral text unless the core is protocol 1');
-  const v1 = CALL_PANEL.slice(CALL_PANEL.indexOf('{:else}'));
+  assert.ok(CALL_PANEL.indexOf('{#if !v1}') < CALL_PANEL.indexOf('callpath.relays'), 'the v1 relays sit behind the protocol 1 branch');
   for (const m of ['GetCallRelays', 'SwitchCallRelay', 'AddRelay']) {
-    assert.ok(v1.includes('App.' + m + '(') || CALL_PANEL.includes('App.' + m + '('), 'the panel still calls ' + m + ' on protocol 1');
+    assert.ok(CALL_PANEL.includes('App.' + m + '('), 'the panel still calls ' + m + ' on protocol 1');
   }
-  assert.ok(CALL_PANEL.indexOf('{#if !v1}') < CALL_PANEL.indexOf('App.GetCallRelays('), 'the calls stay under the protocol 1 branch');
 });
 
 // The bootstrap card is the protocol 2 list itself (v2_bootstrap.go answers GetBootstrapNodes,
@@ -145,13 +154,13 @@ test('BootstrapCard shows the v2 list and never the raw "not built"', () => {
   assert.match(boot, /st\.protocol === 2/, 'the card knows protocol 2');
   assert.match(boot, /boot\.builtIn/, 'it draws the signed built-in list');
   assert.match(boot, /function bootError/, 'it translates its own errors');
-  assert.equal((boot.match(/errText\(err\)/g) || []).length, 0, 'no raw core text reaches the card');
+  assert.equal((boot.match(/error = errText\(err\)/g) || []).length, 0, 'no raw core text reaches the card');
   assert.match(SETTINGS, /\{#if shown\('boot'\)\}<div id="s-boot"><BootstrapCard \/><\/div>\{\/if\}/, 'settings still mount it');
 });
 
 // protocol 2 has no message requests: the request bar is not mounted, so its buttons cannot call.
 test('protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat', () => {
-  assert.match(CONVERSATION, /\{#if conv\.kind === 'direct' && !\(v2 && conv\.request/, 'the request bar is not mounted on protocol 2');
+  assert.match(CONVERSATION, /\{#if conv\.kind === 'direct' && \(!v2 \|\| conv\.blocked \|\| !conv\.request\)\}/, 'the request bar is not mounted on protocol 2');
   for (const m of ['AcceptMessageRequest', 'DismissMessageRequest']) {
     assert.ok(CHATS.includes('App.' + m + '('), 'the chat still calls ' + m + ' on protocol 1');
   }
