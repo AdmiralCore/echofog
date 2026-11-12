@@ -160,6 +160,7 @@ func TestKeeperRestoresDroppedSessions(t *testing.T) {
 }
 
 // TestKeeperBackoffGrowsAndResets: 1→2→4→…→60 s, never past the cap, and a success starts over.
+// The minute budget spreads the runs, so the clock runs for a few minutes, not for two.
 func TestKeeperBackoffGrowsAndResets(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0)
@@ -168,7 +169,7 @@ func TestKeeperBackoffGrowsAndResets(t *testing.T) {
 	k := newKeeperForTest(probe, link, func() time.Time { return now })
 
 	var seen []time.Duration
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 400; i++ {
 		k.step(ctx, now)
 		if len(seen) == 0 || seen[len(seen)-1] != k.backoff {
 			seen = append(seen, k.backoff)
@@ -179,10 +180,13 @@ func TestKeeperBackoffGrowsAndResets(t *testing.T) {
 		16 * time.Second, 32 * time.Second, 60 * time.Second}
 	require.Equal(t, want, seen)
 
+	k.mu.Lock()
+	due := k.next
+	k.mu.Unlock()
 	link.mu.Lock()
 	link.join = true
 	link.mu.Unlock()
-	now = now.Add(3 * time.Second) // the next attempt is due at t+123 s
+	now = due
 	k.step(ctx, now)
 	require.Zero(t, k.backoff)
 	require.Equal(t, v2LinkConnected, k.status().State)
@@ -523,7 +527,7 @@ func TestInterfacesSnapshotUsesProviderRoute(t *testing.T) {
 		list: func() ([]v2Iface, error) {
 			return []v2Iface{
 				{Index: 1, Name: "Ethernet", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("192.168.1.20")}},
-				{Index: 9, Name: "Radmin VPN", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("26.252.194.58")}},
+				{Index: 9, Name: "Radmin VPN", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("198.51.100.9")}},
 				{Index: 12, Name: "vEthernet (WSL)", MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("172.19.192.1")}},
 			}, nil
 		},
@@ -543,7 +547,7 @@ func TestInterfacesSnapshotWithoutRouteIsOffline(t *testing.T) {
 		dial: func(string, string) (net.Conn, error) { return nil, errors.New("network is unreachable") },
 		list: func() ([]v2Iface, error) {
 			return []v2Iface{
-				{Index: 9, Name: "Radmin VPN", Flags: net.FlagUp, Addrs: []net.IP{ip("26.252.194.58")}},
+				{Index: 9, Name: "Radmin VPN", Flags: net.FlagUp, Addrs: []net.IP{ip("198.51.100.9")}},
 				{Index: 12, Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []net.IP{ip("172.19.192.1")}},
 			}, nil
 		},
@@ -557,7 +561,7 @@ func TestInterfacesSnapshotWithoutRouteIsOffline(t *testing.T) {
 // provider does not look like a network change.
 func TestInterfacesSnapshotIgnoresVirtualAdapterFlaps(t *testing.T) {
 	provider := ip("192.168.1.20")
-	radmin := ip("26.252.194.58")
+	radmin := ip("198.51.100.9")
 	list := func() ([]v2Iface, error) {
 		return []v2Iface{
 			{Index: 1, Name: "Ethernet", Flags: net.FlagUp, Addrs: []net.IP{provider}},
@@ -572,7 +576,7 @@ func TestInterfacesSnapshotIgnoresVirtualAdapterFlaps(t *testing.T) {
 	}
 	first, up := p.Snapshot()
 	require.True(t, up)
-	radmin = ip("26.252.194.99")
+	radmin = ip("198.51.100.10")
 	second, up := p.Snapshot()
 	require.True(t, up)
 	require.Equal(t, first, second, "a virtual adapter must not fake a NetworkChanged")
@@ -655,7 +659,7 @@ func TestDialBootstrapEntriesFollowsTheBareAddressCard(t *testing.T) {
 		Kind: bootstrap.KindAddr,
 		Addr: &pb.Addr{Suite: objects.SuiteNoise3, Host: "203.0.113.9", Port: 4430},
 	}}
-	joined, _ := dialBootstrapEntries(context.Background(), host, entries)
+	joined, _ := dialBootstrapEntries(context.Background(), host, entries, nil)
 	require.Equal(t, 1, joined)
 	host.mu.Lock()
 	defer host.mu.Unlock()

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -52,8 +53,9 @@ const (
 	v2KeeperMaxBackoff = 60 * time.Second
 	v2KeeperCandidates = 3
 	v2KeeperCardDial   = 8 * time.Second
-	// v2KeeperAttemptsLimit is the traffic budget of the offline state: no more than two dial
-	// attempts in a minute while there is no route.
+	// v2KeeperAttemptsLimit is the traffic budget of one minute: the keeper starts no more than
+	// two dial runs in it, whether the route is missing or the dials do not answer. A returned
+	// uplink is never held back by it.
 	v2KeeperAttemptsLimit = 2
 	// v2KeeperMigrate bounds one Runtime.NetworkChanged call.
 	v2KeeperMigrate = 5 * time.Second
@@ -105,6 +107,11 @@ func (v v2Interfaces) Snapshot() (string, bool) {
 		}
 		for _, a := range in.Addrs {
 			if a.Equal(provider) {
+				if v2VirtualIface(in.Name) {
+					// A VPN tunnel, WSL/Hyper-V vEthernet or Teredo owns the only default route:
+					// there is no way out, and traffic through it is not connectivity.
+					return "virtual|" + v2IfaceFingerprint(in), false
+				}
 				return v2IfaceFingerprint(in), true
 			}
 		}
@@ -112,6 +119,20 @@ func (v v2Interfaces) Snapshot() (string, bool) {
 	// The route exists but the owning interface is not listed (a platform detail): the provider
 	// address still changes when the uplink changes.
 	return "route|" + provider.String(), true
+}
+
+// v2VirtualIface names the virtual adapters that may carry a default route of their own: a VPN
+// tunnel (Radmin, TAP), a WSL or Hyper-V vEthernet, Teredo. The operating system prefers a physical
+// adapter by route metric, so a virtual provider means no physical route is left; such an adapter
+// is never an uplink.
+func v2VirtualIface(name string) bool {
+	n := strings.ToLower(name)
+	for _, marker := range []string{"radmin", "tap-", "tap ", "vethernet", "wsl", "teredo", "hyper-v"} {
+		if strings.Contains(n, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // provider returns the local address the default route sends from. A UDP connect never leaves the
@@ -306,6 +327,9 @@ type v2Keeper struct {
 	logged  string
 	// attempts are the start times of the dial runs, pruned to the last minute.
 	attempts []time.Time
+	// work counts the goroutines the keeper starts: the watcher, the dial runs and the
+	// migrations. Stop waits for all of them, bounded by the migrate timeout.
+	work atomic.Int32
 }
 
 func newV2Keeper(cfg v2KeeperConfig) *v2Keeper { return &v2Keeper{cfg: cfg} }
@@ -326,9 +350,7 @@ func (k *v2Keeper) start(ctx context.Context) {
 	k.ctx, k.cancel = context.WithCancel(ctx)
 	runctx := k.ctx
 	k.mu.Unlock()
-	k.wg.Add(1)
-	go func() {
-		defer k.wg.Done()
+	k.run(func() {
 		k.step(runctx, k.cfg.nowTime())
 		t := time.NewTicker(k.cfg.tick())
 		defer t.Stop()
@@ -340,10 +362,24 @@ func (k *v2Keeper) start(ctx context.Context) {
 				k.step(runctx, k.cfg.nowTime())
 			}
 		}
+	})
+}
+
+// run starts one goroutine of the keeper and counts it both in wg and in work: Stop can then wait
+// for every goroutine, not only the watcher, with a bound of its own.
+func (k *v2Keeper) run(fn func()) {
+	k.work.Add(1)
+	k.wg.Add(1)
+	go func() {
+		defer k.wg.Done()
+		defer k.work.Add(-1)
+		fn()
 	}()
 }
 
-// stop ends the watcher and waits for the dial in flight.
+// stop ends the watcher and waits for the work of the keeper: the dial in flight and a migration
+// that outlived its timeout. The wait is bounded by the migrate timeout, so a carrier dial that
+// ignores the context cannot keep Stop forever; such a goroutine stays tracked in wg.
 func (k *v2Keeper) stop() {
 	if k == nil {
 		return
@@ -355,7 +391,28 @@ func (k *v2Keeper) stop() {
 	if cancel != nil {
 		cancel()
 	}
-	k.wg.Wait()
+	if !k.waitWork(k.cfg.migrateTimeout()) && k.cfg.log != nil {
+		k.cfg.log.Debug("v2 link: a keeper goroutine outlived Stop; it is bounded by its own timeout")
+	}
+}
+
+// waitWork polls the goroutine counter until it reaches zero or d passes.
+func (k *v2Keeper) waitWork(d time.Duration) bool {
+	if k.work.Load() == 0 {
+		return true
+	}
+	deadline := time.Now().Add(d)
+	t := time.NewTicker(2 * time.Millisecond)
+	defer t.Stop()
+	for {
+		if k.work.Load() == 0 {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		<-t.C
+	}
 }
 
 // step observes the interfaces and the live sessions once. It never dials while there is no
@@ -408,7 +465,9 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 			k.backoff, k.next = 0, now
 		}
 		k.state = v2LinkStatus{State: v2LinkConnecting, Reason: reason}
-		if !k.running && !now.Before(k.next) {
+		// A returned uplink ignores the budget: the first dial after it must happen at once.
+		budget := changed || cameOnline || k.attemptBudgetLocked(now)
+		if budget && !k.running && !now.Before(k.next) {
 			dial = true
 			k.running = true
 		}
@@ -427,11 +486,7 @@ func (k *v2Keeper) beginDial(ctx context.Context) {
 		k.dial(ctx)
 		return
 	}
-	k.wg.Add(1)
-	go func() {
-		defer k.wg.Done()
-		k.dial(ctx)
-	}()
+	k.run(func() { k.dial(ctx) })
 }
 
 // migrate runs one NetworkChanged under the migrate timeout. The call is made on its own goroutine
@@ -441,7 +496,7 @@ func (k *v2Keeper) migrate(ctx context.Context) {
 	mctx, cancel := context.WithTimeout(ctx, k.cfg.migrateTimeout())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- k.cfg.networkChanged(mctx) }()
+	k.run(func() { done <- k.cfg.networkChanged(mctx) })
 	select {
 	case err := <-done:
 		if err != nil && k.cfg.log != nil {
@@ -468,6 +523,21 @@ func (k *v2Keeper) noteAttempt() {
 	}
 	k.attempts = append(kept, now)
 	k.mu.Unlock()
+}
+
+// attemptBudgetLocked prunes the attempts older than a minute and reports whether one more dial
+// run fits in the budget. The caller holds k.mu. A returned uplink never comes here: it dials at
+// once (step checks changed and cameOnline first).
+func (k *v2Keeper) attemptBudgetLocked(now time.Time) bool {
+	cutoff := now.Add(-time.Minute)
+	kept := k.attempts[:0]
+	for _, at := range k.attempts {
+		if !at.Before(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	k.attempts = kept
+	return len(kept) < v2KeeperAttemptsLimit
 }
 
 // dialNow runs one dial at once unless another run is in flight: the entry added by the user is
@@ -695,9 +765,18 @@ func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap
 }
 
 // dialBootstrapEntries runs one bootstrap pass over the entries and follows the cards of bare
-// addresses: such a card is a lead, not a verified peer.
-func dialBootstrapEntries(context.Context, bootstrap.Host, []bootstrap.Entry) (int, string) {
-	return 0, ""
+// addresses: such a card is a lead, not a verified peer, so it is dialed through the ordinary
+// session path that checks it.
+func dialBootstrapEntries(ctx context.Context, h bootstrap.Host, entries []bootstrap.Entry, log *slog.Logger) (int, string) {
+	rep := bootstrap.New(h, entries, time.Now).Log(log).Run(ctx)
+	joined := rep.Joined
+	class := ""
+	if joined == 0 && len(rep.Candidates) > 0 {
+		n, c := dialCandidateCards(ctx, h, rep.Candidates)
+		joined += n
+		class = c
+	}
+	return joined, class
 }
 
 // dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
@@ -711,19 +790,12 @@ func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
 		return 0, ""
 	}
 	h := &keeperHost{rt: s.rt}
-	rep := bootstrap.New(h, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
-	joined := rep.Joined
-	if joined == 0 && len(rep.Candidates) > 0 {
-		// A bare address answers with a card, not with a verified session: dial that card now,
-		// otherwise the keeper would repeat the same address forever.
-		n, c := dialCandidateCards(ctx, h, rep.Candidates)
-		joined += n
-		if c != "" {
-			h.noteClass(c)
-		}
+	joined, class := dialBootstrapEntries(ctx, h, entries, s.log)
+	if class != "" {
+		h.noteClass(class)
 	}
 	h.mu.Lock()
-	class := h.class
+	class = h.class
 	h.mu.Unlock()
 	return joined, class
 }

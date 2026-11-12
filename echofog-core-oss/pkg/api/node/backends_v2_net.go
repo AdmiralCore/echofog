@@ -169,18 +169,20 @@ func (b *v2NetBackend) GetNetworkStats() NetworkStats {
 	if b.link != nil {
 		ls = b.link()
 	}
+	// The keeper counts only live sessions; the raw table keeps a closed session until the sweep.
+	sessions := st.Sessions
+	if ls.State != "" {
+		sessions = ls.Sessions
+	}
 	if ls.State == "" {
-		if st.Running && st.Sessions > 0 {
+		if st.Running && sessions > 0 {
 			ls.State = v2LinkConnected
 		} else {
 			ls.State = v2LinkOffline
 		}
 	}
-	if ls.State == v2LinkConnected && ls.Sessions == 0 {
-		ls.Sessions = st.Sessions
-	}
-	return NetworkStats{Online: st.Running && st.Sessions > 0, ConnectedPeers: st.Sessions,
-		State: string(ls.State), Reason: ls.Reason, Sessions: ls.Sessions}
+	return NetworkStats{Online: st.Running && sessions > 0, ConnectedPeers: sessions,
+		State: string(ls.State), Reason: ls.Reason, Sessions: sessions}
 }
 
 // GetGuardStatus reports the route policy class as the mode and the sessions that run through a
