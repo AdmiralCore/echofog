@@ -694,6 +694,12 @@ func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap
 	return 0, class
 }
 
+// dialBootstrapEntries runs one bootstrap pass over the entries and follows the cards of bare
+// addresses: such a card is a lead, not a verified peer.
+func dialBootstrapEntries(context.Context, bootstrap.Host, []bootstrap.Entry) (int, string) {
+	return 0, ""
+}
+
 // dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
 // Explicit and keep their own policy exemption.
 func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {

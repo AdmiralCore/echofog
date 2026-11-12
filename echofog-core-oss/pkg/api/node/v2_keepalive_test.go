@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -295,6 +298,53 @@ func TestKeeperOfflineAttemptBudget(t *testing.T) {
 	require.LessOrEqual(t, attempts, v2KeeperAttemptsLimit, "offline must not try more than twice a minute")
 }
 
+// TestKeeperConnectingAttemptBudget: with a route but no answer, the budget of two dial runs a
+// minute is enforced by the counter, not only recorded: the backoff alone would dial about six.
+func TestKeeperConnectingAttemptBudget(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+
+	start := now
+	for now.Sub(start) <= time.Minute {
+		k.step(ctx, now)
+		now = now.Add(5 * time.Second)
+	}
+	require.Equal(t, v2LinkConnecting, k.status().State)
+	require.LessOrEqual(t, link.dialsDone(), v2KeeperAttemptsLimit,
+		"the minute budget must limit the dial runs, not just count them")
+	k.mu.Lock()
+	attempts := len(k.attempts)
+	k.mu.Unlock()
+	require.LessOrEqual(t, attempts, v2KeeperAttemptsLimit)
+}
+
+// TestKeeperNetworkReturnIgnoresSpentBudget: when the uplink comes back the keeper dials at once,
+// even if the attempts of the last minute are spent.
+func TestKeeperNetworkReturnIgnoresSpentBudget(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+
+	for i := 0; i <= 12; i++ {
+		k.step(ctx, now)
+		now = now.Add(5 * time.Second)
+	}
+	spent := link.dialsDone()
+	require.LessOrEqual(t, spent, v2KeeperAttemptsLimit)
+
+	probe.set("eth", false)
+	k.step(ctx, now)
+	now = now.Add(5 * time.Second)
+	probe.set("eth", true)
+	k.step(ctx, now)
+	require.Equal(t, spent+1, link.dialsDone(), "a returned uplink dials at once")
+}
+
 // TestKeeperStopDoesNotWaitForSlowNetworkChange: a NetworkChanged that hangs must be bounded by the
 // migrate timeout, so Stop is not delayed by a carrier dial of the migration.
 func TestKeeperStopDoesNotWaitForSlowNetworkChange(t *testing.T) {
@@ -358,13 +408,60 @@ func TestKeeperStartStopNoLeak(t *testing.T) {
 		"a keeper goroutine survived Stop")
 }
 
-// keeperGoroutines counts the watcher goroutines of the keeper in this process.
+// TestKeeperStopWaitsForTheMigrationGoroutine: a migration is part of the keeper's work. When it
+// outlives the watcher, Stop still waits for it (bounded by the migrate timeout), so a change of
+// the network does not leave a goroutine behind.
+func TestKeeperStopWaitsForTheMigrationGoroutine(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	probe := &fakeProbe{fp: "eth", up: true}
+	link := &fakeLink{}
+	k := newKeeperForTest(probe, link, func() time.Time { return now })
+	k.cfg.interval = 5 * time.Millisecond
+	k.cfg.migrate = 250 * time.Millisecond
+	entered := make(chan struct{}, 1)
+	k.cfg.networkChanged = func(context.Context) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		// Ignores the context: this is the slow carrier dial the migration timeout bounds.
+		time.Sleep(500 * time.Millisecond)
+		return nil
+	}
+	before := keeperGoroutines()
+	k.start(ctx)
+	require.Eventually(t, func() bool {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return k.seen
+	}, time.Second, 5*time.Millisecond, "the keeper did not take its first snapshot")
+	probe.set("wifi-b", true)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the keeper did not call NetworkChanged")
+	}
+	// Let the migrate timeout pass: the watcher is free, the migration still runs.
+	time.Sleep(300 * time.Millisecond)
+	began := time.Now()
+	k.stop()
+	require.Less(t, time.Since(began), 250*time.Millisecond,
+		"Stop waited past the migrate timeout")
+	time.Sleep(5 * time.Millisecond)
+	require.LessOrEqual(t, keeperGoroutines(), before, "a migration goroutine survived Stop")
+}
+
+// keeperGoroutines counts every goroutine the keeper starts: the watcher, the dial runs and the
+// migrations. A leak of one of them is not hidden behind the others.
 func keeperGoroutines() int {
 	buf := make([]byte, 1<<20)
 	buf = buf[:runtime.Stack(buf, true)]
 	n := 0
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "pkg/api/node.(*v2Keeper).start") {
+		if strings.Contains(g, "pkg/api/node.(*v2Keeper).start") ||
+			strings.Contains(g, "pkg/api/node.(*v2Keeper).beginDial") ||
+			strings.Contains(g, "pkg/api/node.(*v2Keeper).migrate") {
 			n++
 		}
 	}
@@ -481,6 +578,35 @@ func TestInterfacesSnapshotIgnoresVirtualAdapterFlaps(t *testing.T) {
 	require.Equal(t, first, second, "a virtual adapter must not fake a NetworkChanged")
 }
 
+// TestInterfacesSnapshotVirtualDefaultRouteIsOffline: when the only default route belongs to a
+// virtual adapter (Radmin, TAP, WSL vEthernet, Teredo, Hyper-V), there is no way out and the
+// keeper must see offline instead of a false uplink.
+func TestInterfacesSnapshotVirtualDefaultRouteIsOffline(t *testing.T) {
+	for _, name := range []string{
+		"Radmin VPN",
+		"TAP-Windows Adapter V9",
+		"vEthernet (WSL)",
+		"Teredo Tunneling Pseudo-Interface",
+		"vEthernet (Default Switch)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := v2Interfaces{
+				dial: func(string, string) (net.Conn, error) {
+					return routeConn{local: &net.UDPAddr{IP: ip("198.51.100.9")}}, nil
+				},
+				list: func() ([]v2Iface, error) {
+					return []v2Iface{
+						{Index: 9, Name: name, MTU: 1500, Flags: net.FlagUp, Addrs: []net.IP{ip("198.51.100.9")}},
+					}, nil
+				},
+			}
+			fp, up := p.Snapshot()
+			require.False(t, up, "a virtual adapter with the only default route has no way out")
+			require.NotEmpty(t, fp)
+		})
+	}
+}
+
 // candidateHost records the cards the candidate path dials.
 type candidateHost struct {
 	mu   sync.Mutex
@@ -508,6 +634,72 @@ func TestDialCandidateCards(t *testing.T) {
 	host.mu.Lock()
 	defer host.mu.Unlock()
 	require.Equal(t, [][32]byte{{7}}, host.devs)
+}
+
+// answeringHost is a bare address that answers with a card; it never gives a session directly.
+type answeringHost struct {
+	*candidateHost
+	card *objects.Card
+}
+
+func (h *answeringHost) DialBootstrap(context.Context, v2node.BootstrapTarget, v2node.DialOpt) (*v2node.BootstrapResult, error) {
+	return &v2node.BootstrapResult{Card: h.card}, nil
+}
+
+// TestDialBootstrapEntriesFollowsTheBareAddressCard: the real bootstrap run, not only the helper,
+// must turn the card of a bare address into a dialed session.
+func TestDialBootstrapEntriesFollowsTheBareAddressCard(t *testing.T) {
+	card := &objects.Card{DeviceID: [32]byte{9}}
+	host := &answeringHost{candidateHost: &candidateHost{}, card: card}
+	entries := []bootstrap.Entry{{
+		Kind: bootstrap.KindAddr,
+		Addr: &pb.Addr{Suite: objects.SuiteNoise3, Host: "203.0.113.9", Port: 4430},
+	}}
+	joined, _ := dialBootstrapEntries(context.Background(), host, entries)
+	require.Equal(t, 1, joined)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Equal(t, [][32]byte{{9}}, host.devs)
+}
+
+// TestKeepaliveFixturesUseDocumentationAddresses guards the fixtures of this file: no address
+// outside the documentation, private, loopback and link-local ranges may be committed (§3 README).
+func TestKeepaliveFixturesUseDocumentationAddresses(t *testing.T) {
+	src, err := os.ReadFile("v2_keepalive_test.go")
+	require.NoError(t, err)
+	literal := regexp.MustCompile(`\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`)
+	doc := func(network string) net.IPMask {
+		return net.IP(net.ParseIP(network)).DefaultMask()
+	}
+	for _, s := range literal.FindAllString(string(src), -1) {
+		addr := net.ParseIP(s)
+		require.NotNil(t, addr, s)
+		if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() ||
+			addr.Mask(doc("192.0.2.0")).Equal(net.ParseIP("192.0.2.0")) ||
+			addr.Mask(doc("198.51.100.0")).Equal(net.ParseIP("198.51.100.0")) ||
+			addr.Mask(doc("203.0.113.0")).Equal(net.ParseIP("203.0.113.0")) {
+			continue
+		}
+		t.Errorf("fixture address %s is neither a documentation nor a private address", s)
+	}
+}
+
+// TestNetworkStatsUsesLiveSessions: the legacy NetworkStats of the facade counts the live sessions
+// of the keeper, not the raw table that keeps a closed session until the sweep.
+func TestNetworkStatsUsesLiveSessions(t *testing.T) {
+	b := &v2NetBackend{app: &stubV2App{}, link: func() v2LinkStatus {
+		return v2LinkStatus{State: v2LinkConnected, Sessions: 1}
+	}}
+	got := b.GetNetworkStats()
+	require.True(t, got.Online)
+	require.Equal(t, 1, got.ConnectedPeers)
+	require.Equal(t, 1, got.Sessions)
+
+	b.link = func() v2LinkStatus { return v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork} }
+	got = b.GetNetworkStats()
+	require.False(t, got.Online, "a dead session in the table is not a connection")
+	require.Zero(t, got.ConnectedPeers)
+	require.Zero(t, got.Sessions)
 }
 
 // TestNetworkStatsReportsThreeLinkStates: the facade tells the UI offline, connecting and
