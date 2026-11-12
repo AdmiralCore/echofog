@@ -25,6 +25,7 @@ capitals.
 | [dht.md](dht.md) | DHT v2: keyspace, records, storage, lookup, routing-table rules |
 | [services.md](services.md) | L3: dht, pex, chat, mailbox, relay, exit, files, call |
 | [group-file.md](group-file.md) | the local group file (`.fogzip`): the formats with and without a password, what is sealed, how it is read |
+| [doodles.md](doodles.md) | vector strokes in a message: the grid, the palette, delta-encoded points, layers as edits, playback, limits (application layer, inside chat/2 `metadata`) |
 | [cluster.md](cluster.md) | operator clusters: root key and masters, membership, `cluster/2`, cluster pass, anonymous reports |
 | [security.md](security.md) | claimed properties, the attack each defeats, mapping to v1 weaknesses, residual risks |
 | [platforms.md](platforms.md) | gomobile builds (Android, iOS), non-portable pieces and their fallbacks, capability profile and flags, mobile testing |
