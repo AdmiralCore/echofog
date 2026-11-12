@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs';
 
 // Every allowance of v2PendingCallsAllowed (pkg/api/node/backends_v2_pending_guard_test.go) names a
 // case of this file as its proof. A case must really show that the control is inactive on
-// protocol 2, or that the screen is not mounted there, or (for a recorded block) that the screen is
-// still mounted — not just say so in its title.
+// protocol 2, or that the screen is not mounted there — not just say so in its title.
 
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
@@ -166,11 +165,14 @@ test('protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachab
   }
 });
 
-// a recorded block: the link dialog is mounted for both protocols and still offers AddRelay; its
-// file is outside this branch, so the gap is named in the report instead of guessed away.
-test('protocol 2: the link dialog still offers AddRelay (known block)', () => {
-  assert.ok(OPEN_LINK.includes('App.AddRelay('), 'the dialog still calls AddRelay');
-  assert.match(src('views/Shell.svelte'), /<OpenLink \/>/, 'the dialog is mounted for both protocols (Shell.svelte)');
+// The link dialog is mounted for both protocols, but adding a relay is a v1 action: on protocol 2
+// the button is not drawn, a neutral note says why, and a stale click does not reach the core.
+test('protocol 2: the link dialog hides AddRelay', () => {
+  assert.match(OPEN_LINK, /import \{ showPaid \} from '\.\.\/stores\/protocol\.js'/, 'the dialog reads the protocol');
+  assert.match(OPEN_LINK, /\{#if \$showPaid\}[\s\S]{0,300}?on:click=\{addRelay\}/, 'the add-relay button is drawn only when the protocol is known to be 1');
+  assert.match(OPEN_LINK, /const addRelay = \(\) => \(\$showPaid \?/, 'a stale click does not reach the core on protocol 2');
+  assert.ok(OPEN_LINK.includes('App.AddRelay('), 'it still adds relays on protocol 1');
+  assert.match(OPEN_LINK, /links\.relayUnavailableV2/, 'a neutral note says why the button is absent');
 });
 
 // The protocol is read once, but a refusal is not an answer: the next caller asks again instead of
