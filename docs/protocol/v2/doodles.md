@@ -28,6 +28,9 @@ key `doodle`:
 - A client that does not know `doodle`, or cannot parse it, MUST show the message's `text` as an
   ordinary text message. It MUST NOT show an error or drop the message. The same rule covers an
   older client, an unsupported `v`, a malformed block and a `ref` the client cannot fetch.
+- A layer that only has `ref` (its strokes are in a file this client cannot fetch) MUST NOT be
+  drawn as a blank canvas and MUST NOT be offered for an edit. The client shows the fallback text,
+  or a clear line such as "drawing attached" in its place.
 - `text` is REQUIRED and MUST be non-empty: it is the plain fallback ("Doodle", "Рисунок", or a
   caption the sender typed). Clients that understand the block show the drawing and MAY hide the
   fallback text; they MUST keep it in the log.
@@ -160,10 +163,10 @@ file (files/2) and put a reference in `metadata`:
 transfer in the same chat; `size` is its size. The file holds the same layer object (`v`, `base`,
 `layer`, `strokes`) as UTF-8 JSON, optionally gzip-compressed with the `.fogd` name.
 
-A reader that cannot fetch the file, or does not support `ref`, shows the fallback text. A reader
-that does fetch it applies the same limits and validation as for an inline layer. `ref` is defined
-here so that a later task can add the file path without changing the format; this task only
-validates its shape.
+A reader that cannot fetch the file, or does not support `ref`, shows the fallback text or the clear
+"drawing attached" line of §1; it never paints an empty canvas. A reader that does fetch it applies
+the same limits and validation as for an inline layer. `ref` is defined here so that a later task can
+add the file path without changing the format; this task only validates its shape.
 
 ## 7. Limits and what happens when one is exceeded
 
@@ -218,7 +221,8 @@ A receiver, in order:
    plain text.
 4. Validates every stroke and point before drawing; malformed ones make the layer plain text, not a
    partial picture.
-5. Orders the layers as in §5 and draws them; a `ref` it cannot fetch is plain text.
+5. Orders the layers as in §5 and draws them; a `ref` it cannot fetch is plain text or the
+   "drawing attached" line, not an empty canvas.
 
 A sender, before sending:
 

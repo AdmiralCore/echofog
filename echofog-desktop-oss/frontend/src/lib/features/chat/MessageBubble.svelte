@@ -10,7 +10,7 @@
   import FileCard from '../../components/FileCard.svelte';
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
-  import { encodeDoodle, parseDoodle } from '../../doodles.js';
+  import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred } from '../../stores/feed.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
@@ -95,7 +95,10 @@
     <FileCard file={m.file} mine={m.mine} />
   {:else if doodle}
     {#if doodle.layer === 0}
-      <div class="doodle-msg">
+      {#if doodleIsRef(doodle)}
+        <p class="text doodle-ref"><Icon name="paperclip" size={13} /> {$t('chats.doodleRef')}</p>
+      {:else}
+        <div class="doodle-msg">
         <Doodle readonly layers={chain} autoplay={autoPlayAllowed(reduced)} bind:this={doodleView} width={320} />
         <div class="doodle-acts">
           <button type="button" class="doodle-act" title={$t('chats.doodlePlay')} on:click|stopPropagation={() => doodleView?.play()}>
@@ -111,7 +114,8 @@
           <Doodle width={320} base={rootId} layer={nextLayer} below={chain} on:send={sendLayer} on:close={() => { doodleOpen = false; doodleError = ''; }} />
         {/if}
         {#if doodleError}<p class="small doodle-err">{doodleError}</p>{/if}
-      </div>
+        </div>
+      {/if}
     {:else}
       <button type="button" class="doodle-layer" on:click|stopPropagation={() => chat.goTo(rootId)}>
         <Icon name="palette" size={13} /> {$t('chats.doodleLayer', { n: doodle.layer })}
@@ -176,4 +180,5 @@
     cursor: pointer;
   }
   .doodle-err { margin: 4px 0 0; color: var(--danger, #e5484d); }
+  .doodle-ref { display: inline-flex; align-items: center; gap: 6px; }
 </style>
