@@ -85,7 +85,10 @@ type Profile struct {
 	Junk      *Junk
 	Decoys    []Decoy
 	Keepalive Range
-	IdlePad   *Range
+	// IdlePad is the gap between padding-only packets while the padding train is on the air. A
+	// session may take a random quiet window after a long silence without data; the profile does
+	// not describe that window, only the gap of the train (wire.md §6.4, §9).
+	IdlePad *Range
 }
 
 var (

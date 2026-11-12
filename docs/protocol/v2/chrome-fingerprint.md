@@ -40,7 +40,8 @@ so the set is compared. The ECH payload length is random and ignored.
 
 A divergence outside the list fails; a listed one that is gone fails; an entry without a reason or
 with a task other than `SURV-3`, `SURV-5`, `SURV-5b` or `SURV-6` fails too. The `ws2` section uses
-the same shape and must point at `SURV-3`; QUIC entries point at `SURV-5b`.
+the same shape and must point at `SURV-3` or at `permanent` when the divergence is inherent to the
+WebSocket carrier and the reason says why no task can close it; QUIC entries point at `SURV-5b`.
 
 ## QUIC GREASE: the written answer
 
@@ -79,9 +80,9 @@ Exact lines are in `internal/v2/carrier/reality2/chromefp/testdata/known-diverge
 | Chrome 157 TCP → profile | extension set has no `0xca34` (trust_anchors) | Chrome 157 sends trust anchor IDs; the 133 preset does not | SURV-5 |
 | Chrome 157 TCP → profile | `sig_algs` has 8 classical schemes, Chrome has GREASE + ML-DSA (`0904/0905/0906`) + 8 | preset predates the post-quantum signature schemes | SURV-5 |
 | Chrome 157 TCP → profile | `body_lens`: 13 is 18 vs 26, no `51764:186` | direct consequence of the two rows above | SURV-5 |
-| Chrome 157 TCP → ws2 outer hello | `User-Agent` Chrome/131 while the hello is Chrome 133 | the UA is a literal in `ws2/dialer.go:52` | SURV-3 |
-| Chrome 157 TCP → ws2 outer hello | ALPN `http/1.1` only, Chrome offers `h2,http/1.1` | `dialTLS` narrows ALPN for the upgrade | SURV-3 |
-| ws2 outer hello | ALPS advertises `h2` while ALPN is `http/1.1` | the preset's ALPS was not narrowed with ALPN | SURV-3 |
+| Chrome 157 TCP → ws2 outer hello | `User-Agent` follows the hello: Chrome 133 | closed by SURV-3 |
+| Chrome 157 TCP → ws2 outer hello | ALPN `http/1.1` only, Chrome offers `h2,http/1.1` | the upgrade runs over HTTP/1.1 and the WebSocket client cannot use RFC 8441 over h2; the list stays a subset of the reference | permanent |
+| ws2 outer hello | ALPS agrees with ALPN (`http/1.1`) | both extensions are narrowed in one place, `ws2.outerHelloSpec` | closed by SURV-3 |
 
 The eight QUIC Initial divergences SURV-1 recorded were all consequences of the fork's GREASE; SURV-5b
 removed it, and the `quic` array in `known-divergences.json` is now empty. `TestQUICInitialMatchesChromeReference`
@@ -128,7 +129,9 @@ SURV-5 updates the preset.
    entry when the divergence is gone — a listed divergence that no longer appears fails the test.
 
 4. ws2 reads the same reference file (its ALPN comes from the newest `chrome-<version>-tcp.json`).
-   The outer hello has no separate stored artifact of its own.
+   The outer hello has no separate stored artifact of its own. Its User-Agent is derived from the
+   version of the hello that is sent, and `ws2.outerHelloSpec` narrows ALPN and ALPS together; the
+   ws2 test calls that function instead of repeating the narrowing (SURV-1, Н3).
 
 ## What is still missing
 

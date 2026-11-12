@@ -101,6 +101,7 @@ func (d *Detached) Read(p []byte) (int, error) {
 	n, err := d.st.br.Read(p)
 	if n > 0 {
 		d.st.path.touchRecv()
+		d.st.sess.touchData()
 	}
 	return n, err
 }
@@ -111,6 +112,7 @@ func (d *Detached) Write(p []byte) (int, error) {
 	n, err := d.st.w.Write(p)
 	if err == nil {
 		d.st.path.touchSend()
+		d.st.sess.touchData()
 	}
 	return n, d.st.mapErr(err)
 }
@@ -161,6 +163,12 @@ func (st *Stream) WriteFrame(typ uint64, flags byte, payload []byte) error {
 	_, err := st.w.Write(st.wbuf)
 	if err == nil {
 		st.path.touchSend()
+		if !isRhythmFrame(typ) {
+			st.sess.touchData()
+		}
+		if h := st.sess.observeSend.Load(); h != nil {
+			(*h)(st.path.id, typ, time.Now())
+		}
 	}
 	return st.mapErr(err)
 }
@@ -191,6 +199,9 @@ func (st *Stream) ReadFrame() (frame.Frame, error) {
 			return frame.Frame{}, st.readErr(err)
 		}
 		st.path.touchRecv()
+		if !isRhythmFrame(f.Type) {
+			st.sess.touchData()
+		}
 		switch {
 		case f.Type == frame.TypePadding:
 			continue
