@@ -273,3 +273,4 @@ Readings that the independent implementations needed, now written into the speci
 | peer clock samples (SPEC-FIX-1109, ЧР-2) | samples expire after 24 hours; a session with no usable `time` is not a recent authenticated peer for D36 | handshake §7 |
 | rules file equal `seq` (SPEC-FIX-1109, ЧР-3/AD18) | an equal `seq` is a reload; only a lower `seq` is refused | country-policy |
 | user country vs GeoIP (SPEC-FIX-1109, ЧР-6) | the user's own country (setting or platform hint) takes priority and GeoIP is the default; a peer's country is always GeoIP | wire §1.3; country-policy |
+| group file without a password (GROUP-LINKS-1, 2026-11-12) | the `.fogzip` password is optional and has no length or complexity rule; an empty password selects `FOGZIP3`, sealed with the group's genesis digest, so anybody with the file opens it; `FOGZIP2` (a password) and the older `FOGZIP1` keep their meaning; no wire byte changes | group-file.md §2–§4 |
