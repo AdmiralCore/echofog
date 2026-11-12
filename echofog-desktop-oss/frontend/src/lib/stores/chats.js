@@ -105,6 +105,9 @@ export function norm(m) {
     system: call || m.kind === 'system',
     type: m.type || 0,
     ts: m.ts || 0,
+    // the optional JSON block of the message (a drawing, docs/protocol/v2/doodles.md); empty when
+    // there is none, and unknown blocks are left to the view to ignore
+    meta: m.metadata || '',
     file: m.deleted || !m.file ? null : {
       fid: m.file.id, name: m.file.name, size: m.file.size || 0, mime: m.file.mime || '',
       // a picture's thumbnail, sent with the offer: the chat shows it before the file is fetched
@@ -628,8 +631,9 @@ export async function openThread(rootId) {
 }
 export const closeThread = () => thread.set(null);
 
-/** Sends a message to the open chat: plain, an answer (replyTo) or a comment (threadRoot). */
-export async function send(text, { replyTo = '', threadRoot = '' } = {}) {
+/** Sends a message to the open chat: plain, an answer (replyTo) or a comment (threadRoot). The
+ *  optional metadata is a JSON block the core validates and carries unchanged (a drawing). */
+export async function send(text, { replyTo = '', threadRoot = '', metadata = '' } = {}) {
   text = text.trim();
   const conv = openConv();
   if (!text || !conv) return false;
@@ -638,7 +642,7 @@ export async function send(text, { replyTo = '', threadRoot = '' } = {}) {
   try {
     // answering a request accepts it: the stranger becomes a contact
     if (conv.kind === 'direct' && conv.request) await acceptRequest(conv, '');
-    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot }));
+    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot, metadata }));
     // shown at once; the core's change event follows with the same message
     if (get(activeId) === conv.id && m.id) {
       if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));

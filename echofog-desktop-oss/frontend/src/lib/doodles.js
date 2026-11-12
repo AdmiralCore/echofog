@@ -18,22 +18,163 @@ export const PALETTE = [
   '#2f6fed', '#8b5cf6', '#0ea5a4', '#65a30d', '#a16207', '#6b7280',
 ];
 
+const HEX32 = /^[0-9a-f]{32}$/;
+const HEX = /^(?:[0-9a-f]{2})+$/;
+
+function zigzag(n) {
+  return n < 0 ? -n * 2 - 1 : n * 2;
+}
+
+function unzigzag(u) {
+  return u % 2 ? -(u + 1) / 2 : u / 2;
+}
+
+function toBase64Url(bytes) {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(str) {
+  if (!/^[A-Za-z0-9_-]*$/.test(str) || str.length % 4 === 1) throw new Error('doodle: bad base64url');
+  const pad = '==='.slice(0, (4 - (str.length % 4)) % 4);
+  const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 /** Encodes points as base64url of zig-zag LEB128 deltas (spec §4). */
 export function encodePoints(points) {
-  return '';
+  const bytes = [];
+  const put = (u) => {
+    let n = u;
+    while (n >= 128) {
+      bytes.push((n % 128) | 128);
+      n = Math.floor(n / 128);
+    }
+    bytes.push(n);
+  };
+  let prev = null;
+  for (const p of points) {
+    const vals = prev
+      ? [p.t - prev.t, p.x - prev.x, p.y - prev.y, p.p - prev.p]
+      : [p.t, p.x, p.y, p.p];
+    for (const v of vals) put(zigzag(Math.round(v)));
+    prev = p;
+  }
+  return toBase64Url(bytes);
 }
 
 /** Reads the string back; throws on a malformed one. */
 export function decodePoints(p) {
-  return [];
+  if (!p) return [];
+  const bytes = fromBase64Url(p);
+  if (toBase64Url(bytes) !== p) throw new Error('doodle: not canonical');
+  const out = [];
+  let at = 0;
+  const read = () => {
+    let v = 0;
+    for (let i = 0; i < 10 && at < bytes.length; i++) {
+      const b = bytes[at++];
+      v += (b & 127) * 2 ** (7 * i);
+      if (!(b & 128)) {
+        if (i > 0 && b === 0) throw new Error('doodle: long varint');
+        return v;
+      }
+    }
+    throw new Error('doodle: bad varint');
+  };
+  let prev = null;
+  while (at < bytes.length) {
+    const vals = [unzigzag(read()), unzigzag(read()), unzigzag(read()), unzigzag(read())];
+    if (prev && vals[0] < 0) throw new Error('doodle: time goes back');
+    const pt = prev
+      ? { t: prev.t + vals[0], x: prev.x + vals[1], y: prev.y + vals[2], p: prev.p + vals[3] }
+      : { t: vals[0], x: vals[1], y: vals[2], p: vals[3] };
+    if (pt.t < 0 || pt.t > MAX_TIME || pt.x < 0 || pt.x >= GRID_W || pt.y < 0 || pt.y >= GRID_H || pt.p < 0 || pt.p > 255) {
+      throw new Error('doodle: point outside the grid');
+    }
+    out.push(pt);
+    if (out.length > MAX_STROKE_POINTS) throw new Error('doodle: too many points');
+    prev = pt;
+  }
+  return out;
 }
 
-/** Builds the metadata string of one layer, or throws when it breaks a limit. */
-export function encodeDoodle({ base = '', layer = 0, strokes = [] } = {}) {
-  return '';
+function validStroke(s, total) {
+  if (!s || typeof s !== 'object') return null;
+  const w = Math.round(s.w);
+  const c = Math.round(s.c);
+  const tool = s.tool === 'eraser' ? 'eraser' : 'pen';
+  const t = Math.round(s.t);
+  if (!(w >= 1 && w <= MAX_WIDTH) || !(c >= 0 && c <= PALETTE.length - 1)) return null;
+  if (!Number.isFinite(t) || t < 0 || t > MAX_TIME || typeof s.p !== 'string') return null;
+  let points;
+  try { points = decodePoints(s.p); } catch (_) { return null; }
+  if (!points.length || points.length > MAX_STROKE_POINTS) return null;
+  if (points[0].t !== t) return null;
+  total.n += points.length;
+  if (total.n > MAX_POINTS) return null;
+  return { t, w, c, tool, p: s.p, points };
+}
+
+function normalizeLayer(d, metaLen) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  if (metaLen > MAX_META) return null;
+  if (d.v !== VERSION || !Number.isInteger(d.layer) || d.layer < 0 || d.layer >= MAX_LAYERS) return null;
+  if (d.layer === 0) {
+    if (d.base) return null;
+  } else if (!HEX32.test(d.base || '')) {
+    return null;
+  }
+  if (d.ref != null) {
+    const r = d.ref;
+    if (Array.isArray(d.strokes) && d.strokes.length) return null;
+    if (!r || typeof r.id !== 'string' || !r.id || typeof r.name !== 'string' || !r.name || r.name.length > 64) return null;
+    if (!Number.isFinite(r.size) || r.size <= 0 || !HEX.test(r.root || '')) return null;
+    return { v: VERSION, base: d.base || '', layer: d.layer, ref: { id: r.id, name: r.name, size: r.size, root: r.root }, strokes: [] };
+  }
+  if (!Array.isArray(d.strokes) || !d.strokes.length || d.strokes.length > MAX_STROKES) return null;
+  const total = { n: 0 };
+  const strokes = [];
+  for (const s of d.strokes) {
+    const parsed = validStroke(s, total);
+    if (!parsed) return null;
+    strokes.push(parsed);
+  }
+  return { v: VERSION, base: d.base || '', layer: d.layer, strokes };
 }
 
 /** Reads a metadata string; null when there is no drawing or it cannot be used (spec §9). */
 export function parseDoodle(meta) {
-  return null;
+  if (typeof meta !== 'string' || !meta.trim()) return null;
+  let top;
+  try { top = JSON.parse(meta); } catch (_) { return null; }
+  if (!top || typeof top !== 'object' || Array.isArray(top) || top.doodle == null) return null;
+  return normalizeLayer(top.doodle, meta.length);
+}
+
+/** Builds the metadata string of one layer, or throws when it breaks a limit. */
+export function encodeDoodle({ base = '', layer = 0, strokes = [] } = {}) {
+  const wire = strokes.map((s) => {
+    const points = (s.points || []).map((p) => ({
+      t: Math.max(0, Math.min(MAX_TIME, Math.round(p.t))),
+      x: Math.max(0, Math.min(GRID_W - 1, Math.round(p.x))),
+      y: Math.max(0, Math.min(GRID_H - 1, Math.round(p.y))),
+      p: Math.max(0, Math.min(255, Math.round(p.p ?? 128))),
+    }));
+    return {
+      t: points.length ? points[0].t : 0,
+      w: s.w,
+      c: s.c,
+      tool: s.tool === 'eraser' ? 'eraser' : 'pen',
+      p: encodePoints(points),
+    };
+  });
+  const doodle = { v: VERSION, layer, strokes: wire };
+  if (base) doodle.base = base;
+  const meta = JSON.stringify({ doodle });
+  if (!normalizeLayer(doodle, meta.length)) throw new Error('doodle: over a limit');
+  return meta;
 }

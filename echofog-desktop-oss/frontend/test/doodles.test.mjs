@@ -55,7 +55,7 @@ test('the limits are refused, not truncated silently', () => {
 });
 
 test('layers are ordered the same on two independent reads', () => {
-  const root = 'r'.repeat(32);
+  const root = 'a1'.repeat(16);
   const made = [layer(root, 0), layer('c3', 2, { base: root }), layer('c1', 1, { base: root }), layer('c2', 2, { base: root })];
   const read = (list) => doodleLayers(list.map((m) => ({ ...m })), root).map((l) => l.id);
   const one = read(made);
@@ -67,7 +67,7 @@ test('layers are ordered the same on two independent reads', () => {
 });
 
 test('playback is deterministic and respects the layer pauses', () => {
-  const root = 'r'.repeat(32);
+  const root = 'a1'.repeat(16);
   const a = layer(root, 0, { strokes: [stroke([{ t: 0, x: 1, y: 1, p: 128 }, { t: 100, x: 2, y: 2, p: 128 }])] });
   const b = layer('b', 1, { base: root, strokes: [stroke([{ t: 0, x: 3, y: 3, p: 128 }, { t: 50, x: 4, y: 4, p: 128 }])] });
   const layers = doodleLayers([a, b], root);
