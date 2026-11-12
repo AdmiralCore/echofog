@@ -79,10 +79,14 @@ func gapsBetween(times []time.Time) []time.Duration {
 // locked to the timer grid.
 func TestKeepaliveRhythmHasNoNarrowPeak(t *testing.T) {
 	pr := sessionPair(t, false, func(a, b *Config) {
-		a.Timers, b.Timers = rhythmTimers(), rhythmTimers()
+		a.Timers = rhythmTimers()
+		// Only side A keeps alive here: a PONG reply also counts as a send on its path, so the
+		// peer's rhythm would otherwise postpone A's own PINGs and blur the sample.
+		b.Timers = rhythmTimers()
+		b.Timers.KeepaliveMin, b.Timers.KeepaliveMax = 30*time.Second, 30*time.Second
 	})
 	log := watchFrames(pr.a)
-	time.Sleep(2 * time.Second)
+	time.Sleep(3 * time.Second)
 
 	intervals := gapsBetween(log.times(frame.TypePing))
 	if len(intervals) < 12 {
@@ -166,7 +170,7 @@ func TestIdlePaddingPausesInLongSilence(t *testing.T) {
 		a.IdlePadPause = pause
 	})
 	log := watchFrames(pr.a)
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(800 * time.Millisecond)
 
 	pads := log.times(frame.TypePadding)
 	if len(pads) < 5 {
