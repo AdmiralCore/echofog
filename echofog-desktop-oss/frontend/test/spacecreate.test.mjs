@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs';
 import {
   DEFAULT_TEMPLATE, canCreate, createSpace, defaultInviteRole, inviteRoleFor,
 } from '../src/lib/features/chat/spaceCreate.js';
+import chats from '../src/lib/i18n/ns/chats.js';
 
 // the space dialog is a component; the part that decides what to create is plain JS and is tested
 // here against a fake core, the window itself by what its markup binds to.
 const form = readFileSync(new URL('../src/lib/views/Chats.svelte', import.meta.url), 'utf8');
+const invites = readFileSync(new URL('../src/lib/features/chat/GroupInvites.svelte', import.meta.url), 'utf8');
 const labels = {
   'chats.space.channel.announcements': 'Announcements',
   'chats.space.channel.lounge': 'Lounge',
@@ -71,6 +73,43 @@ test('the broadcast template keeps announcements admin-only and invites subscrib
   assert.equal(inviteRoleFor('broadcast'), 'subscriber');
   assert.equal(inviteRoleFor('community'), '');
   assert.equal(defaultInviteRole('g1'), 'subscriber', 'the invite form opens on the subscriber role');
+});
+
+// p.1 of the acceptance: the quick link of any space lets people in as members. The core's
+// GetGroupInvite sends Role "", so the link cannot carry a role (GroupQuickLink takes only that);
+// without touching the core the honest minimum is to say so and offer the invitation with a role.
+test('the quick link says it lets people in as members and offers an invitation with a role', () => {
+  for (const lang of ['en', 'ru']) {
+    const text = chats[lang]['chats.inv.quickHint'];
+    assert.match(text, /member|участник/i, `${lang}: the quick link names the role it gives`);
+    assert.doesNotMatch(text, /subscriber|подписчик/i, `${lang}: the quick link promises no subscriber role`);
+  }
+  assert.match(invites, /\$t\('chats\.inv\.quickHint'\)/, 'the quick block shows the hint');
+  assert.match(invites, /\$t\('chats\.inv\.withRole'\)/, 'the invitation with a role stands beside the link');
+  const start = invites.match(/function startInvite\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(start, 'one function opens the invitation form');
+  assert.match(start[0], /role: defaultInviteRole\(conv\.groupId\)/, 'the form starts on the role of this space');
+});
+
+// p.3 of the acceptance: the role of a template is a preference of this device, not a setting of
+// the space. The card says what a newcomer really gets and where the subscriber role is chosen.
+test('the broadcast card tells the truth about the role newcomers get', () => {
+  for (const lang of ['en', 'ru']) {
+    const text = chats[lang]['chats.space.inviteRole'];
+    assert.match(text, /member|участник/i, `${lang}: a newcomer is a member`);
+    assert.match(text, /invitation|приглашени/i, `${lang}: the invitation is where the role is chosen`);
+    assert.match(text, /subscriber|подписчик/i, `${lang}: the subscriber role is named`);
+  }
+  assert.match(form, /chats\.space\.inviteRole/, 'the broadcast card shows it');
+  assert.equal(defaultInviteRole('another-space'), '', 'another device starts at the core default');
+});
+
+// p.4 of the acceptance: the switch "Group / Channel" is gone, so its two hints are dead keys.
+test('the type hints of the old Group / Channel switch are gone', () => {
+  for (const lang of ['en', 'ru']) {
+    assert.equal(chats[lang]['chats.groupHint'], undefined, `${lang}: chats.groupHint is unused`);
+    assert.equal(chats[lang]['chats.channelHint'], undefined, `${lang}: chats.channelHint is unused`);
+  }
 });
 
 test('the create form needs a name, takes Enter and closes on Esc', () => {
