@@ -231,6 +231,19 @@ To add invitations to an existing profile, the key `server.json` needs is:
 
 Then publish the same port in the override (see below).
 
+### Entry lines, the link and its file
+
+`v2 entry --data /data` prints one permanent line per carrier: `noise3://…` for a noise3 listener
+and `reality2-tcp://…?mask=…&sni=…&device=…` / `reality2-quic://…` for the camouflaged listeners.
+The camouflaged lines carry the cover's masking key, not the noise3 key; `ws2` has no bare-address
+form and is not printed. With a cover these lines are a permanent entry for your own clients;
+without one they are an address only, and `entry` says so on stderr.
+
+`v2 status --plain` prints one field per line without the panel's frame, and `v2 link --data /data`
+prints the node's join link as one line. The installer also leaves the same link in
+`/data/join-link.txt` (mode 0600, readable by the node user only) with the reminder to copy it and
+delete the file.
+
 ### The cover site and Docker
 
 `deploy/v2/docker-compose.yml` mounts nothing but the data volume, so a host folder is not visible
@@ -408,12 +421,16 @@ time on this device differs from the node's: synchronise it and open the same li
 verdict is a doctor line: `v2 doctor --data /data --link LINK`.
 
 **The public card.** With a cover, `status` prints the public link (and the matching entry for a node
-list) once the card is issued. That needs the domain's DNS to point at `ECHOFOG_ADVERTISE_ADDR`, the
-site folder to have content, and the certificate to be issued. Without a cover there is no public
-card by design: the node works for its own people over noise3 only.
+list) once the card is issued. `v2 status --plain` prints each field on its own line and never
+breaks the link across lines; `v2 link --data /data` prints the link alone. That needs the domain's
+DNS to point at `ECHOFOG_ADVERTISE_ADDR`, the site folder to have content, and the certificate to be
+issued. Without a cover there is no public card by design: the node works for its own people over
+noise3 only.
 
 The installer's terminal screen draws a QR code for the link when a signed release makes it available
-(section 12). The Docker path has no QR command: take the link from `status` or `invite create` and
+(section 12) and writes the link to `/data/join-link.txt` (mode 0600) with the reminder to copy and
+delete the file. The Docker path has no QR command: `up.sh` writes the same link to
+`/data/join-link.txt` and prints it; take it from `status --plain` or `v2 link --data /data` and
 encode it with any offline QR tool.
 
 Check that the port is open from outside, from another machine:

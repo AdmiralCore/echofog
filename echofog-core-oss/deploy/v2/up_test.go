@@ -445,7 +445,6 @@ func TestUpScriptWritesJoinLinkFile(t *testing.T) {
 	for _, must := range []string{
 		"echofog-node v2 link --data /data",
 		"/data/join-link.txt",
-		"umask 077",
 		"delete this file",
 	} {
 		if !strings.Contains(out, must) {

@@ -45,6 +45,7 @@ usage:
   echofog-node v2 invite create --data DIR [--access 30d] [--link 7d] [--max-entries N] [--out FILE]
   echofog-node v2 invite list   --data DIR
   echofog-node v2 invite extend --data DIR ID --access 7d
+  echofog-node v2 link [--data DIR]                            print the node's join link as one line
   echofog-node v2 link check LINK                                  offline: does this link open?
   echofog-node v2 rotate-keys   --data DIR
 
@@ -143,7 +144,7 @@ func MainIO(args []string, env func(string) string, stdin io.Reader, stdout, std
 	case "invite":
 		err = cmdInvite(args[1:], env, stdout)
 	case "link":
-		err = cmdLink(args[1:], stdout)
+		err = cmdLink(args[1:], env, stdout)
 	case "rotate-keys":
 		err = cmdRotate(args[1:], env, stdout)
 	default:
@@ -254,9 +255,13 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	}
 	defer account.Destroy()
 	defer device.Destroy()
-	lines := entryLines(cfg, device.Masking().Public(), device.ID())
+	coverMask, err := coverMaskPublic(idf)
+	if err != nil {
+		return err
+	}
+	lines := entryLines(cfg, device.Masking().Public(), coverMask, device.ID())
 	if len(lines) == 0 {
-		return errors.New("the profile has no noise3 listener: there is no permanent entry line")
+		return errors.New("the profile has no listener with a permanent entry line (noise3, reality2-tcp or reality2-quic)")
 	}
 	for _, l := range lines {
 		fmt.Fprintln(out, l)
@@ -268,18 +273,45 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	return nil
 }
 
-// cmdLink checks a link offline: no profile, no network. It is the support tool for "the link does
-// not open": the verdict says whether the card is fine, expired, too long for this device's clock,
-// damaged, or made by another version. The access secret is never printed.
-func cmdLink(args []string, out io.Writer) error {
-	if len(args) == 0 {
-		return usageError{errors.New("link needs check and a link: echofog-node v2 link check LINK")}
+// cmdLink has two forms. `link check LINK` checks a link offline: no profile, no network. It is the
+// support tool for "the link does not open": the verdict says whether the card is fine, expired, too
+// long for this device's clock, damaged, or made by another version. The access secret is never
+// printed. `link` without a subcommand prints the node's join link as one line, so it can be copied
+// from a terminal or redirected into a file without the panel's frame.
+func cmdLink(args []string, env func(string) string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "check" {
+		return cmdLinkCheck(args[1:], out)
 	}
-	if args[0] != "check" {
-		return usageError{fmt.Errorf("unknown link command %q", args[0])}
+	fs := flag.NewFlagSet("link", flag.ContinueOnError)
+	data := dataFlag(fs, env)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
 	}
+	if len(pos) != 0 {
+		return usageError{fmt.Errorf("unknown link command %q", pos[0])}
+	}
+	if *data == "" {
+		*data = defaultDataDir()
+	}
+	c, err := newClient(*data)
+	if err != nil {
+		return err
+	}
+	var st StatusInfo
+	if err := c.call("GET", "/v1/status", nil, &st); err != nil {
+		return err
+	}
+	if st.PublicLink == "" {
+		return errors.New("this node has no public link: it has no cover or is hidden; hand out an invitation link instead")
+	}
+	fmt.Fprintln(out, st.PublicLink)
+	return nil
+}
+
+func cmdLinkCheck(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("link check", flag.ContinueOnError)
-	pos, err := parse(fs, args[1:])
+	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}

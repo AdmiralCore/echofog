@@ -46,6 +46,7 @@ func (r *Runtime) acceptLoop(ctx context.Context, l carrier.Listener) {
 		case r.hsSem <- struct{}{}:
 		default:
 			// Over the hard cap: nothing is read or sent.
+			r.logIncomingRefusal(nil, IncomingRateLimit)
 			_ = c.Close()
 			continue
 		}
@@ -75,9 +76,10 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 		return
 	}
 	onEstablished, onPathFailed := r.pathHooks()
+	hidden := r.Self().Visibility != cards.Visible
 	cfg := session.AcceptConfig{
 		Local:         local,
-		Hidden:        r.Self().Visibility != cards.Visible,
+		Hidden:        hidden,
 		Passes:        r.cfg.Passes,
 		Puzzle:        r.cfg.Puzzle,
 		Limits:        r.limits,
@@ -102,7 +104,7 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 	case errors.Is(err, session.ErrPathBound):
 		return
 	default:
-		r.log.Debug("node: accepted carrier refused", "err", err)
+		r.logIncomingRefusal(err, IncomingRefusalClass(err, hidden))
 		return
 	}
 	if peerAddr.IsValid() {
@@ -117,6 +119,7 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 	// that cannot be booked is not kept: fail closed. The bookings are bounded by admitSem.
 	if r.Background() == BackgroundSuspended {
 		// A pass is not spent while suspended: the peer is told to come back later.
+		r.logIncomingRefusal(nil, IncomingPolicy)
 		_ = est.GoAway(ctx, frame.CodeGoingAway, "background-suspended", r.cfg.RetryAfter)
 		return
 	}
@@ -129,7 +132,7 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 	defer func() { <-r.admitSem }()
 	adm, card, err := r.admit(ctx, est)
 	if err != nil {
-		r.log.Debug("node: access session refused", "err", err)
+		r.logIncomingRefusal(err, IncomingAccess)
 		_ = est.Session.Close()
 		return
 	}

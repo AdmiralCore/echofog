@@ -249,6 +249,10 @@ func cmdStatus(args []string, env func(string) string, out io.Writer) error {
 		if *watch && color {
 			fmt.Fprint(out, "\x1b[H\x1b[2J")
 		}
+		if *plain {
+			fmt.Fprintln(out, RenderStatusPlain(st, upd, updateErr, lang))
+			return nil
+		}
 		fmt.Fprintln(out, RenderStatusPanel(st, upd, updateErr, lang, width, color))
 		if st.ListEntry != "" {
 			fmt.Fprintln(out, tr(lang, "строка для списка узлов входа:", "bootstrap list entry: "), st.ListEntry)

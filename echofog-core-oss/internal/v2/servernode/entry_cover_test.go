@@ -2,6 +2,7 @@ package servernode_test
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -91,6 +92,11 @@ func TestCLIEntryRealityLinesHandshake(t *testing.T) {
 	if _, err := io.ReadFull(hkdf.New(sha256.New, maskPriv, nil, []byte("echofog/v2/cover-mask")), want); err != nil {
 		t.Fatal(err)
 	}
+	coverKey, err := ecdh.X25519().NewPrivateKey(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = coverKey.PublicKey().Bytes()
 	seen := map[string]bool{}
 	for _, line := range lines {
 		scheme, rest, ok := strings.Cut(line, "://")
@@ -99,7 +105,7 @@ func TestCLIEntryRealityLinesHandshake(t *testing.T) {
 		}
 		seen[scheme] = true
 		if !strings.Contains(rest, "?mask="+hex.EncodeToString(want)) {
-			t.Fatalf("%s line does not carry the cover mask:\n%s", scheme, line)
+			t.Fatalf("%s line does not carry the cover mask (want %s):\n%s", scheme, hex.EncodeToString(want), line)
 		}
 		if !strings.Contains(rest, "&sni=example.org") {
 			t.Fatalf("%s line does not carry the cover's SNI:\n%s", scheme, line)

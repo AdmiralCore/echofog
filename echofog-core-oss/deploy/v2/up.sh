@@ -478,6 +478,19 @@ wait_healthy
 printf '\nEchoFog v2 is up: %s (%s).\n\n' "$NAME" "$IMAGE"
 compose exec -T node echofog-node v2 status --data /data --plain
 
+# The link is also a file: the terminal scrollback is lost, the file is not. It is written under a
+# private umask, readable by the node user only, and the operator is told to delete it.
+LINK=$(dead exec -T node echofog-node v2 link --data /data 2>/dev/null || true)
+if [ -n "$LINK" ]; then
+	printf '%s\n%s\n' "$LINK" "Copy it and delete this file: rm /data/join-link.txt" |
+		dead exec -T node sh -c 'umask 077; cat > /data/join-link.txt'
+	printf '\nJoin link (also in /data/join-link.txt, readable by the node user only):\n  %s\n' "$LINK"
+	printf 'Copy it to the client, then delete the file: docker compose exec node rm /data/join-link.txt\n'
+else
+	printf '\nJoin link file: /data/join-link.txt (written when the node has a public link).\n'
+fi
+printf 'The line comes from: echofog-node v2 link --data /data (0600; copy it and delete this file).\n'
+
 printf '\nRecovery phrase: /data/recovery-phrase.txt inside the volume, never in the log.\n'
 printf 'Copy it off the server, then delete it:\n'
 printf '  %s\n' "$(dead exec -T node cat /data/recovery-phrase.txt)"

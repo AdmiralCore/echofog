@@ -2,6 +2,7 @@ package servernode
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,6 +67,7 @@ func (m *trafficMeter) snapshot() Traffic {
 // bandwidth bucket (T12.4f). A zero max or rate means no limit.
 type gate struct {
 	meter *trafficMeter
+	log   *slog.Logger
 	mu    sync.Mutex
 	max   int
 	live  int
@@ -73,8 +75,8 @@ type gate struct {
 	rate  float64
 }
 
-func newGate(l *LimitsSpec, meter *trafficMeter) *gate {
-	g := &gate{meter: meter}
+func newGate(l *LimitsSpec, meter *trafficMeter, log *slog.Logger) *gate {
+	g := &gate{meter: meter, log: log}
 	if l != nil {
 		g.max = l.Sessions
 		if l.BandwidthMbps > 0 {
@@ -96,6 +98,9 @@ func (g *gate) acquire() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.max > 0 && g.live >= g.max {
+		if g.log != nil {
+			g.log.Debug("node: incoming session refused", "class", node.IncomingRateLimit)
+		}
 		return false
 	}
 	g.live++

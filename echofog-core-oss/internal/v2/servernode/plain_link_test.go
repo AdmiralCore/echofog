@@ -37,8 +37,13 @@ func TestStatusPlainKeepsTheLinkWhole(t *testing.T) {
 		}
 	}
 	line := linkLine(t, out)
-	link := strings.TrimSpace(strings.TrimPrefix(line, "link:"))
-	link = strings.TrimSpace(strings.TrimPrefix(line, "ссылка:"))
+	link := line
+	for _, prefix := range []string{"link:", "ссылка:"} {
+		if strings.HasPrefix(link, prefix) {
+			link = strings.TrimSpace(strings.TrimPrefix(link, prefix))
+			break
+		}
+	}
 	if link == "" || !strings.HasPrefix(link, "echofog://join?") {
 		t.Fatalf("the link line is %q", line)
 	}

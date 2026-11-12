@@ -42,7 +42,7 @@ func TestTrafficMeterCountsAndRollsTheDay(t *testing.T) {
 }
 
 func TestLimitsGateSessions(t *testing.T) {
-	g := newGate(&LimitsSpec{Sessions: 1}, newTrafficMeter())
+	g := newGate(&LimitsSpec{Sessions: 1}, newTrafficMeter(), nil)
 	if !g.acquire() {
 		t.Fatal("the first session was refused")
 	}
@@ -54,7 +54,7 @@ func TestLimitsGateSessions(t *testing.T) {
 		t.Fatal("the session slot was not released")
 	}
 	// No limit at all: everything passes and nothing waits.
-	open := newGate(nil, newTrafficMeter())
+	open := newGate(nil, newTrafficMeter(), nil)
 	for i := 0; i < 100; i++ {
 		if !open.acquire() {
 			t.Fatal("a gate without a limit refused a session")
@@ -69,7 +69,7 @@ func TestCountingStreamCountsBothWays(t *testing.T) {
 	if _, err := fs.r.Write([]byte("0123456789")); err != nil {
 		t.Fatal(err)
 	}
-	s := &countingStream{RawStream: fs, gate: newGate(nil, m)}
+	s := &countingStream{RawStream: fs, gate: newGate(nil, m, nil)}
 	if _, err := s.Write([]byte("0123456789")); err != nil {
 		t.Fatal(err)
 	}
