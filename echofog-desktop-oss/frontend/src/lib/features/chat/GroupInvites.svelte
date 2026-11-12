@@ -9,6 +9,7 @@
   import Avatar from '../../components/ui/Avatar.svelte';
   import Modal from '../../components/ui/Modal.svelte';
   import Pills from '../../components/ui/Pills.svelte';
+  import { onMount } from 'svelte';
 
   /** A group's invitations in its side panel (ChatInfo). The quick one (GetGroupInvite, a week)
    *  in its https form, which messengers make tappable, and, in a private group, the invitations
@@ -19,18 +20,139 @@
 
   const TERMS = [1, 24, 24 * 7, 24 * 30]; // hours
   const USES = [0, 1, 5, 10, 25, 100];
+  const DEBOUNCE_MS = 350; // a burst of log events is one read of the list
+  const QUICK = 'quick'; // the note of the quick invitation (the app marks it so)
+  const RENEW_BEFORE = 24 * 60 * 60; // the next quick link takes over a day before the end
+  const MAX_ACTIVE = 20; // the app refuses the 21st: the panel says so before asking
   let quick = '';
   let list = null; // null: the group takes no managed invitations (an open one, an older core)
   let error = '';
   let copied = '';
   let making = null; // { label, hours, uses, role }
   let busy = false;
+  let cleaning = null; // { total, done }: duplicates going away in the background
+  let dupsDone = 0;
+  let inviting = null; // { q, picked: Set, role, sent, busy }
+  let saving = null; // { pass, again }
+  let ensuring = false;
+  let loadedFor = '';
+  let timer = 0;
+  let askQuick = false;
 
-  $: void $membersVersion, load(conv.groupId);
-  async function load(id) {
+  // A change of the members is a hint to read the list again, nothing more: it never asks for an
+  // invitation. The debounce keeps a burst of log events down to one read, so an invitation that
+  // comes to the log cannot wake the panel into making another one.
+  onMount(() => membersVersion.subscribe(() => scheduleRefresh()));
+
+  $: if (conv.groupId !== loadedFor) {
+    loadedFor = conv.groupId;
+    quick = '';
+    list = null;
     error = '';
-    try { quick = conv.can.invite ? await App.GetGroupInvite(id) : ''; } catch (err) { quick = ''; }
-    try { list = (await App.GroupInvites(id)) || []; } catch (_) { list = null; }
+    copied = '';
+    making = null;
+    inviting = null;
+    saving = null;
+    cleaning = null;
+    dupsDone = 0;
+    scheduleRefresh(true); // the first opening without a quick link asks for one
+  }
+
+  function scheduleRefresh(ask = false) {
+    askQuick = askQuick || ask;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = 0;
+      const asking = askQuick;
+      askQuick = false;
+      void refreshList(asking);
+    }, DEBOUNCE_MS);
+  }
+
+  async function refreshList(ask = false) {
+    error = '';
+    const id = conv.groupId;
+    try {
+      list = (await App.GroupInvites(id)) || [];
+    } catch (_) {
+      list = null;
+    }
+    if (id !== conv.groupId) return; // the panel moved to another group while reading
+    const found = (list || []).find((i) => i.label === QUICK && i.mine && i.state === 'active' && i.link);
+    if (found) {
+      quick = found.link;
+      // the next one is asked for a day before the end, once: the old one still works today
+      if (ask && conv.can.invite && found.exp - Date.now() / 1000 < RENEW_BEFORE) await ensureQuick();
+      return;
+    }
+    quick = ''; // what was shown is gone (or never was there)
+    if (!ask || !conv.can.invite) return;
+    await ensureQuick();
+  }
+
+  // the quick link is asked for on purpose: the first opening without one, or the button
+  async function ensureQuick() {
+    if (ensuring) return;
+    if (atCap) {
+      error = $t('chats.inv.full');
+      return;
+    }
+    ensuring = true;
+    try {
+      quick = await App.GetGroupInvite(conv.groupId);
+      await refreshList();
+    } catch (err) {
+      quick = '';
+      error = errText(err);
+    } finally {
+      ensuring = false;
+    }
+  }
+
+  // duplicates picks the own invitations that repeat another one: nothing was used through any of
+  // them, and they differ only in the moment they were made. The newest (the list is newest first)
+  // of each set stays, the rest go.
+  function duplicates(items) {
+    const sets = new Map();
+    for (const inv of items || []) {
+      if (!inv.mine || inv.used > 0 || inv.state !== 'active') continue;
+      const k = [inv.label, inv.uses, inv.role, inv.approval ? 1 : 0].join('|');
+      const set = sets.get(k);
+      if (set) set.push(inv.n);
+      else sets.set(k, [inv.n]);
+    }
+    const out = [];
+    for (const set of sets.values()) {
+      for (let i = 1; i < set.length; i++) out.push(set[i]);
+    }
+    return out;
+  }
+  $: dups = duplicates(list);
+  $: activeMine = (list || []).filter((i) => i.mine && i.state === 'active').length;
+  $: atCap = activeMine >= MAX_ACTIVE;
+
+  // the log takes one event per revocation, so fifty duplicates go one after another in the
+  // background: the screen stays alive, and the list is read once when they are gone
+  async function cleanDuplicates() {
+    const ids = duplicates(list);
+    if (!ids.length) return;
+    if (!(await ask({ message: $t('chats.inv.dupsAsk', { n: ids.length }), confirm: $t('chats.inv.dups', { n: ids.length }), danger: true }))) return;
+    cleaning = { total: ids.length, done: 0 };
+    for (const n of ids) {
+      try {
+        await App.GroupInviteRevoke(conv.groupId, n);
+      } catch (_) {
+        // an invitation already gone is not a reason to stop the rest
+      }
+      cleaning = { ...cleaning, done: cleaning.done + 1 };
+      await new Promise((r) => setTimeout(r, 0)); // let the screen breathe between two events
+    }
+    const done = cleaning.total;
+    cleaning = null;
+    await refreshList();
+    if (!quick && conv.can.invite && !atCap) await ensureQuick();
+    dupsDone = done;
+    setTimeout(() => (dupsDone = 0), 3000);
   }
   $: quickWeb = webLinkOf(quick);
   $: givable = roles.filter((r) => r.canEdit && r.rank < 100);
@@ -40,7 +162,6 @@
 
   // contacts invited in their direct chats: each gets an invitation of their own, which their app
   // shows as a card with a button to join
-  let inviting = null; // { q, picked: Set, role, sent, busy }
   $: contacts = $chats.filter((c) => c.kind === 'direct' && c.peerId && !c.request && !c.blocked);
   $: shownContacts = inviting ? contacts.filter((c) => !inviting.q.trim() || c.name.toLowerCase().includes(inviting.q.trim().toLowerCase())) : [];
   function togglePick(id) {
@@ -49,12 +170,16 @@
     inviting = { ...inviting, picked: s };
   }
   async function sendInvites() {
+    if (atCap) {
+      error = $t('chats.inv.full');
+      return;
+    }
     inviting = { ...inviting, busy: true };
     error = '';
     try {
       const n = await App.GroupInviteContacts(conv.groupId, [...inviting.picked], inviting.role);
       inviting = { ...inviting, busy: false, sent: n, picked: new Set() };
-      await load(conv.groupId);
+      await refreshList();
     } catch (err) {
       inviting = { ...inviting, busy: false };
       error = errText(err);
@@ -68,11 +193,15 @@
     }
   }
   async function create() {
+    if (atCap) {
+      error = $t('chats.inv.full');
+      return;
+    }
     busy = true;
     try {
       const inv = await App.GroupInviteCreate(conv.groupId, { label: making.label.trim(), hours: +making.hours, uses: +making.uses, role: making.role, approval: !!making.approval });
       making = null;
-      await load(conv.groupId);
+      await refreshList();
       doCopy(inv.n, inv.webLink || inv.link);
     } catch (err) {
       error = errText(err);
@@ -81,7 +210,6 @@
     }
   }
   // the group in a file (.fogzip): its invitation and history, for somebody no member can reach now
-  let saving = null; // { pass, again }
   let savedTo = '';
   async function saveFile() {
     busy = true;
@@ -100,13 +228,14 @@
     if (!(await ask({ message: $t('chats.confirm.revokeInvite'), confirm: $t('chats.revoke'), danger: true }))) return;
     try {
       await App.GroupInviteRevoke(conv.groupId, inv.n);
-      await load(conv.groupId);
+      await refreshList();
     } catch (err) {
       error = errText(err);
     }
   }
   const termLabel = (h) => (h < 24 ? $t('chats.inv.hours', { n: h }) : $t('chats.inv.days', { n: h / 24 }));
   const when = (s) => new Date(s * 1000).toLocaleString(intlLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const labelOf = (inv) => (inv.label === QUICK ? $t('chats.inv.quickLabel') : inv.label || $t('chats.inv.noLabel'));
   const roleName = (id) => {
     const r = roles.find((x) => x.id === id);
     return r?.title || (r && !r.builtin ? id : $t('chats.role.' + id));
@@ -118,9 +247,15 @@
     <div class="row inv-head">
       <span class="eyebrow grow">{$t('chats.invite')}</span>
       {#if list && conv.can.invite && !making}
-        <button class="ghost small with-icon" on:click={() => (making = { label: '', hours: 24 * 7, uses: 0, role: '', approval: false })}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
+        <button class="ghost small with-icon" disabled={atCap} on:click={() => (making = { label: '', hours: 24 * 7, uses: 0, role: '', approval: false })}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
       {/if}
     </div>
+    {#if atCap && conv.can.invite && !making}
+      <p class="small faint">{$t('chats.inv.full')}</p>
+    {/if}
+    {#if conv.can.invite && !quick && !making && !atCap}
+      <button class="link-btn small" on:click={ensureQuick}>{$t('chats.inv.quickMake')}</button>
+    {/if}
     {#if conv.can.invite && !making && contacts.length}
       <button class="invite-contacts with-icon" on:click={() => (inviting = { q: '', picked: new Set(), role: '', sent: 0, busy: false })}>
         <Icon name="userPlus" size={16} /> <span class="grow">{$t('chats.invc.button')}</span><Icon name="chevronRight" size={14} />
@@ -134,6 +269,14 @@
       <p class="small faint">{$t(list ? 'chats.inv.quickHint' : 'chats.inviteHint')}</p>
       {#if quickWeb}<button class="link-btn small" on:click={() => doCopy('quickApp', quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>{/if}
     {/if}
+
+    {#if list && conv.can.invite && dups.length && !making && !cleaning}
+      <button class="link-btn small" on:click={cleanDuplicates}>{$t('chats.inv.dups', { n: dups.length })}</button>
+    {/if}
+    {#if cleaning}
+      <p class="small faint">{$t('chats.inv.dupsRunning', { done: cleaning.done, n: cleaning.total })}</p>
+    {/if}
+    {#if dupsDone}<p class="small ok">{$t('chats.inv.dupsDone', { n: dupsDone })}</p>{/if}
 
     {#if making}
       <form class="inv-make card" on:submit|preventDefault={create}>
@@ -183,7 +326,7 @@
         {#each list as inv (inv.n)}
           <div class="inv-row" class:off={inv.state !== 'active'}>
             <div class="grow inv-meta">
-              <span class="nm">{inv.label || $t('chats.inv.noLabel')}</span>
+              <span class="nm">{labelOf(inv)}</span>
               <span class="small faint">
                 {$t('chats.inv.st.' + inv.state)} · {inv.uses ? $t('chats.inv.usedOf', { n: inv.used, of: inv.uses }) : $t('chats.inv.used', { n: inv.used })}
                 {#if inv.state === 'active'}{' · '}{$t('chats.inv.until', { when: when(inv.exp) })}{/if}

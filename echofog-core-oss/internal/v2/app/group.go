@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -44,7 +46,49 @@ const (
 	joinPrefix    = "fogjoin2:"
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
+	// maxActiveInvites bounds the invitations of one maker in a group that still let people in.
+	maxActiveInvites = 20
+	// inviteWarnPerMinute: more invitations than this in a minute is the sign of a panel asking
+	// for one on every event, not of a person sharing a group.
+	inviteWarnPerMinute = 5
 )
+
+var (
+	// inviteMu makes the count of the active invitations and the event that raises it one step, so
+	// two makers (or a panel stuck in a loop) cannot slip past the ceiling.
+	inviteMu sync.Mutex
+	// inviteTimes remembers when the invitations of a group were made here: the last minute only.
+	inviteTimes = map[string][]int64{}
+)
+
+// activeInvites counts the invitations this node made in the group that still let people in: not
+// revoked, not used up, not over.
+func activeInvites(cv Convs, c convlog.Conv, now int64) int {
+	self := cv.Log().Self()
+	n := 0
+	for _, i := range cv.Log().Invites(c) {
+		if i.Issuer == self && !i.Spent() && i.Exp > now {
+			n++
+		}
+	}
+	return n
+}
+
+// countInviteLocked notes an invitation just made and tells how many were made in the last minute.
+// inviteMu is held.
+func countInviteLocked(group string, now int64) int {
+	ts := inviteTimes[group]
+	old := 0
+	for old < len(ts) && ts[old] < now-60 {
+		old++
+	}
+	ts = append(ts[old:], now)
+	if len(ts) > 64 { // the warning already fired: the slice must not grow without end
+		ts = ts[len(ts)-64:]
+	}
+	inviteTimes[group] = ts
+	return len(ts)
+}
 
 // GroupInfo is one line of the group list.
 type GroupInfo struct {
@@ -823,26 +867,44 @@ func inviteInfo(i convlog.Invite) GroupInvite {
 		Used: i.Used, Revoked: i.Revoked, Approval: i.Approval}
 }
 
-// GroupInviteCreate makes an invitation and its link.
+// GroupInviteCreate makes an invitation and its link. One maker keeps twenty active invitations in
+// a group at most: past it the request is refused here, which is the one place every panel, contact
+// invitation and quick link goes through.
 func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (GroupInvite, error) {
+	inviteMu.Lock()
 	b, cv, c, r, err := a.grp(id)
 	if err != nil {
+		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
 	if s.TTL < inviteMin || s.TTL > inviteMax {
+		inviteMu.Unlock()
 		return GroupInvite{}, ErrRequest
 	}
 	nonce, err := newNonce(rand.Read)
 	if err != nil {
+		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
-	exp := a.cfg.Clock.Now().Add(s.TTL).Unix()
+	now := a.cfg.Clock.Now()
+	if activeInvites(cv, c, now.Unix()) >= maxActiveInvites {
+		inviteMu.Unlock()
+		return GroupInvite{}, ErrTooManyInvites
+	}
+	exp := now.Add(s.TTL).Unix()
 	raw, _, err := cv.Log().AppendInvite(c, &convlog.InviteDef{N: nonce, Exp: exp, Uses: s.Uses, Role: s.Role, Label: s.Label, Approval: s.Approval})
 	if err != nil {
+		inviteMu.Unlock()
 		if errors.Is(err, convlog.ErrBadBody) {
 			return GroupInvite{}, ErrRequest
 		}
 		return GroupInvite{}, rightErr(err)
+	}
+	made := countInviteLocked(id, now.Unix())
+	inviteMu.Unlock()
+	if made > inviteWarnPerMinute {
+		slog.Warn("group: invitations are made too often; a panel may be asking for one on every event",
+			"group", id, "in_a_minute", made)
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval)

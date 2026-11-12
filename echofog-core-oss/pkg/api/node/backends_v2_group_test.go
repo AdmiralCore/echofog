@@ -66,7 +66,7 @@ func TestTheQuickLinkIsOneInvitationForEveryRead(t *testing.T) {
 	first, err := api.GetGroupInvite(groupID)
 	require.NoError(t, err)
 	require.NotEmpty(t, first)
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 20; i++ {
 		link, err := api.GetGroupInvite(groupID)
 		require.NoError(t, err)
 		require.Equal(t, first, link, "read %d of the same invitation", i+2)

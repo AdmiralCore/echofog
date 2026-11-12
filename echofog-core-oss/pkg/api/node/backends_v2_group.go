@@ -2,6 +2,8 @@ package node
 
 import (
 	"encoding/base64"
+	"errors"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -278,7 +280,7 @@ func (b *v2MsgBackend) GroupInviteCreate(groupID string, spec GroupInviteSpec) (
 	i, err := b.app.GroupInviteCreate(ctx, groupID, app.InviteSpec{TTL: time.Duration(spec.Hours) * time.Hour, Uses: spec.Uses,
 		Role: spec.Role, Label: spec.Label, Approval: spec.Approval})
 	if err != nil {
-		return GroupInviteDTO{}, v2Err(err)
+		return GroupInviteDTO{}, inviteErr(err)
 	}
 	return b.inviteDTO(i, true, b.names()), nil
 }
@@ -304,15 +306,69 @@ func (b *v2MsgBackend) GroupInviteRevoke(groupID, nonce string) error {
 	return v2Err(b.app.GroupInviteRevoke(ctx, groupID, nonce))
 }
 
-// GetGroupInvite is the quick link: an invitation of the default role that lets people in for a week.
+// GetGroupInvite is the quick link of a group: a week, the default role, no limit. Reading it makes
+// nothing while one is in place: the invitation this node made is found in the group's log and shown
+// again, and a new one appears only when there is none or when less than a day of it is left. The
+// quick invitation of v1 (pkg/api/node/group_requests.go, quickInvite) is the same idea: one kept
+// invitation instead of one per read. The note "quick" is all that tells it apart, so no field and
+// no event of the wire changes.
 func (b *v2MsgBackend) GetGroupInvite(groupID string) (string, error) {
+	l := quickLock(groupID)
+	l.Lock()
+	defer l.Unlock()
+	list, err := b.app.GroupInvites(groupID)
+	if err != nil {
+		return "", inviteErr(err)
+	}
+	now := time.Now().Unix()
+	for _, i := range list {
+		if i.Label == quickInviteLabel && i.Link != "" && i.Exp-now >= int64(quickInviteRenew/time.Second) {
+			return i.Link, nil
+		}
+	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	i, err := b.app.GroupInviteCreate(ctx, groupID, app.InviteSpec{TTL: 7 * 24 * time.Hour})
+	i, err := b.app.GroupInviteCreate(ctx, groupID, app.InviteSpec{TTL: quickInviteTTL, Label: quickInviteLabel})
 	if err != nil {
-		return "", v2Err(err)
+		return "", inviteErr(err)
 	}
 	return i.Link, nil
+}
+
+const (
+	// quickInviteLabel marks the invitation shown as the quick link of a group.
+	quickInviteLabel = "quick"
+	// quickInviteTTL is how long the quick link lets people in: the week of v1.
+	quickInviteTTL = 7 * 24 * time.Hour
+	// quickInviteRenew: with less than this left, the quick link gives way to the next one.
+	quickInviteRenew = 24 * time.Hour
+)
+
+var (
+	// quickMu guards the locks below: one lock per group, so two reads of another group never wait.
+	quickMu    sync.Mutex
+	quickLocks = map[string]*sync.Mutex{}
+)
+
+// quickLock is the one lock of a group's quick link: two readers cannot make two invitations.
+func quickLock(group string) *sync.Mutex {
+	quickMu.Lock()
+	defer quickMu.Unlock()
+	l := quickLocks[group]
+	if l == nil {
+		l = &sync.Mutex{}
+		quickLocks[group] = l
+	}
+	return l
+}
+
+// inviteErr names the ceiling of the active invitations in the words the panel shows; the rest of
+// the app's refusals keep their usual text.
+func inviteErr(err error) error {
+	if errors.Is(err, app.ErrTooManyInvites) {
+		return &v2UserError{msg: "В группе уже 20 действующих приглашений: отзовите лишние"}
+	}
+	return v2Err(err)
 }
 
 // AddGroupMember invites a contact: a personal invitation in their chat. They are a member once they
@@ -345,7 +401,7 @@ func (b *v2MsgBackend) GroupInviteContacts(groupID string, peerIDs []string, rol
 	ctx, cancel := v2Ctx()
 	defer cancel()
 	n, err := b.app.GroupInviteContacts(ctx, groupID, peerIDs, role)
-	return n, v2Err(err)
+	return n, inviteErr(err)
 }
 
 func (b *v2MsgBackend) InspectGroupInvite(text string) (GroupInvitePreview, error) {
