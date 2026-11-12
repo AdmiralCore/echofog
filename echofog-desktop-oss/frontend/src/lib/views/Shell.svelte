@@ -13,7 +13,7 @@
   import { view, focus } from '../stores/nav.js';
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
-  import { slide } from 'svelte/transition';
+  import { fly, slide } from 'svelte/transition';
   import { netStatus } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
   import { displayName } from '../contact.js';
@@ -385,7 +385,7 @@
   }
   @keyframes live { 50% { opacity: 0.4; } }
 
-  nav:not(.rail):not(.bottom) { width: 208px; }
+  nav:not(.rail):not(.bottom) { width: 224px; }
   .spaces-slot { margin-top: 4px; min-height: 0; flex: 0 1 auto; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
   .spaces-slot::-webkit-scrollbar { display: none; }
   .foot { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -399,7 +399,7 @@
   .swap .moon { opacity: 0; }
   .swap.dark .sun { opacity: 0; }
   .swap.dark .moon { opacity: 1; }
-  .me { height: 48px; padding: 0 4px; gap: 10px; }
+  .me { height: 48px; padding: 0 4px; gap: 10px; min-width: 0; max-width: 100%; box-sizing: border-box; }
   nav.rail .me { padding: 0 3px; }
   .av { position: relative; flex: none; }
   .presence { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--faint); border: 2px solid var(--surface-1); }
@@ -441,7 +441,9 @@
   .content { flex: 1; min-height: 0; position: relative; }
   .fill { position: absolute; inset: 0; }
   .fill[hidden] { display: none; }
-  .enter { animation: view-in var(--dur-slow) var(--ease) both; }
-  @keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
+  /* only a small move in: an animation that cannot run (a hidden or throttled window) must not leave the screen at opacity 0 */
+  .enter { animation: view-in var(--dur-slow) var(--ease); }
+  @keyframes view-in { from { transform: translateY(4px); } to { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .enter { animation: none; } }
   .anon { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); color: var(--ok-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

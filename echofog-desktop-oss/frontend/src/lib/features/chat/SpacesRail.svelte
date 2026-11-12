@@ -89,7 +89,7 @@
 
 <div class="spaces" class:wide role="navigation" aria-label={$t('spaces.title')}>
   <Tooltip text={wide ? '' : $t('spaces.personal') + ' · Ctrl+1'} placement="right">
-    <button class="sp personal" class:on={inPersonal} aria-current={inPersonal ? 'page' : undefined} aria-label={$t('spaces.personal')} on:click={goPersonal}>
+    <button class="sp personal" class:on={inPersonal} title={wide ? $t('spaces.personal') + ' · Ctrl+1' : undefined} aria-current={inPersonal ? 'page' : undefined} aria-label={$t('spaces.personal')} on:click={goPersonal}>
       <span class="av home"><Icon name="message" size={18} />{#if personalUnread}<span class="cnt">{personalUnread > 99 ? '99+' : personalUnread}</span>{/if}{#if personalCall}<span class="call" title={$t('shell.inCall')}></span>{/if}</span>
       {#if wide}<span class="nm">{$t('spaces.personal')}</span><kbd class="small faint">Ctrl+1</kbd>{/if}
     </button>
@@ -99,7 +99,7 @@
     {@const here = inSpace && c.id === $activeId && $view === 'chats'}
     <Tooltip text={wide ? '' : i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name} placement="right">
       <!-- svelte-ignore a11y-no-static-element-interactions -->
-      <button class="sp" class:on={here} class:over={over === c.id} draggable="true" aria-current={here ? 'page' : undefined} aria-label={c.name}
+      <button class="sp" class:on={here} class:over={over === c.id} draggable="true" title={wide ? (i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name) : undefined} aria-current={here ? 'page' : undefined} aria-label={c.name}
         on:click={() => goSpace(c)} on:dragstart={(e) => dragStart(e, c)} on:dragover={(e) => dragOver(e, c)} on:dragleave={() => (over = '')}
         on:drop={(e) => drop(e, c)} on:dragend={() => (dragged = over = '')}>
         <span class="av">
@@ -112,7 +112,7 @@
     </Tooltip>
   {/each}
   <Tooltip text={wide ? '' : $t('spaces.add')} placement="right">
-    <button class="sp add" bind:this={plusBtn} class:on={menu} aria-haspopup="menu" aria-expanded={menu} aria-label={$t('spaces.add')} on:click={() => (menu = !menu)}>
+    <button class="sp add" title={wide ? $t('spaces.add') : undefined} bind:this={plusBtn} class:on={menu} aria-haspopup="menu" aria-expanded={menu} aria-label={$t('spaces.add')} on:click={() => (menu = !menu)}>
       <span class="av plus"><Icon name="plus" size={18} /></span>
       {#if wide}<span class="nm">{$t('spaces.add')}</span>{/if}
     </button>
@@ -137,13 +137,16 @@
     border-radius: var(--r-md); color: var(--muted); font-weight: var(--fw-medium); font-size: var(--fs-md); text-align: left;
   }
   .spaces:not(.wide) .sp { width: 40px; height: 40px; justify-content: center; }
-  .spaces.wide .sp { height: 40px; padding: 0 2px; }
+  .spaces.wide .sp { height: 40px; padding: 0 2px 0 1px; width: 100%; min-width: 0; overflow: hidden; }
+  /* the key hint is a hover aid: it takes room from the name only while the row is pointed at */
+  .sp kbd { flex: none; display: none; margin-right: 6px; color: var(--faint); font-family: inherit; }
+  .sp:hover kbd, .sp:focus-visible kbd { display: inline; }
   .sp:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
   .sp.on, .sp.on:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
   .sp.on::before { content: ''; position: absolute; left: -8px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
   .sp.over { outline: 2px dashed var(--accent); outline-offset: 1px; }
   .av { position: relative; flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
-  .av.home, .av.plus { border-radius: 50%; background: var(--surface-2); color: var(--accent-fg); }
+  .av.home, .av.plus { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); color: var(--accent-fg); box-sizing: border-box; }
   .sp.on .av.home { background: var(--accent-soft); }
   .sp:hover .av.plus { background: var(--accent); color: var(--accent-ink); }
   .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

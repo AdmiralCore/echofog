@@ -37,6 +37,6 @@
   .strip span { width: 3px; height: 32px; border-radius: 3px; background: var(--border-strong); }
   .strip:hover span { background: var(--accent); }
   .host.hidden .body { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow-lg); animation: ph-in var(--dur-slow) var(--ease); }
-  @keyframes ph-in { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes ph-in { from { transform: translateX(-24px); } to { transform: none; } }
   @media (prefers-reduced-motion: reduce) { .host.hidden .body { animation: none; } }
 </style>

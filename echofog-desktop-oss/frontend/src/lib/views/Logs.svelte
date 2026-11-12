@@ -170,7 +170,7 @@
 
 <style>
   .logs { display: flex; flex-direction: column; height: 100%; gap: var(--sp-3); padding: var(--sp-6) var(--sp-6) var(--sp-4); }
-  .logs.embedded { padding: var(--sp-4); border-radius: var(--r-xl); background: var(--surface-1); border: 1px solid var(--border); height: max(480px, calc(100vh - 220px)); }
+  .logs.embedded { padding: var(--sp-4); border-radius: var(--r-xl); background: var(--surface-1); border: 1px solid var(--border); height: max(520px, calc(100vh - 150px)); }
   .embedded h1 { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .head { display: flex; align-items: flex-end; gap: var(--sp-3); }
   .bar { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
