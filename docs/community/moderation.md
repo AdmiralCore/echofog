@@ -6,8 +6,10 @@ EchoFog keeps no server copy of a community: a space lives in a signed log that 
 holds. So there is nothing on our side to read, scan or delete. This document says what we do
 about illegal and unwanted content anyway, what we only appear to do, and where the limits are.
 It is a policy for our official build and for the surfaces we publish — the catalog, invitation
-pages, bootstrap and recommended lists, and our advertising. It is not a description of a
-mechanism inside the network, and it is not a promise that a community is safe.
+pages, our own collections of communities and invitations (bootstrap and recommended lists), and
+our advertising. "Bootstrap" here never means the network's bootstrap nodes: it is a collection of
+communities and invitations that we publish. It is not a description of a mechanism inside the
+network, and it is not a promise that a community is safe.
 
 The policy has two layers, because they answer different questions. **Illegal content** is about
 our surfaces and our legal duties, and it is not something a setting can switch off.
@@ -39,7 +41,8 @@ one where a wrong answer ends the project, and it is the one we can see least of
 or calls, and we do not pretend to. What we can do is stop pointing people at a community we have
 reason to believe is used for illegal content:
 
-- remove the community from our catalog and from any recommended or bootstrap list we publish;
+- remove the community from our catalog and from any recommended or bootstrap list of communities
+  and invitations that we publish;
 - unpublish the invitation page we host for it;
 - stop any advertising or promotion of it that we control;
 - revoke the invitation links we issued or distributed ourselves;
@@ -62,7 +65,9 @@ the reporter to be a member and does not need a real name: it needs a key (see
 - no hash matching of our own: hash databases run by organisations such as NCMEC, and services
   such as PhotoDNA, are licensed to recognised organisations, not to us, and we will not build or
   buy a copy;
-- no silent reporting of a user to anyone, and no automatic upload of a chat, a file or a key.
+- no automatic upload of a chat, a file or a key. By default we do not tell anyone who a reporter
+  or an author is; we disclose a person's identity only where the law requires it, including a
+  duty to report CSAM where such a duty exists, and the final list of exceptions is for the lawyer.
 
 Where a lawful request from a competent authority exists, we answer it through the lawyer and to
 the extent the law requires. We do not run our own investigation. We do not have the content, so
@@ -126,7 +131,9 @@ place will be attacked. The design assumes it.
 A report is signed with the reporter's key. No real name is required and no account is created:
 the key is the handle used for limits, for deduplication and for an appeal. An unsigned message
 can be read as a signal, but it cannot on its own cause an action. We keep the report, the link
-and our decision; we do not keep the material, and we ask reporters not to send it.
+and our decision for as long as the lawyer decides the law allows; until that is settled we keep
+the minimum needed to handle the report and say so in the transparency report. We do not keep the
+material, and we ask reporters not to send it.
 
 ### Limits
 
@@ -141,7 +148,9 @@ Initial values, changeable by policy rather than by code:
 | Automatic action from volume alone | none |
 
 Volume triggers review, never an automatic delisting. Duplicates are folded; a campaign of new
-keys is visible as a pattern, not as ten separate truths.
+keys is visible as a pattern, not as ten separate truths. "Distinct reporters" means distinct
+keys, and keys cost nothing: ten fresh keys are ten keys, not ten people. There is no automatic
+action from volume, and Sybil resistance rests on manual review by a person.
 
 ### Deadlines and who decides
 
@@ -152,7 +161,7 @@ keys is visible as a pattern, not as ten separate truths.
 | Decide on credible imminent harm or CSAM | same day, best effort |
 | Decide an appeal | 10 business days |
 | Relisting review | 10 business days |
-| An undecided report expires | 180 days |
+| An undecided report expires | the retention period the lawyer sets; the minimum until then ([section 5](#5-open-questions)) |
 
 A **complaints operator** owns the queue. A decision to delist for illegal content needs two
 people: the operator and a second reviewer. During the pilot the operator is the project lead and
@@ -192,11 +201,12 @@ lawyer-client relationship and does not replace the police.
 ### Forks
 
 This policy covers the official build signed with our release keys, our catalog, the invitation
-pages we host, our bootstrap and recommended lists, and our advertising. A fork that changes the
-code or publishes its own catalog has its own rules; its authors answer for it. We cannot delist a
-community from a fork, revoke an invitation we did not issue, or make a fork's client honour our
-lists. A fork may reuse our lists — they are signed and checkable — but it is not obliged to. A
-fork that presents itself as official is a matter of release keys and naming, not of moderation.
+pages we host, our collections of communities and invitations (bootstrap and recommended lists),
+and our advertising. A fork that changes the code or publishes its own catalog has its own rules;
+its authors answer for it. We cannot delist a community from a fork, revoke an invitation we did not
+issue, or make a fork's client honour our lists. A fork may reuse our lists — they are signed and
+checkable — but it is not obliged to. A fork that presents itself as official is a matter of
+release keys and naming, not of moderation.
 
 ### Threats
 
@@ -205,7 +215,7 @@ fork that presents itself as official is a matter of release keys and naming, no
 | False reports (poisoning) | Innocent communities are delisted to make the base useless | Signed reports, one open report per pair, review before action, appeal, expiry, reversibility, published counts |
 | Takedown of a competitor | A campaign of fresh keys targets one community | Proof of control for an appeal, pattern detection, no automatic action, second reviewer, transparency |
 | Pressure on us | Demands to delist broadly, to add categories, or to name reporters | Written narrow scope, legal review, published counts, a named operator; we do not promise to resist a lawful order |
-| Flooding the queue | Real reports wait behind noise | Per-key limits, deduplication, priority by category, a queue budget, unsigned claims not actionable |
+| Flooding the queue | Real reports wait behind noise | Per-key limits, deduplication, priority by category, unsigned claims not actionable; the queue budget is an open question ([section 5](#5-open-questions)) |
 | Exposure of a reporter | Retaliation against someone who reported | No real names, key only, key not shown to the owner, minimal retention, an explicit warning that we see the key |
 | Overclaiming | People read "delisted" as "proven illegal" or "safe" | Wording that names the surface and the action, no "verified" badges, an explanation in the catalog |
 | A captured list | A list hides legitimate communities or promotes spam | Lists are signed and attributed, several can be used, the effect is local, dropping one is easy |
@@ -232,8 +242,12 @@ Hidden channels are not possible yet, because all members hold the group's keys.
 
 ### In our catalog and on our pages
 
-- delist a community, unpublish its invitation page, remove it from recommended and bootstrap
-  lists, and stop promoting it;
+A public catalog may not be part of the pilot at all ([section 5](#5-open-questions)). Until it
+exists, the pilot runs on the product tools above alone, and the actions below apply only where the
+surface itself exists.
+
+- delist a community, unpublish its invitation page, remove it from our recommended and bootstrap
+  lists of communities and invitations, and stop promoting it;
 - revoke an invitation link that we issued or distributed;
 - keep a "not listed" mark so relisting goes through review.
 
@@ -255,8 +269,10 @@ Each of these needs its own task and a security review before it ships:
 
 - **Lawyer.** Which law applies to the catalog operator; what duties follow for CSAM, for
   notice-and-takedown and for age-restricted content; what may be kept and for how long; how to
-  answer a lawful request without holding content. Until this is answered, the illegal layer is
-  limited to our own surfaces and manual review.
+  answer a lawful request without holding content; which duty, if any, to report CSAM overrides
+  our default of not disclosing a person. Until this is answered, the illegal layer is limited to
+  our own surfaces and manual review, reports are kept for the minimum needed, and the retention
+  period is stated in the transparency report.
 - **Age verification.** Which method counts as a check, what it stores, who is the controller,
   and what a fork does without it. 18+ stays outside the pilot and outside the catalog until this
   is settled.
@@ -269,6 +285,9 @@ Each of these needs its own task and a security review before it ships:
 - **SLA.** Business-days targets above are a proposal. Whether there is an urgent channel, who
   watches it, and how often a transparency report is published are decisions for the owner and the
   lawyer.
+- **Queue budget.** How many open reports may be in review at once, and what happens when that
+  number is reached: a longer wait, a triage order, or another operator. The limits above bound one
+  reporter, not the queue.
 - **Catalog in the pilot.** Whether a public catalog exists at all during the pilot, and if so,
   what a community must show to be listed. The pilot is 3–5 communities; a catalog may be later
   than the pilot.
