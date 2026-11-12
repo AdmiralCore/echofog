@@ -7,23 +7,29 @@ import { parseContactInput, parseRelayLink } from './contact.js';
 //   echofog://relay/host:port/id  a node by its address (a relay, an exit, a node to enter through)
 //   host:port/<peer id>          the same without the prefix
 //   fogcontact1:… or a 64-hex key  a person to add as a contact
-//   fogroup1:… / fogroup2:…      an invitation to a group
-
-// The https form of a link (see site/join): messengers make it tappable, and the EchoFog link
-// rides after "#", which never reaches the page's server. Contacts and group invitations have one
-// too: echofog://contact/… and echofog://group/… stand for fogcontact1:… and fogroup2:…, so the
-// page (and the OS, which hands echofog:// links to the app) can open them.
+//   echofog-group:2:…            an invitation to a group (the core's own form)
+//   fogroup1:… / fogroup2:…      an invitation to a group of v1 (still understood)
+//
+// One group invitation comes in several shapes: the core's echofog-group:2:…, the short
+// echofog://group/… and the https page …/join/#group/… (also written …/#g/…). All of them are the
+// same link, and the app hands people the https one: messengers make it tappable.
 export const WEB_LINK_BASE = 'https://admiralcore.github.io/echofog/join/#';
 
 /** The longest link the app takes (a v2 card link with its secret fits); the core has the same limit. */
 export const MAX_LINK = 16 * 1024;
 
+/** The longest group invitation: the core refuses a longer one (maxInviteLink). */
+export const MAX_GROUP_LINK = 4 * 1024;
+
+/** The core's own form of a group invitation. */
+export const GROUP_LINK = 'echofog-group:2:';
+
 // an EchoFog link somewhere in a text (a messenger adds words around it, or a dot after it)
-const FIND = /(https:\/\/[^\s#]+#\S+|echofog:\/\/\S+|fogcontact1:\S+|fogroup[12]:\S+)/i;
+const FIND = /(https:\/\/[^\s#]+#\S+|echofog-group:\S+|echofog:\/\/\S+|fogcontact1:\S+|fogroup[12]:\S+)/i;
 
 // A terminal wraps a long line, so a link copied from it carries the breaks inside: the text then
 // begins with the whole link, which is joined back before it is looked for.
-const JOIN_START = /^(?:echofog:\/\/join\/?\?|https:\/\/[^\s#]+\/join\/#join\/?\?)/i;
+const JOIN_START = /^(?:echofog:\/\/join\/?\?|echofog-group:2:|https:\/\/[^\s#]+\/(?:join\/#join\/?\?|join\/#group\/|#g\/))/i;
 const WHITESPACE = /[ \t\r\n]+/g;
 
 function joinWrapped(text) {
@@ -33,11 +39,36 @@ function joinWrapped(text) {
   return text.replace(WHITESPACE, '');
 }
 
+/** Whether the data of a group invitation is whole: base64url of the signed invitation JSON. */
+function groupDataOK(data) {
+  if (typeof data !== 'string' || data.length < 8 || !/^[A-Za-z0-9_-]+$/.test(data)) return false;
+  if (typeof atob !== 'function') return true; // the shape is all this build can check
+  let json;
+  try {
+    const b64 = data.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 ? '='.repeat(4 - (b64.length % 4)) : '';
+    json = atob(b64 + pad);
+  } catch (_) {
+    return false;
+  }
+  try {
+    const p = JSON.parse(json);
+    return !!p && typeof p === 'object' && !Array.isArray(p) && !!p.g;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** The app's own form of a group invitation from its data. */
+const groupLink = (data) => GROUP_LINK + data;
+
 /**
  * The EchoFog link a text holds, in the app's own form: echofog://join… and echofog://relay/…,
- * fogcontact1:… for a contact, fogroup1:/fogroup2:… for a group. It takes the https form from any
- * page (a fork has its own), a link that was percent-encoded on the way, a link with words
- * around it, and the line breaks a terminal put into a pasted link. Other text comes back as it is.
+ * fogcontact1:… for a contact, echofog-group:2:… for a group (the v1 fogroup1:/fogroup2:… stay as
+ * they are). A group invitation comes as echofog://group/… and as the https page …/join/#group/…
+ * (also …/#g/…): both are turned into echofog-group:2:…. It takes the https form from any page (a
+ * fork has its own), a link that was percent-encoded on the way, a link with words around it, and
+ * the line breaks a terminal put into a pasted link. Other text comes back as it is.
  */
 export function fromWebLink(text) {
   const raw = joinWrapped((text || '').trim());
@@ -47,25 +78,26 @@ export function fromWebLink(text) {
   const web = /^https:\/\/[^#\s]+#(.+)$/i.exec(t);
   if (web) {
     let frag = web[1];
-    if (/^(echofog|fogroup[12]|fogcontact1)%3A/i.test(frag)) {
+    if (/^(echofog|echofog-group|fogroup[12]|fogcontact1)%3A/i.test(frag)) {
       try { frag = decodeURIComponent(frag); } catch (_) { /* as it is */ }
     }
-    if (/^(echofog:\/\/|fogroup[12]:|fogcontact1:)/i.test(frag)) t = frag;
-    else if (/^(join\/?\?|relay\/|group\/|contact\/)/i.test(frag)) t = 'echofog://' + frag;
+    if (/^(echofog:\/\/|echofog-group:2:|fogroup[12]:|fogcontact1:)/i.test(frag)) t = frag;
+    else if (/^(group|g)\//i.test(frag)) t = groupLink(frag.replace(/^(group|g)\//i, ''));
+    else if (/^(join\/?\?|relay\/|contact\/)/i.test(frag)) t = 'echofog://' + frag;
     else return text;
   }
   // a browser or the OS may hand the app echofog://join/?… (a "/" before the "?"): the same link
   t = t.replace(/^(echofog:\/\/join)\/\?/i, '$1?');
-  const app = /^echofog:\/\/(group|contact)\/([A-Za-z0-9_-]+)\/?$/i.exec(t);
-  if (app) return (app[1].toLowerCase() === 'group' ? 'fogroup2:' : 'fogcontact1:') + app[2];
+  const app = /^echofog:\/\/(group|g|contact)\/([A-Za-z0-9_-]+)\/?$/i.exec(t);
+  if (app) return (app[1].toLowerCase() === 'contact' ? 'fogcontact1:' : GROUP_LINK) + app[2];
   return t;
 }
 
 /** The https form of a link to hand people (a page that opens the app): '' for other text. */
 export function webLinkOf(link) {
-  const t = (link || '').trim();
+  const t = fromWebLink((link || '').trim()).trim();
   let m;
-  if ((m = /^fogroup2:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'group/' + m[1];
+  if ((m = /^echofog-group:2:([A-Za-z0-9_-]+)$/.exec(t)) || (m = /^fogroup2:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'group/' + m[1];
   if ((m = /^fogcontact1:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'contact/' + m[1];
   if ((m = /^echofog:\/\/(.+)$/i.exec(t))) return WEB_LINK_BASE + m[1];
   return '';
@@ -76,6 +108,8 @@ export function classifyLink(text) {
   text = fromWebLink((text || '').trim()).trim();
   if (!text || text.length > MAX_LINK) return null;
   if (/^echofog:\/\/join\?/i.test(text)) return { kind: 'join', text };
+  const group = /^echofog-group:2:(.*)$/i.exec(text);
+  if (group) return groupDataOK(group[1]) && text.length <= MAX_GROUP_LINK ? { kind: 'group', text } : null;
   if (/^fogroup[12]:/i.test(text)) return { kind: 'group', text };
   const node = parseRelayLink(text);
   if (node) return { kind: 'node', text, peerId: node.peerId, addr: node.addr };
@@ -87,10 +121,34 @@ export function classifyLink(text) {
 /** Whether the text looks like a link worth offering to open (not a bare key typed in a chat). */
 export const looksLikeLink = (text) => {
   const t = (text || '').trim();
-  if (t.length >= 64 * 1024) return false;
+  if (!t || t.length >= 64 * 1024) return false;
+  if (classifyLink(t)) return true;
+  // a damaged or too long group link still opens the dialog, whose text says what is wrong with it
   const l = fromWebLink(t).trim();
-  return l.length <= MAX_LINK && /^(echofog:\/\/|fogcontact1:|fogroup[12]:)/i.test(l);
+  if (l.length < 64 * 1024 && /^(echofog-group:2:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i.test(l)) return true;
+  return /^https:\/\/[^\s#]+\/(?:join\/#group\/|#g\/)/i.test(t);
 };
+
+/**
+ * What is wrong with a text that is not a link: '' when it is one (or empty), else
+ * 'damaged' (an EchoFog link with characters missing), 'long' (above the limit), 'foreign' (a link
+ * of another app) or 'unknown' (not a link at all).
+ */
+export function linkProblem(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  if (classifyLink(raw)) return '';
+  const l = fromWebLink(raw).trim();
+  if (/^(echofog-group:2:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i.test(l)
+      || /^https:\/\/[^\s#]+\/(?:join\/#group\/|#g\/)/i.test(raw)) {
+    return l.length > MAX_GROUP_LINK || raw.length > MAX_GROUP_LINK ? 'long' : 'damaged';
+  }
+  if (l.length > MAX_LINK) return 'long';
+  if (/^(echofog:|fogcontact1:|fogroup[12]:)/i.test(l)) return 'damaged';
+  if (/^https:\/\/[^\s#]+\/join\//i.test(raw)) return 'damaged'; // the join page with a bad fragment
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || /^https?:\/\//i.test(raw)) return 'foreign';
+  return 'unknown';
+}
 
 /** The open-link dialog: null when closed, else { text } (the text may be empty). */
 export const openLink = writable(null);
@@ -98,15 +156,15 @@ export const openLink = writable(null);
 // file: a group file (.fogzip) to open, already chosen (one received in a chat)
 export const openLinkDialog = (text = '', file = '') => openLink.set({ text, file });
 
-/** The first group invitation in a message's text, in the app's own form (fogroup2:…); '' none. */
+/** The first group invitation in a message's text, in the app's own form (echofog-group:2:…); '' none. */
 export function findGroupLink(text) {
   const s = String(text || '');
-  if (!/fogroup|group\/|group%2F/i.test(s)) return '';
+  if (!/echofog-group|fogroup|group\/|group%2F|#g\//i.test(s)) return '';
   for (const w of s.split(/\s+/)) {
     const m = FIND.exec(w);
     if (!m) continue;
     const t = fromWebLink(m[1].replace(/[.,;:!?)\]»"']+$/, ''));
-    if (/^fogroup[12]:/i.test(t)) return t;
+    if (/^(echofog-group:2:|fogroup[12]:)/i.test(t)) return t;
   }
   return '';
 }

@@ -21,9 +21,10 @@ func OpenSnapshotForTest(raw []byte, password string) (*SnapshotDoc, error) {
 	return openSnapshot(raw, password)
 }
 
-// SealSnapshotForTest seals a snapshot.
+// SealSnapshotForTest seals a snapshot with a password (a test without one builds its own group key
+// through the app: GroupSnapshotExport).
 func SealSnapshotForTest(d *SnapshotDoc, password string) ([]byte, error) {
-	return sealSnapshot(d, password)
+	return sealSnapshot(d, password, nil)
 }
 
 // UnwebInviteForTest turns the web form of an invitation back into the app's.

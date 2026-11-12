@@ -5,7 +5,7 @@
   import { tick } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { App, errText } from '../api.js';
-  import { openLink, classifyLink } from '../links.js';
+  import { openLink, classifyLink, linkProblem } from '../links.js';
   import { addContact, joinGroup, loadChats, openChat } from '../stores/chats.js';
   import { view } from '../stores/nav.js';
   import { t } from '../i18n/index.js';
@@ -33,6 +33,7 @@
   const close = () => openLink.set(null);
 
   $: link = classifyLink(text);
+  $: problem = linkProblem(text); // 'damaged', 'long', 'foreign' or 'unknown': the dialog says which
   $: readInvite(link && link.kind === 'join' ? link.text : '');
   async function readInvite(s) {
     invite = null;
@@ -82,7 +83,7 @@
   const addRelay = () => act('relay', () => App.AddRelay(link.text), () => (done = $t('links.relayAdded')));
   const addBootstrap = () => act('boot', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')));
   const addPerson = () => act('contact', () => addContact(link.key, name.trim()), () => { view.set('chats'); close(); });
-  const joinTheGroup = () => act('group', () => joinGroup(text.trim()), () => { view.set('chats'); close(); });
+  const joinTheGroup = () => act('group', () => joinGroup(link.text), () => { view.set('chats'); close(); });
 
   // a group's file (.fogzip): its invitation and history, sealed with a password told apart
   let file = '';
@@ -124,7 +125,7 @@
       <textarea bind:this={input} bind:value={text} rows="3" spellcheck="false" placeholder={$t('links.placeholder')} on:input={() => { error = ''; done = ''; }} />
 
       {#if text.trim() && !link}
-        <p class="small error">{$t('links.unknown')}</p>
+        <p class="small error">{$t(problem === 'damaged' ? 'links.damaged' : problem === 'long' ? 'links.tooLong' : problem === 'foreign' ? 'links.foreign' : 'links.unknown')}</p>
       {:else if link}
         <div class="what">
           {#if link.kind === 'join' && !invite && !error}
@@ -168,8 +169,8 @@
       <div class="file-row">
         {#if file}
           <span class="small grow mono clip" title={file}><Icon name="file" size={13} /> {fileName(file)}</span>
-          <input type="password" bind:value={filePass} placeholder={$t('links.filePass')} on:keydown={(e) => e.key === 'Enter' && filePass && openFile()} />
-          <button class="primary" disabled={!!busy || !filePass} on:click={openFile}>{#if busy === 'file'}<span class="spinner light"></span>{/if}{$t('links.fileOpen')}</button>
+          <input type="password" bind:value={filePass} placeholder={$t('links.filePass')} on:keydown={(e) => e.key === 'Enter' && openFile()} />
+          <button class="primary" disabled={!!busy} on:click={openFile}>{#if busy === 'file'}<span class="spinner light"></span>{/if}{$t('links.fileOpen')}</button>
         {:else}
           <button class="ghost small with-icon" on:click={pickFile}><Icon name="folder" size={14} /> {$t('links.filePick')}</button>
         {/if}

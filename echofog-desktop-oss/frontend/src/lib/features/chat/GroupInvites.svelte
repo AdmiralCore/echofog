@@ -1,6 +1,6 @@
 <script>
   import { App, errText, copy } from '../../api.js';
-  import { webLinkOf } from '../../links.js';
+  import { fromWebLink, webLinkOf } from '../../links.js';
   import { t, intlLocale } from '../../i18n/index.js';
   import { ask } from '../../stores/dialog.js';
   import { membersVersion, chats } from '../../stores/chats.js';
@@ -30,14 +30,16 @@
   let copied = '';
   let making = null; // { label, hours, uses, role }
   let busy = false;
-  let cleaning = null; // { total, done }: duplicates going away in the background
+  let cleaning = null; // { total, done }: invitations going away in the background
   let dupsDone = 0;
+  let doneKey = 'chats.inv.dupsDone'; // what was just revoked: duplicates or all of mine
   let inviting = null; // { q, picked: Set, role, sent, busy }
   let saving = null; // { pass, again }
   let ensuring = false;
   let loadedFor = '';
   let timer = 0;
   let askQuick = false;
+  let showHistory = false; // finished invitations are hidden in the list, never revoked for that
 
   // A change of the members is a hint to read the list again, nothing more: it never asks for an
   // invitation. The debounce keeps a burst of log events down to one read, so an invitation that
@@ -55,6 +57,7 @@
     saving = null;
     cleaning = null;
     dupsDone = 0;
+    showHistory = false;
     scheduleRefresh(true); // the first opening without a quick link asks for one
   }
 
@@ -132,12 +135,11 @@
   $: atCap = activeMine >= MAX_ACTIVE;
   $: capText = $t('chats.inv.full', { n: MAX_ACTIVE });
 
-  // the log takes one event per revocation, so fifty duplicates go one after another in the
-  // background: the screen stays alive, and the list is read once when they are gone
-  async function cleanDuplicates() {
-    const ids = duplicates(list);
+  // the log takes one event per revocation, so they go one after another in the background: the
+  // screen stays alive, and the list is read once when they are gone
+  async function revokeMany(ids, renewQuick, done = 'chats.inv.dupsDone') {
     if (!ids.length) return;
-    if (!(await ask({ message: $t('chats.inv.dupsAsk', { n: ids.length }), confirm: $t('chats.inv.dups', { n: ids.length }), danger: true }))) return;
+    doneKey = done;
     cleaning = { total: ids.length, done: 0 };
     for (const n of ids) {
       try {
@@ -148,14 +150,44 @@
       cleaning = { ...cleaning, done: cleaning.done + 1 };
       await new Promise((r) => setTimeout(r, 0)); // let the screen breathe between two events
     }
-    const done = cleaning.total;
+    const total = cleaning.total;
     cleaning = null;
     await refreshList();
-    if (!quick && conv.can.invite && !atCap) await ensureQuick();
-    dupsDone = done;
+    if (renewQuick && !quick && conv.can.invite && !atCap) await ensureQuick();
+    dupsDone = total;
     setTimeout(() => (dupsDone = 0), 3000);
   }
-  $: quickWeb = webLinkOf(quick);
+  async function cleanDuplicates() {
+    const ids = duplicates(list);
+    if (!ids.length) return;
+    if (!(await ask({ message: $t('chats.inv.dupsAsk', { n: ids.length }), confirm: $t('chats.inv.dups', { n: ids.length }), danger: true }))) return;
+    await revokeMany(ids, true);
+  }
+
+  // "Отозвать все мои": the same one-by-one path (the log has one event per revocation); asking
+  // for a new quick link here would undo what the person just asked for, so it is not asked.
+  function mineActive(items) {
+    return (items || []).filter((i) => i.mine && i.state === 'active').map((i) => i.n);
+  }
+  async function revokeAllMine() {
+    const ids = mineActive(list);
+    if (!ids.length) return;
+    if (!(await ask({ message: $t('chats.inv.revokeAllAsk', { n: ids.length }), confirm: $t('chats.inv.revokeAll', { n: ids.length }), danger: true }))) return;
+    await revokeMany(ids, false, 'chats.inv.revokeAllDone');
+  }
+
+  // the finished invitations stay in the list's memory; the panel hides them, it does not touch the log
+  function visibleInvites(items, history) {
+    return (items || []).filter((i) => history || i.state === 'active');
+  }
+  function showFinished(on) {
+    showHistory = !!on;
+  }
+  $: doneCount = (list || []).filter((i) => i.state !== 'active').length;
+  $: mineCount = mineActive(list).length;
+  $: visible = visibleInvites(list, showHistory);
+  $: quickApp = fromWebLink(quick);
+  $: quickWeb = webLinkOf(quickApp) || (/^https:\/\//i.test(quick) ? quick : '');
   $: givable = roles.filter((r) => r.canEdit && r.rank < 100);
   $: roleItems = [{ value: '', label: $t('chats.inv.defaultRole') }, ...givable.map((r) => ({ value: r.id, label: roleName(r.id), color: hexColor(r.color) || 'var(--faint)' }))];
   $: termItems = TERMS.map((h) => ({ value: h, label: termLabel(h) }));
@@ -203,7 +235,7 @@
       const inv = await App.GroupInviteCreate(conv.groupId, { label: making.label.trim(), hours: +making.hours, uses: +making.uses, role: making.role, approval: !!making.approval });
       making = null;
       await refreshList();
-      doCopy(inv.n, inv.webLink || inv.link);
+      doCopy(inv.n, webLinkOf(appLinkOf(inv)) || inv.webLink || inv.link);
     } catch (err) {
       error = errText(err);
     } finally {
@@ -241,6 +273,10 @@
     const r = roles.find((x) => x.id === id);
     return r?.title || (r && !r.builtin ? id : $t('chats.role.' + id));
   };
+  // the https form is what messengers make tappable; the app's own form is the fallback and the
+  // second button. The core's WebLink is used when it is there, the page's builder otherwise.
+  const appLinkOf = (inv) => fromWebLink(inv.link || '');
+  const webLinkOfInvite = (inv) => inv.webLink || webLinkOf(appLinkOf(inv));
 </script>
 
 {#if quick || list}
@@ -264,20 +300,34 @@
     {/if}
     {#if quick && !making}
       <div class="copybox">
-        <span class="mono grow clip">{quickWeb || quick}</span>
-        <button class="icon" title={$t('links.copyWeb')} on:click={() => doCopy('quick', quickWeb || quick)}><Icon name={copied === 'quick' ? 'check' : 'copy'} size={16} /></button>
+        <span class="mono grow clip">{quickWeb || quickApp || quick}</span>
+        <button class="icon" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy('quickWeb', quickWeb || quickApp || quick)}><Icon name={copied === 'quickWeb' ? 'check' : 'copy'} size={16} /></button>
+      </div>
+      <div class="row inv-copy">
+        <button class="link-btn small" on:click={() => doCopy('quickWeb', quickWeb || quickApp || quick)}>{copied === 'quickWeb' ? $t('chats.inv.copied') : $t('chats.inv.copyWeb')}</button>
+        <span class="faint">·</span>
+        <button class="link-btn small" on:click={() => doCopy('quickApp', quickApp || quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>
       </div>
       <p class="small faint">{$t(list ? 'chats.inv.quickHint' : 'chats.inviteHint')}</p>
-      {#if quickWeb}<button class="link-btn small" on:click={() => doCopy('quickApp', quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>{/if}
     {/if}
 
     {#if list && conv.can.invite && dups.length && !making && !cleaning}
       <button class="link-btn small" on:click={cleanDuplicates}>{$t('chats.inv.dups', { n: dups.length })}</button>
     {/if}
+    {#if list && doneCount && !making && !cleaning}
+      {#if showHistory}
+        <button class="link-btn small" on:click={() => showFinished(false)}>{$t('chats.inv.hideDone')}</button>
+      {:else}
+        <button class="link-btn small" on:click={() => showFinished(true)}>{$t('chats.inv.showHistory', { n: doneCount })}</button>
+      {/if}
+    {/if}
+    {#if list && conv.can.invite && mineCount && !making && !cleaning}
+      <button class="link-btn small" on:click={revokeAllMine}>{$t('chats.inv.revokeAll', { n: mineCount })}</button>
+    {/if}
     {#if cleaning}
       <p class="small faint">{$t('chats.inv.dupsRunning', { done: cleaning.done, n: cleaning.total })}</p>
     {/if}
-    {#if dupsDone}<p class="small ok">{$t('chats.inv.dupsDone', { n: dupsDone })}</p>{/if}
+    {#if dupsDone}<p class="small ok">{$t(doneKey, { n: dupsDone })}</p>{/if}
 
     {#if making}
       <form class="inv-make card" on:submit|preventDefault={create}>
@@ -309,11 +359,13 @@
         <form class="inv-make" on:submit|preventDefault={saveFile}>
           <span class="small faint">{$t('chats.file.hint')}</span>
           <input type="password" bind:value={saving.pass} placeholder={$t('chats.file.pass')} autocomplete="new-password" />
-          <input type="password" bind:value={saving.again} placeholder={$t('chats.file.again')} autocomplete="new-password" />
+          {#if saving.pass}
+            <input type="password" bind:value={saving.again} placeholder={$t('chats.file.again')} autocomplete="new-password" />
+          {/if}
           <div class="row inv-actions">
             <span class="grow"></span>
             <button type="button" class="ghost small" on:click={() => (saving = null)}>{$t('common.cancel')}</button>
-            <button type="submit" class="primary small" disabled={busy || (saving.pass || '').length < 8 || saving.pass !== saving.again}>{$t('chats.file.save')}</button>
+            <button type="submit" class="primary small" disabled={busy || saving.pass !== saving.again}>{$t('chats.file.save')}</button>
           </div>
         </form>
       {:else}
@@ -322,9 +374,9 @@
       {/if}
     {/if}
 
-    {#if list && list.length}
+    {#if list && visible.length}
       <div class="inv-list">
-        {#each list as inv (inv.n)}
+        {#each visible as inv (inv.n)}
           <div class="inv-row" class:off={inv.state !== 'active'}>
             <div class="grow inv-meta">
               <span class="nm">{labelOf(inv)}</span>
@@ -336,7 +388,8 @@
               </span>
             </div>
             {#if inv.state === 'active' && (inv.webLink || inv.link)}
-              <button class="icon tiny" title={$t('links.copyWeb')} aria-label={$t('links.copyWeb')} on:click={() => doCopy(inv.n, inv.webLink || inv.link)}><Icon name={copied === inv.n ? 'check' : 'copy'} size={14} /></button>
+              <button class="icon tiny" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy(inv.n + 'web', webLinkOfInvite(inv))}><Icon name={copied === inv.n + 'web' ? 'check' : 'copy'} size={14} /></button>
+              <button class="icon tiny" title={$t('chats.inv.copyApp')} aria-label={$t('chats.inv.copyApp')} on:click={() => doCopy(inv.n + 'app', appLinkOf(inv))}><Icon name={copied === inv.n + 'app' ? 'check' : 'copy'} size={14} /></button>
             {/if}
             {#if inv.canRevoke && inv.state === 'active'}
               <button class="icon tiny" title={$t('chats.revoke')} aria-label={$t('chats.revoke')} on:click={() => revoke(inv)}><Icon name="close" size={14} /></button>
@@ -388,6 +441,7 @@
 
 <style>
   .inv-head { align-items: center; gap: 6px; }
+  .inv-copy { gap: 6px; align-items: center; }
   .link-btn { background: none; border: 0; padding: 2px 0; color: var(--accent); cursor: pointer; text-align: left; }
   .inv-make { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .inv-make.card { gap: 8px; padding: 14px; border-radius: var(--r-xl); background: var(--surface-2); border: 1px solid var(--border); }
