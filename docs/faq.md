@@ -111,9 +111,11 @@ list: it connects through the links you open.
 
 ## What is a .fogzip file?
 
-A group saved to a file by one of its members: the invitation and the group's history, sealed with a
-password. Opening it shows the group at once, even with nobody online, and joins it as the link does.
-Every message in it is signed by its author, so the file cannot be altered on the way.
+A group saved to a file by one of its members: the invitation and the group's history. A password is
+optional: with one, the file is sealed with it (any password will do); without one, the file is
+sealed with the group's key, and anybody who has the file opens it. Opening it shows the group at
+once, even with nobody online, and joins it as the link does. Every message in it is signed by its
+author, so the file cannot be altered on the way.
 
 ## What does the app keep on my computer?
 
