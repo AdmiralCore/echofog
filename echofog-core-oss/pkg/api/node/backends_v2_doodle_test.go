@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
-	"github.com/echofog/echofog-core/internal/v2/chat/pb"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/stretchr/testify/require"
 )
 

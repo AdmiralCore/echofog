@@ -537,9 +537,9 @@ func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.M
 		if m, err = a.mentionsOf(ctx, req); err != nil {
 			return convlog.Message{}, err
 		}
-		raw, id, err = cv.Log().AppendMessageMentioning(c, ref.Channel, req.Text, m, reply, thread)
+		raw, id, err = cv.Log().AppendMessageMentioningMeta(c, ref.Channel, req.Text, m, req.Metadata, reply, thread)
 	} else {
-		raw, id, err = cv.Log().AppendMessageIn(c, ref.Channel, req.Text, 0, "", reply, thread)
+		raw, id, err = cv.Log().AppendMessageIn(c, ref.Channel, req.Text, 0, req.Metadata, reply, thread)
 	}
 	if err != nil {
 		return convlog.Message{}, err

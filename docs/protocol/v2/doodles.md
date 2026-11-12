@@ -95,7 +95,8 @@ an eraser never erases another layer.
 
 A stroke has one or more points. A point is `(t, x, y, pressure)`:
 
-- `t` — milliseconds, same base as the stroke's `t`, non-decreasing within the stroke;
+- `t` — milliseconds, same base as the stroke's `t`, non-decreasing within the stroke; the first
+  point's `t` equals the stroke's `t`;
 - `x`, `y` — grid coordinates, `0 .. 1023` and `0 .. 767`;
 - `pressure` — `0 .. 255`, `128` when the device has no pressure sensor.
 
