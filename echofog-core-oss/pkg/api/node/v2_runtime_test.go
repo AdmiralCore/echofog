@@ -267,8 +267,9 @@ func v2StepExchange(t *testing.T, a, b *v2Peer, aSeesB, bSeesA string) {
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Messages)
 
-	// a call invitation (T11.4b) rings at the other side. The invitation is written the way InviteToCall
-	// writes it (InviteToCall itself: backends_v2_groupcall_test.go); the call itself is the next step.
+	// a call invitation (T11.4b) rings at the other side. The invitation is written the way
+	// InviteToCall writes it (InviteToCall itself: backends_v2_groupcall_test.go); the call that
+	// follows it is checked in v2StepCall below.
 	ring := &ringLog{}
 	b.api.OnIncomingCall(ring.add)
 	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: convlog.CallInvitePrefix + "call_in_process/coordinator-a"})
@@ -372,6 +373,12 @@ func v2StepCall(t *testing.T, a, b *v2Peer) {
 		got <- append([]byte(nil), p...)
 		return nil
 	})
+	// And the voice frame a receives: media must go both ways, or a one-way stream passes.
+	back := make(chan []byte, 4)
+	art.CallTransport().RegisterFastFrameHandler(transport.MediaAudio, func(p []byte, _ types.PeerID) error {
+		back <- append([]byte(nil), p...)
+		return nil
+	})
 
 	secret := call.NewInviteSecret()
 	_, err := a.api.JoinCall(secret, "")
@@ -399,6 +406,14 @@ func v2StepCall(t *testing.T, a, b *v2Peer) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the voice frame did not reach the other desktop")
 	}
+	voiceBack := []byte("voice-frame-back")
+	require.NoError(t, brt.CallTransport().SendUnreliableFrame(ac.Self(), transport.MediaAudio, voiceBack))
+	select {
+	case p := <-back:
+		require.Equal(t, voiceBack, p)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the voice frame did not reach the other desktop the other way")
+	}
 
 	// A clean end.
 	require.NoError(t, a.api.LeaveCall())
@@ -412,6 +427,9 @@ func v2StepCall(t *testing.T, a, b *v2Peer) {
 	require.NoError(t, err)
 	require.NotEmpty(t, bSt.Link)
 	b.api.stopV2()
+	// b comes back with the relay role: its live session on a is a real relay candidate, which
+	// GetCallRelays must list; a is not a relay, so b's own candidate must be filtered out.
+	b.api.v2h.Roles = []v2node.Role{v2node.RoleRelay}
 	require.NoError(t, b.api.startV2())
 	_, err = a.api.JoinInvite(bSt.Link) // the reconnect the keeper makes in a real network
 	require.NoError(t, err, "a reconnects to the restarted desktop")
@@ -419,6 +437,23 @@ func v2StepCall(t *testing.T, a, b *v2Peer) {
 	bc, brt = b.api.v2s.calls, b.api.v2s.rt
 	b.api.v2l.Unlock()
 	require.NotNil(t, bc, "the call layer comes back with the runtime")
+	eventually(t, "a's live session to b is a relay candidate", func() bool {
+		for _, r := range a.api.GetCallRelays() {
+			if r.PeerID == bc.Self().String() && r.Connected {
+				return true
+			}
+		}
+		return false
+	})
+	eventually(t, "b has a live session to a", func() bool {
+		for _, c := range brt.RelayCandidates() {
+			if types.PeerID(c.Device) == ac.Self() && c.Connected {
+				return true
+			}
+		}
+		return false
+	})
+	require.Empty(t, b.api.GetCallRelays(), "a connected session that is not a relay is filtered out")
 	got = make(chan []byte, 4)
 	brt.CallTransport().RegisterFastFrameHandler(transport.MediaAudio, func(p []byte, _ types.PeerID) error {
 		got <- append([]byte(nil), p...)
