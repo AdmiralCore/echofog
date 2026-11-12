@@ -23,6 +23,9 @@ import (
 // ErrStillIn reports a local removal of a group this node is still a member of with others.
 var ErrStillIn = errors.New("app: leave the group first")
 
+// ErrTooManyInvites reports one invitation more than a maker may keep active in a group.
+var ErrTooManyInvites = errors.New("app: too many active invitations")
+
 const (
 	// inviteMin and inviteMax bound the term of an invitation.
 	inviteMin = time.Minute
