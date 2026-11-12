@@ -731,9 +731,10 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     if (accept) { groupMembers.push({ peerId: id, role: 'member' }); modLog.unshift({ ts: Date.now(), actor: SELF, action: 'admit', target: id }); }
     return null;
   },
-  GroupFileSave: (_g, title, pass) => { if ((pass || '').length < 8) throw new Error('the password needs at least 8 characters'); return 'C:/Users/demo/Documents/' + title + '.fogzip'; },
+  GroupFileSave: (_g, title) => 'C:/Users/demo/Documents/' + title + '.fogzip',
   GroupFilePick: () => 'C:/Users/demo/Downloads/Old Friends.fogzip',
-  GroupFileOpen: (_p, pass) => { if (pass !== 'correct horse') throw new Error('not a group file, or the password is wrong'); return { group: groups[1] || groups[0], events: 42 }; },
+  // a file saved without a password opens with the field empty; the demo file keeps its password
+  GroupFileOpen: (_p, pass) => { if (pass && pass !== 'correct horse') throw new Error('not a group file, or the password is wrong'); return { group: groups[1] || groups[0], events: 42 }; },
   GroupInviteRevoke: (gid, n) => { const i = (groupInvites[gid] || []).find((x) => x.n === n); if (i) i.revoked = true; return null; },
   GetContacts: () => contacts,
   GetPrivacy: () => ({ ...privacyMock.privacy }),

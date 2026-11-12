@@ -142,12 +142,15 @@ from a group file).
 
 Instead of, or together with, a link, you can hand somebody the group in a file: in the space's
 panel, *Save the group to a file (.fogzip)…*. The file holds the invitation and what the group's
-log holds — members, roles, channels, threads and messages (not the files people posted) — sealed
-with a password of at least 8 characters. Send the file one way and say the password another.
+log holds — members, roles, channels, threads and messages (not the files people posted). A
+password is optional. With one, the file is sealed with it, and any password will do: there is no
+minimum length and no rule about characters, one character is a password. Without one, the file is
+sealed with the group's key, and anybody who has the file opens it. Send the file one way and say
+the password another.
 
 The person opens it with **Open a link** (Ctrl+L) → *Open a group file (.fogzip)…*, or, if the file
-came in a chat, with *Open the group* under it; types the password, and reads the group at once,
-even while no member is online. Opening it also joins the
+came in a chat, with *Open the group* under it; types the password if the file has one, and reads
+the group at once, even while no member is online. Opening it also joins the
 group, as the link does, so the request goes out (and waits for approval if the invitation asks
 for it).
 
