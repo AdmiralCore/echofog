@@ -443,7 +443,7 @@ func (a *App) DeleteContact(peerID string) error {
 func (a *App) GetNetworkStatus() map[string]interface{} {
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
-		return map[string]interface{}{"peerCount": 0, "bytesRx": 0, "bytesTx": 0, "status": "OFFLINE"}
+		return map[string]interface{}{"peerCount": 0, "bytesRx": 0, "bytesTx": 0, "status": "OFFLINE", "state": "offline", "reason": "network", "sessions": 0}
 	}
 	s := nodeAPI.GetNetworkStats()
 	status := "OFFLINE"
@@ -455,6 +455,9 @@ func (a *App) GetNetworkStatus() map[string]interface{} {
 		"bytesRx":   s.BytesRx,
 		"bytesTx":   s.BytesTx,
 		"status":    status,
+		"state":     s.State,
+		"reason":    s.Reason,
+		"sessions":  s.Sessions,
 	}
 }
 

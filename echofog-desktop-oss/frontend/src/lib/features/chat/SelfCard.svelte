@@ -2,7 +2,7 @@
   import { profile } from '../../stores/session.js';
   import { displayName } from '../../contact.js';
   import { view } from '../../stores/nav.js';
-  import { netStatus } from '../../stores/net.js';
+  import { netStatus, netState, netText } from '../../stores/net.js';
   import { anon } from '../../stores/anon.js';
   import { callState } from '../../services/call.service.js';
   import { isCallActive, toggleMute, toggleDeafen } from '../../stores/call.store.js';
@@ -13,14 +13,14 @@
   /** The "you" card at the foot of a column: who I am, whether the network is up, the microphone and
    *  the headphones (while there is a call) and the way to settings. */
   $: myName = ($displayName || '').trim() || $profile || $t('layout.you');
-  $: online = $netStatus.status === 'ONLINE' && $netStatus.peerCount > 0;
+  $: online = netState($netStatus) === 'connected' && $netStatus.peerCount > 0;
   $: s = $callState;
 </script>
 
 <div class="selfbar">
   <span class="sc-av">
     <Avatar id={$profile} name={myName} size={36} />
-    <span class="sc-dot" class:on={online}></span>
+    <span class="sc-dot" class:on={online} class:busy={netState($netStatus) === 'connecting'}></span>
   </span>
   <div class="sc-who">
     {#if $anon && $anon.running && !$anon.broken && $isCallActive}
@@ -30,7 +30,7 @@
       <b>{myName}</b>
       {#if $anon && $anon.running && !$anon.broken}<span class="sc-anon" title={$t('anon.now.' + $anon.seenBy)}><Icon name="eyeOff" size={12} /> {$t('anon.badge.' + $anon.seenBy)}</span>{/if}
     {/if}
-    <span>{online ? $t('layout.statusOnline') : $t('layout.statusOffline')} · {$t('shell.peers', { n: $netStatus.peerCount })}</span>
+    <span>{netText($netStatus, $t)}</span>
   </div>
   {#if $isCallActive}
     <button class="ib" class:off={s.isMicMuted} title={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-label={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-pressed={s.isMicMuted} on:click={toggleMute}><Icon name={s.isMicMuted ? 'micOff' : 'mic'} size={17} /></button>
@@ -44,6 +44,7 @@
   .sc-av { position: relative; flex: none; margin-right: 6px; }
   .sc-dot { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; background: var(--faint); border: 2px solid var(--surface-2); }
   .sc-dot.on { background: var(--ok); }
+  .sc-dot.busy { background: var(--warn); }
   .sc-who { text-align: left; flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .sc-who b { font-size: var(--fs-sm); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sc-who span { font-size: var(--fs-xs); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

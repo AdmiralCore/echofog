@@ -178,7 +178,7 @@ func TestV2NetworkStatusHasNoAddresses(t *testing.T) {
 		require.Empty(t, p.Address)
 		require.EqualValues(t, 2, p.ProtocolVersion)
 	}
-	require.Equal(t, NetworkStats{Online: true, ConnectedPeers: 2}, api.GetNetworkStats())
+	require.Equal(t, NetworkStats{Online: true, ConnectedPeers: 2, State: "connected", Sessions: 2}, api.GetNetworkStats())
 	g, err := api.GetGuardStatus()
 	require.NoError(t, err)
 	require.Equal(t, "censored", g.Mode)

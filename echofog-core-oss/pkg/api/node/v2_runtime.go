@@ -166,6 +166,8 @@ type v2Stack struct {
 	dir string
 	// boot is the official entry list and the user's entries (T5.6).
 	boot *bootstrap.Manager
+	// keep redials the runtime while no live sessions remain and watches the interfaces.
+	keep *v2Keeper
 	// bootMu serialises the delivery of the list from a manifest (T5.6).
 	bootMu sync.Mutex
 	log    *slog.Logger
@@ -216,7 +218,9 @@ func (n *NodeApi) startV2Locked() error {
 		n.AttachV2Calls(s.calls)
 		n.AttachV2GroupCalls(s.ap)
 	}
-	s.runBootstrap(ctx, n.v2Dir(), n.Logger)
+	s.runBootstrap(n.v2Dir(), n.Logger)
+	// The keeper owns every retry: the bootstrap above only offers the signed update file.
+	s.startKeeper(ctx, n.Logger)
 	return nil
 }
 
@@ -234,6 +238,9 @@ func (n *NodeApi) stopV2Locked() {
 	}
 	n.v2s = nil
 	s.cancel()
+	if s.keep != nil {
+		s.keep.stop()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = s.ap.Stop(ctx)
@@ -829,10 +836,10 @@ func contactNodes(a *app.App) [][32]byte {
 	return out
 }
 
-// runBootstrap applies a signed list update that came with the release manifest and dials the
-// effective list once, in the background. Only counts are logged: never an address, a card or a
-// list line.
-func (s *v2Stack) runBootstrap(ctx context.Context, dir string, log *slog.Logger) {
+// runBootstrap applies a signed list update that came with the release manifest. Dialing is the
+// keeper's job (v2_keepalive.go): it repeats the entries while no live sessions remain. Only
+// counts are logged: never an address, a card or a list line.
+func (s *v2Stack) runBootstrap(dir string, log *slog.Logger) {
 	if s.boot == nil {
 		return
 	}
@@ -845,18 +852,19 @@ func (s *v2Stack) runBootstrap(ctx context.Context, dir string, log *slog.Logger
 			log.Info("v2 bootstrap: signed list updated", "seq", s.boot.Seq())
 		}
 	}
-	entries := s.boot.Entries()
-	if len(entries) == 0 {
-		return
+}
+
+// v2LinkState is the connection state the network backend reports. A stack without a keeper (a
+// facade built by a test, or a runtime that is not running) leaves the state empty: the backend
+// then derives it from the app's session count.
+func (n *NodeApi) v2LinkState() v2LinkStatus {
+	n.v2l.Lock()
+	s := n.v2s
+	n.v2l.Unlock()
+	if s == nil || s.keep == nil {
+		return v2LinkStatus{}
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		rep := bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(log).Run(ctx)
-		if log != nil {
-			log.Info("v2 bootstrap finished", "entries", len(entries), "joined", rep.Joined, "failed", rep.Failed)
-		}
-	}()
+	return s.keep.status()
 }
 
 // v2CheckMode refuses a mode the runtime cannot run in before it is saved: a hidden node needs the

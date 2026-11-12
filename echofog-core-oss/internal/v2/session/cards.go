@@ -200,6 +200,21 @@ func (b *CardBook) Latest(deviceID [32]byte) *objects.Card {
 	return b.book.Latest(deviceID)
 }
 
+// LatestCards returns the newest live card of every device, newest first. It is the read-only view
+// the connection keeper uses to redial the peers the node already reached.
+func (b *CardBook) LatestCards(limit int) []*objects.Card {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cards := b.book.LatestCards()
+	if limit > 0 && len(cards) > limit {
+		cards = cards[:limit]
+	}
+	return cards
+}
+
 // DeviceList returns the newest device list of an account, or nil.
 func (b *CardBook) DeviceList(nodeID [32]byte) *objects.DeviceList {
 	if b == nil {

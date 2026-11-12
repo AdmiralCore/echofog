@@ -64,6 +64,8 @@ type v2NetBackend struct {
 	v2PendingBackend
 	app v2App
 	api *NodeApi // the saved settings (proxy, anonymous mode) live on the facade
+	// link reports the connection state of the keeper; nil falls back to the app's session count.
+	link func() v2LinkStatus
 	// check says whether the runtime can run in a mode; restart rebuilds it from the saved settings
 	// (T11.7). Both nil: the mode applies at the next start.
 	check   func(app.Mode) error
@@ -82,7 +84,7 @@ func (n *NodeApi) AttachV2(a v2App) {
 	if a == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	n.backends.net = &v2NetBackend{app: a, api: n, check: n.v2CheckMode, restart: n.restartV2}
+	n.backends.net = &v2NetBackend{app: a, api: n, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
 	n.backends.contact = &v2ContactBackend{app: a}
 	n.v2n.attach(a)
 }
@@ -163,7 +165,24 @@ func (b *v2NetBackend) GetPeers() []dto.PeerDTO {
 
 func (b *v2NetBackend) GetNetworkStats() NetworkStats {
 	st := b.app.NetStatus()
-	return NetworkStats{Online: st.Running && st.Sessions > 0, ConnectedPeers: st.Sessions}
+	ls := v2LinkStatus{}
+	if b.link != nil {
+		ls = b.link()
+	}
+	// The keeper counts only live sessions; the raw table keeps a closed session until the sweep.
+	sessions := st.Sessions
+	if ls.State != "" {
+		sessions = ls.Sessions
+	}
+	if ls.State == "" {
+		if st.Running && sessions > 0 {
+			ls.State = v2LinkConnected
+		} else {
+			ls.State = v2LinkOffline
+		}
+	}
+	return NetworkStats{Online: st.Running && sessions > 0, ConnectedPeers: sessions,
+		State: string(ls.State), Reason: ls.Reason, Sessions: sessions}
 }
 
 // GetGuardStatus reports the route policy class as the mode and the sessions that run through a
