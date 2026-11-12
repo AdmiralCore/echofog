@@ -1072,7 +1072,11 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 		return err
 	}
 	p.touchSend()
-	s.touchData()
+	// A PADDING datagram is rhythm, not data: it must not postpone the quiet window of the
+	// sender, just as it is skipped before touchData on the receiving side (wire.md §6.4, §9).
+	if typ != frame.DgramPadding {
+		s.touchData()
+	}
 	return nil
 }
 
@@ -1315,8 +1319,9 @@ func (s *Session) idlePaddingDue(now time.Time) (bool, *path, int) {
 // idlePadAllowed reports whether the padding train is on the air now. After IdlePadQuietAfter with
 // no data it takes a random quiet window (uniform over half to one and a half of IdlePadPause),
 // then resumes for another quiet span. Keepalive PINGs are exempt from the counter, so a paused
-// path still proves it is alive and no path timer treats the pause as silence. A non-positive
-// setting disables the pause. Called with s.mu held.
+// path still proves it is alive and no path timer treats the pause as silence. Zero takes the
+// default (like every zero value in Config); a negative setting disables the pause. Called with
+// s.mu held.
 func (s *Session) idlePadAllowed(now time.Time) bool {
 	quietAfter, pause := s.cfg.IdlePadQuietAfter, s.cfg.IdlePadPause
 	if quietAfter <= 0 || pause <= 0 {
@@ -1346,13 +1351,13 @@ func (s *Session) idlePadAllowed(now time.Time) bool {
 	return true
 }
 
-// drawIdlePadPause draws a quiet window from uniform(½·mean, 1½·mean).
+// drawIdlePadPause draws a quiet window from uniform(½·mean, 1½·mean): mean/2 + uniform[0, mean].
 func drawIdlePadPause(mean time.Duration) time.Duration {
 	half := int64(mean / 2)
 	if half <= 0 {
 		return mean
 	}
-	return mean/2 + time.Duration(mrand.Int64N(half+1))
+	return mean/2 + time.Duration(mrand.Int64N(int64(mean)+1))
 }
 
 // touchData records traffic that is not part of the keepalive/padding rhythm.
