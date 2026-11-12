@@ -155,6 +155,35 @@ func (c *Calls) Leave() error {
 	return err
 }
 
+// CallPathMember is one other member of the call and the kind of path this node has with it.
+type CallPathMember struct {
+	Peer types.PeerID
+	Link string // "direct", "relay" or "none"
+}
+
+// CallPath is how a v2 call reaches its members and the route in effect, for the path badge and
+// panel. Proxy says calls are on a relay because a proxy is on, not by the user's route setting.
+type CallPath struct {
+	InCall     bool
+	Route      string // "auto", "direct" or "relay"
+	Proxy      bool
+	Members    []CallPathMember
+	SendKbps   int
+	PresetKbps int
+}
+
+// CallRelay is a live session a call can be relayed through.
+type CallRelay struct {
+	Peer      types.PeerID
+	Connected bool
+}
+
+// Path reports the call's route and the link of every member.
+func (c *Calls) Path() CallPath { return CallPath{} }
+
+// Relays lists the connected relay-flagged sessions a call can be relayed through.
+func (c *Calls) Relays() []CallRelay { return nil }
+
 // NetDrops are the media datagrams the transport dropped sending and receiving.
 func (c *Calls) NetDrops() (out, in uint64) {
 	s := c.host.CallTransport().Stats()

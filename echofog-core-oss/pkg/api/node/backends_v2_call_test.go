@@ -182,6 +182,27 @@ func TestV2GroupCallsAndRelayChoiceStayPending(t *testing.T) {
 	require.ErrorIs(t, api.SwitchCallRelay("x"), ErrV2NotBuilt)
 }
 
+// The path and the relays of a one-to-one call are answered by the call layer itself: no
+// ErrV2NotBuilt behind the badge and the panel (V2-CALLS-1).
+func TestV2CallPathAndRelaysAreLive(t *testing.T) {
+	api, _ := newV2CallApi(t)
+	_, err := api.JoinCall("invite-secret", "")
+	require.NoError(t, err)
+
+	p := api.GetCallPath()
+	require.True(t, p.InCall)
+	require.Equal(t, "auto", p.Route)
+	require.NotNil(t, p.Members)
+	require.Empty(t, p.Members, "nobody else is in this call")
+
+	relays := api.GetCallRelays()
+	require.NotNil(t, relays, "an empty list, not nil: the panel must not treat v2 as unbuilt")
+	require.Empty(t, relays)
+
+	require.NoError(t, api.LeaveCall())
+	require.False(t, api.GetCallPath().InCall)
+}
+
 func TestV2OwnStreamDrivesTheNativeEncoder(t *testing.T) {
 	api, _ := newV2CallApi(t)
 	_, err := api.JoinCall("invite-secret", "")
