@@ -14,6 +14,8 @@ const stroke = (points, over = {}) => ({ t: points[0]?.t || 0, w: 6, c: 2, tool:
 const layer = (id, n, { base = '', strokes } = {}) => ({ id, meta: encodeDoodle({ base, layer: n, strokes: strokes || [stroke(pts(3))] }) });
 
 test('points survive the delta encoding', () => {
+  // the example of docs/protocol/v2/doodles.md §10: the client and the document agree
+  assert.equal(encodePoints([{ t: 0, x: 8, y: 0, p: 128 }, { t: 1, x: 32, y: 0, p: 128 }]), 'ABAAgAICMAAA');
   const cases = [
     [{ t: 0, x: 0, y: 0, p: 0 }],
     [{ t: 0, x: 8, y: 0, p: 128 }, { t: 1, x: 32, y: 0, p: 128 }],

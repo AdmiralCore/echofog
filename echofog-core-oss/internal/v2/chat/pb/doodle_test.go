@@ -39,6 +39,11 @@ func doodleMeta(t *testing.T, d *Doodle) string {
 }
 
 func TestDoodlePointsRoundTrip(t *testing.T) {
+	// the example of docs/protocol/v2/doodles.md §10: the encoder and the document agree
+	doc := EncodeDoodlePoints([]DoodlePoint{{T: 0, X: 8, Y: 0, Pressure: 128}, {T: 1, X: 32, Y: 0, Pressure: 128}})
+	if doc != "ABAAgAICMAAA" {
+		t.Fatalf("the documented vector is %q, got %q", "ABAAgAICMAAA", doc)
+	}
 	cases := [][]DoodlePoint{
 		{{T: 0, X: 0, Y: 0, Pressure: 0}},
 		{{T: 0, X: 8, Y: 0, Pressure: 128}, {T: 1, X: 32, Y: 0, Pressure: 128}},
