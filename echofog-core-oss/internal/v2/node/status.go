@@ -60,7 +60,22 @@ type BirthdayStatus struct{ Tried, OK int64 }
 // it closed or started draining (until the sweep) is not counted. The connection keeper uses it
 // instead of len(Status().Sessions), which holds those for up to a minute.
 func (r *Runtime) LiveCount() int {
-	return len(r.Status().Sessions)
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	table := r.table
+	r.mu.Unlock()
+	if table == nil {
+		return 0
+	}
+	n := 0
+	for _, est := range table.Sessions() {
+		if liveSession(est) {
+			n++
+		}
+	}
+	return n
 }
 
 // Status returns a snapshot of the node: identity, profile, live sessions and persisted abuse

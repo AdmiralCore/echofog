@@ -2,6 +2,7 @@ package objects
 
 import (
 	"errors"
+	"sort"
 	"sync"
 )
 
@@ -127,6 +128,34 @@ func (b *CardBook) live(c *Card) *Card {
 		return nil
 	}
 	return c
+}
+
+// LatestCards returns the newest live card of every device, newest first. A card of a device the
+// account's newest device list no longer lists is skipped. It is a read-only view for callers that
+// need the whole book (the connection keeper), not a lookup of one device.
+func (b *CardBook) LatestCards() []*Card {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	best := make(map[[32]byte]*Card)
+	for _, c := range b.cards {
+		if b.live(c) == nil {
+			continue
+		}
+		if old := best[c.DeviceID]; old == nil || c.Env.Seq > old.Env.Seq {
+			best[c.DeviceID] = c
+		}
+	}
+	out := make([]*Card, 0, len(best))
+	for _, c := range best {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Env.Seq != out[j].Env.Seq {
+			return out[i].Env.Seq > out[j].Env.Seq
+		}
+		return string(out[i].DeviceID[:]) < string(out[j].DeviceID[:])
+	})
+	return out
 }
 
 // DeviceList returns the newest device list of an account, or nil.
