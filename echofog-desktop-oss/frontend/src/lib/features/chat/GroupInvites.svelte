@@ -4,6 +4,7 @@
   import { t, intlLocale } from '../../i18n/index.js';
   import { ask } from '../../stores/dialog.js';
   import { membersVersion, chats } from '../../stores/chats.js';
+  import { defaultInviteRole } from './spaceCreate.js';
   import { hexColor } from '../../perms.js';
   import Icon from '../../components/ui/Icon.svelte';
   import Avatar from '../../components/ui/Avatar.svelte';
@@ -189,7 +190,14 @@
   $: quickApp = fromWebLink(quick);
   $: quickWeb = webLinkOf(quickApp) || (/^https:\/\//i.test(quick) ? quick : '');
   $: givable = roles.filter((r) => r.canEdit && r.rank < 100);
-  $: roleItems = [{ value: '', label: $t('chats.inv.defaultRole') }, ...givable.map((r) => ({ value: r.id, label: roleName(r.id), color: hexColor(r.color) || 'var(--faint)' }))];
+  // SPACE-CREATE-1: a broadcast space opens its invitations on the subscriber role, which a
+  // private group does not list among its own built-in roles: it is offered here so it can be seen.
+  $: spaceRole = defaultInviteRole(conv.groupId);
+  $: roleItems = [
+    { value: '', label: $t('chats.inv.defaultRole') },
+    ...givable.map((r) => ({ value: r.id, label: roleName(r.id), color: hexColor(r.color) || 'var(--faint)' })),
+    ...(spaceRole && !givable.some((r) => r.id === spaceRole) ? [{ value: spaceRole, label: roleName(spaceRole), color: 'var(--faint)' }] : []),
+  ];
   $: termItems = TERMS.map((h) => ({ value: h, label: termLabel(h) }));
   $: useItems = USES.map((u) => ({ value: u, label: u ? String(u) : '∞', hint: u ? '' : $t('chats.inv.unlimited') }));
 
@@ -284,7 +292,7 @@
     <div class="row inv-head">
       <span class="eyebrow grow">{$t('chats.invite')}</span>
       {#if list && conv.can.invite && !making}
-        <button class="ghost small with-icon" disabled={atCap} on:click={() => (making = { label: '', hours: 24 * 7, uses: 0, role: '', approval: false })}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
+        <button class="ghost small with-icon" disabled={atCap} on:click={() => (making = { label: '', hours: 24 * 7, uses: 0, role: defaultInviteRole(conv.groupId), approval: false })}><Icon name="plus" size={14} /> {$t('chats.inv.new')}</button>
       {/if}
     </div>
     {#if atCap && conv.can.invite && !making}
@@ -294,7 +302,7 @@
       <button class="link-btn small" on:click={ensureQuick}>{$t('chats.inv.quickMake')}</button>
     {/if}
     {#if conv.can.invite && !making && contacts.length}
-      <button class="invite-contacts with-icon" on:click={() => (inviting = { q: '', picked: new Set(), role: '', sent: 0, busy: false })}>
+      <button class="invite-contacts with-icon" on:click={() => (inviting = { q: '', picked: new Set(), role: defaultInviteRole(conv.groupId), sent: 0, busy: false })}>
         <Icon name="userPlus" size={16} /> <span class="grow">{$t('chats.invc.button')}</span><Icon name="chevronRight" size={14} />
       </button>
     {/if}
