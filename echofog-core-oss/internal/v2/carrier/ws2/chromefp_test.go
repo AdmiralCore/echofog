@@ -128,6 +128,35 @@ func outerHello(t *testing.T) (ua, helloVersion string, alpn, alps []string) {
 
 var chromeMajorRE = regexp.MustCompile(`Chrome/(\d+)\.`)
 
+// TestWS2UserAgentFollowsProfile pins SURV-3: the User-Agent is derived from the hello profile the
+// dialer actually sends, not from a literal. A Chrome/131 UA over a Chrome 133 hello is a
+// contradiction a passive observer reads directly.
+func TestWS2UserAgentFollowsProfile(t *testing.T) {
+	ua, helloVersion, _, _ := outerHello(t)
+	m := chromeMajorRE.FindStringSubmatch(ua)
+	if m == nil {
+		t.Fatalf("the User-Agent has no Chrome major: %q", ua)
+	}
+	if m[1] != helloVersion {
+		t.Fatalf("User-Agent major %s, hello profile %s", m[1], helloVersion)
+	}
+}
+
+// TestWS2ALPSAgreesWithALPN pins SURV-3: the application-settings extension of one hello must not
+// advertise a protocol its ALPN does not offer. A hello whose ALPN says http/1.1 and whose ALPS
+// says h2 contradicts itself; no browser sends that.
+func TestWS2ALPSAgreesWithALPN(t *testing.T) {
+	_, _, alpn, alps := outerHello(t)
+	if len(alpn) == 0 {
+		t.Fatal("the outer hello offers no ALPN")
+	}
+	for _, p := range alps {
+		if !slices.Contains(alpn, p) {
+			t.Fatalf("ALPS offers %q, ALPN %v", p, alpn)
+		}
+	}
+}
+
 // TestWS2HelloMatchesReference fails on a ws2 divergence that is not in known-divergences.json,
 // and on a ws2 entry without a reason or the SURV-3 link.
 func TestWS2HelloMatchesReference(t *testing.T) {
