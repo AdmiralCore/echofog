@@ -168,7 +168,9 @@ func (r *Runtime) takeAccepted(ctx context.Context, local session.LocalIdentity,
 	}
 	if r.Background() == BackgroundSuspended {
 		// suspended closes sessions with GOAWAY (platforms.md section 2); a peer that dialed us
-		// during the suspension is told to come back later.
+		// during the suspension is told to come back later, and the refusal is journalled by
+		// class like the branch before admit.
+		r.logIncomingRefusal(nil, IncomingPolicy)
 		r.forgetAdmitted(est)
 		_ = kept.GoAway(ctx, frame.CodeGoingAway, "background-suspended", r.cfg.RetryAfter)
 		return

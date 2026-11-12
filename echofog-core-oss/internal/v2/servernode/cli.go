@@ -33,7 +33,7 @@ usage:
                          [--domain NAME] [--site-dir DIR] [--cover-cert FILE] [--yes] [--lang ru|en]
   echofog-node v2 init   --data DIR --listen noise3=BIND:PORT --advertise IP [--invite-listen ...]
                          [--roles relay,mailbox,dht-server,exit] [--cover HOST:PORT --site-dir DIR]
-  echofog-node v2 run    --data DIR
+  echofog-node v2 run    --data DIR [--log-level debug|info|warn|error]
   echofog-node v2 entry  --data DIR                                permanent entry line for your clients
   echofog-node v2 status --data DIR [--json] [--watch [--interval 2s]] [--check-update] [--lang ru|en]
   echofog-node v2 install --binary FILE --manifest FILE [--preset ... --advertise IP]
@@ -56,7 +56,8 @@ the token in DIR/operator.token. entry reads the profile and needs no running no
 nothing out unless --dns is given; with --cover it sends DNS, one TCP probe, one TLS handshake and one
 GET to the cover's own name and address, so the cover can be checked before the profile exists.
 update installs nothing without a yes from the operator and never goes back to an older version.
-Every flag may also be set by the environment: --data is ECHOFOG_DATA_DIR.
+Every flag may also be set by the environment: --data is ECHOFOG_DATA_DIR, --log-level is
+ECHOFOG_LOG_LEVEL. The refusal journal is written at debug.
 `
 
 type usageError struct{ error }
@@ -186,34 +187,65 @@ type runOptions struct {
 	Level slog.Level
 }
 
+// runLogLevels are the names --log-level and ECHOFOG_LOG_LEVEL accept.
+var runLogLevels = map[string]slog.Level{
+	"debug": slog.LevelDebug,
+	"info":  slog.LevelInfo,
+	"warn":  slog.LevelWarn,
+	"error": slog.LevelError,
+}
+
+// parseLogLevel turns a level name into its slog level. An empty name is info: the node stays quiet
+// unless the operator asks for the refusal journal.
+func parseLogLevel(value string) (slog.Level, error) {
+	name := strings.ToLower(strings.TrimSpace(value))
+	if name == "" {
+		return slog.LevelInfo, nil
+	}
+	level, ok := runLogLevels[name]
+	if !ok {
+		return slog.LevelInfo, usageError{fmt.Errorf("--log-level %q: use debug, info, warn or error", value)}
+	}
+	return level, nil
+}
+
 // parseRun reads the flags of `v2 run`: --data and --log-level, the latter with ECHOFOG_LOG_LEVEL as
 // its default.
 func parseRun(args []string, env func(string) string) (runOptions, error) {
-	return runOptions{}, nil
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	data := dataFlag(fs, env)
+	level := fs.String("log-level", env("ECHOFOG_LOG_LEVEL"), "log level: debug, info, warn or error (default info)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return runOptions{}, err
+	}
+	if len(pos) != 0 {
+		return runOptions{}, usageError{fmt.Errorf("unexpected arguments: %v", pos)}
+	}
+	if err := needData(*data); err != nil {
+		return runOptions{}, err
+	}
+	lv, err := parseLogLevel(*level)
+	if err != nil {
+		return runOptions{}, err
+	}
+	return runOptions{Data: *data, Level: lv}, nil
 }
 
 // runLogger builds the logger the node writes its journal to.
 func runLogger(w io.Writer, level slog.Level) *slog.Logger {
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
 }
 
 func cmdRun(args []string, env func(string) string, out io.Writer) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	data := dataFlag(fs, env)
-	pos, err := parse(fs, args)
+	opts, err := parseRun(args, env)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return usageError{fmt.Errorf("unexpected arguments: %v", pos)}
-	}
-	if err := needData(*data); err != nil {
-		return err
-	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	log := runLogger(os.Stderr, opts.Level)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := Open(ctx, *data, log)
+	s, err := Open(ctx, opts.Data, log)
 	if err != nil {
 		return err
 	}

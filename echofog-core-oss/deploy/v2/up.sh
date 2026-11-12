@@ -385,6 +385,12 @@ compose() {
 	"$DOCKER" compose -p "$PROJECT" -f "$COMPOSE" -f "$OVERRIDE" --env-file "$ENVFILE" "$@"
 }
 
+# compose_quiet runs a compose command without the "+ command" line: the value stdout carries (a
+# link) is captured into a variable or piped into the container without the echo around it.
+compose_quiet() {
+	"$DOCKER" compose -p "$PROJECT" -f "$COMPOSE" -f "$OVERRIDE" --env-file "$ENVFILE" "$@"
+}
+
 wait_healthy() {
 	waited=0
 	while :; do
@@ -478,18 +484,24 @@ wait_healthy
 printf '\nEchoFog v2 is up: %s (%s).\n\n' "$NAME" "$IMAGE"
 compose exec -T node echofog-node v2 status --data /data --plain
 
-# The link is also a file: the terminal scrollback is lost, the file is not. It is written under a
-# private umask, readable by the node user only, and the operator is told to delete it.
-LINK=$(dead exec -T node echofog-node v2 link --data /data 2>/dev/null || true)
+# The link is also a file: the terminal scrollback is lost, the file is not. `v2 link` runs inside
+# the container (the operator API listens on loopback there), its one line is captured without the
+# "+ command" echo of compose(), and the write uses a private umask so the node user alone reads it.
+LINK=$(compose_quiet exec -T node echofog-node v2 link --data /data 2>/dev/null || true)
+LINK=$(printf '%s\n' "$LINK" | head -n 1)
 if [ -n "$LINK" ]; then
 	printf '%s\n%s\n' "$LINK" "Copy it and delete this file: rm /data/join-link.txt" |
-		dead exec -T node sh -c 'umask 077; cat > /data/join-link.txt'
+		compose_quiet exec -T node sh -c 'umask 077; cat > /data/join-link.txt' || LINK=''
+fi
+if [ -n "$LINK" ]; then
 	printf '\nJoin link (also in /data/join-link.txt, readable by the node user only):\n  %s\n' "$LINK"
 	printf 'Copy it to the client, then delete the file: docker compose exec node rm /data/join-link.txt\n'
 else
-	printf '\nJoin link file: /data/join-link.txt (written when the node has a public link).\n'
+	printf '\nNo join link: this node has no permanent public link (no cover, or hidden).\n'
+	printf 'Hand out an invitation instead: echofog-node v2 invite create --data /data --access 30d --out /data/invite.txt\n'
+	printf 'When the node has a cover and is running, its link appears here and in /data/join-link.txt.\n'
 fi
-printf 'The line comes from: echofog-node v2 link --data /data (0600; copy it and delete this file).\n'
+printf 'The link comes from: echofog-node v2 link --data /data (file mode 0600; copy it and delete the file).\n'
 
 printf '\nRecovery phrase: /data/recovery-phrase.txt inside the volume, never in the log.\n'
 printf 'Copy it off the server, then delete it:\n'

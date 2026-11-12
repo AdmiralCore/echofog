@@ -8,8 +8,11 @@
 A v2 server answers to `echofog-node v2 …`: `v2 entry --data DIR` prints the permanent entry lines of
 every carrier (`noise3://…`, `reality2-tcp://…`, `reality2-quic://…` with the cover's key),
 `v2 status --plain` prints one field per line without the panel's frame, `v2 link --data DIR` prints
-the node's link as one line, and `v2 link check LINK` checks a link offline. The installer leaves the
-link in `DIR/join-link.txt` (mode 0600) with the reminder to copy it and delete the file. Details:
+the node's link as one line, and `v2 link check LINK` checks a link offline. `v2 run --data DIR`
+starts the node; `--log-level` (or `ECHOFOG_LOG_LEVEL`) takes `debug`, `info`, `warn` or `error` and
+defaults to `info`. The journal of refused incoming sessions is written at `debug`, so it stays off
+at the default and turns on with `--log-level debug`. The installer leaves the link in
+`DIR/join-link.txt` (mode 0600) with the reminder to copy it and delete the file. Details:
 [deploy-vps-v2.md](deploy-vps-v2.md).
 
 `echofog-node` is what runs on a server (in Docker or directly). With Docker Compose the container

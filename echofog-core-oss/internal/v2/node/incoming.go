@@ -28,8 +28,9 @@ const (
 //
 // Two refusals are indistinguishable here without changing the protocol layer: a per-source limit
 // inside session.Limits and a timeout both come back as ErrSilent (session wraps its cause with %v,
-// not %w), so they are logged as "handshake"; the rate-limit class covers the node's own limits and
-// the REJECT{overloaded|rate-limited} replies.
+// not %w). A hidden node closes such a session silently, so the same error is "no-cover" there;
+// every other node maps it to "handshake". The rate-limit class covers the node's own limits and the
+// REJECT{overloaded|rate-limited} replies.
 func IncomingRefusalClass(err error, hidden bool) string {
 	if err == nil {
 		return IncomingOther
