@@ -582,7 +582,8 @@ func (m *CallManager) sendJoinLocked(room *ActiveRoomState, now time.Time) {
 }
 
 func (m *CallManager) joinPayloadLocked(room *ActiveRoomState) signaling.JoinPayload {
-	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID), KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room)}
+	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID),
+		KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room), JoinSalt: append([]byte(nil), room.JoinSalt...)}
 }
 
 // toCoordinatorLocked routes a request to the coordinator, or handles it in place if we are it.
