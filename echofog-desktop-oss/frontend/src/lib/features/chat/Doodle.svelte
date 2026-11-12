@@ -1,7 +1,8 @@
 <script>
   import { createEventDispatcher, afterUpdate, onDestroy } from 'svelte';
   import { t } from '../../i18n/index.js';
-  import { GRID_W, GRID_H, PALETTE, MAX_STROKES, MAX_STROKE_POINTS, MAX_TIME } from '../../doodles.js';
+  import { GRID_W, GRID_H, PALETTE, MAX_STROKES, MAX_STROKE_POINTS } from '../../doodles.js';
+  import { newDraft, beginStroke, extendStroke, endStroke } from '../../doodles.js';
   import { doodleTimeline, doodleFrame, reducedMotionPreferred } from '../../stores/feed.js';
 
   /**
@@ -18,7 +19,7 @@
   let canvas;
   let tool = 'pen';
   let color = 2;
-  let live = null; // the stroke under the pointer
+  let draft = null; // the drawing under the pointer: one clock for all of its strokes
   let note = '';
   let playhead = Infinity;
   let playing = false;
@@ -76,7 +77,7 @@
       return;
     }
     const items = strokes.map((s) => ({ stroke: s, visible: s.points.length }));
-    if (live) items.push({ stroke: live, visible: live.points.length });
+    if (draft && draft.live) items.push({ stroke: draft.live, visible: draft.live.points.length });
     paint(ctx, items);
   }
 
@@ -113,60 +114,51 @@
     };
   }
 
+  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
   function down(e) {
     if (readonly) return;
-    if (strokes.length >= MAX_STROKES) {
+    const now = clock();
+    if (!draft) draft = newDraft(now, strokes);
+    if (draft.strokes.length >= MAX_STROKES) {
       note = 'chats.doodleFull';
       return;
     }
     note = '';
     canvas.setPointerCapture?.(e.pointerId);
     const p = pos(e);
-    live = {
-      t: 0,
-      w: tool === 'eraser' ? 18 : 6,
-      c: color,
-      tool,
-      points: [{ t: 0, x: p.x, y: p.y, p: 128 }],
-      startedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
-    };
+    beginStroke(draft, { at: now, x: p.x, y: p.y, tool, color, width: tool === 'eraser' ? 18 : 6 });
     draw();
   }
 
   function move(e) {
-    if (!live) return;
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const t = Math.min(MAX_TIME, Math.round(now - live.startedAt));
+    if (!draft || !draft.live) return;
     const p = pos(e);
-    const last = live.points[live.points.length - 1];
-    const dt = t - last.t;
-    const dist = Math.abs(p.x - last.x) + Math.abs(p.y - last.y);
-    if (live.points.length >= MAX_STROKE_POINTS) {
-      note = 'chats.doodleFull';
-      return;
-    }
-    // the sender samples the points: one per ~60 ms of a slow move, or every few grid units
-    if (dt < 16 && dist < 4) return;
-    live.points.push({ t, x: p.x, y: p.y, p: 128 });
-    draw();
+    const before = draft.live.points.length;
+    extendStroke(draft, { at: clock(), x: p.x, y: p.y });
+    if (draft.live.points.length >= MAX_STROKE_POINTS) note = 'chats.doodleFull';
+    if (draft.live.points.length !== before) draw();
   }
 
   function up() {
-    if (!live) return;
-    const s = live;
-    live = null;
-    if (s.points.length) {
-      strokes = [...strokes, { t: s.points[0].t, w: s.w, c: s.c, tool: s.tool, points: s.points }];
-    }
+    if (!draft || !draft.live) return;
+    endStroke(draft);
+    strokes = [...draft.strokes];
     draw();
   }
 
   function undo() {
-    strokes = strokes.slice(0, -1);
+    if (draft) {
+      draft.strokes.pop();
+      strokes = [...draft.strokes];
+    } else {
+      strokes = strokes.slice(0, -1);
+    }
     note = '';
   }
 
   function clear() {
+    if (draft) draft.strokes = [];
     strokes = [];
     note = '';
   }

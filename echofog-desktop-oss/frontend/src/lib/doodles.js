@@ -179,29 +179,65 @@ export function encodeDoodle({ base = '', layer = 0, strokes = [] } = {}) {
   return meta;
 }
 
-// The recording helpers used by Doodle.svelte. Stubs while the behaviour is being fixed.
+// The recording helpers Doodle.svelte uses. A stroke's `t` is the moment it began, counted from
+// the start of the drawing (spec §3); its points carry the same base, so the first point's time
+// equals the stroke's time (spec §4) and the picture can be played back in the order it was drawn.
+
+function clampTime(t) {
+  return Math.max(0, Math.min(MAX_TIME, Math.round(t)));
+}
+
+function clampPoint(x, y, pressure) {
+  return {
+    x: Math.max(0, Math.min(GRID_W - 1, Math.round(x))),
+    y: Math.max(0, Math.min(GRID_H - 1, Math.round(y))),
+    p: Math.max(0, Math.min(255, Math.round(pressure ?? 128))),
+  };
+}
+
+/** Starts a drawing at wall-clock `at`; every stroke time is measured from it. */
 export function newDraft(at = 0, strokes = []) {
   return { startedAt: at, strokes: [...strokes], live: null };
 }
 
-export function beginStroke(draft, { at, x, y, tool = 'pen', color = 2, width = 6 }) {
-  draft.live = { t: 0, w: width, c: color, tool, points: [{ t: 0, x, y, p: 128 }], startedAt: at };
+/** Starts a stroke at wall-clock `at` with its first point. */
+export function beginStroke(draft, { at, x, y, tool = 'pen', color = 2, width = 6, pressure = 128 }) {
+  const t = clampTime(at - draft.startedAt);
+  const pt = clampPoint(x, y, pressure);
+  draft.live = {
+    t,
+    w: Math.max(1, Math.min(MAX_WIDTH, Math.round(width))),
+    c: Math.max(0, Math.min(PALETTE.length - 1, Math.round(color))),
+    tool: tool === 'eraser' ? 'eraser' : 'pen',
+    points: [{ t, ...pt }],
+    startedAt: at,
+  };
   return draft.live;
 }
 
-export function extendStroke(draft, { at, x, y }) {
+/**
+ * Adds a point at wall-clock `at` when the pointer has moved or time has passed. Returns the live
+ * stroke, or null when the sample was too close to the previous one (the sender coalesces points).
+ */
+export function extendStroke(draft, { at, x, y, pressure = 128, minDt = 16, minDist = 4 }) {
   const s = draft && draft.live;
-  if (!s) return null;
-  s.points.push({ t: Math.max(0, Math.round(at - s.startedAt)), x, y, p: 128 });
+  if (!s || s.points.length >= MAX_STROKE_POINTS) return null;
+  const pt = clampPoint(x, y, pressure);
+  const last = s.points[s.points.length - 1];
+  const t = clampTime(s.t + Math.max(0, at - s.startedAt));
+  if (t - last.t < minDt && Math.abs(pt.x - last.x) + Math.abs(pt.y - last.y) < minDist) return null;
+  s.points.push({ t, ...pt });
   return s;
 }
 
+/** Ends the current stroke; it becomes part of the draft. */
 export function endStroke(draft) {
   const s = draft && draft.live;
   draft.live = null;
-  if (!s) return null;
-  const stroke = { t: s.points[0].t, w: s.w, c: s.c, tool: s.tool, points: s.points };
+  if (!s || !s.points.length) return null;
+  const stroke = { t: s.t, w: s.w, c: s.c, tool: s.tool, points: s.points };
   draft.strokes.push(stroke);
   return stroke;
 }
+
 
