@@ -178,6 +178,19 @@ test('a damaged relay or contact link still opens the dialog that explains it', 
   assert.equal(L.linkProblem('hello'), 'unknown');
 });
 
+test('a truncated join link still opens the dialog that explains it', () => {
+  // a join link cut to its first words: the dialog opens and names the characters that are missing
+  for (const bad of ['echofog://join', 'echofog://join/', 'echofog://join?']) {
+    assert.equal(classifyLink(bad), null, bad);
+    assert.equal(L.linkProblem(bad), 'damaged', bad);
+    assert.ok(looksLikeLink(bad), 'a truncated join link opens the dialog');
+  }
+  // the group forms keep working as they did
+  assert.equal(classifyLink(GROUP_APP)?.kind, 'group');
+  assert.equal(classifyLink(GROUP_WEB)?.kind, 'group');
+  assert.ok(looksLikeLink(`echofog-group:2:${GROUP_DATA.slice(0, 10)}`));
+});
+
 test('the open-link window tells a damaged link from a foreign one', () => {
   const open = readFileSync(new URL('../src/lib/components/OpenLink.svelte', import.meta.url), 'utf8');
   assert.match(open, /linkProblem/);
