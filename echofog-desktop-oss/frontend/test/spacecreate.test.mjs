@@ -88,8 +88,8 @@ test('the quick link says it lets people in as members and offers an invitation 
   assert.match(invites, /\$t\([^}]*'chats\.inv\.quickHint'[^}]*\)/, 'the quick block prints the hint');
   assert.match(invites, /\$t\('chats\.inv\.withRole'\)/, 'the invitation with a role stands beside the link');
   // p.2 of the acceptance: the role is given in the invitation form, whose role pills a member
-  // without the right to manage roles does not get (GroupInvites.svelte:358). So the button that
-  // promises a role is offered only where roles can be given; a plain invitation stays for others.
+  // without the right to manage roles does not get. So the button that promises a role is offered
+  // only where roles can be given; a plain invitation stays for others.
   const withRole = invites.match(/\{#if ([^}]*)\}\s*<button[^>]*on:click=\{startInvite\}[^>]*>\s*\{\$t\('chats\.inv\.withRole'\)\}/);
   assert.ok(withRole, 'the invitation with a role sits behind a condition of its own');
   assert.match(withRole[1], /givable\.length/,
