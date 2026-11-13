@@ -6,6 +6,7 @@ import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, pee
 import { tr } from '../i18n/index.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
+import { reactionGate } from './feed.js';
 
 const inCall = () => get(callState).inCall;
 
@@ -682,7 +683,15 @@ async function op(fn, fallback) {
 
 export const editMessage = (id, text) => op((ref) => App.ChatEdit(ref, id, text.trim()), 'chats.err.notEdited');
 export const deleteMessage = (id) => op((ref) => App.ChatDelete(ref, id), 'chats.err.notDeleted');
-export const react = (id, emoji, on) => op((ref) => App.ChatReact(ref, id, emoji, on), 'chats.err.notReacted');
+// one person's reactions are held to the combo frequency limit (docs/protocol/v2/combos.md §5):
+// spam must not make the whole chat flicker, so the event is refused here and nothing is written
+export const react = (id, emoji, on) => {
+  if (!reactionGate(Date.now())) {
+    chatError.set(tr('chats.err.reactTooFast'));
+    return Promise.resolve(false);
+  }
+  return op((ref) => App.ChatReact(ref, id, emoji, on), 'chats.err.notReacted');
+};
 export const pinMessage = (id, on) => op((ref) => App.ChatPin(ref, id, on), 'chats.err.notPinned');
 
 /** Records that the open chat was read up to message id. */

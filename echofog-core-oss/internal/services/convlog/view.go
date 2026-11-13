@@ -167,6 +167,10 @@ type Reaction struct {
 	Count int      `json:"count"`
 	By    []string `json:"by"` // peer ids hex
 	Mine  bool     `json:"mine"`
+	// At is the author's clock (ms) of each reaction, in the same order as By. It is the time a
+	// combo is counted from (docs/protocol/v2/combos.md); it is a view of the signed react event
+	// and is not sent anywhere.
+	At []int64 `json:"at,omitempty"`
 }
 
 // Message is what the app shows for one message: the view with every operation resolved.
@@ -337,18 +341,27 @@ func (v *View) Render(conv, self string) Message {
 		sort.Strings(emojis)
 		for _, e := range emojis {
 			r := Reaction{Emoji: e}
+			type holder struct {
+				who string
+				at  int64
+			}
+			holders := make([]holder, 0, len(v.Reacts[e]))
 			for who, reg := range v.Reacts[e] {
 				if reg.On {
-					r.By = append(r.By, who)
-					if who == self {
-						r.Mine = true
-					}
+					holders = append(holders, holder{who: who, at: reg.TS})
 				}
 			}
-			if len(r.By) == 0 {
+			if len(holders) == 0 {
 				continue
 			}
-			sort.Strings(r.By)
+			sort.Slice(holders, func(i, j int) bool { return holders[i].who < holders[j].who })
+			for _, h := range holders {
+				r.By = append(r.By, h.who)
+				r.At = append(r.At, h.at)
+				if h.who == self {
+					r.Mine = true
+				}
+			}
 			r.Count = len(r.By)
 			m.Reactions = append(m.Reactions, r)
 		}

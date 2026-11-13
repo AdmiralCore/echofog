@@ -11,10 +11,11 @@
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
-  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced } from '../../stores/feed.js';
+  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone, toneClass } from '../../tones.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
+  import { onDestroy } from 'svelte';
 
   /** One message of the main history: its quote, text or file, marks, reactions and comments. */
   export let m;
@@ -46,6 +47,29 @@
   // motion settings turn the animation off and keep the static look.
   $: tone = !m.deleted ? parseTone(m.meta) : '';
   $: reduced = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
+
+  // a combo (docs/protocol/v2/combos.md): five people with one reaction inside a minute. The
+  // key is deterministic, so the device shows each burst once; the static variant stays under
+  // either reduce-motion setting. Only a burst that forms while the message is on screen plays:
+  // the combo the loaded history already carries when the bubble appears is the past, so opening
+  // a long chat neither bursts a storm nor marks unseen bursts as shown.
+  let burst = null;
+  let burstTimer = null;
+  const pastKey = pastBurstKey(m);
+  $: if (m.deleted) hideCombo(); else showCombo(m);
+  function showCombo(msg) {
+    const b = liveBurst(msg, pastKey);
+    if (!b || !markBurstSeen(b.key)) return;
+    burst = b;
+    if (burstTimer) clearTimeout(burstTimer);
+    burstTimer = setTimeout(() => { burst = null; burstTimer = null; }, 1800);
+  }
+  function hideCombo() {
+    if (burstTimer) clearTimeout(burstTimer);
+    burstTimer = null;
+    burst = null;
+  }
+  onDestroy(() => { if (burstTimer) clearTimeout(burstTimer); });
 
   // the open history normally holds the root; a thread panel or a half-loaded page may not
   function withCurrent(list, msg, d) {
@@ -154,6 +178,14 @@
 </div>
 </div>
 {#if m.failed}<div class="fail-note small">{$t('chats.note.notSent')}</div>{:else if m.pending && last}<div class="fail-note small pend">{$t('chats.note.' + stateOf(m))}</div>{/if}
+
+{#if burst}
+  <!-- a burst sits over the chat, not in the feed: no layout, no scroll and no press is touched -->
+  <div class="combo-burst" class:still={reduced} role="status" aria-label={$t('chats.comboBurst', { emoji: burst.emoji, n: burst.by.length })}>
+    <span class="combo-emoji" aria-hidden="true">{burst.emoji}</span>
+    <span class="combo-label">{$t('chats.combo')} ×{burst.by.length}</span>
+  </div>
+{/if}
 
 <style>
   .doodle-msg { max-width: 320px; }
@@ -265,5 +297,41 @@
   .text.tone.still { animation: none !important; }
   @media (prefers-reduced-motion: reduce) {
     .text.tone.anim, .tone-hearts.anim { animation: none !important; }
+  }
+
+  /* ---- combos (docs/protocol/v2/combos.md) -------------------------------------------------- */
+  /* over the chat, never in its flow: the feed keeps its height and the scroll its place */
+  .combo-burst {
+    position: absolute; inset: 0; z-index: 15; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; overflow: hidden;
+  }
+  .combo-emoji {
+    font-size: clamp(48px, 12vw, 120px); line-height: 1;
+    filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .25));
+    animation: combo-pop 1.8s ease-out both;
+  }
+  .combo-label {
+    padding: 3px 12px; border-radius: 999px;
+    background: var(--surface-3); color: var(--text);
+    font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+    animation: combo-label 1.8s ease-out both;
+  }
+  @keyframes combo-pop {
+    0% { transform: scale(.35); opacity: 0; }
+    18% { transform: scale(1.15); opacity: 1; }
+    42% { transform: scale(1); opacity: 1; }
+    100% { transform: scale(1.45) translateY(-20px); opacity: 0; }
+  }
+  @keyframes combo-label {
+    0%, 55% { opacity: 0; transform: translateY(6px); }
+    65%, 90% { opacity: 1; transform: none; }
+    100% { opacity: 0; }
+  }
+  /* either reduce-motion setting keeps the static variant: the emoji and the count, still */
+  .combo-burst.still .combo-emoji,
+  .combo-burst.still .combo-label { animation: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .combo-emoji, .combo-label { animation: none !important; }
   }
 </style>

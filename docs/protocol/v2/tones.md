@@ -175,6 +175,8 @@ message with no `metadata`, or with metadata that has no `tone`, is ordinary tex
 
 - Custom or per-community tones: the nine codes are fixed; a community theme does not add one.
 - Tone as a reaction, a sticker, or a property of a file, a call or a voice message.
+- A burst of identical reactions: it is counted from the reactions, never from a tone (see
+  [combos.md](combos.md)).
 - Tone in notifications, sounds or the chat-list preview: the preview shows the text.
 - Different fonts per tone, or tone-specific colours outside the static look of §2.
 - A tone stored in the attachment or as a file: it stays a few bytes inside `metadata`.
