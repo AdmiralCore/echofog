@@ -11,6 +11,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Composer from './Composer.svelte';
   import { useChat, stateOf } from './context.js';
+  import { submitDetail } from '../../tones.js';
 
   /** The comments under a message, and where to write one. */
   export let conv;
@@ -38,6 +39,7 @@
     const d = draftOf(k);
     text = d.text;
     editing = d.editing;
+    composer?.resetTone(); // a tone chosen in one thread does not follow into another
   }
   // the field takes the cursor once it is there, and again for every other thread opened
   let focusedKey = '';
@@ -68,13 +70,20 @@
     composer?.focus();
   }
 
-  async function submit() {
-    if (!text.trim() || sending || !$thread) return;
+  async function submit(e = {}) {
+    // the composer hands over the text without the quick-input prefix and the tone it chose
+    const { text: outgoing, metadata } = submitDetail(e.detail, text);
+    if (!outgoing || sending || !$thread) return;
     sending = true;
+    const wasEditing = !!editing;
     const ok = editing
-      ? editing.text === text.trim() || (await editMessage(editing.id, text))
-      : await send(text, { threadRoot: $thread.root });
-    if (ok) { text = ''; editing = null; }
+      ? editing.text === outgoing || (await editMessage(editing.id, outgoing))
+      : await send(outgoing, { threadRoot: $thread.root, metadata });
+    if (ok) {
+      text = '';
+      editing = null;
+      if (!wasEditing) composer?.resetTone(); // only a sent comment takes the tone of the next one
+    }
     sending = false;
   }
 </script>
