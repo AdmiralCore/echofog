@@ -1316,6 +1316,72 @@ func (d *MediaDispatcher) housekeeping() {
 	}
 }
 
+// ForgetStream drops what this node kept of a stream that is over: its counters, sequence numbers
+// and per-stream rate and layer state. A desktop starts a new stream for every share, so books kept
+// after the stream ends would grow for as long as the call runs. Aggregate counters (what the
+// transport and the outbox did) stay: they are not per stream. What is still arriving for the ID
+// after this call (a late unit on the wire) is dropped as a stream the room does not know.
+func (d *MediaDispatcher) ForgetStream(streamID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.streamStats, streamID)
+	delete(d.videoSeq, streamID)
+	delete(d.streamAudioSeq, streamID)
+	delete(d.lastForward, streamID)
+	delete(d.rtt, streamID)
+	delete(d.keyWanted, streamID)
+	delete(d.feeders, streamID)
+	delete(d.layerTop, streamID)
+	delete(d.layerCount, streamID)
+	delete(d.watchingStreams, streamID)
+	for k := range d.lastDelivered {
+		if k.streamID == streamID {
+			delete(d.lastDelivered, k)
+		}
+	}
+	for k := range d.missing {
+		if k.streamID == streamID {
+			delete(d.missing, k)
+		}
+	}
+	for k := range d.lastFromFeeder {
+		if k.streamID == streamID {
+			delete(d.lastFromFeeder, k)
+		}
+	}
+	for k := range d.watchSince {
+		if k.streamID == streamID {
+			delete(d.watchSince, k)
+		}
+	}
+	for k := range d.nackAsked {
+		if k.streamID == streamID {
+			delete(d.nackAsked, k)
+		}
+	}
+	for k := range d.filters {
+		if k.streamID == streamID {
+			delete(d.filters, k)
+		}
+	}
+	for k := range d.caps {
+		if k.streamID == streamID {
+			delete(d.caps, k)
+		}
+	}
+	for k := range d.renum {
+		if k.streamID == streamID {
+			delete(d.renum, k)
+		}
+	}
+	for k := range d.lastLayer {
+		if k.streamID == streamID {
+			delete(d.lastLayer, k)
+		}
+	}
+	d.rx.drop(streamID)
+}
+
 // fromCall reports whether media relayed by from, from broadcaster, may be taken: both are in the
 // call's voice tree (the coordinator, a member placed in it, a child we adopted, the parent we
 // were moved to). A peer outside the call that knows its ID gets nothing in, and cannot fill the

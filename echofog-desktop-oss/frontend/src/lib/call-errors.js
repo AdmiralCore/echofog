@@ -14,3 +14,15 @@ export function callErrorMessage(err, tr) {
     if (/^[А-Яа-яЁё]/.test(raw)) return raw;
     return tr('call.err.failed');
 }
+
+/** A translated line for a failed screen share or watched stream: what went wrong, in a word. */
+export function streamErrorMessage(err, tr, fallback = 'call.err.streamFailed') {
+    const raw = (err && (err.message || String(err))) || '';
+    if (NOT_BUILT.test(raw)) return tr('call.err.unavailable');
+    if (/insufficient upload|upload bandwidth is too low|needs \d+ kbps/i.test(raw)) return tr('call.err.streamUpload');
+    if (/not in a call|not in call/i.test(raw)) return tr('call.err.notInCall');
+    if (/no local stream|stream .*not (found|registered)|no stream/i.test(raw)) return tr('call.err.streamGone');
+    // A message the core wrote for people: a Russian sentence, kept as it is.
+    if (/^[А-Яа-яЁё]/.test(raw)) return raw;
+    return tr(fallback);
+}

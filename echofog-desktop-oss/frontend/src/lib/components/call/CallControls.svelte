@@ -8,6 +8,7 @@
     import { t } from '../../i18n/index.js';
     import { App } from '../../api.js';
     import { protocolRunning } from './protocol.js';
+    import { callErrorMessage } from '../../call-errors.js';
 
     export let compact = false;
 
@@ -83,7 +84,7 @@
             measuredKbps = await App.MeasureUploadCapacity();
             await callService.loadQualities();
         } catch (e) {
-            measureError = String(e?.message || e);
+            measureError = callErrorMessage(e, $t);
         } finally {
             measuring = false;
         }
@@ -97,7 +98,7 @@
             measuredKbps = kbps;
             await callService.loadQualities();
         } catch (e) {
-            measureError = String(e?.message || e);
+            measureError = callErrorMessage(e, $t);
         }
     }
 

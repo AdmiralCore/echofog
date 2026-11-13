@@ -3,6 +3,7 @@ import { on as EventsOn } from '../api.js';
 import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
+import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -162,7 +163,7 @@ class CallService {
       return true;
     } catch (err) {
       log.error('call', 'joining the call failed', errAttrs(err, { callId }));
-      const message = String(err?.message || err);
+      const message = callErrorMessage(err, tr);
       await this.leaveCall();
       callState.update((s) => ({ ...s, error: message }));
       throw err;
@@ -617,7 +618,7 @@ class CallService {
       await app().StartStream(streamId, 'screen', q.id); // the core checks upload capacity first
     } catch (err) {
       log.warn('screen', 'the core refused the stream', errAttrs(err, { streamId, quality: q.id }));
-      callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
+      callState.update((s) => ({ ...s, streamError: streamErrorMessage(err, tr) }));
       return;
     }
     if (source) {
@@ -713,7 +714,7 @@ class CallService {
         log.info('screen', 'screen picker closed without choosing', { streamId });
       } else {
         log.warn('screen', 'screen capture did not start', errAttrs(err, { streamId }));
-        callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
+        callState.update((s) => ({ ...s, streamError: streamErrorMessage(err, tr) }));
       }
       return;
     }
@@ -729,7 +730,7 @@ class CallService {
     } catch (err) {
       log.error('screen', 'could not put the screen into the call', errAttrs(err, { streamId }));
       await this.stopScreenShare();
-      callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
+      callState.update((s) => ({ ...s, streamError: streamErrorMessage(err, tr) }));
       return;
     }
     await applySenderQuality(this.tx.screen.sender, q, mode);
@@ -785,7 +786,7 @@ class CallService {
       await app().UpdateStreamQuality?.(s.screenStreamId, q.id);
     } catch (err) {
       log.warn('screen', 'the core refused the new quality', errAttrs(err, { streamId: s.screenStreamId, quality: q.id }));
-      callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
+      callState.update((c) => ({ ...c, streamError: streamErrorMessage(err, tr) }));
       return;
     }
     if (s.screenNative) {
@@ -797,7 +798,7 @@ class CallService {
       } catch (err) {
         log.warn('screen', "the app's own capture did not restart at the new quality", errAttrs(err, { quality: q.id }));
         await this.stopScreenShare();
-        callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
+        callState.update((c) => ({ ...c, streamError: streamErrorMessage(err, tr) }));
       }
       return;
     }
@@ -872,7 +873,7 @@ class CallService {
       await app().StartStream(streamId, 'camera', q.id);
     } catch (err) {
       log.warn('camera', 'the core refused the camera stream', errAttrs(err, { streamId, quality: q.id }));
-      callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
+      callState.update((c) => ({ ...c, streamError: streamErrorMessage(err, tr) }));
       return;
     }
     try {
@@ -936,7 +937,7 @@ class CallService {
         log.info('call', 'watching a stream', { streamId });
       } catch (err) {
         log.warn('call', 'could not watch the stream', errAttrs(err, { streamId }));
-        this.notify(String(err?.message || err));
+        this.notify(streamErrorMessage(err, tr, 'call.err.watch'));
         return;
       }
     }
@@ -1056,7 +1057,7 @@ class CallService {
       this.notify(tr('call.notice.reported'));
     } catch (err) {
       log.warn('call', 'reporting a member failed', errAttrs(err, { peer: short(peer) }));
-      this.notify(String(err?.message || err));
+      this.notify(callErrorMessage(err, tr));
     }
   }
 
@@ -1066,7 +1067,7 @@ class CallService {
       this.notify(tr('call.notice.switching'));
     } catch (err) {
       log.warn('call', 'asking for another relay failed', errAttrs(err, { streamId }));
-      this.notify(String(err?.message || err));
+      this.notify(callErrorMessage(err, tr));
     }
   }
 

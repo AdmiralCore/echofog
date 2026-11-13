@@ -78,6 +78,8 @@ type v2MemDialer struct {
 	peer func() *v2Queue
 	// byDevice routes by the device being dialled; a network of three or more stacks uses it.
 	byDevice func(v2node.DeviceID) *v2Queue
+	// onPair sees every carrier pair this dialer makes, so a test can shape the link (loss).
+	onPair func(*memcarrier.Pair)
 }
 
 func (d v2MemDialer) Session(ctx context.Context, p v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
@@ -89,6 +91,9 @@ func (d v2MemDialer) Session(ctx context.Context, p v2node.DeviceID, opt v2node.
 		q = d.peer()
 	}
 	pair := memcarrier.NewQUIC()
+	if d.onPair != nil {
+		d.onPair(pair)
+	}
 	if q == nil {
 		return v2node.Peer{}, nil, errors.New("no in-memory peer for the device")
 	}
@@ -114,6 +119,27 @@ type v2Peer struct {
 	// device, and the test directory resolves every node of the net.
 	net *v2Net
 	all []*v2Peer
+	// pmu guards pairs: the in-memory carriers this stack opened, so a test can shape a link.
+	pmu   sync.Mutex
+	pairs []*memcarrier.Pair
+}
+
+// trackPair keeps a carrier this stack opened: a test can then set its loss or latency.
+func (p *v2Peer) trackPair(pair *memcarrier.Pair) {
+	p.pmu.Lock()
+	p.pairs = append(p.pairs, pair)
+	p.pmu.Unlock()
+}
+
+// setLoss drops this share of the datagrams on every carrier this stack opened (media and
+// datagram signals; streams are not affected): a narrow link, as a home router is one.
+func (p *v2Peer) setLoss(loss float64) {
+	p.pmu.Lock()
+	pairs := append([]*memcarrier.Pair(nil), p.pairs...)
+	p.pmu.Unlock()
+	for _, pair := range pairs {
+		pair.SetLoss(loss)
+	}
 }
 
 func (p *v2Peer) queue() *v2Queue {
@@ -155,6 +181,7 @@ func newV2Peer(t *testing.T, name string) *v2Peer {
 		},
 		Dialer: func(rt *v2node.Runtime) links.Dialer {
 			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() },
+				onPair: p.trackPair,
 				byDevice: func(d v2node.DeviceID) *v2Queue {
 					if p.net == nil {
 						return nil
