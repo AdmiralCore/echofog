@@ -168,18 +168,25 @@ func (f *fakeRuntime) RotateAccessKeys(context.Context) (*access.Rotation, error
 }
 
 type fakeLinks struct {
-	contact    *links.Link
-	contactErr error
-	inviteOpt  access.MintOptions
-	invited    int
-	preview    map[string]*links.Preview
-	previewErr map[string]error
-	redeemed   []string
-	redeemErr  error
-	peer       node.Peer
+	contact      *links.Link
+	contactErr   error
+	contactEpoch []byte
+	inviteOpt    access.MintOptions
+	invited      int
+	preview      map[string]*links.Preview
+	previewErr   map[string]error
+	redeemed     []string
+	redeemErr    error
+	peer         node.Peer
 }
 
-func (f *fakeLinks) ContactLink(context.Context) (*links.Link, error) { return f.contact, f.contactErr }
+func (f *fakeLinks) ContactLink(context.Context) (*links.Link, error) {
+	return f.ContactLinkEpoch(context.Background(), nil)
+}
+func (f *fakeLinks) ContactLinkEpoch(_ context.Context, epoch []byte) (*links.Link, error) {
+	f.contactEpoch = epoch
+	return f.contact, f.contactErr
+}
 func (f *fakeLinks) Invite(_ context.Context, o access.MintOptions) (*links.Invitation, error) {
 	f.inviteOpt = o
 	f.invited++

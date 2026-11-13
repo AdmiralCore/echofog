@@ -23,8 +23,8 @@ export function exitLinkValue(info, form = EXIT_FORM_WEB) {
  * messenger, so the https form goes out even when the card shows the app form; the app link stays
  * as a fallback for a core that has no page host.
  */
-export function shareLinkValue(info, form = EXIT_FORM_WEB) {
-  return exitLinkValue(info, form);
+export function shareLinkValue(info) {
+  return exitLinkValue(info, EXIT_FORM_WEB);
 }
 
 /** Whether the link is one line of printable characters (no wraps, spaces or control bytes). */

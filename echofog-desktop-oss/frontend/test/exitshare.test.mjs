@@ -103,6 +103,8 @@ test('the QR code opens in a window and saves as PNG', () => {
   assert.match(card, /showQR|qrOpen/, 'in a window');
   assert.match(card, /App\.SaveExitQR\(/, 'the PNG is saved through the core dialog');
   assert.match(card, /QR_FILE/, 'with its file name');
+  assert.match(card, /form === EXIT_FORM_WEB \? 'proxy\.xs\.qrHint' : 'proxy\.xs\.qrHintApp'/, 'the QR hint matches the chosen form');
+  assert.ok(proxy.en['proxy.xs.qrHintApp'] && proxy.ru['proxy.xs.qrHintApp'], 'the app-form hint exists in both languages');
 });
 
 // The texts are neutral in Russian and name the IP and the trust in both languages.

@@ -696,11 +696,53 @@ func TestAReopenedWindowDoesNotReviveTheOldExitLink(t *testing.T) {
 	if tunnelWorks(t, oldListen, target) {
 		t.Fatal("the old link carries traffic after the window was reopened")
 	}
+	if st := a.a.VPNStatus(); st.LastReason != "policy" {
+		t.Fatalf("the old link was refused as %q, want policy", st.LastReason)
+	}
 	_ = a.a.VPNStop()
 
 	newListen := connect(t, a, second.Link)
 	if !tunnelWorks(t, newListen, target) {
 		t.Fatal("the new link was refused after the revoke")
+	}
+}
+
+// A revoke is remembered by the app's store: a new app over the same profile still refuses the old
+// link after the owner turns the exit on again.
+func TestTheOldExitLinkStaysDeadAfterAnAppRestart(t *testing.T) {
+	a, b := newExitPair(t)
+	first := enable(t, b)
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny: %v", err)
+	}
+	if err := b.a.ExitDisable(); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := app.New(app.Config{
+		Runtime: b.nd.rt, Links: b.ln, Store: b.nd.rt.Store("t109-app"), Clock: b.nd.rt.Clock(),
+		Self: [32]byte(b.nd.id.NodeID), Exit: app.RuntimeExit(exitDialer{b.nd.rt, b.q}), ExitHost: b.nd.rt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b2.ExitDisable() })
+	second, err := b2.ExitEnable(bgx, app.ExitSettings{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("ExitEnable after the restart: %v", err)
+	}
+	if _, err := b2.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny after the restart: %v", err)
+	}
+	target := site(t)
+	_ = a.a.VPNStop()
+	oldListen := connect(t, a, first.Link)
+	if tunnelWorks(t, oldListen, target) {
+		t.Fatal("the old link came back after the app restart")
+	}
+	_ = a.a.VPNStop()
+	newListen := connect(t, a, second.Link)
+	if !tunnelWorks(t, newListen, target) {
+		t.Fatal("the new link was refused after the app restart")
 	}
 }
 

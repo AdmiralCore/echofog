@@ -165,6 +165,22 @@
       "note": "service-local type, req=7, target 00..1f"
     },
     {
+      "name": "exit/2 TCP_CONNECT with an access generation",
+      "type": 64,
+      "flags": 0,
+      "payload": "0a0a3139322e302e322e3533103522105a5b5c5d5e5f60616263646566676869",
+      "encoded": "404000200a0a3139322e302e322e3533103522105a5b5c5d5e5f60616263646566676869",
+      "note": "service-local type, host, port, access generation (field 4, services.md §7)"
+    },
+    {
+      "name": "exit/2 UDP_OPEN with an access generation",
+      "type": 67,
+      "flags": 0,
+      "payload": "08071a105a5b5c5d5e5f60616263646566676869",
+      "encoded": "4043001408071a105a5b5c5d5e5f60616263646566676869",
+      "note": "service-local type, req, access generation (field 3, services.md §7)"
+    },
+    {
       "name": "unknown ignorable",
       "type": 62,
       "flags": 1,

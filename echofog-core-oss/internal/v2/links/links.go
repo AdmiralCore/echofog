@@ -173,6 +173,13 @@ func (s *Service) web(link string) string {
 
 // ContactLink returns the link of the node's current public card (objects.md §10.2).
 func (s *Service) ContactLink(ctx context.Context) (*Link, error) {
+	return s.ContactLinkEpoch(ctx, nil)
+}
+
+// ContactLinkEpoch returns the contact link with an exit access generation (objects.md §10.1): the
+// generation is part of the link, not of the card, and nil means none. The exit of a desktop hands
+// out such links and rotates the generation when the owner revokes the old one.
+func (s *Service) ContactLinkEpoch(ctx context.Context, epoch []byte) (*Link, error) {
 	if s.cfg.Cards == nil {
 		return nil, ErrNoContactLink
 	}
@@ -183,7 +190,7 @@ func (s *Service) ContactLink(ctx context.Context) (*Link, error) {
 		}
 		return nil, err
 	}
-	url, err := objects.EncodeLink(ic.Envelope, nil)
+	url, err := objects.EncodeLinkEpoch(ic.Envelope, nil, epoch)
 	if err != nil {
 		return nil, err
 	}

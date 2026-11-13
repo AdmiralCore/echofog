@@ -72,6 +72,9 @@ type DialOpt struct {
 	// AccessSecret is the 16-byte invitation or personal pass secret for XK to a hidden node
 	// (handshake.md §5). It is copied for the duration of the handshake.
 	AccessSecret []byte
+	// Epoch is the exit access generation carried by the exit's link (services.md §7): the exit
+	// refuses a tunnel of another generation. Nil means generation 0. Only ExitClient uses it.
+	Epoch []byte
 	// ExpectedDeviceID sets the rid binding of an XX handshake without a card.
 	ExpectedDeviceID *DeviceID
 	// CarrierCard is a shell card that carries only the masking key of a bootstrap list entry. It

@@ -42,6 +42,9 @@ type ClientConfig struct {
 	// NoCamouflage says the exit's card has no camouflaged address: a failure to reach it is then
 	// reported as ReasonNoCamouflage instead of ReasonNoPath.
 	NoCamouflage bool
+	// Epoch is the access generation of the exit's link (services.md §7); every tunnel request
+	// carries it. Nil means generation 0.
+	Epoch []byte
 	// OnClose runs once when the client is closed (it releases the datagram port).
 	OnClose func()
 }
@@ -293,6 +296,14 @@ func newClientStream(ws wireStream, prof *shape.Profile, sleep func(time.Duratio
 	return &clientStream{ws: ws, pad: newPadder(prof, sleep, rnd)}
 }
 
+// epoch is the access generation every tunnel request of this client names.
+func (s *clientStream) epoch() []byte {
+	if s.client == nil {
+		return nil
+	}
+	return s.client.cfg.Epoch
+}
+
 // UDPLink implements core.DatagramStream: the datagram mode exists only when the session can
 // send datagrams.
 func (s *clientStream) UDPLink(bool) core.UDPLink {
@@ -314,7 +325,7 @@ func (s *clientStream) WriteFrame(t net_types.MessageType, data []byte) error {
 			return err
 		}
 		s.mode = modeTCP
-		return s.ws.WriteFrame(TypeTCPConnect, 0, TCPConnect{Host: host, Port: port}.Append(nil))
+		return s.ws.WriteFrame(TypeTCPConnect, 0, TCPConnect{Host: host, Port: port, Epoch: s.epoch()}.Append(nil))
 	case t == net_types.TypeExitUDP && s.mode == modeNew:
 		var b [8]byte
 		if _, err := rand.Read(b[:]); err != nil {
@@ -322,7 +333,7 @@ func (s *clientStream) WriteFrame(t net_types.MessageType, data []byte) error {
 		}
 		s.req = binary.BigEndian.Uint64(b[:]) | 1
 		s.mode = modeUDP
-		return s.ws.WriteFrame(TypeUDPOpen, 0, UDPOpen{Req: s.req}.Append(nil))
+		return s.ws.WriteFrame(TypeUDPOpen, 0, UDPOpen{Req: s.req, Epoch: s.epoch()}.Append(nil))
 	case t == net_types.TypeExitUDP && s.mode == modeUDP:
 		addr, payload, err := parseCoreDatagram(data)
 		if err != nil {

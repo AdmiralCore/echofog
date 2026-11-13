@@ -181,7 +181,7 @@
           <img class="qr" src={qr} alt={$t('proxy.xs.qrAlt')} width="320" height="320" />
           <div class="grow stack">
             <b>{$t('proxy.xs.qrTitle')}</b>
-            <p class="small muted">{$t('proxy.xs.qrHint')}</p>
+            <p class="small muted">{$t(form === EXIT_FORM_WEB ? 'proxy.xs.qrHint' : 'proxy.xs.qrHintApp')}</p>
             <div class="row wrap">
               <Button size="sm" icon="download" on:click={saveQR}>{$t('proxy.xs.saveQr')}</Button>
               <Button size="sm" variant="ghost" on:click={() => (showQR = false)}>{$t('common.close')}</Button>

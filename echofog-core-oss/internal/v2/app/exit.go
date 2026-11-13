@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // The exit of this node (T10.9): a desktop that offers its connection to clients the owner has
@@ -114,6 +115,7 @@ func (a *App) ExitEnable(ctx context.Context, s ExitSettings) (ExitInfo, error) 
 		},
 		MaxMbps:             s.MaxMbps,
 		AllowPrivateTargets: s.AllowPrivateTargets,
+		Epoch:               x.Epoch(),
 	})
 	if err != nil {
 		return ExitInfo{}, err
@@ -124,13 +126,18 @@ func (a *App) ExitEnable(ctx context.Context, s ExitSettings) (ExitInfo, error) 
 	return a.ExitLink(ctx)
 }
 
-// ExitDisable turns the exit off: new streams are refused and the live ones closed.
+// ExitDisable turns the exit off: new streams are refused and the live ones closed. The access
+// generation moves on, so a link of the session that is ending never works again, even when the
+// owner turns the exit on later or restarts the app.
 func (a *App) ExitDisable() error {
 	if a.cfg.ExitHost == nil {
 		return ErrExitOff
 	}
 	x := a.exitAccess()
 	x.RevokeAny()
+	if _, err := x.NewEpoch(); err != nil {
+		return err
+	}
 	a.exit.mu.Lock()
 	a.exit.enabled = false
 	a.exit.gen++
@@ -269,9 +276,16 @@ func (a *App) ExitLink(ctx context.Context) (ExitInfo, error) {
 	if !a.exitOn() {
 		return ExitInfo{}, ErrExitNotOn
 	}
-	l, err := a.cfg.Links.ContactLink(ctx)
+	x := a.exitAccess()
+	l, err := a.cfg.Links.ContactLinkEpoch(ctx, x.Epoch())
 	if err != nil {
 		return ExitInfo{}, err
 	}
-	return ExitInfo{Link: l.URL, Web: l.Web, Until: a.exitAccess().AnyUntil()}, nil
+	web := l.Web
+	if web == "" {
+		// The core has no page host of its own: the built-in join page still makes the link
+		// tappable, and v2 link check accepts that form (EXIT-SHARE-1 H1).
+		web = objects.WebLink(objects.DefaultJoinPage, l.URL)
+	}
+	return ExitInfo{Link: l.URL, Web: web, Until: x.AnyUntil()}, nil
 }

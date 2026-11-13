@@ -28,7 +28,7 @@ type ExitLink interface {
 
 // ExitDialer connects to the exit whose card it is given.
 type ExitDialer interface {
-	Dial(ctx context.Context, card *objects.Card) (ExitLink, error)
+	Dial(ctx context.Context, card *objects.Card, epoch []byte) (ExitLink, error)
 }
 
 // VPN errors.
@@ -196,7 +196,13 @@ func (a *App) vpnStart(ctx context.Context, text string) (VPNStatus, error) {
 	if card == nil || card.ExitOffer() == nil {
 		return VPNStatus{}, ErrNotExit
 	}
-	el, err := a.cfg.Exit.Dial(ctx, card)
+	// The access generation is a bearer value of the link. An old link keeps an old one; the exit
+	// turns every tunnel of it away (EXIT-SHARE-1 H2). A link without one is generation 0.
+	var epoch []byte
+	if l, perr := objects.ParseLink(link); perr == nil {
+		epoch = l.Epoch
+	}
+	el, err := a.cfg.Exit.Dial(ctx, card, epoch)
 	if err != nil {
 		return VPNStatus{}, err
 	}

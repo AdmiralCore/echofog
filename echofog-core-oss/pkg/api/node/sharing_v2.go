@@ -87,7 +87,9 @@ func (b *v2VPNBackend) sharingStatus() SharingStatus {
 	if v.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), exitWait)
 		if info, err := e.ExitLink(ctx); err == nil {
-			acc.Link, acc.Web = info.Link, info.Web
+			// The card draws exactly the link the copy button takes: one fallback, one string.
+			d := exitLinkDTO(info)
+			acc.Link, acc.Web = d.Link, d.Web
 		}
 		cancel()
 	}

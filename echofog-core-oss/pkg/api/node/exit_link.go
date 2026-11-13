@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/echofog/echofog-core/internal/network/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // ExitLinkDTO is the link to this computer's exit, as the sharing card hands it out (T10.9,
@@ -18,12 +18,13 @@ type ExitLinkDTO struct {
 }
 
 // exitLinkDTO keeps the link exactly as the core gave it: one line, with the https form filled from
-// access.WebLink when the core has no page host of its own.
+// the built-in join page when the core has no page host of its own. Both the card and the copy take
+// the link from here, so they can never show different strings.
 func exitLinkDTO(info app.ExitInfo) ExitLinkDTO {
 	link := strings.TrimSpace(info.Link)
 	web := strings.TrimSpace(info.Web)
 	if web == "" && link != "" {
-		web = access.WebLink(link)
+		web = objects.WebLink(objects.DefaultJoinPage, link)
 	}
 	return ExitLinkDTO{Link: link, Web: web, Until: info.Until}
 }

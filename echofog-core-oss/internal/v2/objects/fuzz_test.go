@@ -251,15 +251,17 @@ func FuzzParseLink(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if len(l.Card) == 0 || len(l.Card) > 4096 || (l.Secret != nil && len(l.Secret) != 16) {
+		if len(l.Card) == 0 || len(l.Card) > 4096 || (l.Secret != nil && len(l.Secret) != 16) ||
+			(l.Epoch != nil && len(l.Epoch) != 16) {
 			t.Fatal("link bounds")
 		}
-		enc, err := EncodeLink(l.Card, l.Secret)
+		enc, err := EncodeLinkEpoch(l.Card, l.Secret, l.Epoch)
 		if err != nil {
 			t.Fatal(err)
 		}
 		back, err := ParseLink(enc)
-		if err != nil || !bytes.Equal(back.Card, l.Card) || !bytes.Equal(back.Secret, l.Secret) {
+		if err != nil || !bytes.Equal(back.Card, l.Card) || !bytes.Equal(back.Secret, l.Secret) ||
+			!bytes.Equal(back.Epoch, l.Epoch) {
 			t.Fatalf("re-encoded link: %v", err)
 		}
 		_, _ = l.Verify(vectorNow)

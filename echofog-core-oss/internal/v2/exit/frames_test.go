@@ -27,7 +27,7 @@ func TestTCPConnectEncoding(t *testing.T) {
 		t.Fatalf("TCP_CONNECT = %x, want %x", got, want)
 	}
 	got, err := ParseTCPConnect(want)
-	if err != nil || got != m {
+	if err != nil || got.Host != m.Host || got.Port != m.Port || got.Flags != m.Flags || got.Epoch != nil {
 		t.Fatalf("ParseTCPConnect = %+v, %v; want %+v", got, err, m)
 	}
 
@@ -39,6 +39,15 @@ func TestTCPConnectEncoding(t *testing.T) {
 	}
 	if got.Flags != 1 {
 		t.Fatalf("flags = %d, want 1", got.Flags)
+	}
+
+	// The access generation is an additive field; an old body (no field) is generation 0.
+	gen := TCPConnect{Host: "192.0.2.53", Port: 53, Epoch: []byte{0xab, 0xcd}}
+	if got, want := gen.Append(nil), mustHex(t, "0a0a3139322e302e322e353310352202abcd"); !bytes.Equal(got, want) {
+		t.Fatalf("TCP_CONNECT with a generation = %x, want %x", got, want)
+	}
+	if got, err := ParseTCPConnect(gen.Append(nil)); err != nil || !bytes.Equal(got.Epoch, gen.Epoch) {
+		t.Fatalf("ParseTCPConnect(generation) = %+v, %v", got, err)
 	}
 }
 
@@ -64,8 +73,15 @@ func TestResultAndUDPEncodings(t *testing.T) {
 	if got, want := u.Append(nil), mustHex(t, "0801"); !bytes.Equal(got, want) {
 		t.Fatalf("UDP_OPEN = %x, want %x", got, want)
 	}
-	if got, err := ParseUDPOpen(u.Append(nil)); err != nil || got != u {
+	if got, err := ParseUDPOpen(u.Append(nil)); err != nil || got.Req != u.Req || got.Flags != u.Flags || got.Epoch != nil {
 		t.Fatalf("ParseUDPOpen = %+v, %v", got, err)
+	}
+	ug := UDPOpen{Req: 1, Epoch: []byte{0x01, 0x02}}
+	if got, want := ug.Append(nil), mustHex(t, "08011a020102"); !bytes.Equal(got, want) {
+		t.Fatalf("UDP_OPEN with a generation = %x, want %x", got, want)
+	}
+	if got, err := ParseUDPOpen(ug.Append(nil)); err != nil || !bytes.Equal(got.Epoch, ug.Epoch) {
+		t.Fatalf("ParseUDPOpen(generation) = %+v, %v", got, err)
 	}
 
 	ok := UDPOK{Req: 1, Session: 5}
