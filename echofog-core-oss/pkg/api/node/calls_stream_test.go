@@ -3,6 +3,7 @@ package node
 import (
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,12 @@ import (
 
 // screenFrame is one synthetic capture unit: a valid RTP header and a body of the given size, the
 // way the app's own screen capture hands packets to the call (no display is needed in a test).
+var streamSeq atomic.Int64
+
+// nextStreamSeq numbers the synthetic units of a test: a repeated sequence number is a duplicate
+// the call layer rightly drops, so every published unit gets a new one.
+func nextStreamSeq() int { return int(streamSeq.Add(1)) }
+
 func screenFrame(seq int, size int) []byte {
 	p := make([]byte, size)
 	p[0], p[1] = 0x80, 0x60 // version 2, marker, payload type 96
@@ -125,13 +132,13 @@ func (a *announce) closed(streamID string) bool {
 
 // publish shares the broadcaster's screen the way the desktop does, at the capture budget: one
 // packet of the budget travels to the first relay as one datagram.
-func publish(t *testing.T, p *v2Peer, streamID string, from, n int) {
+func publish(t *testing.T, p *v2Peer, streamID string, n int) {
 	t.Helper()
 	budget := p.api.CaptureRTPBudget(streamID)
 	require.Positive(t, budget)
 	require.LessOrEqual(t, budget, 1232, "a capture unit of the budget fits one v2 datagram")
 	for i := 0; i < n; i++ {
-		p.api.PublishCaptureRTP("screen", screenFrame(from+i, budget))
+		p.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), budget))
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -144,7 +151,7 @@ func watch(t *testing.T, broadcaster, viewer *v2Peer, streamID string) *videoSin
 	sink.attach(t, viewer)
 	require.NoError(t, viewer.api.WatchStream(streamID))
 	require.Eventually(t, func() bool {
-		publish(t, broadcaster, streamID, 0, 6)
+		publish(t, broadcaster, streamID, 6)
 		return sink.count() > 0
 	}, 20*time.Second, 50*time.Millisecond, "the viewer got no unit of %s", streamID)
 	return sink
@@ -204,7 +211,7 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 	const units = 40
 	start := sink.count()
 	for i := 0; i < units; i++ {
-		a.api.PublishCaptureRTP("screen", screenFrame(i, budget))
+		a.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), budget))
 		time.Sleep(5 * time.Millisecond)
 	}
 	require.Eventually(t, func() bool { return sink.count()-start >= units/2 }, 20*time.Second, 20*time.Millisecond,
@@ -252,7 +259,7 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 	sink2 := &videoSink{}
 	sink2.attach(t, b)
 	require.Eventually(t, func() bool {
-		a.api.PublishCaptureRTP("screen", screenFrame(0, a.api.CaptureRTPBudget("screen_2")))
+		a.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), a.api.CaptureRTPBudget("screen_2")))
 		return sink2.count() > 0
 	}, 20*time.Second, 50*time.Millisecond, "the restarted share reaches the viewer")
 	require.NoError(t, a.api.StopScreenShare("screen_2"))
@@ -354,7 +361,7 @@ func TestV2RoomScreenShareReachesTwoViewers(t *testing.T) {
 	const units = 10
 	require.Eventually(t, func() bool {
 		for i := 0; i < units; i++ {
-			a.api.PublishCaptureRTP("screen", screenFrame(i, budget))
+			a.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), budget))
 		}
 		for _, s := range sinks {
 			if s.count() < units {
@@ -456,7 +463,7 @@ func TestV2NarrowLinkSlowsTheBroadcaster(t *testing.T) {
 
 	// the rate control picks a bitrate once the viewer's path is known
 	require.Eventually(t, func() bool {
-		publish(t, a, "screen_1", 0, 5)
+		publish(t, a, "screen_1", 5)
 		st, err := a.api.CallStreamStats("screen_1")
 		return err == nil && st.SendKbps > 0
 	}, 20*time.Second, 100*time.Millisecond, "the rate control did not give the stream a bitrate")
@@ -468,7 +475,7 @@ func TestV2NarrowLinkSlowsTheBroadcaster(t *testing.T) {
 	b.setLoss(0.4)
 	a.setLoss(0.4)
 	require.Eventually(t, func() bool {
-		publish(t, a, "screen_1", 0, 5)
+		publish(t, a, "screen_1", 5)
 		st, err := a.api.CallStreamStats("screen_1")
 		if err != nil {
 			return false
@@ -483,7 +490,7 @@ func TestV2NarrowLinkSlowsTheBroadcaster(t *testing.T) {
 
 	// the viewer's own counters show the loss the report was made from
 	require.Eventually(t, func() bool {
-		publish(t, a, "screen_1", 0, 5)
+		publish(t, a, "screen_1", 5)
 		v, err := b.api.CallStreamStats("screen_1")
 		if err != nil {
 			return false
