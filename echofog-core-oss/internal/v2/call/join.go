@@ -25,10 +25,11 @@ type JoinGuardConfig struct {
 	MaxPending int
 	// MaxSalts bounds the remembered (device, join_salt) pairs. Zero: 4096.
 	MaxSalts int
-	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 256. Every JOIN
+	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 96. Every JOIN
 	// attempt of a member that is not admitted yet carries a new salt and is retried about once a
-	// second; a pair lives two windows (120 s), so the bound must hold that whole run or a member
-	// locked out for a minute stays out for another one.
+	// second, so one window holds about 60 pairs; the bound leaves room for the retries in flight
+	// and for a reconnect, and sixteen nodes retrying cannot fill the table of MaxSalts and hold a
+	// newcomer out for two windows.
 	MaxSaltsPerDevice int
 	// Allowed says whether the device may join this call now: the call exists, the device is not
 	// kicked, the room has space. Nil allows all.
@@ -55,8 +56,8 @@ type saltKey struct {
 }
 
 type saltEntry struct {
-	key saltKey
-	at  time.Time
+	key   saltKey
+	until time.Time // when the timestamp of this join is stale, and a replay is refused anyway
 }
 
 // NewJoinGuard returns a guard.
@@ -80,7 +81,7 @@ func NewJoinGuard(cfg JoinGuardConfig) *JoinGuard {
 		cfg.MaxSalts = 4096
 	}
 	if cfg.MaxSaltsPerDevice == 0 {
-		cfg.MaxSaltsPerDevice = 256
+		cfg.MaxSaltsPerDevice = 96
 	}
 	return &JoinGuard{cfg: cfg, pending: map[[32]byte]int{}, salts: map[saltKey]time.Time{}, perDev: map[[32]byte]int{}}
 }
@@ -129,14 +130,13 @@ func (g *JoinGuard) admit(callID string, device [32]byte, j *pb.Join, timestampM
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	// A pair is remembered for twice the window: after that its timestamp is stale anyway. Only
-	// expired pairs are forgotten; a full table refuses new joins instead of dropping a live
-	// pair, which would let a flood of joins re-admit a replay.
-	retain := 2 * g.cfg.Window
-	for len(g.order) > 0 && now.Sub(g.order[0].at) > retain {
+	// A pair is remembered until the timestamp of its join leaves the window: from then on a
+	// replay is refused as stale before the pair is looked up. A full table still refuses new
+	// joins instead of dropping a live pair, which would let a flood of joins re-admit a replay.
+	for len(g.order) > 0 && now.After(g.order[0].until) {
 		e := g.order[0]
 		g.order = g.order[1:]
-		if g.salts[e.key].Equal(e.at) {
+		if !g.salts[e.key].IsZero() {
 			delete(g.salts, e.key)
 			if g.perDev[e.key.device]--; g.perDev[e.key.device] <= 0 {
 				delete(g.perDev, e.key.device)
@@ -151,6 +151,6 @@ func (g *JoinGuard) admit(callID string, device [32]byte, j *pb.Join, timestampM
 	}
 	g.perDev[device]++
 	g.salts[k] = now
-	g.order = append(g.order, saltEntry{key: k, at: now})
+	g.order = append(g.order, saltEntry{key: k, until: time.UnixMilli(timestampMs).Add(g.cfg.Window)})
 	return true
 }
