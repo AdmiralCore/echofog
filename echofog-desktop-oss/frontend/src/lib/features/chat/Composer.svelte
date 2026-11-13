@@ -7,7 +7,7 @@
   import Menu from '../../components/ui/Menu.svelte';
   import Doodle from './Doodle.svelte';
   import { encodeDoodle } from '../../doodles.js';
-  import { TONES, quickInput, toneMetadata, withTone } from '../../tones.js';
+  import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
 
   /** Where a message or a comment is written: the text, the answer or edit under way, a file. */
   export let text = '';
@@ -44,11 +44,12 @@
       doodleError = tr('chats.doodleTooBig');
       return;
     }
-    const caption = text.trim() || tr('chats.doodleFallback');
+    // the caption is the message's text: the quick input applies to it as to any text
+    const { caption, tone: picked } = drawingCaption(text, tone, tr('chats.doodleFallback'));
     const sent = await send(caption, {
       replyTo: replyTo ? replyTo.id : '',
       threadRoot: thread && $threadStore ? $threadStore.root : '',
-      metadata: tone ? withTone(meta, tone) : meta,
+      metadata: picked ? withTone(meta, picked) : meta,
     });
     if (sent) {
       drawing = false;
@@ -72,6 +73,11 @@
   }
   $: text, tick().then(grow);
 
+  /** Takes the tone of the next message back: the chat calls it once the message has gone out. */
+  export function resetTone() {
+    tone = '';
+  }
+
   function submit() {
     if (!text.trim() || busy) return;
     if (editing) {
@@ -79,10 +85,9 @@
       return;
     }
     // a quick input wins over the menu: the person typed it just now
-    const q = quickInput(text);
-    const next = q.tone || tone;
-    dispatch('submit', { text: q.text, metadata: next ? toneMetadata(next) : '' });
-    tone = '';
+    const next = outgoing(text, tone);
+    dispatch('submit', { text: next.text, metadata: next.tone ? toneMetadata(next.tone) : '' });
+    // the tone stays until the chat says the message is sent: a failed send keeps it for another try
   }
 
   function keydown(e) {

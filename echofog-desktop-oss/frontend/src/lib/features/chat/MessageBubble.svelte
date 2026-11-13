@@ -214,9 +214,11 @@
   }
   .text.tone-cry.anim { animation: tone-cry 3s ease-in-out infinite; }
   @keyframes tone-cry {
-    0%, 55%, 100% { transform: translateY(0); }
-    72% { transform: translateY(3px); }
-    85% { transform: translateY(1px); }
+    /* a drop runs down the letters themselves; the block does not move */
+    0%, 40%, 100% { text-shadow: 0 0 0 rgba(79, 134, 198, 0); }
+    58% { text-shadow: 0 1px 0 rgba(79, 134, 198, .45); }
+    74% { text-shadow: 0 3px 1px rgba(79, 134, 198, .6); }
+    90% { text-shadow: 0 6px 2px rgba(79, 134, 198, 0); }
   }
   .text.tone-sad.anim { animation: tone-sad 4.2s ease-in-out infinite; }
   @keyframes tone-sad {

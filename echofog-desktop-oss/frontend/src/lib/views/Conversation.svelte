@@ -5,7 +5,7 @@
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
   import { messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
-  import { searchText } from '../tones.js';
+  import { searchText, submitDetail } from '../tones.js';
   import { isCallActive, startCall, endCall, peerInfo } from '../stores/call.store.js';
   import { ask } from '../stores/dialog.js';
   import { view } from '../stores/nav.js';
@@ -104,6 +104,7 @@
     shownId = id;
     shownChannel = '';
     ({ text, replyTo, editing } = draftOf(id));
+    composer?.resetTone(); // a tone chosen here does not follow into the next chat
     info = false;
     menu = null;
     closeSearch();
@@ -117,7 +118,7 @@
   // ---- composing ---------------------------------------------------------------------------------
   async function submit(e = {}) {
     // the composer hands over the text without the quick-input prefix and the tone it chose
-    const outgoing = (typeof e.detail?.text === 'string' ? e.detail.text : text).trim();
+    const { text: outgoing, metadata } = submitDetail(e.detail, text);
     if (!outgoing || sending || (!editing && slowLeft > 0)) return;
     sending = true;
     let ok;
@@ -125,8 +126,11 @@
       ok = editing.text === outgoing || (await editMessage(editing.id, outgoing));
       if (ok) editing = null;
     } else {
-      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata: e.detail?.metadata || '' });
-      if (ok) replyTo = null;
+      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata });
+      if (ok) {
+        replyTo = null;
+        composer?.resetTone(); // only a sent message takes the tone of the next one
+      }
     }
     if (ok) text = '';
     sending = false;

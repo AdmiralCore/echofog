@@ -64,6 +64,36 @@ export function quickInput(text) {
   return { text: s, tone: '' };
 }
 
+/**
+ * What the composer is about to send: the quick-input prefix is taken off the text and its tone
+ * wins over the one chosen in the menu (docs/protocol/v2/tones.md §4).
+ */
+export function outgoing(text, menuTone = '') {
+  const q = quickInput(text);
+  return { text: q.text, tone: q.tone || (TONES.includes(menuTone) ? menuTone : '') };
+}
+
+/**
+ * The caption of a drawing is the text of the message, so it goes through the same quick input;
+ * an empty caption falls back to the drawing's own word.
+ */
+export function drawingCaption(text, menuTone = '', fallback = '') {
+  const o = outgoing(text, menuTone);
+  return { caption: o.text.trim() || fallback, tone: o.tone };
+}
+
+/**
+ * The text and metadata a composer's submit detail carries. A detail without a text (a submit
+ * that did not come from the field) falls back to the field's own value.
+ */
+export function submitDetail(detail, fallbackText) {
+  const fromComposer = detail && typeof detail.text === 'string' ? detail : null;
+  return {
+    text: String((fromComposer ? fromComposer.text : fallbackText) ?? '').trim(),
+    metadata: fromComposer && typeof fromComposer.metadata === 'string' ? fromComposer.metadata : '',
+  };
+}
+
 /** What search looks at: the text and a file's name, never the metadata or the tone. */
 export function searchText(m) {
   return ((m && m.file ? m.file.name + ' ' : '') + ((m && m.text) || '')).toLowerCase();
