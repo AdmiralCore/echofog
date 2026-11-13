@@ -2,6 +2,7 @@ package carrier
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"sync"
@@ -15,18 +16,29 @@ import (
 type fakeKV struct {
 	mu sync.Mutex
 	m  map[string][]byte
+	// afterGet, when set, runs after a Get has copied its value and released the store lock: a
+	// test uses it to move the generation between the read and the check of Lookup.
+	afterGet func()
 }
 
 func newFakeKV() *fakeKV { return &fakeKV{m: make(map[string][]byte)} }
 
 func (k *fakeKV) Get(_ context.Context, key []byte) ([]byte, bool, error) {
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	v, ok := k.m[keyBytes(key)]
+	var out []byte
+	if ok {
+		out = append([]byte(nil), v...)
+	}
+	hook := k.afterGet
+	k.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if !ok {
 		return nil, false, nil
 	}
-	return append([]byte(nil), v...), true, nil
+	return out, true, nil
 }
 
 func (k *fakeKV) Put(_ context.Context, key, value []byte) error {
@@ -222,6 +234,148 @@ func TestMemoryDeletesExpiredEntries(t *testing.T) {
 	kv.mu.Unlock()
 	if kept != 0 {
 		t.Fatalf("%d expired entries stayed in the store", kept)
+	}
+}
+
+// Fix2, finding 2: after a network change the keys of the old fingerprint are unreachable, so a
+// lookup never comes back for them. Forget must delete what it wrote instead of leaving the
+// records in v2/carrier/memory forever.
+func TestMemoryForgetRemovesTheRecordsOfTheOldNetwork(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	addrs := []netip.Addr{ipLocal}
+	m := NewMemory(MemoryConfig{
+		KV:         kv,
+		LocalAddrs: func() []netip.Addr { return addrs },
+		Now:        func() time.Time { return now },
+		TTL:        30 * time.Minute,
+	})
+	ctx := context.Background()
+	for _, addr := range []string{"peer-a.example:443", "peer-b.example:443"} {
+		if err := m.Remember(ctx, addr, objects.SuiteNoise3); err != nil {
+			t.Fatalf("Remember: %v", err)
+		}
+	}
+	kv.mu.Lock()
+	before := len(kv.m)
+	kv.mu.Unlock()
+	if before != 2 {
+		t.Fatalf("%d records before the change, want 2", before)
+	}
+	addrs = []netip.Addr{ipBorder} // the new uplink has another fingerprint
+	m.Forget()
+	kv.mu.Lock()
+	kept := len(kv.m)
+	kv.mu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d records of the previous generation stayed in the store", kept)
+	}
+	// The new network writes and reads its own record at once.
+	if err := m.Remember(ctx, "peer-a.example:443", objects.SuiteWS2); err != nil {
+		t.Fatalf("Remember on the new network: %v", err)
+	}
+	if suite, ok, _ := m.Lookup(ctx, "peer-a.example:443"); !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("the new network lost its record: suite %d, ok %v", suite, ok)
+	}
+}
+
+// Fix2, finding 4: a record of another generation is deleted through the same Delete path as an
+// expired one, not only left to the TTL.
+func TestMemoryDeletesARecordOfAnotherGeneration(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	m := testMemory(t, kv, []netip.Addr{ipLocal}, func() time.Time { return now })
+	ctx := context.Background()
+	key, ok := m.key("peer:443")
+	if !ok {
+		t.Fatal("the network is not fingerprinted")
+	}
+	value := make([]byte, memoryValueLen)
+	binary.BigEndian.PutUint64(value[:memoryTimeLen], uint64(now.UnixNano()))
+	binary.BigEndian.PutUint32(value[memorySuiteAt:memorySuiteAt+memorySuiteLen], objects.SuiteNoise3)
+	binary.BigEndian.PutUint64(value[memoryEpochAt:], 7777) // fresh by time, another generation
+	if err := kv.Put(ctx, key, value); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if _, ok, err := m.Lookup(ctx, "peer:443"); err != nil || ok {
+		t.Fatalf("Lookup(foreign generation) = (_, %v, %v), want (false, nil)", ok, err)
+	}
+	kv.mu.Lock()
+	kept := len(kv.m)
+	kv.mu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d records of another generation stayed in the store", kept)
+	}
+}
+
+// Fix2, finding 3: Forget (and the Remember that follows it) may run between the read of a record
+// and the generation check. The old value must not be taken for a dead record of the new
+// generation: the fresh record must survive both the lookup and its own store key.
+func TestMemoryLookupKeepsAFreshRecordAcrossAGeneration(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	m := testMemory(t, kv, []netip.Addr{ipLocal}, func() time.Time { return now })
+	ctx := context.Background()
+	if err := m.Remember(ctx, "peer:443", objects.SuiteNoise3); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	var once sync.Once
+	kv.afterGet = func() {
+		// Runs inside the read of Lookup, after the old value was copied: exactly the window the
+		// acceptance report describes.
+		once.Do(func() {
+			m.Forget()
+			if err := m.Remember(ctx, "peer:443", objects.SuiteWS2); err != nil {
+				t.Errorf("Remember in the window: %v", err)
+			}
+		})
+	}
+	suite, ok, err := m.Lookup(ctx, "peer:443")
+	if err != nil || !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("Lookup in the Forget window = (%d, %v, %v), want the fresh record (ws2, true, nil)", suite, ok, err)
+	}
+	kv.mu.Lock()
+	kept := len(kv.m)
+	kv.mu.Unlock()
+	if kept != 1 {
+		t.Fatalf("%d records, want the fresh one kept", kept)
+	}
+}
+
+// The same window under load: Forget and Remember race with Lookup; the test is meaningful under
+// -race and must never lose the record written after the last Forget.
+func TestMemoryForgetRememberAndLookupRace(t *testing.T) {
+	kv := newFakeKV()
+	now := time.Unix(1_700_000_000, 0)
+	m := testMemory(t, kv, []netip.Addr{ipLocal}, func() time.Time { return now })
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			m.Forget()
+			if err := m.Remember(ctx, "peer:443", objects.SuiteWS2); err != nil {
+				t.Errorf("Remember: %v", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			if _, _, err := m.Lookup(ctx, "peer:443"); err != nil {
+				t.Errorf("Lookup: %v", err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	if err := m.Remember(ctx, "peer:443", objects.SuiteWS2); err != nil {
+		t.Fatalf("final Remember: %v", err)
+	}
+	if suite, ok, _ := m.Lookup(ctx, "peer:443"); !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("the final record was lost: suite %d, ok %v", suite, ok)
 	}
 }
 
