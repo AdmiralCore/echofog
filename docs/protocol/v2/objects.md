@@ -452,8 +452,9 @@ gen64    = base64url-nopad( G ), G = 16-byte exit access generation
 - `e` is the exit access generation of the link (`services.md` §7). It is a **bearer value**, not a
   field of the card: a card is public, so a new generation written there would be readable by the
   holder of an old link. The exit refuses a tunnel that names another generation. A link without
-  `e`, and a client that sends none, are generation 0; after the owner revokes the link the exit's
-  generation is a fresh 16-byte value and every older link stays refused, including after a restart.
+  `e`, and a client that sends none, are generation 0; after the owner revokes the link (or turns the
+  sharing off) the exit's generation is a fresh 16-byte value and every older link stays refused,
+  including after a restart.
   It is additive: an old client that does not send the field works only while generation 0 is
   current.
 - **Link and card must match.** A link with `s` MUST carry a card of scope `invite` whose `invite_id`

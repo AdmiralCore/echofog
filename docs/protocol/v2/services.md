@@ -475,7 +475,8 @@ Timeouts: TCP_CONNECT 10 s to RESULT, UDP_OPEN 5 s, ACCOUNT_GET 5 s, VOUCHER 20 
   ([objects.md](objects.md) §10.1, `e`). The client copies it into `epoch` of every TCP_CONNECT and
   UDP_OPEN; the exit answers `denied` (the same policy answer as for an unconfirmed client) when the
   field names another generation. The exit stores its current generation across restarts and moves
-  to a fresh 16-byte value when the owner revokes the link, so an old link never works again. A
+  to a fresh 16-byte value when the owner revokes the link (or turns the sharing off), so an old link
+  never works again. A
   tunnel with no field is generation 0, which is the state before the first revoke: an old client
   that does not know the field keeps working until the owner revokes, and is then refused.
 
