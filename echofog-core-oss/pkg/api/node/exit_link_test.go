@@ -27,6 +27,24 @@ func TestV2ExitLinkIsTheWholeLinkOnOneLine(t *testing.T) {
 	require.True(t, strings.HasPrefix(got.Web, "https://"), got.Web)
 }
 
+// The sharing card and the copy button must show the same string: the card draws Access.Web and the
+// copy asks GetExitLink, so a core without a page host still has to fill the https fallback in both.
+func TestV2SharingStatusShowsExactlyTheCopiedLink(t *testing.T) {
+	api, f := newExitApi(t, true)
+	require.NoError(t, api.StartSharing(SharingConfig{}))
+	f.mu.Lock()
+	f.linkWeb = ""
+	f.mu.Unlock()
+
+	got, err := api.GetExitLink()
+	require.NoError(t, err)
+	st := api.GetSharingStatus()
+	require.NotNil(t, st.Access)
+	require.NotEmpty(t, got.Web, "the card has no https form")
+	require.Equal(t, got.Link, st.Access.Link)
+	require.Equal(t, got.Web, st.Access.Web, "the card shows a link other than the copied one")
+}
+
 // Revoking the link closes the open access and reissues the card, so the link people already have is
 // not the one handed out any more. The sharing itself stays on.
 func TestV2SharingNewLinkRevokesTheWindowAndReissues(t *testing.T) {

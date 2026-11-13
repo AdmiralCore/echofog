@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { EXIT_FORM_APP, EXIT_FORM_WEB, QR_FILE, exitLinkValue, isOneLine, shareMessage } from '../src/lib/exitshare.js';
-import { classifyLink, joinInfo } from '../src/lib/links.js';
+import { EXIT_FORM_APP, EXIT_FORM_WEB, QR_FILE, exitLinkValue, isOneLine, shareLinkValue, shareMessage } from '../src/lib/exitshare.js';
+import { classifyLink, fromWebLink, joinInfo } from '../src/lib/links.js';
+import { linkify } from '../src/lib/linkify.js';
 import proxy from '../src/lib/i18n/ns/proxy.js';
 
 // EXIT-SHARE-1: the link of this computer's exit reaches people whole, in the form they can use.
@@ -67,6 +68,21 @@ test('share sends the whole link with the IP warning to a contact', () => {
   const open = src('components/OpenLink.svelte');
   assert.match(open, /links\.useAsExit/, 'the recipient has the connect action');
   assert.match(open, /App\.StartVPNVia\(link\.text\)/, 'the action starts the VPN through the link');
+});
+
+// M2: the chat gets the https form even when the card shows the app form, and the recipient's
+// client makes it clickable and opens the same exit link.
+test('share sends the https form and the recipient can open it', () => {
+  assert.equal(shareLinkValue(INFO, EXIT_FORM_APP), WEB_LINK, 'a custom scheme does not go to a chat');
+  const text = shareMessage(shareLinkValue(INFO, EXIT_FORM_APP), 'Traffic leaves from your IP address.');
+  const hit = linkify(text).find((p) => p.href);
+  assert.ok(hit, 'the shared link is clickable in the chat');
+  assert.equal(fromWebLink(hit.href), APP_LINK);
+  assert.equal(classifyLink(hit.href)?.kind, 'join');
+  assert.deepEqual(joinInfo(hit.href), { version: 2, hasSecret: false });
+  const card = src('components/ExitAccessCard.svelte');
+  const send = card.slice(card.indexOf('async function sendToContact'), card.indexOf('async function shareSystem'));
+  assert.match(send, /shareLinkValue\(info, form\)/, 'the chat gets the share form, not the display form');
 });
 
 // Revoking issues a new link: the card asks the core, which closes the window and reissues the card.

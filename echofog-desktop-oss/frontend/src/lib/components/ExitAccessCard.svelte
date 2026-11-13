@@ -10,7 +10,7 @@
   import { t, lang } from '../i18n/index.js';
   import { ask } from '../stores/dialog.js';
   import { toast } from '../stores/toast.js';
-  import { EXIT_FORM_APP, EXIT_FORM_WEB, QR_FILE, exitLinkValue, shareMessage } from '../exitshare.js';
+  import { EXIT_FORM_APP, EXIT_FORM_WEB, QR_FILE, exitLinkValue, shareLinkValue, shareMessage } from '../exitshare.js';
   import Button from './ui/Button.svelte';
   import IconButton from './ui/IconButton.svelte';
   import Input from './ui/Input.svelte';
@@ -112,7 +112,7 @@
       const contact = contacts.find((c) => contactKey(c) === contactId);
       if (!contact) return;
       const info = await App.GetExitLink();
-      const value = exitLinkValue(info, form);
+      const value = shareLinkValue(info, form);
       if (!value) return;
       await App.SendMessage(contactKey(contact), shareMessage(value, $t('proxy.xs.shareWarn')));
       const name = contact.alias || short(contact.peer_id || contactId);
@@ -131,7 +131,7 @@
     error = '';
     try {
       const info = await App.GetExitLink();
-      const value = exitLinkValue(info, form);
+      const value = shareLinkValue(info, form);
       if (!value) return;
       await navigator.share({ title: $t('proxy.xs.shareTitle'), text: shareMessage(value, $t('proxy.xs.shareWarn')) });
     } catch (_) { /* the user closed the system sheet */ }

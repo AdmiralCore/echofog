@@ -18,6 +18,15 @@ export function exitLinkValue(info, form = EXIT_FORM_WEB) {
   return info.web || info.link || '';
 }
 
+/**
+ * The value the share action puts into a chat. A custom echofog:// scheme is not clickable in a
+ * messenger, so the https form goes out even when the card shows the app form; the app link stays
+ * as a fallback for a core that has no page host.
+ */
+export function shareLinkValue(info, form = EXIT_FORM_WEB) {
+  return exitLinkValue(info, form);
+}
+
 /** Whether the link is one line of printable characters (no wraps, spaces or control bytes). */
 export function isOneLine(link) {
   return typeof link === 'string' && link.length > 0 && !/[\s\u0000-\u001f\u007f]/.test(link);
