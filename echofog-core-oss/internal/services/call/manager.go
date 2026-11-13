@@ -100,8 +100,12 @@ type ActiveRoomState struct {
 	RoomKey       []byte
 	// JoinSalt is 16 fresh bytes of the latest join attempt: call/2 refuses a join without one
 	// (ValidateJoin), and the member media keys derive from it (services.md 9.1). Every JOIN
-	// attempt makes a new one (rotateJoinSaltLocked); a heartbeat carries the admitted one.
-	JoinSalt       []byte
+	// attempt makes a new one (rotateJoinSaltLocked).
+	JoinSalt []byte
+	// AdmittedSalt is the join_salt of the JOIN the coordinator admitted, as its manifest echoes
+	// it: a member heartbeat carries this one, so a JOIN lost after a rotation does not silence the
+	// member until the voice tree notices.
+	AdmittedSalt   []byte
 	VoiceManifest  *tree.TreeManifest
 	StreamEngine   *tree.StreamTreeEngine
 	Dispatcher     *media.MediaDispatcher

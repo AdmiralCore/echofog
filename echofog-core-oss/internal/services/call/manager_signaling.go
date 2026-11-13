@@ -343,7 +343,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			return
 		}
 		m.noteKXLocked(room, sender, jp.KX, jp.SK, now)
-		m.admitLocked(room, sender, jp.Profile, now)
+		m.admitLocked(room, sender, jp.Profile, jp.JoinSalt, now)
 
 	case signaling.ActionLeave:
 		if room.IsCoordinator {
@@ -607,6 +607,18 @@ func (m *CallManager) rotateJoinSaltLocked(room *ActiveRoomState) {
 func (m *CallManager) joinPayloadLocked(room *ActiveRoomState) signaling.JoinPayload {
 	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID),
 		KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room), JoinSalt: append([]byte(nil), room.JoinSalt...)}
+}
+
+// heartbeatPayloadLocked is what a member repeats after admission. It carries the salt the
+// coordinator admitted, not the latest one sent: a JOIN lost on the way rotates the salt but is
+// never admitted, and a heartbeat with it is dropped by the call/2 bridge until the tree times the
+// member out. The coordinator echoes the admitted salt in the voice manifest.
+func (m *CallManager) heartbeatPayloadLocked(room *ActiveRoomState) signaling.JoinPayload {
+	p := m.joinPayloadLocked(room)
+	if len(room.AdmittedSalt) == media.JoinSalt3Len {
+		p.JoinSalt = append([]byte(nil), room.AdmittedSalt...)
+	}
+	return p
 }
 
 // toCoordinatorLocked routes a request to the coordinator, or handles it in place if we are it.

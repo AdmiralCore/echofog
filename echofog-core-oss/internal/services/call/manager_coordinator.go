@@ -302,6 +302,11 @@ func (m *CallManager) applyVoiceManifestLocked(room *ActiveRoomState, manifest *
 	room.LastCoordPulse, room.LastTreePulse = now, now
 	room.usingStandby = false
 	room.lastParentLost = time.Time{}
+	// The coordinator echoes the salt of the join it admitted in our own profile: heartbeats carry
+	// that one (a JOIN lost after a rotation is never admitted).
+	if p, ok := manifest.Profiles[m.selfID]; ok && len(p.JoinSalt) == media.JoinSalt3Len {
+		room.AdmittedSalt = append([]byte(nil), p.JoinSalt...)
+	}
 
 	if !room.IsCoordinator {
 		room.ConnectedPeers = make(map[types.PeerID]tree.PeerNodeProfile, len(manifest.Profiles))
@@ -661,7 +666,7 @@ func (m *CallManager) memberTickLocked(room *ActiveRoomState, now time.Time) {
 		}
 	} else if now.Sub(room.lastMemberHB) >= memberHeartbeatInterval {
 		room.lastMemberHB = now
-		m.sendLocked(room, room.Coordinator, signaling.ActionMemberHeartbeat, m.joinPayloadLocked(room))
+		m.sendLocked(room, room.Coordinator, signaling.ActionMemberHeartbeat, m.heartbeatPayloadLocked(room))
 	}
 
 	// Parent watchdog: no pulse from upstream means the parent (or the whole room) is gone. It

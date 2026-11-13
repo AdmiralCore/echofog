@@ -31,6 +31,10 @@ type PeerNodeProfile struct {
 	// member that sends one takes signals sealed to it. Builds without the field drop it, and get
 	// and send plain signals.
 	SignalKX []byte `json:"signal_kx,omitempty"`
+	// JoinSalt is the join_salt of the JOIN the coordinator admitted, echoed in the manifest so the
+	// member can send heartbeats with it. Additive and optional: a build without it drops the field
+	// and falls back to the latest salt it sent.
+	JoinSalt []byte `json:"join_salt,omitempty"`
 }
 
 // MaxDisplayHz bounds a screen's refresh rate taken from the network.
