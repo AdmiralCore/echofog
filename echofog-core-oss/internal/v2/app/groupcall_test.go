@@ -224,6 +224,33 @@ func TestVoiceRoomCallEndsWhenTheLastMemberIsNotWhoStartedIt(t *testing.T) {
 	}
 }
 
+// After the end of a room's call, an "alive" that was on its way still arrives: it must not put the
+// closed call back into the channel list (the last ones out saw it closed).
+func TestAClosedRoomIsNotResurrectedByALateAlive(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.EndGroupCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	// bob's keep-alive crossed the end on the wire
+	sendCallWire(t, w, bob, alice, callJSON("alive", id, "room", c.CallID, peerOf(bob)))
+	w.drain()
+	if rc, ok := alice.app.ActiveGroupCall(id, "room"); ok {
+		t.Fatalf("a closed room came back: %+v", rc)
+	}
+}
+
 func TestGroupCallRefusals(t *testing.T) {
 	w, ns, id := team(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]
