@@ -356,6 +356,7 @@ func (m *CallManager) closeStreamLocalLocked(room *ActiveRoomState, streamID str
 	}
 	room.StreamEngine.UnregisterStream(streamID)
 	room.Dispatcher.SetStreamWatching(streamID, false)
+	room.Dispatcher.ForgetStream(streamID)
 	m.releaseVideoSlotLocked(room, streamID)
 	delete(room.watching, streamID)
 	delete(room.announces, streamID)
