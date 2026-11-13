@@ -458,10 +458,10 @@ The VPN exit. Streams are opened by the client to an exit whose card has the `ex
 
 | Type | Frame | Body | Max |
 |---|---|---|---|
-| 0x40 | TCP_CONNECT | `{ string host = 1; uint32 port = 2; uint32 flags = 3; }` | 288 |
+| 0x40 | TCP_CONNECT | `{ string host = 1; uint32 port = 2; uint32 flags = 3; bytes epoch = 4; }` | 288 |
 | 0x41 | RESULT | `{ uint32 code = 1; }` codes in [registries.md](registries.md) §10.4 | 8 |
 | 0x42 | DATA | raw bytes (payload is the data, not protobuf) | 16384 |
-| 0x43 | UDP_OPEN | `{ uint64 req = 1; uint32 flags = 2; }` | 16 |
+| 0x43 | UDP_OPEN | `{ uint64 req = 1; uint32 flags = 2; bytes epoch = 3; }` | 40 |
 | 0x44 | UDP_OK | `{ uint64 req = 1; uint32 session = 2; uint32 code = 3; }` | 32 |
 | 0x45 | UDP_PKT | `{ string addr = 1; bytes data = 2; }` (stream fallback for UDP) | 65800 |
 | 0x46 | ACCOUNT_GET | `{ }` | 0 |
@@ -470,6 +470,14 @@ The VPN exit. Streams are opened by the client to an exit whose card has the `ex
 | 0x49 | VOUCHER_RESULT | `{ uint64 req = 1; bool ok = 2; uint32 error = 3; uint64 credit = 4; bytes cumulative = 5; }` | 64 |
 
 Timeouts: TCP_CONNECT 10 s to RESULT, UDP_OPEN 5 s, ACCOUNT_GET 5 s, VOUCHER 20 s.
+
+- **Access generation.** An exit that hands out links carries a generation in each link
+  ([objects.md](objects.md) §10.1, `e`). The client copies it into `epoch` of every TCP_CONNECT and
+  UDP_OPEN; the exit answers `denied` (the same policy answer as for an unconfirmed client) when the
+  field names another generation. The exit stores its current generation across restarts and moves
+  to a fresh 16-byte value when the owner revokes the link, so an old link never works again. A
+  tunnel with no field is generation 0, which is the state before the first revoke: an old client
+  that does not know the field keeps working until the owner revokes, and is then refused.
 
 - **Client identity.** A client MUST connect to an exit under a **per-exit client identity**: a
   separate random account key and device key per exit (stored locally, never derived from the
