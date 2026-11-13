@@ -31,7 +31,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		return ErrCallAlreadyActive
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.lifeCtx)
 	engine := tree.NewStreamTreeEngine()
 	profile.PeerID = m.selfID
 	profile.Backdrop = tree.CleanBackdrop(profile.Backdrop)
@@ -136,9 +136,16 @@ func (m *CallManager) LeaveRoom() error {
 		m.mu.Unlock()
 		return nil
 	}
+	m.leaveRoomLocked(room, true)
+	m.mu.Unlock()
+	return nil
+}
 
+// leaveRoomLocked releases a room: it tells the members when notify is set, stops the room's loop,
+// forgets the streams it kept, closes the media and drops the room. Call with m.mu held.
+func (m *CallManager) leaveRoomLocked(room *ActiveRoomState, notify bool) {
 	// Tell the room directly; the outbox dies with the room, so bypass it.
-	if m.sender != nil {
+	if notify && m.sender != nil {
 		var targets []types.PeerID
 		if room.IsCoordinator {
 			for p := range room.ConnectedPeers {
@@ -166,6 +173,13 @@ func (m *CallManager) LeaveRoom() error {
 	}
 
 	m.logSummaryLocked(room)
+	// The streams of the room end with it: their books go before the media dispatcher closes.
+	for id := range room.localStreams {
+		room.Dispatcher.ForgetStream(id)
+	}
+	for id := range room.watching {
+		room.Dispatcher.ForgetStream(id)
+	}
 	room.Cancel()
 	room.Dispatcher.Close()
 	if room.Bridge != nil {
@@ -176,8 +190,16 @@ func (m *CallManager) LeaveRoom() error {
 	m.logger.Info("Left call room", "call_id", calllog.Call(room.CallID), "was_coord", room.IsCoordinator,
 		"duration", time.Since(room.startedAt).Round(time.Second).String())
 	m.emit("call:session_ended", map[string]any{"call_id": room.CallID})
+}
+
+// roomLifeEnded tears a room down when its lifecycle ended under it (the node is going): the
+// members are told and the media released here, as LeaveRoom would, because nobody else will.
+func (m *CallManager) roomLifeEnded(room *ActiveRoomState) {
+	m.mu.Lock()
+	if m.activeRoom == room {
+		m.leaveRoomLocked(room, true)
+	}
 	m.mu.Unlock()
-	return nil
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -295,8 +317,10 @@ func (m *CallManager) ensureConnectedLocked(peer types.PeerID) {
 	}
 	m.connecting[peer] = now
 	connect := m.connector
+	// m.lifeCtx is read under m.mu, held here: the dial must not outlive the node either.
+	life := m.lifeCtx
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(life, 5*time.Second)
 		defer cancel()
 		if err := connect(ctx, peer); err != nil {
 			// a tree neighbour we cannot reach gets no media from us and sends us none

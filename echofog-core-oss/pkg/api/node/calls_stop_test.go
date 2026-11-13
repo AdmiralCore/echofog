@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,8 +70,7 @@ func startRoomCallOfTwo(t *testing.T, a, b *v2Peer) (group, room string) {
 }
 
 // StopNode of the desktop that started the room's call ends it for the other one, its room loop
-// ends with the node, no signal is encoded with the destroyed device, and the node starts again
-// (CALLS-STOP-1).
+// ends with the node, and no signal is encoded with the destroyed device (CALLS-STOP-1).
 func TestV2StopNodeEndsTheRoomCallItStarted(t *testing.T) {
 	logs := &syncLog{}
 	prev := slog.Default()
@@ -97,9 +97,7 @@ func TestV2StopNodeEndsTheRoomCallItStarted(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	require.NotContains(t, logs.String(), "value is destroyed",
 		"the room must not outlive the node it was joined on")
-
-	require.NoError(t, a.api.StartNode(), "the node starts again after it stopped in a call")
-	require.True(t, a.api.V2Running())
+	require.NoError(t, b.api.LeaveCall())
 }
 
 // StopNode of a desktop that joined another one's call is a leave: the owner keeps the room, its
@@ -129,9 +127,49 @@ func TestV2StopNodeLeavesTheRoomCallOfAnother(t *testing.T) {
 		}
 		return !hassPeer(a.api.GetCallRoster().Members, bPeer)
 	})
+	b.api.StopNode() // a stop of a stopped node is harmless
+}
 
-	require.NoError(t, b.api.StartNode(), "the node starts again after it stopped in a call")
-	require.True(t, b.api.V2Running())
+// The v2 runtime stops and starts again on the same node: the room of the old one ends with it, the
+// other desktop sees its room call closed, and a call made after the restart goes through
+// (CALLS-STOP-1; the restart path is T11.7).
+func TestV2CallRoomDiesWithTheRestartedRuntime(t *testing.T) {
+	a, b := newV2Pair(t)
+	group, room := startRoomCallOfTwo(t, a, b)
+	a.api.v2l.Lock()
+	acm := a.api.v2s.calls.Manager()
+	a.api.v2l.Unlock()
+
+	a.api.stopV2()
+
+	require.False(t, a.api.V2Running())
+	require.Eventually(t, func() bool { return acm.RoomsAlive() == 0 }, 10*time.Second, 20*time.Millisecond,
+		"the room loop ended with the runtime")
+	eventually(t, "the room's call is closed for the other desktop", func() bool {
+		_, ok := roomCall(t, b, group, room)
+		return !ok && roomCallGone(t, b, group, room)
+	})
+
+	require.NoError(t, b.api.LeaveCall())
+	require.NoError(t, a.api.startV2(), "the runtime starts again on the same node")
+	require.True(t, a.api.V2Running())
+	bSt, err := b.api.GetAccessStatus()
+	require.NoError(t, err)
+	require.NotEmpty(t, bSt.Link)
+	_, err = a.api.JoinInvite(bSt.Link) // the reconnect the keeper makes in a real network
+	require.NoError(t, err)
+	// a new call goes through after the restart
+	secret := call.NewInviteSecret()
+	_, err = a.api.JoinCall(secret, "")
+	require.NoError(t, err)
+	_, err = b.api.JoinCall(secret, peerIDOf(t, a).String())
+	require.NoError(t, err)
+	eventually(t, "the call after the restart gathers both desktops", func() bool {
+		return hassPeer(a.api.GetCallRoster().Members, peerIDOf(t, b).String()) &&
+			hassPeer(b.api.GetCallRoster().Members, peerIDOf(t, a).String())
+	})
+	require.NoError(t, a.api.LeaveCall())
+	require.NoError(t, b.api.LeaveCall())
 }
 
 // roomCallGone says the room's call is not in the live channel list at all (the row of a closed

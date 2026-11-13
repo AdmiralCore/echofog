@@ -229,7 +229,7 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	// The call transport exists only after Runtime.Start registered the services, so the call
 	// layer is built here, not while the stack is assembled (V2-FIELD-1: "v2 calls are off").
-	s.startCalls(n.Logger)
+	s.startCalls(ctx, n.Logger)
 	n.v2s = s
 	n.AttachV2(s.ap)
 	n.AttachV2Messenger(s.ap)
@@ -256,12 +256,28 @@ func (n *NodeApi) stopV2Locked() {
 		return
 	}
 	n.v2s = nil
+	// A call is part of the node, not a thing that outlives it: the calls of groups and rooms are
+	// closed and the room is left while the transport still carries the word (CALLS-STOP-1). The
+	// exit has a short budget of its own: a stop does not wait on a slow network.
+	exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if s.ap != nil {
+		s.ap.EndCalls(exitCtx)
+		// The word is queued in the chat outbox, which goes twice a second: push it now, while the
+		// sessions still carry it.
+		if s.rt != nil && s.rt.Chat() != nil {
+			_ = s.rt.Chat().Tick(exitCtx)
+		}
+	}
+	if s.calls != nil {
+		_ = s.calls.Stop()
+	}
+	exitCancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	s.cancel()
 	if s.keep != nil {
 		s.keep.stop()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	_ = s.ap.Stop(ctx)
 	s.wg.Wait()
 	s.close()
@@ -871,8 +887,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 
 // startCalls builds the call layer over the runtime's call transport. The transport is created by
 // Runtime.Start when it registers call/2, so this must run after app.Start; building it earlier
-// left calls off for the whole session.
-func (s *v2Stack) startCalls(log *slog.Logger) {
+// left calls off for the whole session. The context is the node's lifecycle: a room ends with it.
+func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 	if s.rt == nil || s.device == nil {
 		return
 	}
@@ -883,6 +899,7 @@ func (s *v2Stack) startCalls(log *slog.Logger) {
 		}
 		return
 	}
+	c.SetLifecycle(ctx)
 	s.calls = c
 }
 

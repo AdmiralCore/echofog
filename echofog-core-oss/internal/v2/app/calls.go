@@ -85,6 +85,20 @@ func NewCalls(cfg CallsConfig) (*Calls, error) {
 // Manager is the v1 call manager running over the v2 sessions.
 func (c *Calls) Manager() *call.CallManager { return c.cm }
 
+// SetLifecycle gives the call manager the node's lifecycle: a room lives no longer than the node it
+// was joined on, so stopping the node ends it (CALLS-STOP-1).
+func (c *Calls) SetLifecycle(ctx context.Context) { _ = c.cm.Start(ctx) }
+
+// Stop leaves the call when the runtime stops: the room, its streams and its media admit end with
+// the node, and the members are told while the transport still carries it.
+func (c *Calls) Stop() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := c.cm.Stop()
+	c.host.SetCallAdmit(nil)
+	return err
+}
+
 // Self is this node's ID in calls.
 func (c *Calls) Self() types.PeerID { return c.cfg.Self }
 
