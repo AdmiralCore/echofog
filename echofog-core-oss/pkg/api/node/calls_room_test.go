@@ -325,13 +325,16 @@ func TestV2VoiceRoomOfThree(t *testing.T) {
 	require.NoError(t, b.api.LeaveCall())
 	eventually(t, "the room is closed for every desktop", func() bool {
 		for _, p := range r.peers {
-			if _, ok := roomCall(t, p, g.ID, ch.ID); ok {
+			if call, ok := roomCall(t, p, g.ID, ch.ID); ok {
+				t.Logf("%s still shows the room: %+v", accounts[p], call)
 				return false
 			}
-			if _, ok := cCalls(t, p).ActiveGroupCall(g.ID, ch.ID); ok {
+			if call, ok := cCalls(t, p).ActiveGroupCall(g.ID, ch.ID); ok {
+				t.Logf("%s still has the room call: %+v", accounts[p], call)
 				return false
 			}
 			if p.api.GetCallPath().InCall {
+				t.Logf("%s is still in a call", accounts[p])
 				return false
 			}
 		}
