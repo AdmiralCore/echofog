@@ -243,6 +243,17 @@ func VideoUnitBudget(streamIDLen int) int {
 	return fragmentPayload(streamIDLen) - fecReserve - gcmNonceLen - gcmTagLen - UnitSigLen
 }
 
+// VideoUnitBudgetFor is VideoUnitBudget for a transport whose datagram floor is smaller than the
+// v1 QUIC budget (a v2 session carries DatagramFloor bytes, e.g. 1232): a unit of this size still
+// travels as one datagram there. floor 0 or the v1 budget means VideoUnitBudget.
+func VideoUnitBudgetFor(streamIDLen, floor int) int {
+	budget := VideoUnitBudget(streamIDLen)
+	if floor <= 0 || floor >= DatagramBudget {
+		return budget
+	}
+	return budget - (DatagramBudget - floor)
+}
+
 const unitSigContext = "echofog-call-unit\x00"
 
 // unitSigningBytes is what a sender signs of a unit: the header (kind, seq, timestamp, sender,

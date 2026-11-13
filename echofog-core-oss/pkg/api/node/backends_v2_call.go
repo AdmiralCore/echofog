@@ -12,6 +12,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
@@ -355,7 +356,8 @@ func (b *v2CallBackend) PublishCaptureRTP(role string, packet []byte) {
 }
 
 // CaptureRTPBudget is the largest RTP packet of a stream that travels to the first relay as one
-// datagram.
+// datagram. A v2 session carries 1232 bytes, not the v1 QUIC budget: a capture that sizes its
+// packets by the v1 figure would send every unit as two datagrams.
 func (b *v2CallBackend) CaptureRTPBudget(streamID string) int {
-	return media.VideoUnitBudget(len(streamID))
+	return media.VideoUnitBudgetFor(len(streamID), callnet.MaxDatagram)
 }

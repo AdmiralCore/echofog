@@ -195,6 +195,25 @@ func TestMediaPacket_VideoUnitBudget(t *testing.T) {
 	assert.GreaterOrEqual(t, VideoUnitBudget(len("screen_1730000000000")), 1050)
 }
 
+// The v2 session carries 1232 bytes, not the 1243 of the v1 QUIC budget. A capture unit of
+// VideoUnitBudgetFor travels as one datagram there; the v1 budget would make it two.
+func TestVideoUnitBudgetForTheV2Floor(t *testing.T) {
+	key := newKey(t)
+	const floor = 1232
+	for _, id := range []string{"s1", "screen_1730000000000", string(bytes.Repeat([]byte{'x'}, MaxStreamIDLen))} {
+		reserve := fecReserve + (DatagramBudget - floor)
+		budget := VideoUnitBudgetFor(len(id), floor)
+		one, err := sealUnit(&MediaPacket{Kind: FrameVideo, StreamID: id, Payload: make([]byte, budget+UnitSigLen)}, key, reserve)
+		require.NoError(t, err)
+		assert.Len(t, one, 1, "%s: a unit of the v2 budget travels as one datagram", id)
+		two, err := sealUnit(&MediaPacket{Kind: FrameVideo, StreamID: id, Payload: make([]byte, VideoUnitBudget(len(id))+UnitSigLen)}, key, reserve)
+		require.NoError(t, err)
+		assert.Len(t, two, 2, "%s: the v1 budget is too large for a v2 datagram and is split", id)
+	}
+	assert.Equal(t, VideoUnitBudget(8), VideoUnitBudgetFor(8, DatagramBudget), "the v1 floor keeps the v1 budget")
+	assert.Equal(t, VideoUnitBudget(8), VideoUnitBudgetFor(8, 0))
+}
+
 func TestMediaPacket_DecodeRejectsMalformed(t *testing.T) {
 	good := (&MediaPacket{Kind: FrameAudio, Seq: 1, StreamID: "voice", FragCount: 1, Payload: []byte("x")}).Encode()
 

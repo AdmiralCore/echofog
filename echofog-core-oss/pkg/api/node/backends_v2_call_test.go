@@ -161,7 +161,7 @@ func TestV2CaptureEncoderAndRTPBudget(t *testing.T) {
 	require.NoError(t, api.SetCaptureEncoder("screen", enc))
 	require.NoError(t, api.SetCaptureEncoder("screen", nil), "nil gives the role back to the webview")
 	require.NotPanics(t, func() { api.PublishCaptureRTP("screen", []byte{0x80, 0x60, 0, 1}) }, "a packet outside a call is dropped")
-	require.Equal(t, media.VideoUnitBudget(len("s1")), api.CaptureRTPBudget("s1"))
+	require.Equal(t, media.VideoUnitBudgetFor(len("s1"), callnet.MaxDatagram), api.CaptureRTPBudget("s1"))
 }
 
 func TestV2CallbacksReachTheManager(t *testing.T) {
