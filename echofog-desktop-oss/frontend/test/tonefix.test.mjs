@@ -12,8 +12,8 @@ const doc = (p) => readFileSync(new URL('../../../docs/protocol/v2/' + p, import
 test('the composer does not take the tone back before the message is sent', () => {
   const composer = src('features/chat/Composer.svelte');
   const submit = composer.slice(composer.indexOf('function submit()'), composer.indexOf('function keydown'));
-  assert.match(submit, /outgoing\(/, 'the text and the tone are read by one rule');
   assert.doesNotMatch(submit, /tone\s*=\s*''/, 'the tone stays while the send is on its way');
+  assert.match(submit, /outgoing\(/, 'the text and the tone are read by one rule');
   assert.match(composer, /export function resetTone\(\)/, 'the chat takes the tone back when the send is done');
 });
 
@@ -21,7 +21,7 @@ test('the tone is taken back after a successful send and when the chat changes',
   const conv = src('views/Conversation.svelte');
   const send = conv.slice(conv.indexOf('async function submit'), conv.indexOf('function startReply'));
   assert.match(send, /if \(ok\)[^]*?composer\?\.resetTone\(\)/, 'only a sent message takes the tone');
-  const switching = conv.slice(conv.indexOf('function switchTo'), conv.indexOf('onDestroy'));
+  const switching = conv.slice(conv.indexOf('function switchTo'), conv.indexOf('onDestroy(() => keepDraft'));
   assert.match(switching, /composer\?\.resetTone\(\)/, 'a tone does not follow into another chat');
 });
 
@@ -65,7 +65,7 @@ test('the dead tone hint key is gone from both languages', () => {
 
 test('cry drips on the letters and does not move the block', () => {
   const bubble = src('features/chat/MessageBubble.svelte');
-  const keyframes = bubble.slice(bubble.indexOf('@keyframes tone-cry'), bubble.indexOf('.text.tone-sad'));
+  const keyframes = bubble.slice(bubble.indexOf('@keyframes tone-cry'), bubble.indexOf('@keyframes tone-sad'));
   assert.match(keyframes, /text-shadow/, 'the drip is painted in the letters');
   assert.doesNotMatch(keyframes, /transform/, 'the block itself does not move');
 });
