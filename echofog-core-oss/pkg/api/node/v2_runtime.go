@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -37,6 +38,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	"github.com/echofog/echofog-core/internal/v2/releasekeys"
 	"github.com/echofog/echofog-core/internal/v2/shape"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -60,6 +62,9 @@ type v2Hooks struct {
 	// ReleaseKeys are the release public keys of the build (tests). Nil leaves the release
 	// manager off, as in a build without release keys.
 	ReleaseKeys []keys.AKey
+	// HTTP replaces the node's own lookup client (tests of the release mirrors). Nil uses
+	// NodeApi.OwnHTTPClient, through the proxy or the VPN exit, or no client in anonymous mode.
+	HTTP func() *http.Client
 }
 
 // v2Settings is <profile>/v2/node.json: where this desktop listens, which address it advertises and
@@ -74,6 +79,17 @@ type v2Settings struct {
 	// Country is the user's country choice (V2-FIELD-1): "" automatic, "none" do not specify,
 	// otherwise a two-letter code. It outranks GeoIP in the route policy.
 	Country string `json:"country,omitempty"`
+	// Release is the source of the entry-list update (SURV-4): the release keys this profile
+	// trusts and the https mirrors of the release page. Empty keys fall back to the build's;
+	// empty mirrors leave the mirror source off. Neither is ever compiled into the source tree.
+	Release *releaseSetting `json:"release,omitempty"`
+}
+
+// releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
+// base64 or the akey text form) and the https mirrors of the release page in the order to try.
+type releaseSetting struct {
+	Keys    []string `json:"keys,omitempty"`
+	Mirrors []string `json:"mirrors,omitempty"`
 }
 
 // bootstrapSetting is node.json "bootstrap": a file path (the T5.5 list), the user's own entries
@@ -151,6 +167,8 @@ const (
 	v2AppNS         = "v2/app"
 	v2Version       = "0.3.0"
 	maxV2Settings   = 64 << 10
+	// maxReleaseMirrors caps the mirrors of the release page a profile may list (SURV-4).
+	maxReleaseMirrors = 8
 )
 
 // v2Stack is the running protocol 2 runtime of this facade.
@@ -344,6 +362,46 @@ func loadV2Settings(dir string) (v2Settings, error) {
 	return s, nil
 }
 
+// releaseConfig resolves the source of the entry-list update (SURV-4): the release keys the profile
+// names, else the build's, and the https mirrors of the release page in the order to try. Limits:
+// the release key set is 2 to 5 keys (objects.md §9), and at most maxReleaseMirrors mirrors.
+// A mistyped key or a non-https mirror is an error: the keys are the trust root, and a manager
+// silently left off would look like a build without keys.
+func releaseConfig(set releaseSetting, hook []keys.AKey) ([]keys.AKey, []string, error) {
+	var ks []keys.AKey
+	switch {
+	case len(hook) > 0:
+		// the test edge (v2Hooks.ReleaseKeys): a build never sets it
+		ks = append([]keys.AKey(nil), hook...)
+	case len(set.Keys) > 0:
+		for i, s := range set.Keys {
+			k, err := releasekeys.ParseKey(strings.TrimSpace(s))
+			if err != nil {
+				return nil, nil, fmt.Errorf("key %d: %w", i+1, err)
+			}
+			ks = append(ks, k)
+		}
+	default:
+		// the keys compiled into the build (T4.5/T12.4e); empty in an OSS source build
+		ks = append([]keys.AKey(nil), bootstrap.ReleaseKeys...)
+	}
+	if len(ks) != 0 && (len(ks) < 2 || len(ks) > 5) {
+		return nil, nil, fmt.Errorf("%d keys: a release key set is 2 to 5 keys", len(ks))
+	}
+	if len(set.Mirrors) > maxReleaseMirrors {
+		return nil, nil, fmt.Errorf("%d mirrors, limit %d", len(set.Mirrors), maxReleaseMirrors)
+	}
+	var sites []string
+	for _, s := range set.Mirrors {
+		u, err := url.Parse(strings.TrimSpace(s))
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, nil, errors.New("a mirror must be an https URL")
+		}
+		sites = append(sites, u.String())
+	}
+	return ks, sites, nil
+}
+
 // cardsKV adapts a store namespace to the card builder's context-aware KV.
 type cardsKV struct{ kv store.KV }
 
@@ -514,6 +572,14 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, err
 	}
+	var relSet releaseSetting
+	if set.Release != nil {
+		relSet = *set.Release
+	}
+	relKeys, relSites, err := releaseConfig(relSet, n.v2h.ReleaseKeys)
+	if err != nil {
+		return nil, fmt.Errorf("v2 settings: release: %w", err)
+	}
 	key, chain, err := n.node.V2Master()
 	if err != nil {
 		return nil, err
@@ -570,7 +636,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	s.dir = dir
 	s.log = n.Logger
-	s.boot = openV2Bootstrap(dir, set.Bootstrap, s.st.Store("v2/bootstrap"), clk.Now, n.Logger)
+	s.boot = openV2Bootstrap(dir, set.Bootstrap, relKeys, s.st.Store("v2/bootstrap"), clk.Now, n.Logger)
 
 	// the mode saved by the last SetMode decides how the cards are built
 	appKV := s.st.Store(v2AppNS)
@@ -639,14 +705,24 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
 	chatStates := app.NewChatStates()
 
+	// the app's own lookups (the release mirrors, the clock): through the proxy or the VPN exit, or
+	// none in anonymous mode with no route out (the DHT and pex/2 stay as sources)
+	httpClient := n.OwnHTTPClient()
+	if n.v2h.HTTP != nil {
+		httpClient = n.v2h.HTTP()
+	}
+
 	ncfg := node.Config{
 		Account: account, Device: s.device, Cards: builder, Store: s.st, Clock: clk, Log: n.Logger,
 		Profile: prof, Listeners: carriers, ListenerSources: sources, ExitShapeProfile: shapeProfile,
 		LocalInfo: carrier.LocalInfo{Addrs: local},
 		Chat:      true,
 		ChatDir:   n.v2h.ChatDir,
-		// the release manifest carries the signed entry list (T5.6)
-		ReleaseKeys:      n.v2h.ReleaseKeys,
+		// the release manifest carries the signed entry list (T5.6); the keys and the mirrors of
+		// the release page come from the profile settings, else the build's keys (SURV-4)
+		ReleaseKeys:      relKeys,
+		ReleaseSites:     relSites,
+		HTTP:             httpClient,
 		ReleaseBootstrap: s.applyBootstrapList,
 		ChatEvents: chat.Events{
 			Message: func(in chat.Incoming) {

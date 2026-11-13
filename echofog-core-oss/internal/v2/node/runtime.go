@@ -126,9 +126,9 @@ type Config struct {
 	// manifest in pex/2, refuses peers below min_supported with REJECT{version} and reports
 	// available updates. Nil: no manifest handling.
 	ReleaseKeys []keys.AKey
-	// ReleaseSiteURL is the https URL of the manifest on the download page; empty disables that
-	// source (the DHT and pex/2 remain).
-	ReleaseSiteURL string
+	// ReleaseSites are the https mirrors of the release page (SURV-4), tried in order until one
+	// delivers; empty disables that source (the DHT and pex/2 remain).
+	ReleaseSites []string
 	// ReleaseBootstrap receives the signed entry list carried by an applied manifest (T5.6). Nil
 	// ignores it.
 	ReleaseBootstrap func([]byte)

@@ -37,6 +37,27 @@ type BootstrapStatus struct {
 	// Seq and Expires are the signed official list's sequence and term (Unix seconds), v2 only.
 	Seq     uint64 `json:"seq,omitempty"`
 	Expires int64  `json:"expires,omitempty"`
+	// Source is where the signed list comes from and how the last update went, v2 only. Nil when
+	// the build and the profile have no release keys: the manager is off, as in an OSS build.
+	Source *ReleaseSource `json:"source,omitempty"`
+}
+
+// ReleaseSource is the state of the entry-list update source (SURV-4) for the settings screen: the
+// number of configured mirrors, which one last delivered, when the list was applied, and the class
+// of the last failure. It never names an address of a mirror in Error.
+type ReleaseSource struct {
+	Mirrors int    `json:"mirrors"`
+	Mirror  int    `json:"mirror"`
+	Host    string `json:"host,omitempty"`
+	// At is when the mirror last delivered the manifest (Unix seconds).
+	At int64 `json:"at,omitempty"`
+	// Updated is released_at of the applied manifest, i.e. when the list was updated (Unix seconds).
+	Updated int64 `json:"updated,omitempty"`
+	// Version is the release version of the applied manifest.
+	Version string `json:"version,omitempty"`
+	// Error is the class of the last failed update: malformed, signature, expired, stale,
+	// too-large, source or network. Empty after a success.
+	Error string `json:"error,omitempty"`
 }
 
 // normalizeBootstrap parses each entry (a relay link or host:port/<peer id>) into its canonical

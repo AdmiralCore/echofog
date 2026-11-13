@@ -13,6 +13,17 @@ test('every entry-nodes text has an English and a Russian version', () => {
   }
 });
 
+test('the entry-list update source is named in both languages, with every failure class', () => {
+  const classes = ['Malformed', 'Signature', 'Expired', 'Stale', 'TooLarge', 'Source', 'Chain', 'Network', 'Other'];
+  for (const lang of ['en', 'ru']) {
+    assert.ok(boot[lang]['boot.source'], `${lang} source`);
+    assert.ok(boot[lang]['boot.srcOff'], `${lang} off`);
+    assert.ok(boot[lang]['boot.srcMirror'], `${lang} mirror`);
+    assert.ok(boot[lang]['boot.srcUpdated'], `${lang} updated`);
+    for (const c of classes) assert.ok(boot[lang][`boot.srcErr${c}`], `${lang} ${c}`);
+  }
+});
+
 test('the screen names the check, the switch-off and the v2 list forms', () => {
   assert.equal(boot.ru['boot.title'], 'Узлы входа');
   assert.ok(boot.en['boot.check']);

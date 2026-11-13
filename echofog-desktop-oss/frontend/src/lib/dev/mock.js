@@ -46,7 +46,7 @@ function logsMock() {
   });
 }
 const OFFLINE = new URLSearchParams(location.search).has('offline');
-const bootMock = { builtIn: OFFLINE ? [{ index: 1, builtin: true, enabled: true, addr: 'seed1.echofog.example:443', peerId: hex(9), link: '', connected: false, kind: 'addr' }] : [], custom: [], protocol: 2 };
+const bootMock = { builtIn: OFFLINE ? [{ index: 1, builtin: true, enabled: true, addr: 'seed1.echofog.example:443', peerId: hex(9), link: '', connected: false, kind: 'addr' }] : [], custom: [], protocol: 2, source: OFFLINE ? { mirrors: 2, mirror: 0, error: 'network' } : { mirrors: 2, mirror: 1, host: 'mirror.example', at: Math.floor(Date.now() / 1000), updated: Math.floor(Date.now() / 1000) - 3600, version: '0.3.0' } };
 const min = 60 * 1000;
 
 // --- event bus (window.runtime) ---------------------------------------------------------------
