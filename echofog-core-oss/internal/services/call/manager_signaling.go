@@ -2,6 +2,7 @@ package call
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"time"
@@ -578,11 +579,34 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 
 func (m *CallManager) sendJoinLocked(room *ActiveRoomState, now time.Time) {
 	room.lastJoin = now
-	m.sendLocked(room, room.Coordinator, signaling.ActionJoin, m.joinPayloadLocked(room))
+	m.sendJoinToLocked(room, room.Coordinator)
+}
+
+// sendJoinToLocked asks the coordinator (or the leader of an election) to admit us. Every attempt
+// carries a new salt: a coordinator that took us in once refuses the same pair as a replay.
+func (m *CallManager) sendJoinToLocked(room *ActiveRoomState, to types.PeerID) {
+	m.rotateJoinSaltLocked(room)
+	m.sendLocked(room, to, signaling.ActionJoin, m.joinPayloadLocked(room))
+}
+
+// rotateJoinSaltLocked gives the join about to be sent a fresh 16-byte salt. A rejoin in the same
+// room must not reuse the salt the coordinator's guard has already admitted: the guard would take
+// it for a replay and hold the member out until the pair expires (two windows, ~120 s), exactly
+// what a member whose answer was lost cannot afford. A heartbeat after admission keeps the salt.
+func (m *CallManager) rotateJoinSaltLocked(room *ActiveRoomState) {
+	salt := make([]byte, media.JoinSalt3Len)
+	if _, err := rand.Read(salt); err != nil {
+		// The room keeps the salt it had: a join without one is refused, an old one is only a
+		// replay risk the next attempt covers.
+		m.warnOnce("joinsalt", "Could not make a join salt, reusing the previous one", "err", err)
+		return
+	}
+	room.JoinSalt = salt
 }
 
 func (m *CallManager) joinPayloadLocked(room *ActiveRoomState) signaling.JoinPayload {
-	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID), KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room)}
+	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID),
+		KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room), JoinSalt: append([]byte(nil), room.JoinSalt...)}
 }
 
 // toCoordinatorLocked routes a request to the coordinator, or handles it in place if we are it.

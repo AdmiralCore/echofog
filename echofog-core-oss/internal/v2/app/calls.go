@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"sync"
 	"time"
 
@@ -11,8 +12,11 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -84,9 +88,11 @@ func (c *Calls) Manager() *call.CallManager { return c.cm }
 // Self is this node's ID in calls.
 func (c *Calls) Self() types.PeerID { return c.cfg.Self }
 
-// connect opens (or reuses) the session with a tree neighbour the call layer wants to reach.
+// connect opens (or reuses) the session with a tree neighbour the call layer wants to reach. The
+// dial is explicit: a person was named for this call, so the country policy leaves it alone (the
+// same as an invitation; V2-FIELD-1).
 func (c *Calls) connect(ctx context.Context, id types.PeerID) error {
-	_, _, err := c.host.Session(ctx, node.DeviceID(id), node.DialOpt{})
+	_, _, err := c.host.Session(ctx, node.DeviceID(id), node.DialOpt{Explicit: true})
 	return err
 }
 
@@ -153,6 +159,89 @@ func (c *Calls) Leave() error {
 	err := c.cm.LeaveRoom()
 	c.host.SetCallAdmit(nil)
 	return err
+}
+
+// CallPathMember is one other member of the call and the kind of path this node has with it.
+type CallPathMember struct {
+	Peer types.PeerID
+	Link string // "direct", "relay" or "none"
+}
+
+// CallPath is how a v2 call reaches its members and the route in effect, for the path badge and
+// panel. Proxy says calls are on a relay because a proxy is on, not by the user's route setting.
+type CallPath struct {
+	InCall     bool
+	Route      string // "auto", "direct" or "relay"
+	Proxy      bool
+	Members    []CallPathMember
+	SendKbps   int
+	PresetKbps int
+}
+
+// CallRelay is a live session a call can be relayed through.
+type CallRelay struct {
+	Peer      types.PeerID
+	Connected bool
+}
+
+// Path reports the call's route and the link of every member. The link is read from the live
+// session: a direct path where the route allows one, a relay path otherwise, and none when the
+// route allows no path at all. Route and the proxy come from the runtime when it reports them.
+func (c *Calls) Path() CallPath {
+	p := CallPath{Route: "auto", Members: []CallPathMember{}}
+	s, ok := c.cm.Snapshot()
+	if !ok {
+		return p
+	}
+	p.InCall = true
+	p.SendKbps, p.PresetKbps = c.cm.SendRate()
+	if cr, ok := c.host.(interface{ CallRoute() route.Route }); ok {
+		p.Route = cr.CallRoute().String()
+	}
+	if er, ok := c.host.(interface{ EgressStatus() node.EgressStatus }); ok {
+		p.Proxy = er.EgressStatus().Active
+	}
+	tr := c.host.CallTransport()
+	members := append([]types.PeerID(nil), s.Members...)
+	sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
+	for _, id := range members {
+		if id == c.cfg.Self {
+			continue
+		}
+		link := "none"
+		if tr != nil {
+			// Relayed first: under call_route=relay DirectLink counts a relay path too, and a
+			// direct path is not allowed to carry media at all.
+			switch {
+			case tr.Relayed(id):
+				link = "relay"
+			case p.Route == "relay":
+				link = "none"
+			case tr.DirectLink(id):
+				link = "direct"
+			}
+		}
+		p.Members = append(p.Members, CallPathMember{Peer: id, Link: link})
+	}
+	return p
+}
+
+// Relays lists the connected relay-flagged sessions a call can be relayed through. A node that is
+// not a relay, or has no live session, is not a relay this call can use.
+func (c *Calls) Relays() []CallRelay {
+	out := []CallRelay{}
+	rc, ok := c.host.(interface{ RelayCandidates() []relay.Candidate })
+	if !ok {
+		return out
+	}
+	for _, cand := range rc.RelayCandidates() {
+		if cand.Flags&objects.FlagRelay == 0 || !cand.Connected {
+			continue
+		}
+		out = append(out, CallRelay{Peer: types.PeerID(cand.Device), Connected: true})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Peer.String() < out[j].Peer.String() })
+	return out
 }
 
 // NetDrops are the media datagrams the transport dropped sending and receiving.

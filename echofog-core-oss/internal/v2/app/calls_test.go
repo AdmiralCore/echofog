@@ -22,6 +22,8 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/call/v1sig"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/stretchr/testify/require"
 )
@@ -49,19 +51,50 @@ type noSignals struct{}
 
 func (noSignals) SendSignal(to [32]byte, lossy bool, payload []byte) error { return nil }
 
-// fakeCallHost stands for *node.Runtime: a real call transport with no sessions behind it.
+// callFakeLinks is the session table of the fake host: what paths one member has.
+type callFakeLinks struct {
+	kinds map[[32]byte]map[mux.PathKind]int
+}
+
+func (l callFakeLinks) Link(device [32]byte) (route.Link, bool) {
+	k, ok := l.kinds[device]
+	if !ok {
+		return nil, false
+	}
+	return callFakeLink{k}, true
+}
+
+type callFakeLink struct{ kinds map[mux.PathKind]int }
+
+func (l callFakeLink) PathKinds() map[mux.PathKind]int { return l.kinds }
+
+func (l callFakeLink) SendDatagramVia(mux.PathKind, uint64, []byte) error { return nil }
+
+// fakeCallHost stands for *node.Runtime: a real call transport and no sessions behind it.
 type fakeCallHost struct {
 	mu       sync.Mutex
 	tr       *callnet.Transport
 	admit    func([32]byte) bool
 	sessions []node.DeviceID
+	kinds    map[[32]byte]map[mux.PathKind]int
+	route    route.Route
+	relays   []relay.Candidate
 }
 
-func newFakeCallHost() *fakeCallHost {
-	h := &fakeCallHost{}
-	h.tr = callnet.New(callnet.Config{Links: noLinks{}, Signals: noSignals{}, Route: func() route.Route { return route.Auto }})
+func newFakeCallHost() *fakeCallHost { return newFakeCallHostWith(nil) }
+
+func newFakeCallHostWith(kinds map[[32]byte]map[mux.PathKind]int) *fakeCallHost {
+	h := &fakeCallHost{kinds: kinds}
+	h.tr = callnet.New(callnet.Config{Links: callFakeLinks{kinds}, Signals: noSignals{},
+		Route: func() route.Route { return h.route }})
 	return h
 }
+
+// CallRoute is the route the fake runtime runs on.
+func (h *fakeCallHost) CallRoute() route.Route { return h.route }
+
+// RelayCandidates are the live sessions a call could be relayed through.
+func (h *fakeCallHost) RelayCandidates() []relay.Candidate { return h.relays }
 
 func (h *fakeCallHost) CallTransport() *callnet.Transport { return h.tr }
 func (h *fakeCallHost) SetCallAdmit(f func([32]byte) bool) {
@@ -83,7 +116,12 @@ func (h *fakeCallHost) Session(_ context.Context, p node.DeviceID, _ node.DialOp
 
 func newCalls(t *testing.T) (*app.Calls, *fakeCallHost) {
 	t.Helper()
-	h := newFakeCallHost()
+	return newCallsWith(t, nil)
+}
+
+func newCallsWith(t *testing.T, kinds map[[32]byte]map[mux.PathKind]int) (*app.Calls, *fakeCallHost) {
+	t.Helper()
+	h := newFakeCallHostWith(kinds)
 	s := newFakeSigner()
 	c, err := app.NewCalls(app.CallsConfig{Host: h, Signer: s, Self: types.PeerPubKeyToID(s.pub)})
 	require.NoError(t, err)
@@ -229,4 +267,68 @@ func TestBridgeSignalInAnotherSendersNameIsDropped(t *testing.T) {
 	snap, ok := c.Manager().Snapshot()
 	require.True(t, ok)
 	require.NotContains(t, snap.Members, claimed, "a signal in another sender's name was trusted")
+}
+
+// joinMember puts one more person into the room the way the coordinator learns about them.
+func joinMember(t *testing.T, c *app.Calls, h *fakeCallHost, invite string, member types.PeerID) {
+	t.Helper()
+	b := sigbridge.New(sigbridge.Config{
+		Self:    [32]byte(c.Self()),
+		Deliver: func(from [32]byte, v1 []byte) { h.tr.DeliverSignal(from, v1) },
+	})
+	b.OnSignal(context.Background(), v2call.Peer{Device: [32]byte(member)}, joinSignalFor(t, invite, member), nil)
+	snap, ok := c.Manager().Snapshot()
+	require.True(t, ok)
+	require.Contains(t, snap.Members, member, "the member did not reach the call layer")
+}
+
+// Path is what the path badge and panel show for a v2 call: the route in effect and whether each
+// member is reached directly, through a relay, or not at all (V2-CALLS-1).
+func TestPathReportsTheRouteAndTheLinkOfEachMember(t *testing.T) {
+	member := callPeer(41)
+	kinds := map[[32]byte]map[mux.PathKind]int{[32]byte(member): {mux.PathDirect: 1}}
+	c, h := newCallsWith(t, kinds)
+	_, err := c.Join("invite", "", 8000, "")
+	require.NoError(t, err)
+	joinMember(t, c, h, "invite", member)
+
+	p := c.Path()
+	require.True(t, p.InCall)
+	require.Equal(t, "auto", p.Route)
+	require.Len(t, p.Members, 1)
+	require.Equal(t, member, p.Members[0].Peer)
+	require.Equal(t, "direct", p.Members[0].Link)
+
+	kinds[[32]byte(member)] = map[mux.PathKind]int{mux.PathRelay: 1}
+	p = c.Path()
+	require.Equal(t, "relay", p.Members[0].Link)
+
+	h.route = route.Relay
+	p = c.Path()
+	require.Equal(t, "relay", p.Route, "the route the runtime is in is reported")
+
+	delete(kinds, [32]byte(member))
+	p = c.Path()
+	require.Equal(t, "none", p.Members[0].Link, "a member without a live path is not called direct")
+
+	require.NoError(t, c.Leave())
+	p = c.Path()
+	require.False(t, p.InCall)
+	require.Empty(t, p.Members)
+}
+
+// Relays lists the sessions a call can be relayed through: a connected relay-flagged node, never a
+// node that is not a relay or has no live session (V2-CALLS-1).
+func TestRelaysListConnectedRelaySessions(t *testing.T) {
+	c, h := newCalls(t)
+	one, two, three := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	h.relays = []relay.Candidate{
+		{Device: one, Flags: objects.FlagRelay, Connected: true},
+		{Device: two, Flags: objects.FlagRelay, Connected: false},
+		{Device: three, Flags: objects.FlagMailbox, Connected: true},
+	}
+	got := c.Relays()
+	require.Len(t, got, 1)
+	require.Equal(t, types.PeerID(one), got[0].Peer)
+	require.True(t, got[0].Connected)
 }

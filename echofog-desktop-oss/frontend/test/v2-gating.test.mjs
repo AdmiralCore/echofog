@@ -131,16 +131,18 @@ test('protocol 2: MeasureUploadCapacity is not called from the call controls', (
   assert.ok(CALL_CONTROLS.includes('App.MeasureUploadCapacity('), 'it still measures on protocol 1');
 });
 
-test('protocol 2: GetCallPath is not asked', () => {
-  assert.match(CALL_BADGE, /\{#if badge && v1\}/, 'the path badge is drawn only on protocol 1');
-  assert.match(CALL_BADGE, /if \(!v1 \|\| !ready\)/, 'the path is not asked unless the core is protocol 1');
-  assert.ok(CALL_BADGE.includes('App.GetCallPath('), 'it still asks on protocol 1');
+test('protocol 2: the path badge asks GetCallPath like on protocol 1', () => {
+  assert.ok(CALL_BADGE.includes('App.GetCallPath('), 'the badge asks for the path');
+  assert.ok(!CALL_BADGE.includes('protocolRunning'), 'it no longer hides the path from protocol 2');
+  assert.match(CALL_BADGE, /\{#if badge\}/, 'the badge is drawn when there is a path to show');
 });
 
-test('protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel', () => {
-  assert.match(CALL_PANEL, /\{#if !v1\}/, 'the panel shows the neutral text unless the core is protocol 1');
-  assert.ok(CALL_PANEL.indexOf('{#if !v1}') < CALL_PANEL.indexOf('callpath.relays'), 'the v1 relays sit behind the protocol 1 branch');
-  for (const m of ['GetCallRelays', 'SwitchCallRelay', 'AddRelay']) {
+test('protocol 2: GetCallRelays is asked, SwitchCallRelay and AddRelay are not called from the path panel', () => {
+  assert.ok(CALL_PANEL.includes('App.GetCallRelays('), 'the panel asks for the relays on both protocols');
+  assert.match(CALL_PANEL, /\{#if !v1\}/, 'protocol 2 gets a note instead of the v1 relay choice');
+  assert.match(CALL_PANEL, /\{#if v1 && path\.relayed\}/, 'the switch button stays on protocol 1');
+  assert.match(CALL_PANEL, /callpath\.v2SwitchLater/, 'protocol 2 says the choice comes in the next part');
+  for (const m of ['SwitchCallRelay', 'AddRelay']) {
     assert.ok(CALL_PANEL.includes('App.' + m + '('), 'the panel still calls ' + m + ' on protocol 1');
   }
 });

@@ -1,9 +1,8 @@
 <script>
     /**
-     * Why the call goes through a relay and what helps, for this side's case only: behind the
-     * provider's NAT router settings cannot help, behind a closed router they do, and a relay the
-     * user chose gets no advice. Then the relays the call can use (each pinged when the panel
-     * opens), switching to another one, the paid ones (shown, not sold yet) and adding one by link.
+     * Why the call goes through a relay and what helps (protocol 1: this side's NAT, the relays to
+     * pick from, the paid ones and adding one by link). On protocol 2 the call layer reports the
+     * same path, and the relays it can actually go through; choosing one is the next part.
      */
     import { onMount, createEventDispatcher } from 'svelte';
     import { App, errText } from '../../api.js';
@@ -11,7 +10,7 @@
     import { peerName } from '../../stores/peers.store.js';
     import { parseRelayLink } from '../../contact.js';
     import { price } from '../../format.js';
-    import { chosen, fixesFor, leadOf, mySide, relayHost } from '../../callpath.js';
+    import { chosen, fixesFor, leadOf, mySide, pathKind, relayHost, titleOf } from '../../callpath.js';
     import { protocolRunning } from './protocol.js';
     import Icon from '../ui/Icon.svelte';
     import Button from '../ui/Button.svelte';
@@ -24,7 +23,7 @@
     const dispatch = createEventDispatcher();
     let relays = null;
     let busy = ''; // '' | 'switch' | <relay peer id> | 'add'
-    // 1 or 2 once the core has answered; null while unknown, so the v1-only calls stay shut
+    // 1 or 2 once the core has answered; null while unknown, so the v1-only controls stay shut
     let proto = null;
     $: v1 = proto === 1;
     let error = '';
@@ -34,10 +33,12 @@
 
     $: group = path.members.length > 1;
     $: one = path.members.find((m) => m.link === 'relay');
+    $: kind = pathKind(path);
     $: lead = leadOf(path);
+    $: title = titleOf(path);
     $: onPurpose = chosen(path.reason);
     $: fixes = fixesFor(path.reason);
-    $: sides = !onPurpose && path.reason !== 'checking';
+    $: sides = v1 && !onPurpose && path.reason !== 'checking';
     $: theirNat = !group ? one?.theirNat : '';
     $: free = (relays || []).filter((r) => r.connected);
     $: paid = (relays || []).filter((r) => !r.connected);
@@ -90,29 +91,20 @@
 
     onMount(async () => {
         proto = (await protocolRunning()) || null;
-        if (proto === 1 && path.reason !== 'anonymous') loadRelays();
+        if (path.reason !== 'anonymous') loadRelays();
     });
 </script>
 
 <div class="path">
-{#if !v1}
     <div class="head">
-        <span class="ic"><Icon name="relay" size={16} /></span>
+        <span class="ic" class:warn={!!path.hurts}><Icon name={kind === 'relay' ? 'relay' : kind === 'direct' ? 'check' : 'clock'} size={16} /></span>
         <div class="grow">
-            <b>{$t('callpath.title')}</b>
-            <p>{$t('call.v2Path')}</p>
-        </div>
-    </div>
-{:else}
-    <div class="head">
-        <span class="ic" class:warn={!!path.hurts}><Icon name={path.relayed ? 'relay' : 'check'} size={16} /></span>
-        <div class="grow">
-            <b>{$t(path.relayed ? 'callpath.title' : 'callpath.titleDirect')}</b>
+            <b>{$t(title.key, title.params)}</b>
             <p>{$t(lead.key, lead.params)}</p>
         </div>
     </div>
 
-    {#if !group && one}
+    {#if !group && one && (one.relayAddr || one.relay)}
         <div class="route">
             <span class="faint">{$t('callpath.via')}</span>
             <span class="mono label">{relayHost(one.relayAddr, one.relay)}</span>
@@ -164,7 +156,7 @@
     {#if path.reason !== 'anonymous'}
         <div class="sect">
             <p class="sub">{$t('callpath.relays')}</p>
-            {#if path.relayed}
+            {#if v1 && path.relayed}
                 <Button size="sm" icon="refresh" loading={busy === 'switch'} disabled={!!busy || free.length < 2} on:click={() => switchTo('')}>
                     {busy === 'switch' ? $t('callpath.switching') : $t('callpath.switch')}
                 </Button>
@@ -179,41 +171,46 @@
         {#each free as r (r.peerId)}
             <div class="relay" class:sel={r.carrying > 0}>
                 <span class="mono label" title={r.addr}>{relayHost(r.addr, r.peerId)}</span>
-                {#if r.mine}<Badge size="sm">{$t('callpath.mine')}</Badge>{/if}
-                {#if r.guard}<Badge size="sm">{$t('callpath.guard')}</Badge>{/if}
-                <span class="rate">{r.pingMs ? $t('callpath.ms', { ms: r.pingMs }) : $t('callpath.noAnswer')}</span>
-                {#if r.pricePerMb}<span class="rate">{price(r.pricePerMb)}</span>{/if}
-                {#if r.carrying > 0}
+                {#if v1 && r.mine}<Badge size="sm">{$t('callpath.mine')}</Badge>{/if}
+                {#if v1 && r.guard}<Badge size="sm">{$t('callpath.guard')}</Badge>{/if}
+                {#if v1}
+                    <span class="rate">{r.pingMs ? $t('callpath.ms', { ms: r.pingMs }) : $t('callpath.noAnswer')}</span>
+                    {#if r.pricePerMb}<span class="rate">{price(r.pricePerMb)}</span>{/if}
+                {/if}
+                {#if v1 && r.carrying > 0}
                     <Badge variant="accent" size="sm">{$t('callpath.carrying')}</Badge>
-                {:else if path.relayed}
+                {:else if v1 && path.relayed}
                     <Button size="sm" loading={busy === r.peerId} disabled={!!busy} on:click={() => switchTo(r.peerId)}>{busy === r.peerId ? $t('callpath.switching') : $t('callpath.use')}</Button>
                 {/if}
             </div>
         {/each}
         {#if error}<p class="err">{error}</p>{/if}
 
-        <p class="sub">{$t('callpath.paid')}</p>
-        {#if paid.length}
-            <p class="hint">{$t('callpath.paidHint')}</p>
-            {#each paid as r (r.peerId)}
-                <div class="relay">
-                    <span class="mono label">{relayHost(r.addr, r.peerId)}</span>
-                    <span class="rate">{price(r.pricePerMb)}</span>
-                    <span title={$t('callpath.soonTitle')}><Badge size="sm">{$t('callpath.soon')}</Badge></span>
-                </div>
-            {/each}
-        {:else if relays !== null}
-            <p class="hint">{$t('callpath.paidNone')}</p>
-        {/if}
+        {#if !v1}
+            <p class="hint">{$t('callpath.v2SwitchLater')}</p>
+        {:else}
+            <p class="sub">{$t('callpath.paid')}</p>
+            {#if paid.length}
+                <p class="hint">{$t('callpath.paidHint')}</p>
+                {#each paid as r (r.peerId)}
+                    <div class="relay">
+                        <span class="mono label">{relayHost(r.addr, r.peerId)}</span>
+                        <span class="rate">{price(r.pricePerMb)}</span>
+                        <span title={$t('callpath.soonTitle')}><Badge size="sm">{$t('callpath.soon')}</Badge></span>
+                    </div>
+                {/each}
+            {:else if relays !== null}
+                <p class="hint">{$t('callpath.paidNone')}</p>
+            {/if}
 
-        <p class="sub">{$t('callpath.addTitle')}</p>
-        <div class="add">
-            <div class="grow" on:keydown={(e) => e.key === 'Enter' && addRelay()}><Input size="sm" bind:value={link} placeholder="echofog://relay/host:port/peer-id" aria-label={$t('callpath.addTitle')} /></div>
-            <Button variant="primary" size="sm" loading={busy === 'add'} disabled={!!busy || !link.trim()} on:click={addRelay}>{busy === 'add' ? $t('callpath.adding') : $t('callpath.add')}</Button>
-        </div>
-        {#if linkError}<p class="err">{linkError}</p>{:else if added}<p class="hint ok">{$t('callpath.added')}</p>{/if}
+            <p class="sub">{$t('callpath.addTitle')}</p>
+            <div class="add">
+                <div class="grow" on:keydown={(e) => e.key === 'Enter' && addRelay()}><Input size="sm" bind:value={link} placeholder="echofog://relay/host:port/peer-id" aria-label={$t('callpath.addTitle')} /></div>
+                <Button variant="primary" size="sm" loading={busy === 'add'} disabled={!!busy || !link.trim()} on:click={addRelay}>{busy === 'add' ? $t('callpath.adding') : $t('callpath.add')}</Button>
+            </div>
+            {#if linkError}<p class="err">{linkError}</p>{:else if added}<p class="hint ok">{$t('callpath.added')}</p>{/if}
+        {/if}
     {/if}
-{/if}
 </div>
 
 <style>

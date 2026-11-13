@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/services/call"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
@@ -27,6 +29,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/service"
+	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 	"github.com/stretchr/testify/require"
@@ -264,8 +267,9 @@ func v2StepExchange(t *testing.T, a, b *v2Peer, aSeesB, bSeesA string) {
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Messages)
 
-	// a call invitation (T11.4b) rings at the other side. The in-memory network has no call transport, so the
-	// invitation is written the way InviteToCall writes it (InviteToCall itself: backends_v2_groupcall_test.go).
+	// a call invitation (T11.4b) rings at the other side. The invitation is written the way
+	// InviteToCall writes it (InviteToCall itself: backends_v2_groupcall_test.go); the call that
+	// follows it is checked in v2StepCall below.
 	ring := &ringLog{}
 	b.api.OnIncomingCall(ring.add)
 	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: convlog.CallInvitePrefix + "call_in_process/coordinator-a"})
@@ -348,7 +352,145 @@ func v2StepExchange(t *testing.T, a, b *v2Peer, aSeesB, bSeesA string) {
 	})
 }
 
-// Step 2. L4 of T11.3d: the card a contact answers a knock with is the real one, checked by the real
+// Step 2. A one-to-one call between two desktops of one process: the call layer is up on both,
+// the room gathers both sides over the real control session, a voice frame reaches the other end,
+// the end is clean, and a call after the other side dropped and came back works too (V2-CALLS-1).
+func v2StepCall(t *testing.T, a, b *v2Peer) {
+	a.api.v2l.Lock()
+	ac, art := a.api.v2s.calls, a.api.v2s.rt
+	a.api.v2l.Unlock()
+	b.api.v2l.Lock()
+	bc, brt := b.api.v2s.calls, b.api.v2s.rt
+	b.api.v2l.Unlock()
+	require.NotNil(t, ac, "a desktop start brings the call layer up on a")
+	require.NotNil(t, bc, "a desktop start brings the call layer up on b")
+	require.NotNil(t, art.CallTransport(), "call/2 has a transport on a")
+	require.NotNil(t, brt.CallTransport(), "call/2 has a transport on b")
+
+	// The voice frame b receives. The handler is this test's: the media is not decoded here.
+	got := make(chan []byte, 4)
+	brt.CallTransport().RegisterFastFrameHandler(transport.MediaAudio, func(p []byte, _ types.PeerID) error {
+		got <- append([]byte(nil), p...)
+		return nil
+	})
+	// And the voice frame a receives: media must go both ways, or a one-way stream passes.
+	back := make(chan []byte, 4)
+	art.CallTransport().RegisterFastFrameHandler(transport.MediaAudio, func(p []byte, _ types.PeerID) error {
+		back <- append([]byte(nil), p...)
+		return nil
+	})
+
+	secret := call.NewInviteSecret()
+	_, err := a.api.JoinCall(secret, "")
+	require.NoError(t, err)
+	_, err = b.api.JoinCall(secret, ac.Self().String())
+	require.NoError(t, err)
+	inCall := func() bool { return a.api.GetCallPath().InCall && b.api.GetCallPath().InCall }
+	require.True(t, inCall())
+	eventually(t, "each side sees the other in the call", func() bool {
+		return rosterHas(a.api.GetCallRoster(), bc.Self().String()) && rosterHas(b.api.GetCallRoster(), ac.Self().String())
+	})
+
+	// The path is the live call's: one other member, reached directly over the in-memory session.
+	path := a.api.GetCallPath()
+	require.Len(t, path.Members, 1)
+	require.Equal(t, bc.Self().String(), path.Members[0].Peer)
+	require.Equal(t, "direct", path.Members[0].Link)
+	require.NotNil(t, a.api.GetCallRelays(), "an empty relay list, not nil")
+
+	voice := []byte("voice-frame-1")
+	require.NoError(t, art.CallTransport().SendUnreliableFrame(bc.Self(), transport.MediaAudio, voice))
+	select {
+	case p := <-got:
+		require.Equal(t, voice, p)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the voice frame did not reach the other desktop")
+	}
+	voiceBack := []byte("voice-frame-back")
+	require.NoError(t, brt.CallTransport().SendUnreliableFrame(ac.Self(), transport.MediaAudio, voiceBack))
+	select {
+	case p := <-back:
+		require.Equal(t, voiceBack, p)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the voice frame did not reach the other desktop the other way")
+	}
+
+	// A clean end.
+	require.NoError(t, a.api.LeaveCall())
+	require.NoError(t, b.api.LeaveCall())
+	eventually(t, "the call is over on both sides", func() bool { return !inCall() })
+	require.Empty(t, a.api.GetCallRoster().CallID)
+
+	// The other side drops (the runtime stops as on a network loss) and comes back: the keeper
+	// reconnects to the contact, and a new call goes through with a fresh secret and a voice frame.
+	bSt, err := b.api.GetAccessStatus()
+	require.NoError(t, err)
+	require.NotEmpty(t, bSt.Link)
+	b.api.stopV2()
+	// b comes back with the relay role: its live session on a is a real relay candidate, which
+	// GetCallRelays must list; a is not a relay, so b's own candidate must be filtered out.
+	b.api.v2h.Roles = []v2node.Role{v2node.RoleRelay}
+	require.NoError(t, b.api.startV2())
+	_, err = a.api.JoinInvite(bSt.Link) // the reconnect the keeper makes in a real network
+	require.NoError(t, err, "a reconnects to the restarted desktop")
+	b.api.v2l.Lock()
+	bc, brt = b.api.v2s.calls, b.api.v2s.rt
+	b.api.v2l.Unlock()
+	require.NotNil(t, bc, "the call layer comes back with the runtime")
+	eventually(t, "a's live session to b is a relay candidate", func() bool {
+		for _, r := range a.api.GetCallRelays() {
+			if r.PeerID == bc.Self().String() && r.Connected {
+				return true
+			}
+		}
+		return false
+	})
+	eventually(t, "b has a live session to a", func() bool {
+		for _, c := range brt.RelayCandidates() {
+			if types.PeerID(c.Device) == ac.Self() && c.Connected {
+				return true
+			}
+		}
+		return false
+	})
+	require.Empty(t, b.api.GetCallRelays(), "a connected session that is not a relay is filtered out")
+	got = make(chan []byte, 4)
+	brt.CallTransport().RegisterFastFrameHandler(transport.MediaAudio, func(p []byte, _ types.PeerID) error {
+		got <- append([]byte(nil), p...)
+		return nil
+	})
+
+	secret = call.NewInviteSecret()
+	_, err = a.api.JoinCall(secret, "")
+	require.NoError(t, err, "a second call after the drop")
+	_, err = b.api.JoinCall(secret, ac.Self().String())
+	require.NoError(t, err)
+	eventually(t, "the second call gathers both sides", func() bool {
+		return rosterHas(a.api.GetCallRoster(), bc.Self().String()) && rosterHas(b.api.GetCallRoster(), ac.Self().String())
+	})
+	voice = []byte("voice-frame-2")
+	require.NoError(t, art.CallTransport().SendUnreliableFrame(bc.Self(), transport.MediaAudio, voice))
+	select {
+	case p := <-got:
+		require.Equal(t, voice, p)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the voice frame of the second call did not reach the other desktop")
+	}
+	require.NoError(t, a.api.LeaveCall())
+	require.NoError(t, b.api.LeaveCall())
+}
+
+// rosterHas says whether a call roster lists the peer among its other members.
+func rosterHas(r dto.CallRosterDTO, peer string) bool {
+	for _, m := range r.Members {
+		if m == peer {
+			return true
+		}
+	}
+	return false
+}
+
+// Step 3. L4 of T11.3d: the card a contact answers a knock with is the real one, checked by the real
 // objects.VerifyCard, and it reaches the card book; a forged card does not.
 func v2StepKnock(t *testing.T, a, b *v2Peer, bSeesA string) {
 	before, aBefore := b.api.v2Ingested(), a.api.v2Ingested()
@@ -430,6 +572,7 @@ func TestV2RuntimesPair(t *testing.T) {
 		do   func(t *testing.T)
 	}{
 		{"message, file and group event", func(t *testing.T) { v2StepExchange(t, a, b, aSeesB, bSeesA) }},
+		{"one-to-one call and a call after a drop", func(t *testing.T) { v2StepCall(t, a, b) }},
 		{"knock answer carries the real card", func(t *testing.T) { v2StepKnock(t, a, b, bSeesA) }},
 		{"stop and restart end the sessions", func(t *testing.T) { v2StepSessionsEnd(t, a, b, aSeesB) }},
 		{"stop and start keep identity and data", func(t *testing.T) { v2StepStopStart(t, a) }},

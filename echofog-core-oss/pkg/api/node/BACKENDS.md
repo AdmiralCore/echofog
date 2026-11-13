@@ -318,9 +318,10 @@ DHT/relay/выхода; нет — если работает только с л�
 моста, `SubmitCallAnswer`, `LeaveCall`), состав и слоты, стримы (`StartStream`, `StartScreenShare`,
 `WatchStream`, качество, статистика), голос (`SetVADState`), фон плитки, жалобы, `SetCaptureEncoder`,
 `PublishCaptureRTP` и `CaptureRTPBudget` — через них десктоп ведёт нативный захват (`nativecap`) без
-правок. Не сделаны (остаются `ErrV2NotBuilt`): звонки групп и комнат (ждут чаты v2), `GetCallPath`,
-`GetCallRelays`, `SwitchCallRelay`, `InviteToCall`. Медиа принимается только от участников комнаты,
-в которой находится узел (`Runtime.SetCallAdmit` из состава комнаты, кэш 100 мс).
+правок. Работают и путь с релеями: `GetCallPath` (`app.Calls.Path`, маршрут из `network.call_route` и
+состояние связи с каждым участником) и `GetCallRelays` (подключённые сессии с флагом релея). Не сделана
+(остаётся `ErrV2NotBuilt`): `SwitchCallRelay` — выбор релея это следующая часть. Медиа принимается только
+от участников комнаты, в которой находится узел (`Runtime.SetCallAdmit` из состава комнаты, кэш 100 мс).
 
 ## T11.3d: домены «чаты», «группы и каналы», «файлы» при `protocol: 2`
 
@@ -356,8 +357,8 @@ DHT/relay/выхода; нет — если работает только с л�
   `GetVPNHistory`, `ClearVPNHistory`. Локальный SOCKS5 через exit/2; все выходы бесплатные (`PriceKnown: true`, цена 0).
   Причины отказа T10.4 идут в `VPNStatus.LastRefusalReason` и `VPNSession.RefusedBy` кодами `no-camouflage`, `unreachable`, `busy`,
   `policy`, `rate-limited`, `no-path`; `VPNStatus.ExitState`: `checking`, `ok`, `unreachable` (нет пути), `no-camouflage`.
-  Остаются `ErrV2NotBuilt`: оплата, рынок, пробы, режим всего компьютера, автопереключение, `StartVPNAt`, `GetCallPath`,
-  `GetCallRelays`, `SwitchCallRelay`.
+  Остаются `ErrV2NotBuilt`: оплата, рынок, пробы, режим всего компьютера, автопереключение, `StartVPNAt`,
+  `SwitchCallRelay` (выбор релея — следующая часть; путь и список релеев настоящие, см. T9.4).
 
 ## T11.3e-2: остаток паритета чата при `protocol: 2` (провод не менялся)
 
@@ -429,9 +430,11 @@ DHT/relay/выхода; нет — если работает только с л�
 
 Остаток после V2-FIELD-1 и исправления 1:
 
-- **Звонки:** `GetCallPath` (значок пути не рисуется), `GetCallRelays`, `SwitchCallRelay`, `AddRelay` в
-  панели пути (нейтральный текст), `MeasureUploadCapacity` в звонках (кнопка «Измерить» неактивна).
-  Настоящие и не отключаются: 1:1, группы, комнаты, ростер, слоты, стримы, качества, `SetCallBackdrop`.
+- **Звонки:** `SwitchCallRelay` и `AddRelay` в панели пути остаются на protocol 1, на v2 — строка
+  «выбор релея появится в следующей части»; `MeasureUploadCapacity` в звонках (кнопка «Измерить»
+  неактивна). `GetCallPath` и `GetCallRelays` на v2 настоящие (T9.4): значок пути и панель показывают
+  прямой/релейный путь каждого участника и подключённые релеи. Настоящие и не отключаются: 1:1,
+  группы, комнаты, ростер, слоты, стримы, качества, `SetCallBackdrop`.
 - **Сеть и защита:** `SetGuardMode`, `PinGuard`, `UnpinGuard` (карточка защиты неактивна, пока протокол
   не известен как 1), `RefreshExitNodes` (поиск выходов v1 не запускается на protocol 2); `GetGuardStatus`
   работает. Карточка узлов входа — это и есть список v2 (`v2_bootstrap.go`), она остаётся.

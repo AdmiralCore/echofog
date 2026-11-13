@@ -584,7 +584,7 @@ func (m *CallManager) coordinatorTickLocked(room *ActiveRoomState, now time.Time
 		// answering this with its heartbeat brings us back (see yieldLocked)
 		room.lastRejoinProbe = now
 		m.ensureConnectedLocked(f)
-		m.sendLocked(room, f, signaling.ActionJoin, m.joinPayloadLocked(room))
+		m.sendJoinToLocked(room, f)
 	}
 	if now.Sub(room.lastCoordHB) >= coordHeartbeatInterval {
 		room.lastCoordHB = now
@@ -767,7 +767,7 @@ func (m *CallManager) electLocked(room *ActiveRoomState, now time.Time) {
 	m.logger.Info("Waiting for the elected coordinator", "candidate", calllog.Peer(leader))
 	room.candidate, room.candidateDeadline = leader, now.Add(m.waitLocked(leader, electionWait, relayElectionWait))
 	m.ensureConnectedLocked(leader)
-	m.sendLocked(room, leader, signaling.ActionJoin, m.joinPayloadLocked(room))
+	m.sendJoinToLocked(room, leader)
 }
 
 // replicaStaleLocked compares the coordinator's digest with our replicas.

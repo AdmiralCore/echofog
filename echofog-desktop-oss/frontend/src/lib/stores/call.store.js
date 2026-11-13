@@ -4,6 +4,7 @@ import { InviteToCall, GetContacts, EndGroupCall } from '@wailsjs/go/main/App';
 import { EventsOn } from '@wailsjs/runtime/runtime';
 import { loadPeerDirectory } from './peers.store.js';
 import { tr } from '../i18n/index.js';
+import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
 
 /** What the call is about, for headers and the mini player: { alias, avatar, peerId, chatId } */
@@ -117,7 +118,7 @@ export function formatDuration(seconds) {
 }
 
 function errMessage(err) {
-    return (err && (err.message || String(err))) || tr('call.err.failed');
+    return callErrorMessage(err, tr);
 }
 
 // --- ringtone: two soft tones, generated so no audio asset is needed -------------------------

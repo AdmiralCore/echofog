@@ -1,0 +1,16 @@
+// What a failed call says to a person: a short translated line, never the core's raw text.
+// The core writes technical messages ("app: ...", "node: ..."); only messages it wrote for people
+// (a Russian sentence) are shown as they are.
+
+const NOT_BUILT = /not built|не собран|calls are off/i;
+const BUSY = /already in a call/i;
+
+/** A translated line for a failed call. tr is the i18n lookup. */
+export function callErrorMessage(err, tr) {
+    const raw = (err && (err.message || String(err))) || '';
+    if (NOT_BUILT.test(raw)) return tr('call.err.unavailable');
+    if (BUSY.test(raw)) return tr('call.err.busy');
+    // A message the core wrote for people: a Russian sentence, kept as it is.
+    if (/^[А-Яа-яЁё]/.test(raw)) return raw;
+    return tr('call.err.failed');
+}

@@ -11,10 +11,9 @@
     import Icon from '../ui/Icon.svelte';
     import Popover from '../ui/Popover.svelte';
     import CallPathPanel from './CallPathPanel.svelte';
-    import { protocolRunning } from './protocol.js';
     import { t } from '../../i18n/index.js';
 
-    // each look also pings the relayed links once, which the next look reports
+    // each look also pings the relayed links once, which the next look reports (the core does it)
     const EVERY_MS = 3000;
 
     let path = null;
@@ -22,20 +21,9 @@
     let anchor;
     let timer;
     let ready = false;
-    // 1 or 2 once the core has answered; null while unknown, so no v1-only call is made
-    let proto = null;
-    $: v1 = proto === 1;
-
-    async function checkProtocol() {
-        proto = (await protocolRunning()) || null;
-    }
 
     async function load() {
-        if (!v1 || !ready) {
-            path = null;
-            return;
-        }
-        if (!inCall) {
+        if (!ready || !inCall) {
             path = null;
             return;
         }
@@ -53,17 +41,13 @@
     $: if (!badge) open = false;
 
     onMount(async () => {
-        await checkProtocol();
         ready = true;
-        timer = setInterval(() => {
-            if (!proto) checkProtocol(); // a refusal is retried, never remembered
-            load();
-        }, EVERY_MS);
+        timer = setInterval(load, EVERY_MS);
     });
     onDestroy(() => clearInterval(timer));
 </script>
 
-{#if badge && v1}
+{#if badge}
     <button
         bind:this={anchor}
         class="path-badge shrink-0"

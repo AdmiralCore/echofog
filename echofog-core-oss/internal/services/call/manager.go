@@ -93,11 +93,15 @@ type floodKey struct {
 
 // ActiveRoomState tracks the state of the connected room.
 type ActiveRoomState struct {
-	CallID         string
-	Coordinator    types.PeerID
-	IsCoordinator  bool
-	Epoch          uint64
-	RoomKey        []byte
+	CallID        string
+	Coordinator   types.PeerID
+	IsCoordinator bool
+	Epoch         uint64
+	RoomKey       []byte
+	// JoinSalt is 16 fresh bytes of the latest join attempt: call/2 refuses a join without one
+	// (ValidateJoin), and the member media keys derive from it (services.md 9.1). Every JOIN
+	// attempt makes a new one (rotateJoinSaltLocked); a heartbeat carries the admitted one.
+	JoinSalt       []byte
 	VoiceManifest  *tree.TreeManifest
 	StreamEngine   *tree.StreamTreeEngine
 	Dispatcher     *media.MediaDispatcher

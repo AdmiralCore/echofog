@@ -42,6 +42,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		Coordinator:    coordinator,
 		IsCoordinator:  coordinator == m.selfID,
 		RoomKey:        append([]byte(nil), roomKey...),
+		JoinSalt:       make([]byte, media.JoinSalt3Len),
 		StreamEngine:   engine,
 		LastCoordPulse: now,
 		LastTreePulse:  now,
@@ -74,6 +75,11 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	}
 	if coordinator == m.selfID {
 		room.coordSince = now
+	}
+	if _, err := rand.Read(room.JoinSalt); err != nil {
+		cancel()
+		m.mu.Unlock()
+		return err
 	}
 	if kx, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
 		room.kxPriv = kx // without one this node keeps the room key, as an older one does

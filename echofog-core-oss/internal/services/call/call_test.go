@@ -2,6 +2,7 @@ package call
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -17,6 +18,8 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/testutil"
+	v2call "github.com/echofog/echofog-core/internal/v2/call"
+	callpb "github.com/echofog/echofog-core/internal/v2/call/pb"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1166,4 +1169,38 @@ func TestRoom_BackdropsReachEveryMember(t *testing.T) {
 	nodes[2].cm.SetBackdrop("")
 	delete(want, nodes[2].id)
 	require.Eventually(t, backdropsAre(all, want), 5*time.Second, 20*time.Millisecond)
+}
+
+// Every JOIN attempt, the first and a rejoin in the same room, carries its own fresh 16-byte
+// join_salt: the v2 call/2 mapping refuses a join without it (ValidateJoin), and the guard admits
+// the new pair while the old one is a replay (services.md 9.1-9.2).
+func TestARejoinInTheSameRoomCarriesAFreshJoinSalt(t *testing.T) {
+	id := types.PeerID{7}
+	cm := newCallManager(nil, nil, id)
+	key := make([]byte, 32)
+	require.NoError(t, cm.JoinRoom("r1", id, key, tree.PeerNodeProfile{UploadKbps: 6000}))
+
+	cm.mu.Lock()
+	room := cm.activeRoom
+	first := cm.joinPayloadLocked(room)
+	cm.mu.Unlock()
+	require.Len(t, first.JoinSalt, media.JoinSalt3Len, "a join carries a 16-byte salt")
+
+	guard := v2call.NewJoinGuard(v2call.JoinGuardConfig{RefuseDelay: time.Millisecond})
+	admit := func(p signaling.JoinPayload) error {
+		signer := newTestSigner()
+		j := &callpb.Join{MediaKey: append([]byte(nil), signer.pub[:]...), JoinSalt: p.JoinSalt}
+		return guard.Admit(context.Background(), "r1", [32]byte(id), j, time.Now().UnixMilli())
+	}
+	require.NoError(t, admit(first), "the first join is admitted")
+	require.ErrorIs(t, admit(first), v2call.ErrJoinRefused, "a join with the old salt is a replay")
+
+	// The answer is lost and the member joins the same room again: a fresh salt lets it in at once.
+	cm.mu.Lock()
+	cm.sendJoinLocked(room, cm.now())
+	second := cm.joinPayloadLocked(room)
+	cm.mu.Unlock()
+	require.Len(t, second.JoinSalt, media.JoinSalt3Len)
+	require.NotEqual(t, first.JoinSalt, second.JoinSalt, "every join attempt gets its own salt")
+	require.NoError(t, admit(second), "the rejoin with the new salt passes")
 }

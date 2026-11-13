@@ -125,24 +125,14 @@ var v2PendingCallsAllowed = []v2PendingAllowance{
 		Test: "v2-gating.test.mjs", Case: "protocol 2: MeasureUploadCapacity is not called from the call controls",
 	},
 	{
-		Method: "GetCallPath", File: "lib/components/call/CallPathBadge.svelte",
-		Why:  "метод скрыт: значок пути не рисуется, пока протокол не известен как 1",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallPath is not asked",
-	},
-	{
-		Method: "GetCallRelays", File: "lib/components/call/CallPathPanel.svelte",
-		Why:  "метод скрыт: панель пути показывает нейтральный текст, пока протокол не известен как 1",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
-	},
-	{
 		Method: "SwitchCallRelay", File: "lib/components/call/CallPathPanel.svelte",
-		Why:  "метод скрыт: смена релея в панели пути недоступна, пока протокол не известен как 1",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
+		Why:  "метод скрыт: смена релея в панели пути остаётся на protocol 1, на v2 — подсказка о следующей части",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays is asked, SwitchCallRelay and AddRelay are not called from the path panel",
 	},
 	{
 		Method: "AddRelay", File: "lib/components/call/CallPathPanel.svelte",
-		Why:  "метод скрыт: добавление релея из панели пути недоступно, пока протокол не известен как 1",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays, SwitchCallRelay and AddRelay are not called from the path panel",
+		Why:  "метод скрыт: добавление релея из панели пути остаётся на protocol 1, на v2 — подсказка о следующей части",
+		Test: "v2-gating.test.mjs", Case: "protocol 2: GetCallRelays is asked, SwitchCallRelay and AddRelay are not called from the path panel",
 	},
 	// The v1 network screens are not mounted on protocol 2 at all.
 	{
