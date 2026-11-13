@@ -56,6 +56,9 @@ type callWire struct {
 	// the account; a v1 client sends no D and gets the call of its own call layer, whose peer is
 	// the account.
 	D string `json:"d,omitempty"`
+	// F is the hex node ID of who started the call. The sender of a "call" is its starter; a member
+	// that missed the start learns it from a keep-alive, and it must not be taken for the starter.
+	F string `json:"f,omitempty"`
 }
 
 type gcall struct {
@@ -206,10 +209,28 @@ func (b *callBook) live(key string, now time.Time) *gcall {
 }
 
 // markEnded remembers that the call in key is over: an announcement of the same id still crossing
-// the wire is silence. Call with mu held.
+// the wire is silence. The book is bounded: when it is full, the lapsed go first and then the oldest,
+// never the whole book at once, or a room closed a moment ago would come back on a late "alive".
+// Call with mu held.
 func (b *callBook) markEnded(key, id string, now time.Time) {
-	if b.ended == nil || len(b.ended) >= maxGroupCalls {
+	if b.ended == nil {
 		b.ended = map[string]endedCall{}
+	}
+	if _, ok := b.ended[key]; !ok && len(b.ended) >= maxGroupCalls {
+		var oldest string
+		var oldestAt time.Time
+		for k, e := range b.ended {
+			if now.Sub(e.at) > callAliveFor {
+				delete(b.ended, k) // lapsed: it holds nothing back anyway
+				continue
+			}
+			if oldest == "" || e.at.Before(oldestAt) {
+				oldest, oldestAt = k, e.at
+			}
+		}
+		if len(b.ended) >= maxGroupCalls && oldest != "" {
+			delete(b.ended, oldest)
+		}
 	}
 	b.ended[key] = endedCall{id: id, at: now}
 }
@@ -292,7 +313,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	}
 	out := g.snapshot()
 	a.gc.mu.Unlock()
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media})
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self})
 	return out, nil
 }
 
@@ -320,16 +341,15 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	now := a.nowT()
 	key := callKey(group, room)
 	self := a.selfNodeHex()
-	owner := cv.Log().Self().String()
 	a.gc.mu.Lock()
 	g := a.gc.live(key, now)
 	if g == nil || g.CallID != callID {
-		g = &gcall{GroupCallInfo: GroupCallInfo{Room: room, CallID: callID, Coordinator: coordinator, From: self, StartedAt: now.Unix()},
-			owner: owner, in: map[string]int64{}}
-		if !a.gc.put(key, g, now) {
-			a.gc.mu.Unlock()
-			return ErrTooManyTransfers
-		}
+		// A keep-alive refreshes a call this node knows; it never makes one. A call it does not know
+		// (the late keep of a closed room, or the first word of a call whose start it missed) stays
+		// unknown: the tombstone of the end is silence, and the starter and the owner travel in the
+		// signed announcement of the start, never in a local timer.
+		a.gc.mu.Unlock()
+		return nil
 	}
 	g.LastSeen = now.Unix()
 	g.in[self] = now.Unix()
@@ -338,8 +358,17 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		return nil
 	}
 	g.aliveSent = now
+	// the call keeps the starter and the owner it got from the signed start: this sender's own
+	// account is neither, and a member that missed the start must not pin the call on this node.
+	owner, from := g.owner, g.From
+	if owner == "" {
+		owner = cv.Log().Self().String()
+	}
+	if from == "" {
+		from = self
+	}
 	a.gc.mu.Unlock()
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator})
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from})
 	return nil
 }
 
@@ -407,7 +436,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		return true
 	}
 	var w callWire
-	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID || !callPeerHex(w.D) {
+	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID || !callPeerHex(w.D) || !callNodeHex(w.F) {
 		return true
 	}
 	switch w.K {
@@ -443,6 +472,13 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	now := a.nowT()
 	key := callKey(w.G, w.R)
 	fromHex := hex.EncodeToString(from[:])
+	// Who started the call: the sender of a "call", or the starter a keep-alive carries (only a
+	// member can be named). A node that missed the start takes its record from this, so that the
+	// starter's "end" is not refused here.
+	started := fromHex
+	if w.K == "alive" && w.F != "" && (w.F == fromHex || a.memberNode(c, w.F)) {
+		started = w.F
+	}
 	var ev *GroupEvent
 	a.gc.mu.Lock()
 	g := a.gc.live(key, now)
@@ -467,7 +503,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 				a.gc.mu.Unlock()
 				return true
 			}
-			g = &gcall{GroupCallInfo: GroupCallInfo{Room: w.R, CallID: w.C, Coordinator: media, From: fromHex, StartedAt: now.Unix()},
+			g = &gcall{GroupCallInfo: GroupCallInfo{Room: w.R, CallID: w.C, Coordinator: media, From: started, StartedAt: now.Unix()},
 				owner: w.O, in: map[string]int64{}}
 			if !a.gc.put(key, g, now) {
 				a.gc.mu.Unlock()
@@ -477,7 +513,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			if w.K == "call" && w.R == "" {
 				kind = "call"
 			}
-			ev = &GroupEvent{Kind: kind, Group: w.G, From: fromHex, CallID: w.C, Coordinator: media, Room: w.R}
+			ev = &GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R}
 		}
 		g.LastSeen = now.Unix()
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
@@ -520,4 +556,31 @@ func callPeerHex(s string) bool {
 	}
 	raw, err := hex.DecodeString(s)
 	return err == nil && len(raw) == 32
+}
+
+// callNodeHex reports whether s is empty or a 32-byte node ID in hex: who started the call in a v2
+// announcement (empty from a client that does not name the starter, whose sender is taken for it).
+func callNodeHex(s string) bool {
+	if s == "" {
+		return true
+	}
+	raw, err := hex.DecodeString(s)
+	return err == nil && len(raw) == 32
+}
+
+// memberNode reports whether s is the node ID of a member of the group: a keep-alive may name the
+// starter of the call, but cannot pin it on a stranger.
+func (a *App) memberNode(c convlog.Conv, s string) bool {
+	raw, err := hex.DecodeString(s)
+	if err != nil || len(raw) != 32 || a.cfg.Groups == nil {
+		return false
+	}
+	var want [32]byte
+	copy(want[:], raw)
+	for _, pub := range a.cfg.Groups.Members(c) {
+		if convsync.NodeOf(pub) == want {
+			return true
+		}
+	}
+	return false
 }

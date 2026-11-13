@@ -13,7 +13,8 @@ test('a keep-alive released after the end of a room is not announced again', () 
   assert.match(s, /function roomJustClosed\(/, 'a closed room has a name in the store');
   assert.match(s, /function markRoomClosed\(/, 'closing a room marks it');
 
-  const announce = s.slice(s.indexOf('function announceGroupCall'), s.indexOf('callState.subscribe'));
+  const announceAt = s.indexOf('function announceGroupCall');
+  const announce = s.slice(announceAt, s.indexOf('callState.subscribe', announceAt));
   assert.match(announce, /if \(roomJustClosed\(chat, st\.callId\)\) return;/, 'the announcement refuses a closed call');
   assert.ok(
     announce.indexOf('roomJustClosed(') < announce.indexOf('KeepRoomCallAlive'),

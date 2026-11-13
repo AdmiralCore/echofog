@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
@@ -124,8 +125,9 @@ func hassPeer(list []string, peer string) bool {
 }
 
 // Three desktops in one process join a voice room of one space: a click joins each, everybody hears
-// everybody, one leaves and the two stay, one comes back after the drop, and the last one closes the
-// room for all. No Docker; the carriers are in memory (CALLS-DESKTOP-1 step 1, part 2).
+// everybody, one leaves, the two stay, and the last one closes the room for all. The return is a
+// voluntary leave and rejoin of the same call; a transport drop and the session coming back are
+// RECONNECT-1, not this test. No Docker; the carriers are in memory (CALLS-DESKTOP-1 step 1, part 2).
 func TestV2VoiceRoomOfThree(t *testing.T) {
 	r := newV2Room(t)
 	a, b, c := r.peers[0], r.peers[1], r.peers[2]
@@ -280,7 +282,7 @@ func TestV2VoiceRoomOfThree(t *testing.T) {
 		}
 	}
 
-	// one leaves: the others stay in the room and in the call
+	// one leaves on purpose: the others stay in the room and in the call
 	left := c
 	require.NoError(t, left.api.LeaveRoomCall(g.ID, ch.ID, started.CallID))
 	require.NoError(t, left.api.LeaveCall())
@@ -297,7 +299,7 @@ func TestV2VoiceRoomOfThree(t *testing.T) {
 		return true
 	})
 
-	// the drop is over: one click brings the third back into the same room call
+	// the leave is over on purpose: one click brings the third back into the same room call
 	back, err := left.api.StartRoomCall(g.ID, ch.ID)
 	require.NoError(t, err)
 	require.Equal(t, started.CallID, back.CallID)
@@ -342,4 +344,41 @@ func TestV2VoiceRoomOfThree(t *testing.T) {
 	})
 	require.Empty(t, a.api.GetCallRoster().CallID)
 	require.False(t, a.api.GetCallPath().InCall)
+}
+
+// The slot map a reloaded UI gets is the live one: the slots of the call's media bridge, not a copy
+// made when the call started. A voice frame that goes through the real bridge names its sender on a
+// playback slot, and the same list is empty outside a call.
+func TestV2CallSlotsComeFromTheLiveBridge(t *testing.T) {
+	a, b := newV2Pair(t)
+	befriend(t, a, b)
+	require.Empty(t, a.api.GetCallSlots(), "outside a call there are no slots")
+	require.NotNil(t, a.api.GetCallSlots(), "the list is empty, not nil")
+	secret := call.NewInviteSecret()
+	_, err := a.api.JoinCall(secret, "")
+	require.NoError(t, err)
+	_, err = b.api.JoinCall(secret, peerIDOf(t, a).String())
+	require.NoError(t, err)
+	eventually(t, "each side sees the other in the call", func() bool {
+		return hassPeer(a.api.GetCallRoster().Members, peerIDOf(t, b).String()) &&
+			hassPeer(b.api.GetCallRoster().Members, peerIDOf(t, a).String())
+	})
+
+	a.api.v2l.Lock()
+	acm := a.api.v2s.calls.Manager()
+	a.api.v2l.Unlock()
+	// one unit of a's voice: a valid RTP packet, sealed and sent by the live dispatcher
+	rtp := []byte{0x80, 0x6f, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0xde, 0xad, 0xbe, 0xef}
+	require.NoError(t, acm.PublishAudio(rtp))
+	eventually(t, "the live slots of the other desktop name the speaker", func() bool {
+		for _, s := range b.api.GetCallSlots() {
+			if s.Kind == "audio" && s.StreamID == "voice" && s.Peer == peerIDOf(t, a).String() {
+				return true
+			}
+		}
+		return false
+	})
+	// the rooms and their bridges close, or the leak check fails the package
+	require.NoError(t, a.api.LeaveCall())
+	require.NoError(t, b.api.LeaveCall())
 }
