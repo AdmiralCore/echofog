@@ -128,6 +128,27 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 	out := make(chan outcome)
 	winnerCh := make(chan struct{})
 	var winnerOnce sync.Once
+	// udpAnswered remembers that a UDP carrier got through in this race: another UDP attempt that
+	// then runs out its deadline is slower, not evidence that the network cuts UDP.
+	var udpAnswered atomic.Bool
+	// accountLate records an outcome the race did not consume because it arrived after the winner.
+	// A UDP attempt left behind by a TCP win reaches its own deadline and reports here: an answer
+	// means the network does not cut UDP, a timeout is the evidence a fast TCP win used to hide
+	// (SURV-2 fix2, finding 1). A dial abandoned by the caller says nothing about the network.
+	accountLate := func(o outcome) {
+		if cfg.UDP == nil || !isUDP(o.a.Suite) || ctx.Err() != nil {
+			return
+		}
+		if o.e == nil {
+			udpAnswered.Store(true)
+			cfg.UDP.NoteUDPSuccess(netID)
+			return
+		}
+		if udpAnswered.Load() || errors.Is(o.e, ErrNoDialer) {
+			return
+		}
+		cfg.UDP.NoteFailure(netID)
+	}
 	stopAll := func() {
 		winnerOnce.Do(func() { close(winnerCh) })
 		cancel()
@@ -139,6 +160,7 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			select {
 			case out <- o:
 			case <-winnerCh:
+				accountLate(o)
 			}
 			return
 		}
@@ -146,6 +168,7 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 		case out <- o:
 		case <-winnerCh:
 			_ = o.c.Close()
+			accountLate(o)
 		}
 	}
 
@@ -183,13 +206,21 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 		started++
 		startedAt[i] = clock.Now()
 		a := atts[i]
+		// A UDP attempt is not canceled when a TCP carrier wins: the network that silently drops
+		// UDP shows itself only at the carrier's own deadline (SURV-2 fix2, finding 1). It runs to
+		// that deadline in the background, without holding the dial, and deliver accounts its
+		// outcome. Everything else is canceled by the race as before.
+		base := runCtx
+		if cfg.UDP != nil && isUDP(a.Suite) {
+			base = context.WithoutCancel(ctx)
+		}
 		go func() {
 			d, ok := registry.DialerFor(a.Suite)
 			if !ok {
 				deliver(outcome{a: a, i: i, e: fmt.Errorf("%w: suite %d", ErrNoDialer, a.Suite)})
 				return
 			}
-			dctx, dcancel := context.WithCancel(runCtx)
+			dctx, dcancel := context.WithCancel(base)
 			var timedOut atomic.Bool
 			if timeout := DialTimeout(a.Suite); timeout > 0 {
 				tm := clock.AfterFunc(timeout, func() {
@@ -248,22 +279,15 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			finished[o.i] = true
 			if o.e == nil {
-				// SURV-2: the race itself is the evidence. A UDP success clears the mark; a TCP
-				// win with a UDP carrier that failed or was still silent counts against UDP.
+				// SURV-2: the race itself is the evidence. A UDP success clears the mark. A UDP
+				// attempt that is still in the race when TCP wins is not canceled and not counted
+				// here: it reports its own outcome at its deadline (accountLate).
 				if cfg.UDP != nil {
 					if isUDP(o.a.Suite) {
+						udpAnswered.Store(true)
 						cfg.UDP.NoteUDPSuccess(netID)
 					} else {
 						cfg.UDP.NoteTCPSuccess(netID, peerID(req.Card, o.a.Addr))
-						for j, a := range atts {
-							// A UDP attempt still inside its race is slower, not cut: only silence
-							// for at least UDPSilentAfter while TCP wins is evidence against UDP
-							// (SURV-2, M2). An explicit error is counted where it is delivered.
-							if isUDP(a.Suite) && !startedAt[j].IsZero() && !finished[j] &&
-								clock.Now().Sub(startedAt[j]) >= UDPSilentAfter {
-								cfg.UDP.NoteFailure(netID)
-							}
-						}
 					}
 				}
 				if cfg.Narrow != nil && o.a.Suite != objects.SuiteNoise3 {
