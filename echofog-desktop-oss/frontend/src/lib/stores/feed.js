@@ -141,3 +141,39 @@ export const reduceMotionPref = writable(loadReduceMotion());
 reduceMotionPref.subscribe((v) => {
   try { localStorage.setItem(MOTION_KEY, v ? '1' : '0'); } catch (_) { /* private mode */ }
 });
+
+// ---- combos (docs/protocol/v2/combos.md) ------------------------------------------------------
+// The signatures the view and the tests are written against. The count, the shown set and the
+// frequency limit come next; until then nothing bursts.
+
+export const COMBO_N = 0;
+export const COMBO_WINDOW_MS = 0;
+
+export function comboOf() {
+  return null;
+}
+
+export function comboBursts() {
+  return [];
+}
+
+/** The keys this device has already shown; a view preference only, never sent and never signed. */
+export function loadBurstSeen() {
+  return new Set();
+}
+
+export const burstSeen = loadBurstSeen();
+
+/** Remembers a burst key; false when it was already shown (a re-read never repeats it). */
+export function markBurstSeen() {
+  return false;
+}
+
+export const REACT_MIN_GAP_MS = 0;
+export const REACT_PER_MINUTE = 0;
+
+export function makeReactionLimiter() {
+  return () => false;
+}
+
+export const reactionGate = makeReactionLimiter();
