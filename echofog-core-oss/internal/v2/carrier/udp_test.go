@@ -367,6 +367,45 @@ func TestDialDoesNotCountAUDPThatAnswersAfterTCPWins(t *testing.T) {
 	}
 }
 
+// Fix2, finding 1: a dial the caller abandons says nothing about the network. Its leftover UDP
+// attempt still ends at its deadline, but no failure is recorded: only a TCP win is evidence.
+func TestDialDoesNotCountALeftoverUDPOfAnAbandonedDial(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	started := make(chan uint32, 4)
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteNoise3
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteReality2TCP
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
+		UDP: u, NetworkID: func() string { return "n1" }}
+	ctx, cancel := context.WithCancel(context.Background())
+	res := runDial(ctx, DialRequest{}, []Attempt{
+		dialAttempt(objects.SuiteNoise3), dialAttempt(objects.SuiteReality2TCP)}, cfg)
+	if got := waitStarted(t, started); got != objects.SuiteNoise3 {
+		t.Fatalf("first started: %d", got)
+	}
+	clock.Advance(400 * time.Millisecond)
+	if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
+		t.Fatalf("second started: %d", got)
+	}
+	cancel()
+	if got := waitDial(t, res); !errors.Is(got.e, context.Canceled) {
+		t.Fatalf("Dial error = %v, want context.Canceled", got.e)
+	}
+	clock.Advance(4 * time.Second) // the leftover UDP attempt reaches its deadline
+	if got := udpFails(u, "n1"); got != 0 {
+		t.Fatalf("%d UDP failures for an abandoned dial, want 0", got)
+	}
+}
+
 // Fix2, finding 1: the mark now accrues on an ordinary network where TCP wins in 300–600 ms. Six
 // dials that leave a silent UDP to its deadline, with TCP reaching two peers, mark the network.
 func TestFastTCPWinsAccumulateTheUDPBlock(t *testing.T) {

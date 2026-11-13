@@ -131,12 +131,16 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 	// udpAnswered remembers that a UDP carrier got through in this race: another UDP attempt that
 	// then runs out its deadline is slower, not evidence that the network cuts UDP.
 	var udpAnswered atomic.Bool
+	// tcpWon is set when a TCP carrier won the race: a UDP attempt the winner left behind then
+	// reports about the network. A dial the caller abandoned (or that failed another way) says
+	// nothing, so its leftover attempt is not counted.
+	var tcpWon atomic.Bool
 	// accountLate records an outcome the race did not consume because it arrived after the winner.
 	// A UDP attempt left behind by a TCP win reaches its own deadline and reports here: an answer
 	// means the network does not cut UDP, a timeout is the evidence a fast TCP win used to hide
-	// (SURV-2 fix2, finding 1). A dial abandoned by the caller says nothing about the network.
+	// (SURV-2 fix2, finding 1).
 	accountLate := func(o outcome) {
-		if cfg.UDP == nil || !isUDP(o.a.Suite) || ctx.Err() != nil {
+		if cfg.UDP == nil || !isUDP(o.a.Suite) {
 			return
 		}
 		if o.e == nil {
@@ -144,7 +148,7 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			cfg.UDP.NoteUDPSuccess(netID)
 			return
 		}
-		if udpAnswered.Load() || errors.Is(o.e, ErrNoDialer) {
+		if !tcpWon.Load() || udpAnswered.Load() || errors.Is(o.e, ErrNoDialer) {
 			return
 		}
 		cfg.UDP.NoteFailure(netID)
@@ -287,6 +291,7 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 						udpAnswered.Store(true)
 						cfg.UDP.NoteUDPSuccess(netID)
 					} else {
+						tcpWon.Store(true)
 						cfg.UDP.NoteTCPSuccess(netID, peerID(req.Card, o.a.Addr))
 					}
 				}
