@@ -168,6 +168,17 @@ function holdersOf(r) {
 
 const byTimeAndId = (a, b) => a.at - b.at || (a.who < b.who ? -1 : a.who > b.who ? 1 : 0);
 
+// Code-point order, so two implementations agree on a tie without depending on UTF-16 units.
+function byCodePoint(a, b) {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
+    if (d) return d;
+  }
+  return x.length - y.length;
+}
+
 /** The one burst of a message, or null. Key: the message id and the winning emoji. */
 export function comboOf(m) {
   if (!m || m.deleted || typeof m.id !== 'string' || !m.id || !Array.isArray(m.reactions)) return null;
@@ -178,7 +189,7 @@ export function comboOf(m) {
     for (let i = 0; i + COMBO_N <= people.length; i++) {
       const fifth = people[i + COMBO_N - 1];
       if (fifth.at - people[i].at > COMBO_WINDOW_MS) continue;
-      if (!best || fifth.at < best.at || (fifth.at === best.at && r.emoji < best.emoji)) {
+      if (!best || fifth.at < best.at || (fifth.at === best.at && byCodePoint(r.emoji, best.emoji) < 0)) {
         best = { emoji: r.emoji, at: fifth.at, by: people.slice(i, i + COMBO_N).map((p) => p.who) };
       }
       break;
