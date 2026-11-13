@@ -100,7 +100,8 @@ the chosen tone back: it belongs to the message being written, not to the client
   without the two characters; the tone travels in `metadata`.
 
 Examples: `!!привет` and `!! привет` are sent as `привет` with `shout`; `..тихо` is `тихо` with
-`whisper`; `!!` alone stays the text `!!`.
+`whisper`; `!!` alone stays the text `!!`. The caption of a drawing is the message's text too, so
+the same prefixes are taken off it and give it a tone.
 
 **What a tone does not do.** A tone does not make a message sendable when the text is empty (a
 message still needs its text, and a drawing still needs its fallback text), does not bypass slow
