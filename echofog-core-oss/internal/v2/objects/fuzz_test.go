@@ -252,7 +252,7 @@ func FuzzParseLink(f *testing.F) {
 			return
 		}
 		if len(l.Card) == 0 || len(l.Card) > 4096 || (l.Secret != nil && len(l.Secret) != 16) ||
-			(l.Epoch != nil && len(l.Epoch) != 16) {
+			(l.Epoch != nil && len(l.Epoch) != ExitEpochLen) {
 			t.Fatal("link bounds")
 		}
 		enc, err := EncodeLinkEpoch(l.Card, l.Secret, l.Epoch)
