@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -65,6 +66,33 @@ func TestApproveAdmitsAndIsRemembered(t *testing.T) {
 	}
 	if err := x2.Revoke(xhex(1)); err == nil {
 		t.Fatal("revoking nothing is not an error the owner should miss")
+	}
+}
+
+// The access generation of the exit's link is remembered: a new process keeps refusing the old
+// link, and every new generation differs from the one before it.
+func TestExitGenerationIsRememberedAcrossARestart(t *testing.T) {
+	x, clk, kv := newAccess(t)
+	if len(x.Epoch()) != 0 {
+		t.Fatal("a fresh exit has a generation before the owner hands out a link")
+	}
+	first, err := x.NewEpoch()
+	if err != nil || len(first) != 16 {
+		t.Fatalf("NewEpoch = %x, %v", first, err)
+	}
+	if !bytes.Equal(first, x.Epoch()) {
+		t.Fatal("NewEpoch did not become the current generation")
+	}
+	x2 := app.NewExitAccess(clk, kv)
+	if !bytes.Equal(x2.Epoch(), first) {
+		t.Fatalf("the generation after a restart is %x, want %x", x2.Epoch(), first)
+	}
+	second, err := x2.NewEpoch()
+	if err != nil || bytes.Equal(first, second) {
+		t.Fatalf("the next generation is %x, %v; want a different one", second, err)
+	}
+	if !bytes.Equal(app.NewExitAccess(clk, kv).Epoch(), second) {
+		t.Fatal("the second generation was not remembered")
 	}
 }
 

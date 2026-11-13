@@ -63,7 +63,7 @@ type fakeDialer struct {
 	err   error
 }
 
-func (d *fakeDialer) Dial(_ context.Context, card *objects.Card) (app.ExitLink, error) {
+func (d *fakeDialer) Dial(_ context.Context, card *objects.Card, _ []byte) (app.ExitLink, error) {
 	d.cards = append(d.cards, card)
 	if d.err != nil {
 		return nil, d.err
@@ -373,13 +373,13 @@ func TestRuntimeExitDialsThroughTheRuntimeClient(t *testing.T) {
 	rt := &fakeRT{}
 	d := app.RuntimeExit(rt)
 	card := exitCard(t, true)
-	l, err := d.Dial(context.Background(), card)
+	l, err := d.Dial(context.Background(), card, nil)
 	if err != nil || l == nil || rt.card != card {
 		t.Fatalf("Dial: %v %v", l, err)
 	}
 	_ = l.Close()
 	rt.err = errors.New("closed")
-	if l, err := d.Dial(context.Background(), card); err == nil || l != nil {
+	if l, err := d.Dial(context.Background(), card, nil); err == nil || l != nil {
 		t.Fatalf("a failing runtime: %v %v", l, err)
 	}
 }
@@ -427,7 +427,7 @@ func (r *remoteRT) ExitRemote(_ context.Context, card *objects.Card) (netip.Addr
 func TestRuntimeExitLinksTellTheirRemote(t *testing.T) {
 	rt := &remoteRT{ap: netip.MustParseAddrPort("203.0.113.5:4433")}
 	card := exitCard(t, true)
-	l, err := app.RuntimeExit(rt).Dial(context.Background(), card)
+	l, err := app.RuntimeExit(rt).Dial(context.Background(), card, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestRuntimeExitLinksTellTheirRemote(t *testing.T) {
 	if err != nil || ap != rt.ap || rt.asked != card {
 		t.Fatalf("Remote = %v, %v (asked %v)", ap, err, rt.asked)
 	}
-	plain, err := app.RuntimeExit(&fakeRT{}).Dial(context.Background(), card)
+	plain, err := app.RuntimeExit(&fakeRT{}).Dial(context.Background(), card, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

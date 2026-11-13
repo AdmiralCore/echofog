@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,10 @@ type fakeExitVPN struct {
 	status    app.ExitStatusView
 	settings  app.ExitSettings
 	err       error
+	// link is the link ExitLink answers; every ExitEnable draws a new one, as a reissued card does.
+	link    string
+	linkWeb string
+	gen     int
 }
 
 func (f *fakeExitVPN) note(s string) { f.mu.Lock(); f.log = append(f.log, s); f.mu.Unlock() }
@@ -36,8 +41,10 @@ func (f *fakeExitVPN) ExitEnable(_ context.Context, s app.ExitSettings) (app.Exi
 	f.on = true
 	f.status.Enabled = true
 	f.settings = s
+	f.gen++
+	f.link = fmt.Sprintf("echofog://join?v=2&card=EXIT%d", f.gen)
 	f.mu.Unlock()
-	return app.ExitInfo{Link: "echofog://join?v=2&card=EXITLINK", Web: "https://join.example.org/x"}, nil
+	return app.ExitInfo{Link: f.link, Web: f.linkWeb}, nil
 }
 func (f *fakeExitVPN) ExitDisable() error {
 	f.note("disable")
@@ -64,7 +71,12 @@ func (f *fakeExitVPN) ExitAllowAny(_ context.Context, ttl time.Duration) (app.Ex
 }
 func (f *fakeExitVPN) ExitRevokeAny() error { f.note("revoke-any"); return f.err }
 func (f *fakeExitVPN) ExitLink(context.Context) (app.ExitInfo, error) {
-	return app.ExitInfo{Link: "echofog://join?v=2&card=EXITLINK"}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return app.ExitInfo{}, f.err
+	}
+	return app.ExitInfo{Link: f.link, Web: f.linkWeb}, nil
 }
 
 func newExitApi(t *testing.T, supported bool) (*NodeApi, *fakeExitVPN) {
@@ -125,7 +137,7 @@ func TestV2SharingStatusCarriesTheLinkAndWhoIsThere(t *testing.T) {
 	require.EqualValues(t, 4096, st.Bytes)
 	require.EqualValues(t, 2, st.RefusedBy["policy"])
 	require.NotNil(t, st.Access)
-	require.Equal(t, "echofog://join?v=2&card=EXITLINK", st.Access.Link)
+	require.Equal(t, "echofog://join?v=2&card=EXIT1", st.Access.Link)
 	require.EqualValues(t, 1_900_000_000, st.Access.AnyUntil)
 	require.Len(t, st.Access.Clients, 2)
 	require.Equal(t, "Anna", st.Access.Clients[0].Label)

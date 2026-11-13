@@ -216,6 +216,7 @@ DHT/relay/выхода; нет — если работает только с л�
 | `ForgetExit` | VPN, рынок и оплата выхода | — | нет | 0 | 0 |
 | `GetExitFreePeers` | VPN, рынок и оплата выхода | — | нет | 0 | 0 |
 | `GetExitGatewayStatus` | VPN, рынок и оплата выхода | — | да | 3 | 0 |
+| `GetExitLink` | VPN, рынок и оплата выхода | — | нет | 0 | 0 |
 | `GetExitPayment` | VPN, рынок и оплата выхода | — | нет | 0 | 0 |
 | `GetProbeDomains` | VPN, рынок и оплата выхода | — | да | 0 | 0 |
 | `GetRelayMarket` | VPN, рынок и оплата выхода | — | да | 2 | 0 |
@@ -241,6 +242,7 @@ DHT/relay/выхода; нет — если работает только с л�
 | `SetProbeDomains` | VPN, рынок и оплата выхода | — | да | 0 | 0 |
 | `SetVPNAutoSwitch` | VPN, рынок и оплата выхода | — | нет | 2 | 0 |
 | `SetWholeComputer` | VPN, рынок и оплата выхода | — | да | 5 | 0 |
+| `SharingNewLink` | VPN, рынок и оплата выхода | — | нет | 0 | 0 |
 | `StartSharing` | VPN, рынок и оплата выхода | — | да | 3 | 0 |
 | `StartVPN` | VPN, рынок и оплата выхода | — | да | 0 | 0 |
 | `StartVPNAt` | VPN, рынок и оплата выхода | — | да | 0 | 0 |

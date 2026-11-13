@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // The exit of this node (T10.9): a desktop that offers its connection to clients the owner has
@@ -81,6 +82,10 @@ type exitState struct {
 	enabled bool
 	maxMbps int
 	gen     int // bumped by every change of the open window, to stop an old timer
+	// shareMu serializes the lifecycle of the sharing (enable, disable): the generation the server
+	// starts with is read under it, so an enable can never start a server on a generation that a
+	// concurrent revoke has already replaced.
+	shareMu sync.Mutex
 }
 
 // ExitSupported reports whether this app can host an exit.
@@ -103,6 +108,11 @@ func (a *App) ExitEnable(ctx context.Context, s ExitSettings) (ExitInfo, error) 
 		return ExitInfo{}, ErrExitOff
 	}
 	x := a.exitAccess()
+	e := &a.exit
+	// The generation is read and the server is started under the sharing lock: a revoke waits
+	// here, so the server cannot come up on a generation the revoke has just replaced.
+	e.shareMu.Lock()
+	defer e.shareMu.Unlock()
 	err := a.cfg.ExitHost.EnableExit(node.ExitOptions{
 		Admit: func(n [32]byte, _ netip.AddrPort) bool { return x.Admit(n) },
 		Refused: func(n [32]byte, remote netip.AddrPort) {
@@ -114,27 +124,38 @@ func (a *App) ExitEnable(ctx context.Context, s ExitSettings) (ExitInfo, error) 
 		},
 		MaxMbps:             s.MaxMbps,
 		AllowPrivateTargets: s.AllowPrivateTargets,
+		Epoch:               x.Epoch(),
 	})
 	if err != nil {
 		return ExitInfo{}, err
 	}
-	a.exit.mu.Lock()
-	a.exit.enabled, a.exit.maxMbps = true, s.MaxMbps
-	a.exit.mu.Unlock()
-	return a.ExitLink(ctx)
+	e.mu.Lock()
+	e.enabled, e.maxMbps = true, s.MaxMbps
+	e.mu.Unlock()
+	return a.exitLink(ctx)
 }
 
-// ExitDisable turns the exit off: new streams are refused and the live ones closed.
+// ExitDisable turns the exit off: new streams are refused and the live ones closed. The access
+// generation moves on, so a link of the session that is ending never works again, even when the
+// owner turns the exit on later or restarts the app.
 func (a *App) ExitDisable() error {
 	if a.cfg.ExitHost == nil {
 		return ErrExitOff
 	}
+	e := &a.exit
+	// Serialized with ExitEnable: a server that is coming up finishes first, so nothing is left
+	// running on the generation this call replaces.
+	e.shareMu.Lock()
+	defer e.shareMu.Unlock()
 	x := a.exitAccess()
 	x.RevokeAny()
-	a.exit.mu.Lock()
-	a.exit.enabled = false
-	a.exit.gen++
-	a.exit.mu.Unlock()
+	if _, err := x.NewEpoch(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.enabled = false
+	e.gen++
+	e.mu.Unlock()
 	a.cfg.ExitHost.DisableExit()
 	return nil
 }
@@ -266,12 +287,23 @@ func (a *App) ExitLink(ctx context.Context) (ExitInfo, error) {
 	if a.cfg.ExitHost == nil {
 		return ExitInfo{}, ErrExitOff
 	}
+	a.exit.shareMu.Lock()
+	defer a.exit.shareMu.Unlock()
+	return a.exitLink(ctx)
+}
+
+// exitLink builds the link of the running exit. The caller holds shareMu, so the generation cannot
+// move between the link and the server that runs it; ExitEnable calls it that way.
+func (a *App) exitLink(ctx context.Context) (ExitInfo, error) {
 	if !a.exitOn() {
 		return ExitInfo{}, ErrExitNotOn
 	}
-	l, err := a.cfg.Links.ContactLink(ctx)
+	x := a.exitAccess()
+	l, err := a.cfg.Links.ContactLinkEpoch(ctx, x.Epoch())
 	if err != nil {
 		return ExitInfo{}, err
 	}
-	return ExitInfo{Link: l.URL, Web: l.Web, Until: a.exitAccess().AnyUntil()}, nil
+	// The core has no page host of its own: the built-in join page still makes the link
+	// tappable, and v2 link check accepts that form (EXIT-SHARE-1 H1).
+	return ExitInfo{Link: l.URL, Web: objects.WebForm(l.Web, l.URL), Until: x.AnyUntil()}, nil
 }

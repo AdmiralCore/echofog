@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/servernode"
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
@@ -581,6 +583,167 @@ func TestTurnedOffExitLeavesTheCards(t *testing.T) {
 	}
 	// and it can be turned on again
 	enable(t, b)
+}
+
+// The link of the desktop exit is whole on one line, and the support tool `v2 link check` accepts it
+// as it is: what the copy button puts on the clipboard must open.
+func TestExitLinkIsOneLineAndTheToolAcceptsIt(t *testing.T) {
+	_, b := newExitPair(t)
+	info := enable(t, b)
+	if strings.ContainsAny(info.Link, " \t\r\n") {
+		t.Fatalf("the link carries white space: %q", info.Link)
+	}
+	if !strings.HasPrefix(info.Link, "echofog://join?") {
+		t.Fatalf("the link is %q, want an echofog://join link", info.Link)
+	}
+	if r := servernode.LinkCheckResult(info.Link); r.Level != servernode.LevelOK {
+		t.Fatalf("link check on the exit link: %+v", r)
+	}
+}
+
+// The https form the sharing card copies is a link as well: the support tool accepts it and a
+// client that opens it reaches the same exit as through the echofog:// form.
+func TestTheExitWebLinkPassesTheCheckAndOpensTheExit(t *testing.T) {
+	a, b := newExitPair(t)
+	info := enable(t, b)
+	if info.Web == "" {
+		t.Fatal("the exit has no https form to give to messengers")
+	}
+	if !strings.HasPrefix(info.Web, "https://") {
+		t.Fatalf("the https form is %q", info.Web)
+	}
+	if r := servernode.LinkCheckResult(info.Web); r.Level != servernode.LevelOK {
+		t.Fatalf("link check on the https form: %+v", r)
+	}
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny: %v", err)
+	}
+	listen := connect(t, a, info.Web)
+	target := site(t)
+	if !tunnelWorks(t, listen, target) {
+		t.Fatal("the https form did not open the exit")
+	}
+}
+
+// Revoking the link (the sharing card's "revoke and issue a new one") closes the open access and
+// reissues the card: the link changes, and the old one no longer lets a client through.
+func TestANewExitLinkLeavesTheOldOneWithoutAccess(t *testing.T) {
+	a, b := newExitPair(t)
+	first := enable(t, b)
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	listen := connect(t, a, first.Link)
+	target := site(t)
+	if !tunnelWorks(t, listen, target) {
+		t.Fatal("the open access did not serve the client")
+	}
+
+	// the same steps the sharing card takes: close the window, take the offer off, put it back
+	if err := b.a.ExitRevokeAny(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.a.ExitDisable(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.a.ExitEnable(bgx, app.ExitSettings{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("ExitEnable: %v", err)
+	}
+	if second.Link == first.Link {
+		t.Fatal("the link did not change after the revoke")
+	}
+	if tunnelWorks(t, listen, target) {
+		t.Fatal("the old link was served after the revoke")
+	}
+	if st := a.a.VPNStatus(); st.LastReason != "policy" {
+		t.Fatalf("the old link was refused with %q, want policy", st.LastReason)
+	}
+}
+
+// Revoking is not just a closed window: once the owner opens access again for the new link, the old
+// link must still be refused. A client that has only the old link starts a session, so the refusal
+// is the exit turning its first tunnel away.
+func TestAReopenedWindowDoesNotReviveTheOldExitLink(t *testing.T) {
+	a, b := newExitPair(t)
+	first := enable(t, b)
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny: %v", err)
+	}
+	listen := connect(t, a, first.Link)
+	target := site(t)
+	if !tunnelWorks(t, listen, target) {
+		t.Fatal("the old link did not work before the revoke")
+	}
+
+	// the same steps the sharing card takes, then the owner opens access again for the new link
+	if err := b.a.ExitRevokeAny(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.a.ExitDisable(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.a.ExitEnable(bgx, app.ExitSettings{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("ExitEnable: %v", err)
+	}
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny after the revoke: %v", err)
+	}
+	_ = a.a.VPNStop()
+
+	oldListen := connect(t, a, first.Link)
+	if tunnelWorks(t, oldListen, target) {
+		t.Fatal("the old link carries traffic after the window was reopened")
+	}
+	if st := a.a.VPNStatus(); st.LastReason != "policy" {
+		t.Fatalf("the old link was refused as %q, want policy", st.LastReason)
+	}
+	_ = a.a.VPNStop()
+
+	newListen := connect(t, a, second.Link)
+	if !tunnelWorks(t, newListen, target) {
+		t.Fatal("the new link was refused after the revoke")
+	}
+}
+
+// A revoke is remembered by the app's store: a new app over the same profile still refuses the old
+// link after the owner turns the exit on again.
+func TestTheOldExitLinkStaysDeadAfterAnAppRestart(t *testing.T) {
+	a, b := newExitPair(t)
+	first := enable(t, b)
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny: %v", err)
+	}
+	if err := b.a.ExitDisable(); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := app.New(app.Config{
+		Runtime: b.nd.rt, Links: b.ln, Store: b.nd.rt.Store("t109-app"), Clock: b.nd.rt.Clock(),
+		Self: [32]byte(b.nd.id.NodeID), Exit: app.RuntimeExit(exitDialer{b.nd.rt, b.q}), ExitHost: b.nd.rt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b2.ExitDisable() })
+	second, err := b2.ExitEnable(bgx, app.ExitSettings{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("ExitEnable after the restart: %v", err)
+	}
+	if _, err := b2.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatalf("ExitAllowAny after the restart: %v", err)
+	}
+	target := site(t)
+	_ = a.a.VPNStop()
+	oldListen := connect(t, a, first.Link)
+	if tunnelWorks(t, oldListen, target) {
+		t.Fatal("the old link came back after the app restart")
+	}
+	_ = a.a.VPNStop()
+	newListen := connect(t, a, second.Link)
+	if !tunnelWorks(t, newListen, target) {
+		t.Fatal("the new link was refused after the app restart")
+	}
 }
 
 // The exit of a desktop starts once: a second start is a programming mistake, not a quiet restart.

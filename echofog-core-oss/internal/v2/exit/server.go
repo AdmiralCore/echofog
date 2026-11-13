@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -97,6 +98,9 @@ type ServerConfig struct {
 	// knows; a public exit must set it.
 	VaultCodes map[string]bool
 	Limits     Limits
+	// Epoch is the current access generation of this exit's link (services.md §7). A tunnel that
+	// names another generation is refused; nil is generation 0.
+	Epoch []byte
 }
 
 type sysClock struct{}
@@ -132,6 +136,7 @@ type Server struct {
 	admit    func(Peer) bool
 	refused  func(Peer)
 	denied   atomic.Uint64
+	epoch    []byte // immutable for the life of the server; a revoke creates a new server
 	liveMu   sync.Mutex
 	live     map[*liveStream]struct{}
 
@@ -179,6 +184,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	return &Server{cfg: cfg, clk: cfg.Clock, core: cfg.Core,
 		tcp:     newTCPLimiter(cfg.Limits.TCPPerSecond, cfg.Limits.TCPTargetsPerMin),
 		packet:  newPacketLimiter(cfg.Limits.UDPPacketsPerSec),
+		epoch:   append([]byte(nil), cfg.Epoch...),
 		udpByID: map[udpKey]*udpAdapter{}, udpCount: map[[32]byte]int{}, live: map[*liveStream]struct{}{}}, nil
 }
 
@@ -340,6 +346,13 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		s.deny(st, f)
 		return
 	}
+	if !s.epochOK(f) {
+		// An old link: the owner revoked it. The refusal is the same policy answer as for a client
+		// the owner did not confirm, so the exit says nothing about which generation it wants.
+		s.denied.Add(1)
+		s.deny(st, f)
+		return
+	}
 	ctx, done := s.track(ctx, p, st)
 	defer done()
 	switch f.Type {
@@ -354,6 +367,22 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	default:
 		// Every other frame is valid only on a stream the exit opened.
 		s.violation(st, "unexpected frame")
+	}
+}
+
+// epochOK says whether a tunnel request names the access generation this exit hands out now. A
+// malformed body is left to handleTCP/handleUDP, which answer it as a protocol violation; the
+// account and voucher frames carry no generation and are not part of a link's access.
+func (s *Server) epochOK(f frame.Frame) bool {
+	switch f.Type {
+	case TypeTCPConnect:
+		m, err := ParseTCPConnect(f.Payload)
+		return err != nil || subtle.ConstantTimeCompare(m.Epoch, s.epoch) == 1
+	case TypeUDPOpen:
+		u, err := ParseUDPOpen(f.Payload)
+		return err != nil || subtle.ConstantTimeCompare(u.Epoch, s.epoch) == 1
+	default:
+		return true
 	}
 }
 

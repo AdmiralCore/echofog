@@ -85,13 +85,11 @@
     try {
       vpn = await App.GetVPNStatus();
       checkHeld();
-      // protocol 2 has no market or sharing yet: the v1 state of both is not drawn, so it is not
-      // asked for either
-      if (!v2) {
-        sharing = await App.GetSharingStatus();
-        if (!sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {
-          form = { ...form, price: usdPerGb(sharing.config.pricePerMb).toFixed(3), freeKb: sharing.config.freeTestKb };
-        }
+      // the sharing state is asked on both protocols: on v2 it is the exit of this desktop (T10.9),
+      // free, and its link and open access are drawn by the sharing card
+      sharing = await App.GetSharingStatus();
+      if (!v2 && !sharing.enabled && sharing.config?.pricePerMb && form.price === '0') {
+        form = { ...form, price: usdPerGb(sharing.config.pricePerMb).toFixed(3), freeKb: sharing.config.freeTestKb };
       }
       try { accessMode = (await App.GetAccessStatus()).mode; } catch (_) { /* older core */ }
       try { vouchers = await App.GetVoucherEarnings(); } catch (_) { /* older core */ }
@@ -236,11 +234,11 @@
     form = { ...form, mbps: Math.round(kbps / 100) / 10 };
   }));
 
-  const share = v1only(() => act('share', async () => {
+  const share = () => act('share', async () => {
     if (sharing.enabled) {
       await App.StopSharing();
     } else if (sharing.access) {
-      // the invited exit is free: say whose address the traffic leaves with, then turn it on
+      // the exit of this desktop is free (T10.9): say whose address the traffic leaves with, then turn it on
       if (!(await ask({ title: $t('proxy.share.title'), message: $t('proxy.share.ipWarning'), confirm: $t('proxy.share.start') }))) return;
       await App.StartSharing({ pricePerMb: 0, freeTestKb: 0, uploadKbps: 0, freePeers: [] });
     } else {
@@ -252,7 +250,7 @@
       });
     }
     await refresh();
-  }));
+  });
 
   const setAutoSwitch = v1only((on) => act('autoswitch', async () => {
     await App.SetVPNAutoSwitch(on);
@@ -662,10 +660,9 @@
           <span class="ico" class:ok={sharing.enabled}><Icon name="upload" size={16} /></span>
           <div class="grow">
             <h2>{$t('proxy.share.title')} {#if sharing.enabled}<span class="chip ok live-chip"><span class="pulse"></span> {$t('proxy.share.live')}</span>{/if}</h2>
-            <p class="small muted">{$t(v2 ? 'proxy.share.notYetV2' : 'proxy.share.hint')}</p>
+            <p class="small muted">{$t(v2 ? 'proxy.share.hintV2' : 'proxy.share.hint')}</p>
           </div>
-          <Button variant={sharing.enabled ? 'danger' : 'primary'} on:click={share} loading={busy === 'share'}
-            disabled={v2} title={v2 ? $t('proxy.share.notYetV2') : undefined}>
+          <Button variant={sharing.enabled ? 'danger' : 'primary'} on:click={share} loading={busy === 'share'}>
             {busy === 'share' ? $t('common.working') : sharing.enabled ? $t('proxy.share.stop') : $t('proxy.share.start')}
           </Button>
         </div>
@@ -703,7 +700,7 @@
             <p class="small muted">{$t('proxy.share.depositNote')}</p>
           </div>
         {/if}
-        {#if !v2}<ExitAccessCard access={sharing.access} enabled={sharing.enabled} on:change={refresh} />{/if}
+        <ExitAccessCard {contacts} access={sharing.access} enabled={sharing.enabled} on:change={refresh} />
         {#if !v2 && !sharing.enabled && !sharing.access}
           <div class="row wrap fields">
             <div class="grow"><Input label={$t('proxy.share.priceLabel')} bind:value={form.price} /></div>

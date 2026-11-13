@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,6 +11,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -20,6 +23,9 @@ const (
 	exitApprovedMax      = 256
 	exitLabelMax         = 64
 	exitApprovedPrefix   = "exit/ok/"
+	// exitEpochKey keeps the current exit access generation across restarts; its length is
+	// objects.ExitEpochLen (the exit/2 access generation of a link, services.md §7).
+	exitEpochKey = "exit/epoch"
 )
 
 // ErrExitNoEntry reports an id that is not in the queue or in the confirmed list.
@@ -69,12 +75,29 @@ type ExitAccess struct {
 	approved map[[32]byte]approvedRec
 	pending  []pendingRec
 	anyUntil int64
+	// epoch is the current access generation of the exit's link: a link that carries another one
+	// (or none, while this is set) is refused by the exit (EXIT-SHARE-1, services.md §7).
+	epoch []byte
 }
 
 // NewExitAccess returns the access rules over a store (nil: in memory).
 func NewExitAccess(clk Clock, kv store.KV) *ExitAccess {
 	x := &ExitAccess{clk: clk, kv: kv, approved: map[[32]byte]approvedRec{}}
 	if kv != nil {
+		raw, err := kv.Get([]byte(exitEpochKey))
+		switch {
+		case err == nil && len(raw) == objects.ExitEpochLen:
+			x.epoch = append([]byte(nil), raw...)
+		case errors.Is(err, store.ErrNotFound):
+			// generation 0: the state before the first link
+		default:
+			// A damaged or unreadable record must not make an old link valid again: move on to a
+			// new generation.
+			if gen, gerr := newExitEpoch(); gerr == nil {
+				x.epoch = gen
+				_ = kv.Put([]byte(exitEpochKey), gen)
+			}
+		}
 		if es, err := kv.Scan([]byte(exitApprovedPrefix), exitApprovedMax); err == nil {
 			for _, e := range es {
 				raw, err := hex.DecodeString(string(e.Key[len(exitApprovedPrefix):]))
@@ -90,6 +113,50 @@ func NewExitAccess(clk Clock, kv store.KV) *ExitAccess {
 }
 
 func (x *ExitAccess) now() int64 { return x.clk.Now().Unix() }
+
+// newExitEpoch draws an unguessable access generation. The link is its only bearer: the value is
+// not in the public card (a holder of an old link could read a new generation there), and 16 random
+// bytes cannot be guessed from an old link.
+func newExitEpoch() ([]byte, error) {
+	var e [objects.ExitEpochLen]byte
+	for {
+		if _, err := rand.Read(e[:]); err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(e[:], make([]byte, objects.ExitEpochLen)) {
+			return append([]byte(nil), e[:]...), nil
+		}
+	}
+}
+
+// Epoch returns the current access generation of the exit's link; nil means generation 0.
+func (x *ExitAccess) Epoch() []byte {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return append([]byte(nil), x.epoch...)
+}
+
+// NewEpoch moves to a new access generation and remembers it, so a link of the old generation stays
+// dead after a restart. The owner's "revoke and issue a new link" calls it.
+func (x *ExitAccess) NewEpoch() ([]byte, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for {
+		gen, err := newExitEpoch()
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(gen, x.epoch) {
+			if x.kv != nil {
+				if err := x.kv.Put([]byte(exitEpochKey), gen); err != nil {
+					return nil, fmt.Errorf("app: remember the exit generation: %w", err)
+				}
+			}
+			x.epoch = gen
+			return append([]byte(nil), gen...), nil
+		}
+	}
+}
 
 // Admit says whether the client is served now. It has no side effects.
 func (x *ExitAccess) Admit(node [32]byte) bool {

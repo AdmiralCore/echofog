@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -66,6 +67,9 @@ type TCPConnect struct {
 	Host  string
 	Port  uint32
 	Flags uint32
+	// Epoch is the exit access generation of the link the client used (services.md §7); nil means
+	// generation 0.
+	Epoch []byte
 }
 
 // Result is the body of RESULT.
@@ -77,6 +81,9 @@ type Result struct {
 type UDPOpen struct {
 	Req   uint64
 	Flags uint32
+	// Epoch is the exit access generation of the link the client used (services.md §7); nil means
+	// generation 0.
+	Epoch []byte
 }
 
 // UDPOK is the body of UDP_OK. Session 0 means replies travel as UDP_PKT frames on the stream;
@@ -128,7 +135,8 @@ type VoucherResult struct {
 func (m TCPConnect) Append(b []byte) []byte {
 	b = pbString(b, 1, m.Host)
 	b = pbUint(b, 2, uint64(m.Port))
-	return pbUint(b, 3, uint64(m.Flags))
+	b = pbUint(b, 3, uint64(m.Flags))
+	return pbBytes(b, 4, m.Epoch)
 }
 
 // ParseTCPConnect decodes TCP_CONNECT.
@@ -151,6 +159,11 @@ func ParseTCPConnect(p []byte) (TCPConnect, error) {
 				return malformed("tcp_connect.flags")
 			}
 			m.Flags = uint32(v)
+		case 4:
+			if typ != protowire.BytesType || len(s) > objects.ExitEpochLen {
+				return malformed("tcp_connect.epoch")
+			}
+			m.Epoch = append([]byte(nil), s...)
 		}
 		return nil
 	})
@@ -185,13 +198,14 @@ func ParseResult(p []byte) (Result, error) {
 // Append encodes u.
 func (u UDPOpen) Append(b []byte) []byte {
 	b = pbUint(b, 1, u.Req)
-	return pbUint(b, 2, uint64(u.Flags))
+	b = pbUint(b, 2, uint64(u.Flags))
+	return pbBytes(b, 3, u.Epoch)
 }
 
 // ParseUDPOpen decodes UDP_OPEN.
 func ParseUDPOpen(p []byte) (UDPOpen, error) {
 	var u UDPOpen
-	err := pbWalk(p, func(num protowire.Number, typ protowire.Type, v uint64, _ []byte) error {
+	err := pbWalk(p, func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error {
 		switch num {
 		case 1:
 			if typ != protowire.VarintType {
@@ -203,6 +217,11 @@ func ParseUDPOpen(p []byte) (UDPOpen, error) {
 				return malformed("udp_open.flags")
 			}
 			u.Flags = uint32(v)
+		case 3:
+			if typ != protowire.BytesType || len(s) > objects.ExitEpochLen {
+				return malformed("udp_open.epoch")
+			}
+			u.Epoch = append([]byte(nil), s...)
 		}
 		return nil
 	})

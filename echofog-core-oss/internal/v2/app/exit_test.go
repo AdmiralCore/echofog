@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // fakeExitHost is the part of the runtime that runs an exit, without a network.
@@ -58,6 +60,100 @@ func (h *fakeExitHost) setStatus(st node.ExitStatus) {
 	h.mu.Lock()
 	h.status = st
 	h.mu.Unlock()
+}
+
+// epochWatchKV reports the first write of the exit access generation, the point where a revoke
+// makes every older link dead.
+type epochWatchKV struct {
+	*memKV
+	written chan struct{}
+	once    sync.Once
+}
+
+func newEpochWatchKV() *epochWatchKV {
+	return &epochWatchKV{memKV: newKV(), written: make(chan struct{})}
+}
+
+func (k *epochWatchKV) Put(key, v []byte) error {
+	if string(key) == "exit/epoch" {
+		k.once.Do(func() { close(k.written) })
+	}
+	return k.memKV.Put(key, v)
+}
+
+// blockingExitHost holds an EnableExit in progress until the generation moves (or the test gives
+// up), so two calls of the app cannot pass each other unseen.
+type blockingExitHost struct {
+	*fakeExitHost
+	written    chan struct{}
+	started    chan struct{}
+	startOnce  sync.Once
+	mu         sync.Mutex
+	lastEnable []byte
+}
+
+func (h *blockingExitHost) EnableExit(o node.ExitOptions) error {
+	h.mu.Lock()
+	h.lastEnable = append([]byte(nil), o.Epoch...)
+	h.mu.Unlock()
+	h.startOnce.Do(func() { close(h.started) })
+	select {
+	case <-h.written:
+	case <-time.After(200 * time.Millisecond):
+	}
+	return h.fakeExitHost.EnableExit(o)
+}
+
+func (h *blockingExitHost) enableEpoch() []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]byte(nil), h.lastEnable...)
+}
+
+// A server that comes up while the owner turns the sharing off must not run on the generation the
+// revoke has just replaced: otherwise the old link keeps working and the new link the card hands
+// out is refused. The link the enable hands out must name the generation the server actually runs.
+func TestEnablingAndTurningOffTheExitKeepOneGeneration(t *testing.T) {
+	kv := newEpochWatchKV()
+	h := &blockingExitHost{fakeExitHost: &fakeExitHost{}, written: kv.written, started: make(chan struct{})}
+	r := newRig(t, app.ModePublic)
+	a, err := app.New(app.Config{Runtime: r.rt, Links: r.ln, Store: kv, Clock: clock{}, Self: nid(1), ExitHost: h})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+	enabled := make(chan error, 1)
+	go func() {
+		_, err := a.ExitEnable(ctx, app.ExitSettings{})
+		enabled <- err
+	}()
+	<-h.started
+	disabled := make(chan error, 1)
+	go func() { disabled <- a.ExitDisable() }()
+	if err := <-enabled; err != nil {
+		t.Fatalf("ExitEnable: %v", err)
+	}
+	// The link is built inside ExitEnable; read it before the next call can overwrite it.
+	linkEpoch := append([]byte(nil), r.ln.contactEpoch...)
+	if err := <-disabled; err != nil {
+		t.Fatalf("ExitDisable: %v", err)
+	}
+	run := h.enableEpoch()
+	if !bytes.Equal(linkEpoch, run) {
+		t.Fatalf("the enable handed out a link of generation %x while it started the exit on %x", linkEpoch, run)
+	}
+	if !a.ExitStatus().Enabled {
+		return // the owner turned the sharing off last: nothing runs and no link is handed out
+	}
+	cur, err := kv.Get([]byte("exit/epoch"))
+	if errors.Is(err, store.ErrNotFound) {
+		cur = nil
+	} else if err != nil {
+		t.Fatalf("read the generation: %v", err)
+	}
+	if !bytes.Equal(run, cur) {
+		t.Fatalf("the exit runs on generation %x while the current one is %x: the old link works and the new one is refused", run, cur)
+	}
 }
 
 func newExitHostRig(t *testing.T) (*app.App, *fakeExitHost) {

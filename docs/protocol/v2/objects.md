@@ -438,16 +438,25 @@ project maintainer holds the three private keys, each on separate offline media.
 ### 10.1 Format
 
 ```
-echofog://join?v=2&card=<card64>[&s=<secret64>]
+echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>]
 
 card64   = base64url-nopad( method(u8) ‖ data )
            method 0x00: data = the signed card envelope
            method 0x01: data = raw DEFLATE (RFC 1951) of the signed card envelope
 secret64 = base64url-nopad( S ), S = 16-byte access secret
+gen64    = base64url-nopad( G ), G = 16-byte exit access generation
 ```
 
-- Parameters appear in the order `v`, `card`, `s`; unknown parameters are ignored; a link with
+- Parameters appear in the order `v`, `card`, `s`, `e`; unknown parameters are ignored; a link with
   `v` other than 2 is refused with "made by another version".
+- `e` is the exit access generation of the link (`services.md` §7). It is a **bearer value**, not a
+  field of the card: a card is public, so a new generation written there would be readable by the
+  holder of an old link. The exit refuses a tunnel that names another generation. A link without
+  `e`, and a client that sends none, are generation 0; after the owner revokes the link (or turns the
+  sharing off) the exit's generation is a fresh 16-byte value and every older link stays refused,
+  including after a restart.
+  It is additive: an old client that does not send the field works only while generation 0 is
+  current.
 - **Link and card must match.** A link with `s` MUST carry a card of scope `invite` whose `invite_id`
   equals `pass_id(S)` ([handshake.md](handshake.md) §5); a link without `s` MUST carry a card of scope
   `public`. Any other combination is refused.
@@ -456,7 +465,9 @@ secret64 = base64url-nopad( S ), S = 16-byte access secret
 - The link is complete: the first carrier can be masked and the card verified offline. No DHT lookup
   is needed to connect.
 - Web form, for messengers that do not open custom schemes:
-  `https://<join page>/join/#` followed by the link without `echofog://`. The fragment is never sent
+  `https://<join page>/join/#` followed by the link without `echofog://`. The join page may sit
+  under a path (`https://admiralcore.github.io/echofog/join/#join?…` is the published page); the
+  part before `/join/` must not carry userinfo, a query or a fragment. The fragment is never sent
   to the web server.
 
 ### 10.2 Contact link (public node)

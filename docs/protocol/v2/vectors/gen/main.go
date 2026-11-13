@@ -656,6 +656,13 @@ func genFrames() any {
 	add("MUX_WINDOW", 0x1a, 0, cat(qv(4), qv(131072)), "")
 	add("MUX_MAX_DATA", 0x1b, 0, qv(2097152), "")
 	add("dht/2 FIND_NODE", 0x40, 0, (&pb{}).u(1, 7).by(2, pattern(32, 0)).b, "service-local type, req=7, target 00..1f")
+	exitEpoch := pattern(16, 0x5a)
+	add("exit/2 TCP_CONNECT with an access generation", 0x40, 0,
+		(&pb{}).s(1, "192.0.2.53").u(2, 53).by(4, exitEpoch).b,
+		"service-local type, host, port, access generation (field 4, services.md §7)")
+	add("exit/2 UDP_OPEN with an access generation", 0x43, 0,
+		(&pb{}).u(1, 7).by(3, exitEpoch).b,
+		"service-local type, req, access generation (field 3, services.md §7)")
 	add("unknown ignorable", 0x3e, 0x01, []byte{0xff}, "a receiver that does not know 0x3e skips it")
 
 	var dg []any
@@ -1190,8 +1197,10 @@ func genLink(c cardOut) any {
 	contact, raw, comp := linkFor(c.public)
 	inv, _, invComp := linkFor(c.invite)
 	invite := inv + "&s=" + b64(c.secret)
+	exitEpoch := pattern(16, 0x77)
+	exitLink := contact + "&e=" + b64(exitEpoch)
 	return O{
-		{"description", "Links v2. The DEFLATE bytes are informative (encoders may differ); decoding is normative. The contact link carries the public card of node-card.json, the invitation link its invite-scope card and the access secret."},
+		{"description", "Links v2. The DEFLATE bytes are informative (encoders may differ); decoding is normative. The contact link carries the public card of node-card.json, the invitation link its invite-scope card and the access secret; the exit link adds the access generation."},
 		{"spec", "objects.md §10"},
 		{"contact", O{
 			{"card_envelope_sha256", hx(sha(c.public))},
@@ -1199,6 +1208,11 @@ func genLink(c cardOut) any {
 			{"method1_len", len(comp)},
 			{"method1_data", hx(comp)},
 			{"link", contact},
+		}},
+		{"exit", O{
+			{"access_generation", hx(exitEpoch)},
+			{"link", exitLink},
+			{"web_form", "https://example.org/join/#" + strings.TrimPrefix(exitLink, "echofog://")},
 		}},
 		{"invitation", O{
 			{"card_envelope_sha256", hx(sha(c.invite))},

@@ -19,6 +19,10 @@ import (
 //	card64 = base64url-nopad(method(u8) ‖ data), method 0: the envelope, 1: raw DEFLATE of it
 
 const (
+	// DefaultJoinPage is the join page the https form of a link points at: the host and the path of
+	// the page published from site/join in this repository. A fork with its own page sets its own.
+	DefaultJoinPage = "admiralcore.github.io/echofog"
+
 	linkPrefix = "echofog://join?"
 	webMarker  = "/join/#join?"
 	// The slash forms are what v1 links looked like in chats (join/?): the decoder takes them, the
@@ -33,6 +37,10 @@ const (
 	// maxCard64 bounds the card parameter before decoding (a DEFLATE stream of a 4096-byte card
 	// is at most a few bytes longer than the card).
 	maxCard64 = 8192
+	// ExitEpochLen is the length of an exit access generation: in a link (§10.1) and in the
+	// `epoch` field of TCP_CONNECT/UDP_OPEN (services.md §7). One value for the whole system, so
+	// the encoder and the parsers cannot drift apart.
+	ExitEpochLen = 16
 
 	LinkMethodRaw     = 0x00
 	LinkMethodDeflate = 0x01
@@ -53,6 +61,10 @@ var b64 = base64.RawURLEncoding.Strict()
 type Link struct {
 	Card   []byte
 	Secret []byte // 16-byte access secret of an invitation link, nil for a contact link
+	// Epoch is the exit access generation of the link: 16 opaque bytes, nil when the link carries
+	// none (generation 0, objects.md §10.1). It is a bearer value, not part of the card: a card is
+	// public, so a new generation in it would be readable by the holder of an old link.
+	Epoch  []byte
 	Method byte
 }
 
@@ -63,6 +75,19 @@ func badLink(format string, args ...any) error {
 // EncodeLink builds a link for a card envelope, with the shorter of the two methods (raw on a tie).
 // secret is nil for a contact link.
 func EncodeLink(card, secret []byte) (string, error) {
+	return encodeLink(card, secret, nil)
+}
+
+// EncodeLinkEpoch builds a link that also carries an exit access generation: 16 opaque bytes, or
+// nil for none (objects.md §10.1).
+func EncodeLinkEpoch(card, secret, epoch []byte) (string, error) {
+	if len(epoch) != 0 && len(epoch) != ExitEpochLen {
+		return "", badLink("access generation of %d bytes", len(epoch))
+	}
+	return encodeLink(card, secret, epoch)
+}
+
+func encodeLink(card, secret, epoch []byte) (string, error) {
 	if len(card) == 0 || len(card) > maxCardEnv {
 		return "", badLink("card of %d bytes", len(card))
 	}
@@ -88,6 +113,9 @@ func EncodeLink(card, secret []byte) (string, error) {
 	if secret != nil {
 		s += "&s=" + b64.EncodeToString(secret)
 	}
+	if len(epoch) != 0 {
+		s += "&e=" + b64.EncodeToString(epoch)
+	}
 	return s, nil
 }
 
@@ -96,9 +124,22 @@ func WebLink(joinHost, link string) string {
 	return "https://" + joinHost + "/join/#" + strings.TrimPrefix(link, "echofog://")
 }
 
+// WebForm returns the https form of a link: web when the core has a page host of its own, the
+// built-in join page otherwise, so the link stays tappable in messengers (EXIT-SHARE-1 H1). Every
+// place that hands out the link builds it here, so the card and the copy never differ.
+func WebForm(web, link string) string {
+	if web != "" {
+		return web
+	}
+	if link == "" {
+		return ""
+	}
+	return WebLink(DefaultJoinPage, link)
+}
+
 // ParseLink parses a link or its web form. It decodes the card but does not verify it (see
-// Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card, s,
-// each at most once.
+// Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card,
+// s, e, each at most once.
 func ParseLink(s string) (*Link, error) {
 	if len(s) > maxLink {
 		return nil, badLink("link of %d bytes", len(s))
@@ -116,15 +157,17 @@ func ParseLink(s string) (*Link, error) {
 		if j := strings.Index(rest, webMarkerSlash); j > 0 && (i < 0 || j < i) {
 			marker, i = webMarkerSlash, j
 		}
-		if i <= 0 || strings.ContainsAny(rest[:i], "/?#@\\") {
+		// The page may sit under a path (the published page is .../echofog/join/), but never under
+		// userinfo, a query or a fragment, which would make the page ambiguous.
+		if i <= 0 || strings.ContainsAny(rest[:i], "?#@\\ \t\r\n") {
 			return nil, badLink("not a join page")
 		}
 		q = rest[i+len(marker):]
 	default:
 		return nil, badLink("not an echofog://join link")
 	}
-	var v, card, secret string
-	var seenV, seenCard, seenS bool
+	var v, card, secret, epoch string
+	var seenV, seenCard, seenS, seenE bool
 	order := 0
 	for _, kv := range strings.Split(q, "&") {
 		k, val, _ := strings.Cut(kv, "=")
@@ -145,6 +188,11 @@ func ParseLink(s string) (*Link, error) {
 				return nil, badLink("s twice")
 			}
 			secret, seenS, rank = val, true, 3
+		case "e":
+			if seenE {
+				return nil, badLink("e twice")
+			}
+			epoch, seenE, rank = val, true, 4
 		default:
 			continue
 		}
@@ -190,6 +238,13 @@ func ParseLink(s string) (*Link, error) {
 			return nil, badLink("access secret")
 		}
 		l.Secret = sec
+	}
+	if seenE {
+		gen, err := b64.DecodeString(epoch)
+		if err != nil || len(gen) != ExitEpochLen {
+			return nil, badLink("access generation")
+		}
+		l.Epoch = gen
 	}
 	return l, nil
 }

@@ -79,7 +79,9 @@ func newWholeRig(t *testing.T) *wholeRig {
 
 type remoteDialer struct{ l *remoteExit }
 
-func (d remoteDialer) Dial(context.Context, *objects.Card) (app.ExitLink, error) { return d.l, nil }
+func (d remoteDialer) Dial(context.Context, *objects.Card, []byte) (app.ExitLink, error) {
+	return d.l, nil
+}
 
 func (w *wholeRig) startVPN(t *testing.T) {
 	t.Helper()

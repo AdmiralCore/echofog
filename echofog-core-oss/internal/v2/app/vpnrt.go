@@ -20,8 +20,8 @@ func RuntimeExit(rt ExitClientSource) ExitDialer { return runtimeExit{rt} }
 
 type runtimeExit struct{ rt ExitClientSource }
 
-func (r runtimeExit) Dial(ctx context.Context, card *objects.Card) (ExitLink, error) {
-	c, err := r.rt.ExitClient(ctx, card, node.DialOpt{})
+func (r runtimeExit) Dial(ctx context.Context, card *objects.Card, epoch []byte) (ExitLink, error) {
+	c, err := r.rt.ExitClient(ctx, card, node.DialOpt{Epoch: epoch})
 	if err != nil {
 		return nil, err
 	}

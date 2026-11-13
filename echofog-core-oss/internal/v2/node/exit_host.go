@@ -25,6 +25,9 @@ type ExitOptions struct {
 	MaxMbps int
 	// AllowPrivateTargets lets clients reach private addresses: tests and closed deployments only.
 	AllowPrivateTargets bool
+	// Epoch is the access generation of the links this exit hands out (services.md §7); nil means
+	// generation 0. A tunnel that names another generation is refused.
+	Epoch []byte
 }
 
 // ExitClient is a client with streams open.
@@ -89,6 +92,7 @@ func (r *Runtime) EnableExit(opt ExitOptions) error {
 		Shape:               exitShape(r.cfg),
 		SelfIPs:             r.exitSelfIPs,
 		AllowPrivateTargets: opt.AllowPrivateTargets,
+		Epoch:               opt.Epoch,
 	})
 	if err != nil {
 		return err

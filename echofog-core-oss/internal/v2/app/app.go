@@ -73,6 +73,7 @@ type Runtime interface {
 // Links is the part of *links.Service the app uses.
 type Links interface {
 	ContactLink(ctx context.Context) (*links.Link, error)
+	ContactLinkEpoch(ctx context.Context, epoch []byte) (*links.Link, error)
 	Invite(ctx context.Context, opt access.MintOptions) (*links.Invitation, error)
 	Open(link string) (*links.Preview, error)
 	Redeem(ctx context.Context, link string) (node.Peer, error)

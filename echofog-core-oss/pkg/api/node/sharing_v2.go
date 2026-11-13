@@ -65,6 +65,16 @@ func (b *v2VPNBackend) sharingStop() error {
 	return v2Err(e.ExitDisable())
 }
 
+// StartSharing is the facade method's protocol 2 side (the facade routes to sharingStart); it is
+// declared here so the v2 backend answers it by name, as the pending guard expects.
+func (b *v2VPNBackend) StartSharing(cfg SharingConfig) error { return b.sharingStart(cfg) }
+
+// StopSharing is the facade method's protocol 2 side.
+func (b *v2VPNBackend) StopSharing() error { return b.sharingStop() }
+
+// GetSharingStatus is the facade method's protocol 2 side.
+func (b *v2VPNBackend) GetSharingStatus() SharingStatus { return b.sharingStatus() }
+
 func (b *v2VPNBackend) sharingStatus() SharingStatus {
 	e, ok := b.exit()
 	if !ok {
@@ -77,7 +87,9 @@ func (b *v2VPNBackend) sharingStatus() SharingStatus {
 	if v.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), exitWait)
 		if info, err := e.ExitLink(ctx); err == nil {
-			acc.Link, acc.Web = info.Link, info.Web
+			// The card draws exactly the link the copy button takes: one fallback, one string.
+			d := exitLinkDTO(info)
+			acc.Link, acc.Web = d.Link, d.Web
 		}
 		cancel()
 	}
