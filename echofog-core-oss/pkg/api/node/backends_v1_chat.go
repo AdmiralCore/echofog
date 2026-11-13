@@ -22,6 +22,10 @@ func (n *NodeApi) chatDomain() chatBackend {
 	return &v1ChatBackend{n}
 }
 
+func (n *NodeApi) Achievements(hidden bool) (AchievementsDTO, error) {
+	return n.chatDomain().Achievements(hidden)
+}
+
 func (n *NodeApi) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
 	return n.chatDomain().ChatAttachments(ref)
 }

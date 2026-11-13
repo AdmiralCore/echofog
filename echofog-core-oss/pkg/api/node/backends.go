@@ -108,6 +108,7 @@ type contactBackend interface {
 
 // chatBackend is the chats domain.
 type chatBackend interface {
+	Achievements(hidden bool) (AchievementsDTO, error)
 	ChatAttachments(ref ChatRef) (ChatAttachments, error)
 	ChatDelete(ref ChatRef, id string) error
 	ChatEdit(ref ChatRef, id, text string) error
