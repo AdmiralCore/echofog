@@ -759,7 +759,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		downloads = filepath.Join(dir, "files")
 	}
 	a, err := app.New(app.Config{
-		Runtime: rt, Links: ln, Store: appKV, Clock: rt.Clock(), Self: account.NodeID(), Mode: s.mode, Version: v2Version,
+		Runtime: rt, Links: ln, Store: appKV, Clock: rt.Clock(), Self: account.NodeID(), CallPeer: types.PeerID(s.device.ID()), Mode: s.mode, Version: v2Version,
 		Chat: lazyChat{ref},
 		OwnCard: func() ([]byte, bool) {
 			ic, err := builder.Current(context.Background(), objects.ScopePeer)
