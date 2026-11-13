@@ -11,7 +11,7 @@ import (
 
 // The tone is a member of the same metadata JSON object as a drawing (docs/protocol/v2/tones.md).
 // The core never rewrites metadata: these tests guard that the tone reaches the log, comes back for
-// reading, and survives the copies a forward or an import makes.
+// reading, and that the facade passes the metadata string through byte for byte.
 
 const toneShout = `{"tone":"shout"}`
 
@@ -40,12 +40,16 @@ func TestV2ToneUnknownIsPlainTextAndNotAnError(t *testing.T) {
 	}
 }
 
-func TestV2ToneSurvivesForwardAndImport(t *testing.T) {
+// The metadata contract: what history holds comes back unchanged, and what the app sends reaches
+// the log unchanged. This is not a forward or an import test: neither exists in the code yet
+// (they come with MSG-IMPORT-1), and a forward or an import that copies the metadata string will
+// keep the tone because of this contract.
+func TestV2ToneMetadataIsCopiedByteForByte(t *testing.T) {
 	api, f := newMsgApi(t)
 	imported := convlog.Message{ID: eventAAA, Text: "привет", Metadata: toneShout, Kind: "text"}
 	f.msgs = []convlog.Message{imported}
 
-	// import: a message that came from an export keeps its metadata when it is read back
+	// a message that came from elsewhere is read back with its metadata unchanged
 	page, err := api.ChatHistory(ChatRef{Kind: "dm", ID: nodeBob}, "", 20)
 	require.NoError(t, err)
 	require.Len(t, page.Messages, 1)
@@ -54,12 +58,12 @@ func TestV2ToneSurvivesForwardAndImport(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "shout", tone)
 
-	// forward: the metadata is copied as a whole, the caption may differ, the original is untouched
+	// a send copies the metadata as a whole, the caption may differ, the stored message is untouched
 	m, err := api.ChatSend(ChatRef{Kind: "dm", ID: nodeBob}, SendRequest{Text: "переслано", Metadata: read.Metadata})
 	require.NoError(t, err)
 	require.Equal(t, toneShout, f.sent.Metadata)
 	require.Equal(t, toneShout, m.Metadata)
-	require.Equal(t, "привет", f.msgs[0].Text, "the imported message is not changed")
+	require.Equal(t, "привет", f.msgs[0].Text, "the earlier message is not changed")
 	require.Equal(t, toneShout, f.msgs[0].Metadata)
 }
 
