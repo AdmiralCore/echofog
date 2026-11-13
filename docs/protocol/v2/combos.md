@@ -44,8 +44,10 @@ For one message:
    burst.
 4. Only distinct people count. The log holds one register per person; a second press by the same
    person replaces the first and adds nobody to the count. A person cannot make a combo alone.
-5. A message bursts **at most once**. When more than one emoji qualifies, the one whose fifth
-   reaction is earliest wins; equal times are decided by the emoji's code points, ascending.
+5. A message bursts **at most once per emoji**: the key (rule 6) holds the emoji, so the same emoji
+   never bursts twice on one message, while another emoji on that message may burst later, once.
+   When more than one emoji qualifies at the same moment, the one whose fifth reaction is earliest
+   wins; equal times are decided by the emoji's code points, ascending.
 6. The burst key is the message id (lowercase hex) and the winning emoji, joined by `/`. It depends
    only on the log, so every device computes the same key.
 7. A deleted message, a system line, a call invitation and imported history without reaction times
@@ -63,8 +65,10 @@ document does not add one.
 ## 3. Shown once
 
 A client keeps a local set of the burst keys it has already shown, in its own settings storage, and
-shows a key only once. A re-read, a scroll, a restart or a redraw never repeats it. The set is
-bounded (500 keys; the oldest is forgotten first).
+shows a key only once. A re-read, a scroll, a restart or a redraw never repeats it. A burst that the
+loaded history already carries when a chat is opened does not play at all: only a burst that forms
+in front of the reader plays, and then once. The set is bounded (500 keys; the oldest is forgotten
+first).
 
 The key is local bookkeeping, never an event: it is not signed, not sent, and two devices may show
 the same burst once each, because each of them sees it for the first time. The conversation is not
@@ -86,7 +90,7 @@ for it; the reactions themselves are shown normally.
 |---|---|---|
 | people in one combo | 5 distinct people | fewer: no burst |
 | window | 60 000 ms | five people outside one window: no burst |
-| bursts per message | 1 | another emoji that also qualifies is not shown |
+| bursts per message and emoji | 1 | the same emoji is never shown twice; another emoji that qualifies at the same moment is not shown |
 | reaction changes by one person | at least 400 ms apart | the sender refuses locally, writes no event and shows a clear line |
 | reaction changes by one person | at most 15 per minute | the same |
 | shown burst keys kept | 500 | the oldest key is forgotten; a device that forgot may show that burst once again |
@@ -122,11 +126,12 @@ arrived. The log already explains it.
 
 Five people react to one message with 🔥 at 0 s, 8 s, 20 s, 41 s and 59 s. The five fit into one
 60-second window: the message bursts with 🔥. A sixth person reacts at 61 s: the burst is unchanged,
-because a message bursts once. A seventh presses 🔥 again at 62 s instead of the sixth: the same
-person's register is replaced, so there are still five people and one burst.
+because 🔥 has already burst on this message. A seventh presses 🔥 again at 62 s instead of the
+sixth: the same person's register is replaced, so there are still five people and one burst.
 
 Four people react within a minute and the fifth at 61 s: no burst. Two different emoji are set by
-five people in the same minute: only the one whose fifth reaction came first bursts. Opening the
+five people in the same minute: only the one whose fifth reaction came first bursts; if its
+reactions are cleared and five people set the other one, that emoji bursts then, once. Opening the
 chat again, on the same device, shows the reactions and no second burst.
 
 ## 9. Not in this version
