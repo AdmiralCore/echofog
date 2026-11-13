@@ -18,6 +18,7 @@
   import { isV2 } from '../stores/protocol.js';
   import Icon from '../components/ui/Icon.svelte';
   import ChatHeader from '../features/chat/ChatHeader.svelte';
+  import Achievements from '../features/chat/Achievements.svelte';
   import FindBar from '../features/chat/FindBar.svelte';
   import PinBar from '../features/chat/PinBar.svelte';
   import MessageList from '../features/chat/MessageList.svelte';
@@ -81,6 +82,7 @@
   let shownId = '';
   let shownChannel = '';
   let info = false;
+  let achievementsOpen = false;
   let threadsOpen = false; // a space's list of threads
   // a space's members by role, at the right of the chat; the choice is remembered
   // without a choice made, the list is open when the chat is wide enough for it
@@ -337,7 +339,11 @@
   {#if stage}<div class="stage-slot"><slot {compact} toggleChannels={() => (chansOpen = !chansOpen)} /></div>{/if}
   <div class="main">
     <ChatHeader {conv} {back} channelsButton={compact} on:channels={() => (chansOpen = !chansOpen)} {searching} info={conv.kind === 'group' ? membersOpen : info} {threadsOpen} {hasRooms} channel={shownChan} on:back={() => dispatch('back')} on:info={() => (conv.kind === 'group' ? toggleMembers() : toggleInfo())} on:threads={toggleThreads}
-      on:search={() => (searching ? closeSearch() : openSearch())} on:call={(e) => call(e.detail)} />
+      on:search={() => (searching ? closeSearch() : openSearch())} on:call={(e) => call(e.detail)} on:achievements={() => (achievementsOpen = true)} />
+
+    {#if achievementsOpen}
+      <Achievements on:close={() => (achievementsOpen = false)} />
+    {/if}
 
     {#if searching}
       <FindBar bind:this={findBar} bind:query count={matches.length} index={cur} active={!!q} on:step={(e) => step(e.detail)} on:close={closeSearch} />

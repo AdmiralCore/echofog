@@ -15,6 +15,10 @@ import (
 
 type v2PendingBackend struct{}
 
+func (v2PendingBackend) Achievements(bool) (AchievementsDTO, error) {
+	return AchievementsDTO{}, ErrV2NotBuilt
+}
+
 func (v2PendingBackend) AddBootstrapNode(entry string) error {
 	return ErrV2NotBuilt
 }

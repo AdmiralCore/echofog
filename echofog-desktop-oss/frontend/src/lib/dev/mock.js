@@ -637,6 +637,20 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   CheckBootstrapNode: async (entry) => !!entry && !entry.includes('unreachable'),
+  // achievements (docs/protocol/v2/achievements.md): a preview of both unlocked and locked ones
+  ChatAchievements: () => ({
+    hidden: achieveHiddenMock,
+    items: achieveMock.filter((a) => !achieveHiddenMock || a.kind === 'shared'),
+  }),
+  AchievementsHidden: () => achieveHiddenMock,
+  SetAchievementsHidden: (on) => { achieveHiddenMock = !!on; return null; },
+  SaveAchievementCard: (name, b64) => {
+    const a = document.createElement('a');
+    a.href = 'data:image/png;base64,' + b64;
+    a.download = name;
+    a.click();
+    return name;
+  },
   GetSettings: () => ({ ...settingsMock }),
   SetSettings: (v) => { if (v.socketBufferMb < 1 || v.socketBufferMb > 256) throw new Error('socket buffer must be between 1 and 256 MB'); Object.assign(settingsMock, v); return null; },
   AddContactByKey: (key, alias) => {
@@ -1037,6 +1051,15 @@ const groupMembers = [SELF, ALICE, BOB, CAROL, DAVE].map((p) => ({ peerId: p, ro
 const groups = [{ id: 'grp_launch', title: 'EchoFog Launch', kind: 'group', members: 5, myRole: 'owner', readOnly: false, description: 'Release room' }];
 let probeDomains = ['www.google.com:443', 'www.wikipedia.org:443'];
 const settingsMock = { directSocket: false, socketBufferMb: 8 };
+let achieveHiddenMock = false;
+const achieveMock = [
+  { id: 'messages-1000', kind: 'personal', progress: 1000, goal: 1000, unlocked: true },
+  { id: 'midnight-50', kind: 'personal', progress: 38, goal: 50, unlocked: false },
+  { id: 'combo-master', kind: 'personal', progress: 1, goal: 1, unlocked: true, at: Date.now() - 86400000 },
+  { id: 'year-together', kind: 'shared', progress: 365, goal: 365, unlocked: true, at: Date.now() - 3600000 },
+  { id: 'first-call', kind: 'shared', progress: 0, goal: 1, unlocked: false },
+  { id: 'circle-10', kind: 'shared', progress: 7, goal: 10, unlocked: false },
+];
 const HEX64 = /^[0-9a-f]{64}$/;
 const relayMock = {
   settings: { server: true, private: false, signalingOnly: false, allowedPeers: [], relays: ['relay.example.org:4001/' + hex(12)], listenPort: 0 },
