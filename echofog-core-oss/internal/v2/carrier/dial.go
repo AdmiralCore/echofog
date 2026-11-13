@@ -2,6 +2,7 @@ package carrier
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	mrand "math/rand/v2"
@@ -47,6 +48,9 @@ type DialConfig struct {
 	// stays silent for NoAnswerAfter while another suite wins marks the network.
 	Narrow    *NarrowPath
 	NetworkID func() string
+	// UDP (SURV-2), when set, learns from every attempt outcome: a UDP carrier that fails while
+	// a TCP carrier wins is evidence that the network drops UDP; a UDP success clears the mark.
+	UDP *UDPBlock
 }
 
 // DialTimeout is the carrier dial timeout of wire.md §10 (QUIC 4 s, TCP 6 s, ws2 8 s). Unknown
@@ -89,8 +93,10 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 		atts = cfg.Memory.prefer(ctx, atts)
 	}
 	netID := ""
-	if cfg.Narrow != nil && cfg.NetworkID != nil {
+	if cfg.NetworkID != nil && (cfg.Narrow != nil || cfg.UDP != nil) {
 		netID = cfg.NetworkID()
+	}
+	if cfg.Narrow != nil && cfg.NetworkID != nil {
 		if req.Narrow == nil {
 			req.Narrow, req.NetworkID = cfg.Narrow, cfg.NetworkID
 		}
@@ -242,6 +248,24 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			finished[o.i] = true
 			if o.e == nil {
+				// SURV-2: the race itself is the evidence. A UDP success clears the mark; a TCP
+				// win with a UDP carrier that failed or was still silent counts against UDP.
+				if cfg.UDP != nil {
+					if isUDP(o.a.Suite) {
+						cfg.UDP.NoteUDPSuccess(netID)
+					} else {
+						cfg.UDP.NoteTCPSuccess(netID, peerID(req.Card, o.a.Addr))
+						for j, a := range atts {
+							// A UDP attempt still inside its race is slower, not cut: only silence
+							// for at least UDPSilentAfter while TCP wins is evidence against UDP
+							// (SURV-2, M2). An explicit error is counted where it is delivered.
+							if isUDP(a.Suite) && !startedAt[j].IsZero() && !finished[j] &&
+								clock.Now().Sub(startedAt[j]) >= UDPSilentAfter {
+								cfg.UDP.NoteFailure(netID)
+							}
+						}
+					}
+				}
 				if cfg.Narrow != nil && o.a.Suite != objects.SuiteNoise3 {
 					for j, a := range atts {
 						if a.Suite == objects.SuiteNoise3 && !startedAt[j].IsZero() && !finished[j] &&
@@ -261,6 +285,9 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			done++
 			errs = append(errs, o.e)
+			if cfg.UDP != nil && isUDP(o.a.Suite) && !errors.Is(o.e, ErrNoDialer) {
+				cfg.UDP.NoteFailure(netID)
+			}
 			if started < len(atts) {
 				stopTimer()
 				startAttempt(started)
@@ -293,6 +320,16 @@ func dropNoise3OnNarrow(atts []Attempt, n *NarrowPath, netID string) []Attempt {
 		return atts
 	}
 	return out
+}
+
+// peerID names the peer an outcome is counted against. With a signed card it is the card's
+// DeviceID: IPv4 and IPv6 (or a name and its IP) of one node are one peer, not two (SURV-2, M3).
+// Without a card, the host is the best identity available.
+func peerID(card *objects.Card, a *pb.Addr) string {
+	if card != nil {
+		return "device:" + hex.EncodeToString(card.DeviceID[:])
+	}
+	return peerHost(a)
 }
 
 // peerHost is the host of an attempt's address: the peer a silent noise3 is counted against.

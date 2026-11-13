@@ -47,6 +47,13 @@ var (
 	}
 	// LimitsOf returns the pre-authentication limits of the accept path (handshake 11).
 	LimitsOf = func(r *Runtime) *session.Limits { return r.limits }
+	// CarrierMemory returns the working-suite memory of the runtime (SURV-2).
+	CarrierMemory = func(r *Runtime) *carrier.Memory { return r.memory }
+	// MarkUDPBlocked marks a network as one where the UDP carriers do not get through (SURV-2),
+	// so a test does not have to run six real dials to reach the mark.
+	MarkUDPBlocked = func(r *Runtime, netID string) { r.udpBlock.Mark(netID) }
+	// PlanInfo is the D21 carrier view of the runtime (SURV-2 tests).
+	PlanInfo = func(r *Runtime) carrier.LocalInfo { return r.planInfo() }
 	// ObserverOf returns the runtime's own-address observer (wire.md §7.2).
 	ObserverOf = func(r *Runtime) *session.Observer { return r.observer }
 	// SetBeforeAdd installs the hook that runs before an accepted session enters the table.

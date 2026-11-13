@@ -51,6 +51,9 @@ type Status struct {
 	Abuse      []AbuseStatus
 	// Birthday counts birthday punch attempts and the ones that found a direct path (T6.7).
 	Birthday BirthdayStatus
+	// UDP is the state of the UDP carriers on the current network (SURV-2): the manual setting,
+	// the automatic mark and when it ends. No address.
+	UDP UDPState
 }
 
 // BirthdayStatus is the birthday punch counters of the connection report: counts only.
@@ -90,6 +93,7 @@ func (r *Runtime) Status() Status {
 		StartedAt:  r.startedAt,
 	}
 	st.Birthday.Tried, st.Birthday.OK = r.bd.Stats()
+	st.UDP = r.udpState()
 	st.Profile.Roles = append([]Role(nil), st.Profile.Roles...)
 	table := r.table
 	r.mu.Unlock()

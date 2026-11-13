@@ -254,6 +254,16 @@ type Runtime struct {
 	countryLast string
 	countryOff  bool
 
+	// memory remembers the suite that last worked for an address on this network (SURV-2), and
+	// udpBlock marks a network whose UDP carriers do not get through (SURV-2).
+	memory   *carrier.Memory
+	udpBlock *carrier.UDPBlock
+	// ifaceMu guards the cached interface addresses the memory fingerprints the network with
+	// when the build has no platform local_addrs callback.
+	ifaceMu    sync.Mutex
+	ifaceAt    time.Time
+	ifaceCache []netip.Addr
+
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
 	abuse    *session.AbuseLog
@@ -568,16 +578,117 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.Profile.UDP == UDPBlocked {
 		r.localInfo.UDPBlocked = true
 	}
+	// The working-suite memory (SURV-2) lives in its own namespace: it is an optimisation and
+	// carries no key material, only a suite number and a timestamp per address.
+	r.memory = carrier.NewMemory(carrier.MemoryConfig{
+		KV:         carrierKV{kv: cfg.Store.Store(CarrierMemoryNamespace)},
+		LocalAddrs: r.memoryAddrs,
+		Now:        r.carrierClock.Now,
+	})
+	r.udpBlock = carrier.NewUDPBlock(carrierClock, r.udpMarked)
 	return r, nil
 }
 
-// planInfo is the D21 view of this node with the current local addresses.
-func (r *Runtime) planInfo() carrier.LocalInfo {
-	info := r.localInfo
+// CarrierMemoryNamespace keeps the working-suite memory (SURV-2, T4.3).
+const CarrierMemoryNamespace = "v2/carrier/memory"
+
+// ifaceAddrsTTL is how long the interface snapshot is reused: enumerating interfaces is a syscall
+// and a burst of reconnect dials must not serialize on it.
+const ifaceAddrsTTL = 5 * time.Second
+
+// memoryAddrs is the network fingerprint source of the carrier memory (SURV-2): the platform
+// local_addrs callback when the build has one (mobile), otherwise the interface addresses, cached
+// for a few seconds. An empty list means "no preference yet", never a wrong one.
+func (r *Runtime) memoryAddrs() []netip.Addr {
+	if r.cfg.Profile.LocalAddrs != nil {
+		return append([]netip.Addr(nil), r.cfg.Profile.LocalAddrs()...)
+	}
+	r.ifaceMu.Lock()
+	defer r.ifaceMu.Unlock()
+	if time.Since(r.ifaceAt) >= ifaceAddrsTTL {
+		r.ifaceCache, r.ifaceAt = interfaceAddrs(), time.Now()
+	}
+	return append([]netip.Addr(nil), r.ifaceCache...)
+}
+
+// interfaceAddrs is the sorted set of usable interface addresses the memory hashes.
+func interfaceAddrs() []netip.Addr {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Addr
+	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipn.IP)
+			if !ok {
+				continue
+			}
+			ip = ip.Unmap()
+			if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+// localAddrList is the current set of local addresses without the rest of the D21 view.
+func (r *Runtime) localAddrList() []netip.Addr {
 	r.localMu.RLock()
-	info.Addrs = append([]netip.Addr(nil), r.localAddrs...)
-	r.localMu.RUnlock()
+	defer r.localMu.RUnlock()
+	return append([]netip.Addr(nil), r.localAddrs...)
+}
+
+// planInfo is the D21 view of this node with the current local addresses.
+func (r *Runtime) planInfo() carrier.LocalInfo { return r.planInfoFor(false) }
+
+// planInfoFor is the D21 view; an explicit dial keeps the manual udp=blocked flag but does not
+// take the automatic mark: a record the user named is tried as named (V2-FIELD-1).
+func (r *Runtime) planInfoFor(explicit bool) carrier.LocalInfo {
+	info := r.localInfo
+	info.Addrs = r.localAddrList()
+	if !explicit && !info.UDPBlocked && r.udpBlock != nil && r.udpBlock.Blocked(r.NetworkID()) {
+		info.UDPBlocked = true
+	}
 	return info
+}
+
+// UDPState is the connection-report view of the UDP carriers on the current network (SURV-2). It
+// carries no address: the setting, the detected mark and when that mark ends.
+type UDPState struct {
+	Manual bool
+	Auto   bool
+	Until  time.Time
+}
+
+// udpState reads the manual setting and the automatic mark of the current network.
+func (r *Runtime) udpState() UDPState {
+	st := UDPState{Manual: r.cfg.Profile.UDP == UDPBlocked}
+	if r.udpBlock != nil {
+		st.Until = r.udpBlock.Until(r.NetworkID())
+		st.Auto = !st.Until.IsZero()
+	}
+	return st
+}
+
+// udpMarked reports a network where the UDP carriers do not get through (SURV-2). The journal,
+// like every refusal, names the class and nothing that points at a peer (V2-FIELD-1).
+func (r *Runtime) udpMarked(string) {
+	r.log.Warn("node: UDP carriers do not get through on this network; only TCP carriers are tried",
+		"class", FailNoAnswer, "ttl", carrier.UDPBlockTTL)
 }
 
 // RefreshLocalAddrs re-reads the platform local_addrs callback and returns the addresses the

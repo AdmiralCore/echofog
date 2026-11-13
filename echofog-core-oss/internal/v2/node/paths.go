@@ -167,6 +167,14 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	r.observer.Reset()
 	r.pm.Confirm(netip.Addr{})
 	r.pm.Rediscover() // the old router holds the mappings, not the new one
+	// The working-suite memory and the UDP mark belong to the network that was left: neither may
+	// bias the first dial on the new one (SURV-2).
+	if r.memory != nil {
+		r.memory.Forget()
+	}
+	if r.udpBlock != nil {
+		r.udpBlock.Forget(r.NetworkID())
+	}
 	sessions := r.table.Sessions()
 	eligible := make([]*session.Established, 0, len(sessions))
 	for _, est := range sessions {
@@ -316,7 +324,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		}
 		attempts := opt.Attempts
 		if len(attempts) == 0 {
-			attempts = carrier.Plan(card, r.localInfo)
+			attempts = carrier.Plan(card, r.planInfo())
 		}
 		attempts = r.pathAttempts(est, attempts)
 		// A new path is a new direct dial: the country policy applies to it as to the first one.
@@ -328,7 +336,8 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			return 0, fmt.Errorf("%w: %s", ErrNoRoute, est.Peer.DeviceID)
 		}
 		req := carrier.DialRequest{Card: card, DialContext: r.watchedDialContext(r.cfg.DialContext)}
-		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock}
+		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock,
+			NetworkID: r.NetworkID, Memory: r.memory, UDP: r.udpBlock}
 		var last error
 		for _, a := range attempts {
 			if a.Kind != carrier.AttemptCarrier || a.Addr == nil {
