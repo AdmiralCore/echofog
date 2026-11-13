@@ -256,14 +256,20 @@ export function markBurstSeen(key, seen = burstSeen) {
 
 export const REACT_MIN_GAP_MS = 400;
 export const REACT_PER_MINUTE = 15;
+// A system clock may step back a little; marks up to this far ahead are still the same window.
+export const CLOCK_SKEW_MS = 2_000;
 
-export function makeReactionLimiter({ gapMs = REACT_MIN_GAP_MS, perMinute = REACT_PER_MINUTE } = {}) {
+export function makeReactionLimiter({ gapMs = REACT_MIN_GAP_MS, perMinute = REACT_PER_MINUTE, skewMs = CLOCK_SKEW_MS } = {}) {
   let times = [];
   return function allow(now) {
     if (!Number.isFinite(now)) return false;
-    times = times.filter((t) => t <= now && now - t < 60_000);
+    // A mark a little ahead of now is a clock that stepped back, not a reason to forget the
+    // window; a mark far ahead is junk and is dropped.
+    times = times.filter((t) => t <= now + skewMs && now - t < 60_000);
     if (times.length >= perMinute) return false;
-    if (times.length && now - times[times.length - 1] < gapMs) return false;
+    // The gap is measured from the latest mark, so a step back neither opens the gate nor
+    // wipes the minute.
+    if (times.length && now - Math.max(...times) < gapMs) return false;
     times.push(now);
     return true;
   };
