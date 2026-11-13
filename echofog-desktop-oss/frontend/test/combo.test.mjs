@@ -12,7 +12,8 @@ globalThis.localStorage = {
   removeItem: (k) => storage.delete(k),
 };
 const {
-  COMBO_N, COMBO_WINDOW_MS, comboOf, comboBursts, markBurstSeen, loadBurstSeen, makeReactionLimiter,
+  COMBO_N, COMBO_WINDOW_MS, comboOf, comboBursts, pastBurstKey, liveBurst, markBurstSeen, loadBurstSeen,
+  makeReactionLimiter,
 } = await import('../src/lib/stores/feed.js');
 
 // Composed sequences are written as code points, so an editor cannot normalise them away.
@@ -75,6 +76,21 @@ test('a message bursts exactly once, even when two reactions qualify', () => {
   assert.equal(comboOf(tie).key, 'e'.repeat(32) + '/❤');
 });
 
+test('a second emoji on the same message bursts once, through its own key', () => {
+  const id = 's'.repeat(32);
+  const five = (emoji) => react(emoji, [['p1', 0], ['p2', 1000], ['p3', 2000], ['p4', 3000], ['p5', 4000]]);
+  // the burst that stands is remembered under the message and the emoji
+  const first = comboOf(msg(id, five('🔥')));
+  assert.equal(first.key, id + '/🔥');
+  const seen = new Set();
+  assert.equal(markBurstSeen(first.key, seen), true);
+  // the winning emoji is cleared and five people set another one: the second emoji bursts too
+  const second = comboOf(msg(id, five('❤')));
+  assert.equal(second.key, id + '/❤', 'another emoji is another key');
+  assert.equal(markBurstSeen(second.key, seen), true, 'the second emoji bursts once');
+  assert.equal(markBurstSeen(second.key, seen), false, 'and never a second time');
+});
+
 test('a tie is decided by code points, not by UTF-16 units', () => {
   // ❤️ and ❤🔥 differ at the second unit: the first half of 🔥 (0xD83D) sorts before the
   // presentation selector (0xFE0F) in UTF-16, while the code point 0xFE0F sorts before 0x1F525.
@@ -86,6 +102,27 @@ test('a tie is decided by code points, not by UTF-16 units', () => {
     react(HEART, [['p1', 0], ['p2', 1000], ['p3', 2000], ['p4', 3000], ['p5', 4000]]));
   assert.equal(comboOf(tie).emoji, HEART);
   assert.equal(comboOf(tie).key, id + '/' + HEART, 'the winning sequence is kept whole');
+});
+
+test('opening a history plays nothing; a reaction after the open plays once', () => {
+  storage.clear();
+  const id = 'h'.repeat(32);
+  const five = (emoji) => react(emoji, [['p1', 0], ['p2', 1000], ['p3', 2000], ['p4', 3000], ['p5', 4000]]);
+  // the bubble appears on a message the loaded history already holds with a combo: that is the past
+  const history = msg(id, five('🔥'));
+  const past = pastBurstKey(history);
+  assert.equal(past, id + '/🔥', 'the key the message already had when the bubble appeared');
+  assert.equal(liveBurst(history, past), null, 'a loaded combo does not play');
+  assert.equal(pastBurstKey(history), id + '/🔥');
+  assert.equal(storage.get('echofog.comboSeen'), undefined, 'and nothing is marked as shown');
+  // the message had four reactions when the chat opened and the fifth arrives afterwards
+  const opened = msg(id, react('🔥', [['p1', 0], ['p2', 1000], ['p3', 2000], ['p4', 3000]]));
+  assert.equal(pastBurstKey(opened), null, 'no combo when the bubble appeared');
+  const live = liveBurst(msg(id, five('🔥')), pastBurstKey(opened));
+  assert.equal(live.key, id + '/🔥', 'the burst that formed in front of the reader plays');
+  const seen = new Set();
+  assert.equal(markBurstSeen(live.key, seen), true, 'and it is shown once');
+  assert.equal(markBurstSeen(live.key, seen), false, 'a redraw does not repeat it');
 });
 
 test('a composed emoji counts whole: a family, a flag and a toned hand', () => {
@@ -197,10 +234,28 @@ test('the reaction frequency limit is 400 ms and 15 a minute', () => {
   assert.equal(n, 15, 'at most fifteen a minute');
 });
 
+test('a backward clock step neither wipes the window nor opens the gate', () => {
+  const allow = makeReactionLimiter({ gapMs: 400, perMinute: 3 });
+  assert.equal(allow(10_000), true);
+  assert.equal(allow(9_000), false, 'one second back is still inside the 400 ms window');
+  assert.equal(allow(9_400), false, 'a step back does not open the gate');
+  assert.equal(allow(10_400), true, 'the gap is measured from the mark, not from the step');
+  // the minute cap keeps its marks too: a step back is not a new minute
+  const cap = makeReactionLimiter({ gapMs: 0, perMinute: 2 });
+  assert.equal(cap(5_000), true);
+  assert.equal(cap(5_100), true);
+  assert.equal(cap(4_000), false, 'the two marks of the minute are still there');
+  // a mark up to two seconds ahead is a small skew and is tolerated; a far one is not
+  const skew = makeReactionLimiter({ gapMs: 400, perMinute: 15 });
+  assert.equal(skew(2_000), true);
+  assert.equal(skew(0), false, 'two seconds ahead is still the same window');
+});
+
 test('the bubble draws the burst over the chat and honours reduce motion', () => {
   const bubble = readFileSync(new URL('../src/lib/features/chat/MessageBubble.svelte', import.meta.url), 'utf8');
   assert.match(bubble, /combo-burst/, 'the overlay');
-  assert.match(bubble, /comboOf\(/, 'the count');
+  assert.match(bubble, /pastBurstKey\(/, 'the combo the loaded history already had');
+  assert.match(bubble, /liveBurst\(/, 'only a burst that formed after the bubble appeared');
   assert.match(bubble, /\{#if burst\}/, 'drawn while the burst is live');
   assert.match(bubble, /markBurstSeen\(b\.key\)/, 'through the key the device remembers');
   assert.match(bubble, /burst = null/, 'and taken away again');

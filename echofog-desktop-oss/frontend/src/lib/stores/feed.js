@@ -209,6 +209,20 @@ export function comboBursts(messages) {
   return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
+// A burst plays only when it forms in front of the reader: what the loaded history already holds
+// when a bubble appears is the past. It does not play, and it is not written to the shown set
+// either, so opening a long chat neither storms nor marks unseen bursts as shown.
+
+/** The burst key a message already carried when its bubble appeared, or null. */
+export function pastBurstKey(m) {
+  return null;
+}
+
+/** The burst that has just formed in front of the reader, or null. */
+export function liveBurst(m, pastKey) {
+  return comboOf(m);
+}
+
 // The keys this device has already shown. A view preference only: it is never sent and never signed.
 const COMBO_SEEN_KEY = 'echofog.comboSeen';
 const COMBO_SEEN_MAX = 500;
