@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { App } from '../../api.js';
   import { t } from '../../i18n/index.js';
   import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
   import { achievements, achievementsHidden, achievementsError, achievementsLoading, loadAchievements } from '../../stores/achievements.js';
@@ -14,6 +15,7 @@
 
   let close;
   let savedId = '';
+  let cardError = '';
   let savedTimer;
   $: personal = $achievements.filter((a) => a.kind === 'personal');
   $: shared = $achievements.filter((a) => a.kind === 'shared');
@@ -40,7 +42,7 @@
 
   // Draws only the whitelist of cardOf: title, rule, progress, fixed footer. Nothing from the log
   // (no conversation, person, file or id) ever reaches the canvas; see achievements.js.
-  function saveCard(item) {
+  async function saveCard(item) {
     const c = cardOf(item, $t);
     const canvas = document.createElement('canvas');
     canvas.width = 1080;
@@ -77,19 +79,25 @@
     ctx.font = '400 26px "Segoe UI", system-ui, sans-serif';
     ctx.fillText(c.footer, 540, 1260);
 
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = cardFileName();
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    const dataUrl = canvas.toDataURL('image/png');
+    const base64 = String(dataUrl).split(',')[1] || '';
+    try {
+      if (window.go?.main?.App?.SaveAchievementCard && base64) {
+        await App.SaveAchievementCard(cardFileName(), base64);
+      } else {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = cardFileName();
+        a.click();
+      }
+      cardError = '';
       savedId = item.id;
       clearTimeout(savedTimer);
       savedTimer = setTimeout(() => (savedId = ''), 1600);
-    }, 'image/png');
+    } catch (err) {
+      cardError = $t('ach.saveFailed');
+    }
   }
-
   function wrap(ctx, text, maxWidth) {
     const words = String(text).split(/\s+/);
     const lines = [];
@@ -130,6 +138,10 @@
   <div class="body">
     {#if $achievementsLoading}<p class="muted">…</p>{/if}
     {#if $achievementsError}<p class="error small" role="alert">{$achievementsError}</p>{/if}
+    {#if cardError}<p class="error small" role="alert">{cardError}</p>{/if}
+    {#if !$achievementsLoading && !$achievements.length}
+      <p class="note">{$t('ach.none')}</p>
+    {/if}
 
     {#if $achievementsHidden}
       <p class="note">{$t('ach.hidden')}</p>
