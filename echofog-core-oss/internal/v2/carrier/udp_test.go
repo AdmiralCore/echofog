@@ -25,7 +25,34 @@ func markUDP(u *UDPBlock, netID string) int {
 	return marks
 }
 
-// SURV-2: six UDP carriers in a row that do not get through, while TCP reaches two different
+// udpFails is the UDP failure streak of a network, for tests that have to wait for an outcome
+// that is recorded behind the dial.
+func udpFails(u *UDPBlock, netID string) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if st := u.nets[netID]; st != nil {
+		return st.fails
+	}
+	return 0
+}
+
+// waitUDPFails waits until the streak of netID is want; a background attempt reports its outcome
+// after Dial has already returned.
+func waitUDPFails(t *testing.T, u *UDPBlock, netID string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := udpFails(u, netID); got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d UDP failures, want %d", udpFails(u, netID), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// SURV-2 (wire.md §1 rule 5): six UDP carriers in a row that do not get through, while TCP reaches two different
 // peers, mark the network for 24 h. One peer proves nothing: its UDP port may be closed.
 func TestUDPBlockMarksAfterAStreakAndTwoPeers(t *testing.T) {
 	clock := newFakeClock()
@@ -212,22 +239,23 @@ func TestDialMarksTheNetworkWhereUDPDoesNotGetThrough(t *testing.T) {
 	}
 }
 
-// A UDP attempt that never finished before TCP won counts: this is the ordinary case of a network
-// that drops UDP without ever timing the carrier out.
-func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
+// Fix2, finding 1: a TCP win does not end the UDP story. A UDP attempt that is still silent when
+// TCP wins is left in the background, reaches its own deadline, and the network gets one failure
+// for it — the evidence a fast TCP win (300–600 ms) used to hide. Dial itself does not wait.
+func TestDialCountsASilentUDPAtItsDeadlineAfterTCPWins(t *testing.T) {
 	clock := newFakeClock()
 	u := NewUDPBlock(clock, nil)
 	started := make(chan uint32, 4)
-	release := make(chan struct{})
+	udpDone := make(chan struct{})
 	r := NewRegistry()
 	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
 		started <- objects.SuiteNoise3
+		defer close(udpDone)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
 	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
 		started <- objects.SuiteReality2TCP
-		<-release
 		return newTestCarrier(), nil
 	}))
 	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
@@ -237,24 +265,24 @@ func TestDialCountsAUDPAttemptLeftBehindByTCP(t *testing.T) {
 	if got := waitStarted(t, started); got != objects.SuiteNoise3 {
 		t.Fatalf("first started: %d", got)
 	}
-	clock.Advance(400 * time.Millisecond) // the TCP attempt starts while noise3 is still silent
+	clock.Advance(300 * time.Millisecond) // the TCP attempt starts while noise3 is still silent
 	if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
 		t.Fatalf("second started: %d", got)
 	}
-	clock.Advance(NoAnswerAfter) // noise3 has now been silent for over the evidence window
-	close(release)
 	if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
 		t.Fatalf("Dial: %+v", got)
 	}
-	u.mu.Lock()
-	fails := 0
-	if st := u.nets["n1"]; st != nil {
-		fails = st.fails
+	// The connection was not held back for the UDP deadline, and the UDP attempt is still running.
+	select {
+	case <-udpDone:
+		t.Fatal("Dial closed the UDP attempt instead of leaving it to its own deadline")
+	default:
 	}
-	u.mu.Unlock()
-	if fails != 1 {
-		t.Fatalf("%d UDP failures recorded, want 1 for the silent noise3", fails)
+	if got := udpFails(u, "n1"); got != 0 {
+		t.Fatalf("%d UDP failures before the deadline, want 0", got)
 	}
+	clock.Advance(4 * time.Second) // the UDP attempt reaches its deadline
+	waitUDPFails(t, u, "n1", 1)
 }
 
 // M1: the window bounds the whole streak, not the gap between two failures. Six failures nine
@@ -288,19 +316,20 @@ func TestUDPFailuresInsideTheWindowMark(t *testing.T) {
 	}
 }
 
-// M2: TCP being faster than UDP is not evidence that the network cuts UDP. A UDP carrier that is
-// still in its race (here: ready to succeed as soon as TCP wins) has not failed.
-func TestDialDoesNotCountAYoungLiveUDP(t *testing.T) {
+// Fix2, finding 1, the other side: a UDP carrier that answers after TCP won is not a failure. It
+// got through, so the network does not cut UDP; the late carrier is closed by the race.
+func TestDialDoesNotCountAUDPThatAnswersAfterTCPWins(t *testing.T) {
 	clock := newFakeClock()
 	u := NewUDPBlock(clock, nil)
 	started := make(chan uint32, 4)
 	release := make(chan struct{})
+	late := newTestCarrier()
 	r := NewRegistry()
 	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
 		started <- objects.SuiteNoise3
 		select {
 		case <-release:
-			return newTestCarrier(), nil // slow, but alive
+			return late, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -311,31 +340,118 @@ func TestDialDoesNotCountAYoungLiveUDP(t *testing.T) {
 	}))
 	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
 		UDP: u, NetworkID: func() string { return "n1" }}
-	for i := 0; i < UDPFailStreak; i++ {
-		host := "192.0.2.10"
-		if i%2 == 1 {
-			host = "192.0.2.11"
-		}
-		res := runDial(context.Background(), DialRequest{}, []Attempt{
-			dialAttemptHost(objects.SuiteNoise3, host), dialAttemptHost(objects.SuiteReality2TCP, host)}, cfg)
-		if got := waitStarted(t, started); got != objects.SuiteNoise3 {
-			t.Fatalf("dial %d: first started: %d", i, got)
-		}
-		clock.Advance(400 * time.Millisecond) // TCP starts; noise3 is younger than the silence window
-		if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
-			t.Fatalf("dial %d: second started: %d", i, got)
-		}
-		if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
-			t.Fatalf("Dial: %+v", got)
-		}
-		// Let the slower UDP finish if it is still in the race; nothing is queued for the next dial.
-		select {
-		case release <- struct{}{}:
-		default:
-		}
+	res := runDial(context.Background(), DialRequest{}, []Attempt{
+		dialAttempt(objects.SuiteNoise3), dialAttempt(objects.SuiteReality2TCP)}, cfg)
+	if got := waitStarted(t, started); got != objects.SuiteNoise3 {
+		t.Fatalf("first started: %d", got)
+	}
+	clock.Advance(400 * time.Millisecond)
+	if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
+		t.Fatalf("second started: %d", got)
+	}
+	if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
+		t.Fatalf("Dial: %+v", got)
+	}
+	clock.Advance(100 * time.Millisecond) // 500 ms: the UDP attempt answers after the TCP win
+	close(release)
+	select {
+	case <-late.closedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the late UDP carrier was not closed")
+	}
+	if got := udpFails(u, "n1"); got != 0 {
+		t.Fatalf("%d UDP failures for a carrier that got through, want 0", got)
 	}
 	if u.Blocked("n1") {
 		t.Fatal("a slow but live UDP marked the network")
+	}
+}
+
+// Fix2, finding 1: a dial the caller abandons says nothing about the network. Its leftover UDP
+// attempt still ends at its deadline, but no failure is recorded: only a TCP win is evidence.
+func TestDialDoesNotCountALeftoverUDPOfAnAbandonedDial(t *testing.T) {
+	clock := newFakeClock()
+	u := NewUDPBlock(clock, nil)
+	started := make(chan uint32, 4)
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteNoise3
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteReality2TCP
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
+		UDP: u, NetworkID: func() string { return "n1" }}
+	ctx, cancel := context.WithCancel(context.Background())
+	res := runDial(ctx, DialRequest{}, []Attempt{
+		dialAttempt(objects.SuiteNoise3), dialAttempt(objects.SuiteReality2TCP)}, cfg)
+	if got := waitStarted(t, started); got != objects.SuiteNoise3 {
+		t.Fatalf("first started: %d", got)
+	}
+	clock.Advance(400 * time.Millisecond)
+	if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
+		t.Fatalf("second started: %d", got)
+	}
+	cancel()
+	if got := waitDial(t, res); !errors.Is(got.e, context.Canceled) {
+		t.Fatalf("Dial error = %v, want context.Canceled", got.e)
+	}
+	clock.Advance(4 * time.Second) // the leftover UDP attempt reaches its deadline
+	if got := udpFails(u, "n1"); got != 0 {
+		t.Fatalf("%d UDP failures for an abandoned dial, want 0", got)
+	}
+}
+
+// Fix2, finding 1: the mark now accrues on an ordinary network where TCP wins in 300–600 ms. Six
+// dials that leave a silent UDP to its deadline, with TCP reaching two peers, mark the network.
+func TestFastTCPWinsAccumulateTheUDPBlock(t *testing.T) {
+	clock := newFakeClock()
+	marks := 0
+	u := NewUDPBlock(clock, func(string) { marks++ })
+	started := make(chan uint32, 4)
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, _ DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteNoise3
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	r.RegisterDialer(objects.SuiteReality2TCP, dialFunc(func(context.Context, DialRequest) (mux.Carrier, error) {
+		started <- objects.SuiteReality2TCP
+		return newTestCarrier(), nil
+	}))
+	cfg := DialConfig{Registry: r, Clock: clock, Jitter: func() time.Duration { return 0 },
+		UDP: u, NetworkID: func() string { return "n1" }}
+	dial := func(host string) {
+		t.Helper()
+		res := runDial(context.Background(), DialRequest{}, []Attempt{
+			dialAttemptHost(objects.SuiteNoise3, host), dialAttemptHost(objects.SuiteReality2TCP, host)}, cfg)
+		if got := waitStarted(t, started); got != objects.SuiteNoise3 {
+			t.Fatalf("dial %s: first started: %d", host, got)
+		}
+		clock.Advance(300 * time.Millisecond)
+		if got := waitStarted(t, started); got != objects.SuiteReality2TCP {
+			t.Fatalf("dial %s: second started: %d", host, got)
+		}
+		if got := waitDial(t, res); got.e != nil || got.a.Suite != objects.SuiteReality2TCP {
+			t.Fatalf("dial %s: %+v", host, got)
+		}
+		clock.Advance(4 * time.Second) // the leftover UDP attempt reaches its deadline
+	}
+	for i := 0; i < UDPFailStreak; i++ {
+		dial("192.0.2.10")
+		waitUDPFails(t, u, "n1", i+1)
+	}
+	if u.Blocked("n1") || marks != 0 {
+		t.Fatal("one peer marked the network")
+	}
+	dial("192.0.2.11")
+	if !u.Blocked("n1") || marks != 1 {
+		t.Fatalf("six fast TCP wins with UDP silent to two peers did not mark: blocked %v, marks %d",
+			u.Blocked("n1"), marks)
 	}
 }
 

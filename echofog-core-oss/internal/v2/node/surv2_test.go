@@ -193,6 +193,58 @@ func TestCarrierMemoryWorksOnTheNewNetworkAfterANetworkChange(t *testing.T) {
 	}
 }
 
+// Fix2, findings 2 and 4: after a network change the memory namespace holds no record of the
+// generation that was left — Forget deletes what it wrote through the store's Delete, not only
+// what a lookup of the same key happens to touch.
+func TestCarrierMemoryDeletesTheOldGenerationFromTheStore(t *testing.T) {
+	addrs := []netip.Addr{netip.MustParseAddr("198.51.100.9")}
+	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
+		c.Profile.LocalAddrs = func() []netip.Addr { return addrs }
+	})
+	a.start(t)
+	mem := node.CarrierMemory(a.rt)
+	addr := &pb.Addr{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 443}
+	key := carrier.AddressKey(addr)
+	ctx := context.Background()
+	if err := mem.Remember(ctx, key, objects.SuiteReality2TCP); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	ns := a.store.Store(node.CarrierMemoryNamespace)
+	entries, err := ns.Scan(nil, 10)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d records before the change, want 1", len(entries))
+	}
+	// The device already reports the new network when the change is noticed.
+	addrs = []netip.Addr{netip.MustParseAddr("198.51.100.77")}
+	if err := a.rt.NetworkChanged(ctx, node.DialOpt{}); err != nil {
+		t.Fatalf("NetworkChanged: %v", err)
+	}
+	entries, err = ns.Scan(nil, 10)
+	if err != nil {
+		t.Fatalf("Scan after the change: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("%d records of the previous generation stayed in the store", len(entries))
+	}
+	// The new network keeps one record of its own.
+	if err := mem.Remember(ctx, key, objects.SuiteWS2); err != nil {
+		t.Fatalf("Remember on the new network: %v", err)
+	}
+	if suite, ok, _ := mem.Lookup(ctx, key); !ok || suite != objects.SuiteWS2 {
+		t.Fatalf("the new network lost its record: suite %d, ok %v", suite, ok)
+	}
+	entries, err = ns.Scan(nil, 10)
+	if err != nil {
+		t.Fatalf("Scan on the new network: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d records on the new network, want 1", len(entries))
+	}
+}
+
 // A record the user named is dialed as named: the cache does not reorder it, and the automatic
 // UDP mark does not remove the carrier it names (the manual setting still does).
 func TestExplicitDialIsNotReorderedByTheCache(t *testing.T) {
