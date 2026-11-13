@@ -42,7 +42,7 @@ func TestWebFormAcceptsTheJoinPagePath(t *testing.T) {
 // bearer value; a link without one is generation 0.
 func TestLinkCarriesTheExitGeneration(t *testing.T) {
 	card := []byte{0x01}
-	gen := bytes.Repeat([]byte{0xab}, linkEpochN)
+	gen := bytes.Repeat([]byte{0xab}, ExitEpochLen)
 	link, err := EncodeLinkEpoch(card, nil, gen)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestExitLinkVector(t *testing.T) {
 	}
 	link := exit["link"].(string)
 	l, err := ParseLink(link)
-	if err != nil || len(l.Epoch) != linkEpochN {
+	if err != nil || len(l.Epoch) != ExitEpochLen {
 		t.Fatalf("ParseLink(exit) = %+v, %v", l, err)
 	}
 	web := exit["web_form"].(string)

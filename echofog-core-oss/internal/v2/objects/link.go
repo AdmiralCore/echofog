@@ -37,8 +37,10 @@ const (
 	// maxCard64 bounds the card parameter before decoding (a DEFLATE stream of a 4096-byte card
 	// is at most a few bytes longer than the card).
 	maxCard64 = 8192
-	// linkEpochN is the length of an exit access generation in a link (§10.1).
-	linkEpochN = 16
+	// ExitEpochLen is the length of an exit access generation: in a link (§10.1) and in the
+	// `epoch` field of TCP_CONNECT/UDP_OPEN (services.md §7). One value for the whole system, so
+	// the encoder and the parsers cannot drift apart.
+	ExitEpochLen = 16
 
 	LinkMethodRaw     = 0x00
 	LinkMethodDeflate = 0x01
@@ -79,7 +81,7 @@ func EncodeLink(card, secret []byte) (string, error) {
 // EncodeLinkEpoch builds a link that also carries an exit access generation: 16 opaque bytes, or
 // nil for none (objects.md §10.1).
 func EncodeLinkEpoch(card, secret, epoch []byte) (string, error) {
-	if len(epoch) != 0 && len(epoch) != linkEpochN {
+	if len(epoch) != 0 && len(epoch) != ExitEpochLen {
 		return "", badLink("access generation of %d bytes", len(epoch))
 	}
 	return encodeLink(card, secret, epoch)
@@ -120,6 +122,19 @@ func encodeLink(card, secret, epoch []byte) (string, error) {
 // WebLink returns the web form of a link: https://<join host>/join/#<link without echofog://>.
 func WebLink(joinHost, link string) string {
 	return "https://" + joinHost + "/join/#" + strings.TrimPrefix(link, "echofog://")
+}
+
+// WebForm returns the https form of a link: web when the core has a page host of its own, the
+// built-in join page otherwise, so the link stays tappable in messengers (EXIT-SHARE-1 H1). Every
+// place that hands out the link builds it here, so the card and the copy never differ.
+func WebForm(web, link string) string {
+	if web != "" {
+		return web
+	}
+	if link == "" {
+		return ""
+	}
+	return WebLink(DefaultJoinPage, link)
 }
 
 // ParseLink parses a link or its web form. It decodes the card but does not verify it (see
@@ -226,7 +241,7 @@ func ParseLink(s string) (*Link, error) {
 	}
 	if seenE {
 		gen, err := b64.DecodeString(epoch)
-		if err != nil || len(gen) != linkEpochN {
+		if err != nil || len(gen) != ExitEpochLen {
 			return nil, badLink("access generation")
 		}
 		l.Epoch = gen

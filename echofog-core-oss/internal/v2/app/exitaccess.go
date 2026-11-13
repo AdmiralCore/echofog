@@ -11,6 +11,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -22,10 +23,9 @@ const (
 	exitApprovedMax      = 256
 	exitLabelMax         = 64
 	exitApprovedPrefix   = "exit/ok/"
-	// exitEpochKey keeps the current exit access generation across restarts; exitEpochN is its
-	// length (the exit/2 access generation of a link, services.md §7).
+	// exitEpochKey keeps the current exit access generation across restarts; its length is
+	// objects.ExitEpochLen (the exit/2 access generation of a link, services.md §7).
 	exitEpochKey = "exit/epoch"
-	exitEpochN   = 16
 )
 
 // ErrExitNoEntry reports an id that is not in the queue or in the confirmed list.
@@ -86,7 +86,7 @@ func NewExitAccess(clk Clock, kv store.KV) *ExitAccess {
 	if kv != nil {
 		raw, err := kv.Get([]byte(exitEpochKey))
 		switch {
-		case err == nil && len(raw) == exitEpochN:
+		case err == nil && len(raw) == objects.ExitEpochLen:
 			x.epoch = append([]byte(nil), raw...)
 		case errors.Is(err, store.ErrNotFound):
 			// generation 0: the state before the first link
@@ -118,12 +118,12 @@ func (x *ExitAccess) now() int64 { return x.clk.Now().Unix() }
 // not in the public card (a holder of an old link could read a new generation there), and 16 random
 // bytes cannot be guessed from an old link.
 func newExitEpoch() ([]byte, error) {
-	var e [exitEpochN]byte
+	var e [objects.ExitEpochLen]byte
 	for {
 		if _, err := rand.Read(e[:]); err != nil {
 			return nil, err
 		}
-		if !bytes.Equal(e[:], make([]byte, exitEpochN)) {
+		if !bytes.Equal(e[:], make([]byte, objects.ExitEpochLen)) {
 			return append([]byte(nil), e[:]...), nil
 		}
 	}

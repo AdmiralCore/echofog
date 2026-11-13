@@ -22,10 +22,7 @@ type ExitLinkDTO struct {
 // the link from here, so they can never show different strings.
 func exitLinkDTO(info app.ExitInfo) ExitLinkDTO {
 	link := strings.TrimSpace(info.Link)
-	web := strings.TrimSpace(info.Web)
-	if web == "" && link != "" {
-		web = objects.WebLink(objects.DefaultJoinPage, link)
-	}
+	web := objects.WebForm(strings.TrimSpace(info.Web), link)
 	return ExitLinkDTO{Link: link, Web: web, Until: info.Until}
 }
 

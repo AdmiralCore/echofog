@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -59,7 +60,6 @@ const (
 	maxCumLen    = 16
 	maxSigLen    = 64
 	maxCodeLen   = 64
-	maxEpochLen  = 16
 )
 
 // TCPConnect is the body of TCP_CONNECT.
@@ -160,7 +160,7 @@ func ParseTCPConnect(p []byte) (TCPConnect, error) {
 			}
 			m.Flags = uint32(v)
 		case 4:
-			if typ != protowire.BytesType || len(s) > maxEpochLen {
+			if typ != protowire.BytesType || len(s) > objects.ExitEpochLen {
 				return malformed("tcp_connect.epoch")
 			}
 			m.Epoch = append([]byte(nil), s...)
@@ -218,7 +218,7 @@ func ParseUDPOpen(p []byte) (UDPOpen, error) {
 			}
 			u.Flags = uint32(v)
 		case 3:
-			if typ != protowire.BytesType || len(s) > maxEpochLen {
+			if typ != protowire.BytesType || len(s) > objects.ExitEpochLen {
 				return malformed("udp_open.epoch")
 			}
 			u.Epoch = append([]byte(nil), s...)

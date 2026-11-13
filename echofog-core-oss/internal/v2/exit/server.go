@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -376,10 +377,10 @@ func (s *Server) epochOK(f frame.Frame) bool {
 	switch f.Type {
 	case TypeTCPConnect:
 		m, err := ParseTCPConnect(f.Payload)
-		return err != nil || bytes.Equal(m.Epoch, s.epoch)
+		return err != nil || subtle.ConstantTimeCompare(m.Epoch, s.epoch) == 1
 	case TypeUDPOpen:
 		u, err := ParseUDPOpen(f.Payload)
-		return err != nil || bytes.Equal(u.Epoch, s.epoch)
+		return err != nil || subtle.ConstantTimeCompare(u.Epoch, s.epoch) == 1
 	default:
 		return true
 	}
