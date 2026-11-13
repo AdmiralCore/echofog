@@ -29,20 +29,20 @@ function handler(name) {
   return PROXY_SCRIPT.slice(at, next < 0 ? PROXY_SCRIPT.length : next);
 }
 
-// protocol 2 has no exit market: the sharing action must not reach the v1 core, and its control is
-// either hidden or disabled with a title that says why.
-test('protocol 2: StartSharing is not called from the share action', () => {
+// protocol 2 has a free sharing of its own (T10.9, EXIT-SHARE-1): the action starts and stops it on
+// both protocols, and the button is not disabled.
+test('protocol 2: the sharing action starts sharing, with no v1 gate', () => {
   const share = handler('share');
-  assert.ok(share.includes('= v1only('), 'the share action is v1-only');
-  assert.ok(share.includes('App.StartSharing('), 'it still starts sharing on protocol 1');
-  assert.match(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is disabled with a title on protocol 2');
+  assert.ok(!share.includes('= v1only('), 'the share action is not v1-only');
+  assert.ok(share.includes('App.StartSharing('), 'it starts sharing');
+  assert.doesNotMatch(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is not disabled on protocol 2');
 });
 
-test('protocol 2: StopSharing is not called from the share action', () => {
+test('protocol 2: the sharing action stops sharing, with no v1 gate', () => {
   const share = handler('share');
-  assert.ok(share.includes('= v1only('), 'the share action is v1-only');
-  assert.ok(share.includes('App.StopSharing('), 'it still stops sharing on protocol 1');
-  assert.match(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is disabled with a title on protocol 2');
+  assert.ok(!share.includes('= v1only('), 'the share action is not v1-only');
+  assert.ok(share.includes('App.StopSharing('), 'it stops sharing');
+  assert.doesNotMatch(PROXY, /disabled=\{v2\} title=\{v2 \? \$t\('proxy\.share\.notYetV2'\)/, 'the share button is not disabled on protocol 2');
 });
 
 test('protocol 2: MeasureUploadCapacity is not called from the share action', () => {
@@ -81,9 +81,10 @@ test('protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block'
   }
 });
 
-test('protocol 2: GetSharingStatus is not asked in refresh', () => {
+test('protocol 2: GetSharingStatus is asked in refresh', () => {
   const refresh = PROXY_SCRIPT.slice(PROXY_SCRIPT.indexOf('async function refresh()'), PROXY_SCRIPT.indexOf('async function loadHistory()'));
-  assert.match(refresh, /if \(!v2\) \{[\s\S]{0,200}?App\.GetSharingStatus\(\)/, 'the v1 sharing state is not asked on protocol 2');
+  assert.match(refresh, /sharing = await App\.GetSharingStatus\(\)/, 'the sharing state is asked on both protocols');
+  assert.doesNotMatch(refresh, /if \(!v2\) \{[\s\S]{0,200}?GetSharingStatus/, 'the v2 sharing state is not skipped');
 });
 
 test('protocol 2: GetExitPayment is not asked in refreshPay', () => {
