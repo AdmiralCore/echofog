@@ -76,7 +76,9 @@ clock would be a lie. `first-call` is the honest part that the log does prove.
 **Clock.** The signed `ts_ms` is the author's clock. A badly set clock can move `midnight-50`,
 `year-together` and `first-call` in time; it cannot make two devices disagree about the set, and it
 cannot add events. No server corrects clocks, and this document adds none. `midnight-50` uses UTC
-so that the machine's time zone does not change the answer.
+so that the machine's time zone does not change the answer. Because `year-together` is shared, a
+participant who lies about their own clock can move it (and a stranger cannot: their event is not
+in the log). It is a souvenir of the conversation, not proof of elapsed time to a third party.
 
 ## 4. Recompute, do not accumulate
 
