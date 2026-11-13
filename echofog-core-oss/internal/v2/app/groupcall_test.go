@@ -186,6 +186,44 @@ func TestVoiceRoomCallNeverRingsAndHasItsOwnState(t *testing.T) {
 	}
 }
 
+func TestVoiceRoomCallEndsWhenTheLastMemberIsNotWhoStartedIt(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatalf("StartRoomCall: %v", err)
+	}
+	// all three are in the room; alice started it, bob and carol only joined
+	for _, n := range []*gNode{bob, carol} {
+		if err := n.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.drain()
+	// carol leaves, then alice; bob is the last one and closes the room
+	if err := carol.app.LeaveRoomCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.app.LeaveRoomCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.EndGroupCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatalf("the last one out ends the room: %v", err)
+	}
+	w.drain()
+	for name, n := range map[string]*gNode{"alice": alice, "bob": bob, "carol": carol} {
+		if rc, ok := n.app.ActiveGroupCall(id, "room"); ok {
+			t.Fatalf("%s still has the closed room: %+v", name, rc)
+		}
+	}
+}
+
 func TestGroupCallRefusals(t *testing.T) {
 	w, ns, id := team(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]
