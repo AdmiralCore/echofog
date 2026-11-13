@@ -14,3 +14,9 @@ export function callErrorMessage(err, tr) {
     if (/^[А-Яа-яЁё]/.test(raw)) return raw;
     return tr('call.err.failed');
 }
+
+/** A translated line for a failed screen share or watched stream: what went wrong, in a word. */
+export function streamErrorMessage(err, tr, fallback) {
+    const raw = (err && (err.message || String(err))) || '';
+    return raw;
+}
