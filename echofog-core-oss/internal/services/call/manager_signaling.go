@@ -578,13 +578,13 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 }
 
 func (m *CallManager) sendJoinLocked(room *ActiveRoomState, now time.Time) {
-	m.sendJoinToLocked(room, room.Coordinator, now)
+	room.lastJoin = now
+	m.sendJoinToLocked(room, room.Coordinator)
 }
 
 // sendJoinToLocked asks the coordinator (or the leader of an election) to admit us. Every attempt
 // carries a new salt: a coordinator that took us in once refuses the same pair as a replay.
-func (m *CallManager) sendJoinToLocked(room *ActiveRoomState, to types.PeerID, now time.Time) {
-	room.lastJoin = now
+func (m *CallManager) sendJoinToLocked(room *ActiveRoomState, to types.PeerID) {
 	m.rotateJoinSaltLocked(room)
 	m.sendLocked(room, to, signaling.ActionJoin, m.joinPayloadLocked(room))
 }
