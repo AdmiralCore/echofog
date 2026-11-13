@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"math/rand/v2"
 	"time"
@@ -33,6 +34,7 @@ func (r *Runtime) newReleaseManager() (*release.Manager, error) {
 	}
 	return release.Open(release.Config{
 		Keys:  r.cfg.ReleaseKeys,
+		Sites: r.cfg.ReleaseSites,
 		KV:    kv,
 		Clock: r.clock,
 		Own:   map[string]uint32{"proto": handshake.ProtoVer},
@@ -129,11 +131,17 @@ func (r *Runtime) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (r *Runtime) pollRelease(ctx context.Context) {
+func (r *Runtime) pollRelease(ctx context.Context) { r.CheckRelease(ctx) }
+
+// CheckRelease polls every source once: the DHT and the mirrors of the release page in order. A
+// mirror that fails is skipped, the next one is tried. It returns true when a newer manifest was
+// applied. The sources are optional: a failure changes nothing and the next poll retries.
+func (r *Runtime) CheckRelease(ctx context.Context) bool {
 	m := r.releaseM
 	if m == nil {
-		return
+		return false
 	}
+	before := m.Latest()
 	if cl := r.DHT(); cl != nil {
 		pctx, cancel := context.WithTimeout(ctx, time.Minute)
 		if _, err := m.PollDHT(pctx, cl); err != nil {
@@ -143,19 +151,11 @@ func (r *Runtime) pollRelease(ctx context.Context) {
 	}
 	if len(r.cfg.ReleaseSites) > 0 {
 		pctx, cancel := context.WithTimeout(ctx, time.Minute)
-		if _, err := m.PollSites(pctx, r.http); err != nil {
-			r.log.Debug("node: release manifest from the mirrors", "err", err)
+		if idx, err := m.PollSites(pctx, r.http); err != nil {
+			// the class only: the text of a fetch error may name the mirror
+			r.log.Debug("node: release manifest from the mirrors", "mirror", idx, "class", release.ErrorClass(err))
 		}
 		cancel()
 	}
-}
-
-// CheckRelease polls every source once: the DHT and the mirrors of the release page in order. A
-// mirror that fails is skipped, the next one is tried. It returns true when a newer manifest was
-// applied. The sources are optional: a failure changes nothing and the next poll retries.
-func (r *Runtime) CheckRelease(ctx context.Context) bool {
-	if r.releaseM == nil {
-		return false
-	}
-	return false
+	return !bytes.Equal(before, m.Latest())
 }

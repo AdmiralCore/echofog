@@ -141,12 +141,17 @@ type Manager struct {
 	cfg   Config
 	state atomic.Pointer[objects.ReleaseState] // replaced only by Reset
 
-	mu       sync.Mutex // serialises Offer, Check and Reset; guards the fields below
+	mu       sync.Mutex // serialises Offer, Check, PollSites and Reset; guards the fields below
 	latest   []byte
 	chainLen int
 	// broken is set when the stored chain could not be read or verified. The key set is then
 	// unknown (a key the chain revoked would count again), so Offer and Check refuse (L2).
 	broken error
+	// The mirror source (SURV-4): which mirror last delivered and the class of the last failure.
+	mirror     int
+	mirrorHost string
+	mirrorAt   time.Time
+	mirrorErr  string
 }
 
 // Open creates a Manager and replays the persisted chain.
@@ -276,7 +281,7 @@ func (m *Manager) Check(raw []byte, now time.Time) error {
 // leaves the state unchanged.
 func (m *Manager) Offer(raw []byte) (bool, error) {
 	if len(raw) == 0 {
-		return false, errors.New("release: empty manifest")
+		return false, fmt.Errorf("%w: empty manifest", ErrSource)
 	}
 	if len(raw) > MaxManifestSize {
 		return false, ErrTooLarge
@@ -476,17 +481,97 @@ func (m *Manager) FetchSite(ctx context.Context, hc *http.Client, rawURL string)
 }
 
 // PollSites fetches the release page from the configured mirrors in order and offers the first
-// answer. The returned number is the 1-based mirror that delivered (0: none did).
+// answer. The returned number is the 1-based mirror that delivered (0: none did). A mirror that
+// fails is skipped and the next one is tried; the failure is kept as a class, never as an address.
 func (m *Manager) PollSites(ctx context.Context, hc *http.Client) (int, error) {
-	return 0, nil
+	sites := m.cfg.Sites
+	if len(sites) == 0 {
+		return 0, nil
+	}
+	if hc == nil {
+		err := fmt.Errorf("%w: no HTTP client", ErrSource)
+		m.noteMirror(0, "", err)
+		return 0, err
+	}
+	var lastErr error
+	for i, rawURL := range sites {
+		if err := ctx.Err(); err != nil {
+			if lastErr == nil {
+				lastErr = err
+			}
+			break
+		}
+		if _, err := m.FetchSite(ctx, hc, rawURL); err != nil {
+			lastErr = err
+			m.noteMirror(0, "", err)
+			continue
+		}
+		m.noteMirror(i+1, rawURL, nil)
+		return i + 1, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%w: no mirror answered", ErrSource)
+	}
+	return 0, lastErr
+}
+
+// noteMirror records the outcome of one attempt: a success names the mirror, a failure only keeps
+// its class, so no address of a mirror reaches the log or the settings screen.
+func (m *Manager) noteMirror(idx int, rawURL string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.mirrorErr = ErrorClass(err)
+		return
+	}
+	m.mirror, m.mirrorHost, m.mirrorAt, m.mirrorErr = idx, hostOf(rawURL), m.cfg.Clock.Now(), ""
+}
+
+// hostOf returns the host of a mirror URL for the settings screen.
+func hostOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // SourceStatus returns the state of the mirror source.
-func (m *Manager) SourceStatus() SourceStatus { return SourceStatus{} }
+func (m *Manager) SourceStatus() SourceStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return SourceStatus{
+		Configured: len(m.cfg.Sites), Mirror: m.mirror, Host: m.mirrorHost,
+		At: m.mirrorAt, Err: m.mirrorErr,
+	}
+}
 
 // ErrorClass names the reason of a failed fetch by a short word. The text of the error may carry
 // the mirror's address; the class never does, so it is what the log and the screen get.
-func ErrorClass(err error) string { return "" }
+func ErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrStale):
+		return "stale"
+	case errors.Is(err, objects.ErrExpired):
+		return "expired"
+	case errors.Is(err, objects.ErrBadSignature), errors.Is(err, objects.ErrInvalid):
+		return "signature"
+	case errors.Is(err, objects.ErrMalformed), errors.Is(err, objects.ErrUnusable),
+		errors.Is(err, objects.ErrNonCanonical), errors.Is(err, objects.ErrWrongLabel),
+		errors.Is(err, objects.ErrLifetime):
+		return "malformed"
+	case errors.Is(err, ErrTooLarge), errors.Is(err, objects.ErrTooLarge):
+		return "too-large"
+	case errors.Is(err, ErrSource):
+		return "source"
+	case errors.Is(err, ErrChainUnavailable), errors.Is(err, ErrChainFull):
+		return "chain"
+	default:
+		return "network"
+	}
+}
 
 // Err reports why the stored chain is unavailable (an ErrChainUnavailable), or nil.
 func (m *Manager) Err() error {

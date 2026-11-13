@@ -38,6 +38,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	"github.com/echofog/echofog-core/internal/v2/releasekeys"
 	"github.com/echofog/echofog-core/internal/v2/shape"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -81,7 +82,7 @@ type v2Settings struct {
 	// Release is the source of the entry-list update (SURV-4): the release keys this profile
 	// trusts and the https mirrors of the release page. Empty keys fall back to the build's;
 	// empty mirrors leave the mirror source off. Neither is ever compiled into the source tree.
-	Release releaseSetting `json:"release,omitempty"`
+	Release *releaseSetting `json:"release,omitempty"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -166,6 +167,8 @@ const (
 	v2AppNS         = "v2/app"
 	v2Version       = "0.3.0"
 	maxV2Settings   = 64 << 10
+	// maxReleaseMirrors caps the mirrors of the release page a profile may list (SURV-4).
+	maxReleaseMirrors = 8
 )
 
 // v2Stack is the running protocol 2 runtime of this facade.
@@ -362,8 +365,41 @@ func loadV2Settings(dir string) (v2Settings, error) {
 // releaseConfig resolves the source of the entry-list update (SURV-4): the release keys the profile
 // names, else the build's, and the https mirrors of the release page in the order to try. Limits:
 // the release key set is 2 to 5 keys (objects.md §9), and at most maxReleaseMirrors mirrors.
+// A mistyped key or a non-https mirror is an error: the keys are the trust root, and a manager
+// silently left off would look like a build without keys.
 func releaseConfig(set releaseSetting, hook []keys.AKey) ([]keys.AKey, []string, error) {
-	return nil, nil, nil
+	var ks []keys.AKey
+	switch {
+	case len(hook) > 0:
+		// the test edge (v2Hooks.ReleaseKeys): a build never sets it
+		ks = append([]keys.AKey(nil), hook...)
+	case len(set.Keys) > 0:
+		for i, s := range set.Keys {
+			k, err := releasekeys.ParseKey(strings.TrimSpace(s))
+			if err != nil {
+				return nil, nil, fmt.Errorf("key %d: %w", i+1, err)
+			}
+			ks = append(ks, k)
+		}
+	default:
+		// the keys compiled into the build (T4.5/T12.4e); empty in an OSS source build
+		ks = append([]keys.AKey(nil), bootstrap.ReleaseKeys...)
+	}
+	if len(ks) != 0 && (len(ks) < 2 || len(ks) > 5) {
+		return nil, nil, fmt.Errorf("%d keys: a release key set is 2 to 5 keys", len(ks))
+	}
+	if len(set.Mirrors) > maxReleaseMirrors {
+		return nil, nil, fmt.Errorf("%d mirrors, limit %d", len(set.Mirrors), maxReleaseMirrors)
+	}
+	var sites []string
+	for _, s := range set.Mirrors {
+		u, err := url.Parse(strings.TrimSpace(s))
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, nil, errors.New("a mirror must be an https URL")
+		}
+		sites = append(sites, u.String())
+	}
+	return ks, sites, nil
 }
 
 // cardsKV adapts a store namespace to the card builder's context-aware KV.
@@ -536,7 +572,11 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, err
 	}
-	relKeys, relSites, err := releaseConfig(set.Release, n.v2h.ReleaseKeys)
+	var relSet releaseSetting
+	if set.Release != nil {
+		relSet = *set.Release
+	}
+	relKeys, relSites, err := releaseConfig(relSet, n.v2h.ReleaseKeys)
 	if err != nil {
 		return nil, fmt.Errorf("v2 settings: release: %w", err)
 	}

@@ -122,7 +122,9 @@ func mirrorsClient(t *testing.T, srvs ...*httptest.Server) *http.Client {
 	for _, srv := range srvs {
 		pool.AddCert(srv.Certificate())
 	}
-	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	t.Cleanup(hc.CloseIdleConnections)
+	return hc
 }
 
 // TestV2ReleaseMirrorAppliesSignedList (SURV-4 points 2 and 3): a desktop runtime with the release
@@ -246,6 +248,7 @@ func TestV2ReleaseMirrorRefusals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rig.set(tc.raw, http.StatusOK)
+			fallback.set(tc.raw, http.StatusOK)
 			s.rt.CheckRelease(ctx)
 			got, err := p.api.GetBootstrapNodes()
 			require.NoError(t, err)

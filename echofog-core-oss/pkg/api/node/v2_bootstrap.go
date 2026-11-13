@@ -15,6 +15,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/release"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -75,6 +76,18 @@ func (n *NodeApi) v2BootstrapManager() *bootstrap.Manager {
 		return nil
 	}
 	return n.v2s.boot
+}
+
+// v2ReleaseManager returns the release manager of the running stack, or nil when the build and the
+// profile have no release keys (SURV-4: an OSS build without a key runs with the manager off).
+func (n *NodeApi) v2ReleaseManager() *release.Manager {
+	n.v2l.Lock()
+	s := n.v2s
+	n.v2l.Unlock()
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.Release()
 }
 
 // v2SessionDevices is the set of devices with a live session.
@@ -259,7 +272,28 @@ func (b *v2NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
 		st.Custom = append(st.Custom, bootstrapNodeOf(o, connected))
 	}
 	st.Peers = len(b.app.NetStatus().Peers)
+	st.Source = b.api.v2ReleaseSource()
 	return st, nil
+}
+
+// v2ReleaseSource is the view of the entry-list update source for the settings screen (SURV-4):
+// which mirror last delivered, when the list was updated, and the class of the last failure. It
+// names the mirror's host (the user's own setting); the log gets only the class.
+func (n *NodeApi) v2ReleaseSource() *ReleaseSource {
+	m := n.v2ReleaseManager()
+	if m == nil {
+		return nil
+	}
+	ss := m.SourceStatus()
+	src := &ReleaseSource{Mirrors: ss.Configured, Mirror: ss.Mirror, Host: ss.Host, Error: ss.Err}
+	if !ss.At.IsZero() {
+		src.At = ss.At.Unix()
+	}
+	if last := m.Last(); last != nil {
+		src.Updated = int64(last.Release.GetReleasedAt())
+		src.Version = last.Release.GetVersion()
+	}
+	return src
 }
 
 // AddBootstrapNode saves one of the user's entries and dials it at once.

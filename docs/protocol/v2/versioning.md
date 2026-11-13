@@ -198,7 +198,10 @@ The release manifest ([objects.md](objects.md) §9) is a signed object with labe
 `echofog/release/2`, valid only with signatures by **2 distinct release keys** of the current release
 key set (3 keys compiled into every build; rotation and revocation by threshold-signed manifests). It
 is distributed through the DHT under a fixed key, in pex/2 responses from servers, and on the
-project's download page.
+project's download page. The download page may be served by several mirrors: a client tries them in
+the order its settings list them and takes the first answer. A mirror is only a transport — the
+signature, the term and the `seq` of the object decide whether it is applied, so a mirror can delay
+or withhold an update but cannot change it.
 
 For each component it gives:
 

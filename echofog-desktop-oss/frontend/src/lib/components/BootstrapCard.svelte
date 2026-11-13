@@ -8,7 +8,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { App, errText, copy } from '../api.js';
   import { focus } from '../stores/nav.js';
-  import { short } from '../format.js';
+  import { short, when } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
   import Button from './ui/Button.svelte';
@@ -29,6 +29,22 @@
   let field;
   let timer;
   let v2 = false;
+
+  // The class of the last failed update of the entry list (SURV-4). The core never sends an
+  // address here, so the screen picks a text by class and shows nothing raw.
+  const srcErrors = {
+    malformed: 'boot.srcErrMalformed',
+    signature: 'boot.srcErrSignature',
+    expired: 'boot.srcErrExpired',
+    stale: 'boot.srcErrStale',
+    'too-large': 'boot.srcErrTooLarge',
+    source: 'boot.srcErrSource',
+    chain: 'boot.srcErrChain',
+    network: 'boot.srcErrNetwork',
+  };
+  function srcError(code) {
+    return $t(srcErrors[code] || 'boot.srcErrOther');
+  }
 
   function keyOf(n) {
     return (n.index ? 'b' + n.index : '') + (n.link || n.addr || n.peerId);
@@ -191,6 +207,24 @@
     </div>
   {:else}
     <p class="small faint">{$t('boot.noBuiltIn')}</p>
+  {/if}
+
+  {#if v2}
+    <div class="eyebrow">{$t('boot.source')}</div>
+    {#if st.source}
+      {#if st.source.error}
+        <p class="small error">{srcError(st.source.error)}{#if st.source.mirror} · {$t('boot.srcMirror', { n: st.source.mirror, total: st.source.mirrors })}{/if}</p>
+      {:else if st.source.mirror}
+        <p class="small muted">{$t('boot.srcMirror', { n: st.source.mirror, total: st.source.mirrors })}{#if st.source.host} · <span class="mono">{st.source.host}</span>{/if}</p>
+      {:else}
+        <p class="small faint">{$t('boot.srcWaiting')}</p>
+      {/if}
+      {#if st.source.updated}
+        <p class="small faint">{$t('boot.srcUpdated', { when: when(st.source.updated) })}</p>
+      {/if}
+    {:else}
+      <p class="small faint">{$t('boot.srcOff')}</p>
+    {/if}
   {/if}
 </div>
 
