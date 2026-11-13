@@ -255,7 +255,15 @@ func (b *CardBuilder) SetExit(src ExitSource) error {
 	}
 	cfg := cloneConfig(b.cfg)
 	cfg.Exit = src
-	return b.applyConfig(cfg, false)
+	if err := b.applyConfig(cfg, false); err != nil {
+		return err
+	}
+	// The offer is part of the card body, but an off-and-on toggle returns to the same fingerprint;
+	// the remembered card would then be handed out again with its old seq and link. Every change of
+	// the offer reissues the public and peer cards on the next Current.
+	delete(b.cur, objects.ScopePublic)
+	delete(b.cur, objects.ScopePeer)
+	return nil
 }
 
 // ReplaceMask changes every listener that uses old as its masking key to next and returns the

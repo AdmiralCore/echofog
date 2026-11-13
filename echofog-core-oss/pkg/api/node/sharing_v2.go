@@ -65,6 +65,16 @@ func (b *v2VPNBackend) sharingStop() error {
 	return v2Err(e.ExitDisable())
 }
 
+// StartSharing is the facade method's protocol 2 side (the facade routes to sharingStart); it is
+// declared here so the v2 backend answers it by name, as the pending guard expects.
+func (b *v2VPNBackend) StartSharing(cfg SharingConfig) error { return b.sharingStart(cfg) }
+
+// StopSharing is the facade method's protocol 2 side.
+func (b *v2VPNBackend) StopSharing() error { return b.sharingStop() }
+
+// GetSharingStatus is the facade method's protocol 2 side.
+func (b *v2VPNBackend) GetSharingStatus() SharingStatus { return b.sharingStatus() }
+
 func (b *v2VPNBackend) sharingStatus() SharingStatus {
 	e, ok := b.exit()
 	if !ok {

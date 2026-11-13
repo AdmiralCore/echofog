@@ -43,16 +43,6 @@ var v2PendingCallsAllowed = []v2PendingAllowance{
 	// The VPN screen is shared by both protocols: on protocol 2 its v1-only actions do nothing, and
 	// their controls are hidden or disabled with a title.
 	{
-		Method: "StartSharing", File: "lib/views/Proxy.svelte",
-		Why:  "метод скрыт: раздача на v2 не собрана; действие не запускается, кнопка неактивна с подсказкой",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: StartSharing is not called from the share action",
-	},
-	{
-		Method: "StopSharing", File: "lib/views/Proxy.svelte",
-		Why:  "метод скрыт: остановка раздачи на v2 не собрана; действие не запускается",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: StopSharing is not called from the share action",
-	},
-	{
 		Method: "MeasureUploadCapacity", File: "lib/views/Proxy.svelte",
 		Why:  "метод скрыт: измерение скорости для раздачи не запускается на protocol 2",
 		Test: "v2-gating.test.mjs", Case: "protocol 2: MeasureUploadCapacity is not called from the share action",
@@ -86,11 +76,6 @@ var v2PendingCallsAllowed = []v2PendingAllowance{
 		Method: "SetAutoPay", File: "lib/views/Proxy.svelte",
 		Why:  "метод скрыт: автоплата выхода не рисуется на protocol 2",
 		Test: "v2-gating.test.mjs", Case: "protocol 2: PayExit, SetPayAsset and SetAutoPay stay behind the pay block",
-	},
-	{
-		Method: "GetSharingStatus", File: "lib/views/Proxy.svelte",
-		Why:  "метод скрыт: состояние раздачи v1 не спрашивается в refresh на protocol 2 (нули не рисуются как рынок)",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: GetSharingStatus is not asked in refresh",
 	},
 	{
 		Method: "GetExitPayment", File: "lib/views/Proxy.svelte",

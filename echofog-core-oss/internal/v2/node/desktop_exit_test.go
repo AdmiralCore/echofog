@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/servernode"
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
@@ -581,6 +583,58 @@ func TestTurnedOffExitLeavesTheCards(t *testing.T) {
 	}
 	// and it can be turned on again
 	enable(t, b)
+}
+
+// The link of the desktop exit is whole on one line, and the support tool `v2 link check` accepts it
+// as it is: what the copy button puts on the clipboard must open.
+func TestExitLinkIsOneLineAndTheToolAcceptsIt(t *testing.T) {
+	_, b := newExitPair(t)
+	info := enable(t, b)
+	if strings.ContainsAny(info.Link, " \t\r\n") {
+		t.Fatalf("the link carries white space: %q", info.Link)
+	}
+	if !strings.HasPrefix(info.Link, "echofog://join?") {
+		t.Fatalf("the link is %q, want an echofog://join link", info.Link)
+	}
+	if r := servernode.LinkCheckResult(info.Link); r.Level != servernode.LevelOK {
+		t.Fatalf("link check on the exit link: %+v", r)
+	}
+}
+
+// Revoking the link (the sharing card's "revoke and issue a new one") closes the open access and
+// reissues the card: the link changes, and the old one no longer lets a client through.
+func TestANewExitLinkLeavesTheOldOneWithoutAccess(t *testing.T) {
+	a, b := newExitPair(t)
+	first := enable(t, b)
+	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	listen := connect(t, a, first.Link)
+	target := site(t)
+	if !tunnelWorks(t, listen, target) {
+		t.Fatal("the open access did not serve the client")
+	}
+
+	// the same steps the sharing card takes: close the window, take the offer off, put it back
+	if err := b.a.ExitRevokeAny(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.a.ExitDisable(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.a.ExitEnable(bgx, app.ExitSettings{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("ExitEnable: %v", err)
+	}
+	if second.Link == first.Link {
+		t.Fatal("the link did not change after the revoke")
+	}
+	if tunnelWorks(t, listen, target) {
+		t.Fatal("the old link was served after the revoke")
+	}
+	if st := a.a.VPNStatus(); st.LastReason != "policy" {
+		t.Fatalf("the old link was refused with %q, want policy", st.LastReason)
+	}
 }
 
 // The exit of a desktop starts once: a second start is a programming mistake, not a quiet restart.
