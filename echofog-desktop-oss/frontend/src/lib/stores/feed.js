@@ -216,7 +216,8 @@ const COMBO_SEEN_MAX = 500;
 export function loadBurstSeen() {
   try {
     const v = JSON.parse(localStorage.getItem(COMBO_SEEN_KEY) || '[]');
-    return new Set(Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []);
+    const keys = (Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []).slice(-COMBO_SEEN_MAX);
+    return new Set(keys);
   } catch (_) {
     return new Set();
   }
