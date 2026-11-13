@@ -249,7 +249,18 @@ func TestChatNodeKeepsAQueueOnItsMailboxRelay(t *testing.T) {
 	if err := node.MailboxReceiverTick(rcpt.rt, context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if n := node.MailboxItems(w.m.rt); n != 0 {
-		t.Fatalf("M still holds %d items: the chat service did not take them", n)
+	// ACK has no answer on the wire (decisions.md T7.3): Tick returns once the frame is written, and the
+	// relay applies it on its own read loop. Wait for the queue to drain instead of reading the counter
+	// once: on a loaded machine the acknowledgement is applied after Tick returns.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		n := node.MailboxItems(w.m.rt)
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("M still holds %d items after 10s: the chat service did not take them", n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
