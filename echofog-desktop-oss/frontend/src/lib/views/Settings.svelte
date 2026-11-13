@@ -21,6 +21,7 @@
   import Tabs from '../components/ui/Tabs.svelte';
   import Toggle from '../components/ui/Toggle.svelte';
   import { feedPref, reduceMotionPref, COMPACT_ABOVE } from '../stores/feed.js';
+  import { achievementsHidden, loadHiddenSwitch, setHideMine } from '../stores/achievements.js';
   import { focus } from '../stores/nav.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
@@ -61,6 +62,7 @@
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
     { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked'] },
+    { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
@@ -95,6 +97,7 @@
 
   onMount(async () => {
     callService.checkNativeScreen();
+    loadHiddenSwitch();
     try { settings = await App.GetSettings(); } catch (err) { error = errText(err); }
   });
 
@@ -295,6 +298,18 @@
       {/if}
 
       {#if shown('privacy')}<div id="s-privacy"><PrivacyCard /></div>{/if}
+      {#if shown('achieve')}
+        <section class="card stack" id="s-achieve">
+          <div class="card-head">
+            <span class="ico"><Icon name="trophy" size={16} /></span>
+            <div class="grow">
+              <h2>{$t('ach.title')}</h2>
+              <p class="small muted">{$t('settings.achieveHint')}</p>
+            </div>
+            <Toggle label={$t('settings.achieveTitle')} checked={$achievementsHidden} on:change={(e) => setHideMine(e.detail).catch((err) => (error = errText(err)))} />
+          </div>
+        </section>
+      {/if}
       {#if shown('password')}<div id="s-password"><PasswordCard /></div>{/if}
       {#if shown('remember')}<div id="s-remember"><RememberCard on:state={(e) => (remembered = e.detail.enabled)} /></div>{/if}
       {#if shown('autostart')}<div id="s-autostart"><AutostartCard {remembered} /></div>{/if}
