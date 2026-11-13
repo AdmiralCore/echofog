@@ -143,37 +143,102 @@ reduceMotionPref.subscribe((v) => {
 });
 
 // ---- combos (docs/protocol/v2/combos.md) ------------------------------------------------------
-// The signatures the view and the tests are written against. The count, the shown set and the
-// frequency limit come next; until then nothing bursts.
+// Five different people with the same reaction on one message, all within a minute, burst over the
+// chat. The count is a pure function of the reactions the log already holds: each reaction carries
+// the author and the author's clock time (ms). No server, no metadata, no local clock.
 
-export const COMBO_N = 0;
-export const COMBO_WINDOW_MS = 0;
+export const COMBO_N = 5;
+export const COMBO_WINDOW_MS = 60_000;
 
-export function comboOf() {
-  return null;
+// The people of one emoji with the time of the reaction that stands, one row per person (the log
+// keeps one register per author; a repeated row is resolved the same way: the latest one wins).
+function holdersOf(r) {
+  const by = Array.isArray(r && r.by) ? r.by : [];
+  const at = Array.isArray(r && r.at) ? r.at : [];
+  const latest = new Map();
+  for (let i = 0; i < by.length; i++) {
+    const who = by[i];
+    const when = at[i];
+    if (typeof who !== 'string' || !who || !Number.isFinite(when)) continue;
+    const seen = latest.get(who);
+    if (seen === undefined || when > seen) latest.set(who, when);
+  }
+  return [...latest].map(([who, when]) => ({ who, at: when }));
 }
 
-export function comboBursts() {
-  return [];
+const byTimeAndId = (a, b) => a.at - b.at || (a.who < b.who ? -1 : a.who > b.who ? 1 : 0);
+
+/** The one burst of a message, or null. Key: the message id and the winning emoji. */
+export function comboOf(m) {
+  if (!m || m.deleted || typeof m.id !== 'string' || !m.id || !Array.isArray(m.reactions)) return null;
+  let best = null;
+  for (const r of m.reactions) {
+    if (!r || typeof r.emoji !== 'string' || !r.emoji) continue;
+    const people = holdersOf(r).sort(byTimeAndId);
+    for (let i = 0; i + COMBO_N <= people.length; i++) {
+      const fifth = people[i + COMBO_N - 1];
+      if (fifth.at - people[i].at > COMBO_WINDOW_MS) continue;
+      if (!best || fifth.at < best.at || (fifth.at === best.at && r.emoji < best.emoji)) {
+        best = { emoji: r.emoji, at: fifth.at, by: people.slice(i, i + COMBO_N).map((p) => p.who) };
+      }
+      break;
+    }
+  }
+  if (!best) return null;
+  return { key: m.id + '/' + best.emoji, id: m.id, emoji: best.emoji, by: best.by };
 }
 
-/** The keys this device has already shown; a view preference only, never sent and never signed. */
+/** Every burst of a list of messages, sorted by key so two reads compare equal in any order. */
+export function comboBursts(messages) {
+  const out = [];
+  for (const m of messages || []) {
+    const b = comboOf(m);
+    if (b) out.push(b);
+  }
+  return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+// The keys this device has already shown. A view preference only: it is never sent and never signed.
+const COMBO_SEEN_KEY = 'echofog.comboSeen';
+const COMBO_SEEN_MAX = 500;
+
 export function loadBurstSeen() {
-  return new Set();
+  try {
+    const v = JSON.parse(localStorage.getItem(COMBO_SEEN_KEY) || '[]');
+    return new Set(Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []);
+  } catch (_) {
+    return new Set();
+  }
 }
 
 export const burstSeen = loadBurstSeen();
 
 /** Remembers a burst key; false when it was already shown (a re-read never repeats it). */
-export function markBurstSeen() {
-  return false;
+export function markBurstSeen(key, seen = burstSeen) {
+  if (!key || seen.has(key)) return false;
+  seen.add(key);
+  while (seen.size > COMBO_SEEN_MAX) seen.delete(seen.values().next().value);
+  try { localStorage.setItem(COMBO_SEEN_KEY, JSON.stringify([...seen])); } catch (_) { /* private mode */ }
+  return true;
 }
 
-export const REACT_MIN_GAP_MS = 0;
-export const REACT_PER_MINUTE = 0;
+// ---- reaction frequency (docs/protocol/v2/combos.md §5) ---------------------------------------
+// One person's reaction changes are held to one per 400 ms and fifteen a minute, so spam cannot
+// make the whole chat flicker. The clock is passed in, so the rule is testable without waiting.
 
-export function makeReactionLimiter() {
-  return () => false;
+export const REACT_MIN_GAP_MS = 400;
+export const REACT_PER_MINUTE = 15;
+
+export function makeReactionLimiter({ gapMs = REACT_MIN_GAP_MS, perMinute = REACT_PER_MINUTE } = {}) {
+  let times = [];
+  return function allow(now) {
+    if (!Number.isFinite(now)) return false;
+    times = times.filter((t) => t <= now && now - t < 60_000);
+    if (times.length >= perMinute) return false;
+    if (times.length && now - times[times.length - 1] < gapMs) return false;
+    times.push(now);
+    return true;
+  };
 }
 
 export const reactionGate = makeReactionLimiter();

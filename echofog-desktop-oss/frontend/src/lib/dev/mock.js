@@ -1221,7 +1221,11 @@ function shown(c, m) {
   const v = {
     ...m,
     ...kindOf(m),
-    reactions: m.reactions.filter((r) => r.by.length).map((r) => ({ emoji: r.emoji, by: [...r.by], count: r.by.length, mine: r.by.includes(SELF) })),
+    reactions: m.reactions.filter((r) => r.by.length).map((r) => {
+      const at = r.by.map((p) => (r.at || {})[p]);
+      // an old core has no reaction times: leave the field out, so the preview does not burst it
+      return { emoji: r.emoji, by: [...r.by], count: r.by.length, mine: r.by.includes(SELF), ...(at.every(Number.isFinite) ? { at } : {}) };
+    }),
     replies: c.msgs.filter((x) => x.thread === m.id && !x.deleted).length,
   };
   const live = !m.deleted;
@@ -1270,7 +1274,13 @@ function logArrived(k, m) {
   const root = m.thread && clog[k].msgs.find((x) => x.id === m.thread);
   logChanged(k, m, ...(root ? [root] : []));
 }
-const reactWith = (m, emoji, ...by) => m.reactions.push({ emoji, by });
+// a seeded reaction carries the time of each person, so the dev preview can show a combo
+const reactWith = (m, emoji, ...by) => {
+  const at = {};
+  const t0 = Date.now() - by.length * 5000;
+  by.forEach((who, i) => { at[who] = t0 + i * 5000; });
+  m.reactions.push({ emoji, by, at });
+};
 
 (function seedLog() {
   for (const [peer, list] of Object.entries(history)) {
@@ -1313,7 +1323,7 @@ const reactWith = (m, emoji, ...by) => m.reactions.push({ emoji, by });
   };
   const gm = clog[k].msgs;
   const gText = (s) => gm.find((m) => m.text.startsWith(s));
-  reactWith(gText('Release candidate'), '🔥', BOB, CAROL, SELF);
+  reactWith(gText('Release candidate'), '🔥', ALICE, BOB, CAROL, DAVE, SELF);
   reactWith(gText('Release candidate'), '🚀', DAVE);
   Object.assign(gText('Great. Let us do'), { pinned: true, pinnedAt: now - 29 * min });
   const guide = gText('Node runner guide');
@@ -1467,9 +1477,10 @@ Object.assign(impl, {
     if (!c.upgraded && ref.kind === 'group') throw new Error(NOT_UPGRADED);
     const m = find(c, id);
     let r = m.reactions.find((x) => x.emoji === emoji);
-    if (!r) m.reactions.push((r = { emoji, by: [] }));
+    if (!r) m.reactions.push((r = { emoji, by: [], at: {} }));
     r.by = r.by.filter((p) => p !== SELF);
-    if (on) r.by.push(SELF);
+    r.at = { ...(r.at || {}) };
+    if (on) { r.by.push(SELF); r.at[SELF] = Date.now(); } else delete r.at[SELF];
     m.reactions.sort((a, b) => (a.emoji < b.emoji ? -1 : 1));
     logChanged(keyOf(ref), m);
     return null;
