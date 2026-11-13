@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
+	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/dht"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
@@ -154,6 +156,7 @@ func newV2Peer(t *testing.T, name string) *v2Peer {
 			}
 		},
 		Dialer: func(rt *v2node.Runtime) links.Dialer {
+			keepTheClockCheckOffTheNetwork(rt.Clock())
 			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() },
 				byDevice: func(d v2node.DeviceID) *v2Queue {
 					if p.net == nil {
@@ -173,6 +176,66 @@ func (p *v2Peer) start() {
 	require.NoError(p.t, p.api.StartNode())
 	p.t.Cleanup(p.api.StopNode)
 
+}
+
+// keepTheClockCheckOffTheNetwork runs the D36 clock check once with a cancelled context:
+// no request leaves the process and no answer is taken, but the clock's 10-minute gate is
+// armed, so a later failed dial (the normal state of these tests, which have no network)
+// does not start a real CDN check. Such a check builds the uTLS HTTP client of
+// clock.NewHTTPClient and an answered HEAD leaves a keep-alive connection in the
+// transport's idle pool; net/http owns its readLoop/writeLoop until IdleConnTimeout, and
+// StopNode does not close idle connections, so goleak saw persistConn goroutines under
+// utls after the test. The tests must not depend on the network in the first place.
+func keepTheClockCheckOffTheNetwork(c v2node.Clock) {
+	cc, ok := c.(cdnChecker)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = cc.MaybeCheckCDN(ctx, true)
+}
+
+// cdnChecker is the part of the node's clock the helper above needs: the D36 gate. The
+// runtime exposes the clock through the narrow node.Clock interface.
+type cdnChecker interface {
+	MaybeCheckCDN(ctx context.Context, allL0Failed bool) (clock.Result, error)
+}
+
+// noNetwork is the clock's HTTP surface in the test below: it must never be reached by a
+// second check.
+type noNetwork struct{ calls *atomic.Int32 }
+
+func (n noNetwork) Do(*http.Request) (*http.Response, error) {
+	n.calls.Add(1)
+	return nil, errors.New("no network in tests")
+}
+
+// TestFacadeTestsKeepTheClockCheckOffTheNetwork: after newV2Peer arms the gate, a failed
+// dial must not start the D36 check. Without the arming the check runs and, with a live
+// network, leaves the utls keep-alive loops that made TestV2Bootstrap flaky (CI-FLAKES5).
+func TestFacadeTestsKeepTheClockCheckOffTheNetwork(t *testing.T) {
+	var calls atomic.Int32
+	c, err := clock.New(clock.Config{
+		Endpoints: []string{"https://a.example/", "https://b.example/", "https://c.example/"},
+		HTTP:      noNetwork{calls: &calls},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepTheClockCheckOffTheNetwork(c)
+	before := calls.Load()
+
+	res, err := c.MaybeCheckCDN(context.Background(), true)
+	if err != nil {
+		t.Fatalf("MaybeCheckCDN: %v", err)
+	}
+	if res.Ran {
+		t.Fatal("the gate is off: a failed dial in a facade test would start a real CDN check")
+	}
+	if got := calls.Load(); got != before {
+		t.Fatalf("a second check reached the HTTP client: %d calls, %d before", got, before)
+	}
 }
 
 // wantNode is the node ID AD7 gives: SHA-256 of the algorithm-tagged v1 identity key.
