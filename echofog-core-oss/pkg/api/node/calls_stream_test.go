@@ -195,6 +195,13 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 
 	require.NoError(t, a.api.StartStream("screen_1", "screen", "2160p60"))
 
+	// the encoder is never left without a bitrate: the stats name the preset from the start, before
+	// any unit is published and before the rate control's first window has closed.
+	atStart, err := a.api.CallStreamStats("screen_1")
+	require.NoError(t, err)
+	require.Positive(t, atStart.SendKbps, "the rate control gives the encoder a bitrate at the start")
+	require.Equal(t, fourK.BitrateKbps, atStart.SendKbps, "the starting bitrate is the preset")
+
 	// the viewer's interface hears width, height, fps and the preset, not just a bitrate
 	require.Eventually(t, func() bool {
 		info, ok := ann.latest("screen_1")
