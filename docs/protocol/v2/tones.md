@@ -79,10 +79,13 @@ required of it.
 
 ## 4. Sending
 
-**Menu.** The composer offers the tones at the send button: the first press opens the list of the
-nine tones (and "ordinary"), the second press chooses one. Two presses in total, no dialog and no
-settings screen. The chosen tone applies to the next message and resets after it is sent. Sending
-with "ordinary" means no `tone` member at all.
+**Menu.** The composer offers the tones next to the send button: a separate button, marked with the
+tone of the next message, sits beside send. The first press on it opens the list of the nine tones
+(and "ordinary"), the second press chooses one. Two presses in total, no dialog and no settings
+screen. A press on send sends with the chosen tone. The chosen tone applies to the next message and
+resets after it is sent — after the message has gone out, so a send that failed keeps it for
+another try. Sending with "ordinary" means no `tone` member at all. Switching to another chat takes
+the chosen tone back: it belongs to the message being written, not to the client.
 
 **Quick input.** Two prefixes in the text itself:
 
@@ -144,8 +147,9 @@ tone. The static look of §2 stays: size, weight, colour, italics, glow and spac
 tones apart. The same rule as for drawings: either setting disables the animation, never the text
 or the static look. A tone never has an animation that a person must press to stop.
 
-Tone animation MUST NOT move other messages: it uses transform and opacity of the message's own
-text, not layout, height or scroll position.
+Tone animation MUST NOT move other messages: it uses transform, opacity and text-shadow of the
+message's own text, not layout, height or scroll position. A tone may paint a drop or a glow in the
+letters themselves; the block of text stays where it is.
 
 ## 9. Example
 
