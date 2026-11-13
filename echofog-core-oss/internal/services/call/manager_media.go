@@ -277,7 +277,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 	}
 	d := room.Dispatcher
 	_, own := room.localStreams[streamID]
-	kbps := int(room.sendRate.kbps)
+	kbps, _ := m.sendRateLocked(room)
 	m.mu.RUnlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
@@ -294,7 +294,14 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 func (m *CallManager) SendRate() (kbps, presetKbps int) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	room := m.activeRoom
+	return m.sendRateLocked(m.activeRoom)
+}
+
+// sendRateLocked is the rate control's rate for the node's streams now, and what their presets ask
+// for. The control only takes a step once per its window, and its first step is the preset; until
+// then the encoder sends at the preset it started with, so that, not a zero it never had, is the
+// rate to report. m.mu must be held.
+func (m *CallManager) sendRateLocked(room *ActiveRoomState) (kbps, presetKbps int) {
 	if room == nil || len(room.localStreams) == 0 {
 		return 0, 0
 	}
@@ -303,7 +310,7 @@ func (m *CallManager) SendRate() (kbps, presetKbps int) {
 	}
 	kbps = int(room.sendRate.kbps)
 	if kbps == 0 {
-		kbps = presetKbps // no rate yet: the preset
+		kbps = presetKbps
 	}
 	return kbps, presetKbps
 }
