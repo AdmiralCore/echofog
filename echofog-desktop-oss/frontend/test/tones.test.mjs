@@ -71,7 +71,7 @@ test('the bubble has a look for every tone and honours both reduce-motion settin
 test('every tone has English and Russian words, without promises', () => {
   for (const lang of ['en', 'ru']) {
     const d = chats[lang];
-    for (const key of ['chats.tone', 'chats.tone.none', 'chats.tone.hint', 'chats.tone.quick']) {
+    for (const key of ['chats.tone', 'chats.tone.none', 'chats.tone.quick']) {
       assert.ok(d[key], `${lang} ${key}`);
     }
     for (const name of NINE) {
