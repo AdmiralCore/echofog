@@ -67,9 +67,17 @@ type gcall struct {
 
 // callBook is what this node knows of the calls of its groups.
 type callBook struct {
-	mu   sync.Mutex
-	m    map[string]*gcall
-	last map[string]time.Time // hex node ID -> when it last started a call here
+	mu    sync.Mutex
+	m     map[string]*gcall
+	last  map[string]time.Time // hex node ID -> when it last started a call here
+	ended map[string]endedCall // a kept "this call is over" for the announcements still on their way
+}
+
+// endedCall remembers a call of a room or a group that was closed, so a keep-alive that crossed the
+// end on the wire does not put it back. A new call has a new id and is not held back.
+type endedCall struct {
+	id string
+	at time.Time
 }
 
 const maxCallSenders = 4096
@@ -195,6 +203,28 @@ func (b *callBook) live(key string, now time.Time) *gcall {
 		return nil
 	}
 	return g
+}
+
+// markEnded remembers that the call in key is over: an announcement of the same id still crossing
+// the wire is silence. Call with mu held.
+func (b *callBook) markEnded(key, id string, now time.Time) {
+	if b.ended == nil || len(b.ended) >= maxGroupCalls {
+		b.ended = map[string]endedCall{}
+	}
+	b.ended[key] = endedCall{id: id, at: now}
+}
+
+// justEnded says whether id is a call of key that was closed lately. Call with mu held.
+func (b *callBook) justEnded(key, id string, now time.Time) bool {
+	e, ok := b.ended[key]
+	if !ok {
+		return false
+	}
+	if now.Sub(e.at) > callAliveFor {
+		delete(b.ended, key)
+		return false
+	}
+	return e.id == id
 }
 
 func (b *callBook) put(key string, g *gcall, now time.Time) bool {
@@ -328,6 +358,7 @@ func (a *App) EndGroupCall(ctx context.Context, group, room, callID string) erro
 	}
 	id := g.CallID
 	delete(a.gc.m, key)
+	a.gc.markEnded(key, id, a.nowT())
 	a.gc.mu.Unlock()
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "end", G: group, R: room, C: id})
 	return nil
@@ -355,6 +386,7 @@ func (a *App) LeaveRoomCall(ctx context.Context, group, room, callID string) err
 func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Lock()
 	a.gc.m = nil
+	a.gc.ended = nil
 	a.gc.mu.Unlock()
 }
 
@@ -426,6 +458,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		}
 		fresh := g == nil || g.CallID != w.C
 		if fresh {
+			if a.gc.justEnded(key, w.C, now) {
+				a.gc.mu.Unlock()
+				return true // an announcement that crossed the end of this call on the wire
+			}
 			// a call that is going on changes hands only with who owns it; a new one is spaced out and capped
 			if g != nil && !a.ownsCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) || !a.gc.admit(a, w.G, key, fromHex, now) {
 				a.gc.mu.Unlock()
@@ -454,6 +490,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	case "end":
 		if g != nil && g.CallID == w.C && a.mayEndCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) {
 			delete(a.gc.m, key)
+			a.gc.markEnded(key, w.C, now)
 			delete(a.gc.last, g.From) // who started it may start the next one at once
 			delete(a.gc.last, fromHex)
 			ev = &GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R}
