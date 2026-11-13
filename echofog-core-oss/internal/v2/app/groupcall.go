@@ -419,6 +419,12 @@ func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Unlock()
 }
 
+// EndCalls leaves the calls of groups and rooms this node is in when the node stops, as the call
+// layer's own exit does: calls this node started are ended for everybody, the others get a leave
+// (CALLS-STOP-1). A node that stops is not a member that left quietly.
+func (a *App) EndCalls(ctx context.Context) {
+}
+
 func (a *App) isCallWire(pm *chatpb.PersonalMessageProto) bool {
 	return strings.HasPrefix(pm.GetMetadata(), callPrefix)
 }

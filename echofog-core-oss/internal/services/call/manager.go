@@ -248,6 +248,9 @@ type CallManager struct {
 	encoders map[string]LocalEncoder
 
 	keyframesServed atomic.Uint64
+	// roomLoops counts the room loops still running: a manager outside a call has none. The node
+	// checks it when it stops, so that a room does not outlive the node it was joined on.
+	roomLoops atomic.Int64
 
 	// UI / Application Callbacks
 	OnActiveSpeaker      func(speaker types.PeerID, speaking bool, db float32)
@@ -331,7 +334,10 @@ func (m *CallManager) SetPlainSignals(on bool) {
 // Name identifies this service (it implements the node's service interface).
 func (m *CallManager) Name() string { return "CallManager" }
 
-// Start is a no-op: the manager does its work only once a call is joined.
+// RoomsAlive reports how many room loops run: zero outside a call and after the node stopped.
+func (m *CallManager) RoomsAlive() int { return int(m.roomLoops.Load()) }
+
+// Start is a no-op for the room protocol: the manager does its work only once a call is joined.
 func (m *CallManager) Start(ctx context.Context) error { return nil }
 
 // Stop leaves the current room, if any, when the node shuts down.

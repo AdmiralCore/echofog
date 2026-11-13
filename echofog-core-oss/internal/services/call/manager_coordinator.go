@@ -538,6 +538,7 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 // Periodic work
 
 func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
+	defer m.roomLoops.Add(-1)
 	t := time.NewTicker(tickInterval)
 	defer t.Stop()
 	for {

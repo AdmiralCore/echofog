@@ -123,6 +123,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	m.emit("call:session_started", map[string]any{"call_id": callID, "coordinator": coordinator.String(), "is_coordinator": room.IsCoordinator})
 	m.unlockAndFlush()
 
+	m.roomLoops.Add(1)
 	go m.runLoop(ctx, room)
 	return nil
 }
