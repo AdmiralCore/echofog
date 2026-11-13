@@ -2,6 +2,7 @@ package node
 
 import (
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -439,6 +440,46 @@ func TestV2StreamMethodsAreLive(t *testing.T) {
 	require.NoError(t, b.api.LeaveCall())
 }
 
+// The capture budget is the largest RTP packet that travels to the first relay as one datagram:
+// that is what the app's own screen capture uses as its MTU. A v2 session carries 1232 bytes, so
+// the budget must be the v2 one, smaller than the v1 figure the media layer was written for: a
+// v1-sized unit is split into two datagrams.
+func TestV2CaptureBudgetFitsTheV2Datagram(t *testing.T) {
+	a, b := newV2Pair(t)
+	befriend(t, a, b)
+	secret := call.NewInviteSecret()
+	_, err := a.api.JoinCall(secret, "")
+	require.NoError(t, err)
+	_, err = b.api.JoinCall(secret, peerIDOf(t, a).String())
+	require.NoError(t, err)
+	eventually(t, "each side sees the other", func() bool {
+		return rosterHas(a.api.GetCallRoster(), peerIDOf(t, b).String()) &&
+			rosterHas(b.api.GetCallRoster(), peerIDOf(t, a).String())
+	})
+	require.NoError(t, a.api.StartStream("screen_1", "screen", "2160p60"))
+	sink := watch(t, a, b, "screen_1")
+
+	budget := a.api.CaptureRTPBudget("screen_1")
+	require.Less(t, budget, media.VideoUnitBudget(len("screen_1")),
+		"the v2 budget leaves the difference between the v1 QUIC datagram and the v2 one free")
+
+	delivered := sink.count()
+	const units = 20
+	for i := 0; i < units; i++ {
+		a.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), budget))
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Eventually(t, func() bool { return sink.count()-delivered >= units*4/5 }, 20*time.Second, 20*time.Millisecond,
+		"the viewer got %d of %d units", sink.count()-delivered, units)
+	for _, p := range sink.units()[delivered:] {
+		require.Len(t, p, budget, "a capture unit of the budget arrives whole")
+	}
+
+	require.NoError(t, a.api.StopScreenShare("screen_1"))
+	require.NoError(t, a.api.LeaveCall())
+	require.NoError(t, b.api.LeaveCall())
+}
+
 // A narrow link on the v2 path: the viewer reports its loss over the live sessions, and the
 // broadcaster's rate control cuts the encoder's bitrate. The media format is v1's inside the
 // sealed sessions, so the measured behaviour of the call layer is the one T9.5 saw; what this test
@@ -531,10 +572,12 @@ func TestV2ScreenShareSoak(t *testing.T) {
 	start := time.Now()
 	var sent uint64
 	var lastLog time.Time
+	var baseHeap uint64
+	var baseGoroutines int
 	for time.Now().Before(deadline) {
 		// 4K60 of the call layer: about 3500 datagrams a second
 		for i := 0; i < 35; i++ {
-			a.api.PublishCaptureRTP("screen", screenFrame(int(sent), budget))
+			a.api.PublishCaptureRTP("screen", screenFrame(nextStreamSeq(), budget))
 			sent++
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -544,10 +587,28 @@ func TestV2ScreenShareSoak(t *testing.T) {
 			require.NoError(t, err)
 			got, err := b.api.CallStreamStats("screen_1")
 			require.NoError(t, err)
-			t.Logf("soak %s: sent %d, video fragments %d, dropped %d, failed %d; viewer delivered %d, lost %d, recovered %d",
+			if baseHeap == 0 {
+				// the first half-minute fills the buffers and the first maps: measure after it
+				runtime.GC()
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				baseHeap, baseGoroutines = m.HeapAlloc, runtime.NumGoroutine()
+			}
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			t.Logf("soak %s: sent %d, video fragments %d, dropped %d, failed %d; viewer delivered %d, lost %d, recovered %d; heap %d MiB, goroutines %d",
 				time.Since(start).Round(time.Second), st.UnitsSent, st.VideoSent, st.VideoDropped, st.VideoFailed,
-				got.Delivered, got.Lost, got.Recovered)
+				got.Delivered, got.Lost, got.Recovered, m.HeapAlloc>>20, runtime.NumGoroutine())
 		}
+	}
+	runtime.GC()
+	var end runtime.MemStats
+	runtime.ReadMemStats(&end)
+	if baseHeap > 0 {
+		t.Logf("soak %s: heap %d MiB -> %d MiB, goroutines %d -> %d",
+			d, baseHeap>>20, end.HeapAlloc>>20, baseGoroutines, runtime.NumGoroutine())
+		require.Less(t, end.HeapAlloc, baseHeap+(64<<20), "the heap grew by more than 64 MiB over the soak")
+		require.LessOrEqual(t, runtime.NumGoroutine(), baseGoroutines+8, "goroutines grew over the soak")
 	}
 	require.Greater(t, sink.count(), 0, "the viewer played something during the soak")
 	require.NoError(t, a.api.StopScreenShare("screen_1"))
