@@ -186,6 +186,144 @@ func TestVoiceRoomCallNeverRingsAndHasItsOwnState(t *testing.T) {
 	}
 }
 
+func TestVoiceRoomCallEndsWhenTheLastMemberIsNotWhoStartedIt(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatalf("StartRoomCall: %v", err)
+	}
+	// all three are in the room; alice started it, bob and carol only joined
+	for _, n := range []*gNode{bob, carol} {
+		if err := n.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.drain()
+	// carol leaves, then alice; bob is the last one and closes the room
+	if err := carol.app.LeaveRoomCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.app.LeaveRoomCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.EndGroupCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatalf("the last one out ends the room: %v", err)
+	}
+	w.drain()
+	for name, n := range map[string]*gNode{"alice": alice, "bob": bob, "carol": carol} {
+		if rc, ok := n.app.ActiveGroupCall(id, "room"); ok {
+			t.Fatalf("%s still has the closed room: %+v", name, rc)
+		}
+	}
+}
+
+// After the end of a room's call, an "alive" that was on its way still arrives: it must not put the
+// closed call back into the channel list (the last ones out saw it closed).
+func TestAClosedRoomIsNotResurrectedByALateAlive(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.EndGroupCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	// bob's keep-alive crossed the end on the wire
+	sendCallWire(t, w, bob, alice, callJSON("alive", id, "room", c.CallID, peerOf(bob)))
+	w.drain()
+	if rc, ok := alice.app.ActiveGroupCall(id, "room"); ok {
+		t.Fatalf("a closed room came back: %+v", rc)
+	}
+}
+
+// The UI repeats a keep-alive every 45 s. One that its timer released just after the last member
+// closed the room must not put the closed room back into this node's own book: the others keep the
+// tombstone and ignore it, but the one that closed it would show a room with itself alone in it for
+// as long as the tombstone lasts.
+func TestAClosedRoomIsNotResurrectedByALateLocalKeep(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.EndGroupCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	// the keep that was in flight when the room closed
+	if err := alice.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+		t.Fatalf("a late keep: %v", err)
+	}
+	w.drain()
+	if rc, ok := alice.app.ActiveGroupCall(id, "room"); ok {
+		t.Fatalf("a closed room came back on the one who closed it: %+v", rc)
+	}
+	if _, ok := bob.app.ActiveGroupCall(id, "room"); ok {
+		t.Fatal("a closed room came back on another member")
+	}
+}
+
+// A member that missed the start learns the call from a keep-alive of one who saw it. The record
+// must name the starter, not whoever happened to keep the call alive: otherwise the starter's "end"
+// is refused here and the call stays in the list.
+func TestAMemberWhoMissedTheStartNamesTheStarterAndLetsThemEnd(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	c, err := alice.app.StartGroupCall(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	// carol was away for the start and has forgotten every call of the group
+	carol.app.ForgetGroupCalls()
+	if err := bob.app.KeepGroupCallAlive(ctx, id, "", c.CallID, c.Coordinator); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	got, ok := carol.app.ActiveGroupCall(id, "")
+	if !ok || got.CallID != c.CallID {
+		t.Fatalf("a call heard of only from a keep-alive: %+v %v", got, ok)
+	}
+	if got.From != alice.nodeHex() {
+		t.Fatalf("the call is named after %s, not its starter %s", got.From, alice.nodeHex())
+	}
+	// the starter ends it: a member that missed the start must take that
+	if err := alice.app.EndGroupCall(ctx, id, "", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if rc, ok := carol.app.ActiveGroupCall(id, ""); ok {
+		t.Fatalf("the starter could not end the call at a member who missed the start: %+v", rc)
+	}
+}
+
 func TestGroupCallRefusals(t *testing.T) {
 	w, ns, id := team(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]

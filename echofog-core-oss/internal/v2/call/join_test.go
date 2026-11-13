@@ -248,6 +248,32 @@ func TestJoinGuardFullTableRefusesInsteadOfForgetting(t *testing.T) {
 	}
 }
 
+// A room is not held hostage by sixteen nodes that each pin as many salts as the table takes per
+// device: a newcomer still joins, while the pair of a member admitted before the flood stays a
+// replay (part 1 acceptance, finding 1).
+func TestJoinGuardSixteenFloodingDevicesLeaveRoomForANewcomer(t *testing.T) {
+	c := newGuardClock()
+	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
+	now := c.Now().UnixMilli()
+	victim := [32]byte{1}
+	vj := saltJoin(t, 0)
+	if err := g.Admit(context.Background(), "room", victim, vj, now); err != nil {
+		t.Fatalf("the first member: %v", err)
+	}
+	for dev := 0; dev < 16; dev++ {
+		device := [32]byte{byte(10 + dev)}
+		for i := 1; i <= 256; i++ { // every JOIN attempt of a member that is not admitted yet
+			_ = g.Admit(context.Background(), "room", device, saltJoin(t, i), now)
+		}
+	}
+	if err := g.Admit(context.Background(), "room", [32]byte{99}, saltJoin(t, 4242), now); err != nil {
+		t.Fatalf("sixteen nodes lock a newcomer out: %v", err)
+	}
+	if err := g.Admit(context.Background(), "room", victim, vj, now); !errors.Is(err, ErrJoinRefused) {
+		t.Fatalf("the replay of a pair admitted before the flood: %v, want ErrJoinRefused", err)
+	}
+}
+
 func TestJoinGuardPerDeviceLimit(t *testing.T) {
 	c := newGuardClock()
 	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter, MaxSaltsPerDevice: 3})
@@ -267,9 +293,10 @@ func TestJoinGuardPerDeviceLimit(t *testing.T) {
 }
 
 // A member that is not admitted retries its join every second; each attempt carries a new salt,
-// and a pair is remembered for two windows (120 s). The default per-device bound must hold that
-// whole run, or a member locked out for a minute would stay out for another one.
-func TestJoinGuardHoldsEveryRejoinAttemptOfTwoWindows(t *testing.T) {
+// and a pair is remembered for one window (Window = 60 s). The default per-device bound must hold
+// a run twice that long: the pairs of the first window expire while the second one passes, so a
+// member that keeps trying for two minutes is not pushed out by its own retries.
+func TestJoinGuardHoldsEveryRejoinAttemptAcrossAWindow(t *testing.T) {
 	c := newGuardClock()
 	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
 	dev := [32]byte{5}

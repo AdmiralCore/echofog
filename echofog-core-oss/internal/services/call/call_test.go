@@ -1182,6 +1182,7 @@ func TestARejoinInTheSameRoomCarriesAFreshJoinSalt(t *testing.T) {
 
 	cm.mu.Lock()
 	room := cm.activeRoom
+	cm.sendJoinLocked(room, cm.now()) // a member enters by sending a JOIN; the salt is born here
 	first := cm.joinPayloadLocked(room)
 	cm.mu.Unlock()
 	require.Len(t, first.JoinSalt, media.JoinSalt3Len, "a join carries a 16-byte salt")

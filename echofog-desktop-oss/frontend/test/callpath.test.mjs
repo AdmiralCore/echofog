@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { leadOf, pathKind, titleOf } from '../src/lib/callpath.js';
+import { badgeOf, leadOf, pathKind, titleOf } from '../src/lib/callpath.js';
 
 const panel = readFileSync(new URL('../src/lib/components/call/CallPathPanel.svelte', import.meta.url), 'utf8');
 
@@ -23,6 +23,16 @@ test('a direct path stays direct', () => {
   assert.equal(pathKind(direct), 'direct');
   assert.equal(leadOf(direct).key, 'callpath.lead.direct');
   assert.equal(titleOf(direct).key, 'callpath.titleDirect');
+});
+
+// A group where one member is reached directly and another has no path yet is not a direct call:
+// the badge and the panel say that a part of the path is unknown (V2-CALLS-1, part 2).
+test('a mixed group is not called direct', () => {
+  const mixed = path(0, ['direct', 'none']);
+  assert.equal(pathKind(mixed), 'mixed');
+  assert.equal(leadOf(mixed).key, 'callpath.lead.mixed');
+  assert.equal(titleOf(mixed).key, 'callpath.titleMixed');
+  assert.equal(badgeOf(mixed), null, 'no badge claims the whole call is direct');
 });
 
 test('a path with a relay stays a relay path', () => {

@@ -76,12 +76,24 @@ var _ carrier.Listener = (*v2Queue)(nil)
 type v2MemDialer struct {
 	rt   *v2node.Runtime
 	peer func() *v2Queue
+	// byDevice routes by the device being dialled; a network of three or more stacks uses it.
+	byDevice func(v2node.DeviceID) *v2Queue
 }
 
 func (d v2MemDialer) Session(ctx context.Context, p v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
+	var q *v2Queue
+	if d.byDevice != nil {
+		q = d.byDevice(p)
+	}
+	if q == nil && d.peer != nil {
+		q = d.peer()
+	}
 	pair := memcarrier.NewQUIC()
+	if q == nil {
+		return v2node.Peer{}, nil, errors.New("no in-memory peer for the device")
+	}
 	select {
-	case d.peer().ch <- pair.Server:
+	case q.ch <- pair.Server:
 	case <-ctx.Done():
 		return v2node.Peer{}, nil, ctx.Err()
 	}
@@ -98,12 +110,23 @@ type v2Peer struct {
 	mu       sync.Mutex
 	q        *v2Queue
 	other    *v2Peer
+	// net and all are set when three or more stacks share one process: the dialer then routes by
+	// device, and the test directory resolves every node of the net.
+	net *v2Net
+	all []*v2Peer
 }
 
 func (p *v2Peer) queue() *v2Queue {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.q
+}
+
+func (p *v2Peer) dirPeers() []*v2Peer {
+	if len(p.all) > 0 {
+		return p.all
+	}
+	return []*v2Peer{p, p.other}
 }
 
 func newV2Peer(t *testing.T, name string) *v2Peer {
@@ -131,7 +154,13 @@ func newV2Peer(t *testing.T, name string) *v2Peer {
 			}
 		},
 		Dialer: func(rt *v2node.Runtime) links.Dialer {
-			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() }}
+			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() },
+				byDevice: func(d v2node.DeviceID) *v2Queue {
+					if p.net == nil {
+						return nil
+					}
+					return p.net.queueOf(d)
+				}}
 		},
 		ChatDir:        v2TestDir{p: p},
 		AccessListener: func(int, []v2node.AccessMaskKey) (carrier.Listener, error) { return newV2Queue(), nil },
@@ -161,7 +190,10 @@ func (p *v2Peer) wantNode() string {
 type v2TestDir struct{ p *v2Peer }
 
 func (d v2TestDir) Resolve(_ context.Context, nd [32]byte) (*dht.Resolved, error) {
-	for _, q := range []*v2Peer{d.p, d.p.other} {
+	for _, q := range d.p.dirPeers() {
+		if q == nil {
+			continue
+		}
 		if q.wantNode() != hex.EncodeToString(nd[:]) {
 			continue
 		}

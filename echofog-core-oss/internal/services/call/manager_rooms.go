@@ -42,7 +42,6 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		Coordinator:    coordinator,
 		IsCoordinator:  coordinator == m.selfID,
 		RoomKey:        append([]byte(nil), roomKey...),
-		JoinSalt:       make([]byte, media.JoinSalt3Len),
 		StreamEngine:   engine,
 		LastCoordPulse: now,
 		LastTreePulse:  now,
@@ -75,11 +74,6 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	}
 	if coordinator == m.selfID {
 		room.coordSince = now
-	}
-	if _, err := rand.Read(room.JoinSalt); err != nil {
-		cancel()
-		m.mu.Unlock()
-		return err
 	}
 	if kx, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
 		room.kxPriv = kx // without one this node keeps the room key, as an older one does
@@ -188,9 +182,16 @@ func (m *CallManager) LeaveRoom() error {
 // ---------------------------------------------------------------------------------------------
 // Coordinator role
 
-func (m *CallManager) admitLocked(room *ActiveRoomState, peer types.PeerID, profile tree.PeerNodeProfile, now time.Time) {
+func (m *CallManager) admitLocked(room *ActiveRoomState, peer types.PeerID, profile tree.PeerNodeProfile, joinSalt []byte, now time.Time) {
 	profile.PeerID = peer
 	profile.Backdrop = tree.CleanBackdrop(profile.Backdrop)
+	// The manifest echoes the salt of the admitted join, so the member's heartbeats carry a salt
+	// the call/2 bridge knows (a lost JOIN rotates the salt without admitting it).
+	if len(joinSalt) == media.JoinSalt3Len {
+		profile.JoinSalt = append([]byte(nil), joinSalt...)
+	} else {
+		profile.JoinSalt = nil
+	}
 	prev, known := room.ConnectedPeers[peer]
 	if known && prev.Backdrop != profile.Backdrop {
 		room.backdropsChanged = true

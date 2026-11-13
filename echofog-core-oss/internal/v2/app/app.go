@@ -22,6 +22,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 var (
@@ -119,6 +120,10 @@ type Config struct {
 	States StateSource
 	// Self is this node's account node ID, to refuse a link to oneself.
 	Self [32]byte
+	// CallPeer is this node's device ID in the call layer: a v2 call names its media coordinator by
+	// it, while an announcement names the account (Self) that owns the call. Zero: the account peer
+	// ID, which is what a v1 call names.
+	CallPeer types.PeerID
 	// Files holds the files this node sends (*files.Server); nil turns sending off.
 	Files FileHolder
 	// FileNet fetches a file from its sender (FetchOver builds the usual one); nil turns receiving off.

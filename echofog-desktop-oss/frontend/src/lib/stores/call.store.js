@@ -222,11 +222,38 @@ let joinCoordinator = '';
 let aliveTimer = null;
 let announcedCall = '';
 
+// A keep-alive released by its timer just after the last member closed the room must not announce
+// the closed call again: the node keeps a tombstone for the same 150 s, and the store keeps its own
+// or the one who closed the room shows it in the live row with only itself in it.
+const ROOM_CLOSED_MS = 150_000;
+const roomsClosed = new Map(); // chatId + callId -> when it was closed
+
+function roomKey(chatId, callId) {
+    return chatId + '\u0000' + callId;
+}
+
+function roomJustClosed(chatId, callId) {
+    const at = roomsClosed.get(roomKey(chatId, callId));
+    if (!at) return false;
+    if (Date.now() - at >= ROOM_CLOSED_MS) {
+        roomsClosed.delete(roomKey(chatId, callId));
+        return false;
+    }
+    return true;
+}
+
+function markRoomClosed(chatId, callId) {
+    if (!chatId || !callId) return;
+    roomsClosed.set(roomKey(chatId, callId), Date.now());
+    if (roomsClosed.size > 32) roomsClosed.delete(roomsClosed.keys().next().value); // bounded
+}
+
 function announceGroupCall() {
     const st = get(callState);
     const chat = get(peerInfo).chatId || '';
     const coordinator = st.coordinator || joinCoordinator;
     if (!chat.startsWith('g:') || !st.callId || !coordinator || !(st.inCall || st.connecting)) return;
+    if (roomJustClosed(chat, st.callId)) return;
     const room = get(peerInfo).room || '';
     const keep = room ? App.KeepRoomCallAlive(chat.slice(2), room, st.callId, coordinator) : App.KeepGroupCallAlive(chat.slice(2), st.callId, coordinator);
     keep.catch(() => { /* offline: the next tick retries */ });
@@ -323,6 +350,8 @@ export async function endCall() {
     }
     if (chat.startsWith('g:') && st.callId && (st.inCall || st.connecting) && st.members.length <= 1) {
         const room = get(peerInfo).room || '';
+        // a timer that is already out must not announce the call after it is closed (the node knows it too)
+        markRoomClosed(chat, st.callId);
         try {
             if (room) await App.EndRoomCall(chat.slice(2), room, st.callId);
             else await EndGroupCall(chat.slice(2), st.callId);

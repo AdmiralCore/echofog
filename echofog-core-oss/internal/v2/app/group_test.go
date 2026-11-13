@@ -22,6 +22,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -160,7 +161,8 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		}
 		g.eng = eng
 		cfg := app.Config{
-			Runtime: rg.rt, Links: rg.ln, Store: rg.kv, Clock: w.clk, Self: g.node, Mode: app.ModePublic, Version: "0.3.0",
+			Runtime: rg.rt, Links: rg.ln, Store: rg.kv, Clock: w.clk, Self: g.node, CallPeer: types.PeerPubKeyToID(types.PeerPublicKey(g.pub)),
+			Mode: app.ModePublic, Version: "0.3.0",
 			Convs: eng, Groups: book, Chat: port,
 			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: t.TempDir(),
 			Prefs: convsync.NewPrefs(newKV()),
