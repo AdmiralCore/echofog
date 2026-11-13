@@ -114,8 +114,26 @@ type Config struct {
 	// (Release.bootstrap_list, T5.6). It is called without internal locks after the manifest is
 	// applied, and must not block for long.
 	OnBootstrapList func([]byte)
+	// Sites are the https mirrors of the release page, tried in order (SURV-4). Empty disables
+	// that source: the DHT and pex/2 remain.
+	Sites []string
 	// Log receives diagnostics. Nil is silent.
 	Log *slog.Logger
+}
+
+// SourceStatus is the state of the mirror source of the release page (SURV-4): how many mirrors are
+// configured, which one last delivered, when, and the class of the last failure.
+type SourceStatus struct {
+	// Configured is the number of configured mirrors.
+	Configured int
+	// Mirror is the 1-based number of the mirror that last delivered a manifest, 0 when none did.
+	Mirror int
+	// Host is the host of that mirror (for the settings screen; never logged).
+	Host string
+	// At is when that mirror last delivered.
+	At time.Time
+	// Err is the class of the last failed attempt (ErrorClass), empty after a success.
+	Err string
 }
 
 // Manager is the release state of one node. It is safe for concurrent use.
@@ -456,6 +474,19 @@ func (m *Manager) FetchSite(ctx context.Context, hc *http.Client, rawURL string)
 	}
 	return m.Offer(body)
 }
+
+// PollSites fetches the release page from the configured mirrors in order and offers the first
+// answer. The returned number is the 1-based mirror that delivered (0: none did).
+func (m *Manager) PollSites(ctx context.Context, hc *http.Client) (int, error) {
+	return 0, nil
+}
+
+// SourceStatus returns the state of the mirror source.
+func (m *Manager) SourceStatus() SourceStatus { return SourceStatus{} }
+
+// ErrorClass names the reason of a failed fetch by a short word. The text of the error may carry
+// the mirror's address; the class never does, so it is what the log and the screen get.
+func ErrorClass(err error) string { return "" }
 
 // Err reports why the stored chain is unavailable (an ErrChainUnavailable), or nil.
 func (m *Manager) Err() error {

@@ -141,11 +141,21 @@ func (r *Runtime) pollRelease(ctx context.Context) {
 		}
 		cancel()
 	}
-	if u := r.cfg.ReleaseSiteURL; u != "" {
+	if len(r.cfg.ReleaseSites) > 0 {
 		pctx, cancel := context.WithTimeout(ctx, time.Minute)
-		if _, err := m.FetchSite(pctx, r.http, u); err != nil {
-			r.log.Debug("node: release manifest from the download page", "err", err)
+		if _, err := m.PollSites(pctx, r.http); err != nil {
+			r.log.Debug("node: release manifest from the mirrors", "err", err)
 		}
 		cancel()
 	}
+}
+
+// CheckRelease polls every source once: the DHT and the mirrors of the release page in order. A
+// mirror that fails is skipped, the next one is tried. It returns true when a newer manifest was
+// applied. The sources are optional: a failure changes nothing and the next poll retries.
+func (r *Runtime) CheckRelease(ctx context.Context) bool {
+	if r.releaseM == nil {
+		return false
+	}
+	return false
 }

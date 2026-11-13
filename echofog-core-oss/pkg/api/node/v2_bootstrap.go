@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -22,8 +23,10 @@ import (
 const v2BootstrapUpdate = "bootstrap-update.bin"
 
 // openV2Bootstrap builds the entry-list manager of the profile: the signed list of the build, the
-// applied update and the user's entries from node.json and its T5.5 file.
-func openV2Bootstrap(dir string, set bootstrapSetting, kv store.KV, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
+// applied update and the user's entries from node.json and its T5.5 file. keys is the release key
+// set of the profile (settings, else the build's): the list is checked against the same trust root
+// as the manifest that carries it.
+func openV2Bootstrap(dir string, set bootstrapSetting, keys []keys.AKey, kv store.KV, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
 	custom := append([]string(nil), set.Entries...)
 	if set.Path != "" {
 		path := set.Path
@@ -45,7 +48,7 @@ func openV2Bootstrap(dir string, set bootstrapSetting, kv store.KV, now func() t
 		}
 	}
 	return bootstrap.OpenManager(bootstrap.ManagerConfig{
-		Builtin: bootstrap.BuiltinRaw(), Keys: bootstrap.ReleaseKeys, Custom: custom, KV: kv,
+		Builtin: bootstrap.BuiltinRaw(), Keys: keys, Custom: custom, KV: kv,
 		Now: now, Log: log,
 		SaveCustom: func(lines []string) error { return saveV2Bootstrap(dir, lines) },
 	})
