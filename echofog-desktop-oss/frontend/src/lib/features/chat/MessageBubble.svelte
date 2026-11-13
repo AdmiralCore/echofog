@@ -11,7 +11,7 @@
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
-  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, comboOf, markBurstSeen } from '../../stores/feed.js';
+  import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone, toneClass } from '../../tones.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
@@ -50,12 +50,15 @@
 
   // a combo (docs/protocol/v2/combos.md): five people with one reaction inside a minute. The
   // key is deterministic, so the device shows each burst once; the static variant stays under
-  // either reduce-motion setting.
+  // either reduce-motion setting. Only a burst that forms while the message is on screen plays:
+  // the combo the loaded history already carries when the bubble appears is the past, so opening
+  // a long chat neither bursts a storm nor marks unseen bursts as shown.
   let burst = null;
   let burstTimer = null;
+  const pastKey = pastBurstKey(m);
   $: if (m.deleted) hideCombo(); else showCombo(m);
   function showCombo(msg) {
-    const b = comboOf(msg);
+    const b = liveBurst(msg, pastKey);
     if (!b || !markBurstSeen(b.key)) return;
     burst = b;
     if (burstTimer) clearTimeout(burstTimer);

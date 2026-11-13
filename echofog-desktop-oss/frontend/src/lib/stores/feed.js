@@ -215,12 +215,14 @@ export function comboBursts(messages) {
 
 /** The burst key a message already carried when its bubble appeared, or null. */
 export function pastBurstKey(m) {
-  return null;
+  const b = comboOf(m);
+  return b ? b.key : null;
 }
 
 /** The burst that has just formed in front of the reader, or null. */
 export function liveBurst(m, pastKey) {
-  return comboOf(m);
+  const b = comboOf(m);
+  return b && b.key !== pastKey ? b : null;
 }
 
 // The keys this device has already shown. A view preference only: it is never sent and never signed.
