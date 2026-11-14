@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import { callState } from '../../services/call.service.js';
+    import { callThrows } from '../../stores/call.store.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
     import { backdropOf } from '../../stores/backdrops.js';
     import Avatar from '../ui/Avatar.svelte';
@@ -30,6 +31,8 @@
     $: localMuted = !!$callState.localMuted[peer];
     $: name = $peerName(peer);
     $: isCoordinator = peer === $callState.coordinator;
+    // the avatar reacts to a projectile that lands on it; the throw layer draws the flight
+    $: hit = $callThrows.length > 0 && $callThrows[$callThrows.length - 1].target === peer;
 
     function openMenu(e) {
         const r = e.currentTarget.getBoundingClientRect();
@@ -42,6 +45,8 @@
     class="vframe speak-ring tile"
     class:speaking
     class:strip
+    class:hit
+    data-peer={peer}
     style="background:var(--tile)"
     title={strip ? name : undefined}
     bind:clientHeight={boxH}
@@ -90,4 +95,15 @@
 <style>
     .host { font-size: 10px; font-weight: var(--fw-bold); text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 255, 255, 0.6); }
     .strip { border-radius: var(--r-md); }
+    /* an avatar that was hit by a throw: a short shake, no colour change */
+    .tile.hit { animation: tile-hit 0.5s ease-in-out; }
+    @keyframes tile-hit {
+        0%, 100% { transform: translateX(0) rotate(0); }
+        20% { transform: translateX(-5px) rotate(-1.2deg); }
+        45% { transform: translateX(5px) rotate(1.2deg); }
+        70% { transform: translateX(-3px) rotate(-0.6deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .tile.hit { animation: none; }
+    }
 </style>

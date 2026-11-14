@@ -14,6 +14,11 @@ export const callDuration = writable(0);
 /** Whether the full call stage is shown in the chat (vs. only the mini player). */
 export const stageExpanded = writable(true);
 
+/** Throws at the speaker in a voice room (MSG-FUN-7): recent projectiles and whether the room allows them. */
+export const callThrows = writable([]);
+export const throwsAllowed = writable(true);
+const THROW_MS = 1300;
+
 export const isCallActive = derived(callState, ($s) => $s.inCall || $s.connecting);
 /** Why the last call ended on its own (the other side hung up, nobody answered): a short note. */
 export const callEnded = writable('');
@@ -202,8 +207,79 @@ export function initCallEvents() {
             startRingtone();
             ringUntilAnswered(ev.callId);
         });
+        // a throw at the speaker in a voice room, and the room's setting of throws (MSG-FUN-7)
+        EventsOn('group:event', (ev) => {
+            if (!ev) return;
+            if (ev.kind === 'callthrow') onCallThrow(ev);
+            else if (ev.kind === 'callcfg') onCallConfig(ev);
+        });
     } catch (err) {
         console.warn('Call events unavailable:', err);
+    }
+}
+
+/** group/room of a call event is the one shown on this screen */
+function inThisRoom(ev) {
+    const info = get(peerInfo);
+    return (info.chatId || '').startsWith('g:') && ev.groupId === info.chatId.slice(2) && (ev.room || '') === (info.room || '');
+}
+
+let throwSeq = 0;
+function onCallThrow(ev) {
+    if (!get(callState).inCall || !inThisRoom(ev) || !ev.throw || !ev.target) return;
+    const item = { id: ++throwSeq, kind: ev.throw, from: ev.from, target: ev.target, at: Date.now() };
+    callThrows.update((list) => [...list.slice(-7), item]);
+    setTimeout(() => callThrows.update((list) => list.filter((x) => x.id !== item.id)), THROW_MS);
+}
+
+function onCallConfig(ev) {
+    if (!inThisRoom(ev)) return;
+    throwsAllowed.set(ev.throws !== false);
+}
+
+/** The peer speaking now (never this one), or '' when nobody is. */
+export function speakerOf(state) {
+    const speaking = state.speaking || {};
+    return Object.keys(speaking).find((p) => speaking[p] && p !== state.self) || '';
+}
+
+function throwProblem(err) {
+    const raw = (err && (err.message || String(err))) || '';
+    if (/throws are off/i.test(raw)) return tr('call.throw.off');
+    if (/too many throws/i.test(raw)) return tr('call.throw.slow');
+    if (/no right/i.test(raw)) return tr('call.throw.adminOnly');
+    if (/not in a call/i.test(raw)) return tr('call.err.notInCall');
+    return tr('call.err.failed');
+}
+
+/** Throws a projectile at the avatar of whoever is speaking now (MSG-FUN-7). Returns a notice key
+ *  text, or '' when it went to the room. Nobody speaking means no throw, not a throw into the void. */
+export async function throwAtSpeaker(kind) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
+    if (!get(throwsAllowed)) return tr('call.throw.off');
+    const target = speakerOf(s);
+    if (!target) return tr('call.throw.noSpeaker');
+    try {
+        await App.ThrowRoomReaction(info.chatId.slice(2), info.room, s.callId, target, kind);
+        return '';
+    } catch (err) {
+        return throwProblem(err);
+    }
+}
+
+/** Turns the room's throws on or off (the room's moderator only; the core refuses others). Returns
+ *  a notice text, or '' when the setting changed. */
+export async function setThrows(allowed) {
+    const info = get(peerInfo);
+    if (!(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
+    try {
+        await App.SetRoomThrows(info.chatId.slice(2), info.room, !!allowed);
+        throwsAllowed.set(!!allowed);
+        return '';
+    } catch (err) {
+        return throwProblem(err);
     }
 }
 
@@ -359,6 +435,8 @@ export async function endCall() {
     }
     await callService.leaveCall();
     callState.update((s) => ({ ...s, error: null }));
+    callThrows.set([]);
+    throwsAllowed.set(true);
 }
 
 export function toggleMute() {

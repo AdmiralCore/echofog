@@ -59,6 +59,12 @@ type callWire struct {
 	// F is the hex node ID of who started the call. The sender of a "call" is its starter; a member
 	// that missed the start learns it from a keep-alive, and it must not be taken for the starter.
 	F string `json:"f,omitempty"`
+	// Th and P are a throw at the speaker in a room (MSG-FUN-7): the projectile and the peer ID of
+	// the avatar it flies at. X is the room's setting: whether throws are allowed. All optional; a
+	// client that does not know them ignores the message.
+	Th string `json:"t,omitempty"`
+	P  string `json:"p,omitempty"`
+	X  *bool  `json:"x,omitempty"`
 }
 
 type gcall struct {
@@ -74,6 +80,10 @@ type callBook struct {
 	m     map[string]*gcall
 	last  map[string]time.Time // hex node ID -> when it last started a call here
 	ended map[string]endedCall // a kept "this call is over" for the announcements still on their way
+	// throws are a room setting (MSG-FUN-7): throws[key] says whether a room allows them (absent:
+	// yes), lastThrow spaces a person's throws out, keyed by room and sender.
+	throws    map[string]bool
+	lastThrow map[string]time.Time
 }
 
 // endedCall remembers a call of a room or a group that was closed, so a keep-alive that crossed the
@@ -416,6 +426,8 @@ func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Lock()
 	a.gc.m = nil
 	a.gc.ended = nil
+	a.gc.throws = nil
+	a.gc.lastThrow = nil
 	a.gc.mu.Unlock()
 }
 
@@ -487,11 +499,11 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		return true
 	}
 	var w callWire
-	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID || !callPeerHex(w.D) || !callNodeHex(w.F) {
+	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID || len(w.Th) > 32 || !callPeerHex(w.D) || !callNodeHex(w.F) {
 		return true
 	}
 	switch w.K {
-	case "call", "alive", "end", "leave":
+	case "call", "alive", "end", "leave", "throw", "tcfg":
 	default:
 		return true
 	}
@@ -582,6 +594,24 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			delete(a.gc.last, fromHex)
 			ev = &GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R}
 		}
+	case "throw":
+		// a throw at the speaker of a room: only a member in this call, only with throws on, only
+		// once per three seconds. A projectile or a target that is not recognised is silence.
+		if w.R == "" || g == nil || g.CallID != w.C || !validThrowKind(w.Th) || w.P == "" || !callPeerHex(w.P) {
+			break
+		}
+		if _, in := g.in[fromHex]; !in || !a.gc.throwsOn(key) || !a.gc.admitThrow(key, fromHex, now) {
+			break
+		}
+		ev = &GroupEvent{Kind: "callthrow", Group: w.G, From: fromHex, CallID: w.C, Room: w.R, Throw: w.Th, Target: w.P}
+	case "tcfg":
+		// the room's setting of throws: only a moderator of the room may change it, and only while
+		// its call is going on. It is a room setting, never a field of a throw.
+		if w.R == "" || w.X == nil || g == nil || g.CallID != w.C || !l.RightsIn(c, peer, w.R).Moderate {
+			break
+		}
+		a.gc.setThrows(key, *w.X)
+		ev = &GroupEvent{Kind: "callcfg", Group: w.G, Room: w.R, CallID: w.C, Throws: w.X}
 	}
 	a.gc.mu.Unlock()
 	if ev != nil {

@@ -185,6 +185,10 @@ type GroupEvent struct {
 	Kind, Group, Title, From, Reason string
 	// a call: its secret, who coordinates it, and the voice room it is in ("" the group's own call)
 	CallID, Coordinator, Room string
+	// a throw at the speaker in a room (MSG-FUN-7): the projectile and the peer it flies at; a
+	// callcfg event carries whether throws are allowed in the room.
+	Throw, Target string
+	Throws        *bool
 }
 
 // groupEvents holds the subscribers of group events.
