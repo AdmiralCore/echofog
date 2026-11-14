@@ -538,11 +538,15 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 // Periodic work
 
 func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
+	defer m.roomLoops.Add(-1)
 	t := time.NewTicker(tickInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			// The node is going: a room that is still here is released now. LeaveRoom, when it was
+			// called, has already dropped it and this does nothing (CALLS-STOP-1).
+			m.roomLifeEnded(room)
 			return
 		case now := <-t.C:
 			m.mu.Lock()

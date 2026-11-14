@@ -225,6 +225,13 @@ type CallManager struct {
 	signer signaling.Signer
 
 	activeRoom *ActiveRoomState
+	// lifeCtx is the node's lifecycle every room lives inside: a room's loop ends with it, so a
+	// node that stops takes its rooms with it (CALLS-STOP-1). A manager built without one (the
+	// in-memory layers of other tests) keeps a room until LeaveRoom or Stop.
+	lifeCtx context.Context
+	// ownLife cancels the fallback lifecycle of a manager that was never given a node's: Stop ends
+	// the rooms of such a manager too.
+	ownLife context.CancelFunc
 	// plainSignals sends every signal unsealed: on call/2 the session already seals them end to end
 	// and each signal is a typed, signed CallSignal that sealed bytes could not be mapped to.
 	plainSignals bool
@@ -248,6 +255,9 @@ type CallManager struct {
 	encoders map[string]LocalEncoder
 
 	keyframesServed atomic.Uint64
+	// roomLoops counts the room loops still running: a manager outside a call has none. The node
+	// checks it when it stops, so that a room does not outlive the node it was joined on.
+	roomLoops atomic.Int64
 
 	// UI / Application Callbacks
 	OnActiveSpeaker      func(speaker types.PeerID, speaking bool, db float32)
@@ -307,6 +317,7 @@ func (m *CallManager) waitLocked(peer types.PeerID, direct, relayed time.Duratio
 // newCallManager builds a manager over an arbitrary transport. A nil signer disables signal
 // signatures, which is only acceptable for in-memory tests.
 func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID types.PeerID) *CallManager {
+	life, ownLife := context.WithCancel(context.Background())
 	return &CallManager{
 		logger:     slog.Default().With("component", "call"),
 		treeLog:    slog.Default().With("component", "call-tree"),
@@ -317,6 +328,8 @@ func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID ty
 		connecting: make(map[types.PeerID]time.Time),
 		encoders:   make(map[string]LocalEncoder),
 		now:        time.Now,
+		lifeCtx:    life,
+		ownLife:    ownLife,
 	}
 }
 
@@ -331,11 +344,32 @@ func (m *CallManager) SetPlainSignals(on bool) {
 // Name identifies this service (it implements the node's service interface).
 func (m *CallManager) Name() string { return "CallManager" }
 
-// Start is a no-op: the manager does its work only once a call is joined.
-func (m *CallManager) Start(ctx context.Context) error { return nil }
+// RoomsAlive reports how many room loops run: zero outside a call and after the node stopped.
+func (m *CallManager) RoomsAlive() int { return int(m.roomLoops.Load()) }
 
-// Stop leaves the current room, if any, when the node shuts down.
-func (m *CallManager) Stop() error { return m.LeaveRoom() }
+// Start takes the node's lifecycle: a room lives no longer than the node it was joined on. The
+// service start of a v1 node and the v2 runtime both pass their own context here.
+func (m *CallManager) Start(ctx context.Context) error {
+	if ctx != nil {
+		m.mu.Lock()
+		m.lifeCtx = ctx
+		m.mu.Unlock()
+	}
+	return nil
+}
+
+// Stop leaves the current room, if any, and ends the manager's own lifecycle: no room of a stopped
+// node keeps running.
+func (m *CallManager) Stop() error {
+	err := m.LeaveRoom()
+	m.mu.Lock()
+	cancel := m.ownLife
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return err
+}
 
 // SetPeerConnector lets the call layer dial tree neighbours it is not connected to yet.
 func (m *CallManager) SetPeerConnector(c PeerConnector) {

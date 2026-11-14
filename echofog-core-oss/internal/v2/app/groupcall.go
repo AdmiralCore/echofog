@@ -419,6 +419,57 @@ func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Unlock()
 }
 
+// EndCalls leaves the calls of groups and rooms this node is in when the node stops, as the call
+// layer's own exit does: calls this node started are ended for everybody, the others get a leave
+// (CALLS-STOP-1). A node that stops is not a member that left quietly.
+func (a *App) EndCalls(ctx context.Context) {
+	self := a.selfNodeHex()
+	now := a.nowT()
+	type callExit struct {
+		group, room, id string
+		end             bool
+	}
+	var exits []callExit
+	a.gc.mu.Lock()
+	for key, g := range a.gc.m {
+		if g == nil || g.CallID == "" {
+			continue
+		}
+		if _, in := g.in[self]; !in {
+			continue
+		}
+		if a.gc.live(key, now) == nil {
+			continue
+		}
+		group, room, ok := strings.Cut(key, "\x00")
+		if !ok {
+			continue
+		}
+		exit := callExit{group: group, room: room, id: g.CallID, end: g.From == self}
+		if exit.end {
+			delete(a.gc.m, key)
+			a.gc.markEnded(key, g.CallID, now)
+		} else {
+			delete(g.in, self)
+		}
+		exits = append(exits, exit)
+	}
+	a.gc.mu.Unlock()
+	for _, exit := range exits {
+		// The members are found in the group's log; a stopped node does not insist on a group it
+		// cannot open any more.
+		_, c, err := a.callEnv(exit.group, exit.room)
+		if err != nil {
+			continue
+		}
+		kind := "leave"
+		if exit.end {
+			kind = "end"
+		}
+		a.callSend(ctx, a.others(c), callWire{V: 1, K: kind, G: exit.group, R: exit.room, C: exit.id})
+	}
+}
+
 func (a *App) isCallWire(pm *chatpb.PersonalMessageProto) bool {
 	return strings.HasPrefix(pm.GetMetadata(), callPrefix)
 }
