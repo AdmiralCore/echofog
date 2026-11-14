@@ -103,6 +103,67 @@ func TestResultAndUDPEncodings(t *testing.T) {
 	}
 }
 
+// TestUDPOpenThroughTheExitLimiter parses the real UDP_OPEN with an access generation through the
+// same limiter Server.Handle puts on a stream (limiter() in server.go). Before FRAME-LIMIT-1 the
+// service table said 16 and this frame was refused before its body was read.
+func TestUDPOpenThroughTheExitLimiter(t *testing.T) {
+	t.Parallel()
+
+	// testdata/frames.json, "exit/2 UDP_OPEN with an access generation".
+	raw := mustHex(t, "4043001408071a105a5b5c5d5e5f60616263646566676869")
+	f, n, err := frame.ParseFrame(raw, limiter())
+	if err != nil {
+		t.Fatalf("ParseFrame(UDP_OPEN with a generation): %v", err)
+	}
+	if n != len(raw) || f.Type != TypeUDPOpen {
+		t.Fatalf("ParseFrame = %+v, %d bytes", f, n)
+	}
+	gen := mustHex(t, "5a5b5c5d5e5f60616263646566676869")
+	if u, err := ParseUDPOpen(f.Payload); err != nil || u.Req != 7 || !bytes.Equal(u.Epoch, gen) {
+		t.Fatalf("ParseUDPOpen = %+v, %v; want req=7 and the 16-byte generation", u, err)
+	}
+
+	// Compatibility: the old short UDP_OPEN without the generation is still accepted.
+	short := frame.AppendFrame(nil, frame.Frame{Type: TypeUDPOpen, Payload: mustHex(t, "0801")})
+	sf, sn, err := frame.ParseFrame(short, limiter())
+	if err != nil || sn != len(short) {
+		t.Fatalf("short UDP_OPEN: %+v, %v", sf, err)
+	}
+	if u, err := ParseUDPOpen(sf.Payload); err != nil || u.Req != 1 || u.Epoch != nil {
+		t.Fatalf("ParseUDPOpen(short) = %+v, %v", u, err)
+	}
+
+	// 40 is the ceiling of services.md §7: one byte more is refused by the frame layer.
+	over := frame.AppendFrame(nil, frame.Frame{Type: TypeUDPOpen, Payload: bytes.Repeat([]byte{0x08}, 41)})
+	var tooLarge *frame.TooLargeError
+	if _, _, err := frame.ParseFrame(over, limiter()); !errors.As(err, &tooLarge) || tooLarge.Max != 40 {
+		t.Fatalf("41-byte UDP_OPEN: %v, want TooLarge at 40", err)
+	}
+
+	// Raising the frame maximum does not make a body valid: a 40-byte junk body is still
+	// malformed to ParseUDPOpen, and so is a generation longer than 16 bytes.
+	at := frame.AppendFrame(nil, frame.Frame{Type: TypeUDPOpen, Payload: make([]byte, 40)})
+	af, _, err := frame.ParseFrame(at, limiter())
+	if err != nil {
+		t.Fatalf("40-byte UDP_OPEN frame: %v", err)
+	}
+	if _, err := ParseUDPOpen(af.Payload); !errors.Is(err, frame.ErrMalformed) {
+		t.Fatalf("40-byte junk body: %v, want malformed", err)
+	}
+	for _, c := range []struct {
+		name string
+		body []byte
+	}{
+		{"truncated", mustHex(t, "08")},
+		{"req as bytes", mustHex(t, "0a01ff")},
+		{"generation too long", append(mustHex(t, "1a11"), bytes.Repeat([]byte{0xaa}, 17)...)},
+	} {
+		if _, err := ParseUDPOpen(c.body); !errors.Is(err, frame.ErrMalformed) {
+			t.Errorf("%s: %v, want malformed", c.name, err)
+		}
+	}
+}
+
 func TestAccountEncoding(t *testing.T) {
 	t.Parallel()
 

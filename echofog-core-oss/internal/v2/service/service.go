@@ -91,7 +91,7 @@ var builtin = map[uint64]Spec{
 		FrameType{0x48, "PEER_ADDR", 32, false})},
 	Exit: {Exit, "exit", v2(
 		FrameType{0x40, "TCP_CONNECT", 288, false}, FrameType{0x41, "RESULT", 8, false},
-		FrameType{0x42, "DATA", 16384, false}, FrameType{0x43, "UDP_OPEN", 16, false},
+		FrameType{0x42, "DATA", 16384, false}, FrameType{0x43, "UDP_OPEN", 40, false},
 		FrameType{0x44, "UDP_OK", 32, false}, FrameType{0x45, "UDP_PKT", 65800, false},
 		FrameType{0x46, "ACCOUNT_GET", 0, false}, FrameType{0x47, "ACCOUNT", 2048, false},
 		FrameType{0x48, "VOUCHER", 512, false}, FrameType{0x49, "VOUCHER_RESULT", 64, false})},
