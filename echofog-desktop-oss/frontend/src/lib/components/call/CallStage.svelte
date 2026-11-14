@@ -3,12 +3,13 @@
     import { fade } from 'svelte/transition';
     import { peerInfo } from '../../stores/call.store.js';
     import { callService, callState, videoStreams } from '../../services/call.service.js';
-    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute } from '../../stores/call.store.js';
+    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed } from '../../stores/call.store.js';
     import ParticipantTile from './ParticipantTile.svelte';
     import StreamTile from './StreamTile.svelte';
     import ParticipantMenu from './ParticipantMenu.svelte';
     import CallControls from './CallControls.svelte';
     import CallPathBadge from './CallPathBadge.svelte';
+    import ThrowFx from './ThrowFx.svelte';
     import Icon from '../ui/Icon.svelte';
     import IconButton from '../ui/IconButton.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -130,13 +131,26 @@
         { id: 'mic', icon: s.isMicMuted ? 'micOff' : 'mic', label: s.isMicMuted ? $t('call.unmute') : $t('call.mute'), hint: 'M' },
         { id: 'theatre', icon: maximized ? 'collapse' : 'theater', label: maximized ? $t('call.showChat') : $t('call.theater'), hint: 'T' },
         { id: 'full', icon: 'fullscreen', label: $t('call.fullscreen'), hint: 'F' },
+        ...(isRoom && s.inCall ? [
+            { separator: true },
+            { id: 'throw:tomato', icon: 'smile', label: $t('call.throw.tomato') },
+            { id: 'throw:heart', icon: 'smile', label: $t('call.throw.heart') },
+            { id: 'throw:confetti', icon: 'smile', label: $t('call.throw.confetti') },
+            { id: 'throw:slipper', icon: 'smile', label: $t('call.throw.slipper') },
+            { id: 'throws:toggle', icon: 'smile', label: $throwsAllowed ? $t('call.throw.disable') : $t('call.throw.enable') },
+        ] : []),
     ];
     function onMore(e) {
-        if (String(e.detail).startsWith('l:')) setLayout(e.detail.slice(2));
-        else if (e.detail === 'rail') foldRail();
-        else if (e.detail === 'mic') toggleMute();
-        else if (e.detail === 'theatre') maximized = !maximized;
-        else if (e.detail === 'full') fullscreenMain();
+        const id = String(e.detail);
+        if (id.startsWith('throw:')) {
+            throwAtSpeaker(id.slice(6)).then((note) => { if (note) callService.notify(note); });
+        } else if (id === 'throws:toggle') {
+            setThrows(!$throwsAllowed).then((note) => { if (note) callService.notify(note); });
+        } else if (id.startsWith('l:')) setLayout(id.slice(2));
+        else if (id === 'rail') foldRail();
+        else if (id === 'mic') toggleMute();
+        else if (id === 'theatre') maximized = !maximized;
+        else if (id === 'full') fullscreenMain();
     }
 
     function openMenu(e) {
@@ -270,6 +284,8 @@
     {#if menu}
         <ParticipantMenu peer={menu.peer} x={menu.x} y={menu.y} on:close={() => (menu = null)} />
     {/if}
+
+    <ThrowFx />
 </section>
 
 <style>

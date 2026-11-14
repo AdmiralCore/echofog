@@ -99,7 +99,7 @@ const (
 
 // GroupEvent tells the application that something changed in a group.
 type GroupEvent struct {
-	Kind        string `json:"kind"` // message members call callactive callend added removed
+	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed
 	GroupID     string `json:"groupId"`
 	Title       string `json:"title,omitempty"`
 	From        string `json:"from,omitempty"`
@@ -108,6 +108,11 @@ type GroupEvent struct {
 	Coordinator string `json:"coordinator,omitempty"`
 	Reason      string `json:"reason,omitempty"` // removed: "deleted" when the owner deleted the group
 	Room        string `json:"room,omitempty"`   // a call: the voice room it is in ("" the group's own call)
+	// a throw at the speaker in a room: the projectile and the peer ID of the avatar it flies at;
+	// callcfg says whether the room allows throws (nil: not a setting event).
+	Throw  string `json:"throw,omitempty"`
+	Target string `json:"target,omitempty"`
+	Throws *bool  `json:"throws,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.
