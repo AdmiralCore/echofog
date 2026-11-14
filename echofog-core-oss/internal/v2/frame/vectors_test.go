@@ -132,10 +132,14 @@ func TestFrameVectors(t *testing.T) {
 			if got := AppendFrame(nil, f); !bytes.Equal(got, want) {
 				t.Fatalf("encode = %x, want %x", got, want)
 			}
-			// dht/2 FIND_NODE (0x40, max 64) is service-local: it needs the service's limiter.
+			// Service-local types (0x40–0x3fff) are shared between services: exit/2, dht/2,
+			// chat/2, mailbox/2 and others reuse the same numbers. This vector checks the frame
+			// codec, not a service's payload policy, so the limiter knows only the vector's own
+			// type and applies the absolute frame cap. Every other service-local type stays
+			// unknown, so ParseFrame still rejects it.
 			var lim Limiter
 			if c.Type >= ServiceLocalMin {
-				lim = func(typ uint64) (int, bool) { return 64, typ == 0x40 }
+				lim = func(typ uint64) (int, bool) { return MaxPayload, typ == c.Type }
 			}
 			got, n, err := ParseFrame(want, lim)
 			if err != nil {
