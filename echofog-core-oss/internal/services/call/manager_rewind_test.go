@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
@@ -553,4 +554,64 @@ func TestRewind_KeyRotationDoesNotZeroTheWindow(t *testing.T) {
 	assert.Equal(t, before.Groups, after.Window.Groups)
 	_, err = v.cm.RewindStream("s", 5*time.Second)
 	assert.NoError(t, err, "going back works across a rotation")
+}
+
+// The periodic key picture keeps the intervals that serving key pictures has: when one was served a
+// moment ago for a viewer, the periodic one waits, though its own two seconds are up.
+func TestRewind_PeriodicKeyPictureKeepsTheServeInterval(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	b, w := nodes[1], nodes[0]
+	clk := &rwClock{t: time.Now()}
+	b.cm.now = clk.now
+	enc := rwEncoder{clk: clk.now}
+	b.cm.SetLocalEncoder("screen", &enc)
+	q, _ := tree.QualityByID("1080p60")
+	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	require.NoError(t, w.cm.WatchStream("s"))
+	require.Eventually(t, func() bool {
+		sm, ok := b.cm.StreamTree("s")
+		return ok && len(sm.DistributionTree[b.id]) > 0
+	}, 5*time.Second, 20*time.Millisecond)
+
+	tick := func() {
+		b.cm.mu.Lock()
+		b.cm.clipKeyframesLocked(b.cm.activeRoom, clk.now())
+		b.cm.unlockAndFlush()
+	}
+	clk.advance(10 * time.Second) // well past whatever the join asked for
+	tick()                        // a periodic one
+	n0 := enc.count()
+	clk.advance(2100 * time.Millisecond)
+	b.cm.mu.Lock() // a viewer's request is served now
+	b.cm.handleKeyframeRequestLocked(b.cm.activeRoom, w.id, "s", clk.now())
+	b.cm.unlockAndFlush()
+	n1 := enc.count()
+	require.Equal(t, n0+1, n1, "the viewer's request was served")
+	clk.advance(500 * time.Millisecond) // the periodic one is due (2.6 s), the served one is 0.5 s old
+	tick()
+	assert.Equal(t, n1, enc.count(), "no second key picture inside keyframeServeInterval")
+	clk.advance(600 * time.Millisecond)
+	tick()
+	assert.Equal(t, n1+1, enc.count(), "it goes out once the interval is over")
+}
+
+// Clip files do not stay behind a call: leaving removes the old ones (a fresh one may still be being
+// sent) and a new manager removes what a run that died left.
+func TestRewind_ClipFilesAreCleanedOnLeaveAndAtStart(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "clip-old.mp4")
+	fresh := filepath.Join(dir, "clip-fresh.mp4")
+	other := filepath.Join(dir, "notes.txt")
+	for _, p := range []string{old, fresh, other} {
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+	}
+	require.NoError(t, os.Chtimes(old, time.Now().Add(-10*time.Minute), time.Now().Add(-10*time.Minute)))
+
+	v := newRwViewer(t)
+	v.cm.SetClipDir(dir)
+	require.NoError(t, v.cm.LeaveRoom())
+	assert.NoFileExists(t, old, "a clip of an earlier call is gone")
+	assert.FileExists(t, fresh, "a clip that may still be being sent stays")
+	assert.FileExists(t, other, "only clip files are touched")
 }

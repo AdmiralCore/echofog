@@ -191,7 +191,7 @@ type audioSample struct {
 }
 
 // WriteClip reads c to its end and writes an MP4 (H.264 and Opus) to w. Nothing is written when the
-// clip is refused. The sound is lined up with the picture by when each arrived.
+// clip is refused (too large, nothing to cut). The sound is lined up with the picture by when each arrived.
 func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
 	if c == nil {
 		return ClipInfo{}, ErrNoClip
@@ -286,11 +286,10 @@ func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
 		info.AudioPackets = len(audio)
 	}
 
-	var out bytes.Buffer
-	if err := pres.Marshal(&out); err != nil {
-		return ClipInfo{}, err
-	}
-	if _, err := w.Write(out.Bytes()); err != nil {
+	// written straight to w: a copy of the whole file in memory would be a third of the clip again.
+	// Everything that can refuse a clip was checked above; a write that fails leaves a partial file
+	// for the caller to remove.
+	if err := pres.Marshal(w); err != nil {
 		return ClipInfo{}, err
 	}
 	return info, nil

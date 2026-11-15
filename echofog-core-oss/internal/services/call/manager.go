@@ -326,6 +326,8 @@ func (m *CallManager) waitLocked(peer types.PeerID, direct, relayed time.Duratio
 // signatures, which is only acceptable for in-memory tests.
 func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID types.PeerID) *CallManager {
 	life, ownLife := context.WithCancel(context.Background())
+	cfg := defaultRewindConfig()
+	startupRewindCleanup(cfg)
 	return &CallManager{
 		logger:     slog.Default().With("component", "call"),
 		treeLog:    slog.Default().With("component", "call-tree"),
@@ -336,7 +338,7 @@ func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID ty
 		connecting: make(map[types.PeerID]time.Time),
 		encoders:   make(map[string]LocalEncoder),
 		now:        time.Now,
-		rewindCfg:  defaultRewindConfig(),
+		rewindCfg:  cfg,
 		lifeCtx:    life,
 		ownLife:    ownLife,
 	}

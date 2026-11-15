@@ -27,6 +27,8 @@ func (h *rewindHub) packet(audio bool, p *media.MediaPacket) (live bool, sink re
 	return true, h.sink
 }
 
+func startupRewindCleanup(cfg rewindConfig) {}
+
 func (h *rewindHub) forget(id string) {}
 func (h *rewindHub) close()           {}
 

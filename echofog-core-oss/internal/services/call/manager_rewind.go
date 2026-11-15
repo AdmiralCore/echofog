@@ -29,6 +29,8 @@ const (
 	clipKeyframeInterval = 2 * time.Second
 	// clipKeep is how long an exported clip file stays before the next export removes it.
 	clipKeep = time.Hour
+	// clipLeaveKeep is how long a clip file stays when its call ends: it may still be being sent.
+	clipLeaveKeep = 2 * time.Minute
 )
 
 type rewindStream struct {
@@ -337,7 +339,15 @@ func (h *rewindHub) close() {
 		h.dropStreamLocked(id)
 	}
 	h.sink = nil
+	dir := h.clipDir
 	h.mu.Unlock()
+	// the clips of earlier calls go; a fresh one may still be on its way to a contact
+	purgeClips(dir, time.Now().Add(-clipLeaveKeep))
+}
+
+// startupRewindCleanup removes the clip files a run that died left behind.
+func startupRewindCleanup(cfg rewindConfig) {
+	purgeClips(cfg.clipDir, time.Now().Add(-clipKeep))
 }
 
 // export cuts the last last seconds into an MP4 file.
