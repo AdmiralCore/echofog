@@ -413,7 +413,8 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 		if err != nil {
 			return err
 		}
-		j := &pb.Join{Profile: profileToPB(v.Profile), Proof: v.Proof, Kx: v.KX, MediaKey: v.SK, JoinSalt: v.JoinSalt}
+		j := &pb.Join{Profile: profileToPB(v.Profile), Proof: v.Proof, Kx: v.KX, MediaKey: v.SK, JoinSalt: v.JoinSalt,
+			DoorV: uint32(max(v.DoorV, 0)), DoorTicket: v.Ticket}
 		if err := call.ValidateJoin(j); err != nil {
 			return bad("%v", err)
 		}
@@ -501,7 +502,16 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 			return err
 		}
 		m.Payload = &pb.CallSignal_MediaKeyAck{MediaKeyAck: &pb.KeyAck{Epoch: v.Epoch}}
-	case pb.Action_ACTION_LEAVE, pb.Action_ACTION_PING, pb.Action_ACTION_PONG, pb.Action_ACTION_SYNC_REQUEST, pb.Action_ACTION_ADOPT:
+	case pb.Action_ACTION_DOOR_CHALLENGE:
+		v, err := decode[signaling.DoorChallengePayload](raw)
+		if err != nil {
+			return err
+		}
+		if len(v.Ch) != call.DoorChallengeLen {
+			return bad("door challenge of %d bytes", len(v.Ch))
+		}
+		m.Payload = &pb.CallSignal_DoorChallenge{DoorChallenge: &pb.DoorChallenge{Peer: idFull(v.Peer), Ch: v.Ch}}
+	case pb.Action_ACTION_LEAVE, pb.Action_ACTION_DOOR_ASK, pb.Action_ACTION_PING, pb.Action_ACTION_PONG, pb.Action_ACTION_SYNC_REQUEST, pb.Action_ACTION_ADOPT:
 		// no payload
 	default:
 		return bad("action %v", m.Action)
@@ -629,7 +639,8 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		v = signaling.JoinPayload{Profile: prof, Proof: p.Join.Proof, KX: p.Join.Kx, SK: p.Join.MediaKey, JoinSalt: p.Join.JoinSalt}
+		v = signaling.JoinPayload{Profile: prof, Proof: p.Join.Proof, KX: p.Join.Kx, SK: p.Join.MediaKey, JoinSalt: p.Join.JoinSalt,
+			DoorV: int(p.Join.DoorV), Ticket: p.Join.DoorTicket}
 	case pb.Action_ACTION_STREAM_SUBSCRIBE:
 		p, ok := m.Payload.(*pb.CallSignal_StreamSubscribe)
 		if !ok || p.StreamSubscribe == nil {
@@ -760,7 +771,17 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 			return nil, bad("%v without ack", m.Action)
 		}
 		v = signaling.KeyAckPayload{Epoch: p.MediaKeyAck.Epoch}
-	case pb.Action_ACTION_LEAVE, pb.Action_ACTION_PING, pb.Action_ACTION_PONG, pb.Action_ACTION_SYNC_REQUEST, pb.Action_ACTION_ADOPT:
+	case pb.Action_ACTION_DOOR_CHALLENGE:
+		p, ok := m.Payload.(*pb.CallSignal_DoorChallenge)
+		if !ok || p.DoorChallenge == nil || len(p.DoorChallenge.Ch) != call.DoorChallengeLen {
+			return nil, bad("%v without a challenge", m.Action)
+		}
+		id, err := toID(p.DoorChallenge.Peer)
+		if err != nil {
+			return nil, err
+		}
+		v = signaling.DoorChallengePayload{Peer: id, Ch: p.DoorChallenge.Ch}
+	case pb.Action_ACTION_LEAVE, pb.Action_ACTION_DOOR_ASK, pb.Action_ACTION_PING, pb.Action_ACTION_PONG, pb.Action_ACTION_SYNC_REQUEST, pb.Action_ACTION_ADOPT:
 		if m.Payload != nil {
 			return nil, bad("%v carries a payload", m.Action)
 		}

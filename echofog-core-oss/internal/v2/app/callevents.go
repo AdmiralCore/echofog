@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/services/call/door"
 )
 
 // The registry of the ephemeral events of a call (CALL-EVENTS-1, docs/protocol/v2/call-events.md).
@@ -435,12 +438,29 @@ func parseCallWire(md string) (callWire, *eventType, bool) {
 	if len(md) > maxCallWire || len(md) < len(callPrefix) || md[:len(callPrefix)] != callPrefix {
 		return w, nil, false
 	}
+	if !door.ExactKeys(md) { // Go reads keys without regard to case: a registry member under another spelling is dropped whole
+		return w, nil, false
+	}
 	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID ||
 		!callPeerHex(w.D) || !callNodeHex(w.F) {
 		return w, nil, false
 	}
 	switch w.K {
-	case "call", "alive", "end", "leave", "tcfg", "rcfg":
+	case "call", "alive":
+		// the form d1. and the door members go together (services.md 9.4.3): any announcement that has one
+		// without the other, or that is malformed, is dropped whole
+		if w.DV != 0 || strings.HasPrefix(w.C, door.IDPrefix) {
+			if _, ok := door.DecodeMsg(md); !ok {
+				return w, nil, false
+			}
+		}
+		return w, nil, true
+	case "end", "leave", "tcfg", "rcfg":
+		return w, nil, true
+	case "knock", "knockcancel", "admit":
+		if _, ok := door.DecodeMsg(md); !ok {
+			return w, nil, false
+		}
 		return w, nil, true
 	}
 	et := callEventTypes[w.K]

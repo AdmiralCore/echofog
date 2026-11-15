@@ -142,7 +142,7 @@ func (m *CallManager) DoorAsk(callID string, to []types.PeerID) error {
 	}
 	for _, p := range to {
 		m.doors.asked[p] = true
-		m.sendLocked(room, p, signaling.ActionDoorAsk, struct{}{})
+		m.sendLocked(room, p, signaling.ActionDoorAsk, nil)
 	}
 	return nil
 }

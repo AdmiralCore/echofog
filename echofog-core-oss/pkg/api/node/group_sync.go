@@ -115,6 +115,8 @@ type GroupEvent struct {
 	Throws *bool  `json:"throws,omitempty"`
 	// callcfg: the room's switches the message named (name -> on); Throws is the throw switch of them
 	Switches map[string]bool `json:"switches,omitempty"`
+	// calldoor: knock and cancel reach an opener; waiting, admitted and closed reach the knocker
+	Phase string `json:"phase,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.

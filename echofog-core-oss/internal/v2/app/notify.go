@@ -192,6 +192,9 @@ type GroupEvent struct {
 	// Switches are the room switches a callcfg names (name -> on); Throws is the throw switch of them,
 	// kept for the first version of the screen.
 	Switches map[string]bool
+	// Phase says what a calldoor event is: knock and cancel (to an opener), waiting, admitted and closed (to
+	// the knocker).
+	Phase string
 }
 
 // groupEvents holds the subscribers of group events.

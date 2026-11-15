@@ -319,6 +319,7 @@ type Runtime struct {
 	callTr            *callnet.Transport
 	callSvc           *call.Service
 	callAdmit         atomic.Pointer[func([32]byte) bool]
+	callNodes         callNodeBook // device -> account of the call/2 peers seen (modules_call.go)
 	callRoute         atomic.Uint32
 	callSignals       atomic.Pointer[signalHolder]
 	dht               *dht.Table

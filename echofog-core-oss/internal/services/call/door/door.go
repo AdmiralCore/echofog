@@ -149,6 +149,27 @@ func (t Ticket) Sign(priv ed25519.PrivateKey) []byte {
 	return append(body, sig...)
 }
 
+// SignWith is Sign for a signer that holds its key elsewhere (the account's, in the app): sign gets
+// the domain-separated bytes. nil when a name is too long or the signer fails.
+func (t Ticket) SignWith(sign func([]byte) ([]byte, error)) []byte {
+	if len(t.CallID) > maxCallIDLen || len(t.Group) > maxName || len(t.Room) > maxName || sign == nil {
+		return nil
+	}
+	body := t.body()
+	sig, err := sign(append([]byte(ticketDomain), body...))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return nil
+	}
+	return append(body, sig...)
+}
+
+// ReadTicket reads a ticket's fields without judging it: a knocker uses it to see whether an admit names
+// its own peer, node and challenge before it sends the ticket on.
+func ReadTicket(raw []byte) (Ticket, bool) {
+	t, why := parseTicket(raw)
+	return t.Ticket, why == ""
+}
+
 // parsedTicket is a ticket read from bytes, with the part the signature covers.
 type parsedTicket struct {
 	Ticket
@@ -916,6 +937,25 @@ type Msg struct {
 
 var knownKeys = map[string]bool{"v": true, "k": true, "g": true, "r": true, "c": true, "o": true, "d": true, "f": true,
 	"t": true, "p": true, "x": true, "s": true, "e": true, "dv": true, "sl": true, "kp": true, "ch": true, "tk": true}
+
+// ExactKeys says whether every member of a call announcement that matches a registry key up to case is
+// written exactly as the registry has it. Go's decoder reads keys without regard to case, so any reader
+// that decodes into a struct must ask this first and drop the message when it is false.
+func ExactKeys(md string) bool {
+	if !strings.HasPrefix(md, prefix) {
+		return true
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal([]byte(md[len(prefix):]), &raw) != nil {
+		return true // not ours to judge: the caller's own parse refuses it
+	}
+	for k := range raw {
+		if !knownKeys[k] && knownKeys[strings.ToLower(k)] {
+			return false
+		}
+	}
+	return true
+}
 
 // DecodeMsg reads a call announcement of the door's kinds. A key must be written exactly as in the
 // registry: a known member under another case drops the message whole (Go's decoder would not).

@@ -53,6 +53,10 @@ enum Action {
   ACTION_STREAM_WEAK = 27;
   ACTION_MEDIA_KEY = 28;
   ACTION_MEDIA_KEY_ACK = 29;
+  // The door of a voice room (services.md 9.4.5): a knocker asks the coordinator for a challenge, and
+  // the coordinator answers. Both are hop-local unicast signals.
+  ACTION_DOOR_ASK = 30;
+  ACTION_DOOR_CHALLENGE = 31;
 }
 
 // Signal is one SIGNAL frame body (services.md 9.1).
@@ -101,6 +105,7 @@ message CallSignal {
     StreamWeak stream_weak = 31;
     MediaKey media_key = 32;
     KeyAck media_key_ack = 33;
+    DoorChallenge door_challenge = 34;
   }
 }
 
@@ -217,6 +222,17 @@ message Join {
   bytes media_key = 4;
   // join_salt is a fresh 16-byte salt for the per-sender media key derivation (services.md 9.2).
   bytes join_salt = 5;
+  // door_v is the door version the joiner knows (services.md 9.4.13); 0 for a node that does not know doors.
+  uint32 door_v = 6;
+  // door_ticket is the opener's signed ticket for the coordinator's challenge (services.md 9.4.5), at most
+  // 400 bytes. A coordinator that does not know doors ignores it.
+  bytes door_ticket = 7;
+}
+
+// DoorChallenge is the coordinator's answer to a door_ask: a 16-byte challenge for the asker's device.
+message DoorChallenge {
+  bytes peer = 1;
+  bytes ch = 2;
 }
 
 // MediaKey mirrors signaling.MediaKeyPayload.

@@ -88,6 +88,9 @@ var cases = []struct {
 	{signaling.ActionStreamWeak, signaling.StreamWeakPayload{StreamID: "s", Weak: []types.PeerID{pid(4), pid(5)}}, func() any { return new(signaling.StreamWeakPayload) }},
 	{signaling.ActionMediaKey, signaling.MediaKeyPayload{KeyEpoch: 4, Eph: bytes.Repeat([]byte{1}, 32), Sealed: bytes.Repeat([]byte{2}, 60), Signers: map[types.PeerID][]byte{pid(2): bytes.Repeat([]byte{3}, 32), pid(3): bytes.Repeat([]byte{4}, 32)}}, func() any { return new(signaling.MediaKeyPayload) }},
 	{signaling.ActionMediaKeyAck, signaling.KeyAckPayload{Epoch: 4}, func() any { return new(signaling.KeyAckPayload) }},
+	{signaling.ActionJoin, signaling.JoinPayload{Profile: prof(2), Proof: bytes.Repeat([]byte{9}, 32), KX: bytes.Repeat([]byte{8}, 32), SK: mediaKey(), JoinSalt: bytes.Repeat([]byte{6}, 16), DoorV: 1, Ticket: bytes.Repeat([]byte{5}, 265)}, func() any { return new(signaling.JoinPayload) }},
+	{signaling.ActionDoorAsk, nil, nil},
+	{signaling.ActionDoorChallenge, signaling.DoorChallengePayload{Peer: pid(2), Ch: bytes.Repeat([]byte{7}, 16)}, func() any { return new(signaling.DoorChallengePayload) }},
 }
 
 var sender = pid(2)
@@ -116,8 +119,8 @@ func norm(t *testing.T, v any) string {
 
 // Every action survives v1 -> CallSignal -> canonical bytes -> CallSignal -> v1.
 func TestRoundTripAllActions(t *testing.T) {
-	if len(cases) != 29 {
-		t.Fatalf("%d cases, the v1 call has 29 actions", len(cases))
+	if len(cases) != 32 { // 31 actions, and the join once more with a door ticket
+		t.Fatalf("%d cases, the v1 call has 31 actions (and a join with a ticket)", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(string(c.action), func(t *testing.T) {
@@ -215,6 +218,9 @@ func TestToPBRejects(t *testing.T) {
 		{"payload missing", good(signaling.ActionTreeManifest, nil)},
 		{"join without media key", good(signaling.ActionJoin, signaling.JoinPayload{Profile: prof(2), Proof: []byte{1}, KX: bytes.Repeat([]byte{8}, 32)})},
 		{"peer of the wrong length", good(signaling.ActionParentLost, "not-a-peer")},
+		{"join with a ticket above 400 bytes", good(signaling.ActionJoin, signaling.JoinPayload{Profile: prof(2), Proof: []byte{1}, KX: bytes.Repeat([]byte{8}, 32), SK: mediaKey(), JoinSalt: bytes.Repeat([]byte{6}, 16), DoorV: 1, Ticket: bytes.Repeat([]byte{5}, 401)})},
+		{"door challenge of 15 bytes", good(signaling.ActionDoorChallenge, signaling.DoorChallengePayload{Peer: pid(2), Ch: bytes.Repeat([]byte{7}, 15)})},
+		{"door challenge of 17 bytes", good(signaling.ActionDoorChallenge, signaling.DoorChallengePayload{Peer: pid(2), Ch: bytes.Repeat([]byte{7}, 17)})},
 	}
 	for _, c := range cases {
 		if m, err := ToPB(c.in); err == nil {

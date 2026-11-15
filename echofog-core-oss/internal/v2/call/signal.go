@@ -70,6 +70,8 @@ const (
 	ActionStreamWeak           = pb.Action_ACTION_STREAM_WEAK
 	ActionMediaKey             = pb.Action_ACTION_MEDIA_KEY
 	ActionMediaKeyAck          = pb.Action_ACTION_MEDIA_KEY_ACK
+	ActionDoorAsk              = pb.Action_ACTION_DOOR_ASK
+	ActionDoorChallenge        = pb.Action_ACTION_DOOR_CHALLENGE
 )
 
 // Errors of the call signalling.
@@ -120,6 +122,8 @@ var actionNames = map[Action]string{
 	ActionStreamWeak:           "stream_weak",
 	ActionMediaKey:             "media_key",
 	ActionMediaKeyAck:          "media_key_ack",
+	ActionDoorAsk:              "door_ask",
+	ActionDoorChallenge:        "door_challenge",
 }
 
 var actionByName = func() map[string]Action {
@@ -297,10 +301,22 @@ func ValidateJoin(j *pb.Join) error {
 	if len(j.Kx) != 0 && len(j.Kx) != 32 {
 		return fmt.Errorf("%w: key exchange key of %d bytes", ErrBadJoin, len(j.Kx))
 	}
+	if len(j.DoorTicket) > MaxDoorTicket {
+		return fmt.Errorf("%w: door ticket of %d bytes", ErrBadJoin, len(j.DoorTicket))
+	}
+	if j.DoorV > 255 {
+		return fmt.Errorf("%w: door version %d", ErrBadJoin, j.DoorV)
+	}
 	return nil
 }
 
 const ed25519PublicKeySize = 32
+
+// MaxDoorTicket is the largest door ticket a join carries (services.md 9.4.5).
+const MaxDoorTicket = 400
+
+// DoorChallengeLen is the length of the coordinator's challenge (services.md 9.4.5).
+const DoorChallengeLen = 16
 
 // NewJoin builds a join with a fresh per-join Ed25519 media signing key and a fresh 16-byte
 // join_salt. The returned signer signs the member's media batches (services.md 9.3).

@@ -55,6 +55,7 @@ func (r *Runtime) registerCall() {
 	r.callSvc = srv
 	r.SetCallSignals(bridge)
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
+		r.callNodes.note([32]byte(p.Device), [32]byte(p.Node))
 		srv.Handle(ctx, callPeer(p), st)
 	})
 	r.startCallMedia()
@@ -75,8 +76,13 @@ func (r *Runtime) openCallStream(ctx context.Context, device [32]byte) (call.Pee
 	if err != nil {
 		return call.Peer{}, nil, err
 	}
+	r.callNodes.note([32]byte(p.Device), [32]byte(p.Node))
 	return callPeer(p), st, nil
 }
+
+// CallPeerNode is the account behind a device that has a call/2 stream with this node: the door of a voice
+// room reads who a signal came from by the session that authenticated it (MSG-KNOCK-1b).
+func (r *Runtime) CallPeerNode(device [32]byte) ([32]byte, bool) { return r.callNodes.get(device) }
 
 func callPeer(p Peer) call.Peer {
 	return call.Peer{

@@ -73,6 +73,10 @@ const (
 	Action_ACTION_STREAM_WEAK      Action = 27
 	Action_ACTION_MEDIA_KEY        Action = 28
 	Action_ACTION_MEDIA_KEY_ACK    Action = 29
+	// The door of a voice room (services.md 9.4.5): a knocker asks the coordinator for a challenge, and
+	// the coordinator answers. Both are hop-local unicast signals.
+	Action_ACTION_DOOR_ASK       Action = 30
+	Action_ACTION_DOOR_CHALLENGE Action = 31
 )
 
 // Enum value maps for Action.
@@ -108,6 +112,8 @@ var (
 		27: "ACTION_STREAM_WEAK",
 		28: "ACTION_MEDIA_KEY",
 		29: "ACTION_MEDIA_KEY_ACK",
+		30: "ACTION_DOOR_ASK",
+		31: "ACTION_DOOR_CHALLENGE",
 	}
 	Action_value = map[string]int32{
 		"ACTION_UNSPECIFIED":           0,
@@ -140,6 +146,8 @@ var (
 		"ACTION_STREAM_WEAK":           27,
 		"ACTION_MEDIA_KEY":             28,
 		"ACTION_MEDIA_KEY_ACK":         29,
+		"ACTION_DOOR_ASK":              30,
+		"ACTION_DOOR_CHALLENGE":        31,
 	}
 )
 
@@ -267,6 +275,7 @@ type CallSignal struct {
 	//	*CallSignal_StreamWeak
 	//	*CallSignal_MediaKey
 	//	*CallSignal_MediaKeyAck
+	//	*CallSignal_DoorChallenge
 	Payload       isCallSignal_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -520,6 +529,15 @@ func (x *CallSignal) GetMediaKeyAck() *KeyAck {
 	return nil
 }
 
+func (x *CallSignal) GetDoorChallenge() *DoorChallenge {
+	if x != nil {
+		if x, ok := x.Payload.(*CallSignal_DoorChallenge); ok {
+			return x.DoorChallenge
+		}
+	}
+	return nil
+}
+
 type isCallSignal_Payload interface {
 	isCallSignal_Payload()
 }
@@ -600,6 +618,10 @@ type CallSignal_MediaKeyAck struct {
 	MediaKeyAck *KeyAck `protobuf:"bytes,33,opt,name=media_key_ack,json=mediaKeyAck,proto3,oneof"`
 }
 
+type CallSignal_DoorChallenge struct {
+	DoorChallenge *DoorChallenge `protobuf:"bytes,34,opt,name=door_challenge,json=doorChallenge,proto3,oneof"`
+}
+
 func (*CallSignal_TreeManifest) isCallSignal_Payload() {}
 
 func (*CallSignal_CoordinatorHeartbeat) isCallSignal_Payload() {}
@@ -635,6 +657,8 @@ func (*CallSignal_StreamWeak) isCallSignal_Payload() {}
 func (*CallSignal_MediaKey) isCallSignal_Payload() {}
 
 func (*CallSignal_MediaKeyAck) isCallSignal_Payload() {}
+
+func (*CallSignal_DoorChallenge) isCallSignal_Payload() {}
 
 // PeerNodeProfile mirrors tree.PeerNodeProfile (call/tree/types.go).
 type PeerNodeProfile struct {
@@ -1499,7 +1523,12 @@ type Join struct {
 	// media_key is the member's fresh per-join Ed25519 media signing key (32 bytes).
 	MediaKey []byte `protobuf:"bytes,4,opt,name=media_key,json=mediaKey,proto3" json:"media_key,omitempty"`
 	// join_salt is a fresh 16-byte salt for the per-sender media key derivation (services.md 9.2).
-	JoinSalt      []byte `protobuf:"bytes,5,opt,name=join_salt,json=joinSalt,proto3" json:"join_salt,omitempty"`
+	JoinSalt []byte `protobuf:"bytes,5,opt,name=join_salt,json=joinSalt,proto3" json:"join_salt,omitempty"`
+	// door_v is the door version the joiner knows (services.md 9.4.13); 0 for a node that does not know doors.
+	DoorV uint32 `protobuf:"varint,6,opt,name=door_v,json=doorV,proto3" json:"door_v,omitempty"`
+	// door_ticket is the opener's signed ticket for the coordinator's challenge (services.md 9.4.5), at most
+	// 400 bytes. A coordinator that does not know doors ignores it.
+	DoorTicket    []byte `protobuf:"bytes,7,opt,name=door_ticket,json=doorTicket,proto3" json:"door_ticket,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1569,6 +1598,73 @@ func (x *Join) GetJoinSalt() []byte {
 	return nil
 }
 
+func (x *Join) GetDoorV() uint32 {
+	if x != nil {
+		return x.DoorV
+	}
+	return 0
+}
+
+func (x *Join) GetDoorTicket() []byte {
+	if x != nil {
+		return x.DoorTicket
+	}
+	return nil
+}
+
+// DoorChallenge is the coordinator's answer to a door_ask: a 16-byte challenge for the asker's device.
+type DoorChallenge struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Peer          []byte                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
+	Ch            []byte                 `protobuf:"bytes,2,opt,name=ch,proto3" json:"ch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DoorChallenge) Reset() {
+	*x = DoorChallenge{}
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DoorChallenge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DoorChallenge) ProtoMessage() {}
+
+func (x *DoorChallenge) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DoorChallenge.ProtoReflect.Descriptor instead.
+func (*DoorChallenge) Descriptor() ([]byte, []int) {
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DoorChallenge) GetPeer() []byte {
+	if x != nil {
+		return x.Peer
+	}
+	return nil
+}
+
+func (x *DoorChallenge) GetCh() []byte {
+	if x != nil {
+		return x.Ch
+	}
+	return nil
+}
+
 // MediaKey mirrors signaling.MediaKeyPayload.
 type MediaKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1582,7 +1678,7 @@ type MediaKey struct {
 
 func (x *MediaKey) Reset() {
 	*x = MediaKey{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[13]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1594,7 +1690,7 @@ func (x *MediaKey) String() string {
 func (*MediaKey) ProtoMessage() {}
 
 func (x *MediaKey) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[13]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1607,7 +1703,7 @@ func (x *MediaKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaKey.ProtoReflect.Descriptor instead.
 func (*MediaKey) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{13}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *MediaKey) GetKeyEpoch() uint64 {
@@ -1649,7 +1745,7 @@ type SignerEntry struct {
 
 func (x *SignerEntry) Reset() {
 	*x = SignerEntry{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[14]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1661,7 +1757,7 @@ func (x *SignerEntry) String() string {
 func (*SignerEntry) ProtoMessage() {}
 
 func (x *SignerEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[14]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1674,7 +1770,7 @@ func (x *SignerEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignerEntry.ProtoReflect.Descriptor instead.
 func (*SignerEntry) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{14}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SignerEntry) GetPeer() []byte {
@@ -1701,7 +1797,7 @@ type KeyAck struct {
 
 func (x *KeyAck) Reset() {
 	*x = KeyAck{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[15]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1713,7 +1809,7 @@ func (x *KeyAck) String() string {
 func (*KeyAck) ProtoMessage() {}
 
 func (x *KeyAck) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[15]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1726,7 +1822,7 @@ func (x *KeyAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyAck.ProtoReflect.Descriptor instead.
 func (*KeyAck) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{15}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *KeyAck) GetEpoch() uint64 {
@@ -1748,7 +1844,7 @@ type RoomSync struct {
 
 func (x *RoomSync) Reset() {
 	*x = RoomSync{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[16]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1760,7 +1856,7 @@ func (x *RoomSync) String() string {
 func (*RoomSync) ProtoMessage() {}
 
 func (x *RoomSync) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[16]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +1869,7 @@ func (x *RoomSync) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoomSync.ProtoReflect.Descriptor instead.
 func (*RoomSync) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{16}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RoomSync) GetVoice() *TreeManifest {
@@ -1809,7 +1905,7 @@ type Reparent struct {
 
 func (x *Reparent) Reset() {
 	*x = Reparent{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[17]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1821,7 +1917,7 @@ func (x *Reparent) String() string {
 func (*Reparent) ProtoMessage() {}
 
 func (x *Reparent) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[17]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1834,7 +1930,7 @@ func (x *Reparent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reparent.ProtoReflect.Descriptor instead.
 func (*Reparent) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{17}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Reparent) GetStreamId() string {
@@ -1869,7 +1965,7 @@ type Nack struct {
 
 func (x *Nack) Reset() {
 	*x = Nack{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[18]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1881,7 +1977,7 @@ func (x *Nack) String() string {
 func (*Nack) ProtoMessage() {}
 
 func (x *Nack) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[18]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1894,7 +1990,7 @@ func (x *Nack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Nack.ProtoReflect.Descriptor instead.
 func (*Nack) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{18}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Nack) GetStreamId() string {
@@ -1923,7 +2019,7 @@ type NackEntry struct {
 
 func (x *NackEntry) Reset() {
 	*x = NackEntry{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[19]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1935,7 +2031,7 @@ func (x *NackEntry) String() string {
 func (*NackEntry) ProtoMessage() {}
 
 func (x *NackEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[19]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1948,7 +2044,7 @@ func (x *NackEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NackEntry.ProtoReflect.Descriptor instead.
 func (*NackEntry) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{19}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *NackEntry) GetSeq() uint32 {
@@ -1977,7 +2073,7 @@ type StreamFeedback struct {
 
 func (x *StreamFeedback) Reset() {
 	*x = StreamFeedback{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[20]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1989,7 +2085,7 @@ func (x *StreamFeedback) String() string {
 func (*StreamFeedback) ProtoMessage() {}
 
 func (x *StreamFeedback) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[20]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2002,7 +2098,7 @@ func (x *StreamFeedback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamFeedback.ProtoReflect.Descriptor instead.
 func (*StreamFeedback) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{20}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *StreamFeedback) GetStreamId() string {
@@ -2040,7 +2136,7 @@ type ViewerFeedback struct {
 
 func (x *ViewerFeedback) Reset() {
 	*x = ViewerFeedback{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[21]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2052,7 +2148,7 @@ func (x *ViewerFeedback) String() string {
 func (*ViewerFeedback) ProtoMessage() {}
 
 func (x *ViewerFeedback) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[21]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2065,7 +2161,7 @@ func (x *ViewerFeedback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewerFeedback.ProtoReflect.Descriptor instead.
 func (*ViewerFeedback) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{21}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ViewerFeedback) GetViewer() []byte {
@@ -2114,7 +2210,7 @@ type StreamWeak struct {
 
 func (x *StreamWeak) Reset() {
 	*x = StreamWeak{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[22]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2126,7 +2222,7 @@ func (x *StreamWeak) String() string {
 func (*StreamWeak) ProtoMessage() {}
 
 func (x *StreamWeak) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[22]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2139,7 +2235,7 @@ func (x *StreamWeak) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamWeak.ProtoReflect.Descriptor instead.
 func (*StreamWeak) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{22}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *StreamWeak) GetStreamId() string {
@@ -2167,7 +2263,7 @@ type Report struct {
 
 func (x *Report) Reset() {
 	*x = Report{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[23]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2275,7 @@ func (x *Report) String() string {
 func (*Report) ProtoMessage() {}
 
 func (x *Report) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[23]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2288,7 @@ func (x *Report) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Report.ProtoReflect.Descriptor instead.
 func (*Report) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{23}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Report) GetTarget() []byte {
@@ -2221,7 +2317,7 @@ type VADState struct {
 
 func (x *VADState) Reset() {
 	*x = VADState{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[24]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2233,7 +2329,7 @@ func (x *VADState) String() string {
 func (*VADState) ProtoMessage() {}
 
 func (x *VADState) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[24]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2246,7 +2342,7 @@ func (x *VADState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VADState.ProtoReflect.Descriptor instead.
 func (*VADState) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{24}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *VADState) GetSpeaker() []byte {
@@ -2283,7 +2379,7 @@ type CoordinatorHeartbeat struct {
 
 func (x *CoordinatorHeartbeat) Reset() {
 	*x = CoordinatorHeartbeat{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[25]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2295,7 +2391,7 @@ func (x *CoordinatorHeartbeat) String() string {
 func (*CoordinatorHeartbeat) ProtoMessage() {}
 
 func (x *CoordinatorHeartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[25]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2308,7 +2404,7 @@ func (x *CoordinatorHeartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoordinatorHeartbeat.ProtoReflect.Descriptor instead.
 func (*CoordinatorHeartbeat) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{25}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CoordinatorHeartbeat) GetCoordinator() []byte {
@@ -2350,7 +2446,7 @@ type StreamEntry struct {
 
 func (x *StreamEntry) Reset() {
 	*x = StreamEntry{}
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[26]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2362,7 +2458,7 @@ func (x *StreamEntry) String() string {
 func (*StreamEntry) ProtoMessage() {}
 
 func (x *StreamEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_call_pb_call_proto_msgTypes[26]
+	mi := &file_internal_v2_call_pb_call_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2375,7 +2471,7 @@ func (x *StreamEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamEntry.ProtoReflect.Descriptor instead.
 func (*StreamEntry) Descriptor() ([]byte, []int) {
-	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{26}
+	return file_internal_v2_call_pb_call_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *StreamEntry) GetStreamId() string {
@@ -2400,7 +2496,8 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\x06Signal\x12\x16\n" +
 	"\x06origin\x18\x01 \x01(\fR\x06origin\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\fR\x04body\x12\x10\n" +
-	"\x03sig\x18\x03 \x01(\fR\x03sig\"\xf1\t\n" +
+	"\x03sig\x18\x03 \x01(\fR\x03sig\"\xba\n" +
+	"\n" +
 	"\n" +
 	"CallSignal\x12/\n" +
 	"\x06action\x18\x01 \x01(\x0e2\x17.echofog.v2.call.ActionR\x06action\x12\x17\n" +
@@ -2428,7 +2525,8 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\vstream_weak\x18\x1f \x01(\v2\x1b.echofog.v2.call.StreamWeakH\x00R\n" +
 	"streamWeak\x128\n" +
 	"\tmedia_key\x18  \x01(\v2\x19.echofog.v2.call.MediaKeyH\x00R\bmediaKey\x12=\n" +
-	"\rmedia_key_ack\x18! \x01(\v2\x17.echofog.v2.call.KeyAckH\x00R\vmediaKeyAckB\t\n" +
+	"\rmedia_key_ack\x18! \x01(\v2\x17.echofog.v2.call.KeyAckH\x00R\vmediaKeyAck\x12G\n" +
+	"\x0edoor_challenge\x18\" \x01(\v2\x1e.echofog.v2.call.DoorChallengeH\x00R\rdoorChallengeB\t\n" +
 	"\apayload\"\x93\x03\n" +
 	"\x0fPeerNodeProfile\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\fR\x06peerId\x12\x1f\n" +
@@ -2514,13 +2612,19 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\n" +
 	"subscriber\x18\x02 \x01(\fR\n" +
 	"subscriber\x12:\n" +
-	"\aprofile\x18\x03 \x01(\v2 .echofog.v2.call.PeerNodeProfileR\aprofile\"\xa2\x01\n" +
+	"\aprofile\x18\x03 \x01(\v2 .echofog.v2.call.PeerNodeProfileR\aprofile\"\xda\x01\n" +
 	"\x04Join\x12:\n" +
 	"\aprofile\x18\x01 \x01(\v2 .echofog.v2.call.PeerNodeProfileR\aprofile\x12\x14\n" +
 	"\x05proof\x18\x02 \x01(\fR\x05proof\x12\x0e\n" +
 	"\x02kx\x18\x03 \x01(\fR\x02kx\x12\x1b\n" +
 	"\tmedia_key\x18\x04 \x01(\fR\bmediaKey\x12\x1b\n" +
-	"\tjoin_salt\x18\x05 \x01(\fR\bjoinSalt\"\x89\x01\n" +
+	"\tjoin_salt\x18\x05 \x01(\fR\bjoinSalt\x12\x15\n" +
+	"\x06door_v\x18\x06 \x01(\rR\x05doorV\x12\x1f\n" +
+	"\vdoor_ticket\x18\a \x01(\fR\n" +
+	"doorTicket\"3\n" +
+	"\rDoorChallenge\x12\x12\n" +
+	"\x04peer\x18\x01 \x01(\fR\x04peer\x12\x0e\n" +
+	"\x02ch\x18\x02 \x01(\fR\x02ch\"\x89\x01\n" +
 	"\bMediaKey\x12\x1b\n" +
 	"\tkey_epoch\x18\x01 \x01(\x04R\bkeyEpoch\x12\x10\n" +
 	"\x03eph\x18\x02 \x01(\fR\x03eph\x12\x16\n" +
@@ -2573,7 +2677,7 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\amembers\x18\x04 \x01(\x03R\amembers\"@\n" +
 	"\vStreamEntry\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x14\n" +
-	"\x05epoch\x18\x02 \x01(\x04R\x05epoch*\xec\x05\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch*\x9c\x06\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ACTION_TREE_MANIFEST\x10\x01\x12 \n" +
@@ -2605,7 +2709,9 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\x16ACTION_STREAM_FEEDBACK\x10\x1a\x12\x16\n" +
 	"\x12ACTION_STREAM_WEAK\x10\x1b\x12\x14\n" +
 	"\x10ACTION_MEDIA_KEY\x10\x1c\x12\x18\n" +
-	"\x14ACTION_MEDIA_KEY_ACK\x10\x1dB<Z:github.com/echofog/echofog-core/internal/v2/call/pb;callpbb\x06proto3"
+	"\x14ACTION_MEDIA_KEY_ACK\x10\x1d\x12\x13\n" +
+	"\x0fACTION_DOOR_ASK\x10\x1e\x12\x19\n" +
+	"\x15ACTION_DOOR_CHALLENGE\x10\x1fB<Z:github.com/echofog/echofog-core/internal/v2/call/pb;callpbb\x06proto3"
 
 var (
 	file_internal_v2_call_pb_call_proto_rawDescOnce sync.Once
@@ -2620,7 +2726,7 @@ func file_internal_v2_call_pb_call_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_v2_call_pb_call_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_internal_v2_call_pb_call_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_internal_v2_call_pb_call_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_internal_v2_call_pb_call_proto_goTypes = []any{
 	(Action)(0),                  // 0: echofog.v2.call.Action
 	(*Signal)(nil),               // 1: echofog.v2.call.Signal
@@ -2636,61 +2742,63 @@ var file_internal_v2_call_pb_call_proto_goTypes = []any{
 	(*StreamAnnounce)(nil),       // 11: echofog.v2.call.StreamAnnounce
 	(*StreamSubscribe)(nil),      // 12: echofog.v2.call.StreamSubscribe
 	(*Join)(nil),                 // 13: echofog.v2.call.Join
-	(*MediaKey)(nil),             // 14: echofog.v2.call.MediaKey
-	(*SignerEntry)(nil),          // 15: echofog.v2.call.SignerEntry
-	(*KeyAck)(nil),               // 16: echofog.v2.call.KeyAck
-	(*RoomSync)(nil),             // 17: echofog.v2.call.RoomSync
-	(*Reparent)(nil),             // 18: echofog.v2.call.Reparent
-	(*Nack)(nil),                 // 19: echofog.v2.call.Nack
-	(*NackEntry)(nil),            // 20: echofog.v2.call.NackEntry
-	(*StreamFeedback)(nil),       // 21: echofog.v2.call.StreamFeedback
-	(*ViewerFeedback)(nil),       // 22: echofog.v2.call.ViewerFeedback
-	(*StreamWeak)(nil),           // 23: echofog.v2.call.StreamWeak
-	(*Report)(nil),               // 24: echofog.v2.call.Report
-	(*VADState)(nil),             // 25: echofog.v2.call.VADState
-	(*CoordinatorHeartbeat)(nil), // 26: echofog.v2.call.CoordinatorHeartbeat
-	(*StreamEntry)(nil),          // 27: echofog.v2.call.StreamEntry
+	(*DoorChallenge)(nil),        // 14: echofog.v2.call.DoorChallenge
+	(*MediaKey)(nil),             // 15: echofog.v2.call.MediaKey
+	(*SignerEntry)(nil),          // 16: echofog.v2.call.SignerEntry
+	(*KeyAck)(nil),               // 17: echofog.v2.call.KeyAck
+	(*RoomSync)(nil),             // 18: echofog.v2.call.RoomSync
+	(*Reparent)(nil),             // 19: echofog.v2.call.Reparent
+	(*Nack)(nil),                 // 20: echofog.v2.call.Nack
+	(*NackEntry)(nil),            // 21: echofog.v2.call.NackEntry
+	(*StreamFeedback)(nil),       // 22: echofog.v2.call.StreamFeedback
+	(*ViewerFeedback)(nil),       // 23: echofog.v2.call.ViewerFeedback
+	(*StreamWeak)(nil),           // 24: echofog.v2.call.StreamWeak
+	(*Report)(nil),               // 25: echofog.v2.call.Report
+	(*VADState)(nil),             // 26: echofog.v2.call.VADState
+	(*CoordinatorHeartbeat)(nil), // 27: echofog.v2.call.CoordinatorHeartbeat
+	(*StreamEntry)(nil),          // 28: echofog.v2.call.StreamEntry
 }
 var file_internal_v2_call_pb_call_proto_depIdxs = []int32{
 	0,  // 0: echofog.v2.call.CallSignal.action:type_name -> echofog.v2.call.Action
 	9,  // 1: echofog.v2.call.CallSignal.tree_manifest:type_name -> echofog.v2.call.TreeManifest
-	26, // 2: echofog.v2.call.CallSignal.coordinator_heartbeat:type_name -> echofog.v2.call.CoordinatorHeartbeat
+	27, // 2: echofog.v2.call.CallSignal.coordinator_heartbeat:type_name -> echofog.v2.call.CoordinatorHeartbeat
 	11, // 3: echofog.v2.call.CallSignal.stream_announce:type_name -> echofog.v2.call.StreamAnnounce
 	10, // 4: echofog.v2.call.CallSignal.stream_manifest:type_name -> echofog.v2.call.StreamManifest
-	25, // 5: echofog.v2.call.CallSignal.vad:type_name -> echofog.v2.call.VADState
+	26, // 5: echofog.v2.call.CallSignal.vad:type_name -> echofog.v2.call.VADState
 	13, // 6: echofog.v2.call.CallSignal.join:type_name -> echofog.v2.call.Join
 	12, // 7: echofog.v2.call.CallSignal.stream_subscribe:type_name -> echofog.v2.call.StreamSubscribe
-	18, // 8: echofog.v2.call.CallSignal.stream_reparent:type_name -> echofog.v2.call.Reparent
-	24, // 9: echofog.v2.call.CallSignal.report:type_name -> echofog.v2.call.Report
-	17, // 10: echofog.v2.call.CallSignal.room_sync:type_name -> echofog.v2.call.RoomSync
-	19, // 11: echofog.v2.call.CallSignal.nack:type_name -> echofog.v2.call.Nack
-	21, // 12: echofog.v2.call.CallSignal.stream_feedback:type_name -> echofog.v2.call.StreamFeedback
-	23, // 13: echofog.v2.call.CallSignal.stream_weak:type_name -> echofog.v2.call.StreamWeak
-	14, // 14: echofog.v2.call.CallSignal.media_key:type_name -> echofog.v2.call.MediaKey
-	16, // 15: echofog.v2.call.CallSignal.media_key_ack:type_name -> echofog.v2.call.KeyAck
-	3,  // 16: echofog.v2.call.ProfileEntry.profile:type_name -> echofog.v2.call.PeerNodeProfile
-	4,  // 17: echofog.v2.call.TreeManifest.parent_map:type_name -> echofog.v2.call.ParentAssignment
-	5,  // 18: echofog.v2.call.TreeManifest.children_map:type_name -> echofog.v2.call.ChildrenEntry
-	6,  // 19: echofog.v2.call.TreeManifest.profiles:type_name -> echofog.v2.call.ProfileEntry
-	5,  // 20: echofog.v2.call.StreamManifest.distribution_tree:type_name -> echofog.v2.call.ChildrenEntry
-	7,  // 21: echofog.v2.call.StreamManifest.parent_map:type_name -> echofog.v2.call.ParentEntry
-	6,  // 22: echofog.v2.call.StreamManifest.profiles:type_name -> echofog.v2.call.ProfileEntry
-	8,  // 23: echofog.v2.call.StreamManifest.avoid:type_name -> echofog.v2.call.AvoidEntry
-	3,  // 24: echofog.v2.call.StreamAnnounce.profile:type_name -> echofog.v2.call.PeerNodeProfile
-	3,  // 25: echofog.v2.call.StreamSubscribe.profile:type_name -> echofog.v2.call.PeerNodeProfile
-	3,  // 26: echofog.v2.call.Join.profile:type_name -> echofog.v2.call.PeerNodeProfile
-	15, // 27: echofog.v2.call.MediaKey.signers:type_name -> echofog.v2.call.SignerEntry
-	9,  // 28: echofog.v2.call.RoomSync.voice:type_name -> echofog.v2.call.TreeManifest
-	10, // 29: echofog.v2.call.RoomSync.streams:type_name -> echofog.v2.call.StreamManifest
-	11, // 30: echofog.v2.call.RoomSync.announces:type_name -> echofog.v2.call.StreamAnnounce
-	20, // 31: echofog.v2.call.Nack.lost:type_name -> echofog.v2.call.NackEntry
-	22, // 32: echofog.v2.call.StreamFeedback.reports:type_name -> echofog.v2.call.ViewerFeedback
-	27, // 33: echofog.v2.call.CoordinatorHeartbeat.streams:type_name -> echofog.v2.call.StreamEntry
-	34, // [34:34] is the sub-list for method output_type
-	34, // [34:34] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	19, // 8: echofog.v2.call.CallSignal.stream_reparent:type_name -> echofog.v2.call.Reparent
+	25, // 9: echofog.v2.call.CallSignal.report:type_name -> echofog.v2.call.Report
+	18, // 10: echofog.v2.call.CallSignal.room_sync:type_name -> echofog.v2.call.RoomSync
+	20, // 11: echofog.v2.call.CallSignal.nack:type_name -> echofog.v2.call.Nack
+	22, // 12: echofog.v2.call.CallSignal.stream_feedback:type_name -> echofog.v2.call.StreamFeedback
+	24, // 13: echofog.v2.call.CallSignal.stream_weak:type_name -> echofog.v2.call.StreamWeak
+	15, // 14: echofog.v2.call.CallSignal.media_key:type_name -> echofog.v2.call.MediaKey
+	17, // 15: echofog.v2.call.CallSignal.media_key_ack:type_name -> echofog.v2.call.KeyAck
+	14, // 16: echofog.v2.call.CallSignal.door_challenge:type_name -> echofog.v2.call.DoorChallenge
+	3,  // 17: echofog.v2.call.ProfileEntry.profile:type_name -> echofog.v2.call.PeerNodeProfile
+	4,  // 18: echofog.v2.call.TreeManifest.parent_map:type_name -> echofog.v2.call.ParentAssignment
+	5,  // 19: echofog.v2.call.TreeManifest.children_map:type_name -> echofog.v2.call.ChildrenEntry
+	6,  // 20: echofog.v2.call.TreeManifest.profiles:type_name -> echofog.v2.call.ProfileEntry
+	5,  // 21: echofog.v2.call.StreamManifest.distribution_tree:type_name -> echofog.v2.call.ChildrenEntry
+	7,  // 22: echofog.v2.call.StreamManifest.parent_map:type_name -> echofog.v2.call.ParentEntry
+	6,  // 23: echofog.v2.call.StreamManifest.profiles:type_name -> echofog.v2.call.ProfileEntry
+	8,  // 24: echofog.v2.call.StreamManifest.avoid:type_name -> echofog.v2.call.AvoidEntry
+	3,  // 25: echofog.v2.call.StreamAnnounce.profile:type_name -> echofog.v2.call.PeerNodeProfile
+	3,  // 26: echofog.v2.call.StreamSubscribe.profile:type_name -> echofog.v2.call.PeerNodeProfile
+	3,  // 27: echofog.v2.call.Join.profile:type_name -> echofog.v2.call.PeerNodeProfile
+	16, // 28: echofog.v2.call.MediaKey.signers:type_name -> echofog.v2.call.SignerEntry
+	9,  // 29: echofog.v2.call.RoomSync.voice:type_name -> echofog.v2.call.TreeManifest
+	10, // 30: echofog.v2.call.RoomSync.streams:type_name -> echofog.v2.call.StreamManifest
+	11, // 31: echofog.v2.call.RoomSync.announces:type_name -> echofog.v2.call.StreamAnnounce
+	21, // 32: echofog.v2.call.Nack.lost:type_name -> echofog.v2.call.NackEntry
+	23, // 33: echofog.v2.call.StreamFeedback.reports:type_name -> echofog.v2.call.ViewerFeedback
+	28, // 34: echofog.v2.call.CoordinatorHeartbeat.streams:type_name -> echofog.v2.call.StreamEntry
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_internal_v2_call_pb_call_proto_init() }
@@ -2717,6 +2825,7 @@ func file_internal_v2_call_pb_call_proto_init() {
 		(*CallSignal_StreamWeak)(nil),
 		(*CallSignal_MediaKey)(nil),
 		(*CallSignal_MediaKeyAck)(nil),
+		(*CallSignal_DoorChallenge)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2724,7 +2833,7 @@ func file_internal_v2_call_pb_call_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_call_pb_call_proto_rawDesc), len(file_internal_v2_call_pb_call_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
