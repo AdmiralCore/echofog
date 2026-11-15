@@ -26,15 +26,19 @@ const (
 	// frame shortens what a group holds, it does not multiply the groups.
 	DefaultMinGroup = 250 * time.Millisecond
 
-	chunkSize     = 256 << 10 // slabs are recycled, so a steady stream makes no garbage
-	entryOverhead = 24        // the index of one packet counts against the budget too
-	maxFreeChunks = 64
+	// chunkSize is the slab a group takes its packets from. It is small, so a group of a few packets
+	// wastes little of it, and the budget counts the slabs themselves (and the index's capacity), not
+	// the bytes of payload: it is the memory the ring really holds that it limits.
+	chunkSize     = 16 << 10
+	entrySize     = 24  // one index entry
+	groupOverhead = 256 // the group itself and its slices' headers
+	maxFreeChunks = 64  // slabs kept for reuse: a steady stream makes no garbage
 )
 
 // Window says what the ring holds now.
 type Window struct {
 	Span   time.Duration // from the oldest group to now
-	Bytes  int           // payload and index
+	Bytes  int           // the memory held: slabs and index, not only payload
 	Budget int
 	Groups int
 }
@@ -59,7 +63,7 @@ type group struct {
 	dropped bool
 }
 
-// Ring keeps the newest packets within a byte budget. All methods are safe for concurrent use.
+// Ring keeps the newest packets within a budget of the memory it holds. All methods are safe for concurrent use.
 type Ring struct {
 	mu       sync.Mutex
 	budget   int
@@ -199,9 +203,12 @@ func (r *Ring) Append(kind Kind, pkt []byte, at time.Time) {
 // startGroupLocked opens a group at a key picture. When it opens at an IDR with no parameter sets
 // before it, the cached ones are written first: a decoder started there needs them.
 func (r *Ring) startGroupLocked(ns int64, ts uint32, pkt, payload []byte) {
-	g := &group{start: ns, keyTS: ts}
+	g := &group{start: ns, keyTS: ts, bytes: groupOverhead}
+	r.bytes += groupOverhead
 	if r.idxHint > 0 {
 		g.idx = make([]entry, 0, r.idxHint)
+		g.bytes += r.idxHint * entrySize
+		r.bytes += r.idxHint * entrySize
 	}
 	if r.tail != nil {
 		r.idxHint = len(r.tail.idx) + len(r.tail.idx)/8
@@ -242,13 +249,18 @@ func (r *Ring) storeLocked(g *group, kind Kind, pkt []byte, ns int64) {
 	if len(g.chunks) == 0 || g.used+len(pkt) > chunkSize {
 		g.chunks = append(g.chunks, r.getChunk())
 		g.used = 0
+		g.bytes += chunkSize
+		r.bytes += chunkSize
 	}
 	c := len(g.chunks) - 1
 	copy(g.chunks[c][g.used:], pkt)
+	oldCap := cap(g.idx)
 	g.idx = append(g.idx, entry{chunk: uint16(c), off: uint32(g.used), n: uint16(len(pkt)), at: ns, kind: kind})
 	g.used += len(pkt)
-	g.bytes += len(pkt) + entryOverhead
-	r.bytes += len(pkt) + entryOverhead
+	if grew := (cap(g.idx) - oldCap) * entrySize; grew > 0 {
+		g.bytes += grew
+		r.bytes += grew
+	}
 }
 
 func (r *Ring) evictLocked() {
