@@ -42,9 +42,9 @@ test('reduced motion gives every transition a duration of zero', () => {
 test('the old switch and the three modes are one setting', () => {
   reset();
   M.animationMode.set('off');
-  assert.equal(F.get(F.reduceMotionPref), true, 'mode off turns the old switch on');
+  assert.equal(M.get(F.reduceMotionPref), true, 'mode off turns the old switch on');
   M.animationMode.set('moderate');
-  assert.equal(F.get(F.reduceMotionPref), false);
+  assert.equal(M.get(F.reduceMotionPref), false);
   F.reduceMotionPref.set(true);
   assert.equal(M.get(M.animationMode), 'off', 'the old switch is mode off');
   F.reduceMotionPref.set(false);
@@ -210,4 +210,40 @@ test('the animation setting has English and Russian text, neutral in Russian', (
   }
   const past = /(?:^|[\s,.(])[а-яё]+(?:ал|ала|ило|ил|ила|ел|ела|ыл|ыла|ул|ула)(?=[\s,.!?)]|$)/i;
   for (const k of MODE_KEYS) assert.ok(!past.test(settings.ru[`settings.motionMode.${k}`]), k);
+});
+
+test('a deleted message is found once, and its neighbours that move in view slide', () => {
+  reset();
+  const prev = new Map([['a', false], ['b', false], ['c', true]]);
+  assert.deepEqual(M.deletedNow(prev, [{ id: 'a', deleted: false }, { id: 'b', deleted: true }, { id: 'c', deleted: true }, { id: 'n', deleted: true }]), ['b']);
+  const view = { top: 0, bottom: 300 };
+  const before = new Map([['a', rect(0, 100)], ['b', rect(0, 140)], ['c', rect(0, 180)], ['far', rect(0, 900)], ['still', rect(0, 20)]]);
+  const after = new Map([['a', rect(0, 100)], ['b', rect(0, 140)], ['c', rect(0, 160)], ['far', rect(0, 880)], ['still', rect(0, 20)]]);
+  const plan = M.planFlip(before, after, view);
+  assert.deepEqual(plan, [{ id: 'c', dx: 0, dy: 20 }], 'only the neighbour in view that moved');
+  // never more than twenty rows
+  const many = new Map(); const moved = new Map();
+  for (let i = 0; i < 60; i++) { many.set('r' + i, rect(0, i * 4)); moved.set('r' + i, rect(0, i * 4 - 10)); }
+  assert.ok(M.planFlip(many, moved, { top: -100, bottom: 400 }).length <= M.FLIP_MAX);
+  M.animationMode.set('off');
+  assert.deepEqual(M.planFlip(before, after, view), []);
+  reset();
+});
+
+test('the button "down" has English and Russian text, with a count', async () => {
+  const chats = (await import('../src/lib/i18n/ns/chats.js')).default;
+  for (const lang of ['en', 'ru']) {
+    assert.ok(chats[lang]['chats.jumpDown'], lang);
+    assert.ok(chats[lang]['chats.jumpDownN'] && typeof chats[lang]['chats.jumpDownN'] === 'object', lang);
+  }
+});
+
+// the sources: the entrance is decided in one place and read once; nothing in the feed animates every bubble
+test('a bubble does not animate whenever it is drawn, and the old entrance is gone', () => {
+  const css = readFileSync(new URL('../src/lib/features/chat/chat.css', import.meta.url), 'utf8');
+  assert.ok(!/\.chat-screen \.msg \{[^}]*animation:/.test(css.replace(/\n/g, ' ')), 'the base style of a bubble has no animation');
+  const bubble = readFileSync(new URL('../src/lib/features/chat/MessageBubble.svelte', import.meta.url), 'utf8');
+  assert.match(bubble, /const enterKind = enter \? enter\.kind : ''/, 'the entrance is read once');
+  const list = readFileSync(new URL('../src/lib/features/chat/MessageList.svelte', import.meta.url), 'utf8');
+  assert.match(list, /enterPlan\(\{ known: k, msgs: list, prepending: !!prepending, visible \}\)/);
 });

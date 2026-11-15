@@ -20,7 +20,8 @@
   import Input from '../components/ui/Input.svelte';
   import Tabs from '../components/ui/Tabs.svelte';
   import Toggle from '../components/ui/Toggle.svelte';
-  import { feedPref, reduceMotionPref, COMPACT_ABOVE } from '../stores/feed.js';
+  import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
+  import { animationMode } from '../motion.js';
   import { achievementsHidden, loadHiddenSwitch, setHideMine } from '../stores/achievements.js';
   import { focus } from '../stores/nav.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
@@ -214,10 +215,11 @@
           </div>
           <div class="field-row">
             <div class="grow">
-              <h3>{$t('settings.motionTitle')}</h3>
-              <p class="small muted">{$t('settings.motionHint')}</p>
+              <h3>{$t('settings.motionMode.title')}</h3>
+              <p class="small muted">{$t('settings.motionMode.hint')}</p>
             </div>
-            <Toggle label={$t('settings.motionTitle')} bind:checked={$reduceMotionPref} />
+            <Tabs variant="segment" label={$t('settings.motionMode.title')} bind:value={$animationMode}
+              items={[{ id: 'full', label: $t('settings.motionMode.full') }, { id: 'moderate', label: $t('settings.motionMode.moderate') }, { id: 'off', label: $t('settings.motionMode.off') }]} />
           </div>
         </section>
       {/if}

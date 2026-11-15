@@ -1,5 +1,7 @@
 import './app.css';
 import './lib/stores/theme.js';
+import { installMotion } from './lib/motion.js';
+installMotion(); // data-motion on <html>: the stylesheet follows the setting "Animations"
 import App from './App.svelte';
 import { installGlobalErrorLog } from './lib/uilog.js';
 

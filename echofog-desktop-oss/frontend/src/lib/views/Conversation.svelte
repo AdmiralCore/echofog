@@ -23,6 +23,7 @@
   import PinBar from '../features/chat/PinBar.svelte';
   import MessageList from '../features/chat/MessageList.svelte';
   import Composer from '../features/chat/Composer.svelte';
+  import { fadeUp, DUR } from '../motion.js';
   import ThreadPanel from '../features/chat/ThreadPanel.svelte';
   import MessageMenu from '../features/chat/MessageMenu.svelte';
   import RequestBar from '../features/chat/RequestBar.svelte';
@@ -364,7 +365,7 @@
 
     <!-- who is typing: shown when the core reports it (conv.typing, a list of names); nothing otherwise -->
     {#if conv.typing && conv.typing.length}
-      <div class="typing" aria-live="polite"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{conv.typing.length === 1 ? $t('chats.typing.one', { name: conv.typing[0] }) : $t('chats.typing.many', { names: conv.typing.join(', ') })}</div>
+      <div class="typing" aria-live="polite" transition:fadeUp={{ y: 4, duration: DUR('--dur-fast') }}><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{conv.typing.length === 1 ? $t('chats.typing.one', { name: conv.typing[0] }) : $t('chats.typing.many', { names: conv.typing.join(', ') })}</div>
     {/if}
 
     {#if groupCall && !inThisCall}
