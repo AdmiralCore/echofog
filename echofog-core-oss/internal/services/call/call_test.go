@@ -532,6 +532,7 @@ func TestRoom_KeyframeRequestReachesBroadcaster(t *testing.T) {
 
 	q, _ := tree.QualityByID("720p30")
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	b.cm.SetClipsAllowed("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
 	// joining viewers ask for a keyframe as soon as they are attached
 	for _, nd := range nodes {
 		if nd != b {
