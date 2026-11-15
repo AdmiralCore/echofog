@@ -2,10 +2,24 @@
     // Throws at the speaker (MSG-FUN-7): a projectile flies from this screen's side to the avatar of
     // the peer it was thrown at. The node sends the throw to everybody in the call; this layer only
     // draws what arrived (and what this screen threw itself).
-    import { callThrows } from '../../stores/call.store.js';
+    import { onDestroy } from 'svelte';
+    import { callBus, boundedPush } from '../../callevents.js';
 
     const EMOJI = { tomato: '🍅', heart: '❣️', confetti: '🎉', slipper: '🥿' };
     let root;
+    const THROW_MS = 1300;
+    const MAX_AT_ONCE = 8;
+    let throws = [];
+    let seq = 0;
+    const timers = new Set();
+    // one subscription to the bus of call events; what is drawn at once is bounded
+    const off = callBus.on('throw', (e) => {
+        const item = { id: ++seq, kind: e.throw, target: e.target };
+        throws = boundedPush(throws, item, MAX_AT_ONCE);
+        const timer = setTimeout(() => { timers.delete(timer); throws = throws.filter((x) => x.id !== item.id); }, THROW_MS);
+        timers.add(timer);
+    });
+    onDestroy(() => { off(); timers.forEach(clearTimeout); });
 
     function esc(s) {
         return window.CSS?.escape ? CSS.escape(String(s)) : String(s).replace(/["\\]/g, '');
@@ -27,7 +41,7 @@
 </script>
 
 <div bind:this={root} class="throw-layer" aria-hidden="true">
-    {#each $callThrows as t (t.id)}
+    {#each throws as t (t.id)}
         <span class="throw-proj" style={flight(t)}>{EMOJI[t.kind] || '•'}</span>
     {/each}
 </div>
@@ -44,7 +58,7 @@
         12% { opacity: 1; }
         100% { transform: translate(var(--x1), var(--y1)) rotate(210deg) scale(1.1); opacity: 0; }
     }
-    /* the system setting "reduce motion": no flight, the tile still reacts */
+    /* the system setting "reduce motion": no flight, and the tile does not shake either: nothing is drawn */
     @media (prefers-reduced-motion: reduce) {
         .throw-proj { animation: none; opacity: 0; }
     }

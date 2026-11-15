@@ -353,6 +353,9 @@ DHT/relay/выхода; нет — если работает только с л�
   (сообщение с метаданными `fogcall2:` + JSON `{v,k,g,r,c,o}`, видов `call|alive|end|leave`); звонок без анонса 150 с закончен.
   Анонс принимается только от участника группы с правом голоса (и в комнате — по её правам), координатор должен быть участником;
   остальное молчание. Анонсы заблокированного контакта отбрасываются.
+  Эфемерные события звонка (бросок `throw`, переключатели комнаты `tcfg`/`rcfg`, поле `s` в `alive`) идут тем же каналом и описаны в
+  `docs/protocol/v2/call-events.md` (реестр: тип, размер, частота у получателя, кто может, переключатель, «никогда в журнал»); в `group:event`
+  это виды `callthrow` (`throw`, `target`) и `callcfg` (`throws` и `switches`: имя → вкл/выкл).
 - **`InviteToCall`**: сообщение личного чата `fogcall://<секрет>/<координатор>` (формат v1, чат показывает его как звонок).
 - **VPN без оплаты** (`AttachV2VPN(app)` после `AttachV2`): `StartVPNVia(ссылка выхода)`, `StartVPN(node)`, `StopVPN`, `StopVPNForSwitch`,
   `ConnectLastExit`, `GetVPNStatus`, `GetSavedExits`, `ListExitNodes` (сохранённые), `SetExitName`, `SetExitFavorite`, `ForgetExit`,

@@ -65,6 +65,12 @@ type callWire struct {
 	Th string `json:"t,omitempty"`
 	P  string `json:"p,omitempty"`
 	X  *bool  `json:"x,omitempty"`
+	// S are the room's switches (CALL-EVENTS-1): name -> boolean, set by a moderator with "rcfg" and
+	// repeated in a moderator's "call" and "alive" so that a member who comes late learns them. E is
+	// the payload of an event type that has more than t and p. Both optional; a client that does not
+	// know them ignores them.
+	S map[string]json.RawMessage `json:"s,omitempty"`
+	E json.RawMessage            `json:"e,omitempty"`
 }
 
 type gcall struct {
@@ -80,10 +86,10 @@ type callBook struct {
 	m     map[string]*gcall
 	last  map[string]time.Time // hex node ID -> when it last started a call here
 	ended map[string]endedCall // a kept "this call is over" for the announcements still on their way
-	// throws are a room setting (MSG-FUN-7): throws[key] says whether a room allows them (absent:
-	// yes), lastThrow spaces a person's throws out, keyed by room and sender.
-	throws    map[string]bool
-	lastThrow map[string]time.Time
+	// sw are the room switches (CALL-EVENTS-1): sw[key][name] says whether a room allows a type of
+	// event (absent: yes); limit is the receiver's rate counters of the events of the registry.
+	sw    map[string]map[string]bool
+	limit *eventLimiter
 }
 
 // endedCall remembers a call of a room or a group that was closed, so a keep-alive that crossed the
@@ -377,8 +383,12 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	if from == "" {
 		from = self
 	}
+	var sw map[string]json.RawMessage
+	if room != "" && cv.Log().RightsIn(c, cv.Log().Self(), room).Moderate {
+		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
+	}
 	a.gc.mu.Unlock()
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from})
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw})
 	return nil
 }
 
@@ -426,8 +436,8 @@ func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Lock()
 	a.gc.m = nil
 	a.gc.ended = nil
-	a.gc.throws = nil
-	a.gc.lastThrow = nil
+	a.gc.sw = nil
+	a.gc.limit = nil
 	a.gc.mu.Unlock()
 }
 
@@ -498,13 +508,8 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	if len(md) > maxCallWire || a.cfg.Groups == nil || a.cfg.Convs == nil || a.cfg.PubOf == nil {
 		return true
 	}
-	var w callWire
-	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID || len(w.Th) > 32 || !callPeerHex(w.D) || !callNodeHex(w.F) {
-		return true
-	}
-	switch w.K {
-	case "call", "alive", "end", "leave", "throw", "tcfg":
-	default:
+	w, et, ok := parseCallWire(md)
+	if !ok {
 		return true
 	}
 	if _, ok := a.cfg.Groups.rec(w.G); !ok {
@@ -542,7 +547,8 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	if w.K == "alive" && w.F != "" && (w.F == fromHex || a.memberNode(c, w.F)) {
 		started = w.F
 	}
-	var ev *GroupEvent
+	var evs []GroupEvent
+	var announce map[string]bool // the switches to tell a member who has just announced itself
 	a.gc.mu.Lock()
 	g := a.gc.live(key, now)
 	switch w.K {
@@ -576,11 +582,23 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			if w.K == "call" && w.R == "" {
 				kind = "call"
 			}
-			ev = &GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R}
+			evs = append(evs, GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R})
 		}
 		g.LastSeen = now.Unix()
+		isNew := g.in[fromHex] == 0
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
+		}
+		// the switches of a room come from a moderator's announcement (call-events.md §5.1); an event for
+		// the screen only when one changed, so that a repeated announcement is not a stream of them
+		if w.R != "" && len(w.S) > 0 && l.RightsIn(c, peer, w.R).Moderate {
+			if applied, changed := a.gc.applySwitches(key, w.S); changed {
+				evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
+			}
+		}
+		// and a moderator's node tells a member who has just come in what the room's switches are
+		if w.R != "" && isNew && fromHex != a.selfNodeHex() && l.RightsIn(c, l.Self(), w.R).Moderate {
+			announce = a.gc.switchesOf(key)
 		}
 	case "leave":
 		if g != nil && g.CallID == w.C {
@@ -592,30 +610,38 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			a.gc.markEnded(key, w.C, now)
 			delete(a.gc.last, g.From) // who started it may start the next one at once
 			delete(a.gc.last, fromHex)
-			ev = &GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R}
+			evs = append(evs, GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R})
 		}
-	case "throw":
-		// a throw at the speaker of a room: only a member in this call, only with throws on, only
-		// once per three seconds. A projectile or a target that is not recognised is silence.
-		if w.R == "" || g == nil || g.CallID != w.C || !validThrowKind(w.Th) || w.P == "" || !callPeerHex(w.P) {
+	case "tcfg", "rcfg":
+		// the room's switches: only a moderator of the room may change them, and only while its call is
+		// going on. A name the registry does not know is ignored.
+		if w.R == "" || g == nil || g.CallID != w.C || !l.RightsIn(c, peer, w.R).Moderate {
 			break
 		}
-		if _, in := g.in[fromHex]; !in || !a.gc.throwsOn(key) || !a.gc.admitThrow(key, fromHex, now) {
-			break
+		in := w.S
+		if w.K == "tcfg" { // the first version's setting of the throw
+			if w.X == nil {
+				break
+			}
+			in = switchesWire(map[string]bool{"throw": *w.X})
 		}
-		ev = &GroupEvent{Kind: "callthrow", Group: w.G, From: fromHex, CallID: w.C, Room: w.R, Throw: w.Th, Target: w.P}
-	case "tcfg":
-		// the room's setting of throws: only a moderator of the room may change it, and only while
-		// its call is going on. It is a room setting, never a field of a throw.
-		if w.R == "" || w.X == nil || g == nil || g.CallID != w.C || !l.RightsIn(c, peer, w.R).Moderate {
-			break
+		if applied, _ := a.gc.applySwitches(key, in); len(applied) > 0 {
+			evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
 		}
-		a.gc.setThrows(key, *w.X)
-		ev = &GroupEvent{Kind: "callcfg", Group: w.G, Room: w.R, CallID: w.C, Throws: w.X}
+	default:
+		// an event of the registry (call-events.md §3.1)
+		if et != nil {
+			if ev := a.receiveCallEvent(et, &w, key, fromHex, l.RightsIn(c, peer, w.R).Moderate, g, now); ev != nil {
+				evs = append(evs, *ev)
+			}
+		}
 	}
 	a.gc.mu.Unlock()
-	if ev != nil {
-		a.emitGroup(*ev)
+	for _, ev := range evs {
+		a.emitGroup(ev)
+	}
+	if len(announce) > 0 {
+		a.callSend(ctx, [][32]byte{from}, callWire{V: 1, K: "rcfg", G: w.G, R: w.R, C: w.C, S: switchesWire(announce)})
 	}
 	return true
 }
