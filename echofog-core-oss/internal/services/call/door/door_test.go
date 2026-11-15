@@ -160,9 +160,10 @@ type vecFile struct {
 	} `json:"sequences"`
 	CallID   map[string]json.RawMessage `json:"call_id"`
 	Manifest struct {
-		Bytes, Sig, Blob string
-		PubKey           string                 `json:"coordinator_device_public_key"`
-		Flipped          struct{ Bytes string } `json:"one_bit_changed"`
+		Bytes, Sig string
+		Blob       string                 `json:"v1_door_blob"`
+		PubKey     string                 `json:"coordinator_device_public_key"`
+		Flipped    struct{ Bytes string } `json:"one_bit_changed"`
 	} `json:"door_manifest"`
 	Messages map[string]json.RawMessage `json:"messages"`
 }
@@ -264,6 +265,10 @@ func TestDoorVectorsSequencesChallengeIsOneShot(t *testing.T) {
 			if ok != (st.Verdict == "accept") || (!ok && why != st.Reason) {
 				t.Fatalf("%s step %d: %v %q, vector says %s %q", s.Name, i, ok, why, st.Verdict, st.Reason)
 			}
+			d.dropSeat(peer) // the vector is about the challenge, not about the idempotent join of a seated peer
+			d.mu.Lock()
+			d.lastJoin = map[Peer]time.Time{}
+			d.mu.Unlock()
 		}
 	}
 }
@@ -382,14 +387,14 @@ func TestDoorSameTicketConcurrentlyOneSeat(t *testing.T) { // B26
 	seats := 0
 	for i := 0; i < 32; i++ {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			if ok, _ := r.door.Join(r.kn.dev, r.kn.node, tk, []byte("sk"), ""); ok {
+			if ok, _ := r.door.Join(r.kn.dev, r.kn.node, tk, []byte(fmt.Sprint("sk", i)), ""); ok {
 				mu.Lock()
 				seats++
 				mu.Unlock()
 			}
-		}()
+		}(i)
 	}
 	wg.Wait()
 	if seats != 1 || len(r.door.Seats()) != 1 {
@@ -454,6 +459,7 @@ func TestDoorLeaveRemovesTheSeatAndReturnNeedsANewKnock(t *testing.T) { // A4, B
 	if ok, _ := r.door.Join(r.kn.dev, r.kn.node, nil, []byte("sk"), ""); ok {
 		t.Fatal("no return grace after an explicit leave")
 	}
+	r.clk.Add(6 * time.Second)
 	if !r.admit(r.host, r.kn) {
 		t.Fatal("a new knock and a new ticket let the person in again")
 	}
@@ -822,14 +828,15 @@ func TestDoorChallengeKeyMustHashToTheAskedDevice(t *testing.T) { // U1, M3
 	var peer Peer
 	peer[0] = 5
 	dk, sig := SignChallenge(co.priv, "d1.x", peer, ch)
-	if !VerifyChallenge(co.dev, dk, sig, "d1.x", peer, ch) && sha256.Sum256(dk) == co.dev {
+	asked := sha256.Sum256(dk)
+	if !VerifyChallenge(asked, dk, sig, "d1.x", peer, ch) {
 		t.Fatal("a correct answer verifies")
 	}
 	other := newPerson(t)
 	if VerifyChallenge(other.dev, dk, sig, "d1.x", peer, ch) {
 		t.Fatal("dk must hash to the device that was asked")
 	}
-	if VerifyChallenge(co.dev, dk, sig, "d1.y", peer, ch) {
+	if VerifyChallenge(asked, dk, sig, "d1.y", peer, ch) {
 		t.Fatal("the answer names the call")
 	}
 }
