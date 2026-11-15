@@ -63,6 +63,11 @@ const (
 	// coordinator keeps sending with the previous key until every member has confirmed the new
 	// one; a key handed out once may be lost on a link that had just come back.
 	ActionMediaKeyAck SignalAction = "media_key_ack"
+
+	// ActionDoorAsk is a knocker asking the coordinator of a call with a door for a challenge, and
+	// ActionDoorChallenge the coordinator's answer (services.md 9.4.5). Neither is member-only.
+	ActionDoorAsk       SignalAction = "door_ask"
+	ActionDoorChallenge SignalAction = "door_challenge"
 )
 
 // Kept for source compatibility with older callers.
@@ -138,6 +143,18 @@ type JoinPayload struct {
 	// derives the member's media sender key on call/2 (media v3, services.md 9.2). Nothing reads it
 	// on v1.
 	JoinSalt []byte `json:"join_salt,omitempty"`
+	// DoorV and Ticket belong to the door of a voice room (services.md 9.4.13): the door's version this
+	// node knows, and the signed ticket an opener gave it for the coordinator's challenge. A coordinator
+	// that does not know doors ignores both.
+	DoorV  int    `json:"door_v,omitempty"`
+	Ticket []byte `json:"ticket,omitempty"`
+}
+
+// DoorChallengePayload is the coordinator's answer to a door_ask: the challenge for the asker's peer.
+// Its envelope is signed by the coordinator's device key, which is what authenticates it.
+type DoorChallengePayload struct {
+	Peer types.PeerID `json:"peer"`
+	Ch   []byte       `json:"ch"`
 }
 
 // MediaKeyPayload carries a new media key for one member: Eph is the coordinator's ephemeral
