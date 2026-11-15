@@ -1,9 +1,10 @@
+//go:build !android && !ios
+
 package call
 
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,60 +17,19 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// Going back in a stream and clips (MSG-REWIND-1a). The node keeps, per watched stream, a ring of
-// the RTP packets it received (rewind.Ring, bounded by bytes). Going back plays them again on the
+// Going back in a stream and clips (MSG-REWIND-1a), desktop only. The node keeps, per watched stream, a ring of
+// the RTP packets it received (rewind.Ring, bounded by the memory it holds). Going back plays them again on the
 // stream's own playback tracks, paced as they arrived; the live stream meanwhile goes only to the
 // ring. A clip is cut from the ring into an MP4. Nothing here decodes: the webview still does, from
 // the same packets.
 
-// Errors of going back in a stream and of clips.
-var (
-	// ErrNoWindow means nothing is kept of the stream: it was not received, or clips are banned.
-	ErrNoWindow = errors.New("call: nothing is kept of that stream to go back to")
-	// ErrClipsForbidden means the stream's owner banned clips: no copy is kept and none is given.
-	ErrClipsForbidden = errors.New("call: clips of this stream are not allowed")
-	// ErrRewindOff means going back is switched off for the stream: nothing is kept.
-	ErrRewindOff = errors.New("call: going back is switched off for that stream")
-	// ErrClipLength means the length asked for is not allowed (a clip is 1 to 30 seconds).
-	ErrClipLength = errors.New("call: that length is not allowed (a clip is 1 to 30 seconds)")
-)
-
 const (
-	// MaxClipSeconds is the longest clip.
-	MaxClipSeconds = 30
-	// DefaultClipMaxBytes bounds a clip's size (picture and sound): 30 s of 4K60 is about 130 MB.
-	DefaultClipMaxBytes = 160 << 20
 	// clipKeyframeInterval is how often the source asks its own encoder for a key picture while
-	// clips are allowed and somebody watches: the buffer starts again from key pictures.
+	// going back is on and somebody watches: the buffer starts again from key pictures.
 	clipKeyframeInterval = 2 * time.Second
 	// clipKeep is how long an exported clip file stays before the next export removes it.
 	clipKeep = time.Hour
 )
-
-// rewindSink is where the replay goes: the playback tracks of the media bridge.
-type rewindSink interface {
-	PushRemoteVideo(pkt *media.MediaPacket) error
-	PushRemoteStreamAudio(pkt *media.MediaPacket) error
-	// Rebase makes the stream's tracks take the next packet as a new start: sequence numbers and
-	// timestamps carry on from where they were.
-	Rebase(streamID string)
-}
-
-// RewindStatus is what a viewer's UI shows of a stream's buffer.
-type RewindStatus struct {
-	Window  rewind.Window
-	Rewound bool          // the tracks play from the buffer
-	Behind  time.Duration // how far behind live they are
-	Short   bool          // the window was shorter than what was asked
-	Allowed bool          // clips are allowed
-	Enabled bool          // going back is on
-}
-
-// Clip is a clip written to a file.
-type Clip struct {
-	Path string
-	Info rewind.ClipInfo
-}
 
 type rewindStream struct {
 	ring        *rewind.Ring
@@ -146,11 +106,14 @@ func (h *rewindHub) rebalanceLocked() {
 
 // packet keeps one unit of a watched stream (when clips are allowed) and says whether the live feed
 // may play it now, and where.
-func (h *rewindHub) packet(kind rewind.Kind, p *media.MediaPacket) (live bool, sink rewindSink) {
+func (h *rewindHub) packet(audio bool, p *media.MediaPacket) (live bool, sink rewindSink) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.shut {
 		return false, nil
+	}
+	if h.sink == nil {
+		return true, nil // nobody to replay to or to cut a clip for: nothing is kept
 	}
 	if h.off[p.StreamID] {
 		return true, h.sink // not buffered: the live feed plays
@@ -158,6 +121,10 @@ func (h *rewindHub) packet(kind rewind.Kind, p *media.MediaPacket) (live bool, s
 	s := h.streamLocked(p.StreamID, p.Broadcaster)
 	if s == nil {
 		return true, h.sink
+	}
+	kind := rewind.Video
+	if audio {
+		kind = rewind.Audio
 	}
 	s.ring.Append(kind, p.Payload, h.now())
 	return !s.rewound, h.sink
@@ -168,7 +135,7 @@ func (h *rewindHub) state(id string) RewindStatus {
 	defer h.mu.Unlock()
 	st := RewindStatus{Allowed: !h.forbidden[id], Enabled: !h.off[id]}
 	if s := h.streams[id]; s != nil {
-		st.Window = s.ring.Window(h.now())
+		st.Window = windowOf(s.ring.Window(h.now()))
 		st.Rewound, st.Behind = s.rewound, s.behind
 	}
 	return st
@@ -204,7 +171,7 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.rewound, s.behind = cancel, true, actual
-	st := RewindStatus{Window: s.ring.Window(now), Rewound: true, Behind: actual, Short: short, Allowed: !h.forbidden[id], Enabled: true}
+	st := RewindStatus{Window: windowOf(s.ring.Window(now)), Rewound: true, Behind: actual, Short: short, Allowed: !h.forbidden[id], Enabled: true}
 	sink, from := h.sink, s.broadcaster
 	h.mu.Unlock()
 	go h.replay(ctx, id, from, cur, sink)
@@ -420,7 +387,7 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 		_ = os.Remove(f.Name())
 		return Clip{}, ErrClipsForbidden
 	}
-	return Clip{Path: f.Name(), Info: info}, nil
+	return Clip{Path: f.Name(), Info: ClipInfo(info)}, nil
 }
 
 // purgeClips removes clip files older than before from dir.
@@ -586,4 +553,8 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 			}
 		})
 	}
+}
+
+func windowOf(w rewind.Window) RewindWindow {
+	return RewindWindow{Span: w.Span, Bytes: w.Bytes, Budget: w.Budget, Groups: w.Groups}
 }

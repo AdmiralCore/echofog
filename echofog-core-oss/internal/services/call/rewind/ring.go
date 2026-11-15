@@ -1,6 +1,5 @@
-// Package rewind keeps what a viewer of a stream received, for going back in it and for cutting a
-// clip: a ring of RTP packets bounded by BYTES, cut into groups of pictures that begin at a key
-// picture. It never decodes anything; the browser still does that, from the same packets.
+//go:build !android && !ios
+
 package rewind
 
 import (
