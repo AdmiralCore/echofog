@@ -194,7 +194,8 @@ test('the new motion blocks hold no bare milliseconds', () => {
   const blocks = [...chat.matchAll(/\/\* motion-1a \*\/([\s\S]*?)\/\* end motion-1a \*\//g)].map((m) => m[1]);
   assert.ok(blocks.length >= 1, 'the motion blocks are marked');
   for (const b of blocks) {
-    const bare = b.replace(/var\(--[a-z-]+\)/g, '').match(/\b\d+(\.\d+)?m?s\b/g) || [];
+    // a zero is no magic number (the default delay of the entrance)
+    const bare = (b.replace(/var\(--[a-z-]+\)/g, '').match(/\b\d+(\.\d+)?m?s\b/g) || []).filter((x) => !/^0(\.0+)?m?s$/.test(x));
     assert.deepEqual(bare, [], `bare time in the motion block: ${bare}`);
   }
 });
