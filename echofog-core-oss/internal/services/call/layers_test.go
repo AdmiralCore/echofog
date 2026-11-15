@@ -260,7 +260,7 @@ func TestRoom_AWeakChildGetsTheBaseLayer(t *testing.T) {
 	b.cm.SetLocalEncoder(bridge.RoleScreen, enc)
 	q, _ := tree.QualityByID("720p60")
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
-	b.cm.SetClipsAllowed("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
+	b.cm.SetRewindEnabled("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
 	require.NoError(t, strong.cm.WatchStream("s"))
 	require.NoError(t, weak.cm.WatchStream("s"))
 	require.Eventually(t, func() bool {

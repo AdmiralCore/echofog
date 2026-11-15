@@ -231,7 +231,7 @@ func TestRoom_AWeakViewersKeyframeRequestsAreHeldBack(t *testing.T) {
 	b.cm.OnKeyframeRequest = func(string) { served.Add(1) }
 	q, _ := tree.QualityByID("720p30")
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
-	b.cm.SetClipsAllowed("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
+	b.cm.SetRewindEnabled("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
 	require.NoError(t, nodes[0].cm.WatchStream("s"))
 	require.NoError(t, nodes[2].cm.WatchStream("s"))
 	require.Eventually(t, func() bool {

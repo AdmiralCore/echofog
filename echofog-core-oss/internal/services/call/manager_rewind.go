@@ -28,6 +28,8 @@ var (
 	ErrNoWindow = errors.New("call: nothing is kept of that stream to go back to")
 	// ErrClipsForbidden means the stream's owner banned clips: no copy is kept and none is given.
 	ErrClipsForbidden = errors.New("call: clips of this stream are not allowed")
+	// ErrRewindOff means going back is switched off for the stream: nothing is kept.
+	ErrRewindOff = errors.New("call: going back is switched off for that stream")
 	// ErrClipLength means the length asked for is not allowed (a clip is 1 to 30 seconds).
 	ErrClipLength = errors.New("call: that length is not allowed (a clip is 1 to 30 seconds)")
 )
@@ -60,6 +62,7 @@ type RewindStatus struct {
 	Behind  time.Duration // how far behind live they are
 	Short   bool          // the window was shorter than what was asked
 	Allowed bool          // clips are allowed
+	Enabled bool          // going back is on
 }
 
 // Clip is a clip written to a file.
@@ -589,3 +592,6 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		})
 	}
 }
+
+// SetRewindEnabled switches going back in a stream on or off (stub).
+func (m *CallManager) SetRewindEnabled(streamID string, enabled bool) {}

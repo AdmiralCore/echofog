@@ -273,41 +273,74 @@ func TestRewind_WindowShorterThanAskedIsReported(t *testing.T) {
 	assert.Less(t, st.Behind, 8*time.Second)
 }
 
-// The ban: no copying, no export, nothing from before it comes back after it is lifted.
-func TestRewind_BanStopsTheBufferAndTheExport(t *testing.T) {
+// The two switches are apart. The ban on clips takes away the export and only that: the buffer goes
+// on, going back works, and when the ban is lifted what was kept is there to cut.
+func TestRewind_BanOnClipsOnlyStopsTheExport(t *testing.T) {
 	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
 	v.send("s", 12*time.Second, 60)
-	require.Positive(t, v.cm.RewindState("s").Window.Bytes)
+	before := v.cm.RewindState("s").Window.Bytes
+	require.Positive(t, before)
 
 	v.cm.SetClipsAllowed("s", false)
 	st := v.cm.RewindState("s")
 	assert.False(t, st.Allowed)
-	assert.Zero(t, st.Window.Bytes, "what was kept is dropped")
+	assert.True(t, st.Enabled, "going back is on")
+	assert.Equal(t, before, st.Window.Bytes, "the ban drops nothing")
 	_, err := v.cm.ExportClip("s", 10*time.Second)
 	assert.ErrorIs(t, err, ErrClipsForbidden)
+
 	_, err = v.cm.RewindStream("s", 5*time.Second)
-	assert.Error(t, err, "nothing is kept to go back to")
+	assert.NoError(t, err, "a ban on clips does not stop a viewer from going back")
+	require.NoError(t, v.cm.ReturnToLive("s"))
 
 	v.send("s", 5*time.Second, 60)
-	assert.Zero(t, v.cm.RewindState("s").Window.Bytes, "nothing is kept while it is banned")
+	assert.Greater(t, v.cm.RewindState("s").Window.Bytes, before, "the buffer grows during the ban")
 	_, err = v.cm.ExportClip("s", 10*time.Second)
 	assert.ErrorIs(t, err, ErrClipsForbidden)
 
 	v.cm.SetClipsAllowed("s", true)
-	_, err = v.cm.ExportClip("s", 10*time.Second)
-	assert.ErrorIs(t, err, ErrNoWindow, "the footage of before the ban is not given back")
-	v.send("s", 6*time.Second, 60)
-	assert.Positive(t, v.cm.RewindState("s").Window.Bytes)
+	clip, err := v.cm.ExportClip("s", 15*time.Second)
+	require.NoError(t, err, "lifting the ban gives back the access to what was kept")
+	assert.Greater(t, clip.Info.Duration, 10*time.Second, "the clip reaches back into the time of the ban")
 }
 
-// A ban that comes while someone is watching the replay brings them back to live.
-func TestRewind_BanReturnsAViewerToLive(t *testing.T) {
+// A refused export is refused before anything is read: the ban is checked in the core, not the UI.
+func TestRewind_BanIsCheckedBeforeTheRingIsTouched(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipsAllowed("never-seen", false)
+	_, err := v.cm.ExportClip("never-seen", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden, "even for a stream with no buffer the answer is the ban, not an empty window")
+}
+
+// "Going back off" is the other switch: no buffer, no key pictures asked for, a viewer of the replay
+// is back on the live stream, and turning it on again starts empty.
+func TestRewind_RewindOffStopsTheBuffer(t *testing.T) {
 	v := newRwViewer(t)
 	v.send("s", 12*time.Second, 60)
 	_, err := v.cm.RewindStream("s", 5*time.Second)
 	require.NoError(t, err)
-	v.cm.SetClipsAllowed("s", false)
-	assert.False(t, v.cm.RewindState("s").Rewound)
+
+	v.cm.SetRewindEnabled("s", false)
+	st := v.cm.RewindState("s")
+	assert.False(t, st.Enabled)
+	assert.False(t, st.Rewound, "back on the live stream")
+	assert.Zero(t, st.Window.Bytes)
+	_, err = v.cm.RewindStream("s", 5*time.Second)
+	assert.ErrorIs(t, err, ErrRewindOff)
+	_, err = v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrRewindOff)
+
+	n0, _, _ := v.sink.counts()
+	v.send("s", 3*time.Second, 60)
+	n1, _, _ := v.sink.counts()
+	assert.GreaterOrEqual(t, n1-n0, 60, "the live stream plays")
+	assert.Zero(t, v.cm.RewindState("s").Window.Bytes, "nothing is kept")
+
+	v.cm.SetRewindEnabled("s", true)
+	assert.Zero(t, v.cm.RewindState("s").Window.Bytes, "it starts empty")
+	v.send("s", 6*time.Second, 60)
+	assert.Positive(t, v.cm.RewindState("s").Window.Bytes)
 }
 
 // The clip is a real MP4, of the length asked or less, in a file only this user reads.
@@ -363,25 +396,21 @@ func TestRewind_ExportRefusesWhatIsTooLarge(t *testing.T) {
 	assert.Empty(t, entries, "a refused clip leaves no file")
 }
 
-// The ring goes with the stream, the call and the key.
-func TestRewind_RingIsClearedOnUnwatchLeaveAndKeyChange(t *testing.T) {
+// The ring goes with the stream, the call and the node.
+func TestRewind_RingIsClearedOnUnwatchLeaveAndNodeStop(t *testing.T) {
 	t.Run("unwatch", func(t *testing.T) {
 		v := newRwViewer(t)
 		v.send("s", 8*time.Second, 60)
 		require.NoError(t, v.cm.UnwatchStream("s"))
 		assert.Zero(t, v.cm.RewindState("s").Window.Bytes)
 	})
-	t.Run("key change", func(t *testing.T) {
+	t.Run("node stop", func(t *testing.T) {
 		v := newRwViewer(t)
 		v.send("s", 8*time.Second, 60)
-		_, err := v.cm.RewindStream("s", 3*time.Second)
-		require.NoError(t, err)
-		v.cm.mu.Lock()
-		v.cm.mediaKeyChangedLocked(v.room)
-		v.cm.unlockAndFlush()
-		st := v.cm.RewindState("s")
-		assert.Zero(t, st.Window.Bytes)
-		assert.False(t, st.Rewound, "a rwViewer of the replay is back on the live stream")
+		hub := v.room.rewind
+		v.cm.roomLifeEnded(v.room) // what the room loop does when the node stops
+		assert.True(t, hub.closed())
+		assert.Zero(t, v.cm.RewindState("s").Window.Bytes)
 	})
 	t.Run("leave", func(t *testing.T) {
 		v := newRwViewer(t)
@@ -453,7 +482,15 @@ func TestRewind_SourceAsksItsEncoderForKeyPicturesEveryTwoSeconds(t *testing.T) 
 		tick()
 		clk.advance(100 * time.Millisecond)
 	}
-	assert.Equal(t, base, enc.count(), "a stream whose clips are banned gets no periodic key pictures")
+	assert.GreaterOrEqual(t, enc.count()-base, 3, "a ban on clips does not stop the buffer, so the key pictures go on")
+
+	b.cm.SetRewindEnabled("s", false)
+	base = enc.count()
+	for i := 0; i < 80; i++ {
+		tick()
+		clk.advance(100 * time.Millisecond)
+	}
+	assert.Equal(t, base, enc.count(), "a stream that is not buffered gets no periodic key pictures")
 }
 
 type rwEncoder struct {
@@ -483,4 +520,27 @@ func (e *rwEncoder) minGapAfter(n int) time.Duration {
 		gap = min(gap, e.times[i].Sub(e.times[i-1]))
 	}
 	return gap
+}
+
+// The media key rotates whenever somebody joins or leaves. The packets in the buffer were decrypted
+// when they arrived and the viewer got them legitimately: a rotation does not touch the window.
+func TestRewind_KeyRotationDoesNotZeroTheWindow(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 12*time.Second, 60)
+	before := v.cm.RewindState("s").Window
+	require.Positive(t, before.Bytes)
+
+	v.cm.mu.Lock()
+	epoch := v.room.keyEpoch
+	v.room.rekeyAt = v.clock.now()
+	v.cm.rekeyTickLocked(v.room, v.clock.now().Add(time.Second)) // the coordinator hands out a new key
+	rotated := v.room.keyEpoch != epoch
+	v.cm.unlockAndFlush()
+	require.True(t, rotated, "the key did rotate")
+
+	after := v.cm.RewindState("s")
+	assert.Equal(t, before.Bytes, after.Window.Bytes)
+	assert.Equal(t, before.Groups, after.Window.Groups)
+	_, err := v.cm.RewindStream("s", 5*time.Second)
+	assert.NoError(t, err, "going back works across a rotation")
 }
