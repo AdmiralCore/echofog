@@ -463,4 +463,4 @@ DHT/relay/выхода; нет — если работает только с л�
   `PixelHistory(groupID, from, limit)` (таймлапс, страницы до 5000), `PixelExport(groupID, scale, path)` (PNG, масштаб 1..16).
 - Событие `group:event` вида `pixel` (`groupId`): стену нужно перерисовать. Закрытая группа не принимает пикселей и настроек; стена остаётся архивом.
 - Ошибки: `ErrPixelWait` (ждите; `nextAt` говорит когда), `ErrPixelOff`, `ErrPixelBad`, `ErrNoRight`, `ErrGroupClosed` — в `app.UserMessage`.
-- Часы журнала: `convsync.Config.Now` теперь ставит и часы `convlog` (`Log.SetClock`): время событий и проверка свежести «живого» пикселя идут по часам узла (AD13).
+- Часы журнала: `convsync.Config.Now` теперь ставит и часы `convlog` (`Log.SetClock`): время событий идёт по часам узла (AD13); часы получателя пиксель не судят (спека §4.1: модель времени и обход — свидетели из журнала).

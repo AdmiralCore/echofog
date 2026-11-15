@@ -82,15 +82,16 @@ the order they arrived in**. It is computed like this and never from arrival tim
 2. The **settings in force** for an event are the latest valid `cfg` before it in that order. A `set` with
    no `cfg` before it, or whose settings are disabled, or with `x ≥ width`, `y ≥ height` or `color ≥ 16`
    of those settings, is **not counted**.
-3. The **rate rule.** Take one author's `set` events in the order of their `seq`. Walk them: the first is
+3. The **witnesses** (§4.1). A `set` that the members around it contradict is **not counted**.
+4. The **rate rule.** Take one author's `set` events that passed step 3 in the order of their `seq`. Walk them: the first is
    counted; each next one is counted only if its `ts_ms` is at least `interval_secs × 1000` after the
    `ts_ms` of the author's last **counted** one (interval of the settings in force for the event being
    judged). A `set` that is not counted is skipped and does not move the clock. At most **4096** `set`
    events of one author are counted in one group; the rest are not counted.
-4. The **wall** is a grid of the size of the latest valid `cfg`. Each cell takes the colour of the **last
+5. The **wall** is a grid of the size of the latest valid `cfg`. Each cell takes the colour of the **last
    counted `set`** for it in the order of step 1; cells nobody painted are empty. A `set` outside the
    latest size is kept in the history and not drawn.
-5. The **timelapse** is the counted `set` events in the order of step 1; frame *k* is the wall after the
+6. The **timelapse** is the counted `set` events in the order of step 1; frame *k* is the wall after the
    first *k* of them. Scrubbing to a frame draws exactly that.
 
 The last writer is decided by the event's `lamport` and id, never by the time the event came in. A
@@ -99,16 +100,49 @@ receiver that gets an earlier event late changes the wall and the timelapse acco
 Every number a sender writes is a claim the receiver checks: ten pixels written within one interval are
 accepted into the log (it is an append-only record) but **one is counted**.
 
+### 4.1 Time model and the bypass
+
+A `ts_ms` is **the signer's claim**. Nothing in a signed record says what time it is, and the time a receiver
+got it is the receiver's own: it differs from replica to replica and with a sync, so **no rule of this document
+reads a clock, and no replica judges a record by when it came in** (a rule that did would give one replica a
+different wall than another that holds the same records, for ever, because a record already held is not judged
+again). The state is a function of the set of records, as §4 says.
+
+What is left to the receiver is to ask whether a claimed date **agrees with what other members signed**. Take
+all the pixel and settings records that passed the rights of §3. For a `set` *s* with settings in force *c* let
+`tol = max(interval_secs × 1000 / 4, 5000)` ms. A record *p* of **another author** *contradicts* *s* if
+
+- *p* is placed **before** *s* in the order of step 1 and `ts(p) > ts(s) + tol` (*s* claims to be older than
+  something signed before it), or
+- *p* is placed **after** *s* and `ts(p) + tol < ts(s)` (*s* claims to be later than something signed after it).
+
+*s* is **not counted** when its contradicting authors weigh **two** or more: an author counts once, and the
+author of a settings record counts twice (the one who manages the wall is the one whose clock the others
+judge by). Records of the same author never contradict each other. The weights are over the records that passed
+the rights, counted or not: a witness need not be a pixel that counts.
+
+Why this bounds the bypass. A client that dates ten pixels a minute apart inside a window around the true time
+(the probe of the first acceptance: -4 to +7 minutes, interval 60 s) meets the settings, dated at the time the wall was set up, and the
+members who write after it, dated at the time they write. Everything dated more than `tol` before the settings,
+or more than `tol` after two later members, is refused; what is left fits in a window of about `2 × tol`
+plus the spread of the witnesses, shorter than one interval, so **at most one** of the ten counts. The same
+holds in any order and at any time, because only the records decide.
+
+The residual, stated plainly. With no contradicting member the claim cannot be judged: a member who writes
+alone on a wall nobody else uses, in a stretch where no other member signs anything before or after, may date
+a chain of pixels an interval apart ahead of or behind the time, up to the 4096 of step 4, and nothing in
+the log tells it from honest waiting. It loses them as soon as two other members write after it (ahead-dated)
+or the settings are older than its dates (back-dated), and it harms no one but the wall, whose members see who wrote
+them. Two members who agree to lie can refuse an honest pixel in the same way: they are members who may write, and
+could overwrite the wall anyway. A sync that carries history is judged the same; there is no "old by nature".
+
 ## 5. Budgets
 
 - **Stored.** A receiver keeps at most **8192** pixel events (`set` and `cfg`) per author per group; a
   further one is refused and not stored, so a spammer cannot grow the log past this. Of them at most 64
   are `cfg`. The limit counts events kept without effect too.
-- **Freshness of a pushed pixel.** A `set` that arrives live (a push, not a sync page or an imported
-  history) and whose `ts_ms` is more than **5 minutes** from the receiver's clock is kept without effect;
-  history that comes by sync or by a group file is not judged by the receiver's clock, as it is old by
-  nature. (A member who withholds events and hands them over in a sync can still back-date a chain; the
-  harm is bounded by the 4096 counted `set` events of step 3, and the log shows who wrote them.)
+- **No clock.** The receiver's clock decides nothing about a pixel (§4.1); the bound on a liar is the witnesses
+  and the 4096 counted events of step 4.
 - **Size.** 64 bytes of body; an event is far below the log's 64 KiB limit.
 
 ## 6. What an older client does

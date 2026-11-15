@@ -389,28 +389,6 @@ func TestPixelsAreNeverInTheFeedTheUnreadCountOrTheLastMessage(t *testing.T) {
 
 // ---- a pushed pixel is dated by the receiver's clock; history is not -----------------------------------------------
 
-func TestAPushedPixelFarFromTheClockIsNotCounted(t *testing.T) {
-	w := newWall(t)
-	c := w.c
-	r := w.reader(t)
-	ingest(t, r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
-	_, _, _ = r.Ingest(c, pixEvent(t, w.x, c, 1, 20, t0+20*60*1000, pixSet(1, 1, 1))) // 20 minutes ahead
-	_, _, _ = r.Ingest(c, pixEvent(t, w.y, c, 1, 21, t0-20*60*1000, pixSet(2, 2, 2))) // 20 minutes behind
-	if got := r.PixelWallOf(c).Counted; got != 0 {
-		t.Fatalf("pixels far from the clock counted: %d", got)
-	}
-	// the same records in a history (sync, a group file) are old by nature
-	h := w.reader(t)
-	ingest(t, h, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
-	h.ImportHistory(c, [][]byte{
-		pixEvent(t, w.x, c, 1, 20, t0-20*60*1000, pixSet(1, 1, 1)),
-		pixEvent(t, w.y, c, 1, 21, t0-30*60*1000, pixSet(2, 2, 2)),
-	})
-	if got := h.PixelWallOf(c).Counted; got != 2 {
-		t.Fatalf("a history of old pixels: %d counted, want 2", got)
-	}
-}
-
 func TestTheWallSurvivesARebuildOfTheLog(t *testing.T) {
 	w := newWall(t)
 	c := w.c

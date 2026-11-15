@@ -34,8 +34,12 @@ const (
 	// PixelEmpty is the value of a cell nobody painted.
 	PixelEmpty   = 255
 	maxPixelBody = 64
-	// pixelSkewMs is how far from the receiver's clock a pushed pixel may be dated.
-	pixelSkewMs = 5 * 60 * 1000
+	// pixelMinTolMs and pixelTolDiv give the tolerance of the witnesses (pixelwall.md §4): a quarter of the
+	// interval, at least five seconds.
+	pixelMinTolMs = 5000
+	pixelTolDiv   = 4
+	// pixelVotes is how many witnesses it takes to refuse a date; the author of the settings counts for two.
+	pixelVotes = 2
 )
 
 var (
@@ -131,13 +135,6 @@ func decodePixel(body []byte) (*PixelBody, bool) {
 	return &b, true
 }
 
-func abs64(x int64) int64 {
-	if x < 0 {
-		return -x
-	}
-	return x
-}
-
 // applyPixel takes a pixel record: well formed, within the author's budget, from someone who may write (a
 // pixel) or manage the group (settings). It keeps what the wall is computed from; it makes no message, no
 // unread count and no last message. Whether a pixel counts is not decided here (it depends on the author's
@@ -174,9 +171,6 @@ func (l *Log) applyPixel(t *txn, e *Event, idHex string, rights Rights, own bool
 	case *PixelBody_Set:
 		if !rights.Send {
 			return ErrForbidden
-		}
-		if mode == modeNew && !own && !t.synced && abs64(e.TsMs-t.l.now().UnixMilli()) > pixelSkewMs {
-			return ErrForbidden // a pushed pixel dated far from our clock; a history is not judged by it
 		}
 		rec.X, rec.Y, rec.C = int(op.Set.X), int(op.Set.Y), int(op.Set.Color)
 		raw, _ := json.Marshal(rec)
@@ -220,6 +214,92 @@ func (a pixelRec) before(b pixelRec) bool {
 	return a.I < b.I
 }
 
+// vetoes marks the pixel records whose date the members around them contradict (pixelwall.md §4, step 3). A date is
+// a claim of its signer, and nothing in the signed record says what time it is; what can be said without the clock of
+// whoever receives it is whether the claim agrees with what the others signed. A pixel is refused if, among the
+// records of OTHER authors (pixels and settings), those placed before it in the order of the log are dated later than it
+// by more than the tolerance, or those placed after it are dated earlier by more than the tolerance, and at least
+// pixelVotes of them disagree (an author counts once, the author of the settings counts twice). The result is a
+// function of the set of records alone: not of the order they came in, and not of any clock.
+func vetoes(all []pixelRec, tol func(pixelRec) int64) map[string]bool {
+	sort.Slice(all, func(i, j int) bool { return all[i].before(all[j]) })
+	idx := map[string]int{}
+	var names []string
+	cfgAuthor := map[int]bool{}
+	for _, r := range all {
+		if _, ok := idx[r.A]; !ok {
+			idx[r.A] = len(names)
+			names = append(names, r.A)
+		}
+		if r.Cfg {
+			cfgAuthor[idx[r.A]] = true
+		}
+	}
+	n := len(names)
+	votes := make([]map[int]bool, len(all))
+	vote := func(i, a int) {
+		if votes[i] == nil {
+			votes[i] = map[int]bool{}
+		}
+		votes[i][a] = true
+	}
+	const unset = int64(1) << 62
+	// forward: the latest date each author has signed before this record
+	maxBefore := make([]int64, n)
+	for i := range maxBefore {
+		maxBefore[i] = -unset
+	}
+	for i, r := range all {
+		if !r.Cfg {
+			tl := tol(r)
+			for a := 0; a < n; a++ {
+				if a != idx[r.A] && maxBefore[a] > r.T+tl {
+					vote(i, a)
+				}
+			}
+		}
+		if a := idx[r.A]; r.T > maxBefore[a] {
+			maxBefore[a] = r.T
+		}
+	}
+	// backward: the earliest date each author has signed after this record
+	minAfter := make([]int64, n)
+	for i := range minAfter {
+		minAfter[i] = unset
+	}
+	for i := len(all) - 1; i >= 0; i-- {
+		r := all[i]
+		if !r.Cfg {
+			tl := tol(r)
+			for a := 0; a < n; a++ {
+				if a != idx[r.A] && minAfter[a]+tl < r.T {
+					vote(i, a)
+				}
+			}
+		}
+		if a := idx[r.A]; r.T < minAfter[a] {
+			minAfter[a] = r.T
+		}
+	}
+	out := map[string]bool{}
+	for i, r := range all {
+		if r.Cfg || votes[i] == nil {
+			continue
+		}
+		w := 0
+		for a := range votes[i] {
+			w++
+			if cfgAuthor[a] {
+				w++
+			}
+		}
+		if w >= pixelVotes {
+			out[r.I] = true
+		}
+	}
+	return out
+}
+
 // computePixels is the rule of pixelwall.md §4 and nothing else: a function of the set of records.
 func computePixels(cfgs, sets []pixelRec) *pixelState {
 	st := &pixelState{nextAt: map[string]int64{}}
@@ -231,6 +311,20 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 		}
 		return &cfgs[i-1]
 	}
+	tol := func(p pixelRec) int64 {
+		c := cfgAt(p)
+		if c == nil {
+			return pixelMinTolMs
+		}
+		if v := int64(c.N) * 1000 / pixelTolDiv; v > pixelMinTolMs {
+			return v
+		}
+		return pixelMinTolMs
+	}
+	all := make([]pixelRec, 0, len(cfgs)+len(sets))
+	all = append(all, cfgs...)
+	all = append(all, sets...)
+	vetoed := vetoes(all, tol)
 	// the rate rule: one author's pixels in the order of their seq
 	sort.Slice(sets, func(i, j int) bool {
 		if sets[i].A != sets[j].A {
@@ -246,7 +340,7 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 	n := map[string]int{}
 	for _, s := range sets {
 		c := cfgAt(s)
-		if c == nil || !c.E || s.X >= c.W || s.Y >= c.H || s.C >= PixelColors {
+		if c == nil || !c.E || s.X >= c.W || s.Y >= c.H || s.C >= PixelColors || vetoed[s.I] {
 			continue
 		}
 		if t, had := last[s.A]; had && s.T-t < int64(c.N)*1000 {
@@ -282,8 +376,8 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 	return st
 }
 
-// SetClock gives the log the clock its events are dated by and a pushed pixel is judged by (AD13: the
-// node's corrected clock, a fake one in a test). Nil leaves the system clock.
+// SetClock gives the log the clock its events are dated by (AD13: the node's corrected clock, a fake one in a test).
+// Nil leaves the system clock. The wall does not read it: whether a pixel counts never depends on the time it came in.
 func (l *Log) SetClock(now func() time.Time) {
 	if now == nil {
 		return

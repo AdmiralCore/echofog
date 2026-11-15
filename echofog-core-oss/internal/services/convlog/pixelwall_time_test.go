@@ -1,11 +1,9 @@
 package convlog
 
 import (
-	"bytes"
 	"math/rand"
 	"reflect"
 	"testing"
-	"time"
 )
 
 // ---- MSG-FUN-2, return 1: the time model and the mutations of the rules ----------------------------------------------
@@ -250,24 +248,37 @@ func TestTheRateIsWalkedBySeqNotByLamport(t *testing.T) {
 	}
 }
 
-// the forged dates are no help either way: a witness that disagrees by more than a part of the interval vetoes
-func TestADateThatContradictsTheMembersAroundItIsNotCounted(t *testing.T) {
+// a date ahead of everyone is contradicted by the members who write after it; until they do, nothing contradicts it (the
+// residual of pixelwall.md §4: a lone liar on a wall nobody else uses gains at most one chain of 4096, and loses it as soon as
+// two members write)
+func TestADateAheadOfTheMembersIsRefusedOnceTheyHaveWrittenAfterIt(t *testing.T) {
 	w, r := newWall16(t)
 	c := w.c
 	take(r, c,
 		pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 300)),
 		pixEvent(t, w.y, c, 1, 20, t0+1000, pixSet(1, 1, 1)),
 		pixEvent(t, w.z, c, 1, 21, t0+2000, pixSet(2, 2, 2)),
-		pixEvent(t, w.x, c, 1, 22, t0+3000+10*60*1000, pixSet(3, 3, 3)), // placed after them, dated ten minutes ahead of both
+		pixEvent(t, w.x, c, 1, 22, t0+3000+10*60*1000, pixSet(3, 3, 3)), // placed after them, dated ten minutes ahead
+	)
+	if got := countedBy(r, c, w.x); got != 1 {
+		t.Fatalf("nothing contradicts the date yet: %d", got)
+	}
+	// two members write after it, with the time of their own moment
+	take(r, c,
+		pixEvent(t, w.y, c, 2, 30, t0+3200, pixSet(4, 4, 4)),
+		pixEvent(t, w.z, c, 2, 31, t0+3300, pixSet(5, 5, 5)),
 	)
 	if got := countedBy(r, c, w.x); got != 0 {
-		t.Fatalf("a date ten minutes ahead of everyone placed after them counted: %d", got)
+		t.Fatalf("a date ten minutes ahead of two members who wrote after it counted: %d", got)
 	}
 	// an honest date that agrees with them counts
-	take(r, c, pixEvent(t, w.x, c, 2, 23, t0+3500, pixSet(4, 4, 4)))
+	take(r, c, pixEvent(t, w.x, c, 2, 32, t0+3500, pixSet(6, 6, 6)))
 	if got := countedBy(r, c, w.x); got != 1 {
 		t.Fatalf("an honest date: %d", got)
 	}
-	_ = bytes.Equal
-	_ = time.Now
+	// a date far behind the settings is contradicted by the one who made them (counts for two)
+	take(r, c, pixEvent(t, w.x, c, 3, 33, t0-10*60*1000, pixSet(7, 7, 7)))
+	if got := countedBy(r, c, w.x); got != 1 {
+		t.Fatalf("a back-dated pixel counted: %d", got)
+	}
 }
