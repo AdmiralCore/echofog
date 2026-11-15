@@ -19,7 +19,8 @@
     "door admin sk": "cd49c320f27fcb1853954071efde44c7834b498b3e681035bdf44604bb3914ed",
     "door knocker sk": "af3beeea4376cecc8b2bca0ba8a944db9f60525737ff164415d32a155fc81045",
     "door kicked device": "213c31447707b7e3727ce9390fcd392dc958e5c10218dad87d6659be568cd06c",
-    "door dormant device": "cfb31e9297c124ec01ba2581c69839ed251923f877959fea72302c015be32829"
+    "door dormant device": "cfb31e9297c124ec01ba2581c69839ed251923f877959fea72302c015be32829",
+    "door knocker device for knock": "cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66"
   },
   "keys": {
     "host_akey": "0106fe40fb650e14e55016083452678d849b739ba51f1f2c18ef9f0b92ad4e36c6",
@@ -69,6 +70,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -100,6 +102,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -131,6 +134,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -162,6 +166,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -193,6 +198,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -224,6 +230,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": []
       },
       "verdict": "refuse",
@@ -249,6 +256,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "f74c582190270f5dc9e9e224f372b102b67f7f71d8a1554bb26f15b69ef803bd",
@@ -280,6 +288,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -311,6 +320,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": []
       },
       "verdict": "refuse",
@@ -336,6 +346,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -367,6 +378,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -398,6 +410,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -429,6 +442,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -460,6 +474,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -470,6 +485,56 @@
       },
       "verdict": "refuse",
       "reason_for_tests": "other call"
+    },
+    {
+      "name": "no-log-starter-opens",
+      "description": "the coordinator holds no copy of the group log: the starter's ticket is taken",
+      "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b4160106fe40fb650e14e55016083452678d849b739ba51f1f2c18ef9f0b92ad4e36c66e2a938b738e576fde89ac2459534ae083b784bd97912d4a3015e9e2b70dd28890e51ee7d1b171bad0ff7488364748e2ce020e486f4f259a4bf322b25935d45cb0449110c73480b261b95d8aeb9b8403",
+      "context": {
+        "call_id": "d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d",
+        "group": "g-7f3a",
+        "room": "voice-1",
+        "join_peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
+        "join_node": "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
+        "host_node": "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
+        "moderator_nodes": [],
+        "member_nodes": [],
+        "has_group_log": false,
+        "outstanding_challenges": [
+          {
+            "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
+            "challenge": "6e2a938b738e576fde89ac2459534ae0",
+            "age_s": 10
+          }
+        ]
+      },
+      "verdict": "accept",
+      "reason_for_tests": ""
+    },
+    {
+      "name": "no-log-moderator-refused",
+      "description": "the coordinator holds no copy of the group log: a moderator's ticket is refused",
+      "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416011d4feb4175f76acf0b07520df5db6c890e64fe7164a292b9df0d5f9bdf97dddb6e2a938b738e576fde89ac2459534ae0e0fe65f3c777074a45120761df9cd6adb3cabe4da35e2c705f07111919eb1532a79a5d2671a2fe03929605d66b789c919e4c5d762c85b01c3602c3c33fb1f00a",
+      "context": {
+        "call_id": "d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d",
+        "group": "g-7f3a",
+        "room": "voice-1",
+        "join_peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
+        "join_node": "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
+        "host_node": "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
+        "moderator_nodes": [],
+        "member_nodes": [],
+        "has_group_log": false,
+        "outstanding_challenges": [
+          {
+            "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
+            "challenge": "6e2a938b738e576fde89ac2459534ae0",
+            "age_s": 10
+          }
+        ]
+      },
+      "verdict": "refuse",
+      "reason_for_tests": "signer"
     },
     {
       "name": "signer-is-no-one",
@@ -491,6 +556,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -522,6 +588,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -551,6 +618,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -580,6 +648,7 @@
           "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4",
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -609,6 +678,7 @@
           "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
           "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -640,6 +710,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -671,6 +742,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -702,6 +774,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -733,6 +806,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -764,6 +838,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -795,6 +870,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -826,6 +902,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -857,6 +934,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -888,6 +966,7 @@
           "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
           "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
         ],
+        "has_group_log": true,
         "outstanding_challenges": [
           {
             "peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
@@ -900,11 +979,51 @@
       "reason_for_tests": "other call"
     }
   ],
+  "sequences": [
+    {
+      "name": "challenge-is-one-shot",
+      "context": "the context of the case host-opens, taken once for the whole sequence",
+      "steps": [
+        {
+          "description": "first join",
+          "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b4160106fe40fb650e14e55016083452678d849b739ba51f1f2c18ef9f0b92ad4e36c66e2a938b738e576fde89ac2459534ae083b784bd97912d4a3015e9e2b70dd28890e51ee7d1b171bad0ff7488364748e2ce020e486f4f259a4bf322b25935d45cb0449110c73480b261b95d8aeb9b8403",
+          "verdict": "accept",
+          "reason_for_tests": ""
+        },
+        {
+          "description": "the same ticket again",
+          "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b4160106fe40fb650e14e55016083452678d849b739ba51f1f2c18ef9f0b92ad4e36c66e2a938b738e576fde89ac2459534ae083b784bd97912d4a3015e9e2b70dd28890e51ee7d1b171bad0ff7488364748e2ce020e486f4f259a4bf322b25935d45cb0449110c73480b261b95d8aeb9b8403",
+          "verdict": "refuse",
+          "reason_for_tests": "no such challenge"
+        }
+      ]
+    },
+    {
+      "name": "failed-join-still-takes-the-challenge",
+      "context": "the context of the case host-opens, taken once for the whole sequence",
+      "steps": [
+        {
+          "description": "a ticket signed by no one, for the challenge",
+          "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b41601261329646407e9a1a1fb9755a9541632e11f12c18f16d1ff512c3b1a273da1eb6e2a938b738e576fde89ac2459534ae0a65d8950a4f9518c4a1923f470c8257adc970730808f1469b27361bb763d4ec2010dcb58d0666108da21665ec04af78a18ea440d94d8c7418da82a329410c508",
+          "verdict": "refuse",
+          "reason_for_tests": "signer"
+        },
+        {
+          "description": "the starter's good ticket for the same challenge",
+          "ticket": "45464454014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376406672d3766336107766f6963652d314bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b4160106fe40fb650e14e55016083452678d849b739ba51f1f2c18ef9f0b92ad4e36c66e2a938b738e576fde89ac2459534ae083b784bd97912d4a3015e9e2b70dd28890e51ee7d1b171bad0ff7488364748e2ce020e486f4f259a4bf322b25935d45cb0449110c73480b261b95d8aeb9b8403",
+          "verdict": "refuse",
+          "reason_for_tests": "no such challenge"
+        }
+      ]
+    }
+  ],
   "door_manifest": {
     "layout": "\"EFDM\" ‖ ver(1) ‖ lp8(call_id) ‖ starter_node(32) ‖ salt(16) ‖ seq(u64) ‖ epoch(u64) ‖ n(u8) ‖ n×(peer(32) ‖ sk_fp(8)) ‖ k(u8) ‖ k×(peer(32) ‖ age_s(u16)) ‖ g(u8) ‖ g×(peer(32) ‖ left_s(u8)); each list sorted ascending by peer, at most 64 entries; sig = Ed25519(coordinator device key, \"echofog/call2/door-manifest\" ‖ bytes)",
     "coordinator_device_public_key": "b426e8a73a88e85936db390414198455a3607cfa7317b59897b7418840276ffe",
     "bytes": "4546444d014364312e3435316233613934323165393233323333343136303131306163316564343337633930363862353365323366623862623530393662383461306663643632376400c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001b92ef6f1ada319b4b867e82ffc38da2e00000000000000290000000000000007033dde4ee7c3234a28c3258a9979673c1d77574ce88f6c87b08d285e3e8e426ebdcd49c320f27fcb184bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833af3beeea4376cecc7e18e34890fdaa6ec3caaf20a89c238baf2de4ef78fd857aa71ce2ed1ee10e3a47d2426976e9f23601213c31447707b7e3727ce9390fcd392dc958e5c10218dad87d6659be568cd06c002501cfb31e9297c124ec01ba2581c69839ed251923f877959fea72302c015be328292c",
     "sig": "2c3875360f638c5e2a901c563799f7e70e8532d72a07314c1c571463a3d09ee56954879cf8cfd0583601af5bc2a29051686e9a6683b3857699cff05f71b98b0a",
+    "v1_door_blob": "RUZETQFDZDEuNDUxYjNhOTQyMWU5MjMyMzM0MTYwMTEwYWMxZWQ0MzdjOTA2OGI1M2UyM2ZiOGJiNTA5NmI4NGEwZmNkNjI3ZADJtgoKktXfH16R41v4PLXfwMTrRtk7wwaIFmIo_lABuS728a2jGbS4Z-gv_DjaLgAAAAAAAAApAAAAAAAAAAcDPd5O58MjSijDJYqZeWc8HXdXTOiPbIewjShePo5Cbr3NScMg8n_LGEv-0XFFKMX8nDFj1n1sqkDDJ619e3uglZ8r34aocSgzrzvu6kN2zsx-GONIkP2qbsPKryConCOLry3k73j9hXqnHOLtHuEOOkfSQml26fI2ASE8MUR3B7fjcnzpOQ_NOS3JWOXBAhja2H1mWb5WjNBsACUBz7MekpfBJOwBuiWBxpg57SUZI_h3lZ_qcjAsAVvjKCksLDh1Ng9jjF4qkBxWN5n35w6FMtcqBzFMHFcUY6PQnuVpVIec-M_QWDYBr1vCopBRaG6aZoOzhXaZz_BfcbmLCg",
+    "v1_door_blob_note": "the 0.3.x v1 manifest JSON carries these bytes and the signature (64 bytes after them) as one opaque base64url string in the member door_blob; the JSON layer never reads it (services.md §9.4.13)",
     "seats": 3,
     "removed": 1,
     "grace": 1,
@@ -918,7 +1037,7 @@
     "prefix": "fogcall2:",
     "call": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"d\":\"4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833\",\"dv\":1,\"f\":\"00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001\",\"g\":\"g-7f3a\",\"k\":\"call\",\"r\":\"voice-1\",\"sl\":\"b92ef6f1ada319b4b867e82ffc38da2e\",\"v\":1}",
     "alive": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"d\":\"4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833\",\"dv\":1,\"f\":\"00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001\",\"g\":\"g-7f3a\",\"k\":\"alive\",\"r\":\"voice-1\",\"sl\":\"b92ef6f1ada319b4b867e82ffc38da2e\",\"v\":1}",
-    "knock": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"ch\":\"6e2a938b738e576fde89ac2459534ae0\",\"g\":\"g-7f3a\",\"k\":\"knock\",\"kp\":\"4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833\",\"r\":\"voice-1\",\"v\":1}",
+    "knock": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"ch\":\"6e2a938b738e576fde89ac2459534ae0\",\"g\":\"g-7f3a\",\"k\":\"knock\",\"kp\":\"cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66\",\"r\":\"voice-1\",\"v\":1}",
     "admit": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"g\":\"g-7f3a\",\"k\":\"admit\",\"r\":\"voice-1\",\"tk\":\"RUZEVAFDZDEuNDUxYjNhOTQyMWU5MjMyMzM0MTYwMTEwYWMxZWQ0MzdjOTA2OGI1M2UyM2ZiOGJiNTA5NmI4NGEwZmNkNjI3ZAZnLTdmM2EHdm9pY2UtMUv-0XFFKMX8nDFj1n1sqkDDJ619e3uglZ8r34aocSgzr29La10Zsmi__jn5x0MvaMKfZju79TDzA43UHwYDtBYBBv5A-2UOFOVQFgg0UmeNhJtzm6UfHywY758Lkq1ONsZuKpOLc45Xb96JrCRZU0rgg7eEvZeRLUowFenitw3SiJDlHufRsXG60P90iDZHSOLOAg5Ib08lmkvzIrJZNdRcsESREMc0gLJhuV2K65uEAw\",\"v\":1}",
     "largest_admit_metadata_bytes": 759,
     "largest_ticket_bytes": 380

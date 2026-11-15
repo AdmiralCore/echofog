@@ -82,6 +82,9 @@ type doorContext struct {
 	// outstanding are the challenges the coordinator issued and has not taken back: peer, challenge,
 	// age in seconds on the coordinator's own clock.
 	outstanding []doorChallenge
+	// noLog: the coordinator holds no copy of the group log: steps 6 and the membership part of 7 are
+	// skipped, and only the starter's ticket is taken (§9.4.5).
+	noLog bool
 }
 
 type doorChallenge struct {
@@ -159,13 +162,15 @@ func doorVerify(raw []byte, c *doorContext) string {
 	if age > doorChallengeLife {
 		return "expired"
 	}
-	if !memberOf(c.members, node) {
+	if !c.noLog && !memberOf(c.members, node) {
 		return "knocker is not a member"
 	}
 	opener := sha(akey)
-	okSigner := bytes.Equal(opener, c.host) && memberOf(c.members, opener)
-	for _, a := range c.admins {
-		okSigner = okSigner || bytes.Equal(opener, a)
+	okSigner := bytes.Equal(opener, c.host) && (c.noLog || memberOf(c.members, opener))
+	if !c.noLog {
+		for _, a := range c.admins {
+			okSigner = okSigner || bytes.Equal(opener, a)
+		}
 	}
 	if !okSigner {
 		return "signer"
@@ -224,7 +229,6 @@ func (m doorManifest) sign(coordinator signer) []byte {
 	b := m.bytes()
 	return ed25519.Sign(coordinator.priv, cat([]byte(doorManifestDomain), b))
 }
-
 
 // ---------------------------------------------------------------------------------------------
 
@@ -293,6 +297,10 @@ func genDoor() any {
 		with(func(t *doorTicket) { t.group = "g-0001" }).sign(host), base, "other call")
 	add("another-room", "the same group's other room",
 		with(func(t *doorTicket) { t.room = "voice-2" }).sign(host), base, "other call")
+	add("no-log-starter-opens", "the coordinator holds no copy of the group log: the starter's ticket is taken",
+		good.sign(host), clone(base, func(c *doorContext) { c.noLog = true; c.members = nil; c.admins = nil }), "")
+	add("no-log-moderator-refused", "the coordinator holds no copy of the group log: a moderator's ticket is refused",
+		with(func(t *doorTicket) { t.openerAkey = admin.akey() }).sign(admin), clone(base, func(c *doorContext) { c.noLog = true; c.members = nil; c.admins = nil }), "signer")
 	add("signer-is-no-one", "a valid signature of somebody who is neither the starter nor a moderator",
 		with(func(t *doorTicket) { t.openerAkey = outsider.akey() }).sign(outsider), base, "signer")
 	add("self-signed-by-the-knocker", "the knocker signs its own ticket",
@@ -350,7 +358,7 @@ func genDoor() any {
 			{"context", O{{"call_id", c.ctx.callID}, {"group", c.ctx.group}, {"room", c.ctx.room},
 				{"join_peer", hx(c.ctx.joinPeer)}, {"join_node", hx(c.ctx.joinNode)}, {"host_node", hx(c.ctx.host)},
 				{"moderator_nodes", hexList(c.ctx.admins)}, {"member_nodes", hexList(c.ctx.members)},
-				{"outstanding_challenges", out2}}},
+				{"has_group_log", !c.ctx.noLog}, {"outstanding_challenges", out2}}},
 			{"verdict", verdict}, {"reason_for_tests", c.want},
 		})
 	}
@@ -365,6 +373,33 @@ func genDoor() any {
 		{"same_inputs_other_starter", O{{"starter_node", hx(outsider.nodeID())}, {"call_id", other}}},
 		{"group_call_empty_room", O{{"room", ""}, {"call_id", doorCallID(host.nodeID(), group, "", salt)}}},
 		{"boundary_group_ab_room_c", ambA}, {"boundary_group_a_room_bc", ambB},
+	}
+
+	// sequences: the challenge is one-shot, and a join that fails after it was looked up still takes it
+	type step struct {
+		desc string
+		raw  []byte
+		want string
+	}
+	runSeq := func(name string, steps []step) O {
+		c := clone(base, func(*doorContext) {})
+		var ss []any
+		for _, st := range steps {
+			got := doorVerify(st.raw, &c)
+			check(got == st.want, "door sequence "+name+": "+st.desc+": got "+got+", wanted "+st.want)
+			v := "accept"
+			if st.want != "" {
+				v = "refuse"
+			}
+			ss = append(ss, O{{"description", st.desc}, {"ticket", hx(st.raw)}, {"verdict", v}, {"reason_for_tests", st.want}})
+		}
+		return O{{"name", name}, {"context", "the context of the case host-opens, taken once for the whole sequence"}, {"steps", ss}}
+	}
+	sequences := []any{
+		runSeq("challenge-is-one-shot", []step{{"first join", good.sign(host), ""}, {"the same ticket again", good.sign(host), "no such challenge"}}),
+		runSeq("failed-join-still-takes-the-challenge", []step{
+			{"a ticket signed by no one, for the challenge", with(func(t *doorTicket) { t.openerAkey = outsider.akey() }).sign(outsider), "signer"},
+			{"the starter's good ticket for the same challenge", good.sign(host), "no such challenge"}}),
 	}
 
 	// the manifest
@@ -385,6 +420,8 @@ func genDoor() any {
 		{"layout", "\"EFDM\" ‖ ver(1) ‖ lp8(call_id) ‖ starter_node(32) ‖ salt(16) ‖ seq(u64) ‖ epoch(u64) ‖ n(u8) ‖ n×(peer(32) ‖ sk_fp(8)) ‖ k(u8) ‖ k×(peer(32) ‖ age_s(u16)) ‖ g(u8) ‖ g×(peer(32) ‖ left_s(u8)); each list sorted ascending by peer, at most 64 entries; sig = Ed25519(coordinator device key, \"" + doorManifestDomain + "\" ‖ bytes)"},
 		{"coordinator_device_public_key", hx(coordinator.pub)},
 		{"bytes", hx(mfBytes)}, {"sig", hx(mfSig)},
+		{"v1_door_blob", base64.RawURLEncoding.EncodeToString(cat(mfBytes, mfSig))},
+		{"v1_door_blob_note", "the 0.3.x v1 manifest JSON carries these bytes and the signature (64 bytes after them) as one opaque base64url string in the member door_blob; the JSON layer never reads it (services.md §9.4.13)"},
 		{"seats", len(seats)}, {"removed", 1}, {"grace", 1},
 		{"one_bit_changed", O{{"bytes", hx(wrongBody)}, {"verdict", "refuse"}}},
 		{"seat_order_does_not_matter", func() string {
@@ -403,7 +440,7 @@ func genDoor() any {
 	}
 	startFields := map[string]any{"v": 1, "k": "call", "g": group, "r": room, "c": callID, "d": hx(peer), "f": hx(host.nodeID()), "dv": 1, "sl": hx(salt)}
 	aliveFields := map[string]any{"v": 1, "k": "alive", "g": group, "r": room, "c": callID, "d": hx(peer), "f": hx(host.nodeID()), "dv": 1, "sl": hx(salt)}
-	knockFields := map[string]any{"v": 1, "k": "knock", "g": group, "r": room, "c": callID, "kp": hx(peer), "ch": hx(ch)}
+	knockFields := map[string]any{"v": 1, "k": "knock", "g": group, "r": room, "c": callID, "kp": hx(doorSeed("knocker device for knock")), "ch": hx(ch)}
 	tkRaw := good.sign(host)
 	admitFields := map[string]any{"v": 1, "k": "admit", "g": group, "r": room, "c": callID,
 		"tk": base64.RawURLEncoding.EncodeToString(tkRaw)}
@@ -432,6 +469,7 @@ func genDoor() any {
 		{"note", "the signature domains are constants of the generator and of the specification; the generator cannot catch a typo in them, the implementation's test does"},
 		{"call_id", ids},
 		{"tickets", out},
+		{"sequences", sequences},
 		{"door_manifest", manifest},
 		{"messages", msgs},
 	}
