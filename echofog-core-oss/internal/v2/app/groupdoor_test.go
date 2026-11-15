@@ -328,3 +328,59 @@ func TestDoorNewCoordinatorAnnouncesItselfAtOnce(t *testing.T) { // B40
 		t.Fatalf("a knocker must ask the coordinator that announced itself: %v", calls.asked)
 	}
 }
+
+func TestDoorAModifiedKnockerSendingTenTimesTheRateIsQueuedOnce(t *testing.T) { // receiver is the judge
+	w, ns, id := doorTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	evA, stopA := callEvents(alice)
+	defer stopA()
+	for i := 0; i < 60; i++ {
+		ch := make([]byte, 16)
+		ch[0] = byte(i)
+		md := `fogcall2:{"v":1,"k":"knock","g":"` + id + `","r":"room","c":"` + c.CallID + `","kp":"` + hex.EncodeToString(bob.node[:]) + `","ch":"` + hex.EncodeToString(ch) + `"}`
+		alice.app.OnIncoming(ctx, bob.node, rawMsg(md))
+	}
+	if got := len(evA.of("calldoor")); got != 1 {
+		t.Fatalf("sixty knocks from one person drew %d events, want 1", got)
+	}
+	if got := len(alice.app.DoorWaiting(id, "room")); got != 1 {
+		t.Fatalf("sixty knocks queued %d, want 1", got)
+	}
+}
+
+func TestDoorMessagesNeverChangeTheLog(t *testing.T) { // ephemeral: not in convlog, history or the list of chats
+	w, ns, id := doorTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	refs := func(n *gNode) int { return historyLen(t, n, gref(id, "room"))*1000 + historyLen(t, n, gref(id, "")) }
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	before := map[string]int{}
+	for _, n := range ns {
+		before[n.nodeHex()] = refs(n)
+	}
+	bob.app.SetDoorCalls(&fakeDoorCalls{})
+	_ = bob.app.DoorKnock(ctx, c.CallID)
+	var ch [16]byte
+	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	w.drain()
+	_ = alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex())
+	bob.app.DoorKnockCancel(ctx, c.CallID)
+	w.drain()
+	alice.app.DoorDismiss(id, "room", bob.nodeHex())
+	for _, n := range ns {
+		if got := refs(n); got != before[n.nodeHex()] {
+			t.Fatalf("a door message changed the history of %s: %d -> %d", n.nodeHex()[:8], before[n.nodeHex()], got)
+		}
+		convs, _ := n.app.Conversations()
+		for _, cv := range convs {
+			if cv.Last != nil && strings.Contains(cv.Last.Text, "fogcall2") {
+				t.Fatalf("a door message is the last message of a chat: %+v", cv.Last)
+			}
+		}
+	}
+	_ = carol
+}
