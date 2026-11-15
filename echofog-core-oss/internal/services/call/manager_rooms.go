@@ -263,6 +263,7 @@ func (m *CallManager) sendRoomSyncLocked(room *ActiveRoomState, peer types.PeerI
 
 // removeMemberLocked drops a member; reason says why ("left", "timeout", "parent lost", "kicked").
 func (m *CallManager) removeMemberLocked(room *ActiveRoomState, peer types.PeerID, reason string) {
+	m.doorRemovedLocked(room, peer, reason)
 	delete(room.ConnectedPeers, peer)
 	delete(room.memberSeen, peer)
 	if reason == "left" {

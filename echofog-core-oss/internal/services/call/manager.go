@@ -244,7 +244,10 @@ type CallManager struct {
 	olderNode bool
 	// unsignedNode makes it act as a version with rotation but before unit signatures (tests only).
 	unsignedNode bool
-	emitter      events.Emitter
+	// doors is the door of a voice room (MSG-KNOCK-1b): the app layer's view of the group and what this
+	// node holds for the calls that have a door. See manager_door.go.
+	doors   doorState
+	emitter events.Emitter
 
 	connector  PeerConnector
 	connecting map[types.PeerID]time.Time

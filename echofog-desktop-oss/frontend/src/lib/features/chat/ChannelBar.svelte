@@ -14,6 +14,7 @@
   import SelfCard from './SelfCard.svelte';
   import Avatar from '../../components/ui/Avatar.svelte';
   import { App } from '../../api.js';
+  import { setClosedDefault } from '../../door.js';
 
   /** A space's column: its name and settings, then its categories, each with text channels and
    *  voice rooms (the main channel among them). A space without categories shows two headings,
@@ -122,7 +123,8 @@
     if (a.kind === 'category') return createCategory(n);
     const parent = await categoryOf(a.sec);
     if (parent === null) return;
-    const ch = await createChannel(n, a.kind === 'voice', parent);
+    const ch = await createChannel(n, a.kind === 'voice' || a.kind === 'closedvoice', parent);
+    if (ch && a.kind === 'closedvoice') setClosedDefault(conv.groupId, ch.id, true);
     if (ch && !ch.voice) openChannel(ch.id);
   }
   function key(e) {
@@ -257,7 +259,7 @@
           <Icon name={folded.has(sec.key) ? 'chevronRight' : 'chevronDown'} size={12} /><span class="nm">{sec.name}</span>
         </button>
         {#if manage}
-          <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }]} on:select={(e) => startAdd(e.detail, sec)}>
+          <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
             <button slot="trigger" let:toggle class="icon tiny" title={$t('chats.newChannel')} aria-label={$t('chats.newChannel')} aria-haspopup="menu" on:click={toggle}><Icon name="plus" size={14} /></button>
           </Menu>
           <button class="icon tiny" title={$t('chats.categorySettings')} aria-label={$t('chats.categorySettings')} on:click={(e) => edit(e, null, sec)}><Icon name="settings" size={13} /></button>
@@ -287,8 +289,9 @@
     {/if}
     {#if adding && adding.sec?.key === sec.key}
       <form class="adding" on:submit|preventDefault={add}>
-        {#if adding.kind === 'voice'}<Icon name="volume" size={14} />{:else}<span class="hash">#</span>{/if}
+        {#if adding.kind === 'voice' || adding.kind === 'closedvoice'}<Icon name="volume" size={14} />{:else}<span class="hash">#</span>{/if}
         <input bind:this={input} bind:value={name} maxlength="64" placeholder={$t('chats.channelName')} on:keydown={key} on:blur={add} />
+        {#if adding.kind === 'closedvoice'}<span class="small faint">{$t('chats.closedRoomHint')}</span>{/if}
       </form>
     {/if}
    {/if}

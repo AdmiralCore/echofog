@@ -1648,6 +1648,18 @@ Object.assign(impl, {
     return null;
   },
   SetRoomThrows: (gid, room, allowed) => { roomThrows.on = !!allowed; emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: !!allowed, switches: { throw: !!allowed } }); return null; },
+  // MSG-KNOCK-1: the door of a closed room; with `?knock` Bob knocks a moment after the room starts
+  StartDoorRoomCall: (gid, room) => {
+    const callId = 'd1.mock_' + room;
+    if (new URLSearchParams(location.search).has('knock')) {
+      setTimeout(() => emit('group:event', { kind: 'calldoor', groupId: gid, room, callId, from: BOB, phase: 'knock' }), 1500);
+    }
+    return { room, callId, coordinator: SELF, from: SELF, startedAt: sec(Date.now()), members: [SELF] };
+  },
+  DoorWaiting: () => [],
+  DoorAdmit: () => null,
+  DoorDismiss: () => null,
+  DoorKnockCancel: () => null,
   KeepRoomCallAlive: () => null,
   EndRoomCall: (gid, room) => { const ch = (spaceChans[gid] || []).find((x) => x.id === room); if (ch) delete ch.call; return null; },
   ChatMarkRead: (ref) => {

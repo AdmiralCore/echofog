@@ -5,9 +5,12 @@
 // effects (the throw, and the ones to come) subscribe to a type by name. An effect never reads the node's
 // events itself, so a new type is a row of the registry below, a subscriber, and no other branch.
 
+import { DOOR_PHASES } from './door.js';
+
 /** The types of the registry that the screen knows: the node's group event kind and the room switch. */
 export const EVENT_TYPES = {
   throw: { screen: 'callthrow', switch: 'throw' },
+  door: { screen: 'calldoor' }, // the door of a voice room: no room switch, only who knocks and the answer
   scrawl: { screen: 'callscrawl', switch: 'scrawl' },
   danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
 };
@@ -59,6 +62,10 @@ export function fromGroupEvent(ev) {
   if (type === 'throw') {
     if (!ev.throw || !ev.target) return null;
     return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, throw: ev.throw, target: ev.target };
+  }
+  if (type === 'door') {
+    if (!DOOR_PHASES.includes(ev.phase)) return null;
+    return { type, ...base, from: ev.from || '', phase: ev.phase };
   }
   if (type === 'scrawl') {
     const s = ev.scrawl;

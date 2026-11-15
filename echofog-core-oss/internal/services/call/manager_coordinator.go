@@ -202,11 +202,13 @@ func (m *CallManager) becomeCoordinatorLocked(room *ActiveRoomState, now time.Ti
 	}
 	room.ConnectedPeers[m.selfID] = room.MyProfile
 	room.memberSeen[m.selfID] = now
+	m.doorTakeOverLocked(room) // a call with a door: the seats, the journal and the graces of the last manifest
 
 	m.logger.Warn("Took over as call coordinator", "call_id", calllog.Call(room.CallID), "previous", calllog.Peer(old),
 		"epoch", room.Epoch, "members", len(room.ConnectedPeers))
 	m.floodLocked(room, signaling.ActionCoordinatorElection, m.selfID)
 	m.rebuildVoiceLocked(room, true) // a new lead brings a key of its own: the old one dies with it
+	m.doorPublishLocked(room)
 
 	for _, sm := range room.StreamEngine.Snapshot() {
 		if _, alive := room.ConnectedPeers[sm.Broadcaster]; !alive {
@@ -765,6 +767,7 @@ func (m *CallManager) electLocked(room *ActiveRoomState, now time.Time) {
 	if room.VoiceManifest != nil {
 		standbys = room.VoiceManifest.StandbyCoordinators
 	}
+	m.doorNarrowElectionLocked(room, alive)
 	leader, ok := tree.ElectNewCoordinator(standbys, alive)
 	if !ok {
 		m.warnOnce("noleader", "No coordinator candidate left, the call is stalled", "standbys", len(standbys), "alive", len(alive))

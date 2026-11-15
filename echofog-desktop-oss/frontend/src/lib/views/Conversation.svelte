@@ -6,7 +6,8 @@
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
   import { messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
   import { searchText, submitDetail } from '../tones.js';
-  import { isCallActive, startCall, endCall, peerInfo } from '../stores/call.store.js';
+  import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
+  import { closedDefault } from '../door.js';
   import { ask } from '../stores/dialog.js';
   import { view } from '../stores/nav.js';
   import { panelHidden, setSelfCard, spaceCardOnScreen } from '../stores/panels.js';
@@ -224,6 +225,11 @@
       await endCall();
     }
     try {
+      if (closedDefault(conv.groupId, room.id)) {
+        // a room this device starts closed: its call has a door (a call going on is joined as it is)
+        await startDoorRoom({ groupId: conv.groupId, room: room.id, alias: `${conv.name} · ${room.name}`, chatId: conv.id });
+        return;
+      }
       const c = await App.StartRoomCall(conv.groupId, room.id);
       startCall({ alias: `${conv.name} · ${room.name}`, callId: c.callId, coordinator: c.coordinator, chatId: conv.id, room: room.id }, false);
     } catch (err) {

@@ -236,6 +236,7 @@ func (n *NodeApi) startV2Locked() error {
 	if s.calls != nil {
 		n.AttachV2Calls(s.calls)
 		n.AttachV2GroupCalls(s.ap)
+		s.attachDoor()
 	}
 	s.runBootstrap(n.v2Dir(), n.Logger)
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.
@@ -852,7 +853,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	a, err := app.New(app.Config{
 		Runtime: rt, Links: ln, Store: appKV, Clock: rt.Clock(), Self: account.NodeID(), CallPeer: types.PeerID(s.device.ID()), Mode: s.mode, Version: v2Version,
-		Chat: lazyChat{ref},
+		Chat: lazyChat{ref}, DoorSign: sign, DoorPub: pub,
 		OwnCard: func() ([]byte, bool) {
 			ic, err := builder.Current(context.Background(), objects.ScopePeer)
 			if err != nil {

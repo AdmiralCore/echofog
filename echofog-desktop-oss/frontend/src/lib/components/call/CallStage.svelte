@@ -10,6 +10,7 @@
     import CallControls from './CallControls.svelte';
     import CallPathBadge from './CallPathBadge.svelte';
     import ThrowFx from './ThrowFx.svelte';
+    import RoomDoor from './RoomDoor.svelte';
     import Icon from '../ui/Icon.svelte';
     import IconButton from '../ui/IconButton.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -291,6 +292,7 @@
     {/if}
 
     <ThrowFx />
+    <RoomDoor />
 </section>
 
 <style>
