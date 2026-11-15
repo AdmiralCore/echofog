@@ -44,6 +44,8 @@ type Change struct {
 	// Members are the membership events this change applied that were allowed: what the group
 	// service has to follow (a removal or a ban takes the member's keys away).
 	Members []MemberChange
+	// Pixels: a record of the pixel wall changed (the wall has to be drawn again). It is not a message.
+	Pixels bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -73,9 +75,12 @@ type Log struct {
 	views     sync.RWMutex
 	rules     atomic.Value // rulesBox
 	listeners []func(Change)
-	members   map[string]*members // by blinded conversation id; loaded on first use
-	rev       uint64
-	wants     *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+
+	pixMu   sync.Mutex
+	pix     map[string]*pixelState // the computed pixel walls, by blinded conversation id
+	members map[string]*members    // by blinded conversation id; loaded on first use
+	rev     uint64
+	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -239,6 +244,9 @@ func (l *Log) notify(ch *Change) {
 	if ch == nil {
 		return
 	}
+	if ch.Pixels {
+		l.pixelDrop(l.bc(ch.Conv.ID)) // the wall is computed again at the next look
+	}
 	l.mu.Lock()
 	ls := append(([]func(Change))(nil), l.listeners...)
 	l.mu.Unlock()
@@ -293,6 +301,7 @@ type txn struct {
 	changed map[string]bool
 	synced  bool // the event came by sync: history, not news
 	members []MemberChange
+	pixel   bool // a pixel wall record was applied
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -342,7 +351,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -496,6 +505,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyChannel(e, author, rights, actor, st)
 		case KindClose:
 			err = l.applyClose(t, e, idHex, at)
+		case KindPixel:
+			err = l.applyPixel(t, e, idHex, rights, own, mode)
 		case KindThread:
 			err = t.applyThread(e, author, rights)
 		case KindProfile:
@@ -633,6 +644,13 @@ func (l *Log) keepRejected(t *txn, e *Event, id EventID, raw []byte) {
 			t.put(memberKey(t.bc, e.Lamport, id.String()), raw)
 			l.membersOf(t.bc).add(memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b})
 		}
+	}
+	if e.Kind == KindPixel {
+		// a refused record fills the author's budget too: refusing is not free for the log
+		if t.meta.Pixels == nil {
+			t.meta.Pixels = map[string]uint32{}
+		}
+		t.meta.Pixels[peerHex(AuthorID(e))]++
 	}
 	l.keep(t, e, id.String(), raw, raw, modeNew)
 }
@@ -1327,7 +1345,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1339,6 +1357,12 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	delete(l.members, bc)
+	l.pixelDrop(bc)
+	if l.st.Exists(closeKey(bc)) {
+		if err := l.st.Delete(closeKey(bc)); err != nil { // a forgotten group is not still closed if it comes back
+			return err
+		}
+	}
 	if l.st.Exists(metaKey(bc)) {
 		return l.st.Delete(metaKey(bc))
 	}

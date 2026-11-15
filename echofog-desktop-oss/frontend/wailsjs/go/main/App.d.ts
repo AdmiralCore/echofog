@@ -286,6 +286,16 @@ export function ListGroupMembers(arg1:string):Promise<Array<node.GroupMemberDTO>
 
 export function ListGroups():Promise<Array<node.GroupDTO>>;
 
+export function PixelExport(arg1:string,arg2:string,arg3:number):Promise<string>;
+
+export function PixelHistory(arg1:string,arg2:number,arg3:number):Promise<any>;
+
+export function PixelPlace(arg1:string,arg2:number,arg3:number,arg4:number):Promise<void>;
+
+export function PixelSetup(arg1:string,arg2:boolean,arg3:number,arg4:number,arg5:number):Promise<void>;
+
+export function PixelWall(arg1:string):Promise<any>;
+
 export function ListSavedMessages():Promise<Array<dto.SavedMessageDTO>>;
 
 export function ListScreenSources():Promise<Array<nativecap.Source>>;

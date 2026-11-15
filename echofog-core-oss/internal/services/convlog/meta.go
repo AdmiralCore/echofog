@@ -67,6 +67,9 @@ type Meta struct {
 	Rebuild bool `json:"rebuild,omitempty"`
 	// Closed: the owner closed the group (group.close); it takes nothing beyond the close vector.
 	Closed bool `json:"closed,omitempty"`
+	// Pixels counts the pixel wall records kept per author (peer id hex), PixelCfgs the settings among them: the budget.
+	Pixels    map[string]uint32 `json:"pixels,omitempty"`
+	PixelCfgs map[string]uint32 `json:"pixel_cfgs,omitempty"`
 	// HeldLamport is the highest clock of an event kept without effects (not allowed, yet): a
 	// membership event at or below it may change what that event was allowed to do.
 	HeldLamport uint64 `json:"held_lamport,omitempty"`

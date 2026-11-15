@@ -142,6 +142,7 @@ same event applied twice changes nothing (dedup by id first).
 | `REACT` (4) | emoji, on/off | LWW per `(target, emoji, reactor)`; reactor = author | participants |
 | `PIN` (5) | on/off | LWW per target, conversation-wide | DM: both; group: members with pin permission (admins by default) |
 | `group.close` (10) | `CloseBody`: the last seq per author (below) | irreversible close, see below; idempotent | the group owner (the owner role in the log) |
+| `pixel` (11) | `PixelBody`: a pixel or the wall's settings ([pixelwall.md](../../../docs/protocol/v2/pixelwall.md)) | not a message: never in the feed, search or unread; the wall is a function of the set of events, last writer by (lamport, id) | participants who may write (a pixel); who manages channels (settings) |
 | unknown | opaque | stored, synced, forwarded unchanged with its signature, shown as a placeholder (versioning §3.9) | — |
 
 Kinds 6–9 (`MEMBER`, `CHANNEL`, `THREAD`, `PROFILE`) are defined by the code and are not repeated in

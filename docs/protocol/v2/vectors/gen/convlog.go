@@ -125,6 +125,21 @@ func genConvlog() any {
 	}
 	closeVec["last_seq"] = last
 
+	// the pixel wall (pixelwall.md §1): kind 11, the settings of a 128 x 128 wall with a pixel every 300 s, and a
+	// pixel of colour 5 at column 3, row 4
+	cfgInner := &pb{}
+	cfgInner.u(1, 1).u(2, 128).u(3, 128).u(4, 300)
+	cfgBody := &pb{}
+	cfgBody.by(2, cfgInner.b)
+	pixCfg := convEvent{conv: conv, author: author.pub, seq: 10, lamport: 15, tsMs: 1793664180000, kind: 11, body: cfgBody.b}
+	pixCfg.sig = ed25519.Sign(author.priv, pixCfg.signedBytes())
+	setInner := &pb{}
+	setInner.u(1, 3).u(2, 4).u(3, 5)
+	setBody := &pb{}
+	setBody.by(1, setInner.b)
+	pixSet := convEvent{conv: conv, author: author.pub, seq: 11, lamport: 16, tsMs: 1793664480000, kind: 11, body: setBody.b}
+	pixSet.sig = ed25519.Sign(author.priv, pixSet.signedBytes())
+
 	return map[string]any{
 		"description": "Conversation-log events (conversation-log.md §2.2, §2.5, versioning §3.9). " +
 			"Positive: an MSG with an attachment (body field 6), a group.close (kind 10). " +
@@ -143,6 +158,8 @@ func genConvlog() any {
 			ev("msg-att", "MSG with att: fid, size 4096, Merkle root, name, mime; ext channel \"files\"", msg),
 			ev("group-close", "group.close (kind 10), empty body, lamport 13, owner-signed", closing),
 			closeVec,
+			ev("pixel-cfg", "pixel wall settings (kind 11, PixelBody.cfg): enabled, 128 x 128, 300 s between pixels", pixCfg),
+			ev("pixel-set", "pixel wall pixel (kind 11, PixelBody.set): x 3, y 4, colour 5, 300 s after the settings", pixSet),
 		},
 		"negative": []any{
 			map[string]any{

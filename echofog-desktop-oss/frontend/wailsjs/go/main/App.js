@@ -558,6 +558,26 @@ export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
 
+export function PixelExport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelExport'](arg1, arg2, arg3);
+}
+
+export function PixelHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelHistory'](arg1, arg2, arg3);
+}
+
+export function PixelPlace(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PixelPlace'](arg1, arg2, arg3, arg4);
+}
+
+export function PixelSetup(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['PixelSetup'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function PixelWall(arg1) {
+  return window['go']['main']['App']['PixelWall'](arg1);
+}
+
 export function ListSavedMessages() {
   return window['go']['main']['App']['ListSavedMessages']();
 }

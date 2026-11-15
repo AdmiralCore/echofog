@@ -102,6 +102,7 @@ func New(cfg Config) (*Engine, error) {
 		e.now = time.Now
 	}
 	e.log = convlog.New(&kvStorage{kv: cfg.Store, ids: cfg.IDs}, cfg.Pub[:], cfg.Sign)
+	e.log.SetClock(cfg.Now) // events are dated, and a pushed pixel judged, by the node's clock
 	if cfg.Rules != nil {
 		e.log.SetGroupRules(cfg.Rules)
 	}
