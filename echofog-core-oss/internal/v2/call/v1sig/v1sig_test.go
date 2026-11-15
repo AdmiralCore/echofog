@@ -272,3 +272,27 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 	})
 }
+
+func TestTheLargestDoorManifestPassesTheMapping(t *testing.T) {
+	blob := bytes.Repeat([]byte{4}, 7052)
+	pl := signaling.DoorManifestPayload{Blob: blob, Key: append([]byte{1}, bytes.Repeat([]byte{5}, 32)...)}
+	m, err := ToPB(envelope(t, signaling.ActionDoorManifest, pl))
+	if err != nil {
+		t.Fatalf("a full room's manifest must map: %v", err)
+	}
+	raw, err := call.Encode(m, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := call.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ToV1(p.Msg); err != nil {
+		t.Fatalf("and map back: %v", err)
+	}
+	over := signaling.DoorManifestPayload{Blob: bytes.Repeat([]byte{4}, 7201), Key: pl.Key}
+	if _, err := ToPB(envelope(t, signaling.ActionDoorManifest, over)); err == nil {
+		t.Fatal("a blob above the limit is refused")
+	}
+}

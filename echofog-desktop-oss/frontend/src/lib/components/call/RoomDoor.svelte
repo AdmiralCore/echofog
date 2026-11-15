@@ -45,6 +45,7 @@
     </div>
 {:else if pending.length}
     <div class="door-panel" role="region" aria-label={$t('call.knock.inside', { n: pending.length })}>
+        {#if d && d.full}<p class="hint" role="status">{$t('call.knock.full')}</p>{/if}
         {#each pending as k (k.node)}
             <div class="knock">
                 <Avatar id={k.node} name={$peerName(k.node)} src={$peerAvatar(k.node)} size={38} />

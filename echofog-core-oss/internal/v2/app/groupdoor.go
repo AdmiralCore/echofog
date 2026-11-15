@@ -28,6 +28,8 @@ var (
 	ErrNoDoor = errors.New("app: no such call with a door")
 	// ErrNotOpener reports an answer to a knock from a member who may not open the door.
 	ErrNotOpener = errors.New("app: only the starter or a moderator opens the door")
+	// ErrDoorFull reports a closed room whose 64 seats are all taken: nobody more can be let in.
+	ErrDoorFull = errors.New("app: the closed room is full (64 seats)")
 )
 
 const (
@@ -47,6 +49,9 @@ type DoorCalls interface {
 	// longer in the group, or may no longer speak in the room, goes at once (services.md 9.4.1 rule 7).
 	DoorSeatNodes(callID string) [][32]byte
 	DoorNodeLeftGroup(callID string, node [32]byte)
+	// DoorCoordinator is the coordinator of the active call with this id as the call layer knows it, when this
+	// node is in that call.
+	DoorCoordinator(callID string) (types.PeerID, bool)
 }
 
 // doorCall is the door of one call as this node knows it.
@@ -61,9 +66,9 @@ type doorCall struct {
 type myKnock struct {
 	group, room string
 	at          time.Time
-	ch          [16]byte
-	haveCh      bool
-	round       int
+	offers      []door.Offer // the challenges of the asked devices that answered, with who issued each
+	sent        bool         // the knock went out, carrying the offers collected until then
+	admitted    bool         // a ticket came: the screen was told once
 }
 
 // doorRuntime is the app's door state outside any call record: what this node holds as a knocker, and
@@ -76,7 +81,8 @@ type doorRuntime struct {
 	nodeOf   func(types.PeerID) ([32]byte, bool)
 	after    func(time.Duration, func())
 	waiting  time.Duration
-	watching bool // the sweep of rights is subscribed
+	collect  time.Duration // how long a knocker collects challenges before it knocks; 0 is the default
+	watching bool          // the sweep of rights is subscribed
 }
 
 func (d *doorRuntime) limiter(now func() time.Time) *door.NodeLimiter {
@@ -91,6 +97,16 @@ func (d *doorRuntime) wait() time.Duration {
 		return d.waiting
 	}
 	return doorKnockWait
+}
+
+// collectWindow is how long a knocker waits for the other asked devices after the first challenge (§9.4.4a).
+const collectWindow = 3 * time.Second
+
+func (d *doorRuntime) window() time.Duration {
+	if d.collect > 0 {
+		return d.collect
+	}
+	return collectWindow
 }
 
 func (d *doorRuntime) later(dt time.Duration, f func()) {
@@ -384,8 +400,8 @@ func (e doorEnv) NodeOf(p types.PeerID) ([32]byte, bool) {
 }
 
 // OnChallenge: the coordinator issued this knocker a challenge; the knock goes to the openers with it.
-func (e doorEnv) OnChallenge(callID string, _ types.PeerID, ch [16]byte) {
-	e.a.sendKnock(callID, ch)
+func (e doorEnv) OnChallenge(callID string, issuer types.PeerID, ch [16]byte) {
+	e.a.collectChallenge(callID, issuer, ch)
 }
 
 // ---- the knocker
@@ -441,7 +457,7 @@ func (a *App) askRounds(callID string, rounds [][]door.Peer, i int) {
 	a.dr.mu.Lock()
 	m := a.dr.mine[callID]
 	calls := a.dr.calls
-	done := m == nil || m.haveCh
+	done := m == nil || m.sent
 	a.dr.mu.Unlock()
 	if done || calls == nil {
 		return
@@ -499,14 +515,42 @@ func (a *App) openersOf(group, room, starter string) [][32]byte {
 	return out
 }
 
-func (a *App) sendKnock(callID string, ch [16]byte) {
+// collectChallenge keeps a challenge a knocker got from an asked device. The first one starts a window of 3 s;
+// the knock carries every challenge that came in it, up to four, because an asked device that is not the
+// coordinator may answer too (with a challenge of its own invention) and the knocker cannot tell which is which.
+func (a *App) collectChallenge(callID string, issuer types.PeerID, ch [16]byte) {
 	a.dr.mu.Lock()
 	m := a.dr.mine[callID]
-	if m == nil || m.haveCh {
+	if m == nil || m.sent || len(m.offers) >= door.MaxOffers {
 		a.dr.mu.Unlock()
 		return
 	}
-	m.ch, m.haveCh = ch, true
+	for _, o := range m.offers {
+		if o.Issuer == door.Peer(issuer) {
+			a.dr.mu.Unlock()
+			return // one challenge per asked device
+		}
+	}
+	m.offers = append(m.offers, door.Offer{Issuer: door.Peer(issuer), Ch: ch})
+	first, full := len(m.offers) == 1, len(m.offers) == door.MaxOffers
+	win := a.dr.window()
+	a.dr.mu.Unlock()
+	if full {
+		a.sendKnock(callID)
+	} else if first {
+		a.dr.later(win, func() { a.sendKnock(callID) })
+	}
+}
+
+func (a *App) sendKnock(callID string) {
+	a.dr.mu.Lock()
+	m := a.dr.mine[callID]
+	if m == nil || m.sent || len(m.offers) == 0 {
+		a.dr.mu.Unlock()
+		return
+	}
+	m.sent = true
+	offers := append([]door.Offer(nil), m.offers...)
 	group, room := m.group, m.room
 	a.dr.mu.Unlock()
 	a.gc.mu.Lock()
@@ -520,7 +564,7 @@ func (a *App) sendKnock(callID string, ch [16]byte) {
 		return
 	}
 	a.callSend(context.Background(), a.openersOf(group, room, starter), callWire{V: 1, K: "knock", G: group, R: room, C: callID,
-		KP: hex.EncodeToString(a.callPeerBytes()), CH: hex.EncodeToString(ch[:])})
+		KP: hex.EncodeToString(a.callPeerBytes()), CH: door.EncodeOffers(offers)})
 	a.emitGroup(GroupEvent{Kind: "calldoor", Group: group, Room: room, CallID: callID, Phase: "waiting"})
 }
 
@@ -607,8 +651,22 @@ func (a *App) DoorAdmit(ctx context.Context, group, room, knocker string) error 
 		a.gc.mu.Unlock()
 		return ErrNotOpener
 	}
-	k, ok := g.door.knocks.Take(kn)
 	id := g.CallID
+	a.gc.mu.Unlock()
+	// the coordinator's seats are its call layer's; on a node that holds them, a full room is said out loud
+	// instead of letting the knocker wait for a ticket that cannot seat it
+	a.dr.mu.Lock()
+	dc := a.dr.calls
+	a.dr.mu.Unlock()
+	if dc != nil && len(dc.DoorSeatNodes(id)) >= door.MaxSeats {
+		return ErrDoorFull
+	}
+	a.gc.mu.Lock()
+	var k door.Knock
+	var ok bool
+	if g2 := a.gc.live(callKey(group, room), a.nowT()); g2 != nil && g2.door.knocks != nil {
+		k, ok = g2.door.knocks.Take(kn)
+	}
 	a.gc.mu.Unlock()
 	if !ok {
 		return ErrNoDoor
@@ -619,11 +677,41 @@ func (a *App) DoorAdmit(ctx context.Context, group, room, knocker string) error 
 	var key [33]byte
 	key[0] = 1
 	copy(key[1:], a.cfg.DoorPub[:])
-	raw := door.Ticket{Ver: 1, CallID: id, Group: group, Room: room, Peer: k.Peer, Node: k.From, OpenerKey: key, Challenge: k.Ch}.SignWith(a.cfg.DoorSign)
-	if raw == nil {
+	// One ticket per challenge in the knock: the knocker does not know which asked device is the coordinator, and an
+	// opener that is in the call does (the call layer's own state): it signs only for that one. An opener outside
+	// the call signs for all of them; a ticket for a challenge the coordinator did not issue is useless anyway.
+	offers := k.Offers
+	if len(offers) == 0 {
+		offers = []door.Offer{{Ch: k.Ch}}
+	}
+	a.dr.mu.Lock()
+	calls := a.dr.calls
+	a.dr.mu.Unlock()
+	if calls != nil {
+		if co, ok := calls.DoorCoordinator(id); ok {
+			var only []door.Offer
+			for _, o := range offers {
+				if o.Issuer == door.Peer(co) {
+					only = append(only, o)
+				}
+			}
+			if len(only) > 0 {
+				offers = only
+			}
+		}
+	}
+	sent := 0
+	for _, o := range offers {
+		raw := door.Ticket{Ver: 1, CallID: id, Group: group, Room: room, Peer: k.Peer, Node: k.From, OpenerKey: key, Challenge: o.Ch}.SignWith(a.cfg.DoorSign)
+		if raw == nil {
+			continue
+		}
+		a.callSend(ctx, [][32]byte{k.From}, callWire{V: 1, K: "admit", G: group, R: room, C: id, TK: base64.RawURLEncoding.EncodeToString(raw)})
+		sent++
+	}
+	if sent == 0 {
 		return ErrNoDoor
 	}
-	a.callSend(ctx, [][32]byte{k.From}, callWire{V: 1, K: "admit", G: group, R: room, C: id, TK: base64.RawURLEncoding.EncodeToString(raw)})
 	return nil
 }
 
@@ -655,8 +743,8 @@ func (a *App) onDoorKindLocked(w *callWire, from [32]byte, fromHex string, peer 
 			return nil, nil
 		}
 		kp, err1 := hex.DecodeString(w.KP)
-		ch, err2 := hex.DecodeString(w.CH)
-		if err1 != nil || err2 != nil || len(kp) != 32 || len(ch) != 16 {
+		offers, okc := door.ParseOffers(w.CH)
+		if err1 != nil || !okc || len(kp) != 32 {
 			return nil, nil
 		}
 		a.dr.mu.Lock()
@@ -666,10 +754,8 @@ func (a *App) onDoorKindLocked(w *callWire, from [32]byte, fromHex string, peer 
 			g.door.knocks = door.NewKnocks(a.nowT, lim)
 		}
 		var kpp door.Peer
-		var chh [16]byte
 		copy(kpp[:], kp)
-		copy(chh[:], ch)
-		if !g.door.knocks.Accept(from, kpp, chh) {
+		if !g.door.knocks.AcceptOffers(from, kpp, offers) {
 			return nil, nil
 		}
 		return []GroupEvent{{Kind: "calldoor", Group: w.G, Room: w.R, CallID: w.C, From: fromHex, Phase: "knock"}}, nil
@@ -698,13 +784,12 @@ func (a *App) onAdmitLocked(w *callWire, fromHex string, peer types.PeerID, l *c
 	a.dr.mu.Lock()
 	m := a.dr.mine[w.C]
 	calls := a.dr.calls
-	var ch [16]byte
-	have := false
-	if m != nil {
-		ch, have = m.ch, m.haveCh
+	var offers []door.Offer
+	if m != nil && m.sent {
+		offers = append(offers, m.offers...)
 	}
 	a.dr.mu.Unlock()
-	if m == nil || !have || calls == nil {
+	if m == nil || len(offers) == 0 || calls == nil {
 		return nil, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(w.TK)
@@ -712,15 +797,25 @@ func (a *App) onAdmitLocked(w *callWire, fromHex string, peer types.PeerID, l *c
 		return nil, nil
 	}
 	t, ok := door.ReadTicket(raw)
-	if !ok || t.CallID != w.C || t.Group != w.G || t.Room != w.R || t.Node != a.cfg.Self || t.Peer != door.Peer(a.callPeer()) || t.Challenge != ch {
+	if !ok || t.CallID != w.C || t.Group != w.G || t.Room != w.R || t.Node != a.cfg.Self || t.Peer != door.Peer(a.callPeer()) {
 		return nil, nil
 	}
-	a.dr.mu.Lock()
-	delete(a.dr.mine, w.C)
-	a.dr.mu.Unlock()
+	mine := false
+	for _, o := range offers {
+		mine = mine || o.Ch == t.Challenge
+	}
+	if !mine {
+		return nil, nil // a ticket for a challenge this node did not put into its knock
+	}
 	id := w.C
-	return []GroupEvent{{Kind: "calldoor", Group: w.G, Room: w.R, CallID: w.C, Phase: "admitted"}},
-		[]func(){func() { _ = calls.SetDoorTicket(id, raw) }}
+	var evs []GroupEvent
+	a.dr.mu.Lock()
+	if m.sent && !m.admitted {
+		m.admitted = true // the screen is told once, however many tickets come
+		evs = []GroupEvent{{Kind: "calldoor", Group: w.G, Room: w.R, CallID: w.C, Phase: "admitted"}}
+	}
+	a.dr.mu.Unlock()
+	return evs, []func(){func() { _ = calls.SetDoorTicket(id, raw) }}
 }
 
 // DoorAnnounceCoordinator sends a keep-alive that names this node as the coordinator of a call with a door,

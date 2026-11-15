@@ -115,6 +115,15 @@ func (c *Calls) SetDoorTicket(callID string, ticket []byte) error {
 // DoorSeatNodes lists the accounts that hold a seat in the active call with a door.
 func (c *Calls) DoorSeatNodes(callID string) [][32]byte { return c.cm.DoorSeatNodes(callID) }
 
+// DoorCoordinator is the coordinator of the active call with this id as the call layer knows it.
+func (c *Calls) DoorCoordinator(callID string) (types.PeerID, bool) {
+	s, ok := c.cm.Snapshot()
+	if !ok || s.CallID != callID || s.Coordinator == (types.PeerID{}) {
+		return types.PeerID{}, false
+	}
+	return s.Coordinator, true
+}
+
 // DoorNodeLeftGroup takes the seats of an account that left the group out of the call.
 func (c *Calls) DoorNodeLeftGroup(callID string, node [32]byte) { c.cm.DoorNodeLeftGroup(callID, node) }
 
@@ -145,14 +154,9 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 	if coord == (types.PeerID{}) {
 		coord = c.cfg.Self
 	}
-	roomID, roomKey := call.DeriveRoom(callID)
-	if door.ValidID(callID) {
-		// a call with a door: its id is the call layer's id, and nothing in a link derives its key (a random one
-		// for the starter; a knocker gets the current key from the coordinator when it is seated)
-		roomID, roomKey = callID, make([]byte, 32)
-		if _, err := rand.Read(roomKey); err != nil {
-			return "", err
-		}
+	roomID, roomKey, err := roomOf(callID)
+	if err != nil {
+		return "", err
 	}
 	profile := tree.PeerNodeProfile{
 		PeerID:           c.cfg.Self,
@@ -322,4 +326,19 @@ func (m *memberCache) allow(device [32]byte) bool {
 	}
 	_, ok := m.set[device]
 	return ok
+}
+
+// roomOf is the call layer's id and epoch-0 key of a call: derived from the invite for an ordinary call. A call
+// with a door has the bound id as its id and **a random key**: nothing in a link or an announcement derives it
+// (services.md 9.3 exception, 9.4.9); a knocker gets the current key from the coordinator when it is seated.
+func roomOf(callID string) (string, []byte, error) {
+	if !door.ValidID(callID) {
+		id, key := call.DeriveRoom(callID)
+		return id, key, nil
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return "", nil, err
+	}
+	return callID, key, nil
 }

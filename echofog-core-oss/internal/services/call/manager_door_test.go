@@ -61,6 +61,7 @@ type doorHarness struct {
 	node                map[types.PeerID][32]byte
 	mu                  sync.Mutex
 	challenges          chan [16]byte
+	issuers             map[[16]byte]types.PeerID
 }
 
 func (h *doorHarness) Door(id string) (door.Config, bool) {
@@ -75,11 +76,16 @@ func (h *doorHarness) NodeOf(p types.PeerID) ([32]byte, bool) {
 	n, ok := h.node[p]
 	return n, ok
 }
-func (h *doorHarness) OnChallenge(_ string, _ types.PeerID, ch [16]byte) { h.challenges <- ch }
+func (h *doorHarness) OnChallenge(_ string, from types.PeerID, ch [16]byte) {
+	h.mu.Lock()
+	h.issuers[ch] = from
+	h.mu.Unlock()
+	h.challenges <- ch
+}
 
 func newDoorHarness(t *testing.T) *doorHarness {
 	t.Helper()
-	h := &doorHarness{group: "g1", room: "voice", starter: newAccount(), node: map[types.PeerID][32]byte{}, challenges: make(chan [16]byte, 4)}
+	h := &doorHarness{group: "g1", room: "voice", starter: newAccount(), node: map[types.PeerID][32]byte{}, challenges: make(chan [16]byte, 4), issuers: map[[16]byte]types.PeerID{}}
 	h.log = &fakeLog{has: true, members: map[[32]byte]bool{h.starter.node: true}, mods: map[[32]byte]bool{}}
 	var salt [16]byte
 	_, _ = rand.Read(salt[:])
@@ -221,7 +227,8 @@ func TestDoorWithoutAnEnvironmentTheDoorIsShut(t *testing.T) { // fail closed
 	// the knocker cannot even get a challenge; a forged ticket for a challenge of its own invention fails too
 	var ch [16]byte
 	_, _ = rand.Read(ch[:])
-	require.NoError(t, knocker.cm.SetDoorTicket(h.callID, h.ticket(h.starter, knocker.id, kacc.node, ch)))
+	require.Error(t, knocker.cm.SetDoorTicket(h.callID, h.ticket(h.starter, knocker.id, kacc.node, ch)),
+		"a ticket for a challenge no asked device issued has nobody to go to")
 	time.Sleep(testutil.Slow(500 * time.Millisecond))
 	require.Equal(t, 1, memberCount(starter))
 }
@@ -442,4 +449,41 @@ func TestDoorNodeWithoutAManifestDoesNotElectItself(t *testing.T) { // B40
 	lead := room.IsCoordinator
 	stranger.cm.unlockAndFlush()
 	require.False(t, lead, "a node that is no seat of any manifest must not take over a door")
+}
+
+// К1: an asked device that is not the coordinator answers first, with a challenge of its own invention.
+func TestDoorEnemyAnswersFirstAndTheKnockerIsStillSeated(t *testing.T) {
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 3)
+	starter, knocker, enemy := nodes[0], nodes[1], nodes[2]
+	kacc := h.person(knocker.id, true)
+	h.person(enemy.id, true)
+	joinAsStarter(t, h, starter)
+	knockAt(t, h, knocker, enemy.id) // the knocker's first guess of the coordinator is wrong
+	joinAsStarter(t, h, enemy)       // the enemy is a device that sits in a room of its own with this call id
+	require.NoError(t, knocker.cm.DoorAsk(h.callID, []types.PeerID{enemy.id, starter.id}))
+	var fake [16]byte
+	copy(fake[:], "enemy-invented!!")
+	payload, _ := json.Marshal(signaling.DoorChallengePayload{Peer: knocker.id, Ch: fake[:]})
+	knocker.cm.mu.Lock()
+	knocker.cm.doorChallengeLocked(knocker.cm.activeRoom, &signaling.CallSignalEnvelope{Sender: enemy.id, Payload: payload})
+	knocker.cm.mu.Unlock()
+	var got [][16]byte
+	for len(got) < 2 {
+		select {
+		case ch := <-h.challenges:
+			got = append(got, ch)
+		case <-time.After(testutil.Slow(3 * time.Second)):
+			t.Fatalf("the real coordinator did not answer: %d challenges", len(got))
+		}
+	}
+	for _, ch := range got { // the opener signs a ticket for each challenge; the enemy's comes first
+		_ = knocker.cm.SetDoorTicket(h.callID, h.ticket(h.starter, knocker.id, kacc.node, ch))
+	}
+	require.Eventually(t, func() bool { return starter.cm.DoorSeated(h.callID, knocker.id) && memberCount(starter) == 2 },
+		testutil.Slow(6*time.Second), 20*time.Millisecond, "the real coordinator takes its ticket whatever the order of the answers")
+	require.Eventually(t, func() bool {
+		s, ok := knocker.cm.Snapshot()
+		return ok && s.Coordinator == starter.id
+	}, testutil.Slow(6*time.Second), 20*time.Millisecond, "the coordinator is the device that answered the join, not the first answer")
 }

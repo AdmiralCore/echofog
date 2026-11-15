@@ -317,9 +317,9 @@ const ed25519PublicKeySize = 32
 // MaxDoorTicket is the largest door ticket a join carries (services.md 9.4.5).
 const MaxDoorTicket = 400
 
-// MaxDoorBlob is the largest door manifest blob a signal carries: 64 seats, 64 removed, 64 graces and the
-// signature (services.md 9.4.6).
-const MaxDoorBlob = 5200
+// MaxDoorBlob is the largest door manifest blob a signal carries: 64 seats (40 bytes each), 64 removed (34), 64
+// graces (33), the 78-byte head and the 64-byte signature: 7052 bytes (services.md 9.4.6).
+const MaxDoorBlob = 7200
 
 // DoorChallengeLen is the length of the coordinator's challenge (services.md 9.4.5).
 const DoorChallengeLen = 16

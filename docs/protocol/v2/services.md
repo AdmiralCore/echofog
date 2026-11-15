@@ -822,7 +822,7 @@ members are ignored and unknown kinds dropped. `g`, `r`, `c` are as in the call 
 | `call` | starter → group | `d` coordinator peer, `f` starter node ID (must equal the sender), `dv = 1`, `sl` salt (hex, 16 bytes). Without `dv` it is a call as before |
 | `alive` | any in the call → group | as before; for a door call **must repeat `f`, `sl`, `dv`** and carries `d` as in §9.4.4a; **liveness only**, never a seat |
 | `leave`, `end` | as before | as before |
-| `knock` | knocker → the openers only (§9.4.7) | `kp` the knocker's peer (hex device ID), `ch` the challenge the coordinator issued (hex, 16 bytes) |
+| `knock` | knocker → the openers only (§9.4.7) | `kp` the knocker's peer (hex device ID), `ch` the challenges (hex: 32 characters for one challenge alone, or 96 characters for each of up to **four** offers, each the issuer's device ID (32 bytes) followed by its challenge (16 bytes)) |
 | `knockcancel` | knocker → the openers only | none: the knocker takes its knock back |
 | `admit` | opener → knocker only | `tk` the ticket (base64url without padding, at most 540 characters) |
 
@@ -840,13 +840,19 @@ call" of call-events.md §2 is **presence for display only** and is never the se
 | `dv` | number | `call`, `alive` | the door's version, 1; absent: no door |
 | `sl` | string | `call`, `alive` | 32 hex characters (the 16-byte salt of §9.4.3) |
 | `kp` | string | `knock` | 64 hex characters (the knocker's device ID) |
-| `ch` | string | `knock` | 32 hex characters (the challenge of §9.4.5) |
+| `ch` | string | `knock` | 32 hex characters, or 96 per offer, at most 4 offers (§9.4.4a, §9.4.5) |
 | `tk` | string | `admit` | base64url without padding, at most 540 characters (the largest ticket, 380 bytes, is 507) |
 
 An `admit` is the largest door message: its whole `metadata` stays under the 1024 bytes of
 call-events.md §1 with the longest group, room and call id the door allows (§9.4.3, vectors); a message
 above the limit is dropped before it is parsed, and the knocker's wait ends by the timer (§9.4.8).
 
+- **One `admit` per challenge.** The opener signs one ticket for each challenge in the knock and sends each in its
+  own `admit` (a ticket is up to 507 characters: two do not fit one message). An opener that is in the call (it
+  knows its coordinator from the call layer) signs only for the offer whose issuer is that coordinator; one that is
+  not signs for all. A knocker takes an `admit` only if the ticket's challenge is one of the offers in its own
+  knock, and hands each ticket to the call layer, which sends the join **to the device that issued that
+  challenge** and to no other.
 - **There is no `deny` for the pilot.** A refusal is silence (§9.4.8). The room's setting "knock first" is
   only the default the **starter's client** reads when it makes a call; it is a convenience of the
   starter's client, never an input of any check, and it changes no call that is going on.
@@ -868,8 +874,12 @@ s). So the knocker does not follow one claim; it asks a **set**:
 - **Order and rounds.** The candidates that equal the starter's `d` or the manifest's `d` first, then the
   others newest first. The knocker sends `door_ask` to **up to 4 candidates at once** (parallel, each with
   its own origin-signed ask), waits 3 s, and goes on to the next 4, **at most 3 rounds (12 candidates)**,
-  and takes the **first valid `door_challenge`** (§9.4.5: it names the knocker's peer and the call, and its
-  signature verifies, below). A device that is not the coordinator is silent (§9.4.8), so only the real
+  and **keeps every valid `door_challenge` that comes in the first 3 s after the first one, up to four** (§9.4.5:
+  each names the knocker's peer and the call and comes from a device that was asked). The knock carries all of
+  them with their issuers (§9.4.4); the coordinator is **not** chosen from the answers, because an asked device
+  that is no coordinator may answer too, with a challenge of its own invention, and the knocker cannot tell.
+  The call layer's coordinator is the device that answers a join with the room's own signals (the key, the room
+  sync), not the device that answered an ask. A device that is not the coordinator is silent (§9.4.8), so only the real
   coordinator answers; the others cost the knocker nothing but time.
 - **Verifiable answer.** The `door_challenge` carries the coordinator's **device public key `dk`** (33 bytes,
   the `akey` of objects.md §1) with the signature of §9.4.5; the knocker checks `SHA-256(dk) = d` of the
@@ -877,7 +887,7 @@ s). So the knocker does not follow one claim; it asks a **set**:
   the asked device's can answer.
 - **Why this is enough.** A flood of `alive` from one member, however fast, adds **one** candidate (its
   device); it cannot push the real coordinator out of the set unless 12 or more devices of colluding
-  members name themselves (residual R9), and it never gives a seat, because the seat is the coordinator's
+  members name themselves (residual R9; a false answer costs no entry any more, since the knock carries every answer), and it never gives a seat, because the seat is the coordinator's
   (the candidate who answers must also be the one the knocker's group log shows as seated-capable at the
   opener). Test: `TestDoorFloodOfAliveCannotHideTheRealCoordinator`.
 
@@ -986,7 +996,7 @@ coordinator's clock, whatever any other clock says.
   same authenticated peer inside the grace is admitted without a ticket (this is what a reconnect needs,
   RECONNECT-1). After the grace, or after an explicit leave or kick, the seat is gone.
 - **Limits.** One join with a ticket per peer per 2 s; a peer that sends 8 refused joins in 60 s is
-  ignored for the next 60 s; at most as many seats as the call layer's participant limit. A join that is a
+  ignored for the next 60 s; **at most 64 seats**: the 65th ticket join is refused like any refusal (silence on the wire, reason `full` in tests; its challenge is taken), and an opener whose node holds the seats is told that the room is full instead of sending a ticket that cannot seat (the screen says "Комната заполнена"). 64 is the size of every list of the manifest, so the manifest of a full room is at most 7052 bytes. A join that is a
   **relayed repeat of a message already seen** (same `msg_id`) counts for neither limit, so an observer
   that replays a relayed join cannot use the 8-refusals rule against its owner; where the call layer has no
   `msg_id` the replay can burn that rule and this is a residual risk (R10).
@@ -1030,8 +1040,9 @@ door manifest is its own flooded signal (`door_manifest`), signed by the coordin
 `blob = bytes ‖ signature` with the key `key` (its hash is the sender's ID); a node takes only a newer `seq`.
 The new coordinator restores the seats, the journal and the graces from the newest manifest it holds, adds the
 members it knows that no manifest lists, rotates the epoch (the call layer's takeover already does) and
-announces itself at once. The `seq`-announcing election signal of the text above is not needed for this and is
-not implemented; a survivor with an older manifest follows the winner's announcement as in any election.
+announces itself at once. The `seq`-announcing election signal of the text above is **not implemented in 0.3.x** and is left
+for a later version (see R15 of door-threats.md): a survivor with an older manifest counts a different candidate
+set and follows the winner's announcement as in any election.
 
 #### 9.4.7 Knocks: the receiver judges
 

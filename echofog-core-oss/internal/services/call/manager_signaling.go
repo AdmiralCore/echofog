@@ -322,6 +322,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			return
 		}
 	}
+	m.doorLearnCoordinatorLocked(room, sender, env.Action)
 	switch env.Action {
 	case signaling.ActionJoin, signaling.ActionMemberHeartbeat:
 		if !room.IsCoordinator {

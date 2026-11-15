@@ -25,6 +25,9 @@ type (
 	Peer = [32]byte // a device: SHA-256(akey)
 )
 
+// MaxSeats is how many seats a closed room holds: the manifest lists them all.
+const MaxSeats = 64
+
 // IDPrefix begins the id of every call with a door.
 const IDPrefix = "d1."
 
@@ -55,7 +58,7 @@ const (
 	ReturnGrace   = 60 * time.Second
 	maxChallenges = 64
 	perAccount    = 2
-	maxSeats      = 256
+	maxSeats      = MaxSeats
 	maxSeenMsgs   = 1024
 )
 
@@ -447,6 +450,7 @@ func (d *Door) Join(peer Peer, node Node, ticket, sk []byte, msgID string) (ok b
 		return d.refuse(peer, now, why)
 	}
 	if len(d.seat) >= maxSeats {
+		// the 65th person is refused like any other refusal, and the join took its challenge (one-shot)
 		return d.refuse(peer, now, "full")
 	}
 	d.seat[peer] = &seat{node: node, fp: SKFingerprint(sk)}
@@ -601,12 +605,65 @@ func (d *Door) NodeLeftGroup(n Node) []Peer {
 // ---------------------------------------------------------------------------------------------
 // The opener's queue of knocks
 
+// Offer is a challenge a knocker holds and the device that issued it. A knock carries up to four of them,
+// because the knocker asks several candidates for the coordinator and does not know which one is it.
+type Offer struct {
+	Issuer Peer
+	Ch     [16]byte
+}
+
+// MaxOffers is how many challenges one knock carries.
+const MaxOffers = 4
+
+// EncodeOffers writes the `ch` member of a knock: one challenge with no issuer is its 32 hex characters (the
+// first form); otherwise each offer is issuer(32) ‖ challenge(16) in hex.
+func EncodeOffers(o []Offer) string {
+	if len(o) == 1 && o[0].Issuer == (Peer{}) {
+		return hex.EncodeToString(o[0].Ch[:])
+	}
+	var b []byte
+	for _, x := range o {
+		b = append(b, x.Issuer[:]...)
+		b = append(b, x.Ch[:]...)
+	}
+	return hex.EncodeToString(b)
+}
+
+// ParseOffers reads the `ch` member of a knock: 32 hex characters, or 96 per offer with at most four.
+func ParseOffers(s string) ([]Offer, bool) {
+	if isHex(s, 32) {
+		raw, _ := hex.DecodeString(s)
+		var o Offer
+		copy(o.Ch[:], raw)
+		return []Offer{o}, true
+	}
+	if len(s) == 0 || len(s)%96 != 0 || len(s)/96 > MaxOffers {
+		return nil, false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return nil, false
+		}
+	}
+	raw, _ := hex.DecodeString(s)
+	var out []Offer
+	for i := 0; i+48 <= len(raw); i += 48 {
+		var o Offer
+		copy(o.Issuer[:], raw[i:i+32])
+		copy(o.Ch[:], raw[i+32:i+48])
+		out = append(out, o)
+	}
+	return out, true
+}
+
 // Knock is a waiting knock.
 type Knock struct {
-	From Node
-	Peer Peer
-	Ch   [16]byte
-	At   time.Time
+	From   Node
+	Peer   Peer
+	Ch     [16]byte // the first challenge, for a knock that names none of its issuers
+	Offers []Offer
+	At     time.Time
 }
 
 // NodeLimiter counts the knock messages a node accepts across all its rooms: 8 in a second.
@@ -672,6 +729,14 @@ func (k *Knocks) prune(t time.Time) {
 
 // Accept queues a knock; false (silence) when any limit holds.
 func (k *Knocks) Accept(from Node, kp Peer, ch [16]byte) bool {
+	return k.AcceptOffers(from, kp, []Offer{{Ch: ch}})
+}
+
+// AcceptOffers queues a knock that carries its challenges; false (silence) when any limit holds.
+func (k *Knocks) AcceptOffers(from Node, kp Peer, offers []Offer) bool {
+	if len(offers) == 0 || len(offers) > MaxOffers {
+		return false
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	t := k.now()
@@ -688,7 +753,7 @@ func (k *Knocks) Accept(from Node, kp Peer, ch [16]byte) bool {
 	if !k.lim.allow() {
 		return false
 	}
-	k.wait[from] = Knock{From: from, Peer: kp, Ch: ch, At: t}
+	k.wait[from] = Knock{From: from, Peer: kp, Ch: offers[0].Ch, Offers: append([]Offer(nil), offers...), At: t}
 	k.last[from] = t
 	return true
 }
@@ -879,35 +944,6 @@ func ParseManifest(b []byte) (Manifest, error) {
 // ---------------------------------------------------------------------------------------------
 // Electing a coordinator, and finding one
 
-// Candidate is what a survivor announces in the coordinator-election signal.
-type Candidate struct {
-	Peer   Peer
-	Seq    uint64
-	HasLog bool
-	DoorV  int
-}
-
-// Elect picks the coordinator among the survivors: only seats of the newest manifest that hold a copy of
-// the group log and know the door count; the highest announced manifest seq wins, a tie goes to the lowest
-// peer ID. ok is false when nobody qualifies (the call ends).
-func Elect(seats []Peer, cands []Candidate) (Peer, bool) {
-	in := map[Peer]bool{}
-	for _, s := range seats {
-		in[s] = true
-	}
-	var best Candidate
-	found := false
-	for _, c := range cands {
-		if !in[c.Peer] || !c.HasLog || c.DoorV < 1 {
-			continue
-		}
-		if !found || c.Seq > best.Seq || c.Seq == best.Seq && bytes.Compare(c.Peer[:], best.Peer[:]) < 0 {
-			best, found = c, true
-		}
-	}
-	return best.Peer, found
-}
-
 // Alive is an `alive` a knocker has seen, whose sender named its own device as the coordinator.
 type Alive struct {
 	Peer Peer
@@ -1082,7 +1118,7 @@ func DecodeMsg(md string) (Msg, bool) {
 		}
 	case "leave", "end":
 	case "knock":
-		if !ValidID(m.C) || !isHex(m.KP, 64) || !isHex(m.CH, 32) {
+		if _, okc := ParseOffers(m.CH); !ValidID(m.C) || !isHex(m.KP, 64) || !okc {
 			return m, false
 		}
 	case "knockcancel":
@@ -1212,5 +1248,15 @@ func (d *Door) Adopt(p Peer, n Node, sk []byte) {
 	}
 	if _, in := d.seat[p]; !in && len(d.seat) < maxSeats {
 		d.seat[p] = &seat{node: n, fp: SKFingerprint(sk)}
+	}
+}
+
+// InjectClockStepForTest is for the tests of the layer above: it lets a test step past the spacing of one
+// ticket join per peer without waiting for the clock. It does nothing in production.
+func (d *Door) InjectClockStepForTest(step time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for p := range d.lastJoin {
+		d.lastJoin[p] = d.lastJoin[p].Add(-step)
 	}
 }

@@ -272,7 +272,15 @@ export async function startDoorRoom({ groupId, room, alias, chatId }) {
 export async function admitDoorKnock(node) {
     const d = get(roomDoor);
     if (!d) return;
-    try { await App.DoorAdmit(d.group, d.room, node); } catch (_) { /* gone, or somebody else let them in */ }
+    try {
+        await App.DoorAdmit(d.group, d.room, node);
+    } catch (err) {
+        // a full room (64 seats) is said out loud; anything else is a knock that is gone or was answered by somebody else
+        if (/full/i.test(String(err && err.message ? err.message : err))) {
+            roomDoor.update((cur) => (cur ? { ...cur, full: true } : cur));
+            return;
+        }
+    }
     roomDoor.update((cur) => (cur ? { ...cur, pending: dropKnocker(cur.pending, node) } : cur));
 }
 

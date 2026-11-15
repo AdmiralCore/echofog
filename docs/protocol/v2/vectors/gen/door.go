@@ -442,6 +442,13 @@ func genDoor() any {
 	aliveFields := map[string]any{"v": 1, "k": "alive", "g": group, "r": room, "c": callID, "d": hx(peer), "f": hx(host.nodeID()), "dv": 1, "sl": hx(salt)}
 	knockFields := map[string]any{"v": 1, "k": "knock", "g": group, "r": room, "c": callID, "kp": hx(doorSeed("knocker device for knock")), "ch": hx(ch)}
 	tkRaw := good.sign(host)
+	// a knock that carries the challenges of four asked devices: issuer(32) then challenge(16), four times
+	var offers []byte
+	for i := 0; i < 4; i++ {
+		offers = append(offers, doorSeed("issuer " + string(rune('a'+i)))[:32]...)
+		offers = append(offers, doorSeed("challenge " + string(rune('a'+i)))[:16]...)
+	}
+	knockOffers := map[string]any{"v": 1, "k": "knock", "g": group, "r": room, "c": callID, "kp": hx(doorSeed("knocker device for knock")), "ch": hx(offers)}
 	admitFields := map[string]any{"v": 1, "k": "admit", "g": group, "r": room, "c": callID,
 		"tk": base64.RawURLEncoding.EncodeToString(tkRaw)}
 	// the largest admit the door allows: 64-byte group and room, a 67-character call id, the largest ticket
@@ -455,7 +462,7 @@ func genDoor() any {
 	check(len(base64.RawURLEncoding.EncodeToString(bigTicket)) <= 540, "tk fits its limit")
 	msgs := O{
 		{"prefix", "fogcall2:"},
-		{"call", j(startFields)}, {"alive", j(aliveFields)}, {"knock", j(knockFields)}, {"admit", j(admitFields)},
+		{"call", j(startFields)}, {"alive", j(aliveFields)}, {"knock", j(knockFields)}, {"knock_four_offers", j(knockOffers)}, {"admit", j(admitFields)},
 		{"largest_admit_metadata_bytes", len("fogcall2:" + biggest)},
 		{"largest_ticket_bytes", len(bigTicket)},
 	}

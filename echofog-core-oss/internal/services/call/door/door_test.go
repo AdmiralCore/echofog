@@ -349,6 +349,14 @@ func TestDoorVectorsMessages(t *testing.T) {
 			t.Fatalf("%s must decode: %v %+v", k, ok, m)
 		}
 	}
+	var four string
+	if err := json.Unmarshal(v.Messages["knock_four_offers"], &four); err != nil {
+		t.Fatal(err)
+	}
+	m4, ok4 := DecodeMsg("fogcall2:" + four)
+	if offers, okp := ParseOffers(m4.CH); !ok4 || !okp || len(offers) != 4 {
+		t.Fatalf("a knock with four offers must decode: %v %v", ok4, m4)
+	}
 	var big int
 	json.Unmarshal(v.Messages["largest_admit_metadata_bytes"], &big)
 	if big >= 1024 || big < 700 {
@@ -722,44 +730,6 @@ func TestDoorKnockCancelFloodCreatesNoState(t *testing.T) { // A7
 	}
 }
 
-// ---- election
-
-func TestDoorElectionIsDeterministicAndPrefersTheNewestManifest(t *testing.T) { // B40
-	var a, b, c Peer
-	a[0], b[0], c[0] = 1, 2, 3
-	seats := []Peer{a, b, c}
-	cands := []Candidate{{Peer: a, Seq: 5, HasLog: true, DoorV: 1}, {Peer: b, Seq: 9, HasLog: true, DoorV: 1}, {Peer: c, Seq: 9, HasLog: true, DoorV: 1}}
-	for i := 0; i < 20; i++ {
-		rev := []Candidate{cands[2], cands[1], cands[0]}
-		if i%2 == 0 {
-			rev = cands
-		}
-		got, ok := Elect(seats, rev)
-		if !ok || got != b {
-			t.Fatalf("highest seq, lowest peer on a tie: want %v got %v", b, got)
-		}
-	}
-}
-
-func TestDoorElectionUsesTheAnnouncedSeqs(t *testing.T) { // U3
-	var a, b, out Peer
-	a[0], b[0], out[0] = 1, 2, 9
-	cands := []Candidate{{Peer: a, Seq: 4, HasLog: true, DoorV: 1}, {Peer: b, Seq: 6, HasLog: true, DoorV: 1}, {Peer: out, Seq: 99, HasLog: true, DoorV: 1}}
-	got, ok := Elect([]Peer{a, b}, cands)
-	if !ok || got != b {
-		t.Fatalf("a sender outside the seats is ignored: got %v", got)
-	}
-}
-
-func TestDoorElectionOnlyAmongDoorCapableSeats(t *testing.T) { // B15, N2
-	var a, b Peer
-	a[0], b[0] = 1, 2
-	cands := []Candidate{{Peer: a, Seq: 9, HasLog: false, DoorV: 1}, {Peer: b, Seq: 1, HasLog: true, DoorV: 0}}
-	if _, ok := Elect([]Peer{a, b}, cands); ok {
-		t.Fatal("no log or no door_v: no candidate, the call ends")
-	}
-}
-
 // ---- finding the coordinator
 
 func TestDoorKnockerAsksCandidatesInParallelRounds(t *testing.T) { // B36
@@ -1030,5 +1000,167 @@ func TestDoorRestoredGraceEndsWhenTheManifestSaysAndJournalIsKept(t *testing.T) 
 	r.clk.Add(35 * time.Second) // the grace had 34 s left
 	if ok, _ := nc.Join(r.kn.dev, r.kn.node, nil, []byte("any"), ""); ok {
 		t.Fatal("after the seconds the manifest gave, the grace is over")
+	}
+}
+
+// ---- К2: a closed room holds 64 seats
+
+func fill(t *testing.T, r *rig, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		p := newPerson(t)
+		r.log.add(p)
+		if !r.admit(r.host, p) {
+			t.Fatalf("seat %d must be given", i+1)
+		}
+	}
+}
+
+func TestDoorRoomOf64SeatsIsFullAndThe65thIsRefused(t *testing.T) {
+	for _, noLog := range []bool{false, true} {
+		r := newRig(t)
+		r.log.has = !noLog
+		fill(t, r, 64)
+		if len(r.door.Seats()) != 64 {
+			t.Fatalf("noLog=%v: %d seats", noLog, len(r.door.Seats()))
+		}
+		p := newPerson(t)
+		r.log.add(p)
+		ch, ok := r.door.Ask(p.dev, p.node)
+		if !ok {
+			t.Fatalf("noLog=%v: the ask is still answered", noLog)
+		}
+		if ok, why := r.door.Join(p.dev, p.node, r.ticket(r.host, p.dev, p.node, ch), []byte("sk"), ""); ok || why != "full" {
+			t.Fatalf("noLog=%v: the 65th join: %v %q, want refused as full", noLog, ok, why)
+		}
+		// a seat that goes makes room for the next
+		r.door.Leave(r.door.Seats()[0])
+		r.clk.Add(6 * time.Second)
+		if !r.admit(r.host, p) {
+			t.Fatalf("noLog=%v: after a seat goes the 65th person comes in", noLog)
+		}
+	}
+}
+
+func TestDoorManifestOfAFullRoomIsPublished(t *testing.T) {
+	r := newRig(t)
+	fill(t, r, 64)
+	for i := 0; i < 64; i++ { // a full journal and a full grace as well
+		r.door.noteGone(Peer{byte(i + 1)})
+	}
+	m := r.door.Snapshot(9, 3)
+	if len(m.Seats) != 64 || len(m.Removed) != 64 {
+		t.Fatalf("seats %d removed %d", len(m.Seats), len(m.Removed))
+	}
+	for i := 0; i < 64; i++ {
+		m.Grace = append(m.Grace, Entry{Peer: Peer{200, byte(i)}, Extra: []byte{30}})
+	}
+	b := m.Bytes()
+	if b == nil {
+		t.Fatal("the manifest of a full room must encode: 64 seats, 64 removed, 64 graces")
+	}
+	if len(b)+64 != 7052 {
+		t.Fatalf("the largest manifest blob is %d bytes, the spec says 7052", len(b)+64)
+	}
+}
+
+// ---- Т3: who is pushed out when the table is full
+
+func TestDoorFullTableEvictsFromWhoHoldsMostNotTheOldestHonestKnocker(t *testing.T) { // N1d, N1e
+	r := newRig(t)
+	honest := newPerson(t)
+	r.log.add(honest)
+	if _, ok := r.door.Ask(honest.dev, honest.node); !ok { // the oldest challenge of all, held by an account with one
+		t.Fatal("honest ask")
+	}
+	var firstTwo, lastTwo person
+	for i := 0; i < 31; i++ { // 31 accounts with two devices each: 62 challenges, 63 in all
+		p := newPerson(t)
+		r.log.add(p)
+		if i == 0 {
+			firstTwo = p
+		}
+		lastTwo = p
+		for j := 0; j < 2; j++ {
+			r.clk.Add(time.Millisecond)
+			if _, ok := r.door.Ask(p.device(t), p.node); !ok {
+				t.Fatal("ask")
+			}
+		}
+	}
+	extra := newPerson(t)
+	r.log.add(extra)
+	r.clk.Add(time.Millisecond)
+	if _, ok := r.door.Ask(extra.dev, extra.node); !ok { // the 64th
+		t.Fatal("ask")
+	}
+	if r.door.outstanding() != 64 {
+		t.Fatalf("the table is full: %d", r.door.outstanding())
+	}
+	late := newPerson(t)
+	r.log.add(late)
+	r.clk.Add(time.Millisecond)
+	if _, ok := r.door.Ask(late.dev, late.node); !ok {
+		t.Fatal("a new honest knocker still gets a challenge when the table is full")
+	}
+	if r.door.outstandingOf(firstTwo.node) != 1 || r.door.outstandingOf(lastTwo.node) != 2 {
+		t.Fatalf("the oldest challenge of the accounts that hold most goes, not the newest account's: first %d last %d", r.door.outstandingOf(firstTwo.node), r.door.outstandingOf(lastTwo.node))
+	}
+	if r.door.outstandingOf(honest.node) != 1 {
+		t.Fatal("the oldest honest challenge, held by an account with one, must not be the one pushed out")
+	}
+	if r.door.outstandingOf(late.node) != 1 {
+		t.Fatal("the newest knocker's own challenge is kept")
+	}
+	if r.door.outstanding() != 64 {
+		t.Fatalf("one in, one out: %d", r.door.outstanding())
+	}
+}
+
+func TestDoorAskWithoutTheLogIsAnsweredByTheLimitsAlone(t *testing.T) { // N2b
+	r := newRig(t)
+	r.log.has = false
+	out := newPerson(t) // nobody the log would admit, and the coordinator cannot tell
+	if _, ok := r.door.Ask(out.dev, out.node); !ok {
+		t.Fatal("without the log the ask is answered by the limits alone; the opener is the judge")
+	}
+}
+
+func TestDoorTicketFieldLimits(t *testing.T) { // X3, X4
+	id := "d1." + strings.Repeat("a", 64)
+	mk := func(tk string) string {
+		return `fogcall2:{"v":1,"k":"admit","g":"g","c":"` + id + `","tk":"` + tk + `"}`
+	}
+	if _, ok := DecodeMsg(mk(strings.Repeat("A", 540))); !ok {
+		t.Fatal("540 characters of tk are within the limit")
+	}
+	if _, ok := DecodeMsg(mk(strings.Repeat("A", 541))); ok {
+		t.Fatal("541 characters of tk are not")
+	}
+	pad := strings.Repeat("x", 1024-len(mk(strings.Repeat("A", 10)))+10)
+	over := `fogcall2:{"v":1,"k":"admit","g":"g","c":"` + id + `","tk":"AAAA","zz":"` + pad + `"}`
+	if len(over) <= 1024 {
+		t.Fatalf("test setup: %d", len(over))
+	}
+	if _, ok := DecodeMsg(over); ok {
+		t.Fatal("a message above 1024 bytes is dropped whole, whatever it carries")
+	}
+}
+
+func TestDoorKnockOffersAreParsedStrictly(t *testing.T) {
+	var o Offer
+	o.Issuer[0], o.Ch[0] = 1, 2
+	enc := EncodeOffers([]Offer{o, o})
+	got, ok := ParseOffers(enc)
+	if !ok || len(got) != 2 || got[0] != o {
+		t.Fatalf("round trip: %v %v", got, ok)
+	}
+	if one, ok := ParseOffers(strings.Repeat("a", 32)); !ok || len(one) != 1 {
+		t.Fatal("the first form, one challenge with no issuer, still reads")
+	}
+	for _, bad := range []string{"", strings.Repeat("a", 31), strings.Repeat("a", 64), strings.Repeat("a", 96*5), strings.Repeat("g", 96), strings.Repeat("A", 96)} {
+		if _, ok := ParseOffers(bad); ok {
+			t.Fatalf("%q must not parse", bad[:min(len(bad), 12)])
+		}
 	}
 }

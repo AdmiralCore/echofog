@@ -20,6 +20,15 @@
     "door knocker sk": "af3beeea4376cecc8b2bca0ba8a944db9f60525737ff164415d32a155fc81045",
     "door kicked device": "213c31447707b7e3727ce9390fcd392dc958e5c10218dad87d6659be568cd06c",
     "door dormant device": "cfb31e9297c124ec01ba2581c69839ed251923f877959fea72302c015be32829",
+    "door knocker device for knock": "cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66",
+    "door issuer a": "d0c60490b29a36ea11bcabdd8b012198cb634dc1ce5c0717b1a36efc5ed5fad8",
+    "door challenge a": "205e800673e6e424501b50f7578f6ea78aa6d1ad98eea30804de071e0570eddd",
+    "door issuer b": "c1c4691e0570c21fcf1890f32628fa760f41d097946f40ce8e449f4c250ad279",
+    "door challenge b": "26736dd8c4f06c56d4d0928397883c0224f15f1486dd6763883302ec8ed036b3",
+    "door issuer c": "9bf0b9e212f69b19e0c805b3158d81e021770d93c9c2ad849cd3a5adc8a22bed",
+    "door challenge c": "f19b92618212ea64e093e1fd9c694ba474b2674763bf5256afd9144a172c86c9",
+    "door issuer d": "3141d4bf6f567ce3ec952918f4fd9d2b00f6d31a7410f969a21d8e6e6e967f83",
+    "door challenge d": "ad385722f2eeac72e05674ebc0037537863929b751b88af01beaddf9ae94d7bf",
     "door knocker device for knock": "cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66"
   },
   "keys": {
@@ -1052,6 +1061,7 @@
     "call": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"d\":\"4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833\",\"dv\":1,\"f\":\"00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001\",\"g\":\"g-7f3a\",\"k\":\"call\",\"r\":\"voice-1\",\"sl\":\"b92ef6f1ada319b4b867e82ffc38da2e\",\"v\":1}",
     "alive": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"d\":\"4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833\",\"dv\":1,\"f\":\"00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001\",\"g\":\"g-7f3a\",\"k\":\"alive\",\"r\":\"voice-1\",\"sl\":\"b92ef6f1ada319b4b867e82ffc38da2e\",\"v\":1}",
     "knock": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"ch\":\"6e2a938b738e576fde89ac2459534ae0\",\"g\":\"g-7f3a\",\"k\":\"knock\",\"kp\":\"cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66\",\"r\":\"voice-1\",\"v\":1}",
+    "knock_four_offers": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"ch\":\"d0c60490b29a36ea11bcabdd8b012198cb634dc1ce5c0717b1a36efc5ed5fad8205e800673e6e424501b50f7578f6ea7c1c4691e0570c21fcf1890f32628fa760f41d097946f40ce8e449f4c250ad27926736dd8c4f06c56d4d0928397883c029bf0b9e212f69b19e0c805b3158d81e021770d93c9c2ad849cd3a5adc8a22bedf19b92618212ea64e093e1fd9c694ba43141d4bf6f567ce3ec952918f4fd9d2b00f6d31a7410f969a21d8e6e6e967f83ad385722f2eeac72e05674ebc0037537\",\"g\":\"g-7f3a\",\"k\":\"knock\",\"kp\":\"cafaf5e821af75b894c8a435a3295d3d63a5b0687e6ead0bfcd247284861ed66\",\"r\":\"voice-1\",\"v\":1}",
     "admit": "{\"c\":\"d1.451b3a9421e9232334160110ac1ed437c9068b53e23fb8bb5096b84a0fcd627d\",\"g\":\"g-7f3a\",\"k\":\"admit\",\"r\":\"voice-1\",\"tk\":\"RUZEVAFDZDEuNDUxYjNhOTQyMWU5MjMyMzM0MTYwMTEwYWMxZWQ0MzdjOTA2OGI1M2UyM2ZiOGJiNTA5NmI4NGEwZmNkNjI3ZAZnLTdmM2EHdm9pY2UtMUv-0XFFKMX8nDFj1n1sqkDDJ619e3uglZ8r34aocSgzr29La10Zsmi__jn5x0MvaMKfZju79TDzA43UHwYDtBYBBv5A-2UOFOVQFgg0UmeNhJtzm6UfHywY758Lkq1ONsZuKpOLc45Xb96JrCRZU0rgg7eEvZeRLUowFenitw3SiJDlHufRsXG60P90iDZHSOLOAg5Ib08lmkvzIrJZNdRcsESREMc0gLJhuV2K65uEAw\",\"v\":1}",
     "largest_admit_metadata_bytes": 759,
     "largest_ticket_bytes": 380

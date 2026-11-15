@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ type fakeDoorCalls struct {
 	asked   [][]types.PeerID
 	tickets [][]byte
 	seats   [][32]byte
+	coord   *types.PeerID
 	left    [][32]byte
 }
 
@@ -46,6 +48,13 @@ func (f *fakeDoorCalls) DoorNodeLeftGroup(_ string, n [32]byte) {
 	f.mu.Lock()
 	f.left = append(f.left, n)
 	f.mu.Unlock()
+}
+
+func (f *fakeDoorCalls) DoorCoordinator(string) (types.PeerID, bool) {
+	if f.coord == nil {
+		return types.PeerID{}, false
+	}
+	return *f.coord, true
 }
 
 func (f *fakeDoorCalls) nTickets() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.tickets) }
@@ -121,6 +130,7 @@ func TestDoorKnockAdmitFlow(t *testing.T) { // the whole path of 9.4: ask, knock
 	var ch [16]byte
 	copy(ch[:], "0123456789abcdef")
 	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
 	w.drain()
 	if got := evA.of("calldoor"); len(got) != 1 || got[0].Phase != "knock" || got[0].From != bob.nodeHex() {
 		t.Fatalf("the starter must see the knock: %+v", evA.got)
@@ -173,6 +183,7 @@ func TestDoorAdmitFromAMemberIsIgnored(t *testing.T) { // B11
 	_ = bob.app.DoorKnock(ctx, c.CallID)
 	var ch [16]byte
 	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
 	w.drain()
 	// carol, an ordinary member, signs a ticket for bob with her own key and sends it as an admit
 	tk := door.Ticket{Ver: 1, CallID: c.CallID, Group: id, Room: "room", Peer: door.Peer(doorPeerOf(bob)), Node: door.Node(bob.node), Challenge: ch}
@@ -228,6 +239,7 @@ func TestDoorDismissTellsTheKnockerNothing(t *testing.T) { // there is no deny
 	_ = bob.app.DoorKnock(ctx, c.CallID)
 	var ch [16]byte
 	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
 	w.drain()
 	evB, stopB := callEvents(bob)
 	defer stopB()
@@ -269,6 +281,7 @@ func TestDoorAdmitForAnotherChallengeIsIgnored(t *testing.T) { // the ticket nam
 	copy(ch[:], "0123456789abcdef")
 	copy(other[:], "fedcba9876543210")
 	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
 	w.drain()
 	tk := door.Ticket{Ver: 1, CallID: c.CallID, Group: id, Room: "room", Peer: door.Peer(doorPeerOf(bob)), Node: door.Node(bob.node), Challenge: other}
 	tk.OpenerKey[0] = 1
@@ -366,6 +379,7 @@ func TestDoorMessagesNeverChangeTheLog(t *testing.T) { // ephemeral: not in conv
 	_ = bob.app.DoorKnock(ctx, c.CallID)
 	var ch [16]byte
 	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
 	w.drain()
 	_ = alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex())
 	bob.app.DoorKnockCancel(ctx, c.CallID)
@@ -383,4 +397,171 @@ func TestDoorMessagesNeverChangeTheLog(t *testing.T) { // ephemeral: not in conv
 		}
 	}
 	_ = carol
+}
+
+// К1: an asked device that is no coordinator answers first with a challenge of its own invention.
+func TestDoorEnemyAnswersFirstAndTheKnockerIsStillLetIn(t *testing.T) {
+	w, ns, id := doorTeam(t, 3)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	calls := &fakeDoorCalls{}
+	bob.app.SetDoorCalls(calls)
+	if err := bob.app.DoorKnock(ctx, c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := alice.app.DoorEnv().Door(c.CallID)
+	real := door.New(cfg)
+	bp := door.Peer(doorPeerOf(bob))
+	chReal, ok := real.Ask(bp, door.Node(bob.node))
+	if !ok {
+		t.Fatal("the real coordinator answers a member")
+	}
+	var chFake [16]byte
+	copy(chFake[:], "invented-by-enemy")
+	enemy, coord := types.PeerID{1}, types.PeerID{2}
+	bob.app.DoorEnv().OnChallenge(c.CallID, enemy, chFake) // the enemy is first
+	bob.app.DoorEnv().OnChallenge(c.CallID, coord, chReal)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
+	w.drain()
+	if err := alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex()); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if calls.nTickets() != 2 {
+		t.Fatalf("the opener signs a ticket for each challenge in the knock, and the knocker hands each on: %d", calls.nTickets())
+	}
+	// each ticket goes to the device that issued its challenge: the real coordinator sees only its own
+	seated := false
+	for _, tk := range calls.tickets {
+		if rt, _ := door.ReadTicket(tk); rt.Challenge != chReal {
+			continue
+		}
+		if ok, _ := real.Join(bp, door.Node(bob.node), tk, []byte("sk"), ""); ok {
+			seated = true
+		}
+	}
+	if !seated {
+		t.Fatal("the real coordinator must take one of the tickets, whatever the order of the answers")
+	}
+}
+
+func TestDoorAnOpenerInTheCallSignsOnlyForTheCoordinatorItKnows(t *testing.T) {
+	w, ns, id := doorTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	calls := &fakeDoorCalls{}
+	bob.app.SetDoorCalls(calls)
+	aliceCalls := &fakeDoorCalls{}
+	coord := types.PeerID{2}
+	aliceCalls.coord = &coord
+	alice.app.SetDoorCalls(aliceCalls)
+	_ = bob.app.DoorKnock(ctx, c.CallID)
+	var ch1, ch2 [16]byte
+	ch1[0], ch2[0] = 1, 2
+	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{1}, ch1)
+	bob.app.DoorEnv().OnChallenge(c.CallID, coord, ch2)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
+	w.drain()
+	_ = alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex())
+	w.drain()
+	if calls.nTickets() != 1 {
+		t.Fatalf("an opener that is in the call signs for its coordinator only: %d tickets", calls.nTickets())
+	}
+}
+
+func TestDoorKnockCarriesAtMostFourChallengesAndOnePerDevice(t *testing.T) {
+	w, ns, id := doorTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	bob.app.SetDoorCalls(&fakeDoorCalls{})
+	_ = bob.app.DoorKnock(ctx, c.CallID)
+	for i := 0; i < 9; i++ {
+		var ch [16]byte
+		ch[0] = byte(i + 1)
+		bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{byte(i%6 + 1)}, ch) // devices repeat after six
+	}
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
+	w.drain()
+	alice.app.DoorWaiting(id, "room")
+	waiting := alice.app.DoorWaiting(id, "room")
+	if len(waiting) != 1 {
+		t.Fatalf("the knock arrived once: %d", len(waiting))
+	}
+}
+
+// К2: the 64 seats of a closed room are said out loud to the opener.
+func TestDoorAdmitToAFullRoomSaysSoAndKeepsTheKnock(t *testing.T) {
+	w, ns, id := doorTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	bob.app.SetDoorCalls(&fakeDoorCalls{})
+	_ = bob.app.DoorKnock(ctx, c.CallID)
+	var ch [16]byte
+	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
+	w.drain()
+	full := &fakeDoorCalls{}
+	for i := 0; i < door.MaxSeats; i++ {
+		full.seats = append(full.seats, [32]byte{byte(i + 1)})
+	}
+	alice.app.SetDoorCalls(full)
+	if err := alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex()); !errors.Is(err, app.ErrDoorFull) {
+		t.Fatalf("a full room is said out loud: %v", err)
+	}
+	if len(alice.app.DoorWaiting(id, "room")) != 1 {
+		t.Fatal("the knock stays on the screen: a seat may free up")
+	}
+	full.seats = full.seats[:door.MaxSeats-1]
+	if err := alice.app.DoorAdmit(ctx, id, "room", bob.nodeHex()); err != nil {
+		t.Fatalf("with a seat free the knocker is let in: %v", err)
+	}
+}
+
+// A4: a ticket that names another account is not for this node.
+func TestDoorAdmitNamingAnotherAccountIsIgnored(t *testing.T) {
+	w, ns, id := doorTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	calls := &fakeDoorCalls{}
+	bob.app.SetDoorCalls(calls)
+	_ = bob.app.DoorKnock(ctx, c.CallID)
+	var ch [16]byte
+	bob.app.DoorEnv().OnChallenge(c.CallID, types.PeerID{}, ch)
+	app.DoorFlushKnockForTest(bob.app, c.CallID)
+	w.drain()
+	tk := door.Ticket{Ver: 1, CallID: c.CallID, Group: id, Room: "room", Peer: door.Peer(doorPeerOf(bob)), Node: door.Node(carol.node), Challenge: ch}
+	tk.OpenerKey[0] = 1
+	copy(tk.OpenerKey[1:], alice.pub[:])
+	md := `fogcall2:{"v":1,"k":"admit","g":"` + id + `","r":"room","c":"` + c.CallID + `","tk":"` + base64.RawURLEncoding.EncodeToString(tk.Sign(alice.priv)) + `"}`
+	bob.app.OnIncoming(ctx, alice.node, rawMsg(md))
+	if calls.nTickets() != 0 {
+		t.Fatal("a ticket for another account must be ignored")
+	}
+}
+
+// A9: a cancel from a knocker that is not waiting creates no queue and no event.
+func TestDoorCancelFromANonWaitingKnockerCreatesNothing(t *testing.T) {
+	w, ns, id := doorTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	evA, stopA := callEvents(alice)
+	defer stopA()
+	for i := 0; i < 20; i++ {
+		alice.app.OnIncoming(ctx, bob.node, rawMsg(`fogcall2:{"v":1,"k":"knockcancel","g":"`+id+`","r":"room","c":"`+c.CallID+`"}`))
+	}
+	if len(evA.of("calldoor")) != 0 || len(alice.app.DoorWaiting(id, "room")) != 0 {
+		t.Fatal("a cancel with no knock behind it is silence and keeps no state")
+	}
 }

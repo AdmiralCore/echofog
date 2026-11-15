@@ -102,6 +102,9 @@ moderator; *seat* — the coordinator's record that a peer is inside.
 | R12 | **A timing oracle** of steps 2–8 tells how far a forged ticket got (Info) | Steps differ in cost by microseconds, behind network jitter; no step reveals a secret; accepted |
 | R13 | **The door freezes for 30 s** if the network (or colluding accounts: with **33 or more accounts** in the group, each holding one challenge, a tie goes to "oldest overall" and an honest knocker may be pushed out before the opener answers; B25 bounds one member, not 33) suppresses the coordinator's challenge or the ticket (no `door_ask` is answered) | The knocker sees "nobody opened" and asks again; nothing opens, which is the safe side |
 | R14 | **Without a copy of the group log** the starter's ticket is taken with no membership check: a starter who has already left the group can still open in this mode | The mode is rare (a candidate for coordinator must hold a copy, §9.4.6), and the starter is the one the door protects the call *for*; `TestDoorStarterWhoLeftTheGroupCannotOpen` holds only with the log |
+| R15 | **Two survivors hold different last manifests** (one saw the latest kick, the other did not): their candidate filters differ and, until the winner announces itself, they may expect different winners | 0.3.x elects by the call layer's standby list with a filter, not by announced `seq`; the winner's own announcement decides (every election has this property), a kicked peer stays out because the journal travels with every later manifest, and no filter ever contains a peer that is in no manifest the node holds. The election signal with `seq` (U3) is for a later version |
+| R16 | **A device that answers a join with the room's own signals can be taken for the coordinator** (before the real coordinator's answer), because the call layer's first answer to a join is accepted from whoever sent it | Pre-existing in the v1 call layer, not made worse by the door: the knocker's join with a ticket goes only to the issuer of that ticket's challenge, and a false issuer holds a ticket nobody else accepts. Bounded by the next signal of the real coordinator at a higher epoch |
+| R17 | **A starter who left the group can still open in the mode without a copy of the group log** (M2) and **a group of 33 or more accounts can slow the door** (M1) | Recorded in R14 and R13; unchanged |
 
 ## D. The list of red tests (for the code task)
 
@@ -119,3 +122,25 @@ The names above are the list. Grouped by package:
 
 Every test is written to fail first on a build with the check removed. Probes of an acceptor of the code
 task are added to this list as new rows, never as a patch without a row.
+
+## E. Where the tests of block B are named differently in the code
+
+The names in this document are the names to use; where the code has the test under another name, this is the map.
+The tests of the second acceptance (К1–К2, Т1–Т3) have names of their own and are listed with the row they close.
+
+| Row | Test in the code |
+|---|---|
+| B9 | `TestDoorNoKeyBeforeATicket`, `TestDoorJoinWithoutATicketIsSilence`, `TestTheKeyOfACallWithADoorIsRandomNotDerivedFromTheRoom` |
+| B15 | `TestDoorHandoverKeepsSeatsAndRefusesOldTickets`, `TestATakeoverRestoresTheSeatsOfTheLastManifest`, `TestATakeoverDoesNotBringBackWhoTheJournalNames`, `TestATakeoverMovesTheEpochOn`, `TestDoorManifestIsFloodedToTheSeatedMembers` |
+| B17 | `TestDoorJoinWithoutATicketIsSilence` |
+| B25 | `TestDoorFullTableEvictsFromWhoHoldsMostNotTheOldestHonestKnocker`, `TestDoorChallengesPerAccountAreBounded`, `TestDoorAskRatePerDevice` |
+| B29 | `TestAnUnseatedKnockerIsNotInTheVoiceTree` |
+| B34 | `TestDoorCoordinatorWithoutTheGroupLogSeatsOnlyByStarter`, `TestDoorAskWithoutTheLogIsAnsweredByTheLimitsAlone` |
+| B36 | `TestDoorEnemyAnswersFirstAndTheKnockerIsStillLetIn` (app), `TestDoorEnemyAnswersFirstAndTheKnockerIsStillSeated` (call), `TestDoorFloodOfAliveCannotHideTheRealCoordinator` |
+| B37 | `TestDoorVInAJoinGivesNoRight` |
+| B39 | `TestChallengeFromADeviceThatWasNotAskedIsIgnored`, `TestChallengeThatNamesAnotherPeerIsIgnored`, `TestChallengeOfTheWrongLengthIsIgnored` |
+| B40 | `TestSurvivorsWithDifferentManifestsNeverElectAnOutsider`, `TestAnElectionDropsWhoTheJournalNames`, `TestANodeWithoutTheGroupLogDoesNotElectItself`, `TestDoorNewCoordinatorAnnouncesItselfAtOnce` |
+| B41 | `TestDoorKindsAreInTheRegistry`, `TestDoorKindsAreNotEventsOfTheRegistry` |
+| B42 | `TestDoorV1ManifestKeepsTheDoorBlob` is `TestTheLargestDoorManifestPassesTheMapping` and the round trip of `door_manifest` in `v1sig` |
+| К1 | the two enemy tests above, `TestDoorAnOpenerInTheCallSignsOnlyForTheCoordinatorItKnows` |
+| К2 | `TestDoorRoomOf64SeatsIsFullAndThe65thIsRefused`, `TestDoorManifestOfAFullRoomIsPublished`, `TestDoorAdmitToAFullRoomSaysSoAndKeepsTheKnock` |

@@ -36,6 +36,8 @@ type doorState struct {
 	door    *door.Door
 	ticket  []byte
 	asked   map[types.PeerID]bool
+	issuer  map[[16]byte]types.PeerID // which asked device issued which challenge
+	joinTo  map[types.PeerID]bool     // the devices a ticket-join was sent to
 	started bool
 	// seq counts the manifests this node signed as coordinator; held is the newest verified manifest it
 	// has (its own, or the coordinator's flooded one) and heldPeers who may be elected from it.
@@ -53,6 +55,7 @@ func (m *CallManager) SetDoorEnv(env DoorEnv) {
 func (m *CallManager) doorRoomLocked(room *ActiveRoomState) {
 	if m.doors.room != room {
 		m.doors.room, m.doors.door, m.doors.ticket, m.doors.asked = room, nil, nil, nil
+		m.doors.issuer, m.doors.joinTo = nil, nil
 		m.doors.seq, m.doors.held = 0, nil
 	}
 }
@@ -129,7 +132,15 @@ func (m *CallManager) doorChallengeLocked(room *ActiveRoomState, env *signaling.
 	var ch [16]byte
 	copy(ch[:], p.Ch)
 	delete(m.doors.asked, env.Sender)
-	room.Coordinator = env.Sender // the one that answered is the coordinator; the join goes to it
+	// Whoever answered is only a candidate: a member who is no coordinator can answer with a challenge of its own
+	// invention. Nothing is decided here. The app puts every challenge into the knock, the opener signs a ticket
+	// for each, and the join goes to each issuer with its own ticket; only the coordinator takes one.
+	if m.doors.issuer == nil {
+		m.doors.issuer = map[[16]byte]types.PeerID{}
+	}
+	if len(m.doors.issuer) < door.MaxOffers*4 {
+		m.doors.issuer[ch] = env.Sender
+	}
 	cb, id, from := m.doors.env, room.CallID, env.Sender
 	m.later(func() { cb.OnChallenge(id, from, ch) })
 }
@@ -149,6 +160,7 @@ func (m *CallManager) DoorAsk(callID string, to []types.PeerID) error {
 	}
 	for _, p := range to {
 		m.doors.asked[p] = true
+		m.ensureConnectedLocked(p)
 		m.sendLocked(room, p, signaling.ActionDoorAsk, nil)
 	}
 	return nil
@@ -163,9 +175,32 @@ func (m *CallManager) SetDoorTicket(callID string, ticket []byte) error {
 		return ErrNotInCall
 	}
 	m.doorRoomLocked(room)
+	t, ok := door.ReadTicket(ticket)
+	issuer, known := m.doors.issuer[t.Challenge]
+	if !ok || !known {
+		return ErrNotInCall // a ticket for a challenge no asked device issued: there is nobody to send it to
+	}
+	if m.doors.joinTo == nil {
+		m.doors.joinTo = map[types.PeerID]bool{}
+	}
+	m.doors.joinTo[issuer] = true
 	m.doors.ticket = append([]byte(nil), ticket...)
-	m.sendJoinLocked(room, m.now())
+	m.ensureConnectedLocked(issuer)
+	m.sendJoinToLocked(room, issuer) // each ticket goes to the device that issued its challenge, and only there
 	return nil
+}
+
+// doorLearnCoordinatorLocked takes as the coordinator the device that answered a ticket-join with the room's
+// own signals (the key, the room sync), not the device that answered an ask: the first is the proof that a
+// ticket was taken.
+func (m *CallManager) doorLearnCoordinatorLocked(room *ActiveRoomState, from types.PeerID, a signaling.SignalAction) {
+	if a != signaling.ActionRoomSync && a != signaling.ActionMediaKey {
+		return
+	}
+	if !isDoorCall(room) || room.IsCoordinator || room.joined || m.doors.room != room || !m.doors.joinTo[from] || from == room.Coordinator {
+		return
+	}
+	room.Coordinator = from
 }
 
 // DoorNodeLeftGroup takes the seats of an account that left the group out of the call, as a kick does.
