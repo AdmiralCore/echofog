@@ -1,0 +1,82 @@
+// The screen's one bus of call events (CALL-EVENTS-1, docs/protocol/v2/call-events.md §9).
+//
+// The node tells the screen what happened in the call as group events ("callthrow", "callcfg", and later
+// the kinds of other types). Nothing but this module reads those kinds: they enter the bus here, and the
+// effects (the throw, and the ones to come) subscribe to a type by name. An effect never reads the node's
+// events itself, so a new type is a row of the registry below, a subscriber, and no other branch.
+
+/** The types of the registry that the screen knows: the node's group event kind and the room switch. */
+export const EVENT_TYPES = {
+  throw: { screen: 'callthrow', switch: 'throw' },
+};
+
+/** The room switches of the registry. */
+export const SWITCHES = ['throw'];
+
+const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
+
+/** A bus: effects subscribe by type; one that fails does not stop the others. */
+export function createBus() {
+  const subs = new Map();
+  return {
+    on(type, fn) {
+      if (!subs.has(type)) subs.set(type, new Set());
+      subs.get(type).add(fn);
+      return () => subs.get(type)?.delete(fn);
+    },
+    emit(type, ev) {
+      for (const fn of [...(subs.get(type) || [])]) {
+        try { fn(ev); } catch (err) { console.warn('call event effect failed:', err); }
+      }
+    },
+  };
+}
+
+/** The bus of this screen. */
+export const callBus = createBus();
+
+/** Only the switches of the registry, only booleans. */
+function switchesOf(ev) {
+  const out = {};
+  const given = ev && typeof ev.switches === 'object' && ev.switches ? ev.switches : {};
+  for (const name of SWITCHES) if (typeof given[name] === 'boolean') out[name] = given[name];
+  // the first version of the screen read the throw switch from `throws`
+  if (typeof ev.throws === 'boolean' && !('throw' in out)) out.throw = ev.throws;
+  return out;
+}
+
+/**
+ * The event of the bus a group event of the node makes, or null when it is not an ephemeral event of the
+ * registry (a message, the start of a call, a type this screen does not know).
+ */
+export function fromGroupEvent(ev) {
+  if (!ev || typeof ev !== 'object' || typeof ev.kind !== 'string') return null;
+  const base = { group: ev.groupId || '', room: ev.room || '', callId: ev.callId || '' };
+  if (ev.kind === 'callcfg') return { type: 'cfg', ...base, switches: switchesOf(ev) };
+  const type = SCREEN_TYPE[ev.kind];
+  if (type === 'throw') {
+    if (!ev.throw || !ev.target) return null;
+    return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, throw: ev.throw, target: ev.target };
+  }
+  return null;
+}
+
+/** Gives a group event to the bus; reports whether it was an event of the registry. */
+export function dispatchGroupEvent(ev, bus = callBus) {
+  const e = fromGroupEvent(ev);
+  if (!e) return false;
+  bus.emit(e.type, e);
+  return true;
+}
+
+/** Appends to a list that holds at most max items, newest last: what an effect draws at once is bounded. */
+export function boundedPush(list, item, max) {
+  const next = [...list, item];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
+/** The i18n key of the label that turns a room switch on or off (part: 'on' | 'off'). */
+export function switchKey(name, part) {
+  if (name === 'throw') return part === 'on' ? 'call.throw.enable' : 'call.throw.disable'; // as the first version
+  return `call.switch.${name}.${part}`;
+}
