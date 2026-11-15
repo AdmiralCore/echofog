@@ -1411,6 +1411,17 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
   );
 })();
 const roomThrows = { on: true, scrawl: true, danmaku: true };
+// ?peer=a and ?peer=b in two windows: what one sends the other gets as an event of another person (the screens are
+// real, the node is not): the way to see two clients over one stream without a core
+const PEER = new URLSearchParams(location.search).get('peer');
+const peerChan = PEER && typeof BroadcastChannel === 'function' ? new BroadcastChannel('echofog-mock-peers') : null;
+const peerOut = (ev) => peerChan?.postMessage({ from: PEER, ev });
+if (peerChan) {
+  peerChan.onmessage = (m) => {
+    if (!m.data || m.data.from === PEER) return;
+    emit('group:event', { ...m.data.ev, from: PEER === 'a' ? BOB : ALICE });
+  };
+}
 const chanUnread = { dev: 2, design: 1 };
 // protocol 2 (T11.3e): a text channel carries its last message and how many unread ones mention me
 const chanMentions = { dev: 1 };
@@ -1600,11 +1611,13 @@ Object.assign(impl, {
   SendRoomScrawl: (gid, room, callId, width, points) => {
     if (!roomThrows.scrawl) throw new Error('В этой комнате это отключено');
     emit('group:event', { kind: 'callscrawl', groupId: gid, room, from: SELF, callId, scrawl: { color: personColor(SELF), width, points } });
+    peerOut({ kind: 'callscrawl', groupId: gid, room, callId, scrawl: { color: personColor(PEER === 'a' ? BOB : ALICE), width, points } });
     return null;
   },
   SendRoomDanmaku: (gid, room, callId, text, tone) => {
     if (!roomThrows.danmaku) throw new Error('В этой комнате это отключено');
     emit('group:event', { kind: 'calldanmaku', groupId: gid, room, from: SELF, callId, danmaku: { text, tone } });
+    peerOut({ kind: 'calldanmaku', groupId: gid, room, callId, danmaku: { text, tone } });
     return null;
   },
   SetRoomSwitch: (gid, room, name, allowed) => {
@@ -1784,7 +1797,7 @@ for (const [flag, event, shape] of [
 
 // ?twoclients: a second client in the call. Bob draws a stroke and sends a running comment now and then, so that the
 // overlay can be seen without a core (the real path is the node's events; this is the screen's side of them).
-if (new URLSearchParams(location.search).has('twoclients')) {
+if (new URLSearchParams(location.search).has('twoclients') && !PEER) {
   const comments = [['это был бой', 'shout'], ['ну наконец-то', 'joy'], ['тише, тише', 'whisper'], ['красота', 'love'], ['gg wp', '']];
   let n = 0;
   const bobInRoom = () => ({ groupId: GROUP, room: 'lounge', from: BOB, callId: 'call_room_demo' });
