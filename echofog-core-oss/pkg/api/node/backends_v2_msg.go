@@ -31,6 +31,11 @@ type v2Messenger interface {
 	SetChatNotify(ref app.ChatRef, mode string) error
 	ChatFollow(ref app.ChatRef, root string, on bool) error
 	ChatFollowing(ref app.ChatRef) ([]string, error)
+	PixelWall(id string) (app.PixelWall, error)
+	PixelPlace(ctx context.Context, id string, x, y, color int) error
+	PixelSetup(ctx context.Context, id string, enabled bool, width, height, intervalSecs int) error
+	PixelHistory(id string, from, limit int) ([]app.PixelFrame, int, error)
+	PixelExport(id string, scale int, path string) error
 	ChatMuteUntil(ref app.ChatRef, until int64) error
 	ChatMutedUntil(ref app.ChatRef) (int64, error)
 	SaveMessage(m app.SavedMessage) (app.SavedMessage, error)
