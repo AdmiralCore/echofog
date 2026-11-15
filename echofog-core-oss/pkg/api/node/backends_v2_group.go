@@ -594,7 +594,7 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 	}
 	cancelEv := b.app.SubscribeGroupEvents(func(ev app.GroupEvent) {
 		switch ev.Kind {
-		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg":
+		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "pixel":
 		default:
 			return
 		}

@@ -23,6 +23,7 @@ const (
 	pfxProf   = "cl/g/" // bc              -> Profile: a group's picture
 	pfxAtt    = "cl/a/" // bc/fid/id       -> id: the message that carries a file
 	pfxClose  = "cl/x/" // bc              -> closeRec: the accepted close of a group
+	pfxPixel  = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
 )
 
 func (l *Log) bc(c ConvID) string { return storage.BlindID(l.st, "conv:"+c.String()) }

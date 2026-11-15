@@ -154,7 +154,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		eng, err := convsync.New(convsync.Config{
 			Pub: g.pub, Sign: sign, Store: newKV(), IDs: ids, Net: engNet{port}, Dir: w,
 			Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-			Now: func() time.Time { return testNow },
+			Now: w.clk.Now,
 		})
 		if err != nil {
 			t.Fatal(err)

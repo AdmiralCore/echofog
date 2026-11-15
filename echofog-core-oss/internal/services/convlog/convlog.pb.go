@@ -1684,6 +1684,218 @@ func (x *Events) GetMore() bool {
 	return false
 }
 
+// PixelBody is a record of a group's pixel wall (kind pixel, docs/protocol/v2/pixelwall.md): a pixel or
+// the wall's settings. It is not a message: it never enters the feed, search or the unread counters.
+type PixelBody struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Op:
+	//
+	//	*PixelBody_Set
+	//	*PixelBody_Cfg
+	Op            isPixelBody_Op `protobuf_oneof:"op"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PixelBody) Reset() {
+	*x = PixelBody{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PixelBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PixelBody) ProtoMessage() {}
+
+func (x *PixelBody) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PixelBody.ProtoReflect.Descriptor instead.
+func (*PixelBody) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *PixelBody) GetOp() isPixelBody_Op {
+	if x != nil {
+		return x.Op
+	}
+	return nil
+}
+
+func (x *PixelBody) GetSet() *PixelSet {
+	if x != nil {
+		if x, ok := x.Op.(*PixelBody_Set); ok {
+			return x.Set
+		}
+	}
+	return nil
+}
+
+func (x *PixelBody) GetCfg() *PixelCfg {
+	if x != nil {
+		if x, ok := x.Op.(*PixelBody_Cfg); ok {
+			return x.Cfg
+		}
+	}
+	return nil
+}
+
+type isPixelBody_Op interface {
+	isPixelBody_Op()
+}
+
+type PixelBody_Set struct {
+	Set *PixelSet `protobuf:"bytes,1,opt,name=set,proto3,oneof"`
+}
+
+type PixelBody_Cfg struct {
+	Cfg *PixelCfg `protobuf:"bytes,2,opt,name=cfg,proto3,oneof"`
+}
+
+func (*PixelBody_Set) isPixelBody_Op() {}
+
+func (*PixelBody_Cfg) isPixelBody_Op() {}
+
+type PixelSet struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	X             uint32                 `protobuf:"varint,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y             uint32                 `protobuf:"varint,2,opt,name=y,proto3" json:"y,omitempty"`
+	Color         uint32                 `protobuf:"varint,3,opt,name=color,proto3" json:"color,omitempty"` // 0..15, the fixed palette
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PixelSet) Reset() {
+	*x = PixelSet{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PixelSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PixelSet) ProtoMessage() {}
+
+func (x *PixelSet) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PixelSet.ProtoReflect.Descriptor instead.
+func (*PixelSet) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *PixelSet) GetX() uint32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *PixelSet) GetY() uint32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *PixelSet) GetColor() uint32 {
+	if x != nil {
+		return x.Color
+	}
+	return 0
+}
+
+type PixelCfg struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Width         uint32                 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`                                   // 8..256
+	Height        uint32                 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`                                 // 8..256
+	IntervalSecs  uint32                 `protobuf:"varint,4,opt,name=interval_secs,json=intervalSecs,proto3" json:"interval_secs,omitempty"` // 10..86400: the least time between two pixels of one member
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PixelCfg) Reset() {
+	*x = PixelCfg{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PixelCfg) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PixelCfg) ProtoMessage() {}
+
+func (x *PixelCfg) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PixelCfg.ProtoReflect.Descriptor instead.
+func (*PixelCfg) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *PixelCfg) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *PixelCfg) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *PixelCfg) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *PixelCfg) GetIntervalSecs() uint32 {
+	if x != nil {
+		return x.IntervalSecs
+	}
+	return 0
+}
+
 var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
@@ -1808,7 +2020,20 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +
-	"\x04more\x18\x03 \x01(\bR\x04moreBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
+	"\x04more\x18\x03 \x01(\bR\x04more\"_\n" +
+	"\tPixelBody\x12%\n" +
+	"\x03set\x18\x01 \x01(\v2\x11.convlog.PixelSetH\x00R\x03set\x12%\n" +
+	"\x03cfg\x18\x02 \x01(\v2\x11.convlog.PixelCfgH\x00R\x03cfgB\x04\n" +
+	"\x02op\"<\n" +
+	"\bPixelSet\x12\f\n" +
+	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\rR\x01y\x12\x14\n" +
+	"\x05color\x18\x03 \x01(\rR\x05color\"w\n" +
+	"\bPixelCfg\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
+	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x03 \x01(\rR\x06height\x12#\n" +
+	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecsBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
 
 var (
 	file_internal_services_convlog_convlog_proto_rawDescOnce sync.Once
@@ -1822,7 +2047,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),        // 0: convlog.Event
 	(*MsgBody)(nil),      // 1: convlog.MsgBody
@@ -1848,6 +2073,9 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Want)(nil),         // 21: convlog.Want
 	(*Have)(nil),         // 22: convlog.Have
 	(*Events)(nil),       // 23: convlog.Events
+	(*PixelBody)(nil),    // 24: convlog.PixelBody
+	(*PixelSet)(nil),     // 25: convlog.PixelSet
+	(*PixelCfg)(nil),     // 26: convlog.PixelCfg
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	2,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -1863,11 +2091,13 @@ var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	22, // 10: convlog.IHave.have:type_name -> convlog.Have
 	20, // 11: convlog.Hello.items:type_name -> convlog.HelloItem
 	22, // 12: convlog.Want.have:type_name -> convlog.Have
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	25, // 13: convlog.PixelBody.set:type_name -> convlog.PixelSet
+	26, // 14: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_internal_services_convlog_convlog_proto_init() }
@@ -1881,13 +2111,17 @@ func file_internal_services_convlog_convlog_proto_init() {
 		(*Sync_Events)(nil),
 		(*Sync_Ihave)(nil),
 	}
+	file_internal_services_convlog_convlog_proto_msgTypes[24].OneofWrappers = []any{
+		(*PixelBody_Set)(nil),
+		(*PixelBody_Cfg)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

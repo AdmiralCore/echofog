@@ -1350,6 +1350,9 @@ func (a *App) onGroupChange(ch convlog.Change) {
 	b := a.cfg.Groups
 	cv := a.cfg.Convs
 	l := cv.Log()
+	if ch.Pixels {
+		a.emitGroup(GroupEvent{Kind: "pixel", Group: ch.Conv.Group}) // the wall has to be drawn again; it is no message
+	}
 	if ch.Meta.Closed {
 		// the owner closed the group: the members are told once; the owner, who did it, is not
 		self := false

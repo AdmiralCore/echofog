@@ -454,3 +454,16 @@ DHT/relay/выхода; нет — если работает только с л�
 - **Окно ссылок:** `AddRelay` в `OpenLink.svelte` на protocol 2 не рисуется — вместо кнопки
   нейтральная строка «релеи на этой сети пока недоступны», а устаревший клик не доходит до ядра;
   `StartVPNVia` и `AddBootstrapNode` в этом окне настоящие на v2.
+
+## MSG-FUN-2: стена пикселей пространства при `protocol: 2`
+
+Спека: `docs/protocol/v2/pixelwall.md`. Стена — записи журнала группы вида `pixel` (11), не сообщения: в ленту, поиск, непрочитанные и «последнее
+сообщение» не попадают. Состояние — функция множества записей (последний писавший по `(lamport, id)`, лимит частоты по `ts` автора и по `seq`),
+одинаково у всех при любом порядке доставки; лимит проверяет каждый получатель по своему журналу.
+
+- Методы `NodeApi` (только при v2, иначе `ErrV2NotBuilt`): `PixelWall(groupID)` (`PixelWallDTO`: размеры, `cells` base64, `counted`, `nextAt`, `canPlace`,
+  `canSetup`, `closed`), `PixelPlace(groupID, x, y, color)`, `PixelSetup(groupID, enabled, width, height, intervalSecs)` (право управлять каналами),
+  `PixelHistory(groupID, from, limit)` (таймлапс, страницы до 5000), `PixelExport(groupID, scale, path)` (PNG, масштаб 1..16).
+- Событие `group:event` вида `pixel` (`groupId`): стену нужно перерисовать. Закрытая группа не принимает пикселей и настроек; стена остаётся архивом.
+- Ошибки: `ErrPixelWait` (ждите; `nextAt` говорит когда), `ErrPixelOff`, `ErrPixelBad`, `ErrNoRight`, `ErrGroupClosed` — в `app.UserMessage`.
+- Часы журнала: `convsync.Config.Now` теперь ставит и часы `convlog` (`Log.SetClock`): время событий идёт по часам узла (AD13); часы получателя пиксель не судят (спека §4.1: модель времени и обход — свидетели из журнала).

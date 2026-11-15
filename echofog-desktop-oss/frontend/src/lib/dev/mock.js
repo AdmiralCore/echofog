@@ -143,6 +143,10 @@ function runFx(t, { stallAt = 0 } = {}) {
   setTimeout(step, 250);
 }
 setTimeout(() => runFx(fxNamed.video), 1500);
+// the mock wall: 32 x 32, a few pixels painted already
+const wallMock = { side: 32, nextAt: 0, frames: [] };
+for (let i = 0; i < 40; i++) wallMock.frames.push({ x: (i * 7) % 32, y: (i * 11) % 32, c: (i * 5) % 16, a: 'peer', t: Date.now() - (40 - i) * 60000 });
+
 const savedMock = [
   { id: `d:${ALICE}/al-old-1`, chatId: 'd:' + ALICE, chatName: NAMES[ALICE], msgId: 'al-old-1', sender: NAMES[ALICE], mine: false, text: history[ALICE][0].text, ts: now - 3 * 24 * 60 * min, savedAt: now - 60 * min },
 ];
@@ -804,6 +808,24 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   OpenTransferFile: (id, allowRisky) => { if (RISKY.test(fx[id].name) && !allowRisky) throw new Error('this file runs a program when opened'); console.info('[mock] open', fx[id].path); return null; },
   ShowTransferFile: (id) => { console.info('[mock] show in folder', fx[id].path); return null; },
   GetDownloadDir: () => 'C:/Users/demo/Downloads/EchoFog',
+  // the pixel wall of a space (MSG-FUN-2): a small wall with a few pixels, one pixel a minute
+  PixelWall: () => {
+    const cells = new Uint8Array(wallMock.side * wallMock.side).fill(255);
+    for (const f of wallMock.frames) cells[f.y * wallMock.side + f.x] = f.c;
+    let bin = '';
+    for (const v of cells) bin += String.fromCharCode(v);
+    return { configured: true, enabled: true, width: wallMock.side, height: wallMock.side, intervalSecs: 60, cells: btoa(bin),
+      counted: wallMock.frames.length, nextAt: wallMock.nextAt > Date.now() ? wallMock.nextAt : 0, canPlace: true, canSetup: true, closed: false };
+  },
+  PixelPlace: (_g, x, y, c) => {
+    if (wallMock.nextAt > Date.now()) throw new Error('The next pixel can be placed a little later');
+    wallMock.frames.push({ x, y, c, a: 'me', t: Date.now() });
+    wallMock.nextAt = Date.now() + 60000;
+    return null;
+  },
+  PixelSetup: () => null,
+  PixelHistory: (_g, from, limit) => ({ frames: wallMock.frames.slice(from, from + limit), total: wallMock.frames.length }),
+  PixelExport: (_g, title) => { console.info('[mock] save wall', title); return 'C:/Users/demo/Pictures/' + title + '.png'; },
   // saved messages
   ListSavedMessages: () => [...savedMock].sort((a, b) => b.savedAt - a.savedAt),
   SaveMessage: (m) => {

@@ -206,3 +206,25 @@ message Events {
   repeated bytes events = 2;  // encoded Event messages
   bool           more   = 3;
 }
+
+// PixelBody is a record of a group's pixel wall (kind pixel, docs/protocol/v2/pixelwall.md): a pixel or
+// the wall's settings. It is not a message: it never enters the feed, search or the unread counters.
+message PixelBody {
+  oneof op {
+    PixelSet set = 1;
+    PixelCfg cfg = 2;
+  }
+}
+
+message PixelSet {
+  uint32 x     = 1;
+  uint32 y     = 2;
+  uint32 color = 3; // 0..15, the fixed palette
+}
+
+message PixelCfg {
+  bool   enabled       = 1;
+  uint32 width         = 2; // 8..256
+  uint32 height        = 3; // 8..256
+  uint32 interval_secs = 4; // 10..86400: the least time between two pixels of one member
+}
