@@ -1409,6 +1409,7 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
     lmsg(k, { author: CAROL, ts: t0 + 120000, text: 'New icons are in the drive', channel: 'design', lamport: ++clock }),
   );
 })();
+const roomThrows = { on: true };
 const chanUnread = { dev: 2, design: 1 };
 // protocol 2 (T11.3e): a text channel carries its last message and how many unread ones mention me
 const chanMentions = { dev: 1 };
@@ -1583,6 +1584,17 @@ Object.assign(impl, {
     if (!ch.call.members.includes(SELF)) ch.call.members.push(SELF);
     return ch.call;
   },
+  // CALL-EVENTS-1: a throw reaches this screen as a call event; a second client (Bob) answers with one of his
+  // own a moment later, and the room's moderator may switch throws off
+  ThrowRoomReaction: (gid, room, callId, target, kind) => {
+    if (!roomThrows.on) throw new Error('app: throws are off in this room');
+    emit('group:event', { kind: 'callthrow', groupId: gid, room, from: SELF, callId, throw: kind, target });
+    if (new URLSearchParams(location.search).has('twoclients')) {
+      setTimeout(() => emit('group:event', { kind: 'callthrow', groupId: gid, room, from: BOB, callId, throw: 'heart', target: SELF }), 900);
+    }
+    return null;
+  },
+  SetRoomThrows: (gid, room, allowed) => { roomThrows.on = !!allowed; emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: !!allowed, switches: { throw: !!allowed } }); return null; },
   KeepRoomCallAlive: () => null,
   EndRoomCall: (gid, room) => { const ch = (spaceChans[gid] || []).find((x) => x.id === room); if (ch) delete ch.call; return null; },
   ChatMarkRead: (ref) => {
