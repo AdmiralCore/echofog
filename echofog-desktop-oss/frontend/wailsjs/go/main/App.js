@@ -558,6 +558,26 @@ export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
 
+export function PixelExport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelExport'](arg1, arg2, arg3);
+}
+
+export function PixelHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelHistory'](arg1, arg2, arg3);
+}
+
+export function PixelPlace(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PixelPlace'](arg1, arg2, arg3, arg4);
+}
+
+export function PixelSetup(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['PixelSetup'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function PixelWall(arg1) {
+  return window['go']['main']['App']['PixelWall'](arg1);
+}
+
 export function ListSavedMessages() {
   return window['go']['main']['App']['ListSavedMessages']();
 }
@@ -992,4 +1012,16 @@ export function VaultRequestWithdraw() {
 
 export function WatchStream(arg1) {
   return window['go']['main']['App']['WatchStream'](arg1);
+}
+
+export function SendRoomScrawl(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomScrawl'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SendRoomDanmaku(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomDanmaku'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetRoomSwitch(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetRoomSwitch'](arg1, arg2, arg3, arg4);
 }

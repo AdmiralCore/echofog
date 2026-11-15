@@ -1,0 +1,144 @@
+// The overlay over a stream: scrawls (docs/protocol/v2/call-scrawls.md) and running comments
+// (docs/protocol/v2/call-danmaku.md). Everything here is pure, so it can be tested without a browser;
+// the component only draws what these functions say.
+
+/** The grid of a video frame: x and y are 0..FRAME_GRID, a fraction of the picture, not of the window. */
+export const FRAME_GRID = 4095;
+
+/** The community palette of doodles.md §2, by index. */
+export const PALETTE = ['#1b1b1f', '#ffffff', '#e5484d', '#f5a524', '#f2d14e', '#ec4899', '#2f6fed', '#8b5cf6', '#0ea5a4', '#65a30d', '#a16207', '#6b7280'];
+
+/** What a screen draws at once: segments of scrawls (all senders), and running comments. */
+export const SCRAWL_MAX = 400;
+export const DANMAKU_MAX = 12;
+
+/** A scrawl lives three seconds and fades in the last 600 ms; a still view does not fade. */
+export const SCRAWL_LIFE_MS = 3000;
+const SCRAWL_FADE_MS = 600;
+
+/** The video frame inside a box: the box without the black bars (object-fit: contain). */
+export function frameRect(boxW, boxH, vidW, vidH) {
+  if (!(boxW > 0) || !(boxH > 0)) return { x: 0, y: 0, w: 0, h: 0 };
+  const vw = vidW > 0 && vidH > 0 ? vidW : 16;
+  const vh = vidW > 0 && vidH > 0 ? vidH : 9;
+  const scale = Math.min(boxW / vw, boxH / vh);
+  const w = vw * scale;
+  const h = vh * scale;
+  return { x: (boxW - w) / 2, y: (boxH - h) / 2, w, h };
+}
+
+/** A pointer position in the box as a place in the frame (0..FRAME_GRID), or null on a black bar. */
+export function pointToFrame(px, py, rect) {
+  if (!rect || !(rect.w > 0) || !(rect.h > 0)) return null;
+  if (px < rect.x || py < rect.y || px > rect.x + rect.w || py > rect.y + rect.h) return null;
+  return {
+    x: Math.round(((px - rect.x) / rect.w) * FRAME_GRID),
+    y: Math.round(((py - rect.y) / rect.h) * FRAME_GRID),
+  };
+}
+
+/** A place in the frame as a position in the box. */
+export function frameToPoint(fx, fy, rect) {
+  return { px: rect.x + (fx / FRAME_GRID) * rect.w, py: rect.y + (fy / FRAME_GRID) * rect.h };
+}
+
+/** The colour index of a person, 2..11, from the node ID in hex: the rule of call-scrawls.md §4 (FNV-1a, 32 bits). */
+export function personColor(nodeHex) {
+  if (typeof nodeHex !== 'string' || nodeHex.length < 2 || nodeHex.length % 2 || /[^0-9a-fA-F]/.test(nodeHex)) return 2;
+  let h = 2166136261;
+  for (let i = 0; i + 1 < nodeHex.length && i < 64; i += 2) {
+    h = Math.imul(h ^ parseInt(nodeHex.slice(i, i + 2), 16), 16777619) >>> 0;
+  }
+  return 2 + (h % 10);
+}
+
+export const colorCss = (index) => PALETTE[index] || PALETTE[2];
+
+/** How opaque a segment is `ageMs` after it arrived. */
+export function segmentAlpha(ageMs, still = false) {
+  if (ageMs >= SCRAWL_LIFE_MS || ageMs < 0) return 0;
+  if (still || ageMs < SCRAWL_LIFE_MS - SCRAWL_FADE_MS) return 1;
+  return (SCRAWL_LIFE_MS - ageMs) / SCRAWL_FADE_MS;
+}
+
+/** The points of a segment to draw `ageMs` after it arrived: by their own time, or all at once when still. */
+export function visiblePoints(seg, ageMs, still = false) {
+  if (still) return seg.points;
+  return seg.points.filter((p) => p.t <= ageMs);
+}
+
+/** A comment crosses the frame in this many seconds: longer text goes faster (call-danmaku.md §3). */
+export function crossingSeconds(length) {
+  const n = Math.min(60, Math.max(1, length | 0));
+  return 9 - 0.06 * n;
+}
+
+/**
+ * The tracks of running comments over a frame of the given size. `place` gives a comment a track, a speed
+ * and a start, or null when no track is free: a comment never overlaps another, and one that finds no
+ * room is dropped, not queued (call-danmaku.md §3).
+ */
+export function createLanes(frameW, frameH, laneH = 28) {
+  const count = Math.max(1, Math.floor((frameH * 0.8) / laneH));
+  const last = new Array(count).fill(null);
+  return {
+    count,
+    laneH,
+    place({ width, length, now }) {
+      const duration = crossingSeconds(length);
+      const speed = (frameW + width) / duration;
+      for (let lane = 0; lane < count; lane++) {
+        const prev = last[lane];
+        if (prev) {
+          const entered = prev.start + (prev.width / prev.speed) * 1000;
+          if (now < entered) continue;
+          if (speed > prev.speed) {
+            const exit = prev.start + ((frameW + prev.width) / prev.speed) * 1000;
+            if ((exit - now) / 1000 > frameW / speed) continue; // it would catch the one in front
+          }
+        }
+        last[lane] = { start: now, width, speed };
+        return { lane, speed, startMs: now, duration };
+      }
+      return null;
+    },
+  };
+}
+
+/** The look of a tone (tones.md) as CSS properties; an unknown tone changes nothing. */
+const TONE_STYLE = {
+  whisper: { fontSize: '0.85em', opacity: '0.6' },
+  shout: { fontSize: '1.25em', fontWeight: '800' },
+  cry: { color: '#8ab4ff' },
+  sad: { color: '#9aa0a6', opacity: '0.85' },
+  scared: { color: '#e8e8f0', opacity: '0.75', letterSpacing: '-0.02em' },
+  joy: { color: '#ffd166' },
+  sarcasm: { fontStyle: 'italic' },
+  love: { color: '#ff8fb8' },
+  mystic: { textShadow: '0 0 8px #b388ff' },
+};
+
+export function toneStyle(tone) {
+  return Object.prototype.hasOwnProperty.call(TONE_STYLE, tone) ? { ...TONE_STYLE[tone] } : {};
+}
+
+// a comment is one line of plain text: no control character, no line separator, no bidirectional override
+const BAD_CHARS = new RegExp('[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]');
+
+/** The text of a comment trimmed, or null when it is not one: 1..60 characters on one line. */
+export function validComment(text) {
+  if (typeof text !== 'string') return null;
+  const t = text.trim();
+  if (!t || Array.from(t).length > 60 || BAD_CHARS.test(t)) return null;
+  return t;
+}
+
+/** In a still view the latest three comments, each for four seconds. */
+export function stillComments(list, now) {
+  return list.filter((c) => now - c.at >= 0 && now - c.at < 4000).slice(-3);
+}
+
+/** A still view: the system asks for reduced motion, or the user turned motion off in the app. */
+export function overlayStill(systemReduced, userReduced) {
+  return !!(systemReduced || userReduced);
+}

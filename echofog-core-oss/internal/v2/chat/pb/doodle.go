@@ -216,6 +216,13 @@ func EncodeDoodlePoints(points []DoodlePoint) string {
 // DecodeDoodlePoints reads the delta-encoded string of §4. It checks the shape of the string and
 // the ranges of the points, so a decoder cannot be made to produce a point outside the grid.
 func DecodeDoodlePoints(p string) ([]DoodlePoint, error) {
+	return DecodePoints(p, DoodleGridW, DoodleGridH, DoodleMaxStrokePoint, DoodleMaxTime)
+}
+
+// DecodePoints is DecodeDoodlePoints for another grid and other limits: the same delta encoding, the
+// points inside gridW x gridH, at most maxPoints of them and none later than maxT milliseconds. The
+// scrawls over a stream (call-scrawls.md) read their segments with it, on the grid of a video frame.
+func DecodePoints(p string, gridW, gridH, maxPoints int, maxT int64) ([]DoodlePoint, error) {
 	if p == "" {
 		return nil, nil
 	}
@@ -250,8 +257,8 @@ func DecodeDoodlePoints(p string) ([]DoodlePoint, error) {
 		if vals[0] < 0 && len(out) > 0 {
 			return nil, ErrDoodle // time never goes back
 		}
-		if t < 0 || t > DoodleMaxTime || x < 0 || x >= DoodleGridW ||
-			y < 0 || y >= DoodleGridH || pressure < 0 || pressure > 255 {
+		if t < 0 || t > maxT || x < 0 || x >= int64(gridW) ||
+			y < 0 || y >= int64(gridH) || pressure < 0 || pressure > 255 {
 			return nil, ErrDoodle
 		}
 		pt = DoodlePoint{T: t, X: int(x), Y: int(y), Pressure: int(pressure)}
@@ -260,7 +267,7 @@ func DecodeDoodlePoints(p string) ([]DoodlePoint, error) {
 		}
 		out = append(out, pt)
 		prev = pt
-		if len(out) > DoodleMaxStrokePoint {
+		if len(out) > maxPoints {
 			return nil, ErrDoodle
 		}
 	}

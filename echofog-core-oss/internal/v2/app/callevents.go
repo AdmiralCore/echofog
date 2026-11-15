@@ -35,6 +35,8 @@ const (
 type callPayload struct {
 	Throw, Target string
 	Raw           json.RawMessage
+	Scrawl        *ScrawlSeg
+	Danmaku       *DanmakuMsg
 }
 
 // eventType is one entry of the registry.
@@ -69,6 +71,9 @@ var (
 	ErrEventOff = errors.New("app: this kind of event is off in this room")
 	// ErrEventTooFast reports events of one sender faster than the rate of their type.
 	ErrEventTooFast = errors.New("app: too many events")
+	// ErrScrawlsOff and ErrCommentsOff report the room has turned scrawls, or running comments, off.
+	ErrScrawlsOff  = errors.New("app: scrawls are off in this room")
+	ErrCommentsOff = errors.New("app: running comments are off in this room")
 )
 
 // callEventTypes is the registry: kind -> type.

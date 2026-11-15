@@ -117,6 +117,9 @@ type GroupEvent struct {
 	Switches map[string]bool `json:"switches,omitempty"`
 	// calldoor: knock and cancel reach an opener; waiting, admitted and closed reach the knocker
 	Phase string `json:"phase,omitempty"`
+	// callscrawl and calldanmaku: what the screen draws over the stream
+	Scrawl  *ScrawlDTO  `json:"scrawl,omitempty"`
+	Danmaku *DanmakuDTO `json:"danmaku,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.

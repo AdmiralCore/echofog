@@ -282,3 +282,40 @@ func TestConvlogGroupCloseVector(t *testing.T) {
 	}
 	t.Fatal("group-close-vector missing")
 }
+
+// TestConvlogPixelVectors: the two pixel wall records of the vectors are kind 11, well formed, and say what the
+// vector says (pixelwall.md §1).
+func TestConvlogPixelVectors(t *testing.T) {
+	v := loadVectors(t)
+	seen := 0
+	for _, ev := range v.Events {
+		if ev.Name != "pixel-cfg" && ev.Name != "pixel-set" {
+			continue
+		}
+		seen++
+		e, _, err := Decode(mustHex(t, ev.Event))
+		if err != nil {
+			t.Fatalf("%s: %v", ev.Name, err)
+		}
+		if e.Kind != KindPixel || !KnownKind(e.Kind) {
+			t.Fatalf("%s: kind %d", ev.Name, e.Kind)
+		}
+		b, ok := decodePixel(e.Body)
+		if !ok {
+			t.Fatalf("%s: the body is refused", ev.Name)
+		}
+		switch op := b.Op.(type) {
+		case *PixelBody_Cfg:
+			if ev.Name != "pixel-cfg" || !op.Cfg.Enabled || op.Cfg.Width != 128 || op.Cfg.Height != 128 || op.Cfg.IntervalSecs != 300 {
+				t.Fatalf("%s: %+v", ev.Name, op.Cfg)
+			}
+		case *PixelBody_Set:
+			if ev.Name != "pixel-set" || op.Set.X != 3 || op.Set.Y != 4 || op.Set.Color != 5 {
+				t.Fatalf("%s: %+v", ev.Name, op.Set)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("%d pixel vectors, want 2", seen)
+	}
+}

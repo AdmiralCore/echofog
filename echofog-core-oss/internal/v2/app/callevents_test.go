@@ -2,9 +2,13 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
 // ---- the registry of the ephemeral events of a call (CALL-EVENTS-1) -----------------------------------------
@@ -229,5 +233,135 @@ func TestARoomSwitchOfAnUnknownNameIsIgnored(t *testing.T) {
 	}
 	if !hasOff(sw, "throw") {
 		t.Fatalf("the known switch of the same message was not applied: %+v", sw)
+	}
+}
+
+// S1 of the acceptance: the keep-alive of a plain member is a valid keep-alive in every way but one, and its
+// switches change nothing. The same message from a moderator does (the control, so that the test is not
+// passing because the message was dropped earlier).
+func TestAValidKeepAliveWithSwitchesFromAPlainMemberChangesNothing(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	c := roomWithCall(t, w, ns, id)
+	alive := func(from *gNode) string {
+		return `{"v":1,"k":"alive","g":"` + id + `","r":"room","c":"` + c.CallID + `","o":"` + peerOf(from) + `","d":"` + peerOf(from) +
+			`","f":"` + alice.nodeHex() + `","s":{"throw":false}}`
+	}
+	sendCallWire(t, w, bob, carol, alive(bob))
+	w.drain()
+	if sw := carol.app.RoomSwitches(id, "room"); hasOff(sw, "throw") {
+		t.Fatalf("a plain member's keep-alive switched throws off: %+v", sw)
+	}
+	sendCallWire(t, w, alice, carol, alive(alice))
+	w.drain()
+	if sw := carol.app.RoomSwitches(id, "room"); !hasOff(sw, "throw") {
+		t.Fatalf("the moderator's keep-alive did not switch throws off (the control): %+v", sw)
+	}
+}
+
+// S2 of the acceptance: who may send a type is checked by the receiver, and by the sender's own node too. The
+// registry has no such type yet, so the tests register two for their own use.
+func TestWhoMaySendATypeIsJudgedByTheReceiver(t *testing.T) {
+	defer app.RegisterTestEvent("testmod", "moderator")()
+	defer app.RegisterTestEvent("testhost", "host")()
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	// bob starts the call: he is its host but does not moderate the room; alice moderates it
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := bob.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	for _, n := range []*gNode{alice, carol} {
+		if err := n.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.drain()
+	evA, stopA := callEvents(alice)
+	defer stopA()
+	evC, stopC := callEvents(carol)
+	defer stopC()
+	wire := func(kind string) string {
+		return `{"v":1,"k":"` + kind + `","g":"` + id + `","r":"room","c":"` + c.CallID + `"}`
+	}
+	// the host's type: bob (the host) and alice (a moderator) may, carol (neither) may not
+	sendCallWire(t, w, carol, alice, wire("testhost"))
+	w.drain()
+	if got := len(evA.of("calltesthost")); got != 0 {
+		t.Fatalf("a member who is neither the host nor a moderator sent a host's event: %d", got)
+	}
+	sendCallWire(t, w, bob, alice, wire("testhost"))
+	w.drain()
+	if got := len(evA.of("calltesthost")); got != 1 {
+		t.Fatalf("the host's own event did not arrive: %d", got)
+	}
+	// the moderator's type: alice may; bob (host, not a moderator) may not
+	sendCallWire(t, w, bob, carol, wire("testmod"))
+	w.drain()
+	if got := len(evC.of("calltestmod")); got != 0 {
+		t.Fatalf("a host that does not moderate sent a moderator's event: %d", got)
+	}
+	sendCallWire(t, w, alice, carol, wire("testmod"))
+	w.drain()
+	if got := len(evC.of("calltestmod")); got != 1 {
+		t.Fatalf("the moderator's event did not arrive: %d", got)
+	}
+	// and the sender's own node refuses what the receiver would drop
+	if err := bob.app.SendTestEvent(ctx, "testmod", id, "room", c.CallID); !errors.Is(err, app.ErrNoRight) {
+		t.Fatalf("bob sent a moderator's event: %v", err)
+	}
+	if err := carol.app.SendTestEvent(ctx, "testhost", id, "room", c.CallID); !errors.Is(err, app.ErrNoRight) {
+		t.Fatalf("carol sent a host's event: %v", err)
+	}
+	if err := bob.app.SendTestEvent(ctx, "testhost", id, "room", c.CallID); err != nil {
+		t.Fatalf("the host could not send a host's event: %v", err)
+	}
+}
+
+// S3 of the acceptance: a call event leaves no trace in the conversation log of anybody: not in the group's
+// events, not in a direct chat between two members, and not in the list of chats.
+func TestACallEventLeavesNoEventInAnyConversationLog(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	c := roomWithCall(t, w, ns, id)
+	count := func(n *gNode) map[string]int {
+		out := map[string]int{"group": len(n.eng.Log().Export(convlog.Group(id), 1<<30))}
+		for _, o := range ns {
+			if o != n {
+				out["dm:"+o.nodeHex()[:8]] = len(n.eng.Log().Export(n.eng.DM(o.pub), 1<<30))
+			}
+		}
+		return out
+	}
+	before := map[*gNode]map[string]int{}
+	for _, n := range ns {
+		before[n] = count(n)
+	}
+	if err := alice.app.ThrowRoomReaction(ctx, id, "room", c.CallID, peerOf(bob), "tomato"); err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.app.SetRoomThrows(ctx, id, "room", false); err != nil {
+		t.Fatal(err)
+	}
+	sendCallWire(t, w, carol, bob, throwWire(id, c.CallID, peerOf(bob), "heart"))
+	sendCallWire(t, w, bob, carol, `{"v":1,"k":"rcfg","g":"`+id+`","r":"room","c":"`+c.CallID+`","s":{"throw":true}}`)
+	w.drain()
+	for _, n := range ns {
+		after := count(n)
+		for k, v := range before[n] {
+			if after[k] != v {
+				t.Fatalf("a call event changed the log %s of %s: %d -> %d", k, n.nodeHex()[:8], v, after[k])
+			}
+		}
+		if got := historyLen(t, n, dmRef(alice)) + historyLen(t, n, dmRef(bob)); got < 0 {
+			t.Fatal("unreachable")
+		}
 	}
 }

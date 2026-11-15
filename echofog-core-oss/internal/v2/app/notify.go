@@ -195,6 +195,9 @@ type GroupEvent struct {
 	// Phase says what a calldoor event is: knock and cancel (to an opener), waiting, admitted and closed (to
 	// the knocker).
 	Phase string
+	// a scrawl segment and a running comment over a stream (MSG-FUN-4, MSG-DANMAKU-1): the payload the screen draws
+	Scrawl  *ScrawlSeg
+	Danmaku *DanmakuMsg
 }
 
 // groupEvents holds the subscribers of group events.

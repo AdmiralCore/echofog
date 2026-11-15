@@ -36,7 +36,7 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `dv` | number | the door's version, `1` (`call`, `alive`; [services.md](services.md) §9.4) |
 | `sl` | string | the door's salt, 32 hex characters (`call`, `alive`) |
 | `kp` | string | the knocker's device ID, 64 hex characters (`knock`) |
-| `ch` | string | the coordinator's challenge, 32 hex characters (`knock`) |
+| `ch` | string | the coordinator's challenge, 32 hex characters, or 96 per offer (issuer ‖ challenge), at most 4 offers (`knock`) |
 | `tk` | string | a door ticket, base64url without padding, at most 540 characters (`admit`) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
@@ -69,7 +69,7 @@ own rules here, and §3.1 applies to them as stated:
 
 | Kind | Decoder | Size | Rate and memory | Who | Switch | Screen event |
 |---|---|---|---|---|---|---|
-| `knock` | `kp` (64 hex), `ch` (32 hex) | 1024 | §9.4.7: 1 per 20 s per knocker per room, 16 waiting per call, 8 per second per node | `knocker` | none | `calldoor` (`phase` `knock`) to the opener |
+| `knock` | `kp` (64 hex), `ch` (32 hex, or 96 per offer, at most 4) | 1024 | §9.4.7: 1 per 20 s per knocker per room, 16 waiting per call, 8 per second per node | `knocker` | none | `calldoor` (`phase` `knock`) to the opener |
 | `knockcancel` | none | 1024 | creates no state unless it matches a waiting knock | `knocker` | none | `calldoor` (`phase` `cancel`) to the opener |
 | `admit` | `tk` (base64url, at most 540) | 1024 (the largest is 759) | one per knock; a knocker accepts one only for its own waiting knock | `opener`: the starter of the call, or a member for whom the group's right **`Manage`** holds by this node's copy of the group log | none: **the door is not a room switch**, and the names `door` and `knock` are reserved (§5) | `calldoor` (`phase` `admitted`) to the knocker |
 
@@ -110,6 +110,8 @@ Registered types:
 | Kind | Payload | Size | Rate | Who | Switch | Screen event |
 |---|---|---|---|---|---|---|
 | `throw` | `t` one of `tomato`, `heart`, `confetti`, `slipper`; `p` a 32-byte peer ID in hex | 1024 | 1 per 3 s | member | `throw` | `callthrow` |
+| `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
+| `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
 
@@ -190,7 +192,8 @@ A node that accepts an event gives its screen one object (the group event of `Su
 `calldoor` has `group`, `room`, `callId`, `phase` (`knock`, `cancel`, `admitted`, `closed`) and, for
 `knock` and `cancel`, `from` (the knocker's node ID); `closed` is what the knocker's screen gets when
 nobody opened within 30 s. `callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
-and `target`. `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
+and `target`. `callscrawl` adds `scrawl` (`color` by the receiver's own rule, `width`, `points` as `[t, x, y]`), `calldanmaku` adds
+`danmaku` (`text`, `tone`). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
 first version of the screen) and `switches` (every switch the message named). The screen has one bus
 for them ([§9](#9-the-screen)); it never reads the wire.
 

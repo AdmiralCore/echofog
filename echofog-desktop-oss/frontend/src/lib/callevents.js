@@ -11,10 +11,12 @@ import { DOOR_PHASES } from './door.js';
 export const EVENT_TYPES = {
   throw: { screen: 'callthrow', switch: 'throw' },
   door: { screen: 'calldoor' }, // the door of a voice room: no room switch, only who knocks and the answer
+  scrawl: { screen: 'callscrawl', switch: 'scrawl' },
+  danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -64,6 +66,19 @@ export function fromGroupEvent(ev) {
   if (type === 'door') {
     if (!DOOR_PHASES.includes(ev.phase)) return null;
     return { type, ...base, from: ev.from || '', phase: ev.phase };
+  }
+  if (type === 'scrawl') {
+    const s = ev.scrawl;
+    if (!s || !Array.isArray(s.points) || s.points.length === 0) return null;
+    return {
+      type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId,
+      color: Number.isInteger(s.color) ? s.color : 2, width: s.width || 2, points: s.points.map((p) => ({ t: p.t | 0, x: p.x | 0, y: p.y | 0 })),
+    };
+  }
+  if (type === 'danmaku') {
+    const d = ev.danmaku;
+    if (!d || typeof d.text !== 'string' || !d.text) return null;
+    return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, text: d.text, tone: d.tone || '' };
   }
   return null;
 }
