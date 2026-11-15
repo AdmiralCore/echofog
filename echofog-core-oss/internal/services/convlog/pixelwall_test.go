@@ -429,3 +429,63 @@ func TestTheWallSurvivesARebuildOfTheLog(t *testing.T) {
 		t.Fatalf("a rebuild changed the wall: %+v", got.Wall)
 	}
 }
+
+// A group that is forgotten and comes back is not still closed, and has none of its old pixels or files.
+func TestForgettingAGroupForgetsItsCloseAndItsWall(t *testing.T) {
+	w := newWall(t)
+	c := w.c
+	r := w.reader(t)
+	ingest(t, r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
+	px := pixEvent(t, w.x, c, 1, 20, t0+1000, pixSet(1, 1, 1))
+	ingest(t, r, c, px)
+	ingest(t, w.lf, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)), px) // the owner has seen it: it is in the vector
+	closeRaw, _, err := w.lf.AppendClose(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, r, c, closeRaw)
+	if !r.Closed(c) || r.PixelWallOf(c).Counted != 1 {
+		t.Fatal("the group was not closed with a pixel on its wall")
+	}
+	if err := r.Drop(c); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Open(c)
+	if r.Closed(c) {
+		t.Fatal("a forgotten group is still closed")
+	}
+	if got := r.PixelWallOf(c); got.Counted != 0 || got.Configured {
+		t.Fatalf("a forgotten group keeps its wall: %+v", got)
+	}
+}
+
+// FuzzPixelBody: the body of a pixel record comes from any member. Reading it must not panic, and what is
+// taken is inside the ranges.
+func FuzzPixelBody(f *testing.F) {
+	f.Add(pixSet(3, 4, 5))
+	f.Add(pixCfg(true, 128, 128, 300))
+	f.Add([]byte{})
+	f.Add([]byte{0x0a, 0x00, 0x12, 0x00})
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff})
+	f.Fuzz(func(t *testing.T, body []byte) {
+		b, ok := decodePixel(body)
+		if !ok {
+			return
+		}
+		switch op := b.Op.(type) {
+		case *PixelBody_Set:
+			if op.Set.X >= PixelMaxSide || op.Set.Y >= PixelMaxSide || op.Set.Color >= PixelColors {
+				t.Fatalf("a pixel outside its ranges was taken: %+v", op.Set)
+			}
+		case *PixelBody_Cfg:
+			if !(PixelSettings{Width: int(op.Cfg.Width), Height: int(op.Cfg.Height), IntervalSecs: int(op.Cfg.IntervalSecs)}).valid() {
+				t.Fatalf("settings outside their ranges were taken: %+v", op.Cfg)
+			}
+		default:
+			t.Fatal("an operation that is neither was taken")
+		}
+		if len(body) > maxPixelBody {
+			t.Fatalf("a body of %d bytes was taken", len(body))
+		}
+	})
+}

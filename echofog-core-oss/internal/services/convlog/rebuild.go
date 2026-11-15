@@ -108,7 +108,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	var dels [][]byte
 	var legacyOrder []storage.Entry
 	for _, pfx := range [][]byte{bs(pfxView + bc + "/"), bs(pfxThread + bc + "/"), bs(pfxPin + bc + "/"), bs(pfxIndex + bc + "/"),
-		bs(pfxChanO + bc + "/"), bs(pfxAtt + bc + "/"), channelPrefix(bc), profileKey(bc)} {
+		bs(pfxChanO + bc + "/"), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), channelPrefix(bc), profileKey(bc)} {
 		entries, err := l.st.FindValues(pfx, 0)
 		if err != nil {
 			return nil, err
@@ -153,6 +153,12 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		err := l.apply(t, se.e, se.id, se.raw, false, mode)
 		rejected := err != nil
 		if rejected {
+			if se.e.Kind == KindPixel {
+				if meta.Pixels == nil {
+					meta.Pixels = map[string]uint32{}
+				}
+				meta.Pixels[peerHex(AuthorID(se.e))]++
+			}
 			l.keep(t, se.e, se.id.String(), se.raw, se.raw, mode)
 			if err != ErrClock && se.e.Lamport > meta.HeldLamport {
 				meta.HeldLamport = se.e.Lamport
@@ -232,7 +238,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		return nil, err
 	}
 	// the app reloads the whole conversation: every message may have changed
-	return &Change{Conv: c, Meta: *meta, Rebuilt: true, Rev: l.nextRev()}, nil
+	return &Change{Conv: c, Meta: *meta, Rebuilt: true, Rev: l.nextRev(), Pixels: true}, nil
 }
 
 func hasPrefix(b, p []byte) bool { return bytes.HasPrefix(b, p) }
