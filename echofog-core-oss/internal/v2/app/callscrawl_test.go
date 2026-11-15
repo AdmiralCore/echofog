@@ -317,6 +317,9 @@ func TestAModifiedClientSendingTenTimesTheCommentRateDrawsAtMostTheRate(t *testi
 	if got := len(evB.of("calldanmaku")); got != 2 {
 		t.Fatalf("another person was held back: %d", got)
 	}
+	if err := alice.app.SendRoomDanmaku(ctx, id, "room", c.CallID, "one", ""); err != nil {
+		t.Fatalf("the first comment of alice's own: %v", err)
+	}
 	if err := alice.app.SendRoomDanmaku(ctx, id, "room", c.CallID, "again", ""); !errors.Is(err, app.ErrEventTooFast) {
 		t.Fatalf("a second comment at once: %v", err)
 	}

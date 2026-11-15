@@ -261,6 +261,10 @@ func UserMessage(err error) string {
 		return "Файл группы создан другой версией EchoFog и не может быть открыт"
 	case errors.Is(err, ErrSnapshotFile):
 		return "Это не файл группы, или пароль неверный"
+	case errors.Is(err, ErrThrowsOff), errors.Is(err, ErrScrawlsOff), errors.Is(err, ErrCommentsOff), errors.Is(err, ErrEventOff):
+		return "В этой комнате это отключено"
+	case errors.Is(err, ErrThrowTooFast), errors.Is(err, ErrEventTooFast):
+		return "Слишком часто: нужно немного подождать"
 	case errors.Is(err, ErrBadGroup):
 		return "Название или вид группы указаны неверно"
 	case errors.Is(err, ErrNoRight), errors.Is(err, convlog.ErrForbidden):
