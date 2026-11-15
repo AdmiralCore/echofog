@@ -2,6 +2,8 @@ package call
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/binary"
 	"os"
 	"runtime"
@@ -530,7 +532,13 @@ func TestRewind_KeyRotationDoesNotZeroTheWindow(t *testing.T) {
 	before := v.cm.RewindState("s").Window
 	require.Positive(t, before.Bytes)
 
+	// a second member that has sent its key exchange key, so that the coordinator rotates
+	peer := types.PeerID{7}
+	kx, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
 	v.cm.mu.Lock()
+	v.room.ConnectedPeers[peer] = tree.PeerNodeProfile{UploadKbps: 10000}
+	v.room.memberKX[peer] = kx.PublicKey().Bytes()
 	epoch := v.room.keyEpoch
 	v.room.rekeyAt = v.clock.now()
 	v.cm.rekeyTickLocked(v.room, v.clock.now().Add(time.Second)) // the coordinator hands out a new key
@@ -541,6 +549,6 @@ func TestRewind_KeyRotationDoesNotZeroTheWindow(t *testing.T) {
 	after := v.cm.RewindState("s")
 	assert.Equal(t, before.Bytes, after.Window.Bytes)
 	assert.Equal(t, before.Groups, after.Window.Groups)
-	_, err := v.cm.RewindStream("s", 5*time.Second)
+	_, err = v.cm.RewindStream("s", 5*time.Second)
 	assert.NoError(t, err, "going back works across a rotation")
 }

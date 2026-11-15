@@ -102,13 +102,14 @@ type rewindHub struct {
 	clipMax     int
 	clipDir     string
 	streams     map[string]*rewindStream
-	forbidden   map[string]bool
+	forbidden   map[string]bool // clips banned: no export
+	off         map[string]bool // going back switched off: nothing is kept
 	shut        bool
 }
 
 func newRewindHub(now func() time.Time, cfg rewindConfig) *rewindHub {
 	return &rewindHub{now: now, budget: cfg.budget, clipMax: cfg.clipMax, clipDir: cfg.clipDir,
-		streams: map[string]*rewindStream{}, forbidden: map[string]bool{}}
+		streams: map[string]*rewindStream{}, forbidden: map[string]bool{}, off: map[string]bool{}}
 }
 
 func (h *rewindHub) closed() bool {
@@ -151,8 +152,8 @@ func (h *rewindHub) packet(kind rewind.Kind, p *media.MediaPacket) (live bool, s
 	if h.shut {
 		return false, nil
 	}
-	if h.forbidden[p.StreamID] {
-		return true, h.sink
+	if h.off[p.StreamID] {
+		return true, h.sink // not buffered: the live feed plays
 	}
 	s := h.streamLocked(p.StreamID, p.Broadcaster)
 	if s == nil {
@@ -165,7 +166,7 @@ func (h *rewindHub) packet(kind rewind.Kind, p *media.MediaPacket) (live bool, s
 func (h *rewindHub) state(id string) RewindStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st := RewindStatus{Allowed: !h.forbidden[id]}
+	st := RewindStatus{Allowed: !h.forbidden[id], Enabled: !h.off[id]}
 	if s := h.streams[id]; s != nil {
 		st.Window = s.ring.Window(h.now())
 		st.Rewound, st.Behind = s.rewound, s.behind
@@ -183,9 +184,9 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 		h.mu.Unlock()
 		return RewindStatus{}, ErrNoWindow
 	}
-	if h.forbidden[id] {
+	if h.off[id] {
 		h.mu.Unlock()
-		return RewindStatus{}, ErrClipsForbidden
+		return RewindStatus{}, ErrRewindOff
 	}
 	s := h.streams[id]
 	if s == nil || h.sink == nil {
@@ -203,7 +204,7 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.rewound, s.behind = cancel, true, actual
-	st := RewindStatus{Window: s.ring.Window(now), Rewound: true, Behind: actual, Short: short, Allowed: true}
+	st := RewindStatus{Window: s.ring.Window(now), Rewound: true, Behind: actual, Short: short, Allowed: !h.forbidden[id], Enabled: true}
 	sink, from := h.sink, s.broadcaster
 	h.mu.Unlock()
 	go h.replay(ctx, id, from, cur, sink)
@@ -313,16 +314,29 @@ func (h *rewindHub) forget(id string) {
 	}
 }
 
-// setAllowed bans or allows clips of a stream. A ban drops what was kept and brings a viewer of the
-// replay back to live; a stream that was banned starts with an empty ring when it is allowed again.
+// setAllowed bans or allows clips of a stream. It is the export that is banned and only that: the
+// buffer goes on and a viewer can still go back; what was kept while the ban lasted is there to cut
+// when it is lifted.
 func (h *rewindHub) setAllowed(id string, allowed bool) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if allowed {
 		delete(h.forbidden, id)
+	} else {
+		h.forbidden[id] = true
+	}
+}
+
+// setEnabled switches going back in a stream on or off. Off drops what was kept, stops the periodic
+// key pictures and brings a viewer of the replay back to live; on starts with an empty buffer.
+func (h *rewindHub) setEnabled(id string, enabled bool) {
+	h.mu.Lock()
+	if enabled {
+		delete(h.off, id)
 		h.mu.Unlock()
 		return
 	}
-	h.forbidden[id] = true
+	h.off[id] = true
 	was := h.dropStreamLocked(id)
 	sink, ask := h.sink, h.askKeyframe
 	h.mu.Unlock()
@@ -336,38 +350,16 @@ func (h *rewindHub) setAllowed(id string, allowed bool) {
 	}
 }
 
+func (h *rewindHub) isEnabled(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.off[id]
+}
+
 func (h *rewindHub) isAllowed(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return !h.forbidden[id]
-}
-
-// reset forgets everything, as when the call's media key changes: what was received under the old
-// key is not kept, and a viewer of the replay is back on the live stream.
-func (h *rewindHub) reset() (rewound []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for id := range h.streams {
-		if h.dropStreamLocked(id) {
-			rewound = append(rewound, id)
-		}
-	}
-	return rewound
-}
-
-// backOnLive tells the tracks and the source that streams that were replayed are live again.
-func (h *rewindHub) backOnLive(rewound []string) {
-	h.mu.Lock()
-	sink, ask := h.sink, h.askKeyframe
-	h.mu.Unlock()
-	for _, id := range rewound {
-		if sink != nil {
-			sink.Rebase(id)
-		}
-		if ask != nil {
-			ask(id)
-		}
-	}
 }
 
 // close ends the hub with the room.
@@ -391,6 +383,10 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 	if last < time.Second || last > MaxClipSeconds*time.Second {
 		h.mu.Unlock()
 		return Clip{}, ErrClipLength
+	}
+	if h.off[id] {
+		h.mu.Unlock()
+		return Clip{}, ErrRewindOff
 	}
 	s := h.streams[id]
 	if s == nil || h.shut {
@@ -483,11 +479,20 @@ func (m *CallManager) ReturnToLive(streamID string) error {
 }
 
 // SetClipsAllowed sets whether clips of a stream are allowed on this node: the stream's owner bans
-// them. While banned, nothing is kept of the stream, no clip is given, and our own encoder is not
-// asked for the key pictures a buffer needs. It does not stop a modified client from recording.
+// them. A ban takes away the export (ErrClipsForbidden) and only that; the buffer and going back go
+// on. It does not stop a modified client from recording the screen.
 func (m *CallManager) SetClipsAllowed(streamID string, allowed bool) {
 	if h := m.rewindHubOf(); h != nil {
 		h.setAllowed(streamID, allowed)
+	}
+}
+
+// SetRewindEnabled switches going back in a stream on or off. Off: nothing is kept, the periodic key
+// pictures our own encoder makes for the buffer stop, and a viewer of the replay is back on the live
+// stream (ErrRewindOff for going back and for a clip). On: the buffer starts empty.
+func (m *CallManager) SetRewindEnabled(streamID string, enabled bool) {
+	if h := m.rewindHubOf(); h != nil {
+		h.setEnabled(streamID, enabled)
 	}
 }
 
@@ -549,18 +554,8 @@ func (m *CallManager) clipDir() string {
 	return m.rewindCfg.clipDir
 }
 
-// mediaKeyChangedLocked drops the buffers when the call's media key changes.
-func (m *CallManager) mediaKeyChangedLocked(room *ActiveRoomState) {
-	if h := room.rewind; h != nil {
-		// the rings go now; telling the tracks and asking the source (which locks the manager) after
-		if rewound := h.reset(); len(rewound) > 0 {
-			m.later(func() { h.backOnLive(rewound) })
-		}
-	}
-}
-
 // clipKeyframesLocked asks our own encoder for a key picture about every two seconds for each of
-// our streams that somebody watches and whose clips are allowed: a viewer's buffer starts again
+// our streams that somebody watches and that are buffered: a viewer's buffer starts again
 // from key pictures, and the encoders make one only on request. The intervals of keyframe serving
 // that exist are kept: never two within keyframeServeInterval.
 func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) {
@@ -568,8 +563,8 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		return
 	}
 	for id, ann := range room.localStreams {
-		if !room.rewind.isAllowed(id) {
-			continue
+		if !room.rewind.isEnabled(id) {
+			continue // not buffered
 		}
 		sm, ok := room.StreamEngine.GetStreamManifest(id)
 		if !ok || len(sm.DistributionTree[m.selfID]) == 0 {
@@ -592,6 +587,3 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		})
 	}
 }
-
-// SetRewindEnabled switches going back in a stream on or off (stub).
-func (m *CallManager) SetRewindEnabled(streamID string, enabled bool) {}
