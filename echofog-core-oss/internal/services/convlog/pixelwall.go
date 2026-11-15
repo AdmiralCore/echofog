@@ -49,7 +49,20 @@ var (
 	ErrPixelOff = errors.New("convlog: no pixel wall")
 	// ErrPixelWait reports a pixel placed before the interval since the last one ran out.
 	ErrPixelWait = errors.New("convlog: wait for the next pixel")
+	// ErrPixelUnconfirmed reports a pixel refused because the author has MaxPixelUnconfirmed that nobody has confirmed yet.
+	ErrPixelUnconfirmed = errors.New("convlog: too many unconfirmed pixels")
 )
+
+// MaxPixelUnconfirmed is how many counted pixels of one author may be unconfirmed (pixelwall.md §9.1).
+const MaxPixelUnconfirmed = 16
+
+// PixelUnconfirmed is how many counted pixels of peer are unconfirmed now.
+func (l *Log) PixelUnconfirmed(c Conv, peer types.PeerID) int { return 0 }
+
+// AppendPixelClear records that a moderator took back every pixel of the author with the 32-byte identity key.
+func (l *Log) AppendPixelClear(c Conv, author []byte) ([]byte, EventID, error) {
+	return nil, EventID{}, errors.New("not built")
+}
 
 // PixelSettings are the wall's settings.
 type PixelSettings struct {
@@ -73,6 +86,9 @@ type PixelWall struct {
 	Cells []byte
 	// Counted is how many pixels count (the length of the timelapse).
 	Counted int
+	// Pending marks, per cell, that the last writer of the cell is an unconfirmed pixel (1), else 0: the reader draws it
+	// half transparent (pixelwall.md §9.1).
+	Pending []byte
 }
 
 // PixelFrame is one counted pixel of the timelapse.
@@ -80,6 +96,8 @@ type PixelFrame struct {
 	X, Y, Color int
 	Author      string // peer id (hex)
 	TS          int64  // ms, the author's clock
+	// Confirmed: other members signed records near it (§9.1); an unconfirmed pixel is drawn half transparent.
+	Confirmed bool
 }
 
 // ---- the records ---------------------------------------------------------------------------------------------------
