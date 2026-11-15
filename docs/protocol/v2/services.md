@@ -792,7 +792,27 @@ members are ignored and unknown kinds dropped. `g`, `r`, `c` are as in the call 
 | `leave`, `end` | as before | as before |
 | `knock` | knocker → group | `kp` the knocker's peer (hex device ID) |
 | `knockcancel` | knocker → group | none: the knocker takes its knock back |
-| `admit` | opener → knocker only | `tk` the ticket (hex, at most 400 bytes) |
+| `admit` | opener → knocker only | `tk` the ticket (base64url without padding, at most 540 characters) |
+
+**Registry entries.** These announcement members and kinds are entered in the registry of call events
+([call-events.md](call-events.md) §1, §3) under the names below; `t`, `p`, `x`, `s`, `e` belong to other
+entries and the door never uses them, and the members `n`, `w` and the kind `rcfg` of MSG-KNOCK-1 are not
+entered. The door's kinds are **lifecycle kinds** in the sense of call-events.md §2 (like `call`,
+`alive`, `end`, `leave`), not ephemeral events: they take part in the life of the call and have a
+meaning for the coordinator. Note one difference from call-events.md §2: there, "the members in the
+call" are the accounts that announced the call, which is what a screen shows; for a call with a door
+that set is **presence for display only** and is never the set of people who are inside (§9.4.1).
+
+| Member | Type | Used by | Limit |
+|---|---|---|---|
+| `dv` | number | `call`, `alive` | the door's version, 1; absent: no door |
+| `sl` | string | `call` | 32 hex characters (the 16-byte salt of §9.4.3) |
+| `kp` | string | `knock` | 64 hex characters (the knocker's device ID) |
+| `tk` | string | `admit` | base64url without padding, at most 540 characters (a 393-byte ticket is 524) |
+
+An `admit` is the largest door message: its whole `metadata` stays under the 1024 bytes of
+call-events.md §1 with the longest group, room and call id the door allows (§9.4.3); a message above the
+limit is dropped before it is parsed, and the knocker's wait ends by the timer (§9.4.8).
 
 - **There is no `deny` and no `rcfg`.** A refusal is silence (§9.4.8). The room's setting "knock first" is
   only the default the **starter's client** reads when it makes a call; it is a convenience of the

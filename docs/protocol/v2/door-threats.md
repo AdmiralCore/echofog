@@ -63,6 +63,7 @@ moderator; *seat* — the coordinator's record that a peer is inside.
 | B20 | **The door outlives the call**, or a restart leaves a door or a seat | Everything is memory and ends with the call; the room dies with the node | `TestDoorEndOfCallClearsEverything`, `TestDoorRestartLeavesNoDoor` |
 | B21 | **Return after a dropped link** by someone who was never inside | The grace admits only a peer that **had a seat**, only for 60 s, only after silence — not after `leave` or a kick | `TestDoorReturnGraceOnlyForASeatedPeerAfterSilence` |
 | B22 | **Reconnect storm** to the coordinator by a seated peer | An idempotent join of a seated peer costs one lookup and changes nothing | `TestDoorSeatedPeerReconnectIsCheap` |
+| B23 | An `admit` or a `knock` that is **larger than the metadata limit**, or carries members the reader does not know, to crash or confuse the parser | A message above 1024 bytes is dropped before parsing; unknown members are ignored whole (call-events.md §1); the ticket is base64url and the longest `admit` fits | `TestDoorAdmitFitsTheMetadataLimit`, `TestDoorOversizeAnnouncementIsDropped` |
 
 ## C. Residual risks (accepted, written down)
 
