@@ -66,3 +66,24 @@ export function knockWaitLeft(door, now = Date.now()) {
 export function doorOutside(door) {
   return !!door && door.role === 'knocker' && (door.status === 'waiting' || door.status === 'closed' || door.status === 'admitted');
 }
+
+// ---- which rooms start closed (a convenience of this device, never an input of any check)
+
+const CLOSED_KEY = 'echofog.closedRooms';
+
+function readClosed(storage) {
+  try { return JSON.parse((storage || localStorage).getItem(CLOSED_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+
+/** Whether this device starts the room's call with a door. The setting is only the default of the starter's own
+ *  device: it changes no call that is going on, and nothing on the wire reads it. */
+export function closedDefault(group, room, storage) {
+  return !!readClosed(storage)[`${group}/${room}`];
+}
+
+/** Marks a room as one this device starts with a door (or not). */
+export function setClosedDefault(group, room, on, storage) {
+  const all = readClosed(storage);
+  if (on) all[`${group}/${room}`] = 1; else delete all[`${group}/${room}`];
+  try { (storage || localStorage).setItem(CLOSED_KEY, JSON.stringify(all)); } catch (_) { /* not kept */ }
+}

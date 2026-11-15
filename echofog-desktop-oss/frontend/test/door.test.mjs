@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import call from '../src/lib/i18n/ns/call.js';
+import chats from '../src/lib/i18n/ns/chats.js';
 import { fromGroupEvent, createBus } from '../src/lib/callevents.js';
 import {
-  doorReduce, newDoor, isDoorCall, knockWaitLeft, doorOutside, DOOR_LIMIT, KNOCK_EVERY_MS, DOOR_PHASES,
+  closedDefault, setClosedDefault, doorReduce, newDoor, isDoorCall, knockWaitLeft, doorOutside, DOOR_LIMIT, KNOCK_EVERY_MS, DOOR_PHASES,
 } from '../src/lib/door.js';
 
 // The door of a voice room (MSG-KNOCK-1): no refusal, a dismissed knock tells the knocker nothing.
@@ -108,4 +109,22 @@ test('the door scene respects reduced motion and the room start has a way in', (
   assert.match(svelte, /\.still/);
   assert.match(svelte, /prefers-reduced-motion/);
   assert.match(src('stores/call.store.js'), /export async function startDoorRoom/);
+});
+
+test('a room is marked closed on this device only, and the keys of the switch exist in ru and en', () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v) };
+  assert.equal(closedDefault('g1', 'r1', storage), false);
+  setClosedDefault('g1', 'r1', true, storage);
+  assert.equal(closedDefault('g1', 'r1', storage), true);
+  assert.equal(closedDefault('g1', 'r2', storage), false);
+  assert.equal(closedDefault('g2', 'r1', storage), false);
+  setClosedDefault('g1', 'r1', false, storage);
+  assert.equal(closedDefault('g1', 'r1', storage), false);
+  for (const k of ['chats.newClosedRoom', 'chats.closedRoomHint']) {
+    assert.ok(chats.en[k], `en misses ${k}`);
+    assert.ok(chats.ru[k], `ru misses ${k}`);
+  }
+  assert.match(chats.ru['chats.newClosedRoom'], /Закрытая комната \(вход по стуку\)/);
+  assert.match(chats.ru['chats.closedRoomHint'], /хозяин звонка или админ группы/);
 });
