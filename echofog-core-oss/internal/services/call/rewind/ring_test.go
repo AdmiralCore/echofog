@@ -417,3 +417,47 @@ func benchAppend(b *testing.B, fps, kbps int) {
 		}
 	}
 }
+
+// A cursor whose group was dropped for the budget ends: it never reads a slab that was reused.
+func TestCursorOvertakenByEvictionEnds(t *testing.T) {
+	r := NewRing(6 << 20)
+	s := newSynth(60, 12000, 2*time.Second, true)
+	start := time.Unix(1_800_000_000, 0)
+	now := feed(r, s, start, 6*time.Second)
+	c, _, _ := r.SeekBefore(time.Hour, now)
+	require.NotNil(t, c)
+	_, _, _, ok := c.Next(nil)
+	require.True(t, ok)
+	now = feed(r, s, now, 30*time.Second) // the group under the cursor is long gone
+	_, _, _, ok = c.Next(nil)
+	assert.False(t, ok)
+}
+
+// Writers and readers at once: nothing races (checked under -race) and a reader sees whole packets.
+func TestConcurrentAppendAndRead(t *testing.T) {
+	r := NewRing(4 << 20)
+	s := newSynth(60, 12000, 2*time.Second, true)
+	start := time.Unix(1_800_000_000, 0)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		feed(r, s, start, 20*time.Second)
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if c, _, _ := r.SeekBefore(2*time.Second, start.Add(20*time.Second)); c != nil {
+			for {
+				p, _, _, ok := c.Next(nil)
+				if !ok {
+					break
+				}
+				require.GreaterOrEqual(t, len(p), 13)
+				require.EqualValues(t, 2, p[0]>>6, "a whole RTP packet")
+			}
+		}
+	}
+}
