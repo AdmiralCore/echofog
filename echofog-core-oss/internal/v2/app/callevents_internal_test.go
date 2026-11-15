@@ -130,3 +130,35 @@ func hex64() string {
 	}
 	return string(b)
 }
+
+// ---- what the receiver pays for a flood ------------------------------------------------------------------------
+
+var benchWire = callPrefix + `{"v":1,"k":"throw","g":"g","r":"room","c":"call_0123456789abcdef","t":"tomato","p":"` + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" + `"}`
+
+// BenchmarkCallEventParse is the cost of reading one event off the wire and running its decoder.
+func BenchmarkCallEventParse(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		w, et, ok := parseCallWire(benchWire)
+		if !ok || et == nil {
+			b.Fatal("not parsed")
+		}
+		if _, ok := et.Decode(&w); !ok {
+			b.Fatal("not decoded")
+		}
+	}
+}
+
+// BenchmarkLimiterAdmit is the cost of judging one event of a sender that sends ten times its rate: nine
+// of ten are refused, and the counters do not grow.
+func BenchmarkLimiterAdmit(b *testing.B) {
+	l := newEventLimiter()
+	now := time.Unix(1_800_000_000, 0)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		l.admit("room\x00throw\x00sender", 1, 3*time.Second, now.Add(time.Duration(i)*300*time.Millisecond))
+	}
+	if l.size() != 1 {
+		b.Fatalf("%d counters", l.size())
+	}
+}
