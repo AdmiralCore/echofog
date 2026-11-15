@@ -349,3 +349,11 @@ func (c *Cursor) Next(dst []byte) (pkt []byte, kind Kind, at time.Time, ok bool)
 	dst = append(dst[:0], c.g.chunks[e.chunk][e.off:int(e.off)+int(e.n)]...)
 	return dst, e.kind, time.Unix(0, e.at), true
 }
+
+// Dropped reports that the group under the cursor was dropped for the budget (or by Reset): the
+// cursor will not read any more and the caller has to seek again.
+func (c *Cursor) Dropped() bool {
+	c.r.mu.Lock()
+	defer c.r.mu.Unlock()
+	return c.g == nil || c.g.dropped
+}

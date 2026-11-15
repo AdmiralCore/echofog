@@ -431,6 +431,14 @@ func TestCursorOvertakenByEvictionEnds(t *testing.T) {
 	now = feed(r, s, now, 30*time.Second) // the group under the cursor is long gone
 	_, _, _, ok = c.Next(nil)
 	assert.False(t, ok)
+	assert.True(t, c.Dropped(), "the caller can tell an overtaken cursor from one that waits for more")
+	c2, _, _ := r.SeekBefore(0, now)
+	for {
+		if _, _, _, ok := c2.Next(nil); !ok {
+			break
+		}
+	}
+	assert.False(t, c2.Dropped(), "a cursor at the end of the ring only waits")
 }
 
 // Writers and readers at once: nothing races (checked under -race) and a reader sees whole packets.

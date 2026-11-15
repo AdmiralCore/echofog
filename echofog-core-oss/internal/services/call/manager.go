@@ -138,7 +138,9 @@ type ActiveRoomState struct {
 	seen           map[floodKey]time.Time
 	keyframeSent   map[string]time.Time
 	keyframeServed map[string]time.Time
-	sendRate       sendRateState
+	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
+	clipKeyframe map[string]time.Time
+	sendRate     sendRateState
 	// feedback holds the latest path report of each child on each stream (feedback.go)
 	feedback     map[string]map[types.PeerID]viewerReport
 	lastFeedback time.Time
@@ -257,6 +259,9 @@ type CallManager struct {
 	// encoders are captures encoded outside the webview, by capture role (see SetLocalEncoder)
 	encoders map[string]LocalEncoder
 
+	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
+	rewindCfg rewindConfig
+
 	keyframesServed atomic.Uint64
 	// roomLoops counts the room loops still running: a manager outside a call has none. The node
 	// checks it when it stops, so that a room does not outlive the node it was joined on.
@@ -331,6 +336,7 @@ func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID ty
 		connecting: make(map[types.PeerID]time.Time),
 		encoders:   make(map[string]LocalEncoder),
 		now:        time.Now,
+		rewindCfg:  defaultRewindConfig(),
 		lifeCtx:    life,
 		ownLife:    ownLife,
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -93,6 +94,16 @@ func (s *rwSink) counts() (video, audio, rebases int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.video), len(s.audio), len(s.rebases)
+}
+
+// replayed is how many video packets came after the first rebase: the replay.
+func (s *rwSink) replayed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.rebaseAt) == 0 {
+		return 0
+	}
+	return len(s.video) - s.rebaseAt[0]
 }
 
 func (s *rwSink) firstNAL() byte {
@@ -208,7 +219,7 @@ func TestRewind_ReplaySequenceIsContinuousAndHasSound(t *testing.T) {
 	v.send("s", 12*time.Second, 60)
 	_, err := v.cm.RewindStream("s", 5*time.Second)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { n, a, _ := v.sink.counts(); return n > 100 && a > 100 }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return v.sink.replayed() > 100 }, 5*time.Second, 10*time.Millisecond)
 	v.sink.mu.Lock()
 	defer v.sink.mu.Unlock()
 	start := v.sink.rebaseAt[0] // the replay begins at the first rebase
@@ -311,7 +322,9 @@ func TestRewind_ExportClipWritesAnMP4(t *testing.T) {
 	assert.Greater(t, clip.Info.Duration, 27*time.Second)
 	fi, err := os.Stat(clip.Path)
 	require.NoError(t, err)
-	assert.Equal(t, fi.Mode().Perm()&0o077, os.FileMode(0), "no access for others")
+	if runtime.GOOS != "windows" { // the permission bits mean nothing there
+		assert.Equal(t, os.FileMode(0), fi.Mode().Perm()&0o077, "no access for others")
+	}
 
 	b, err := os.ReadFile(clip.Path)
 	require.NoError(t, err)
@@ -365,7 +378,7 @@ func TestRewind_RingIsClearedOnUnwatchLeaveAndKeyChange(t *testing.T) {
 		require.NoError(t, err)
 		v.cm.mu.Lock()
 		v.cm.mediaKeyChangedLocked(v.room)
-		v.cm.mu.Unlock()
+		v.cm.unlockAndFlush()
 		st := v.cm.RewindState("s")
 		assert.Zero(t, st.Window.Bytes)
 		assert.False(t, st.Rewound, "a rwViewer of the replay is back on the live stream")
@@ -432,7 +445,7 @@ func TestRewind_SourceAsksItsEncoderForKeyPicturesEveryTwoSeconds(t *testing.T) 
 	got := enc.count() - base
 	assert.GreaterOrEqual(t, got, 5, "about one every two seconds")
 	assert.LessOrEqual(t, got, 7, "never faster: 13 s hold at most 7")
-	assert.GreaterOrEqual(t, enc.minGap(), 2*time.Second-10*time.Millisecond)
+	assert.GreaterOrEqual(t, enc.minGapAfter(base), 2*time.Second-10*time.Millisecond, "the periodic requests are two seconds apart")
 
 	b.cm.SetClipsAllowed("s", false)
 	base = enc.count()
@@ -461,12 +474,12 @@ func (e *rwEncoder) count() int {
 	return len(e.times)
 }
 
-// minGap is the shortest time between two requests on the manager's clock.
-func (e *rwEncoder) minGap() time.Duration {
+// minGapAfter is the shortest time between two requests after the first n, on the manager's clock.
+func (e *rwEncoder) minGapAfter(n int) time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	gap := time.Hour
-	for i := 1; i < len(e.times); i++ {
+	for i := max(n, 0) + 1; i < len(e.times); i++ {
 		gap = min(gap, e.times[i].Sub(e.times[i-1]))
 	}
 	return gap

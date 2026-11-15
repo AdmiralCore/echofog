@@ -210,6 +210,7 @@ func (m *CallManager) rekeyTickLocked(room *ActiveRoomState, now time.Time) {
 		room.keyWait[p] = struct{}{} // until the member confirms it (see keyWaitTickLocked)
 	}
 	_ = room.Dispatcher.SetMediaKey(key, signerKeys(signers), now)
+	m.mediaKeyChangedLocked(room)
 	m.logger.Info("New call media key", "call_id", calllog.Call(room.CallID), "key_epoch", room.keyEpoch,
 		"members", others+1, "older_nodes", missing, "signed", signers != nil)
 }
@@ -380,6 +381,7 @@ func (m *CallManager) installMediaKeyLocked(room *ActiveRoomState, from types.Pe
 	}
 	room.keyEpoch, room.keyFrom = p.KeyEpoch, from
 	_ = room.Dispatcher.SetMediaKey(key, signerKeys(p.Signers), now)
+	m.mediaKeyChangedLocked(room)
 	return true
 }
 

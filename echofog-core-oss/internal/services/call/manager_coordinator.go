@@ -562,6 +562,7 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.feedbackTickLocked(room, now)
 			m.layersTickLocked(room, now)
 			m.rateTickLocked(room, now)
+			m.clipKeyframesLocked(room, now)
 			m.statsTickLocked(room, now)
 			if now.Sub(room.lastSeenGC) > time.Second {
 				room.lastSeenGC = now

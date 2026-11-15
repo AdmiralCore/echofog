@@ -508,6 +508,21 @@ func (s *slot) rewrite(p *rtp.Packet, now time.Time) {
 	s.lastWrite = now
 }
 
+// Rebase makes the slots of a stream take the next packet as a new start: the sequence numbers and
+// timestamps go on from where they were. It is how a replay from the buffer takes the place of the
+// live stream on the same tracks, and the live stream takes it back.
+func (b *LocalMediaBridge) Rebase(streamID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, pool := range [][]*slot{b.video, b.streamAudio} {
+		for _, s := range pool {
+			if s.owner == streamID {
+				s.rebase = true
+			}
+		}
+	}
+}
+
 // ReleaseVideo frees the slot of a stream that is no longer watched.
 func (b *LocalMediaBridge) ReleaseVideo(streamID string) {
 	b.release(b.video, streamID, streamID)

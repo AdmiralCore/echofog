@@ -223,3 +223,30 @@ func FuzzWriteClip(f *testing.F) {
 		_, _ = WriteClip(cur, &buf, ClipLimits{MaxBytes: 1 << 20}) // any error is fine, a panic is not
 	})
 }
+
+// The cursor hands out one reused buffer; a clip made of it must hold the stream's own bytes, not
+// whatever the buffer held last.
+func TestClipHoldsTheBytesOfTheStream(t *testing.T) {
+	r := NewRing(64 << 20)
+	s := newH264Stream(60, 60)
+	now := feedH264(r, s, time.Unix(1_800_000_000, 0), 6*time.Second, 0)
+	c, _, ok := r.SeekAfter(5*time.Second, now)
+	require.True(t, ok)
+	var buf bytes.Buffer
+	_, err := WriteClip(c, &buf, ClipLimits{MaxBytes: 64 << 20})
+	require.NoError(t, err)
+	var p pmp4.Presentation
+	require.NoError(t, p.Unmarshal(bytes.NewReader(buf.Bytes())))
+	for _, tr := range p.Tracks {
+		if _, isVideo := tr.Codec.(*mp4codecs.H264); !isVideo {
+			continue
+		}
+		first, err := tr.Samples[0].GetPayload()
+		require.NoError(t, err)
+		require.Greater(t, len(first), 5)
+		assert.EqualValues(t, 5, first[4]&0x1F, "the first sample is an IDR slice")
+		second, err := tr.Samples[1].GetPayload()
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, second[4]&0x1F, "the second is a P slice")
+	}
+}

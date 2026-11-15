@@ -67,23 +67,33 @@ type depacketizer struct {
 }
 
 func (d *depacketizer) packet(seq uint16, ts uint32, payload []byte, at time.Time) {
+	// A lone parameter set may be one the ring wrote at the start of a group (it carries the number
+	// of the picture after it): it takes no part in the count.
+	if t := payload[0] & 0x1F; len(payload) > 0 && (t == 7 || t == 8) {
+		d.add(ts, payload, at)
+		return
+	}
 	if d.haveSeq && seq != d.lastSeq+1 {
 		// a hole: the picture it fell in is broken, and so is what follows until a key picture
 		d.broken, d.fuOn, d.needKey = true, false, true
 	}
 	d.haveSeq, d.lastSeq = true, seq
+	d.add(ts, payload, at)
+}
+
+func (d *depacketizer) add(ts uint32, payload []byte, at time.Time) {
+	if len(payload) == 0 {
+		return
+	}
 	if d.haveAU && ts != d.curTS {
 		d.flush()
 	}
 	if !d.haveAU {
 		d.haveAU, d.curTS, d.curAt = true, ts, at
 	}
-	if len(payload) == 0 {
-		return
-	}
 	switch t := payload[0] & 0x1F; {
 	case t >= 1 && t <= 23:
-		d.nalus = append(d.nalus, payload)
+		d.nalus = append(d.nalus, append([]byte(nil), payload...)) // the caller reuses its buffer
 	case t == 24: // STAP-A
 		for i := 1; i+2 <= len(payload); {
 			n := int(binary.BigEndian.Uint16(payload[i:]))
@@ -91,7 +101,7 @@ func (d *depacketizer) packet(seq uint16, ts uint32, payload []byte, at time.Tim
 				d.broken = true
 				break
 			}
-			d.nalus = append(d.nalus, payload[i+2:i+2+n])
+			d.nalus = append(d.nalus, append([]byte(nil), payload[i+2:i+2+n]...))
 			i += 2 + n
 		}
 	case t == 28 && len(payload) >= 2: // FU-A
