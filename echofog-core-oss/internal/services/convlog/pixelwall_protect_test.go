@@ -3,6 +3,7 @@ package convlog
 import (
 	"math/rand"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -36,12 +37,42 @@ func pixClear(target account) []byte {
 	return encodeBody(&PixelBody{Op: &PixelBody_Clear{Clear: &PixelClear{Author: target.pub}}})
 }
 
-// a row of pixels of one author an interval apart: seq 1.., lamport from lam, one cell each
-func chainOf(t *testing.T, w *wallWorld, a account, n int, lam uint64, ts0 int64, step int64) [][]byte {
+// at is one record of a timeline: who signs it, when by their clock, what
+type at struct {
+	a    account
+	ts   int64
+	body []byte
+}
+
+// lay signs a timeline as honest clients write it: seq counts per author, and the lamport follows the order of the
+// dates (a client that has seen a record writes a larger lamport and a later date). start is the first lamport.
+func lay(t *testing.T, c Conv, start uint64, recs []at) [][]byte {
 	t.Helper()
+	sorted := append([]at(nil), recs...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ts < sorted[j].ts })
+	seq := map[string]uint64{}
 	var out [][]byte
+	for i, r := range sorted {
+		seq[string(r.a.pub)]++
+		out = append(out, pixEvent(t, r.a, c, seq[string(r.a.pub)]+10, start+uint64(i), r.ts, r.body))
+	}
+	return out
+}
+
+// n pixels of one author an interval apart, one cell each
+func pixelsOf(a account, n int, ts0, step int64) []at {
+	var out []at
 	for i := 0; i < n; i++ {
-		out = append(out, pixEvent(t, a, w.c, uint64(i+1), lam+uint64(i), ts0+int64(i)*step, pixSet(uint32(i%16), uint32(i/16%16), uint32(1+i%15))))
+		out = append(out, at{a, ts0 + int64(i)*step, pixSet(uint32(i%16), uint32(i/16%16), uint32(1+i%15))})
+	}
+	return out
+}
+
+// two members who write every `every` ms between from and to
+func witnessesBetween(y, z account, from, to, every int64) []at {
+	var out []at
+	for ts := from; ts <= to; ts += every {
+		out = append(out, at{y, ts, pixSet(uint32(ts/every%16), 14, 3)}, at{z, ts + 1000, pixSet(uint32(ts/every%16), 13, 4)})
 	}
 	return out
 }
@@ -63,7 +94,7 @@ func TestAtMostSixteenUnconfirmedPixelsOfOneAuthorCount(t *testing.T) {
 	c := w.c
 	r := w.reader(t)
 	take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
-	r.ImportHistory(c, chainOf(t, w.wallWorld, w.x, 200, 100, t0+1000, 60000))
+	r.ImportHistory(c, lay(t, c, 100, pixelsOf(w.x, 200, t0+1000, 60000)))
 	if got := countedBy(r, c, w.x); got != MaxPixelUnconfirmed {
 		t.Fatalf("a lone signer has %d counted, want %d", got, MaxPixelUnconfirmed)
 	}
@@ -86,21 +117,13 @@ func TestTwoWitnessesConfirmAndTheLimitReleases(t *testing.T) {
 	c := w.c
 	r := w.reader(t)
 	take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
-	chain := chainOf(t, w.wallWorld, w.x, 40, 100, t0+1000, 60000) // 40 minutes of pixels, one a minute
-	r.ImportHistory(c, chain)
+	chain := pixelsOf(w.x, 40, t0+1000, 60000) // 40 minutes of pixels, one a minute
+	r.ImportHistory(c, lay(t, c, 100, chain))
 	if got := countedBy(r, c, w.x); got != MaxPixelUnconfirmed {
 		t.Fatalf("before the witnesses: %d", got)
 	}
-	// y and z write every ten minutes, after the pixels in the log and near them in time
-	var ws [][]byte
-	for k := 0; k < 6; k++ {
-		ts := t0 + 1000 + int64(k)*10*60000 + 30000
-		lam := uint64(200 + 2*k)
-		ws = append(ws, pixEvent(t, w.y, c, uint64(k+1), lam, ts, pixSet(uint32(k), 14, 3)),
-			pixEvent(t, w.z, c, uint64(k+1), lam+1, ts+1000, pixSet(uint32(k), 13, 4)))
-	}
-	ws = append(ws, pixEvent(t, w.y, c, 7, 300, t0+1000+40*60000, pixSet(9, 14, 3)), pixEvent(t, w.z, c, 7, 301, t0+1000+40*60000+1000, pixSet(9, 13, 4)))
-	r.ImportHistory(c, ws)
+	// y and z write every ten minutes, in time with the pixels (the same timeline)
+	r.ImportHistory(c, lay(t, c, 100, append(chain, witnessesBetween(w.y, w.z, t0+30000, t0+1000+41*60000, 10*60000)...)))
 	if got := countedBy(r, c, w.x); got != 40 {
 		t.Fatalf("with two witnesses near every pixel: %d counted, want 40", got)
 	}
@@ -116,8 +139,7 @@ func TestAPixelNobodyWroteNearStaysUnconfirmedAndTheCellIsPending(t *testing.T) 
 	take(r, c,
 		pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)),
 		pixEvent(t, w.x, c, 1, 20, t0+1000, pixSet(2, 2, 5)),
-		pixEvent(t, w.y, c, 1, 30, t0+1500, pixSet(7, 7, 6)),
-		pixEvent(t, w.z, c, 1, 31, t0+2000, pixSet(8, 8, 7)),
+		pixEvent(t, w.y, c, 1, 30, t0+1500, pixSet(7, 7, 6)), // one witness after x's pixel
 	)
 	wall := r.PixelWallOf(c)
 	if len(wall.Pending) != len(wall.Cells) {
@@ -126,15 +148,15 @@ func TestAPixelNobodyWroteNearStaysUnconfirmedAndTheCellIsPending(t *testing.T) 
 	if wall.Cells[2*16+2] != 5 || wall.Pending[2*16+2] != 1 {
 		t.Fatalf("x's cell %d, pending %d: nobody wrote after it, so it is unconfirmed", wall.Cells[2*16+2], wall.Pending[2*16+2])
 	}
-	// y's pixel has z after it, and the owner's settings are before it: one witness (z) is not two
+	// y's pixel has nobody after it
 	if wall.Pending[7*16+7] != 1 {
-		t.Fatalf("y's cell has one witness only")
+		t.Fatalf("y's cell has no witness")
 	}
 	// the owner writes settings again after them: the author of the settings counts twice
 	take(r, c, pixEvent(t, w.f, c, 3, 50, t0+3000, pixCfg(true, 16, 16, 60)))
 	wall = r.PixelWallOf(c)
-	if wall.Pending[2*16+2] != 0 || wall.Pending[7*16+7] != 0 || wall.Pending[8*16+8] != 0 {
-		t.Fatalf("the owner's later settings confirm them: %v %v %v", wall.Pending[2*16+2], wall.Pending[7*16+7], wall.Pending[8*16+8])
+	if wall.Pending[2*16+2] != 0 || wall.Pending[7*16+7] != 0 {
+		t.Fatalf("the owner's later settings confirm them: %v %v", wall.Pending[2*16+2], wall.Pending[7*16+7])
 	}
 	fr, _ := r.PixelFrames(c, 0, 10)
 	for _, f := range fr {
@@ -179,13 +201,10 @@ func TestConfirmationsAndTheLimitAreTheSameInAnyOrder(t *testing.T) {
 	w := newProtect(t)
 	c := w.c
 	evs := [][]byte{pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60))}
-	evs = append(evs, chainOf(t, w.wallWorld, w.x, 30, 100, t0+1000, 60000)...)
-	for k := 0; k < 4; k++ {
-		ts := t0 + 1000 + int64(k)*8*60000
-		evs = append(evs, pixEvent(t, w.y, c, uint64(k+1), uint64(200+2*k), ts+30000, pixSet(uint32(k), 14, 3)),
-			pixEvent(t, w.z, c, uint64(k+1), uint64(201+2*k), ts+31000, pixSet(uint32(k), 13, 4)))
-	}
-	evs = append(evs, pixEvent(t, w.m, c, 1, 300, t0+2000, pixClear(w.y)))
+	rec := pixelsOf(w.x, 30, t0+1000, 60000)
+	rec = append(rec, witnessesBetween(w.y, w.z, t0+30000, t0+1000+32*60000, 8*60000)...)
+	rec = append(rec, at{w.m, t0 + 20*60000, pixClear(w.y)}) // a moderator takes back y's pixels half way
+	evs = append(evs, lay(t, c, 100, rec)...)
 	ref := w.reader(t)
 	ref.ImportHistory(c, evs)
 	want := viewOf(ref, c)
@@ -307,11 +326,14 @@ func TestAnHonestClientStopsAtTheLimitAndTellsHowMany(t *testing.T) {
 		t.Fatal(err)
 	}
 	ingest(t, w.lx, c, cfg)
+	var mine [][]byte
 	for i := 0; i < MaxPixelUnconfirmed; i++ {
 		*w.clk += 11000
-		if _, _, err := w.lx.AppendPixel(c, i%16, i/16, 1+i%15); err != nil {
+		raw, _, err := w.lx.AppendPixel(c, i%16, i/16, 1+i%15)
+		if err != nil {
 			t.Fatalf("pixel %d: %v", i, err)
 		}
+		mine = append(mine, raw)
 	}
 	if got := w.lx.PixelUnconfirmed(c, w.x.id); got != MaxPixelUnconfirmed {
 		t.Fatalf("unconfirmed %d", got)
@@ -320,7 +342,10 @@ func TestAnHonestClientStopsAtTheLimitAndTellsHowMany(t *testing.T) {
 	if _, _, err := w.lx.AppendPixel(c, 3, 3, 3); err != ErrPixelUnconfirmed {
 		t.Fatalf("the 17th: %v", err)
 	}
-	// a moderator who takes the pixels back also frees the author
+	// a moderator who takes the pixels back (the ones the moderator has seen) also frees the author
+	for _, raw := range mine {
+		ingest(t, w.lf, c, raw)
+	}
 	cl, _, err := w.lf.AppendPixelClear(c, w.x.pub)
 	if err != nil {
 		t.Fatalf("the owner takes the pixels back: %v", err)
@@ -334,4 +359,65 @@ func TestAnHonestClientStopsAtTheLimitAndTellsHowMany(t *testing.T) {
 	}
 	_ = types.PeerID{}
 	_ = time.Now
+}
+
+func TestTheLimitIsSixteenAndTheWindowIsAnHour(t *testing.T) {
+	if MaxPixelUnconfirmed != 16 {
+		t.Fatalf("the limit of unconfirmed pixels is %d, the spec says 16", MaxPixelUnconfirmed)
+	}
+	if pixelConfirmMinMs != 60*60*1000 {
+		t.Fatalf("the window is %d ms, the spec says an hour", pixelConfirmMinMs)
+	}
+	w := newProtect(t)
+	c := w.c
+	for _, tc := range []struct {
+		name string
+		gap  int64
+		want int
+	}{{"59 minutes", 59 * 60000, 0}, {"exactly an hour", 60 * 60000, 0}, {"61 minutes", 61 * 60000, 1}} {
+		r := w.reader(t)
+		// settings are older than the pixel by more than the window, so only y and z can confirm
+		take(r, c, pixEvent(t, w.f, c, 2, 10, t0-10*3600*1000, pixCfg(true, 16, 16, 60)),
+			pixEvent(t, w.x, c, 1, 20, t0, pixSet(1, 1, 5)),
+			pixEvent(t, w.y, c, 1, 30, t0+tc.gap, pixSet(2, 2, 6)),
+			pixEvent(t, w.z, c, 1, 31, t0+tc.gap, pixSet(3, 3, 7)))
+		got := unconfirmedOf(r, c, w.x)
+		// a record at exactly the end of the window still confirms; one a minute past it does not
+		want := 0
+		if tc.gap > 60*60000 {
+			want = 1
+		}
+		if got != want {
+			t.Errorf("%s: unconfirmed %d, want %d", tc.name, got, want)
+		}
+	}
+}
+
+// a pixel refused by the limit does not move the author's clock: the next one is judged by the last that counted
+func TestARefusedUnconfirmedPixelDoesNotMoveTheClock(t *testing.T) {
+	w := newProtect(t)
+	c := w.c
+	r := w.reader(t)
+	take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
+	var evs [][]byte
+	for i := 0; i < MaxPixelUnconfirmed; i++ { // sixteen, a minute apart, nobody near them
+		evs = append(evs, pixEvent(t, w.x, c, uint64(i+1), uint64(100+i), t0+1000+int64(i)*60000, pixSet(uint32(i), 0, 1)))
+	}
+	// the later ones come two hours after, so none of the witnesses is near the first sixteen (the window is an hour)
+	last := t0 + 1000 + int64(MaxPixelUnconfirmed-1)*60000 + 2*3600*1000
+	// seq 17: no witness after it in the log; seq 18: placed earlier in the log, with two witnesses after it
+	evs = append(evs, pixEvent(t, w.x, c, 17, 900, last+95000, pixSet(0, 1, 2)))
+	evs = append(evs, pixEvent(t, w.x, c, 18, 500, last+100000, pixSet(1, 1, 3)))
+	evs = append(evs, pixEvent(t, w.y, c, 1, 600, last+101000, pixSet(5, 5, 4)), pixEvent(t, w.z, c, 1, 601, last+102000, pixSet(6, 6, 5)))
+	r.ImportHistory(c, evs)
+	fr, _ := r.PixelFrames(c, 0, 100)
+	var got18 bool
+	for _, f := range fr {
+		if f.X == 1 && f.Y == 1 && f.Color == 3 {
+			got18 = true
+		}
+	}
+	if !got18 {
+		t.Fatalf("the confirmed pixel (seq 18) 100 s after the last counted one was refused: the refused seq 17 moved the clock")
+	}
 }
