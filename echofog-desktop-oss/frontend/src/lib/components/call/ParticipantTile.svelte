@@ -2,6 +2,7 @@
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { callState } from '../../services/call.service.js';
     import { callBus } from '../../callevents.js';
+    import { tileHitMode } from '../../overlay.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
     import { backdropOf } from '../../stores/backdrops.js';
@@ -34,7 +35,7 @@
     $: isCoordinator = peer === $callState.coordinator;
     // the avatar reacts to a projectile that lands on it; the throw layer draws the flight
     let hit = false;
-    $: stillHit = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
+    $: stillHit = tileHitMode(reducedMotionPreferred(), $reduceMotionPref) === 'ring';
     let hitTimer;
     const offThrow = callBus.on('throw', (e) => {
         if (e.target !== peer) return;

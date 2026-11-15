@@ -4,12 +4,13 @@
     // draws what arrived (and what this screen threw itself).
     import { onDestroy } from 'svelte';
     import { callBus, boundedPush } from '../../callevents.js';
+    import { throwPose, throwMotion } from '../../overlay.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
 
     const EMOJI = { tomato: '🍅', heart: '❣️', confetti: '🎉', slipper: '🥿' };
     let root;
     // the system's reduce-motion and the user's own switch (.still, as in the chat): a still throw, not none
-    $: still = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
+    $: still = throwMotion(reducedMotionPreferred(), $reduceMotionPref) === 'still';
     const THROW_MS = 1300;
     const MAX_AT_ONCE = 8;
     let throws = [];
@@ -34,12 +35,8 @@
         const box = root?.getBoundingClientRect();
         if (!box) return '';
         const tile = root.querySelector(`[data-peer="${esc(t.target)}"]`);
-        const r = tile?.getBoundingClientRect();
-        const x0 = Math.round(box.width * 0.06);
-        const y0 = Math.round(box.height * 0.9);
-        const x1 = r ? Math.round(r.left - box.left + r.width / 2) : Math.round(box.width / 2);
-        const y1 = r ? Math.round(r.top - box.top + r.height / 2) : Math.round(box.height / 2);
-        return `--x0:${x0}px;--y0:${y0}px;--x1:${x1}px;--y1:${y1}px;`;
+        const p = throwPose(box, tile?.getBoundingClientRect() || null);
+        return `--x0:${p.x0}px;--y0:${p.y0}px;--x1:${p.x1}px;--y1:${p.y1}px;`;
     }
 </script>
 

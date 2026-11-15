@@ -23,6 +23,8 @@ const (
 	scrawlPressure    = 128
 	scrawlMaxWidth    = 3
 	danmakuMaxRunes   = 60
+	maxCombining      = 2      // combining marks in a row on one letter
+	zeroWidthJoiner   = 0x200D // the joiner of an emoji sequence
 	callEventMaxBytes = 512
 )
 
@@ -137,10 +139,31 @@ func danmakuText(s string) (string, bool) {
 	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > danmakuMaxRunes {
 		return "", false
 	}
+	marks, visible := 0, false
 	for _, r := range s {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' || r >= '‪' && r <= '‮' || r >= '⁦' && r <= '⁩' {
+		// one line of plain text: no control character, no line or paragraph separator, no bidirectional override
+		if unicode.IsControl(r) || r == 0x2028 || r == 0x2029 || r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069 {
 			return "", false
 		}
+		// invisible formatting characters (zero width, direction marks, joiners, soft hyphen, byte order mark) hide
+		// text or make a comment that shows nothing; the one joiner an emoji sequence needs is the exception
+		if unicode.Is(unicode.Cf, r) && r != zeroWidthJoiner {
+			return "", false
+		}
+		if unicode.In(r, unicode.Mn, unicode.Me) {
+			marks++
+			if marks > maxCombining {
+				return "", false // a letter that grows out of its track
+			}
+			continue
+		}
+		marks = 0
+		if r != zeroWidthJoiner && !unicode.IsSpace(r) {
+			visible = true
+		}
+	}
+	if !visible {
+		return "", false // marks and joiners only
 	}
 	return s, true
 }

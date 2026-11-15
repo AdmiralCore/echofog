@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -327,4 +328,165 @@ func TestAModifiedClientSendingTenTimesTheCommentRateDrawsAtMostTheRate(t *testi
 	if err := alice.app.SendRoomDanmaku(ctx, id, "room", c.CallID, "again", ""); err != nil {
 		t.Fatalf("after the pause: %v", err)
 	}
+}
+
+// ---- the tails of the acceptance of MSG-FUN-4 and MSG-DANMAKU-1 -----------------------------------------------
+
+// T1: the real chain. A call event is consumed by OnIncoming (the entry of every incoming message of the app):
+// when OnGroupCall let one fall through, it would reach the log of a chat. The test asks the chain itself
+// and checks that nothing was written.
+func TestEveryCallEventIsConsumedByTheIncomingChainAndLeavesTheLogAlone(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c := roomWithCall(t, w, ns, id)
+	counts := func() map[string]int {
+		out := map[string]int{"group": len(bob.eng.Log().Export(convlog.Group(id), 1<<30))}
+		for _, o := range ns {
+			if o != bob {
+				out["dm:"+o.nodeHex()[:8]] = len(bob.eng.Log().Export(bob.eng.DM(o.pub), 1<<30))
+			}
+		}
+		return out
+	}
+	before := counts()
+	wires := map[string]string{
+		"throw":         throwWire(id, c.CallID, peerOf(bob), "tomato"),
+		"scrawl":        scrawlWire(id, c.CallID, 2, segPoints(6)),
+		"scrawl bad":    scrawlWire(id, c.CallID, 9, segPoints(6)),
+		"danmaku":       danmakuWire(id, c.CallID, "привет", "joy"),
+		"danmaku bad":   danmakuWire(id, c.CallID, `a​b`, ""),
+		"rcfg":          `{"v":1,"k":"rcfg","g":"` + id + `","r":"room","c":"` + c.CallID + `","s":{"scrawl":false}}`,
+		"tcfg":          `{"v":1,"k":"tcfg","g":"` + id + `","r":"room","c":"` + c.CallID + `","x":true}`,
+		"unknown kind":  `{"v":1,"k":"doodle9","g":"` + id + `","r":"room","c":"` + c.CallID + `","e":{"x":1}}`,
+		"not json":      `{{{`,
+		"wrong version": `{"v":2,"k":"scrawl","g":"` + id + `","r":"room","c":"` + c.CallID + `"}`,
+		"too big":       `{"v":1,"k":"danmaku","g":"` + id + `","r":"room","c":"` + c.CallID + `","e":{"text":"` + strings.Repeat("a", 3000) + `"}}`,
+		"unknown room":  `{"v":1,"k":"throw","g":"` + id + `","r":"nope","c":"` + c.CallID + `"}`,
+		"unknown group": `{"v":1,"k":"throw","g":"nope","r":"room","c":"` + c.CallID + `"}`,
+	}
+	for name, wire := range wires {
+		w.clk.off.Add(int64(3 * time.Second))
+		pm := &chatpb.PersonalMessageProto{Metadata: "fogcall2:" + wire}
+		if !bob.app.OnIncoming(ctx, alice.node, pm) {
+			t.Fatalf("%s: a call event fell through the incoming chain (it would reach a chat)", name)
+		}
+	}
+	w.drain()
+	after := counts()
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("the log %s changed: %d -> %d", k, v, after[k])
+		}
+	}
+}
+
+// T2: the colour is the sender's, by the receiver's rule, and two people have their own: a receiver that gave
+// everybody one colour would fail here.
+func TestTwoSendersAreDrawnInTheirOwnColours(t *testing.T) {
+	w, ns, id := team(t, 5)
+	c := roomWithCall(t, w, ns, id)
+	recv := ns[0]
+	ev, stop := callEvents(recv)
+	defer stop()
+	colours := map[int]bool{}
+	for _, s := range ns[1:] {
+		w.clk.off.Add(int64(2 * time.Second))
+		sendCallWire(t, w, s, recv, scrawlWire(id, c.CallID, 2, segPoints(4)))
+		w.drain()
+		colours[app.ScrawlColor(s.nodeHex())] = true
+	}
+	got := ev.of("callscrawl")
+	if len(got) != 4 {
+		t.Fatalf("%d segments, want 4", len(got))
+	}
+	seen := map[int]bool{}
+	for _, e := range got {
+		if e.Scrawl.Color != app.ScrawlColor(e.From) {
+			t.Fatalf("a segment of %s has colour %d, the rule gives %d", e.From[:8], e.Scrawl.Color, app.ScrawlColor(e.From))
+		}
+		seen[e.Scrawl.Color] = true
+	}
+	if len(colours) < 2 {
+		t.Skip("four random node IDs gave one colour (a one in ten thousand chance): nothing to tell apart")
+	}
+	if len(seen) != len(colours) {
+		t.Fatalf("the screen got %d colours for %d people: %+v", len(seen), len(colours), seen)
+	}
+}
+
+// T3: a scrawl has no pressure: the spec says it MUST be 128, and a segment with another value is dropped.
+func TestAScrawlSegmentWithAPressureOtherThan128IsDropped(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	c := roomWithCall(t, w, ns, id)
+	evB, stop := callEvents(bob)
+	defer stop()
+	for _, pressure := range []int{0, 100, 127, 129, 255} {
+		enc := chatpb.EncodeDoodlePoints([]chatpb.DoodlePoint{{T: 0, X: 10, Y: 10, Pressure: pressure}, {T: 40, X: 20, Y: 20, Pressure: pressure}})
+		sendCallWire(t, w, alice, bob, `{"v":1,"k":"scrawl","g":"`+id+`","r":"room","c":"`+c.CallID+`","e":{"w":2,"p":"`+enc+`"}}`)
+		w.clk.off.Add(int64(2 * time.Second))
+		w.drain()
+		if got := len(evB.of("callscrawl")); got != 0 {
+			t.Fatalf("pressure %d was drawn", pressure)
+		}
+	}
+	sendCallWire(t, w, alice, bob, scrawlWire(id, c.CallID, 2, segPoints(3)))
+	w.drain()
+	if got := len(evB.of("callscrawl")); got != 1 {
+		t.Fatalf("pressure 128 was not drawn: %d", got)
+	}
+}
+
+// T5: a comment shows something: no invisible formatting characters, no run of combining marks that grows a
+// letter out of its track, no text that is only marks.
+func TestARunningCommentShowsSomethingVisibleAndSmall(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	c := roomWithCall(t, w, ns, id)
+	evB, stop := callEvents(bob)
+	defer stop()
+	u := func(rs ...rune) string { return string(rs) } // the characters by number: they are invisible in a source file
+	bad := map[string]string{
+		"zero width space":        "a" + u(0x200b) + "b",
+		"zero width joiner alone": u(0x200d),
+		"left-to-right mark":      "a" + u(0x200e) + "b",
+		"word joiner":             "a" + u(0x2060) + "b",
+		"soft hyphen":             "a" + u(0x00ad) + "b",
+		"byte order mark":         "a" + u(0xfeff) + "b",
+		"arabic letter mark":      "a" + u(0x061c) + "b",
+		"only marks":              u(0x301, 0x301, 0x301),
+		"zalgo":                   "a" + u(0x300, 0x301, 0x302, 0x303, 0x304, 0x305),
+		"nothing visible":         u(0x200b, 0x200b, 0x200b),
+	}
+	for name, text := range bad {
+		sendCallWire(t, w, alice, bob, `{"v":1,"k":"danmaku","g":"`+id+`","r":"room","c":"`+c.CallID+`","e":{"text":`+jsonString(text)+`}}`)
+		w.clk.off.Add(int64(2 * time.Second))
+		w.drain()
+		if got := len(evB.of("calldanmaku")); got != 0 {
+			t.Fatalf("%s: drawn", name)
+		}
+	}
+	good := map[string]string{
+		"plain":                       "привет",
+		"й written as two characters": "и" + u(0x306),
+		"emoji with a joiner":         u(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+		"emoji with a selector":       u(0x2764, 0xfe0f),
+		"two marks on a letter":       "a" + u(0x301, 0x302),
+	}
+	n := 0
+	for name, text := range good {
+		sendCallWire(t, w, alice, bob, `{"v":1,"k":"danmaku","g":"`+id+`","r":"room","c":"`+c.CallID+`","e":{"text":`+jsonString(text)+`}}`)
+		w.clk.off.Add(int64(2 * time.Second))
+		w.drain()
+		n++
+		if got := len(evB.of("calldanmaku")); got != n {
+			t.Fatalf("%s: not drawn (%d of %d)", name, got, n)
+		}
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

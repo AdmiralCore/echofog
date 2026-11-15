@@ -8,6 +8,9 @@ export const FRAME_GRID = 4095;
 /** The community palette of doodles.md §2, by index. */
 export const PALETTE = ['#1b1b1f', '#ffffff', '#e5484d', '#f5a524', '#f2d14e', '#ec4899', '#2f6fed', '#8b5cf6', '#0ea5a4', '#65a30d', '#a16207', '#6b7280'];
 
+/** The player's HUD at the top of a stream (title, LIVE, buttons) is about this tall: the tracks start below it. */
+export const HUD_TOP = 44;
+
 /** What a screen draws at once: segments of scrawls (all senders), and running comments. */
 export const SCRAWL_MAX = 400;
 export const DANMAKU_MAX = 12;
@@ -78,12 +81,14 @@ export function crossingSeconds(length) {
  * and a start, or null when no track is free: a comment never overlaps another, and one that finds no
  * room is dropped, not queued (call-danmaku.md §3).
  */
-export function createLanes(frameW, frameH, laneH = 28) {
-  const count = Math.max(1, Math.floor((frameH * 0.8) / laneH));
+export function createLanes(frameW, frameH, laneH = 28, { top = 0 } = {}) {
+  const count = Math.max(1, Math.floor((frameH * 0.8 - top) / laneH));
   const last = new Array(count).fill(null);
   return {
     count,
     laneH,
+    /** where track `lane` starts, from the top of the frame (below the player's HUD when `top` is set) */
+    top: (lane) => top + lane * laneH,
     place({ width, length, now }) {
       const duration = crossingSeconds(length);
       const speed = (frameW + width) / duration;
@@ -98,7 +103,7 @@ export function createLanes(frameW, frameH, laneH = 28) {
           }
         }
         last[lane] = { start: now, width, speed };
-        return { lane, speed, startMs: now, duration };
+        return { lane, speed, startMs: now, duration, y: top + lane * laneH };
       }
       return null;
     },
@@ -129,7 +134,7 @@ const BAD_CHARS = new RegExp('[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u20
 export function validComment(text) {
   if (typeof text !== 'string') return null;
   const t = text.trim();
-  if (!t || Array.from(t).length > 60 || BAD_CHARS.test(t)) return null;
+  if (!t || Array.from(t).length > 60 || BAD_CHARS.test(t) || !showsSomething(t)) return null;
   return t;
 }
 
@@ -141,4 +146,48 @@ export function stillComments(list, now) {
 /** A still view: the system asks for reduced motion, or the user turned motion off in the app. */
 export function overlayStill(systemReduced, userReduced) {
   return !!(systemReduced || userReduced);
+}
+
+const ZWJ = String.fromCodePoint(0x200d);
+const MAX_MARKS = 2;
+
+/** How a throw is shown (MSG-FUN-7, call-events.md §9): it flies, or under reduced motion it is a still picture. */
+export function throwMotion(systemReduced, userReduced) {
+  return overlayStill(systemReduced, userReduced) ? 'still' : 'fly';
+}
+
+/** How a hit avatar shows it: it shakes, or under reduced motion a ring says where it landed. */
+export function tileHitMode(systemReduced, userReduced) {
+  return overlayStill(systemReduced, userReduced) ? 'ring' : 'shake';
+}
+
+/** Where a projectile starts and ends in a box: the bottom left to the tile (the centre of the box without one). */
+export function throwPose(box, tile) {
+  return {
+    x0: Math.round(box.width * 0.06),
+    y0: Math.round(box.height * 0.9),
+    x1: tile ? Math.round(tile.left - box.left + tile.width / 2) : Math.round(box.width / 2),
+    y1: tile ? Math.round(tile.top - box.top + tile.height / 2) : Math.round(box.height / 2),
+  };
+}
+
+/** What the overlay does under reduced motion: scrawls whole at once, comments as still lines. */
+export function overlayModes(still) {
+  return still ? { scrawl: 'whole', comments: 'lines' } : { scrawl: 'timed', comments: 'run' };
+}
+
+// a comment shows something: no invisible formatting (the emoji joiner excepted), no tower of marks, not marks only
+function showsSomething(t) {
+  let marks = 0;
+  let visible = false;
+  for (const c of Array.from(t)) {
+    if (/\p{Cf}/u.test(c) && c !== ZWJ) return false;
+    if (/\p{Mn}|\p{Me}/u.test(c)) {
+      if (++marks > MAX_MARKS) return false;
+      continue;
+    }
+    marks = 0;
+    if (c !== ZWJ && !/\s/u.test(c)) visible = true;
+  }
+  return visible;
 }

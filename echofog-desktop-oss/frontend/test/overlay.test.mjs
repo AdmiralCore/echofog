@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   FRAME_GRID, PALETTE, frameRect, pointToFrame, frameToPoint, personColor, colorCss, segmentAlpha, visiblePoints,
   SCRAWL_MAX, DANMAKU_MAX, crossingSeconds, createLanes, toneStyle, validComment, stillComments, overlayStill,
+  throwPose, throwMotion, tileHitMode, overlayModes, HUD_TOP,
 } from '../src/lib/overlay.js';
 import { TONES } from '../src/lib/tones.js';
 import call from '../src/lib/i18n/ns/call.js';
@@ -188,4 +189,54 @@ test('the keys of the overlay exist in both languages in a neutral form', () => 
   for (const lang of ['en', 'ru']) for (const k of keys) assert.ok(call[lang][k], `${lang}: ${k}`);
   // neutral Russian: no past-tense verbs with a gender ending in these short texts
   for (const k of keys) assert.doesNotMatch(call.ru[k], /(?:^|\s)(?:Вы|Ты)\s+\p{L}+(?:ал|ла|ил|ила)(?:\s|$)/u, k);
+});
+
+// ---- the tails of the acceptance (MSG-FUN-4 T4, T5, T6) ----------------------------------------------------------
+
+const ch = (...cps) => String.fromCodePoint(...cps); // the characters by number: they are invisible in a source file
+
+test('T5: a comment shows something visible: no invisible formatting, no marks that tower, no text of marks only', () => {
+  for (const bad of [
+    'a' + ch(0x200b) + 'b', ch(0x200d), 'a' + ch(0x200e) + 'b', 'a' + ch(0x2060) + 'b', 'a' + ch(0xad) + 'b', 'a' + ch(0xfeff) + 'b',
+    'a' + ch(0x61c) + 'b', ch(0x301, 0x301, 0x301), 'a' + ch(0x300, 0x301, 0x302, 0x303, 0x304, 0x305), ch(0x200b, 0x200b, 0x200b),
+  ]) assert.equal(validComment(bad), null, JSON.stringify(bad));
+  for (const good of ['привет', 'и' + ch(0x306), ch(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467), ch(0x2764, 0xfe0f), 'a' + ch(0x301, 0x302)]) {
+    assert.equal(validComment(good), good, JSON.stringify(good));
+  }
+});
+
+test('T6: the tracks start below the player HUD, so a comment never runs over its title, LIVE and buttons', () => {
+  assert.ok(HUD_TOP >= 40, 'the HUD is about 40 px tall');
+  const lanes = createLanes(1280, 720, 28, { top: HUD_TOP });
+  assert.equal(lanes.top(0), HUD_TOP);
+  assert.equal(lanes.count, Math.floor((720 * 0.8 - HUD_TOP) / 28));
+  for (let i = 0; i < lanes.count; i++) {
+    assert.ok(lanes.top(i) >= HUD_TOP, 'lane ' + i);
+    assert.ok(lanes.top(i) + 28 <= 720 * 0.8 + 1e-9, 'inside the top four-fifths, lane ' + i);
+  }
+  const p = lanes.place({ width: 100, length: 5, now: 0 });
+  assert.equal(p.y, lanes.top(p.lane));
+  assert.ok(p.y >= HUD_TOP);
+  // a frame too small for any track under the HUD still has one (the picture is never without comments)
+  assert.equal(createLanes(300, 100, 28, { top: HUD_TOP }).count, 1);
+  // the default is what the first version did
+  assert.equal(createLanes(1280, 720, 28).top(0), 0);
+});
+
+test('T4: a throw under reduced motion is a still picture on the avatar it was thrown at; otherwise it flies', () => {
+  assert.equal(throwMotion(false, false), 'fly');
+  assert.equal(throwMotion(true, false), 'still', 'the system asks for reduced motion');
+  assert.equal(throwMotion(false, true), 'still', 'the user turned motion off in the app (.still)');
+  const box = { left: 100, top: 50, width: 1000, height: 600 };
+  const tile = { left: 700, top: 250, width: 200, height: 120 };
+  assert.deepEqual(throwPose(box, tile), { x0: 60, y0: 540, x1: 700, y1: 260 });
+  assert.deepEqual(throwPose(box, null), { x0: 60, y0: 540, x1: 500, y1: 300 }, 'a target with no tile on this screen lands in the centre');
+  assert.equal(tileHitMode(false, false), 'shake');
+  assert.equal(tileHitMode(true, false), 'ring');
+  assert.equal(tileHitMode(false, true), 'ring');
+});
+
+test('T4: under reduced motion the overlay draws scrawls whole and shows comments as lines, otherwise by time and running', () => {
+  assert.deepEqual(overlayModes(false), { scrawl: 'timed', comments: 'run' });
+  assert.deepEqual(overlayModes(true), { scrawl: 'whole', comments: 'lines' });
 });

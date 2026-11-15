@@ -8,7 +8,7 @@
     import { callBus, boundedPush } from '../../callevents.js';
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
-        stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX,
+        stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
     } from '../../overlay.js';
     import { TONES } from '../../tones.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
@@ -94,7 +94,7 @@
 
     // ---- running comments: tracks of the frame, one animation each, never two on top of each other ----
     let lanes = createLanes(1, 1);
-    $: lanes = createLanes(rect.w || 1, rect.h || 1, 28);
+    $: lanes = createLanes(rect.w || 1, rect.h || 1, 28, { top: HUD_TOP }); // below the player's HUD
     let active = 0;
     let stillList = [];
     let stillShown = [];
@@ -118,7 +118,7 @@
         const placed = lanes.place({ width, length: Array.from(e.text).length, now: performance.now() });
         if (!placed) { el.remove(); return; } // no free track: dropped on this screen, not queued
         active++;
-        el.style.top = placed.lane * lanes.laneH + 'px';
+        el.style.top = placed.y + 'px';
         el.style.visibility = 'visible';
         const run = el.animate([{ transform: `translateX(${rect.w}px)` }, { transform: `translateX(${-width}px)` }], { duration: placed.duration * 1000, easing: 'linear', fill: 'forwards' });
         run.onfinish = () => { el.remove(); active--; };
