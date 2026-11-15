@@ -298,9 +298,9 @@ func genDoor() any {
 	add("another-room", "the same group's other room",
 		with(func(t *doorTicket) { t.room = "voice-2" }).sign(host), base, "other call")
 	add("no-log-starter-opens", "the coordinator holds no copy of the group log: the starter's ticket is taken",
-		good.sign(host), clone(base, func(c *doorContext) { c.noLog = true; c.members = nil; c.admins = nil }), "")
+		good.sign(host), clone(base, func(c *doorContext) { c.noLog = true }), "")
 	add("no-log-moderator-refused", "the coordinator holds no copy of the group log: a moderator's ticket is refused",
-		with(func(t *doorTicket) { t.openerAkey = admin.akey() }).sign(admin), clone(base, func(c *doorContext) { c.noLog = true; c.members = nil; c.admins = nil }), "signer")
+		with(func(t *doorTicket) { t.openerAkey = admin.akey() }).sign(admin), clone(base, func(c *doorContext) { c.noLog = true }), "signer")
 	add("signer-is-no-one", "a valid signature of somebody who is neither the starter nor a moderator",
 		with(func(t *doorTicket) { t.openerAkey = outsider.akey() }).sign(outsider), base, "signer")
 	add("self-signed-by-the-knocker", "the knocker signs its own ticket",

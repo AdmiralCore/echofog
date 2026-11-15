@@ -497,8 +497,15 @@
         "join_peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
         "join_node": "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
         "host_node": "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
-        "moderator_nodes": [],
-        "member_nodes": [],
+        "moderator_nodes": [
+          "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4"
+        ],
+        "member_nodes": [
+          "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
+          "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4",
+          "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
+          "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
+        ],
         "has_group_log": false,
         "outstanding_challenges": [
           {
@@ -522,8 +529,15 @@
         "join_peer": "4bfed1714528c5fc9c3163d67d6caa40c327ad7d7b7ba0959f2bdf86a8712833",
         "join_node": "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
         "host_node": "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
-        "moderator_nodes": [],
-        "member_nodes": [],
+        "moderator_nodes": [
+          "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4"
+        ],
+        "member_nodes": [
+          "00c9b60a0a92d5df1f5e91e35bf83cb5dfc0c4eb46d93bc30688166228fe5001",
+          "008f308b34536560ca292413505f32e844feec8958e8b36d032c355f5115cab4",
+          "af6f4b6b5d19b268bffe39f9c7432f68c29f663bbbf530f3038dd41f0603b416",
+          "88ccfecbfd6a6f92732c44a412eb3f6a2347819060fc8fe364bc0bb64d65c239"
+        ],
         "has_group_log": false,
         "outstanding_challenges": [
           {

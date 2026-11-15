@@ -826,30 +826,14 @@ members are ignored and unknown kinds dropped. `g`, `r`, `c` are as in the call 
 | `knockcancel` | knocker → the openers only | none: the knocker takes its knock back |
 | `admit` | opener → knocker only | `tk` the ticket (base64url without padding, at most 540 characters) |
 
-**Registry entries (what call-events.md must hold).** The door's members and kinds are **not** in the
-registry of [call-events.md](call-events.md) as it stands on `v2-call-events-1` (`0d90c44a`), and they are not
-"lifecycle kinds" in the sense of its §2 (that list is `call`, `alive`, `end`, `leave`). They are entered as
-follows, in the same branch that merges the registry; until then a reader built strictly on the registry
-would drop `knock`, `knockcancel` and `admit`, and the door does not work. Taken there and never used by the
-door: `v k g r c o d f t p x s e`, the kinds `rcfg`, `tcfg`. The members `n`, `w` of MSG-KNOCK-1 are not
-entered.
-
-1. **§1, members:** `dv sl kp ch tk` as in the table below. **Keys differ by more than case:** Go's
-   `encoding/json` reads object keys case-insensitively, so a decoder into a struct would take `Tk` for `tk`;
-   the registry holds no two members that differ only by case, and a door message with a key that is not
-   exactly as written is dropped.
-2. **§2, door kinds:** `knock`, `knockcancel`, `admit`, each with: *name*; *decoder* (the members of this
-   section, none else; unknown ones ignored); *size limit* (1024 bytes whole `metadata`, `admit` is the
-   largest, 759 bytes at the longest names); *rate limit* (`knock`: §9.4.7; `knockcancel`: no state is
-   created by one that matches no waiting knock; `admit`: one per knock); *who may send* (`knock` and
-   `knockcancel`: a member of the group that may speak in the room, **who has not announced itself in the
-   call**: the rule of call-events.md §3.1 item 6, "the sender MUST have announced itself in the call", does
-   **not** apply to them, §9.4.7 does; `admit`: the starter or a moderator, to one account, never to the
-   group); *switch* (none: a door is not a room switch; the names `door` and `knock` are **reserved** and
-   never a name in `s`); *journal* (**not** written to the conversation log, memory only, §9.4.11).
-3. **§5:** a note that "Manage only" for switches does not override "the door does not change" (§9.4.1 rule 4).
-
-Test: `TestDoorKindsAreInTheRegistry` (the registry holds them and a reader built on it accepts them).
+**Registry entries.** The members and kinds of the door are entered in [call-events.md](call-events.md):
+the members `dv sl kp ch tk` and the exact-key rule in its §1, the kinds `knock`, `knockcancel`, `admit`
+(**door kinds**, neither lifecycle kinds nor registry types) with decoder, size, rate, who, switch, journal
+and screen event in its §2.1, the reserved names `door` and `knock` in its §5, and the never-in-the-log test
+in its §7. Taken there and never used by the door: `v k g r c o d f t p x s e`, the kinds `rcfg`, `tcfg`;
+the members `n`, `w` of MSG-KNOCK-1 are not entered. For a call with a door the set of "members in the
+call" of call-events.md §2 is **presence for display only** and is never the set of people who are inside
+(§9.4.1). Test: `TestDoorKindsAreInTheRegistry`, `TestDoorKindsNeverReachTheLog`.
 
 | Member | Type | Used by | Limit |
 |---|---|---|---|
@@ -872,18 +856,30 @@ above the limit is dropped before it is parsed, and the knocker's wait ends by t
   does not change" (§9.4.1 rule 4): nothing a moderator sends changes the door of a call that is going on.
 - `admit` is sent to the knocker alone (a direct chat/2 message); the group does not see the ticket.
 
-##### 9.4.4a Where `d` comes from
+##### 9.4.4a Where the coordinator is found
 
 `d`, the peer the knocker asks, is the one member that a lying announcement could point away from the
-coordinator. A reader takes `d` (and so the candidate to ask) only from (a) the **starter's** `call`
-announcement (the id proves the sender), or (b) the **signed manifest** of the call (§9.4.6; only a peer that holds it, that is, one that was seated), or (c) an
-`alive` whose own **device** is the same `d` it names (a member says only "I am here"). An `alive` that
-names another device as `d` is not used for the choice. The knocker asks **candidates round-robin, at most
-4, 3 s each**, in the order: the newest `alive` (by arrival) whose sender names **its own device** as `d` (a coordinator
-that is gone stops sending `alive`, so a live one is newest), then the `d` of the starter's `call`. A knocker
-that was never seated has no manifest, so a manifest is a source only for a member that is already in the
-call (a returning one). A member who names a wrong peer can only waste a knocker's 3 s (residual R9);
-it never gives a seat, because the seat is the coordinator's, not the announcer's.
+coordinator, and a coordinator that has just changed is announced only by the next `alive` (up to about 45
+s). So the knocker does not follow one claim; it asks a **set**:
+
+- **Candidates.** All **distinct devices that named themselves as `d` in their own `alive`** in the last
+  90 s, plus the `d` of the starter's `call` and the `d` of the newest signed manifest the knocker holds (a
+  returning member only). A device named by someone else's `alive` is not a candidate.
+- **Order and rounds.** The candidates that equal the starter's `d` or the manifest's `d` first, then the
+  others newest first. The knocker sends `door_ask` to **up to 4 candidates at once** (parallel, each with
+  its own origin-signed ask), waits 3 s, and goes on to the next 4, **at most 3 rounds (12 candidates)**,
+  and takes the **first valid `door_challenge`** (§9.4.5: it names the knocker's peer and the call, and its
+  signature verifies, below). A device that is not the coordinator is silent (§9.4.8), so only the real
+  coordinator answers; the others cost the knocker nothing but time.
+- **Verifiable answer.** The `door_challenge` carries the coordinator's **device public key `dk`** (33 bytes,
+  the `akey` of objects.md §1) with the signature of §9.4.5; the knocker checks `SHA-256(dk) = d` of the
+  peer it asked (`device_id = SHA-256(akey)`, objects.md §1) before it checks the signature, so no key but
+  the asked device's can answer.
+- **Why this is enough.** A flood of `alive` from one member, however fast, adds **one** candidate (its
+  device); it cannot push the real coordinator out of the set unless 12 or more devices of colluding
+  members name themselves (residual R9), and it never gives a seat, because the seat is the coordinator's
+  (the candidate who answers must also be the one the knocker's group log shows as seated-capable at the
+  opener). Test: `TestDoorFloodOfAliveCannotHideTheRealCoordinator`.
 
 #### 9.4.5 The challenge and the ticket
 
@@ -1003,7 +999,15 @@ coordinator's clock, whatever any other clock says.
   The **candidates** are the seats of the newest signed manifest that the surviving members hold (the
   coordinator's own table is gone with it), who announce door support (`door_v ≥ 1`) **and hold a copy of
   the group log**; the choice is deterministic: the candidate with the **highest manifest `seq` it holds**,
-  ties by the lowest peer ID, so the one chosen is the one that has seen the latest kick. When no candidate
+  ties by the lowest peer ID, so the one chosen is the one that has seen the latest kick. **The election signal carries what the choice needs:** each surviving candidate
+  announces, in the call layer's coordinator-election signal, the **`seq` of the newest signed manifest it
+  holds**, whether it **holds a copy of the group log**, and `door_v`. A chooser counts over the signals
+  received within **3 s** of the loss of the coordinator, ignores a sender that is not a seat of the newest
+  manifest *it* holds, ignores one without a log copy or without `door_v ≥ 1`, and picks the highest
+  announced `seq`, ties by the lowest peer ID. A candidate that learns of a higher `seq` than its own
+  yields; a candidate that is chosen sends its `alive` at once (below). Test:
+  `TestDoorElectionUsesTheAnnouncedSeqs` (two nodes with different views of who announced pick the same
+  coordinator once they have the same signals; a sender outside the seats is ignored). When no candidate
   is left the call ends (fail closed). The new coordinator **sends `alive` naming itself as `d` at once**
   (and a manifest), so that a knocker that was never seated finds it without waiting 45 s. A new coordinator adopts the seats,
   the removed journal and the grace entries of the newest signed manifest it holds (the grace seconds
