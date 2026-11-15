@@ -70,6 +70,7 @@ type Group interface {
 type Config struct {
 	CallID, Group, Room string
 	Starter             Node
+	Salt                [16]byte
 	Log                 Group
 	Now                 func() time.Time
 	Rand                io.Reader
@@ -244,7 +245,14 @@ type challenge struct {
 
 type seat struct {
 	node Node
-	sk   []byte
+	fp   [8]byte // SKFingerprint of the per-call media signing key
+}
+
+// SKFingerprint is the 8-byte fingerprint of a member's per-call signing key that a manifest carries.
+func SKFingerprint(sk []byte) (fp [8]byte) {
+	h := sha256.Sum256(sk)
+	copy(fp[:], h[:8])
+	return
 }
 
 type graced struct {
@@ -261,6 +269,7 @@ type Door struct {
 	chs  map[Peer]*challenge
 	seat map[Peer]*seat
 	gr   map[Peer]graced
+	gone map[Peer]time.Time // peers that left, were kicked or lost the group, for the manifest's removed journal
 
 	lastAsk  map[Peer]time.Time
 	lastJoin map[Peer]time.Time
@@ -272,7 +281,7 @@ type Door struct {
 
 // New makes the door of one call.
 func New(cfg Config) *Door {
-	d := &Door{cfg: cfg, now: cfg.Now, rnd: cfg.Rand, chs: map[Peer]*challenge{}, seat: map[Peer]*seat{}, gr: map[Peer]graced{},
+	d := &Door{cfg: cfg, now: cfg.Now, rnd: cfg.Rand, chs: map[Peer]*challenge{}, seat: map[Peer]*seat{}, gr: map[Peer]graced{}, gone: map[Peer]time.Time{},
 		lastAsk: map[Peer]time.Time{}, lastJoin: map[Peer]time.Time{}, refused: map[Peer][]time.Time{},
 		ignore: map[Peer]time.Time{}, seen: map[string]struct{}{}}
 	if d.now == nil {
@@ -416,15 +425,15 @@ func (d *Door) Join(peer Peer, node Node, ticket, sk []byte, msgID string) (ok b
 	}
 	// a seated peer: the same key is an idempotent join; another is refused and the seat stays
 	if s, in := d.seat[peer]; in {
-		if s.node == node && bytes.Equal(s.sk, sk) {
+		if s.node == node && s.fp == SKFingerprint(sk) {
 			return true, ""
 		}
 		return false, "key"
 	}
 	// a return after silence, inside the grace and with the same key: no ticket
-	if g, in := d.gr[peer]; in && now.Before(g.until) && g.node == node && bytes.Equal(g.sk, sk) && len(ticket) == 0 {
+	if g, in := d.gr[peer]; in && now.Before(g.until) && g.node == node && (g.fp == SKFingerprint(sk) || g.fp == [8]byte{}) && len(ticket) == 0 {
 		delete(d.gr, peer)
-		d.seat[peer] = &seat{node: node, sk: append([]byte(nil), sk...)}
+		d.seat[peer] = &seat{node: node, fp: SKFingerprint(sk)}
 		return true, ""
 	}
 	if t, seen := d.lastJoin[peer]; seen && now.Sub(t) < JoinEvery && !now.Before(t) {
@@ -440,8 +449,9 @@ func (d *Door) Join(peer Peer, node Node, ticket, sk []byte, msgID string) (ok b
 	if len(d.seat) >= maxSeats {
 		return d.refuse(peer, now, "full")
 	}
-	d.seat[peer] = &seat{node: node, sk: append([]byte(nil), sk...)}
+	d.seat[peer] = &seat{node: node, fp: SKFingerprint(sk)}
 	delete(d.gr, peer)
+	delete(d.gone, peer)
 	return true, ""
 }
 
@@ -524,9 +534,29 @@ func (d *Door) Seats() []Peer {
 func (d *Door) Leave(p Peer) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	_, was := d.seat[p]
+	_, wasGr := d.gr[p]
 	delete(d.seat, p)
 	delete(d.gr, p)
 	delete(d.chs, p)
+	if was || wasGr {
+		d.noteGone(p)
+	}
+}
+
+func (d *Door) noteGone(p Peer) {
+	if len(d.gone) >= maxManifestN {
+		var op Peer
+		var ot time.Time
+		first := true
+		for k, t := range d.gone {
+			if first || t.Before(ot) {
+				op, ot, first = k, t, false
+			}
+		}
+		delete(d.gone, op)
+	}
+	d.gone[p] = d.now()
 }
 
 // Silent says the peer stopped answering: its seat becomes a return grace of 60 s.
@@ -551,6 +581,7 @@ func (d *Door) NodeLeftGroup(n Node) []Peer {
 		if s.node == n {
 			out = append(out, p)
 			delete(d.seat, p)
+			d.noteGone(p)
 		}
 	}
 	for p, g := range d.gr {
@@ -751,6 +782,31 @@ func (m Manifest) Bytes() []byte {
 // Sign signs the manifest with the coordinator's device key.
 func (m Manifest) Sign(priv ed25519.PrivateKey) []byte {
 	return ed25519.Sign(priv, append([]byte(manifestDomain), m.Bytes()...))
+}
+
+// SignWith is Sign for a signer that holds its key elsewhere (the call layer's signer).
+func (m Manifest) SignWith(sign func([]byte) ([]byte, error)) []byte {
+	b := m.Bytes()
+	if b == nil || sign == nil {
+		return nil
+	}
+	sig, err := sign(append([]byte(manifestDomain), b...))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return nil
+	}
+	return sig
+}
+
+// Blob is what a signed manifest travels as: the bytes followed by the 64-byte signature.
+func Blob(b, sig []byte) []byte { return append(append([]byte(nil), b...), sig...) }
+
+// SplitBlob splits a blob into the manifest bytes and the signature.
+func SplitBlob(blob []byte) (b, sig []byte, ok bool) {
+	if len(blob) <= ed25519.SignatureSize {
+		return nil, nil, false
+	}
+	n := len(blob) - ed25519.SignatureSize
+	return blob[:n], blob[n:], true
 }
 
 // VerifyManifest checks a signature over the manifest bytes.
@@ -1074,4 +1130,87 @@ func (k *Knocks) stateSize() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return len(k.wait) + len(k.last)
+}
+
+// RemovedKeep is how long a peer that left or was kicked stays in the manifest's removed journal.
+const RemovedKeep = 120 * time.Second
+
+// Snapshot is the door's part of the coordinator's manifest: the seats with the fingerprint of each one's
+// key, the journal of peers that left or were kicked in the last 120 s (with the seconds since), and the
+// return graces (with the seconds left). seq and epoch are the coordinator's.
+func (d *Door) Snapshot(seq, epoch uint64) Manifest {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	d.pruneGrace(now)
+	m := Manifest{CallID: d.cfg.CallID, Starter: d.cfg.Starter, Salt: d.cfg.Salt, Seq: seq, Epoch: epoch}
+	for p, s := range d.seat {
+		m.Seats = append(m.Seats, Entry{Peer: p, Extra: append([]byte(nil), s.fp[:]...)})
+	}
+	for p, t := range d.gone {
+		age := now.Sub(t)
+		if age > RemovedKeep {
+			delete(d.gone, p)
+			continue
+		}
+		m.Removed = append(m.Removed, Entry{Peer: p, Extra: []byte{byte(int(age.Seconds()) >> 8), byte(int(age.Seconds()))}})
+	}
+	for p, g := range d.gr {
+		left := int(g.until.Sub(now).Seconds())
+		if left < 0 {
+			left = 0
+		}
+		if left > 255 {
+			left = 255
+		}
+		m.Grace = append(m.Grace, Entry{Peer: p, Extra: []byte{byte(left)}})
+	}
+	return m
+}
+
+// Restore makes the door of a new coordinator from the newest signed manifest it holds: the seats minus
+// everyone the removed journal names, the graces with the seconds that are left, and the journal itself
+// (so a peer a stale manifest still lists as seated cannot come back). nodeOf says whose account a device is;
+// a seat it cannot place is dropped. Challenges are not carried over: the new coordinator issues its own.
+func (d *Door) Restore(m Manifest, nodeOf func(Peer) (Node, bool)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	removed := map[Peer]bool{}
+	for _, e := range m.Removed {
+		removed[e.Peer] = true
+		age := time.Duration(int(e.Extra[0])<<8|int(e.Extra[1])) * time.Second
+		d.gone[e.Peer] = now.Add(-age)
+	}
+	for _, e := range m.Seats {
+		if removed[e.Peer] {
+			continue
+		}
+		if n, ok := nodeOf(e.Peer); ok {
+			var fp [8]byte
+			copy(fp[:], e.Extra)
+			d.seat[e.Peer] = &seat{node: n, fp: fp}
+		}
+	}
+	for _, e := range m.Grace {
+		if removed[e.Peer] {
+			continue
+		}
+		if n, ok := nodeOf(e.Peer); ok {
+			d.gr[e.Peer] = graced{seat: seat{node: n}, until: now.Add(time.Duration(e.Extra[0]) * time.Second)}
+		}
+	}
+}
+
+// Adopt seats a peer a new coordinator knows to be a member of the call although no manifest it holds
+// lists it (it joined after the last one). A peer in the removed journal is not adopted.
+func (d *Door) Adopt(p Peer, n Node, sk []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, gone := d.gone[p]; gone {
+		return
+	}
+	if _, in := d.seat[p]; !in && len(d.seat) < maxSeats {
+		d.seat[p] = &seat{node: n, fp: SKFingerprint(sk)}
+	}
 }

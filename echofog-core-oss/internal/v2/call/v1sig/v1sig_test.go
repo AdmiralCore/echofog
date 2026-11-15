@@ -90,6 +90,7 @@ var cases = []struct {
 	{signaling.ActionMediaKeyAck, signaling.KeyAckPayload{Epoch: 4}, func() any { return new(signaling.KeyAckPayload) }},
 	{signaling.ActionJoin, signaling.JoinPayload{Profile: prof(2), Proof: bytes.Repeat([]byte{9}, 32), KX: bytes.Repeat([]byte{8}, 32), SK: mediaKey(), JoinSalt: bytes.Repeat([]byte{6}, 16), DoorV: 1, Ticket: bytes.Repeat([]byte{5}, 265)}, func() any { return new(signaling.JoinPayload) }},
 	{signaling.ActionDoorAsk, nil, nil},
+	{signaling.ActionDoorManifest, signaling.DoorManifestPayload{Blob: bytes.Repeat([]byte{4}, 300), Key: append([]byte{1}, bytes.Repeat([]byte{5}, 32)...)}, func() any { return new(signaling.DoorManifestPayload) }},
 	{signaling.ActionDoorChallenge, signaling.DoorChallengePayload{Peer: pid(2), Ch: bytes.Repeat([]byte{7}, 16)}, func() any { return new(signaling.DoorChallengePayload) }},
 }
 
@@ -119,8 +120,8 @@ func norm(t *testing.T, v any) string {
 
 // Every action survives v1 -> CallSignal -> canonical bytes -> CallSignal -> v1.
 func TestRoundTripAllActions(t *testing.T) {
-	if len(cases) != 32 { // 31 actions, and the join once more with a door ticket
-		t.Fatalf("%d cases, the v1 call has 31 actions (and a join with a ticket)", len(cases))
+	if len(cases) != 33 { // 31 actions, and the join once more with a door ticket
+		t.Fatalf("%d cases, the v1 call has 32 actions (and a join with a ticket)", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(string(c.action), func(t *testing.T) {

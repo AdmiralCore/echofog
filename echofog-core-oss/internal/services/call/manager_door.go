@@ -1,6 +1,8 @@
 package call
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 
@@ -35,6 +37,10 @@ type doorState struct {
 	ticket  []byte
 	asked   map[types.PeerID]bool
 	started bool
+	// seq counts the manifests this node signed as coordinator; held is the newest verified manifest it
+	// has (its own, or the coordinator's flooded one) and heldPeers who may be elected from it.
+	seq  uint64
+	held *door.Manifest
 }
 
 // SetDoorEnv gives the call layer its door environment. Without one every call with a door stays shut.
@@ -47,6 +53,7 @@ func (m *CallManager) SetDoorEnv(env DoorEnv) {
 func (m *CallManager) doorRoomLocked(room *ActiveRoomState) {
 	if m.doors.room != room {
 		m.doors.room, m.doors.door, m.doors.ticket, m.doors.asked = room, nil, nil, nil
+		m.doors.seq, m.doors.held = 0, nil
 	}
 }
 
@@ -239,4 +246,135 @@ func (m *CallManager) doorRemovedLocked(room *ActiveRoomState, peer types.PeerID
 		return
 	}
 	m.doors.door.Leave(door.Peer(peer))
+}
+
+// ---- the door's manifest and a change of coordinator (services.md 9.4.6)
+
+func doorNodeOf(env DoorEnv) func(door.Peer) (door.Node, bool) {
+	return func(p door.Peer) (door.Node, bool) { return env.NodeOf(types.PeerID(p)) }
+}
+
+// doorPublishLocked signs the door's manifest and floods it over the voice tree: every seat, the journal of
+// the peers that left or were kicked, and the return graces, with a sequence number that only grows. The
+// coordinator publishes before a successor needs it: after every seat change and after a takeover.
+func (m *CallManager) doorPublishLocked(room *ActiveRoomState) {
+	if !isDoorCall(room) || !room.IsCoordinator || m.signer == nil || room.Dispatcher == nil {
+		return
+	}
+	d := m.doorOfLocked(room)
+	if d == nil {
+		return
+	}
+	m.doors.seq++
+	mf := d.Snapshot(m.doors.seq, room.Epoch)
+	sig := mf.SignWith(m.signer.CreateSignature)
+	if sig == nil {
+		return
+	}
+	pub := m.signer.GetMyPubKey()
+	key := append([]byte{1}, pub[:]...)
+	m.doors.held = &mf
+	m.floodLocked(room, signaling.ActionDoorManifest, signaling.DoorManifestPayload{Blob: door.Blob(mf.Bytes(), sig), Key: key})
+}
+
+// doorTakeManifestLocked takes the coordinator's flooded door manifest: its key must be the coordinator's
+// (the key's hash is the sender's ID), its signature must verify, it must be for this call, and its sequence
+// must be newer than the one held. It returns whether the signal is relayed on.
+func (m *CallManager) doorTakeManifestLocked(room *ActiveRoomState, env *signaling.CallSignalEnvelope) bool {
+	if !isDoorCall(room) {
+		return false
+	}
+	var p signaling.DoorManifestPayload
+	if decodePayload(env.Payload, &p) != nil || len(p.Key) != 33 || p.Key[0] != 1 {
+		return m.rejectLocked(room, env, "malformed door manifest", true)
+	}
+	h1, h2 := sha256.Sum256(p.Key), sha256.Sum256(p.Key[1:])
+	if types.PeerID(h1) != env.Sender && types.PeerID(h2) != env.Sender {
+		return m.rejectLocked(room, env, "door manifest key is not the coordinator's", true)
+	}
+	b, sig, ok := door.SplitBlob(p.Blob)
+	if !ok || !door.VerifyManifest(ed25519.PublicKey(p.Key[1:]), b, sig) {
+		return m.rejectLocked(room, env, "door manifest signature", true)
+	}
+	mf, err := door.ParseManifest(b)
+	if err != nil || mf.CallID != room.CallID {
+		return m.rejectLocked(room, env, "door manifest of another call", true)
+	}
+	m.doorRoomLocked(room)
+	if m.doors.held != nil && mf.Seq <= m.doors.held.Seq {
+		return false // an old copy
+	}
+	m.doors.held = &mf
+	return true
+}
+
+// doorTakeOverLocked makes the door of a node that has just become the coordinator: the seats, the journal
+// of those removed and the graces of the newest manifest it holds, and every member it knows that no manifest
+// lists yet. A peer the journal names is not brought back by a stale manifest. Its own challenges are its own:
+// none of the old coordinator's is carried over, so an old ticket finds none.
+func (m *CallManager) doorTakeOverLocked(room *ActiveRoomState) {
+	if !isDoorCall(room) || m.doors.env == nil {
+		return
+	}
+	m.doorRoomLocked(room)
+	m.doors.door = nil
+	d := m.doorOfLocked(room)
+	if d == nil {
+		return
+	}
+	nodeOf := doorNodeOf(m.doors.env)
+	if h := m.doors.held; h != nil {
+		d.Restore(*h, nodeOf)
+		m.doors.seq = h.Seq
+	}
+	for p := range room.ConnectedPeers {
+		if p == m.selfID {
+			continue
+		}
+		if n, ok := nodeOf(door.Peer(p)); ok {
+			d.Adopt(door.Peer(p), n, room.memberSK[p])
+		}
+	}
+}
+
+// doorEligibleLocked says whether this node may lead a call with a door: it knows doors and holds a copy of
+// the group log (services.md 9.4.6).
+func (m *CallManager) doorEligibleLocked(room *ActiveRoomState) bool {
+	if m.doors.env == nil {
+		return false
+	}
+	cfg, ok := m.doors.env.Door(room.CallID)
+	return ok && cfg.CallID == room.CallID && cfg.Log != nil && cfg.Log.HasLog()
+}
+
+// doorNarrowElectionLocked leaves only the candidates a call with a door may elect: seats of the newest
+// manifest this node holds that no journal names, and this node itself only if it may lead. With no manifest
+// nobody qualifies and the call stalls (fail closed).
+func (m *CallManager) doorNarrowElectionLocked(room *ActiveRoomState, alive map[types.PeerID]bool) {
+	if !isDoorCall(room) {
+		return
+	}
+	m.doorRoomLocked(room)
+	if !m.doorEligibleLocked(room) {
+		delete(alive, m.selfID)
+	}
+	h := m.doors.held
+	if h == nil {
+		for p := range alive {
+			delete(alive, p)
+		}
+		return
+	}
+	in := map[types.PeerID]bool{}
+	for _, e := range h.Seats {
+		in[types.PeerID(e.Peer)] = true
+	}
+	for _, e := range h.Removed {
+		delete(in, types.PeerID(e.Peer))
+	}
+	for p := range alive {
+		if !in[p] {
+			delete(alive, p)
+		}
+	}
 }

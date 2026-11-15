@@ -303,3 +303,28 @@ func TestDoorSeatGoesWhenThePersonLeavesTheGroup(t *testing.T) { // B28
 		t.Fatalf("the seat of a person removed from the group must go (call %s)", c.CallID)
 	}
 }
+
+func TestDoorNewCoordinatorAnnouncesItselfAtOnce(t *testing.T) { // B40
+	w, ns, id := doorTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	newCoord := doorPeerOf(bob).String()
+	bob.app.DoorAnnounceCoordinator(ctx, c.CallID, newCoord)
+	w.drain()
+	calls := &fakeDoorCalls{}
+	carol.app.SetDoorCalls(calls)
+	if err := carol.app.DoorKnock(ctx, c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, round := range calls.asked {
+		for _, p := range round {
+			found = found || p.String() == newCoord
+		}
+	}
+	if !found {
+		t.Fatalf("a knocker must ask the coordinator that announced itself: %v", calls.asked)
+	}
+}

@@ -72,6 +72,7 @@ const (
 	ActionMediaKeyAck          = pb.Action_ACTION_MEDIA_KEY_ACK
 	ActionDoorAsk              = pb.Action_ACTION_DOOR_ASK
 	ActionDoorChallenge        = pb.Action_ACTION_DOOR_CHALLENGE
+	ActionDoorManifest         = pb.Action_ACTION_DOOR_MANIFEST
 )
 
 // Errors of the call signalling.
@@ -124,6 +125,7 @@ var actionNames = map[Action]string{
 	ActionMediaKeyAck:          "media_key_ack",
 	ActionDoorAsk:              "door_ask",
 	ActionDoorChallenge:        "door_challenge",
+	ActionDoorManifest:         "door_manifest",
 }
 
 var actionByName = func() map[string]Action {
@@ -150,7 +152,7 @@ func IsForwarded(a Action) bool {
 	switch a {
 	case ActionTreeManifest, ActionCoordinatorHeartbeat, ActionStreamAnnounce,
 		ActionStreamClose, ActionStreamTreeUpdate, ActionCoordinatorElection,
-		ActionVADState, ActionJoin:
+		ActionVADState, ActionJoin, ActionDoorManifest:
 		return true
 	}
 	return false
@@ -314,6 +316,10 @@ const ed25519PublicKeySize = 32
 
 // MaxDoorTicket is the largest door ticket a join carries (services.md 9.4.5).
 const MaxDoorTicket = 400
+
+// MaxDoorBlob is the largest door manifest blob a signal carries: 64 seats, 64 removed, 64 graces and the
+// signature (services.md 9.4.6).
+const MaxDoorBlob = 5200
 
 // DoorChallengeLen is the length of the coordinator's challenge (services.md 9.4.5).
 const DoorChallengeLen = 16

@@ -68,6 +68,8 @@ const (
 	// ActionDoorChallenge the coordinator's answer (services.md 9.4.5). Neither is member-only.
 	ActionDoorAsk       SignalAction = "door_ask"
 	ActionDoorChallenge SignalAction = "door_challenge"
+	// ActionDoorManifest floods the door's part of the manifest of a call with a door.
+	ActionDoorManifest SignalAction = "door_manifest"
 )
 
 // Kept for source compatibility with older callers.
@@ -82,7 +84,7 @@ var (
 func IsFlooded(a SignalAction) bool {
 	switch a {
 	case ActionTreeManifest, ActionCoordinatorHeartbeat, ActionStreamAnnounce, ActionStreamClose,
-		ActionStreamTreeUpdate, ActionCoordinatorElection, ActionVADState:
+		ActionStreamTreeUpdate, ActionCoordinatorElection, ActionVADState, ActionDoorManifest:
 		return true
 	}
 	return false
@@ -148,6 +150,13 @@ type JoinPayload struct {
 	// that does not know doors ignores both.
 	DoorV  int    `json:"door_v,omitempty"`
 	Ticket []byte `json:"ticket,omitempty"`
+}
+
+// DoorManifestPayload carries the door's manifest: Blob is the manifest bytes followed by the coordinator's
+// signature, Key the coordinator's device akey.
+type DoorManifestPayload struct {
+	Blob []byte `json:"blob"`
+	Key  []byte `json:"key"`
 }
 
 // DoorChallengePayload is the coordinator's answer to a door_ask: the challenge for the asker's peer.

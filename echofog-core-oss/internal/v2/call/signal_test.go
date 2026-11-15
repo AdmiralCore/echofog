@@ -75,6 +75,7 @@ var v1Actions = []v1Action{
 	{"media_key_ack", ActionMediaKeyAck, false, false},
 	{"door_ask", ActionDoorAsk, false, false},
 	{"door_challenge", ActionDoorChallenge, false, false},
+	{"door_manifest", ActionDoorManifest, true, false},
 }
 
 func TestActionNumbersAndNames(t *testing.T) {
@@ -194,6 +195,8 @@ func testPayload(a Action) *pb.CallSignal {
 		}}
 	case ActionMediaKeyAck:
 		m.Payload = &pb.CallSignal_MediaKeyAck{MediaKeyAck: &pb.KeyAck{Epoch: 4}}
+	case ActionDoorManifest:
+		m.Payload = &pb.CallSignal_DoorManifest{DoorManifest: &pb.DoorManifest{Blob: bytes.Repeat([]byte{4}, 300), Key: append([]byte{1}, bytes.Repeat([]byte{5}, 32)...)}}
 	case ActionDoorChallenge:
 		m.Payload = &pb.CallSignal_DoorChallenge{DoorChallenge: &pb.DoorChallenge{Peer: bytes.Repeat([]byte{2}, 32), Ch: bytes.Repeat([]byte{3}, 16)}}
 	}

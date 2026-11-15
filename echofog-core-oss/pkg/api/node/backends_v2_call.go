@@ -149,6 +149,7 @@ func (b *v2CallBackend) SetupCallCallbacks(
 			}
 		}
 		cm.OnCoordinatorChanged = func(newCoordinator types.PeerID, epoch uint64) {
+			b.announceDoorCoordinator(newCoordinator)
 			onTopologyUpdated(epoch, newCoordinator.String())
 		}
 	}

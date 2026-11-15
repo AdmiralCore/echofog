@@ -265,6 +265,12 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		m.applyStreamManifestLocked(room, &sm)
 		return true
 
+	case signaling.ActionDoorManifest:
+		if env.Sender != room.Coordinator {
+			return m.rejectLocked(room, env, "not from the coordinator", false)
+		}
+		return m.doorTakeManifestLocked(room, env)
+
 	case signaling.ActionStreamClose:
 		var streamID string
 		if env.Sender != room.Coordinator {
@@ -343,6 +349,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 		}
 		m.noteKXLocked(room, sender, jp.KX, jp.SK, now)
 		m.admitLocked(room, sender, jp.Profile, jp.JoinSalt, now)
+		m.doorPublishLocked(room) // a call with a door tells its members who is seated
 
 	case signaling.ActionDoorAsk:
 		m.doorAskLocked(room, env)

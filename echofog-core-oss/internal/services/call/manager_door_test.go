@@ -4,11 +4,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/door"
+	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/testutil"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -254,4 +256,190 @@ func TestDoorNodeLeftGroupKicksTheSeat(t *testing.T) { // B28
 	starter.cm.DoorNodeLeftGroup(h.callID, kacc.node)
 	require.Eventually(t, func() bool { return !starter.cm.DoorSeated(h.callID, knocker.id) && memberCount(starter) == 1 },
 		testutil.Slow(5*time.Second), 20*time.Millisecond)
+}
+
+// seat lets a knocker in through the whole path and waits for the seat.
+func (h *doorHarness) seat(t *testing.T, starter, knocker *testNode) account {
+	t.Helper()
+	acc := h.person(knocker.id, true)
+	knockAt(t, h, knocker, starter.id)
+	require.NoError(t, knocker.cm.DoorAsk(h.callID, []types.PeerID{starter.id}))
+	var ch [16]byte
+	select {
+	case ch = <-h.challenges:
+	case <-time.After(testutil.Slow(3 * time.Second)):
+		t.Fatal("no challenge")
+	}
+	require.NoError(t, knocker.cm.SetDoorTicket(h.callID, h.ticket(h.starter, knocker.id, acc.node, ch)))
+	require.Eventually(t, func() bool { return starter.cm.DoorSeated(h.callID, knocker.id) }, testutil.Slow(5*time.Second), 20*time.Millisecond)
+	return acc
+}
+
+func heldSeq(nd *testNode) (uint64, int) {
+	nd.cm.mu.Lock()
+	defer nd.cm.mu.Unlock()
+	if nd.cm.doors.held == nil {
+		return 0, 0
+	}
+	return nd.cm.doors.held.Seq, len(nd.cm.doors.held.Seats)
+}
+
+func TestDoorManifestIsFloodedToTheSeatedMembers(t *testing.T) { // B15
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 3)
+	starter, a, b := nodes[0], nodes[1], nodes[2]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	h.seat(t, starter, b)
+	require.Eventually(t, func() bool {
+		sa, na := heldSeq(a)
+		sb, nb := heldSeq(b)
+		return sa >= 2 && sb >= 2 && na == 2 && nb == 2
+	}, testutil.Slow(8*time.Second), 50*time.Millisecond, "every seated member holds the coordinator's signed door manifest with both seats")
+}
+
+func TestDoorHandoverKeepsSeatsAndRefusesOldTickets(t *testing.T) { // B15, B24
+	h := newDoorHarness(t)
+	m, nodes := doorRoom(t, h, 4)
+	starter, a, b, out := nodes[0], nodes[1], nodes[2], nodes[3]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	h.seat(t, starter, b)
+	require.Eventually(t, func() bool { s, n := heldSeq(a); _, nb := heldSeq(b); return s >= 2 && n == 2 && nb == 2 }, testutil.Slow(8*time.Second), 50*time.Millisecond)
+
+	// the outsider's challenge and ticket, signed by the starter, but not yet used
+	oacc := h.person(out.id, true)
+	knockAt(t, h, out, starter.id)
+	require.NoError(t, out.cm.DoorAsk(h.callID, []types.PeerID{starter.id}))
+	var och [16]byte
+	select {
+	case och = <-h.challenges:
+	case <-time.After(testutil.Slow(3 * time.Second)):
+		t.Fatal("no challenge")
+	}
+	oldTicket := h.ticket(h.starter, out.id, oacc.node, och)
+
+	// the coordinator dies; every survivor runs the election
+	m.mu.Lock()
+	m.dead[starter.id] = true
+	m.mu.Unlock()
+	for _, nd := range []*testNode{a, b} {
+		nd.cm.mu.Lock()
+		room := nd.cm.activeRoom
+		room.LastCoordPulse = time.Time{}
+		nd.cm.electLocked(room, nd.cm.now())
+		nd.cm.unlockAndFlush()
+	}
+	var lead, other *testNode
+	require.Eventually(t, func() bool {
+		for _, nd := range []*testNode{a, b} {
+			if s, ok := nd.cm.Snapshot(); ok && s.Coordinator == nd.id {
+				lead = nd
+			}
+		}
+		return lead != nil
+	}, testutil.Slow(8*time.Second), 50*time.Millisecond, "a seated member must take over")
+	other = a
+	if lead == a {
+		other = b
+	}
+	// the new coordinator holds the seat of the other survivor, which comes back with its own ticket and key
+	require.Eventually(t, func() bool { return lead.cm.DoorSeated(h.callID, other.id) }, testutil.Slow(8*time.Second), 50*time.Millisecond,
+		"the seats of the last manifest are kept by the new coordinator")
+	// an old ticket for the old coordinator's challenge finds none at the new one
+	require.NoError(t, out.cm.SetDoorTicket(h.callID, oldTicket))
+	time.Sleep(testutil.Slow(700 * time.Millisecond))
+	require.False(t, lead.cm.DoorSeated(h.callID, out.id), "an old ticket must not seat at the new coordinator")
+}
+
+func TestDoorElectionNeverPicksAnOutsider(t *testing.T) { // B40
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 3)
+	starter, a, stranger := nodes[0], nodes[1], nodes[2]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	require.Eventually(t, func() bool { s, n := heldSeq(a); return s >= 1 && n == 1 }, testutil.Slow(8*time.Second), 50*time.Millisecond)
+	h.person(stranger.id, true)
+	knockAt(t, h, stranger, starter.id)
+	// the stranger is in the call layer's room but no seat: it holds no manifest and is nobody's candidate
+	stranger.cm.mu.Lock()
+	room := stranger.cm.activeRoom
+	alive := map[types.PeerID]bool{stranger.id: true, a.id: true}
+	stranger.cm.doorNarrowElectionLocked(room, alive)
+	stranger.cm.mu.Unlock()
+	require.Empty(t, alive, "without a manifest nobody qualifies: the call stalls rather than hand the door to an outsider")
+	a.cm.mu.Lock()
+	alive = map[types.PeerID]bool{stranger.id: true, a.id: true}
+	a.cm.doorNarrowElectionLocked(a.cm.activeRoom, alive)
+	a.cm.mu.Unlock()
+	require.Equal(t, map[types.PeerID]bool{a.id: true}, alive, "only a seat of the newest manifest is a candidate")
+}
+
+func manifestPayload(t *testing.T, signer interface {
+	CreateSignature([]byte) ([]byte, error)
+	GetMyPubKey() types.PeerPublicKey
+}, callID string, seq uint64) []byte {
+	t.Helper()
+	mf := door.Manifest{CallID: callID, Seq: seq, Epoch: 1}
+	sig := mf.SignWith(signer.CreateSignature)
+	pub := signer.GetMyPubKey()
+	b, err := json.Marshal(signaling.DoorManifestPayload{Blob: door.Blob(mf.Bytes(), sig), Key: append([]byte{1}, pub[:]...)})
+	require.NoError(t, err)
+	return b
+}
+
+func TestDoorOlderOrForgedManifestIsIgnored(t *testing.T) { // B15
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 2)
+	starter, a := nodes[0], nodes[1]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	require.Eventually(t, func() bool { s, _ := heldSeq(a); return s >= 1 }, testutil.Slow(8*time.Second), 50*time.Millisecond)
+	before, _ := heldSeq(a)
+	take := func(payload []byte, sender types.PeerID) {
+		a.cm.mu.Lock()
+		defer a.cm.mu.Unlock()
+		a.cm.doorTakeManifestLocked(a.cm.activeRoom, &signaling.CallSignalEnvelope{Sender: sender, Payload: payload})
+	}
+	// an older copy from the real coordinator
+	take(manifestPayload(t, starter.cm.signer, h.callID, 0), starter.id)
+	if s, _ := heldSeq(a); s != before {
+		t.Fatalf("an older manifest changed the held one: %d to %d", before, s)
+	}
+	// a newer one signed by a member, not by the coordinator
+	take(manifestPayload(t, a.cm.signer, h.callID, before+50), starter.id)
+	if s, _ := heldSeq(a); s != before {
+		t.Fatalf("a manifest whose key is not the coordinator's was taken: %d", s)
+	}
+	// a newer one with a damaged signature, from the coordinator's own key
+	bad := manifestPayload(t, starter.cm.signer, h.callID, before+60)
+	var pl signaling.DoorManifestPayload
+	require.NoError(t, json.Unmarshal(bad, &pl))
+	pl.Blob[len(pl.Blob)-1] ^= 1
+	bad, _ = json.Marshal(pl)
+	take(bad, starter.id)
+	if s, _ := heldSeq(a); s != before {
+		t.Fatalf("a manifest with a damaged signature was taken: %d", s)
+	}
+	// a newer one from the coordinator is taken
+	take(manifestPayload(t, starter.cm.signer, h.callID, before+7), starter.id)
+	if s, _ := heldSeq(a); s != before+7 {
+		t.Fatalf("a newer manifest of the coordinator must be taken: %d", s)
+	}
+}
+
+func TestDoorNodeWithoutAManifestDoesNotElectItself(t *testing.T) { // B40
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 2)
+	starter, stranger := nodes[0], nodes[1]
+	joinAsStarter(t, h, starter)
+	h.person(stranger.id, true)
+	knockAt(t, h, stranger, starter.id)
+	stranger.cm.mu.Lock()
+	room := stranger.cm.activeRoom
+	room.LastCoordPulse = time.Time{}
+	stranger.cm.electLocked(room, stranger.cm.now())
+	lead := room.IsCoordinator
+	stranger.cm.unlockAndFlush()
+	require.False(t, lead, "a node that is no seat of any manifest must not take over a door")
 }

@@ -502,6 +502,15 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 			return err
 		}
 		m.Payload = &pb.CallSignal_MediaKeyAck{MediaKeyAck: &pb.KeyAck{Epoch: v.Epoch}}
+	case pb.Action_ACTION_DOOR_MANIFEST:
+		v, err := decode[signaling.DoorManifestPayload](raw)
+		if err != nil {
+			return err
+		}
+		if len(v.Blob) == 0 || len(v.Blob) > call.MaxDoorBlob || len(v.Key) != 33 {
+			return bad("door manifest of %d bytes with a key of %d", len(v.Blob), len(v.Key))
+		}
+		m.Payload = &pb.CallSignal_DoorManifest{DoorManifest: &pb.DoorManifest{Blob: v.Blob, Key: v.Key}}
 	case pb.Action_ACTION_DOOR_CHALLENGE:
 		v, err := decode[signaling.DoorChallengePayload](raw)
 		if err != nil {
@@ -771,6 +780,12 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 			return nil, bad("%v without ack", m.Action)
 		}
 		v = signaling.KeyAckPayload{Epoch: p.MediaKeyAck.Epoch}
+	case pb.Action_ACTION_DOOR_MANIFEST:
+		p, ok := m.Payload.(*pb.CallSignal_DoorManifest)
+		if !ok || p.DoorManifest == nil || len(p.DoorManifest.Blob) == 0 || len(p.DoorManifest.Blob) > call.MaxDoorBlob || len(p.DoorManifest.Key) != 33 {
+			return nil, bad("%v without a manifest", m.Action)
+		}
+		v = signaling.DoorManifestPayload{Blob: p.DoorManifest.Blob, Key: p.DoorManifest.Key}
 	case pb.Action_ACTION_DOOR_CHALLENGE:
 		p, ok := m.Payload.(*pb.CallSignal_DoorChallenge)
 		if !ok || p.DoorChallenge == nil || len(p.DoorChallenge.Ch) != call.DoorChallengeLen {

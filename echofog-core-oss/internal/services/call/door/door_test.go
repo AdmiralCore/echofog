@@ -909,3 +909,126 @@ func TestDoorUnknownMembersAreIgnored(t *testing.T) {
 		t.Fatal("unknown members are ignored, not an error")
 	}
 }
+
+// ---- the manifest of a coordinator that changes hands
+
+func (r *rig) newCoordinator() *Door {
+	return New(Config{CallID: r.callID, Group: r.group, Room: r.room, Starter: r.host.node, Log: r.log, Now: r.clk.Now})
+}
+
+func (r *rig) nodeOfFn(ps ...person) func(Peer) (Node, bool) {
+	return func(p Peer) (Node, bool) {
+		for _, x := range ps {
+			if x.dev == p {
+				return x.node, true
+			}
+		}
+		return Node{}, false
+	}
+}
+
+func TestDoorSnapshotRestoreKeepsSeatsAndRefusesOldTickets(t *testing.T) { // B15
+	r := newRig(t)
+	r.admit(r.host, r.kn)
+	o := newPerson(t)
+	r.log.add(o)
+	r.clk.Add(6 * time.Second)
+	r.admit(r.host, o)
+	m := r.door.Snapshot(5, 2)
+	if len(m.Seats) != 2 {
+		t.Fatalf("two seats in the manifest: %d", len(m.Seats))
+	}
+	if _, err := ParseManifest(m.Bytes()); err != nil {
+		t.Fatalf("a snapshot must be a valid manifest: %v", err)
+	}
+	nc := r.newCoordinator()
+	nc.Restore(m, r.nodeOfFn(r.kn, o))
+	if !nc.Seated(r.kn.dev) || !nc.Seated(o.dev) {
+		t.Fatal("the new coordinator keeps the seats")
+	}
+	// a seated peer joins again with the key it had: idempotent, no ticket
+	if ok, why := nc.Join(r.kn.dev, r.kn.node, nil, []byte("sk-"+hex.EncodeToString(r.kn.dev[:4])), ""); !ok {
+		t.Fatalf("a restored seat re-joins with its own key: %s", why)
+	}
+	// an outsider with an old ticket finds no challenge
+	out := newPerson(t)
+	r.log.add(out)
+	ch, _ := r.door.Ask(out.dev, out.node)
+	old := r.ticket(r.host, out.dev, out.node, ch)
+	if ok, _ := nc.Join(out.dev, out.node, old, []byte("sk"), ""); ok {
+		t.Fatal("a ticket for the old coordinator's challenge must not seat at the new one")
+	}
+}
+
+func TestDoorKickedPeerNotRestoredByStaleManifest(t *testing.T) { // B15
+	r := newRig(t)
+	r.admit(r.host, r.kn)
+	stale := r.door.Snapshot(1, 1) // lists the knocker as seated
+	r.door.Leave(r.kn.dev)         // kicked after that
+	fresh := r.door.Snapshot(2, 1)
+	if len(fresh.Removed) != 1 {
+		t.Fatalf("the journal names the kicked peer: %+v", fresh.Removed)
+	}
+	// the new coordinator holds the stale manifest but heard the journal: the removed list of the newest wins
+	merged := stale
+	merged.Removed = fresh.Removed
+	nc := r.newCoordinator()
+	nc.Restore(merged, r.nodeOfFn(r.kn))
+	if nc.Seated(r.kn.dev) {
+		t.Fatal("a peer in the removed journal must not come back through a stale manifest")
+	}
+	if ok, _ := nc.Join(r.kn.dev, r.kn.node, nil, []byte("sk-"+hex.EncodeToString(r.kn.dev[:4])), ""); ok {
+		t.Fatal("and it needs a ticket again")
+	}
+}
+
+func TestDoorGraceSurvivesAChangeOfCoordinator(t *testing.T) { // B21, B40
+	r := newRig(t)
+	r.admit(r.host, r.kn)
+	r.door.Silent(r.kn.dev)
+	r.clk.Add(20 * time.Second)
+	m := r.door.Snapshot(3, 1)
+	if len(m.Grace) != 1 || int(m.Grace[0].Extra[0]) > 41 || int(m.Grace[0].Extra[0]) < 39 {
+		t.Fatalf("the grace has about 40 s left: %+v", m.Grace)
+	}
+	nc := r.newCoordinator()
+	nc.Restore(m, r.nodeOfFn(r.kn))
+	if ok, why := nc.Join(r.kn.dev, r.kn.node, nil, []byte("any"), ""); !ok {
+		t.Fatalf("a peer in its grace returns to the new coordinator without a ticket: %s", why)
+	}
+}
+
+func TestDoorSeatsOfAnotherNodeAreDroppedByRestore(t *testing.T) {
+	r := newRig(t)
+	r.admit(r.host, r.kn)
+	nc := r.newCoordinator()
+	nc.Restore(r.door.Snapshot(1, 1), func(Peer) (Node, bool) { return Node{}, false })
+	if len(nc.Seats()) != 0 {
+		t.Fatal("a seat the new coordinator cannot place is dropped")
+	}
+}
+
+func TestDoorRestoredGraceEndsWhenTheManifestSaysAndJournalIsKept(t *testing.T) {
+	r := newRig(t)
+	r.admit(r.host, r.kn)
+	r.door.Silent(r.kn.dev)
+	r.clk.Add(20 * time.Second)
+	o := newPerson(t)
+	r.log.add(o)
+	r.clk.Add(6 * time.Second)
+	r.admit(r.host, o)
+	r.door.NodeLeftGroup(o.node) // the person left the group: the journal names the device
+	m := r.door.Snapshot(4, 1)
+	if len(m.Removed) != 1 || m.Removed[0].Peer != o.dev {
+		t.Fatalf("leaving the group goes into the journal: %+v", m.Removed)
+	}
+	nc := r.newCoordinator()
+	nc.Restore(m, r.nodeOfFn(r.kn, o))
+	if again := nc.Snapshot(5, 2); len(again.Removed) != 1 {
+		t.Fatalf("the journal outlives a change of coordinator: %+v", again.Removed)
+	}
+	r.clk.Add(35 * time.Second) // the grace had 34 s left
+	if ok, _ := nc.Join(r.kn.dev, r.kn.node, nil, []byte("any"), ""); ok {
+		t.Fatal("after the seconds the manifest gave, the grace is over")
+	}
+}

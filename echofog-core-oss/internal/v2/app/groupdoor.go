@@ -342,9 +342,9 @@ func (e doorEnv) Door(id string) (door.Config, bool) {
 	a := e.a
 	a.gc.mu.Lock()
 	key, g := a.callByIDLocked(id, a.nowT())
-	var starter string
+	var starter, saltHex string
 	if g != nil {
-		starter = g.door.starter
+		starter, saltHex = g.door.starter, g.door.salt
 	}
 	a.gc.mu.Unlock()
 	if g == nil || a.cfg.Groups == nil {
@@ -357,7 +357,11 @@ func (e doorEnv) Door(id string) (door.Config, bool) {
 	}
 	var st door.Node
 	copy(st[:], sb)
-	return door.Config{CallID: id, Group: group, Room: room, Starter: st, Log: doorLog{a: a, c: convlog.Group(group), room: room}}, true
+	var salt [16]byte
+	if raw, err := hex.DecodeString(saltHex); err == nil && len(raw) == 16 {
+		copy(salt[:], raw)
+	}
+	return door.Config{CallID: id, Group: group, Room: room, Starter: st, Salt: salt, Log: doorLog{a: a, c: convlog.Group(group), room: room}}, true
 }
 
 func splitKey(key string) (group, room string, ok bool) {
@@ -717,4 +721,23 @@ func (a *App) onAdmitLocked(w *callWire, fromHex string, peer types.PeerID, l *c
 	id := w.C
 	return []GroupEvent{{Kind: "calldoor", Group: w.G, Room: w.R, CallID: w.C, Phase: "admitted"}},
 		[]func(){func() { _ = calls.SetDoorTicket(id, raw) }}
+}
+
+// DoorAnnounceCoordinator sends a keep-alive that names this node as the coordinator of a call with a door,
+// at once and outside the usual spacing: after a change of coordinator a knocker finds the new one from it.
+func (a *App) DoorAnnounceCoordinator(ctx context.Context, callID, coordinator string) {
+	now := a.nowT()
+	a.gc.mu.Lock()
+	key, g := a.callByIDLocked(callID, now)
+	if g == nil {
+		a.gc.mu.Unlock()
+		return
+	}
+	g.Coordinator = coordinator
+	g.aliveSent = now
+	owner, from, sl := g.owner, g.From, g.door.salt
+	a.gc.mu.Unlock()
+	group, room, _ := splitKey(key)
+	c := convlog.Group(group)
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, DV: 1, SL: sl})
 }

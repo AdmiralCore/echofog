@@ -57,6 +57,9 @@ enum Action {
   // the coordinator answers. Both are hop-local unicast signals.
   ACTION_DOOR_ASK = 30;
   ACTION_DOOR_CHALLENGE = 31;
+  // Flooded over the voice tree, originated by the coordinator of a call with a door: the door's part of
+  // the manifest (services.md 9.4.6): the seats, the journal of those removed, the return graces.
+  ACTION_DOOR_MANIFEST = 32;
 }
 
 // Signal is one SIGNAL frame body (services.md 9.1).
@@ -106,6 +109,7 @@ message CallSignal {
     MediaKey media_key = 32;
     KeyAck media_key_ack = 33;
     DoorChallenge door_challenge = 34;
+    DoorManifest door_manifest = 35;
   }
 }
 
@@ -227,6 +231,13 @@ message Join {
   // door_ticket is the opener's signed ticket for the coordinator's challenge (services.md 9.4.5), at most
   // 400 bytes. A coordinator that does not know doors ignores it.
   bytes door_ticket = 7;
+}
+
+// DoorManifest is the door's manifest: blob is "EFDM" bytes followed by the coordinator's 64-byte signature
+// (vectors/door.json v1_door_blob), key the coordinator's device akey (its SHA-256 is the coordinator's ID).
+message DoorManifest {
+  bytes blob = 1;
+  bytes key = 2;
 }
 
 // DoorChallenge is the coordinator's answer to a door_ask: a 16-byte challenge for the asker's device.

@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 
+	"github.com/echofog/echofog-core/pkg/api/types"
+
 	"github.com/echofog/echofog-core/internal/services/call/door"
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -16,6 +18,7 @@ type v2GroupDoor interface {
 	DoorWaiting(group, room string) []app.DoorKnockInfo
 	DoorAdmit(ctx context.Context, group, room, knocker string) error
 	DoorDismiss(group, room, knocker string)
+	DoorAnnounceCoordinator(ctx context.Context, callID, coordinator string)
 }
 
 var _ v2GroupDoor = (*app.App)(nil)
@@ -102,6 +105,25 @@ func (n *NodeApi) DoorKnockCancel(callID string) {
 		defer cancel()
 		d.DoorKnockCancel(ctx, callID)
 	}
+}
+
+// announceDoorCoordinator tells the group at once that this node now coordinates a call with a door, so a
+// knocker that was never seated finds it without waiting for the next keep-alive (services.md 9.4.6).
+func (b *v2CallBackend) announceDoorCoordinator(coordinator types.PeerID) {
+	if coordinator != b.calls.Self() {
+		return
+	}
+	snap, ok := b.cm().Snapshot()
+	if !ok || !door.ValidID(snap.CallID) {
+		return
+	}
+	d, err := b.doorLayer()
+	if err != nil {
+		return
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	d.DoorAnnounceCoordinator(ctx, snap.CallID, coordinator.String())
 }
 
 // knockAfterJoin starts the knock when the call joined has a door and this node is not its coordinator: the

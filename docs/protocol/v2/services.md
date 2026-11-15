@@ -1021,6 +1021,18 @@ coordinator's clock, whatever any other clock says.
 - **Door is immutable.** `door` in the manifest and `dv` in the announcement never change during a call.
   A coordinator that reads `dv` or `door` of a value it does not know treats the door as **on**.
 
+**Implementation note, 0.3.x (v1 call layer).** The election itself is the call layer's: every survivor derives
+the same winner from the voice manifest's standby list, and only the winner announces itself, so no `seq`
+needs to be exchanged to agree. What the door adds is a **filter on the candidates**: a survivor counts only
+the seats of the newest door manifest it holds that no journal names, and counts itself only if it knows doors
+and holds a copy of the group log; with no manifest nobody qualifies and the call stalls (fail closed). The
+door manifest is its own flooded signal (`door_manifest`), signed by the coordinator's device key and carried as
+`blob = bytes ‖ signature` with the key `key` (its hash is the sender's ID); a node takes only a newer `seq`.
+The new coordinator restores the seats, the journal and the graces from the newest manifest it holds, adds the
+members it knows that no manifest lists, rotates the epoch (the call layer's takeover already does) and
+announces itself at once. The `seq`-announcing election signal of the text above is not needed for this and is
+not implemented; a survivor with an older manifest follows the winner's announcement as in any election.
+
 #### 9.4.7 Knocks: the receiver judges
 
 A knock goes **only to the people who may act on it**: the **starter**, the **coordinator** and the
