@@ -67,13 +67,9 @@ type depacketizer struct {
 }
 
 func (d *depacketizer) packet(seq uint16, ts uint32, payload []byte, at time.Time) {
-	// A lone parameter set may be one the ring wrote at the start of a group (it carries the number
-	// of the picture after it): it takes no part in the count.
-	if t := payload[0] & 0x1F; len(payload) > 0 && (t == 7 || t == 8) {
-		d.add(ts, payload, at)
-		return
-	}
-	if d.haveSeq && seq != d.lastSeq+1 {
+	// The same number twice is not a hole: the ring writes the parameter sets it caches at the start
+	// of a group with the number of the picture that follows them.
+	if d.haveSeq && seq != d.lastSeq+1 && seq != d.lastSeq {
 		// a hole: the picture it fell in is broken, and so is what follows until a key picture
 		d.broken, d.fuOn, d.needKey = true, false, true
 	}

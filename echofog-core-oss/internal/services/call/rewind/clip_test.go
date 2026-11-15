@@ -126,6 +126,7 @@ func TestClipIsAnMP4WithBothTracks(t *testing.T) {
 	assert.LessOrEqual(t, trackDuration(video), 30*time.Second+500*time.Millisecond)
 	assert.InDelta(t, trackDuration(video).Seconds(), trackDuration(audio).Seconds(), 0.5)
 	assert.Equal(t, info.VideoFrames, len(video.Samples))
+	assert.Zero(t, info.DroppedFrames, "parameter sets with their own numbers, and the ones the ring wrote, are not holes")
 	assert.Equal(t, info.AudioPackets, len(audio.Samples))
 	assert.InDelta(t, info.Duration.Seconds(), trackDuration(video).Seconds(), 0.1)
 	assert.Equal(t, 2, audio.Codec.(*mp4codecs.Opus).ChannelCount)
