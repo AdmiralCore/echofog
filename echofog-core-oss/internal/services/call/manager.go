@@ -127,6 +127,9 @@ type ActiveRoomState struct {
 	candidate         types.PeerID
 	candidateDeadline time.Time
 
+	// rewind keeps what the viewer received of the streams it watches (manager_rewind.go)
+	rewind *rewindHub
+
 	localStreams map[string]signaling.StreamAnnouncePayload
 	localByRole  map[string]string // bridge capture role ("camera"/"screen") -> local stream ID
 	watching     map[string]bool
@@ -135,7 +138,9 @@ type ActiveRoomState struct {
 	seen           map[floodKey]time.Time
 	keyframeSent   map[string]time.Time
 	keyframeServed map[string]time.Time
-	sendRate       sendRateState
+	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
+	clipKeyframe map[string]time.Time
+	sendRate     sendRateState
 	// feedback holds the latest path report of each child on each stream (feedback.go)
 	feedback     map[string]map[types.PeerID]viewerReport
 	lastFeedback time.Time
@@ -254,6 +259,9 @@ type CallManager struct {
 	// encoders are captures encoded outside the webview, by capture role (see SetLocalEncoder)
 	encoders map[string]LocalEncoder
 
+	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
+	rewindCfg rewindConfig
+
 	keyframesServed atomic.Uint64
 	// roomLoops counts the room loops still running: a manager outside a call has none. The node
 	// checks it when it stops, so that a room does not outlive the node it was joined on.
@@ -318,6 +326,8 @@ func (m *CallManager) waitLocked(peer types.PeerID, direct, relayed time.Duratio
 // signatures, which is only acceptable for in-memory tests.
 func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID types.PeerID) *CallManager {
 	life, ownLife := context.WithCancel(context.Background())
+	cfg := defaultRewindConfig()
+	startupRewindCleanup(cfg)
 	return &CallManager{
 		logger:     slog.Default().With("component", "call"),
 		treeLog:    slog.Default().With("component", "call-tree"),
@@ -328,6 +338,7 @@ func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID ty
 		connecting: make(map[types.PeerID]time.Time),
 		encoders:   make(map[string]LocalEncoder),
 		now:        time.Now,
+		rewindCfg:  cfg,
 		lifeCtx:    life,
 		ownLife:    ownLife,
 	}
