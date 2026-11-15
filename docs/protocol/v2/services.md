@@ -604,6 +604,9 @@ outside the call see neither (P8).
 - A join signal carries the joiner's **per-call** media signing key (a fresh Ed25519 key per call,
   not per join) and a fresh 16-byte `join_salt`. A rejoin in the same call reuses the call's signing
   key; the new `join_salt` still gives a new encryption key (§9.2).
+- A join to a call with a door carries a signed **door ticket** (§9.4.5) in the optional member
+  `ticket`, and a member that can coordinate such a call says so in `door_v`; calls without a door
+  never read either.
 - `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated.
 - Timestamps and the replay windows of call signals use the **corrected** clock — the offset of
   [handshake.md](handshake.md) §7 — not the raw clock. The handshake and card checks keep using the
@@ -714,3 +717,223 @@ are the same bytes as the AAD of §9.2.
   relay capacity is capped by measured upload (P1).
 - Later: MLS epochs (`mls`), SFrame-style headers, a constant-rate shaping profile for calls (P9), a
   WebRTC-shaped carrier for cross-border calls.
+
+### 9.4 Voice rooms and their door (knock)
+
+A voice room, or the call of a group, may open **only to the people its starter or a moderator lets in**
+(MSG-KNOCK-1b). The door is not a screen: it is enforced by the **coordinator of the call**. Whoever the
+coordinator did not let in gets no place in the tree and no media key, and what is said stays unreadable
+to them. This section replaces the door of MSG-KNOCK-1, which was never released; its fields `n`, `w`,
+`t` and the kind `rcfg` do not exist (and `t` now belongs to a throw, MSG-FUN-7).
+
+The door adds **no frame and no byte** to the media wire. It adds optional members to three things that
+exist: the call announcement (an application message over chat/2, metadata prefix `fogcall2:`), the
+call's join signal (§9.1: `ticket` and `door_v`) and the coordinator's signed tree manifest. Vectors: `vectors/door.json`.
+Threats and the test that closes each: [door-threats.md](door-threats.md).
+
+#### 9.4.1 Rules
+
+1. **Inside means seated.** A person is inside a call with a door only if the coordinator *seated* them:
+   it took a verified ticket (§9.4.5) and issued them the current media key (§9.3). The seat table of the
+   coordinator is the only record of who is inside. A keep-alive (`alive`), a `call` announcement, a
+   heartbeat, a tree manifest from somebody else, a card, a chat message — none of these puts anyone
+   inside, and none gives a right at the door.
+2. **Who opens.** In 0.3.x only two kinds of person open the door: the **starter** of the call and a
+   **moderator of the group** (the right `Manage` of the group, as the coordinator's own copy of the
+   group log shows it). A person already inside does not open the door for others. The mode "any member
+   opens" is a separate later specification and has no field here.
+3. **Opening is a signed ticket.** The permission to enter is one signed record (§9.4.5): the call, the
+   person's call-layer peer, a lifetime of at most 30 s, the opener. The coordinator verifies it; an
+   answer after its end is a refusal.
+4. **The door lives as long as the call.** It is a property of the call, set by the starter when the call
+   is made and never changed. Leaving, a kick and the end of the call remove the seat; coming back is a
+   new knock. Nothing about a door is stored after the call.
+5. **Refusals are indistinguishable.** Every refusal is silence (§9.4.8).
+6. **The receiver judges.** Rates, sizes and who may do what are checked by the node that receives, and
+   what a modified sender sends beyond them is dropped (§9.4.7).
+
+#### 9.4.2 Terms
+
+| Term | Meaning |
+|---|---|
+| starter | the member whose `call` announcement made the call; the first coordinator |
+| opener | the starter or a moderator who signs a ticket |
+| knocker | the member who asks to enter |
+| peer | the call layer's peer of a member: its **device ID** (§9.1, the `d` of the announcement) |
+| coordinator | the call layer's coordinator of the media of the call (§9.1, §9.3); it may change (§9.4.6) |
+| seat | the coordinator's record that a peer is inside, with the media key issued to it |
+
+#### 9.4.3 The call id of a call with a door
+
+A call with a door has a **bound call id**: `c = hex(SHA-256("echofog/call2/door-id" ‖ starter_node(32) ‖
+lp8(group) ‖ lp8(room) ‖ salt(16)))`, where `lp8` is one length byte (at most 64) and the bytes, `room`
+is empty for the group's own call, and `salt` is 16 random bytes the starter draws and announces (`sl`).
+The id therefore commits to the starter: **only the starter's announcement can carry it**. A node that
+receives an announcement for a door call recomputes the id from the sender's node ID, `g`, `r` and `sl`
+and drops the announcement when it differs. Consequences that the rest of this section relies on:
+
+- who started a call is not a claim in a field (`f`, `o`) but a fact the id proves;
+- an announcement cannot take over, shadow or duplicate the call of somebody else: there is no second
+  record of the same id, and an id of another room's call never matches this room;
+- the invite secret of the room is no longer the call id; a call with a door does not use the invite's
+  key for media at all (§9.4.9), and the invite's proof carries no authority for entry.
+
+A call without a door keeps its id as before.
+
+#### 9.4.4 Messages
+
+All are application messages over chat/2 inside the group, JSON, `v = 1`, kinds as below; unknown
+members are ignored and unknown kinds dropped. `g`, `r`, `c` are as in the call announcement.
+
+| Kind | From → to | Members (besides `v`, `k`, `g`, `r`, `c`) |
+|---|---|---|
+| `call` | starter → group | `d` coordinator peer, `f` starter node ID (must equal the sender), `dv = 1` marks a door, `sl` salt (hex, 16 bytes). Without `dv` it is a call as before |
+| `alive` | any in the call → group | as before; `dv` repeats the door; **liveness only**, never a seat |
+| `leave`, `end` | as before | as before |
+| `knock` | knocker → group | `kp` the knocker's peer (hex device ID) |
+| `knockcancel` | knocker → group | none: the knocker takes its knock back |
+| `admit` | opener → knocker only | `tk` the ticket (hex, at most 400 bytes) |
+
+- **There is no `deny` and no `rcfg`.** A refusal is silence (§9.4.8). The room's setting "knock first" is
+  only the default the **starter's client** reads when it makes a call; it is a convenience of the
+  starter's client, never an input of any check, and it changes no call that is going on.
+- `knock` is addressed to the room's members; only the starter and the moderators act on it, the others
+  drop it.
+- `admit` is sent to the knocker alone (a direct chat/2 message); the group does not see the ticket.
+
+#### 9.4.5 The ticket
+
+```
+ticket = "EFDT" ‖ ver(1) ‖ lp8(call_id) ‖ lp8(group) ‖ lp8(room)
+       ‖ peer(32) ‖ knocker_node(32) ‖ opener_akey(33)
+       ‖ issued_at(u64) ‖ not_after(u64) ‖ nonce(16) ‖ sig(64)
+sig    = Ed25519(opener key, "echofog/call2/door-ticket" ‖ every byte of the ticket before sig)
+```
+
+`ver` is 1. Integers are big-endian, times are unix seconds of the **corrected clock** (§9.1).
+`opener_akey` is the opener's account key (objects.md §1, with its type byte); the opener's node ID is its
+SHA-256. A ticket is at most 400 bytes and has no trailing byte. `issued_at` is the opener's clock when it
+signs; `not_after − issued_at` is at most **30 s** and positive. `nonce` is 16 random bytes, new for every
+ticket.
+
+The knocker puts the ticket into its **join signal** as the new optional member `ticket` (in the v1 JSON
+of the join payload: `"ticket"`, hex; in the call/2 `CallSignal`: an optional bytes member `door_ticket`,
+the number to be taken from the registry together with the other join members). A join without a ticket
+to a call with a door is refused (unless it is a return within the grace of §9.4.6).
+
+**The coordinator verifies, in this order, and a failure of any step is a refusal:**
+
+1. length ≤ 400, magic, `ver = 1`, every length byte ≤ 64, no trailing byte;
+2. `not_after − issued_at` is in 1..30;
+3. `call_id`, `group` and `room` are those of this call;
+4. `peer` is the **authenticated origin** of the join signal (§9.1: the session's peer, or the signer of a
+   relayed join) and `knocker_node` is the node ID of that peer's account;
+5. `issued_at ≤ now + 5`, and `now ≤ not_after` (no grace after the end; five seconds of skew are
+   accepted only on the side of `issued_at`);
+6. the `nonce` was not taken before in this call;
+7. the opener's node ID (SHA-256 of `opener_akey`) is the **starter** (the node ID the call id commits to)
+   or a node that holds `Manage` in the group according to the coordinator's own copy of the group log; a
+   coordinator that does not know the group refuses;
+8. the signature verifies under `opener_akey`.
+
+The signature is checked last so that cheap checks bound the work an attacker can cause. On success the
+coordinator records the nonce (until `not_after + 5 s`; at most 256 are kept, and a full table refuses
+new tickets rather than forgetting old ones), seats the peer and issues the key (§9.4.6). A ticket seats
+one peer once: a second join with the same nonce is a refusal even from the same peer.
+
+Two openers may answer the same knock. The knocker then holds two valid tickets; the first join seats it
+and the second is the idempotent join of a peer that is already seated (§9.4.6). A refusal of the
+opener's wish after a ticket was signed cannot recall it: the ticket's 30 s is the longest the door
+stays open for it.
+
+#### 9.4.6 The coordinator
+
+- **Seats and keys.** In a call with a door the members of the call layer are exactly the seats. A peer
+  that is not seated is not a member for any purpose: it receives no key, no manifest, no relayed unit,
+  and its heartbeats do not add it. The media key is random from the first seat and changes on every
+  join, leave and kick (§9.3); the invite's key is never used.
+- **Idempotent join.** A join from a peer that is already seated and carries the same per-call media
+  signing key changes nothing and needs no ticket.
+- **Leave, kick, end.** An explicit `leave`, a kick and the end of the call remove the seat at once; a
+  new join needs a new ticket. A removed peer's old tickets are useless: their nonces stay taken until
+  they expire.
+- **Silence is not leaving.** A peer that stops answering for the call layer's dead-peer timeout is
+  dropped from the tree (as today) but its seat is kept for a **return grace of 60 s**: a join from the
+  same authenticated peer inside the grace is admitted without a ticket (this is what a reconnect needs,
+  RECONNECT-1). After the grace, or after an explicit leave or kick, the seat is gone.
+- **Limits.** One join with a ticket per peer per 2 s; a peer that sends 8 refused joins in 60 s is
+  ignored for the next 60 s; at most as many seats as the call layer's participant limit.
+- **Coordinator change.** Only a **seated** member that announces door support (`door_v ≥ 1` in its
+  join profile) may be elected coordinator of a call with a door; when none is left the call ends (fail
+  closed). The tree manifest the coordinator signs carries the door: `door = 1`, the starter's node ID, the
+  `salt` and the seats (peer and per-call media key of each). A new coordinator adopts the seats of the
+  last manifest signed by the previous coordinator and verified by every member; a peer that is not in
+  it needs a ticket. **For 30 s after taking over, the new coordinator takes no ticket** (it has lost the
+  table of used nonces); a knocker in that window knocks again.
+- **Door is immutable.** `door` in the manifest and `dv` in the announcement never change during a call.
+  A coordinator that reads `dv` or `door` of a value it does not know treats the door as **on**.
+
+#### 9.4.7 Knocks: the receiver judges
+
+A node that receives `knock` acts on it only if all hold, and drops it silently otherwise:
+
+- the call is a call with a door that this node knows with a verified id (§9.4.3);
+- the sender is a member of the group with the right to speak in the room, as this node's copy of the
+  group log shows;
+- this node is the starter or holds `Manage` (it is somebody who may open);
+- the sender has no knock waiting here, and its last accepted knock for this room was at least **20 s**
+  ago;
+- fewer than **16** knocks wait in this call, and this node has accepted fewer than **8** knock messages
+  in the last second across all its rooms.
+
+A waiting knock is kept for **30 s**, then dropped without a trace; `knockcancel` from its sender, an
+answer, the end of the call and a restart drop it too. The queue is memory only. A `knockcancel` from a
+sender whose knock is not waiting is silence and creates no state. The screen of the opener shows at
+most 16 names; the screen of the knocker shows only "waiting" and then either "let in" or "nobody
+opened". A knocker accepts an `admit` only when it has a knock of its own waiting for that call, the
+sender is the starter or a moderator by its own copy of the group log, the ticket names its own peer and
+node, and `not_after` is still ahead; it sends the join at once and not after the ticket's end.
+
+#### 9.4.8 Refusals are indistinguishable (AD20)
+
+Nothing in the door answers "no". A knock that is not acted on, an `admit` that is never sent, a join
+that fails any step of §9.4.5, a join to a call that does not exist, to a call without a door, to a room
+the sender is not in, to an ended call — every one of them produces **no frame and no change of state
+visible to the sender**; the sender's call layer times out as it does for a room that is not there. The
+knocker's screen has two outcomes: let in, or "nobody opened" after 30 s; an opener who declines does
+nothing at all. Counters and logs of refusals keep no call id, no peer and no node ID.
+
+#### 9.4.9 Media keys
+
+A call with a door never seals its media with the invite's key (that key is in every link and
+announcement the knocker may have seen); it draws a random key from its first seat and rotates it as
+§9.3 says. The proof of the invite carries no authority for entry; the ticket does.
+
+#### 9.4.10 Versions and old clients
+
+- **Announcement.** `dv` absent: a call as before. `dv = 1`: a door of this section. A `dv` greater than
+  the reader knows is read as an unknown door, which is a door: the reader offers no join without a
+  ticket path and never takes the door for off.
+- **Old client in a call with a door.** It ignores `dv`, `sl`, `kp`, `tk`; it shows an ordinary call and
+  its join (with the invite's proof and no ticket) is refused by the coordinator in silence: it cannot
+  join, and it cannot see that a door was the reason. It never becomes coordinator (it announces no
+  `door_v`). Nothing else of its calls changes.
+- **Old coordinator.** A coordinator that does not know doors admits invite holders, so no door exists
+  under it. A call with a door is therefore started only by a client that knows doors (the starter's own
+  client is the first coordinator), and the election rule of §9.4.6 keeps every later coordinator door
+  capable.
+- **Ticket.** `ver` is 1; another value is refused. A later version adds a version, never changes a
+  field of this one.
+- **Messages.** New members are optional; new kinds are dropped by old readers.
+
+#### 9.4.11 What is kept
+
+In memory of the coordinator: seats, used nonces (until expiry), the grace records. In memory of a node
+that may open: the queue of knocks. In the call record of every member: the door flag, the salt and the
+starter. On disk: nothing. A restart ends the call for the node (the room dies with the node), and with
+it every door.
+
+#### 9.4.12 Not in 0.3.x
+
+The mode in which any member may open the door; opening by a vote; a door that changes during a call; a
+ticket that carries a name or a message; and recalling a ticket. None of them has a field here.
