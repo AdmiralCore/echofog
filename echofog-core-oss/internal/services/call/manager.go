@@ -127,6 +127,9 @@ type ActiveRoomState struct {
 	candidate         types.PeerID
 	candidateDeadline time.Time
 
+	// rewind keeps what the viewer received of the streams it watches (manager_rewind.go)
+	rewind *rewindHub
+
 	localStreams map[string]signaling.StreamAnnouncePayload
 	localByRole  map[string]string // bridge capture role ("camera"/"screen") -> local stream ID
 	watching     map[string]bool

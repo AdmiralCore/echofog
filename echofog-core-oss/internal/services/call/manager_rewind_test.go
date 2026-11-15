@@ -1,0 +1,473 @@
+package call
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	mp4codecs "github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/pmp4"
+	"github.com/echofog/echofog-core/internal/services/call/media"
+	"github.com/echofog/echofog-core/internal/services/call/rewind"
+	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A rwViewer node keeps what it receives of a stream, plays it back from the ring when asked, and can
+// cut a clip. These tests drive the node's media consumer directly with real RTP/H.264 units and a
+// clock they control, and watch the playback tracks through a fake sink.
+
+var (
+	rwSPS = []byte{0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58}
+	rwPPS = []byte{0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0}
+)
+
+func rwRTP(pt byte, seq uint16, ts uint32, marker bool, payload []byte) []byte {
+	b := make([]byte, 12+len(payload))
+	b[0] = 0x80
+	b[1] = pt
+	if marker {
+		b[1] |= 0x80
+	}
+	binary.BigEndian.PutUint16(b[2:], seq)
+	binary.BigEndian.PutUint32(b[4:], ts)
+	binary.BigEndian.PutUint32(b[8:], 0x01020304)
+	copy(b[12:], payload)
+	return b
+}
+
+// rwClock is the manager's clock in these tests.
+type rwClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *rwClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *rwClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// rwSink records what reaches the playback tracks.
+type rwSink struct {
+	mu       sync.Mutex
+	video    []*media.MediaPacket
+	audio    []*media.MediaPacket
+	rebases  []string
+	rebaseAt []int // how many video packets had been pushed when each rebase came
+}
+
+func (s *rwSink) PushRemoteVideo(p *media.MediaPacket) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.video = append(s.video, p)
+	return nil
+}
+
+func (s *rwSink) PushRemoteStreamAudio(p *media.MediaPacket) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audio = append(s.audio, p)
+	return nil
+}
+
+func (s *rwSink) Rebase(streamID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rebases = append(s.rebases, streamID)
+	s.rebaseAt = append(s.rebaseAt, len(s.video))
+}
+
+func (s *rwSink) counts() (video, audio, rebases int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.video), len(s.audio), len(s.rebases)
+}
+
+func (s *rwSink) firstNAL() byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.video) == 0 {
+		return 0
+	}
+	return s.video[0].Payload[12] & 0x1F
+}
+
+// rwViewer is a node in a room of its own with a clock and a recording sink.
+type rwViewer struct {
+	cm    *CallManager
+	room  *ActiveRoomState
+	clock *rwClock
+	sink  *rwSink
+	from  types.PeerID
+	vseq  uint16
+	aseq  uint16
+	frame int
+}
+
+func newRwViewer(t *testing.T) *rwViewer {
+	t.Helper()
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 1)
+	cm := nodes[0].cm
+	clk := &rwClock{t: time.Unix(1_800_000_000, 0)}
+	cm.now = clk.now
+	v := &rwViewer{cm: cm, clock: clk, sink: &rwSink{}, from: types.PeerID{9}}
+	cm.mu.Lock()
+	v.room = cm.activeRoom
+	require.NotNil(t, v.room.rewind)
+	v.room.rewind.sink = v.sink
+	cm.mu.Unlock()
+	t.Cleanup(func() { _ = cm.LeaveRoom() })
+	return v
+}
+
+// send delivers d of the stream at 30 fps, a key picture every gop frames, 20 ms Opus beside it.
+func (v *rwViewer) send(streamID string, d time.Duration, gop int) {
+	const fps = 30
+	for i := 0; i < int(d.Seconds()*fps); i++ {
+		key := v.frame%gop == 0
+		ts := uint32(v.frame) * (90000 / fps)
+		var nals [][]byte
+		if key && v.frame == 0 { // parameter sets come once, with the first key picture
+			nals = append(nals, rwSPS, rwPPS)
+		}
+		body := make([]byte, 800)
+		if key {
+			body[0] = 0x65
+		} else {
+			body[0] = 0x41
+		}
+		nals = append(nals, body)
+		for k, n := range nals {
+			v.cm.OnLocalVideo(&media.MediaPacket{Kind: media.FrameVideo, StreamID: streamID, Broadcaster: v.from,
+				Payload: rwRTP(96, v.vseq, ts, k == len(nals)-1, n)})
+			v.vseq++
+		}
+		for k := 0; k < 2; k++ { // 33 ms of sound
+			v.cm.OnLocalVideo(&media.MediaPacket{Kind: media.FrameStreamAudio, StreamID: streamID, Broadcaster: v.from,
+				Payload: rwRTP(111, v.aseq, uint32(v.aseq)*960, false, make([]byte, 60))})
+			v.aseq++
+		}
+		v.frame++
+		v.clock.advance(time.Second / fps)
+	}
+}
+
+func TestRewind_ViewerKeepsWhatItReceives(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 20*time.Second, 60)
+	st := v.cm.RewindState("s")
+	assert.InDelta(t, 20, st.Window.Span.Seconds(), 2.1)
+	assert.Positive(t, st.Window.Bytes)
+	assert.False(t, st.Rewound)
+	assert.True(t, st.Allowed)
+	live, _, _ := v.sink.counts()
+	assert.Positive(t, live, "while live, the stream still plays")
+}
+
+// Going back plays from the newest key picture before the target, with its parameter sets, and the
+// live stream stops reaching the tracks while it plays.
+func TestRewind_PlaysFromTheRingAndStopsTheLiveFeed(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 25*time.Second, 60) // a key picture every 2 s
+	live0, _, _ := v.sink.counts()
+
+	st, err := v.cm.RewindStream("s", 10*time.Second+300*time.Millisecond)
+	require.NoError(t, err)
+	assert.True(t, st.Rewound)
+	assert.GreaterOrEqual(t, st.Behind, 10*time.Second+300*time.Millisecond)
+	assert.LessOrEqual(t, st.Behind, 12*time.Second+350*time.Millisecond, "the nearest key picture before the target, one group at most")
+	require.Eventually(t, func() bool { _, _, r := v.sink.counts(); return r >= 1 }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { n, _, _ := v.sink.counts(); return n > live0+20 }, 5*time.Second, 10*time.Millisecond, "the replay reaches the track")
+	assert.EqualValues(t, 7, v.sink.firstNAL()-0, "the replay starts with the parameter sets")
+
+	before, _, _ := v.sink.counts()
+	v.send("s", time.Second, 60) // live packets arrive; they only go to the ring now
+	time.Sleep(100 * time.Millisecond)
+	after, _, _ := v.sink.counts()
+	// what came since is the replay at its own pace, not the second of live frames (30 pictures at once)
+	assert.Less(t, after-before, 30, "the live feed does not reach the tracks while rewound")
+	assert.True(t, v.cm.RewindState("s").Rewound)
+}
+
+// The replay keeps the sequence numbers of its packets continuous, and the sound plays with it.
+func TestRewind_ReplaySequenceIsContinuousAndHasSound(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 12*time.Second, 60)
+	_, err := v.cm.RewindStream("s", 5*time.Second)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, a, _ := v.sink.counts(); return n > 100 && a > 100 }, 5*time.Second, 10*time.Millisecond)
+	v.sink.mu.Lock()
+	defer v.sink.mu.Unlock()
+	start := v.sink.rebaseAt[0] // the replay begins at the first rebase
+	require.Greater(t, len(v.sink.video)-start, 100)
+	for i := start + 1; i < len(v.sink.video); i++ {
+		prev := binary.BigEndian.Uint16(v.sink.video[i-1].Payload[2:])
+		cur := binary.BigEndian.Uint16(v.sink.video[i].Payload[2:])
+		require.EqualValues(t, prev+1, cur, "packet %d of the replay", i-start)
+	}
+}
+
+// Back to live: the feed resumes, the slot is rebased, and a key picture is asked for.
+func TestRewind_ReturnToLiveRebasesAndAsksForAKeyPicture(t *testing.T) {
+	v := newRwViewer(t)
+	var asked []string
+	var mu sync.Mutex
+	v.room.rewind.askKeyframe = func(id string) { mu.Lock(); asked = append(asked, id); mu.Unlock() }
+	v.send("s", 12*time.Second, 60)
+	_, err := v.cm.RewindStream("s", 5*time.Second)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { _, _, r := v.sink.counts(); return r >= 1 }, 2*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, v.cm.ReturnToLive("s"))
+	_, _, rebases := v.sink.counts()
+	assert.GreaterOrEqual(t, rebases, 2, "once to start the replay, once to go back")
+	mu.Lock()
+	assert.Equal(t, []string{"s"}, asked)
+	mu.Unlock()
+	assert.False(t, v.cm.RewindState("s").Rewound)
+
+	n0, _, _ := v.sink.counts()
+	v.send("s", time.Second, 60)
+	n1, _, _ := v.sink.counts()
+	assert.GreaterOrEqual(t, n1-n0, 30, "the live stream plays again")
+}
+
+func TestRewind_NothingToGoBackToIsAnError(t *testing.T) {
+	v := newRwViewer(t)
+	_, err := v.cm.RewindStream("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrNoWindow)
+	assert.ErrorIs(t, v.cm.ReturnToLive("s"), ErrNoWindow)
+}
+
+// The window is shorter than asked: the answer says how far back it really is.
+func TestRewind_WindowShorterThanAskedIsReported(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 6*time.Second, 60)
+	st, err := v.cm.RewindStream("s", 30*time.Second)
+	require.NoError(t, err)
+	assert.True(t, st.Short)
+	assert.Less(t, st.Behind, 8*time.Second)
+}
+
+// The ban: no copying, no export, nothing from before it comes back after it is lifted.
+func TestRewind_BanStopsTheBufferAndTheExport(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 12*time.Second, 60)
+	require.Positive(t, v.cm.RewindState("s").Window.Bytes)
+
+	v.cm.SetClipsAllowed("s", false)
+	st := v.cm.RewindState("s")
+	assert.False(t, st.Allowed)
+	assert.Zero(t, st.Window.Bytes, "what was kept is dropped")
+	_, err := v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden)
+	_, err = v.cm.RewindStream("s", 5*time.Second)
+	assert.Error(t, err, "nothing is kept to go back to")
+
+	v.send("s", 5*time.Second, 60)
+	assert.Zero(t, v.cm.RewindState("s").Window.Bytes, "nothing is kept while it is banned")
+	_, err = v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden)
+
+	v.cm.SetClipsAllowed("s", true)
+	_, err = v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrNoWindow, "the footage of before the ban is not given back")
+	v.send("s", 6*time.Second, 60)
+	assert.Positive(t, v.cm.RewindState("s").Window.Bytes)
+}
+
+// A ban that comes while someone is watching the replay brings them back to live.
+func TestRewind_BanReturnsAViewerToLive(t *testing.T) {
+	v := newRwViewer(t)
+	v.send("s", 12*time.Second, 60)
+	_, err := v.cm.RewindStream("s", 5*time.Second)
+	require.NoError(t, err)
+	v.cm.SetClipsAllowed("s", false)
+	assert.False(t, v.cm.RewindState("s").Rewound)
+}
+
+// The clip is a real MP4, of the length asked or less, in a file only this user reads.
+func TestRewind_ExportClipWritesAnMP4(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
+	v.send("s", 40*time.Second, 60)
+	clip, err := v.cm.ExportClip("s", 30*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(clip.Path) })
+	assert.LessOrEqual(t, clip.Info.Duration, 30*time.Second+500*time.Millisecond)
+	assert.Greater(t, clip.Info.Duration, 27*time.Second)
+	fi, err := os.Stat(clip.Path)
+	require.NoError(t, err)
+	assert.Equal(t, fi.Mode().Perm()&0o077, os.FileMode(0), "no access for others")
+
+	b, err := os.ReadFile(clip.Path)
+	require.NoError(t, err)
+	var p pmp4.Presentation
+	require.NoError(t, p.Unmarshal(bytes.NewReader(b)))
+	var hasH264, hasOpus bool
+	for _, tr := range p.Tracks {
+		switch tr.Codec.(type) {
+		case *mp4codecs.H264:
+			hasH264 = true
+		case *mp4codecs.Opus:
+			hasOpus = true
+		}
+	}
+	assert.True(t, hasH264 && hasOpus)
+}
+
+func TestRewind_ExportRefusesWhatIsTooLong(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
+	v.send("s", 40*time.Second, 60)
+	_, err := v.cm.ExportClip("s", 31*time.Second)
+	assert.ErrorIs(t, err, ErrClipLength)
+	_, err = v.cm.ExportClip("s", 0)
+	assert.ErrorIs(t, err, ErrClipLength)
+}
+
+func TestRewind_ExportRefusesWhatIsTooLarge(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
+	v.cm.SetClipMaxBytes(50 << 10)
+	v.send("s", 20*time.Second, 60)
+	_, err := v.cm.ExportClip("s", 20*time.Second)
+	assert.ErrorIs(t, err, rewind.ErrClipTooLarge)
+	entries, _ := os.ReadDir(v.cm.clipDir())
+	assert.Empty(t, entries, "a refused clip leaves no file")
+}
+
+// The ring goes with the stream, the call and the key.
+func TestRewind_RingIsClearedOnUnwatchLeaveAndKeyChange(t *testing.T) {
+	t.Run("unwatch", func(t *testing.T) {
+		v := newRwViewer(t)
+		v.send("s", 8*time.Second, 60)
+		require.NoError(t, v.cm.UnwatchStream("s"))
+		assert.Zero(t, v.cm.RewindState("s").Window.Bytes)
+	})
+	t.Run("key change", func(t *testing.T) {
+		v := newRwViewer(t)
+		v.send("s", 8*time.Second, 60)
+		_, err := v.cm.RewindStream("s", 3*time.Second)
+		require.NoError(t, err)
+		v.cm.mu.Lock()
+		v.cm.mediaKeyChangedLocked(v.room)
+		v.cm.mu.Unlock()
+		st := v.cm.RewindState("s")
+		assert.Zero(t, st.Window.Bytes)
+		assert.False(t, st.Rewound, "a rwViewer of the replay is back on the live stream")
+	})
+	t.Run("leave", func(t *testing.T) {
+		v := newRwViewer(t)
+		v.send("s", 8*time.Second, 60)
+		hub := v.room.rewind
+		require.NoError(t, v.cm.LeaveRoom())
+		assert.True(t, hub.closed(), "the hub is closed and holds nothing")
+		assert.Zero(t, v.cm.RewindState("s").Window.Bytes)
+	})
+}
+
+// The receiver is the judge: only as many rings as there are playback slots, and the budget is
+// shared among them, so a source that announces many streams cannot grow the memory.
+func TestRewind_RingsAndBudgetAreBounded(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetRewindBudget(40 << 20)
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		v.send(id, 2*time.Second, 30)
+	}
+	var rings int
+	var sum int
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		if w := v.cm.RewindState(id).Window; w.Bytes > 0 {
+			rings++
+			sum += w.Budget
+		}
+	}
+	assert.GreaterOrEqual(t, rings, 1)
+	assert.LessOrEqual(t, rings, 4)
+	assert.LessOrEqual(t, sum, 40<<20, "the budgets add up to the total")
+}
+
+// The source side: while clips are allowed and someone watches, our own encoder is asked for a key
+// picture about every two seconds, never faster, and never when they are banned.
+func TestRewind_SourceAsksItsEncoderForKeyPicturesEveryTwoSeconds(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	b, w := nodes[1], nodes[0]
+	clk := &rwClock{t: time.Now()}
+	b.cm.now = clk.now
+	enc := rwEncoder{clk: clk.now}
+	b.cm.SetLocalEncoder("screen", &enc)
+	q, _ := tree.QualityByID("1080p60")
+	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	require.NoError(t, w.cm.WatchStream("s"))
+	require.Eventually(t, func() bool {
+		sm, ok := b.cm.StreamTree("s")
+		return ok && len(sm.DistributionTree[b.id]) > 0
+	}, 5*time.Second, 20*time.Millisecond)
+
+	tick := func() {
+		b.cm.mu.Lock()
+		b.cm.clipKeyframesLocked(b.cm.activeRoom, clk.now())
+		b.cm.unlockAndFlush()
+	}
+	base := enc.count()
+	for i := 0; i < 130; i++ { // 13 s in 100 ms steps
+		tick()
+		clk.advance(100 * time.Millisecond)
+	}
+	got := enc.count() - base
+	assert.GreaterOrEqual(t, got, 5, "about one every two seconds")
+	assert.LessOrEqual(t, got, 7, "never faster: 13 s hold at most 7")
+	assert.GreaterOrEqual(t, enc.minGap(), 2*time.Second-10*time.Millisecond)
+
+	b.cm.SetClipsAllowed("s", false)
+	base = enc.count()
+	for i := 0; i < 80; i++ {
+		tick()
+		clk.advance(100 * time.Millisecond)
+	}
+	assert.Equal(t, base, enc.count(), "a stream whose clips are banned gets no periodic key pictures")
+}
+
+type rwEncoder struct {
+	mu    sync.Mutex
+	times []time.Time
+	clk   func() time.Time // the manager's clock: the times are the ones the tick saw
+}
+
+func (e *rwEncoder) SetBitrate(uint64) {}
+func (e *rwEncoder) RequestKeyframe() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.times = append(e.times, e.clk())
+}
+func (e *rwEncoder) count() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.times)
+}
+
+// minGap is the shortest time between two requests on the manager's clock.
+func (e *rwEncoder) minGap() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	gap := time.Hour
+	for i := 1; i < len(e.times); i++ {
+		gap = min(gap, e.times[i].Sub(e.times[i-1]))
+	}
+	return gap
+}

@@ -58,6 +58,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		localByRole:    make(map[string]string),
 		watching:       make(map[string]bool),
 		announces:      make(map[string]signaling.StreamAnnouncePayload),
+		rewind:         &rewindHub{},
 		seen:           make(map[floodKey]time.Time),
 		keyframeSent:   make(map[string]time.Time),
 		keyframeServed: make(map[string]time.Time),
