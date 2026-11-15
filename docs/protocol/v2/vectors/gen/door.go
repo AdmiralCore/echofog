@@ -1,24 +1,35 @@
 package main
 
-// Vectors of the door of a voice room (door.json): the bound call id and the door ticket of
-// services.md §9.4. Written from the specification, not from the Go code: the implementation's
-// test checks these bytes. Added alongside the other files; nothing that exists changes.
+// Vectors of the door of a voice room (door.json): the bound call id, the door ticket, the door
+// manifest and the announcements of services.md §9.4. Written from the specification, not from the
+// Go code: the implementation's test checks these bytes. Added alongside the other files; nothing
+// that exists changes.
+//
+// The signature domains are constants of this file and of the specification; a typo in one of them is
+// caught by the implementation's test, not here.
 
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"sort"
 )
 
 const (
-	doorTicketDomain = "echofog/call2/door-ticket"
-	doorIDDomain     = "echofog/call2/door-id"
-	doorMagic        = "EFDT"
-	doorTicketVer    = 1
-	doorMaxLife      = 30  // seconds, not_after - issued_at
-	doorSkew         = 5   // seconds a ticket may be dated in the verifier's future
-	doorMaxField     = 64  // bytes of call id, group and room
-	doorMaxTicket    = 400 // bytes of the whole ticket
+	doorTicketDomain   = "echofog/call2/door-ticket"
+	doorManifestDomain = "echofog/call2/door-manifest"
+	doorIDDomain       = "echofog/call2/door-id"
+	doorIDPrefix       = "d1."
+	doorTicketMagic    = "EFDT"
+	doorManifestMagic  = "EFDM"
+	doorVer            = 1
+	doorChallengeLife  = 30  // seconds, by the coordinator's own clock
+	doorMaxField       = 64  // bytes of group and room
+	doorMaxCallID      = 67  // "d1." and 64 hex characters
+	doorMaxTicket      = 400 // bytes of the whole ticket
+	doorMaxList        = 64  // seats, removed and grace entries of a manifest
 )
 
 // doorSeeds logs every seed the file uses, as the other vector files do.
@@ -27,55 +38,62 @@ var doorSeeds = &seedLog{}
 func doorSeed(name string) []byte { return doorSeeds.get("door " + name) }
 
 func lp8(b []byte) []byte {
-	if len(b) > doorMaxField {
+	if len(b) > doorMaxCallID {
 		panic("door field too long")
 	}
 	return append([]byte{byte(len(b))}, b...)
 }
 
-// doorCallID is the id of a call with a door: it commits to the starter, the group, the room and a
-// salt, so only the starter can announce a call under it (§9.4.3).
+// doorCallID is the id of a call with a door: a distinguishable form that commits to the starter,
+// the group, the room and a salt, so only the starter can announce a call under it (§9.4.3).
 func doorCallID(host []byte, group, room string, salt []byte) string {
-	h := sha(
-		[]byte(doorIDDomain), host, lp8([]byte(group)), lp8([]byte(room)), salt)
-	return hex.EncodeToString(h)
+	h := sha([]byte(doorIDDomain), host, lp8([]byte(group)), lp8([]byte(room)), salt)
+	return doorIDPrefix + hex.EncodeToString(h)
 }
+
+// ---------------------------------------------------------------------------------------------
+// The ticket
 
 type doorTicket struct {
 	ver                 byte
 	callID, group, room string
 	peer, knockerNode   []byte
 	openerAkey          []byte
-	issuedAt, notAfter  uint64
-	nonce               []byte
+	challenge           []byte
 }
 
 func (t doorTicket) body() []byte {
-	return cat([]byte(doorMagic), []byte{t.ver}, lp8([]byte(t.callID)), lp8([]byte(t.group)), lp8([]byte(t.room)),
-		t.peer, t.knockerNode, t.openerAkey, u64(t.issuedAt), u64(t.notAfter), t.nonce)
+	return cat([]byte(doorTicketMagic), []byte{t.ver}, lp8([]byte(t.callID)), lp8([]byte(t.group)), lp8([]byte(t.room)),
+		t.peer, t.knockerNode, t.openerAkey, t.challenge)
 }
 
 func (t doorTicket) sign(opener signer) []byte {
 	body := t.body()
-	sig := ed25519.Sign(opener.priv, cat([]byte(doorTicketDomain), body))
-	return cat(body, sig)
+	return cat(body, ed25519.Sign(opener.priv, cat([]byte(doorTicketDomain), body)))
 }
 
 // doorContext is what the coordinator knows when a join with a ticket arrives.
 type doorContext struct {
-	now                 uint64
 	callID, group, room string
 	joinPeer, joinNode  []byte
 	host                []byte   // node id of the starter, from the bound call id
-	admins              [][]byte // node ids that may open the door as moderators
-	used                [][]byte // nonces already taken
+	admins              [][]byte // node ids of the members that hold Manage in the group
+	members             [][]byte // node ids of the members of the group that may speak in the room
+	// outstanding are the challenges the coordinator issued and has not taken back: peer, challenge,
+	// age in seconds on the coordinator's own clock.
+	outstanding []doorChallenge
 }
 
-// doorVerify is the reference verification of §9.4.5: cheap checks first, the signature last. It
-// returns "" for accept, or the first reason for refusal (the reason is for tests; on the wire every
-// refusal is silence).
-func doorVerify(raw []byte, c doorContext) string {
-	if len(raw) > doorMaxTicket || len(raw) < len(doorMagic)+1 {
+type doorChallenge struct {
+	peer, ch []byte
+	age      int
+}
+
+// doorVerify is the reference verification of §9.4.5. The coordinator's clock is the only clock:
+// the ticket has no time in it. It returns "" for accept, or the first reason for refusal (the reason
+// is for tests; on the wire every refusal is silence).
+func doorVerify(raw []byte, c *doorContext) string {
+	if len(raw) > doorMaxTicket {
 		return "length"
 	}
 	p := raw
@@ -89,7 +107,7 @@ func doorVerify(raw []byte, c doorContext) string {
 	}
 	takeLP := func() ([]byte, bool) {
 		l := take(1)
-		if l == nil || int(l[0]) > doorMaxField {
+		if l == nil || int(l[0]) > doorMaxCallID {
 			return nil, false
 		}
 		if l[0] == 0 {
@@ -98,11 +116,11 @@ func doorVerify(raw []byte, c doorContext) string {
 		b := take(int(l[0]))
 		return b, b != nil
 	}
-	if !bytes.Equal(take(4), []byte(doorMagic)) {
+	if !bytes.Equal(take(4), []byte(doorTicketMagic)) {
 		return "magic"
 	}
 	ver := take(1)
-	if ver == nil || ver[0] != doorTicketVer {
+	if ver == nil || ver[0] != doorVer {
 		return "version"
 	}
 	callID, ok1 := takeLP()
@@ -111,9 +129,8 @@ func doorVerify(raw []byte, c doorContext) string {
 	if !ok1 || !ok2 || !ok3 {
 		return "malformed"
 	}
-	peer, node, akey := take(32), take(32), take(33)
-	issuedB, afterB, nonce := take(8), take(8), take(16)
-	if peer == nil || node == nil || akey == nil || issuedB == nil || afterB == nil || nonce == nil {
+	peer, node, akey, ch := take(32), take(32), take(33), take(16)
+	if peer == nil || node == nil || akey == nil || ch == nil {
 		return "malformed"
 	}
 	body := raw[:len(raw)-len(p)]
@@ -121,33 +138,32 @@ func doorVerify(raw []byte, c doorContext) string {
 	if len(sig) != 64 {
 		return "malformed"
 	}
-	be := func(b []byte) uint64 {
-		var v uint64
-		for _, x := range b {
-			v = v<<8 | uint64(x)
-		}
-		return v
-	}
-	issued, after := be(issuedB), be(afterB)
 	switch {
-	case after <= issued || after-issued > doorMaxLife:
-		return "lifetime"
 	case string(callID) != c.callID || string(group) != c.group || string(room) != c.room:
 		return "other call"
 	case !bytes.Equal(peer, c.joinPeer) || !bytes.Equal(node, c.joinNode):
 		return "other knocker"
-	case issued > c.now+doorSkew:
-		return "from the future"
-	case c.now > after:
-		return "expired"
 	}
-	for _, u := range c.used {
-		if bytes.Equal(u, nonce) {
-			return "used"
+	// the challenge is taken (and gone) whether or not the rest holds
+	found := -1
+	for i, o := range c.outstanding {
+		if bytes.Equal(o.peer, peer) && bytes.Equal(o.ch, ch) {
+			found = i
 		}
 	}
+	if found < 0 {
+		return "no such challenge"
+	}
+	age := c.outstanding[found].age
+	c.outstanding = append(c.outstanding[:found:found], c.outstanding[found+1:]...)
+	if age > doorChallengeLife {
+		return "expired"
+	}
+	if !memberOf(c.members, node) {
+		return "knocker is not a member"
+	}
 	opener := sha(akey)
-	okSigner := bytes.Equal(opener, c.host)
+	okSigner := bytes.Equal(opener, c.host) && memberOf(c.members, opener)
 	for _, a := range c.admins {
 		okSigner = okSigner || bytes.Equal(opener, a)
 	}
@@ -160,87 +176,170 @@ func doorVerify(raw []byte, c doorContext) string {
 	return ""
 }
 
+func memberOf(set [][]byte, id []byte) bool {
+	for _, m := range set {
+		if bytes.Equal(m, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------------------------
+// The manifest of a call with a door
+
+type doorEntry struct {
+	peer  []byte
+	extra []byte // sk_fp(8) for a seat, age(u16) for a removed peer, left(u8) for a grace entry
+}
+
+type doorManifest struct {
+	callID                string
+	starter, salt         []byte
+	seq, epoch            uint64
+	seats, removed, grace []doorEntry
+}
+
+func sortedEntries(e []doorEntry) []doorEntry {
+	out := append([]doorEntry(nil), e...)
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i].peer, out[j].peer) < 0 })
+	return out
+}
+
+func (m doorManifest) bytes() []byte {
+	b := cat([]byte(doorManifestMagic), []byte{doorVer}, lp8([]byte(m.callID)), m.starter, m.salt, u64(m.seq), u64(m.epoch))
+	for _, list := range [][]doorEntry{m.seats, m.removed, m.grace} {
+		if len(list) > doorMaxList {
+			panic("door manifest list too long")
+		}
+		b = append(b, byte(len(list)))
+		for _, e := range sortedEntries(list) {
+			b = cat(b, e.peer, e.extra)
+		}
+	}
+	return b
+}
+
+func (m doorManifest) sign(coordinator signer) []byte {
+	b := m.bytes()
+	return ed25519.Sign(coordinator.priv, cat([]byte(doorManifestDomain), b))
+}
+
+
+// ---------------------------------------------------------------------------------------------
+
 func genDoor() any {
 	doorSeeds = &seedLog{}
 	use := func(name string) signer { return newSigner(doorSeed(name)) }
-	host, admin, outsider, knocker := use("host"), use("admin"), use("outsider"), use("knocker")
+	host, admin, outsider, knocker, coordinator := use("host"), use("admin"), use("outsider"), use("knocker"), use("coordinator")
 	salt := doorSeed("call salt")[:16]
 	group, room := "g-7f3a", "voice-1"
 	callID := doorCallID(host.nodeID(), group, room, salt)
 	peer := doorSeed("knocker device")
-	const issued = uint64(1793664000)
-	baseNonce := doorSeed("nonce 1")[:16]
+	ch := doorSeed("challenge 1")[:16]
+	otherCh := doorSeed("challenge 2")[:16]
 
-	good := doorTicket{ver: doorTicketVer, callID: callID, group: group, room: room, peer: peer,
-		knockerNode: knocker.nodeID(), openerAkey: host.akey(), issuedAt: issued, notAfter: issued + doorMaxLife, nonce: baseNonce}
-	ctx := doorContext{now: issued + 10, callID: callID, group: group, room: room, joinPeer: peer,
-		joinNode: knocker.nodeID(), host: host.nodeID(), admins: [][]byte{admin.nodeID()}}
+	good := doorTicket{ver: doorVer, callID: callID, group: group, room: room, peer: peer, knockerNode: knocker.nodeID(),
+		openerAkey: host.akey(), challenge: ch}
+	base := doorContext{callID: callID, group: group, room: room, joinPeer: peer, joinNode: knocker.nodeID(),
+		host: host.nodeID(), admins: [][]byte{admin.nodeID()},
+		members:     [][]byte{host.nodeID(), admin.nodeID(), knocker.nodeID(), outsider.nodeID()},
+		outstanding: []doorChallenge{{peer: peer, ch: ch, age: 10}}}
+	clone := func(c doorContext, f func(*doorContext)) doorContext {
+		c.outstanding = append([]doorChallenge(nil), c.outstanding...)
+		f(&c)
+		return c
+	}
 
 	type vcase struct {
 		name, desc string
 		raw        []byte
 		ctx        doorContext
-		want       string // "" accept, otherwise the reason (informative)
+		want       string
 	}
 	var cases []vcase
 	add := func(name, desc string, raw []byte, c doorContext, want string) {
-		got := doorVerify(raw, c)
+		probe := clone(c, func(*doorContext) {})
+		got := doorVerify(raw, &probe)
 		check(got == want, "door vector "+name+": reference verdict "+got+", wanted "+want)
 		cases = append(cases, vcase{name, desc, raw, c, want})
 	}
 	with := func(f func(*doorTicket)) doorTicket { t := good; f(&t); return t }
-	ctxWith := func(f func(*doorContext)) doorContext { c := ctx; f(&c); return c }
+	age := func(n int) doorContext {
+		return clone(base, func(c *doorContext) { c.outstanding[0].age = n })
+	}
 
-	add("host-opens", "the starter opens the door; 10 s after issue", good.sign(host), ctx, "")
-	add("admin-opens", "a moderator of the group opens it",
-		with(func(t *doorTicket) { t.openerAkey = admin.akey(); t.nonce = doorSeed("nonce 2")[:16] }).sign(admin), ctx, "")
-	add("at-the-end", "the last second of the ticket still counts", good.sign(host), ctxWith(func(c *doorContext) { c.now = issued + doorMaxLife }), "")
-	add("dated-five-seconds-ahead", "a ticket dated up to 5 s after the coordinator's clock is taken",
-		good.sign(host), ctxWith(func(c *doorContext) { c.now = issued - doorSkew }), "")
-	add("expired", "one second after not_after", good.sign(host), ctxWith(func(c *doorContext) { c.now = issued + doorMaxLife + 1 }), "expired")
-	add("dated-six-seconds-ahead", "dated more than 5 s after the coordinator's clock",
-		good.sign(host), ctxWith(func(c *doorContext) { c.now = issued - doorSkew - 1 }), "from the future")
-	add("life-of-31-seconds", "not_after − issued_at is 31 s: the ticket is malformed, whoever signed it",
-		with(func(t *doorTicket) { t.notAfter = issued + doorMaxLife + 1 }).sign(host), ctx, "lifetime")
-	add("no-life", "not_after equals issued_at",
-		with(func(t *doorTicket) { t.notAfter = issued }).sign(host), ctx, "lifetime")
+	add("host-opens", "the starter opens the door; the challenge is 10 s old", good.sign(host), base, "")
+	add("admin-opens", "a moderator opens it",
+		with(func(t *doorTicket) { t.openerAkey = admin.akey() }).sign(admin), base, "")
+	add("challenge-fresh", "the challenge is 0 s old", good.sign(host), age(0), "")
+	add("challenge-at-the-limit", "the challenge is exactly 30 s old: still taken", good.sign(host), age(30), "")
+	add("challenge-expired", "the challenge is 31 s old", good.sign(host), age(31), "expired")
+	add("no-challenge", "the coordinator issued nothing to this peer (or lost it with a restart or a change of coordinator)",
+		good.sign(host), clone(base, func(c *doorContext) { c.outstanding = nil }), "no such challenge")
+	add("challenge-of-another-peer", "the challenge was issued to another peer",
+		good.sign(host), clone(base, func(c *doorContext) { c.outstanding[0].peer = doorSeed("other device") }), "no such challenge")
+	add("another-challenge", "the ticket carries a challenge the coordinator did not issue",
+		with(func(t *doorTicket) { t.challenge = otherCh }).sign(host), base, "no such challenge")
+	add("used-challenge", "the challenge was taken by an earlier join (it is no longer outstanding): a replay",
+		good.sign(host), clone(base, func(c *doorContext) { c.outstanding = nil }), "no such challenge")
 	add("for-another-device", "the join comes from another device than the ticket names",
-		good.sign(host), ctxWith(func(c *doorContext) { c.joinPeer = doorSeed("other device") }), "other knocker")
+		good.sign(host), clone(base, func(c *doorContext) { c.joinPeer = doorSeed("other device") }), "other knocker")
 	add("for-another-account", "the device is right, the account behind it is not",
-		good.sign(host), ctxWith(func(c *doorContext) { c.joinNode = outsider.nodeID() }), "other knocker")
+		good.sign(host), clone(base, func(c *doorContext) { c.joinNode = outsider.nodeID() }), "other knocker")
 	add("another-call", "the coordinator's call has another id",
-		good.sign(host), ctxWith(func(c *doorContext) { c.callID = doorCallID(host.nodeID(), group, room, doorSeed("other salt")[:16]) }), "other call")
-	add("another-room", "the ticket is for the same group's other room",
-		with(func(t *doorTicket) { t.room = "voice-2" }).sign(host), ctx, "other call")
+		good.sign(host), clone(base, func(c *doorContext) { c.callID = doorCallID(host.nodeID(), group, room, doorSeed("other salt")[:16]) }), "other call")
+	add("another-group", "the same call id and room, another group",
+		with(func(t *doorTicket) { t.group = "g-0001" }).sign(host), base, "other call")
+	add("another-room", "the same group's other room",
+		with(func(t *doorTicket) { t.room = "voice-2" }).sign(host), base, "other call")
 	add("signer-is-no-one", "a valid signature of somebody who is neither the starter nor a moderator",
-		with(func(t *doorTicket) { t.openerAkey = outsider.akey() }).sign(outsider), ctx, "signer")
+		with(func(t *doorTicket) { t.openerAkey = outsider.akey() }).sign(outsider), base, "signer")
+	add("self-signed-by-the-knocker", "the knocker signs its own ticket",
+		with(func(t *doorTicket) { t.openerAkey = knocker.akey() }).sign(knocker), base, "signer")
+	add("moderator-no-longer-listed", "a ticket of a moderator whom the coordinator's group log no longer lists",
+		with(func(t *doorTicket) { t.openerAkey = admin.akey() }).sign(admin), clone(base, func(c *doorContext) { c.admins = nil }), "signer")
+	add("starter-left-the-group", "the starter signs, but the coordinator's group log no longer has it as a member",
+		good.sign(host), clone(base, func(c *doorContext) { c.members = [][]byte{admin.nodeID(), knocker.nodeID()} }), "signer")
+	add("knocker-not-a-member", "the knocker is no longer a member that may speak in the room",
+		good.sign(host), clone(base, func(c *doorContext) { c.members = [][]byte{host.nodeID(), admin.nodeID()} }), "knocker is not a member")
 	add("starter-named-but-not-signing", "the ticket names the starter's key and carries the outsider's signature",
-		func() []byte {
-			raw := good.sign(outsider)
-			return raw
-		}(), ctx, "signature")
+		good.sign(outsider), base, "signature")
+	signedOther := with(func(t *doorTicket) { t.challenge = otherCh }).sign(host)
+	copy(signedOther[len(signedOther)-64-16:len(signedOther)-64], ch)
+	add("signed-another-challenge", "the signature covers another challenge than the ticket now carries (reaches the last step)",
+		signedOther, base, "signature")
 	flipped := good.sign(host)
 	flipped[len(flipped)-1] ^= 1
-	add("flipped-signature", "one bit of the signature changed", flipped, ctx, "signature")
-	flippedBody := good.sign(host)
-	flippedBody[10] ^= 1 // inside the call id
-	add("flipped-body", "one bit of the body changed under the original signature", flippedBody, ctx, "other call")
-	add("unknown-version", "version 2 is not read", with(func(t *doorTicket) { t.ver = 2 }).sign(host), ctx, "version")
-	add("truncated", "the last byte missing", good.sign(host)[:len(good.sign(host))-1], ctx, "malformed")
-	add("trailing-byte", "a byte after the signature", append(good.sign(host), 0), ctx, "malformed")
-	add("too-long", "more than 400 bytes", append(good.sign(host), make([]byte, 400)...), ctx, "length")
-	add("replay", "the nonce was already taken by an earlier join", good.sign(host),
-		ctxWith(func(c *doorContext) { c.used = [][]byte{baseNonce} }), "used")
+	add("flipped-signature", "one bit of the signature changed", flipped, base, "signature")
+	badType := with(func(t *doorTicket) { a := append([]byte(nil), host.akey()...); a[0] = 2; t.openerAkey = a }).sign(host)
+	add("akey-of-another-type", "the opener's key carries a type byte other than 1", badType, base, "signer")
+	add("unknown-version", "version 2 is not read", with(func(t *doorTicket) { t.ver = 2 }).sign(host), base, "version")
+	add("truncated", "the last byte missing", good.sign(host)[:len(good.sign(host))-1], base, "malformed")
+	add("trailing-byte", "a byte after the signature", append(good.sign(host), 0), base, "malformed")
+	add("too-long", "more than 400 bytes", append(good.sign(host), make([]byte, 400)...), base, "length")
+
+	// lp8 is unambiguous: the pair (group "ab", room "c") and the pair (group "a", room "bc") have
+	// different bytes, and a ticket for one is no ticket for the other.
+	ambA := doorCallID(host.nodeID(), "ab", "c", salt)
+	ambB := doorCallID(host.nodeID(), "a", "bc", salt)
+	check(ambA != ambB, "lp8 separates group and room")
+	ambTicket := with(func(t *doorTicket) { t.callID, t.group, t.room = ambA, "ab", "c" }).sign(host)
+	add("group-room-boundary", "a ticket for group \"ab\" room \"c\" presented where the call is group \"a\" room \"bc\"",
+		ambTicket, clone(base, func(c *doorContext) { c.callID, c.group, c.room = ambB, "a", "bc" }), "other call")
 
 	out := []any{}
-	for _, c := range cases {
-		adm := []any{}
-		for _, a := range c.ctx.admins {
-			adm = append(adm, hx(a))
+	hexList := func(l [][]byte) []any {
+		o := []any{}
+		for _, a := range l {
+			o = append(o, hx(a))
 		}
-		used := []any{}
-		for _, u := range c.ctx.used {
-			used = append(used, hx(u))
+		return o
+	}
+	for _, c := range cases {
+		out2 := []any{}
+		for _, o := range c.ctx.outstanding {
+			out2 = append(out2, O{{"peer", hx(o.peer)}, {"challenge", hx(o.ch)}, {"age_s", o.age}})
 		}
 		verdict := "accept"
 		if c.want != "" {
@@ -248,9 +347,10 @@ func genDoor() any {
 		}
 		out = append(out, O{
 			{"name", c.name}, {"description", c.desc}, {"ticket", hx(c.raw)},
-			{"context", O{{"now", c.ctx.now}, {"call_id", c.ctx.callID}, {"group", c.ctx.group}, {"room", c.ctx.room},
+			{"context", O{{"call_id", c.ctx.callID}, {"group", c.ctx.group}, {"room", c.ctx.room},
 				{"join_peer", hx(c.ctx.joinPeer)}, {"join_node", hx(c.ctx.joinNode)}, {"host_node", hx(c.ctx.host)},
-				{"admin_nodes", adm}, {"used_nonces", used}}},
+				{"moderator_nodes", hexList(c.ctx.admins)}, {"member_nodes", hexList(c.ctx.members)},
+				{"outstanding_challenges", out2}}},
 			{"verdict", verdict}, {"reason_for_tests", c.want},
 		})
 	}
@@ -259,20 +359,80 @@ func genDoor() any {
 	other := doorCallID(outsider.nodeID(), group, room, salt)
 	check(other != callID, "the id commits to the starter")
 	ids := O{
-		{"domain", doorIDDomain},
-		{"host_node", hx(host.nodeID())}, {"group", group}, {"room", room}, {"salt", hx(salt)},
+		{"domain", doorIDDomain}, {"form", "\"d1.\" ‖ hex(SHA-256(domain ‖ starter_node(32) ‖ lp8(group) ‖ lp8(room) ‖ salt(16)))"},
+		{"starter_node", hx(host.nodeID())}, {"group", group}, {"room", room}, {"salt", hx(salt)},
 		{"call_id", callID},
-		{"same_inputs_other_starter", O{{"host_node", hx(outsider.nodeID())}, {"call_id", other}}},
+		{"same_inputs_other_starter", O{{"starter_node", hx(outsider.nodeID())}, {"call_id", other}}},
 		{"group_call_empty_room", O{{"room", ""}, {"call_id", doorCallID(host.nodeID(), group, "", salt)}}},
+		{"boundary_group_ab_room_c", ambA}, {"boundary_group_a_room_bc", ambB},
+	}
+
+	// the manifest
+	seat := func(s signer, tag string) doorEntry {
+		return doorEntry{peer: doorSeed(tag + " device"), extra: doorSeed(tag + " sk")[:8]}
+	}
+	seats := []doorEntry{seat(host, "host"), seat(admin, "admin"), {peer: peer, extra: doorSeed("knocker sk")[:8]}}
+	mf := doorManifest{callID: callID, starter: host.nodeID(), salt: salt, seq: 41, epoch: 7, seats: seats,
+		removed: []doorEntry{{peer: doorSeed("kicked device"), extra: u16(37)}},
+		grace:   []doorEntry{{peer: doorSeed("dormant device"), extra: []byte{44}}}}
+	mfBytes := mf.bytes()
+	mfSig := mf.sign(coordinator)
+	check(ed25519.Verify(coordinator.pub, cat([]byte(doorManifestDomain), mfBytes), mfSig), "manifest signature")
+	wrongBody := append([]byte(nil), mfBytes...)
+	wrongBody[len(wrongBody)-1] ^= 1
+	check(!ed25519.Verify(coordinator.pub, cat([]byte(doorManifestDomain), wrongBody), mfSig), "a changed manifest does not verify")
+	manifest := O{
+		{"layout", "\"EFDM\" ‖ ver(1) ‖ lp8(call_id) ‖ starter_node(32) ‖ salt(16) ‖ seq(u64) ‖ epoch(u64) ‖ n(u8) ‖ n×(peer(32) ‖ sk_fp(8)) ‖ k(u8) ‖ k×(peer(32) ‖ age_s(u16)) ‖ g(u8) ‖ g×(peer(32) ‖ left_s(u8)); each list sorted ascending by peer, at most 64 entries; sig = Ed25519(coordinator device key, \"" + doorManifestDomain + "\" ‖ bytes)"},
+		{"coordinator_device_public_key", hx(coordinator.pub)},
+		{"bytes", hx(mfBytes)}, {"sig", hx(mfSig)},
+		{"seats", len(seats)}, {"removed", 1}, {"grace", 1},
+		{"one_bit_changed", O{{"bytes", hx(wrongBody)}, {"verdict", "refuse"}}},
+		{"seat_order_does_not_matter", func() string {
+			rev := mf
+			rev.seats = []doorEntry{seats[2], seats[0], seats[1]}
+			check(bytes.Equal(rev.bytes(), mfBytes), "entries are sorted before they are written")
+			return "the encoder sorts every list by peer, so the same seats give the same bytes"
+		}()},
+	}
+
+	// the announcements: metadata bodies after the prefix "fogcall2:"
+	j := func(v any) string {
+		b, err := json.Marshal(v)
+		must(err)
+		return string(b)
+	}
+	startFields := map[string]any{"v": 1, "k": "call", "g": group, "r": room, "c": callID, "d": hx(peer), "f": hx(host.nodeID()), "dv": 1, "sl": hx(salt)}
+	aliveFields := map[string]any{"v": 1, "k": "alive", "g": group, "r": room, "c": callID, "d": hx(peer), "f": hx(host.nodeID()), "dv": 1, "sl": hx(salt)}
+	knockFields := map[string]any{"v": 1, "k": "knock", "g": group, "r": room, "c": callID, "kp": hx(peer), "ch": hx(ch)}
+	tkRaw := good.sign(host)
+	admitFields := map[string]any{"v": 1, "k": "admit", "g": group, "r": room, "c": callID,
+		"tk": base64.RawURLEncoding.EncodeToString(tkRaw)}
+	// the largest admit the door allows: 64-byte group and room, a 67-character call id, the largest ticket
+	longName := string(bytes.Repeat([]byte("x"), doorMaxField))
+	bigTicket := doorTicket{ver: doorVer, callID: callID, group: longName, room: longName, peer: peer, knockerNode: knocker.nodeID(),
+		openerAkey: host.akey(), challenge: ch}.sign(host)
+	biggest := j(map[string]any{"v": 1, "k": "admit", "g": longName, "r": longName, "c": doorIDPrefix + hex.EncodeToString(make([]byte, 32)),
+		"tk": base64.RawURLEncoding.EncodeToString(bigTicket)})
+	check(len(bigTicket) <= doorMaxTicket, "the largest ticket fits")
+	check(len("fogcall2:"+biggest) <= 1024, "the largest admit fits the metadata limit")
+	check(len(base64.RawURLEncoding.EncodeToString(bigTicket)) <= 540, "tk fits its limit")
+	msgs := O{
+		{"prefix", "fogcall2:"},
+		{"call", j(startFields)}, {"alive", j(aliveFields)}, {"knock", j(knockFields)}, {"admit", j(admitFields)},
+		{"largest_admit_metadata_bytes", len("fogcall2:" + biggest)},
+		{"largest_ticket_bytes", len(bigTicket)},
 	}
 
 	return O{
-		{"description", "door tickets and bound call ids of services.md §9.4; times are unix seconds"},
+		{"description", "the door of a voice room, services.md §9.4: bound call ids, door tickets (with the context the coordinator verifies them in), the door manifest and the announcements"},
 		{"seeds", doorSeeds.o},
 		{"keys", O{{"host_akey", hx(host.akey())}, {"admin_akey", hx(admin.akey())}, {"outsider_akey", hx(outsider.akey())},
 			{"knocker_node", hx(knocker.nodeID())}}},
-		{"ticket_layout", "\"EFDT\" ‖ ver(1) ‖ lp8(call_id) ‖ lp8(group) ‖ lp8(room) ‖ peer(32) ‖ knocker_node(32) ‖ opener_akey(33) ‖ issued_at(u64) ‖ not_after(u64) ‖ nonce(16) ‖ sig(64); sig = Ed25519(opener key, \"" + doorTicketDomain + "\" ‖ every byte before sig)"},
+		{"ticket_layout", "\"EFDT\" ‖ ver(1) ‖ lp8(call_id) ‖ lp8(group) ‖ lp8(room) ‖ peer(32) ‖ knocker_node(32) ‖ opener_akey(33) ‖ challenge(16) ‖ sig(64); sig = Ed25519(opener key, \"" + doorTicketDomain + "\" ‖ every byte before sig). The ticket carries no time: the coordinator's challenge is the term, and it counts its age on its own clock"},
+		{"note", "the signature domains are constants of the generator and of the specification; the generator cannot catch a typo in them, the implementation's test does"},
 		{"call_id", ids},
 		{"tickets", out},
+		{"door_manifest", manifest},
+		{"messages", msgs},
 	}
 }
