@@ -469,3 +469,49 @@ func TestConcurrentAppendAndRead(t *testing.T) {
 		}
 	}
 }
+
+// feedRate feeds d of a stream of fps pictures a second at kbps with a key picture every key, into r.
+func feedRate(r *Ring, fps, kbps int, key time.Duration, d time.Duration) time.Time {
+	s := newSynth(fps, kbps, key, true)
+	s.idrX = 2
+	return feed(r, s, time.Unix(1_800_000_000, 0), d)
+}
+
+func heapAfterGC() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// The budget counts the memory the ring really holds, not the bytes of payload in it. A source that
+// sends a tiny key picture four times a second (the shortest group) must not make the ring hold a
+// slab per group beyond what the budget says (the acceptance probe: 50 MB budget, 4 pictures a
+// second at 16 kbit/s, ten minutes: the ring said 4 MB and held 600).
+func TestTinyGroupsDoNotGrowTheHeapBeyondTheBudget(t *testing.T) {
+	const budget = 50 << 20
+	base := heapAfterGC()
+	r := NewRing(budget)
+	now := feedRate(r, 4, 16, DefaultMinGroup, 10*time.Minute)
+	held := heapAfterGC() - base
+	w := r.Window(now)
+	t.Logf("held %d MB for a budget of %d MB: window %v, %d groups, counted %d MB", held>>20, budget>>20, w.Span.Round(time.Second), w.Groups, w.Bytes>>20)
+	assert.LessOrEqual(t, held, uint64(budget)+16<<20, "the heap the ring holds is its budget and a margin")
+	assert.LessOrEqual(t, w.Bytes, budget+budget/10, "what the ring counts is what it holds")
+	runtime.KeepAlive(r)
+}
+
+// An ordinary stream with short groups: the heap is close to the budget, not several times it.
+func TestOrdinaryStreamWithShortGroupsHoldsWhatTheBudgetSays(t *testing.T) {
+	const budget = 50 << 20
+	base := heapAfterGC()
+	r := NewRing(budget)
+	now := feedRate(r, 30, 1000, DefaultMinGroup, 10*time.Minute)
+	held := heapAfterGC() - base
+	w := r.Window(now)
+	t.Logf("held %d MB for a budget of %d MB: window %v, %d groups, counted %d MB", held>>20, budget>>20, w.Span.Round(time.Second), w.Groups, w.Bytes>>20)
+	assert.LessOrEqual(t, held, uint64(float64(budget)*1.25), "at most about a fifth over the budget")
+	assert.LessOrEqual(t, w.Bytes, budget+budget/10)
+	assert.Greater(t, w.Span, 30*time.Second, "the window is not thrown away by the accounting")
+	runtime.KeepAlive(r)
+}
