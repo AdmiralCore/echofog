@@ -44,6 +44,8 @@ type Change struct {
 	// Members are the membership events this change applied that were allowed: what the group
 	// service has to follow (a removal or a ban takes the member's keys away).
 	Members []MemberChange
+	// Pixels: a record of the pixel wall changed (the wall has to be drawn again). It is not a message.
+	Pixels bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
