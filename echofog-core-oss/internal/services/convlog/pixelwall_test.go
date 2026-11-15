@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"math/rand"
 	"reflect"
@@ -442,6 +443,7 @@ func TestForgettingAGroupForgetsItsCloseAndItsWall(t *testing.T) {
 func FuzzPixelBody(f *testing.F) {
 	f.Add(pixSet(3, 4, 5))
 	f.Add(pixCfg(true, 128, 128, 300))
+	f.Add(pixClear(account{pub: make(ed25519.PublicKey, 32)}))
 	f.Add([]byte{})
 	f.Add([]byte{0x0a, 0x00, 0x12, 0x00})
 	f.Add([]byte{0xff, 0xff, 0xff, 0xff})
@@ -458,6 +460,10 @@ func FuzzPixelBody(f *testing.F) {
 		case *PixelBody_Cfg:
 			if !(PixelSettings{Width: int(op.Cfg.Width), Height: int(op.Cfg.Height), IntervalSecs: int(op.Cfg.IntervalSecs)}).valid() {
 				t.Fatalf("settings outside their ranges were taken: %+v", op.Cfg)
+			}
+		case *PixelBody_Clear:
+			if len(op.Clear.Author) != authorLen {
+				t.Fatalf("a clear of an author that is not a key was taken: %x", op.Clear.Author)
 			}
 		default:
 			t.Fatal("an operation that is neither was taken")
