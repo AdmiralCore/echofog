@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
@@ -279,6 +280,17 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 	}
 	st.wall.Counted = len(counted)
 	return st
+}
+
+// SetClock gives the log the clock its events are dated by and a pushed pixel is judged by (AD13: the
+// node's corrected clock, a fake one in a test). Nil leaves the system clock.
+func (l *Log) SetClock(now func() time.Time) {
+	if now == nil {
+		return
+	}
+	l.mu.Lock()
+	l.now = now
+	l.mu.Unlock()
 }
 
 // pixelStateOf computes (or takes from the memo) the wall of the group c.

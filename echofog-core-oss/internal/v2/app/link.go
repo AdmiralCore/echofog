@@ -249,6 +249,12 @@ func UserMessage(err error) string {
 		return "Неизвестный режим уведомлений"
 	case errors.Is(err, ErrInvite):
 		return "Ссылка-приглашение не подходит" // one text for every reason the link does not work
+	case errors.Is(err, ErrPixelWait):
+		return "Следующий пиксель можно поставить чуть позже"
+	case errors.Is(err, ErrPixelOff):
+		return "Стена пикселей в этой группе выключена"
+	case errors.Is(err, ErrPixelBad):
+		return "Пиксель или настройки стены указаны неверно"
 	case errors.Is(err, ErrGroupClosed):
 		return "Группа закрыта владельцем: её можно только читать"
 	case errors.Is(err, ErrSavedFull):
