@@ -513,3 +513,9 @@ export function VaultExecuteWithdraw():Promise<string>;
 export function VaultRequestWithdraw():Promise<string>;
 
 export function WatchStream(arg1:string):Promise<void>;
+
+export function SendRoomDanmaku(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
+
+export function SendRoomScrawl(arg1:string,arg2:string,arg3:string,arg4:number,arg5:Array<node.ScrawlPointDTO>):Promise<void>;
+
+export function SetRoomSwitch(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;

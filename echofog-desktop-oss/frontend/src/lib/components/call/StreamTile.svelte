@@ -4,6 +4,7 @@
     import Icon from '../ui/Icon.svelte';
     import VideoView from './VideoView.svelte';
     import StreamStats from './StreamStats.svelte';
+    import StageOverlay from './StageOverlay.svelte';
     import CameraPip from './CameraPip.svelte';
     import { recordings, startRecording, stopRecording } from '../../services/streamlog.js';
     import { autohide } from './autohide.js';
@@ -90,6 +91,9 @@
     </div>{/if}
 
     {#if pipOn}<CameraPip media={camera} mirror={isOwn} />{/if}
+
+    <!-- the one overlay over the picture: scrawls and running comments (only over the main picture) -->
+    {#if focused && watching && media}<StageOverlay streamW={stream.width || 0} streamH={stream.height || 0} />{/if}
 
     {#if watching && stats}<StreamStats streamId={stream.streamId} {media} own={isOwn} />{/if}
 

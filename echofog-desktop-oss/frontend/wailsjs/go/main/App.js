@@ -1013,3 +1013,15 @@ export function VaultRequestWithdraw() {
 export function WatchStream(arg1) {
   return window['go']['main']['App']['WatchStream'](arg1);
 }
+
+export function SendRoomScrawl(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomScrawl'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SendRoomDanmaku(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomDanmaku'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetRoomSwitch(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetRoomSwitch'](arg1, arg2, arg3, arg4);
+}

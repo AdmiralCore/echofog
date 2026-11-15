@@ -72,6 +72,8 @@ Registered types:
 | Kind | Payload | Size | Rate | Who | Switch | Screen event |
 |---|---|---|---|---|---|---|
 | `throw` | `t` one of `tomato`, `heart`, `confetti`, `slipper`; `p` a 32-byte peer ID in hex | 1024 | 1 per 3 s | member | `throw` | `callthrow` |
+| `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
+| `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
 
@@ -147,7 +149,8 @@ gains any access by it: a switch decides only whether a decoration is drawn.
 
 A node that accepts an event gives its screen one object (the group event of `SubscribeGroupEvents`).
 `callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
-and `target`. `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
+and `target`. `callscrawl` adds `scrawl` (`color` by the receiver's own rule, `width`, `points` as `[t, x, y]`), `calldanmaku` adds
+`danmaku` (`text`, `tone`). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
 first version of the screen) and `switches` (every switch the message named). The screen has one bus
 for them ([§9](#9-the-screen)); it never reads the wire.
 
