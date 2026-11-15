@@ -94,7 +94,7 @@ test('two comments on one track never overlap at any moment, whatever arrives', 
   const placed = [];
   let now = 0;
   for (let i = 0; i < 600; i++) {
-    now += Math.floor(rand() * 400);
+    now += Math.floor(rand() * 60);
     const len = 1 + Math.floor(rand() * 60);
     const w = len * 14 + 20;
     const p = lanes.place({ id: i, width: w, length: len, now });

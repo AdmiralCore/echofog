@@ -3,7 +3,7 @@
     import { fade } from 'svelte/transition';
     import { peerInfo } from '../../stores/call.store.js';
     import { callService, callState, videoStreams } from '../../services/call.service.js';
-    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed } from '../../stores/call.store.js';
+    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed, roomSwitches, setRoomSwitch } from '../../stores/call.store.js';
     import ParticipantTile from './ParticipantTile.svelte';
     import StreamTile from './StreamTile.svelte';
     import ParticipantMenu from './ParticipantMenu.svelte';
@@ -138,12 +138,17 @@
             { id: 'throw:confetti', icon: 'smile', label: $t('call.throw.confetti') },
             { id: 'throw:slipper', icon: 'smile', label: $t('call.throw.slipper') },
             { id: 'throws:toggle', icon: 'smile', label: $throwsAllowed ? $t('call.throw.disable') : $t('call.throw.enable') },
+            { id: 'sw:scrawl', icon: 'edit', label: $roomSwitches.scrawl === false ? $t('call.ov.roomScrawlsOn') : $t('call.ov.roomScrawlsOff') },
+            { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
         ] : []),
     ];
     function onMore(e) {
         const id = String(e.detail);
         if (id.startsWith('throw:')) {
             throwAtSpeaker(id.slice(6)).then((note) => { if (note) callService.notify(note); });
+        } else if (id.startsWith('sw:')) {
+            const name = id.slice(3);
+            setRoomSwitch(name, $roomSwitches[name] === false).then((note) => { if (note) callService.notify(note); });
         } else if (id === 'throws:toggle') {
             setThrows(!$throwsAllowed).then((note) => { if (note) callService.notify(note); });
         } else if (id.startsWith('l:')) setLayout(id.slice(2));

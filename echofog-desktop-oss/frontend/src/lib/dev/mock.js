@@ -5,6 +5,7 @@
 // UI's slot mapping, per-speaker audio and stream tiles are exercised for real.
 import { callService } from '../services/call.service.js';
 import { theme } from '../stores/theme.js';
+import { personColor } from '../overlay.js';
 import { locale } from '../i18n/index.js';
 
 // ?theme=light|dark and ?lang=en|ru choose the look of a screenshot without touching the saved choice
@@ -1409,7 +1410,7 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
     lmsg(k, { author: CAROL, ts: t0 + 120000, text: 'New icons are in the drive', channel: 'design', lamport: ++clock }),
   );
 })();
-const roomThrows = { on: true };
+const roomThrows = { on: true, scrawl: true, danmaku: true };
 const chanUnread = { dev: 2, design: 1 };
 // protocol 2 (T11.3e): a text channel carries its last message and how many unread ones mention me
 const chanMentions = { dev: 1 };
@@ -1594,6 +1595,23 @@ Object.assign(impl, {
     }
     return null;
   },
+  // MSG-FUN-4, MSG-DANMAKU-1: scrawls and running comments over the stream. The mock's node sends them back to this
+  // screen as the real one does (with the colour of the sender's node ID), and refuses what the room has off.
+  SendRoomScrawl: (gid, room, callId, width, points) => {
+    if (!roomThrows.scrawl) throw new Error('В этой комнате это отключено');
+    emit('group:event', { kind: 'callscrawl', groupId: gid, room, from: SELF, callId, scrawl: { color: personColor(SELF), width, points } });
+    return null;
+  },
+  SendRoomDanmaku: (gid, room, callId, text, tone) => {
+    if (!roomThrows.danmaku) throw new Error('В этой комнате это отключено');
+    emit('group:event', { kind: 'calldanmaku', groupId: gid, room, from: SELF, callId, danmaku: { text, tone } });
+    return null;
+  },
+  SetRoomSwitch: (gid, room, name, allowed) => {
+    roomThrows[name === 'throw' ? 'on' : name] = !!allowed;
+    emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: name === 'throw' ? !!allowed : undefined, switches: { [name]: !!allowed } });
+    return null;
+  },
   SetRoomThrows: (gid, room, allowed) => { roomThrows.on = !!allowed; emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: !!allowed, switches: { throw: !!allowed } }); return null; },
   KeepRoomCallAlive: () => null,
   EndRoomCall: (gid, room) => { const ch = (spaceChans[gid] || []).find((x) => x.id === room); if (ch) delete ch.call; return null; },
@@ -1762,4 +1780,21 @@ for (const [flag, event, shape] of [
       setTimeout(() => emit(event, shape(v)), 1200);
     }, 200);
   }
+}
+
+// ?twoclients: a second client in the call. Bob draws a stroke and sends a running comment now and then, so that the
+// overlay can be seen without a core (the real path is the node's events; this is the screen's side of them).
+if (new URLSearchParams(location.search).has('twoclients')) {
+  const comments = [['это был бой', 'shout'], ['ну наконец-то', 'joy'], ['тише, тише', 'whisper'], ['красота', 'love'], ['gg wp', '']];
+  let n = 0;
+  const bobInRoom = () => ({ groupId: GROUP, room: 'lounge', from: BOB, callId: 'call_room_demo' });
+  setInterval(() => {
+    const [text, tone] = comments[n++ % comments.length];
+    emit('group:event', { kind: 'calldanmaku', ...bobInRoom(), danmaku: { text, tone } });
+  }, 3200);
+  setInterval(() => {
+    const k = (n % 3) * 500;
+    const points = Array.from({ length: 12 }, (_, i) => ({ t: i * 60, x: 800 + k + i * 160, y: 1600 + Math.round(Math.sin(i / 2) * 500) }));
+    emit('group:event', { kind: 'callscrawl', ...bobInRoom(), scrawl: { color: personColor(BOB), width: 2, points } });
+  }, 1700);
 }

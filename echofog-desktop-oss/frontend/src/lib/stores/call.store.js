@@ -211,7 +211,7 @@ export function initCallEvents() {
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
             if (!ev || !inThisRoom(ev)) return;
-            if (ev.kind === 'callthrow' && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku') && !get(callState).inCall) return;
             dispatchGroupEvent(ev);
         });
     } catch (err) {
@@ -261,6 +261,55 @@ export async function throwAtSpeaker(kind) {
     } catch (err) {
         return throwProblem(err);
     }
+}
+
+/** Sends one segment of a scrawl over the stream (points: [{t, x, y}] in the video frame). Returns a notice text
+ *  when it did not go, or ''. */
+export async function sendScrawl(width, points) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return '';
+    if (get(roomSwitches).scrawl === false) return tr('call.ov.offInRoom');
+    try {
+        await App.SendRoomScrawl(info.chatId.slice(2), info.room, s.callId, width, points);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Sends a running comment over the stream. Returns a notice text when it did not go, or ''. */
+export async function sendComment(text, tone) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return tr('call.ov.noStream');
+    if (get(roomSwitches).danmaku === false) return tr('call.ov.offInRoom');
+    try {
+        await App.SendRoomDanmaku(info.chatId.slice(2), info.room, s.callId, text, tone || '');
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Turns one kind of call events (throw, scrawl, danmaku) on or off for the room: the room's moderator only. */
+export async function setRoomSwitch(name, allowed) {
+    const info = get(peerInfo);
+    if (!(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
+    try {
+        await App.SetRoomSwitch(info.chatId.slice(2), info.room, name, !!allowed);
+        roomSwitches.update((cur) => ({ ...cur, [name]: !!allowed }));
+        if (name === 'throw') throwsAllowed.set(!!allowed);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+// the core's own words (Russian, from the node) are shown as they are; others give the generic line
+function overlayProblem(err) {
+    const raw = (err && (err.message || String(err))) || '';
+    return /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
 }
 
 /** Turns the room's throws on or off (the room's moderator only; the core refuses others). Returns
