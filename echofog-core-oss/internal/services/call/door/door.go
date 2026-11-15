@@ -492,6 +492,22 @@ func (d *Door) Seated(p Peer) bool {
 	return ok
 }
 
+// SeatNodes lists the accounts that hold a seat, without repeats.
+func (d *Door) SeatNodes() []Node {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen := map[Node]bool{}
+	var out []Node
+	for _, s := range d.seat {
+		if !seen[s.node] {
+			seen[s.node] = true
+			out = append(out, s.node)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out
+}
+
 // Seats lists the peers inside, in order.
 func (d *Door) Seats() []Peer {
 	d.mu.Lock()

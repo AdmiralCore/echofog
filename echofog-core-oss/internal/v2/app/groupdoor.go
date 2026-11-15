@@ -43,6 +43,10 @@ const (
 type DoorCalls interface {
 	DoorAsk(callID string, to []types.PeerID) error
 	SetDoorTicket(callID string, ticket []byte) error
+	// DoorSeatNodes and DoorNodeLeftGroup keep the seats in step with the group: a seat whose person is no
+	// longer in the group, or may no longer speak in the room, goes at once (services.md 9.4.1 rule 7).
+	DoorSeatNodes(callID string) [][32]byte
+	DoorNodeLeftGroup(callID string, node [32]byte)
 }
 
 // doorCall is the door of one call as this node knows it.
@@ -65,13 +69,14 @@ type myKnock struct {
 // doorRuntime is the app's door state outside any call record: what this node holds as a knocker, and
 // the hooks the node wires in.
 type doorRuntime struct {
-	mu      sync.Mutex
-	lim     *door.NodeLimiter
-	mine    map[string]*myKnock // by call id
-	calls   DoorCalls
-	nodeOf  func(types.PeerID) ([32]byte, bool)
-	after   func(time.Duration, func())
-	waiting time.Duration
+	mu       sync.Mutex
+	lim      *door.NodeLimiter
+	mine     map[string]*myKnock // by call id
+	calls    DoorCalls
+	nodeOf   func(types.PeerID) ([32]byte, bool)
+	after    func(time.Duration, func())
+	waiting  time.Duration
+	watching bool // the sweep of rights is subscribed
 }
 
 func (d *doorRuntime) limiter(now func() time.Time) *door.NodeLimiter {
@@ -100,7 +105,54 @@ func (d *doorRuntime) later(dt time.Duration, f func()) {
 func (a *App) SetDoorCalls(c DoorCalls) {
 	a.dr.mu.Lock()
 	a.dr.calls = c
+	first := c != nil && !a.dr.watching
+	if first {
+		a.dr.watching = true
+	}
 	a.dr.mu.Unlock()
+	if first {
+		// when a group's members or rights change, the coordinator's seats are read against the log again
+		a.SubscribeChats(func(ch ConvChange) {
+			if ch.Reload && ch.Ref.Kind == KindGroup {
+				a.DoorSweep(ch.Ref.ID)
+			}
+		})
+	}
+}
+
+// DoorSweep removes the seats of the door calls of a group whose person is no longer a member that may
+// speak in the room. Only the coordinator holds seats, so on any other node it finds none.
+func (a *App) DoorSweep(group string) {
+	a.dr.mu.Lock()
+	calls := a.dr.calls
+	a.dr.mu.Unlock()
+	if calls == nil || a.cfg.Groups == nil || a.cfg.Convs == nil {
+		return
+	}
+	type target struct{ id, room string }
+	var ts []target
+	now := a.nowT()
+	a.gc.mu.Lock()
+	for k := range a.gc.m {
+		if g := a.gc.live(k, now); g != nil && g.door.on {
+			if gr, room, _ := splitKey(k); gr == group {
+				ts = append(ts, target{g.CallID, room})
+			}
+		}
+	}
+	a.gc.mu.Unlock()
+	c := convlog.Group(group)
+	for _, t := range ts {
+		lg := doorLog{a: a, c: c, room: t.room}
+		if !lg.HasLog() {
+			continue
+		}
+		for _, n := range calls.DoorSeatNodes(t.id) {
+			if !lg.Member(n) {
+				calls.DoorNodeLeftGroup(t.id, n)
+			}
+		}
+	}
 }
 
 // SetDoorDeviceNode gives the door the way from an authenticated call peer (a device) to its account.

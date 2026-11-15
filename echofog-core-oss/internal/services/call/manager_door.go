@@ -180,6 +180,21 @@ func (m *CallManager) DoorNodeLeftGroup(callID string, node [32]byte) {
 	}
 }
 
+// DoorSeatNodes lists the accounts that hold a seat in the active call's door (the app's sweep of rights).
+func (m *CallManager) DoorSeatNodes(callID string) [][32]byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	room := m.activeRoom
+	if room == nil || room.CallID != callID || m.doors.room != room || m.doors.door == nil {
+		return nil
+	}
+	var out [][32]byte
+	for _, n := range m.doors.door.SeatNodes() {
+		out = append(out, n)
+	}
+	return out
+}
+
 // DoorSeated says whether a peer holds a seat in the active call's door (tests, the app's screen).
 func (m *CallManager) DoorSeated(callID string, peer types.PeerID) bool {
 	m.mu.Lock()

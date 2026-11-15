@@ -112,6 +112,9 @@ func (c *Calls) SetDoorTicket(callID string, ticket []byte) error {
 	return c.cm.SetDoorTicket(callID, ticket)
 }
 
+// DoorSeatNodes lists the accounts that hold a seat in the active call with a door.
+func (c *Calls) DoorSeatNodes(callID string) [][32]byte { return c.cm.DoorSeatNodes(callID) }
+
 // DoorNodeLeftGroup takes the seats of an account that left the group out of the call.
 func (c *Calls) DoorNodeLeftGroup(callID string, node [32]byte) { c.cm.DoorNodeLeftGroup(callID, node) }
 

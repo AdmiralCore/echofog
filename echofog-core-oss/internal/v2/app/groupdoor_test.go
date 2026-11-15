@@ -22,6 +22,8 @@ type fakeDoorCalls struct {
 	mu      sync.Mutex
 	asked   [][]types.PeerID
 	tickets [][]byte
+	seats   [][32]byte
+	left    [][32]byte
 }
 
 func (f *fakeDoorCalls) DoorAsk(_ string, to []types.PeerID) error {
@@ -36,6 +38,14 @@ func (f *fakeDoorCalls) SetDoorTicket(_ string, tk []byte) error {
 	f.tickets = append(f.tickets, tk)
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeDoorCalls) DoorSeatNodes(string) [][32]byte { return f.seats }
+
+func (f *fakeDoorCalls) DoorNodeLeftGroup(_ string, n [32]byte) {
+	f.mu.Lock()
+	f.left = append(f.left, n)
+	f.mu.Unlock()
 }
 
 func (f *fakeDoorCalls) nTickets() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.tickets) }
@@ -267,5 +277,29 @@ func TestDoorAdmitForAnotherChallengeIsIgnored(t *testing.T) { // the ticket nam
 	bob.app.OnIncoming(ctx, alice.node, rawMsg(md))
 	if calls.nTickets() != 0 {
 		t.Fatal("a ticket for a challenge other than the knocker's own must be ignored")
+	}
+}
+
+func TestDoorSeatGoesWhenThePersonLeavesTheGroup(t *testing.T) { // B28
+	w, ns, id := doorTeam(t, 3)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	c, _ := alice.app.StartDoorRoomCall(ctx, id, "room")
+	w.drain()
+	calls := &fakeDoorCalls{seats: [][32]byte{bob.node}}
+	alice.app.SetDoorCalls(calls)
+	alice.app.DoorSweep(id)
+	if len(calls.left) != 0 {
+		t.Fatal("a member who is still in the group keeps the seat")
+	}
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	calls.mu.Lock()
+	n := len(calls.left)
+	calls.mu.Unlock()
+	if n == 0 {
+		t.Fatalf("the seat of a person removed from the group must go (call %s)", c.CallID)
 	}
 }
