@@ -605,7 +605,7 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 			}
 		}
 		cb(GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Title: title, From: ev.From, Reason: ev.Reason, CallID: ev.CallID, Coordinator: ev.Coordinator, Room: ev.Room,
-			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws})
+			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws, Switches: ev.Switches})
 	})
 	cancelChats := b.app.SubscribeChats(func(c app.ConvChange) {
 		if c.Ref.Kind != app.KindGroup {

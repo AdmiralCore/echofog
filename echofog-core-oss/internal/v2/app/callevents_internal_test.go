@@ -72,3 +72,61 @@ func TestTheLimiterKeepsABoundedNumberOfCounters(t *testing.T) {
 		t.Fatalf("%d counters held after expiry, the bound is %d", n, maxEventCounters)
 	}
 }
+
+// ---- the decoders face the wire ------------------------------------------------------------------------------
+
+// FuzzParseCallWire feeds the parser and the decoders of every type with arbitrary messages. Whatever
+// they get, they do not panic, and what they accept is within the limits of the spec.
+func FuzzParseCallWire(f *testing.F) {
+	for _, seed := range []string{
+		`{"v":1,"k":"throw","g":"g","r":"room","c":"c1","t":"tomato","p":"` + hex64() + `"}`,
+		`{"v":1,"k":"alive","g":"g","r":"room","c":"c1","s":{"throw":false,"x":1,"y":[1]}}`,
+		`{"v":1,"k":"rcfg","g":"g","r":"room","c":"c1","s":{"throw":true}}`,
+		`{"v":1,"k":"tcfg","g":"g","r":"room","c":"c1","x":false}`,
+		`{"v":1,"k":"doodle9","g":"g","r":"room","c":"c1","e":{"a":[1,2,3]}}`,
+		`{"v":2,"k":"throw"}`, `{`, ``, `null`, `[]`,
+	} {
+		f.Add(callPrefix + seed)
+	}
+	f.Fuzz(func(t *testing.T, md string) {
+		w, et, ok := parseCallWire(md)
+		if !ok {
+			return
+		}
+		if len(md) > maxCallWire || w.V != 1 || w.C == "" || len(w.C) > maxCallID {
+			t.Fatalf("accepted a message outside the spec: %q", md)
+		}
+		if et != nil {
+			if len(md) > et.Size {
+				t.Fatalf("accepted %d bytes for a type of %d", len(md), et.Size)
+			}
+			if p, ok := et.Decode(&w); ok {
+				ev := GroupEvent{Kind: et.Screen}
+				et.Fill(&ev, p)
+				if ev.Kind != et.Screen || ev.Group != "" || ev.From != "" {
+					t.Fatalf("the filler of %s changed more than the payload: %+v", et.Kind, ev)
+				}
+			}
+		}
+		// switches never keep a name the registry does not know, whatever the message says
+		b := &callBook{}
+		applied, _ := b.applySwitches("k", w.S)
+		for n := range applied {
+			if !knownSwitch(n) {
+				t.Fatalf("kept the switch %q", n)
+			}
+		}
+		if len(applied) > maxSwitchNames {
+			t.Fatalf("applied %d switches", len(applied))
+		}
+	})
+}
+
+func hex64() string {
+	const h = "0123456789abcdef"
+	b := make([]byte, 64)
+	for i := range b {
+		b[i] = h[i%16]
+	}
+	return string(b)
+}

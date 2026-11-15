@@ -1,7 +1,7 @@
 <script>
-    import { createEventDispatcher } from 'svelte';
+    import { createEventDispatcher, onDestroy } from 'svelte';
     import { callState } from '../../services/call.service.js';
-    import { callThrows } from '../../stores/call.store.js';
+    import { callBus } from '../../callevents.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
     import { backdropOf } from '../../stores/backdrops.js';
     import Avatar from '../ui/Avatar.svelte';
@@ -32,7 +32,15 @@
     $: name = $peerName(peer);
     $: isCoordinator = peer === $callState.coordinator;
     // the avatar reacts to a projectile that lands on it; the throw layer draws the flight
-    $: hit = $callThrows.length > 0 && $callThrows[$callThrows.length - 1].target === peer;
+    let hit = false;
+    let hitTimer;
+    const offThrow = callBus.on('throw', (e) => {
+        if (e.target !== peer) return;
+        hit = true;
+        clearTimeout(hitTimer);
+        hitTimer = setTimeout(() => { hit = false; }, 600);
+    });
+    onDestroy(() => { offThrow(); clearTimeout(hitTimer); });
 
     function openMenu(e) {
         const r = e.currentTarget.getBoundingClientRect();

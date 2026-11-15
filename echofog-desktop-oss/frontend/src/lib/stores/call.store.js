@@ -1,3 +1,4 @@
+import { callBus, dispatchGroupEvent } from '../callevents.js';
 import { writable, derived, get } from 'svelte/store';
 import { callService, callState } from '../services/call.service.js';
 import { InviteToCall, GetContacts, EndGroupCall } from '@wailsjs/go/main/App';
@@ -14,10 +15,9 @@ export const callDuration = writable(0);
 /** Whether the full call stage is shown in the chat (vs. only the mini player). */
 export const stageExpanded = writable(true);
 
-/** Throws at the speaker in a voice room (MSG-FUN-7): recent projectiles and whether the room allows them. */
-export const callThrows = writable([]);
+/** The room's switches of the call events (CALL-EVENTS-1): name -> on, as far as the node told; and the throw one. */
+export const roomSwitches = writable({});
 export const throwsAllowed = writable(true);
-const THROW_MS = 1300;
 
 export const isCallActive = derived(callState, ($s) => $s.inCall || $s.connecting);
 /** Why the last call ended on its own (the other side hung up, nobody answered): a short note. */
@@ -207,11 +207,12 @@ export function initCallEvents() {
             startRingtone();
             ringUntilAnswered(ev.callId);
         });
-        // a throw at the speaker in a voice room, and the room's setting of throws (MSG-FUN-7)
+        // the ephemeral events of the call (CALL-EVENTS-1): the ones of this room enter the one bus the
+        // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
-            if (!ev) return;
-            if (ev.kind === 'callthrow') onCallThrow(ev);
-            else if (ev.kind === 'callcfg') onCallConfig(ev);
+            if (!ev || !inThisRoom(ev)) return;
+            if (ev.kind === 'callthrow' && !get(callState).inCall) return;
+            dispatchGroupEvent(ev);
         });
     } catch (err) {
         console.warn('Call events unavailable:', err);
@@ -224,18 +225,11 @@ function inThisRoom(ev) {
     return (info.chatId || '').startsWith('g:') && ev.groupId === info.chatId.slice(2) && (ev.room || '') === (info.room || '');
 }
 
-let throwSeq = 0;
-function onCallThrow(ev) {
-    if (!get(callState).inCall || !inThisRoom(ev) || !ev.throw || !ev.target) return;
-    const item = { id: ++throwSeq, kind: ev.throw, from: ev.from, target: ev.target, at: Date.now() };
-    callThrows.update((list) => [...list.slice(-7), item]);
-    setTimeout(() => callThrows.update((list) => list.filter((x) => x.id !== item.id)), THROW_MS);
-}
-
-function onCallConfig(ev) {
-    if (!inThisRoom(ev)) return;
-    throwsAllowed.set(ev.throws !== false);
-}
+// the room's switches follow the bus
+callBus.on('cfg', (e) => {
+    roomSwitches.update((cur) => ({ ...cur, ...e.switches }));
+    if ('throw' in e.switches) throwsAllowed.set(e.switches.throw !== false);
+});
 
 /** The peer speaking now (never this one), or '' when nobody is. */
 export function speakerOf(state) {
@@ -435,7 +429,7 @@ export async function endCall() {
     }
     await callService.leaveCall();
     callState.update((s) => ({ ...s, error: null }));
-    callThrows.set([]);
+    roomSwitches.set({});
     throwsAllowed.set(true);
 }
 
