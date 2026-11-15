@@ -189,6 +189,9 @@ type GroupEvent struct {
 	// callcfg event carries whether throws are allowed in the room.
 	Throw, Target string
 	Throws        *bool
+	// Switches are the room switches a callcfg names (name -> on); Throws is the throw switch of them,
+	// kept for the first version of the screen.
+	Switches map[string]bool
 }
 
 // groupEvents holds the subscribers of group events.
