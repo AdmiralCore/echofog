@@ -29,6 +29,10 @@ Kind `danmaku`, in the call announcement of [call-events.md](call-events.md) §1
 - `text` MUST NOT contain a control character (U+0000..U+001F, U+007F..U+009F), a line or paragraph
   separator (U+2028, U+2029) or a bidirectional override or isolate (U+202A..U+202E, U+2066..U+2069): a comment
   is one line, and it cannot turn the order of the letters around. An event with one is dropped.
+- `text` MUST show something and stay small. It MUST NOT contain an invisible formatting character (Unicode category Cf: zero
+  width space and joiners, direction marks, word joiner, soft hyphen, byte order mark, Arabic letter mark); the one exception is
+  the zero width joiner (U+200D) that an emoji sequence needs. More than **two combining marks in a row** make a letter grow out
+  of its track, so they drop the event, and a text of marks and joiners only, with no visible character, drops it too.
 - The text is plain text. A client MUST NOT interpret it as markup, a link or a command.
 
 ## 3. How a comment runs
@@ -36,7 +40,8 @@ Kind `danmaku`, in the call announcement of [call-events.md](call-events.md) §1
 The rules below belong to the reader's screen; they are not on the wire.
 
 - **Tracks.** The picture is divided into horizontal tracks of one comment's height (RECOMMENDED 28 px at
-  100 % scale, and the top four-fifths of the frame). A comment runs on one track. Two comments never overlap:
+  100 % scale). The tracks lie in the top four-fifths of the frame and **start below the player's own controls**
+  (RECOMMENDED 44 px from the top of the frame: the title, the LIVE mark and the buttons), so a comment never runs over them. A comment runs on one track. Two comments never overlap:
   a new one takes a track only if the last comment on it has **entered completely** (its tail is inside the
   frame) and **will not be caught up** before it leaves (the new one is not faster, or the last one leaves
   before the new one could reach it). If no track is free the comment is **dropped on this screen**; it is not
@@ -59,8 +64,9 @@ The rules below belong to the reader's screen; they are not on the wire.
 - **Size:** the whole message MUST NOT exceed 512 bytes.
 - **Room switch:** `danmaku` ([call-events.md](call-events.md) §5), set by a moderator of the room. While it is off no node
   shows a comment and no node sends one.
-- **Each viewer** has a local switch that hides comments on their own screen, and the host of a stream has the
-  room switch. Neither is sent to anybody.
+- **Each viewer** has a local switch that hides comments on their own screen; it is never sent to anybody. The room
+  switch is **set by a moderator of the room**: the host of a stream can turn comments off for the room only when they
+  also moderate it.
 - **A word filter** is not part of this version. The community lists of the moderation specification are not in
   the protocol yet, and a filter that is not the community's own would be a second, hidden rule.
 
