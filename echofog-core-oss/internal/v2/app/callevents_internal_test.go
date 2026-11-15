@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // ---- the registry itself (CALL-EVENTS-1) ---------------------------------------------------------------------
@@ -190,4 +192,23 @@ func FuzzOverlayDecoders(f *testing.F) {
 			}
 		}
 	})
+}
+
+// BenchmarkOverlayDecode is the cost of reading one scrawl segment (12 points) and one running comment off the wire.
+func BenchmarkOverlayDecode(b *testing.B) {
+	pts := make([]chatpb.DoodlePoint, 12)
+	for i := range pts {
+		pts[i] = chatpb.DoodlePoint{T: int64(i * 60), X: 100 + i*200, Y: 2000 + i*30, Pressure: 128}
+	}
+	scrawl := callWire{E: []byte(`{"w":2,"p":"` + chatpb.EncodeDoodlePoints(pts) + `"}`)}
+	comment := callWire{E: []byte(`{"text":"это был бой","tone":"shout"}`)}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, ok := decodeScrawl(&scrawl); !ok {
+			b.Fatal("scrawl")
+		}
+		if _, ok := decodeDanmaku(&comment); !ok {
+			b.Fatal("comment")
+		}
+	}
 }
