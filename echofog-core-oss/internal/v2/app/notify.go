@@ -192,6 +192,9 @@ type GroupEvent struct {
 	// Switches are the room switches a callcfg names (name -> on); Throws is the throw switch of them,
 	// kept for the first version of the screen.
 	Switches map[string]bool
+	// a scrawl segment and a running comment over a stream (MSG-FUN-4, MSG-DANMAKU-1): the payload the screen draws
+	Scrawl  *ScrawlSeg
+	Danmaku *DanmakuMsg
 }
 
 // groupEvents holds the subscribers of group events.
