@@ -18,6 +18,7 @@ type pixelFake struct {
 	frames  []app.PixelFrame
 	fromTo  [2]int
 	exports []string
+	cleared []string
 	err     error
 }
 
@@ -38,6 +39,10 @@ func (p *pixelFake) PixelHistory(_ string, from, limit int) ([]app.PixelFrame, i
 	p.fromTo = [2]int{from, limit}
 	return p.frames, len(p.frames) + 5, p.err
 }
+func (p *pixelFake) PixelClear(_ context.Context, id, node string) error {
+	p.cleared = append(p.cleared, id+"/"+node)
+	return p.err
+}
 func (p *pixelFake) PixelExport(_ string, scale int, path string) error {
 	p.exports = append(p.exports, path)
 	return p.err
@@ -54,11 +59,14 @@ func newPixelApi(t *testing.T) (*NodeApi, *pixelFake) {
 func TestV2PixelWallMapsTheAppsWall(t *testing.T) {
 	api, p := newPixelApi(t)
 	p.wall = app.PixelWall{Configured: true, Enabled: true, Width: 8, Height: 8, IntervalSecs: 60, Cells: []byte{1, 255}, Counted: 1,
-		NextAt: 99, CanPlace: true, CanSetup: false, Closed: false}
+		NextAt: 99, CanPlace: true, CanSetup: false, Closed: false,
+		Pending: []byte{1, 0}, Unconfirmed: 3, MaxUnconfirmed: 16, NeedsModerator: true, CanClear: true}
 	got, err := api.PixelWall(groupID)
 	require.NoError(t, err)
 	require.Equal(t, PixelWallDTO{Configured: true, Enabled: true, Width: 8, Height: 8, IntervalSecs: 60, Cells: []byte{1, 255}, Counted: 1,
-		NextAt: 99, CanPlace: true}, got)
+		NextAt: 99, CanPlace: true, Pending: []byte{1, 0}, Unconfirmed: 3, MaxUnconfirmed: 16, NeedsModerator: true, CanClear: true}, got)
+	require.NoError(t, api.PixelClear(groupID, nodeBob))
+	require.Equal(t, []string{groupID + "/" + nodeBob}, p.cleared)
 	require.NoError(t, api.PixelPlace(groupID, 3, 4, 5))
 	require.Equal(t, [4]int{3, 4, 5, len(groupID)}, p.placed[0])
 	require.NoError(t, api.PixelSetup(groupID, true, 128, 128, 300))
@@ -69,12 +77,12 @@ func TestV2PixelWallMapsTheAppsWall(t *testing.T) {
 
 func TestV2PixelHistoryPagesAndNamesTheAuthorByNode(t *testing.T) {
 	api, p := newPixelApi(t)
-	p.frames = []app.PixelFrame{{X: 1, Y: 2, Color: 3, Author: nodeBob, TS: 7}}
+	p.frames = []app.PixelFrame{{X: 1, Y: 2, Color: 3, Author: nodeBob, TS: 7, Confirmed: true}}
 	got, err := api.PixelHistory(groupID, 10, 50)
 	require.NoError(t, err)
 	require.Equal(t, [2]int{10, 50}, p.fromTo)
 	require.Equal(t, 6, got.Total)
-	require.Equal(t, []PixelFrameDTO{{X: 1, Y: 2, Color: 3, Author: nodeBob, TS: 7}}, got.Frames)
+	require.Equal(t, []PixelFrameDTO{{X: 1, Y: 2, Color: 3, Author: nodeBob, TS: 7, Confirmed: true}}, got.Frames)
 	p.frames = nil
 	got, _ = api.PixelHistory(groupID, 0, 10)
 	require.NotNil(t, got.Frames, "no frames is [], not null")
@@ -84,6 +92,11 @@ func TestV2PixelErrorsAreTheUsersTexts(t *testing.T) {
 	api, p := newPixelApi(t)
 	p.err = app.ErrPixelWait
 	require.Equal(t, app.UserMessage(app.ErrPixelWait), api.PixelPlace(groupID, 1, 1, 1).Error())
+	for _, e := range []error{app.ErrPixelUnconfirmed, app.ErrPixelNeedsModerator} {
+		p.err = e
+		require.Equal(t, app.UserMessage(e), api.PixelPlace(groupID, 1, 1, 1).Error())
+		require.NotEqual(t, e.Error(), app.UserMessage(e), "a text for the user, not the code's")
+	}
 	p.err = app.ErrNoRight
 	_, err := api.PixelWall(groupID)
 	require.Equal(t, app.UserMessage(app.ErrNoRight), err.Error())

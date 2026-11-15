@@ -75,6 +75,7 @@ func TestAPixelPlacedByOneMemberIsTheSameWallOnTheOthers(t *testing.T) {
 		}
 		got.NextAt, want.NextAt = 0, 0
 		got.CanPlace, got.CanSetup, want.CanPlace, want.CanSetup = false, false, false, false
+		got.CanClear, want.CanClear, got.Unconfirmed, want.Unconfirmed = false, false, 0, 0 // what this account may do and has
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s sees another wall: %+v", name, got)
 		}

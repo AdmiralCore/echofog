@@ -251,6 +251,10 @@ func UserMessage(err error) string {
 		return "Ссылка-приглашение не подходит" // one text for every reason the link does not work
 	case errors.Is(err, ErrPixelWait):
 		return "Следующий пиксель можно поставить чуть позже"
+	case errors.Is(err, ErrPixelUnconfirmed):
+		return "Пока что можно оставить не больше 16 пикселей, которые никто не подтвердил: подождите, пока в группе напишут другие"
+	case errors.Is(err, ErrPixelNeedsModerator):
+		return "В большом открытом пространстве стена пикселей включается, когда в нём появится модератор"
 	case errors.Is(err, ErrPixelOff):
 		return "Стена пикселей в этой группе выключена"
 	case errors.Is(err, ErrPixelBad):

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"image"
 	"image/color"
@@ -23,7 +24,28 @@ var (
 	ErrPixelBad = errors.New("app: bad pixel")
 	// ErrPixelWait reports a pixel placed before the interval ran out.
 	ErrPixelWait = errors.New("app: wait for the next pixel")
+	// ErrPixelUnconfirmed reports a member who has the most unconfirmed pixels the wall allows (pixelwall.md §9.1).
+	ErrPixelUnconfirmed = errors.New("app: too many unconfirmed pixels")
+	// ErrPixelNeedsModerator reports a large open space whose wall waits for a moderator (pixelwall.md §9.3).
+	ErrPixelNeedsModerator = errors.New("app: the pixel wall of a large open space needs a moderator")
 )
+
+// pixelOpenLimit is the size of an open space above which its wall needs a moderator.
+const pixelOpenLimit = 50
+
+// pixelNeedsModerator is the policy of pixelwall.md §9.3: an open space of more than 50 members, none of whom
+// besides the owner may delete other people's messages.
+func pixelNeedsModerator(kind string, members []convlog.GroupMember) bool {
+	if kind != GroupOpen || len(members) <= pixelOpenLimit {
+		return false
+	}
+	for _, m := range members {
+		if m.Role.Rank < 100 && convlog.PermRights(m.Role.Perms).Moderate {
+			return false
+		}
+	}
+	return true
+}
 
 // PixelWall is a group's wall as the screen draws it.
 type PixelWall struct {
@@ -36,6 +58,14 @@ type PixelWall struct {
 	NextAt int64
 	// CanPlace: the account may place pixels; CanSetup: it may change the settings; Closed: an archive.
 	CanPlace, CanSetup, Closed bool
+	// Pending marks, per cell, a last writer whose pixel nobody has confirmed yet (1): drawn half transparent.
+	Pending []byte
+	// Unconfirmed is how many counted pixels of this account are unconfirmed, of MaxUnconfirmed.
+	Unconfirmed, MaxUnconfirmed int
+	// NeedsModerator: a large open space without a moderator; the wall is paused and cannot be switched on.
+	NeedsModerator bool
+	// CanClear: the account may take back every pixel of one member.
+	CanClear bool
 }
 
 // PixelFrame is one counted pixel of the timelapse.
@@ -43,6 +73,7 @@ type PixelFrame struct {
 	X, Y, Color int
 	Author      string // node ID (hex) when known
 	TS          int64  // ms
+	Confirmed   bool   // other members signed records near it; unconfirmed ones are drawn half transparent
 }
 
 // pixelErr turns the log's refusals into the app's.
@@ -52,6 +83,8 @@ func pixelErr(err error) error {
 		return nil
 	case errors.Is(err, convlog.ErrPixelWait):
 		return ErrPixelWait
+	case errors.Is(err, convlog.ErrPixelUnconfirmed):
+		return ErrPixelUnconfirmed
 	case errors.Is(err, convlog.ErrPixelOff):
 		return ErrPixelOff
 	case errors.Is(err, convlog.ErrBadPixel):
@@ -62,7 +95,7 @@ func pixelErr(err error) error {
 
 // PixelWall returns the wall of a group.
 func (a *App) PixelWall(id string) (PixelWall, error) {
-	_, cv, c, _, err := a.grp(id)
+	_, cv, c, rec, err := a.grp(id)
 	if err != nil {
 		return PixelWall{}, err
 	}
@@ -72,20 +105,28 @@ func (a *App) PixelWall(id string) (PixelWall, error) {
 	}
 	w := l.PixelWallOf(c)
 	out := PixelWall{Configured: w.Configured, Enabled: w.Settings.Enabled, Width: w.Settings.Width, Height: w.Settings.Height,
-		IntervalSecs: w.Settings.IntervalSecs, Cells: w.Cells, Counted: w.Counted, NextAt: l.PixelNextAt(c, l.Self()), Closed: l.Closed(c)}
+		IntervalSecs: w.Settings.IntervalSecs, Cells: w.Cells, Counted: w.Counted, NextAt: l.PixelNextAt(c, l.Self()), Closed: l.Closed(c),
+		Pending: w.Pending, Unconfirmed: l.PixelUnconfirmed(c, l.Self()), MaxUnconfirmed: convlog.MaxPixelUnconfirmed}
+	out.NeedsModerator = pixelPaused(cv, c, rec)
 	if !out.Closed {
 		r := l.RightsIn(c, l.Self(), "")
-		out.CanPlace = out.Enabled && l.MayPost(c, l.Self(), "", false, false)
-		out.CanSetup = r.Manage
+		out.CanPlace = out.Enabled && !out.NeedsModerator && l.MayPost(c, l.Self(), "", false, false)
+		out.CanSetup = r.Manage && !out.NeedsModerator
+		out.CanClear = r.Moderate
 	}
 	return out, nil
+}
+
+// pixelPaused tells whether the wall of the group waits for a moderator (§9.3).
+func pixelPaused(cv Convs, c convlog.Conv, r groupRec) bool {
+	return pixelNeedsModerator(groupKind(r.Genesis.Type), cv.Log().Members(c))
 }
 
 // PixelPlace places a pixel. A call the receivers would not count is refused here: a wall that is off, a
 // pixel out of the grid, a member who may not write, a pixel before the interval ran out (ErrPixelWait; the
 // wall tells when), a closed group.
 func (a *App) PixelPlace(ctx context.Context, id string, x, y, color int) error {
-	_, cv, c, _, err := a.grp(id)
+	_, cv, c, rec, err := a.grp(id)
 	if err != nil {
 		return err
 	}
@@ -95,6 +136,9 @@ func (a *App) PixelPlace(ctx context.Context, id string, x, y, color int) error 
 	}
 	if !l.MayPost(c, l.Self(), "", false, false) {
 		return ErrNoRight
+	}
+	if pixelPaused(cv, c, rec) {
+		return ErrPixelNeedsModerator
 	}
 	raw, _, err := l.AppendPixel(c, x, y, color)
 	if err != nil {
@@ -106,13 +150,16 @@ func (a *App) PixelPlace(ctx context.Context, id string, x, y, color int) error 
 
 // PixelSetup sets the wall up (who manages the group's channels): its size, the interval, on or off.
 func (a *App) PixelSetup(ctx context.Context, id string, enabled bool, width, height, intervalSecs int) error {
-	_, cv, c, _, err := a.grp(id)
+	_, cv, c, rec, err := a.grp(id)
 	if err != nil {
 		return err
 	}
 	l := cv.Log()
 	if l.Closed(c) {
 		return ErrGroupClosed
+	}
+	if enabled && pixelPaused(cv, c, rec) {
+		return ErrPixelNeedsModerator
 	}
 	raw, _, err := l.AppendPixelSettings(c, convlog.PixelSettings{Enabled: enabled, Width: width, Height: height, IntervalSecs: intervalSecs})
 	if err != nil {
@@ -140,9 +187,43 @@ func (a *App) PixelHistory(id string, from, limit int) ([]PixelFrame, int, error
 	out := make([]PixelFrame, 0, len(frames))
 	for _, f := range frames {
 		author, _ := a.NodeOfPeer(f.Author)
-		out = append(out, PixelFrame{X: f.X, Y: f.Y, Color: f.Color, Author: author, TS: f.TS})
+		out = append(out, PixelFrame{X: f.X, Y: f.Y, Color: f.Color, Author: author, TS: f.TS, Confirmed: f.Confirmed})
 	}
 	return out, total, nil
+}
+
+// PixelClear takes back every pixel of one member of the group (node is the node ID the history names). It
+// needs the right to delete other people's messages and is written in the group's moderation log (§9.2).
+func (a *App) PixelClear(ctx context.Context, id, node string) error {
+	_, cv, c, _, err := a.grp(id)
+	if err != nil {
+		return err
+	}
+	l := cv.Log()
+	if l.Closed(c) {
+		return ErrGroupClosed
+	}
+	if !l.RightsIn(c, l.Self(), "").Moderate {
+		return ErrNoRight
+	}
+	var author []byte
+	for _, m := range l.Members(c) {
+		if n, ok := a.NodeOfPeer(hex.EncodeToString(m.Peer[:])); ok && n == node {
+			if m.Pub != ([32]byte{}) {
+				author = m.Pub[:]
+			}
+			break
+		}
+	}
+	if author == nil {
+		return ErrPixelBad
+	}
+	raw, _, err := l.AppendPixelClear(c, author)
+	if err != nil {
+		return pixelErr(err)
+	}
+	a.publishGroup(ctx, cv, c, raw)
+	return nil
 }
 
 // The palette of the wall (pixelwall.md §2).
