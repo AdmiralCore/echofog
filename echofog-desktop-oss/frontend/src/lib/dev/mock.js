@@ -815,8 +815,15 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     for (const f of wallMock.frames) cells[f.y * wallMock.side + f.x] = f.c;
     let bin = '';
     for (const v of cells) bin += String.fromCharCode(v);
+    // the last pixels of the account (peer "me") are not confirmed yet in the demo
+    const pendCells = new Uint8Array(cells.length);
+    let mine = 0;
+    for (const f of wallMock.frames) if (f.a === 'me') { pendCells[f.y * wallMock.side + f.x] = 1; mine++; }
+    let pend = '';
+    for (const v of pendCells) pend += String.fromCharCode(v);
     return { configured: true, enabled: true, width: wallMock.side, height: wallMock.side, intervalSecs: 60, cells: btoa(bin),
-      counted: wallMock.frames.length, nextAt: wallMock.nextAt > Date.now() ? wallMock.nextAt : 0, canPlace: true, canSetup: true, closed: false };
+      counted: wallMock.frames.length, nextAt: wallMock.nextAt > Date.now() ? wallMock.nextAt : 0, canPlace: true, canSetup: true, canClear: true, closed: false,
+      pending: btoa(pend), unconfirmed: mine, maxUnconfirmed: 16, needsModerator: false };
   },
   PixelPlace: (_g, x, y, c) => {
     if (wallMock.nextAt > Date.now()) throw new Error('The next pixel can be placed a little later');
@@ -825,6 +832,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   PixelSetup: () => null,
+  PixelClear: (_g, node) => { wallMock.frames = wallMock.frames.filter((f) => f.a !== node); return null; },
   PixelHistory: (_g, from, limit) => ({ frames: wallMock.frames.slice(from, from + limit), total: wallMock.frames.length }),
   PixelExport: (_g, title) => { console.info('[mock] save wall', title); return 'C:/Users/demo/Pictures/' + title + '.png'; },
   // saved messages

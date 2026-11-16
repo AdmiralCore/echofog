@@ -213,6 +213,7 @@ message PixelBody {
   oneof op {
     PixelSet set = 1;
     PixelCfg cfg = 2;
+    PixelClear clear = 3; // take back every pixel of one author (a moderator)
   }
 }
 
@@ -220,6 +221,10 @@ message PixelSet {
   uint32 x     = 1;
   uint32 y     = 2;
   uint32 color = 3; // 0..15, the fixed palette
+}
+
+message PixelClear {
+  bytes author = 1; // the author's 32-byte identity public key
 }
 
 message PixelCfg {

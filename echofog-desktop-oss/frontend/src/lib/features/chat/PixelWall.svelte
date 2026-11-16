@@ -5,7 +5,7 @@
   import Modal from '../../components/ui/Modal.svelte';
   import {
     PALETTE, EMPTY, LIMITS, PLAY_TICK_MS, cellsOf, gridAt, nextFrame, waitLeft, clock, cellFromPoint, cellSize, settingsOf,
-    timelapseAutoplay,
+    timelapseAutoplay, pendingOf, limitOf, PENDING_ALPHA,
   } from '../../stores/pixelwall.js';
   import { motionReduced } from '../../stores/feed.js';
 
@@ -39,6 +39,8 @@
   let minutes = LIMITS.defaultInterval / 60;
   let enabled = true;
   let settingsFor = '';
+  let members = [];
+  let victim = '';
 
   $: w = wall ? wall.width : 0;
   $: h = wall ? wall.height : 0;
@@ -47,7 +49,10 @@
   $: left = wall ? waitLeft(wall.nextAt, now) : 0;
   $: reduced = motionReduced();
   $: shown = scrubbing && frames ? gridAt(w, h, frames, k) : cells;
-  $: if (canvas && wall) draw(shown, w, h, cursor);
+  $: pend = wall ? pendingOf(wall) : new Uint8Array(0);
+  $: limit = limitOf(wall);
+  $: if (canvas && wall) draw(shown, w, h, cursor, pend);
+  $: if (wall && wall.canClear && !wall.closed && !members.length) loadMembers();
   $: if (wall && wall.canSetup && settingsFor !== conv.groupId + ':' + wall.width + 'x' + wall.height + ':' + wall.intervalSecs + ':' + wall.enabled) {
     settingsFor = conv.groupId + ':' + wall.width + 'x' + wall.height + ':' + wall.intervalSecs + ':' + wall.enabled;
     if (wall.configured) { side = wall.width; minutes = wall.intervalSecs / 60; enabled = wall.enabled; }
@@ -61,7 +66,7 @@
     }
   }
 
-  function draw(grid, cw, ch, cur) {
+  function draw(grid, cw, ch, cur, pd) {
     if (!canvas || !cw || !ch) return;
     const s = cellSize(cw, ch, BOX);
     canvas.width = cw * s;
@@ -74,10 +79,13 @@
       for (let x = 0; x < cw; x++) {
         const v = grid[y * cw + x];
         if (v === undefined || v === EMPTY || v >= PALETTE.length) continue;
+        // a pixel nobody has confirmed yet is drawn half transparent (not while the history is scrubbed)
+        ctx.globalAlpha = !scrubbing && pd[y * cw + x] === 1 ? PENDING_ALPHA : 1;
         ctx.fillStyle = PALETTE[v];
         ctx.fillRect(x * s, y * s, s, s);
       }
     }
+    ctx.globalAlpha = 1;
     if (!scrubbing && wall && wall.canPlace) {
       ctx.strokeStyle = css('--accent', '#0083C7');
       ctx.lineWidth = Math.max(1, Math.min(2, s / 2));
@@ -188,6 +196,29 @@
     }
   }
 
+  async function loadMembers() {
+    try {
+      members = ((await App.ListGroupMembers(conv.groupId)) || []).filter((m) => !m.isMe);
+      if (!victim && members.length) victim = members[0].peerId;
+    } catch (err) {
+      error = errText(err);
+    }
+  }
+
+  async function clearAuthor() {
+    if (!victim) return;
+    error = '';
+    note = '';
+    try {
+      await App.PixelClear(conv.groupId, victim);
+      note = $t('chats.wall.cleared');
+      frames = null;
+      await load();
+    } catch (err) {
+      error = errText(err);
+    }
+  }
+
   async function apply() {
     const s = settingsOf({ side, minutes, enabled });
     if (!s) { error = $t('chats.wall.badSettings'); return; }
@@ -253,11 +284,16 @@
 
       <p class="small status" aria-live="polite">
         {#if wall.closed}{$t('chats.wall.closed')}
+        {:else if wall.needsModerator}{$t('chats.wall.needsModerator')}
         {:else if !wall.enabled}{$t('chats.wall.off')}
         {:else if !wall.canPlace}{$t('chats.wall.readonly')}
+        {:else if limit.full}{$t('chats.wall.unconfirmedFull')}
         {:else if left > 0}{$t('chats.wall.wait', { time: clock(left) })}
         {:else}{$t('chats.wall.ready')}{/if}
       </p>
+
+      {#if limit.max > 0 && limit.n > 0}<p class="small muted">{$t('chats.wall.unconfirmed', { n: limit.n, max: limit.max })}</p>{/if}
+      {#if pend.some((v) => v === 1)}<p class="small faint">{$t('chats.wall.pending')}</p>{/if}
 
       <div class="line">
         <button type="button" class="ghost" on:click={play} disabled={total === 0}>{playing ? $t('chats.wall.pause') : $t('chats.wall.play')}</button>
@@ -277,6 +313,17 @@
         <label class="small">{$t('chats.wall.minutes')}
           <input type="number" min="0.2" max="1440" step="0.5" bind:value={minutes} /></label>
         <button type="submit">{$t('chats.wall.apply')}</button>
+      </form>
+    {/if}
+
+    {#if wall && wall.canClear && !wall.closed && members.length}
+      <form class="setup" on:submit|preventDefault={clearAuthor}>
+        <h4>{$t('chats.wall.clearTitle')}</h4>
+        <label class="small">{$t('chats.wall.clearPick')}
+          <select bind:value={victim}>
+            {#each members as m}<option value={m.peerId}>{m.peerId.slice(0, 8)} · {m.roleTitle || m.role}</option>{/each}
+          </select></label>
+        <button type="submit" class="ghost">{$t('chats.wall.clearDo')}</button>
       </form>
     {/if}
 

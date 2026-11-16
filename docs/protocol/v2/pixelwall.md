@@ -21,11 +21,14 @@ Kind `pixel` = **11** (`convlog.KindPixel`). Its body is a protobuf `PixelBody` 
 ```proto
 message PixelBody {
   oneof op {
-    PixelSet set = 1;   // one pixel
-    PixelCfg cfg = 2;   // the wall's settings
+    PixelSet   set   = 1;   // one pixel
+    PixelCfg   cfg   = 2;   // the wall's settings
+    PixelClear clear = 3;   // take back every pixel of one author (§9, MSG-FUN-2b)
   }
 }
 message PixelSet { uint32 x = 1; uint32 y = 2; uint32 color = 3; }
+message PixelClear { bytes author = 1; }  // the author's 32-byte identity public key
+
 message PixelCfg {
   bool   enabled       = 1;
   uint32 width         = 2;  // 8..256
@@ -168,3 +171,61 @@ for less motion, and MUST NOT redraw more than three times a second while playin
 
 `vectors/convlog.json` holds a signed `pixel-cfg` and a signed `pixel-set` event (added to the existing
 events; nothing in them changed).
+
+## 9. Protection for large open spaces (MSG-FUN-2b)
+
+A wall in a space of a few friends is trusted by the people in it. In a large open space anybody may come in and
+write, so the wall needs three more rules. All of them are functions of the **signed records and of what other members
+signed**, like §4: no replica reads a clock, and the order and the time the records came in decide nothing.
+
+### 9.1 Confirmed and unconfirmed pixels
+
+A counted `set` is **confirmed** when other members have signed records after it that agree with its date: records
+of **other authors** (pixels and settings) placed after it in the order of §4 step 1, dated no earlier than
+`ts(s) − tol` and no later than `ts(s) + W`, whose authors weigh **two** or more (an author counts once; the author of
+the settings counts twice; the rule of §4.1 for weights). `tol` is the tolerance of §4.1; `W = max(1 hour, 2 × interval_secs)`.
+A counted `set` that is not confirmed is **unconfirmed**. The set of records alone decides; a member's own records never confirm
+the member's own pixel (a lone signer cannot confirm itself), and a pixel confirmed by later records is confirmed on every replica
+that holds them.
+
+**At most 16 unconfirmed counted pixels per author.** Walk an author's `set` events as in §4 step 4 (the order of `seq`). A
+pixel that passed the rate rule and is unconfirmed is counted only if the author has fewer than **16** counted unconfirmed
+pixels before it in the walk; otherwise it is **not counted** and does not move the author's clock. A confirmed pixel is not held
+to the limit (the 4096 of §4 still holds). This closes the open end of §4.1: a member who writes alone, or with one witness, gets 16
+pixels at most until two others write near them, instead of 4096.
+
+A reader draws an unconfirmed pixel **half transparent** (the wall shows it, "not confirmed yet") and a confirmed one solid; the timelapse
+marks the same. Nothing is hidden: an unconfirmed pixel is a pixel, and a cell whose last writer is unconfirmed is drawn with that colour
+at half opacity. A member sees how many of their own are unconfirmed (of 16) and the app does not send one beyond that.
+
+**Remaining risk.** Two accounts of one person confirm each other: they sign records near each other's pixels and the limit of 16 does not hold them.
+Nothing in the records tells two accounts of one person from two people. What stops it is not a rule but a person: a moderator takes the pixels back
+(§9.2), and a large open space without a moderator has no wall at all (§9.3). The limit makes a lone signer cheap to stop, not a pair.
+
+### 9.2 Taking back every pixel of an author
+
+`PixelClear` records that a moderator took back every pixel of one author. It needs the right to delete other people's messages
+(`Moderate`, the right of the moderation log); anyone else: kept without effect. Its effect is a function of the set of records: every
+`set` of that author placed **before** the `PixelClear` in the order of §4 step 1 is **not counted** (it leaves the wall and the timelapse and does
+not count toward the limits); a `set` of the same author placed **after** it counts as any other (to stop a member for good, the group removes or
+bans them). A `PixelClear` is in the **moderation log** of the group (`pixel-clear`, who did it and to whom), like a deleted message. It counts
+with the settings records against the budget of §5 (64 per author) and is not a witness: it neither confirms nor contradicts.
+
+A `PixelClear` can name an author who has left, been removed or been banned: their pixels stay in the log, so taking them back stays possible after
+the removal (the app finds the key from the group's roster, its ban list or the keys it has met). Who may take pixels back is decided by the right alone: a moderator may take back the pixels
+of any member, the owner and other moderators included. This is kept on purpose: taking back is a record in the moderation log that every member can read, a pixel is a small thing,
+and a rank comparison would make the result depend on who held which role at which point of the log.
+
+### 9.3 A large open space has no wall until it has a moderator
+
+In a space of the **open** kind with more than **50** members and **no moderator** (nobody besides the owner whose role may delete other
+people's messages: an admin, a moderator or a role with that right), the wall is **off by default and cannot be switched on**: a request to switch it
+on or to place a pixel is refused (`ErrPixelNeedsModerator`; the screen says why). The wall of a space that had a moderator and lost them is paused
+the same way (what is on it stays to be read). Counting does not read this rule: the records of §4 are judged the same wherever they come from; the rule is the
+product's default and is kept by the honest client, so that no large open space gets a wall by accident. Spaces of other kinds, and open
+ones of up to 50 members, are not held to it.
+
+### 9.4 What is not changed
+
+The wire gets one more operation of `PixelBody` (`clear`, field 3), nothing else: no new kind and no new vector (the vectors of §8 are unchanged). An older
+client keeps a record it cannot read (§6). The rules of §4 and §4.1 hold as written; §9.1 adds a limit on what is counted, not a clock.

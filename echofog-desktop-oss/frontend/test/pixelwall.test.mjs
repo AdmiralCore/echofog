@@ -84,9 +84,19 @@ test('cells come from base64 or a list', () => {
   assert.equal(W.cellsOf({ cells: '***' }).length, 0);
 });
 
+test('unconfirmed pixels come with the wall: a list of cells, and the limit', () => {
+  assert.deepEqual([...W.pendingOf({ pending: btoa(String.fromCharCode(1, 0, 1)) })], [1, 0, 1]);
+  assert.equal(W.pendingOf({}).length, 0);
+  assert.equal(W.PENDING_ALPHA, 0.5);
+  assert.deepEqual(W.limitOf({ unconfirmed: 3, maxUnconfirmed: 16 }), { n: 3, max: 16, full: false });
+  assert.equal(W.limitOf({ unconfirmed: 16, maxUnconfirmed: 16 }).full, true);
+  assert.equal(W.limitOf({}).full, false, 'a node that sends no limit is not held to one');
+});
+
 const KEYS = [
   'open', 'title', 'hint', 'off', 'offAdmin', 'pick', 'color', 'cell', 'ready', 'wait', 'readonly', 'closed', 'counted', 'timelapse',
   'play', 'pause', 'frame', 'scrub', 'export', 'saved', 'setup', 'enabled', 'side', 'minutes', 'apply', 'applied', 'badSettings', 'motion', 'loading',
+  'pending', 'unconfirmed', 'unconfirmedFull', 'needsModerator', 'clearTitle', 'clearPick', 'clearDo', 'cleared',
 ];
 
 const holes = (v) => [...new Set([...(typeof v === 'string' ? v : Object.values(v).join(' ')).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort();

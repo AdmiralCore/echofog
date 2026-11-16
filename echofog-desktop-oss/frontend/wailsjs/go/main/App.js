@@ -558,6 +558,10 @@ export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
 
+export function PixelClear(arg1, arg2) {
+  return window['go']['main']['App']['PixelClear'](arg1, arg2);
+}
+
 export function PixelExport(arg1, arg2, arg3) {
   return window['go']['main']['App']['PixelExport'](arg1, arg2, arg3);
 }
