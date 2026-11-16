@@ -3,7 +3,7 @@
   // offers what can be done with it. Opened with Ctrl+L, by pasting a link anywhere outside a text
   // field, from the menus, or by a clicked echofog:// link that started or reached the app.
   import { tick } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { veil, popOrigin, anchorNow } from '../motion.js';
   import { App, errText } from '../api.js';
   import { openLink, classifyLink, linkProblem } from '../links.js';
   import { addContact, joinGroup, loadChats, openChat } from '../stores/chats.js';
@@ -116,8 +116,8 @@
 
 {#if $openLink}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div class="backdrop" transition:fade={{ duration: 140 }} on:click|self={close}>
-    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ol-title" transition:scale={{ start: 0.95, duration: 180 }}>
+  <div class="backdrop" transition:veil on:click|self={close}>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ol-title" transition:popOrigin={{ anchor: anchorNow() }}>
       <div class="head">
         <span class="ico"><Icon name="link" size={18} /></span>
         <h3 id="ol-title" class="grow">{$t('links.title')}</h3>

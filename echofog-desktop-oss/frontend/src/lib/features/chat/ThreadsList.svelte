@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { slideXOpen, slideXClose } from '../../motion.js';
   import { threads, threadsShown, loadThreads, openThread, preview, activeChannel } from '../../stores/chats.js';
   import { when } from '../../format.js';
   import { t, lang } from '../../i18n/index.js';
@@ -21,7 +21,7 @@
   }
 </script>
 
-<aside class="info thread" transition:fly={{ x: 40, duration: 280, opacity: 0 }}>
+<aside class="info thread" in:slideXOpen={{ x: 40 }} out:slideXClose={{ x: 40 }}>
   <div class="info-head">
     <span class="eyebrow grow">{$t('chats.threads')}</span>
     <button class="icon" aria-label={$t('common.close')} on:click={() => dispatch('close')}><Icon name="close" size={17} /></button>

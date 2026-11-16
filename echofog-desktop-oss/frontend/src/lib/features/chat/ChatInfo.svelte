@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { slideXOpen, slideXClose, still } from '../../motion.js';
   import { App, errText } from '../../api.js';
   import { messages, hasOlder, membersVersion, activeId, loadChats, leaveGroup } from '../../stores/chats.js';
   import { transfers, openFile, showInFolder } from '../../stores/files.js';
@@ -26,7 +26,9 @@
   /** windowed: a window over the app (a space's settings) rather than a panel at the side */
   export let windowed = false;
   // a panel slides in from the side; a window has its own way in
-  const slide = (node, o) => (windowed ? { duration: 0 } : fly(node, o));
+  // a windowed panel is a window of its own: it does not slide
+  const slideIn = (node, o) => (windowed ? still() : slideXOpen(node, o));
+  const slideOut = (node, o) => (windowed ? still() : slideXClose(node, o));
 
   const chat = useChat();
   const { nameOf } = chat;
@@ -179,7 +181,7 @@
 </script>
 
 <Modal on={windowed} wide width={560} label={$t('chats.spaceSettings')} on:close={() => dispatch('close')}>
-<aside class="info" class:windowed transition:slide={{ x: 40, duration: 280, opacity: 0 }}>
+<aside class="info" class:windowed in:slideIn={{ x: 40 }} out:slideOut={{ x: 40 }}>
   <div class="info-head">
     <span class="eyebrow grow">{$t('chats.spaceSettings')}</span>
     <button class="icon" aria-label={$t('chats.closeInfo')} on:click={() => dispatch('close')}><Icon name="close" size={17} /></button>

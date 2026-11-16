@@ -181,6 +181,7 @@
   --dur: 200ms;          /* an element appears */
   --dur-slow: 280ms;     /* a panel, a change of screen */
   --dur-hero: 420ms;     /* a sent message, an achievement, the "wow" */
+  --dur-shimmer: 1400ms; /* one sweep of a skeleton's shimmer */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);      /* appearing */
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);       /* leaving: about 30 % shorter than appearing */
   --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);   /* moving */
@@ -244,6 +245,13 @@
       1.003 76.9%, 1.004 83.8%, 1);
   }
 }
+
+/* motion-1b */
+/* the marker of a chosen tab, pill or space slides (lib/motion.js slideIndicator); it sits behind the items */
+.slide-ind { position: absolute; z-index: 0; pointer-events: none; }
+/* nothing slides, shakes or shimmers when the person (or the system) asks for no motion; the WAAPI helpers of motion.js do not start at all */
+[data-motion="reduced"] .slide-ind, [data-motion="reduced"] .sk { animation: none !important; }
+/* /motion-1b */
 
 /* the moderate mode: no springs and no "wow", only fades and short shifts */
 [data-motion="moderate"] {

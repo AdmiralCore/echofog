@@ -2,7 +2,7 @@
   // A full-screen error of a failed action (T11.5): a link made by another version, a server
   // without a cover, the free volume of the day used up. The core names it by code; the words are
   // the app's own (lib/i18n/ns/errscreen.js), the core's Russian text stands in for an unknown code.
-  import { fade, scale } from 'svelte/transition';
+  import { veil, popOrigin, anchorNow } from '../motion.js';
   import { errorScreen, screenKeys } from '../errscreen.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
@@ -14,8 +14,8 @@
 
 {#if $errorScreen}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div class="backdrop" transition:fade={{ duration: 140 }} on:click|self={close} on:keydown={(e) => e.key === 'Escape' && close()}>
-    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="es-title" aria-describedby="es-text" transition:scale={{ start: 0.97, duration: 160 }}>
+  <div class="backdrop" transition:veil on:click|self={close} on:keydown={(e) => e.key === 'Escape' && close()}>
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="es-title" aria-describedby="es-text" transition:popOrigin={{ anchor: anchorNow() }}>
       <div class="head">
         <span class="ico"><Icon name="info" size={18} /></span>
         <div class="text">
