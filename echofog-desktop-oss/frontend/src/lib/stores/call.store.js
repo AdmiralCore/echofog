@@ -7,6 +7,7 @@ import { loadPeerDirectory } from './peers.store.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
+import { reduceRolls, dropRoll, showFor, validSides } from '../dice.js';
 import { doorReduce, newDoor, dropKnocker, isDoorCall, knockWaitLeft, ADMITTED_SHOW_MS } from '../door.js';
 
 /** What the call is about, for headers and the mini player: { alias, avatar, peerId, chatId } */
@@ -19,6 +20,10 @@ export const stageExpanded = writable(true);
 /** The room's switches of the call events (CALL-EVENTS-1): name -> on, as far as the node told; and the throw one. */
 export const roomSwitches = writable({});
 export const throwsAllowed = writable(true);
+
+/** The rolls of fair dice drawn now (dice.js): at most two. */
+export const diceRolls = writable([]);
+const diceTimers = new Map();
 
 /** The door of the voice room this node is at (MSG-KNOCK-1): see lib/door.js. null when there is none. */
 export const roomDoor = writable(null);
@@ -215,7 +220,7 @@ export function initCallEvents() {
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
             if (!ev || !inThisRoom(ev)) return;
-            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku') && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'calldice') && !get(callState).inCall) return;
             if (ev.kind === 'calldoor' && !(get(callState).inCall || get(callState).connecting)) return;
             dispatchGroupEvent(ev);
         });
@@ -228,6 +233,28 @@ export function initCallEvents() {
 function inThisRoom(ev) {
     const info = get(peerInfo);
     return (info.chatId || '').startsWith('g:') && ev.groupId === info.chatId.slice(2) && (ev.room || '') === (info.room || '');
+}
+
+// a roll follows the bus: a card is drawn until its time is up
+callBus.on('dice', (e) => {
+    diceRolls.update((list) => reduceRolls(list, e.dice));
+    const card = get(diceRolls).find((x) => x.roll === e.dice.roll);
+    if (!card) return;
+    clearTimeout(diceTimers.get(card.roll));
+    diceTimers.set(card.roll, setTimeout(() => { diceTimers.delete(card.roll); diceRolls.update((l) => dropRoll(l, card.roll)); }, showFor(card)));
+});
+
+/** Takes the rolls off the screen (the call ended, or the person closed one). */
+export function clearDice(roll) {
+    if (roll) {
+        clearTimeout(diceTimers.get(roll));
+        diceTimers.delete(roll);
+        diceRolls.update((l) => dropRoll(l, roll));
+        return;
+    }
+    diceTimers.forEach(clearTimeout);
+    diceTimers.clear();
+    diceRolls.set([]);
 }
 
 // the room's switches follow the bus
@@ -372,7 +399,34 @@ export async function sendComment(text, tone) {
     }
 }
 
-/** Turns one kind of call events (throw, scrawl, danmaku) on or off for the room: the room's moderator only. */
+/** Opens a fair roll of a die (4, 6, 8, 10, 12, 20) or the coin (2). Returns a notice text when it did not go, or ''. */
+export async function rollDice(sides) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return tr('dice.noCall');
+    if (get(roomSwitches).dice === false) return tr('dice.off');
+    if (!validSides(sides)) return '';
+    try {
+        await App.RollDice(info.chatId.slice(2), info.room, s.callId, sides);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Whether this device takes part in the rolls of others (off: it only watches). */
+export const diceTakesPart = writable(true);
+export async function setDiceParticipation(on) {
+    try {
+        await App.SetDiceParticipation(!!on);
+        diceTakesPart.set(!!on);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Turns one kind of call events (throw, scrawl, danmaku, dice) on or off for the room: the room's moderator only. */
 export async function setRoomSwitch(name, allowed) {
     const info = get(peerInfo);
     if (!(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
@@ -565,6 +619,7 @@ export async function endCall() {
     callState.update((s) => ({ ...s, error: null }));
     roomSwitches.set({});
     throwsAllowed.set(true);
+    clearDice();
 }
 
 export function toggleMute() {

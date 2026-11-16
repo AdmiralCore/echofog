@@ -698,6 +698,10 @@ export function RotateAccessSecret() {
   return window['go']['main']['App']['RotateAccessSecret']();
 }
 
+export function RollDice(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RollDice'](arg1, arg2, arg3, arg4);
+}
+
 export function SaveConnectionReport(arg1) {
   return window['go']['main']['App']['SaveConnectionReport'](arg1);
 }
@@ -780,6 +784,10 @@ export function SetCountry(arg1) {
 
 export function SetCustomSites(arg1) {
   return window['go']['main']['App']['SetCustomSites'](arg1);
+}
+
+export function SetDiceParticipation(arg1) {
+  return window['go']['main']['App']['SetDiceParticipation'](arg1);
 }
 
 export function SetExitFavorite(arg1, arg2) {
