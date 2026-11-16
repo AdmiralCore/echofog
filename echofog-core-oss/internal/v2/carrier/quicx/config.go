@@ -160,6 +160,7 @@ func Noise3QUICConfig(maxPadding int) (*quic.Config, error) {
 	}
 	return &quic.Config{
 		MaxIdleTimeout:          60 * time.Second,
+		HandshakeIdleTimeout:    20 * time.Second, // the carrier's limit (carrier.HandshakeLimit) ends a dial; this is only the ceiling
 		KeepAlivePeriod:         0,
 		MaxIncomingStreams:      256,
 		MaxIncomingUniStreams:   -1, // mux.Carrier has no unidirectional streams; see doc.go
