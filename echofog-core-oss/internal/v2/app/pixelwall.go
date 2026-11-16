@@ -30,8 +30,8 @@ var (
 	ErrPixelNeedsModerator = errors.New("app: the pixel wall of a large open space needs a moderator")
 )
 
-// pixelOpenLimit is the size of an open space above which its wall needs a moderator.
-const pixelOpenLimit = 50
+// pixelOpenLimit is the size of an open space above which its wall needs a moderator (a variable only so a test can lower it).
+var pixelOpenLimit = 50
 
 // pixelNeedsModerator is the policy of pixelwall.md §9.3: an open space of more than 50 members, none of whom
 // besides the owner may delete other people's messages.

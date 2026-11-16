@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"errors"
 	"math/rand"
 	"reflect"
 	"sort"
@@ -419,5 +420,91 @@ func TestARefusedUnconfirmedPixelDoesNotMoveTheClock(t *testing.T) {
 	}
 	if !got18 {
 		t.Fatalf("the confirmed pixel (seq 18) 100 s after the last counted one was refused: the refused seq 17 moved the clock")
+	}
+}
+
+// ---- the return of MSG-FUN-2b: the edges of the window, two clears, the budget of a clear -----------------------------
+
+// witnesses who wrote a little BEFORE the pixel by their clocks (within the tolerance) still confirm it: the window opens at ts - tol
+func TestAWitnessDatedJustBeforeThePixelStillConfirmsIt(t *testing.T) {
+	w := newProtect(t)
+	c := w.c
+	r := w.reader(t)
+	// interval 60 s: the tolerance is 15 s
+	take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)),
+		pixEvent(t, w.x, c, 1, 20, t0+20000, pixSet(2, 2, 5)),
+		pixEvent(t, w.y, c, 1, 30, t0+20000-10000, pixSet(7, 7, 6)), // 10 s before it by the clock: inside the tolerance
+		pixEvent(t, w.z, c, 1, 31, t0+20000-9000, pixSet(8, 8, 7)),
+	)
+	if got := unconfirmedOf(r, c, w.x); got != 0 {
+		t.Fatalf("witnesses dated inside the tolerance before the pixel did not confirm it (%d unconfirmed)", got)
+	}
+}
+
+// the window is the longer of an hour and twice the interval: with an interval of an hour, 90 minutes still confirm and 130 do not
+func TestTheWindowIsTwiceTheIntervalWhenThatIsLonger(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after int64 // ms after the pixel
+		want  int   // unconfirmed
+	}{{"90 minutes", 90 * 60000, 0}, {"130 minutes", 130 * 60000, 1}} {
+		w := newProtect(t)
+		c := w.c
+		r := w.reader(t)
+		take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 3600)),
+			pixEvent(t, w.x, c, 1, 20, t0+1000, pixSet(2, 2, 5)),
+			pixEvent(t, w.y, c, 1, 30, t0+1000+tc.after, pixSet(7, 7, 6)),
+			pixEvent(t, w.z, c, 1, 31, t0+1000+tc.after+1000, pixSet(8, 8, 7)),
+		)
+		// x's own pixel is the only one in question; the settings of the owner are before it, not after
+		fr, _ := r.PixelFrames(c, 0, 10)
+		got := 0
+		for _, f := range fr {
+			if f.Author == w.x.id.String() && !f.Confirmed {
+				got++
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%s later: %d unconfirmed, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// of two clears of one author the LATER one in the order decides what it reaches
+func TestTheLaterOfTwoClearsOfOneAuthorDecides(t *testing.T) {
+	w := newProtect(t)
+	c := w.c
+	r := w.reader(t)
+	take(r, c,
+		pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)),
+		pixEvent(t, w.x, c, 1, 20, t0+1000, pixSet(2, 2, 5)),
+		pixEvent(t, w.m, c, 1, 30, t0+30000, pixClear(w.x)),
+		pixEvent(t, w.x, c, 2, 40, t0+70000, pixSet(3, 3, 6)), // after the first clear: it counted so far
+		pixEvent(t, w.m, c, 2, 50, t0+100000, pixClear(w.x)),
+	)
+	if got := countedBy(r, c, w.x); got != 0 {
+		t.Fatalf("the second clear left %d pixels of the author", got)
+	}
+	// a pixel after the second one counts again
+	take(r, c, pixEvent(t, w.x, c, 3, 60, t0+200000, pixSet(4, 4, 7)))
+	if got := countedBy(r, c, w.x); got != 1 {
+		t.Fatalf("a pixel after the last clear: %d counted", got)
+	}
+}
+
+// a clear costs the budget of the settings (64 a moderator): the sixty-fifth is not kept
+func TestAClearUsesTheBudgetOfTheSettings(t *testing.T) {
+	w := newProtect(t)
+	c := w.c
+	r := w.reader(t)
+	take(r, c, pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 60)))
+	for i := 0; i < MaxPixelCfgs; i++ {
+		if _, _, err := r.Ingest(c, pixEvent(t, w.m, c, uint64(i+1), uint64(100+i), t0+int64(i)*1000, pixClear(w.x))); err != nil {
+			t.Fatalf("clear %d: %v", i, err)
+		}
+	}
+	_, _, err := r.Ingest(c, pixEvent(t, w.m, c, uint64(MaxPixelCfgs+1), uint64(100+MaxPixelCfgs), t0+int64(MaxPixelCfgs)*1000, pixClear(w.x)))
+	if !errors.Is(err, ErrQuota) {
+		t.Fatalf("the clear beyond the budget: %v", err)
 	}
 }
