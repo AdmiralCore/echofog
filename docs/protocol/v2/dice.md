@@ -225,8 +225,11 @@ Events of one roll come from different senders by different paths, so any order 
 therefore keeps what it cannot use yet, in bounded memory, and applies it when it can:
 
 - a `commit` or a `reveal` that arrives **before the `open`** it belongs to (the opener's path may be the
-  slow one): **at most 16 of each per room, until the roll would have ended (30 s from the first of them)**;
-  they are applied when `open` arrives, and dropped when it does not;
+  slow one): **at most 16 of each per room, for 60 s from the first of them**; they are applied when `open`
+  arrives, and dropped when it does not. The node **remembers the (opener, id) of such a roll for the whole
+  call** (in the 64 ids of §3.1), and **an `open` of a remembered pair that arrives after the 60 s is
+  ignored**: an opener cannot start a roll for one member long after the others finished it, and so cannot
+  show that member a roll the others never saw (§7.5);
 - a `reveal` that arrives before the node has accepted `close`, or before it holds the sender's `commit`:
   **at most one per account per roll, at most 16 per roll, until the end of the reveal window**; it is applied
   at once when `close` and the commit are both there;
@@ -253,7 +256,8 @@ The checks of [call-events.md](call-events.md) §3.1 items 1 to 8 apply, with th
 
 1. `ph` is one of the four and every member of the phase has the type and length of §1. A member the
    phase does not have is ignored; a member the phase needs and lacks drops the event.
-2. `open`: `n` is allowed; the pair (opener, id) was not seen in this call; the room has fewer than 2 rolls
+2. `open`: `n` is allowed; the pair (opener, id) was not seen in this call, **neither as an `open` nor through
+   an early `commit` or `reveal` older than 60 s** (§5.1); the room has fewer than 2 rolls
    under way and the opener has none under way (§6.2); the call has at most 32 members.
 3. `commit`: the roll (`o`, `i`) is known, or the commit is kept (§5.1); the roll has no accepted `close`
    yet, **or** the sender is a participant of the accepted `close` and the node holds no commit of it yet
@@ -623,8 +627,10 @@ accounts at fault. It carries no secret and no commitment: the screen never read
    with `n = 7`: at most the limits are drawn and no memory grows (counters, rolls, stored and kept events,
    ids and flags are bounded). **Six events** of one honest sender in two overlapping rolls are all counted
    (§6.2).
-9. **Replay:** a `(opener, id)` again within 30 s and **after 30 s** of its end, in the same call, is
-   ignored; a commit of another group, room or call does not open.
+9. **Replay and a late `open`:** a `(opener, id)` again within 30 s and **after 30 s** of its end, in the same
+   call, is ignored; a commit of another group, room or call does not open; **an `open` that arrives more than
+   60 s after the early commit or reveal of its roll reached the node is ignored** (an opener that holds
+   `open` back from one member until the others have finished).
 10. **Slots:** a roll frees its slot the moment it ends or expires; one opener cannot hold two; **an `open`
     without a `close` expires, flags the opener and frees the slot**; a moderator's `dice` off and on clears
     the rolls under way; two rolls under way refuse a third.
