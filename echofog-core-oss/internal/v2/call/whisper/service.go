@@ -73,6 +73,7 @@ type Service struct {
 	cfg ServiceConfig
 
 	mu     sync.Mutex
+	gateMu sync.Mutex // orders the gate calls: the gate always ends up as the state says (see syncGate)
 	cur    *going
 	starts []time.Time // starts of the last 10 minutes
 	spent  []time.Duration
@@ -143,9 +144,7 @@ func (s *Service) Press(ctx context.Context, target [32]byte, targetWK []byte) e
 	s.starts = append(s.starts, now)
 	s.mu.Unlock()
 	// the gate first: the room hears silence before anything else is done
-	if s.cfg.Gate != nil {
-		s.cfg.Gate.SetWhispering(true)
-	}
+	s.syncGate()
 	if err := s.cfg.Net.SendWhisper(target, snd.Offer()); err != nil {
 		s.finish(now, false)
 		return err
@@ -239,9 +238,23 @@ func (s *Service) finish(now time.Time, sendEnd bool) {
 		}
 	}
 	c.s.Wipe()
-	if s.cfg.Gate != nil {
-		s.cfg.Gate.SetWhispering(false)
+	s.syncGate()
+}
+
+// syncGate makes the room's microphone gate match the state: on exactly while a whisper is going on. It is
+// the only place that calls the gate, and it reads the state under the gate's own lock, so a press that begins
+// while an earlier whisper is still finishing can never be undone by the finish: whatever order the two run in,
+// the last call sees the newest state.
+func (s *Service) syncGate() {
+	if s.cfg.Gate == nil {
+		return
 	}
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	s.mu.Lock()
+	on := s.cur != nil
+	s.mu.Unlock()
+	s.cfg.Gate.SetWhispering(on)
 }
 
 // Tick drives the offer repeats, the flush of the held frames, the 60 s limit and the seat check.

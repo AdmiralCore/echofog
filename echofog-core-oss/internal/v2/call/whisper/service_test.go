@@ -363,3 +363,30 @@ func TestPolicyLinkerNeverDialsWhereThePolicyForbids(t *testing.T) {
 		t.Fatalf("dials = %d, want 1", dials)
 	}
 }
+
+// A press that begins while an earlier whisper is still finishing is not undone by the finish: the gate ends up
+// on exactly while a whisper is going on, whatever order the two run in (vwhisper.md §7.1: the gate is set before
+// a press returns and cleared only after the end marker).
+func TestGateFollowsTheStateUnderConcurrentPressAndRelease(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		g := newSvc(t, nil)
+		_ = g.svc.Press(context.Background(), g.target, g.wk)
+		g.clk.Advance(6 * time.Second)
+		done := make(chan struct{})
+		go func() { g.svc.Release(); close(done) }()
+		_ = g.svc.Press(context.Background(), g.target, g.wk)
+		<-done
+		active := g.svc.Active()
+		g.tr.mu.Lock()
+		last := ""
+		for _, e := range g.tr.ev {
+			if e == "gate-on" || e == "gate-off" {
+				last = e
+			}
+		}
+		g.tr.mu.Unlock()
+		if active && last != "gate-on" || !active && last == "gate-on" {
+			t.Fatalf("round %d: whisper active = %v, last gate call = %q", i, active, last)
+		}
+	}
+}
