@@ -80,11 +80,20 @@
     transition: box-shadow var(--dur) var(--ease);
     pointer-events: none;
 }
-.speak-ring.speaking::after { box-shadow: inset 0 0 0 2px var(--ok); }
 
 @media (prefers-reduced-motion: reduce) {
     .vframe .ov { transition: none; }
 }
+
+/* motion-1c */
+/* the ring follows the voice: --ring-px and --ring-a come from the level (a tile sets them); it fades, it does not blink */
+.speak-ring::after {
+    box-shadow: inset 0 0 0 var(--ring-px, 2px) var(--ok);
+    opacity: 0;
+    transition: opacity var(--dur-smooth) linear, box-shadow var(--dur-smooth) linear;
+}
+.speak-ring.speaking::after { opacity: var(--ring-a, 1); }
+/* /motion-1c */
 
 /* the picture's own name tag: who shows what */
 .vtag.who { height: 26px; padding: 0 10px; gap: 6px; font-size: var(--fs-xs); max-width: 60%; }

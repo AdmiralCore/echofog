@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import { fade } from 'svelte/transition';
+    import { rowMove, tileIn, tileOut, anchorNow, DUR } from '../../motion.js';
     import { peerInfo } from '../../stores/call.store.js';
     import { callService, callState, videoStreams } from '../../services/call.service.js';
     import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed, roomSwitches, setRoomSwitch } from '../../stores/call.store.js';
@@ -55,6 +56,11 @@
     }
 
     let menu = null; // { peer, x, y }
+    // tiles come and go with motion only once the room has been drawn, and not in a crowd (about twenty things at most)
+    let armed = false;
+    let arming = false;
+    $: if (tiles > 0 && !arming) { arming = true; setTimeout(() => (armed = true), 700); }
+    $: fx = armed && tiles <= 20;
     let root;
     let stageW = 0;
     const PIC_MIN = 1000; // the picture is not made narrower than this by the people beside it
@@ -239,26 +245,26 @@
                                 <button class="vbtn strip-stream" title={$t('call.focus')} aria-label={$t('call.focus')} on:click={() => callService.focusStream(st.streamId)}><Icon name="monitor" size={16} /></button>
                             {/each}
                             {#each members as peer (peer)}
-                                <div class="shrink-0" style="width:40px;height:40px"><ParticipantTile {peer} camera={cameraOf[peer]} strip on:menu={openMenu} /></div>
+                                <div class="shrink-0" style="width:40px;height:40px" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx }} out:tileOut={{ on: fx }}><ParticipantTile {peer} camera={cameraOf[peer]} strip on:menu={openMenu} /></div>
                             {/each}
                         </div>
                     {:else}
                         <div class="shrink-0 flex flex-col gap-2.5 overflow-y-auto" style="width:var(--participants-w)">
                             {#each others as st (st.streamId)}
-                                <div class="aspect-video shrink-0"><StreamTile stream={st} compact /></div>
+                                <div class="aspect-video shrink-0" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx, anchor: anchorNow() }} out:tileOut={{ on: fx }}><StreamTile stream={st} compact /></div>
                             {/each}
                             {#each members as peer (peer)}
-                                <div class="shrink-0" style="aspect-ratio:5/4"><ParticipantTile {peer} camera={cameraOf[peer]} compact on:menu={openMenu} /></div>
+                                <div class="shrink-0" style="aspect-ratio:5/4" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx }} out:tileOut={{ on: fx }}><ParticipantTile {peer} camera={cameraOf[peer]} compact on:menu={openMenu} /></div>
                             {/each}
                         </div>
                     {/if}
                 {:else}
                     <div class="shrink-0 flex gap-2 overflow-x-auto pb-0.5" style="height:{railFolded ? 56 : 96}px">
                         {#each others as st (st.streamId)}
-                            <div class="aspect-video shrink-0 h-full"><StreamTile stream={st} compact /></div>
+                            <div class="aspect-video shrink-0 h-full" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx, anchor: anchorNow() }} out:tileOut={{ on: fx }}><StreamTile stream={st} compact /></div>
                         {/each}
                         {#each members as peer (peer)}
-                            <div class="aspect-video shrink-0 h-full"><ParticipantTile {peer} camera={cameraOf[peer]} compact on:menu={openMenu} /></div>
+                            <div class="aspect-video shrink-0 h-full" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx }} out:tileOut={{ on: fx }}><ParticipantTile {peer} camera={cameraOf[peer]} compact on:menu={openMenu} /></div>
                         {/each}
                     </div>
                 {/if}
@@ -267,10 +273,10 @@
             <div class="relative w-full h-full min-h-0 overflow-hidden" bind:clientWidth={gridW} bind:clientHeight={gridH}>
                 <div class="absolute inset-0 flex flex-wrap content-center justify-center" style="gap:{GAP}px">
                     {#each screens as st (st.streamId)}
-                        <div class="shrink-0" style="width:{tile.w}px;height:{tile.h}px"><StreamTile stream={st} camera={cameraOf[st.broadcaster]} /></div>
+                        <div class="shrink-0" style="width:{tile.w}px;height:{tile.h}px" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx, anchor: anchorNow() }} out:tileOut={{ on: fx }}><StreamTile stream={st} camera={cameraOf[st.broadcaster]} /></div>
                     {/each}
                     {#each members as peer (peer)}
-                        <div class="shrink-0" style="width:{tile.w}px;height:{tile.h}px"><ParticipantTile {peer} camera={cameraOf[peer]} on:menu={openMenu} /></div>
+                        <div class="shrink-0" style="width:{tile.w}px;height:{tile.h}px" animate:rowMove={{ on: fx }} in:tileIn={{ on: fx }} out:tileOut={{ on: fx }}><ParticipantTile {peer} camera={cameraOf[peer]} on:menu={openMenu} /></div>
                     {/each}
                 </div>
             </div>
@@ -282,7 +288,7 @@
     </footer>
 
     {#if s.notice || s.streamError}
-        <div class="notice absolute left-1/2 -translate-x-1/2 bottom-16 max-w-[90%]" class:err={!!s.streamError} role="status" transition:fade={{ duration: 150 }}>
+        <div class="notice absolute left-1/2 -translate-x-1/2 bottom-16 max-w-[90%]" class:err={!!s.streamError} role="status" transition:fade={{ duration: DUR('--dur-fast') }}>
             {s.streamError || s.notice}
         </div>
     {/if}

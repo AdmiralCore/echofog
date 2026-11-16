@@ -1,6 +1,7 @@
 <script>
     import { onMount } from 'svelte';
-    import { fade, scale, fly } from 'svelte/transition';
+    import { fade } from 'svelte/transition';
+    import { popOrigin, fadeUp, DUR } from '../../motion.js';
     
     import {
         isCallActive,
@@ -128,8 +129,8 @@
 <svelte:window on:mousemove={onMove} on:mouseup={onUp} bind:innerHeight={winH} bind:innerWidth={winW} />
 
 {#if $incomingCall}
-    <div class="ring-layer" transition:fade={{ duration: 160 }}>
-        <div class="ring-card" transition:scale={{ duration: 200, start: 0.94 }} role="alertdialog" aria-label={$t('call.incoming')}>
+    <div class="ring-layer" transition:fade={{ duration: DUR('--dur-fast') }}>
+        <div class="ring-card" in:popOrigin out:popOrigin role="alertdialog" aria-label={$t('call.incoming')}>
             <div class="ring-av">
                 <span class="ring-pulse"></span>
                 <Avatar id={$incomingCall.from} name={$incomingCall.alias} size={88} />
@@ -152,7 +153,7 @@
 {/if}
 
 {#if $callEnded && !$isCallActive && !$callError}
-    <div class="toast" role="status" transition:fly={{ y: -12, duration: 200 }}>
+    <div class="toast" role="status" in:fadeUp={{ y: -12 }} out:fadeUp={{ y: -12 }}>
         <span class="t-ic"><Icon name="phone" size={16} /></span>
         <div class="t-text"><b>{$t('call.ended')}</b><span>{$callEnded}</span></div>
         <IconButton size="sm" icon="close" label={$t('call.dismiss')} on:click={() => callEnded.set('')} />
@@ -160,7 +161,7 @@
 {/if}
 
 {#if $callError && !$isCallActive}
-    <div class="toast err" role="alert" transition:fly={{ y: -12, duration: 200 }}>
+    <div class="toast err" role="alert" in:fadeUp={{ y: -12 }} out:fadeUp={{ y: -12 }}>
         <span class="t-ic"><Icon name="warning" size={16} /></span>
         <div class="t-text"><b>{$t('call.failed')}</b><span>{$callError}</span></div>
         <IconButton size="sm" icon="close" label={$t('call.dismiss')} on:click={() => callState.update((c) => ({ ...c, error: null }))} />
@@ -177,7 +178,7 @@
         bind:offsetHeight={miniH}
         bind:offsetWidth={miniW}
         on:mousedown={onDown}
-        transition:scale={{ duration: 180, start: 0.94 }}
+        in:popOrigin out:popOrigin
     >
         {#if preview}
             <div class="mini-pic">
@@ -226,11 +227,16 @@
         border-radius: var(--r-xl); box-shadow: var(--shadow-xl);
     }
     .ring-av { position: relative; margin-bottom: var(--sp-4); }
-    .ring-pulse { position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--ok); opacity: 0; animation: ring 1.6s var(--ease) infinite; }
+    .ring-pulse { position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--ok); opacity: 0; }
+    /* motion-1c */
+    .ring-pulse { animation: ring var(--dur-pulse) var(--ease-out) infinite; }
+    .ring-btns .accept { animation: accept-breathe var(--dur-pulse) var(--ease-inout) infinite; }
     @keyframes ring {
         0% { transform: scale(0.9); opacity: 0.7; }
         100% { transform: scale(1.22); opacity: 0; }
     }
+    @keyframes accept-breathe { 50% { transform: scale(1.06); } }
+    /* /motion-1c */
     .ring-name { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-bold); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ring-sub { margin-top: 2px; font-size: var(--fs-sm); color: var(--muted); }
     .ring-btns { display: flex; align-items: flex-start; justify-content: center; gap: var(--sp-4); margin-top: var(--sp-6); }
