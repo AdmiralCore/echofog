@@ -211,6 +211,49 @@ func TestInnerPacketAtTheQUICLimitFitsAnInitBeforeTheAnswer(t *testing.T) {
 	}
 }
 
+// The dialer reports the measured round trip (first Init out ??? first authenticated answer) exactly once.
+func TestDialConnReportsTheMeasuredRTTOnce(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(50_000, 0)}
+	maskPub, _ := maskPublic([32]byte{1, 2, 3})
+	pc := newFakePC()
+	c := newUnitDialConn(t, clock, maskPub, func(context.Context) (net.PacketConn, net.Addr, error) { return pc, flowAddr{id: 3}, nil })
+	t.Cleanup(func() { _ = c.Close() })
+	got := make(chan time.Duration, 4)
+	c.onRTT = func(d time.Duration) { got <- d }
+	if err := c.start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.write(make([]byte, 700)); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	k := c.sets[0]
+	c.mu.Unlock()
+	clock.Advance(600 * time.Millisecond)
+	for i, n := range []uint64{0, 1} { // the second answer must not report again
+		reply, err := packet.SealData(k.KR2I, k.HPR2I, n, []byte("server flight"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.handle(reply, clock.Now())
+		if i == 0 {
+			select {
+			case d := <-got:
+				if d != 600*time.Millisecond {
+					t.Fatalf("reported RTT = %v, want 600ms", d)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("OnRTT was not called on the first authenticated answer")
+			}
+		}
+	}
+	select {
+	case d := <-got:
+		t.Fatalf("OnRTT called a second time (%v)", d)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 // SURV-15 core: 300 ms one way (RTT 600 ms), no loss, limit 5 s. Every attempt must connect.
 func TestDialOverSlowPathNoLoss(t *testing.T) {
 	for i := 0; i < 6; i++ {
@@ -225,7 +268,7 @@ func TestDialOverSlowPathNoLoss(t *testing.T) {
 }
 
 // A lossy slow path (20 % each way, 300 ms one way) is slower, not dead: most dials connect within the
-// 10 s the measured round trip allows. A handshake that loses a whole flight waits for QUIC's own
+// 10 s of the test context (the measured round trip itself allows 4.8 s). A handshake that loses a whole flight waits for QUIC's own
 // retransmission, so the check is a share, not all.
 func TestDialOverSlowLossyPath(t *testing.T) {
 	const tries = 12

@@ -493,10 +493,11 @@ func TestDialStretchesItsLimitWhenTheDialerMeasuresTheRTT(t *testing.T) {
 		DialConfig{Registry: r, Clock: clock})
 	waitStarted(t, started)
 	clock.Advance(11*time.Second + 900*time.Millisecond) // 8 × 1.5 s = 12 s is the limit
+	// real time for the timer goroutine: a Dial that gave up would answer within this
 	select {
 	case got := <-res:
 		t.Fatalf("Dial gave up at 11.9 s although the measured round trip allows 12 s: %+v", got)
-	default:
+	case <-time.After(300 * time.Millisecond):
 	}
 	clock.Advance(100 * time.Millisecond)
 	got := waitDial(t, res)
