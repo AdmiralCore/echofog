@@ -237,6 +237,7 @@ func (n *NodeApi) startV2Locked() error {
 		n.AttachV2Calls(s.calls)
 		n.AttachV2GroupCalls(s.ap)
 		s.attachDoor()
+		n.AttachClipGate() // the room's switch "clips" gates the export in the call layer (MSG-REWIND-1b)
 	}
 	s.runBootstrap(n.v2Dir(), n.Logger)
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.

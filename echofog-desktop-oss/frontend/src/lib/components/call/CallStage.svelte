@@ -149,6 +149,7 @@
             { id: 'throws:toggle', icon: 'smile', label: $throwsAllowed ? $t('call.throw.disable') : $t('call.throw.enable') },
             { id: 'sw:scrawl', icon: 'edit', label: $roomSwitches.scrawl === false ? $t('call.ov.roomScrawlsOn') : $t('call.ov.roomScrawlsOff') },
             { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
+            { id: 'sw:clip', icon: 'scissors', label: $roomSwitches.clip === false ? $t('rewind.roomOn') : $t('rewind.roomOff') },
             { id: 'sw:whisper', icon: 'volume', label: $roomSwitches.whisper === false ? $t('call.ov.roomWhisperOn') : $t('call.ov.roomWhisperOff') },
             { id: 'sw:dice', icon: 'smile', label: $roomSwitches.dice === false ? $t('dice.menu.on') : $t('dice.menu.off') },
             ...($roomSwitches.dice === false ? [] : [

@@ -115,6 +115,10 @@ Registered types:
 | `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
 | `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 | `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
+| `clip` | `e`: `s` the stream's ID 1..64, `n` seconds 1..30 ([rewind.md](rewind.md)) | 1024 | 1 per 5 s | member | `clip` | `callclip` |
+
+The switch of `clip` is the one switch that guards more than a decoration: the viewer's node reads it at every
+export of a clip and refuses in the core ([rewind.md](rewind.md) §5).
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
 

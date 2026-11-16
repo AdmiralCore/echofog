@@ -5,6 +5,7 @@
     import VideoView from './VideoView.svelte';
     import StreamStats from './StreamStats.svelte';
     import StageOverlay from './StageOverlay.svelte';
+    import RewindBar from './RewindBar.svelte';
     import CameraPip from './CameraPip.svelte';
     import { recordings, startRecording, stopRecording } from '../../services/streamlog.js';
     import { autohide } from './autohide.js';
@@ -94,6 +95,9 @@
 
     <!-- the one overlay over the picture: scrawls and running comments (only over the main picture) -->
     {#if focused && watching && media}<StageOverlay streamW={stream.width || 0} streamH={stream.height || 0} />{/if}
+
+    <!-- going back and clips: only over the main picture of a stream that is watched; the bar hides itself where the core keeps no buffer (a phone) -->
+    {#if focused && watching && media && !isOwn}<RewindBar streamId={stream.streamId} {focused} />{/if}
 
     {#if watching && stats}<StreamStats streamId={stream.streamId} {media} own={isOwn} />{/if}
 
