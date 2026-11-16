@@ -202,6 +202,7 @@ const FILES = [
   'lib/components/ui/Modal.svelte', 'lib/components/ui/Dialog.svelte', 'lib/components/ui/Menu.svelte', 'lib/components/ui/Popover.svelte',
   'lib/components/ui/Toast.svelte', 'lib/components/ui/Tabs.svelte', 'lib/components/ui/Pills.svelte', 'lib/components/ui/Skeleton.svelte',
   'lib/components/ErrorScreen.svelte', 'lib/components/OpenLink.svelte',
+  'lib/features/chat/ThreadPanel.svelte', 'lib/features/chat/ThreadsList.svelte', 'lib/features/chat/ChatInfo.svelte', 'lib/features/chat/ContactProfile.svelte',
   'lib/features/chat/PanelHost.svelte', 'lib/features/chat/SpacesRail.svelte', 'lib/views/Chats.svelte', 'lib/views/Auth.svelte',
 ];
 

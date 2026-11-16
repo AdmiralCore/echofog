@@ -1,7 +1,7 @@
 <script>
   import { squarePicture } from '../../picture.js';
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { slideXOpen, slideXClose } from '../../motion.js';
   import { App, errText, copy, openURL } from '../../api.js';
   import { loadChats, deleteContact, blockPeer, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
   import { isCallActive } from '../../stores/call.store.js';
@@ -104,7 +104,7 @@
   }
 </script>
 
-<aside class="info contact" transition:fly={{ x: 40, duration: 280, opacity: 0 }}>
+<aside class="info contact" in:slideXOpen={{ x: 40 }} out:slideXClose={{ x: 40 }}>
   <div class="info-head">
     <span class="grow"></span>
     <button class="icon" aria-label={$t('chats.closeInfo')} on:click={() => dispatch('close')}><Icon name="close" size={17} /></button>

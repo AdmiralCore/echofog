@@ -1,11 +1,33 @@
 <script>
     /** Mount once (App.svelte): shows what stores/toast.js is asked to say, bottom right, newest last. */
-    import { fly } from 'svelte/transition';
+    import { slideXOpen, toastOut, flipList, swipeOut, DUR } from '../../motion.js';
     import { toasts, dismissToast } from '../../stores/toast.js';
     import { t } from '../../i18n/index.js';
     import Icon from './Icon.svelte';
 
     const icons = { info: 'info', success: 'success', warning: 'warning', error: 'error' };
+
+    // a swipe to the right takes a toast away (far enough, or a fast flick); less than that, it comes back
+    let drag = null;
+    function down(e, n) {
+        if (e.target.closest('button')) return;
+        drag = { id: n.id, x: e.clientX, t: performance.now(), dx: 0 };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+    function move(e) {
+        if (!drag) return;
+        drag.dx = Math.max(0, e.clientX - drag.x);
+        e.currentTarget.style.transform = `translateX(${drag.dx}px)`;
+        e.currentTarget.style.opacity = String(Math.max(0.3, 1 - drag.dx / 240));
+    }
+    function up(e, n) {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        if (swipeOut(d.dx, performance.now() - d.t)) { dismissToast(n.id); return; }
+        e.currentTarget.style.transform = '';
+        e.currentTarget.style.opacity = '';
+    }
 </script>
 
 <div class="stack" role="region" aria-label={$t('ui.notification')}>
@@ -13,7 +35,13 @@
         <div
             class="toast {n.kind}"
             role={n.kind === 'error' || n.kind === 'warning' ? 'alert' : 'status'}
-            transition:fly={{ x: 24, duration: 160 }}
+            animate:flipList
+            in:slideXOpen={{ x: 24, duration: DUR('--dur') }}
+            out:toastOut
+            on:pointerdown={(e) => down(e, n)}
+            on:pointermove={move}
+            on:pointerup={(e) => up(e, n)}
+            on:pointercancel={(e) => up(e, n)}
         >
             <span class="ic"><Icon name={icons[n.kind] || 'info'} size={18} /></span>
             <p>{n.message}</p>
@@ -34,8 +62,11 @@
     .toast {
         pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 12px;
         border-radius: var(--r-lg); background: var(--surface-3); border: 1px solid var(--border-strong);
-        box-shadow: var(--shadow-lg); color: var(--text);
+        box-shadow: var(--shadow-lg); color: var(--text); touch-action: pan-y;
     }
+    /* motion-1b */
+    .toast { transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+    /* /motion-1b */
     .ic { display: inline-flex; margin-top: 1px; color: var(--info); }
     .success .ic { color: var(--ok); }
     .warning .ic { color: var(--warn); }

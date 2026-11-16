@@ -6,6 +6,10 @@
      */
     import { createEventDispatcher } from 'svelte';
     import Icon from './Icon.svelte';
+    import { slideIndicator } from '../../motion.js';
+
+    // the underline of a line tab is inset from the button; a segment's pill fills it
+    const inset = (el, b) => ({ left: b.left + 8, top: b.top + b.height - 1, width: Math.max(0, b.width - 16), height: 2 });
 
     export let items = [];
     export let value = '';
@@ -38,7 +42,8 @@
 </script>
 
 <!-- svelte-ignore a11y-interactive-supports-focus (the selected tab is the focus stop: roving tabindex) -->
-<div class="tabs {variant}" role="tablist" aria-label={label || undefined} bind:this={list} on:keydown={onKey}>
+<div class="tabs {variant}" role="tablist" aria-label={label || undefined} bind:this={list} on:keydown={onKey}
+    use:slideIndicator={{ active: 'button.on', cls: variant === 'line' ? 'tab-line' : 'tab-seg', key: value, fit: variant === 'line' ? inset : undefined }}>
     {#each items as it (it.id)}
         <button
             type="button"
@@ -60,11 +65,11 @@
 </div>
 
 <style>
-    .tabs { display: flex; gap: 2px; }
+    .tabs { display: flex; gap: 2px; position: relative; }
     button {
         display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-md); padding: 0 var(--sp-3);
         border: 0; background: transparent; color: var(--muted); border-radius: var(--r-md);
-        font-size: var(--fs-md); font-weight: var(--fw-medium); position: relative;
+        font-size: var(--fs-md); font-weight: var(--fw-medium); position: relative; z-index: 1;
         transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
     }
     button:hover:not(:disabled):not(.on) { color: var(--text); background: var(--hover); border: 0; }
@@ -76,9 +81,11 @@
 
     .line { border-bottom: 1px solid var(--border); gap: 4px; }
     .line button { border-radius: var(--r-md) var(--r-md) 0 0; height: calc(var(--ctl-md) + 4px); }
-    .line button.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
 
     .segment { display: inline-flex; padding: 2px; background: var(--surface-2); border-radius: var(--r-lg); }
     .segment button { height: calc(var(--ctl-md) - 6px); border-radius: var(--r-md); font-size: var(--fs-sm); }
-    .segment button.on { background: var(--seg-on); box-shadow: var(--shadow-sm); }
+    /* motion-1b */
+    :global(.tab-line) { border-radius: 2px; background: var(--accent); }
+    :global(.tab-seg) { border-radius: var(--r-md); background: var(--seg-on); box-shadow: var(--shadow-sm); }
+    /* /motion-1b */
 </style>

@@ -166,7 +166,7 @@ export function slideX(node, { x = 24, duration, delay = 0 } = {}) {
  * that is in view before or after the move moves (a long list does not animate what nobody sees); a row that
  * did not move, and reduced motion, give a duration of zero. Only transform is animated.
  */
-export function flipList(node, { from, to }, { within, duration } = {}) {
+export function flipList(node, { from, to }, { within, duration, easing } = {}) {
   const dx = from.left - to.left;
   const dy = from.top - to.top;
   if (get(reduced) || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return { ...none };
@@ -176,7 +176,7 @@ export function flipList(node, { from, to }, { within, duration } = {}) {
     if (!seen(from) && !seen(to)) return { ...none };
   }
   const d = duration ?? DUR('--dur');
-  return { delay: 0, duration: d, easing: ease, css: (t, u) => `transform:translate(${u * dx}px, ${u * dy}px)` };
+  return { delay: 0, duration: d, easing: easing ?? ease, css: (t, u) => `transform:translate(${u * dx}px, ${u * dy}px)` };
 }
 
 // ---- the chat: what moves, and when -------------------------------------------------------------------------
@@ -260,3 +260,305 @@ export function planFlip(before, after, view, max = FLIP_MAX) {
   rows.sort((x, y) => x.d - y.d);
   return rows.slice(0, max).map(({ id, dx, dy }) => ({ id, dx, dy }));
 }
+
+// ---- MOTION-1b: navigation and lists --------------------------------------------------------------------------
+//
+// Panels slide, windows grow out of the place that asked for them, lists move their rows, an indicator slides
+// to its new place. Every rule here is a pure function of the setting, so it can be tested without a browser.
+
+/** The pause between the items of a menu (ms) and how many steps the ladder has at most. */
+export const MENU_STEP = 15;
+export const MENU_MAX = 8;
+/** The pause between the parts of a screen that come in a staircase (ms) and the longest staircase. */
+export const STAIR_STEP = 60;
+export const STAIR_MAX = 6;
+/** How far a changed chat shifts (px). */
+export const SWITCH_SHIFT = 6;
+/** How long the old view is held while the new one is not ready (ms); later a skeleton shows. */
+export const HOLD_MAX = 150;
+/** A panel closes in this share of the time it opened in. */
+export const CLOSE_SHARE = 0.7;
+
+/** A window or a popover grows from `origin` (a CSS transform-origin) by 0.96 -> 1 with a fade; moderate: only the fade. */
+export function popOrigin(node, { origin, anchor, duration, delay = 0 } = {}) {
+  if (get(reduced)) return { ...none };
+  const from = get(level) === 'moderate' ? 1 : 0.96;
+  const d = duration ?? DUR('--dur');
+  let o = origin;
+  if (!o) {
+    try { o = originOf(anchor, node.getBoundingClientRect()); } catch (_) { o = '50% 50%'; }
+  }
+  return { delay, duration: d, easing: ease, css: (t) => `opacity:${t};transform:scale(${from + (1 - from) * t});transform-origin:${o}` };
+}
+
+/** The box of what has the focus now (the button that opened a window), or null: where a window grows from. */
+export function anchorNow() {
+  try {
+    const el = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!el || el === document.body || !el.getBoundingClientRect) return null;
+    const r = el.getBoundingClientRect();
+    return r.width && r.height ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** A fade of the backdrop of a window: opacity only, the fast time. */
+export function veil(node, { duration, delay = 0 } = {}) {
+  if (get(reduced)) return { ...none };
+  return { delay, duration: duration ?? DUR('--dur-fast'), easing: ease, css: (t) => `opacity:${t}` };
+}
+
+/** The origin of a window or a menu in its own box: the centre of the anchor, as "Xpx Ypx" ("50% 50%" without one). */
+export function originOf(anchor, box) {
+  if (!anchor || !box) return '50% 50%';
+  const x = Math.round(anchor.left + anchor.width / 2 - box.left);
+  const y = Math.round(anchor.top + anchor.height / 2 - box.top);
+  return `${x}px ${y}px`;
+}
+
+/** A side panel comes in from the side in the slow time. */
+export function slideXOpen(node, { x = 24, duration, delay = 0 } = {}) {
+  if (get(reduced)) return { ...none };
+  const d = duration ?? DUR('--dur-slow');
+  return { delay, duration: d, easing: ease, css: (t, u) => `opacity:${t};transform:translateX(${u * x}px)` };
+}
+
+/** It goes out faster than it came in, and what is under it takes clicks at once. */
+export function slideXClose(node, { x = 24, duration, delay = 0 } = {}) {
+  if (get(reduced)) return { ...none };
+  const d = duration ?? Math.round(DUR('--dur-slow') * CLOSE_SHARE);
+  return { delay, duration: d, easing: ease, css: (t, u) => `opacity:${t};transform:translateX(${u * x}px);pointer-events:none` };
+}
+
+/** The parts of a screen in a staircase: part `index` rises a little later than the one before it. */
+export function stairs(node, { index = 0, y = 10, step = STAIR_STEP, max = STAIR_MAX, duration } = {}) {
+  if (get(reduced)) return { ...none };
+  const d = duration ?? DUR('--dur-slow');
+  const wait = get(level) === 'moderate' ? 0 : Math.min(Math.max(0, index), max) * step;
+  return { delay: wait, duration: d, easing: ease, css: (t, u) => `opacity:${t};transform:translateY(${u * y}px)` };
+}
+
+/** A toast goes out to the right (a swipe or a click on it). */
+export function toastOut(node, { x = 48, duration, delay = 0 } = {}) {
+  if (get(reduced)) return { ...none };
+  const d = duration ?? DUR('--dur-fast');
+  return { delay, duration: d, easing: ease, css: (t, u) => `opacity:${t};transform:translateX(${u * x}px)` };
+}
+
+/** The pause before menu item `i` appears (ms): a ladder of MENU_STEP, MENU_MAX steps at most, only where the wow is allowed. */
+export function menuDelay(i) {
+  if (!get(wow)) return 0;
+  return Math.min(Math.max(0, i | 0), MENU_MAX) * MENU_STEP;
+}
+
+/**
+ * What the badge of unread does when its number goes from `prev` to `next`: 'pop' (it appears), 'bump' (the number
+ * grew), 'shrink' (read: it gets small and goes), 'fade' (the moderate mode: only opacity), or null.
+ */
+export function badgePlan(prev, next) {
+  if (get(reduced)) return null;
+  const p = Number(prev) || 0;
+  const n = Number(next) || 0;
+  if (p === n) return null;
+  const moderate = get(level) === 'moderate';
+  if (p === 0 && n > 0) return moderate ? 'fade' : 'pop';
+  if (n === 0 && p > 0) return moderate ? 'fade' : 'shrink';
+  if (n > p) return moderate ? null : 'bump';
+  return null;
+}
+
+/** The shift of a chat that was changed: `from` and `to` are the places in the list (-1 or null: nothing was open). */
+export function switchPlan(from, to) {
+  if (get(reduced)) return null;
+  if (to === null || to === undefined || to < 0 || from === to) return null;
+  const fade = DUR('--dur-fast');
+  if (from === null || from === undefined || from < 0) return { dy: 0, fade };
+  return { dy: to > from ? SWITCH_SHIFT : -SWITCH_SHIFT, fade };
+}
+
+/** The old view stays for HOLD_MAX ms; after that the skeleton shows. `waited` is how long the new one has been late. */
+export function holdPlan(waited) {
+  return waited <= HOLD_MAX ? 'hold' : 'skeleton';
+}
+
+/**
+ * The indicator of a tab or of the rail from the box it was in (`from`) to the box it is in (`to`): the FLIP
+ * of a transform, { dx, dy, sx, sy }. null when it did not move, when there was none before, or when nothing may move.
+ */
+export function sliderPlan(from, to) {
+  if (get(reduced) || !from || !to) return null;
+  const dx = from.left - to.left;
+  const dy = from.top - to.top;
+  const sx = to.width ? from.width / to.width : 1;
+  const sy = to.height ? from.height / to.height : 1;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) return null;
+  return { dx, dy, sx, sy };
+}
+
+/** A swipe of a toast to the right: far enough (80 px) or a fast flick (at least 24 px at 0.5 px/ms). dt in ms. */
+export function swipeOut(dx, dt) {
+  if (!(dx > 0)) return false;
+  if (dx >= 80) return true;
+  return dx >= 24 && dt > 0 && dx / dt >= 0.5;
+}
+
+/** The shake of a field that was filled in wrong: two swings of 3 px. null where nothing may move. */
+export function shakePlan() {
+  if (get(reduced)) return null;
+  return { swings: 2, px: 3, duration: DUR('--dur-slow') };
+}
+
+/** The shimmer of a skeleton runs where motion is allowed. */
+export function shimmer() {
+  return !get(reduced);
+}
+
+/**
+ * A sliding indicator (an action on the container). The container holds the active item matched by `active`; the
+ * action puts one element in it (class "slide-ind" and `cls`) and moves it to the active item: at once the first time,
+ * later by a FLIP (WAAPI, transform only). `fit(el, box)` may return another box than the item's own. `key` is anything
+ * that changes with the choice: the action runs again when it does.
+ */
+export function slideIndicator(node, params) {
+  let { active, cls = '', key, fit } = params;
+  const ind = typeof document !== 'undefined' ? document.createElement('span') : null;
+  if (!ind) return {};
+  ind.className = ('slide-ind ' + cls).trim();
+  ind.setAttribute('aria-hidden', 'true');
+  node.insertBefore(ind, node.firstChild);
+  let prev = null;
+  let stopped = false;
+
+  function boxOf() {
+    const el = node.querySelector(active);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const n = node.getBoundingClientRect();
+    const own = { left: r.left - n.left + node.scrollLeft, top: r.top - n.top + node.scrollTop, width: r.width, height: r.height };
+    return fit ? fit(el, own) : own;
+  }
+  function place(animate) {
+    if (stopped) return;
+    const b = boxOf();
+    if (!b || !b.width) { ind.style.opacity = '0'; prev = null; return; }
+    ind.style.opacity = '';
+    ind.style.left = b.left + 'px';
+    ind.style.top = b.top + 'px';
+    ind.style.width = b.width + 'px';
+    ind.style.height = b.height + 'px';
+    if (animate && prev && typeof ind.animate === 'function') {
+      const p = sliderPlan(prev, b);
+      if (p) {
+        const from = `translate(${p.dx}px, ${p.dy}px) scale(${p.sx}, ${p.sy})`;
+        ind.animate([{ transform: from, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }],
+          { duration: DUR('--dur-slow'), easing: cssToken('--ease-inout', 'ease-in-out') });
+      }
+    }
+    prev = b;
+  }
+  place(false);
+  let ro = null;
+  try {
+    if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => place(false)); ro.observe(node); }
+  } catch (_) { /* no observer: the indicator moves on the next choice */ }
+  return {
+    update(p) {
+      ({ active, cls = '', key, fit } = p);
+      Promise.resolve().then(() => place(true));
+    },
+    destroy() {
+      stopped = true;
+      if (ro) ro.disconnect();
+      ind.remove();
+    },
+  };
+}
+
+/** The cubic in-out for what moves from one place to another (the rows of a list). */
+export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** A row of a list moves to its new place: the in-out curve of a move. `on` false (the first drawing): it does not. */
+export function rowMove(node, pos, { on = true } = {}) {
+  if (!on) return { ...none };
+  return flipList(node, pos, { easing: easeInOut });
+}
+
+/** A row that is new in a list rises in; `on` false (the list is being drawn for the first time): it does not. */
+export function rowIn(node, { on = true, y = 6 } = {}) {
+  if (!on) return { ...none };
+  return fadeUp(node, { y });
+}
+
+/** The badge of unread appears: it pops with a spring (the moderate mode: only a fade). */
+export function badgeIn(node, { on = true } = {}) {
+  const p = on ? badgePlan(0, 1) : null;
+  if (!p) return { ...none };
+  if (p === 'fade') return veil(node);
+  return pop(node, { from: 0.4, spring: true, duration: DUR('--dur') });
+}
+
+/** It was read: the badge gets small and goes (the moderate mode: a fade). */
+export function badgeOut(node, { on = true } = {}) {
+  const p = on ? badgePlan(1, 0) : null;
+  if (!p) return { ...none };
+  if (p === 'fade') return veil(node);
+  return { delay: 0, duration: DUR('--dur-fast'), easing: ease, css: (t) => `opacity:${t};transform:scale(${0.4 + 0.6 * t})` };
+}
+
+/** An action on a badge that shows a count: when the number grows it jumps once (the full mode only). */
+export function bump(node, count) {
+  let prev = count;
+  return {
+    update(next) {
+      const p = badgePlan(prev, next);
+      prev = next;
+      if (p === 'bump' && typeof node.animate === 'function') {
+        node.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)', offset: 0.4 }, { transform: 'scale(1)' }],
+          { duration: DUR('--dur'), easing: cssToken('--ease-out', 'ease-out') });
+      }
+    },
+  };
+}
+
+/**
+ * An action on the screen of a chat: when another chat is opened, the screen fades in and shifts by 6 px in the
+ * direction of the list. `order` is the ids of the list in their places; nothing moves for the first chat or where
+ * motion is off.
+ */
+export function chatSwitch(node, { id, order = [] }) {
+  let cur = id;
+  let ord = order;
+  return {
+    update(n) {
+      if (n.id === cur) { ord = n.order; return; }
+      const plan = switchPlan(ord.indexOf(cur), n.order.indexOf(n.id));
+      cur = n.id;
+      ord = n.order;
+      if (!plan || typeof node.animate !== 'function') return;
+      node.animate([{ opacity: 0.4, transform: `translateY(${plan.dy}px)` }, { opacity: 1, transform: 'none' }],
+        { duration: plan.fade, easing: cssToken('--ease-out', 'ease-out') });
+    },
+  };
+}
+
+/** An action: whenever `error` becomes a new text, the element shakes (two swings of 3 px). Not where nothing may move. */
+export function shakeOn(node, error) {
+  let last = error || '';
+  return {
+    update(next) {
+      const e = next || '';
+      const fresh = e && e !== last;
+      last = e;
+      const p = fresh ? shakePlan() : null;
+      if (!p || typeof node.animate !== 'function') return;
+      const a = [{ transform: 'none' }];
+      for (let i = 0; i < p.swings; i++) a.push({ transform: `translateX(${-p.px}px)` }, { transform: `translateX(${p.px}px)` });
+      a.push({ transform: 'none' });
+      node.animate(a, { duration: p.duration, easing: cssToken('--ease-inout', 'ease-in-out') });
+    },
+  };
+}
+
+/** A transition that does nothing and takes no time (a panel that is a window of its own). */
+export const still = () => ({ ...none });
