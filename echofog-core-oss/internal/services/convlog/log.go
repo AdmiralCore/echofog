@@ -511,6 +511,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyThread(e, author, rights)
 		case KindProfile:
 			err = t.applyProfile(e, author, rights)
+		case KindSound:
+			err = t.applySound(e, author, rights)
 		default:
 			// a kind this build cannot read is held to what a message is: it takes the right to
 			// write (and no timeout, see above), and an announcements channel is for managers
@@ -1356,6 +1358,7 @@ func (l *Log) Drop(c Conv) error {
 			}
 		}
 	}
+	_ = l.st.Delete(soundKey(bc))
 	delete(l.members, bc)
 	l.pixelDrop(bc)
 	if l.st.Exists(closeKey(bc)) {

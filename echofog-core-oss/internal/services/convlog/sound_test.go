@@ -158,7 +158,7 @@ func TestTheReceiverRefusesWhatAModifiedSenderMakes(t *testing.T) {
 		emoji string
 		audio []byte
 	}{
-		{"five megabytes", s.w.f, "💥", opusFile(1000, 312, 5<<20)},
+		{"63 KiB, the most an event holds", s.w.f, "💥", opusFile(1000, 312, 63<<10)},
 		{"just over 48 KiB", s.w.f, "💥", opusFile(1000, 312, MaxSoundBytes+1)},
 		{"thirty seconds", s.w.f, "💥", opusFile(30000, 312, 4000)},
 		{"two seconds and a bit", s.w.f, "💥", opusFile(2100, 312, 4000)},
@@ -284,8 +284,8 @@ func TestASoundIsNotAMessageAndAReactionAddsOnlyItself(t *testing.T) {
 	}
 
 	// the reaction with that emoji is an ordinary reaction: the same event as in a group with no sound
-	plain := s.w.replica(t, s.w.f)
-	ingest(t, plain, c, s.w.roster, msgRaw)
+	plain := s.w.reader(t)
+	ingest(t, plain, c, msgRaw)
 	reRaw, _, err := s.w.lf.AppendReact(c, id, "🎉", true)
 	if err != nil {
 		t.Fatal(err)
