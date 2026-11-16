@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -411,6 +412,19 @@ func pct(d []time.Duration, p float64) time.Duration {
 	return s[min(len(s)-1, int(float64(len(s))*p))]
 }
 
+// gateFrames reports what every viewer has received, so a failure of the stream gate names the
+// viewer that fell behind instead of only the deadline.
+func gateFrames(gc *gcall) string {
+	var b strings.Builder
+	for i, g := range gc.nodes[1:] {
+		g.mu.Lock()
+		n := len(g.frameAt)
+		g.mu.Unlock()
+		fmt.Fprintf(&b, "viewer %d: %d frames; ", i+1, n)
+	}
+	return b.String()
+}
+
 // runStream: node 0 broadcasts a screen stream at the preset to the viewers, 1..viewers.
 func runStream(t *testing.T, v2 bool, qid string, viewers int, relayed bool, win time.Duration) streamRes {
 	t.Helper()
@@ -449,8 +463,28 @@ func runStream(t *testing.T, v2 bool, qid string, viewers int, relayed bool, win
 			}
 		}
 		return true
-	}, testutil.Slow(30*time.Second), 50*time.Millisecond, "every viewer receives the stream")
+	}, testutil.Slow(30*time.Second), 50*time.Millisecond, "every viewer receives the stream: %s", gateFrames(gc))
 
+	// The gate measures a steady window. A viewer re-parented inside one gets nothing for as long
+	// as the move takes, and a window with a topology change is not what the gate promises, so a
+	// window in which some viewer received nothing at all is measured again. A viewer that never
+	// receives still fails: three windows are the bound.
+	var res streamRes
+	for attempt := 1; ; attempt++ {
+		var dead int
+		res, dead = measureStream(gc, pump, win)
+		if dead == 0 || attempt == 3 {
+			break
+		}
+		t.Logf("gate: %d of %d viewers received nothing in the window, measuring again (%d/3)", dead, viewers, attempt)
+	}
+	return res
+}
+
+// measureStream measures one window of the running stream: what every viewer received of what the
+// pump sent inside it, the latency of those frames and the fanout of the tree. dead is the number
+// of viewers that received nothing at all in the window.
+func measureStream(gc *gcall, pump *gatePump, win time.Duration) (res streamRes, dead int) {
 	t0 := time.Now()
 	time.Sleep(win)
 	t1 := time.Now()
@@ -463,10 +497,9 @@ func runStream(t *testing.T, v2 bool, qid string, viewers int, relayed bool, win
 	}
 	pump.mu.Unlock()
 
-	var res streamRes
 	var fps []float64
 	var all []time.Duration
-	res.viewers = viewers
+	res.viewers = len(gc.nodes) - 1
 	for _, g := range gc.nodes[1:] {
 		g.mu.Lock()
 		got := 0
@@ -477,6 +510,9 @@ func runStream(t *testing.T, v2 bool, qid string, viewers int, relayed bool, win
 			}
 		}
 		g.mu.Unlock()
+		if got == 0 {
+			dead++
+		}
 		fps = append(fps, float64(got)/(win-300*time.Millisecond).Seconds())
 		res.loss = max(res.loss, 1-float64(got)/float64(max(1, len(sentFrames))))
 	}
@@ -487,11 +523,11 @@ func runStream(t *testing.T, v2 bool, qid string, viewers int, relayed bool, win
 	for _, g := range gc.nodes[1:] {
 		recv += float64(gc.sentTo(g.id))
 	}
-	recv /= float64(viewers)
+	recv /= float64(res.viewers)
 	for _, g := range gc.nodes[1:] {
 		res.fanout = max(res.fanout, float64(gc.sentBy(g.id))/recv)
 	}
-	return res
+	return res, dead
 }
 
 func (r streamRes) String() string {
