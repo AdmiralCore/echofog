@@ -87,6 +87,8 @@ func FuzzParseCallWire(f *testing.F) {
 		`{"v":1,"k":"tcfg","g":"g","r":"room","c":"c1","x":false}`,
 		`{"v":1,"k":"doodle9","g":"g","r":"room","c":"c1","e":{"a":[1,2,3]}}`,
 		`{"v":2,"k":"throw"}`, `{`, ``, `null`, `[]`,
+		`{"v":1,"k":"alive","g":"g","c":"c1","wv":1,"wk":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, // whisper members
+		`{"v":1,"k":"call","g":"g","c":"c1","Wk":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","wv":"x"}`,
 	} {
 		f.Add(callPrefix + seed)
 	}
@@ -211,4 +213,30 @@ func BenchmarkOverlayDecode(b *testing.B) {
 			b.Fatal("comment")
 		}
 	}
+}
+
+// FuzzNoteWhisper: whatever an announcement says, the book keeps a whisper key only for a member that announced
+// version 1 with a key of exactly 32 bytes.
+func FuzzNoteWhisper(f *testing.F) {
+	f.Add(callPrefix+`{"v":1,"k":"alive","g":"g","c":"c1","wv":1,"wk":"`+wkOf(4)+`"}`, int64(10))
+	f.Add(callPrefix+`{"v":1,"k":"alive","g":"g","c":"c1","wv":1,"wk":"short"}`, int64(1))
+	f.Add(callPrefix+`{"v":1,"k":"alive","g":"g","c":"c1","wv":2}`, int64(0))
+	f.Fuzz(func(t *testing.T, md string, ts int64) {
+		w, _, ok := parseCallWire(md)
+		if !ok {
+			return
+		}
+		a := &App{}
+		g := &gcall{}
+		a.noteWhisper(g, &w, "member", ts, false)
+		a.noteWhisper(g, &w, "member", ts-1, false) // an older copy never changes what the newer left
+		if k, have := g.whisper["member"]; have {
+			if w.WV != whisperVersion {
+				t.Fatalf("a key was kept for version %d", w.WV)
+			}
+			if _, good := decodeWK(w.WK); !good || k.ts != ts {
+				t.Fatalf("a malformed key was kept: %q", w.WK)
+			}
+		}
+	})
 }
