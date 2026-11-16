@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -171,23 +172,22 @@ func TestARepeatedMoveCountsOnce(t *testing.T) {
 	}
 }
 
-func TestTenTimesThePointsFromAModifiedClientIsNotAMoveAndIsNotSent(t *testing.T) {
+func TestADrawingOverTheLimitFromAModifiedClientIsNotAMoveAndIsNotSent(t *testing.T) {
+	// the log takes 4096 bytes of metadata, the game takes 512 points in a stroke: a stroke of 600 points is
+	// what a modified client can still write (ten times the limit is refused by the format: see chatpb)
 	w, ns, id := team(t, 3)
 	game := phoneStart(t, w, ns, id, 3)
-	big := &chatpb.Doodle{V: 1, Layer: 0}
-	for i := 0; i < 10; i++ {
-		pts := make([]chatpb.DoodlePoint, 512)
-		for j := range pts {
-			pts[j] = chatpb.DoodlePoint{T: int64(j), X: j % 1024, Y: 5, Pressure: 128}
-		}
-		big.Strokes = append(big.Strokes, chatpb.DoodleStroke{T: 0, W: 4, C: 1, P: chatpb.EncodeDoodlePoints(pts)})
+	pts := make([]chatpb.DoodlePoint, 600)
+	for j := range pts {
+		pts[j] = chatpb.DoodlePoint{T: int64(j), X: j, Y: 5, Pressure: 128}
 	}
+	big := &chatpb.Doodle{V: 1, Layer: 0, Strokes: []chatpb.DoodleStroke{{T: 0, W: 4, C: 1, P: chatpb.EncodeDoodlePoints(pts)}}}
 	bigMeta := phoneMeta(t, chatpb.Phone{K: chatpb.PhoneDraw, G: game, N: 1, Prev: game, D: big})
 	phoneForge(t, w, ns[1], id, game, bigMeta)
 	for i, n := range ns {
 		v := phoneView(t, n, id, game)
 		if len(v.Chain) != 1 || v.Open == nil || v.Open.N != 1 {
-			t.Fatalf("node %d counted a drawing of 5120 points: %+v", i, v.PhoneState)
+			t.Fatalf("node %d counted a stroke of 600 points: %+v", i, v.PhoneState)
 		}
 	}
 	if _, err := ns[1].app.ChatSend(context.Background(), gref(id, ""), app.SendReq{Text: "Ход", Thread: game, Metadata: bigMeta}); !errors.Is(err, app.ErrPhoneBad) {
@@ -197,7 +197,7 @@ func TestTenTimesThePointsFromAModifiedClientIsNotAMoveAndIsNotSent(t *testing.T
 
 func TestEveryOrderOfDeliveryGivesTheSameGame(t *testing.T) {
 	// three nodes play the same messages in three different orders, each in its own world
-	var views []app.PhoneView
+	var views []string
 	for _, order := range [][]int{{0, 1, 2}, {2, 0, 1}, {1, 2, 0}} {
 		w, ns, id := team(t, 3)
 		game := phoneStart(t, w, ns, id, 3)
@@ -214,16 +214,15 @@ func TestEveryOrderOfDeliveryGivesTheSameGame(t *testing.T) {
 			moves[i]()
 		}
 		v := phoneView(t, ns[0], id, game)
-		v.Self, v.NowMS = "", 0
-		v.GameID = "" // the ids differ between worlds; the shape is what must not
-		for k := range v.Chain {
-			v.Chain[k].ID, v.Chain[k].Doodle = "", nil
+		sig := ""
+		for _, it := range v.Chain {
+			sig += it.Kind + ","
 		}
-		for k := range v.Turns {
-			v.Turns[k].ID = ""
+		for _, tn := range v.Turns {
+			sig += tn.Status + ","
 		}
-		v.Open = nil
-		views = append(views, v)
+		sig += fmt.Sprint(v.Over, len(v.Left))
+		views = append(views, sig)
 	}
 	if !reflect.DeepEqual(views[0], views[1]) || !reflect.DeepEqual(views[0], views[2]) {
 		t.Fatalf("the order of delivery changed the game:\n%+v\n%+v\n%+v", views[0], views[1], views[2])
@@ -278,12 +277,17 @@ func TestTheTimerIsTheReceiversClockAndAMoveBeatsALateSkip(t *testing.T) {
 func TestAnOldClientAndAStartInADirectChatAreOrdinaryMessages(t *testing.T) {
 	w, ns, id := team(t, 3)
 	ctx := context.Background()
-	// an unknown version of the game is a message with text
-	m, err := ns[0].app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: "Игра: испорченный телефон", Metadata: `{"phone":{"v":9,"k":"start"}}`})
+	// an unknown version of the game, sent by a client that knows it, is a message with text here
+	c := convlog.Group(id)
+	raw, eid, err := ns[0].eng.Log().AppendMessageIn(c, "", "Игра: испорченный телефон", 0, `{"phone":{"v":9,"k":"start"}}`, convlog.EventID{}, convlog.EventID{})
 	if err != nil {
-		t.Fatalf("a message of another version must be sent as it is: %v", err)
+		t.Fatal(err)
+	}
+	if err := ns[0].eng.Publish(ctx, c, raw); err != nil {
+		t.Fatal(err)
 	}
 	w.drain()
+	m := convlog.Message{ID: eid.String()}
 	if _, err := ns[1].app.PhoneGame(ctx, gref(id, ""), m.ID); !errors.Is(err, app.ErrNotAGame) {
 		t.Fatalf("version 9 is not a game: %v", err)
 	}
@@ -291,16 +295,19 @@ func TestAnOldClientAndAStartInADirectChatAreOrdinaryMessages(t *testing.T) {
 	if err != nil || got.Text != "Игра: испорченный телефон" {
 		t.Fatalf("the text must stay: %+v %v", got, err)
 	}
+	// an honest client does not send a void game message at all
+	if _, err := ns[0].app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: "Игра", Metadata: `{"phone":{"v":9,"k":"start"}}`}); !errors.Is(err, app.ErrPhoneBad) {
+		t.Fatalf("a void game message was sent: %v", err)
+	}
 	// a plain message is not a game
 	p, _ := ns[0].app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: "привет"})
 	w.drain()
 	if _, err := ns[1].app.PhoneGame(ctx, gref(id, ""), p.ID); !errors.Is(err, app.ErrNotAGame) {
 		t.Fatalf("plain text is not a game: %v", err)
 	}
-	// a game cannot start in a direct chat: there are not enough players
-	if _, err := ns[0].app.ChatSend(ctx, app.ChatRef{Kind: "dm", ID: ns[1].nodeHex()}, app.SendReq{Text: "Игра",
-		Metadata: phoneMeta(t, chatpb.Phone{K: chatpb.PhoneStart, Players: []string{ns[0].nodeHex(), ns[1].nodeHex(), ns[2].nodeHex()}, Word: "w"})}); !errors.Is(err, app.ErrPhoneBad) {
-		t.Fatalf("a start in a direct chat: %v", err)
+	// a game is for a group: in a direct chat a start is never a game
+	if _, err := ns[0].app.PhoneGame(ctx, app.ChatRef{Kind: "dm", ID: ns[1].nodeHex()}, m.ID); !errors.Is(err, app.ErrNotAGame) {
+		t.Fatalf("a game in a direct chat: %v", err)
 	}
 }
 

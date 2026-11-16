@@ -414,3 +414,32 @@ func TestAtMostThreeUnfinishedGamesAndOneOfEachStarter(t *testing.T) {
 		t.Fatalf("admitted after one finished: %v", got)
 	}
 }
+
+// FuzzParsePhoneMetadata: whatever a modified client writes in a metadata string, reading it never panics, and what
+// reads as a game message resolves (or is refused) without a panic and without growing past the limits.
+func FuzzParsePhoneMetadata(f *testing.F) {
+	st := `{"phone":{"v":1,"k":"start","players":["` + node(1) + `","` + node(2) + `","` + node(3) + `"],"word":"w"}}`
+	f.Add(st)
+	f.Add(`{"phone":{"v":1,"k":"word","g":"` + eid(1) + `","n":1,"prev":"` + eid(1) + `","w":"x"}}`)
+	f.Add(`{"phone":{"v":1,"k":"leave","g":"` + eid(1) + `"}}`)
+	f.Add(`{"phone":{"v":1,"k":"skip","g":"` + eid(1) + `","n":9,"prev":""}}`)
+	f.Add(`{"phone":{"v":1,"k":"draw","g":"` + eid(1) + `","n":1,"prev":"` + eid(1) + `","d":{"v":1,"layer":0,"strokes":[{"t":0,"w":6,"c":2,"p":"ABAAgAICMAAA"}]}}}`)
+	f.Add(`{"phone":{"v":1,"k":"start"},"doodle":{}}`)
+	f.Fuzz(func(t *testing.T, meta string) {
+		p, ok, err := ParsePhoneMetadata(meta)
+		if ok && (p == nil || err != nil) {
+			t.Fatalf("ok with %v %v", p, err)
+		}
+		if !ok {
+			return
+		}
+		start := PhoneEntry{ID: eid(1), Author: node(1), P: &Phone{V: 1, K: PhoneStart, Players: []string{node(1), node(2), node(3)}, Word: "w"}}
+		got, err := ResolvePhone(start, []PhoneEntry{{ID: eid(2), Author: node(2), P: p}}, 5, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Chain) > PhoneMaxPlayers || len(got.Turns) > PhoneMaxPlayers {
+			t.Fatalf("a game grew: %+v", got)
+		}
+	})
+}

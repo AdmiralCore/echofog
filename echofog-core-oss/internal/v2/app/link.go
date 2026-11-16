@@ -249,6 +249,14 @@ func UserMessage(err error) string {
 		return "Неизвестный режим уведомлений"
 	case errors.Is(err, ErrInvite):
 		return "Ссылка-приглашение не подходит" // one text for every reason the link does not work
+	case errors.Is(err, ErrNotAGame):
+		return "Это не игра, или игра в этом чате не засчитана"
+	case errors.Is(err, ErrPhoneBad):
+		return "Сообщение игры составлено неверно или не подходит под правила"
+	case errors.Is(err, ErrPhoneTurn):
+		return "Сейчас ход другого участника, или этот ход уже сделан"
+	case errors.Is(err, ErrPhoneEarly):
+		return "Время хода ещё не вышло"
 	case errors.Is(err, ErrPixelWait):
 		return "Следующий пиксель можно поставить чуть позже"
 	case errors.Is(err, ErrPixelUnconfirmed):
