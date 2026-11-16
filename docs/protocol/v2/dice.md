@@ -1,7 +1,7 @@
 # Fair dice and coin: a roll nobody can bend
 
-Status: **application-layer format, version 1, DRAFT 2** (MSG-DICE-1, specification stage; draft 2
-answers the first review). A roll is a coin or a die (d4, d6, d8, d10, d12, d20) that the people in a
+Status: **application-layer format, version 1, DRAFT 3** (MSG-DICE-1, specification stage; drafts 2 and 3
+answer the first and the second review). A roll is a coin or a die (d4, d6, d8, d10, d12, d20) that the people in a
 call throw together, so that **no one, the thrower included, can choose or steer the result**, and
 everybody who shows a result shows the same one, marked "verified". It is an ephemeral event of the
 registry in [call-events.md](call-events.md): it is never written to the conversation log, never shown in
@@ -21,29 +21,42 @@ version**: a commit-and-reveal needs the participants online together (§12).
 **D2. Many hands, hashed together.** The result is a hash of the contributions of **all** participants,
 each fixed by a commitment **before** anyone reveals. The thrower is a participant like any other. The
 last one to reveal cannot choose a contribution (it is already fixed); what they can still do is
-**withhold**, and withholding is visible, attributed, **costs the account its place in the dice of the
-call**, and makes the roll **void** (§7). It cannot make a result of their choice.
+**withhold**, and withholding is visible, attributed, **costs the account a flag** (its place in the dice of
+the call, §7.2), and makes the roll **void** (§7). It cannot make a result of their choice.
 
 **D3. Void, never a substitute.** A participant who does not reveal what they promised gets no default
 contribution and the roll does not "continue without them": it **does not count** for anyone. A default
 would let the last revealer pick between two outcomes; a void roll lets them only cancel, which costs
-them (§7.2) and which everybody sees.
+them a flag (§7.2) and which everybody sees.
 
-**D4. Every node verifies for itself.** There is no message "the result is 17". Each node computes the
-result from what it received and shows "verified" only when every check of §8 holds on its own copy.
-**"Verified" is a property of a node's own view, not of the roll**: a node that shows it shows the true
-result of the roll as its own `close` defined it; a node that missed something shows "could not check"
-or "void" for the same roll, and never a different number (§7.5).
+**D4. Every node verifies for itself, and says only what it can promise.** There is no message "the result is
+17". Each node computes the result from what it received and shows "verified" only when every check of §8
+holds on its own copy. The promise is exactly this:
 
-**D5. The order of delivery does not matter.** What a node shows is a function of the **set** of events
-it accepted, not of the order they arrived in (§5.1). Events that arrive early are kept for a short time
-and applied when they can be.
+- **two nodes that accepted the same `close` show the same number** (the number is a function of the
+  `close` and of the commitments and secrets it names);
+- a node that missed something shows "could not check" or "void" for the same roll, never a different
+  number;
+- **an opener that shows different `close`s to disjoint groups, and keeps the groups from exchanging any
+  event of the roll until their results are final, can show each group its own number.** The groups see
+  different participants on their screens. A node cannot know what it was not shown. §7.5 makes this as hard
+  as the delivery of messages allows (a window in which any event that crosses between the groups voids both)
+  and states what is left; it is not hidden here.
 
-**D6. A flag is local, and the cases where an honest account can get one are few and listed.** A node
-flags an account only for what that node saw (§7.2); an honest account can be flagged only when it is
-framed by an attacker's split `close` or hidden commit (§7.5, which costs the attacker one account too), or
-when it drops out during a roll (§7.1), and the price is its place in the dice of that call at that node.
-Anything that a node cannot tell from loss is told apart wherever it can (§7.4).
+**D5. The order of delivery does not matter inside a window.** What a node shows is a function of the **set
+of events it accepted inside the windows of §5**, for every order of arrival inside a window (§5.1). Windows are
+the receiver's own, so the result also depends on when events arrived relative to them; a late event is late
+for every order.
+
+**D6. Flags are local, are of two kinds, and an honest account is flagged only in cases that are listed.** A
+node flags an account only for what that node saw. A **provable** failure (one the node holds the evidence of
+itself: a reveal that does not open the commitment it holds; two different `commit`s or `close`s) leaves the
+account out of the call's dice. An **unprovable** one (no reveal, a drop, an expired roll, a stray, §7.5)
+leaves it out for 10 minutes, and for the rest of the call the second time (§7.2). A node that is itself
+impaired during a roll (asleep, on another network, short of sessions) sets no unprovable flag at all (§7.7).
+An honest account can be flagged only by an attacker's split or hidden `commit` (§7.5), by dropping out in a
+roll (§7.1) or by being the opener of a roll nobody got the `close` of (§7.1), and the price is its dice at
+that node for 10 minutes. Anything a node cannot tell from loss is told apart wherever it can (§7.4).
 
 ## 1. The event
 
@@ -180,41 +193,54 @@ the event named; nodes need no common time.
 
 1. **open.** The opener sends `open` and, at once, its own `commit`. A node that accepts `open` (§6) and
    takes part answers with its `commit` **automatically**: participating costs a person nothing and is the
-   default of a call that has dice on; a node that has `dice` off, is suspended, or whose person chose "do
-   not take part" does not answer and is a bystander. The commit window is **6 s** from `open`.
-2. **close.** The opener sends `close` after the commit window and at most **8 s** after `open`, naming
-   those it holds a `commit` from. A node that gets no `close` within **10 s** of `open` forgets the roll
-   (it **expired**, no blame).
+   default of a call that has dice on; a node that has `dice` off, is suspended, whose person chose "do not
+   take part", or that the opener's own policy (§7.6) does not take, does not answer and is a bystander. The
+   **commit window** of a node is **6 s** from the moment it accepted `open`. **During it the node stores the
+   `commit` of every member of the call**, listed or not (at most 32 per roll): a `commit` stored is what
+   lets it know, later, that a reveal belongs to this roll (§7.5).
+2. **close.** The opener sends `close` after the commit window and at most **8 s** after `open`, naming those
+   it holds a `commit` from **and who are in the call now**. A node that receives `close` **before its own
+   commit window has ended keeps it and applies it when the window ends**: it never accepts a `close` earlier
+   than 6 s after its own `open`, so a `close` cannot cut a window short. A node that gets no `close` within
+   **10 s** of `open` forgets the roll (it **expired**, §7.1).
 3. **reveal.** A participant that finds itself in `close` sends `reveal` (its `s` and its `m`, or an empty
-   `m`, §7.4) as soon as it has accepted `close`. The reveal window is **10 s** from the receiver's
+   `m`, §7.4) as soon as it has accepted `close`. The **reveal window** is **10 s** from the receiver's
    acceptance of `close` (it is long because a person's window may be minimised or a machine slow, §7.1).
-4. **result.** When a node holds a valid `reveal` from every participant, it computes `R` and the value
-   (§3.3) and checks §8. When the reveal window ends and a reveal is missing, the roll is **void** (§7);
-   a reveal that arrives **up to 5 s after** the window is still not counted (the roll stays void) but is
-   not a flag (§7.1).
-5. **forget.** A node frees the state of the roll **30 s** after it ended; the **id** stays remembered for
-   the whole call (§3.1).
+4. **settle and result.** When a node holds a valid `reveal` from every participant, it computes `R` and the
+   value (§3.3), but **shows it only after a settle time of 3 s** (counted from the moment it held the last
+   reveal), during which a stray (§7.5) voids the roll. When the reveal window ends and a reveal is missing,
+   the roll is **void** (§7); a reveal that arrives **up to 5 s after** the window is not counted (the roll
+   stays void) but is not a flag (§7.1). **A result that has been shown is final**: a stray that comes after it
+   does not cancel it (§7.5).
+5. **forget.** A node frees the state of the roll **30 s** after it ended; the **id** stays remembered for the
+   whole call (§3.1).
+
+A roll therefore takes, with a normal network, about 6 s (commits) + 1 s (reveals) + 3 s (settle) before the
+number is shown, and the animation of §14 follows; the settle time is the price of §7.5, and the number
+appears the same moment for a node that is quick and for one that is slow only up to that time.
 
 ### 5.1 Order of delivery
 
 Events of one roll come from different senders by different paths, so any order is possible. A node
 therefore keeps what it cannot use yet, in bounded memory, and applies it when it can:
 
-- a `commit` that arrives before the `open` it answers: **at most 16 per room for at most 3 s**;
+- a `commit` or a `reveal` that arrives **before the `open`** it belongs to (the opener's path may be the
+  slow one): **at most 16 of each per room, until the roll would have ended (30 s from the first of them)**;
+  they are applied when `open` arrives, and dropped when it does not;
 - a `reveal` that arrives before the node has accepted `close`, or before it holds the sender's `commit`:
-  **at most one per account per roll, at most 16 per roll, until the end of the reveal window**; it is
-  applied at once when `close` and the commit are both there;
-- a `commit` from a participant of an accepted `close` that arrives after it: accepted (§6.1 item 3).
+  **at most one per account per roll, at most 16 per roll, until the end of the reveal window**; it is applied
+  at once when `close` and the commit are both there;
+- a `commit` of any member inside the node's commit window: stored (§5 item 1); after an accepted `close`, a
+  `commit` of a participant that the node does not yet hold: accepted (§6.1 item 3).
 
 **An early `reveal` is harmless and is therefore kept, not dropped.** An honest participant reveals only
 after it accepted `close`, when every commitment is already fixed. A `reveal` sent earlier shows only its
 sender's own secret; a participant who commits afterwards could choose its secret in view of it, but the
 result also contains the secret of every honest participant, which nobody knows before `close`, so no
-choice made in view of an early secret can steer the result. The rule that **no commit is accepted from a
-non-participant after `close`** (§6.1 item 3) keeps the set fixed.
+choice made in view of an early secret can steer the result.
 
-What the node shows is then the same for every order of the same events; the implementation MUST have a
-property test for this (§15 item 6).
+What the node shows is then the same for every order of the same events inside the windows; the
+implementation MUST have a property test for this (§15 item 6).
 
 ## 6. What a receiver does
 
@@ -233,11 +259,13 @@ The checks of [call-events.md](call-events.md) §3.1 items 1 to 8 apply, with th
    yet, **or** the sender is a participant of the accepted `close` and the node holds no commit of it yet
    (a commit that was only late in reaching this node); the sender is a member of the call; the sender has
    not already sent a `commit` of this roll (a second **different** one is equivocation, §7.3; an identical
-   one is ignored). A commit from an account that is **not** in an accepted `close` is not accepted.
+   one is ignored). **During the node's commit window a commit from any member is stored** (§5 item 1); after
+   an accepted `close`, a commit from an account that is **not** in it is not accepted.
 4. `close`: the sender is the opener of the roll; the roll has no `close` yet (a second **different** one is
    equivocation, §7.3); the opener's own prefix is in `p`; `p` has 2 to 16 entries, strictly ascending.
-5. `reveal`: the sender is a participant of the accepted `close`, or the reveal is kept (§5.1), or it is a
-   **stray** (§7.5); the sender has not already revealed; `SHA-256(commit label ‖ …)` equals the `commit`
+5. `reveal`: the sender is a participant of the accepted `close`, or the reveal is kept (§5.1), or it opens a
+   commit the node stored from an account **not** in its `close` (a **stray**, §7.5); the sender has not
+   already revealed; `SHA-256(commit label ‖ …)` equals the `commit`
    the node holds of the sender (otherwise §7.2: **mismatch**).
 6. The sender is a member of the call, not blocked, not left out (§7.2), within the rate of §6.2, and a
    `member` that has announced itself.
@@ -246,9 +274,11 @@ The checks of [call-events.md](call-events.md) §3.1 items 1 to 8 apply, with th
 
 Counted by the receiver, from its own clock, in the bounded counters of [call-events.md](call-events.md) §3.2:
 
-- `dice`: **10 events per 10 s per sender per room** (one roll takes one `commit` and one `reveal`, and
-  for the opener `open` and `close`: a sender who opens one roll and takes part in another sends six; the
-  limit leaves room for two of each, so honest events are never dropped by the rate).
+- `dice`: **10 events per 10 s per sender per room**. One roll takes one `commit` and one `reveal` from a
+  participant, and `open` and `close` besides from the opener; an opener holds at most one roll (below), so one
+  sender sends at most 4 events (opener) + 2 (participant in another roll) = **6** in the 10 s of two overlapping
+  rolls. The limit of 10 leaves room for a retry or a late `commit` of the same sender, so the rate never
+  drops an honest event.
 - `open`: **1 per 10 s per sender per room**, in a counter of its own.
 - **At most 2 rolls under way per room, and at most 1 per opener.** A roll under way is freed the moment it
   ends: with a result, void or expired; the slot is not held until the 30 s of §5.
@@ -281,46 +311,70 @@ room that someone is holding (§9, T7), and turn dice on again at once.
 
 ## 7. When something goes wrong
 
-### 7.1 A participant does not reveal, or leaves
+### 7.1 A participant does not reveal, leaves, or is not there
 
 At the end of the reveal window the roll is **void**: no result, no "verified", on any node. Each node shows
-who did not reveal. A participant that **leaves or drops** (announces `leave`, or its session to this node
-ends) **after `close` and before its reveal is accepted** has not revealed, and this is **a flag too**: a
-last revealer who has seen the others' secrets must not be able to cancel by dropping out and coming back.
-The flag says "left during a roll", not "cheated", and costs the same (§7.2). A drop **before** `close`, or
-**after** the participant's reveal was accepted, is nothing: nobody is waiting for it.
+who did not reveal. The causes and their flags (kinds are in §7.2):
 
-A reveal that arrives **after the window by less than 5 s** (a slow machine, a minimised window) is **not a
-flag**: the roll stays void, the node shows "late", and the account is not left out. A reveal that does not
-come at all is a flag.
+- **No reveal**: an **unprovable** flag.
+- **A drop of a listed participant**: a participant **named in the node's accepted `close`** that **leaves or
+  drops** (announces `leave`, or its session to this node ends) before its reveal is accepted has not
+  revealed. This is an **unprovable** flag too: a last revealer who has seen the others' secrets must not be
+  able to cancel by dropping out and coming back. A drop **after** the participant's reveal was accepted is
+  nothing, and a drop of an account that is **not** listed is nothing (nobody waits for it, so an honest
+  late committer that hangs up is never flagged).
+- **An account that commits and leaves before `close`**: the node notes the drop. An honest opener does not
+  list it (§5 item 2) and then nothing waits for it. If the `close` **lists it all the same** (an opener that
+  does not care, or one that checked the call a moment before the drop), the node finds a listed participant
+  that is **not in the call** when it accepts `close`: the roll is void ("left") and the account is flagged as
+  for a drop. A member therefore cannot commit, leave and come back to void every roll for free: the
+  window in which an opener could list it is the window in which the flag is raised.
+- **An expired roll** (the opener's `open` was accepted, others' commits are held, and no `close` came in
+  10 s): an **unprovable** flag on the **opener**; with no other commit held there is no blame. This frees
+  the slot of a roll that an account opened and abandoned (§9, T7).
+- A reveal that arrives **after the window by less than 5 s** (a slow machine, a minimised window) is **not a
+  flag**: the roll stays void, the node shows "late". A reveal that never comes is.
 
 ### 7.2 A flag, and what it costs
 
-A **flag** is local and in memory. It is raised for: a reveal that does not open its commitment
-(**mismatch**: "revealed other than promised", at once, without waiting for the window), a reveal that did
-not come (**no reveal**), a participant that left during a roll (§7.1), an equivocation the node saw (§7.3),
-and a stray (§7.5).
+A **flag** is local and in memory, of two kinds:
 
-**The first flag leaves the account out.** From that moment the node **ignores the dice events of that
-account** and does not list it in a `close` it sends, until the call ends, **also when the account leaves
-and enters again** (the node remembers the account, not the connection). The account is not told, which is
-the rule of silence of [call-events.md](call-events.md) §3.1. A node shows a roll after a void as **"re-roll
-No. k"** when the same opener opens again within 60 s of a void roll in the room, so everybody sees how many
-times one throw was cancelled.
+| Kind | Raised for | Cost |
+|---|---|---|
+| **provable** | a reveal that does not open the commitment the node holds (**mismatch**, at once, without waiting for the window); two different `commit`s, or two different `close`s, of one roll that the node saw (§7.3) | the account is left out until the call ends, also when it leaves and enters again |
+| **unprovable** | no reveal, a drop (§7.1), an expired roll (§7.1), a stray (§7.5) | the account is left out for **10 minutes**; the **second** unprovable flag in the call leaves it out until the call ends |
 
-A flag never reaches the log, the profile or another call, and it does not travel: a node that did not see
-the failure does not leave the account out. This is deliberate. Without signatures (§12) a node cannot prove
-a failure to another, and a rule that spread accusations would let one liar silence an honest account at
-every node.
+Left out means that the node **ignores the dice events of the account** and does not list it in a `close` it
+sends. The account is not told, which is the rule of silence of [call-events.md](call-events.md) §3.1. The
+node remembers the account, not the connection, so a re-entry does not restore it, and the 10 minutes run
+on the node's own monotonic clock. A flag never reaches the log, the profile or another call, and it does not
+travel: a node that did not see the failure does not leave the account out. This is deliberate. Without
+signatures (§12) a node cannot prove a failure to another, and a rule that spread accusations would let one
+liar silence an honest account at every node.
+
+A node tells the screen "re-roll No. k" when a roll is opened in the room within 60 s of a void roll of the
+room, **by anybody**, with k the number of void rolls in a row in the room, so everybody sees how many times
+one throw was cancelled and the count cannot be avoided by changing the opener.
+
+**What an attacker can do with this rule, walked through.** (a) *Frame an honest account*: the attacker needs
+the node to see a failure that is not the account's; the only ones the attacker can produce are a split or
+hidden commit (§7.5), which flag the attacker too, and the drop of the attacker's **own** session. The honest
+account loses its dice at that node for 10 minutes, the attacker loses one account for the same time; to
+silence an honest account for a call takes two framings, two attacker accounts. (b) *Cancel a roll for free*:
+every way to void a roll that this document allows an attacker to reach costs the attacker an unprovable flag
+(no reveal, a drop, an expired roll, a stray); a roll cannot be voided by an account that has not been flagged
+for it. (c) *Cancel repeatedly with one account*: the account is out for 10 minutes after the first, and for the
+call after the second; §9.1 counts it. (d) *Make a node flag everyone*: only a node's own failure does, and §7.7
+stops it.
 
 ### 7.3 Two messages that disagree
 
 An account that sends two different `commit`s, or an opener that sends two different `close`s, for one
-roll, has **equivocated**. A node that sees both voids the roll and flags the account. Equivocation that a
-node does **not** see (a participant sends one `commit` to one node and another to a second) is caught by `M`
-(§8 item 4) and by the reveal: the node whose copy of the commitment the reveal does not open sees a
-mismatch and flags the account; the others see `m` that differ from their own and void without a flag.
-Nobody sees a wrong result.
+roll, has **equivocated**. A node that sees both voids the roll and flags the account (provable). Equivocation
+that a node does **not** see (a participant sends one `commit` to one node and another to a second) is caught
+by `M` (§8 item 4) and by the reveal: the node whose copy of the commitment the reveal does not open sees a
+mismatch and flags the account (provable); the others see `m` that differ from their own and void without a
+flag. Nobody sees a wrong result.
 
 ### 7.4 A node cannot check
 
@@ -336,31 +390,57 @@ reveal never comes, §7.1 applies to the account that did not send it **to this 
 
 ### 7.5 Stray reveals and two views of one roll
 
-An opener that sends **different `close`s to different members** (§9, T4a) makes two sets of nodes, each with
-a consistent view and a different result. Each node's checks pass inside its own view, so each could show
-"verified". What exposes it is a **stray**: a valid `reveal` from an account that is **not** in this node's
-`close`, **whose commit the node holds from before it accepted its `close`**, and which names the same roll.
-An honest participant that is not in a `close` does not reveal (§4), so a stray can come only from an account
-that is in **another** `close` of the same roll, or from one that hid its commit from the opener. On a stray
-the node **voids the roll** (reason "the roll has two views") and **flags both the opener and the sender of
-the stray**: at least one of them is not behaving, and the node cannot tell which, so it takes a flag from
-each. That is the price the attacker pays for either way of disturbing a roll (a split `close`, or a hidden
-commit), the same price as withholding: one account left out. An honest account that was framed this way
-loses its dice for the call at that node only.
+An opener that sends **different `close`s to different members** (§9, T4a) makes sets of nodes that each hold
+a consistent view and a different result. What exposes it is a **stray**: a valid `reveal` that opens a
+`commit` the node **stored in its commit window** (§5 item 1) from an account that is **not** in the node's
+`close`. An honest participant that is not in a `close` does not reveal (§4), so a stray can come only from an
+account that is in **another** `close` of the same roll, or from one that hid its commit from the opener.
+What the node does:
 
-A reveal from an account **whose commit the node does not hold** is not a stray (the node cannot check it) and
-is ignored without a flag. What a node shows can differ from what another shows for the same roll only
-between "verified" with a number, and "void" or "could not check" without one (D4): **never two numbers**,
-unless the opener's `close`s differed **and** the participants of both views kept their reveals away from the
-other view, which needs several participants to take part in the attack with the opener (§9, T4a).
+- **before the result is shown** (during the reveal window and the settle time of §5 item 4): the roll is
+  **void** ("the roll has two views"), and **both the opener and the sender of the stray get an unprovable
+  flag**. The node cannot tell which of them is not behaving, so it takes a price from each; that is what an
+  attacker pays for either way of disturbing a roll (a split `close`, or a hidden commit), the same as for
+  withholding. An honest account framed this way loses its dice at that node for 10 minutes (§7.2 (a));
+- **after the result is shown**: the result is **final** (§5 item 4, §8 item 6): it is **not** cancelled and
+  nobody is flagged for a stray that comes later. The node tells the screen "another view of this roll
+  existed" as information. Cancelling a shown result would give any member, after seeing it, a cancel for the
+  price of a flag, which is selection; flagging for it would let an attacker frame an honest opener at no
+  cost. What a late stray costs the attacker is nothing, and it gains nothing either.
+
+A reveal from an account whose commit the node does **not** hold is not a stray (it cannot be checked) and is
+ignored without a flag.
+
+**What this does and does not close.** The opener cannot make the groups not meet by timing: a node accepts
+no `close` before its own 6 s window ends and stores every commit in it, so the `commit` of a participant of
+another view is held by every node from the start (a commit that arrived before `open` is kept, §5.1), and
+the reveal of that participant, which every node receives, is a stray at every node whose `close` omits it.
+A split **is** exposed when the other view's reveal reaches this node within the reveal window plus the
+settle time: **the opener cannot hold the groups apart unless the network between them takes longer than
+that** (about 13 s) **or the participants of the other view are the opener's accomplices who keep their
+reveals from the first group**. In those cases each group's nodes show a number that is final for them, and
+the numbers can differ; the screens show different participants. This is the residual of §9.1, and the
+remedy is signed events (§12), not a longer wait.
 
 ### 7.6 Fresh members
 
-A member that **joined the group less than 10 minutes ago** (by this node's copy of the group log) SHOULD
-**not take part in a roll** (it is a bystander; the node does not list it, does not flag it). Accounts are
-cheap in a group that is open by a link, and each cancelled roll costs the account (§7.2); this makes the
-cheap supply slower. A group MAY change the time; it does not change the rule that the node, not the
-sender, decides.
+An **opener** MUST NOT list, and a node MUST NOT commit as, a member that **joined the group less than 10
+minutes ago**, by that node's own copy of the group log, **in a group that had existed for more than 10
+minutes when that member joined** (in a new group everybody is a founder, so nothing is restricted, and a
+group of a minute old can throw dice). A receiver does **not** apply the rule to others: it accepts any
+participant the `close` names, so a difference between two nodes' copies of the log cannot make one of them
+unable to build `M` (§7.4). Accounts are cheap in a group that is open by a link, and each cancelled roll
+costs the account (§7.2); this makes the supply of fresh accounts slower. A group MAY change the time.
+
+### 7.7 A node that is itself in trouble
+
+A node whose own state changed during a roll flags **nobody** for an unprovable failure, and shows "could not
+check". It is **impaired** when, between its `commit` or `open` and the end of the roll, any of these
+happened: the network the node is on changed; the node was suspended or woke from sleep (the wall clock moved
+by more than 2 s against the monotonic clock); more than a third of its sessions to the members of the call
+ended; or its own `commit` could not be sent. A **provable** flag (a mismatch, two different messages) is not
+affected, because the node holds the evidence. The windows of §5 are counted on the monotonic clock, so a
+sleeping node does not run them out and then blame everyone.
 
 ## 8. What "verified" means
 
@@ -372,11 +452,15 @@ A node shows a result **marked verified** only if **all** of the following hold 
    `commit` (§6.1 item 5);
 4. every `reveal` that carries an `m` carries one equal to the manifest `M` the node computed from its own
    commitments (an empty `m` is "could not check" and does not count against anyone, §7.4);
-5. it saw no equivocation (§7.3), no stray (§7.5) and no flag on a participant of this roll;
-6. the roll did not expire and no reveal came after the window.
+5. it saw no equivocation (§7.3), no stray before the result was shown (§7.5) and no flag on a participant
+   of this roll; and it was not impaired during the roll (§7.7);
+6. the roll did not expire, no reveal came after the window, and **the settle time of 3 s passed** with no
+   stray: from then the result is final.
 
 The mark is the node's own statement about what it saw; it is **not** carried by any message, so no node
-can forge it for another. The value and the mark are shown to the same people who see the call.
+can forge it for another. The value and the mark are shown to the same people who see the call, with **the
+names of the participants** (the composition of the roll) next to them, so that people in a call can see that
+they were all given the same.
 
 ## 9. Threat analysis (summary)
 
@@ -388,7 +472,7 @@ The long form is in `reports/MSG-DICE-1-spec.md`. In short:
 | T2 | the last to reveal picks the result | every secret is fixed by its commitment; the last can only withhold, which voids the roll and leaves the account out (§7.1, §7.2) |
 | T3 | a participant changes their secret | the reveal is checked against the commitment; a mismatch voids and flags at once (§7.2) |
 | T4 | the opener chooses who takes part | blind: no secret is known at `close`; one `close` only |
-| T4a | the opener sends different `close`s to two halves | exposed by a stray reveal: void on both views, opener and sender of the stray flagged (§7.5); remaining case in §9.1 |
+| T4a | the opener sends different `close`s to two halves | a node accepts no `close` before its own window ends and stores every member's commit; a reveal from the other view is a stray: void before the result is shown, opener and sender flagged (§7.5); what is left is in §7.5 and §9.1 |
 | T5 | a commitment or reveal replayed | bound to the group, room, call, roll, opener, sides and account (§3.1); ids of ended rolls remembered for the call |
 | T6 | different results on two screens | `M` in every reveal; stray rule; a result only when every check holds on that node (§8) |
 | T7 | flooding, and holding the roll slots | the receiver's limits, bounded memory, one roll per opener, slots freed at the end, moderator clear (§6.2, §6.4) |
@@ -398,6 +482,12 @@ The long form is in `reports/MSG-DICE-1-spec.md`. In short:
 | T11 | abort for selection (re-roll until it likes the result) | **residual**, with numbers, §9.1 |
 | T12 | a hidden commit makes an honest participant look like a withholder | the node that lacks it reveals with an empty `m`; no flag (§7.4) |
 | T13 | an honest participant flagged for being slow | reveal window 10 s; a late reveal is not a flag (§7.1) |
+| T14 | an account commits and leaves before `close` to void every roll for free | a drop after one's own `commit` is a flag; an opener does not list who is not in the call (§7.1) |
+| T15 | an opener opens and never closes, to hold the room's slots | an expired roll flags the opener and frees the slot at once; one roll per opener (§7.1, §6.2) |
+| T16 | a member cancels a roll that is being shown, after seeing the result | a stray after the result is shown does not cancel it (§7.5); before it, it costs a flag |
+| T17 | an attacker makes honest nodes flag everyone | only the node's own failure does; an impaired node sets no unprovable flag (§7.7) |
+| T18 | different log copies make a fresh-member rule unbuildable | the rule is applied by the opener and the node itself only; a receiver accepts what `close` names (§7.6) |
+| T19 | an attacker frames an honest account by a stray | costs the attacker a flag too, and the framed account 10 minutes at that node (§7.2); two framings for a call |
 
 ### 9.1 Residual: withholding for selection
 
@@ -405,20 +495,34 @@ A participant that is the last to reveal sees the result in advance and may with
 it dislikes, then ask for another roll. It can always be the last (it waits). This is inherent in any
 commit-and-reveal without a third party or a time lock. What this version does about it:
 
-- **each cancel costs an account**: the first flag leaves the account out of the dice of the call at every
-  node that saw it (§7.2), and a drop in the roll is the same as withholding (§7.1);
+- **each cancel costs a flag**: the account is out of the dice of the call for 10 minutes, and for the call
+  after the second (§7.2); a drop in the roll is the same as withholding (§7.1);
 - the cancel is **seen**: the name, the reason, and "re-roll No. k" are on every screen;
 - fresh members do not take part (§7.6), so an invitation link is not a supply of accounts in minutes.
 
 **What an attacker with k accounts can still get.** Let *p* be the chance that one roll shows an outcome the
-attacker likes. The attacker, as the last to reveal in each of k rolls, cancels while the outcome is bad and
-spends one account per cancel, so **the chance that it gets a liked outcome within k accounts is
-1 − (1 − p)^k**. For a coin and one side wanted (p = ½): 50 % with one account, 75 % with two, **87.5 % with
-three**, 97 % with five. For a d20 and one face wanted (p = 1/20): 5 %, 9.8 %, 14 %, 23 %. The numbers grow with
-the number of accounts the attacker has **in the group** (accounts are free; their time in the group is what
-§7.6 charges), and each cancel is visible to the room. A game that stakes much on one roll MUST NOT rely on
-it: it treats a void roll as the withholder's loss, never re-rolls silently (§11), and keeps the moderator's
-clear and the room's switch `dice` for a room that is being worked on.
+attacker likes. The attacker, as the last to reveal, cancels while the outcome is bad. The first roll is
+free, and each account can cancel once in a call that lasts less than 10 minutes, and **twice** in a longer one
+(after 10 minutes the first flag ends, and the second leaves it out for the call). With *a* = the number of
+rolls the attacker gets (a = 1 + k in a short call, a = 1 + 2k in a long one), **the chance that it gets a
+liked outcome is 1 − (1 − p)^a**:
+
+| attacker accounts k | rolls a (short / long call) | coin, one side wanted (p = ½) | d20, one face wanted (p = 1/20) |
+|---|---|---|---|
+| 0 (no cancel) | 1 | 50 % | 5 % |
+| 1 | 2 / 3 | 75 % / 87.5 % | 9.8 % / 14.3 % |
+| 2 | 3 / 5 | 87.5 % / 96.9 % | 14.3 % / 22.6 % |
+| 3 | 4 / 7 | 93.8 % / 99.2 % | 18.5 % / 30.2 % |
+
+The numbers grow with the number of accounts the attacker has **in the group**, and each account must be older
+than 10 minutes in a group that is not new (§7.6). Each cancel is visible to the room. A game that stakes
+much on one roll MUST NOT rely on it: it treats a void roll as the withholder's loss, never re-rolls
+silently (§11), and keeps the moderator's clear and the room's switch `dice` for a room that is being worked on.
+
+**The split view.** What is left of T4a is stated in §7.5: an opener with accomplices who keep their reveals
+from one group, or a network that keeps the groups apart for more than the reveal window and the settle time,
+can show two groups two numbers, each final for its group. It needs the opener **and** participants of the
+other view to act together; nothing here stops accomplices without signatures.
 
 ## 10. Vectors
 
@@ -464,7 +568,8 @@ relies on an older one to enforce a limit.
 
 The node gives its screen **one** event, `calldice`, of the group events, with `group`, `room`, `callId`,
 `roll` (the roll id), `opener`, `sides`, `phase` (`open`, `commit`, `close`, `result`, `void`, `uncheckable`),
-the participants (node IDs) and, for `result`, `value`, `verified` and `reroll` (the number k of §7.2); for
+the participants (node IDs, so that the screen can show **names**: the composition of the roll, §8) and, for
+`result`, `value`, `verified` and `reroll` (the number k of §7.2, counted for the room); for
 `void`, the reason (`noreveal`, `left`, `late`, `mismatch`, `equivocation`, `twoviews`, `expired`) and the
 accounts at fault. It carries no secret and no commitment: the screen never reads the wire.
 
@@ -475,9 +580,10 @@ accounts at fault. It carries no secret and no commitment: the screen never read
   words, in the neutral form, and "re-roll No. k" when it is one.
 - The effects drawn at once are bounded (at most 2 rolls, §6.2). The sound of a throw is a separate switch.
 - Text keys exist in `ru` and `en`, Russian in the neutral form: the roll, the coin sides, verified, void
-  (no reveal, left, late, other than promised, two messages, two views, expired), could not check, left out of
-  the dice, re-roll No. k, dice are off, too many people, a roll is under way, too fast, do not take part; a test
-  lists them (the way `tones.test.mjs` does).
+  (no reveal, left, late, other than promised, two messages, two views, expired), could not check, **who took
+  part in the roll**, **another view of this roll existed**, left out of the dice, re-roll No. k, dice are off,
+  too many people, a roll is under way, too fast, do not take part; a test lists them (the way `tones.test.mjs`
+  does).
 - A room whose moderator set the switch `dice` to off ([call-events.md](call-events.md) §5) shows no dice
   control and drops the events.
 
@@ -487,37 +593,60 @@ accounts at fault. It carries no secret and no commitment: the screen never read
 2. **Nobody steers:** with a fixed set of other secrets, changing the thrower's secret after the commitment
    makes the reveal a mismatch; a participant that commits last (a late `commit` after `close`) is not in the
    roll; the result for random secrets passes a chi-square test on `N = 6` and `N = 20` (fixed seeds).
-3. **The last revealer:** with all but one revealed, withholding yields a void roll on every node, the account
-   is left out at once at every node that saw it, and no value is shown anywhere; **a participant that drops
-   (leave, or the session ends) after `close` and before its reveal is a flag**, and **coming back does not
-   restore it**; a drop before `close` or after the reveal is nothing.
-4. **Mismatch:** a reveal of other than promised voids at once and flags; the account is left out.
+3. **The last revealer and the drop:** with all but one revealed, withholding yields a void roll on every node,
+   the account is left out **10 minutes** at every node that saw it (the second time, for the call), and no
+   value is shown anywhere; **a participant that drops (leave, or the session ends) anywhere between its
+   `commit` and its reveal is a flag**, **coming back does not restore it**; a drop after the reveal is
+   nothing; **an account that commits and leaves before `close`** is not listed by an honest opener, and a
+   listed one that is not in the call when `close` is accepted voids the roll and is flagged.
+4. **Mismatch and the two kinds:** a reveal of other than promised voids at once and flags the account until
+   the call ends (provable); an unprovable flag ends after 10 minutes (the clock injected) and the second
+   one lasts for the call.
 5. **Equivocation and views:** two different `commit`s; two different `close`s; a participant that sends
    different `commit`s to two nodes (no wrong result anywhere); **an opener that sends different `close`s to
-   two halves of the call** (a stray reveal voids both views, flags the opener and the sender, **no two
-   different "verified" numbers are shown**); **a participant that reveals only to part of the nodes** (some
-   "verified" with the true value, some "could not check" or void, never a different number).
+   two halves of the call**, with each of these timings: both halves get `open` at once; one half gets `open`
+   4 s late; the first half gets `close` as early as it can; the halves are two honest nodes and a relay path
+   slower than the opener's: **no two different "verified" numbers are shown**, or each node shows the
+   participants it was given; a **stray before the result** voids both views and flags the opener and the
+   sender; **a stray after a shown result** changes nothing and flags nobody; **a participant that reveals
+   only to part of the nodes**: some "verified" with the true value, some "could not check" or void, never a
+   different number.
 6. **Order of delivery** (property test): all permutations of the delivery of `open`, the `commit`s, `close`
-   and the `reveal`s of a roll of four give the same state and the same result at a node; a `reveal` before
-   `close`, a `reveal` before its `commit`, a `commit` before `open`: kept and applied, not lost, and an honest
-   participant is **not** flagged for them.
+   and the `reveal`s of a roll of four inside their windows give the same state and the same result at a
+   node; a `reveal` before `close`, a `reveal` before its `commit`, **a `commit` and a `reveal` before
+   `open`**, a `close` before the commit window ends: kept and applied, not lost, and an honest participant
+   is **not** flagged for them; a `close` before the node's own window ends is not applied before it ends.
 7. **A commit hidden from one node:** the node reveals with an empty `m`; nobody is flagged; the others show
    "verified"; the node shows "could not check".
 8. **The receiver is the judge:** a modified client that sends ten times the rate of `dice`, ten `open`s, a
    `close` with 17 participants, an unsorted `p`, an uppercase hex string, a Cf character in a name, an `open`
-   with `n = 7`: at most the limits are drawn and no memory grows (counters, rolls, kept events, ids and
-   left-out accounts are bounded). **Eight events** of one honest sender in two rolls at once are all counted
+   with `n = 7`: at most the limits are drawn and no memory grows (counters, rolls, stored and kept events,
+   ids and flags are bounded). **Six events** of one honest sender in two overlapping rolls are all counted
    (§6.2).
 9. **Replay:** a `(opener, id)` again within 30 s and **after 30 s** of its end, in the same call, is
    ignored; a commit of another group, room or call does not open.
-10. **Slots:** a roll frees its slot the moment it ends or expires; one opener cannot hold two; a moderator's
-    `dice` off and on clears the rolls under way; two rolls under way refuse a third.
+10. **Slots:** a roll frees its slot the moment it ends or expires; one opener cannot hold two; **an `open`
+    without a `close` expires, flags the opener and frees the slot**; a moderator's `dice` off and on clears
+    the rolls under way; two rolls under way refuse a third.
 11. **A late reveal** (up to 5 s past the window) is not a flag; one that never comes is.
-12. **Never in the log**, **an older reader**, **a roll of one** (never a result; a roll of two is one),
-    **text keys** `ru` and `en`, and the **static view** under reduced motion and the `.still` switch, as in
-    draft 1.
-13. **Fresh members and suspended nodes:** a member that joined less than 10 minutes ago, and a node in the
-    background-suspended state, are never listed and never flagged.
-14. **Performance:** three modes, 4, 16 and 32 members in the call, with a 1080p60 stream running: the CPU of
+12. **A node in trouble sets no unprovable flag:** a network change, a suspension, a sleep (a wall-clock jump
+    against the monotonic clock), the loss of more than a third of the sessions, during a roll: the roll is
+    "could not check" and nobody is left out; a mismatch in the same roll still flags.
+13. **Fresh members:** the opener does not list, and a node does not commit as, a member younger than 10
+    minutes in a group older than that; **in a group younger than 10 minutes everybody takes part**; a receiver
+    **accepts any participant `close` names** even when its own log copy disagrees about the age; a node in
+    the background-suspended state is never listed and never flagged.
+14. **Framing:** an outsider that hides its commit from the opener and reveals (a stray) flags the outsider and
+    the opener, each for 10 minutes at the nodes that held the commit; two such strays leave the opener out for
+    the call at those nodes; the roll is void in the first and the number is final in the second case where it
+    came after the result.
+15. **Re-roll:** "re-roll No. k" counts the void rolls in a row in the room whoever opened them.
+16. **Never in the log**, **an older reader**, **a roll of one** (never a result; a roll of two is one),
+    **text keys** `ru` and `en` (including "who took part" and "another view existed"), and the **static
+    view** under reduced motion and the `.still` switch.
+17. **The model of cancelling:** a simulation of 1 000 000 rolls of a coin in which an attacker cancels every
+    roll it dislikes with k accounts (§9.1): the share of liked outcomes is within 0.5 % of 1 − (1 − ½)^a for
+    a = 1 + k and a = 1 + 2k.
+18. **Performance:** three modes, 4, 16 and 32 members in the call, with a 1080p60 stream running: the CPU of
     hashing and of the screen, the number of messages sent per roll, and the dropped frames of the stream; how
     it was measured, on what machine, in the report.
