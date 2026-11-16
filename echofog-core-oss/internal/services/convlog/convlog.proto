@@ -233,3 +233,11 @@ message PixelCfg {
   uint32 height        = 3; // 8..256
   uint32 interval_secs = 4; // 10..86400: the least time between two pixels of one member
 }
+
+// SoundBody sets or takes away the sound of one reaction emoji of a group (kind SOUND,
+// docs/protocol/v2/soundreact.md): an Ogg Opus file of at most 2 s and 48 KiB; empty audio takes it away.
+// It is not a message: it never enters the feed, search or the unread counters.
+message SoundBody {
+  string emoji = 1;
+  bytes  audio = 2;
+}

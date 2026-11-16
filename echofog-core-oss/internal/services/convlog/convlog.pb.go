@@ -1956,6 +1956,61 @@ func (x *PixelCfg) GetIntervalSecs() uint32 {
 	return 0
 }
 
+// SoundBody sets or takes away the sound of one reaction emoji of a group (kind SOUND,
+// docs/protocol/v2/soundreact.md): an Ogg Opus file of at most 2 s and 48 KiB; empty audio takes it away.
+// It is not a message: it never enters the feed, search or the unread counters.
+type SoundBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Emoji         string                 `protobuf:"bytes,1,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	Audio         []byte                 `protobuf:"bytes,2,opt,name=audio,proto3" json:"audio,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SoundBody) Reset() {
+	*x = SoundBody{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SoundBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SoundBody) ProtoMessage() {}
+
+func (x *SoundBody) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SoundBody.ProtoReflect.Descriptor instead.
+func (*SoundBody) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SoundBody) GetEmoji() string {
+	if x != nil {
+		return x.Emoji
+	}
+	return ""
+}
+
+func (x *SoundBody) GetAudio() []byte {
+	if x != nil {
+		return x.Audio
+	}
+	return nil
+}
+
 var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
@@ -2097,7 +2152,10 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\rR\x06height\x12#\n" +
-	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecsBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
+	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecs\"7\n" +
+	"\tSoundBody\x12\x14\n" +
+	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x14\n" +
+	"\x05audio\x18\x02 \x01(\fR\x05audioBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
 
 var (
 	file_internal_services_convlog_convlog_proto_rawDescOnce sync.Once
@@ -2111,7 +2169,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),        // 0: convlog.Event
 	(*MsgBody)(nil),      // 1: convlog.MsgBody
@@ -2141,6 +2199,7 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*PixelSet)(nil),     // 25: convlog.PixelSet
 	(*PixelClear)(nil),   // 26: convlog.PixelClear
 	(*PixelCfg)(nil),     // 27: convlog.PixelCfg
+	(*SoundBody)(nil),    // 28: convlog.SoundBody
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	2,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -2188,7 +2247,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
