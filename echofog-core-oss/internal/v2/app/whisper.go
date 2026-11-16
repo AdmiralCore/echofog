@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -32,11 +33,12 @@ const (
 	maxWhisperKeys = 512
 )
 
-// ErrWhisperOff: the room's switch is off, or this member may not speak in it (red-commit stub: not checked yet).
+// ErrWhisperOff: the room's switch is off, or this member may not speak in it.
 var ErrWhisperOff = errors.New("app: whisper is off for this room or this member")
 
-// SetLine tells the controller whether the page negotiated the whisper line of the bridge (red-commit stub).
-func (w *WhisperCtl) SetLine(ok bool) {}
+// SetLine tells the controller whether the page negotiated the whisper line of the bridge: `wv` is announced only
+// then (vwhisper.md §7.3). An old page that does not know the line never says so, and so never announces.
+func (w *WhisperCtl) SetLine(ok bool) { w.line.Store(ok) }
 
 // ErrNoWhisper: whisper is not available on this node or in this call.
 var ErrNoWhisper = errors.New("app: whisper is not available")
@@ -183,6 +185,31 @@ func (a *App) WhisperAdmit(callID, node string, enteredAt time.Time) bool {
 	return false
 }
 
+// WhisperMayPress tells whether this node may whisper in the call now: the room's switch is on and this member
+// may speak in the room (not muted by a moderator). It returns ErrWhisperOff otherwise.
+func (a *App) WhisperMayPress(callID string) error {
+	if a.cfg.Convs == nil {
+		return ErrWhisperOff
+	}
+	a.gc.mu.Lock()
+	key, g := a.callByID(callID)
+	on := g != nil && a.gc.switchOn(key, "whisper")
+	a.gc.mu.Unlock()
+	if !on {
+		return ErrWhisperOff
+	}
+	group, room, ok := strings.Cut(key, "\x00")
+	if !ok {
+		return ErrWhisperOff
+	}
+	l := a.cfg.Convs.Log()
+	c := convlog.Group(group)
+	if l.Open(c) != nil || !l.Participant(c, l.Self()) || !l.RightsIn(c, l.Self(), room).Voice {
+		return ErrWhisperOff
+	}
+	return nil
+}
+
 // WhisperSwitchOn tells whether the room's switch `whisper` is on for the call.
 func (a *App) WhisperSwitchOn(callID string) bool {
 	a.gc.mu.Lock()
@@ -234,6 +261,7 @@ type WhisperCtl struct {
 	sound     bool               // this node shares a screen with system sound
 	guard     string             // how that sound keeps the app's own audio out: "own-audio-excluded", "echo-cancel" or "none"
 	deaf      bool
+	line      atomic.Bool // the page negotiated the whisper line
 
 	rcv *whisper.Receiver
 	svc *whisper.Service
@@ -357,7 +385,7 @@ func (w *WhisperCtl) admit(peer [32]byte) bool {
 func (w *WhisperCtl) WhisperAnnounce(callID string) (int, string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.key == nil || w.callID != callID || callID == "" {
+	if w.key == nil || w.callID != callID || callID == "" || !w.line.Load() {
 		return 0, ""
 	}
 	return whisperVersion, base64.RawURLEncoding.EncodeToString(w.key.PublicKey().Bytes())
@@ -374,6 +402,7 @@ func (w *WhisperCtl) enter(callID string) {
 	w.key, w.callID, w.enteredAt, w.stop = k, callID, w.c.now(), cancel
 	w.frames = map[[8]byte]uint32{}
 	w.mu.Unlock()
+	w.line.Store(false)
 	go w.run(ctx, callID)
 }
 
@@ -383,6 +412,7 @@ func (w *WhisperCtl) leave() {
 	stop := w.stop
 	w.key, w.callID, w.stop = nil, "", nil
 	w.mu.Unlock()
+	w.line.Store(false)
 	if stop != nil {
 		stop()
 	}
@@ -404,11 +434,22 @@ func (w *WhisperCtl) run(ctx context.Context, callID string) {
 		w.svc.Tick()
 		if n++; n%10 == 0 {
 			w.rcv.Tick()
-			if !w.app.WhisperSwitchOn(callID) {
-				w.svc.Release()
-				w.rcv.EndAll()
-			}
+			w.revalidate(callID)
 		}
+	}
+}
+
+// revalidate asks again whether what is going on is still allowed: a whisper to this node ends when its
+// whisperer is no longer admitted (blocked, muted by a moderator, the room's switch turned off), and a whisper of
+// this node ends when the room's switch goes off or this member may no longer speak in the room (vwhisper.md §7).
+func (w *WhisperCtl) revalidate(callID string) {
+	for _, peer := range w.rcv.ActivePeers() {
+		if !w.admit(peer) {
+			w.rcv.EndFrom(peer)
+		}
+	}
+	if w.svc.Active() && w.app.WhisperMayPress(callID) != nil {
+		w.svc.Release()
 	}
 }
 
@@ -423,6 +464,9 @@ func (w *WhisperCtl) Press(ctx context.Context, peer string) error {
 	callID := w.currentCall()
 	if callID == "" {
 		return ErrNoWhisper
+	}
+	if err := w.app.WhisperMayPress(callID); err != nil {
+		return err // the room's switch is off, or this member may not speak here: nothing is touched
 	}
 	node, ok := w.host.NodeOfDevice(device)
 	if !ok {

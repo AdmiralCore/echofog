@@ -56,6 +56,14 @@ func (n *NodeApi) StopWhisper() error {
 	return nil
 }
 
+// SetWhisperLine tells the core that the page negotiated the whisper line of the bridge: until it does, this node
+// announces no whisper (an old page that does not know the line never says so).
+func (n *NodeApi) SetWhisperLine(ok bool) {
+	if ctl, err := n.v2WhisperCtl(); err == nil {
+		ctl.SetLine(ok)
+	}
+}
+
 // WhisperActive says whether this node is whispering now (the core ends a whisper by itself: the 60 s limit, the
 // target left).
 func (n *NodeApi) WhisperActive() bool {

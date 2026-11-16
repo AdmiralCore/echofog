@@ -181,9 +181,12 @@ func FuzzHandle(f *testing.F) {
 	})
 }
 
-// sameText compares two files as text: the same lines, whatever the line endings of the checkout (red-commit stub:
-// raw bytes).
-func sameText(a, b []byte) bool { return bytes.Equal(bytes.TrimSpace(a), bytes.TrimSpace(b)) }
+// sameText compares two files as text: the same lines, whatever the line endings of the checkout (a Windows
+// checkout with core.autocrlf turns the file under docs/ into CRLF while the copy in testdata stays LF).
+func sameText(a, b []byte) bool {
+	norm := func(x []byte) []byte { return bytes.TrimSpace(bytes.ReplaceAll(x, []byte{13, 10}, []byte{10})) }
+	return bytes.Equal(norm(a), norm(b))
+}
 
 func TestSameTextIgnoresLineEndings(t *testing.T) {
 	lf := []byte("{" + "\n" + "  a: 1" + "\n" + "}" + "\n")

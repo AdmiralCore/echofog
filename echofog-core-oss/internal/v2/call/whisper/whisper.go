@@ -712,5 +712,18 @@ func (r *Receiver) Stats() Stats {
 	return s
 }
 
-// ActivePeers lists the session peers that have a whisper going on (red-commit stub).
-func (r *Receiver) ActivePeers() [][32]byte { return nil }
+// ActivePeers lists the session peers that have a whisper going on: the app asks again whether each is still
+// admitted (vwhisper.md §7).
+func (r *Receiver) ActivePeers() [][32]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out [][32]byte
+	seen := map[[32]byte]bool{}
+	for k := range r.act {
+		if !seen[k.peer] {
+			seen[k.peer] = true
+			out = append(out, k.peer)
+		}
+	}
+	return out
+}

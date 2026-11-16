@@ -21,6 +21,13 @@ func (a *App) StopWhisper() error {
 	return n.StopWhisper()
 }
 
+// SetWhisperLine tells the core whether the page negotiated the whisper line of the bridge.
+func (a *App) SetWhisperLine(ok bool) {
+	if n := a.getAPI(); n != nil {
+		n.SetWhisperLine(ok)
+	}
+}
+
 // WhisperActive says whether this node is whispering now.
 func (a *App) WhisperActive() bool {
 	n := a.getAPI()

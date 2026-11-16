@@ -501,4 +501,11 @@ Where the code made a choice the text left open, or went one step beyond it:
   sound leaves the app's own audio out (`own-audio-excluded`); a native capture of system sound is treated as "none".
 - **Vector.** `vectors/vwhisper.json` (add-only) fixes the offer, the first unit and the end marker for given keys, nonce and
   clock; `internal/v2/call/whisper/testdata` holds the copy checked by `TestVectorMatchesTheFile`.
+- **Admission is kept for the whole whisper** (return 1): about every 200 ms the node asks again whether each whisperer that is
+  playing is still admitted (§8 step 2: blocked, muted by a moderator, the room's switch off, the node deafened or sharing
+  sound without a guard) and ends the whisper of one that is not; a whisper of this node ends when the room's switch goes
+  off or this member may no longer speak in the room.
+- **`Press` checks** the room's switch and the member's own right to speak before it touches the gate (`ErrWhisperOff`).
+- **`wv` waits for the page**: it is announced only after the page tells the core that it negotiated the whisper line
+  (`SetWhisperLine`), as §7.3 says; an old cached page never does.
 

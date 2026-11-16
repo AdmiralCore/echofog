@@ -167,6 +167,7 @@ class CallService {
       this.preferH264(this.tx.screen);
       if (this.mic) await this.tx.mic.sender.replaceTrack(this.mic.getAudioTracks()[0]);
       await this.openWhisperBranch();
+      try { app().SetWhisperLine?.(!!this.whisperTrack); } catch (_) { /* no core */ } // wv is announced only with the line
 
       // and to decode the sound of watched streams in stereo
       const answer = await pc.createAnswer();
