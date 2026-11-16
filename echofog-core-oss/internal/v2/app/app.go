@@ -124,6 +124,10 @@ type Config struct {
 	// it, while an announcement names the account (Self) that owns the call. Zero: the account peer
 	// ID, which is what a v1 call names.
 	CallPeer types.PeerID
+	// DoorSign signs with the account key, and DoorPub is its public key: an opener signs the tickets of the
+	// door of a voice room with them (MSG-KNOCK-1b). Nil turns opening off; the node can still knock.
+	DoorSign func([]byte) ([]byte, error)
+	DoorPub  [32]byte
 	// Files holds the files this node sends (*files.Server); nil turns sending off.
 	Files FileHolder
 	// FileNet fetches a file from its sender (FetchOver builds the usual one); nil turns receiving off.
@@ -180,8 +184,9 @@ type App struct {
 	exit      exitState
 	whole     wholeState
 	gc        callBook
-	vmu       sync.Mutex // the saved exits and the history
-	svmu      sync.Mutex // the saved messages and their count
+	dr        doorRuntime // the door of a voice room (groupdoor.go)
+	vmu       sync.Mutex  // the saved exits and the history
+	svmu      sync.Mutex  // the saved messages and their count
 	svn       int
 	svCounted bool
 	seen      seenSet // messages already told as new

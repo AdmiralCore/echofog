@@ -2,6 +2,8 @@
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { callState } from '../../services/call.service.js';
     import { callBus } from '../../callevents.js';
+    import { tileHitMode } from '../../overlay.js';
+    import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
     import { backdropOf } from '../../stores/backdrops.js';
     import Avatar from '../ui/Avatar.svelte';
@@ -33,6 +35,7 @@
     $: isCoordinator = peer === $callState.coordinator;
     // the avatar reacts to a projectile that lands on it; the throw layer draws the flight
     let hit = false;
+    $: stillHit = tileHitMode(reducedMotionPreferred(), $reduceMotionPref) === 'ring';
     let hitTimer;
     const offThrow = callBus.on('throw', (e) => {
         if (e.target !== peer) return;
@@ -54,6 +57,7 @@
     class:speaking
     class:strip
     class:hit
+    class:still={stillHit}
     data-peer={peer}
     style="background:var(--tile)"
     title={strip ? name : undefined}
@@ -111,7 +115,9 @@
         45% { transform: translateX(5px) rotate(1.2deg); }
         70% { transform: translateX(-3px) rotate(-0.6deg); }
     }
+    /* reduced motion (the system's, or the user's own .still): no shake; a ring says where it landed */
+    .tile.hit.still { animation: none; box-shadow: inset 0 0 0 3px var(--accent); }
     @media (prefers-reduced-motion: reduce) {
-        .tile.hit { animation: none; }
+        .tile.hit { animation: none; box-shadow: inset 0 0 0 3px var(--accent); }
     }
 </style>

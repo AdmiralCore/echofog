@@ -3,6 +3,7 @@ module github.com/echofog/echofog-desktop
 go 1.27.3
 
 require (
+	github.com/bluenviron/mediacommon/v2 v2.9.7 // indirect
 	github.com/echofog/echofog-core v0.0.0-20260117181931-f18778355f0a
 	github.com/pion/rtp v1.10.6
 	github.com/stretchr/testify v1.12.1
@@ -13,6 +14,7 @@ require (
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c // indirect
+	github.com/abema/go-mp4 v1.7.3 // indirect
 	github.com/ajg/form v1.5.1 // indirect
 	github.com/andybalholm/brotli v1.1.0 // indirect
 	github.com/apernet/quic-go v0.63.1-0.20261004180939-a10df75c260c // indirect

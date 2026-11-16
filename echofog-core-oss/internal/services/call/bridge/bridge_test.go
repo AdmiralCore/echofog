@@ -289,3 +289,51 @@ func TestSlotRewrite_ContinuousAcrossSources(t *testing.T) {
 	assert.Equal(t, uint16(65535), p.SequenceNumber)
 	assert.Equal(t, uint16(0), s.lastSeq, "late packet does not move the high-water mark")
 }
+
+// A replay from the viewer's buffer plays on the stream's own track: the source numbers jump back, the
+// track must not. Rebase makes the next packet a new start that carries on from where the track was.
+func TestBridge_RebaseKeepsTheTrackContinuousWhenTheSourceJumpsBack(t *testing.T) {
+	b, err := NewLocalMediaBridge(Options{})
+	require.NoError(t, err)
+	defer b.Close()
+	offer, err := b.CreateOffer()
+	require.NoError(t, err)
+	ui, answer := newFakeUI(t, offer)
+	defer ui.pc.Close()
+	require.NoError(t, b.SetRemoteAnswer(answer))
+	connected := make(chan struct{})
+	ui.pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		if s == webrtc.PeerConnectionStateConnected {
+			close(connected)
+		}
+	})
+	select {
+	case <-connected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("loopback did not connect")
+	}
+
+	alice := peer(1)
+	push := func(seq uint16, ts uint32) {
+		require.NoError(t, b.PushRemoteVideo(&media.MediaPacket{Broadcaster: alice, StreamID: "v1", Payload: rtpUnit(t, 0x55, seq, ts, "x")}))
+	}
+	for i := uint16(0); i < 5; i++ { // live: seq 1000.., ts 900000..
+		push(1000+i, 900000+3000*uint32(i))
+	}
+	require.Eventually(t, func() bool { return len(ui.packets("efslot-v0")) == 5 }, 5*time.Second, 20*time.Millisecond)
+
+	b.Rebase("v1")
+	for i := uint16(0); i < 5; i++ { // the replay: the same source, ten seconds back
+		push(10+i, 10000+3000*uint32(i))
+	}
+	require.Eventually(t, func() bool { return len(ui.packets("efslot-v0")) == 10 }, 5*time.Second, 20*time.Millisecond)
+
+	got := ui.packets("efslot-v0")
+	for i := 1; i < len(got); i++ {
+		assert.Equal(t, got[i-1].SequenceNumber+1, got[i].SequenceNumber, "sequence continues at packet %d", i)
+		assert.Greater(t, int32(got[i].Timestamp-got[i-1].Timestamp), int32(0), "time moves forward at packet %d", i)
+	}
+
+	// Rebase of a stream nobody watches does nothing
+	b.Rebase("nobody")
+}

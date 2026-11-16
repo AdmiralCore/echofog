@@ -5,13 +5,18 @@
 // effects (the throw, and the ones to come) subscribe to a type by name. An effect never reads the node's
 // events itself, so a new type is a row of the registry below, a subscriber, and no other branch.
 
+import { DOOR_PHASES } from './door.js';
+
 /** The types of the registry that the screen knows: the node's group event kind and the room switch. */
 export const EVENT_TYPES = {
   throw: { screen: 'callthrow', switch: 'throw' },
+  door: { screen: 'calldoor' }, // the door of a voice room: no room switch, only who knocks and the answer
+  scrawl: { screen: 'callscrawl', switch: 'scrawl' },
+  danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -57,6 +62,23 @@ export function fromGroupEvent(ev) {
   if (type === 'throw') {
     if (!ev.throw || !ev.target) return null;
     return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, throw: ev.throw, target: ev.target };
+  }
+  if (type === 'door') {
+    if (!DOOR_PHASES.includes(ev.phase)) return null;
+    return { type, ...base, from: ev.from || '', phase: ev.phase };
+  }
+  if (type === 'scrawl') {
+    const s = ev.scrawl;
+    if (!s || !Array.isArray(s.points) || s.points.length === 0) return null;
+    return {
+      type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId,
+      color: Number.isInteger(s.color) ? s.color : 2, width: s.width || 2, points: s.points.map((p) => ({ t: p.t | 0, x: p.x | 0, y: p.y | 0 })),
+    };
+  }
+  if (type === 'danmaku') {
+    const d = ev.danmaku;
+    if (!d || typeof d.text !== 'string' || !d.text) return null;
+    return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, text: d.text, tone: d.tone || '' };
   }
   return null;
 }

@@ -594,7 +594,7 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 	}
 	cancelEv := b.app.SubscribeGroupEvents(func(ev app.GroupEvent) {
 		switch ev.Kind {
-		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg":
+		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "pixel", "calldoor":
 		default:
 			return
 		}
@@ -605,7 +605,7 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 			}
 		}
 		cb(GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Title: title, From: ev.From, Reason: ev.Reason, CallID: ev.CallID, Coordinator: ev.Coordinator, Room: ev.Room,
-			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws, Switches: ev.Switches})
+			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws, Switches: ev.Switches, Scrawl: scrawlDTO(ev.Scrawl), Danmaku: danmakuDTO(ev.Danmaku), Phase: ev.Phase})
 	})
 	cancelChats := b.app.SubscribeChats(func(c app.ConvChange) {
 		if c.Ref.Kind != app.KindGroup {

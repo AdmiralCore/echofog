@@ -355,13 +355,19 @@ func (m *CallManager) OnLocalVideo(packet *media.MediaPacket) {
 	if tap != nil {
 		tap(packet)
 	}
-	if room == nil || room.Bridge == nil {
+	if room == nil {
+		return
+	}
+	// The unit goes into the buffer of its stream (when clips are allowed); while the viewer is
+	// looking at the replay, the live feed does not reach the tracks.
+	live, sink := room.rewind.packet(packet.Kind == media.FrameStreamAudio, packet)
+	if !live || sink == nil {
 		return
 	}
 	// the bridge logs push failures, rate limited
 	if packet.Kind == media.FrameStreamAudio {
-		_ = room.Bridge.PushRemoteStreamAudio(packet)
+		_ = sink.PushRemoteStreamAudio(packet)
 		return
 	}
-	_ = room.Bridge.PushRemoteVideo(packet)
+	_ = sink.PushRemoteVideo(packet)
 }

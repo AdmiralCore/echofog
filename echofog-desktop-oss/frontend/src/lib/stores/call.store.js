@@ -7,6 +7,7 @@ import { loadPeerDirectory } from './peers.store.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
+import { doorReduce, newDoor, dropKnocker, isDoorCall, knockWaitLeft, ADMITTED_SHOW_MS } from '../door.js';
 
 /** What the call is about, for headers and the mini player: { alias, avatar, peerId, chatId } */
 export const peerInfo = writable({ alias: '', avatar: '', peerId: '', chatId: '' });
@@ -18,6 +19,9 @@ export const stageExpanded = writable(true);
 /** The room's switches of the call events (CALL-EVENTS-1): name -> on, as far as the node told; and the throw one. */
 export const roomSwitches = writable({});
 export const throwsAllowed = writable(true);
+
+/** The door of the voice room this node is at (MSG-KNOCK-1): see lib/door.js. null when there is none. */
+export const roomDoor = writable(null);
 
 export const isCallActive = derived(callState, ($s) => $s.inCall || $s.connecting);
 /** Why the last call ended on its own (the other side hung up, nobody answered): a short note. */
@@ -211,7 +215,8 @@ export function initCallEvents() {
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
             if (!ev || !inThisRoom(ev)) return;
-            if (ev.kind === 'callthrow' && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku') && !get(callState).inCall) return;
+            if (ev.kind === 'calldoor' && !(get(callState).inCall || get(callState).connecting)) return;
             dispatchGroupEvent(ev);
         });
     } catch (err) {
@@ -230,6 +235,81 @@ callBus.on('cfg', (e) => {
     roomSwitches.update((cur) => ({ ...cur, ...e.switches }));
     if ('throw' in e.switches) throwsAllowed.set(e.switches.throw !== false);
 });
+
+// the door follows the bus; an admitted knocker sees "let in" for a moment, then the scene goes
+let admittedTimer = null;
+callBus.on('door', (e) => {
+    roomDoor.update((cur) => doorReduce(cur, e));
+    if (e.phase === 'admitted') {
+        clearTimeout(admittedTimer);
+        admittedTimer = setTimeout(() => roomDoor.update((d) => (d && d.status === 'admitted' ? { ...d, status: 'idle' } : d)), ADMITTED_SHOW_MS);
+    }
+});
+
+/** Resets the door (the call ended or was left). */
+export function resetRoomDoor() {
+    clearTimeout(admittedTimer);
+    roomDoor.set(null);
+}
+
+/** Loads the knocks that wait at the door already (an opener who joined after they came). */
+async function loadDoorWaiting(group, room) {
+    try {
+        const list = (await App.DoorWaiting(group, room)) || [];
+        for (const k of list.slice(-16)) {
+            if (k && k.from) roomDoor.update((cur) => doorReduce(cur, { phase: 'knock', group, room, callId: cur?.callId || '', from: k.from }, (k.at || 0) * 1000 || Date.now()));
+        }
+    } catch (_) { /* not an opener, or an older core */ }
+}
+
+/** Starts the call of a closed room (its door): the starter opens the door to the others. */
+export async function startDoorRoom({ groupId, room, alias, chatId }) {
+    const c = await App.StartDoorRoomCall(groupId, room);
+    return startCall({ alias, callId: c.callId, coordinator: c.coordinator, chatId, room, opener: true }, false);
+}
+
+/** The opener lets the knocker in. */
+export async function admitDoorKnock(node) {
+    const d = get(roomDoor);
+    if (!d) return;
+    try {
+        await App.DoorAdmit(d.group, d.room, node);
+    } catch (err) {
+        // a full room (64 seats) is said out loud; anything else is a knock that is gone or was answered by somebody else
+        if (/full/i.test(String(err && err.message ? err.message : err))) {
+            roomDoor.update((cur) => (cur ? { ...cur, full: true } : cur));
+            return;
+        }
+    }
+    roomDoor.update((cur) => (cur ? { ...cur, pending: dropKnocker(cur.pending, node) } : cur));
+}
+
+/** "Not now": the knock leaves this screen's list. The knocker is not told anything. */
+export async function dismissDoorKnock(node) {
+    const d = get(roomDoor);
+    if (!d) return;
+    roomDoor.update((cur) => (cur ? { ...cur, pending: dropKnocker(cur.pending, node) } : cur));
+    try { await App.DoorDismiss(d.group, d.room, node); } catch (_) { /* nothing to undo */ }
+}
+
+/** Knocks again, once the limit of one knock in twenty seconds allows it: joins the door call anew. */
+export async function knockDoorAgain() {
+    const d = get(roomDoor);
+    if (!d || !d.peer || knockWaitLeft(d) > 0) return false;
+    await callService.leaveCall();
+    return startCall(d.peer, false);
+}
+
+/** The knocker leaves the door: the knock is taken back and the stage closes. */
+export async function closeRoomDoor() {
+    const d = get(roomDoor);
+    resetRoomDoor();
+    if (d && d.callId) {
+        try { await App.DoorKnockCancel(d.callId); } catch (_) { /* already gone */ }
+    }
+    await callService.leaveCall();
+    callState.update((s) => ({ ...s, error: null }));
+}
 
 /** The peer speaking now (never this one), or '' when nobody is. */
 export function speakerOf(state) {
@@ -261,6 +341,55 @@ export async function throwAtSpeaker(kind) {
     } catch (err) {
         return throwProblem(err);
     }
+}
+
+/** Sends one segment of a scrawl over the stream (points: [{t, x, y}] in the video frame). Returns a notice text
+ *  when it did not go, or ''. */
+export async function sendScrawl(width, points) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return '';
+    if (get(roomSwitches).scrawl === false) return tr('call.ov.offInRoom');
+    try {
+        await App.SendRoomScrawl(info.chatId.slice(2), info.room, s.callId, width, points);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Sends a running comment over the stream. Returns a notice text when it did not go, or ''. */
+export async function sendComment(text, tone) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return tr('call.ov.noStream');
+    if (get(roomSwitches).danmaku === false) return tr('call.ov.offInRoom');
+    try {
+        await App.SendRoomDanmaku(info.chatId.slice(2), info.room, s.callId, text, tone || '');
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Turns one kind of call events (throw, scrawl, danmaku) on or off for the room: the room's moderator only. */
+export async function setRoomSwitch(name, allowed) {
+    const info = get(peerInfo);
+    if (!(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
+    try {
+        await App.SetRoomSwitch(info.chatId.slice(2), info.room, name, !!allowed);
+        roomSwitches.update((cur) => ({ ...cur, [name]: !!allowed }));
+        if (name === 'throw') throwsAllowed.set(!!allowed);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+// the core's own words (Russian, from the node) are shown as they are; others give the generic line
+function overlayProblem(err) {
+    const raw = (err && (err.message || String(err))) || '';
+    return /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
 }
 
 /** Turns the room's throws on or off (the room's moderator only; the core refuses others). Returns
@@ -372,8 +501,12 @@ export async function startCall(peer, withVideo = false) {
             callState.update((s) => ({ ...s, invite: { id: invite.messageId || '', state: invite.state || '' } }));
         }
         if (!callId) throw new Error(tr('call.err.nothing'));
+        // a door call: who did not start it knocks, the node does that on joining and tells with events
+        const door = isDoorCall(callId) ? newDoor({ group: (peer.chatId || '').slice(2), room: peer.room || '', callId, peer: peer.opener ? null : { ...peer, opener: false } }) : null;
+        roomDoor.set(door);
         await callService.joinCall(callId, coordinator);
         if (withVideo) await callService.startCamera();
+        if (door) loadDoorWaiting(door.group, door.room);
         return true;
     } catch (err) {
         callState.update((s) => ({ ...s, error: errMessage(err) }));
@@ -428,6 +561,7 @@ export async function endCall() {
         } catch (_) { /* the group may be gone */ }
     }
     await callService.leaveCall();
+    resetRoomDoor();
     callState.update((s) => ({ ...s, error: null }));
     roomSwitches.set({});
     throwsAllowed.set(true);

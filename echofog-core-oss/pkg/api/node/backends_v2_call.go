@@ -78,7 +78,11 @@ func (b *v2CallBackend) JoinCall(callID string, coordPeerID string) (string, err
 	b.mu.Lock()
 	backdrop := b.backdrop
 	b.mu.Unlock()
-	return b.calls.Join(callID, coordPeerID, b.uploadKbps(), backdrop)
+	offer, err := b.calls.Join(callID, coordPeerID, b.uploadKbps(), backdrop)
+	if err == nil {
+		b.knockAfterJoin(callID, coordPeerID) // a call with a door: the room waits for an opener's ticket
+	}
+	return offer, err
 }
 
 // SubmitCallAnswer delivers the frontend WebRTC SDP answer to the Go loopback bridge.
@@ -145,6 +149,7 @@ func (b *v2CallBackend) SetupCallCallbacks(
 			}
 		}
 		cm.OnCoordinatorChanged = func(newCoordinator types.PeerID, epoch uint64) {
+			b.announceDoorCoordinator(newCoordinator)
 			onTopologyUpdated(epoch, newCoordinator.String())
 		}
 	}

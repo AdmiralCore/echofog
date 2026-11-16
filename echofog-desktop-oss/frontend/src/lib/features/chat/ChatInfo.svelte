@@ -15,6 +15,7 @@
   import GroupInvites from './GroupInvites.svelte';
   import GroupRequests from './GroupRequests.svelte';
   import ModLog from './ModLog.svelte';
+  import PixelWall from './PixelWall.svelte';
   import { hexColor } from '../../perms.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
@@ -34,6 +35,7 @@
   let members = [];
   let error = '';
   let newMemberKey = '';
+  let wallOpen = false; // the pixel wall of the space (MSG-FUN-2)
   let inviteSent = false; // the invitation to a contact went out: they are a member once they accept
   let busy = ''; // the member being changed, or 'add'
   let roles = []; // the group's roles (GroupRoles)
@@ -295,6 +297,7 @@
         <p class="small faint">{$t('chats.addHint')}</p>
       </div>
     {/if}
+    {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
     {#if conv.myRole !== 'owner'}
       <button class="danger with-icon wide" on:click={leave}><Icon name="logout" size={16} /> {$t('chats.leaveGroup')}</button>
@@ -305,6 +308,8 @@
   {#if error}<p class="error small">{error}</p>{/if}
 </aside>
 </Modal>
+
+{#if wallOpen}<PixelWall {conv} on:close={() => (wallOpen = false)} />{/if}
 
 {#if deleting}
   <Modal width={440} label={$t('chats.deleteGroup')} on:close={() => (deleting = null)}>

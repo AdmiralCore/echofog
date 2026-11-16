@@ -4,9 +4,13 @@
     // draws what arrived (and what this screen threw itself).
     import { onDestroy } from 'svelte';
     import { callBus, boundedPush } from '../../callevents.js';
+    import { throwPose, throwMotion } from '../../overlay.js';
+    import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
 
     const EMOJI = { tomato: '🍅', heart: '❣️', confetti: '🎉', slipper: '🥿' };
     let root;
+    // the system's reduce-motion and the user's own switch (.still, as in the chat): a still throw, not none
+    $: still = throwMotion(reducedMotionPreferred(), $reduceMotionPref) === 'still';
     const THROW_MS = 1300;
     const MAX_AT_ONCE = 8;
     let throws = [];
@@ -31,18 +35,14 @@
         const box = root?.getBoundingClientRect();
         if (!box) return '';
         const tile = root.querySelector(`[data-peer="${esc(t.target)}"]`);
-        const r = tile?.getBoundingClientRect();
-        const x0 = Math.round(box.width * 0.06);
-        const y0 = Math.round(box.height * 0.9);
-        const x1 = r ? Math.round(r.left - box.left + r.width / 2) : Math.round(box.width / 2);
-        const y1 = r ? Math.round(r.top - box.top + r.height / 2) : Math.round(box.height / 2);
-        return `--x0:${x0}px;--y0:${y0}px;--x1:${x1}px;--y1:${y1}px;`;
+        const p = throwPose(box, tile?.getBoundingClientRect() || null);
+        return `--x0:${p.x0}px;--y0:${p.y0}px;--x1:${p.x1}px;--y1:${p.y1}px;`;
     }
 </script>
 
 <div bind:this={root} class="throw-layer" aria-hidden="true">
     {#each throws as t (t.id)}
-        <span class="throw-proj" style={flight(t)}>{EMOJI[t.kind] || '•'}</span>
+        <span class="throw-proj" class:still style={flight(t)}>{EMOJI[t.kind] || '•'}</span>
     {/each}
 </div>
 
@@ -58,8 +58,10 @@
         12% { opacity: 1; }
         100% { transform: translate(var(--x1), var(--y1)) rotate(210deg) scale(1.1); opacity: 0; }
     }
-    /* the system setting "reduce motion": no flight, and the tile does not shake either: nothing is drawn */
+    /* reduced motion (the system's, or the user's own .still): no flight. The projectile is drawn once, still, on
+       the avatar it was thrown at, and goes away with the same timer as a flying one. */
+    .throw-proj.still { animation: none; opacity: 1; transform: translate(var(--x1), var(--y1)) scale(1.1); }
     @media (prefers-reduced-motion: reduce) {
-        .throw-proj { animation: none; opacity: 0; }
+        .throw-proj { animation: none; opacity: 1; transform: translate(var(--x1), var(--y1)) scale(1.1); }
     }
 </style>

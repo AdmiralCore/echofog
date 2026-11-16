@@ -75,6 +75,7 @@ func (b *LocalMediaBridge) ReleasePreview(streamID string)                      
 func (b *LocalMediaBridge) PushRemoteVideo(pkt *media.MediaPacket) error          { return nil }
 func (b *LocalMediaBridge) ReleaseVideo(streamID string)                          {}
 func (b *LocalMediaBridge) ReleaseAudio(peer string)                              {}
+func (b *LocalMediaBridge) Rebase(streamID string)                                {}
 func (b *LocalMediaBridge) Slots() []SlotEvent                                    { return nil }
 func (b *LocalMediaBridge) Close() error                                          { return nil }
 

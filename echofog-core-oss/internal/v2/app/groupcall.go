@@ -71,11 +71,20 @@ type callWire struct {
 	// know them ignores them.
 	S map[string]json.RawMessage `json:"s,omitempty"`
 	E json.RawMessage            `json:"e,omitempty"`
+	// The door of a voice room (MSG-KNOCK-1b, services.md 9.4): DV marks a call with a door, SL is its salt,
+	// KP and CH belong to a knock (the knocker's device and the coordinator's challenge), TK to an admit (the
+	// opener's signed ticket). All optional; a client that does not know them ignores them.
+	DV int    `json:"dv,omitempty"`
+	SL string `json:"sl,omitempty"`
+	KP string `json:"kp,omitempty"`
+	CH string `json:"ch,omitempty"`
+	TK string `json:"tk,omitempty"`
 }
 
 type gcall struct {
 	GroupCallInfo
 	owner     string           // the account that owns the call (the wire's O)
+	door      doorCall         // the door of the call, if it has one (groupdoor.go)
 	in        map[string]int64 // hex node ID -> when it last announced
 	aliveSent time.Time
 }
@@ -377,6 +386,10 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	// the call keeps the starter and the owner it got from the signed start: this sender's own
 	// account is neither, and a member that missed the start must not pin the call on this node.
 	owner, from := g.owner, g.From
+	dsl := ""
+	if g.door.on {
+		dsl = g.door.salt
+	}
 	if owner == "" {
 		owner = cv.Log().Self().String()
 	}
@@ -388,7 +401,11 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
 	}
 	a.gc.mu.Unlock()
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw})
+	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw}
+	if dsl != "" { // a call with a door repeats its salt and version in every keep-alive (services.md 9.4.4)
+		wire.DV, wire.SL = 1, dsl
+	}
+	a.callSend(ctx, a.others(c), wire)
 	return nil
 }
 
@@ -548,6 +565,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		started = w.F
 	}
 	var evs []GroupEvent
+	var post []func()            // what runs after the lock is released (the door hands a ticket to the call layer)
 	var announce map[string]bool // the switches to tell a member who has just announced itself
 	a.gc.mu.Lock()
 	g := a.gc.live(key, now)
@@ -562,6 +580,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			media = w.O // a v1 client: its call layer names the account
 		}
 		fresh := g == nil || g.CallID != w.C
+		if (fresh || g.door.on) && !a.doorAnnouncementOK(c, &w, fromHex) {
+			a.gc.mu.Unlock()
+			return true // a door id that does not commit to its starter, or one that disagrees with its record
+		}
 		if fresh {
 			if a.gc.justEnded(key, w.C, now) {
 				a.gc.mu.Unlock()
@@ -574,6 +596,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			}
 			g = &gcall{GroupCallInfo: GroupCallInfo{Room: w.R, CallID: w.C, Coordinator: media, From: started, StartedAt: now.Unix()},
 				owner: w.O, in: map[string]int64{}}
+			g.door = a.doorOf(&w, started)
 			if !a.gc.put(key, g, now) {
 				a.gc.mu.Unlock()
 				return true
@@ -585,6 +608,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			evs = append(evs, GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R})
 		}
 		g.LastSeen = now.Unix()
+		a.doorNoteAlive(g, &w, now)
 		isNew := g.in[fromHex] == 0
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
@@ -612,6 +636,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			delete(a.gc.last, fromHex)
 			evs = append(evs, GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R})
 		}
+	case "knock", "knockcancel", "admit":
+		dev, dpost := a.onDoorKindLocked(&w, from, fromHex, peer, l, c, g, now)
+		evs = append(evs, dev...)
+		post = append(post, dpost...)
 	case "tcfg", "rcfg":
 		// the room's switches: only a moderator of the room may change them, and only while its call is
 		// going on. A name the registry does not know is ignored.
@@ -639,6 +667,9 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	a.gc.mu.Unlock()
 	for _, ev := range evs {
 		a.emitGroup(ev)
+	}
+	for _, f := range post {
+		f()
 	}
 	if len(announce) > 0 {
 		a.callSend(ctx, [][32]byte{from}, callWire{V: 1, K: "rcfg", G: w.G, R: w.R, C: w.C, S: switchesWire(announce)})

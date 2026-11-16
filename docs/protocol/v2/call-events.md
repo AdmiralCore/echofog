@@ -33,11 +33,20 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `x` | boolean | the legacy room switch of throws (§5) |
 | `s` | object | room switches, name → boolean (§5) |
 | `e` | object | the payload of a type that has more than `t` and `p` (§3) |
+| `dv` | number | the door's version, `1` (`call`, `alive`; [services.md](services.md) §9.4) |
+| `sl` | string | the door's salt, 32 hex characters (`call`, `alive`) |
+| `kp` | string | the knocker's device ID, 64 hex characters (`knock`) |
+| `ch` | string | the coordinator's challenge, 32 hex characters, or 96 per offer (issuer ‖ challenge), at most 4 offers (`knock`) |
+| `tk` | string | a door ticket, base64url without padding, at most 540 characters (`admit`) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
 - chat/2 has already sealed and authenticated the message: the sender is an authenticated account
   (its node ID), never a name inside the JSON.
+- **A key must be written exactly as in the table.** Go's `encoding/json` reads object keys without
+  regard to case, so a decoder into a struct would take `Tk` for `tk` and `D` for `d`; a reader MUST
+  read members from a map by their exact key, and a message with a known member under another
+  spelling (`Tk`, `DV`) is dropped whole. The registry holds no two members that differ only by case.
 - A member the reader does not know is ignored. A kind the reader does not know is ignored whole.
   Neither is an error and neither is shown.
 
@@ -51,6 +60,35 @@ events and are not part of the registry; they are listed here because the regist
   announced it, `call` and `alive` included, and did not `leave`.
 - `call` and `alive` MAY carry `s` (§5).
 
+### 2.1 Door kinds
+
+`knock`, `knockcancel` and `admit` are the kinds of the door of a voice room (services.md §9.4). They are
+**not** ephemeral events of the registry of §3 (they are not decorations, and they have a meaning for the
+coordinator of the call), and they are not lifecycle kinds that start, keep or close a call. They have their
+own rules here, and §3.1 applies to them as stated:
+
+| Kind | Decoder | Size | Rate and memory | Who | Switch | Screen event |
+|---|---|---|---|---|---|---|
+| `knock` | `kp` (64 hex), `ch` (32 hex, or 96 per offer, at most 4) | 1024 | §9.4.7: 1 per 20 s per knocker per room, 16 waiting per call, 8 per second per node | `knocker` | none | `calldoor` (`phase` `knock`) to the opener |
+| `knockcancel` | none | 1024 | creates no state unless it matches a waiting knock | `knocker` | none | `calldoor` (`phase` `cancel`) to the opener |
+| `admit` | `tk` (base64url, at most 540) | 1024 (the largest is 759) | one per knock; a knocker accepts one only for its own waiting knock | `opener`: the starter of the call, or a member for whom the group's right **`Manage`** holds by this node's copy of the group log | none: **the door is not a room switch**, and the names `door` and `knock` are reserved (§5) | `calldoor` (`phase` `admitted`) to the knocker |
+
+- **Who.** `knocker` is a member of the group with the right to speak in the room who has **not**
+  announced itself in the call: the rule of §3.1 item 6 ("a `member` MUST have announced itself") does not
+  apply to it. `opener` is a starter or a moderator; the **moderator** of §3 (a member for whom the room's
+  rights say *moderate*) and the **`Manage`** holder of the door are the same right: the door reads it from
+  the coordinator's or the opener's own copy of the group log.
+- **No room check for the call of a group.** §3.1 item 4 ("the room named by `r` exists and is a voice
+  room") applies when `r` is not empty; for the call of a group `r` is empty and the check is that the
+  group exists.
+- **Counters.** The door's rates are counted at the receiver (the node that acts on the knock) in
+  **their own buckets, outside the 4096 counters of §3.2**: 8 knock messages per second per node, a
+  queue of 16 per call, at most 256 distinct knockers remembered for the 20 s rate. The limits of the
+  call layer (`door_ask` per account and per device, services.md §9.4.5) are not events and are counted by
+  the coordinator.
+- **Never in the log.** The three kinds are never written to the conversation log (§7).
+- A refusal of any step is silence (services.md §9.4.8): no answer, no event.
+
 ## 3. The registry
 
 Every ephemeral event type is one entry of the registry. An implementation MUST NOT handle an
@@ -62,7 +100,7 @@ event outside it, and a type has nothing but the following, all set in one place
 | decoder | reads and checks the payload; a payload it refuses is dropped |
 | size | the largest `metadata` this type accepts, at most 1024 bytes |
 | rate | how many events one sender may send in one room in a window: `burst` per `window` |
-| who | who may send it: `member` (anyone in the call), `host` (who started the call, or a moderator of the room), `moderator` (a moderator of the room) |
+| who | who may send it: `member` (anyone in the call), `host` (who started the call, or a moderator of the room), `moderator` (a moderator of the room); the door's kinds (§2.1) add `knocker` and `opener` |
 | switch | the room switch that turns the type off (§5), or none |
 | never in the log | MUST be set: the type is never written to the conversation log (§7) |
 | screen event | the event the node gives its screen when it accepts one |
@@ -72,6 +110,8 @@ Registered types:
 | Kind | Payload | Size | Rate | Who | Switch | Screen event |
 |---|---|---|---|---|---|---|
 | `throw` | `t` one of `tomato`, `heart`, `confetti`, `slipper`; `p` a 32-byte peer ID in hex | 1024 | 1 per 3 s | member | `throw` | `callthrow` |
+| `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
+| `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
 
@@ -86,8 +126,8 @@ tells a modified client what to adjust). In order:
 2. `k` is in the registry; otherwise it is ignored;
 3. the sender is an authenticated account that is a member of the group, is not blocked, and has
    the right to call (and to speak in the room) in it;
-4. the room named by `r` exists and is a voice room, and the call `c` is the call this node knows
-   in it;
+4. the room named by `r` exists and is a voice room (when `r` is empty, the call of a group: the group
+   exists), and the call `c` is the call this node knows in it;
 5. the decoder accepts the payload;
 6. the sender is allowed by *who* (a `member` MUST have announced itself in the call);
 7. the room's switch of the type is on (§5);
@@ -124,6 +164,9 @@ that was never set is **on**.
   `c` is the call it knows. A setting from anyone else is dropped, so an ordinary member cannot
   turn a type off or on for the room.
 - A switch with a name that is not in the registry is ignored; a message sets at most 16 names.
+- The names **`door` and `knock` are reserved**: they are never a switch, and a reader drops them from
+  `s` and from an `rcfg`. "Manage only" for switches does **not** override "the door does not change"
+  (services.md §9.4.1 rule 4): nothing a moderator sends changes the door of a call that is going on.
 - A setting is the room's, not the call's: a node keeps it while it knows the room, and forgets it
   when it forgets the calls.
 
@@ -146,15 +189,18 @@ gains any access by it: a switch decides only whether a decoration is drawn.
 ## 6. Screen events
 
 A node that accepts an event gives its screen one object (the group event of `SubscribeGroupEvents`).
-`callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
-and `target`. `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
+`calldoor` has `group`, `room`, `callId`, `phase` (`knock`, `cancel`, `admitted`, `closed`) and, for
+`knock` and `cancel`, `from` (the knocker's node ID); `closed` is what the knocker's screen gets when
+nobody opened within 30 s. `callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
+and `target`. `callscrawl` adds `scrawl` (`color` by the receiver's own rule, `width`, `points` as `[t, x, y]`), `calldanmaku` adds
+`danmaku` (`text`, `tone`). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
 first version of the screen) and `switches` (every switch the message named). The screen has one bus
 for them ([§9](#9-the-screen)); it never reads the wire.
 
 ## 7. Never in the log
 
 A call event is taken by the call layer and never reaches the chat. The check is a test, not a
-promise: after any registered event is sent and accepted, the conversation log of every member is
+promise: after any registered event or door kind (§2.1) is sent and accepted, the conversation log of every member is
 byte for byte what it was, and its history, feed and search show nothing new.
 
 ## 8. An older reader

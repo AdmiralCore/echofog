@@ -265,6 +265,12 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		m.applyStreamManifestLocked(room, &sm)
 		return true
 
+	case signaling.ActionDoorManifest:
+		if env.Sender != room.Coordinator {
+			return m.rejectLocked(room, env, "not from the coordinator", false)
+		}
+		return m.doorTakeManifestLocked(room, env)
+
 	case signaling.ActionStreamClose:
 		var streamID string
 		if env.Sender != room.Coordinator {
@@ -316,6 +322,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			return
 		}
 	}
+	m.doorLearnCoordinatorLocked(room, sender, env.Action)
 	switch env.Action {
 	case signaling.ActionJoin, signaling.ActionMemberHeartbeat:
 		if !room.IsCoordinator {
@@ -338,12 +345,18 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			m.rejectLocked(room, env, "banned", true)
 			return
 		}
-		if !signaling.VerifyJoinProof(room.RoomKey, room.CallID, sender, jp.Proof) {
-			m.warnOnce("badproof:"+sender.String(), "Rejected call join without valid room key proof", "peer", calllog.Peer(sender))
+		if !m.doorAdmitLocked(room, env, jp) {
 			return
 		}
 		m.noteKXLocked(room, sender, jp.KX, jp.SK, now)
 		m.admitLocked(room, sender, jp.Profile, jp.JoinSalt, now)
+		m.doorPublishLocked(room) // a call with a door tells its members who is seated
+
+	case signaling.ActionDoorAsk:
+		m.doorAskLocked(room, env)
+
+	case signaling.ActionDoorChallenge:
+		m.doorChallengeLocked(room, env)
 
 	case signaling.ActionLeave:
 		if room.IsCoordinator {
@@ -585,6 +598,9 @@ func (m *CallManager) sendJoinLocked(room *ActiveRoomState, now time.Time) {
 // sendJoinToLocked asks the coordinator (or the leader of an election) to admit us. Every attempt
 // carries a new salt: a coordinator that took us in once refuses the same pair as a replay.
 func (m *CallManager) sendJoinToLocked(room *ActiveRoomState, to types.PeerID) {
+	if m.doorHoldsJoinLocked(room) {
+		return // a call with a door takes no join before the opener's ticket
+	}
 	m.rotateJoinSaltLocked(room)
 	m.sendLocked(room, to, signaling.ActionJoin, m.joinPayloadLocked(room))
 }
@@ -606,7 +622,8 @@ func (m *CallManager) rotateJoinSaltLocked(room *ActiveRoomState) {
 
 func (m *CallManager) joinPayloadLocked(room *ActiveRoomState) signaling.JoinPayload {
 	return signaling.JoinPayload{Profile: room.MyProfile, Proof: signaling.JoinProof(room.RoomKey, room.CallID, m.selfID),
-		KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room), JoinSalt: append([]byte(nil), room.JoinSalt...)}
+		KX: m.kxPublicLocked(room), SK: m.signPublicLocked(room), JoinSalt: append([]byte(nil), room.JoinSalt...),
+		DoorV: m.doorVersionLocked(room), Ticket: m.doorTicketLocked(room)}
 }
 
 // heartbeatPayloadLocked is what a member repeats after admission. It carries the salt the

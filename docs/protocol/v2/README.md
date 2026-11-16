@@ -24,6 +24,7 @@ capitals.
 | [registries.md](registries.md) | every number and string: frame and datagram types, services, features, suites, labels, algorithm tags, DHT record kinds, error codes |
 | [dht.md](dht.md) | DHT v2: keyspace, records, storage, lookup, routing-table rules |
 | [services.md](services.md) | L3: dht, pex, chat, mailbox, relay, exit, files, call |
+| [door-threats.md](door-threats.md) | the door of a voice room (services.md §9.4): attack, why it fails, the test |
 | [group-file.md](group-file.md) | the local group file (`.fogzip`): the formats with and without a password, what is sealed, how it is read |
 | [doodles.md](doodles.md) | vector strokes in a message: the grid, the palette, delta-encoded points, layers as edits, playback, limits (application layer, in the `convlog.MsgBody.metadata` of a `MSG` event carried by chat/2 `conv_event`) |
 | [achievements.md](achievements.md) | personal and shared achievements counted on the device from signed log events: the set, why foreign events cannot count, the switch, the card and the motion (application layer, no server) |

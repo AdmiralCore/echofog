@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // ---- the registry itself (CALL-EVENTS-1) ---------------------------------------------------------------------
@@ -160,5 +162,53 @@ func BenchmarkLimiterAdmit(b *testing.B) {
 	}
 	if l.size() != 1 {
 		b.Fatalf("%d counters", l.size())
+	}
+}
+
+// FuzzOverlayDecoders feeds the payloads of scrawls and comments with arbitrary bytes. What the decoders
+// accept is inside the spec: at most 24 points on the frame grid, a comment of 1..60 characters on one line.
+func FuzzOverlayDecoders(f *testing.F) {
+	for _, seed := range []string{
+		`{"w":2,"p":"AAEA"}`, `{"w":9,"p":"AAEA"}`, `{"w":2,"p":""}`, `[]`, `null`, `{}`,
+		`{"text":"привет","tone":"shout"}`, `{"text":"a‮b"}`, `{"text":"` + string(make([]byte, 0)) + `"}`, `{"text":123}`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		w := callWire{E: raw}
+		if p, ok := decodeScrawl(&w); ok {
+			if p.Scrawl == nil || len(p.Scrawl.Points) < 1 || len(p.Scrawl.Points) > scrawlMaxPoints || p.Scrawl.Width < 1 || p.Scrawl.Width > scrawlMaxWidth {
+				t.Fatalf("accepted a segment outside the spec: %+v", p.Scrawl)
+			}
+			for _, pt := range p.Scrawl.Points {
+				if pt.X < 0 || pt.X >= scrawlGrid || pt.Y < 0 || pt.Y >= scrawlGrid || pt.T < 0 || pt.T > scrawlMaxT {
+					t.Fatalf("a point outside the frame: %+v", pt)
+				}
+			}
+		}
+		if p, ok := decodeDanmaku(&w); ok {
+			if _, ok := danmakuText(p.Danmaku.Text); !ok || p.Danmaku.Tone != "" && !toneCodes[p.Danmaku.Tone] {
+				t.Fatalf("accepted a comment outside the spec: %+v", p.Danmaku)
+			}
+		}
+	})
+}
+
+// BenchmarkOverlayDecode is the cost of reading one scrawl segment (12 points) and one running comment off the wire.
+func BenchmarkOverlayDecode(b *testing.B) {
+	pts := make([]chatpb.DoodlePoint, 12)
+	for i := range pts {
+		pts[i] = chatpb.DoodlePoint{T: int64(i * 60), X: 100 + i*200, Y: 2000 + i*30, Pressure: 128}
+	}
+	scrawl := callWire{E: []byte(`{"w":2,"p":"` + chatpb.EncodeDoodlePoints(pts) + `"}`)}
+	comment := callWire{E: []byte(`{"text":"это был бой","tone":"shout"}`)}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, ok := decodeScrawl(&scrawl); !ok {
+			b.Fatal("scrawl")
+		}
+		if _, ok := decodeDanmaku(&comment); !ok {
+			b.Fatal("comment")
+		}
 	}
 }

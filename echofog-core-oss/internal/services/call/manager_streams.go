@@ -203,6 +203,7 @@ func (m *CallManager) UnwatchStream(streamID string) error {
 	delete(room.watching, streamID)
 	room.Dispatcher.SetStreamWatching(streamID, false)
 	m.releaseVideoSlotLocked(room, streamID)
+	room.rewind.forget(streamID)
 	m.toCoordinatorLocked(room, signaling.ActionStreamUnsub, streamID)
 	m.unlockAndFlush()
 	return nil
@@ -358,6 +359,7 @@ func (m *CallManager) closeStreamLocalLocked(room *ActiveRoomState, streamID str
 	room.Dispatcher.SetStreamWatching(streamID, false)
 	room.Dispatcher.ForgetStream(streamID)
 	m.releaseVideoSlotLocked(room, streamID)
+	room.rewind.forget(streamID)
 	delete(room.watching, streamID)
 	delete(room.announces, streamID)
 	if cb := m.OnStreamClosed; cb != nil {

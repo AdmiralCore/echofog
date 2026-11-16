@@ -58,6 +58,8 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		localByRole:    make(map[string]string),
 		watching:       make(map[string]bool),
 		announces:      make(map[string]signaling.StreamAnnouncePayload),
+		rewind:         newRewindHub(func() time.Time { return m.now() }, m.rewindCfg),
+		clipKeyframe:   make(map[string]time.Time),
 		seen:           make(map[floodKey]time.Time),
 		keyframeSent:   make(map[string]time.Time),
 		keyframeServed: make(map[string]time.Time),
@@ -106,6 +108,11 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	} else {
 		// the call still runs (and relays) without it, but the UI gets no audio or video
 		m.logger.Warn("Media bridge could not be created, the call has no local audio or video", "call_id", calllog.Call(callID), "err", err)
+	}
+
+	room.rewind.askKeyframe = m.requestKeyframe
+	if room.Bridge != nil {
+		room.rewind.sink = room.Bridge
 	}
 
 	m.activeRoom = room
@@ -180,6 +187,7 @@ func (m *CallManager) leaveRoomLocked(room *ActiveRoomState, notify bool) {
 	for id := range room.watching {
 		room.Dispatcher.ForgetStream(id)
 	}
+	room.rewind.close()
 	room.Cancel()
 	room.Dispatcher.Close()
 	if room.Bridge != nil {
@@ -255,6 +263,7 @@ func (m *CallManager) sendRoomSyncLocked(room *ActiveRoomState, peer types.PeerI
 
 // removeMemberLocked drops a member; reason says why ("left", "timeout", "parent lost", "kicked").
 func (m *CallManager) removeMemberLocked(room *ActiveRoomState, peer types.PeerID, reason string) {
+	m.doorRemovedLocked(room, peer, reason)
 	delete(room.ConnectedPeers, peer)
 	delete(room.memberSeen, peer)
 	if reason == "left" {

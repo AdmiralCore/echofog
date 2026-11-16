@@ -859,6 +859,23 @@ export namespace nativecap {
 }
 
 export namespace node {
+	export class ScrawlPointDTO {
+	    t: number;
+	    x: number;
+	    y: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScrawlPointDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.t = source["t"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	    }
+	}
+
 	
 	export class JoinedPeer {
 	    peerId: string;

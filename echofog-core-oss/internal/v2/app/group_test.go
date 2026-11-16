@@ -154,7 +154,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		eng, err := convsync.New(convsync.Config{
 			Pub: g.pub, Sign: sign, Store: newKV(), IDs: ids, Net: engNet{port}, Dir: w,
 			Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-			Now: func() time.Time { return testNow },
+			Now: w.clk.Now,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -163,7 +163,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		cfg := app.Config{
 			Runtime: rg.rt, Links: rg.ln, Store: rg.kv, Clock: w.clk, Self: g.node, CallPeer: types.PeerPubKeyToID(types.PeerPublicKey(g.pub)),
 			Mode: app.ModePublic, Version: "0.3.0",
-			Convs: eng, Groups: book, Chat: port,
+			Convs: eng, Groups: book, Chat: port, DoorSign: sign, DoorPub: g.pub,
 			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: t.TempDir(),
 			Prefs: convsync.NewPrefs(newKV()),
 			PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) },

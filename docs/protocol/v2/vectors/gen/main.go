@@ -589,6 +589,7 @@ func main() {
 	writeFile(*out, "kdf.json", genKDF(co))
 	writeFile(*out, "negative.json", genNegative(co))
 	writeFile(*out, "convlog.json", genConvlog())
+	writeFile(*out, "door.json", genDoor())
 }
 
 // ---------------------------------------------------------------------------------------------
