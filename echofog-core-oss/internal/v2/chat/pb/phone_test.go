@@ -443,3 +443,41 @@ func FuzzParsePhoneMetadata(f *testing.F) {
 		}
 	})
 }
+
+// BenchmarkResolvePhone: the judge on a full game (8 players) with the most entries a receiver reads (64), as the screen
+// asks for it on every change of the chat.
+func BenchmarkResolvePhone(b *testing.B) {
+	t := &testing.T{}
+	players := []string{}
+	for i := 1; i <= 8; i++ {
+		players = append(players, node(byte(i)))
+	}
+	s := PhoneEntry{ID: eid(1), Author: players[0], P: &Phone{V: 1, K: PhoneStart, Players: players, Word: "w"}}
+	var es []PhoneEntry
+	prev, kind := s.ID, PhoneDraw
+	for n := 1; n <= 7; n++ {
+		id := eid(100 + n)
+		p := &Phone{V: 1, K: kind, G: s.ID, N: n, Prev: prev}
+		if kind == PhoneDraw {
+			p.D = drawing(t)
+		} else {
+			p.W = "w"
+		}
+		es = append(es, PhoneEntry{ID: id, Author: players[n], P: p})
+		prev = id
+		if kind == PhoneDraw {
+			kind = PhoneWord
+		} else {
+			kind = PhoneDraw
+		}
+	}
+	for i := 0; len(es) < PhoneMaxEntries; i++ { // the rest: repeats and noise of the players
+		es = append(es, PhoneEntry{ID: eid(1000 + i), Author: players[1+i%7], P: &Phone{V: 1, K: PhoneSkip, G: s.ID, N: 1 + i%7, Prev: s.ID}})
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := ResolvePhone(s, es, 1, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
