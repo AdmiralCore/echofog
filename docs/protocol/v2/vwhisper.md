@@ -482,3 +482,23 @@ a bridge (an earlier draft allowed it; it is dropped, §12 Q1).
 R1–R40, in `reports/MSG-VWHISPER-1-spec.md`: one per row of §9, red first, plus the vectors of §3 and §5
 (`vectors/vwhisper.json`: seal, `k_unit`, an offer, a unit, the end marker; to be checked against a second
 implementation as for noise3).
+
+## 14. Notes of the implementation (MSG-VWHISPER-1, stage 2)
+
+Where the code made a choice the text left open, or went one step beyond it:
+
+- **`ep` tolerance.** A receiver accepts `ep` equal to its own epoch, one before, or one after (§8 step 4): a sender may know
+  the next epoch one switch before this node. The binding is unchanged otherwise.
+- **`from` of `callwhisper`** is the whisperer's call peer (the device ID on v2), the key of the tiles of the call (§7.2).
+- **Numbering of an incoming whisper** on the whisper track: the core counts the played units of one whisper and gives each
+  Opus frame an RTP sequence number and a timestamp of 960 per unit through the slot's `rewrite`; a lost datagram is a gap
+  of the decoder's concealment, not a shift of time.
+- **The gate** (`Service.syncGate`) is set from the state under its own lock, so a press that starts while the earlier whisper
+  is still finishing is never undone by the finish.
+- **A node announces `wk` only inside a call it has entered** (the key is made on entry and destroyed on leaving); the first
+  announcement a member makes after joining is its next `alive`.
+- **Deafened nodes** do not accept whisper (silent drop), and neither does a node that shares a screen with sound unless the
+  sound leaves the app's own audio out (`own-audio-excluded`); a native capture of system sound is treated as "none".
+- **Vector.** `vectors/vwhisper.json` (add-only) fixes the offer, the first unit and the end marker for given keys, nonce and
+  clock; `internal/v2/call/whisper/testdata` holds the copy checked by `TestVectorMatchesTheFile`.
+

@@ -103,3 +103,39 @@ func TestDecodeWK(t *testing.T) {
 		}
 	}
 }
+
+type noHost struct{ WhisperHost }
+
+func (noHost) NodeOfDevice([32]byte) ([32]byte, bool) { return [32]byte{}, false }
+
+// vwhisper.md §7.2 and N1: while this node shares a screen with sound, whisper is accepted only when the sound
+// leaves the app's own audio out; a deafened node accepts none. The states that refuse do so before anything
+// else is asked.
+func TestAdmitRefusesWhereTheWhisperCouldLeakIntoSharedSound(t *testing.T) {
+	cases := []struct {
+		name         string
+		sound, deaf  bool
+		guard        string
+		refusedEarly bool
+	}{
+		{"no shared sound", false, false, "none", false},
+		{"own audio excluded", true, false, "own-audio-excluded", false},
+		{"echo cancelling is a weakening", true, false, "echo-cancel", true},
+		{"no guard at all", true, false, "none", true},
+		{"deafened", false, true, "none", true},
+	}
+	for _, c := range cases {
+		w := &WhisperCtl{host: noHost{}, callID: "call", sound: c.sound, guard: c.guard, deaf: c.deaf}
+		got := w.admit([32]byte{1})
+		if got {
+			t.Errorf("%s: admitted although the device maps to no node", c.name)
+		}
+		// the early refusal never asks the host: a host that panics proves it
+		if c.refusedEarly {
+			w.host = nil
+			if w.admit([32]byte{1}) {
+				t.Errorf("%s: admitted", c.name)
+			}
+		}
+	}
+}

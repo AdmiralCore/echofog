@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"testing"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
 )
 
 // announcer is a node's whisper as the app sees it: the key it announces for the call it is in.
@@ -107,5 +109,57 @@ func TestWhisperAdmitJudgesTheSenderByTheCallsState(t *testing.T) {
 	// the switch: a moderator turns whisper off for the room
 	if !alice.app.WhisperSwitchOn(c.CallID) {
 		t.Fatal("whisper is off before anyone set it")
+	}
+}
+
+// R32: a host that cannot do whisper (the fake host here has no policy, link or dial) gets none: the node
+// announces nothing and the whisper line is never offered.
+func TestWhisperIsOffWhenTheHostCannotDoIt(t *testing.T) {
+	_, ns, _ := team(t, 1)
+	c, _ := newCalls(t)
+	if w := c.EnableWhisper(ns[0].app); w != nil {
+		t.Fatal("whisper was enabled for a host that is no WhisperHost")
+	}
+	if c.Whisper() != nil {
+		t.Fatal("a Calls without whisper reports one")
+	}
+}
+
+// R9: only a moderator of the room turns the room's whisper off, and the receiver applies it at once.
+func TestWhisperSwitchIsAModeratorsAndCutsAdmission(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	bob.app.SetWhisperAnnouncer(&announcer{call: c.CallID, key: key32(5)})
+	w.clk.off.Add(int64(time.Minute))
+	_ = bob.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator)
+	w.drain()
+	now := w.clk.Now()
+	if !alice.app.WhisperAdmit(c.CallID, bob.nodeHex(), now.Add(-time.Hour)) {
+		t.Fatal("a member of the room was not admitted before any switch was set")
+	}
+	// an ordinary member cannot turn it off for the room
+	sendCallWire(t, w, bob, alice, `{"v":1,"k":"rcfg","g":"`+id+`","r":"room","c":"`+c.CallID+`","s":{"whisper":false}}`)
+	w.drain()
+	if !alice.app.WhisperSwitchOn(c.CallID) {
+		t.Fatal("an ordinary member turned whispers off for the room")
+	}
+	// the room's moderator can
+	sendCallWire(t, w, alice, bob, `{"v":1,"k":"rcfg","g":"`+id+`","r":"room","c":"`+c.CallID+`","s":{"whisper":false}}`)
+	w.drain()
+	if bob.app.WhisperSwitchOn(c.CallID) {
+		t.Fatal("the moderator's switch was not applied")
+	}
+	if bob.app.WhisperAdmit(c.CallID, alice.nodeHex(), now.Add(-time.Hour)) {
+		t.Fatal("whisper was admitted in a room whose switch is off")
 	}
 }
