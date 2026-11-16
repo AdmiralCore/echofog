@@ -20,3 +20,14 @@ func (a *App) TickDice(group, room string) {
 		a.diceTick(key, dr)
 	}
 }
+
+// SampleTrouble gives the node's look at itself by hand: a wall clock that jumped, a network, live sessions.
+func (a *App) SampleTrouble(jumped bool, net string, live int) {
+	a.dg.sample(a.nowT(), jumped, net, live)
+}
+
+// MemberFreshNow asks the node's own record whether a member is fresh in a group.
+func (a *App) MemberFreshNow(group string, node [32]byte) bool { return a.memberFresh(group, node) }
+
+// ImpairedSince asks the node's own record whether it was in trouble since t.
+func (a *App) ImpairedSince(t time.Time) bool { return a.dg.impairedSince(t) }
