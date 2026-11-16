@@ -198,6 +198,10 @@ A reader draws an unconfirmed pixel **half transparent** (the wall shows it, "no
 marks the same. Nothing is hidden: an unconfirmed pixel is a pixel, and a cell whose last writer is unconfirmed is drawn with that colour
 at half opacity. A member sees how many of their own are unconfirmed (of 16) and the app does not send one beyond that.
 
+**Remaining risk.** Two accounts of one person confirm each other: they sign records near each other's pixels and the limit of 16 does not hold them.
+Nothing in the records tells two accounts of one person from two people. What stops it is not a rule but a person: a moderator takes the pixels back
+(§9.2), and a large open space without a moderator has no wall at all (§9.3). The limit makes a lone signer cheap to stop, not a pair.
+
 ### 9.2 Taking back every pixel of an author
 
 `PixelClear` records that a moderator took back every pixel of one author. It needs the right to delete other people's messages
@@ -206,6 +210,11 @@ at half opacity. A member sees how many of their own are unconfirmed (of 16) and
 not count toward the limits); a `set` of the same author placed **after** it counts as any other (to stop a member for good, the group removes or
 bans them). A `PixelClear` is in the **moderation log** of the group (`pixel-clear`, who did it and to whom), like a deleted message. It counts
 with the settings records against the budget of §5 (64 per author) and is not a witness: it neither confirms nor contradicts.
+
+A `PixelClear` can name an author who has left, been removed or been banned: their pixels stay in the log, so taking them back stays possible after
+the removal (the app finds the key from the group's roster, its ban list or the keys it has met). Who may take pixels back is decided by the right alone: a moderator may take back the pixels
+of any member, the owner and other moderators included. This is kept on purpose: taking back is a record in the moderation log that every member can read, a pixel is a small thing,
+and a rank comparison would make the result depend on who held which role at which point of the log.
 
 ### 9.3 A large open space has no wall until it has a moderator
 

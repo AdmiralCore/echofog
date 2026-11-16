@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // The pixel wall of a group (MSG-FUN-2, docs/protocol/v2/pixelwall.md): a shared canvas, one pixel per
@@ -192,6 +193,45 @@ func (a *App) PixelHistory(id string, from, limit int) ([]PixelFrame, int, error
 	return out, total, nil
 }
 
+// pixelAuthorKey is the account key of the author a clear is for: a member now, someone banned (the log still
+// names their key), or anyone who has written a pixel here and was removed since (the key the engine met). nil when
+// the node is none of those. A removed author's pixels stay in the log, so they must stay possible to take back.
+func (a *App) pixelAuthorKey(cv Convs, c convlog.Conv, node string) []byte {
+	l := cv.Log()
+	nodeOf := func(p [32]byte) string { n, _ := a.NodeOfPeer(hex.EncodeToString(p[:])); return n }
+	for _, m := range l.Members(c) {
+		if m.Pub != ([32]byte{}) && nodeOf(m.Peer) == node {
+			return m.Pub[:]
+		}
+	}
+	for _, b := range l.Banned(c) {
+		if b.Pub != ([32]byte{}) && nodeOf(b.Peer) == node {
+			return b.Pub[:]
+		}
+	}
+	frames, _ := l.PixelFrames(c, 0, 1<<20)
+	seen := map[string]bool{}
+	for _, f := range frames {
+		if seen[f.Author] {
+			continue
+		}
+		seen[f.Author] = true
+		raw, err := hex.DecodeString(f.Author)
+		if err != nil || len(raw) != 32 {
+			continue
+		}
+		var p types.PeerID
+		copy(p[:], raw)
+		if nodeOf(p) != node {
+			continue
+		}
+		if pub, ok := cv.PubOfPeer(p); ok && pub != ([32]byte{}) {
+			return pub[:]
+		}
+	}
+	return nil
+}
+
 // PixelClear takes back every pixel of one member of the group (node is the node ID the history names). It
 // needs the right to delete other people's messages and is written in the group's moderation log (§9.2).
 func (a *App) PixelClear(ctx context.Context, id, node string) error {
@@ -206,15 +246,7 @@ func (a *App) PixelClear(ctx context.Context, id, node string) error {
 	if !l.RightsIn(c, l.Self(), "").Moderate {
 		return ErrNoRight
 	}
-	var author []byte
-	for _, m := range l.Members(c) {
-		if n, ok := a.NodeOfPeer(hex.EncodeToString(m.Peer[:])); ok && n == node {
-			if m.Pub != ([32]byte{}) {
-				author = m.Pub[:]
-			}
-			break
-		}
-	}
+	author := a.pixelAuthorKey(cv, c, node)
 	if author == nil {
 		return ErrPixelBad
 	}
