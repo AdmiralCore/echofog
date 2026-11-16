@@ -196,7 +196,9 @@ the event named; nodes need no common time.
    default of a call that has dice on; a node that has `dice` off, is suspended, whose person chose "do not
    take part", or that the opener's own policy (§7.6) does not take, does not answer and is a bystander. The
    **commit window** of a node is **6 s** from the moment it accepted `open`. **During it the node stores the
-   `commit` of every member of the call**, listed or not (at most 32 per roll): a `commit` stored is what
+   `commit` of every member of the call**, listed or not (at most 32 per roll), **except a member that is a
+   fresh member by the node's own copy of the group log (§7.6): its `commit` is not stored and its `reveal` is
+   ignored**: a `commit` stored is what
    lets it know, later, that a reveal belongs to this roll (§7.5).
 2. **close.** The opener sends `close` after the commit window and at most **8 s** after `open`, naming those
    it holds a `commit` from **and who are in the call now**. A node that receives `close` **before its own
@@ -413,7 +415,11 @@ What the node does:
   cost. What a late stray costs the attacker is nothing, and it gains nothing either.
 
 A reveal from an account whose commit the node does **not** hold is not a stray (it cannot be checked) and is
-ignored without a flag.
+ignored without a flag. **A reveal from a fresh member (§7.6) is never a stray**: the node did not store the
+commit of such a member, ignores the reveal, voids nothing and flags nobody, so a throw-away account cannot
+cancel a roll or frame an honest opener. A difference between two nodes' copies of the group log only decides
+whether a reveal counts as a stray at that node. The side effect is stated: an honest fresh member that a
+malicious opener listed in another `close` does not expose the split to a node that counts it fresh.
 
 **What this does and does not close.** The opener cannot make the groups not meet by timing: a node accepts
 no `close` before its own 6 s window ends and stores every commit in it, so the `commit` of a participant of
@@ -435,6 +441,12 @@ group of a minute old can throw dice). A receiver does **not** apply the rule to
 participant the `close` names, so a difference between two nodes' copies of the log cannot make one of them
 unable to build `M` (§7.4). Accounts are cheap in a group that is open by a link, and each cancelled roll
 costs the account (§7.2); this makes the supply of fresh accounts slower. A group MAY change the time.
+
+**A receiver does apply the age for one thing: strays.** It does not store the `commit` of a fresh member
+(by its own copy of the log, in a group that is older than 10 minutes when the member joined) and ignores its
+`reveal`, so the account that voids a roll or frames an opener (§7.5) must be older than 10 minutes, which is
+what the table of §9.1 assumes. It still accepts a fresh member that a `close` **names** (so that `M` can be
+built); the age is not used to refuse a listed participant.
 
 ### 7.7 A node that is itself in trouble
 
@@ -491,7 +503,7 @@ The long form is in `reports/MSG-DICE-1-spec.md`. In short:
 | T16 | a member cancels a roll that is being shown, after seeing the result | a stray after the result is shown does not cancel it (§7.5); before it, it costs a flag |
 | T17 | an attacker makes honest nodes flag everyone | only the node's own failure does; an impaired node sets no unprovable flag (§7.7) |
 | T18 | different log copies make a fresh-member rule unbuildable | the rule is applied by the opener and the node itself only; a receiver accepts what `close` names (§7.6) |
-| T19 | an attacker frames an honest account by a stray | costs the attacker a flag too, and the framed account 10 minutes at that node (§7.2); two framings for a call |
+| T19 | an attacker frames an honest account by a stray, or cancels a roll | the account must be **older than 10 minutes** (a fresh member's commit is not stored and its reveal is ignored, §7.5, §7.6); it costs the attacker a flag too, and the framed account 10 minutes at that node (§7.2); two framings for a call |
 
 ### 9.1 Residual: withholding for selection
 
@@ -518,8 +530,9 @@ liked outcome is 1 − (1 − p)^a**:
 | 2 | 3 / 5 | 87.5 % / 96.9 % | 14.3 % / 22.6 % |
 | 3 | 4 / 7 | 93.8 % / 99.2 % | 18.5 % / 30.2 % |
 
-The numbers grow with the number of accounts the attacker has **in the group**, and each account must be older
-than 10 minutes in a group that is not new (§7.6). Each cancel is visible to the room. A game that stakes
+The numbers grow with the number of accounts the attacker has **in the group**, and **each account must be older
+than 10 minutes** (in a group that is not new): younger accounts can neither take part (§7.6) nor cancel by a
+stray (§7.5). Each cancel is visible to the room. A game that stakes
 much on one roll MUST NOT rely on it: it treats a void roll as the withholder's loss, never re-rolls
 silently (§11), and keeps the moderator's clear and the room's switch `dice` for a room that is being worked on.
 
