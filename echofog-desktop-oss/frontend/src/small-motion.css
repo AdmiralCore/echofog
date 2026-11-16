@@ -1,0 +1,58 @@
+/* MOTION-1d: the small pleasures. Loaded after app.css, so these rules have the last word; every time and curve is a
+   token of app.css (the "moderate" mode turns --spring into a plain ease-out, and "off" stops all of it), and only
+   transform and opacity move. */
+
+/* ---- buttons: pressed a little smaller, quickly; let go with the spring ---------------------------------- */
+button:not(:active) {
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease),
+    transform var(--dur-fast) var(--spring), box-shadow var(--dur) var(--ease), filter var(--dur) var(--ease), opacity var(--dur);
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition: transform var(--dur-instant) var(--ease-out), background var(--dur-instant) var(--ease-out);
+}
+
+/* ---- the switch drawn on a checkbox: the knob springs, the colour fades ----------------------------------- */
+input[type="checkbox"].switch {
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+input[type="checkbox"].switch::after {
+  transition: transform var(--dur-slow) var(--spring), width var(--dur-fast) var(--ease);
+}
+
+/* ---- the change of theme: a fade of colours on the slow token, never on video or canvas --------------------- */
+:root.theme-anim,
+:root.theme-anim *:not(video):not(canvas),
+:root.theme-anim *:not(video):not(canvas)::before,
+:root.theme-anim *:not(video):not(canvas)::after {
+  transition: background-color var(--dur-slow) var(--ease), border-color var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease),
+    fill var(--dur-slow) var(--ease), box-shadow var(--dur-slow) var(--ease) !important;
+}
+:root.theme-anim video,
+:root.theme-anim canvas {
+  transition: none !important;
+}
+
+/* ---- an empty state breathes, softly and slowly (the icon of an empty list, the avatar of an empty chat) ----- */
+.empty-ic {
+  animation: breathe calc(var(--dur-hero) * 9) var(--ease-inout) infinite alternate;
+}
+.empty > .rounded-full {
+  animation: breathe calc(var(--dur-hero) * 9) var(--ease-inout) infinite alternate;
+}
+@keyframes breathe {
+  from { transform: scale(1); opacity: 0.85; }
+  to { transform: scale(1.06); opacity: 1; }
+}
+[data-motion="reduced"] .empty-ic,
+[data-motion="reduced"] .empty > .rounded-full,
+[data-motion="moderate"] .empty-ic,
+[data-motion="moderate"] .empty > .rounded-full {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .empty-ic,
+  .empty > .rounded-full {
+    animation: none;
+  }
+}
