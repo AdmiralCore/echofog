@@ -4,7 +4,8 @@
     import { rowMove, tileIn, tileOut, anchorNow, DUR } from '../../motion.js';
     import { peerInfo } from '../../stores/call.store.js';
     import { callService, callState, videoStreams } from '../../services/call.service.js';
-    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed, roomSwitches, setRoomSwitch } from '../../stores/call.store.js';
+    import { callDuration, formatDuration, stageExpanded, waitingKey, toggleMute, throwAtSpeaker, setThrows, throwsAllowed, roomSwitches, setRoomSwitch, rollDice, diceTakesPart, setDiceParticipation } from '../../stores/call.store.js';
+    import { DICE_SIDES, dieKey } from '../../dice.js';
     import ParticipantTile from './ParticipantTile.svelte';
     import StreamTile from './StreamTile.svelte';
     import ParticipantMenu from './ParticipantMenu.svelte';
@@ -12,6 +13,7 @@
     import CallPathBadge from './CallPathBadge.svelte';
     import ThrowFx from './ThrowFx.svelte';
     import RoomDoor from './RoomDoor.svelte';
+    import DiceTray from './DiceTray.svelte';
     import Icon from '../ui/Icon.svelte';
     import IconButton from '../ui/IconButton.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -148,11 +150,21 @@
             { id: 'sw:scrawl', icon: 'edit', label: $roomSwitches.scrawl === false ? $t('call.ov.roomScrawlsOn') : $t('call.ov.roomScrawlsOff') },
             { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
             { id: 'sw:whisper', icon: 'volume', label: $roomSwitches.whisper === false ? $t('call.ov.roomWhisperOn') : $t('call.ov.roomWhisperOff') },
+            { id: 'sw:dice', icon: 'smile', label: $roomSwitches.dice === false ? $t('dice.menu.on') : $t('dice.menu.off') },
+            ...($roomSwitches.dice === false ? [] : [
+                { separator: true },
+                ...DICE_SIDES.map((n) => ({ id: `dice:${n}`, icon: 'smile', label: n === 2 ? $t('dice.coin') : `${$t(dieKey(n))} d${n}` })),
+                { id: 'dice:part', icon: 'smile', label: $diceTakesPart ? $t('dice.skip') : $t('dice.take') },
+            ]),
         ] : []),
     ];
     function onMore(e) {
         const id = String(e.detail);
-        if (id.startsWith('throw:')) {
+        if (id === 'dice:part') {
+            setDiceParticipation(!$diceTakesPart).then((note) => { if (note) callService.notify(note); });
+        } else if (id.startsWith('dice:')) {
+            rollDice(Number(id.slice(5))).then((note) => { if (note) callService.notify(note); });
+        } else if (id.startsWith('throw:')) {
             throwAtSpeaker(id.slice(6)).then((note) => { if (note) callService.notify(note); });
         } else if (id.startsWith('sw:')) {
             const name = id.slice(3);
@@ -300,6 +312,7 @@
 
     <ThrowFx />
     <RoomDoor />
+    <DiceTray />
 </section>
 
 <style>

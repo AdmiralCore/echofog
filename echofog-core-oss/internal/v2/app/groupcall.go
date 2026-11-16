@@ -106,6 +106,13 @@ type callBook struct {
 	// event (absent: yes); limit is the receiver's rate counters of the events of the registry.
 	sw    map[string]map[string]bool
 	limit *eventLimiter
+	// dice are the engines of the rolls of each room (MSG-DICE-1); stashEvs and stashPost carry what a stateful type
+	// produced from the receive path to its tail; diceOptOut: the person only watches; diceAfter makes a timer.
+	dice       map[string]*diceRoom
+	stashEvs   []GroupEvent
+	stashPost  []func()
+	diceOptOut bool
+	diceAfter  func(d time.Duration, f func()) *time.Timer
 }
 
 // endedCall remembers a call of a room or a group that was closed, so a keep-alive that crossed the
@@ -637,10 +644,17 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	case "leave":
 		if g != nil && g.CallID == w.C {
 			delete(g.in, fromHex)
+			dev, dpost := a.diceGone(key, fromHex, g, now)
+			evs = append(evs, dev...)
+			post = append(post, dpost...)
 		}
 	case "end":
 		if g != nil && g.CallID == w.C && a.mayEndCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) {
 			delete(a.gc.m, key)
+			if dr := a.gc.dice[key]; dr != nil {
+				dr.stop()
+				delete(a.gc.dice, key)
+			}
 			a.gc.markEnded(key, w.C, now)
 			delete(a.gc.last, g.From) // who started it may start the next one at once
 			delete(a.gc.last, fromHex)
@@ -673,6 +687,9 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			if ev := a.receiveCallEvent(et, &w, key, fromHex, l.RightsIn(c, peer, w.R).Moderate, g, now); ev != nil {
 				evs = append(evs, *ev)
 			}
+			sev, spost := a.gc.takeStash()
+			evs = append(evs, sev...)
+			post = append(post, spost...)
 		}
 	}
 	a.gc.mu.Unlock()

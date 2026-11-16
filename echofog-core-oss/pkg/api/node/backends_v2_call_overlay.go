@@ -31,10 +31,28 @@ type DanmakuDTO struct {
 	Tone string `json:"tone,omitempty"`
 }
 
+// DiceDTO is what a screen draws of a fair roll of dice or a coin (MSG-DICE-1, docs/protocol/v2/dice.md section 14).
+// It carries no secret and no commitment. "Verified" is a property of this node: every check of dice.md section 8
+// held here.
+type DiceDTO struct {
+	Roll     string   `json:"roll"`
+	Opener   string   `json:"opener"`
+	Sides    int      `json:"sides"`
+	Phase    string   `json:"phase"` // open, close, result, void, uncheckable, info
+	Parts    []string `json:"parts,omitempty"`
+	Value    int      `json:"value,omitempty"`
+	Verified bool     `json:"verified,omitempty"`
+	Reroll   int      `json:"reroll,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
+	AtFault  []string `json:"atFault,omitempty"`
+}
+
 type v2GroupOverlay interface {
 	SendRoomScrawl(ctx context.Context, group, room, callID string, width int, points []app.ScrawlPoint) error
 	SendRoomDanmaku(ctx context.Context, group, room, callID, text, tone string) error
 	SetRoomSwitch(ctx context.Context, group, room, name string, allowed bool) error
+	RollDice(ctx context.Context, group, room, callID string, sides int) error
+	SetDiceParticipation(on bool)
 }
 
 var _ v2GroupOverlay = (*app.App)(nil)
@@ -85,7 +103,29 @@ func (n *NodeApi) SendRoomDanmaku(groupID, room, callID, text, tone string) erro
 	return v2Err(o.SendRoomDanmaku(ctx, groupID, room, callID, text, tone))
 }
 
-// SetRoomSwitch turns a kind of call events ("throw", "scrawl", "danmaku") on or off in a voice room: the
+// RollDice opens a fair roll of a die (4, 6, 8, 10, 12, 20 sides) or a coin (2) among the people in a voice room's call.
+// The result comes as a "calldice" group event on every node of the call.
+func (n *NodeApi) RollDice(groupID, room, callID string, sides int) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(o.RollDice(ctx, groupID, room, callID, sides))
+}
+
+// SetDiceParticipation says whether this node takes part in the rolls of others: off, the person only watches.
+func (n *NodeApi) SetDiceParticipation(on bool) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	o.SetDiceParticipation(on)
+	return nil
+}
+
+// SetRoomSwitch turns a kind of call events ("throw", "scrawl", "danmaku", "dice") on or off in a voice room: the
 // room's moderator only.
 func (n *NodeApi) SetRoomSwitch(groupID, room, name string, allowed bool) error {
 	o, err := n.v2Overlay()
@@ -106,6 +146,14 @@ func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO {
 		out.Points[i] = ScrawlPointDTO{T: p.T, X: p.X, Y: p.Y}
 	}
 	return out
+}
+
+func diceDTO(d *app.DiceView) *DiceDTO {
+	if d == nil {
+		return nil
+	}
+	return &DiceDTO{Roll: d.Roll, Opener: d.Opener, Sides: d.Sides, Phase: d.Phase, Parts: d.Parts, Value: d.Value,
+		Verified: d.Verified, Reroll: d.Reroll, Reason: d.Reason, AtFault: d.AtFault}
 }
 
 func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO {

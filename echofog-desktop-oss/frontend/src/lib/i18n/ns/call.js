@@ -289,6 +289,8 @@ export default {
     'call.whisper.muted': 'Whisper is not available while the microphone is off.',
     'call.whisper.cannot': 'Could not start the whisper. Speak after the label appears.',
     'call.whisper.help': 'While you hold an avatar, only that person hears you, for up to a minute. The room sees that you went quiet. Headphones are best: on open speakers a whisper can be heard by your own microphone.',
+    'call.switch.dice.on': 'Turn dice on',
+    'call.switch.dice.off': 'Turn dice off',
   },
   ru: {
     'call.notice.screenAudioEcho': 'Зрители могут слышать звонок в звуке вашего экрана. Чтобы этого не было, наденьте наушники или покажите вкладку.',
@@ -583,5 +585,7 @@ export default {
     'call.whisper.muted': 'Шёпот недоступен при выключенном микрофоне.',
     'call.whisper.cannot': 'Не удалось начать шёпот. Говорите после появления метки.',
     'call.whisper.help': 'Пока удерживается аватар, вас слышит только этот человек, не дольше минуты. Комната видит, что звук пропал. Лучше пользоваться наушниками: на открытых колонках шёпот может попасть в ваш микрофон.',
+    'call.switch.dice.on': 'Включить кубики',
+    'call.switch.dice.off': 'Выключить кубики',
   },
 };

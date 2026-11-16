@@ -6,6 +6,7 @@
 // events itself, so a new type is a row of the registry below, a subscriber, and no other branch.
 
 import { DOOR_PHASES } from './door.js';
+import { cardFrom } from './dice.js';
 
 /** The types of the registry that the screen knows: the node's group event kind and the room switch. */
 export const EVENT_TYPES = {
@@ -14,10 +15,11 @@ export const EVENT_TYPES = {
   scrawl: { screen: 'callscrawl', switch: 'scrawl' },
   danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
   whisper: { screen: 'callwhisper', switch: 'whisper' }, // vwhisper.md: the node's event to the target only
+  dice: { screen: 'calldice', switch: 'dice' }, // a fair roll: the node does it, the screen draws it (dice.js)
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'whisper'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -84,6 +86,11 @@ export function fromGroupEvent(ev) {
     const d = ev.danmaku;
     if (!d || typeof d.text !== 'string' || !d.text) return null;
     return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, text: d.text, tone: d.tone || '' };
+  }
+  if (type === 'dice') {
+    const d = cardFrom(ev.dice);
+    if (!d) return null;
+    return { type, ...base, from: ev.from || '', dice: ev.dice };
   }
   return null;
 }

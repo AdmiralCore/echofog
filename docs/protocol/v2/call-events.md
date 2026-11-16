@@ -114,8 +114,17 @@ Registered types:
 | `throw` | `t` one of `tomato`, `heart`, `confetti`, `slipper`; `p` a 32-byte peer ID in hex | 1024 | 1 per 3 s | member | `throw` | `callthrow` |
 | `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
 | `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
+| `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
+
+A type MAY be **stateful**: it has one more entry, a handler that the receiver calls after step 8 instead of
+giving the screen the event at once. The handler keeps its own state in bounded memory, forgets it with the call
+(and when the room's switch of the type changes), and gives the screen the events it decides on; a stateful type is
+still judged by steps 1 to 8, still never written to the log (§7), and still ignored by an older reader (§8).
+`dice` is the first: a roll is a state machine of the receiver (dice.md §6), not one event of one sender. The
+rate of `dice` is the rate of steps 1 to 8 only; dice.md adds its own limits (one open per sender per 10 s, two
+rolls at a time in a room) that its handler checks.
 
 ### 3.1 What a receiver does with an event
 
@@ -198,7 +207,10 @@ A node that accepts an event gives its screen one object (the group event of `Su
 `knock` and `cancel`, `from` (the knocker's node ID); `closed` is what the knocker's screen gets when
 nobody opened within 30 s. `callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
 and `target`. `callscrawl` adds `scrawl` (`color` by the receiver's own rule, `width`, `points` as `[t, x, y]`), `calldanmaku` adds
-`danmaku` (`text`, `tone`). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
+`danmaku` (`text`, `tone`). `calldice` (dice.md §14) has `dice`: `roll` (the id), `opener`, `sides` (2 is the coin), `phase`
+(`open`, `commit`, `close`, `result`, `void`, `uncheckable`, `info`), `parts` (the participants' node IDs), and for `result`
+`value` and `verified`, and `reroll` (how many void rolls in a row came before this one); "verified" is a property of
+the node that shows it (dice.md §8). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
 first version of the screen) and `switches` (every switch the message named). The screen has one bus
 for them ([§9](#9-the-screen)); it never reads the wire.
 

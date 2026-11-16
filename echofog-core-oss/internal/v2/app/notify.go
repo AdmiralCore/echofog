@@ -198,6 +198,8 @@ type GroupEvent struct {
 	// a scrawl segment and a running comment over a stream (MSG-FUN-4, MSG-DANMAKU-1): the payload the screen draws
 	Scrawl  *ScrawlSeg
 	Danmaku *DanmakuMsg
+	// a roll of the dice or the coin (MSG-DICE-1): what the screen draws of it
+	Dice *DiceView
 }
 
 // groupEvents holds the subscribers of group events.
