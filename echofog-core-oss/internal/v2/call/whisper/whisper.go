@@ -711,3 +711,6 @@ func (r *Receiver) Stats() Stats {
 	s.Active, s.Seen = len(r.act), len(r.seen)
 	return s
 }
+
+// ActivePeers lists the session peers that have a whisper going on (red-commit stub).
+func (r *Receiver) ActivePeers() [][32]byte { return nil }

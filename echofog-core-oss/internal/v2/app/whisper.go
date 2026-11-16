@@ -32,6 +32,12 @@ const (
 	maxWhisperKeys = 512
 )
 
+// ErrWhisperOff: the room's switch is off, or this member may not speak in it (red-commit stub: not checked yet).
+var ErrWhisperOff = errors.New("app: whisper is off for this room or this member")
+
+// SetLine tells the controller whether the page negotiated the whisper line of the bridge (red-commit stub).
+func (w *WhisperCtl) SetLine(ok bool) {}
+
 // ErrNoWhisper: whisper is not available on this node or in this call.
 var ErrNoWhisper = errors.New("app: whisper is not available")
 

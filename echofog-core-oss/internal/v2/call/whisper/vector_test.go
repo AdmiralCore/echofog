@@ -109,10 +109,10 @@ func TestVectorMatchesTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the vector copy is missing: %v (WHISPER_VECTOR_UPDATE=1 writes it)", err)
 	}
-	if !bytes.Equal(bytes.TrimSpace(cp), bytes.TrimSpace(enc)) {
+	if !sameText(cp, enc) {
 		t.Fatal("the vector in testdata is not what the code makes")
 	}
-	if spec, err := os.ReadFile(vectorSpec); err == nil && !bytes.Equal(bytes.TrimSpace(spec), bytes.TrimSpace(cp)) {
+	if spec, err := os.ReadFile(vectorSpec); err == nil && !sameText(spec, cp) {
 		t.Fatal("the copy of the vector in testdata differs from the spec's")
 	}
 }
@@ -179,4 +179,19 @@ func FuzzHandle(f *testing.F) {
 		}
 		r.EndAll()
 	})
+}
+
+// sameText compares two files as text: the same lines, whatever the line endings of the checkout (red-commit stub:
+// raw bytes).
+func sameText(a, b []byte) bool { return bytes.Equal(bytes.TrimSpace(a), bytes.TrimSpace(b)) }
+
+func TestSameTextIgnoresLineEndings(t *testing.T) {
+	lf := []byte("{" + "\n" + "  a: 1" + "\n" + "}" + "\n")
+	crlf := []byte("{" + "\r\n" + "  a: 1" + "\r\n" + "}" + "\r\n")
+	if !sameText(lf, crlf) {
+		t.Fatal("a CRLF checkout of the same file is a different text")
+	}
+	if sameText(lf, []byte("{"+"\n"+"  a: 2"+"\n"+"}"+"\n")) {
+		t.Fatal("different texts compared equal")
+	}
 }
