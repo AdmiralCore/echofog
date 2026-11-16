@@ -67,6 +67,12 @@ func DialTimeout(suite uint32) time.Duration {
 	return 0
 }
 
+// HandshakeLimit is the time limit of one attempt once the round trip of the path is known (SURV-15).
+// Stub: the limit is still the fixed DialTimeout.
+func HandshakeLimit(suite uint32, rtt time.Duration) time.Duration {
+	return DialTimeout(suite)
+}
+
 func defaultJitter() time.Duration {
 	return time.Duration(mrand.Int64N(int64(secondAttemptJitter)))
 }

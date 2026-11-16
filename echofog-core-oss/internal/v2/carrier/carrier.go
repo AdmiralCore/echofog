@@ -14,6 +14,7 @@ package carrier
 import (
 	"context"
 	"net"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -54,4 +55,7 @@ type DialRequest struct {
 	// the narrow-path logic.
 	Narrow    *NarrowPath
 	NetworkID func() string
+	// OnRTT, when not nil, is called by a dialer that has measured the round trip of the path (noise3: the
+	// first authenticated responder packet); Dial stretches the attempt's time limit from it (SURV-15).
+	OnRTT func(rtt time.Duration)
 }
