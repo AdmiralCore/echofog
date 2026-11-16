@@ -42,7 +42,7 @@
     .sw.on, .sw.on:hover:not(:disabled) { background: var(--accent); border-color: transparent; }
     .knob {
         position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
-        background: var(--muted); transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
+        background: var(--muted); transition: transform var(--dur-slow) var(--spring), background var(--dur) var(--ease);
     }
     .on .knob { transform: translateX(14px); background: var(--accent-ink); }
     .txt { min-width: 0; }

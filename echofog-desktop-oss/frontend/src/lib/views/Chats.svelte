@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
+  import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
   import { me, profile } from '../stores/session.js';
   import { openLinkDialog } from '../links.js';
@@ -27,6 +27,10 @@
   import PanelHost from '../features/chat/PanelHost.svelte';
   import IconButton from '../components/ui/IconButton.svelte';
 
+  // the list moves its rows only once it has been drawn: the first drawing is still
+  let armed = false;
+  let arming = false;
+  $: if ($chats.length && !arming) { arming = true; setTimeout(() => (armed = true), 700); }
   let panel = ''; // '' | 'contact' | 'group' | 'join' | 'me'
   let contactInput = '';
   let name = '';
@@ -257,7 +261,7 @@
     {/if}
 
     {#if panel}
-      <div class="sheet" transition:slide={{ duration: 260 }}>
+      <div class="sheet" transition:veil>
         <div class="sheet-in">
           <div class="row sheet-head">
             <span class="eyebrow grow">{$t('chats.panel.' + panel)}</span>
@@ -336,7 +340,7 @@
       {#each sections as sec (sec.key)}
       {#if sections.length > 1}<div class="section">{sec.title}<span class="cnt">{sec.list.length}</span></div>{/if}
       {#each sec.list as c (c.id)}
-        <button class="conv" class:sel={c.id === $activeId} class:unread={c.unread} on:click={() => openChat(c.id)}>
+        <button class="conv" class:sel={c.id === $activeId} class:unread={c.unread} animate:rowMove={{ on: armed }} in:rowIn={{ on: armed }} on:click={() => openChat(c.id)}>
           <div class="avatar">
             <Avatar id={c.peerId || c.id} name={c.name} src={c.avatar} size={38} />
             {#if c.kind === 'direct'}<span class="presence" class:on={c.online} />{:else}<span class="kind"><Icon name="hash" size={11} stroke={2.2} /></span>{/if}
@@ -354,7 +358,7 @@
               {#if c.pending}<span class="tag wait" title={$t('chats.pending.' + c.pending)}><Icon name="clock" size={11} /></span>{/if}
               {#if c.requests}<span class="tag reqs" title={$t('chats.req.title', { n: c.requests })}><Icon name="userPlus" size={11} /> {c.requests}</span>{/if}
               {#if c.mentions}<span class="badge mention" title={$t('chats.mentionsTitle', { n: c.mentions })}>@</span>{/if}
-              {#if c.unread}<span class="badge" title={$t('chats.unreadTitle', { n: c.unread })}>{c.unread}</span>{/if}
+              {#if c.unread}<span class="badge" title={$t('chats.unreadTitle', { n: c.unread })} in:badgeIn={{ on: armed }} out:badgeOut={{ on: armed }} use:bump={c.unread}>{c.unread}</span>{/if}
             </div>
           </div>
         </button>

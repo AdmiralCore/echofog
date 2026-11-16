@@ -15,7 +15,8 @@
   import { parseTone, toneClass } from '../../tones.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { reduced as motionOff, pop, DUR } from '../../motion.js';
 
   /** One message of the main history: its quote, text or file, marks, reactions and comments. */
   export let m;
@@ -26,6 +27,53 @@
   export let hit = false;
   export let current = false;
   export let flash = false;
+  // how the message comes in (MessageList decides: only a new one moves) and the settling of a deleted one
+  export let enter = null;
+  export let collapsing = false;
+
+  // the entrance is read once, when the bubble is made: a bubble drawn from history has none, and a bubble that
+  // had one drops it when it ends, so nothing keeps will-change on
+  const enterKind = enter ? enter.kind : '';
+  const enterDelay = enter && enter.delay ? enter.delay : 0;
+  let entering = !!enter;
+  function entered(e) {
+    if (e.target === e.currentTarget) entering = false;
+  }
+
+  // delivery: a new mark fades in and pops once; a failure shakes (chat.css). Nothing on the first look.
+  let stShown = null;
+  let stSwap = false;
+  let stShake = false;
+  let stTimer = 0;
+  $: stKey = m.failed ? 'failed' : m.pending ? 'p:' + m.state : 'done';
+  $: stChanged(stKey);
+  function stChanged(k) {
+    if (stShown === null) { stShown = k; return; }
+    if (k === stShown) return;
+    stShown = k;
+    if ($motionOff) return;
+    clearTimeout(stTimer);
+    stShake = k === 'failed';
+    stSwap = !stShake;
+    stTimer = setTimeout(() => { stSwap = false; stShake = false; }, DUR('--dur-slow'));
+  }
+
+  // reactions: the count turns only once the bubble is on screen (flipCls is read when the number is made, not
+  // when `live` changes), and an own reaction flashes once
+  let live = false;
+  const flipCls = () => (live ? 'flip' : '');
+  let flashEmoji = '';
+  let flashTimer = 0;
+  onMount(() => { const id = setTimeout(() => { live = true; }, 300); return () => clearTimeout(id); });
+  function pressed(r) {
+    if (!r.mine && !$motionOff) {
+      flashEmoji = r.emoji;
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => { flashEmoji = ''; }, DUR('--dur-slow'));
+    }
+    react(m.id, r.emoji, !r.mine);
+  }
+  onDestroy(() => { clearTimeout(stTimer); clearTimeout(flashTimer); });
 
   const chat = useChat();
   const { nameOf, quoteOf, authorName } = chat;
@@ -101,7 +149,9 @@
 </div>
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="msg" data-mid={m.id} class:mine={m.mine} class:pending={m.pending} class:failed={m.failed} class:first class:last class:gone={m.deleted}
-  class:hit class:current class:flash
+  class:hit class:current class:flash class:collapsing
+  class:enter-in={entering && enterKind === 'in'} class:enter-send={entering && enterKind === 'send'} class:enter-fade={entering && enterKind === 'fade'}
+  style={enterDelay ? `--enter-delay:${enterDelay}ms` : null} on:animationend={entered}
   on:contextmenu={(e) => chat.openMenu(e, m)} on:dblclick={() => m.can.reply && !m.deleted && chat.startReply(m)}>
   {#if first}<div class="sender">{$authorName(m)}</div>{/if}
   <button class="more" title={$t('chats.msgActions')} aria-label={$t('chats.msgActions')} on:click={(e) => chat.openMenu(e, m)}><Icon name="chevronDown" size={15} /></button>
@@ -159,16 +209,16 @@
     {#if m.edited && !m.deleted}<span class="edited" title={chat.fullTime(m.editedAt)}>{$t('chats.edited')}</span>{/if}
     {time(m.ts, $lang)}
     {#if m.mine && conv.kind === 'direct' && !m.deleted}
-      {#if m.failed}<span class="st err" title={$t('chats.st.notSent')}>!</span>
-      {:else if m.pending}<span class="st" class:relayed={m.state === 'relayed'} title={$t('chats.st.' + stateOf(m))}><Icon name={m.state === 'sent' || m.state === 'relayed' ? 'check' : 'clock'} size={13} stroke={2.4} /></span>
-      {:else}<span class="st" title={$t('chats.st.delivered')}><Icon name="checks" size={14} stroke={2.2} /></span>{/if}
+      {#if m.failed}<span class="st err" class:shake={stShake} title={$t('chats.st.notSent')}>!</span>
+      {:else if m.pending}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} title={$t('chats.st.' + stateOf(m))}><Icon name={m.state === 'sent' || m.state === 'relayed' ? 'check' : 'clock'} size={13} stroke={2.4} /></span>
+      {:else}<span class="st" class:swap={stSwap} title={$t('chats.st.delivered')}><Icon name="checks" size={14} stroke={2.2} /></span>{/if}
     {/if}
   </span>
   {#if !m.deleted && m.reactions.length}
     <div class="reactions">
       {#each m.reactions as r (r.emoji)}
-        <button class="rx" class:on={r.mine} disabled={!m.can.react} title={r.by.map((p) => (p === $me.id ? $t('chats.You') : $nameOf(p))).join(', ')}
-          on:click|stopPropagation={() => react(m.id, r.emoji, !r.mine)}>{r.emoji}<span>{r.count}</span></button>
+        <button class="rx" class:on={r.mine} class:flash={flashEmoji === r.emoji} in:pop|local={{ spring: true }} disabled={!m.can.react} title={r.by.map((p) => (p === $me.id ? $t('chats.You') : $nameOf(p))).join(', ')}
+          on:click|stopPropagation={() => pressed(r)}>{r.emoji}{#key r.count}<span class="cnt {flipCls()}">{r.count}</span>{/key}</button>
       {/each}
     </div>
   {/if}

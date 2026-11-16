@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { slideXOpen, slideXClose } from '../../motion.js';
   import { thread, closeThread, send, editMessage, react, preview, fetchQuote, setThreadTitle } from '../../stores/chats.js';
   import { draftOf, keepDraft } from '../../stores/drafts.js';
   import { me } from '../../stores/session.js';
@@ -88,7 +88,7 @@
   }
 </script>
 
-<aside class="info thread" transition:fly={{ x: 40, duration: 280, opacity: 0 }}>
+<aside class="info thread" in:slideXOpen={{ x: 40 }} out:slideXClose={{ x: 40 }}>
   <div class="info-head">
     {#if naming}
       <form class="grow th-title-form" on:submit|preventDefault={saveTitle}>

@@ -3,7 +3,8 @@
   // only helping peers connect directly), the relay link to give out, and the relays this app uses.
   import { onMount, onDestroy } from 'svelte';
   import QRCode from 'qrcode';
-  import { App, errText, copy } from '../api.js';
+  import { App, errText } from '../api.js';
+  import CopyButton from './ui/CopyButton.svelte';
   import { bytes, short } from '../format.js';
   import { parseRelayLink } from '../contact.js';
   import { me } from '../stores/session.js';
@@ -20,7 +21,6 @@
   let st = null;
   let error = '';
   let busy = '';
-  let copied = '';
   let addInput = '';
   let addError = '';
   let port = '';
@@ -85,11 +85,6 @@
     addRelay(e.detail);
   }
 
-  async function copyText(text, which) {
-    copied = (await copy(text)) ? which : '';
-    setTimeout(() => (copied = ''), 1500);
-  }
-
   async function toggleQR() {
     showQR = !showQR;
     if (showQR && st?.link) qr = await QRCode.toDataURL(st.webLink || st.link, { margin: 1, width: 180, color: { dark: '#000000', light: '#ffffff' } });
@@ -143,13 +138,13 @@
         {#if st.link}
           <div class="copybox">
             <span class="mono grow">{st.link}</span>
-            <button class="icon" title={$t('relay.copyLink')} on:click={() => copyText(st.link, 'link')}><Icon name={copied === 'link' ? 'check' : 'copy'} size={16} /></button>
+            <CopyButton className="icon" text={st.link} title={$t('relay.copyLink')} />
             <button class="icon" class:on={showQR} title={$t('relay.showQR')} on:click={toggleQR}><Icon name="qr" size={16} /></button>
           </div>
           {#if st.webLink}
             <div class="copybox">
               <span class="mono grow">{st.webLink}</span>
-              <button class="icon" title={$t('links.copyWeb')} on:click={() => copyText(st.webLink, 'web')}><Icon name={copied === 'web' ? 'check' : 'copy'} size={16} /></button>
+              <CopyButton className="icon" text={st.webLink} title={$t('links.copyWeb')} />
             </div>
           {/if}
           {#if showQR && qr}<img class="qr" src={qr} alt={$t('relay.qrAlt')} width="180" height="180" />{/if}
@@ -168,7 +163,7 @@
         </div>
         {#if st.restartNeeded}<p class="small warn">{$t('relay.restart')}</p>{:else if !st.settings.listenPort}<p class="small faint">{$t('relay.randomPort')}</p>{/if}
         <p class="small faint">{$t('relay.yourId')} <span class="mono">{$me.id || '…'}</span>
-          {#if $me.id}<button class="icon tiny" title={$t('relay.copyId')} on:click={() => copyText($me.id, 'id')}><Icon name={copied === 'id' ? 'check' : 'copy'} size={13} /></button>{/if}</p>
+          {#if $me.id}<CopyButton className="icon tiny" text={$me.id} size={13} title={$t('relay.copyId')} />{/if}</p>
       </div>
 
       <div class="stats">
@@ -212,7 +207,7 @@
   .qr { border-radius: 12px; align-self: flex-start; background: #fff; padding: 6px; }
   .portrow { align-items: flex-end; }
   .port { max-width: 280px; flex: 1; }
-  .icon.tiny { width: 24px; height: 24px; border-radius: 7px; vertical-align: middle; }
+  :global(.icon.tiny) { width: 24px; height: 24px; border-radius: 7px; vertical-align: middle; }
   .link-in { min-width: 220px; }
   .relay-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--raised); }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }

@@ -8,6 +8,10 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Tooltip from '../../components/ui/Tooltip.svelte';
   import Popover from '../../components/ui/Popover.svelte';
+  import { slideIndicator, badgeIn, badgeOut, bump } from '../../motion.js';
+
+  // the mark of the chosen space is one element that slides; it sits 8 px left of the button, as the old bar did
+  const bar = (el, b) => ({ left: b.left - 8, top: b.top + 10, width: 3, height: Math.max(0, b.height - 20) });
 
   /** The spaces as avatars in a column, the way a Discord server list is: "Personal" on top (the
    *  list of one-to-one chats), then every space (a circle with the unread count, a dot while a
@@ -31,6 +35,8 @@
   $: active = $chats.find((c) => c.id === $activeId);
   $: inSpace = !!active && active.kind === 'group';
   $: inPersonal = $view === 'chats' && !inSpace;
+  // what the slider follows: it moves when the chosen place changes
+  $: railKey = (inPersonal ? 'personal' : inSpace && $view === 'chats' ? $activeId : '') + (menu ? '+' : '');
   // a call in a one-to-one chat: the dot sits on "Personal", a space's call has its own on the avatar
   $: personalCall = $isCallActive && !!$peerInfo.chatId && $chats.some((c) => c.id === $peerInfo.chatId && c.kind !== 'group');
 
@@ -87,7 +93,7 @@
 
 <svelte:window on:keydown={onKey} />
 
-<div class="spaces" class:wide role="navigation" aria-label={$t('spaces.title')}>
+<div class="spaces" class:wide role="navigation" aria-label={$t('spaces.title')} use:slideIndicator={{ active: '.sp.on', cls: 'rail-ind', key: railKey, fit: bar }}>
   <Tooltip text={wide ? '' : $t('spaces.personal') + ' · Ctrl+1'} placement="right">
     <button class="sp personal" class:on={inPersonal} title={wide ? $t('spaces.personal') + ' · Ctrl+1' : undefined} aria-current={inPersonal ? 'page' : undefined} aria-label={$t('spaces.personal')} on:click={goPersonal}>
       <span class="av home"><Icon name="message" size={18} />{#if personalUnread}<span class="cnt">{personalUnread > 99 ? '99+' : personalUnread}</span>{/if}{#if personalCall}<span class="call" title={$t('shell.inCall')}></span>{/if}</span>
@@ -104,7 +110,7 @@
         on:drop={(e) => drop(e, c)} on:dragend={() => (dragged = over = '')}>
         <span class="av">
           <Avatar id={c.id} name={c.name} src={c.avatar} size={36} />
-          {#if c.unread}<span class="cnt" class:ment={c.mentions}>{c.unread > 99 ? '99+' : c.unread}</span>{/if}
+          {#if c.unread}<span class="cnt" class:ment={c.mentions} in:badgeIn out:badgeOut use:bump={c.unread}>{c.unread > 99 ? '99+' : c.unread}</span>{/if}
           {#if $activeGroupCalls[c.id]}<span class="call" title={$t('chats.callActive')}></span>{/if}
         </span>
         {#if wide}<span class="nm" class:unread={c.unread}>{c.name}</span>{#if i < 9}<kbd class="small faint">Ctrl+Alt+{i + 1}</kbd>{/if}{/if}
@@ -143,7 +149,12 @@
   .sp:hover kbd, .sp:focus-visible kbd { display: inline; }
   .sp:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
   .sp.on, .sp.on:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
-  .sp.on::before { content: ''; position: absolute; left: -8px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  /* motion-1b */
+  :global(.rail-ind) { border-radius: 0 3px 3px 0; background: var(--accent); }
+  .sp .av { transition: transform var(--dur-instant) var(--ease-out); }
+  .sp:hover .av { transform: scale(1.06); }
+  .sp:active .av { transform: scale(0.94); }
+  /* /motion-1b */
   .sp.over { outline: 2px dashed var(--accent); outline-offset: 1px; }
   .av { position: relative; flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
   .av.home, .av.plus { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); color: var(--accent-fg); box-sizing: border-box; }

@@ -2,7 +2,7 @@
   // The one dialog the app shows for confirmations (see stores/dialog.js). Enter confirms,
   // Escape or a click outside cancels; focus starts on the safe answer for destructive actions.
   import { tick } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { veil, popOrigin, anchorNow } from '../../motion.js';
   import { dialog, answer } from '../../stores/dialog.js';
   import Icon from './Icon.svelte';
 
@@ -26,8 +26,8 @@
 
 {#if $dialog}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div class="backdrop" in:fade={{ duration: 120 }} on:click|self={() => answer(false)}>
-    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-msg" in:scale={{ start: 0.97, duration: 160 }}>
+  <div class="backdrop" in:veil on:click|self={() => answer(false)}>
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-msg" in:popOrigin={{ anchor: anchorNow() }}>
       <div class="head">
         <span class="ico" class:danger={$dialog.danger}><Icon name={$dialog.danger ? 'trash' : 'info'} size={18} /></span>
         <div class="text">

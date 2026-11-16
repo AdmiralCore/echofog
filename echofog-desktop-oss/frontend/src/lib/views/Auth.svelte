@@ -4,6 +4,7 @@
     choose, login, create, restore, phraseSaved, chooseAccess, removeProfile, errText,
   } from '../stores/session.js';
   import { App } from '../api.js';
+  import { stairs, shakeOn } from '../motion.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
   import Icon from '../components/ui/Icon.svelte';
   import Avatar from '../components/ui/Avatar.svelte';
@@ -149,8 +150,8 @@
     <IconButton icon={$resolvedTheme === 'dark' ? 'sun' : 'moon'} label={$resolvedTheme === 'dark' ? $t('auth.lightTheme') : $t('auth.darkTheme')} on:click={toggleTheme} />
   </div>
 
-  <main class="box">
-    <header class="hero">
+  <main class="box" use:shakeOn={error}>
+    <header class="hero" in:stairs={{ index: 0 }}>
       <span class="mark" aria-hidden="true"><Icon name="signal" size={20} stroke={2} /></span>
       <div>
         <h1>EchoFog</h1>
@@ -167,7 +168,7 @@
     {/if}
 
     {#key $screen}
-    <div class="step" use:focusFirst>
+    <div class="step" in:stairs={{ index: 1 }} use:focusFirst>
     {#if $screen === 'profiles'}
       <h2>{$t('auth.chooseProfile')}</h2>
       <ul class="profiles">

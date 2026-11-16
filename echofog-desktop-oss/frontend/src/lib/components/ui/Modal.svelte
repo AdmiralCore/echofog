@@ -7,7 +7,7 @@
   // A window over the app for a panel of its own (a group's settings, a confirmation that asks for
   // more than yes or no). Escape or a click outside closes it.
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { veil, popOrigin, anchorNow } from '../../motion.js';
 
   export let label = '';
   export let width = 480; // px at most; narrower windows get all of their width
@@ -31,8 +31,8 @@
 
 {#if on}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div class="backdrop" class:wide in:fade={{ duration: 120 }} on:click|self={close}>
-    <div class="win" role="dialog" aria-modal="true" aria-label={label} style="--w:{width}px" in:scale={{ start: 0.97, duration: 160 }}>
+  <div class="backdrop" class:wide in:veil on:click|self={close}>
+    <div class="win" role="dialog" aria-modal="true" aria-label={label} style="--w:{width}px" in:popOrigin={{ anchor: anchorNow() }}>
       <slot />
     </div>
   </div>

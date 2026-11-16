@@ -175,11 +175,17 @@
   --ctl-xs: 24px; --ctl-sm: 28px; --ctl-md: 34px; --ctl-lg: 40px;
   --row-h: 44px;
 
-  /* motion */
-  --dur-fast: 120ms;
-  --dur: 160ms;
-  --dur-slow: 200ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* motion (MOTION-1): every animation takes its time and curve from here, or from lib/motion.js */
+  --dur-instant: 90ms;   /* a press, a switch */
+  --dur-fast: 140ms;     /* hover, small things */
+  --dur: 200ms;          /* an element appears */
+  --dur-slow: 280ms;     /* a panel, a change of screen */
+  --dur-hero: 420ms;     /* a sent message, an achievement, the "wow" */
+  --dur-shimmer: 1400ms; /* one sweep of a skeleton's shimmer */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);      /* appearing */
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);       /* leaving: about 30 % shorter than appearing */
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);   /* moving */
+  --ease: var(--ease-out);                        /* the old name */
 
   /* layout contract for rooms and streams: participants column and its collapsed strip */
   --participants-w: 176px;
@@ -227,8 +233,30 @@
   --radius: var(--r-lg);
   --radius-lg: var(--r-xl);
   --radius-xl: 16px;
-  --spring: var(--ease);
+  --spring: var(--ease-out); /* without linear() the spring is the plain ease-out; see @supports below */
   --glow: none;
+}
+
+/* a real spring: a short overshoot and a settle, drawn with linear(); a webview that cannot keep the fallback above */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159,
+      1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%,
+      1.003 76.9%, 1.004 83.8%, 1);
+  }
+}
+
+/* motion-1b */
+/* the marker of a chosen tab, pill or space slides (lib/motion.js slideIndicator); it sits behind the items */
+.slide-ind { position: absolute; z-index: 0; pointer-events: none; }
+/* nothing slides, shakes or shimmers when the person (or the system) asks for no motion; the WAAPI helpers of motion.js do not start at all */
+[data-motion="reduced"] .slide-ind, [data-motion="reduced"] .sk { animation: none !important; }
+/* /motion-1b */
+
+/* the moderate mode: no springs and no "wow", only fades and short shifts */
+[data-motion="moderate"] {
+  --spring: var(--ease-out);
+  --dur-hero: var(--dur-slow);
 }
 
 /* briefly animates colours when the theme changes, so the switch feels like a fade, not a blink */
@@ -491,4 +519,8 @@ tbody tr:hover { background: var(--hover); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}
+/* the same for the person's own switch (Settings, Appearance, Animations: off): lib/motion.js puts data-motion on <html> */
+[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important;
 }

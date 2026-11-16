@@ -4,6 +4,7 @@
      * so no parent clips it or covers it, and its height follows the room there is: it scrolls.
      */
     import { onMount, onDestroy, createEventDispatcher, tick } from 'svelte';
+    import { originOf } from '../../motion.js';
 
     export let anchor; // element the menu belongs to
     export let width = 300;
@@ -12,6 +13,7 @@
     const dispatch = createEventDispatcher();
     let el;
     let style = 'visibility:hidden';
+    let placed = false;
 
     function portal(node) {
         document.body.appendChild(node);
@@ -30,10 +32,11 @@
         const above = a.top - gap - 8;
         const below = vh - a.bottom - gap - 8;
         if (above >= 220 || above >= below) {
-            style = `left:${left}px;bottom:${vh - a.top + gap}px;width:${w}px;max-height:${Math.max(160, above)}px`;
+            style = `left:${left}px;bottom:${vh - a.top + gap}px;width:${w}px;max-height:${Math.max(160, above)}px;--origin:${originOf(a, { left, top: a.top - gap - Math.min(el.offsetHeight, Math.max(160, above)) })}`;
         } else {
-            style = `left:${left}px;top:${a.bottom + gap}px;width:${w}px;max-height:${Math.max(160, below)}px`;
+            style = `left:${left}px;top:${a.bottom + gap}px;width:${w}px;max-height:${Math.max(160, below)}px;--origin:${originOf(a, { left, top: a.bottom + gap })}`;
         }
+        placed = true;
     }
 
     const close = () => dispatch('close');
@@ -51,7 +54,7 @@
 <div use:portal class="pop-layer">
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
     <div class="pop-backdrop" on:click={close}></div>
-    <div class="pop" bind:this={el} {style} role="dialog" aria-label={label}>
+    <div class="pop" class:placed bind:this={el} {style} role="dialog" aria-label={label}>
         <slot />
     </div>
 </div>
@@ -80,10 +83,10 @@
         box-shadow: var(--shadow-lg);
         color: var(--text);
         font-size: var(--fs-md);
-        animation: pop-in var(--dur) var(--ease);
     }
-    @keyframes pop-in {
-        from { opacity: 0; transform: translateY(4px); }
-        to { opacity: 1; transform: none; }
-    }
+    /* motion-1b */
+    .pop.placed { transform-origin: var(--origin, 50% 100%); animation: pop-in var(--dur) var(--ease-out) both; }
+    :global([data-motion="moderate"]) .pop { --pop-from: 1; }
+    @keyframes pop-in { from { opacity: 0; transform: scale(var(--pop-from, 0.96)); } }
+    /* /motion-1b */
 </style>

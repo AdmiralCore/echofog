@@ -2,9 +2,10 @@
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { derived, writable } from 'svelte/store';
   import { fade, fly } from 'svelte/transition';
+  import { chatSwitch } from '../motion.js';
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
-  import { messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
+  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
   import { searchText, submitDetail } from '../tones.js';
   import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
   import { closedDefault } from '../door.js';
@@ -24,6 +25,7 @@
   import PinBar from '../features/chat/PinBar.svelte';
   import MessageList from '../features/chat/MessageList.svelte';
   import Composer from '../features/chat/Composer.svelte';
+  import { fadeUp, DUR } from '../motion.js';
   import ThreadPanel from '../features/chat/ThreadPanel.svelte';
   import MessageMenu from '../features/chat/MessageMenu.svelte';
   import RequestBar from '../features/chat/RequestBar.svelte';
@@ -328,7 +330,7 @@
 
 <svelte:window on:keydown={windowKey} />
 
-<div class="chat-screen" class:compact class:stage class:sheet class:chat-off={stage && (!chatOpen || theatre)} class:theatre={stage && theatre} bind:clientWidth={screenW}>
+<div class="chat-screen" use:chatSwitch={{ id: conv.id, order: $chats.map((c) => c.id) }} class:compact class:stage class:sheet class:chat-off={stage && (!chatOpen || theatre)} class:theatre={stage && theatre} bind:clientWidth={screenW}>
   {#if conv.kind === 'group' && (!compact || chansOpen) && !(stage && theatre)}
     {#if compact}
       <ChannelBar {conv} on:room={(e) => joinRoom(e.detail)} on:settings={() => { info = true; threadsOpen = false; chansOpen = false; }} />
@@ -370,7 +372,7 @@
 
     <!-- who is typing: shown when the core reports it (conv.typing, a list of names); nothing otherwise -->
     {#if conv.typing && conv.typing.length}
-      <div class="typing" aria-live="polite"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{conv.typing.length === 1 ? $t('chats.typing.one', { name: conv.typing[0] }) : $t('chats.typing.many', { names: conv.typing.join(', ') })}</div>
+      <div class="typing" aria-live="polite" transition:fadeUp={{ y: 4, duration: DUR('--dur-fast') }}><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{conv.typing.length === 1 ? $t('chats.typing.one', { name: conv.typing[0] }) : $t('chats.typing.many', { names: conv.typing.join(', ') })}</div>
     {/if}
 
     {#if groupCall && !inThisCall}
@@ -398,7 +400,7 @@
       <p class="small muted bar ro"><Icon name="lock" size={14} /> {conv.can.send ? $t('chats.readOnlyChannelNote') : $t('chats.readOnly')}</p>
     {:else}
       {#if slowLeft > 0 && !editing}
-        <p class="small muted bar slow" transition:fly={{ y: 6, duration: 200 }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>
+        <p class="small muted bar slow" transition:fly={{ y: 6, duration: DUR('--dur') }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>
       {/if}
       <Composer bind:this={composer} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
         files={conv.can.files} busy={sending || (!editing && slowLeft > 0)}
