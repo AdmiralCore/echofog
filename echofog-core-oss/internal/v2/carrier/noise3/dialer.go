@@ -127,6 +127,7 @@ func (d *Dialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier
 		remote = &net.UDPAddr{}
 	}
 	dc := newDialConn(d.cfg, clock, profile, maskPub, dialFn, remote)
+	dc.onRTT = req.OnRTT
 	dc.mu.Lock()
 	dc.conn = first
 	dc.mu.Unlock()

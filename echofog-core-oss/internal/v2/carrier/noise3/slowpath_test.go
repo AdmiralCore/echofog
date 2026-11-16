@@ -28,6 +28,7 @@ type slowRelay struct {
 	client *net.UDPAddr
 	up     *net.UDPConn
 	sent   int
+	done   chan struct{}
 	lost   int
 }
 
@@ -42,8 +43,8 @@ func newSlowRelay(t *testing.T, server net.Addr, oneWay time.Duration, loss floa
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &slowRelay{conn: c, server: server.(*net.UDPAddr), oneWay: oneWay, loss: loss, rng: rand.New(rand.NewPCG(seed, 7))}
-	t.Cleanup(func() { c.Close() })
+	r := &slowRelay{conn: c, server: server.(*net.UDPAddr), oneWay: oneWay, loss: loss, rng: rand.New(rand.NewPCG(seed, 7)), done: make(chan struct{})}
+	t.Cleanup(func() { close(r.done); c.Close() })
 	go r.run()
 	return r
 }
@@ -62,20 +63,23 @@ func (r *slowRelay) drop() bool {
 }
 
 // pipe delivers queued datagrams in order, each no earlier than its time.
-func pipe(q <-chan delayed, send func([]byte)) {
-	for d := range q {
-		if w := time.Until(d.at); w > 0 {
-			time.Sleep(w)
+func pipe(q <-chan delayed, done <-chan struct{}, send func([]byte)) {
+	for {
+		select {
+		case <-done:
+			return
+		case d := <-q:
+			if w := time.Until(d.at); w > 0 {
+				time.Sleep(w)
+			}
+			send(d.b)
 		}
-		send(d.b)
 	}
 }
 
 func (r *slowRelay) run() {
 	up := make(chan delayed, 4096)
 	down := make(chan delayed, 4096)
-	defer close(up)
-	defer close(down)
 	buf := make([]byte, 4096)
 	for {
 		n, from, err := r.conn.ReadFromUDP(buf)
@@ -90,8 +94,8 @@ func (r *slowRelay) run() {
 				return
 			}
 			r.up, r.client = u, from
-			go pipe(up, func(b []byte) { _, _ = u.Write(b) })
-			go pipe(down, func(b []byte) { _, _ = r.conn.WriteToUDP(b, r.client) })
+			go pipe(up, r.done, func(b []byte) { _, _ = u.Write(b) })
+			go pipe(down, r.done, func(b []byte) { _, _ = r.conn.WriteToUDP(b, r.client) })
 			go func() {
 				b := make([]byte, 4096)
 				for {
@@ -102,7 +106,11 @@ func (r *slowRelay) run() {
 					if r.drop() {
 						continue
 					}
-					down <- delayed{time.Now().Add(r.oneWay), append([]byte(nil), b[:m]...)}
+					select {
+					case down <- delayed{time.Now().Add(r.oneWay), append([]byte(nil), b[:m]...)}:
+					case <-r.done:
+						return
+					}
 				}
 			}()
 		}
@@ -110,7 +118,11 @@ func (r *slowRelay) run() {
 		if r.drop() {
 			continue
 		}
-		up <- delayed{time.Now().Add(r.oneWay), append([]byte(nil), buf[:n]...)}
+		select {
+		case up <- delayed{time.Now().Add(r.oneWay), append([]byte(nil), buf[:n]...)}:
+		case <-r.done:
+			return
+		}
 	}
 }
 
@@ -209,5 +221,29 @@ func TestDialOverSlowPathNoLoss(t *testing.T) {
 				t.Fatalf("dial after %v: %v", took, err)
 			}
 		})
+	}
+}
+
+// A lossy slow path (20 % each way, 300 ms one way) is slower, not dead: most dials connect within the
+// 10 s the measured round trip allows. A handshake that loses a whole flight waits for QUIC's own
+// retransmission, so the check is a share, not all.
+func TestDialOverSlowLossyPath(t *testing.T) {
+	const tries = 12
+	var mu sync.Mutex
+	ok := 0
+	t.Run("tries", func(t *testing.T) {
+		for i := 0; i < tries; i++ {
+			t.Run(fmt.Sprintf("try%d", i), func(t *testing.T) {
+				t.Parallel()
+				if _, err := dialSlow(t, 300*time.Millisecond, 0.2, uint64(i+100), 10*time.Second); err == nil {
+					mu.Lock()
+					ok++
+					mu.Unlock()
+				}
+			})
+		}
+	})
+	if ok < 6 {
+		t.Fatalf("%d of %d dials connected over a 20%% lossy path with 600 ms round trip, want at least 6", ok, tries)
 	}
 }

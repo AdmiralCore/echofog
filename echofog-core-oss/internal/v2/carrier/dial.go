@@ -67,10 +67,22 @@ func DialTimeout(suite uint32) time.Duration {
 	return 0
 }
 
-// HandshakeLimit is the time limit of one attempt once the round trip of the path is known (SURV-15).
-// Stub: the limit is still the fixed DialTimeout.
+// handshakeRTTs is how many round trips of the measured path a handshake may take: the answer to the
+// first flight, the client's last flight, and the retransmissions that one lost packet costs.
+const handshakeRTTs = 8
+
+// maxHandshake caps the limit of a very slow path.
+const maxHandshake = 20 * time.Second
+
+// HandshakeLimit is the time limit of one attempt once the round trip of the path is known (SURV-15):
+// never less than DialTimeout, and handshakeRTTs round trips when that is longer, up to maxHandshake.
+// An unknown suite has none of its own.
 func HandshakeLimit(suite uint32, rtt time.Duration) time.Duration {
-	return DialTimeout(suite)
+	base := DialTimeout(suite)
+	if base == 0 || rtt <= 0 {
+		return base
+	}
+	return min(max(base, handshakeRTTs*rtt), maxHandshake)
 }
 
 func defaultJitter() time.Duration {
@@ -232,15 +244,39 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 			}
 			dctx, dcancel := context.WithCancel(base)
 			var timedOut atomic.Bool
-			if timeout := DialTimeout(a.Suite); timeout > 0 {
-				tm := clock.AfterFunc(timeout, func() {
-					timedOut.Store(true)
-					dcancel()
-				})
-				defer tm.Stop()
-			}
 			r := req
 			r.Addr = a.Addr
+			if timeout := DialTimeout(a.Suite); timeout > 0 {
+				started := clock.Now()
+				var tmu sync.Mutex
+				stopped := false
+				fire := func() {
+					timedOut.Store(true)
+					dcancel()
+				}
+				tm := clock.AfterFunc(timeout, fire)
+				defer func() {
+					tmu.Lock()
+					stopped = true
+					tm.Stop()
+					tmu.Unlock()
+				}()
+				// A dialer that measured the round trip of the path may stretch the limit (SURV-15).
+				r.OnRTT = func(rtt time.Duration) {
+					limit := HandshakeLimit(a.Suite, rtt)
+					tmu.Lock()
+					defer tmu.Unlock()
+					if stopped || limit <= timeout {
+						return
+					}
+					tm.Stop()
+					if left := limit - clock.Now().Sub(started); left > 0 {
+						tm = clock.AfterFunc(left, fire)
+					} else {
+						fire()
+					}
+				}
+			}
 			c, err := d.Dial(dctx, r)
 			dcancel()
 			if err != nil {
