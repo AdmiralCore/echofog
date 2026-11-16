@@ -48,7 +48,7 @@ type vCommit struct {
 
 type vFile struct {
 	Context struct{ Group, Room, Call string } `json:"context"`
-	Rolls   []vRoll                             `json:"rolls"`
+	Rolls   []vRoll                            `json:"rolls"`
 	OneSeed struct {
 		SeedR  string `json:"seed_R"`
 		Values []struct {
