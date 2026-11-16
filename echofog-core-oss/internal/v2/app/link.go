@@ -271,6 +271,18 @@ func UserMessage(err error) string {
 		return "Файл группы создан другой версией EchoFog и не может быть открыт"
 	case errors.Is(err, ErrSnapshotFile):
 		return "Это не файл группы, или пароль неверный"
+	case errors.Is(err, ErrDiceSwitchOff):
+		return "Кубики в этой комнате выключены"
+	case errors.Is(err, ErrDiceTooMany):
+		return "Слишком много людей для броска: не больше шестнадцати"
+	case errors.Is(err, ErrDiceUnderWay):
+		return "Бросок уже идёт"
+	case errors.Is(err, ErrDiceOff):
+		return "Это устройство не участвует в бросках"
+	case errors.Is(err, ErrDiceSides):
+		return "Такого кубика нет"
+	case errors.Is(err, ErrDiceTooFast):
+		return "Слишком часто: один бросок в десять секунд"
 	case errors.Is(err, ErrThrowsOff), errors.Is(err, ErrScrawlsOff), errors.Is(err, ErrCommentsOff), errors.Is(err, ErrEventOff):
 		return "В этой комнате это отключено"
 	case errors.Is(err, ErrThrowTooFast), errors.Is(err, ErrEventTooFast):

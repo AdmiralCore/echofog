@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +87,9 @@ func FuzzParseCallWire(f *testing.F) {
 		`{"v":1,"k":"rcfg","g":"g","r":"room","c":"c1","s":{"throw":true}}`,
 		`{"v":1,"k":"tcfg","g":"g","r":"room","c":"c1","x":false}`,
 		`{"v":1,"k":"doodle9","g":"g","r":"room","c":"c1","e":{"a":[1,2,3]}}`,
+		`{"v":1,"k":"dice","g":"g","r":"room","c":"c1","e":{"ph":"open","i":"` + strings.Repeat("a", 32) + `","n":6}}`,
+		`{"v":1,"k":"dice","g":"g","r":"room","c":"c1","e":{"ph":"close","i":"` + strings.Repeat("a", 32) + `","p":["` + strings.Repeat("a", 32) + `","` + strings.Repeat("b", 32) + `"]}}`,
+		`{"v":1,"k":"dice","g":"g","r":"room","c":"c1","e":{"ph":"reveal","o":"` + hex64() + `","i":"` + strings.Repeat("a", 32) + `","s":"` + hex64() + `","m":""}}`,
 		`{"v":2,"k":"throw"}`, `{`, ``, `null`, `[]`,
 	} {
 		f.Add(callPrefix + seed)

@@ -1449,7 +1449,7 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
     lmsg(k, { author: CAROL, ts: t0 + 120000, text: 'New icons are in the drive', channel: 'design', lamport: ++clock }),
   );
 })();
-const roomThrows = { on: true, scrawl: true, danmaku: true };
+const roomThrows = { on: true, scrawl: true, danmaku: true, dice: true };
 // ?peer=a and ?peer=b in two windows: what one sends the other gets as an event of another person (the screens are
 // real, the node is not): the way to see two clients over one stream without a core
 const PEER = new URLSearchParams(location.search).get('peer');
@@ -1659,6 +1659,25 @@ Object.assign(impl, {
     peerOut({ kind: 'calldanmaku', groupId: gid, room, callId, danmaku: { text, tone } });
     return null;
   },
+  // MSG-DICE-1: a fair roll. The real node runs commit and reveal among the people of the call; the mock only shows the
+  // screen's side: the roll opens, and a moment later a verified result of the same shape arrives (`?dicevoid`: a roll
+  // that did not count, to see that card). The number here is the mock's, not a fair one.
+  RollDice: (gid, room, callId, sides) => {
+    if (!roomThrows.dice) throw new Error('Кубики в этой комнате выключены');
+    const roll = Math.random().toString(16).slice(2).padEnd(32, '0').slice(0, 32);
+    const base = { groupId: gid, room, from: SELF, callId };
+    const dice = { roll, opener: SELF, sides, parts: [SELF, ALICE, BOB].sort() };
+    emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'open' } });
+    setTimeout(() => {
+      if (new URLSearchParams(location.search).has('dicevoid')) {
+        emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'void', reason: 'noreveal', atFault: [BOB] } });
+      } else {
+        emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'result', value: 1 + Math.floor(Math.random() * sides), verified: true } });
+      }
+    }, 1500);
+    return null;
+  },
+  SetDiceParticipation: () => null,
   SetRoomSwitch: (gid, room, name, allowed) => {
     roomThrows[name === 'throw' ? 'on' : name] = !!allowed;
     emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: name === 'throw' ? !!allowed : undefined, switches: { [name]: !!allowed } });

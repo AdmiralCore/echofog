@@ -356,6 +356,8 @@ export function RequestRelayChange(arg1:string):Promise<void>;
 
 export function RotateAccessSecret():Promise<string>;
 
+export function RollDice(arg1:string,arg2:string,arg3:string,arg4:number):Promise<void>;
+
 export function SaveConnectionReport(arg1:string):Promise<string>;
 
 export function SaveCrashReport(arg1:string):Promise<string>;
@@ -397,6 +399,8 @@ export function SetContactProfile(arg1:string,arg2:string,arg3:string):Promise<v
 export function SetCountry(arg1:string):Promise<void>;
 
 export function SetCustomSites(arg1:Array<string>):Promise<void>;
+
+export function SetDiceParticipation(arg1:boolean):Promise<void>;
 
 export function SetExitFavorite(arg1:string,arg2:boolean):Promise<void>;
 

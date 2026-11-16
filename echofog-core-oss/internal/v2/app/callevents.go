@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/door"
+	"github.com/echofog/echofog-core/internal/v2/call/dice"
 )
 
 // The registry of the ephemeral events of a call (CALL-EVENTS-1, docs/protocol/v2/call-events.md).
@@ -37,6 +38,7 @@ type callPayload struct {
 	Raw           json.RawMessage
 	Scrawl        *ScrawlSeg
 	Danmaku       *DanmakuMsg
+	Dice          *dice.Event
 }
 
 // eventType is one entry of the registry.
@@ -64,6 +66,10 @@ type eventType struct {
 	Decode func(w *callWire) (callPayload, bool)
 	// Fill puts the payload into the event for the screen.
 	Fill func(ev *GroupEvent, p callPayload)
+	// Stateful, when set, is a type with state (dice.md): after the checks of call-events.md section 3.1 the
+	// node hands the payload to it instead of drawing it at once. It returns the events for the screen and what
+	// to run after the lock is released. Call with a.gc.mu held.
+	Stateful func(a *App, p callPayload, w *callWire, key, fromHex string, g *gcall, now time.Time) ([]GroupEvent, []func())
 }
 
 var (
@@ -267,6 +273,9 @@ func (b *callBook) applySwitches(key string, in map[string]json.RawMessage) (app
 		applied[n] = v
 		if b.setSwitch(key, n, v) {
 			changed = true
+			if n == "dice" {
+				b.diceClear(key) // a change of the dice switch frees the room's slots (dice.md section 6.4)
+			}
 		}
 	}
 	return applied, changed
@@ -431,9 +440,22 @@ func (a *App) receiveCallEvent(et *eventType, w *callWire, key, fromHex string, 
 	if !a.gc.rate().admit(key+"\x00"+et.Kind+"\x00"+fromHex, et.Burst, et.Window, now) {
 		return nil
 	}
+	if et.Stateful != nil {
+		evs, post := et.Stateful(a, p, w, key, fromHex, g, now)
+		a.gc.stashEvs = append(a.gc.stashEvs, evs...)
+		a.gc.stashPost = append(a.gc.stashPost, post...)
+		return nil
+	}
 	ev := &GroupEvent{Kind: et.Screen, Group: w.G, From: fromHex, CallID: w.C, Room: w.R}
 	et.Fill(ev, p)
 	return ev
+}
+
+// takeStash hands over what a stateful type produced while the lock was held. Call with mu held.
+func (b *callBook) takeStash() ([]GroupEvent, []func()) {
+	evs, post := b.stashEvs, b.stashPost
+	b.stashEvs, b.stashPost = nil, nil
+	return evs, post
 }
 
 // parseCallWire reads one call announcement: the JSON after the prefix, within the size of its type. It
