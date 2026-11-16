@@ -1,6 +1,6 @@
 # Whisper in a voice room (vwhisper)
 
-Status: **application-layer format, version 1, draft for review, revision 2** (MSG-VWHISPER-1, specification only;
+Status: **application-layer format, version 1, draft for review, revision 3** (MSG-VWHISPER-1, specification only;
 no code exists). A whisper is audio that one member of a call sends to **one other member** of the same call, so
 that nobody else in the room hears it and **nobody else can decrypt it, even a member that carries packets**.
 The room is built from trees and bridges (services.md §9): media packets may cross other members. A whisper
@@ -8,8 +8,10 @@ therefore does **not** ride the room's media path at all (§5), and is sealed wi
 misrouted packet is still useless.
 
 It adds **one datagram type** to the registry (`CALL_WHISPER`, §5; the number is proposed, the TEO assigns it),
-**two members** to the call-events announcement (`wv`, `wk`, §4), one room switch (`whisper`, §10) and one screen
-event (`callwhisper`, §7). It adds no frame, no proto field and no media kind. Open points: §12.
+**two members** to the call-events announcement (`wv`, `wk`, §4), one room switch (`whisper`, §10), one screen
+event (`callwhisper`, §7) and one **role of the local media bridge** between the page and the core (§7.3). It adds
+no frame, no proto field and no media kind. **A whisper follows the same route policy as the call's media**
+(`network.call_route`, proxy and anonymous mode: §5.1) and fails closed. Open points: §12.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY and OPTIONAL are to be interpreted as
 described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
@@ -102,6 +104,14 @@ key (call-events.md §1 rule on case):
 - They ride in `call` and `alive`, which chat/2 has already sealed and authenticated to the sender's account;
   the **coordinator cannot set them for another member**, and a member's `wk` is only ever taken from that
   member's own authenticated announcement (never from a manifest the coordinator signs).
+- **Which `wk` is current.** A member may announce several times (`alive` every 45 s) and announcements can arrive
+  out of order. A receiver keeps, per member, the `wk` of the announcement with the **greatest sender timestamp** of
+  the chat/2 message (the timestamp the session authenticated), never the latest to arrive: an old `alive` that is
+  delivered late does not roll `wk` back. A different `wk` with a newer timestamp replaces it and drops any pending
+  whisper state built on the old one.
+- **`wv` is announced only when the node can really do it** (§7.3): the local media bridge has negotiated the
+  whisper role and the core can send and receive `CALL_WHISPER` under the route policy (§5.1). A node that cannot
+  (older build, bridge without the role, a mode in which §5.1 forbids the path) announces neither `wv` nor `wk`.
 - A whisperer MUST NOT offer to a target that announced no `wv` ≥ 1 or no valid `wk` (43 characters that decode to
   32 bytes). An old client ignores `wv` and `wk` (call-events.md §1: unknown members are ignored); it shows
   nothing and nothing of the whisperer's changes: the whisperer's screen says "this member cannot hear whispers",
@@ -126,13 +136,43 @@ Registry rows (call-events.md §3 needs every field; a type has nothing else):
 
 A whisper travels as an application datagram of type **`CALL_WHISPER`** (proposed `0x14` in `registries.md`
 §2's datagram table, next to `CALL_AUTH` 0x13; unassigned until the TEO decides) on the **end-to-end session
-between the two devices** (a direct path, or a relay/2 circuit, which carries the session sealed: wire.md §8.4).
+between the two devices**, on a path kind the **call route policy** allows (§5.1).
 
 **One path.** There is no whisper through the call's tree, a bridge slot, or any member that is not the target.
-If the whisperer has no live session to the target it **opens one** (the target's card is known: it is a member
-of the group); if no session is up within **3 s** the press ends with "cannot whisper now" and the public
-microphone is **not** touched (§7.1). A datagram never dials (as for exit/2 and call datagrams). A target with no
-way to be reached directly (strict NAT and no relay) cannot be whispered to: the screen says so.
+If the press finds no usable session to the target, the node may open one **only where §5.1 says so**; if no
+session is up within **3 s**, or §5.1 forbids opening one, the press ends with "cannot whisper now" and the
+public microphone is **not** touched (§7.1). A datagram never dials by itself (as for exit/2 and call
+datagrams). A target that cannot be reached (strict NAT and no relay, a hidden node with no card) cannot be
+whispered to: the screen says so.
+
+### 5.1 The route policy, proxy and anonymous mode (fail closed)
+
+The call's media already obeys `network.call_route` (`auto` | `direct` | `relay`, `internal/v2/call/route`) and
+the proxy and anonymous modes (`internal/v2/node/egress.go`, `pkg/api/node/anonymous.go`,
+`internal/network/dialonly.go`). A whisper is audio of the call and **MUST follow the same rules, never a looser
+one**. In the code the two sides are the ones media uses:
+
+- **Send** goes through the same call transport as media (`callnet`, `route.Send(route, link, typ, payload)`):
+  the path kind is `route.Choose(call_route, link.PathKinds())`; with no kind the policy allows there is **no
+  fallback to another kind**; the datagram is not sent and the press ends (as `ErrNoPath` does for media).
+  `call_route = relay`: only a relay circuit carries a whisper, never a direct path. `call_route = direct`: only a
+  direct path.
+- **Receive** is read by the same `Deliver` of the call transport, which looks at the **path kind the datagram
+  arrived on** (`Inbound.Path`): a `CALL_WHISPER` that arrived on a kind the route forbids (`call_route = relay`
+  accepts nothing from a direct path) is dropped **before** step 1 of §8. The port that receives datagrams
+  (`startCallMedia`) lists `CALL_WHISPER` beside `CALL_AUDIO`, `CALL_VIDEO`, `CALL_AUTH`.
+- **Opening a session for a whisper** goes through the same facility the call layer uses to link to a member
+  (`Links`, never a dial of its own), so every dial rule of the node applies to it. It is allowed **only** when:
+  the node is **not** behind a proxy (`Egress` active: Tor or a SOCKS5 proxy; in that mode the node opens no
+  direct socket and no UDP carrier) **and** not in anonymous mode (`network.anonymous` = `tor` or `relay`;
+  `dialonly` allows only the user's own relay) **and** `call_route` is `auto` or `direct`. In `relay`, in a
+  proxy and in anonymous mode a whisper is possible **only over a session that already exists** and whose path
+  kind the route allows; otherwise "cannot whisper now". No whisper ever causes a dial those modes would
+  refuse; the test is that no dial is called (R31).
+- **What a new session shows.** In `auto` or `direct` a session newly opened between two members that are not
+  neighbours in the call tree shows each its address (and a hole punch, if one is used) and is a new connection
+  visible to the network. That is what choosing `auto`/`direct` already means for the call's own links, and it is
+  written in the screen's help for the whisper; it is **not** done in the modes above.
 
 Every `CALL_WHISPER` payload is **exactly 150 bytes**, so an observer of the session's carrier cannot tell an offer
 from a unit or speech from silence:
@@ -191,25 +231,36 @@ The code reads from the behaviour of the desktop, not only from the signals. Ver
 
 - The room sees who speaks from **`vad_state`** (`ActionVADState`, flooded: `signals.go:28`, `manager_media.go:49-56`
   `SetVADState`, which also calls `OnActiveSpeaker` for the node itself). The value is made by **the UI from its
-  own copy of the microphone** (`sampleLevels`, `selfAnalyser`, `call.service.js:~402-420`: `talking = !isMicMuted
-  && level > SPEAKING_LEVEL`), **not from the stream that is sent**. Muting the room track (`track.enabled =
-  false`) alone does not silence it: the indicator would keep announcing "speaking" to the whole room, with the time
-  and length of the whisper.
+  own copy of the microphone** (`startLevelMonitor` builds `selfAnalyser` from `this.mic`; `sampleLevels`,
+  `call.service.js:~402-420`: `talking = !isMicMuted && level > SPEAKING_LEVEL`), **not from the stream that is
+  sent**. With the room track disabled (`track.enabled = false`) Web Audio already gives silence to that analyser,
+  so the level of "self" is zero; the leak appears whenever the whisper's branch **shares an enabled source with
+  the analyser**, or `talking` is computed from an enabled copy. The rule below is therefore about the cause (a
+  shared enabled source), and the core's forcing is the safety net for any UI fault.
 - Therefore, **from the press to the release (and until the end marker is sent)**:
   1. the UI MUST treat "whispering" as "the microphone is muted" for `talking` (the same branch as `isMicMuted`),
      call `SetVADState(false, 0)` once at the press, and not call it with `true` until the release;
   2. **the core MUST force** the flooded `vad_state` and the `OnActiveSpeaker` callback of this node to
      "not speaking, level 0" while a whisper is active on the node, whatever the UI says (defence against a UI
      fault; the core knows the whisper state);
-  3. the room track is disabled (`track.enabled = false`) and **no unit of the room stream** is published; the
-     node sends no other room signal that depends on speech (speaking ring, level, "talking" markers). The
+  3. **the core, not only the UI, keeps the room's sound out.** The only path of the microphone into the room is
+     `onBridgeRTP(role = mic)` → `PublishAudio` → `BroadcastLocalAudio` (`manager_media.go`,
+     `media/dispatcher.go`). While a whisper is active on the node the core **rewrites every RTP packet of the
+     mic role before it is published**: the Opus payload is replaced by the 3-byte Opus **silence frame**
+     (`F8 FF FE`) and the RTP header, the sequence and the timestamp are kept. The room therefore hears exactly
+     what it hears from an ordinary mute (a browser keeps sending silent frames at about 50 per second when a
+     track is disabled; "no unit is published" would be wrong and is not required), the receivers' jitter buffers
+     see no gap, and **a UI that left the room track enabled, a press race, or a microphone switch
+     (`setMicDevice` → `replaceTrack`) cannot let speech into the room**. The whisper state is set in the core
+     **before** the press call returns, and cleared only after the end marker has been sent. If a test shows
+     clicks at the receivers with the silence frame, the choice is the code's but the property (no speech payload
+     leaves) is not negotiable. The UI also disables the room track and treats whispering as muted, but nothing
+     depends on that;
+  4. the node sends no other room signal that depends on speech (speaking ring, level, "talking" markers). The
      whisperer's own screen shows "whispering to X", not "speaking";
-  4. the whisper audio is taken from a **separate branch of the same microphone** (not from the room track), is
-     encoded by its own Opus encoder at a bitrate that gives at most 100 bytes per 20 ms frame (about 24-32
-     kbit/s), and goes **only** to the datagram of §5. The browser's RTP of the room (`PublishAudio`) is not used
-     for it. (How the UI gets frames to the encoder, WebCodecs `AudioEncoder` or the core, is the code's choice; the
-     constraints are these four.)
-- **When it ends** (any of: release; the 60 s limit; the whisperer mutes or deafens itself; the target leaves, is
+  5. the whisper audio takes its own path (§7.3), never `PublishAudio`.
+- **When it ends** (any of: release; the 60 s limit; the whisperer mutes or deafens itself or **changes its
+  microphone** (the whisper branch is torn down and a new press is needed); the target leaves, is
   removed or its seat is not in the newest manifest, checked **once per second**; the room switch goes off; the
   call ends) the public microphone returns **at once**, locally, with no message: `track.enabled` back to what the
   user had, `vad_state` follows the real level again.
@@ -237,22 +288,26 @@ The marker comes **only from the target's own node**; the room's other members g
 
 **What must not carry it onward** (verified in `call.service.js`: `openMic` `echoCancellation: true`;
 `shareViaWebview` `restrictOwnAudio` / `systemAudio: 'include'` and `guardScreenAudio`, which ends as
-`'own-audio-excluded'`, `'echo-cancel'` or `'none'`):
+`'own-audio-excluded'`, `'echo-cancel'` or `'none'`; `getDisplayMedia` is called nowhere else):
 
-- **Played through the page's normal output** (the same audio graph as the room's voices; a native player or a
-  second output is not allowed): that is what the platform's echo canceller and the screen capture's
-  `restrictOwnAudio` use as "what this app plays". Then (a) the target's **room microphone** is protected by the
-  same echo cancelling that protects the room's voices from it, and (b) **the sound of a shared screen** leaves out
-  what the app plays when `restrictOwnAudio` held (`'own-audio-excluded'`) or is cancelled by reference
-  (`'echo-cancel'`), exactly as for the room's voices.
-- If the target **shares a screen with system sound and `guardScreenAudio` returned `'none'`**, whisper would go to
-  every viewer: the target's node **does not accept offers** while that holds (silent drop, §8 step 2) and **ends**
-  a whisper that is playing when it begins. The same when the microphone is opened with echo cancelling off.
+- **Played through the page's normal output**, as a remote track of the local bridge in the same audio graph as
+  the room's voices (§7.3; a native player or a second output is not allowed): that is what the platform's echo
+  canceller uses as the reference, and what `restrictOwnAudio` leaves out of a captured system sound. Then the
+  target's **room microphone** is protected by the same echo cancelling that protects the room's voices from it.
+- **A shared screen with system sound: only `'own-audio-excluded'` is enough.** `'echo-cancel'` is a weakening
+  (an echo canceller leaves a remainder, and the code itself notes "at some cost"); a remainder of a whisper would
+  reach every viewer. So while the target shares a screen **with sound**, its node accepts whisper **only** when
+  `guardScreenAudio` returned `'own-audio-excluded'`; on `'echo-cancel'` and `'none'` it **does not accept** offers
+  (silent drop, §8 step 2) and **ends** a whisper that is playing when sharing starts. The target's screen says
+  "whisper is unavailable while you share the sound of the screen"; the whisperer learns nothing (§11). A target
+  that shares a screen **without** sound, or none, is not affected. The same refusal applies when the microphone
+  is opened with echo cancelling off.
 - **Not a stream, not recorded.** The whisper never enters `PublishAudio`, the dispatcher, a REWIND ring, a clip, a
-  recorder or a log. It is not put in the audio slots (`audioSlots`) of the room's voices either, so the room's
-  speaking ring and levels of the target are not moved by it. A whisper played by an earpiece-free speaker can still
-  be picked up by the target's room microphone **below** what the echo canceller removes: the screen advises
-  headphones (T-17).
+  recorder or a log. It is not put in the audio slots (`audioSlots`) of the room's voices, so the room's speaking
+  ring and levels of the target are not moved by it. A whisper played on open speakers can still be picked up by
+  the target's room microphone **below** what the echo canceller removes: the screen advises headphones (T-17).
+  The real behaviour of the platform echo canceller on the webview's audio graph is **not proved by this text**;
+  it is a gate of acceptance of the implementation (R19, R20).
 
 **When the state changes** (the whisper ends at once; the whisperer drops any pending offer):
 
@@ -265,6 +320,38 @@ The marker comes **only from the target's own node**; the room's other members g
 | a member moves to another bridge slot or tree position | none: the path is the pair session |
 | the target's seat is not in the newest manifest the whisperer knows | the whisperer checks once per second and ends the whisper |
 
+### 7.3 The codec and the channel between the page and the core
+
+Checked in the code: the core has **no Opus codec** (the core builds with `CGO_ENABLED=0`; `go.mod` carries no
+Opus), and the page does not use WebCodecs anywhere. The page's room audio is a local `RTCPeerConnection` to the
+core's media bridge (`internal/services/call/bridge`, pion): the page's own WebRTC stack encodes and decodes Opus,
+and the core handles **RTP packets that carry Opus** (`onBridgeRTP`). The whisper uses **that same machinery**;
+it needs no new codec, no WebCodecs and no `RTCDataChannel`:
+
+- **A new bridge role `whisper`**, beside `mic`, `screenaudio` and the voice slots: **one sending transceiver**
+  (the whisper branch: a clone of the microphone track with the same `echoCancellation`, `noiseSuppression`,
+  `autoGainControl` as `openMic`, so the room from the whisperer's speakers does not enter the whisper) and **one
+  receiving slot** for incoming whispers. Both are negotiated in the existing SDP exchange (the page already
+  edits the SDP, `opusStereo`).
+- **The Opus parameters are set in the SDP:** 20 ms frames (`minptime=20;maxptime=20`), **constant bitrate**
+  (`cbr=1`), mono, a cap of about 24 kbit/s (`maxaveragebitrate=24000`), **no DTX** (`usedtx=0`) and no in-band FEC
+  that lengthens a frame: so every packet is about 60 bytes and none is larger than the 120 bytes of §5. The core
+  **drops** an RTP payload longer than 120 bytes and never lengthens `len`.
+- **Core to core:** the core takes the RTP of the whisper role, strips the header, puts the Opus payload into one
+  unit (§5) and sends it. The browser's audio engine drives the cadence, so a hidden or minimised window (whose
+  timers are slowed) does not slow the 20 ms rhythm of a whisper (R36); it is **not** a page timer. When no whisper
+  is active, RTP of the whisper role is dropped at once, and the transceiver stays idle.
+- **Core to page:** for an accepted whisper the core builds an RTP packet per opened unit (payload = the `len`
+  bytes of Opus, a timestamp that advances by 960 per unit from `seq`, a fresh SSRC per `wid`) and writes it to the
+  receiving slot, which the page plays in **the same audio graph and context as the voices of the room** (§7.2),
+  so the echo canceller and `restrictOwnAudio` see it as the app's own sound.
+- **`K` lives only in the core.** The page sees only Opus audio of the whisper role and never a key, an offer or a
+  unit; no secret passes into JS. Encryption, the limits and the decisions of §8 are the core's.
+- **Platforms.** Because this is plain WebRTC with the same Opus, it works wherever the room's voice works (every
+  webview of the desktop app); it does not depend on WebCodecs (Chromium only).
+- **`wv`** (§4) is announced only after the bridge negotiated the whisper role and the core can send and receive
+  `CALL_WHISPER` under §5.1 (R32).
+
 ## 8. Limits, and the receiver is the judge
 
 Counted by the **target**, from its own injected clock (AD13); the timers of its own that are periodic carry the
@@ -274,14 +361,20 @@ order is **cheapest first, crypto last**:
 
 1. **Per session peer, before anything else:** at most **120 `CALL_WHISPER` datagrams per second** (the 50 per second
    of a whisper, offers and some slack), in a token bucket of the receiver's own; the excess is dropped without
-   being read. A second bucket for **offers only: 1 per 5 s, burst 3** (the three repeats of one offer). A datagram
-   that is not exactly **150 bytes**, or has an unknown `kind`, is dropped.
+   being read; a datagram that is not exactly **150 bytes**, or has an unknown `kind`, is dropped. (The path-kind
+   check of §5.1 comes even before this.) The **offer bucket** is applied in step 3, not here.
 2. **Cheap state, no crypto:** the node is in a call; the session peer's account is a member of the group,
    **announced in the call**, not blocked, with the right to speak in the room and **not muted by a moderator**;
    the call's switch `whisper` is on and the node has **heard the room's state** (§10); the node's own state allows
-   a whisper (**no shared screen sound at `'none'`**, §7.2); this node announces `wv` (§4), so it is a node that takes whisper at all.
-3. **Known `wid`:** an offer whose `(session peer, wid)` is already **active** is dropped here, before any DH (the
-   repeats of §5). An offer whose `(session peer, wid)` is in the **seen** set is dropped.
+   a whisper (**no shared screen sound unless `'own-audio-excluded'`**, §7.2); this node announces `wv` (§4), so it
+   is a node that takes whisper at all.
+3. **Known `wid`, then the offer bucket.** `wid` is read from the datagram **without any crypto**. An offer whose
+   `(session peer, wid)` is already **active** is dropped here, before any DH and **without spending a token** (the
+   repeats of §5). An offer whose `(session peer, wid)` is in the **seen** set is dropped the same way. Only an
+   offer with an **unknown** `wid` takes a token from the **offer bucket of the session peer: capacity 3, refilled
+   at 3 per 5 s (0.6 per second)**. So the three copies of a first offer fit, a press 5 s later finds its tokens
+   again even if the first copy of every press is lost (a press then spends at most two), and the sustained rate
+   of DH for unknown `wid`s stays at about 0.6 per second per peer (R35).
 4. For an offer: `t` within **±30 s** of the corrected clock; `ep` is the epoch this node knows or the one before.
 5. **Limits of the whisper:** at most **1 whisper start per 5 s per whisperer per room**, and at most **180 s of
    whisper time per whisperer per room in any 10 minutes** (counted on the target's clock from played time); at most
@@ -328,7 +421,7 @@ target's trust in the marker.
 | T-6 | **Resource exhaustion** by a modified whisperer | offers ×1000/s, units ×10 | per-peer buckets **before** any crypto (§8 steps 1–3); seen entries only after the seal opens; bounded counters (8 active, 256 seen, 90 s); the excess is dropped, memory flat | R10, R17 |
 | T-7 | **Seen-set jamming** ("whisper jammer") | a member floods offers with random `wid` to fill the 256 places and block honest whispers for five minutes | **closed**: entries need an opened seal, are keyed `(session peer, wid)`, and live 90 s; the offer bucket gives a peer at most one new entry per 5 s. A peer can fill only its own keys | R17 |
 | T-8 | **Pair key or nonce reuse** | a client reuses `K` | `k_unit` includes `wid`; the receiver refuses a repeated `wid`; `K` comes from `crypto/rand` per press; the test checks two presses give two keys | R8 |
-| T-9 | **Metadata** | an observer of the session's carrier, of the network, of the room | **Content:** none. **Network:** the session between the two devices is visible as any session is (the pair and its time, as for any e2e session); inside, **every datagram is 150 bytes, every 20 ms**, offers and silence alike, so loudness and pauses are hidden; only the **start, end and length** (a stream of 50 per second for up to 60 s) show. chat/2 is **not** used for control, so its relays and mailboxes learn nothing. **Room:** the whisperer's public stream goes quiet (T-12); `vad_state` is held at "not speaking" (§7.1), so the room sees a person who stopped, not a person who talks to someone | R12, R18 |
+| T-9 | **Metadata** | an observer of the session's carrier, of the network, of the room | **Content:** none. **Network:** the session between the two devices is visible as any session is (the pair and its time, as for any e2e session); inside, **every datagram is 150 bytes, every 20 ms**, offers and silence alike, so loudness and pauses are hidden; only the **start, end and length** (a stream of 50 per second for up to 60 s) show. chat/2 is **not** used for control, so its relays and mailboxes learn nothing. **Room:** the whisperer's public stream goes quiet (T-12); `vad_state` is held at "not speaking" (§7.1), so the room sees a person who stopped, not a person who talks to someone. **Correlation:** an observer who sees both the whisperer's room traffic and its traffic to the target (the whisperer's ISP, or a relay that carries both) sees the room stream go quiet at the very moment a 50-per-second stream to the target starts, and so can name the target without reading anything; this is not removed here (§9 residual risk). **A new session** between two members that are not tree neighbours is a new connection visible to the network and, on a direct path, shows each its address: allowed only where §5.1 says (not in `relay`, proxy or anonymous mode) | R12, R18, R30, R31 |
 | T-10 | **Marker abuse** | make the target show "whispers" for a non-whisper, or hide it | the marker comes only from the target's own node after an accepted offer; nothing on the wire is a `callwhisper`; a datagram with no accepted offer plays nothing | R13 |
 | T-11 | **Harassment** by whisper | repeated whispers to one member | §8 step 5 limits; the target's block (§6); the room switch (§10). **Evidence:** a whisper is kept nowhere and cannot be shown to a moderator, so a complaint has no recording; recorded as a residual risk for MSG-MOD (no audio capture is proposed) | R10 |
 | T-12 | Modified **whisperer keeps the room stream open** or sends the same to the room | the silence of the microphone is the sender's behaviour | harms only the whisperer; the receiver cannot enforce what a sender transmits. The UI says "the room mic is paused", never "the room cannot hear you" | — |
@@ -336,13 +429,18 @@ target's trust in the marker.
 | T-14 | **Wrong call or room** | an offer read against another call | `call_id` is in the HKDF info; a node in another call, or none, drops at step 2 | R15 |
 | T-15 | **Later key theft** | steals an identity key or the node after the call | no static DH; `eph` destroyed after sealing; `wk` private, `K` and `k_unit` wiped when the whisper ends, on timeout and when the call is left (R16, extended). **Residue:** the target's device that plays a whisper can record it; out of scope | R16 |
 | T-16 | **Logs and screen** | `K`, `wid`, node IDs, text in logs or in a history | `K`, `k_unit`, `eph`, `wk` private are wiped after use; the logs name the datagram kind and a short call tag only (call-events.md §7); the screen event holds no key | R16 |
-| T-17 | The **target's speakers** | the whisper is played aloud and the target's room microphone picks it up; or a screen share with system sound carries it | played through the page's output the echo canceller and `restrictOwnAudio` apply as for any voice (§7.2); at `guardScreenAudio` = `'none'` the whisper is not accepted. **Residue:** on open speakers a whisper can still bleed into the room microphone below what cancelling removes; the screen advises headphones (a measured manual test, R19) | R19, R20 |
+| T-17 | The **target's speakers** | the whisper is played aloud and the target's room microphone picks it up; or a screen share with system sound carries it | played through the page's output the echo canceller and `restrictOwnAudio` apply as for any voice (§7.2); while a screen is shared with sound, a whisper is accepted only at `guardScreenAudio` = `'own-audio-excluded'` (`'echo-cancel'` leaves a remainder, so it is refused as `'none'` is). **Residue:** on open speakers a whisper can still bleed into the room microphone below what cancelling removes; the screen advises headphones (a measured manual test, R19) | R19, R20 |
 | T-18 | **VAD and indicator leaks** | `vad_state`, the speaking ring, the level carry the whisper's time and length to the room | §7.1: the UI treats whispering as muted, the core forces the flooded signal to "not speaking" | R18 |
 | T-19 | **Late entry** | after a moderator switched whisper off, a restarted target accepts whispers until it hears the setting (call-events.md §5.1, up to about 45 s) | §10: a node accepts whisper only after it has heard the room's state or has been in the call for 50 s | R21 |
 | T-20 | **Hidden channel in the padding** | a modified sender hides bits in `len` or the zero padding | `len` > 120 (except the end marker) or non-zero padding drops the unit (§5); the decoder gets exactly `len` bytes | R22 |
+| T-21 | **Route and anonymity bypass** | a whisper opens a direct session to a member that the call route or the anonymous mode would never reach, or goes on a path kind the route forbids | §5.1: send through `route.Send`, receive through the path-kind check of `Deliver`; no new session in `relay`, proxy or anonymous mode; no fallback to another path kind; fail closed (no whisper, room mic untouched) | R30, R31 |
+| T-22 | **UI fault lets speech into the room** | the room track left enabled, a press race, `setMicDevice` → `replaceTrack`, a toggle during the whisper | §7.1 item 3: the core rewrites every mic RTP payload to the silence frame while a whisper is active; the property does not depend on the UI | R33, R34 |
+| T-23 | **Reflection, cross-session and cross-call use** | a unit sent back to the whisperer; a unit with the `wid` of another session; an offer sealed to the previous call's `wk` | both device IDs are in `info` in a fixed order (whisperer, target), so a reflected copy derives another key and fails; `(session peer, wid)` keys the state; `wk` is per call | R38, R39, R40 |
 
 **Residual risk.** (1) The start, end and length of a whisper, and the pair of the session, are visible to whoever
-sees the session's carrier, as for any session; the room sees a member go quiet for up to 60 s. (2) T-12. (3) The
+sees the session's carrier, as for any session; the room sees a member go quiet for up to 60 s, and an observer of
+both the room traffic and the traffic to the target can **correlate** the two (the room stream quiets when the
+50-per-second stream starts) and name the target. (2) T-12. (3) The
 target is the judge of its own limits, so a modified target can accept more; that harms only itself. (4) A whisper
 is not unrecordable by the target, nor by a microphone near its speakers (T-17). (5) Complaints have no evidence
 (T-11): MSG-MOD's decision.
@@ -374,12 +472,13 @@ a bridge (an earlier draft allowed it; it is dropped, §12 Q1).
 |---|---|---|
 | Q1 | The datagram type of §5 needs a number | `CALL_WHISPER` = `0x14` in `registries.md` §2 (row: `kind ‖ body`, 150 bytes, services.md §9.4 → this document) |
 | Q2 | The 0.3.x product runs the v1 call layer on the v2 runtime (`v2CallBackend`); a pair session between two members may not exist | the whisperer opens it (§5, 3 s); no whisper without it; v1-only builds do not announce `wv` |
-| Q3 | `wv`, `wk` as members of the announcement, and the `whisper` switch | add to call-events.md §1 and §5 when the code lands; rows in §4 |
+| Q3 | `wv`, `wk` as members of the announcement, and the `whisper` switch | **done in this revision** in call-events.md §1, §5 and §6 (marked as part of MSG-VWHISPER-1), so the two documents do not diverge before the code; the rows of §4 remain the definition |
 | Q4 | "Slightly closer" is a local effect | confirmed local: no wire field |
-| Q5 | Encoding on the desktop: the room's audio is a browser RTP track; a second Opus encoder is needed for the whisper (WebCodecs or the core) | the code's choice; the constraints of §7.1 (separate branch, ≤ 100 bytes, no `PublishAudio`) are fixed here |
+| Q5 | Encoding on the desktop: the core has no Opus (`CGO_ENABLED=0`) | **decided in §7.3**: the page's own WebRTC Opus through a new bridge role `whisper` (RTP in and out of the core), `K` only in the core; no WebCodecs, no data channel |
+| Q6 | Silence frame of §7.1 item 3 (`F8 FF FE`) in place of dropping the mic RTP | confirm with the receivers' jitter buffer; if clicks, a different valid silent frame, the no-speech property fixed |
 
 ## 13. The tests this document needs
 
-R1–R22, in `reports/MSG-VWHISPER-1-spec.md`: one per row of §9, red first, plus the vectors of §3 and §5
+R1–R40, in `reports/MSG-VWHISPER-1-spec.md`: one per row of §9, red first, plus the vectors of §3 and §5
 (`vectors/vwhisper.json`: seal, `k_unit`, an offer, a unit, the end marker; to be checked against a second
 implementation as for noise3).
