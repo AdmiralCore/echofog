@@ -13,9 +13,6 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// opusSilence is the Opus frame the core puts in place of speech while a whisper is going on.
-var opusSilence = []byte{0xF8, 0xFF, 0xFE}
-
 func rtpPacket(seq uint16, ts uint32, payload []byte) []byte {
 	p := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 111, SequenceNumber: seq, Timestamp: ts, SSRC: 0x1234}, Payload: payload}
 	raw, err := p.Marshal()
