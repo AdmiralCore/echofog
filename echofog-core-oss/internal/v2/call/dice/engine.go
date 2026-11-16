@@ -663,7 +663,12 @@ func (e *Engine) advance(r *roll, now time.Time) {
 		r.ended = now
 		e.voids++
 		e.voidAt = now
-		e.out(Output{Phase: "void", Opener: r.k.O, Roll: r.k.I, Sides: r.n, Parts: partIDs(r), Reason: "noreveal", AtFault: missing, Reroll: r.reroll})
+		if e.cfg.Host.ImpairedSince(r.opened) {
+			// the node was itself in trouble in this roll (section 7.7): it cannot say whose fault it was, and it names nobody
+			e.out(Output{Phase: "uncheckable", Opener: r.k.O, Roll: r.k.I, Sides: r.n, Parts: partIDs(r)})
+		} else {
+			e.out(Output{Phase: "void", Opener: r.k.O, Roll: r.k.I, Sides: r.n, Parts: partIDs(r), Reason: "noreveal", AtFault: missing, Reroll: r.reroll})
+		}
 		e.afterEnd(r, now) // a late tick: the grace may be over already
 	}
 }

@@ -97,7 +97,7 @@ type Config struct {
 	Clock Clock
 	// MemberFresh says whether, by this node's own copy of the group log, a member joined the group less than 10
 	// minutes ago, in a group that was older than that when it joined (dice.md section 7.6); nil: nobody is fresh.
-	MemberFresh func(group string, node [32]byte) bool
+	MemberFresh func(group string, node [32]byte) bool // nil: the node's own record (diceguard.go)
 	// Impaired says whether this node was itself in trouble since t: another network, asleep, short of sessions
 	// (dice.md section 7.7); nil: never.
 	Impaired func(since time.Time) bool
@@ -185,6 +185,7 @@ type App struct {
 	hmu       sync.Mutex // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
 	fx        fileState
+	dg        diceGuard // what the dice ask of the node: who is fresh, and whether the node was in trouble
 	gev       groupEvents
 	vpn       vpnState
 	exit      exitState
@@ -242,6 +243,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.running.Store(true)
+	a.startTroubleWatch()
 	return nil
 }
 
@@ -253,6 +255,7 @@ func (a *App) Stop(ctx context.Context) error {
 		return nil
 	}
 	a.running.Store(false)
+	a.stopTroubleWatch()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

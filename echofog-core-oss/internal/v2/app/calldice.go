@@ -74,8 +74,10 @@ func (h *diceHost) InCall(id dice.ID) bool {
 }
 
 func (h *diceHost) Fresh(id dice.ID) bool {
-	f := h.a.cfg.MemberFresh
-	return f != nil && f(h.dr.group, id)
+	if f := h.a.cfg.MemberFresh; f != nil {
+		return f(h.dr.group, id)
+	}
+	return h.a.memberFresh(h.dr.group, id)
 }
 
 func (h *diceHost) CallSize() int {
@@ -86,8 +88,10 @@ func (h *diceHost) CallSize() int {
 }
 
 func (h *diceHost) ImpairedSince(t time.Time) bool {
-	f := h.a.cfg.Impaired
-	return f != nil && f(t)
+	if f := h.a.cfg.Impaired; f != nil {
+		return f(t)
+	}
+	return h.a.dg.impairedSince(t)
 }
 
 func (h *diceHost) Send(ev dice.Event) { h.dr.out = append(h.dr.out, ev) }
@@ -240,6 +244,10 @@ func (b *callBook) diceClear(key string) {
 func (a *App) receiveDice(p callPayload, w *callWire, key, fromHex string, g *gcall, now time.Time) ([]GroupEvent, []func()) {
 	from, ok := diceID(fromHex)
 	if !ok || p.Dice == nil {
+		return nil, nil
+	}
+	// one open of a sender in ten seconds, whatever frees its slot (dice.md section 6.2): the receiver counts, not the sender
+	if p.Dice.Ph == dice.PhaseOpen && !a.gc.rate().admit(key+" diceopenrx "+fromHex, 1, 10*time.Second, now) {
 		return nil, nil
 	}
 	dr := a.diceEngine(key, w.G, w.R, g)
