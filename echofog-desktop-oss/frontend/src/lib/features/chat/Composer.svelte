@@ -8,6 +8,7 @@
   import Doodle from './Doodle.svelte';
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
+  import { reduced, wow, DUR } from '../../motion.js';
 
   /** Where a message or a comment is written: the text, the answer or edit under way, a file. */
   export let text = '';
@@ -65,11 +66,35 @@
     input?.focus();
   }
 
-  // the field grows with its text up to a few lines
+  // the field grows with its text up to a few lines (about six); the height moves from the old one to the new
+  // one, unless motion is off
   export function grow() {
     if (!input) return;
+    const prev = input.offsetHeight;
+    input.style.transition = 'none';
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+    const next = Math.min(input.scrollHeight, 160);
+    if ($reduced || !prev || prev === next) {
+      input.style.height = next + 'px';
+      input.style.transition = '';
+      return;
+    }
+    input.style.height = prev + 'px';
+    void input.offsetHeight; // the old height is applied before the new one is set
+    input.style.transition = '';
+    input.style.height = next + 'px';
+  }
+
+  // sending: the text gives a little and the button kicks (short, and only where the "wow" is allowed)
+  let squeeze = false;
+  let kick = false;
+  let sendTimer = 0;
+  function sent() {
+    if ($reduced) return;
+    squeeze = true;
+    kick = $wow;
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => { squeeze = false; kick = false; }, DUR('--dur-fast'));
   }
   $: text, tick().then(grow);
 
@@ -86,6 +111,7 @@
     }
     // a quick input wins over the menu: the person typed it just now
     const next = outgoing(text, tone);
+    sent();
     dispatch('submit', { text: next.text, metadata: next.tone ? toneMetadata(next.tone) : '' });
     // the tone stays until the chat says the message is sent: a failed send keeps it for another try
   }
@@ -126,7 +152,7 @@
     {#if files && !editing}
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
     {/if}
-    <textarea bind:this={input} rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={grow} />
+    <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={grow} />
     {#if !editing}
       <Menu items={toneItems} align="end" label={$t('chats.tone')} on:select={(e) => (tone = e.detail)}>
         <button slot="trigger" let:toggle let:open type="button" class="attach tone" class:on={!!tone || open}
@@ -136,7 +162,7 @@
         </button>
       </Menu>
     {/if}
-    <button class="send" class:ready={text.trim()} type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
+    <button class="send" class:ready={text.trim()} class:kick type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
   </div>
 </form>
 

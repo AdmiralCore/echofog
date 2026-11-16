@@ -48,7 +48,6 @@
     position: relative; max-width: min(76%, 640px); min-width: 0; align-self: flex-start;
     background: var(--bubble-in); border: 1px solid var(--border); color: var(--text);
     border-radius: var(--r-bubble) var(--r-bubble) var(--r-bubble) var(--r-bubble); padding: 6px 12px 6px; font-size: var(--fs-chat); line-height: var(--lh-chat);
-    animation: chat-msg-in var(--dur-slow) var(--ease);
   }
 .chat-screen .mrow:not(.first) .msg { border-top-left-radius: 6px; }
 .chat-screen .mrow:not(.last) .msg { border-bottom-left-radius: 6px; }
@@ -62,11 +61,9 @@
 .chat-screen .msg.failed { background: var(--danger-soft); border-color: var(--danger); color: var(--text); }
 .chat-screen .msg.hit { box-shadow: 0 0 0 2px var(--accent-ring); }
 .chat-screen .msg.current { box-shadow: 0 0 0 2px var(--accent); }
-.chat-screen .msg.flash { animation: chat-flash 1.6s ease-out; }
-@keyframes chat-flash { 0%, 45% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
 /* the entrance only moves the bubble: an animation that cannot run (a hidden or throttled window) must never leave a message at opacity 0 */
 @keyframes chat-msg-in { from { transform: translateY(4px); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .chat-screen .msg, .chat-screen .empty { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-screen .empty { animation: none; } }
 .chat-screen .msg .more {
     position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: var(--r-sm); border: none;
     display: grid; place-items: center; opacity: 0; background: var(--surface-3); color: var(--muted); box-shadow: var(--shadow-sm);
@@ -352,3 +349,61 @@
 .chat-screen.stage.sheet .main { position: absolute; z-index: 25; top: 0; right: 0; bottom: 0; width: min(var(--room-chat-w), 100%); box-shadow: var(--shadow-lg); }
 
 .chat-screen.stage .main .upg { flex-wrap: wrap; white-space: normal; text-align: left; }
+
+/* motion-1a */
+/* the life of a message (MOTION-1a): only transform and opacity; the time and the curve come from the tokens of app.css.
+   will-change is on only while the entrance runs: the bubble drops the class when it ends. */
+.chat-screen .msg.enter-in { animation: msg-in var(--dur) var(--ease-out) var(--enter-delay, 0s) both; will-change: transform, opacity; }
+.chat-screen .msg.enter-fade { animation: msg-fade var(--dur) var(--ease-out) both; will-change: opacity; }
+.chat-screen .mrow.mine .msg.enter-send { transform-origin: 100% 100%; animation: msg-send var(--dur-hero) var(--spring) both; will-change: transform, opacity; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes msg-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes msg-send { from { opacity: 0; transform: translateY(22px) scale(0.96); } to { opacity: 1; transform: none; } }
+
+/* a quoted message found again: two soft pulses of its outline over three times the hero time */
+.chat-screen .msg.flash::after {
+  content: ''; position: absolute; inset: -3px; border: 3px solid var(--accent); border-radius: inherit; pointer-events: none;
+  animation: msg-flash calc(var(--dur-hero) * 3) ease-out both;
+}
+@keyframes msg-flash { 0% { opacity: 0.9; } 25% { opacity: 0.1; } 50% { opacity: 0.9; } 100% { opacity: 0; } }
+
+/* a message turning into "deleted": the bubble settles into its new size */
+.chat-screen .msg.collapsing { animation: msg-collapse var(--dur-fast) var(--ease-out); will-change: transform, opacity; }
+@keyframes msg-collapse { from { opacity: 0.45; transform: scale(0.95); } to { opacity: 1; transform: none; } }
+
+/* delivery: the new mark fades in and pops once; a failure shakes twice, three pixels each way */
+.chat-screen .st.swap { animation: st-swap var(--dur-fast) var(--ease-out); }
+@keyframes st-swap { 0% { opacity: 0.2; transform: scale(1); } 55% { opacity: 1; transform: scale(1.15); } 100% { opacity: 1; transform: scale(1); } }
+.chat-screen .st.shake { animation: st-shake var(--dur-slow) var(--ease-inout); }
+@keyframes st-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+
+/* reactions: the count turns like a page, an own reaction flashes once behind the chip */
+.chat-screen .rx { position: relative; }
+.chat-screen .rx .cnt { display: inline-block; }
+.chat-screen .rx .cnt.flip { animation: rx-flip var(--dur-fast) var(--ease-out); }
+@keyframes rx-flip { from { opacity: 0; transform: translateY(60%); } to { opacity: 1; transform: none; } }
+.chat-screen .rx.flash::after {
+  content: ''; position: absolute; inset: -2px; border-radius: inherit; background: var(--accent); pointer-events: none;
+  animation: rx-flash var(--dur-slow) var(--ease-out) both;
+}
+@keyframes rx-flash { from { opacity: 0.45; transform: scale(1); } to { opacity: 0; transform: scale(1.35); } }
+
+/* the button "down" with the number of new messages */
+.chat-screen .down {
+  position: sticky; bottom: 10px; align-self: flex-end; margin-right: 12px; margin-top: -34px; z-index: 2; flex: none;
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--r-pill); border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); box-shadow: var(--shadow-sm); cursor: pointer;
+}
+.chat-screen .down .num { display: inline-block; font-variant-numeric: tabular-nums; color: var(--accent-fg); font-weight: var(--fw-semibold); }
+.chat-screen .down .num.flip { animation: rx-flip var(--dur-fast) var(--ease-out); }
+
+/* the composer: the frame glows when the field is in use, the text gives a little as it is sent, the button kicks */
+.chat-screen .field { transition: border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+.chat-screen .field textarea { transition: height var(--dur-fast) var(--ease-out); }
+.chat-screen .field textarea.squeeze { animation: text-squeeze var(--dur-instant) var(--ease-in) both; }
+@keyframes text-squeeze { to { opacity: 0.5; transform: scale(0.97); } }
+.chat-screen .send.kick { animation: send-kick var(--dur-fast) var(--spring); }
+.chat-screen .send.kick svg { animation: send-turn var(--dur-fast) var(--ease-out); }
+@keyframes send-kick { from { transform: scale(0.9); } to { transform: none; } }
+@keyframes send-turn { 40% { transform: rotate(-12deg); } to { transform: none; } }
+/* end motion-1a */

@@ -6,6 +6,8 @@
   import { t, lang, intlLocale } from '../../i18n/index.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import { feedPref, feedMode } from '../../stores/feed.js';
+  import Icon from '../../components/ui/Icon.svelte';
+  import { reduced, pop, enterPlan, deletedNow, planFlip, unseenBelow, cssToken, DUR } from '../../motion.js';
   import MessageBubble from './MessageBubble.svelte';
   import { sameGroup, dayKey } from './context.js';
 
@@ -29,9 +31,75 @@
     newestId = '';
     lastRead = '';
     atBottom = true;
+    known = null;
+    openedAt = Date.now();
+    seenDeleted = new Map();
+    unseen = 0;
+    plan = new Map();
+  }
+
+  // ---- motion (MOTION-1a) ---------------------------------------------------------------------------
+  // Only a message that appeared just now, and only a few at a time, moves: the first page of a chat, an older
+  // page, a batch after a reconnect and a window nobody looks at are drawn at once (motion.js: enterPlan).
+  let known = null; // the ids the feed showed; null until the chat has shown its first page
+  let openedAt = Date.now();
+  let plan = new Map(); // id -> { kind, delay } for the messages that move as they come in
+  let seenDeleted = new Map(); // id -> deleted, to find a message that has just been deleted
+  let collapsing = new Set();
+  let unseen = 0; // new messages of others while the end is out of view
+  let away = false; // the end is far: the button "down" shows
+  let flipBefore = null; // where the rows were before a deletion
+
+  function rectsNow() {
+    const map = new Map();
+    if (!scroller) return map;
+    for (const el of scroller.querySelectorAll('[data-mid]')) {
+      const r = el.getBoundingClientRect();
+      map.set(el.getAttribute('data-mid'), { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    }
+    return map;
+  }
+
+  function track(list) {
+    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    // the first page may arrive a moment after the chat opens: that is history, not news
+    let k = known;
+    if (k && k.size === 0 && list.length && Date.now() - openedAt < 1200) k = null;
+    const added = k ? list.filter((m) => !k.has(m.id)) : [];
+    plan = enterPlan({ known: k, msgs: list, prepending: !!prepending, visible });
+    unseen = unseenBelow({ atBottom, added: prepending ? [] : added, current: unseen });
+    known = new Set(list.map((m) => m.id));
+    const gone = deletedNow(seenDeleted, list);
+    seenDeleted = new Map(list.map((m) => [m.id, !!m.deleted]));
+    if (gone.length && visible && !$reduced) {
+      flipBefore = rectsNow(); // the layout is still the old one: the neighbours slide from here
+      collapsing = new Set(gone);
+      setTimeout(() => { collapsing = new Set(); }, DUR('--dur-fast'));
+    }
+  }
+  $: track($messages);
+
+  function slideNeighbours() {
+    if (!flipBefore || !scroller) return;
+    const before = flipBefore;
+    flipBefore = null;
+    const after = rectsNow();
+    const ease = cssToken('--ease-inout', 'ease-in-out');
+    const duration = DUR('--dur');
+    for (const { id, dx, dy } of planFlip(before, after, scroller.getBoundingClientRect())) {
+      const el = scroller.querySelector(`[data-mid="${CSS.escape(id)}"]`);
+      if (el && el.animate) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration, easing: ease });
+    }
+  }
+
+  function toEnd() {
+    if (!scroller) return;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: $reduced ? 'auto' : 'smooth' });
+    unseen = 0;
   }
 
   afterUpdate(() => {
+    slideNeighbours();
     if (pendingJump && $messages.some((m) => m.id === pendingJump)) {
       const id = pendingJump;
       pendingJump = '';
@@ -52,7 +120,7 @@
       const first = !newestId;
       newestId = id;
       if (first || atBottom || (last && last.mine)) {
-        scroller.scrollTo({ top: scroller.scrollHeight, behavior: first ? 'auto' : 'smooth' });
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: first || $reduced ? 'auto' : 'smooth' });
         atBottom = true;
         readSoon();
       }
@@ -62,7 +130,10 @@
   });
 
   function onScroll() {
-    atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    const rest = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    atBottom = rest < 80;
+    away = rest > 240;
+    if (atBottom) unseen = 0;
     if (scroller.scrollTop < 160 && $hasOlder && !prepending) older();
     if (atBottom) readSoon();
   }
@@ -93,10 +164,11 @@
     await tick();
     const el = scroller?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: $reduced ? 'auto' : 'smooth' });
     if (flash) {
       flashId = id;
-      setTimeout(() => { if (flashId === id) flashId = ''; }, 1600);
+      // two soft pulses (chat.css: three times the hero time)
+      setTimeout(() => { if (flashId === id) flashId = ''; }, DUR('--dur-hero') * 3 + 60);
     }
   }
 
@@ -152,7 +224,8 @@
       <MessageBubble {m} {conv} {q}
         first={!sameGroup($messages[i - 1], m) || dayKey($messages[i - 1].ts) !== dayKey(m.ts)}
         last={!sameGroup(m, $messages[i + 1]) || dayKey($messages[i + 1].ts) !== dayKey(m.ts)}
-        hit={!!q && matches.includes(m.id)} current={m.id === currentMatch} flash={m.id === flashId} />
+        hit={!!q && matches.includes(m.id)} current={m.id === currentMatch} flash={m.id === flashId}
+        enter={plan.get(m.id) || null} collapsing={collapsing.has(m.id)} />
     {/if}
   {:else}
     <div class="empty">
@@ -160,4 +233,11 @@
       <p class="small muted">{$t('chats.sayHi', { name: conv.name })}</p>
     </div>
   {/each}
+  {#if away}
+    <button type="button" class="down" aria-label={unseen > 0 ? $t('chats.jumpDownN', { n: unseen }) : $t('chats.jumpDown')}
+      in:pop={{ spring: true }} out:pop on:click={toEnd}>
+      <Icon name="chevronDown" size={16} />
+      {#if unseen > 0}{#key unseen}<span class="num flip">{unseen > 99 ? '99+' : unseen}</span>{/key}{/if}
+    </button>
+  {/if}
 </div>

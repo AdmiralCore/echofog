@@ -470,6 +470,8 @@ export default {
     'chats.err.notDeleted': 'Could not delete the message',
     'chats.err.notReacted': 'Could not set the reaction',
     'chats.err.notPinned': 'Could not pin the message',
+    'chats.jumpDown': 'Scroll to the latest messages',
+    'chats.jumpDownN': { one: 'Scroll down: {n} new message', other: 'Scroll down: {n} new messages' },
     // the pixel wall of a space (docs/protocol/v2/pixelwall.md)
     'chats.wall.open': 'Pixel wall',
     'chats.wall.title': 'Pixel wall',
@@ -976,6 +978,8 @@ export default {
     'chats.err.notDeleted': 'Не удалось удалить сообщение',
     'chats.err.notReacted': 'Не удалось поставить реакцию',
     'chats.err.notPinned': 'Не удалось закрепить сообщение',
+    'chats.jumpDown': 'К последним сообщениям',
+    'chats.jumpDownN': { one: 'Вниз: {n} новое сообщение', few: 'Вниз: {n} новых сообщения', many: 'Вниз: {n} новых сообщений', other: 'Вниз: {n} новых сообщения' },
     // стена пикселей пространства (docs/protocol/v2/pixelwall.md)
     'chats.wall.open': 'Стена пикселей',
     'chats.wall.title': 'Стена пикселей',
