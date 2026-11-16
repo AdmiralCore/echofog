@@ -19,6 +19,7 @@ type trace struct {
 	at   []time.Time
 	clk  *fclock
 	fail error
+	hook func(p []byte)
 }
 
 func (tr *trace) SendWhisper(to [32]byte, p []byte) error {
@@ -29,6 +30,9 @@ func (tr *trace) SendWhisper(to [32]byte, p []byte) error {
 	}
 	tr.sent = append(tr.sent, append([]byte(nil), p...))
 	tr.at = append(tr.at, tr.clk.Now())
+	if tr.hook != nil {
+		defer tr.hook(append([]byte(nil), p...))
+	}
 	kind := "unit"
 	if p[0] == KindOffer {
 		kind = "offer"
@@ -137,7 +141,7 @@ func TestPressGatesThenOffersThreeTimes(t *testing.T) {
 	if g.tr.count("unit") == 0 {
 		t.Fatal("no unit was sent")
 	}
-	if g.tr.sent[g.tr.first("offer")][0] != KindOffer {
+	if g.tr.sent[0][0] != KindOffer {
 		t.Fatal("the first datagram is not an offer")
 	}
 	for _, p := range g.tr.sent {
@@ -263,6 +267,7 @@ func TestIdleAndOversizedFramesSendNothing(t *testing.T) {
 func TestServiceToReceiver(t *testing.T) {
 	g := newRig(t) // the target is g.self with g.key
 	tr := &trace{clk: g.clk}
+	tr.hook = func(p []byte) { g.rcv.Handle(dev(0xA1), p) }
 	svc := NewService(ServiceConfig{Net: tr, Link: linkFn(func(context.Context, [32]byte) error { return nil }), Gate: tr, CallID: func() string { return g.callID },
 		Self: dev(0xA1), Epoch: func() uint64 { return g.epoch }, Now: g.clk.Now, Seated: func([32]byte) bool { return true }})
 	if err := svc.Press(context.Background(), g.self, g.key.PublicKey().Bytes()); err != nil {
@@ -274,11 +279,6 @@ func TestServiceToReceiver(t *testing.T) {
 		svc.Tick()
 	}
 	svc.Release()
-	tr.mu.Lock()
-	for _, p := range tr.sent {
-		g.rcv.Handle(dev(0xA1), p)
-	}
-	tr.mu.Unlock()
 	if g.nStarts() != 1 || g.nFrames() < 90 || g.nEnds() != 1 {
 		t.Fatalf("starts=%d frames=%d ends=%d", g.nStarts(), g.nFrames(), g.nEnds())
 	}
