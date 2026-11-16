@@ -276,7 +276,7 @@ The code reads from the behaviour of the desktop, not only from the signals. Ver
 When the target accepts an offer (§8) it:
 
 1. opens `ct`, derives `k_unit`, and records the whisper by `(session peer, wid)` in memory only;
-2. gives its screen one event `callwhisper` with `group`, `room`, `callId`, `from` (the whisperer's node ID),
+2. gives its screen one event `callwhisper` with `group`, `room`, `callId`, `from` (the whisperer's call peer: a device ID on v2, as the tiles of the call are keyed),
    `phase` = `start`; the screen shows "whispers to you" on the whisperer's avatar and plays the whisper slightly
    "closer" (a local gain and a short filter; **nothing of it is on the wire**);
 3. plays the units as they open, in order, through its normal jitter buffer;

@@ -21,6 +21,12 @@ func (a *App) StopWhisper() error {
 	return n.StopWhisper()
 }
 
+// WhisperActive says whether this node is whispering now.
+func (a *App) WhisperActive() bool {
+	n := a.getAPI()
+	return n != nil && n.WhisperActive()
+}
+
 // WhisperAvailable says whether whisper works here.
 func (a *App) WhisperAvailable() bool {
 	n := a.getAPI()

@@ -26,6 +26,14 @@ const AUDIO_SLOTS = 16;
 const VIDEO_SLOTS = 4;
 const STREAM_AUDIO_SLOTS = 4;
 const PREVIEW_SLOTS = 1;
+// The whisper (docs/protocol/v2/vwhisper.md §7.3) takes the last two lines of the bridge's offer, so no other
+// line moves: the line the whisper branch of the microphone goes out on, and the track an incoming whisper plays on.
+const WHISPER_TX = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS + STREAM_AUDIO_SLOTS + PREVIEW_SLOTS;
+const WHISPER_MAX_MS = 60_000; // the core owns the limit; this one only keeps the screen honest
+const WHISPER_POLL_MS = 400;
+// an incoming whisper plays a little louder and brighter than the room's voices: it is "closer"
+const WHISPER_GAIN = 1.35;
+const WHISPER_SHELF_DB = 3;
 // Screen sound is music and films, not speech: stereo and a bitrate Opus sounds clean at.
 const SCREEN_AUDIO_KBPS = 160;
 const SPEAKING_LEVEL = 0.035;
@@ -88,6 +96,7 @@ function freshState(prev = {}) {
     // free room, width as a fraction of the tile, or hidden
     pip: prev.pip || { shape: 'rounded', x: 1, y: 1, w: 0.2, hidden: false, ...loadPrefs().pip },
     notice: null,
+    whisperTo: '', // the call peer this node whispers to now ('' none)
   };
 }
 
@@ -110,6 +119,15 @@ class CallService {
     this.lastSelfSpeaking = false;
     this.noticeTimer = null;
     this.muteOutput = false; // analyse but do not play remote audio (silent previews)
+    // whisper: the branch of the microphone that goes out on its own line, and the track an incoming one plays on
+    this.whisperTx = null;
+    this.whisperTrack = null;
+    this.whisperPlay = null;
+    this.whispering = false;
+    this.whisperTimer = null;
+    this.whisperPoll = null;
+    this.sharingSound = false; // a screen is shared with system sound ...
+    this.screenSoundGuard = 'none'; // ... and how it keeps the app's own audio out
     // a headset plugged in or removed: the lists follow
     try { navigator.mediaDevices?.addEventListener('devicechange', () => this.refreshDevices()); } catch (_) { /* no media devices */ }
   }
@@ -143,9 +161,12 @@ class CallService {
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
       this.tx = { mic: t[LOCAL.mic], camera: t[LOCAL.camera], screen: t[LOCAL.screen], screenAudio: t[LOCAL.screenAudio] };
       for (const role of ['mic', 'camera', 'screen', 'screenAudio']) this.tx[role].direction = 'sendonly';
+      this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
+      if (this.whisperTx) this.whisperTx.direction = 'sendonly';
       this.preferH264(this.tx.camera);
       this.preferH264(this.tx.screen);
       if (this.mic) await this.tx.mic.sender.replaceTrack(this.mic.getAudioTracks()[0]);
+      await this.openWhisperBranch();
 
       // and to decode the sound of watched streams in stereo
       const answer = await pc.createAnswer();
@@ -184,6 +205,8 @@ class CallService {
       await this.logStats('at leaving').catch(() => {});
       log.info('call', 'leaving the call', { callId: get(callState).callId });
     }
+    await this.stopWhisper();
+    this.closeWhisper();
     for (const s of [this.mic, this.screen, this.camera]) s?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     this.mic = this.screen = this.camera = null;
     for (const a of this.audioSlots.values()) {
@@ -295,6 +318,7 @@ class CallService {
     if (idx >= s0 && idx < s0 + STREAM_AUDIO_SLOTS) return 's' + (idx - s0);
     const p0 = s0 + STREAM_AUDIO_SLOTS;
     if (idx >= p0 && idx < p0 + PREVIEW_SLOTS) return 'p' + (idx - p0);
+    if (idx === WHISPER_TX + 1) return 'w0';
     return '';
   }
 
@@ -308,7 +332,9 @@ class CallService {
     ev.track.onended = () => { if (this.pc) log.info('call', 'remote track ended', { slot, kind: ev.track.kind }); };
     const stream = ev.streams?.[0] || new MediaStream([ev.track]);
     if (ev.track.kind === 'video' && !slot.startsWith('p')) smoothPlayout(ev.receiver); // our own preview goes at once
-    if (ev.track.kind === 'audio') {
+    if (slot === 'w0') {
+      this.attachWhisper(stream);
+    } else if (ev.track.kind === 'audio') {
       this.attachAudio(slot, stream);
     } else {
       videoStreams.update((v) => ({ ...v, [slot]: stream }));
@@ -343,6 +369,119 @@ class CallService {
       this.notify(tr('call.notice.noSink'));
     }
     setSink(deviceId);
+  }
+
+  // --- whisper (docs/protocol/v2/vwhisper.md) ---------------------------------------------
+
+  /** The whisper branch: a clone of the microphone track (its own `enabled`), on the line the bridge made for it. */
+  async openWhisperBranch() {
+    this.closeWhisperBranch();
+    const mt = this.mic?.getAudioTracks()[0];
+    if (!mt || !this.whisperTx) return;
+    try {
+      this.whisperTrack = mt.clone();
+      this.whisperTrack.enabled = false;
+      await this.whisperTx.sender.replaceTrack(this.whisperTrack);
+    } catch (e) {
+      log.warn('call', 'the whisper line did not open', errAttrs(e));
+      this.closeWhisperBranch();
+    }
+  }
+
+  closeWhisperBranch() {
+    const old = this.whisperTrack;
+    this.whisperTrack = null;
+    if (old) { try { old.stop(); } catch (_) { /* gone */ } }
+  }
+
+  closeWhisper() {
+    this.closeWhisperBranch();
+    const p = this.whisperPlay;
+    this.whisperPlay = null;
+    if (p) { try { p.el.srcObject = null; p.source.disconnect(); } catch (_) { /* gone */ } }
+    this.whisperTx = null;
+  }
+
+  /** Whisper is possible: the call is up, the line is there, the core can do it. */
+  canWhisper() {
+    return !!(this.pc && this.whisperTrack && app().StartWhisper);
+  }
+
+  /**
+   * Starts a whisper to a member (its call peer). The core silences the room's microphone before this returns;
+   * only then does the whisper branch open. Returns '' or a line for the user.
+   */
+  async startWhisper(peer) {
+    const s = get(callState);
+    if (this.whispering) return '';
+    if (!this.canWhisper()) return tr('call.whisper.unavailable');
+    if (s.isMicMuted || s.isDeafened) return tr('call.whisper.muted');
+    if (!peer || peer === s.self) return '';
+    try {
+      await app().StartWhisper(peer);
+    } catch (e) {
+      log.info('call', 'a whisper did not start', errAttrs(e));
+      return tr('call.whisper.cannot');
+    }
+    this.whispering = true;
+    this.lastSelfSpeaking = false;
+    app().SetVADState?.(false, 0);
+    const room = this.mic?.getAudioTracks()[0];
+    if (room) room.enabled = false;
+    if (this.whisperTrack) this.whisperTrack.enabled = true;
+    callState.update((c) => ({ ...c, whisperTo: peer, speaking: { ...c.speaking, [c.self]: false } }));
+    clearTimeout(this.whisperTimer);
+    this.whisperTimer = setTimeout(() => this.stopWhisper(), WHISPER_MAX_MS);
+    clearInterval(this.whisperPoll);
+    // the core ends a whisper by itself (the 60 s limit, the target left): the screen follows
+    this.whisperPoll = setInterval(async () => {
+      try { if (this.whispering && !(await app().WhisperActive?.())) this.stopWhisper(); } catch (_) { /* the core is gone */ }
+    }, WHISPER_POLL_MS);
+    return '';
+  }
+
+  /** Ends the whisper: the whisper branch closes, the core returns the room's microphone, then the track does. */
+  async stopWhisper() {
+    if (!this.whispering) return;
+    this.whispering = false;
+    clearTimeout(this.whisperTimer);
+    clearInterval(this.whisperPoll);
+    if (this.whisperTrack) this.whisperTrack.enabled = false;
+    try { await app().StopWhisper?.(); } catch (_) { /* the core ended it already */ }
+    const room = this.mic?.getAudioTracks()[0];
+    if (room) room.enabled = !get(callState).isMicMuted;
+    callState.update((c) => ({ ...c, whisperTo: '' }));
+  }
+
+  /** An incoming whisper plays in the same audio graph as the voices of the room, but not as one of them. */
+  attachWhisper(stream) {
+    const ctx = this.ensureAudioContext();
+    const prev = this.whisperPlay;
+    if (prev) { try { prev.source.disconnect(); } catch (_) { /* gone */ } }
+    const el = prev?.el || new Audio();
+    el.muted = true;
+    el.srcObject = stream;
+    el.play().catch((e) => log.warn('call', 'the whisper track did not start', errAttrs(e)));
+    const source = ctx.createMediaStreamSource(stream);
+    const shelf = ctx.createBiquadFilter();
+    shelf.type = 'highshelf';
+    shelf.frequency.value = 3000;
+    shelf.gain.value = WHISPER_SHELF_DB;
+    const gain = ctx.createGain();
+    source.connect(shelf).connect(gain);
+    if (!this.muteOutput) gain.connect(ctx.destination);
+    this.whisperPlay = { el, source, gain };
+    this.applyWhisperVolume();
+  }
+
+  applyWhisperVolume() {
+    const p = this.whisperPlay;
+    if (p) p.gain.gain.value = get(callState).isDeafened ? 0 : WHISPER_GAIN;
+  }
+
+  /** Tells the core what only the screen knows: a shared sound, how it keeps the app's audio out, and deafening. */
+  reportWhisperState() {
+    try { app().SetWhisperReceiveState?.(this.sharingSound, this.screenSoundGuard, get(callState).isDeafened); } catch (_) { /* no core */ }
   }
 
   // One graph per speaker: source -> gain (per-person volume, up to 200%) -> analyser -> out.
@@ -412,7 +551,8 @@ class CallService {
     }
     if (this.selfAnalyser && s.self) {
       const mine = rms(this.selfAnalyser.analyser, this.selfAnalyser.data);
-      const talking = !s.isMicMuted && mine > SPEAKING_LEVEL;
+      // while whispering the microphone is the whisper's, not the room's: no sign of speech reaches the room
+      const talking = !s.isMicMuted && !this.whispering && mine > SPEAKING_LEVEL;
       if (talking) { speaking[s.self] = true; levels[s.self] = levelStep(mine); }
       if (talking !== this.lastSelfSpeaking) {
         this.lastSelfSpeaking = talking;
@@ -446,6 +586,7 @@ class CallService {
   }
 
   toggleMic() {
+    if (this.whispering) this.stopWhisper();
     const s = get(callState);
     const track = this.mic?.getAudioTracks()[0];
     if (!track) {
@@ -476,8 +617,11 @@ class CallService {
     if (!track) micMuted = true;
     else track.enabled = !micMuted;
     if (micMuted) app().SetVADState?.(false, 0);
+    if (deaf) this.stopWhisper();
     callState.update((c) => ({ ...c, isDeafened: deaf, isMicMuted: micMuted, speaking: {} }));
     this.applyAllVolumes();
+    this.applyWhisperVolume();
+    this.reportWhisperState();
   }
 
   async setMicDevice(deviceId) {
@@ -501,8 +645,10 @@ class CallService {
     }
     track.onended = () => log.warn('call', 'microphone stopped (unplugged or taken by the system)');
     log.info('call', 'microphone switched', { label: track.label });
+    await this.stopWhisper();
     this.mic?.getTracks().forEach((t) => t.stop());
     this.mic = next;
+    await this.openWhisperBranch();
     this.startLevelMonitor();
     callState.update((s) => ({ ...s, hasMic: true }));
   }
@@ -671,6 +817,10 @@ class CallService {
       track.contentHint = 'music';
       await this.tx.screenAudio?.sender.replaceTrack(track);
       await applyAudioBitrate(this.tx.screenAudio?.sender, SCREEN_AUDIO_KBPS);
+      // the sound of a native capture is not known to leave the app's own audio out: whisper waits
+      this.sharingSound = true;
+      this.screenSoundGuard = 'none';
+      this.reportWhisperState();
       return true;
     } catch (err) {
       log.warn('screen', "the screen's sound could not be captured, the screen goes without it", errAttrs(err, { streamId }));
@@ -696,6 +846,7 @@ class CallService {
   stopScreenPcm() {
     const p = this.pcm;
     this.pcm = null;
+    if (p && !this.screen) { this.sharingSound = false; this.reportWhisperState(); }
     if (!p) return;
     p.off?.();
     try { p.node.disconnect(); } catch (_) { /* gone */ }
@@ -752,6 +903,9 @@ class CallService {
     if (sound) {
       sound.contentHint = 'music';
       soundGuard = await this.guardScreenAudio(sound, canExcludeOwn);
+      this.sharingSound = true;
+      this.screenSoundGuard = soundGuard;
+      this.reportWhisperState();
       sound.onended = () => log.info('screen', 'screen sound ended', { streamId });
       try {
         await this.tx.screenAudio?.sender.replaceTrack(sound);
@@ -778,6 +932,8 @@ class CallService {
     }
     this.screen?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     this.screen = null;
+    this.sharingSound = false;
+    this.reportWhisperState();
     try { await this.tx?.screen.sender.replaceTrack(null); } catch (_) { /* closed */ }
     try { await this.tx?.screenAudio?.sender.replaceTrack(null); } catch (_) { /* closed */ }
     if (id) {

@@ -185,7 +185,8 @@ func (a *App) WhisperSwitchOn(callID string) bool {
 	return g != nil && a.gc.switchOn(key, "whisper")
 }
 
-// emitWhisper gives the screen a callwhisper event (vwhisper.md §7.2): from is the whisperer's node ID in hex.
+// emitWhisper gives the screen a callwhisper event (vwhisper.md §7.2): from is the whisperer's call peer (on v2
+// a device ID, as the tiles of the call are keyed) in hex.
 func (a *App) emitWhisper(callID, from, phase string) {
 	a.gc.mu.Lock()
 	key, g := a.callByID(callID)
@@ -252,7 +253,7 @@ func (c *Calls) EnableWhisper(a *App) *WhisperCtl {
 			w.mu.Lock()
 			delete(w.frames, e.WID)
 			w.mu.Unlock()
-			a.emitWhisper(w.currentCall(), w.nodeHexOf(e.From), "start")
+			a.emitWhisper(w.currentCall(), hex.EncodeToString(e.From[:]), "start")
 		},
 		OnFrame: func(_ [32]byte, wid [8]byte, opus []byte) {
 			w.mu.Lock()
@@ -265,7 +266,7 @@ func (c *Calls) EnableWhisper(a *App) *WhisperCtl {
 			w.mu.Lock()
 			delete(w.frames, e.WID)
 			w.mu.Unlock()
-			a.emitWhisper(w.currentCall(), w.nodeHexOf(e.From), "end")
+			a.emitWhisper(w.currentCall(), hex.EncodeToString(e.From[:]), "end")
 		},
 	})
 	w.svc = whisper.NewService(whisper.ServiceConfig{

@@ -56,6 +56,13 @@ func (n *NodeApi) StopWhisper() error {
 	return nil
 }
 
+// WhisperActive says whether this node is whispering now (the core ends a whisper by itself: the 60 s limit, the
+// target left).
+func (n *NodeApi) WhisperActive() bool {
+	ctl, err := n.v2WhisperCtl()
+	return err == nil && ctl.Active()
+}
+
 // WhisperAvailable says whether whisper works on this node in this build.
 func (n *NodeApi) WhisperAvailable() bool {
 	ctl, err := n.v2WhisperCtl()
