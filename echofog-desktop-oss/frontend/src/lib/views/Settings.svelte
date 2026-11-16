@@ -23,6 +23,7 @@
   import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
   import { animationMode } from '../motion.js';
   import { achievementsHidden, loadHiddenSwitch, setHideMine } from '../stores/achievements.js';
+  import { wrappedHidden, loadWrappedHidden, setWrappedHidden } from '../stores/wrapped.js';
   import { focus } from '../stores/nav.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
@@ -99,6 +100,7 @@
   onMount(async () => {
     callService.checkNativeScreen();
     loadHiddenSwitch();
+    loadWrappedHidden();
     try { settings = await App.GetSettings(); } catch (err) { error = errText(err); }
   });
 
@@ -309,6 +311,12 @@
               <p class="small muted">{$t('settings.achieveHint')}</p>
             </div>
             <Toggle label={$t('settings.achieveTitle')} checked={$achievementsHidden} on:change={(e) => setHideMine(e.detail).catch((err) => (error = errText(err)))} />
+          </div>
+          <div class="card-head">
+            <div class="grow">
+              <p class="small muted">{$t('settings.wrappedHint')}</p>
+            </div>
+            <Toggle label={$t('settings.wrappedTitle')} checked={$wrappedHidden} on:change={(e) => setWrappedHidden(e.detail).catch((err) => (error = errText(err)))} />
           </div>
         </section>
       {/if}
