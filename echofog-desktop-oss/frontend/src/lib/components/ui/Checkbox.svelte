@@ -18,7 +18,7 @@
     <span class="box" class:on={checked || indeterminate}>
         <input bind:this={input} {id} type="checkbox" bind:checked {disabled} aria-describedby={hint ? id + '-hint' : undefined} on:change />
         {#if indeterminate}<Icon name="minus" size={14} stroke={2.5} />
-        {:else if checked}<Icon name="check" size={14} stroke={2.5} />{/if}
+        {:else}<svg class="tick" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" pathLength="1" /></svg>{/if}
     </span>
     {#if label || hint}
         <div class="txt">
@@ -38,6 +38,9 @@
         transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
     }
     .box:hover { border-color: var(--muted); }
+    /* the tick is drawn by a line: the dash is the whole path, and its offset runs out */
+    .tick path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--dur-fast) var(--ease-out); }
+    .on .tick path { stroke-dashoffset: 0; }
     .box.on { background: var(--accent); border-color: var(--accent); }
     .box:focus-within { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
     input { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); margin: 0; opacity: 0; cursor: pointer; }

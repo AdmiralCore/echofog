@@ -48,13 +48,15 @@
         border-radius: var(--r-md); border: 1px solid transparent;
         font-size: var(--fs-md); line-height: 1; font-weight: var(--fw-medium);
         background: var(--surface-2); color: var(--text); white-space: nowrap; cursor: pointer;
-        transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+        transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease),
+            transform var(--dur-fast) var(--spring);
     }
     .ui-btn.sm { height: var(--ctl-sm); padding: 0 10px; font-size: var(--fs-sm); gap: 5px; }
     .ui-btn.lg { height: var(--ctl-lg); padding: 0 var(--sp-4); }
     .ui-btn.block { display: flex; width: 100%; }
     .ui-btn:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; box-shadow: none; }
-    .ui-btn:active:not(:disabled) { transform: none; }
+    /* pressed: a little smaller, quickly; let go: back with the spring (the "moderate" mode has no spring) */
+    .ui-btn:active:not(:disabled) { transform: scale(0.97); transition: transform var(--dur-instant) var(--ease-out), background var(--dur-instant) var(--ease-out); }
     .ui-btn:disabled { opacity: 0.45; cursor: default; }
 
     .secondary { border-color: var(--border-strong); }

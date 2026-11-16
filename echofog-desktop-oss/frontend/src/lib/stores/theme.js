@@ -1,3 +1,4 @@
+import { DUR } from '../motion.js';
 import { writable, derived } from 'svelte/store';
 
 /**
@@ -31,7 +32,7 @@ resolvedTheme.subscribe((t) => {
   if (!first && root.dataset.theme !== t) {
     root.classList.add('theme-anim');
     clearTimeout(animTimer);
-    animTimer = setTimeout(() => root.classList.remove('theme-anim'), 400);
+    animTimer = setTimeout(() => root.classList.remove('theme-anim'), DUR('--dur-slow') + DUR('--dur-instant'));
   }
   first = false;
   root.dataset.theme = t;
