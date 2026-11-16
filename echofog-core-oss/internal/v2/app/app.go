@@ -95,6 +95,12 @@ type Config struct {
 	// Store keeps the app's own records (contacts, the saved mode). Required.
 	Store store.KV
 	Clock Clock
+	// MemberFresh says whether, by this node's own copy of the group log, a member joined the group less than 10
+	// minutes ago, in a group that was older than that when it joined (dice.md section 7.6); nil: nobody is fresh.
+	MemberFresh func(group string, node [32]byte) bool
+	// Impaired says whether this node was itself in trouble since t: another network, asleep, short of sessions
+	// (dice.md section 7.7); nil: never.
+	Impaired func(since time.Time) bool
 	// MaxContacts bounds the contact list; zero means 10000. A link beyond it is refused before
 	// anything is dialed.
 	MaxContacts int
