@@ -37,6 +37,9 @@ const (
 // whisper branch on, and the playback track of an incoming whisper (slot "w0").
 const WhisperLines = 2
 
+// WhisperSupported: this build has the whisper line.
+const WhisperSupported = true
+
 // whisperFmtp is what the core asks the browser's Opus encoder for on the whisper line: 20 ms frames,
 // constant bitrate, about 24 kbit/s, no DTX and no in-band FEC, so that every packet is about 60 bytes and
 // none is longer than the 120 bytes of a whisper unit, and the rhythm of 20 ms holds in pauses (the

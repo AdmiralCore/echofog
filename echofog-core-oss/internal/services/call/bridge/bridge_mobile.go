@@ -25,6 +25,9 @@ const (
 // WhisperLines is how many lines the whisper adds at the end of the desktop offer.
 const WhisperLines = 2
 
+// WhisperSupported: the mobile build has no whisper line.
+const WhisperSupported = false
+
 const (
 	// AudioSlots is how many remote speakers can be heard at once.
 	AudioSlots = 16

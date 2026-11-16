@@ -178,7 +178,10 @@ func (m *CallManager) onBridgeRTP(role string, payload []byte) {
 	if role == bridge.RoleWhisper {
 		// the whisper branch never reaches the room: it goes to the whisper service only
 		if cb := m.OnWhisperRTP; cb != nil {
-			cb(payload)
+			var p rtp.Packet
+			if p.Unmarshal(payload) == nil && len(p.Payload) <= 120 {
+				cb(p.Payload)
+			}
 		}
 		return
 	}
@@ -418,4 +421,17 @@ func whisperSilence(raw []byte) []byte {
 		return nil
 	}
 	return out
+}
+
+// WhisperSupported tells whether this build has the whisper line of the media bridge (desktop).
+func (m *CallManager) WhisperSupported() bool { return bridge.WhisperSupported }
+
+// PlayWhisper plays one Opus frame of an incoming whisper on the whisper track of the bridge. seq is the
+// frame's number in its whisper.
+func (m *CallManager) PlayWhisper(opus []byte, seq uint32) error {
+	br, _ := m.activeBridge()
+	if br == nil {
+		return ErrNotInCall
+	}
+	return br.WriteWhisper(opus, seq)
 }
