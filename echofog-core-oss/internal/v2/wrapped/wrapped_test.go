@@ -234,3 +234,18 @@ func TestEmojiIsOneShortGrapheme(t *testing.T) {
 		t.Fatalf("an emoji of %d bytes reached the result", len(r.Meme.Emoji))
 	}
 }
+
+func TestTheNightEndsAtFourUTCToTheMillisecond(t *testing.T) {
+	in := msg(bob, ms(2026, 3, 9, 3, 59, 59)+999)
+	out := msg(bob, ms(2026, 3, 10, 4, 0, 0))
+	start := msg(carol, ms(2026, 3, 11, 0, 0, 0))
+	if r := Count([]convlog.Message{out}, marchPeriod(t), Options{Self: alice}); r.Night.Value != 0 {
+		t.Fatalf("04:00:00.000 is day: %+v", r.Night)
+	}
+	if r := Count([]convlog.Message{in}, marchPeriod(t), Options{Self: alice}); r.Night.Value != 1 {
+		t.Fatalf("03:59:59.999 is night: %+v", r.Night)
+	}
+	if r := Count([]convlog.Message{start}, marchPeriod(t), Options{Self: alice}); r.Night.Value != 1 {
+		t.Fatalf("00:00:00.000 is night: %+v", r.Night)
+	}
+}
