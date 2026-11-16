@@ -584,7 +584,8 @@ relies on an older one to enforce a limit.
 ## 14. The screen
 
 The node gives its screen **one** event, `calldice`, of the group events, with `group`, `room`, `callId`,
-`roll` (the roll id), `opener`, `sides`, `phase` (`open`, `commit`, `close`, `result`, `void`, `uncheckable`),
+`roll` (the roll id), `opener`, `sides`, `phase` (`open`, `commit`, `close`, `result`, `void`, `uncheckable`, and `info`: another view of a roll that
+this screen drew existed, shown as a note on its result),
 the participants (node IDs, so that the screen can show **names**: the composition of the roll, §8) and, for
 `result`, `value`, `verified` and `reroll` (the number k of §7.2, counted for the room); for
 `void`, the reason (`noreveal`, `left`, `late`, `mismatch`, `equivocation`, `twoviews`, `expired`) and the

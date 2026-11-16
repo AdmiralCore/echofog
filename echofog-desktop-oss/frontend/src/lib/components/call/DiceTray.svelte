@@ -11,7 +11,7 @@
     import { t } from '../../i18n/index.js';
 
     $: still = rollStill(reducedMotionPreferred(), $reduceMotionPref);
-    const FRAME_MS = 100;
+    const FRAME_MS = 300; // a number changes at most about three times a second: no flicker
 
     // which results are still "rolling": the numbers a die runs through before it shows the end
     let shown = {}; // roll -> number on the face now (0: not drawn yet)
