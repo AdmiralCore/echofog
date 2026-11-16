@@ -249,3 +249,18 @@ func TestTheNightEndsAtFourUTCToTheMillisecond(t *testing.T) {
 		t.Fatalf("00:00:00.000 is night: %+v", r.Night)
 	}
 }
+
+func FuzzParsePeriod(f *testing.F) {
+	for _, s := range []string{"2026-03", "2026", "", "2026-13", "9999", "2026-3-1"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		p, ok := ParsePeriod(s)
+		if !ok {
+			return
+		}
+		if p.To <= p.From || p.Key != s {
+			t.Fatalf("an accepted period %q is %+v", s, p)
+		}
+	})
+}

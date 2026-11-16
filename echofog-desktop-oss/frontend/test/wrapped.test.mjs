@@ -87,13 +87,13 @@ test('voice time is the device\'s own: it adds up by month, splits at the month 
 
 test('the texts exist in ru and en, and the Russian is in a neutral form', () => {
   const svelte = read('lib/features/chat/Wrapped.svelte');
-  const keys = [...new Set([...svelte.matchAll(/wrapped\.[A-Za-z.]+/g)].map((m) => m[0]))].filter((k) => !k.endsWith('.'));
+  const keys = [...new Set([...svelte.matchAll(/wrapped\.[A-Za-z.]+/g)].map((m) => m[0]))].filter((k) => !k.endsWith('.') && !k.endsWith('.js'));
   assert.ok(keys.length >= 8, 'the screen uses its keys');
   for (const k of keys) {
     assert.ok(wr.en[k], `en misses ${k}`);
     assert.ok(wr.ru[k], `ru misses ${k}`);
   }
-  for (const k of Object.keys(wr.ru)) assert.doesNotMatch(wr.ru[k], /(?:^|\s)(ты|тебя|тебе|твой)(?:\s|[.,!?]|$)/i, k);
+  for (const k of Object.keys(wr.ru)) assert.doesNotMatch(JSON.stringify(wr.ru[k]), /(?:^|\s)(ты|тебя|тебе|твой)(?:\s|[.,!?]|$)/i, k);
   assert.ok(wr.en['settings.wrappedTitle'] && wr.ru['settings.wrappedTitle']);
 });
 

@@ -19,6 +19,7 @@
   import { hexColor } from '../../perms.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
+  import Wrapped from './Wrapped.svelte';
 
   /** A group's side panel (a contact has ContactProfile): facts, files, the invitation and the
    *  members. What I may do to each member comes from the core (canKick, canBan, roles, canTransfer). */
@@ -30,6 +31,7 @@
   const slideIn = (node, o) => (windowed ? still() : slideXOpen(node, o));
   const slideOut = (node, o) => (windowed ? still() : slideXClose(node, o));
 
+  let wrappedOpen = false;
   const chat = useChat();
   const { nameOf } = chat;
   const dispatch = createEventDispatcher();
@@ -203,6 +205,7 @@
   <div class="facts">
     <div><span class="faint small">{$t('chats.factMessages')}</span><b>{msgCount}{$hasOlder ? '+' : ''}</b></div>
     <div><span class="faint small">{$t('chats.factSince')}</span><b>{sinceDate(firstTs)}</b></div>
+    {#if group}<button class="fact" on:click={() => (wrappedOpen = true)} title={$t('wrapped.open')}><span class="faint small">{$t('wrapped.title')}</span><b>✦</b></button>{/if}
     <button class="fact" on:click={() => activeId.set(SAVED_ID)} disabled={!savedHere} title={$t('saved.open')}><span class="faint small">{$t('saved.short')}</span><b>{savedHere}</b></button>
   </div>
 
@@ -336,6 +339,8 @@
     </form>
   </Modal>
 {/if}
+
+{#if wrappedOpen && group}<Wrapped group={conv.groupId} on:close={() => (wrappedOpen = false)} />{/if}
 
 <style>
   .file-find { width: 100%; margin: 0 0 8px; }

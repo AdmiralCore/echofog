@@ -1,6 +1,7 @@
 import './app.css';
 import './small-motion.css';
 import './lib/stores/theme.js';
+import './lib/wrappedVoice.js'; // the device's own time in a group's calls, for the recap
 import { installMotion } from './lib/motion.js';
 installMotion(); // data-motion on <html>: the stylesheet follows the setting "Animations"
 import App from './App.svelte';
