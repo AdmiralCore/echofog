@@ -181,6 +181,8 @@
   --dur: 200ms;          /* an element appears */
   --dur-slow: 280ms;     /* a panel, a change of screen */
   --dur-hero: 420ms;     /* a sent message, an achievement, the "wow" */
+  --dur-pulse: 1600ms;   /* a slow pulse (an incoming call, the live badge): never more than one a second */
+  --dur-smooth: 60ms;    /* the smoothing of a level (the ring of a speaker) */
   --dur-shimmer: 1400ms; /* one sweep of a skeleton's shimmer */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);      /* appearing */
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);       /* leaving: about 30 % shorter than appearing */

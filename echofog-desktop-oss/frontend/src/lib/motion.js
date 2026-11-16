@@ -562,3 +562,56 @@ export function shakeOn(node, error) {
 
 /** A transition that does nothing and takes no time (a panel that is a window of its own). */
 export const still = () => ({ ...none });
+
+// ---- MOTION-1c: calls and streams ------------------------------------------------------------------------------
+//
+// The budget: a stream of 1080p60 must not lose frames to the interface. Only transform and opacity move, few things
+// move at once, and the ring of a speaker follows the voice smoothly without flashing more than three times a second.
+
+/** The time constant of the smoothing of a voice level (ms). */
+export const SMOOTH_MS = 60;
+/** The shortest time the ring of a speaker stays in one state (ms): three full flashes take at least a second. */
+export const RING_HOLD = 340;
+
+/** A tile comes in (a person joins, a stream starts) from `anchor` (the box of the button that asked) or from its middle. */
+export function tileIn(node, { on = true, anchor, duration, delay = 0 } = {}) {
+  if (!on || get(reduced)) return { ...none };
+  const from = get(level) === 'moderate' ? 1 : 0.9;
+  let o = '50% 50%';
+  if (anchor) {
+    try { o = originOf(anchor, node.getBoundingClientRect()); } catch (_) { o = '50% 50%'; }
+  }
+  return { delay, duration: duration ?? DUR('--dur'), easing: ease, css: (t) => `opacity:${t};transform:scale(${from + (1 - from) * t});transform-origin:${o}` };
+}
+
+/** A tile goes out: it shrinks and fades, faster than it came. */
+export function tileOut(node, { on = true, duration } = {}) {
+  if (!on || get(reduced)) return { ...none };
+  const from = get(level) === 'moderate' ? 1 : 0.9;
+  return { delay: 0, duration: duration ?? Math.round(DUR('--dur') * CLOSE_SHARE), easing: ease, css: (t) => `opacity:${t};transform:scale(${from + (1 - from) * t})` };
+}
+
+/** One step of an exponential smoothing of a voice level (0..1) over `dt` ms. */
+export function smoothLevel(prev, next, dt) {
+  const n = Math.min(1, Math.max(0, Number(next) || 0));
+  if (prev === undefined || prev === null || Number.isNaN(prev)) return n;
+  const k = 1 - Math.exp(-Math.max(0, dt) / SMOOTH_MS);
+  return Math.min(1, Math.max(0, prev + (n - prev) * k));
+}
+
+/** The ring of a speaker at a level: thickness in whole px (2..4) and brightness (0.55..1). Never less as the voice grows. */
+export function ringOf(levelNow) {
+  const l = Math.min(1, Math.max(0, Number(levelNow) || 0));
+  return { px: 2 + Math.floor(l * 2.999), alpha: Math.round((0.55 + 0.45 * l) * 100) / 100 };
+}
+
+/**
+ * The state of the ring (on or off) from what the voice says now. It switches at once the first time and then holds
+ * each state for RING_HOLD ms, so it cannot flash more than three times a second. `state` is { on, at } (at: ms of the
+ * last change); the result is the new state.
+ */
+export function gateRing(state, want, now) {
+  if (!!want === !!state.on) return state;
+  if (now - state.at < RING_HOLD) return state;
+  return { on: !!want, at: now };
+}

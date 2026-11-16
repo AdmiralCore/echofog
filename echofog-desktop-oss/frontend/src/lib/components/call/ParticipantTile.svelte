@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher, onDestroy } from 'svelte';
-    import { callState } from '../../services/call.service.js';
+    import { callState, speakLevels } from '../../services/call.service.js';
+    import { smoothLevel, ringOf, gateRing, RING_HOLD } from '../../motion.js';
     import { callBus } from '../../callevents.js';
     import { tileHitMode } from '../../overlay.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
@@ -27,7 +28,24 @@
     $: avatarSize = Math.round(Math.max(28, Math.min(strip ? 36 : compact ? 44 : 72, boxH * 0.4 || 84)));
 
     $: isSelf = peer === $callState.self;
-    $: speaking = !!$callState.speaking[peer];
+    $: voice = !!$callState.speaking[peer];
+    // the ring follows the voice: its thickness and brightness come from the smoothed level, and it never flashes
+    // more than three times a second (motion.js: smoothLevel, ringOf, gateRing)
+    let gate = { on: false, at: -1e9 };
+    let lvl = 0;
+    let lastAt = 0;
+    let holdTimer;
+    function settle() {
+        clearTimeout(holdTimer);
+        const now = performance.now();
+        lvl = smoothLevel(lvl, voice ? $speakLevels[peer] ?? 0.5 : 0, lastAt ? now - lastAt : 1e6);
+        lastAt = now;
+        gate = gateRing(gate, voice, now);
+        if (gate.on !== voice) holdTimer = setTimeout(settle, RING_HOLD - (now - gate.at) + 5);
+    }
+    $: { voice; $speakLevels[peer]; settle(); }
+    $: speaking = gate.on;
+    $: ring = ringOf(lvl);
     $: micOff = isSelf && $callState.isMicMuted;
     $: deaf = isSelf && $callState.isDeafened;
     $: localMuted = !!$callState.localMuted[peer];
@@ -43,7 +61,7 @@
         clearTimeout(hitTimer);
         hitTimer = setTimeout(() => { hit = false; }, 600);
     });
-    onDestroy(() => { offThrow(); clearTimeout(hitTimer); });
+    onDestroy(() => { offThrow(); clearTimeout(hitTimer); clearTimeout(holdTimer); });
 
     function openMenu(e) {
         const r = e.currentTarget.getBoundingClientRect();
@@ -59,7 +77,7 @@
     class:hit
     class:still={stillHit}
     data-peer={peer}
-    style="background:var(--tile)"
+    style="background:var(--tile);--ring-px:{ring.px}px;--ring-a:{ring.alpha}"
     title={strip ? name : undefined}
     bind:clientHeight={boxH}
     use:autohide

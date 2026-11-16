@@ -146,6 +146,8 @@
         background: var(--accent); color: var(--accent-ink); font-size: var(--fs-sm); font-weight: var(--fw-semibold);
     }
     .watch:hover:not(:disabled) { background: var(--accent-hover); border: none; }
-    .rec-tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: blink 1.4s ease-in-out infinite; }
-    @keyframes blink { 50% { opacity: 0.25; } }
+    /* motion-1c */
+    .rec-tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: blink var(--dur-pulse) ease-in-out infinite; }
+    @keyframes blink { 50% { opacity: 0.45; } }
+    /* /motion-1c */
 </style>

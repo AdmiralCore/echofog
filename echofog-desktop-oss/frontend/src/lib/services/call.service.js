@@ -29,6 +29,9 @@ const PREVIEW_SLOTS = 1;
 // Screen sound is music and films, not speech: stereo and a bitrate Opus sounds clean at.
 const SCREEN_AUDIO_KBPS = 160;
 const SPEAKING_LEVEL = 0.035;
+// the loudness of a voice as the ring of a tile draws it: peer -> 0..1 (rms of 0.25 is full), only while they speak
+const LEVEL_FULL = 0.25;
+export const speakLevels = writable({});
 const AUTO_WATCH_CAMERAS = 3;
 // how often the WebRTC numbers go into the log while in a call
 const STATS_EVERY_MS = 60_000;
@@ -173,6 +176,7 @@ class CallService {
   async leaveCall() {
     clearInterval(this.levelTimer);
     this.levelTimer = null;
+    speakLevels.set({});
     clearInterval(this.statsTimer);
     this.statsTimer = null;
     this.stopScreenPcm();
@@ -398,21 +402,29 @@ class CallService {
   sampleLevels() {
     const s = get(callState);
     const speaking = {};
+    const levels = {};
     for (const [slot, a] of this.audioSlots) {
       if (slot.startsWith('s')) continue; // a playing film is not somebody speaking
       const peer = s.slots[slot]?.peer;
       if (!peer || s.localMuted[peer] || s.isDeafened) continue;
-      if (rms(a.analyser, a.data) > SPEAKING_LEVEL) speaking[peer] = true;
+      const v = rms(a.analyser, a.data);
+      if (v > SPEAKING_LEVEL) { speaking[peer] = true; levels[peer] = levelStep(v); }
     }
     if (this.selfAnalyser && s.self) {
-      const talking = !s.isMicMuted && rms(this.selfAnalyser.analyser, this.selfAnalyser.data) > SPEAKING_LEVEL;
-      if (talking) speaking[s.self] = true;
+      const mine = rms(this.selfAnalyser.analyser, this.selfAnalyser.data);
+      const talking = !s.isMicMuted && mine > SPEAKING_LEVEL;
+      if (talking) { speaking[s.self] = true; levels[s.self] = levelStep(mine); }
       if (talking !== this.lastSelfSpeaking) {
         this.lastSelfSpeaking = talking;
         app().SetVADState?.(talking, 0);
       }
     }
     if (s.isDeafened) return; // keep network VAD values
+    // the levels are told to the tiles only when one moved by a step (5 %), so a steady voice costs nothing
+    const before = get(speakLevels);
+    const bk = Object.keys(before);
+    const lk = Object.keys(levels);
+    if (bk.length !== lk.length || lk.some((k) => before[k] !== levels[k])) speakLevels.set(levels);
     const prev = s.speaking;
     const same = Object.keys(prev).length === Object.keys(speaking).length && Object.keys(speaking).every((k) => prev[k]);
     if (!same) callState.update((c) => ({ ...c, speaking }));
@@ -1206,6 +1218,11 @@ function smoothPlayout(receiver) {
   } catch (e) {
     log.warn('call', 'could not set the playout buffer', errAttrs(e));
   }
+}
+
+/** A voice level in steps of 5 % (0.05..1) for the ring of a tile. */
+function levelStep(v) {
+  return Math.max(0.05, Math.min(1, Math.round((v / LEVEL_FULL) * 20) / 20));
 }
 
 function rms(analyser, data) {

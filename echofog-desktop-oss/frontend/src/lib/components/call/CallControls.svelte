@@ -3,6 +3,7 @@
     import { callService, callState } from '../../services/call.service.js';
     import { toggleMute, toggleDeafen, toggleVideo, toggleScreenShare, endCall, resumeAudioContext } from '../../stores/call.store.js';
     import Icon from '../ui/Icon.svelte';
+    import ToggleIcon from './ToggleIcon.svelte';
     import Popover from '../ui/Popover.svelte';
     import Pills from '../ui/Pills.svelte';
     import { t } from '../../i18n/index.js';
@@ -124,7 +125,7 @@
             aria-pressed={s.isMicMuted}
             on:click={toggleMute}
         >
-            <Icon name={s.isMicMuted ? 'micOff' : 'mic'} size={18} />
+            <ToggleIcon name="mic" off={s.isMicMuted} size={18} />
         </button>
         {#if !compact}
             <button class="ctl-caret" class:open={menu === 'audio'} title={$t('call.micAndSpeakers')} aria-label={$t('call.micAndSpeakers')} on:click={() => toggleMenu('audio')}>
@@ -140,7 +141,7 @@
         aria-pressed={s.isDeafened}
         on:click={toggleDeafen}
     >
-        <Icon name={s.isDeafened ? 'headphonesOff' : 'headphones'} size={18} />
+        <ToggleIcon name="headphones" off={s.isDeafened} size={18} />
     </button>
 
     {#if !compact}
@@ -152,7 +153,7 @@
                 aria-pressed={s.isCameraOn}
                 on:click={toggleVideo}
             >
-                <Icon name={s.isCameraOn ? 'video' : 'videoOff'} size={18} />
+                <ToggleIcon name="video" off={!s.isCameraOn} size={18} />
             </button>
             <button class="ctl-caret" class:open={menu === 'camera'} title={$t('call.chooseCamera')} aria-label={$t('call.camera')} on:click={() => toggleMenu('camera')}>
                 <Icon name="chevronUp" size={12} stroke={2} />
