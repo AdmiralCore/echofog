@@ -29,6 +29,7 @@ capitals.
 | [doodles.md](doodles.md) | vector strokes in a message: the grid, the palette, delta-encoded points, layers as edits, playback, limits (application layer, in the `convlog.MsgBody.metadata` of a `MSG` event carried by chat/2 `conv_event`) |
 | [vwhisper.md](vwhisper.md) | whisper in a voice room: a pair key sealed to one member, 149-byte fixed units, limits at the receiver, threats (application layer, draft for review) |
 | [achievements.md](achievements.md) | personal and shared achievements counted on the device from signed log events: the set, why foreign events cannot count, the switch, the card and the motion (application layer, no server) |
+| [wrapped.md](wrapped.md) | the recap of a group for a month or a year (most talkative, top meme, night owl, biggest combo, voice time) counted on the device from signed log events: the items, why nobody is named, the hide-me switch and the 9:16 card (application layer, no server) |
 | [cluster.md](cluster.md) | operator clusters: root key and masters, membership, `cluster/2`, cluster pass, anonymous reports |
 | [security.md](security.md) | claimed properties, the attack each defeats, mapping to v1 weaknesses, residual risks |
 | [platforms.md](platforms.md) | gomobile builds (Android, iOS), non-portable pieces and their fallbacks, capability profile and flags, mobile testing |
