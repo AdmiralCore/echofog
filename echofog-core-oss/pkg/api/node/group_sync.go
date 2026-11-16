@@ -120,6 +120,8 @@ type GroupEvent struct {
 	// callscrawl and calldanmaku: what the screen draws over the stream
 	Scrawl  *ScrawlDTO  `json:"scrawl,omitempty"`
 	Danmaku *DanmakuDTO `json:"danmaku,omitempty"`
+	// calldice: a roll of fair dice or a coin among the people of the call
+	Dice *DiceDTO `json:"dice,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.
