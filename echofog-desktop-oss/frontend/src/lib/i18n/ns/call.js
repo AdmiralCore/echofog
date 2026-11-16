@@ -278,6 +278,8 @@ export default {
     'call.switch.scrawl.off': 'Turn drawing off',
     'call.switch.danmaku.on': 'Turn comments on',
     'call.switch.danmaku.off': 'Turn comments off',
+    'call.switch.clip.on': 'Turn clips of streams on',
+    'call.switch.clip.off': 'Turn clips of streams off',
   },
   ru: {
     'call.notice.screenAudioEcho': 'Зрители могут слышать звонок в звуке вашего экрана. Чтобы этого не было, наденьте наушники или покажите вкладку.',
@@ -561,5 +563,7 @@ export default {
     'call.switch.scrawl.off': 'Выключить рисование',
     'call.switch.danmaku.on': 'Включить комментарии',
     'call.switch.danmaku.off': 'Выключить комментарии',
+    'call.switch.clip.on': 'Включить клипы стримов',
+    'call.switch.clip.off': 'Выключить клипы стримов',
   },
 };

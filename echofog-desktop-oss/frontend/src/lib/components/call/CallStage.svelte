@@ -147,6 +147,7 @@
             { id: 'throws:toggle', icon: 'smile', label: $throwsAllowed ? $t('call.throw.disable') : $t('call.throw.enable') },
             { id: 'sw:scrawl', icon: 'edit', label: $roomSwitches.scrawl === false ? $t('call.ov.roomScrawlsOn') : $t('call.ov.roomScrawlsOff') },
             { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
+            { id: 'sw:clip', icon: 'scissors', label: $roomSwitches.clip === false ? $t('rewind.roomOn') : $t('rewind.roomOff') },
         ] : []),
     ];
     function onMore(e) {

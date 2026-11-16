@@ -13,10 +13,11 @@ export const EVENT_TYPES = {
   door: { screen: 'calldoor' }, // the door of a voice room: no room switch, only who knocks and the answer
   scrawl: { screen: 'callscrawl', switch: 'scrawl' },
   danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
+  clip: { screen: 'callclip', switch: 'clip' }, // a clip of a stream was cut (MSG-REWIND-1b); the switch turns clips off
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw', 'scrawl', 'danmaku'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'clip'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -79,6 +80,11 @@ export function fromGroupEvent(ev) {
     const d = ev.danmaku;
     if (!d || typeof d.text !== 'string' || !d.text) return null;
     return { type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId, text: d.text, tone: d.tone || '' };
+  }
+  if (type === 'clip') {
+    const seconds = Number(ev.clipSeconds) | 0;
+    if (typeof ev.clipStream !== 'string' || !ev.clipStream || seconds < 1 || seconds > 30) return null;
+    return { type, ...base, from: ev.from || '', stream: ev.clipStream, seconds };
   }
   return null;
 }
