@@ -647,6 +647,14 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     hidden: achieveHiddenMock,
     items: achieveMock.filter((a) => !achieveHiddenMock || a.kind === 'shared'),
   }),
+  // the recap of a group (MSG-WRAPPED-1): the same numbers for every period, nobody named
+  ChatWrapped: (_group, period) => ({
+    period, messages: 1240, hidden: wrappedHiddenMock,
+    chatty: { value: 412, mine: !wrappedHiddenMock }, night: { value: 57 },
+    meme: { reactions: 31, emoji: '😂' }, combo: { value: 8 },
+  }),
+  WrappedHidden: () => wrappedHiddenMock,
+  SetWrappedHidden: (on) => { wrappedHiddenMock = !!on; return null; },
   AchievementsHidden: () => achieveHiddenMock,
   SetAchievementsHidden: (on) => { achieveHiddenMock = !!on; return null; },
   SaveAchievementCard: (name, b64) => {
@@ -1082,6 +1090,7 @@ const groupMembers = [SELF, ALICE, BOB, CAROL, DAVE].map((p) => ({ peerId: p, ro
 const groups = [{ id: 'grp_launch', title: 'EchoFog Launch', kind: 'group', members: 5, myRole: 'owner', readOnly: false, description: 'Release room' }];
 let probeDomains = ['www.google.com:443', 'www.wikipedia.org:443'];
 const settingsMock = { directSocket: false, socketBufferMb: 8 };
+let wrappedHiddenMock = false;
 let achieveHiddenMock = false;
 const achieveMock = [
   { id: 'messages-1000', kind: 'personal', progress: 1000, goal: 1000, unlocked: true },
