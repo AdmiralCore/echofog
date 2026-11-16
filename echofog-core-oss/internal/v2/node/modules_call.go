@@ -183,7 +183,7 @@ func (r *Runtime) initCallTransport() {
 }
 
 func (r *Runtime) startCallMedia() {
-	port := r.Datagrams(frame.DgramCallAudio, frame.DgramCallVideo, frame.DgramCallAuth)
+	port := r.Datagrams(frame.DgramCallAudio, frame.DgramCallVideo, frame.DgramCallAuth, frame.DgramCallWhisper)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()

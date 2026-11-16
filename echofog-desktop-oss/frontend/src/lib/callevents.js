@@ -14,11 +14,12 @@ export const EVENT_TYPES = {
   door: { screen: 'calldoor' }, // the door of a voice room: no room switch, only who knocks and the answer
   scrawl: { screen: 'callscrawl', switch: 'scrawl' },
   danmaku: { screen: 'calldanmaku', switch: 'danmaku' },
+  whisper: { screen: 'callwhisper', switch: 'whisper' }, // vwhisper.md: the node's event to the target only
   dice: { screen: 'calldice', switch: 'dice' }, // a fair roll: the node does it, the screen draws it (dice.js)
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -76,6 +77,10 @@ export function fromGroupEvent(ev) {
       type, group: base.group, room: base.room, from: ev.from || '', callId: base.callId,
       color: Number.isInteger(s.color) ? s.color : 2, width: s.width || 2, points: s.points.map((p) => ({ t: p.t | 0, x: p.x | 0, y: p.y | 0 })),
     };
+  }
+  if (type === 'whisper') {
+    if (!ev.from || (ev.phase !== 'start' && ev.phase !== 'end')) return null;
+    return { type, ...base, from: ev.from, phase: ev.phase };
   }
   if (type === 'danmaku') {
     const d = ev.danmaku;

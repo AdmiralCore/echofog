@@ -2,6 +2,7 @@ package call
 
 import (
 	"errors"
+	"github.com/pion/rtp"
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
@@ -47,6 +48,10 @@ func (m *CallManager) SubmitBridgeAnswer(sdpAnswer string) error {
 
 // SetVADState notifies peers whether the local microphone is active.
 func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
+	if m.whispering.Load() {
+		// the room must not learn that a whisperer talks: not to the room, not to its own screen
+		speaking, audioDb = false, 0
+	}
 	m.mu.Lock()
 	room := m.activeRoom
 	if room == nil {
@@ -63,6 +68,12 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 
 // PublishAudio sends one encoded audio unit (an RTP packet from the UI) to the room.
 func (m *CallManager) PublishAudio(payload []byte) error {
+	if m.whispering.Load() {
+		// the one road of the microphone into the room: no speech leaves while a whisper goes on
+		if payload = whisperSilence(payload); payload == nil {
+			return nil
+		}
+	}
 	d := m.dispatcher()
 	if d == nil {
 		return ErrNotInCall
@@ -164,6 +175,16 @@ func (m *CallManager) onWebviewRTP(role string, payload []byte) {
 }
 
 func (m *CallManager) onBridgeRTP(role string, payload []byte) {
+	if role == bridge.RoleWhisper {
+		// the whisper branch never reaches the room: it goes to the whisper service only
+		if cb := m.OnWhisperRTP; cb != nil {
+			var p rtp.Packet
+			if p.Unmarshal(payload) == nil && len(p.Payload) <= 120 {
+				cb(p.Payload)
+			}
+		}
+		return
+	}
 	if role == bridge.RoleMic {
 		if err := m.PublishAudio(payload); err != nil {
 			m.publishFailed(role, "", err)
@@ -370,4 +391,47 @@ func (m *CallManager) OnLocalVideo(packet *media.MediaPacket) {
 		return
 	}
 	_ = sink.PushRemoteVideo(packet)
+}
+
+// opusSilence is the Opus frame (a silent 20 ms CELT frame) the core sends in place of speech while a
+// whisper is going on (vwhisper.md §7.1 item 3).
+var opusSilence = []byte{0xF8, 0xFF, 0xFE}
+
+// SetWhispering turns the whisper gate on or off. While it is on, the core itself keeps every road of
+// the microphone into the room silent: PublishAudio sends Opus silence in place of speech and the
+// speaking indicator says "not speaking", whatever the UI does (vwhisper.md §7.1). The caller sets it
+// before a press returns and clears it only after the end marker went out.
+func (m *CallManager) SetWhispering(active bool) { m.whispering.Store(active) }
+
+// Whispering tells whether the whisper gate is on.
+func (m *CallManager) Whispering() bool { return m.whispering.Load() }
+
+// whisperSilence rewrites an RTP packet of the microphone so that it carries Opus silence, keeping the
+// header, the sequence and the timestamp. A packet that is not RTP is dropped (nil): it cannot be made
+// into silence, and it must not be forwarded.
+func whisperSilence(raw []byte) []byte {
+	var p rtp.Packet
+	if p.Unmarshal(raw) != nil {
+		return nil
+	}
+	p.Payload = opusSilence
+	p.Padding, p.PaddingSize = false, 0
+	out, err := p.Marshal()
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+// WhisperSupported tells whether this build has the whisper line of the media bridge (desktop).
+func (m *CallManager) WhisperSupported() bool { return bridge.WhisperSupported }
+
+// PlayWhisper plays one Opus frame of an incoming whisper on the whisper track of the bridge. seq is the
+// frame's number in its whisper.
+func (m *CallManager) PlayWhisper(opus []byte, seq uint32) error {
+	br, _ := m.activeBridge()
+	if br == nil {
+		return ErrNotInCall
+	}
+	return br.WriteWhisper(opus, seq)
 }

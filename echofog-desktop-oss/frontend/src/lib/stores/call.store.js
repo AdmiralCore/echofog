@@ -7,6 +7,7 @@ import { loadPeerDirectory } from './peers.store.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
+import { reduceWhisperers } from '../whisper.js';
 import { reduceRolls, dropRoll, showFor, validSides } from '../dice.js';
 import { doorReduce, newDoor, dropKnocker, isDoorCall, knockWaitLeft, ADMITTED_SHOW_MS } from '../door.js';
 
@@ -27,6 +28,9 @@ const diceTimers = new Map();
 
 /** The door of the voice room this node is at (MSG-KNOCK-1): see lib/door.js. null when there is none. */
 export const roomDoor = writable(null);
+
+/** The call peers whispering to this node now (vwhisper.md §7.2): a marker on their avatars, set by the node only. */
+export const whisperers = writable([]);
 
 export const isCallActive = derived(callState, ($s) => $s.inCall || $s.connecting);
 /** Why the last call ended on its own (the other side hung up, nobody answered): a short note. */
@@ -220,7 +224,8 @@ export function initCallEvents() {
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
             if (!ev || !inThisRoom(ev)) return;
-            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'calldice') && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'calldice' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
             if (ev.kind === 'calldoor' && !(get(callState).inCall || get(callState).connecting)) return;
             dispatchGroupEvent(ev);
         });
@@ -263,6 +268,9 @@ callBus.on('cfg', (e) => {
     if ('throw' in e.switches) throwsAllowed.set(e.switches.throw !== false);
 });
 
+// a whisper to this node: the avatar of the whisperer carries the marker until it ends
+callBus.on('whisper', (e) => whisperers.update((cur) => reduceWhisperers(cur, e)));
+
 // the door follows the bus; an admitted knocker sees "let in" for a moment, then the scene goes
 let admittedTimer = null;
 callBus.on('door', (e) => {
@@ -272,6 +280,11 @@ callBus.on('door', (e) => {
         admittedTimer = setTimeout(() => roomDoor.update((d) => (d && d.status === 'admitted' ? { ...d, status: 'idle' } : d)), ADMITTED_SHOW_MS);
     }
 });
+
+/** Forgets who whispered (the call ended or was left). */
+export function resetWhisperers() {
+    whisperers.set([]);
+}
 
 /** Resets the door (the call ended or was left). */
 export function resetRoomDoor() {
@@ -331,6 +344,7 @@ export async function knockDoorAgain() {
 export async function closeRoomDoor() {
     const d = get(roomDoor);
     resetRoomDoor();
+    resetWhisperers();
     if (d && d.callId) {
         try { await App.DoorKnockCancel(d.callId); } catch (_) { /* already gone */ }
     }
@@ -616,6 +630,7 @@ export async function endCall() {
     }
     await callService.leaveCall();
     resetRoomDoor();
+    resetWhisperers();
     callState.update((s) => ({ ...s, error: null }));
     roomSwitches.set({});
     throwsAllowed.set(true);

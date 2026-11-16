@@ -191,9 +191,10 @@ type App struct {
 	exit      exitState
 	whole     wholeState
 	gc        callBook
-	dr        doorRuntime // the door of a voice room (groupdoor.go)
-	vmu       sync.Mutex  // the saved exits and the history
-	svmu      sync.Mutex  // the saved messages and their count
+	wh        atomic.Pointer[whisperHolder] // who says what this node announces of whisper (whisper.go)
+	dr        doorRuntime                   // the door of a voice room (groupdoor.go)
+	vmu       sync.Mutex                    // the saved exits and the history
+	svmu      sync.Mutex                    // the saved messages and their count
 	svn       int
 	svCounted bool
 	seen      seenSet // messages already told as new

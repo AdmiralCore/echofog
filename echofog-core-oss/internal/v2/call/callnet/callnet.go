@@ -86,6 +86,7 @@ type Transport struct {
 	cfg      Config
 	mu       sync.RWMutex
 	handlers map[transport.Kind]transport.Handler
+	whisper  func(from [32]byte, payload []byte)
 	stats    Stats
 	rate     map[[32]byte]*bucket
 }
@@ -250,7 +251,7 @@ func (t *Transport) Deliver(in Inbound) {
 		return
 	}
 	var kind transport.Kind
-	isMedia := false
+	isMedia, isWhisper := false, false
 	switch in.Type {
 	case frame.DgramCallAudio:
 		kind, isMedia = transport.MediaAudio, true
@@ -260,6 +261,10 @@ func (t *Transport) Deliver(in Inbound) {
 		kind, isMedia = transport.MediaAuth, true
 	case frame.DgramCallSignal:
 		kind = transport.SignalLossy
+	case frame.DgramCallWhisper:
+		// a whisper is audio of the call: it obeys the route and the room's admission like media
+		// (vwhisper.md §5.1), and has a handler of its own
+		isMedia, isWhisper = true, true
 	default:
 		t.count(func(s *Stats) { s.DroppedUnknown++ })
 		return
@@ -274,12 +279,53 @@ func (t *Transport) Deliver(in Inbound) {
 			return
 		}
 	}
+	if isWhisper {
+		t.mu.RLock()
+		w := t.whisper
+		t.mu.RUnlock()
+		if w != nil {
+			w(in.Device, in.Payload)
+		}
+		return
+	}
 	t.mu.RLock()
 	h := t.handlers[kind]
 	t.mu.RUnlock()
 	if h != nil {
 		_ = h(in.Payload, types.PeerID(in.Device))
 	}
+}
+
+// WhisperDatagramLen is the only size of a whisper datagram (vwhisper.md §5).
+const WhisperDatagramLen = 150
+
+// ErrBadWhisper: a whisper datagram of the wrong size.
+var ErrBadWhisper = errors.New("callnet: a whisper datagram is exactly 150 bytes")
+
+// SendWhisper sends one whisper datagram to the participant on the path kind call_route allows, and
+// on no other: with no such path it is not sent (vwhisper.md §5.1).
+func (t *Transport) SendWhisper(to [32]byte, payload []byte) error {
+	if len(payload) != WhisperDatagramLen {
+		return ErrBadWhisper
+	}
+	l, ok := t.cfg.Links.Link(to)
+	if !ok {
+		return ErrNoLink
+	}
+	if _, err := route.Send(t.route(), l, frame.DgramCallWhisper, payload); err != nil {
+		if errors.Is(err, route.ErrNoPath) {
+			t.count(func(s *Stats) { s.SendNoPath++ })
+		}
+		return err
+	}
+	return nil
+}
+
+// SetWhisperHandler sets the receiver of whisper datagrams that passed the route and admission checks.
+func (t *Transport) SetWhisperHandler(h func(from [32]byte, payload []byte)) {
+	t.mu.Lock()
+	t.whisper = h
+	t.mu.Unlock()
 }
 
 // DeliverSignal hands a verified call/2 signal, as a v1 envelope, to the call layer.

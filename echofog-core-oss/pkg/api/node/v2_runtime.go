@@ -901,6 +901,7 @@ func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 		return
 	}
 	c.SetLifecycle(ctx)
+	c.EnableWhisper(s.ap) // whisper of a voice room: off when the host or the build cannot do it
 	s.calls = c
 }
 

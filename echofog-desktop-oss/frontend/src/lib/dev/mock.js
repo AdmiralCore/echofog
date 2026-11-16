@@ -973,6 +973,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   NativeScreenStats: () => nativeStats(),
   UpdateStreamQuality: () => null,
   SetVADState: () => null,
+  SetWhisperLine: () => null, StartWhisper: () => null, StopWhisper: () => null, WhisperActive: () => false, WhisperAvailable: () => true, SetWhisperReceiveState: () => null,
   LeaveRoom: () => leave(),
   ReportCallMember: (peer) => {
     setTimeout(() => {

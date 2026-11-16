@@ -19,7 +19,14 @@ const (
 	RoleCamera      = "camera"
 	RoleScreen      = "screen"
 	RoleScreenAudio = "screenaudio"
+	RoleWhisper     = "whisper"
 )
+
+// WhisperLines is how many lines the whisper adds at the end of the desktop offer.
+const WhisperLines = 2
+
+// WhisperSupported: the mobile build has no whisper line.
+const WhisperSupported = false
 
 const (
 	// AudioSlots is how many remote speakers can be heard at once.
@@ -83,3 +90,6 @@ func (b *LocalMediaBridge) RequestKeyframe(role string) error            { retur
 func (b *LocalMediaBridge) SetSendBitrate(role string, bps uint64) error { return ErrUnsupported }
 func (b *LocalMediaBridge) CreateOffer() (string, error)                 { return "", ErrUnsupported }
 func (b *LocalMediaBridge) SetRemoteAnswer(sdpAnswer string) error       { return ErrUnsupported }
+
+// WriteWhisper is not available on mobile.
+func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error { return ErrUnsupported }
