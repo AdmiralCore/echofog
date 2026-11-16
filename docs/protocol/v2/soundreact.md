@@ -80,7 +80,7 @@ kept **by the receiver**; the sender cannot change them:
 | length | at most 2 s (the file's own length; checked as in §3) |
 | switches | the general sound switch and the separate **«sounds of reactions»** switch (default: on) are both honoured |
 | background | when the window is hidden or not focused, nothing plays |
-| do not disturb | in that mode nothing plays |
+| do not disturb | a muted chat (the existing mute of a chat) plays nothing; there is no other global mode yet |
 | reduced motion | the sound is a separate matter: it plays when its switch is on; motion has no part in it |
 
 Silent never means hidden: the reaction is always shown.

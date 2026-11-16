@@ -18,6 +18,7 @@
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
   import { displayName } from '../contact.js';
   import { bindSounds } from '../soundsBind.js';
+  import { bindReactionSounds } from '../stores/soundreact.js';
   import CallOverlay from '../components/ui/CallOverlay.svelte';
   import Chats from './Chats.svelte';
   import Proxy from './Proxy.svelte';
@@ -142,6 +143,7 @@
   }
 
   let offSounds = () => {};
+  let offReactSounds = () => {};
   let offLink = () => {};
   let offNotice = () => {};
   let offScreen = () => {};
@@ -178,12 +180,13 @@
     checkCrash();
     refreshAnon();
     offSounds = bindSounds();
+    offReactSounds = bindReactionSounds();
     initCallEvents();
     loadPeerDirectory();
     refresh();
     poll = setInterval(() => { now = Date.now(); refresh(); }, 5000);
   });
-  onDestroy(() => { clearInterval(poll); offSounds(); offLink(); offNotice(); offScreen(); });
+  onDestroy(() => { clearInterval(poll); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); });
 </script>
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />

@@ -5,6 +5,7 @@
   import { closeChats } from '../stores/chats.js';
   import { panicClear, endCall } from '../stores/call.store.js';
   import { soundSettings, play } from '../sounds.js';
+  import { reactionSoundSettings } from '../stores/soundreact.js';
   import { callService, callState } from '../services/call.service.js';
   import { displayName } from '../contact.js';
   import { theme } from '../stores/theme.js';
@@ -249,6 +250,13 @@
               <p class="small muted">{$t('settings.soundsHint')}</p>
             </div>
             <Toggle label={$t('settings.sounds')} bind:checked={$soundSettings.enabled} />
+          </div>
+          <div class="row wrap">
+            <div class="grow">
+              <h2>{$t('soundreact.setting')}</h2>
+              <p class="small muted">{$t('soundreact.settingHint')}</p>
+            </div>
+            <Toggle label={$t('soundreact.setting')} bind:checked={$reactionSoundSettings.reactions} disabled={!$soundSettings.enabled} />
           </div>
           <div class="vol row" class:off={!$soundSettings.enabled}>
             <Icon name="volumeOff" size={16} />

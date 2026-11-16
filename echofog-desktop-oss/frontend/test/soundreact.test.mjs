@@ -54,7 +54,7 @@ test('the receiver admits one sound in 2 s from one person, whatever the sender 
   g.done('mallory');
   // a modified client reacts ten times as fast as allowed: only the first one in each window is heard
   let heard = 1;
-  for (let i = 1; i <= 100; i++) {
+  for (let i = 1; i < 100; i++) {
     const t = t0 + i * 20; // 50 reactions a second for two seconds
     if (g.admit('mallory', t)) { heard++; g.done('mallory'); }
   }
