@@ -120,6 +120,9 @@ type GroupEvent struct {
 	// callscrawl and calldanmaku: what the screen draws over the stream
 	Scrawl  *ScrawlDTO  `json:"scrawl,omitempty"`
 	Danmaku *DanmakuDTO `json:"danmaku,omitempty"`
+	// callclip: somebody in the call cut a clip of this stream, this many seconds long
+	ClipStream  string `json:"clipStream,omitempty"`
+	ClipSeconds int    `json:"clipSeconds,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.

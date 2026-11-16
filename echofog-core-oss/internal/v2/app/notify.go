@@ -198,6 +198,8 @@ type GroupEvent struct {
 	// a scrawl segment and a running comment over a stream (MSG-FUN-4, MSG-DANMAKU-1): the payload the screen draws
 	Scrawl  *ScrawlSeg
 	Danmaku *DanmakuMsg
+	// a clip of a stream was made by somebody in the call (MSG-REWIND-1b): the stream and its length
+	Clip *ClipNote
 }
 
 // groupEvents holds the subscribers of group events.
