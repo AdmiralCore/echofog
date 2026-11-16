@@ -375,7 +375,7 @@ order is **cheapest first, crypto last**:
    at 3 per 5 s (0.6 per second)**. So the three copies of a first offer fit, a press 5 s later finds its tokens
    again even if the first copy of every press is lost (a press then spends at most two), and the sustained rate
    of DH for unknown `wid`s stays at about 0.6 per second per peer (R35).
-4. For an offer: `t` within **±30 s** of the corrected clock; `ep` is the epoch this node knows or the one before.
+4. For an offer: `t` within **±30 s** of the corrected clock; `ep` is the epoch this node knows, the one before, or the next one (a sender may know a switch a moment earlier; implementation decision, MSG-VWHISPER-1 stage 2).
 5. **Limits of the whisper:** at most **1 whisper start per 5 s per whisperer per room**, and at most **180 s of
    whisper time per whisperer per room in any 10 minutes** (counted on the target's clock from played time); at most
    **2 whispers playing** to this target.

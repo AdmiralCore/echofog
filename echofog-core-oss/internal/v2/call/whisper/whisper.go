@@ -114,15 +114,7 @@ type Sender struct {
 
 // NewSender draws a pair key and seals it to the target's whisper key.
 func NewSender(p Params) (*Sender, error) {
-	pub, err := ecdh.X25519().NewPublicKey(p.TargetWK)
-	if err != nil {
-		return nil, fmt.Errorf("whisper: target key: %w", err)
-	}
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	shared, err := eph.ECDH(pub)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +125,23 @@ func NewSender(p Params) (*Sender, error) {
 		if _, err := rand.Read(b); err != nil {
 			return nil, err
 		}
+	}
+	snd, err := newSender(p, eph, wid, k, nonce)
+	for i := range k {
+		k[i] = 0
+	}
+	return snd, err
+}
+
+// newSender is NewSender with its randomness given (the vectors fix it).
+func newSender(p Params, eph *ecdh.PrivateKey, wid [8]byte, k [32]byte, nonce [12]byte) (*Sender, error) {
+	pub, err := ecdh.X25519().NewPublicKey(p.TargetWK)
+	if err != nil {
+		return nil, fmt.Errorf("whisper: target key: %w", err)
+	}
+	shared, err := eph.ECDH(pub)
+	if err != nil {
+		return nil, err
 	}
 	t := uint64(p.Now.UnixMilli())
 	sealKey, err := hkdf.Key(sha256.New, shared, nil, info(sealLabel, p.CallID, p.Whisperer, p.Target, p.TargetWK, wid[:], u64(p.Epoch)), 32)
@@ -152,9 +161,6 @@ func NewSender(p Params) (*Sender, error) {
 	ua, err := gcm(unitKey)
 	if err != nil {
 		return nil, err
-	}
-	for i := range k {
-		k[i] = 0
 	}
 	offer := make([]byte, DatagramLen)
 	offer[0] = KindOffer
@@ -433,7 +439,7 @@ func (r *Receiver) offer(peer [32]byte, key wkey, ps *peerState, payload []byte,
 	if r.cfg.Epoch != nil {
 		cur = r.cfg.Epoch()
 	}
-	if ep != cur && ep+1 != cur {
+	if ep != cur && ep+1 != cur && ep != cur+1 { // a sender may know the next epoch one switch before this node
 		r.stats.DroppedBad++
 		return
 	}
