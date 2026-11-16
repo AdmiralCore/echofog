@@ -41,6 +41,21 @@ export function cellsOf(wall) {
   return Uint8Array.from(c);
 }
 
+/** How opaque a pixel that nobody has confirmed yet is drawn (pixelwall.md §9.1). */
+export const PENDING_ALPHA = 0.5;
+
+/** Per cell, 1 when its last writer is not confirmed yet (base64 or a list), as a Uint8Array. */
+export function pendingOf(wall) {
+  return cellsOf({ cells: wall && wall.pending });
+}
+
+/** The state of the limit for the screen: how many unconfirmed pixels the account has, of how many. */
+export function limitOf(wall) {
+  const max = (wall && wall.maxUnconfirmed) || 0;
+  const n = (wall && wall.unconfirmed) || 0;
+  return { n, max, full: max > 0 && n >= max };
+}
+
 /** The wall after the first `k` frames of the timelapse (frames are {x, y, c}); nothing outside w x h is drawn. */
 export function gridAt(w, h, frames, k) {
   const cells = new Uint8Array(Math.max(0, w * h)).fill(EMPTY);

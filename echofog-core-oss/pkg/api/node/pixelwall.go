@@ -17,6 +17,15 @@ type PixelWallDTO struct {
 	CanPlace     bool   `json:"canPlace"`
 	CanSetup     bool   `json:"canSetup"`
 	Closed       bool   `json:"closed"`
+	// Pending is per cell: 1 when the last writer of the cell is a pixel nobody has confirmed yet (drawn half transparent).
+	Pending []byte `json:"pending"`
+	// Unconfirmed and MaxUnconfirmed: this account's pixels that wait for confirmation, of the most allowed.
+	Unconfirmed    int `json:"unconfirmed"`
+	MaxUnconfirmed int `json:"maxUnconfirmed"`
+	// NeedsModerator: a large open space without a moderator, the wall is paused.
+	NeedsModerator bool `json:"needsModerator"`
+	// CanClear: this account may take back every pixel of one member.
+	CanClear bool `json:"canClear"`
 }
 
 // PixelFrameDTO is one counted pixel of the timelapse.
@@ -26,6 +35,8 @@ type PixelFrameDTO struct {
 	Color  int    `json:"c"`
 	Author string `json:"a,omitempty"` // node ID
 	TS     int64  `json:"t"`           // ms
+	// Confirmed is false for a pixel that nobody has confirmed yet.
+	Confirmed bool `json:"ok"`
 }
 
 // PixelHistoryDTO is a page of the timelapse and how many pixels there are in all.
@@ -45,7 +56,8 @@ func (n *NodeApi) PixelWall(groupID string) (PixelWallDTO, error) {
 		return PixelWallDTO{}, v2Err(err)
 	}
 	return PixelWallDTO{Configured: w.Configured, Enabled: w.Enabled, Width: w.Width, Height: w.Height, IntervalSecs: w.IntervalSecs,
-		Cells: w.Cells, Counted: w.Counted, NextAt: w.NextAt, CanPlace: w.CanPlace, CanSetup: w.CanSetup, Closed: w.Closed}, nil
+		Cells: w.Cells, Counted: w.Counted, NextAt: w.NextAt, CanPlace: w.CanPlace, CanSetup: w.CanSetup, Closed: w.Closed,
+		Pending: w.Pending, Unconfirmed: w.Unconfirmed, MaxUnconfirmed: w.MaxUnconfirmed, NeedsModerator: w.NeedsModerator, CanClear: w.CanClear}, nil
 }
 
 // PixelPlace places a pixel (x, y from the top left, color 0..15).
@@ -70,6 +82,17 @@ func (n *NodeApi) PixelSetup(groupID string, enabled bool, width, height, interv
 	return v2Err(b.app.PixelSetup(ctx, groupID, enabled, width, height, intervalSecs))
 }
 
+// PixelClear takes back every pixel of one member of the group (node ID); it needs the right to moderate.
+func (n *NodeApi) PixelClear(groupID, node string) error {
+	b, err := n.v2msg()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(b.app.PixelClear(ctx, groupID, node))
+}
+
 // PixelHistory is a page of the timelapse.
 func (n *NodeApi) PixelHistory(groupID string, from, limit int) (PixelHistoryDTO, error) {
 	b, err := n.v2msg()
@@ -82,7 +105,7 @@ func (n *NodeApi) PixelHistory(groupID string, from, limit int) (PixelHistoryDTO
 	}
 	out := PixelHistoryDTO{Frames: make([]PixelFrameDTO, 0, len(frames)), Total: total}
 	for _, f := range frames {
-		out.Frames = append(out.Frames, PixelFrameDTO{X: f.X, Y: f.Y, Color: f.Color, Author: f.Author, TS: f.TS})
+		out.Frames = append(out.Frames, PixelFrameDTO{X: f.X, Y: f.Y, Color: f.Color, Author: f.Author, TS: f.TS, Confirmed: f.Confirmed})
 	}
 	return out, nil
 }

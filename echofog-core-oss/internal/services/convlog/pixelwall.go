@@ -38,8 +38,10 @@ const (
 	// interval, at least five seconds.
 	pixelMinTolMs = 5000
 	pixelTolDiv   = 4
-	// pixelVotes is how many witnesses it takes to refuse a date; the author of the settings counts for two.
+	// pixelVotes is how many witnesses it takes to refuse a date or to confirm a pixel; the author of the settings counts for two.
 	pixelVotes = 2
+	// pixelConfirmMinMs is the shortest window after a pixel in which a record of another author confirms it (§9.1).
+	pixelConfirmMinMs = 60 * 60 * 1000
 )
 
 var (
@@ -49,7 +51,28 @@ var (
 	ErrPixelOff = errors.New("convlog: no pixel wall")
 	// ErrPixelWait reports a pixel placed before the interval since the last one ran out.
 	ErrPixelWait = errors.New("convlog: wait for the next pixel")
+	// ErrPixelUnconfirmed reports a pixel refused because the author has MaxPixelUnconfirmed that nobody has confirmed yet.
+	ErrPixelUnconfirmed = errors.New("convlog: too many unconfirmed pixels")
 )
+
+// MaxPixelUnconfirmed is how many counted pixels of one author may be unconfirmed (pixelwall.md §9.1).
+const MaxPixelUnconfirmed = 16
+
+// PixelUnconfirmed is how many counted pixels of peer are unconfirmed now.
+func (l *Log) PixelUnconfirmed(c Conv, peer types.PeerID) int {
+	return l.pixelStateOf(c).unconf[peerHex(peer)]
+}
+
+// AppendPixelClear records that a moderator took back every pixel of the author with the 32-byte identity key: the
+// pixels of that author placed before it in the log stop counting (pixelwall.md §9.2). Only who may delete other
+// people's messages.
+func (l *Log) AppendPixelClear(c Conv, author []byte) ([]byte, EventID, error) {
+	if c.Kind != KindGroup || len(author) != authorLen {
+		return nil, EventID{}, ErrBadPixel
+	}
+	body := encodeBody(&PixelBody{Op: &PixelBody_Clear{Clear: &PixelClear{Author: append([]byte(nil), author...)}}})
+	return l.Append(c, Draft{Kind: KindPixel, Body: body})
+}
 
 // PixelSettings are the wall's settings.
 type PixelSettings struct {
@@ -73,6 +96,9 @@ type PixelWall struct {
 	Cells []byte
 	// Counted is how many pixels count (the length of the timelapse).
 	Counted int
+	// Pending marks, per cell, that the last writer of the cell is an unconfirmed pixel (1), else 0: the reader draws it
+	// half transparent (pixelwall.md §9.1).
+	Pending []byte
 }
 
 // PixelFrame is one counted pixel of the timelapse.
@@ -80,6 +106,8 @@ type PixelFrame struct {
 	X, Y, Color int
 	Author      string // peer id (hex)
 	TS          int64  // ms, the author's clock
+	// Confirmed: other members signed records near it (§9.1); an unconfirmed pixel is drawn half transparent.
+	Confirmed bool
 }
 
 // ---- the records ---------------------------------------------------------------------------------------------------
@@ -87,6 +115,8 @@ type PixelFrame struct {
 // pixelRec is what the log keeps of an accepted pixel record: the fields the wall is computed from.
 type pixelRec struct {
 	Cfg bool   `json:"g,omitempty"` // settings (else a pixel)
+	Clr bool   `json:"k,omitempty"` // a moderator took back the pixels of Tg
+	Tg  string `json:"u,omitempty"` // the author (peer id hex) a clear is about
 	A   string `json:"a"`           // author (peer id hex)
 	Q   uint64 `json:"q"`           // the author's seq
 	L   uint64 `json:"l"`           // lamport
@@ -109,6 +139,10 @@ func pixelCfgKey(bc string, lamport uint64, id string) []byte {
 	return bs(fmt.Sprintf("%s%s/c/%016x/%s", pfxPixel, bc, lamport, id))
 }
 
+func pixelClearKey(bc string, lamport uint64, id string) []byte {
+	return bs(fmt.Sprintf("%s%s/k/%016x/%s", pfxPixel, bc, lamport, id))
+}
+
 // decodePixel reads a record's body: exactly one operation, inside its ranges.
 func decodePixel(body []byte) (*PixelBody, bool) {
 	if len(body) == 0 || len(body) > maxPixelBody {
@@ -129,6 +163,10 @@ func decodePixel(body []byte) (*PixelBody, bool) {
 		if c == nil || !(PixelSettings{Width: int(c.Width), Height: int(c.Height), IntervalSecs: int(c.IntervalSecs)}).valid() {
 			return nil, false
 		}
+	case *PixelBody_Clear:
+		if op.Clear == nil || len(op.Clear.Author) != authorLen {
+			return nil, false
+		}
 	default:
 		return nil, false
 	}
@@ -146,6 +184,11 @@ func (l *Log) applyPixel(t *txn, e *Event, idHex string, rights Rights, own bool
 	author := peerHex(AuthorID(e))
 	b, ok := decodePixel(e.Body)
 	_, isCfg := pixelOp(b)
+	if b != nil {
+		if _, isClear := b.Op.(*PixelBody_Clear); isClear {
+			isCfg = true // a clear is a record of the wall's managers: it shares the 64 of the settings (§9.2)
+		}
+	}
 	if mode == modeNew {
 		// a record beyond the budget is not kept at all: a spammer cannot grow the log
 		if t.meta.Pixels[author] >= MaxPixelEvents || isCfg && t.meta.PixelCfgs[author] >= MaxPixelCfgs {
@@ -182,6 +225,17 @@ func (l *Log) applyPixel(t *txn, e *Event, idHex string, rights Rights, own bool
 		rec.Cfg, rec.E, rec.W, rec.H, rec.N = true, op.Cfg.Enabled, int(op.Cfg.Width), int(op.Cfg.Height), int(op.Cfg.IntervalSecs)
 		raw, _ := json.Marshal(rec)
 		t.put(pixelCfgKey(t.bc, e.Lamport, idHex), raw)
+	case *PixelBody_Clear:
+		if !rights.Moderate {
+			return ErrForbidden
+		}
+		target, ok := pubToID(op.Clear.Author)
+		if !ok {
+			return ErrBadBody
+		}
+		rec.Clr, rec.Tg = true, peerHex(target)
+		raw, _ := json.Marshal(rec)
+		t.put(pixelClearKey(t.bc, e.Lamport, idHex), raw)
 	}
 	return nil
 }
@@ -205,6 +259,7 @@ type pixelState struct {
 	wall   PixelWall
 	frames []PixelFrame
 	nextAt map[string]int64 // author (peer id hex) -> ms from which they may place the next one
+	unconf map[string]int   // author -> how many of their counted pixels are unconfirmed
 }
 
 func (a pixelRec) before(b pixelRec) bool {
@@ -300,10 +355,66 @@ func vetoes(all []pixelRec, tol func(pixelRec) int64) map[string]bool {
 	return out
 }
 
+// confirmations finds the pixels that other members have confirmed (pixelwall.md §9.1): a record of ANOTHER author placed after
+// the pixel in the order of the log, dated no earlier than `ts - tol` and no later than `ts + window`, with the authors weighing
+// pixelVotes or more (the author of the settings counts twice). A function of the set of records, as the vetoes are.
+func confirmations(all, cfgs []pixelRec, tol, window func(pixelRec) int64) map[string]bool {
+	sort.Slice(all, func(i, j int) bool { return all[i].before(all[j]) })
+	cfgAuthor := map[string]bool{}
+	for _, c := range cfgs {
+		cfgAuthor[c.A] = true
+	}
+	later := map[string][]int64{} // author -> the dates of their records placed after the one being looked at, sorted
+	out := map[string]bool{}
+	for i := len(all) - 1; i >= 0; i-- {
+		r := all[i]
+		if !r.Cfg {
+			lo, hi := r.T-tol(r), r.T+window(r)
+			w := 0
+			for a, ts := range later {
+				if a == r.A {
+					continue
+				}
+				if k := sort.Search(len(ts), func(k int) bool { return ts[k] >= lo }); k < len(ts) && ts[k] <= hi {
+					w++
+					if cfgAuthor[a] {
+						w++
+					}
+				}
+			}
+			if w >= pixelVotes {
+				out[r.I] = true
+			}
+		}
+		ts := later[r.A]
+		k := sort.Search(len(ts), func(k int) bool { return ts[k] >= r.T })
+		ts = append(ts, 0)
+		copy(ts[k+1:], ts[k:])
+		ts[k] = r.T
+		later[r.A] = ts
+	}
+	return out
+}
+
 // computePixels is the rule of pixelwall.md §4 and nothing else: a function of the set of records.
-func computePixels(cfgs, sets []pixelRec) *pixelState {
-	st := &pixelState{nextAt: map[string]int64{}}
+func computePixels(cfgs, sets, clears []pixelRec) *pixelState {
+	st := &pixelState{nextAt: map[string]int64{}, unconf: map[string]int{}}
 	sort.Slice(cfgs, func(i, j int) bool { return cfgs[i].before(cfgs[j]) })
+	// a moderator's clear takes back the pixels of its target placed before it in the order of the log (§9.2)
+	lastClear := map[string]pixelRec{}
+	for _, c := range clears {
+		if cur, ok := lastClear[c.Tg]; !ok || cur.before(c) {
+			lastClear[c.Tg] = c
+		}
+	}
+	kept := sets[:0:0]
+	for _, s := range sets {
+		if c, ok := lastClear[s.A]; ok && s.before(c) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	sets = kept
 	cfgAt := func(p pixelRec) *pixelRec { // the latest settings before p in the order of the log
 		i := sort.Search(len(cfgs), func(i int) bool { return !cfgs[i].before(p) })
 		if i == 0 {
@@ -325,6 +436,13 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 	all = append(all, cfgs...)
 	all = append(all, sets...)
 	vetoed := vetoes(all, tol)
+	confirmed := confirmations(all, cfgs, tol, func(p pixelRec) int64 {
+		w := int64(pixelConfirmMinMs)
+		if c := cfgAt(p); c != nil && int64(c.N)*2000 > w {
+			w = int64(c.N) * 2000
+		}
+		return w
+	})
 	// the rate rule: one author's pixels in the order of their seq
 	sort.Slice(sets, func(i, j int) bool {
 		if sets[i].A != sets[j].A {
@@ -349,6 +467,13 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 		if n[s.A] >= MaxPixelCounted {
 			continue
 		}
+		if !confirmed[s.I] {
+			// at most sixteen unconfirmed pixels of one author count (§9.1); a refused one does not move the clock
+			if st.unconf[s.A] >= MaxPixelUnconfirmed {
+				continue
+			}
+			st.unconf[s.A]++
+		}
 		n[s.A]++
 		last[s.A] = s.T
 		counted = append(counted, s)
@@ -359,6 +484,7 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 		st.wall.Configured = true
 		st.wall.Settings = PixelSettings{Enabled: c.E, Width: c.W, Height: c.H, IntervalSecs: c.N}
 		st.wall.Cells = make([]byte, c.W*c.H)
+		st.wall.Pending = make([]byte, c.W*c.H)
 		for i := range st.wall.Cells {
 			st.wall.Cells[i] = PixelEmpty
 		}
@@ -367,9 +493,15 @@ func computePixels(cfgs, sets []pixelRec) *pixelState {
 		}
 	}
 	for _, s := range counted {
-		st.frames = append(st.frames, PixelFrame{X: s.X, Y: s.Y, Color: s.C, Author: s.A, TS: s.T})
+		st.frames = append(st.frames, PixelFrame{X: s.X, Y: s.Y, Color: s.C, Author: s.A, TS: s.T, Confirmed: confirmed[s.I]})
 		if st.wall.Configured && s.X < st.wall.Settings.Width && s.Y < st.wall.Settings.Height {
-			st.wall.Cells[s.Y*st.wall.Settings.Width+s.X] = byte(s.C)
+			i := s.Y*st.wall.Settings.Width + s.X
+			st.wall.Cells[i] = byte(s.C)
+			if confirmed[s.I] {
+				st.wall.Pending[i] = 0
+			} else {
+				st.wall.Pending[i] = 1
+			}
 		}
 	}
 	st.wall.Counted = len(counted)
@@ -416,8 +548,10 @@ func (l *Log) pixelStateOf(c Conv) *pixelState {
 	}
 	read(bs(pfxPixel+bc+"/c/"), &cfgs)
 	read(bs(pfxPixel+bc+"/s/"), &sets)
+	var clears []pixelRec
+	read(bs(pfxPixel+bc+"/k/"), &clears)
 	l.views.RUnlock()
-	st := computePixels(cfgs, sets)
+	st := computePixels(cfgs, sets, clears)
 	l.pixMu.Lock()
 	if l.pix == nil {
 		l.pix = map[string]*pixelState{}
@@ -490,6 +624,8 @@ func (l *Log) AppendPixel(c Conv, x, y, color int) ([]byte, EventID, error) {
 		return nil, EventID{}, ErrPixelOff
 	case x < 0 || y < 0 || color < 0 || x >= st.wall.Settings.Width || y >= st.wall.Settings.Height || color >= PixelColors:
 		return nil, EventID{}, ErrBadPixel
+	case st.unconf[l.selfHex] >= MaxPixelUnconfirmed:
+		return nil, EventID{}, ErrPixelUnconfirmed
 	case st.nextAt[l.selfHex] > l.now().UnixMilli():
 		return nil, EventID{}, ErrPixelWait
 	}

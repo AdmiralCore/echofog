@@ -37,6 +37,15 @@ func (a *App) PixelSetup(groupID string, enabled bool, width, height, intervalSe
 	return n.PixelSetup(groupID, enabled, width, height, intervalSecs)
 }
 
+// PixelClear takes back every pixel of one member (node ID); it needs the right to moderate.
+func (a *App) PixelClear(groupID, node string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.PixelClear(groupID, node)
+}
+
 // PixelHistory is a page of the timelapse.
 func (a *App) PixelHistory(groupID string, from, limit int) (api.PixelHistoryDTO, error) {
 	n := a.getAPI()

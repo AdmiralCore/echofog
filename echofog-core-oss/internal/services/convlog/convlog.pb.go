@@ -1692,6 +1692,7 @@ type PixelBody struct {
 	//
 	//	*PixelBody_Set
 	//	*PixelBody_Cfg
+	//	*PixelBody_Clear
 	Op            isPixelBody_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1752,6 +1753,15 @@ func (x *PixelBody) GetCfg() *PixelCfg {
 	return nil
 }
 
+func (x *PixelBody) GetClear() *PixelClear {
+	if x != nil {
+		if x, ok := x.Op.(*PixelBody_Clear); ok {
+			return x.Clear
+		}
+	}
+	return nil
+}
+
 type isPixelBody_Op interface {
 	isPixelBody_Op()
 }
@@ -1764,9 +1774,15 @@ type PixelBody_Cfg struct {
 	Cfg *PixelCfg `protobuf:"bytes,2,opt,name=cfg,proto3,oneof"`
 }
 
+type PixelBody_Clear struct {
+	Clear *PixelClear `protobuf:"bytes,3,opt,name=clear,proto3,oneof"` // take back every pixel of one author (a moderator)
+}
+
 func (*PixelBody_Set) isPixelBody_Op() {}
 
 func (*PixelBody_Cfg) isPixelBody_Op() {}
+
+func (*PixelBody_Clear) isPixelBody_Op() {}
 
 type PixelSet struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1828,6 +1844,50 @@ func (x *PixelSet) GetColor() uint32 {
 	return 0
 }
 
+type PixelClear struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Author        []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"` // the author's 32-byte identity public key
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PixelClear) Reset() {
+	*x = PixelClear{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PixelClear) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PixelClear) ProtoMessage() {}
+
+func (x *PixelClear) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PixelClear.ProtoReflect.Descriptor instead.
+func (*PixelClear) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *PixelClear) GetAuthor() []byte {
+	if x != nil {
+		return x.Author
+	}
+	return nil
+}
+
 type PixelCfg struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -1840,7 +1900,7 @@ type PixelCfg struct {
 
 func (x *PixelCfg) Reset() {
 	*x = PixelCfg{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +1912,7 @@ func (x *PixelCfg) String() string {
 func (*PixelCfg) ProtoMessage() {}
 
 func (x *PixelCfg) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +1925,7 @@ func (x *PixelCfg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PixelCfg.ProtoReflect.Descriptor instead.
 func (*PixelCfg) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{26}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *PixelCfg) GetEnabled() bool {
@@ -2020,15 +2080,19 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +
-	"\x04more\x18\x03 \x01(\bR\x04more\"_\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"\x8c\x01\n" +
 	"\tPixelBody\x12%\n" +
 	"\x03set\x18\x01 \x01(\v2\x11.convlog.PixelSetH\x00R\x03set\x12%\n" +
-	"\x03cfg\x18\x02 \x01(\v2\x11.convlog.PixelCfgH\x00R\x03cfgB\x04\n" +
+	"\x03cfg\x18\x02 \x01(\v2\x11.convlog.PixelCfgH\x00R\x03cfg\x12+\n" +
+	"\x05clear\x18\x03 \x01(\v2\x13.convlog.PixelClearH\x00R\x05clearB\x04\n" +
 	"\x02op\"<\n" +
 	"\bPixelSet\x12\f\n" +
 	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\rR\x01y\x12\x14\n" +
-	"\x05color\x18\x03 \x01(\rR\x05color\"w\n" +
+	"\x05color\x18\x03 \x01(\rR\x05color\"$\n" +
+	"\n" +
+	"PixelClear\x12\x16\n" +
+	"\x06author\x18\x01 \x01(\fR\x06author\"w\n" +
 	"\bPixelCfg\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
@@ -2047,7 +2111,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),        // 0: convlog.Event
 	(*MsgBody)(nil),      // 1: convlog.MsgBody
@@ -2075,7 +2139,8 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Events)(nil),       // 23: convlog.Events
 	(*PixelBody)(nil),    // 24: convlog.PixelBody
 	(*PixelSet)(nil),     // 25: convlog.PixelSet
-	(*PixelCfg)(nil),     // 26: convlog.PixelCfg
+	(*PixelClear)(nil),   // 26: convlog.PixelClear
+	(*PixelCfg)(nil),     // 27: convlog.PixelCfg
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	2,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -2092,12 +2157,13 @@ var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	20, // 11: convlog.Hello.items:type_name -> convlog.HelloItem
 	22, // 12: convlog.Want.have:type_name -> convlog.Have
 	25, // 13: convlog.PixelBody.set:type_name -> convlog.PixelSet
-	26, // 14: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	27, // 14: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
+	26, // 15: convlog.PixelBody.clear:type_name -> convlog.PixelClear
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_internal_services_convlog_convlog_proto_init() }
@@ -2114,6 +2180,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 	file_internal_services_convlog_convlog_proto_msgTypes[24].OneofWrappers = []any{
 		(*PixelBody_Set)(nil),
 		(*PixelBody_Cfg)(nil),
+		(*PixelBody_Clear)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2121,7 +2188,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

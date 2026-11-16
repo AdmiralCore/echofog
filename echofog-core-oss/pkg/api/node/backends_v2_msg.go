@@ -36,6 +36,7 @@ type v2Messenger interface {
 	PixelSetup(ctx context.Context, id string, enabled bool, width, height, intervalSecs int) error
 	PixelHistory(id string, from, limit int) ([]app.PixelFrame, int, error)
 	PixelExport(id string, scale int, path string) error
+	PixelClear(ctx context.Context, id, node string) error
 	ChatMuteUntil(ref app.ChatRef, until int64) error
 	ChatMutedUntil(ref app.ChatRef) (int64, error)
 	SaveMessage(m app.SavedMessage) (app.SavedMessage, error)
