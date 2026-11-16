@@ -371,3 +371,6 @@ func (m *CallManager) OnLocalVideo(packet *media.MediaPacket) {
 	}
 	_ = sink.PushRemoteVideo(packet)
 }
+
+// SetWhispering is the red-commit stub of the whisper gate (vwhisper.md §7.1).
+func (m *CallManager) SetWhispering(active bool) {}

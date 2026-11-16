@@ -660,3 +660,6 @@ func (b *LocalMediaBridge) Close() error {
 	b.log.Debug("Media bridge closed")
 	return nil
 }
+
+// RoleWhisper is the role of the whisper branch of the microphone (vwhisper.md §7.3). Red-commit stub: not wired yet.
+const RoleWhisper = "whisper"

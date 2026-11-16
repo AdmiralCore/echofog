@@ -347,3 +347,11 @@ func (t *Transport) Stats() Stats {
 	}
 	return s
 }
+
+// SendWhisper is the red-commit stub of the whisper send path (vwhisper.md §5.1).
+func (t *Transport) SendWhisper(to [32]byte, payload []byte) error {
+	return errors.New("callnet: whisper not implemented")
+}
+
+// SetWhisperHandler is the red-commit stub of the whisper receive hook.
+func (t *Transport) SetWhisperHandler(h func(from [32]byte, payload []byte)) {}
