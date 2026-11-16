@@ -115,6 +115,15 @@ func (l *Log) ModLog(c Conv, limit int) []ModEntry {
 			}
 		}
 	}
+	// pixels a moderator took back (MSG-FUN-2b): in the records of the pixel wall
+	if entries, err := l.st.FindValues(bs(pfxPixel+bc+"/k/"), 0); err == nil {
+		for _, en := range entries {
+			var r pixelRec
+			if json.Unmarshal(en.Value, &r) == nil && r.Clr {
+				out = append(out, ModEntry{TS: r.T, Actor: r.A, Action: "pixel-clear", Target: r.Tg, l: r.L})
+			}
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].l != out[j].l {
 			return out[i].l > out[j].l

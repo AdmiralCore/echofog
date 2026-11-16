@@ -86,6 +86,9 @@ type persistedSettings struct {
 	// HideAchievements is "do not show my achievements": the personal achievements are not counted
 	// and are not returned (docs/protocol/v2/achievements.md §5). Local only.
 	HideAchievements bool `json:"hideAchievements,omitempty"`
+	// HideWrapped is "do not show me in recaps": this account's own events are left out of the recap of a group
+	// (docs/protocol/v2/wrapped.md §3). Local only.
+	HideWrapped bool `json:"hideWrapped,omitempty"`
 }
 
 // loadPersistedSettings applies the settings file to c. It returns what the file holds beyond the

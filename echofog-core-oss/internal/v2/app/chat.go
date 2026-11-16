@@ -639,6 +639,7 @@ func (a *App) SubscribeChats(fn func(ConvChange)) (cancel func()) {
 // onLogChange runs for every change of a log: the group's own business, the file cards of new messages,
 // then the subscribers of the chat.
 func (a *App) onLogChange(ch convlog.Change) {
+	a.dg.onChange(ch, a.nowT())
 	fresh := a.freshOf(ch.Messages)
 	if a.cfg.Groups != nil {
 		a.onGroupChange(ch)

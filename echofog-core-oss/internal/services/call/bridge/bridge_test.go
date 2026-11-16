@@ -25,6 +25,7 @@ type fakeUI struct {
 	screen     *webrtc.TrackLocalStaticRTP
 	screenSnd2 *webrtc.TrackLocalStaticRTP // the screen's sound
 	screenSnd  *webrtc.RTPSender
+	whisper    *webrtc.TrackLocalStaticRTP // the whisper branch, on its own line
 	mu         sync.Mutex
 	got        map[string][]*rtp.Packet // MediaStream id -> packets
 	receivers  map[string]*webrtc.RTPReceiver
@@ -36,10 +37,12 @@ func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
 	t.Helper()
 	me := &webrtc.MediaEngine{}
 	require.NoError(t, me.RegisterDefaultCodecs())
+	require.NoError(t, me.RegisterCodec(whisperCodec(), webrtc.RTPCodecTypeAudio)) // a browser takes any Opus variant
 	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
 		require.NoError(t, me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: sdp.SDESMidURI}, k))
 	}
-	pc, err := webrtc.NewAPI(webrtc.WithMediaEngine(me)).NewPeerConnection(webrtc.Configuration{})
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(me))
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	require.NoError(t, err)
 	ui := &fakeUI{pc: pc, got: map[string][]*rtp.Packet{}, receivers: map[string]*webrtc.RTPReceiver{}, tracks: map[string]*webrtc.TrackRemote{}}
 
@@ -60,7 +63,7 @@ func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
 	})
 
 	require.NoError(t, pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}))
-	require.Len(t, pc.GetTransceivers(), len(localRoles)+AudioSlots+VideoSlots+StreamAudioSlots+PreviewSlots)
+	require.Len(t, pc.GetTransceivers(), len(localRoles)+AudioSlots+VideoSlots+StreamAudioSlots+PreviewSlots+WhisperLines)
 
 	mk := func(mime, id string) *webrtc.TrackLocalStaticRTP {
 		tr, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mime}, id, "ui-"+id)
@@ -92,6 +95,13 @@ func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
 			}
 		}
 	}()
+
+	// the whisper branch goes on the line the bridge made for it, by index like the page does
+	wl := pc.GetTransceivers()[len(localRoles)+AudioSlots+VideoSlots+StreamAudioSlots+PreviewSlots]
+	ui.whisper = mk(webrtc.MimeTypeOpus, "whisper")
+	wsend, err := api.NewRTPSender(ui.whisper, wl.Receiver().Transport())
+	require.NoError(t, err)
+	require.NoError(t, wl.SetSender(wsend, ui.whisper))
 
 	answer, err := pc.CreateAnswer(nil)
 	require.NoError(t, err)
@@ -145,7 +155,7 @@ func TestBridge_PerSourceTracksRolesAndKeyframes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, offer, "a=candidate", "offer must carry ICE candidates: the UI has no trickle channel")
 	assert.Equal(t, 2+VideoSlots+PreviewSlots, strings.Count(offer, "m=video"), "camera + screen + playback slots + our preview")
-	assert.Equal(t, 2+AudioSlots+StreamAudioSlots, strings.Count(offer, "m=audio"), "mic + screen audio + voice and stream sound slots")
+	assert.Equal(t, 2+AudioSlots+StreamAudioSlots+WhisperLines, strings.Count(offer, "m=audio"), "mic + screen audio + voice and stream sound slots + the whisper line and its playback track")
 	ui, answer := newFakeUI(t, offer)
 	defer ui.pc.Close()
 	require.NoError(t, b.SetRemoteAnswer(answer))
@@ -336,4 +346,67 @@ func TestBridge_RebaseKeepsTheTrackContinuousWhenTheSourceJumpsBack(t *testing.T
 
 	// Rebase of a stream nobody watches does nothing
 	b.Rebase("nobody")
+}
+
+// vwhisper.md §7.3: the whisper has a line of its own at the end of the offer, asks the browser for
+// 20 ms constant-bitrate Opus without DTX, its packets arrive with their own role, and an incoming whisper
+// is played on its own track.
+func TestBridge_WhisperLine(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string][][]byte{}
+	b, err := NewLocalMediaBridge(Options{OnLocalRTP: func(role string, p []byte) {
+		mu.Lock()
+		got[role] = append(got[role], append([]byte(nil), p...))
+		mu.Unlock()
+	}})
+	require.NoError(t, err)
+	defer b.Close()
+	offer, err := b.CreateOffer()
+	require.NoError(t, err)
+	lines := strings.Split(offer, "m=audio")
+	last := lines[len(lines)-2] // the whisper line; the very last is the playback track of an incoming whisper
+	for _, want := range []string{"cbr=1", "usedtx=0", "maxaveragebitrate=24000", "minptime=20", "maxptime=20", "useinbandfec=0"} {
+		assert.Contains(t, last, want, "the whisper line must ask for this Opus parameter")
+	}
+	head, _, _ := strings.Cut(last, "\n")
+	assert.Contains(t, head, "SAVPF 118", "the whisper line offers its own Opus variant")
+	assert.NotContains(t, head, "111", "the whisper line does not offer the room's Opus")
+
+	ui, answer := newFakeUI(t, offer)
+	defer ui.pc.Close()
+	require.NoError(t, b.SetRemoteAnswer(answer))
+	connected := make(chan struct{})
+	ui.pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		if s == webrtc.PeerConnectionStateConnected {
+			close(connected)
+		}
+	})
+	select {
+	case <-connected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("loopback did not connect")
+	}
+
+	// the UI's whisper branch arrives as the whisper role, and not as the microphone
+	require.Eventually(t, func() bool {
+		_ = ui.whisper.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: 1, SSRC: 9}, Payload: []byte("w")})
+		_ = ui.mic.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: 1, SSRC: 1}, Payload: []byte("m")})
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got[RoleWhisper]) > 0 && len(got[RoleMic]) > 0
+	}, 10*time.Second, 20*time.Millisecond, "the whisper line did not deliver packets with its own role")
+	mu.Lock()
+	for _, raw := range got[RoleMic] {
+		var p rtp.Packet
+		require.NoError(t, p.Unmarshal(raw))
+		assert.NotEqual(t, []byte("w"), p.Payload, "whisper audio arrived as the microphone")
+	}
+	mu.Unlock()
+
+	// an incoming whisper plays on its own track
+	require.Eventually(t, func() bool {
+		require.NoError(t, b.WriteWhisper([]byte("opus-frame"), uint32(time.Now().UnixNano()%1000)))
+		return len(ui.packets("efslot-w0")) > 0
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.Equal(t, []byte("opus-frame"), ui.packets("efslot-w0")[0].Payload)
 }

@@ -224,9 +224,11 @@ func TestOnly4096PixelsOfOneAuthorCount(t *testing.T) {
 	w, r := newWall16(t)
 	c := w.c
 	evs := [][]byte{pixEvent(t, w.f, c, 2, 10, t0, pixCfg(true, 16, 16, 10))}
-	for i := 0; i < MaxPixelCounted+1; i++ {
-		evs = append(evs, pixEvent(t, w.x, c, uint64(i+1), uint64(100+i), t0+1000+int64(i)*10000, pixSet(uint32(i%16), uint32(i/16%16), uint32(i%16))))
-	}
+	// the pixels are confirmed by two members who write all along (otherwise sixteen would count, pixelwall.md §9.1)
+	rec := pixelsOf(w.x, MaxPixelCounted+1, t0+1000, 10000)
+	last := t0 + 1000 + int64(MaxPixelCounted+1)*10000
+	rec = append(rec, witnessesBetween(w.y, w.z, t0+5000, last+20000, 20*60000)...)
+	evs = append(evs, lay(t, c, 100, rec)...)
 	r.ImportHistory(c, evs)
 	if got := countedBy(r, c, w.x); got != MaxPixelCounted {
 		t.Fatalf("%d pixels of one author counted, want exactly %d", got, MaxPixelCounted)

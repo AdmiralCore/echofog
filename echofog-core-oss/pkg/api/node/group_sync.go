@@ -123,6 +123,8 @@ type GroupEvent struct {
 	// callclip: somebody in the call cut a clip of this stream, this many seconds long
 	ClipStream  string `json:"clipStream,omitempty"`
 	ClipSeconds int    `json:"clipSeconds,omitempty"`
+	// calldice: a roll of fair dice or a coin among the people of the call
+	Dice *DiceDTO `json:"dice,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.

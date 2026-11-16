@@ -558,6 +558,10 @@ export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
 
+export function PixelClear(arg1, arg2) {
+  return window['go']['main']['App']['PixelClear'](arg1, arg2);
+}
+
 export function PixelExport(arg1, arg2, arg3) {
   return window['go']['main']['App']['PixelExport'](arg1, arg2, arg3);
 }
@@ -694,6 +698,10 @@ export function RotateAccessSecret() {
   return window['go']['main']['App']['RotateAccessSecret']();
 }
 
+export function RollDice(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RollDice'](arg1, arg2, arg3, arg4);
+}
+
 export function SaveConnectionReport(arg1) {
   return window['go']['main']['App']['SaveConnectionReport'](arg1);
 }
@@ -776,6 +784,10 @@ export function SetCountry(arg1) {
 
 export function SetCustomSites(arg1) {
   return window['go']['main']['App']['SetCustomSites'](arg1);
+}
+
+export function SetDiceParticipation(arg1) {
+  return window['go']['main']['App']['SetDiceParticipation'](arg1);
 }
 
 export function SetExitFavorite(arg1, arg2) {

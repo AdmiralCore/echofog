@@ -142,13 +142,15 @@ const (
 	DgramCallVideo  uint64 = 0x11
 	DgramCallSignal uint64 = 0x12
 	DgramCallAuth   uint64 = 0x13
-	DgramExitUDP    uint64 = 0x20
-	DgramRelay      uint64 = 0x30
+	// DgramCallWhisper is the whisper of a voice room (vwhisper.md §5; number proposed, Q1).
+	DgramCallWhisper uint64 = 0x14
+	DgramExitUDP     uint64 = 0x20
+	DgramRelay       uint64 = 0x30
 )
 
 var datagramTypes = map[uint64]string{
 	DgramPadding: "PADDING", DgramSealed: "SEALED", DgramCallAudio: "CALL_AUDIO",
-	DgramCallVideo: "CALL_VIDEO", DgramCallSignal: "CALL_SIGNAL", DgramCallAuth: "CALL_AUTH",
+	DgramCallVideo: "CALL_VIDEO", DgramCallSignal: "CALL_SIGNAL", DgramCallAuth: "CALL_AUTH", DgramCallWhisper: "CALL_WHISPER",
 	DgramExitUDP: "EXIT_UDP", DgramRelay: "RELAY_DGRAM",
 }
 

@@ -29,3 +29,10 @@ func SealSnapshotForTest(d *SnapshotDoc, password string) ([]byte, error) {
 
 // UnwebInviteForTest turns the web form of an invitation back into the app's.
 func UnwebInviteForTest(s string) string { return unwebInvite(s) }
+
+// SetPixelOpenLimit lowers the size above which an open space's wall needs a moderator; the returned function puts it back.
+func SetPixelOpenLimit(n int) func() {
+	old := pixelOpenLimit
+	pixelOpenLimit = n
+	return func() { pixelOpenLimit = old }
+}

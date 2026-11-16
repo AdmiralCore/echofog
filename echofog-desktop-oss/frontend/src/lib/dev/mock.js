@@ -648,6 +648,14 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     hidden: achieveHiddenMock,
     items: achieveMock.filter((a) => !achieveHiddenMock || a.kind === 'shared'),
   }),
+  // the recap of a group (MSG-WRAPPED-1): the same numbers for every period, nobody named
+  ChatWrapped: (_group, period) => ({
+    period, messages: 1240, hidden: wrappedHiddenMock,
+    chatty: { value: 412, mine: !wrappedHiddenMock }, night: { value: 57 },
+    meme: { reactions: 31, emoji: '😂' }, combo: { value: 8 },
+  }),
+  WrappedHidden: () => wrappedHiddenMock,
+  SetWrappedHidden: (on) => { wrappedHiddenMock = !!on; return null; },
   AchievementsHidden: () => achieveHiddenMock,
   SetAchievementsHidden: (on) => { achieveHiddenMock = !!on; return null; },
   SaveAchievementCard: (name, b64) => {
@@ -816,8 +824,15 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     for (const f of wallMock.frames) cells[f.y * wallMock.side + f.x] = f.c;
     let bin = '';
     for (const v of cells) bin += String.fromCharCode(v);
+    // the last pixels of the account (peer "me") are not confirmed yet in the demo
+    const pendCells = new Uint8Array(cells.length);
+    let mine = 0;
+    for (const f of wallMock.frames) if (f.a === 'me') { pendCells[f.y * wallMock.side + f.x] = 1; mine++; }
+    let pend = '';
+    for (const v of pendCells) pend += String.fromCharCode(v);
     return { configured: true, enabled: true, width: wallMock.side, height: wallMock.side, intervalSecs: 60, cells: btoa(bin),
-      counted: wallMock.frames.length, nextAt: wallMock.nextAt > Date.now() ? wallMock.nextAt : 0, canPlace: true, canSetup: true, closed: false };
+      counted: wallMock.frames.length, nextAt: wallMock.nextAt > Date.now() ? wallMock.nextAt : 0, canPlace: true, canSetup: true, canClear: true, closed: false,
+      pending: btoa(pend), unconfirmed: mine, maxUnconfirmed: 16, needsModerator: false };
   },
   PixelPlace: (_g, x, y, c) => {
     if (wallMock.nextAt > Date.now()) throw new Error('The next pixel can be placed a little later');
@@ -826,6 +841,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   PixelSetup: () => null,
+  PixelClear: (_g, node) => { wallMock.frames = wallMock.frames.filter((f) => f.a !== node); return null; },
   PixelHistory: (_g, from, limit) => ({ frames: wallMock.frames.slice(from, from + limit), total: wallMock.frames.length }),
   PixelExport: (_g, title) => { console.info('[mock] save wall', title); return 'C:/Users/demo/Pictures/' + title + '.png'; },
   // saved messages
@@ -966,6 +982,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   NativeScreenStats: () => nativeStats(),
   UpdateStreamQuality: () => null,
   SetVADState: () => null,
+  SetWhisperLine: () => null, StartWhisper: () => null, StopWhisper: () => null, WhisperActive: () => false, WhisperAvailable: () => true, SetWhisperReceiveState: () => null,
   LeaveRoom: () => leave(),
   ReportCallMember: (peer) => {
     setTimeout(() => {
@@ -1083,6 +1100,7 @@ const groupMembers = [SELF, ALICE, BOB, CAROL, DAVE].map((p) => ({ peerId: p, ro
 const groups = [{ id: 'grp_launch', title: 'EchoFog Launch', kind: 'group', members: 5, myRole: 'owner', readOnly: false, description: 'Release room' }];
 let probeDomains = ['www.google.com:443', 'www.wikipedia.org:443'];
 const settingsMock = { directSocket: false, socketBufferMb: 8 };
+let wrappedHiddenMock = false;
 let achieveHiddenMock = false;
 const achieveMock = [
   { id: 'messages-1000', kind: 'personal', progress: 1000, goal: 1000, unlocked: true },
@@ -1441,7 +1459,7 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
     lmsg(k, { author: CAROL, ts: t0 + 120000, text: 'New icons are in the drive', channel: 'design', lamport: ++clock }),
   );
 })();
-const roomThrows = { on: true, scrawl: true, danmaku: true };
+const roomThrows = { on: true, scrawl: true, danmaku: true, dice: true };
 // ?peer=a and ?peer=b in two windows: what one sends the other gets as an event of another person (the screens are
 // real, the node is not): the way to see two clients over one stream without a core
 const PEER = new URLSearchParams(location.search).get('peer');
@@ -1651,6 +1669,25 @@ Object.assign(impl, {
     peerOut({ kind: 'calldanmaku', groupId: gid, room, callId, danmaku: { text, tone } });
     return null;
   },
+  // MSG-DICE-1: a fair roll. The real node runs commit and reveal among the people of the call; the mock only shows the
+  // screen's side: the roll opens, and a moment later a verified result of the same shape arrives (`?dicevoid`: a roll
+  // that did not count, to see that card). The number here is the mock's, not a fair one.
+  RollDice: (gid, room, callId, sides) => {
+    if (!roomThrows.dice) throw new Error('Кубики в этой комнате выключены');
+    const roll = Math.random().toString(16).slice(2).padEnd(32, '0').slice(0, 32);
+    const base = { groupId: gid, room, from: SELF, callId };
+    const dice = { roll, opener: SELF, sides, parts: [SELF, ALICE, BOB].sort() };
+    emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'open' } });
+    setTimeout(() => {
+      if (new URLSearchParams(location.search).has('dicevoid')) {
+        emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'void', reason: 'noreveal', atFault: [BOB] } });
+      } else {
+        emit('group:event', { kind: 'calldice', ...base, dice: { ...dice, phase: 'result', value: 1 + Math.floor(Math.random() * sides), verified: true } });
+      }
+    }, 1500);
+    return null;
+  },
+  SetDiceParticipation: () => null,
   SetRoomSwitch: (gid, room, name, allowed) => {
     roomThrows[name === 'throw' ? 'on' : name] = !!allowed;
     emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: name === 'throw' ? !!allowed : undefined, switches: { [name]: !!allowed } });

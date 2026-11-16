@@ -200,6 +200,8 @@ type GroupEvent struct {
 	Danmaku *DanmakuMsg
 	// a clip of a stream was made by somebody in the call (MSG-REWIND-1b): the stream and its length
 	Clip *ClipNote
+	// a roll of the dice or the coin (MSG-DICE-1): what the screen draws of it
+	Dice *DiceView
 }
 
 // groupEvents holds the subscribers of group events.

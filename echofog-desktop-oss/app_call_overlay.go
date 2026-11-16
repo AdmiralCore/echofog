@@ -24,7 +24,7 @@ func (a *App) SendRoomDanmaku(groupID, room, callID, text, tone string) error {
 	return n.SendRoomDanmaku(groupID, room, callID, text, tone)
 }
 
-// SetRoomSwitch turns a kind of call events ("throw", "scrawl", "danmaku") on or off in the voice room;
+// SetRoomSwitch turns a kind of call events ("throw", "scrawl", "danmaku", "dice") on or off in the voice room;
 // only the room's moderator may change it.
 func (a *App) SetRoomSwitch(groupID, room, name string, allowed bool) error {
 	n := a.getAPI()
@@ -32,4 +32,23 @@ func (a *App) SetRoomSwitch(groupID, room, name string, allowed bool) error {
 		return errNodeNotStarted
 	}
 	return n.SetRoomSwitch(groupID, room, name, allowed)
+}
+
+// RollDice opens a fair roll of a die (4, 6, 8, 10, 12, 20 sides) or a coin (2) among the people in the voice
+// room's call (MSG-DICE-1). Everyone in the call gets the same result as a "calldice" group event.
+func (a *App) RollDice(groupID, room, callID string, sides int) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.RollDice(groupID, room, callID, sides)
+}
+
+// SetDiceParticipation says whether this device takes part in the rolls of others; off, it only watches.
+func (a *App) SetDiceParticipation(on bool) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetDiceParticipation(on)
 }

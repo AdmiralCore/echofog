@@ -7,6 +7,8 @@ import { loadPeerDirectory } from './peers.store.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
+import { reduceWhisperers } from '../whisper.js';
+import { reduceRolls, dropRoll, showFor, validSides } from '../dice.js';
 import { doorReduce, newDoor, dropKnocker, isDoorCall, knockWaitLeft, ADMITTED_SHOW_MS } from '../door.js';
 
 /** What the call is about, for headers and the mini player: { alias, avatar, peerId, chatId } */
@@ -20,8 +22,15 @@ export const stageExpanded = writable(true);
 export const roomSwitches = writable({});
 export const throwsAllowed = writable(true);
 
+/** The rolls of fair dice drawn now (dice.js): at most two. */
+export const diceRolls = writable([]);
+const diceTimers = new Map();
+
 /** The door of the voice room this node is at (MSG-KNOCK-1): see lib/door.js. null when there is none. */
 export const roomDoor = writable(null);
+
+/** The call peers whispering to this node now (vwhisper.md §7.2): a marker on their avatars, set by the node only. */
+export const whisperers = writable([]);
 
 export const isCallActive = derived(callState, ($s) => $s.inCall || $s.connecting);
 /** Why the last call ended on its own (the other side hung up, nobody answered): a short note. */
@@ -215,7 +224,8 @@ export function initCallEvents() {
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
             if (!ev || !inThisRoom(ev)) return;
-            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku') && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
+            if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'calldice' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
             if (ev.kind === 'calldoor' && !(get(callState).inCall || get(callState).connecting)) return;
             dispatchGroupEvent(ev);
         });
@@ -230,11 +240,36 @@ function inThisRoom(ev) {
     return (info.chatId || '').startsWith('g:') && ev.groupId === info.chatId.slice(2) && (ev.room || '') === (info.room || '');
 }
 
+// a roll follows the bus: a card is drawn until its time is up
+callBus.on('dice', (e) => {
+    diceRolls.update((list) => reduceRolls(list, e.dice));
+    const card = get(diceRolls).find((x) => x.roll === e.dice.roll);
+    if (!card) return;
+    clearTimeout(diceTimers.get(card.roll));
+    diceTimers.set(card.roll, setTimeout(() => { diceTimers.delete(card.roll); diceRolls.update((l) => dropRoll(l, card.roll)); }, showFor(card)));
+});
+
+/** Takes the rolls off the screen (the call ended, or the person closed one). */
+export function clearDice(roll) {
+    if (roll) {
+        clearTimeout(diceTimers.get(roll));
+        diceTimers.delete(roll);
+        diceRolls.update((l) => dropRoll(l, roll));
+        return;
+    }
+    diceTimers.forEach(clearTimeout);
+    diceTimers.clear();
+    diceRolls.set([]);
+}
+
 // the room's switches follow the bus
 callBus.on('cfg', (e) => {
     roomSwitches.update((cur) => ({ ...cur, ...e.switches }));
     if ('throw' in e.switches) throwsAllowed.set(e.switches.throw !== false);
 });
+
+// a whisper to this node: the avatar of the whisperer carries the marker until it ends
+callBus.on('whisper', (e) => whisperers.update((cur) => reduceWhisperers(cur, e)));
 
 // the door follows the bus; an admitted knocker sees "let in" for a moment, then the scene goes
 let admittedTimer = null;
@@ -245,6 +280,11 @@ callBus.on('door', (e) => {
         admittedTimer = setTimeout(() => roomDoor.update((d) => (d && d.status === 'admitted' ? { ...d, status: 'idle' } : d)), ADMITTED_SHOW_MS);
     }
 });
+
+/** Forgets who whispered (the call ended or was left). */
+export function resetWhisperers() {
+    whisperers.set([]);
+}
 
 /** Resets the door (the call ended or was left). */
 export function resetRoomDoor() {
@@ -304,6 +344,7 @@ export async function knockDoorAgain() {
 export async function closeRoomDoor() {
     const d = get(roomDoor);
     resetRoomDoor();
+    resetWhisperers();
     if (d && d.callId) {
         try { await App.DoorKnockCancel(d.callId); } catch (_) { /* already gone */ }
     }
@@ -372,7 +413,34 @@ export async function sendComment(text, tone) {
     }
 }
 
-/** Turns one kind of call events (throw, scrawl, danmaku) on or off for the room: the room's moderator only. */
+/** Opens a fair roll of a die (4, 6, 8, 10, 12, 20) or the coin (2). Returns a notice text when it did not go, or ''. */
+export async function rollDice(sides) {
+    const s = get(callState);
+    const info = get(peerInfo);
+    if (!s.inCall || !(info.chatId || '').startsWith('g:') || !info.room) return tr('dice.noCall');
+    if (get(roomSwitches).dice === false) return tr('dice.off');
+    if (!validSides(sides)) return '';
+    try {
+        await App.RollDice(info.chatId.slice(2), info.room, s.callId, sides);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Whether this device takes part in the rolls of others (off: it only watches). */
+export const diceTakesPart = writable(true);
+export async function setDiceParticipation(on) {
+    try {
+        await App.SetDiceParticipation(!!on);
+        diceTakesPart.set(!!on);
+        return '';
+    } catch (err) {
+        return overlayProblem(err);
+    }
+}
+
+/** Turns one kind of call events (throw, scrawl, danmaku, dice) on or off for the room: the room's moderator only. */
 export async function setRoomSwitch(name, allowed) {
     const info = get(peerInfo);
     if (!(info.chatId || '').startsWith('g:') || !info.room) return tr('call.throw.roomOnly');
@@ -562,9 +630,11 @@ export async function endCall() {
     }
     await callService.leaveCall();
     resetRoomDoor();
+    resetWhisperers();
     callState.update((s) => ({ ...s, error: null }));
     roomSwitches.set({});
     throwsAllowed.set(true);
+    clearDice();
 }
 
 export function toggleMute() {

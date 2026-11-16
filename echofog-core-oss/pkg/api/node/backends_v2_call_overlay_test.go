@@ -21,3 +21,13 @@ func TestOverlayEventsReachTheScreenAsDTOs(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+func TestDiceEventReachesTheScreenAsADTO(t *testing.T) {
+	if diceDTO(nil) != nil {
+		t.Fatal("a missing roll became a DTO")
+	}
+	d := diceDTO(&app.DiceView{Roll: "r", Opener: "o", Sides: 20, Phase: "result", Parts: []string{"a", "b"}, Value: 17, Verified: true, Reroll: 1})
+	if d.Roll != "r" || d.Sides != 20 || d.Phase != "result" || len(d.Parts) != 2 || d.Value != 17 || !d.Verified || d.Reroll != 1 {
+		t.Fatalf("%+v", d)
+	}
+}
