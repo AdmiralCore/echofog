@@ -1,6 +1,6 @@
 # Nearby contacts without the internet (auto-lan)
 
-Status: **application-layer format, version 1, draft for review, revision 2** (AUTO-1, specification only; no code
+Status: **application-layer format, version 1, draft for review, revision 3** (AUTO-1, specification only; no code
 exists). Two contacts on one local network (home, dorm, office, campus) find each other and talk **with the external
 internet completely off**: no DHT, no bootstrap list, no relay, no DNS. The connection itself is the ordinary v2
 handshake over a local address; this document adds only **how a node learns that a contact is on the same link, and at
@@ -124,6 +124,10 @@ sent to, received on the interface the probe left from (§4.4).
 
 ### 4.4 Sequence
 
+**Socket rule.** An ack leaves from **the same socket (source `ip:port`) the beacon was sent from**, and a probe is answered to the
+observed source of the beacon; the node that probed accepts an ack only from that destination (below). Otherwise an honest
+ack would be dropped by the very rule that stops a forged one.
+
 ```
 A  --beacon (multicast)------------------>  B,C,...        B finds a slot it can open (§5.1)
 A  <--probe (unicast to A's source ip:port)  B             proves B holds K_pair, echoes A's beacon nonce, adds challenge
@@ -134,7 +138,8 @@ B/A  ordinary v2 handshake over ip:port from the ack       the lower device ID d
 No datagram is larger than the one that caused it (96 B each way): a node never sends more bytes than it received for
 the one datagram it answers (G3). An **ack is accepted only from the destination `ip:port` of the node's own probe**, on the
 same interface; an ack from any other source is dropped silently, and the dial goes **only** to that address (§5.2). An ack is sent only for a
-probe that opens, whose `n` is one of the node's last 32 beacon nonces (≤ 60 s old), and whose challenge was not
+probe that opens, **at most one ack per beacon nonce `n` of this device and at most 4 acks per device per 30 s in total** (a probe
+stream with one `n` and ever-new challenges gets one ack), whose `n` is one of the node's last 32 beacon nonces (≤ 60 s old), and whose challenge was not
 answered before, and only to the exact `ip:port` a probe came from; an ack is opened only with the key set of the contact
 the probe addressed. A beacon, probe or ack that fails any check is dropped **silently**: no error, no ICMP-visible
 difference (AD20).
@@ -232,7 +237,7 @@ forwarded, and never leaves the socket with TTL > 1.
 
 | Attack | What it gets | Why it fails or is bounded |
 |---|---|---|
-| Record and replay a beacon (same host) | a second probe | nonce cache: ignored; at most 1 probe per contact per 30 s |
+| Record and replay a beacon (same host) | a second probe | nonce cache: ignored; at most 1 probe per (device, source) per 30 s |
 | Replay a recorded beacon on another network (contact oracle: who answers?) | nothing | tag bound to source IP and epoch; a probe goes only to an on-link source; residual only for a same-link attacker spoofing A's exact source IP within the ~30-minute window |
 | Replay with an **off-link or victim IP as source** (reflection) | nothing off-link; on-link victim: one 96-B probe per matching contact, per beacon | probe only to on-link sources, ≤ beacon in size, 1 per (contact, source) per 30 s, no ack ⇒ nothing else |
 | Forge a beacon for contact C | nothing | slot needs `K_tag` |
@@ -254,7 +259,8 @@ what stops one neighbour with many spoofed /128 addresses from using the whole g
 so known peers survive a flood; (4) then the global bucket **128 datagrams/s, burst 32** for the rest. Then at most
 `3 epochs × 64 contacts × ≤ 4 key sets` = 768 HMACs per datagram (`K_tag` cached per epoch; probes and acks pay the
 same, acks only for the contact probed): worst case 128 × 768 ≈ 98 000 HMAC/s, about a tenth of one core. A single
-flooder is stopped by (3) and cannot starve anyone; a neighbour that **spoofs many source addresses on the same link**
+flooder is stopped by (3) and cannot starve anyone **else** (a host on the link that spoofs a victim's source address spends the
+victim's /128 counter and silences exactly that victim's beacons: a link jammer, listed as a residual); a neighbour that **spoofs many source addresses on the same link**
 can use up (3b)/(4) and delay the **first** discovery of a new pair **for the flood's duration only**; peers that matched
 in the last 10 minutes keep their reserve (3c) (stated residual). Capacity: a campus link with 450 hosts that each send a
 full 8-group set every 30 s offers ≈ 120 datagrams/s (the global bucket's size); with the usual 1–2 groups per host the
@@ -347,7 +353,9 @@ reaches the endpoint before the guest can redeem it — hence short lifetime, on
 with a 6-digit check shown on **both** screens after the handshake (derived from the session's channel-binding hash both
 ends already hold; the users compare the digits aloud). **No message carries the confirmation**: each side keeps the
 other as a *pending* contact (not mutual, not in any beacon set, §4.5) and turns it into a contact only when its own user
-presses "match"; a decline, a mismatch or a timeout (60 s) deletes the pending contact locally. If one side declines, the
+presses "match"; a decline, a mismatch or a timeout (60 s) deletes the pending contact locally, **and on the inviter's side revokes the
+personal pass that the redemption issued (the pass record is deleted)**, so a photographer who redeemed first with a valid secret
+keeps no access after the inviter says "no". If one side declines, the
 other keeps a one-sided entry that never matches (mutual needs both) and that its user can delete. The secret **burns at
 the first handshake that presents it** (a valid `pass_id` with the correct access proof), whatever the user decides;
 malformed or wrong-secret packets do not burn it, so a stranger cannot cancel an invitation by sending garbage. A
@@ -418,6 +426,14 @@ Package `internal/v2/lan` unless noted. Names are suggestions.
 - **R8** `TestNoAmplification`: for any input stream, bytes sent ≤ bytes received per source (3 datagram kinds); an off-link
   spoofed source gets **zero** bytes; an on-link victim gets ≤ one 96-B probe per (contact, source) per 30 s.
 - **R9** `TestAckNeedsLiveChallenge`: ack without a prior beacon nonce, replayed ack, ack after 60 s ⇒ no dial.
+- **R24** `TestAckBudget`: a probe stream with one beacon `n` and different challenges gets ≤ 1 ack; any stream gets ≤ 4 acks per device per 30 s.
+- **R25** `TestDeclineRevokesPass`: decline, timeout and digit mismatch revoke the pass the redemption issued; the pass is invalid
+  afterwards, a photographer with a valid secret keeps no access.
+- **R26** `TestAckFromBeaconSocket`: an ack from the beacon socket is accepted; from another port of the same host, no.
+- **R27** `TestProfileFieldDefaults`: `network.lan_discovery` absent ⇒ `auto`, unknown ⇒ `off`.
+- **R28** `TestEventsCarryNoIdentifiers`: `lan.*` events hold no IP, port, tag or nonce.
+- **R29** `TestPortBusyDegradesSilently`: the port is taken ⇒ feature off for that interface, rest of the node intact.
+- **R30** `TestDualStackLinkLocalTag`: with several IPv6 addresses on the interface the tag matches on the link-local one.
 - **R9b** `TestAckOnlyFromProbedAddress`: a valid ack (right `K_pair`) from any `ip:port` other than the probe's destination, or
   on another interface, ⇒ no dial and no state change; a malicious contact that received the probe and acks "as the victim"
   never makes the node dial or send anything to the victim.
@@ -427,7 +443,7 @@ Package `internal/v2/lan` unless noted. Names are suggestions.
 - **R10b** `TestIPv6SameSlash64`: a neighbour in the **same /64** as an honest pair sends 16 datagrams/s: the pair is still
   found at once; 1000 spoofed /128 sources in the same /64 may delay a **new** pair only while the flood lasts, while a pair
   that matched in the last 10 minutes is still served from the reserve; the per-/128 and /64 counters never exceed their caps.
-  Also: the full-campus load of §7.3 (450 hosts × 8 groups × 4 interfaces × 2 families against the global bucket) is
+  Also: the full-campus load of §7.3 (450 hosts × 8 groups on one interface and one family, about 120 datagrams/s, against the global bucket) is
   replayed and the stated drop behaviour is checked.
 - **R11** `TestDialOnLinkOnly`: ack from loopback, multicast, unspecified, off-link IPv4/IPv6, wrong interface ⇒ no dial;
   >1 port tried before the first fails, or >1 attempt per contact or per source per 30 s ⇒ truncated.
