@@ -10,6 +10,8 @@
   import FileCard from '../../components/FileCard.svelte';
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
+  import PhoneCard from './PhoneCard.svelte';
+  import { parsePhone } from '../../telephone.js';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone, toneClass } from '../../tones.js';
@@ -87,6 +89,7 @@
   let doodleError = '';
   let doodleView;
   $: doodle = !m.deleted && m.meta ? parseDoodle(m.meta) : null;
+  $: phone = !m.deleted && m.meta && m.meta.includes('"phone"') ? parsePhone(m.meta) : null; // the start of a telephone game
   $: rootId = doodle ? (doodle.layer === 0 ? m.id : doodle.base) : '';
   $: chain = doodle ? withCurrent(doodleLayers($messages, rootId), m, doodle) : [];
   $: nextLayer = doodle && doodle.layer === 0 ? doodleNextLayer(chain) : 0;
@@ -171,6 +174,8 @@
     <span class="text gone-text">{$t('chats.withheld')}</span>
   {:else if m.file}
     <FileCard file={m.file} mine={m.mine} />
+  {:else if phone && phone.k === 'start'}
+    <PhoneCard {m} {conv} />
   {:else if doodle}
     {#if doodle.layer === 0}
       {#if doodleIsRef(doodle)}

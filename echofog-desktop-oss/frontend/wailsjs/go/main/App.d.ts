@@ -286,6 +286,8 @@ export function ListGroupMembers(arg1:string):Promise<Array<node.GroupMemberDTO>
 
 export function ListGroups():Promise<Array<node.GroupDTO>>;
 
+export function PhoneGame(arg1:node.ChatRef,arg2:string):Promise<any>;
+
 export function PixelClear(arg1:string,arg2:string):Promise<void>;
 
 export function PixelExport(arg1:string,arg2:string,arg3:number):Promise<string>;
