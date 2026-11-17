@@ -182,6 +182,12 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
     v2 node that has not yet connected media v3 **discards** incoming `CALL_AUTH` (0x13) datagrams; it
     never treats them as media or as a signal. Closed by T9.3c (media v3, services §9.2–§9.3), which is
     outside the 0.3.0 scope.
+    **CALL-SIGN-1 (0.3.1).** The list of signers is no longer the coordinator's word alone: each member announces its
+    own signing key in its own `call`/`alive` (call-events.md §2.2, `sk`), and a receiver takes a key from the list only
+    if it is the one the member announced. A coordinator that names its own key for another member is caught (the entry
+    is dropped, the call report shows it). Residual: a member that announced nothing (an older node) keeps what the
+    coordinator named in an ordinary call, and there a coordinator can still speak as it, until that node updates; in
+    a stage call that member has no voice.
 
 ## 5. Coverage of the v1 weaknesses
 

@@ -193,6 +193,10 @@ type App struct {
 	whole     wholeState
 	gc        callBook
 	wh        atomic.Pointer[whisperHolder] // who says what this node announces of whisper (whisper.go)
+	sg        atomic.Pointer[signHolder]    // who says what signing key this node announces (signkeys.go)
+	sgl       atomic.Pointer[signListener]  // who is told when a member announces a new signing key
+	sgMu      sync.Mutex                    // guards sgRe
+	sgRe      map[string]*signRecheck       // per call: when its signers were last rechecked
 	dr        doorRuntime                   // the door of a voice room (groupdoor.go)
 	vmu       sync.Mutex                    // the saved exits and the history
 	svmu      sync.Mutex                    // the saved messages and their count
