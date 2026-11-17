@@ -65,3 +65,24 @@ func TestSignKeysAreForgottenWhenTheMemberLeaves(t *testing.T) {
 		t.Fatal("a member that left kept its key")
 	}
 }
+
+// call-events.md §1: sk is a registry member, read by its exact key (Go would read `Sk` and `SK` as sk).
+func TestSignMemberIsInTheRegistryAndReadByExactKey(t *testing.T) {
+	good := `fogcall2:{"v":1,"k":"alive","g":"g","c":"call_x","o":"` + strings.Repeat("a", 64) + `","sk":"` + skOf(7) + `"}`
+	w, _, ok := parseCallWire(good)
+	if !ok || w.SK != skOf(7) {
+		t.Fatalf("parse = %+v, %v", w, ok)
+	}
+	for _, bad := range []string{strings.Replace(good, `"sk"`, `"Sk"`, 1), strings.Replace(good, `"sk"`, `"SK"`, 1)} {
+		if _, _, ok := parseCallWire(bad); ok {
+			t.Fatalf("a member under another spelling was read: %s", bad)
+		}
+	}
+	// the whole announcement stays under the 1024 bytes of call-events.md §1 with every optional member of an alive
+	full := `fogcall2:{"v":1,"k":"alive","g":"` + strings.Repeat("g", 64) + `","r":"` + strings.Repeat("r", 64) + `","c":"` + strings.Repeat("c", 128) +
+		`","o":"` + strings.Repeat("a", 64) + `","d":"` + strings.Repeat("b", 64) + `","f":"` + strings.Repeat("f", 64) + `","dv":1,"sl":"` +
+		strings.Repeat("s", 32) + `","wv":1,"wk":"` + wkOf(1) + `","sk":"` + skOf(1) + `"}`
+	if len(full) > 1024 {
+		t.Fatalf("an alive with every member is %d bytes", len(full))
+	}
+}
