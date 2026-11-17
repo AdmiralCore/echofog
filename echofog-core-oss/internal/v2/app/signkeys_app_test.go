@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
 )
 
 type signAnn struct {
@@ -92,5 +94,37 @@ func TestSignKeyIsKeptForTheSenderOfTheMessageOnly(t *testing.T) {
 	}
 	if _, ok := bob.app.SignKeyOf(c.CallID, alice.nodeHex()); ok {
 		t.Fatal("alice has a key that nobody announced for her")
+	}
+}
+
+// A member that leaves the call takes its announced key with it.
+func TestSignKeyGoesWhenTheMemberLeavesTheRoomCall(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "room", Name: "Комната", Voice: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	c, err := alice.app.StartRoomCall(ctx, id, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	bob.app.SetSignAnnouncer(&signAnn{call: c.CallID, key: key32(5)})
+	w.clk.off.Add(int64(time.Minute))
+	if err := bob.app.KeepGroupCallAlive(ctx, id, "room", c.CallID, c.Coordinator); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, ok := alice.app.SignKeyOf(c.CallID, bob.nodeHex()); !ok {
+		t.Fatal("the key was not kept")
+	}
+	if err := bob.app.LeaveRoomCall(ctx, id, "room", c.CallID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, ok := alice.app.SignKeyOf(c.CallID, bob.nodeHex()); ok {
+		t.Fatal("a member that left kept its key")
 	}
 }
