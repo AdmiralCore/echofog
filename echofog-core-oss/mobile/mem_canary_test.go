@@ -136,7 +136,7 @@ func memHost(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 		registerMemEcho(inst.rt)
-		if err := inst.rt.Start(ctx); err != nil {
+		if err := inst.start(ctx); err != nil {
 			t.Fatal(err)
 		}
 		ic, err := inst.cards.Current(ctx, objects.ScopePeer)
@@ -191,7 +191,7 @@ func memClient(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	registerMemEcho(inst.rt)
-	if err := inst.rt.Start(ctx); err != nil {
+	if err := inst.start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer inst.stop()

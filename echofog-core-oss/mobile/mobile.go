@@ -2,9 +2,10 @@
 // the only package a mobile app imports and exposes only types gomobile can bind: strings,
 // numbers and a callback interface.
 //
-// This is the canary of T12.6: Start, Stop, Version, the Protect and LocalAddrs callbacks and a
-// Dial that proves a reality2-quic session works inside a library that has no main package. The
-// full API (events, domain commands, SecretStore, NetworkChanged, Background) is T12.1.
+// It builds the same stack as the desktop (runtime, links, conversations, groups) as an
+// internal/v2/app.App and offers it through Start, Stop, Call (JSON commands), the OnEvent callback,
+// NetworkChanged and Background (T12.1). Dial is kept from the canary of T12.6: it proves a
+// reality2-quic session works inside a library that has no main package.
 //
 // The package reads no environment variables, no fixed paths and no current directory: the app
 // passes the data directory and every flag in the configuration JSON.
@@ -18,21 +19,28 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
+	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// version is the canary binding version.
-const version = "v2-canary-1"
+// version is the binding version.
+const version = "v2-mobile-1"
 
 // Version returns the version of the binding.
 func Version() string { return version }
@@ -83,6 +91,11 @@ type instance struct {
 	device  *identity.Device
 	clock   *clock.Clock
 	cards   *cards.CardBuilder
+	app     *app.App
+	ev      *pump
+	cb      Callbacks
+	ids     *store.IDs
+	cancels []func()
 }
 
 // countryOf is the GeoIP lookup of the carrier plan. The canary has no database yet (T2.7 data
@@ -97,7 +110,6 @@ var (
 
 // Start parses configJSON and starts the node. Only one node runs at a time.
 func Start(configJSON string, cb Callbacks, ss SecretStore) error {
-	_ = ss
 	mu.Lock()
 	defer mu.Unlock()
 	if cur != nil {
@@ -107,19 +119,22 @@ func Start(configJSON string, cb Callbacks, ss SecretStore) error {
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return fmt.Errorf("mobile: config: %w", err)
 	}
-	inst, err := open(cfg, cb, nil)
+	inst, err := openFull(cfg, cb, ss, nil)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := inst.rt.Start(ctx); err != nil {
+	if err := inst.start(ctx); err != nil {
 		inst.close()
 		return fmt.Errorf("mobile: start: %w", err)
 	}
 	cur = inst
 	return nil
 }
+
+// start starts the runtime through the app layer.
+func (i *instance) start(ctx context.Context) error { return i.app.Start(ctx) }
 
 // Stop stops the node and closes the store. It is safe to call when nothing runs.
 func Stop() error {
@@ -136,7 +151,7 @@ func Stop() error {
 func (i *instance) stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	err := i.rt.Stop(ctx)
+	err := i.app.Stop(ctx)
 	i.close()
 	return err
 }
@@ -190,8 +205,13 @@ func (i *instance) dial(cardJSON string) (string, error) {
 // side of tests; Start passes nil (a mobile node runs no public listener).
 type hostListeners func(*identity.Device) ([]cards.Listener, []node.ListenerSource, error)
 
-// open builds a node without starting it.
-func open(cfg config, cb Callbacks, host hostListeners) (inst *instance, err error) {
+// open builds a node without starting it (tests: no keystore).
+func open(cfg config, cb Callbacks, host hostListeners) (*instance, error) {
+	return openFull(cfg, cb, nil, host)
+}
+
+// openFull builds a node and its app layer without starting them.
+func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (inst *instance, err error) {
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return nil, errors.New("mobile: data_dir is required")
 	}
@@ -215,7 +235,7 @@ func open(cfg config, cb Callbacks, host hostListeners) (inst *instance, err err
 		local = prof.LocalAddrs()
 	}
 
-	inst = &instance{}
+	inst = &instance{cb: cb}
 	defer func() {
 		if err != nil {
 			inst.close()
@@ -223,16 +243,17 @@ func open(cfg config, cb Callbacks, host hostListeners) (inst *instance, err err
 		}
 	}()
 
-	phrase := cfg.Mnemonic
-	if phrase == "" {
-		if phrase, err = identity.NewMnemonic(12); err != nil {
-			return nil, err
-		}
+	if inst.account, err = loadAccount(cfg, ss); err != nil {
+		return nil, err
 	}
-	if inst.account, err = identity.FromMnemonic(phrase, ""); err != nil {
-		return nil, fmt.Errorf("mobile: identity: %w", err)
+	if inst.store, err = store.Open(store.Options{
+		Dir:      store.Path(cfg.DataDir),
+		Key:      inst.account.StorageKey(),
+		MemCapMB: prof.MemCapMB,
+	}); err != nil {
+		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
-	if inst.device, err = identity.NewDevice(); err != nil {
+	if inst.device, err = deviceKeys(inst.store.Store(deviceNS), cfg.Ephemeral); err != nil {
 		return nil, fmt.Errorf("mobile: device: %w", err)
 	}
 	var listeners []cards.Listener
@@ -242,16 +263,13 @@ func open(cfg config, cb Callbacks, host hostListeners) (inst *instance, err err
 			return nil, err
 		}
 	}
-	devices, err := inst.account.SealSingleDeviceList(inst.device, 1, time.Now())
+	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS))
+	if err != nil {
+		return nil, err
+	}
+	devices, err := inst.account.SealSingleDeviceList(inst.device, seq, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("mobile: device list: %w", err)
-	}
-	if inst.store, err = store.Open(store.Options{
-		Dir:      store.Path(cfg.DataDir),
-		Key:      inst.account.StorageKey(),
-		MemCapMB: prof.MemCapMB,
-	}); err != nil {
-		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
 	if inst.clock, err = clock.New(clock.StartupConfig(nil, 30*time.Second)); err != nil {
 		return nil, err
@@ -290,25 +308,127 @@ func open(cfg config, cb Callbacks, host hostListeners) (inst *instance, err err
 		return nil, fmt.Errorf("mobile: card builder: %w", err)
 	}
 	inst.cards = builder
-	if inst.rt, err = node.New(node.Config{
-		Account:         inst.account,
-		Device:          inst.device,
-		Cards:           builder,
-		Store:           inst.store,
-		Clock:           inst.clock,
+	if err := inst.compose(cfg, prof, local, sources, ss); err != nil {
+		return nil, err
+	}
+	return inst, nil
+}
+
+// compose builds the runtime and the app layer over it, as the desktop does (pkg/api/node, buildV2)
+// without pkg/node: links, the group book, the conversation engine, the chat events. The mobile
+// node runs no public listener and no files/2 server (a later task), so the app gets neither.
+func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, sources []node.ListenerSource, ss SecretStore) error {
+	i.ev = newPump(i.cb)
+	ref := &rtRef{}
+	var amu sync.RWMutex
+	var ap *app.App
+	getApp := func() *app.App { amu.RLock(); defer amu.RUnlock(); return ap }
+	states := app.NewChatStates()
+	sink := node.EventFunc(func(e node.Event) {
+		i.ev.emit(nodeEvent(e))
+		if a := getApp(); a != nil {
+			a.Sink().Emit(e)
+		}
+	})
+	if ss != nil {
+		prof.SecretStore = protector{ss}
+	}
+	rt, err := node.New(node.Config{
+		Account:         i.account,
+		Device:          i.device,
+		Cards:           i.cards,
+		Store:           i.store,
+		Clock:           i.clock,
 		Profile:         prof,
 		ListenerSources: sources,
 		LocalInfo:       carrier.LocalInfo{Addrs: local},
 		Country:         countryOf,
-	}); err != nil {
-		return nil, fmt.Errorf("mobile: node: %w", err)
+		Events:          sink,
+		Chat:            true,
+		ChatEvents: chat.Events{
+			Message: func(in chat.Incoming) {
+				if a := getApp(); a != nil {
+					a.OnIncoming(context.Background(), in.From, in.Message)
+				}
+			},
+			Status: func(id [16]byte, st chat.State) { states.OnStatus(id, st) },
+			Control: func(from [32]byte, c *chatpb.Control) {
+				if a := getApp(); a != nil {
+					a.OnControl(from, c)
+				}
+			},
+		},
+		MailboxRelays: func() [][32]byte { return mailboxRelays(ref.get()) },
+		ChatContacts:  func() [][32]byte { return contactNodes(getApp()) },
+	})
+	if err != nil {
+		return fmt.Errorf("mobile: node: %w", err)
 	}
-	return inst, nil
+	ref.set(rt)
+	i.rt = rt
+
+	svc, err := links.New(links.Config{Cards: i.cards, Dialer: rt, Clock: rt.Clock()})
+	if err != nil {
+		return fmt.Errorf("mobile: links: %w", err)
+	}
+	pub, _ := accountPub(i.account.Public())
+	sign := i.account.Sign
+	if i.ids, err = store.NewIDs(i.account.StorageKey()); err != nil {
+		return err
+	}
+	book, err := app.NewGroupBook(app.BookConfig{Pub: pub, Sign: sign, Store: i.store.Store("v2/app/groups"), Clock: rt.Clock()})
+	if err != nil {
+		return fmt.Errorf("mobile: groups: %w", err)
+	}
+	dir := directory{r: ref, self: i.account.NodeID(), pub: pub}
+	eng, err := convsync.New(convsync.Config{
+		Pub: pub, Sign: sign, Store: i.store.Store("v2/app/convs"), IDs: i.ids,
+		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
+		Net: states.Wrap(lazyChat{ref}), Dir: dir, Now: rt.Clock().Now,
+	})
+	if err != nil {
+		return fmt.Errorf("mobile: conversations: %w", err)
+	}
+	a, err := app.New(app.Config{
+		Runtime: rt, Links: mobileLinks{Service: svc, r: ref}, Store: i.store.Store("v2/app"), Clock: rt.Clock(),
+		Self: i.account.NodeID(), CallPeer: types.PeerID(i.device.ID()), Mode: app.ModePublic, Version: version,
+		Chat: lazyChat{ref}, DoorSign: sign, DoorPub: pub,
+		OwnCard: func() ([]byte, bool) {
+			ic, err := i.cards.Current(context.Background(), objects.ScopePeer)
+			if err != nil {
+				return nil, false
+			}
+			return ic.Envelope, true
+		},
+		IngestCard: func(_ [32]byte, envelope []byte) { _ = rt.IngestPeerCard(envelope) },
+		Convs:      eng, Groups: book, States: states, Prefs: convsync.NewPrefs(i.store.Store("v2/app/prefs")),
+		PubOf:   dir.Pub,
+		FileDir: filepath.Join(cfg.DataDir, "files"),
+	})
+	if err != nil {
+		return fmt.Errorf("mobile: app: %w", err)
+	}
+	amu.Lock()
+	ap = a
+	amu.Unlock()
+	i.app = a
+	i.cancels = append(i.cancels,
+		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
+		a.SubscribeChats(func(c app.ConvChange) { i.ev.emit(chatEvent(c)) }),
+	)
+	return nil
 }
 
 func (i *instance) close() {
 	if i == nil {
 		return
+	}
+	for _, c := range i.cancels {
+		c()
+	}
+	i.cancels = nil
+	if i.ev != nil {
+		i.ev.close()
 	}
 	if i.store != nil {
 		_ = i.store.Close()

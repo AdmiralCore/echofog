@@ -123,7 +123,7 @@ func TestReality2DialWithoutGODEBUG(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	if err := host.rt.Start(ctx); err != nil {
+	if err := host.start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer host.stop()
@@ -156,6 +156,11 @@ func TestReality2DialWithoutGODEBUG(t *testing.T) {
 	}
 	// The host card lists a single address, reality2-quic, so a session can only have come in
 	// through that carrier. (SessionStatus.Suite is the L1 handshake suite, not the carrier.)
+	// The same session is visible through the app layer's command (T12.1: the library is driven through
+	// Call, and the runtime it started is the one the app layer reports on).
+	if st := call(t, "status", "{}"); st["Sessions"] != float64(1) || st["Running"] != true {
+		t.Fatalf("status after the dial = %v", st)
+	}
 	if n := len(host.rt.Status().Sessions); n != 1 {
 		t.Fatalf("host has %d sessions, want 1", n)
 	}
