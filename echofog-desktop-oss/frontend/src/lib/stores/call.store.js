@@ -9,6 +9,7 @@ import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
 import { reduceWhisperers } from '../whisper.js';
 import { reduceRolls, dropRoll, showFor, validSides } from '../dice.js';
+import { avatarEvent } from './avatarlive.js';
 import { doorReduce, newDoor, dropKnocker, isDoorCall, knockWaitLeft, ADMITTED_SHOW_MS } from '../door.js';
 
 /** What the call is about, for headers and the mini player: { alias, avatar, peerId, chatId } */
@@ -223,6 +224,7 @@ export function initCallEvents() {
         // the ephemeral events of the call (CALL-EVENTS-1): the ones of this room enter the one bus the
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
+            if (ev && ev.kind === 'avatar') { avatarEvent(ev); return; }
             if (!ev || !inThisRoom(ev)) return;
             if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
             if ((ev.kind === 'callthrow' || ev.kind === 'callscrawl' || ev.kind === 'calldanmaku' || ev.kind === 'calldice' || ev.kind === 'callwhisper') && !get(callState).inCall) return;
