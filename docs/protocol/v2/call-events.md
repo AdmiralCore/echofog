@@ -40,6 +40,9 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `tk` | string | a door ticket, base64url without padding, at most 540 characters (`admit`) |
 | `wv` | number | the version of whisper the member can receive, `1` (`call`, `alive`; [vwhisper.md](vwhisper.md) §4, MSG-VWHISPER-1) |
 | `wk` | string | the member's per-call whisper key, base64url without padding, 43 characters (`call`, `alive`; present with `wv`; vwhisper.md §4) |
+| `sv` | number | the node can judge and obey a stage, `1` (`call`, `alive`; [stage.md](stage.md) §10, MSG-STAGE-1) |
+| `sn` | number | the stage epoch this node holds (`alive`; stage.md §4.3) |
+| `sm` | number | the stage mode, `0` or `1` (a host's `call`, `alive`; stage.md §4.3) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
@@ -116,6 +119,10 @@ Registered types:
 | `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 | `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
 | `clip` | `e`: `s` the stream's ID 1..64, `n` seconds 1..30 ([rewind.md](rewind.md)) | 1024 | 1 per 5 s | member | `clip` | `callclip` |
+| `hand` | `e`: `u` 0 or 1 ([stage.md](stage.md) §3.1) | 512 | 1 per 5 s | member | `stage` | `callhand` (hosts' nodes only) |
+| `give` | `e`: `p` peer (43), `n` epoch (stage.md §3.3) | 512 | 10 per 10 s | host | `stage` | none |
+| `take` | `e`: `p` peer (43), `n` epoch (stage.md §3.4) | 512 | 10 per 10 s | host | `stage` | none |
+| `stage` | `e`: `n` epoch, `m` 0/1, `sp` at most 16 peers (stage.md §3.5) | 1024 | 5 per 10 s | host | `stage` | `callstage`, `callyou` |
 
 The switch of `clip` is the one switch that guards more than a decoration: the viewer's node reads it at every
 export of a clip and refuses in the core ([rewind.md](rewind.md) §5).
