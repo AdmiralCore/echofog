@@ -1,5 +1,5 @@
 <script>
-    import { callService, callState, videoStreams } from '../../services/call.service.js';
+    import { callService, callState, videoStreams, speakLevels } from '../../services/call.service.js';
     import { peerName } from '../../stores/peers.store.js';
     import Icon from '../ui/Icon.svelte';
     import VideoView from './VideoView.svelte';
@@ -7,6 +7,8 @@
     import StageOverlay from './StageOverlay.svelte';
     import RewindBar from './RewindBar.svelte';
     import CameraPip from './CameraPip.svelte';
+    import LiveAvatar from './LiveAvatar.svelte';
+    import { liveAvatarsOn, avatarOverStream } from '../../stores/avatarlive.js';
     import { recordings, startRecording, stopRecording } from '../../services/streamlog.js';
     import { autohide } from './autohide.js';
     import './call-ui.css';
@@ -92,6 +94,9 @@
     </div>{/if}
 
     {#if pipOn}<CameraPip media={camera} mirror={isOwn} />{/if}
+
+    <!-- the avatar of the one who shares, in a corner (MSG-AVA-1, avatars-live.md section 8): only when the viewer turned it on -->
+    {#if $avatarOverStream && $liveAvatarsOn && watching}<div class="absolute left-2 top-9 pointer-events-none"><LiveAvatar peer={stream.broadcaster} corner size={focused ? 96 : 48} {speaking} level={$speakLevels[stream.broadcaster] ?? 0.5} /></div>{/if}
 
     <!-- the one overlay over the picture: scrawls and running comments (only over the main picture) -->
     {#if focused && watching && media}<StageOverlay streamW={stream.width || 0} streamH={stream.height || 0} />{/if}

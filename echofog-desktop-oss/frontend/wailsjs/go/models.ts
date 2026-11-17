@@ -859,6 +859,20 @@ export namespace nativecap {
 }
 
 export namespace node {
+	export class AvatarSetDTO {
+	    node: string;
+	    poses: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AvatarSetDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.node = source["node"];
+	        this.poses = source["poses"];
+	    }
+	}
 	export class ScrawlPointDTO {
 	    t: number;
 	    x: number;

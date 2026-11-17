@@ -10,7 +10,7 @@
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
     import { backdropOf } from '../../stores/backdrops.js';
-    import Avatar from '../ui/Avatar.svelte';
+    import LiveAvatar from './LiveAvatar.svelte';
     import Icon from '../ui/Icon.svelte';
     import VideoView from './VideoView.svelte';
     import TileBackdrop from './TileBackdrop.svelte';
@@ -136,7 +136,7 @@
     {:else}
         {#if !strip}<TileBackdrop effect={$backdropOf(peer)} color={colorFor(peer)} {speaking} />{/if}
         <div class="absolute inset-0 flex items-center justify-center">
-            <Avatar id={peer} {name} src={$peerAvatar(peer)} size={avatarSize} />
+            <LiveAvatar {peer} {name} src={$peerAvatar(peer)} size={avatarSize} {speaking} level={$speakLevels[peer] ?? 0.5} />
         </div>
     {/if}
 
