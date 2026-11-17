@@ -1041,3 +1041,11 @@ export function SendRoomDanmaku(arg1, arg2, arg3, arg4, arg5) {
 export function SetRoomSwitch(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SetRoomSwitch'](arg1, arg2, arg3, arg4);
 }
+
+export function GroupAvatarPose(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GroupAvatarPose'](arg1, arg2, arg3);
+}
+
+export function GroupAvatars(arg1) {
+  return window['go']['main']['App']['GroupAvatars'](arg1);
+}

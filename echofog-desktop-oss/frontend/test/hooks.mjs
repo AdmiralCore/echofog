@@ -8,3 +8,39 @@ export async function resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }
+
+// Components under test (MSG-AVA-1 wiring tests): a .svelte file is compiled here, and the modules a component or
+// the store under test must not pull in (the whole app) are replaced by what the test puts in globalThis.__stub.
+const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/];
+
+function stubImports(code) {
+  let k = 0;
+  return code
+    .replace(/^import\s+["'][^"']*\.css["'];?$/gm, '')
+    .replace(/^import\s+([^;]*?)\s+from\s+["']([^"']+)["'];?$/gm, (all, what, spec) => {
+      if (REAL.some((r) => r.test(spec))) return all;
+      const def = what.match(/^([A-Za-z_$][\w$]*)\s*(?:,|$)/);
+      const named = what.match(/\{([^}]*)\}/);
+      const id = `__m${++k}`;
+      let out = `const ${id} = globalThis.__stub(${JSON.stringify(spec)});`;
+      if (def) out += `const ${def[1]} = ${id}.default;`;
+      if (named) out += `const {${named[1].replace(/\s+as\s+/g, ': ')}} = ${id};`;
+      return out;
+    });
+}
+
+export async function load(url, context, next) {
+  if (url.endsWith('.svelte')) {
+    const { readFile } = await import('node:fs/promises');
+    const { compile } = await import('svelte/compiler');
+    const src = await readFile(new URL(url), 'utf8');
+    const out = compile(src, { generate: 'dom', css: false, dev: false, format: 'esm', filename: url });
+    return { format: 'module', source: stubImports(out.js.code), shortCircuit: true };
+  }
+  if (url.includes('?stubbed')) {
+    const { readFile } = await import('node:fs/promises');
+    const src = await readFile(new URL(url.split('?')[0]), 'utf8');
+    return { format: 'module', source: stubImports(src), shortCircuit: true };
+  }
+  return next(url, context);
+}

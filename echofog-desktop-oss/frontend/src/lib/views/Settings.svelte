@@ -21,6 +21,7 @@
   import Input from '../components/ui/Input.svelte';
   import Tabs from '../components/ui/Tabs.svelte';
   import Toggle from '../components/ui/Toggle.svelte';
+  import AvatarPoses from '../components/call/AvatarPoses.svelte';
   import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
   import { animationMode } from '../motion.js';
   import { achievementsHidden, loadHiddenSwitch, setHideMine } from '../stores/achievements.js';
@@ -63,6 +64,7 @@
     { id: 'language', g: 'look', kw: ['settings.language', 'settings.languageHint'] },
     { id: 'sounds', g: 'look', kw: ['settings.sounds', 'settings.soundsHint', 'settings.volume'] },
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
+    { id: 'avatars', g: 'calls', kw: ['avatarLive.title', 'avatarLive.hint', 'avatarLive.switch', 'avatarLive.overStream'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
     { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked'] },
     { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
@@ -273,6 +275,19 @@
               <Button size="sm" data-silent disabled={!$soundSettings.enabled} on:click={() => play(name)}>{$t(title)}</Button>
             {/each}
           </div>
+        </section>
+      {/if}
+
+      {#if shown('avatars')}
+        <section class="card stack" id="s-avatars">
+          <div class="card-head">
+            <span class="ico"><Icon name="users" size={16} /></span>
+            <div class="grow">
+              <h2>{$t('avatarLive.title')}</h2>
+              <p class="small muted">{$t('avatarLive.hint')}</p>
+            </div>
+          </div>
+          <AvatarPoses />
         </section>
       {/if}
 
