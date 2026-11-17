@@ -16,21 +16,42 @@ const (
 
 type vecFile struct {
 	Pair struct {
-		HSAPriv, HSBPriv, HSAPub, HSBPub, DH, KPair string
-		Epoch                                       uint64
-		KTag, KSeal, KTagPrev, KTagNext             string
-		DirAB, DirBA                                byte
+		HSAPriv  string `json:"hs_a_priv"`
+		HSBPriv  string `json:"hs_b_priv"`
+		HSAPub   string `json:"hs_a_pub"`
+		HSBPub   string `json:"hs_b_pub"`
+		DH       string `json:"dh"`
+		KPair    string `json:"k_pair"`
+		Epoch    uint64 `json:"epoch"`
+		KTag     string `json:"k_tag"`
+		KSeal    string `json:"k_seal"`
+		KTagPrev string `json:"k_tag_prev"`
+		KTagNext string `json:"k_tag_next"`
+		DirAB    byte   `json:"dir_a_to_b"`
+		DirBA    byte   `json:"dir_b_to_a"`
 	} `json:"pair"`
 	Beacon struct {
-		SrcIP16, N, Tag string
-		Slots           []string
-		RealSlot        int `json:"real_slot"`
-		Pad, Packet     string
+		SrcIP16  string   `json:"src_ip16"`
+		N        string   `json:"n"`
+		Tag      string   `json:"tag"`
+		Slots    []string `json:"slots"`
+		RealSlot int      `json:"real_slot"`
+		Pad      string   `json:"pad"`
+		Packet   string   `json:"packet"`
 	} `json:"beacon"`
-	Probe struct{ N2, Plain, Packet string } `json:"probe"`
-	Ack   struct{ N2, Plain, Packet string } `json:"ack"`
-	Neg   []struct {
-		Name, Tag string
+	Probe struct {
+		N2     string `json:"n2"`
+		Plain  string `json:"plain"`
+		Packet string `json:"packet"`
+	} `json:"probe"`
+	Ack struct {
+		N2     string `json:"n2"`
+		Plain  string `json:"plain"`
+		Packet string `json:"packet"`
+	} `json:"ack"`
+	Neg []struct {
+		Name string `json:"name"`
+		Tag  string `json:"tag"`
 	} `json:"negative"`
 }
 

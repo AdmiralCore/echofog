@@ -1,0 +1,77 @@
+{
+  "description": "auto-lan.md sections 3 and 4: A and B are two devices; the beacon is sent by A from the IPv6 link-local address fe80::1; slot 3 is the real tag for B, the other slots are dummies",
+  "seeds": {
+    "auto-lan/hs a": "63682f93e8857615e54a7d04ca795937b92b20b28a62b347d54218ec76d59479",
+    "auto-lan/hs b": "4a01a64d3ce75f21fb657a839844fd1f5101a7652e3b418bbc3f92309f1d8975",
+    "auto-lan/beacon n": "e902f4ad56a5b301610db114a763daa19173520d16dfef13eae094c17f33fce3",
+    "auto-lan/dummy slot 0": "fc116231b04e334b1f973163e9812b21128494f0b6e1ba701da90a9e94a77360",
+    "auto-lan/dummy slot 1": "077fe125863faf63ad0bc2393bd5bf5eb1e86e4b8af36590650216eaed5c57b9",
+    "auto-lan/dummy slot 2": "df5d4199d61e1d3ddaad542de724e72ab7af1821477ea2f2f4fb1578f532be72",
+    "auto-lan/dummy slot 3": "6e5e20b2f66e27016ace7b652ad5a684b26f6153857d57dd47bcad20489e6b25",
+    "auto-lan/dummy slot 4": "ed654dee07eaf9939a382f0fb8044d4fa72dc366fc1281e0a032678758dbbb7b",
+    "auto-lan/dummy slot 5": "784e876836d087851a0bca49230fd75d59280f6d00295bc8210d4b1ba58e1001",
+    "auto-lan/dummy slot 6": "d298c8025b8777e1543eeab3b31cf06f3157daa37b35797c4fce576966b7d53a",
+    "auto-lan/dummy slot 7": "cb39a1032edc71b294150e07b26ff019fc1330d9f9d42d908f15634ee59f5bf0",
+    "auto-lan/beacon pad": "8304b8c17d2b4423b1dfa99d5710f68d418d2d64f99aa487e8cc17c2f5bfe986",
+    "auto-lan/challenge": "8681ba33cbb9f9980c7afd0dee980eff20e0a352fded4f422a8cdd53833be58e",
+    "auto-lan/probe n2": "f55644a161d946c31316f2afaed38367b08bc14fc4e1c2e3605bdc1e98d70a90",
+    "auto-lan/ack n2": "b94520ce1a413013831d2e4618f8b4cb5e9717ed75b4d454710d77373f9aff89"
+  },
+  "pair": {
+    "hs_a_priv": "63682f93e8857615e54a7d04ca795937b92b20b28a62b347d54218ec76d59479",
+    "hs_b_priv": "4a01a64d3ce75f21fb657a839844fd1f5101a7652e3b418bbc3f92309f1d8975",
+    "hs_a_pub": "a22b631acd9015a74e0275ce31c87359e3957119a9605deb5636e0de7d300d3b",
+    "hs_b_pub": "08bb3318df7a1d8aa14a3ec6bd5cbfdaeaa3ed4c7fb12845d3798a3a2b19026f",
+    "dh": "4a3c949f18150172c8995f54f48c17a3a96df359dd31c1a7d952ee2884b21253",
+    "k_pair": "c9598a5bb1c1b50cb18dee2ab40a8d99b1bc286c12bc9f367522be7548d95ecf",
+    "epoch": 2989440,
+    "k_tag": "69f2c16bb369667e78e3adf64be4164a1f5575355f0c8d6975d2498985d57bbd",
+    "k_seal": "d4ef80bd5c2a7dfff7e52fd267a7ca5097d77d5cbfefd6e0a9b42a3e4b347733",
+    "k_tag_prev": "53757690d0b5b32d382cc6f1839d7cd6675c0205a781d2309c9a8751b7c818aa",
+    "k_tag_next": "e716847d5f99b3d9c4aaa6ebd79164d951292209a67fdaf02c0c8589629d6ee2",
+    "dir_a_to_b": 1,
+    "dir_b_to_a": 0
+  },
+  "beacon": {
+    "src_ip16": "fe800000000000000000000000000001",
+    "n": "e902f4ad56a5b301610db114a763daa1",
+    "tag": "1290add436b5c97e",
+    "slots": [
+      "fc116231b04e334b",
+      "077fe125863faf63",
+      "df5d4199d61e1d3d",
+      "1290add436b5c97e",
+      "ed654dee07eaf993",
+      "784e876836d08785",
+      "d298c8025b8777e1",
+      "cb39a1032edc71b2"
+    ],
+    "real_slot": 3,
+    "pad": "8304b8c17d2b4423b1dfa99d5710f68d",
+    "packet": "e902f4ad56a5b301610db114a763daa1fc116231b04e334b077fe125863faf63df5d4199d61e1d3d1290add436b5c97eed654dee07eaf993784e876836d08785d298c8025b8777e1cb39a1032edc71b28304b8c17d2b4423b1dfa99d5710f68d"
+  },
+  "probe": {
+    "n2": "f55644a161d946c31316f2afaed38367",
+    "plain": "e902f4ad56a5b301610db114a763daa18681ba33cbb9f9980c7afd0dee980eff000000000000000000000000000000000000000000000000",
+    "packet": "f55644a161d946c31316f2afaed3836730a006e6fc654a2d68d96724bbd783a30b7fe33051336ab630619bfe017b06a26e37155ff0a312b9bbdd17e16e5973dcc960f017cac03fcbc6bdce17e57d8791454a4bc4560ad85917a2be4be37f0ca1"
+  },
+  "ack": {
+    "n2": "b94520ce1a413013831d2e4618f8b4cb",
+    "plain": "8681ba33cbb9f9980c7afd0dee980eff02000323290003232a00000000000000000000000000000000000000000000000000000000000000",
+    "packet": "b94520ce1a413013831d2e4618f8b4cb7cfa5fae64c61035241a3c0eda20ac019bc46e47a84a5f810e861118a81c8097b8dfe59b3e755cbe0de04a195a63c57c060908270c03db75c53aa684a95cbdd4c34ca64f3a670dc5a78577e17063fc59"
+  },
+  "negative": [
+    {
+      "name": "tag of epoch e+2",
+      "tag": "16464e70ffee8570"
+    },
+    {
+      "name": "tag for another source address",
+      "tag": "acca1817e3e083e7"
+    },
+    {
+      "name": "tag of the other direction",
+      "tag": "0e97225c89d8e2b3"
+    }
+  ]
+}

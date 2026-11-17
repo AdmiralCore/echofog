@@ -235,6 +235,7 @@ func TestReplayOnOtherLinkNoProbe(t *testing.T) {
 		rand.Read(junk)
 		b.e.Receive(b.ifc, netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 168, 1, byte(i%200 + 30)}), 4000), false, junk)
 	}
+	b.clk.Add(time.Second) // the global bucket refills
 	if len(b.e.Receive(b.ifc, a.bsrc, false, good).Out) != 1 {
 		t.Fatal("the genuine beacon was not answered once")
 	}
@@ -330,6 +331,7 @@ func TestAckBudget(t *testing.T) {
 		rand.Read(ch[:])
 		pkt := craftProbe(t, m, a, ns[0], ch, [16]byte{})
 		acks += len(a.e.Receive(a.ifc, victim, true, pkt).Out)
+		clk.Add(100 * time.Millisecond)
 	}
 	if acks > 1 {
 		t.Fatalf("%d acks for one nonce, want <= 1", acks)
@@ -339,6 +341,7 @@ func TestAckBudget(t *testing.T) {
 		var ch [16]byte
 		rand.Read(ch[:])
 		acks += len(a.e.Receive(a.ifc, victim, true, craftProbe(t, m, a, ns[i], ch, [16]byte{})).Out)
+		clk.Add(100 * time.Millisecond)
 	}
 	if acks > 4 {
 		t.Fatalf("%d acks in 30 s, want <= 4", acks)

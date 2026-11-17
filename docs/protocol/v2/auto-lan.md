@@ -47,6 +47,7 @@ local path (the "nearby" mark is shown, nothing is re-dialed); marketing claims 
 | `echofog/autolan/pair` | HKDF info of the pair key |
 | `echofog/autolan/tag` | HKDF info of the per-epoch tag key |
 | `echofog/autolan/seal` | HKDF info of the per-epoch sealing key |
+| `echofog/autolan/digits` | HKDF info of the 6-digit meeting check (§11.2) |
 
 Packet-kind bytes `0x42` (beacon), `0x50` (probe), `0x41` (ack) are inside HMAC/AEAD inputs only, never on the wire.
 
@@ -139,7 +140,7 @@ No datagram is larger than the one that caused it (96 B each way): a node never 
 the one datagram it answers (G3). An **ack is accepted only from the destination `ip:port` of the node's own probe**, on the
 same interface; an ack from any other source is dropped silently, and the dial goes **only** to that address (§5.2). An ack is sent only for a
 probe that opens, **at most one ack per beacon nonce `n` of this device and at most 4 acks per device per 30 s in total** (a probe
-stream with one `n` and ever-new challenges gets one ack), whose `n` is one of the node's last 32 beacon nonces (≤ 60 s old), and whose challenge was not
+stream with one `n` and ever-new challenges gets one ack), whose `n` is one of the node's last 256 beacon nonces (≤ 60 s old; 8 groups on up to 4 interfaces and 2 families per tick need more than 32), and whose challenge was not
 answered before, and only to the exact `ip:port` a probe came from; an ack is opened only with the key set of the contact
 the probe addressed. A beacon, probe or ack that fails any check is dropped **silently**: no error, no ICMP-visible
 difference (AD20).
