@@ -59,8 +59,3 @@ func SpecFor(id utls.ClientHelloID) (utls.ClientHelloSpec, bool) {
 	}
 	return TCPSpec(), true
 }
-
-// TCPSpec is the Chrome TCP ClientHello (TLS 1.3, h2 and http/1.1).
-func TCPSpec() utls.ClientHelloSpec {
-	return utls.ClientHelloSpec{}
-}

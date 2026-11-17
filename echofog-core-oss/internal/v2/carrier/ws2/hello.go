@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	utls "github.com/refraction-networking/utls"
+
+	"github.com/echofog/echofog-core/internal/v2/carrier/reality2/chromehello"
 )
 
 // The outer hello of the WebSocket carrier is one Chrome ClientHello with one deliberate change:
@@ -40,9 +42,12 @@ func userAgentFor(hello utls.ClientHelloID) string {
 // and ALPS narrowed to the protocols the upgrade can use. Both extensions of one hello are set in
 // one place, so the dialer and the reference test cannot drift apart (SURV-1, Н3).
 func outerHelloSpec(cfg DialerConfig) (utls.ClientHelloSpec, error) {
-	spec, err := utls.UTLSIdToSpec(cfg.Hello)
-	if err != nil {
-		return utls.ClientHelloSpec{}, err
+	spec, ok := chromehello.SpecFor(cfg.Hello)
+	if !ok {
+		var err error
+		if spec, err = utls.UTLSIdToSpec(cfg.Hello); err != nil {
+			return utls.ClientHelloSpec{}, err
+		}
 	}
 	alpn := []string{ws2ALPN}
 	for _, ext := range spec.Extensions {

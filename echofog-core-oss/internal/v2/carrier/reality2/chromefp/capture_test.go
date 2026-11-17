@@ -238,7 +238,11 @@ func ourTCP(t *testing.T) []byte {
 	cli, srv := net.Pipe()
 	defer cli.Close()
 	defer srv.Close()
-	uc := utls.UClient(cli, &utls.Config{ServerName: sampleHost, InsecureSkipVerify: true}, utls.HelloChrome_Auto)
+	// the hello of the product dialer's default, not a preset named here (SURV-6a')
+	uc, err := reality2.NewTCPDialer(reality2.TCPDialerConfig{}).NewConn(cli, &utls.Config{ServerName: sampleHost, InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mask, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

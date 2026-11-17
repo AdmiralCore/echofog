@@ -12,6 +12,7 @@ import (
 	utls "github.com/refraction-networking/utls"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/reality2/chromehello"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
@@ -20,8 +21,9 @@ import (
 
 // TCPDialerConfig configures a TCPDialer.
 type TCPDialerConfig struct {
-	// Hello is the browser ClientHello the connection imitates; the zero value is the current
-	// stable Chrome (utls.HelloChrome_Auto), as wire.md §4.1 requires.
+	// Hello is the browser ClientHello the connection imitates; the zero value is the hello of the
+	// newest stable Chrome held as a snapshot (chromehello.ID), as wire.md §4.1 requires: not a
+	// uTLS preset, which lags the browser (SURV-6a'). Any other value is a uTLS preset.
 	Hello utls.ClientHelloID
 	// Now is the injectable clock for token timestamps; nil means time.Now.
 	Now func() time.Time
@@ -35,7 +37,7 @@ type TCPDialer struct {
 // NewTCPDialer builds the suite's dialer.
 func NewTCPDialer(cfg TCPDialerConfig) *TCPDialer {
 	if cfg.Hello == (utls.ClientHelloID{}) {
-		cfg.Hello = utls.HelloChrome_Auto
+		cfg.Hello = chromehello.ID
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -119,7 +121,11 @@ func (d *TCPDialer) DialOver(ctx context.Context, raw net.Conn, card *objects.Ca
 	defer stop()
 
 	ucfg := &utls.Config{ServerName: sni, InsecureSkipVerify: true}
-	uc := utls.UClient(raw, ucfg, d.cfg.Hello)
+	uc, err := newUConn(raw, ucfg, d.cfg.Hello)
+	if err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("reality2: hello: %w", err)
+	}
 	if err := PrepareTCPHello(uc, maskPub, addr, d.cfg.Now); err != nil {
 		_ = raw.Close()
 		return nil, fmt.Errorf("reality2: token: %w", err)
@@ -156,6 +162,25 @@ func (d *TCPDialer) DialOver(ctx context.Context, raw net.Conn, card *objects.Ca
 		return nil, err
 	}
 	return newTCPCarrier(uc, true, cb, sealed, prof), nil
+}
+
+// NewConn builds the uTLS client connection of the dialer's hello over raw: the spec of chromehello
+// for its ID (the default), a uTLS preset for any other. Dial and DialOver build theirs here; it is
+// exported so that a test can look at the hello the dialer sends.
+func (d *TCPDialer) NewConn(raw net.Conn, cfg *utls.Config) (*utls.UConn, error) {
+	return newUConn(raw, cfg, d.cfg.Hello)
+}
+
+func newUConn(raw net.Conn, cfg *utls.Config, id utls.ClientHelloID) (*utls.UConn, error) {
+	spec, ok := chromehello.SpecFor(id)
+	if !ok {
+		return utls.UClient(raw, cfg, id), nil
+	}
+	uc := utls.UClient(raw, cfg, utls.HelloCustom)
+	if err := uc.ApplyPreset(&spec); err != nil {
+		return nil, err
+	}
+	return uc, nil
 }
 
 // PrepareTCPHello puts a REALITY v2 token into the 32-byte session id of the Chrome-shaped hello
