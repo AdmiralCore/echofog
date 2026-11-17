@@ -31,6 +31,7 @@ capitals.
 | [achievements.md](achievements.md) | personal and shared achievements counted on the device from signed log events: the set, why foreign events cannot count, the switch, the card and the motion (application layer, no server) |
 | [rewind.md](rewind.md) | going back in a watched stream and clips: the viewer's buffer and its real window, the bar, the `clip` event and room switch, the gate in the core, what a ban does not protect against (application layer) |
 | [wrapped.md](wrapped.md) | the recap of a group for a month or a year (most talkative, top meme, night owl, biggest combo, voice time) counted on the device from signed log events: the items, why nobody is named, the hide-me switch and the 9:16 card (application layer, no server) |
+| [soundreact.md](soundreact.md) | sound reactions: a group's set of short Ogg Opus sounds bound to reaction emoji (log kind `SOUND`), the receiver's checks, and the rules of playing (application layer) |
 | [cluster.md](cluster.md) | operator clusters: root key and masters, membership, `cluster/2`, cluster pass, anonymous reports |
 | [security.md](security.md) | claimed properties, the attack each defeats, mapping to v1 weaknesses, residual risks |
 | [platforms.md](platforms.md) | gomobile builds (Android, iOS), non-portable pieces and their fallbacks, capability profile and flags, mobile testing |
