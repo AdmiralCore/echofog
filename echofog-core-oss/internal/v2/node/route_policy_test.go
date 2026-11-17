@@ -96,6 +96,8 @@ type routeOpts struct {
 	freezeStall time.Duration
 	// freezeFlowAge is how old a flow may be for its stop to count (T6.4d).
 	freezeFlowAge time.Duration
+	// helloSplit is node.Config.HelloSplit (SURV-7).
+	helloSplit rp.HelloSplitMode
 }
 
 type routeWorld struct {
@@ -126,6 +128,7 @@ func newRouteWorld(t *testing.T, o routeOpts) *routeWorld {
 		c.NetClass, c.RoutePolicy = o.net, o.rules
 		c.FreezeStall = o.freezeStall
 		c.FreezeFlowAge = o.freezeFlowAge
+		c.HelloSplit = o.helloSplit
 		c.DialContext = o.dialCtx
 		if o.features {
 			pathFeatures(c)

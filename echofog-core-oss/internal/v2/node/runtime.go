@@ -166,6 +166,9 @@ type Config struct {
 	// FreezeFlowAge is the oldest a flow may be, counted from its open, for its stop to count as the
 	// freeze: the handshake and the first data, not a long request; zero means 30 s.
 	FreezeFlowAge time.Duration
+	// HelloSplit sends the ClientHello of a reality2-tcp dial as two TCP segments cut inside the SNI
+	// (SURV-7, variant A). Off by default; Auto splits on a network marked frozen; On always.
+	HelloSplit routepolicy.HelloSplitMode
 
 	// Suites are the L1 suites the node offers or accepts. Nil means XK before XX.
 	Suites []uint16
