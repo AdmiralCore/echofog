@@ -178,7 +178,7 @@ func (d signDirectory) SignKeyOf(callID string, peer types.PeerID) ([]byte, bool
 type signAnnouncer struct{ c *Calls }
 
 func (s signAnnouncer) SignAnnounce(callID string) string {
-	k := s.c.cm.SignPublic(callID)
+	k := s.c.cm.SignPublic(managerRoomID(callID))
 	if len(k) != 32 {
 		return ""
 	}
@@ -193,7 +193,7 @@ func (c *Calls) EnableSign(a *App) {
 		return
 	}
 	a.SetSignAnnouncer(signAnnouncer{c})
-	a.SetSignListener(c.cm.SignKeysChanged)
+	a.SetSignListener(func(callID string) { c.cm.SignKeysChanged(managerRoomID(callID)) })
 	if h, ok := c.host.(interface {
 		NodeOfDevice(device [32]byte) ([32]byte, bool)
 	}); ok {

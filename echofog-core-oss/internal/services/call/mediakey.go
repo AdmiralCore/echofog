@@ -541,3 +541,52 @@ func (m *CallManager) SignPublic(callID string) []byte {
 	}
 	return m.signPublicLocked(m.activeRoom)
 }
+
+// stageUnsignedGrace is how long a member waits for a coordinator of a stage that signs no key before it asks for another one.
+const stageUnsignedGrace = 2 * time.Second
+
+// stageNarrowElectionLocked keeps the election of a stage among the members that can sign: a coordinator that cannot is of no use
+// there (stage.md §6.3, U3a). If nobody that can sign is left, the election is left as it was. Call with m.mu held.
+func (m *CallManager) stageNarrowElectionLocked(room *ActiveRoomState, alive map[types.PeerID]bool) {
+	if !m.signedOnly {
+		return
+	}
+	can := map[types.PeerID]bool{}
+	if m.signPublicLocked(room) != nil {
+		can[m.selfID] = true
+	}
+	for p := range alive {
+		if _, ok := room.memberSK[p]; ok {
+			can[p] = true
+		}
+	}
+	if len(can) == 0 {
+		return
+	}
+	for p := range alive {
+		if !can[p] {
+			delete(alive, p)
+		}
+	}
+}
+
+// stageCoordinatorTickLocked replaces the coordinator of a stage that names it no signer: a member that can sign and has seen that for
+// stageUnsignedGrace runs the election, narrowed to the members that can sign. Call with m.mu held.
+func (m *CallManager) stageCoordinatorTickLocked(room *ActiveRoomState, now time.Time) {
+	if !m.signedOnly || room.IsCoordinator || !room.joined || room.keyEpoch == 0 || m.signPublicLocked(room) == nil {
+		room.unsignedSince = time.Time{}
+		return
+	}
+	if _, signs := room.keySigners[room.Coordinator]; signs {
+		room.unsignedSince = time.Time{}
+		return
+	}
+	if room.unsignedSince.IsZero() {
+		room.unsignedSince = now
+		return
+	}
+	if now.Sub(room.unsignedSince) >= stageUnsignedGrace && room.candidate == (types.PeerID{}) {
+		room.unsignedSince = now
+		m.electLocked(room, now)
+	}
+}

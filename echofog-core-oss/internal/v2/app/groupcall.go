@@ -484,7 +484,7 @@ func (a *App) LeaveRoomCall(ctx context.Context, group, room, callID string) err
 	if g := a.gc.live(callKey(group, room), a.nowT()); g != nil && g.CallID == callID {
 		delete(g.in, a.selfNodeHex())
 		if g.stage != nil {
-			g.stage.gateOn, g.stage.muted = false, false
+			g.stage.gateOn, g.stage.muted, g.stage.holdOn = false, false, false
 		}
 	}
 	a.gc.mu.Unlock()

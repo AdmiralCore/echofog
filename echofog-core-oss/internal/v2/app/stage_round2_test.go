@@ -32,7 +32,8 @@ func TestAJoinerHoldsNonHostsForThreeSecondsInTheCallLayer(t *testing.T) {
 	cm := r.calls.Manager()
 	// bob has heard no host: he forgets the call and hears it again from an alive that carries no stage member
 	r.bob.app.ForgetGroupCalls()
-	sendCallWire(t, r.w, r.alice, r.bob, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.alice.nodeHex()+`"}`)
+	r.w.clk.off.Add(int64(31 * time.Second)) // the cooldown of a new call announced by the same member
+	sendCallWire(t, r.w, r.alice, r.bob, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.alice.nodeHex()+`","sk":"`+stageSigner{r.alice}.SignAnnounce("")+`"}`)
 	r.w.drain()
 	if err := r.bob.app.KeepGroupCallAlive(context.Background(), r.id, "room", r.call.CallID, r.call.Coordinator); err != nil {
 		t.Fatal(err)
@@ -55,7 +56,8 @@ func TestTheFirstHostAnnouncementEndsTheHoldInTheCallLayer(t *testing.T) {
 	r.calls.EnableStage(r.bob.app)
 	cm := r.calls.Manager()
 	r.bob.app.ForgetGroupCalls()
-	sendCallWire(t, r.w, r.alice, r.bob, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.alice.nodeHex()+`"}`)
+	r.w.clk.off.Add(int64(31 * time.Second)) // the cooldown of a new call announced by the same member
+	sendCallWire(t, r.w, r.alice, r.bob, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.alice.nodeHex()+`","sk":"`+stageSigner{r.alice}.SignAnnounce("")+`"}`)
 	r.w.drain()
 	_ = r.bob.app.KeepGroupCallAlive(context.Background(), r.id, "room", r.call.CallID, r.call.Coordinator)
 	if cm.StageAllows(types.PeerID(devCarol)) {
@@ -282,4 +284,14 @@ func (r *stageRig) lastAliveOf(n *gNode) string {
 		}
 	}
 	return out
+}
+
+// the call layer knows a call by the room derived from its secret: what the app announces and installs must be found by that id
+func TestTheCallLayerIsReachedByTheAppsCallId(t *testing.T) {
+	r := newCtlRig(t)
+	r.calls.EnableSign(r.bob.app)
+	r.calls.EnableStage(r.bob.app)
+	if sk := r.bob.app.SignAnnounceForTest(r.call.CallID); len(sk) != 43 {
+		t.Fatalf("a node in the call announces no signing key for the call's secret (%q): there is no stage without one", sk)
+	}
 }

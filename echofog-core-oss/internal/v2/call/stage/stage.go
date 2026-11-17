@@ -385,7 +385,17 @@ func (s *State) Waiting() bool {
 
 // Everyone says whether Allow would let any peer through: the call is open and no hold is running. The judge asks it first, so that an
 // open call costs one comparison per unit.
-func (s *State) Everyone(now time.Time, hostInCall bool) bool { return false }
+func (s *State) Everyone(now time.Time, hostInCall bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inStage() {
+		return false
+	}
+	if s.held.N > 0 || s.sm == 0 || s.hostSeen || !hostInCall || s.entered.IsZero() {
+		return true
+	}
+	return now.Sub(s.entered) >= EntryHold
+}
 
 // Allow is the receiver's decision whether to play the unit of a broadcaster: hostPeer is whether the broadcaster is a host's
 // peer; hostInCall whether a host is in the call. A unit that is not allowed is dropped, never kept.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -105,6 +106,7 @@ type stageCall struct {
 	snap      atomic.Pointer[stageSnap] // what the judge reads without the call book's lock (review of the core)
 	sv        map[string]bool           // accounts that announced sv
 	gateOn    bool
+	holdOn    bool // the judge was installed alone, for the hold of a late entry
 	muted     bool
 	myHand    bool
 	// the issuer's draft: changes that arrive within stageCoalesce make one roster
@@ -240,7 +242,40 @@ type stageSnap struct {
 	starter     string          // the confirmed starter, if it is in the call
 	inCall      map[string]bool // accounts in the call
 	signed      map[string]bool // accounts that announced a signing key
+	hostCand    map[string]bool // accounts that were hosts when the snapshot was made (the judge confirms them against the live rights)
 	hostInCall  bool
+	devAcct     sync.Map     // device (base64url) -> account (hex, "" unknown): resolved once, so a flood costs a lookup
+	devCount    atomic.Int32 // bounds devAcct
+	peers       sync.Map     // account (hex) -> types.PeerID in the log
+}
+
+// maxStageDevices bounds the devices whose account a snapshot remembers (a call has a few hundred members at most).
+const maxStageDevices = 1024
+
+// account is the account behind a device, remembered for the life of the snapshot.
+func (a *App) snapAccount(sn *stageSnap, device [32]byte) (string, bool) {
+	k := b64Peer(device)
+	if v, ok := sn.devAcct.Load(k); ok {
+		acct := v.(string)
+		return acct, acct != ""
+	}
+	acct, ok := a.accountOf(convlog.Group(sn.group), device)
+	if sn.devCount.Add(1) <= maxStageDevices {
+		sn.devAcct.Store(k, acct)
+	}
+	return acct, ok
+}
+
+// snapPeer is the account's peer ID in the group's log, remembered for the life of the snapshot.
+func (a *App) snapPeer(sn *stageSnap, acct string) (types.PeerID, bool) {
+	if v, ok := sn.peers.Load(acct); ok {
+		return v.(types.PeerID), true
+	}
+	p, ok := a.stagePeerOf(convlog.Group(sn.group), acct)
+	if ok {
+		sn.peers.Store(acct, p)
+	}
+	return p, ok
 }
 
 // stageRefresh rebuilds the snapshot of the judge. Call with gc.mu held.
@@ -257,7 +292,12 @@ func (a *App) stageRefresh(g *gcall, key string) {
 	if sc.confirmed && sn.inCall[g.From] {
 		sn.starter = g.From
 	}
-	sn.hostInCall = len(a.hostAccounts(g, key)) > 0
+	hosts := a.hostAccounts(g, key)
+	sn.hostCand = make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		sn.hostCand[h] = true
+	}
+	sn.hostInCall = len(hosts) > 0
 	sc.snap.Store(sn)
 }
 
@@ -266,11 +306,11 @@ func (a *App) snapRole(sn *stageSnap, acct string) stage.Role {
 	if sn.starter != "" && sn.starter == acct {
 		return stage.RoleStarter
 	}
-	if !sn.inCall[acct] || a.cfg.Convs == nil {
-		return stage.RoleNone
+	if !sn.hostCand[acct] || !sn.inCall[acct] || a.cfg.Convs == nil {
+		return stage.RoleNone // not a host when the snapshot was made: a moderator made since is heard after the next refresh (fail closed)
 	}
 	c := convlog.Group(sn.group)
-	peer, ok := a.stagePeerOf(c, acct)
+	peer, ok := a.snapPeer(sn, acct)
 	if !ok {
 		return stage.RoleNone
 	}
@@ -291,10 +331,13 @@ func (a *App) stageJudge(sc *stageCall) func(device [32]byte) bool {
 		if sn == nil {
 			return !sc.st.InStage() // no snapshot yet: a stage is closed, an open call is open
 		}
-		peer := b64Peer(device)
-		acct, known := a.accountOf(convlog.Group(sn.group), device)
-		hostPeer := known && sn.signed[acct] && a.snapRole(sn, acct) != stage.RoleNone // U2: a second device is held to the account's key by the signature
 		now := a.nowT()
+		if sc.st.Everyone(now, sn.hostInCall) {
+			return true // an open call, no hold: one comparison per unit
+		}
+		peer := b64Peer(device)
+		acct, known := a.snapAccount(sn, device)
+		hostPeer := known && sn.signed[acct] && a.snapRole(sn, acct) != stage.RoleNone // U2: a second device is held to the account's key by the signature
 		ok := sc.st.Allow(peer, hostPeer, true, now)
 		if !ok && !sc.st.InStage() && sc.st.Held().N == 0 {
 			ok = sc.st.Allow(peer, hostPeer, sn.hostInCall, now)
@@ -302,7 +345,7 @@ func (a *App) stageJudge(sc *stageCall) func(device [32]byte) bool {
 		if ok && sc.st.InStage() && known && a.cfg.Convs != nil {
 			// a speaker muted or blocked by the group's rights is not heard, exactly as in an open call
 			c := convlog.Group(sn.group)
-			if p, found := a.stagePeerOf(c, acct); found && !a.cfg.Convs.Log().RightsIn(c, p, sn.room).Voice {
+			if p, found := a.snapPeer(sn, acct); found && !a.cfg.Convs.Log().RightsIn(c, p, sn.room).Voice {
 				ok = false
 			}
 		}
@@ -690,6 +733,7 @@ func (a *App) stageSync(callID string) {
 	}
 	sc := g.stg()
 	a.stageRefresh(g, key)
+	hostInCall := sc.snap.Load().hostInCall
 	on := sc.st.InStage()
 	muted := on && !a.selfIsSpeaker(g, key)
 	prevOn, prevMuted := sc.gateOn, sc.muted
@@ -699,10 +743,25 @@ func (a *App) stageSync(callID string) {
 		return
 	}
 	applied, nowMuted := prevOn, prevMuted
+	hold := !on && !prevOn && !sc.holdOn && !sc.st.Everyone(a.nowT(), hostInCall)
+	if hold {
+		// the hold of a late entry (§4.3): the judge alone, for the first 3 s in a call whose host has not been heard
+		if gate.StageHold(callID, a.stageJudge(sc)) {
+			a.gc.mu.Lock()
+			sc.holdOn = true
+			a.gc.mu.Unlock()
+		}
+		return
+	}
 	switch {
 	case on:
 		if !prevOn {
 			applied = gate.StageOn(callID, a.stageJudge(sc)) // false while this node is not in the call yet: asked again when it enters
+			if applied {
+				a.gc.mu.Lock()
+				sc.holdOn = false
+				a.gc.mu.Unlock()
+			}
 		}
 		if applied && (!prevOn || muted != prevMuted) {
 			gate.StageMute(callID, muted)
@@ -994,7 +1053,7 @@ func (a *App) stageGoneLater(ids *[]string, g *gcall) {
 type callStageGate struct{ c *Calls }
 
 func (g callStageGate) StageOn(callID string, judge func(device [32]byte) bool) bool {
-	if !g.c.cm.InCall(callID) {
+	if !g.c.cm.InCall(managerRoomID(callID)) {
 		return false
 	}
 	g.c.cm.SetSignedOnly(true)
@@ -1003,7 +1062,7 @@ func (g callStageGate) StageOn(callID string, judge func(device [32]byte) bool) 
 }
 
 func (g callStageGate) StageOff(callID string) {
-	if !g.c.cm.InCall(callID) {
+	if !g.c.cm.InCall(managerRoomID(callID)) {
 		return
 	}
 	g.c.cm.SetStageMuted(false)
@@ -1011,16 +1070,22 @@ func (g callStageGate) StageOff(callID string) {
 	g.c.cm.SetSignedOnly(false)
 }
 
-// StageHold is not wired yet.
-func (g callStageGate) StageHold(callID string, judge func(device [32]byte) bool) bool { return false }
+// StageHold installs the judge alone, without the signed rule.
+func (g callStageGate) StageHold(callID string, judge func(device [32]byte) bool) bool {
+	if !g.c.cm.InCall(managerRoomID(callID)) {
+		return false
+	}
+	g.c.cm.SetStageJudge(func(p types.PeerID) bool { return judge([32]byte(p)) })
+	return true
+}
 
 // StageUnsigned says whether the coordinator of this node's call cannot sign (the stage is mute).
 func (g callStageGate) StageUnsigned(callID string) bool {
-	return g.c.cm.InCall(callID) && g.c.cm.StageUnsigned()
+	return g.c.cm.InCall(managerRoomID(callID)) && g.c.cm.StageUnsigned()
 }
 
 func (g callStageGate) StageMute(callID string, muted bool) {
-	if g.c.cm.InCall(callID) {
+	if g.c.cm.InCall(managerRoomID(callID)) {
 		g.c.cm.SetStageMuted(muted)
 	}
 }

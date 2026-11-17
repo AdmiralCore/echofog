@@ -28,3 +28,6 @@ func (a *App) HoldCallBook() func() {
 
 // StageScans is how many times the judge scanned the members of a group (Н2: it must not do so for every unit).
 func StageScans() int64 { return stageScans.Load() }
+
+// SignAnnounceForTest is the `sk` this node announces for a call, by the call's secret as the app names it.
+func (a *App) SignAnnounceForTest(callID string) string { return a.signAnnounce(callID) }

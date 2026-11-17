@@ -195,6 +195,7 @@ type ActiveRoomState struct {
 	keyWaitSince      time.Time
 	lastKeyResend     time.Time
 	mediaKeySigners   map[types.PeerID][]byte
+	unsignedSince     time.Time               // since when the coordinator of a stage has been named no signer (a coordinator that cannot sign is replaced)
 	keySigners        map[types.PeerID][]byte // the signers of the key this node speaks now, from the coordinator (stage: who can sign)
 
 	// coordinator: a member's tile backdrop changed since the manifest last went out
