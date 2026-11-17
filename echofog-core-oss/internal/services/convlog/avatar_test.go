@@ -145,6 +145,35 @@ func signedAvatar(t *testing.T, w *wallWorld, seq uint64, body []byte) ([]byte, 
 	return Encode(e)
 }
 
+// A picture that animates by itself could flash faster than three times a second: an animated WebP (the flag of VP8X)
+// and an APNG (an acTL chunk) are refused, a still one of the same size is taken.
+func TestAvatarRefusesAnimatedPictures(t *testing.T) {
+	w := newWall(t)
+	anim := webpX(64, 64, 100)
+	anim[20] |= 0x02
+	apng := pngHdr(64, 64, 33)
+	apng = append(apng, 0, 0, 0, 8)
+	apng = append(apng, "acTL"...)
+	apng = append(apng, make([]byte, 112)...)
+	if _, _, err := w.lx.AppendAvatarPose(w.c, 0, anim); !errors.Is(err, ErrBadAvatar) {
+		t.Fatalf("animated WebP: %v", err)
+	}
+	if _, _, err := w.lx.AppendAvatarPose(w.c, 0, apng); !errors.Is(err, ErrBadAvatar) {
+		t.Fatalf("APNG: %v", err)
+	}
+	if _, _, err := w.lx.AppendAvatarPose(w.c, 0, webpX(64, 64, 100)); err != nil {
+		t.Fatalf("still WebP: %v", err)
+	}
+	if _, _, err := w.lx.AppendAvatarPose(w.c, 1, pngHdr(64, 64, 400)); err != nil {
+		t.Fatalf("still PNG: %v", err)
+	}
+	// and the receiver drops them as well, whatever the sender's app did
+	raw := avaEvent(t, w.y, w.c, 1, 5, append([]byte{1, 0}, anim...))
+	if _, _, err := w.lf.Ingest(w.c, raw); err == nil {
+		t.Fatal("an animated pose was taken")
+	}
+}
+
 // A 512 x 512 PNG and a WebP of the same size are accepted: the limit is on the claim, and it is inclusive.
 func TestAvatarAcceptsPngAndWebpUpToTheLimit(t *testing.T) {
 	w := newWall(t)
