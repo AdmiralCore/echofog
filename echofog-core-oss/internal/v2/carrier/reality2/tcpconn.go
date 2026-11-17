@@ -65,15 +65,15 @@ type framer interface{ OuterRecordLen(payload int) int }
 
 // outerFraming finds the framer under a TLS side, if there is one.
 func outerFraming(c net.Conn) (framer, bool) {
-	if f, ok := c.(framer); ok {
-		return f, true
-	}
-	if u, ok := c.(interface{ NetConn() net.Conn }); ok {
-		if n := u.NetConn(); n != nil {
-			if f, ok := n.(framer); ok {
-				return f, true
-			}
+	for depth := 0; c != nil && depth < 6; depth++ {
+		if f, ok := c.(framer); ok {
+			return f, true
 		}
+		u, ok := c.(interface{ NetConn() net.Conn })
+		if !ok {
+			return nil, false
+		}
+		c = u.NetConn()
 	}
 	return nil, false
 }

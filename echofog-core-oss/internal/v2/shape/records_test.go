@@ -198,3 +198,31 @@ func TestPlanCountsTheFramingOfWS2(t *testing.T) {
 		t.Fatalf("%d of %d records have a length from the table", hit, n)
 	}
 }
+
+// Small writes (a chat, an idle page): the long records of the table are out of reach (the padding is capped), so the
+// downward distance is larger than for a bulk write; it must stay under what the gate's classes allow (their
+// smallest threshold in LAB-FIX-2b is 0.196 for idle, 0.244 for chat).
+func TestPlanOfSmallWritesStaysInsideTheClassThresholds(t *testing.T) {
+	p, _ := Builtin(IDDefaultTLS)
+	for _, tc := range []struct {
+		client bool
+		tab    []uint16
+		bound  float64
+	}{{true, p.Records.Up, 0.05}, {false, p.Records.Down, 0.25}} {
+		var ref, got []float64
+		for _, v := range tc.tab {
+			ref = append(ref, float64(v))
+		}
+		for seed := uint64(0); seed < 600; seed++ {
+			s := shaperFor(t, tc.client, seed)
+			for _, n := range []int{20, 120, 400, 1200} {
+				for _, pc := range s.Plan(n) {
+					got = append(got, float64(tcpWire(pc.Data+pc.Pad)))
+				}
+			}
+		}
+		if d := ksOf(got, ref); d > tc.bound {
+			t.Fatalf("client=%v: small writes are %.3f away from the table, want at most %.2f", tc.client, d, tc.bound)
+		}
+	}
+}

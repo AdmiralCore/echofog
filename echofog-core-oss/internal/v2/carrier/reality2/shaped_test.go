@@ -14,6 +14,8 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	"github.com/echofog/echofog-core/internal/v2/shape"
 )
 
@@ -261,8 +263,13 @@ func TestRealCarrierWritesBrowserSizedRecords(t *testing.T) {
 			srvc <- s
 		}
 	}()
+	params, err := objects.Marshal(&pb.SuiteParams{Sni: "cover.example", Shape: &pb.ShapeProfile{Id: shape.IDDefaultTLS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := &pb.Addr{Suite: r.addr.Suite, Host: r.addr.Host, Port: r.addr.Port, Mask: r.addr.Mask, Params: params}
 	c, err := NewTCPDialer(TCPDialerConfig{}).Dial(ctx, carrier.DialRequest{
-		Card: r.card, Addr: r.addr,
+		Card: r.card, Addr: addr,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 			if err != nil {
@@ -310,20 +317,52 @@ func TestRealCarrierWritesBrowserSizedRecords(t *testing.T) {
 	tee.mu.Lock()
 	up, down := tlsRecords(tee.up), tlsRecords(tee.down)
 	tee.mu.Unlock()
+	prof, _ := shape.Builtin(shape.IDDefaultTLS)
 	for name, recs := range map[string][]int{"up": up, "down": down} {
 		if len(recs) < 10 {
 			t.Fatalf("%s: %d application records", name, len(recs))
 		}
-		recs = recs[min(len(recs), 4):]   // the handshake's own encrypted records
-		head := recs[:min(len(recs), 10)] // the records the old buckets rounded up to 512 and more
-		big := 0
-		for _, n := range head {
-			if n >= 500 {
-				big++
+		tab := prof.Records.Up
+		if name == "down" {
+			tab = prof.Records.Down
+		}
+		in := map[int]bool{}
+		for _, v := range tab {
+			in[int(v)] = true
+		}
+		recs = recs[min(len(recs), 4):] // the handshake's own encrypted records
+		hit := 0
+		for _, n := range recs {
+			if in[n] {
+				hit++
 			}
 		}
-		if big > 6 {
-			t.Fatalf("%s: %d of the first %d records are 500 bytes or more: %v", name, big, len(head), head)
+		if float64(hit)/float64(len(recs)) < 0.6 {
+			t.Fatalf("%s: %d of %d records have a length of the table", name, hit, len(recs))
+		}
+	}
+}
+
+// A sealed path is not shaped here: its records carry their own padding (wire.md 8.5 and 9). The byte layer returns the
+// connection itself, and a write goes out as it is.
+func TestSealedPathIsNotShaped(t *testing.T) {
+	prof, _ := shape.Builtin(shape.IDDefaultTLS)
+	for _, client := range []bool{true, false} {
+		sink := &sinkConn{}
+		w := wrapPadFor(sink, true, prof, client)
+		if _, ok := any(w).(*padConn); ok {
+			t.Fatalf("client=%v: a sealed path got a padding writer", client)
+		}
+		msg := frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream, Payload: make([]byte, 300)})
+		for i := 0; i < 5; i++ {
+			if _, err := w.Write(msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, b := range sink.writes {
+			if len(b) != len(msg) {
+				t.Fatalf("client=%v: a sealed write of %d bytes went out as %d", client, len(msg), len(b))
+			}
 		}
 	}
 }
