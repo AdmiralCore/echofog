@@ -425,3 +425,43 @@ func TestARebuildKeepsTheSoundSetAndThePoseSetTogether(t *testing.T) {
 		t.Fatal("a pose without an event survived the rebuild")
 	}
 }
+
+// A group left or deleted takes its poses with it: the pictures of the others and the author's quota counter
+// do not stay on the disk, and a return to the group starts the count from zero.
+func TestAGroupDroppedTakesItsPosesAndTheirCounterWithIt(t *testing.T) {
+	w := newWall(t)
+	c := w.c
+	var raws [][]byte
+	for slot := 0; slot < 3; slot++ {
+		raw, _, err := w.lx.AppendAvatarPose(c, slot, pngHdr(24, 24, 500+slot))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raws = append(raws, raw)
+	}
+	r := w.reader(t)
+	ingest(t, r, c, raws...)
+	if poseCount(r.AvatarSet(c, w.x.id)) != 3 {
+		t.Fatal("the poses were not taken")
+	}
+	bc := r.bc(c.ID)
+	if left, _ := r.st.FindValues(bs(pfxAva+bc+"/"), 0); len(left) == 0 {
+		t.Fatal("no pose record on the disk before the drop")
+	}
+	if err := r.Drop(c); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if got := poseCount(r.AvatarSet(c, w.x.id)); got != 0 {
+		t.Fatalf("%d poses survive the drop", got)
+	}
+	if left, _ := r.st.FindValues(bs(pfxAva+bc+"/"), 0); len(left) != 0 {
+		t.Fatalf("%d pose or counter records stay on the disk after the drop", len(left))
+	}
+}
+
+// The quota is 64 pose records of one author, the number itself (not whatever the constant says).
+func TestTheAvatarQuotaIsSixtyFour(t *testing.T) {
+	if MaxAvatarEvents != 64 {
+		t.Fatalf("MaxAvatarEvents = %d, the agreed quota is 64", MaxAvatarEvents)
+	}
+}
