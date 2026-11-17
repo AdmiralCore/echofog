@@ -134,8 +134,10 @@ func TestRouteRulesKeyResolution(t *testing.T) {
 func TestV2MistypedRulesKeyStopsTheStart(t *testing.T) {
 	p := newV2Peer(t, "rulesbad")
 	writeV2NodeJSON(t, p.api, `{"release":{"rules_key":"nothex"}}`)
-	_, err := p.api.buildV2()
+	err := p.api.StartNode()
+	t.Cleanup(p.api.StopNode)
 	require.Error(t, err)
+	require.False(t, p.api.V2Running(), "the stack ran with a mistyped trust root")
 }
 
 // SURV-8b points 2 and 3: the user's network class is a profile setting; the platform is not stronger.

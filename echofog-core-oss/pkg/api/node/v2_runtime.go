@@ -604,6 +604,14 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("v2 settings: release: %w", err)
 	}
+	rulesKey, err := routeRulesKey(relSet, akeyBytes(relKeys)...)
+	if err != nil {
+		return nil, fmt.Errorf("v2 settings: release: %w", err)
+	}
+	userNet, err := netClassOf(set.NetClass)
+	if err != nil {
+		return nil, fmt.Errorf("v2 settings: %w", err)
+	}
 	key, chain, err := n.node.V2Master()
 	if err != nil {
 		return nil, err
@@ -746,6 +754,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		// the release page come from the profile settings, else the build's keys (SURV-4)
 		ReleaseKeys:      relKeys,
 		ReleaseSites:     relSites,
+		RouteRulesKey:    rulesKey, // signed route rules of the manifest; none: not taken (SURV-8b)
+		NetClass:         userNet,
 		HTTP:             httpClient,
 		ReleaseBootstrap: s.applyBootstrapList,
 		ChatEvents: chat.Events{
