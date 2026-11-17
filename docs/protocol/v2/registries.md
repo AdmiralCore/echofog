@@ -66,6 +66,7 @@ Datagram layout: `varint type ‖ payload` ([wire.md](wire.md) §6.5).
 | 0x11 | CALL_VIDEO | call media packet | services.md §9 |
 | 0x12 | CALL_SIGNAL | lossy call signal (duplicated on the call stream) | services.md §9 |
 | 0x13 | CALL_AUTH | batch authenticator of call media units | services.md §9.3 |
+| 0x14 | CALL_WHISPER | whisper of a voice room: `kind(u8) ‖ body(149)`, always 150 bytes (proposed; Q1) | vwhisper.md §5 |
 | 0x20 | EXIT_UDP | `varint session ‖ exit UDP fragment` | services.md §7 |
 | 0x30 | RELAY_DGRAM | `varint circuit_id ‖ payload` | services.md §6 |
 

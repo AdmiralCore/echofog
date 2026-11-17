@@ -46,6 +46,7 @@ type rewindConfig struct {
 	budget  int
 	clipMax int
 	clipDir string
+	gate    func() bool // the room's switch "clips": nil is open (MSG-REWIND-1b)
 }
 
 func defaultRewindConfig() rewindConfig {
@@ -66,12 +67,13 @@ type rewindHub struct {
 	streams     map[string]*rewindStream
 	forbidden   map[string]bool // clips banned: no export
 	off         map[string]bool // going back switched off: nothing is kept
+	gate        func() bool     // the room's switch "clips", read at every export; nil is open
 	shut        bool
 }
 
 func newRewindHub(now func() time.Time, cfg rewindConfig) *rewindHub {
 	return &rewindHub{now: now, budget: cfg.budget, clipMax: cfg.clipMax, clipDir: cfg.clipDir,
-		streams: map[string]*rewindStream{}, forbidden: map[string]bool{}, off: map[string]bool{}}
+		streams: map[string]*rewindStream{}, forbidden: map[string]bool{}, off: map[string]bool{}, gate: cfg.gate}
 }
 
 func (h *rewindHub) closed() bool {
@@ -352,6 +354,13 @@ func startupRewindCleanup(cfg rewindConfig) {
 
 // export cuts the last last seconds into an MP4 file.
 func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
+	// the room's switch is asked first, with no lock held (it reads the app's state), and every time
+	h.mu.Lock()
+	gate := h.gate
+	h.mu.Unlock()
+	if gate != nil && !gate() {
+		return Clip{}, ErrClipsForbidden // refused in the core, before anything of the buffer is read
+	}
 	h.mu.Lock()
 	if h.forbidden[id] {
 		h.mu.Unlock()
@@ -483,6 +492,21 @@ func (m *CallManager) ExportClip(streamID string, last time.Duration) (Clip, err
 	return h.export(streamID, last)
 }
 
+// SetClipGate puts the room's switch "clips" on the export: it is asked at every export, and a false answer
+// refuses it with ErrClipsForbidden before the buffer is read. The buffer and going back are not touched by it.
+// nil takes the gate off. A ban of a stream's own (SetClipsAllowed) holds as well.
+func (m *CallManager) SetClipGate(gate func() bool) {
+	m.mu.Lock()
+	m.rewindCfg.gate = gate
+	room := m.activeRoom
+	m.mu.Unlock()
+	if room != nil && room.rewind != nil {
+		room.rewind.mu.Lock()
+		room.rewind.gate = gate
+		room.rewind.mu.Unlock()
+	}
+}
+
 // SetRewindBudget sets the bytes the buffers of all watched streams may hold together (the default
 // is 200 MB); the streams share it.
 func (m *CallManager) SetRewindBudget(n int) {
@@ -524,6 +548,9 @@ func (m *CallManager) SetClipDir(dir string) {
 		room.rewind.mu.Unlock()
 	}
 }
+
+// ClipDir is the folder clips are written to: the node only reads and sends files that are inside it.
+func (m *CallManager) ClipDir() string { return m.clipDir() }
 
 func (m *CallManager) clipDir() string {
 	m.mu.RLock()

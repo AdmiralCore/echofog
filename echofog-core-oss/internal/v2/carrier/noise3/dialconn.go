@@ -44,6 +44,11 @@ type dialConn struct {
 	closed      bool
 	sentPrelude bool
 
+	// firstInit is when the first Init of the flow left; the first authenticated answer comes under its
+	// keys, so the time between them is one round trip of the path (SURV-15). onRTT, when set, hears it once.
+	firstInit time.Time
+	onRTT     func(time.Duration)
+
 	closeOnce sync.Once
 }
 
@@ -240,9 +245,14 @@ func (c *dialConn) sendInit(inner []byte, now time.Time) (int, error) {
 			c.mu.Unlock()
 			return 0, errClosed
 		}
+		if c.firstInit.IsZero() {
+			c.firstInit = now
+		}
 		c.sets = append(c.sets, keys)
 		if len(c.sets) > 4 {
-			c.sets = append(c.sets[:0], c.sets[len(c.sets)-4:]...)
+			// The responder answers with the keys of the FIRST Init, so that set stays; the three newest are
+			// enough to match a late answer to a retransmission (the listener keeps the same shape).
+			c.sets = append(c.sets[:1], c.sets[len(c.sets)-3:]...)
 		}
 		conn, remote := c.conn, c.remote
 		c.mu.Unlock()
@@ -319,6 +329,12 @@ func (c *dialConn) handle(d []byte, now time.Time) {
 		c.adopted = &adopted
 		c.sets = nil
 		c.lastAuth = now
+		if c.onRTT != nil && !c.firstInit.IsZero() {
+			if rtt := now.Sub(c.firstInit); rtt > 0 {
+				go c.onRTT(rtt)
+			}
+			c.onRTT = nil
+		}
 		c.pc.deliver(inner, clientVAddr)
 		return
 	}

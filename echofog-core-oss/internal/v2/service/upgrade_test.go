@@ -19,7 +19,7 @@ import (
 //   - a new chat/2 frame type that peers may ignore (0x44 REACTION, sent with IGNORABLE),
 //   - a new feature (0x0013),
 //   - a new protobuf field (DELIVER.priority = 4, DELIVERED.read = 3),
-//   - a new IGNORABLE session-level control frame (0x15) and a new datagram type (0x14),
+//   - a new IGNORABLE session-level control frame (0x15) and a new datagram type (0x15; 0x14 is CALL_WHISPER),
 // and must interoperate with a v2.0 node in both roles, with no abuse score, while two v2.1
 // nodes use the new things.
 
@@ -27,7 +27,7 @@ const (
 	featureV21  uint16 = 0x0013
 	typeReact   uint64 = 0x44
 	ctrlV21     uint64 = 0x15
-	dgramV21    uint64 = 0x14
+	dgramV21    uint64 = 0x15
 	statusOK           = 0
 	fieldReq           = 1
 	fieldEnv           = 2

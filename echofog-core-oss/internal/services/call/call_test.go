@@ -188,11 +188,19 @@ func (m *mesh) kill(id types.PeerID) {
 type mediaLog struct {
 	mu    sync.Mutex
 	units map[string]map[uint32]bool
+	// raw keeps the payloads of the last audio units (whisper tests read what the room got).
+	raw [][]byte
 }
 
 func (l *mediaLog) tap(p *media.MediaPacket) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if p.Kind == media.FrameAudio {
+		l.raw = append(l.raw, append([]byte(nil), p.Payload...))
+		if len(l.raw) > 400 {
+			l.raw = l.raw[1:]
+		}
+	}
 	k := fmt.Sprintf("%d/%s/%s", p.Kind, p.Broadcaster, p.StreamID)
 	if l.units[k] == nil {
 		l.units[k] = make(map[uint32]bool)
