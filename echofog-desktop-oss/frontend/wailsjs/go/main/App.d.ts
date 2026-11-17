@@ -525,3 +525,7 @@ export function SendRoomDanmaku(arg1:string,arg2:string,arg3:string,arg4:string,
 export function SendRoomScrawl(arg1:string,arg2:string,arg3:string,arg4:number,arg5:Array<node.ScrawlPointDTO>):Promise<void>;
 
 export function SetRoomSwitch(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function GroupAvatarPose(arg1:string,arg2:number,arg3:string):Promise<void>;
+
+export function GroupAvatars(arg1:string):Promise<Array<node.AvatarSetDTO>>;
