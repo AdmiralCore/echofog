@@ -94,6 +94,9 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		m.logger.Warn("Call join failed: room key rejected", "call_id", calllog.Call(callID), "err", err)
 		return err
 	}
+	if m.signDir != nil || m.signedOnly {
+		m.applySignCheckLocked(room)
+	}
 	room.Dispatcher.OnVideoNack = m.sendNack
 	room.Dispatcher.OnVideoLoss = func(streamID string, _ types.PeerID) { m.requestKeyframe(streamID) }
 

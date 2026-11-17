@@ -42,6 +42,7 @@ type DispatcherStats struct {
 	Duplicates       uint64
 	DecryptFailures  uint64
 	Forged           uint64 // units that opened but were not signed by the member they name
+	SignerMismatch   uint64 // keys the coordinator named for a member that the member did not announce (CALL-SIGN-1)
 	Malformed        uint64
 	IncompleteUnits  uint64
 	Retransmitted    uint64 // fragments resent to children from the retransmit ring
@@ -78,6 +79,8 @@ type MediaDispatcher struct {
 	cur, prev        mediaKey
 	curFrom          time.Time
 	signKey          ed25519.PrivateKey // this node's signing key for the call, see SetSigningKey
+	signerCheck      SignerCheck        // judges the keys a coordinator names (CALL-SIGN-1), nil: taken as named
+	requireSigned    bool               // a stage call: only units that verify against an announced key are played
 	voiceManifest    *tree.TreeManifest
 	inCall           map[types.PeerID]bool // every peer the voice tree names, built with it
 	upstreamOverride types.PeerID
@@ -126,6 +129,7 @@ type MediaDispatcher struct {
 
 	audioDelivered, videoDelivered, relayed, duplicates, decryptFailures, malformed, incomplete atomic.Uint64
 	forged                                                                                      atomic.Uint64 // opened, but not signed by the member it names
+	signerMismatch                                                                              atomic.Uint64 // keys named by a coordinator that the member did not announce
 	outsiders                                                                                   atomic.Uint64 // media from a peer outside the call, dropped
 	retransmitted, nacked, recovered                                                            atomic.Uint64
 
@@ -209,7 +213,11 @@ const MediaKeySwitch = 2 * time.Second
 // member, who can seal under the key as well as anybody, still cannot pass a unit off as another's.
 type mediaKey struct {
 	key     []byte
-	signers map[types.PeerID]ed25519.PublicKey // nil: units under this key are not signed
+	signers map[types.PeerID]ed25519.PublicKey // nil: units under this key are not signed; else the keys that passed the check
+	// raw is the list as the coordinator named it and wrong the members whose entry the check refused (CALL-SIGN-1): the
+	// check runs again over raw when a member announces a key, so the order of the announcement and the key does not matter.
+	raw   map[types.PeerID]ed25519.PublicKey
+	wrong map[types.PeerID]struct{}
 }
 
 // SetSigningKey sets this node's Ed25519 key for the call; it signs every unit sent under a key
@@ -229,21 +237,98 @@ func (d *MediaDispatcher) SetMediaKey(key []byte, signers map[types.PeerID]ed255
 	if len(key) != keyLen {
 		return ErrBadKey
 	}
-	var sk map[types.PeerID]ed25519.PublicKey
+	var raw map[types.PeerID]ed25519.PublicKey
 	if signers != nil {
-		sk = make(map[types.PeerID]ed25519.PublicKey, len(signers))
+		raw = make(map[types.PeerID]ed25519.PublicKey, len(signers))
 		for id, pub := range signers {
 			if len(pub) == ed25519.PublicKeySize {
-				sk[id] = append(ed25519.PublicKey(nil), pub...)
+				raw[id] = append(ed25519.PublicKey(nil), pub...)
 			}
 		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.prev = d.sendKeyLocked(now)
-	d.cur = mediaKey{key: append([]byte(nil), key...), signers: sk}
+	d.cur = mediaKey{key: append([]byte(nil), key...), raw: raw}
+	d.resolveLocked(&d.cur)
 	d.curFrom = now.Add(MediaKeySwitch)
 	return nil
+}
+
+// SignerVerdict is what the receiver's own record says of a signing key a coordinator named for a member.
+type SignerVerdict int
+
+const (
+	// SignerUnknown: the member announced no signing key (an older node, or its announcement is late).
+	SignerUnknown SignerVerdict = iota
+	// SignerMatch: the member announced exactly this key.
+	SignerMatch
+	// SignerWrong: the member announced another key; the coordinator's entry is not its own.
+	SignerWrong
+)
+
+// SignerCheck judges the signing key a coordinator named for a member against what the member announced itself
+// (CALL-SIGN-1). A key that is wrong is never trusted; one that is unknown is trusted only outside a stage call.
+type SignerCheck func(peer types.PeerID, claimed ed25519.PublicKey) SignerVerdict
+
+// SetSignerCheck sets the check every named signing key passes before it is trusted (nil: keys are taken as named).
+func (d *MediaDispatcher) SetSignerCheck(f SignerCheck) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.signerCheck = f
+	d.recheckLocked()
+}
+
+// RecheckSigners runs the check again over the keys named so far: a member's announcement may have come after the key.
+func (d *MediaDispatcher) RecheckSigners() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.recheckLocked()
+}
+
+// SetRequireSigned makes the dispatcher play only units that open under a key with signers and verify against a key the
+// member announced: the room key, the key before the newest and a key without signers give no voice (a stage call).
+func (d *MediaDispatcher) SetRequireSigned(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.requireSigned = on
+	d.recheckLocked()
+}
+
+// resolveLocked is the keys of a coordinator's list that pass the check. wrong is updated, and the mismatches that are new
+// are counted once (a lie is one mismatch, however many units follow it).
+func (d *MediaDispatcher) resolveLocked(k *mediaKey) {
+	if k.raw == nil {
+		k.signers = nil
+		return
+	}
+	eff := make(map[types.PeerID]ed25519.PublicKey, len(k.raw))
+	for id, pub := range k.raw {
+		v := SignerMatch
+		if d.signerCheck != nil {
+			v = d.signerCheck(id, pub)
+		}
+		switch {
+		case v == SignerMatch, v == SignerUnknown && !d.requireSigned:
+			eff[id] = pub
+		case v == SignerWrong:
+			if k.wrong == nil {
+				k.wrong = make(map[types.PeerID]struct{})
+			}
+			if _, seen := k.wrong[id]; !seen {
+				k.wrong[id] = struct{}{}
+				d.signerMismatch.Add(1)
+				d.lim.Log(d.log, slog.LevelWarn, "signer:"+id.String(), "The coordinator named a signing key the member did not announce",
+					"member", calllog.Peer(id))
+			}
+		}
+	}
+	k.signers = eff
+}
+
+func (d *MediaDispatcher) recheckLocked() {
+	d.resolveLocked(&d.cur)
+	d.resolveLocked(&d.prev)
 }
 
 // PostponeMediaKeySwitch keeps units on the key before the newest one: a member has not confirmed
@@ -669,6 +754,7 @@ func (d *MediaDispatcher) authenticateUnit(p *MediaPacket, raw []byte, verify, r
 	defer func() { d.reasm.settle(p, ok) }()
 	d.mu.RLock()
 	keys := d.openKeysLocked()
+	strict := d.requireSigned
 	d.mu.RUnlock()
 
 	var used mediaKey
@@ -678,6 +764,14 @@ func (d *MediaDispatcher) authenticateUnit(p *MediaPacket, raw []byte, verify, r
 			used = key
 			break
 		}
+	}
+	if err == nil && strict && used.signers == nil {
+		err = ErrBadUnitSignature // the room key, the key before the newest and a key without signers give no voice on a stage
+		d.forged.Add(1)
+		d.lim.Log(d.log, slog.LevelWarn, "unsigned:"+p.StreamID+":"+p.Broadcaster.String(),
+			"Dropped media unit under a key without signers in a call that needs signatures", "stream", p.StreamID,
+			"broadcaster", calllog.Peer(p.Broadcaster))
+		return nil, nil, false
 	}
 	if err == nil && used.signers != nil {
 		if verify {
@@ -1252,6 +1346,7 @@ func (d *MediaDispatcher) Stats() DispatcherStats {
 		Duplicates:       d.duplicates.Load(),
 		DecryptFailures:  d.decryptFailures.Load(),
 		Forged:           d.forged.Load(),
+		SignerMismatch:   d.signerMismatch.Load(),
 		Malformed:        d.malformed.Load(),
 		IncompleteUnits:  d.incomplete.Load(),
 		Retransmitted:    d.retransmitted.Load(),

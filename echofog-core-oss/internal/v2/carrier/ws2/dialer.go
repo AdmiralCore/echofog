@@ -15,6 +15,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2"
+	"github.com/echofog/echofog-core/internal/v2/carrier/reality2/chromehello"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
@@ -24,8 +25,8 @@ const upgradeTimeout = 15 * time.Second
 
 // DialerConfig configures a Dialer.
 type DialerConfig struct {
-	// Hello is the browser ClientHello of the outer TLS; the zero value is the current stable
-	// Chrome. There is no way to use the Go standard TLS stack for the outer connection.
+	// Hello is the browser ClientHello of the outer TLS; the zero value is the hello of the newest
+	// stable Chrome snapshot (chromehello.ID). There is no way to use the Go standard TLS stack for the outer connection.
 	Hello utls.ClientHelloID
 	// RootCAs are the CAs the CDN's certificate is checked against; nil is the system's.
 	RootCAs *x509.CertPool
@@ -46,7 +47,7 @@ var _ carrier.Dialer = (*Dialer)(nil)
 // NewDialer builds the suite's dialer.
 func NewDialer(cfg DialerConfig) *Dialer {
 	if cfg.Hello == (utls.ClientHelloID{}) {
-		cfg.Hello = utls.HelloChrome_Auto
+		cfg.Hello = chromehello.ID
 	}
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = userAgentFor(cfg.Hello)
@@ -95,7 +96,9 @@ func (d *Dialer) dialOnce(ctx context.Context, req carrier.DialRequest, a *pb.Ad
 		}
 		return nil, fmt.Errorf("ws2: upgrade at %s: %w", hostPort, err)
 	}
-	return d.inner.DialOver(ctx, newConn(ws, nil, nil), req.Card, a, hostPort)
+	wc := newConn(ws, nil, nil)
+	wc.client = true
+	return d.inner.DialOver(ctx, wc, req.Card, a, hostPort)
 }
 
 func (d *Dialer) dialTCP(req carrier.DialRequest) func(ctx context.Context, network, addr string) (net.Conn, error) {

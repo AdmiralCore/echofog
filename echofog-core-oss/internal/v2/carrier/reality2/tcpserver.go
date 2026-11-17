@@ -497,6 +497,9 @@ type prefixConn struct {
 	pre []byte
 }
 
+// NetConn is the connection under the replayed bytes (the framing of a message link below is found through it).
+func (c *prefixConn) NetConn() net.Conn { return c.Conn }
+
 func (c *prefixConn) Read(p []byte) (int, error) {
 	if len(c.pre) > 0 {
 		n := copy(p, c.pre)

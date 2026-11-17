@@ -40,6 +40,7 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `tk` | string | a door ticket, base64url without padding, at most 540 characters (`admit`) |
 | `wv` | number | the version of whisper the member can receive, `1` (`call`, `alive`; [vwhisper.md](vwhisper.md) §4, MSG-VWHISPER-1) |
 | `wk` | string | the member's per-call whisper key, base64url without padding, 43 characters (`call`, `alive`; present with `wv`; vwhisper.md §4) |
+| `sk` | string | the member's own per-call signing key for media units, an Ed25519 public key, base64url without padding, 43 characters (`call`, `alive`; §2.2, CALL-SIGN-1) |
 | `sv` | number | the node can judge and obey a stage, `1` (`call`, `alive`; [stage.md](stage.md) §10, MSG-STAGE-1) |
 | `sn` | number | the stage epoch this node holds (`alive`; stage.md §4.3) |
 | `sm` | number | the stage mode, `0` or `1` (a host's `call`, `alive`; accepted only from a sender that is a host by the receiver's own copy of the group log; stage.md §4.3, §10) |
@@ -65,6 +66,45 @@ events and are not part of the registry; they are listed here because the regist
   announced for 150 seconds is over. The set of members *in the call* is the set of accounts that
   announced it, `call` and `alive` included, and did not `leave`.
 - `call` and `alive` MAY carry `s` (§5).
+
+### 2.2 The signing key of a member (`sk`)
+
+A call whose media key names signers ([services.md](services.md) §9.2; security.md §4.26) signs every unit with the
+sender's per-call Ed25519 key, and a receiver checks the signature against the key the media key's list names for the
+unit's broadcaster. A coordinator is only a member, and the list is its word: a modified coordinator could name its
+own key for another member and have its units played as that member's voice. `sk` closes that, with no new
+cryptography:
+
+1. **Announce.** A member that signs units MUST put its own per-call signing public key in `sk` in every `call` and
+   `alive` it sends for the call. It is the key it puts in its join (`JoinPayload.SK`). A member that signs nothing
+   leaves `sk` out.
+2. **Keep.** A receiver keeps, per call, a map "account that sent the announcement → `sk`". The account is the
+   authenticated sender of the chat/2 message (§1), never a name inside the JSON, so a member can announce a key for
+   itself only. The key of the announcement with the greatest sender timestamp counts, never the latest to arrive; an
+   announcement with a malformed `sk` (not 43 characters of base64url that decode to 32 bytes) changes nothing; a
+   **newer** announcement without `sk` removes the key (the member came back as a build that does not sign). A `leave`
+   removes the member's key. At most 512 keys are kept per call (the bound of `wk`).
+3. **Check.** A receiver takes an entry of the media key's list only if the key named for that member is the key the
+   member announced. An entry that names **another** key is dropped; the receiver then plays no unit of that
+   broadcaster (neither the lie nor the member's own, since it cannot tell which is which), counts one mismatch, and the
+   call report shows that the coordinator named a key that is not the member's own. The rest of the list is kept.
+   The check is made again when an announcement arrives after the media key (an `alive` can follow the key by up to
+   about 45 s; the check of one call runs at most four times a second, and one that was held back still runs), so the order of the two does not matter. Where the books hold more than one call under an id (a member announcing a known id in another room), every one is read and the newest announcement of a member wins.
+4. **No announcement.** A member that announced no key is an older node. In an ordinary call its entry stays as the
+   coordinator named it (as before CALL-SIGN-1). In a call that needs signatures (the stage of
+   MSG-STAGE-1) the member is **without voice** until it announces (fail closed), and so is any unit that opened under
+   the room key, the key before the newest, or a media key with no list: the check is made against the key a unit
+   opened with, not against the presence of a list.
+5. **Own key.** A node knows its own key: an entry for itself that differs from it is wrong.
+6. **One key per account.** The map is by account, and a call has one signing key per account: two devices of the same
+   account in one call would overwrite each other's key and each would be called wrong by the other. A call takes one
+   device of an account at a time. A call peer whose account the node cannot tell yet (no call/2 stream and no card) is
+   unknown, as in item 4, until it can. A member that left may be revived for a moment by a late older announcement; its
+   next announcement settles it.
+
+An older reader ignores `sk` (§8), and a call with an older member works as it did (item 4), without the protection
+for that member. `sk` adds 51 bytes to an `alive`; the 1024 bytes of §1 hold with every optional member present.
+Nothing else changes: no frame, no proto field, no vector.
 
 ### 2.1 Door kinds
 

@@ -16,6 +16,7 @@
   import GroupRequests from './GroupRequests.svelte';
   import ModLog from './ModLog.svelte';
   import PixelWall from './PixelWall.svelte';
+  import SoundPack from './SoundPack.svelte';
   import PhoneStart from './PhoneStart.svelte';
   import { hexColor } from '../../perms.js';
   import { squarePicture } from '../../picture.js';
@@ -307,6 +308,7 @@
     {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
     {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
+    {#if group && conv.can.manage}<SoundPack {conv} />{/if}
     {#if conv.myRole !== 'owner'}
       <button class="danger with-icon wide" on:click={leave}><Icon name="logout" size={16} /> {$t('chats.leaveGroup')}</button>
     {:else}
