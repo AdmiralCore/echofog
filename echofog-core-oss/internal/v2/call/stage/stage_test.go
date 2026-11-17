@@ -395,3 +395,17 @@ func TestLimiterIsBoundedAndWindowed(t *testing.T) {
 		t.Fatalf("counters %d, bound %d (R12)", l.Size(), MaxCounters)
 	}
 }
+
+// review 12: a host that knows nothing yet announces "open"; it does not open a node that waits for the roster of a stage
+func TestAnOpenAnnouncementDoesNotOpenANodeWaitingForTheRoster(t *testing.T) {
+	s := New()
+	s.NoteSM(1)
+	s.NoteSM(0)
+	if !s.InStage() {
+		t.Fatal("an sm=0 from a host with no roster opened the node")
+	}
+	apply(s, starter, 1, 0, nil, t0)
+	if s.InStage() {
+		t.Fatal("a roster that closes the stage did not close it")
+	}
+}

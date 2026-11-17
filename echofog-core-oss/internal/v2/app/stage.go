@@ -64,7 +64,8 @@ func init() {
 // StageGate is what the app drives in the call layer: the judge of who may speak, the signed-only rule, and the gate of the
 // local microphone. The call layer forgets all three when the call is left (stage.md §6.3, M6).
 type StageGate interface {
-	StageOn(callID string, judge func(device [32]byte) bool)
+	// StageOn reports whether the call layer took the stage: false while the node is not in the call yet (it is asked again later)
+	StageOn(callID string, judge func(device [32]byte) bool) bool
 	StageOff(callID string)
 	StageMute(callID string, muted bool)
 }
@@ -630,7 +631,7 @@ func (a *App) stageSync(callID string) {
 	switch {
 	case on:
 		if !prevOn {
-			gate.StageOn(callID, func(device [32]byte) bool { return a.StageAllows(callID, device) })
+			_ = gate.StageOn(callID, func(device [32]byte) bool { return a.StageAllows(callID, device) })
 		}
 		if !prevOn || muted != prevMuted {
 			gate.StageMute(callID, muted)
@@ -694,16 +695,27 @@ type StageView struct {
 	Speaker  bool     // this node may speak
 	Waiting  bool     // in stage with no roster yet
 	Without  []string // accounts (hex) that cannot be on the stage: no sv or no signing key (hosts only)
+	Unsigned bool     // the coordinator of the call cannot sign, so the stage is mute: the screen says why (stage.md §6.3, U3a)
 }
 
 // StageInfo is the stage of a call this node knows.
 func (a *App) StageInfo(group, room string) (StageView, bool) {
+	v, callID, ok := a.stageInfo(group, room)
+	if ok && v.Mode == "stage" {
+		if gt, can := a.stageGate().(interface{ StageUnsigned(callID string) bool }); can {
+			v.Unsigned = gt.StageUnsigned(callID)
+		}
+	}
+	return v, ok
+}
+
+func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 	a.gc.mu.Lock()
 	defer a.gc.mu.Unlock()
 	key := callKey(group, room)
 	g := a.gc.live(key, a.nowT())
 	if g == nil {
-		return StageView{}, false
+		return StageView{}, "", false
 	}
 	sc := g.stg()
 	held := sc.st.Held()
@@ -726,7 +738,7 @@ func (a *App) StageInfo(group, room string) (StageView, bool) {
 		}
 		sort.Strings(v.Without)
 	}
-	return v, true
+	return v, g.CallID, true
 }
 
 func (a *App) stageCallFor(group, room, callID string) (*gcall, string, error) {
@@ -905,12 +917,13 @@ func (a *App) stageGoneLater(ids *[]string, g *gcall) {
 // on the call this node is in.
 type callStageGate struct{ c *Calls }
 
-func (g callStageGate) StageOn(callID string, judge func(device [32]byte) bool) {
+func (g callStageGate) StageOn(callID string, judge func(device [32]byte) bool) bool {
 	if !g.c.cm.InCall(callID) {
-		return
+		return false
 	}
 	g.c.cm.SetSignedOnly(true)
 	g.c.cm.SetStageJudge(func(p types.PeerID) bool { return judge([32]byte(p)) })
+	return true
 }
 
 func (g callStageGate) StageOff(callID string) {
@@ -920,6 +933,11 @@ func (g callStageGate) StageOff(callID string) {
 	g.c.cm.SetStageMuted(false)
 	g.c.cm.SetStageJudge(nil)
 	g.c.cm.SetSignedOnly(false)
+}
+
+// StageUnsigned says whether the coordinator of this node's call cannot sign (the stage is mute).
+func (g callStageGate) StageUnsigned(callID string) bool {
+	return g.c.cm.InCall(callID) && g.c.cm.StageUnsigned()
 }
 
 func (g callStageGate) StageMute(callID string, muted bool) {

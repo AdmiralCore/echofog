@@ -35,17 +35,23 @@ func (s stageSigner) SignAnnounce(string) string {
 
 // fakeGate records what the app asks of the call layer.
 type fakeGate struct {
-	mu    sync.Mutex
+	mu   sync.Mutex
+	away bool // the node is not in the call yet: the call layer cannot take the stage
+
 	on    bool
 	muted bool
 	judge func([32]byte) bool
 	offs  int
 }
 
-func (g *fakeGate) StageOn(_ string, j func([32]byte) bool) {
+func (g *fakeGate) StageOn(_ string, j func([32]byte) bool) bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.away {
+		return false
+	}
 	g.on, g.judge = true, j
-	g.mu.Unlock()
+	return true
 }
 func (g *fakeGate) StageOff(string) {
 	g.mu.Lock()
@@ -629,3 +635,82 @@ func TestTheTargetOfAWhisperDropsAListenersInAStage(t *testing.T) {
 		t.Fatal("a speaker's whisper was dropped")
 	}
 }
+
+// review 1: a node that hears of a stage before it is in the call gets the judge and the gate when it enters (and not never)
+func TestANodeThatEntersAfterTheStageBeganGetsTheJudgeAndTheGate(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.gates[r.carol].setAway(true) // carol's call layer is not in the call yet
+	r.startStage(t)
+	if on, _ := r.gates[r.carol].state(); on {
+		t.Fatal("the control: the call layer took a stage before it was in the call")
+	}
+	r.gates[r.carol].setAway(false)
+	if err := r.carol.app.KeepGroupCallAlive(context.Background(), r.id, "room", r.call.CallID, r.call.Coordinator); err != nil {
+		t.Fatal(err)
+	}
+	if on, muted := r.gates[r.carol].state(); !on || !muted {
+		t.Fatalf("a node that entered after the start has gate on=%v muted=%v: it plays everybody and its own microphone is open", on, muted)
+	}
+}
+
+// review 3: a forged `call` for a call that is going on does not make its sender the starter
+func TestAForgedCallDoesNotMakeAMemberTheStarter(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.carol.app.ForgetGroupCalls()
+	bobDev := devOf(r.bob)
+	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","d":"`+hex.EncodeToString(bobDev[:])+`","f":"`+r.bob.nodeHex()+`"}`)
+	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"call","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`"}`)
+	sendCallWire(t, r.w, r.bob, r.carol, r.wire("stage", r.stageE(1, 1, devB64(r.bob))))
+	r.w.drain()
+	if v := r.info(r.carol); v.Mode == "stage" {
+		t.Fatalf("a member made itself the starter with a call for an id that was going on: %+v", v)
+	}
+}
+
+// review 2, 5: the judge never waits for the app's call book (it runs under the call layer's lock)
+func TestTheJudgeDoesNotTakeTheCallBookLock(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	r.gates[r.carol].mu.Lock()
+	j := r.gates[r.carol].judge
+	r.gates[r.carol].mu.Unlock()
+	if j == nil {
+		t.Fatal("no judge was handed over")
+	}
+	release := r.carol.app.HoldCallBook()
+	done := make(chan bool, 1)
+	go func() { done <- j(devOf(r.bob)) }()
+	select {
+	case ok := <-done:
+		release()
+		if ok {
+			t.Fatal("a listener is heard")
+		}
+	case <-time.After(time.Second):
+		release()
+		t.Fatal("the judge waited for the call book: a lock-order deadlock with the call layer")
+	}
+}
+
+// review 7: an issuer that is too fast hears of it, instead of a given word that never came
+func TestAnIssuerThatIsTooFastIsTold(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	var last error
+	for i := 0; i < 8; i++ {
+		var err error
+		if i%2 == 0 {
+			err = r.alice.app.StageGive(context.Background(), r.id, "room", r.call.CallID, devB64(r.bob))
+		} else {
+			err = r.alice.app.StageTake(context.Background(), r.id, "room", r.call.CallID, devB64(r.bob))
+		}
+		if err != nil {
+			last = err
+		}
+	}
+	if last == nil {
+		t.Fatal("eight changes in one instant: the rate of five dropped some in silence")
+	}
+}
+
+func (g *fakeGate) setAway(v bool) { g.mu.Lock(); g.away = v; g.mu.Unlock() }

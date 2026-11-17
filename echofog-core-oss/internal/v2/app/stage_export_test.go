@@ -19,3 +19,9 @@ func WorstAliveLen() int {
 	b, _ := json.Marshal(w)
 	return len(callPrefix) + len(b)
 }
+
+// HoldCallBook locks the book of calls, as a handler of an announcement does, and returns the release.
+func (a *App) HoldCallBook() func() {
+	a.gc.mu.Lock()
+	return a.gc.mu.Unlock
+}
