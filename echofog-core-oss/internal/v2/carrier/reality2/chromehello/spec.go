@@ -2,7 +2,7 @@ package chromehello
 
 import (
 	"crypto/rand"
-	"encoding/binary"
+	"encoding/hex"
 
 	utls "github.com/refraction-networking/utls"
 )
@@ -17,26 +17,27 @@ const (
 // extTrustAnchors is the trust_anchors extension (trust anchor identifiers) Chrome 157 sends.
 const extTrustAnchors = 0xca34
 
-// trustAnchorsBody is the body of the trust_anchors extension: a 2-byte list length and entries of
-// one length byte and that many bytes, 186 bytes in all (the length the snapshot records; its
-// content is not recorded, so a fixed list of the same structure stands for it, the same on every
-// connection as Chrome's list is for one version). Eight entries of 22 bytes: relative object
-// identifiers in the form the identifiers use.
-var trustAnchorsBody = func() []byte {
-	b := make([]byte, 2, 186)
-	for i := byte(0); i < 8; i++ {
-		b = append(b, 22)
-		// 0x81.. arcs: a stable, ASCII-free pattern of the identifier shape (arc, arc, ...)
-		for j := byte(0); j < 22; j++ {
-			b = append(b, 0x80|(i*31+j*7+3)&0x7f)
-			if j%3 == 2 || j == 21 {
-				b[len(b)-1] &= 0x7f // arc ends here
-			}
-		}
+// trustAnchorsBody is the body of the trust_anchors extension of Chrome 157, byte for byte from a
+// capture (chromefp/testdata/chrome-157.0.8103.51-{tcp,ws}.hello.hex; the same 186 bytes on both): a
+// 2-byte list length (0xb8) and trust anchor identifiers of 5, 8 and 4 bytes. It is a constant of the
+// version, the same on every connection; the test compares it with the stored captures and must be
+// refreshed with them when the version changes.
+var trustAnchorsBody = mustHex(
+	"00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f" +
+		"0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c" +
+		"9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08" +
+		"839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b" +
+		"2d011304d679090104d679090404d679090504d679090604d679090704d67909" +
+		"0804d679090a04d679090b04d679090c04d679090d04d679090f",
+)
+
+func mustHex(s string) []byte {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
 	}
-	binary.BigEndian.PutUint16(b, uint16(len(b)-2))
 	return b
-}()
+}
 
 // greaseSigAlg draws a GREASE value (RFC 8701: 0x?a?a) the way a browser draws one per connection.
 func greaseSigAlg() utls.SignatureScheme {
@@ -129,5 +130,21 @@ func TCPSpec() utls.ClientHelloSpec {
 	}
 }
 
-// WSSpec is the hello of the socket a browser opens for a WebSocket (stub).
-func WSSpec() utls.ClientHelloSpec { return TCPSpec() }
+// WSSpec is the hello of the socket Chrome opens for a WebSocket: the TCP hello with ALPN http/1.1
+// alone and no ALPS extension at all (Chrome offers ALPS only where h2 is offered). Everything else,
+// the trust_anchors body included, is the same as the TCP hello in the captures of Chrome 157.
+func WSSpec() utls.ClientHelloSpec {
+	spec := TCPSpec()
+	ext := spec.Extensions[:0]
+	for _, e := range spec.Extensions {
+		switch e := e.(type) {
+		case *utls.ApplicationSettingsExtension, *utls.ApplicationSettingsExtensionNew:
+			continue
+		case *utls.ALPNExtension:
+			e.AlpnProtocols = []string{"http/1.1"}
+		}
+		ext = append(ext, e)
+	}
+	spec.Extensions = ext
+	return spec
+}

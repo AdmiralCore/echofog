@@ -77,8 +77,7 @@ Exact lines are in `internal/v2/carrier/reality2/chromefp/testdata/known-diverge
 | Reference → profile | Divergence | Why | Closed by |
 |---|---|---|---|
 | Chrome 157 TCP → ws2 outer hello | `User-Agent` follows the hello: Chrome 133 | closed by SURV-3 |
-| Chrome 157 TCP → ws2 outer hello | ALPN `http/1.1` only, Chrome offers `h2,http/1.1` | the upgrade runs over HTTP/1.1 and the WebSocket client cannot use RFC 8441 over h2; the list stays a subset of the reference | permanent |
-| ws2 outer hello | ALPS agrees with ALPN (`http/1.1`) | both extensions are narrowed in one place, `ws2.outerHelloSpec` | closed by SURV-3 |
+| Chrome 157 WebSocket socket → ws2 outer hello | none | ALPN `http/1.1` and no ALPS (`0x44cd`) at all, as in the capture of Chrome's own WebSocket (`chrome-157…-ws.json`); compared field by field, JA4 included | closed by SURV-6a' |
 
 The eight QUIC Initial divergences SURV-1 recorded were all consequences of the fork's GREASE; SURV-5b
 removed it, and the `quic` array in `known-divergences.json` is now empty. `TestQUICInitialMatchesChromeReference`

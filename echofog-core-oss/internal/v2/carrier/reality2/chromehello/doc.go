@@ -10,25 +10,28 @@
 // censor that keeps a list of real browsers reads the difference at once, and so does a list of
 // known tools, because the same JA4 is the fingerprint of every client built on that preset).
 //
-// The reference. chromefp/testdata/chrome-<version>-tcp.json is a live capture of Chrome on Windows
-// (SURV-1): the parsed, secret-free shape of its hello. It carries no raw bytes, so TCPSpec is built
-// from those fields, not parsed from bytes: the cipher suites, the extension set, the groups, the
-// signature algorithms in order, ALPN, ALPS, the key shares with their sizes, the certificate
-// compression, the ECH shape. Three things the shape does not say are filled by rule and are
-// documented where they are set: the content of the trust_anchors body (length only is recorded; a
-// fixed list of the same structure is sent), the GREASE values (drawn per connection, as Chrome
-// draws them) and the order of the extensions (permuted per connection, with GREASE first and last,
-// as Chrome does).
+// The reference. chromefp/testdata/chrome-<version>-{tcp,ws}.json are live captures of Chrome on
+// Windows (SURV-1, SURV-6a'): the parsed, secret-free shape of its hello, and next to them
+// the raw hellos (.hello.hex). TCPSpec is written from those fields: the cipher suites, the
+// extension set, the groups, the signature algorithms in order, ALPN, ALPS, the key shares with
+// their sizes, the certificate compression, the ECH shape, and the trust_anchors body byte for
+// byte. Two things are drawn per connection, as Chrome draws them: the GREASE values and the order of
+// the extensions (permuted, with GREASE first and last).
 //
 // The test of the product is the snapshot: for the newest version in chromefp/testdata, the hello
 // of each carrier compares equal to it field by field, JA4 included, with no allow-list
 // (TestTCPHelloEqualsNewestSnapshot; ws2 differs only in the ALPN of its socket, below). When a newer
 // snapshot is stored, that test fails until Chrome's new hello is written here.
 //
-// ws2. A WebSocket opened by a browser negotiates http/1.1 on its own socket, so the ws2 hello is
-// the TCP hello with ALPN and ALPS narrowed to http/1.1 (ws2 does that, ws2.outerHelloSpec). The
-// JA4 then differs from the TCP snapshot in the two ALPN characters only; a capture of Chrome's
-// own WebSocket hello (LAB-TRUTH-1, "-ws" snapshots) will confirm or correct that assumption.
+// ws2. The socket a browser opens for a WebSocket is not the page's: its hello (WSSpec) has ALPN
+// http/1.1 alone and no ALPS extension (0x44cd) at all; everything else is the TCP hello, the
+// trust_anchors body included. That is what the capture of Chrome 157 shows
+// (chromefp/testdata/chrome-157.0.8103.51-ws.json and the raw hellos next to the snapshots,
+// refreshed by TestCaptureRaw with CHROMEFP_UPDATE=1), and the test of ws2 compares with it
+// field by field, JA4 included, without skipping any field.
+//
+// trust_anchors. The body is Chrome's, byte for byte from the capture (the list is the same on
+// every connection of a version); the tests compare it with the stored raw hellos.
 //
 // ML-DSA. The three ML-DSA schemes are offered, as Chrome offers them, and never selected: the
 // REALITY server presents its cover's certificate (ECDSA or RSA) and crypto/tls selects among the

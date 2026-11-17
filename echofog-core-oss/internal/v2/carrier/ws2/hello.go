@@ -38,16 +38,18 @@ func userAgentFor(hello utls.ClientHelloID) string {
 	return userAgentPrefix + major + userAgentSuffix
 }
 
-// outerHelloSpec is the ClientHello the dialer actually applies: the configured preset with ALPN
+// outerHelloSpec is the ClientHello the dialer actually applies: Chrome's WebSocket hello for the
+// default, or else the configured preset with ALPN
 // and ALPS narrowed to the protocols the upgrade can use. Both extensions of one hello are set in
 // one place, so the dialer and the reference test cannot drift apart (SURV-1, Н3).
 func outerHelloSpec(cfg DialerConfig) (utls.ClientHelloSpec, error) {
-	spec, ok := chromehello.SpecFor(cfg.Hello)
-	if !ok {
-		var err error
-		if spec, err = utls.UTLSIdToSpec(cfg.Hello); err != nil {
-			return utls.ClientHelloSpec{}, err
-		}
+	if cfg.Hello == chromehello.ID {
+		// Chrome's own WebSocket hello: ALPN http/1.1 and no ALPS at all, from a capture (SURV-6a')
+		return chromehello.WSSpec(), nil
+	}
+	spec, err := utls.UTLSIdToSpec(cfg.Hello)
+	if err != nil {
+		return utls.ClientHelloSpec{}, err
 	}
 	alpn := []string{ws2ALPN}
 	for _, ext := range spec.Extensions {
