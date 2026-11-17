@@ -68,10 +68,35 @@ func DecodeAvatarBody(b []byte) (slot int, img []byte, err error) {
 	return int(b[1]), img, nil
 }
 
-// poseOK reports whether img is a PNG or a WebP whose header says a size of 1..MaxPoseSide on both sides.
+// poseOK reports whether img is a PNG or a WebP whose header says a size of 1..MaxPoseSide on both sides and that does
+// not animate by itself: such a picture could flash faster than the three times a second the spec allows.
 func poseOK(img []byte) bool {
 	w, h, ok := imageSize(img)
-	return ok && w >= 1 && h >= 1 && w <= MaxPoseSide && h <= MaxPoseSide
+	return ok && w >= 1 && h >= 1 && w <= MaxPoseSide && h <= MaxPoseSide && !animated(img)
+}
+
+// animated reports whether a PNG has an acTL chunk (APNG) before its first IDAT, or a WebP has the animation flag of
+// its VP8X header. It walks the chunk headers of the file only.
+func animated(b []byte) bool {
+	switch {
+	case len(b) >= 30 && string(b[:4]) == "RIFF" && string(b[12:16]) == "VP8X":
+		return b[20]&0x02 != 0
+	case len(b) >= 8 && bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
+		for at := 8; at+12 <= len(b); {
+			switch string(b[at+4 : at+8]) {
+			case "acTL":
+				return true
+			case "IDAT":
+				return false
+			}
+			n := uint64(binary.BigEndian.Uint32(b[at : at+4]))
+			if n > uint64(len(b)) {
+				return false
+			}
+			at += 12 + int(n)
+		}
+	}
+	return false
 }
 
 // imageSize reads the size a PNG (IHDR) or a WebP (VP8, VP8L or VP8X) header claims. It reads no pixels.
