@@ -1,6 +1,7 @@
 package call
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
+	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -423,14 +425,98 @@ func (m *CallManager) sendRoomKeysLocked(room *ActiveRoomState, peer types.PeerI
 	}
 }
 
-// SignDirectory is the receiver's own record of the signing keys members announced in their own call and alive messages
-// (CALL-SIGN-1). Stub of the red commit: nothing is asked of it yet.
+// CALL-SIGN-1. A coordinator names the signing key of every member in the media key it hands out, and a receiver used to
+// take that list at its word: a coordinator is only a member, and one that is modified could sign a unit with its own key,
+// name that key for another member and have the unit played as that member's voice. Now every member announces its own
+// signing key in its own call and alive messages, which the sender's session authenticates (call-events.md, `sk`), and the
+// receiver keeps its own map "member -> announced key". A key in the coordinator's list that is not the one the member
+// announced is dropped, and so is every unit of that member (it is counted in the dispatcher's SignerMismatch, which the
+// call report shows). A member that announced nothing is an older node: in an ordinary call its entry stays as named
+// (that is what it was before), in a stage call it has no voice.
+
+// SignDirectory is the receiver's own record of the signing keys members announced in their own call and alive messages.
+// It is asked under the dispatcher's lock and must not call back into the call manager.
 type SignDirectory interface {
 	SignKeyOf(callID string, peer types.PeerID) ([]byte, bool)
 }
 
 // SetSignDirectory sets the directory the keys a coordinator names are checked against (nil: they are taken as named).
-func (m *CallManager) SetSignDirectory(d SignDirectory) {}
+func (m *CallManager) SetSignDirectory(d SignDirectory) {
+	m.mu.Lock()
+	m.signDir = d
+	room := m.activeRoom
+	m.mu.Unlock()
+	if room != nil {
+		m.applySignCheck(room)
+	}
+}
+
+// SetSignedOnly makes the calls of this node play only what verifies under a key with signers named and announced (a stage
+// call): the room key and the key before the newest give no voice, and nor does a member that announced no key.
+func (m *CallManager) SetSignedOnly(on bool) {
+	m.mu.Lock()
+	m.signedOnly = on
+	room := m.activeRoom
+	m.mu.Unlock()
+	if room != nil {
+		m.applySignCheck(room)
+	}
+}
+
+// SignKeysChanged tells the call layer that a member announced a new signing key: the keys named so far are checked again.
+func (m *CallManager) SignKeysChanged(callID string) {
+	m.mu.RLock()
+	var d *media.MediaDispatcher
+	if m.activeRoom != nil && m.activeRoom.CallID == callID {
+		d = m.activeRoom.Dispatcher
+	}
+	m.mu.RUnlock()
+	if d != nil {
+		d.RecheckSigners()
+	}
+}
+
+// applySignCheck gives the room's dispatcher the check against the directory, and the stage rule.
+func (m *CallManager) applySignCheck(room *ActiveRoomState) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	m.applySignCheckLocked(room)
+}
+
+// applySignCheckLocked is applySignCheck with m.mu held (read or write).
+func (m *CallManager) applySignCheckLocked(room *ActiveRoomState) {
+	d := room.Dispatcher
+	if d == nil {
+		return
+	}
+	dir, strict, callID, self := m.signDir, m.signedOnly, room.CallID, m.selfID
+	if dir == nil {
+		d.SetSignerCheck(nil)
+		d.SetRequireSigned(strict)
+		return
+	}
+	var ownPub []byte
+	if room.signPriv != nil {
+		ownPub = room.signPriv.Public().(ed25519.PublicKey)
+	}
+	d.SetSignerCheck(func(peer types.PeerID, claimed ed25519.PublicKey) media.SignerVerdict {
+		if peer == self { // this node knows its own key
+			if ownPub != nil && bytes.Equal(ownPub, claimed) {
+				return media.SignerMatch
+			}
+			return media.SignerWrong
+		}
+		k, ok := dir.SignKeyOf(callID, peer)
+		switch {
+		case !ok || len(k) != ed25519.PublicKeySize:
+			return media.SignerUnknown
+		case bytes.Equal(k, claimed):
+			return media.SignerMatch
+		}
+		return media.SignerWrong
+	})
+	d.SetRequireSigned(strict)
+}
 
 // SignPublic is this node's signing key for the call it is in, to announce in its call and alive messages.
 func (m *CallManager) SignPublic(callID string) []byte {
@@ -441,9 +527,3 @@ func (m *CallManager) SignPublic(callID string) []byte {
 	}
 	return m.signPublicLocked(m.activeRoom)
 }
-
-// SetSignedOnly makes a call play only what verifies under a key with signers named and announced (a stage call).
-func (m *CallManager) SetSignedOnly(on bool) {}
-
-// SignKeysChanged tells the call layer that a member announced a new signing key.
-func (m *CallManager) SignKeysChanged(callID string) {}

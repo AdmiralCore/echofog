@@ -32,16 +32,19 @@ func (a *announced) set(p types.PeerID, k ed25519.PublicKey) {
 	a.m[p] = k
 }
 
-// check is the SignerCheck of a call in an ordinary room: a member that announced nothing is taken as an older node.
-func (a *announced) check(strict bool) SignerCheck {
-	return func(p types.PeerID, claimed ed25519.PublicKey) bool {
+// check is the SignerCheck over the receiver's own map: a member that announced nothing is unknown.
+func (a *announced) check() SignerCheck {
+	return func(p types.PeerID, claimed ed25519.PublicKey) SignerVerdict {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		k, ok := a.m[p]
-		if !ok {
-			return !strict
+		switch {
+		case !ok:
+			return SignerUnknown
+		case string(k) == string(claimed):
+			return SignerMatch
 		}
-		return string(k) == string(claimed)
+		return SignerWrong
 	}
 }
 
@@ -83,7 +86,7 @@ func newSignRig(t *testing.T, strict bool) *signRig {
 	t.Cleanup(r.d.Close)
 	require.NoError(t, r.d.SetRoomKey(r.roomKey))
 	r.d.SetSigningKey(r.bobPriv)
-	r.d.SetSignerCheck(r.dir.check(strict))
+	r.d.SetSignerCheck(r.dir.check())
 	if strict {
 		r.d.SetRequireSigned(true)
 	}

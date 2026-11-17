@@ -358,7 +358,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	out := g.snapshot()
 	a.gc.mu.Unlock()
 	wv, wk := a.whisperAnnounce(out.CallID)
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk})
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID)})
 	return out, nil
 }
 
@@ -422,7 +422,7 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	}
 	a.gc.mu.Unlock()
 	wv, wk := a.whisperAnnounce(callID)
-	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk}
+	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk, SK: a.signAnnounce(callID)}
 	if dsl != "" { // a call with a door repeats its salt and version in every keep-alive (services.md 9.4.4)
 		wire.DV, wire.SL = 1, dsl
 	}
@@ -631,6 +631,12 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		g.LastSeen = now.Unix()
 		a.doorNoteAlive(g, &w, now)
 		a.noteWhisper(g, &w, fromHex, pm.GetTimestamp(), l.RightsIn(c, peer, w.R).Moderate)
+		if changed := a.noteSign(g, &w, fromHex, pm.GetTimestamp()); changed || w.SK != "" {
+			// the call layer checks its signers again, outside the lock: a key changed, or the account behind a call peer
+			// became known since the last announcement (every announcement is one chance to resolve a member)
+			callID := g.CallID
+			post = append(post, func() { a.signChanged(callID, changed) })
+		}
 		isNew := g.in[fromHex] == 0
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
@@ -649,6 +655,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	case "leave":
 		if g != nil && g.CallID == w.C {
 			delete(g.in, fromHex)
+			a.forgetSign(g, fromHex)
 			dev, dpost := a.diceGone(key, fromHex, g, now)
 			evs = append(evs, dev...)
 			post = append(post, dpost...)

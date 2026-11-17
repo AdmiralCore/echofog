@@ -242,6 +242,9 @@ type CallManager struct {
 	// plainSignals sends every signal unsealed: on call/2 the session already seals them end to end
 	// and each signal is a typed, signed CallSignal that sealed bytes could not be mapped to.
 	plainSignals bool
+	// signDir is the receiver's own map of the signing keys members announced, signedOnly the stage rule (CALL-SIGN-1).
+	signDir    SignDirectory
+	signedOnly bool
 	// olderNode makes this node act as a version before media key rotation (tests only).
 	olderNode bool
 	// unsignedNode makes it act as a version with rotation but before unit signatures (tests only).

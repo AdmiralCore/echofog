@@ -18,7 +18,25 @@ import (
 type nodesDir struct {
 	mu    sync.Mutex
 	nodes []*testNode
+	keys  map[types.PeerID][]byte
 	skip  map[types.PeerID]bool // members that announce nothing (older nodes)
+}
+
+// announce reads the key each member would announce (outside every call-layer lock: the directory must not call back).
+func (d *nodesDir) announce(callID string) {
+	nodes := d.nodes
+	keys := map[types.PeerID][]byte{}
+	for _, nd := range nodes {
+		if k := nd.cm.SignPublic(callID); k != nil {
+			keys[nd.id] = k
+		}
+	}
+	d.mu.Lock()
+	d.keys = keys
+	d.mu.Unlock()
+	for _, nd := range nodes {
+		nd.cm.SignKeysChanged(callID)
+	}
 }
 
 func (d *nodesDir) SignKeyOf(callID string, peer types.PeerID) ([]byte, bool) {
@@ -27,13 +45,8 @@ func (d *nodesDir) SignKeyOf(callID string, peer types.PeerID) ([]byte, bool) {
 	if d.skip[peer] {
 		return nil, false
 	}
-	for _, nd := range d.nodes {
-		if nd.id == peer {
-			k := nd.cm.SignPublic(callID)
-			return k, k != nil
-		}
-	}
-	return nil, false
+	k, ok := d.keys[peer]
+	return k, ok
 }
 
 func signRoom(t *testing.T, n int, dir *nodesDir, strict bool) []*testNode {
@@ -63,6 +76,7 @@ func signRoom(t *testing.T, n int, dir *nodesDir, strict bool) []*testNode {
 			_ = nd.cm.LeaveRoom()
 		}
 	})
+	dir.announce("room-1")
 	require.Eventually(t, func() bool {
 		ids := sendKeyIDs(nodes, nil)
 		for _, c := range ids {
@@ -159,6 +173,7 @@ func signRoomWithSilent(t *testing.T, dir *nodesDir, strict bool) []*testNode {
 			_ = nd.cm.LeaveRoom()
 		}
 	})
+	dir.announce("room-1")
 	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 10*time.Second, 50*time.Millisecond)
 	time.Sleep(rekeyDelay + media.MediaKeySwitch + 500*time.Millisecond)
 	return nodes
