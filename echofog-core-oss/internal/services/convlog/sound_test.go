@@ -324,3 +324,40 @@ func TestAnOldBuildKeepsTheEventOfAnUnknownKind(t *testing.T) {
 		t.Fatal("this build does not know the sound kind")
 	}
 }
+
+// A receiver refuses a SOUND event in a direct chat even when its author is a party of it (only groups have a set).
+func TestTheReceiverRefusesASoundInADirectChat(t *testing.T) {
+	a, b := newAccount(t), newAccount(t)
+	l := replica(t, b)
+	dm := DM(b.id, a.id)
+	_, _, _ = l.Ingest(dm, soundEvent(t, a, dm, 1, 1, "🎉", opusFile(500, 312, 2000)))
+	if got := len(l.SoundSet(dm)); got != 0 {
+		t.Fatalf("a direct chat holds %d sounds from a received event", got)
+	}
+}
+
+// The slots are bounded too: 48 of them, taken away or not. A log full of tombstones takes no new emoji, and a tombstoned
+// one can be used again.
+func TestTheSlotsOfASoundSetAreBoundedAtFortyEight(t *testing.T) {
+	s := newSound(t)
+	c := s.w.c
+	r := s.w.reader(t)
+	audio := opusFile(500, 312, 2000)
+	seq, lam := uint64(10), uint64(100)
+	next := func(emoji string, a []byte) {
+		_, _, _ = r.Ingest(c, soundEvent(t, s.w.f, c, seq, lam, emoji, a))
+		seq++
+		lam++
+	}
+	for i := 0; i < 48; i++ {
+		next(string(rune(0x1F600+i)), nil) // 48 slots, all taken away
+	}
+	next("🙂x", audio)
+	if got := len(r.SoundSet(c)); got != 0 {
+		t.Fatalf("a 49th slot was taken: %d sounds", got)
+	}
+	next(string(rune(0x1F600)), audio) // a tombstoned slot is used again
+	if got := len(r.SoundSet(c)); got != 1 {
+		t.Fatalf("a tombstoned slot was not usable: %d", got)
+	}
+}
