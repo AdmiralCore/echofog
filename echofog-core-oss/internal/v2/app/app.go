@@ -185,6 +185,7 @@ type App struct {
 	hmu       sync.Mutex // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
 	fx        fileState
+	ph        phoneSeen // when this node first saw the entries of a telephone game (phone.go)
 	dg        diceGuard // what the dice ask of the node: who is fresh, and whether the node was in trouble
 	gev       groupEvents
 	vpn       vpnState

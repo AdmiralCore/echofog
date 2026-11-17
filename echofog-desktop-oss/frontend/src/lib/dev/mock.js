@@ -1260,6 +1260,30 @@ const vpnMock = { running: false, listenAddr: '', relayPeerId: '', activeConns: 
 const clog = {}; // chat id ('d:<peer>' | 'g:<group>') -> { ref, msgs (oldest first), unread, upgraded }
 let clock = 0;
 const evid = () => Array.from({ length: 32 }, () => ((Math.random() * 16) | 0).toString(16)).join('');
+const phoneOf = (m) => { try { return (JSON.parse(m.metadata || '{}') || {}).phone || null; } catch (_) { return null; } };
+function phoneSeed(k, c) {
+  if (!new URLSearchParams(location.search).has('phone') || c.phoneSeeded || k !== 'g:grp_launch') return;
+  c.phoneSeeded = true;
+  c.msgs.push(lmsg(k, { author: ALICE, text: 'Игра: испорченный телефон', metadata: JSON.stringify({ phone: { v: 1, k: 'start', players: [ALICE, SELF, BOB, CAROL], word: 'кот в сапогах' } }) }));
+}
+// the others of the mock play after Self: a word, then a drawing
+function phoneBots(k, c, root) {
+  const start = c.msgs.find((m) => m.id === root);
+  const sp = start && phoneOf(start);
+  if (!sp) return;
+  const done = c.msgs.filter((m) => m.thread === root && phoneOf(m)).length;
+  const next = sp.players[done + 1];
+  if (!next || next === SELF) return;
+  const prevMsg = c.msgs.filter((m) => m.thread === root && phoneOf(m)).sort((a, b) => b.lamport - a.lamport)[0];
+  const kind = phoneOf(prevMsg).k === 'draw' ? 'word' : 'draw';
+  const body = { v: 1, k: kind, g: root, n: done + 1, prev: prevMsg.id };
+  if (kind === 'word') body.w = 'гусь в шляпе';
+  else body.d = { v: 1, layer: 0, strokes: [{ t: 0, w: 8, c: 6, tool: 'pen', p: 'ABAAgAICMAAA' }] };
+  setTimeout(() => {
+    logArrived(k, lmsg(k, { author: next, text: 'Ход в игре «испорченный телефон»', thread: root, metadata: JSON.stringify({ phone: body }) }));
+    phoneBots(k, c, root);
+  }, 1200);
+}
 function lmsg(chat, o) {
   const m = { id: evid(), conv: chat, author: SELF, ts: Date.now(), lamport: ++clock, type: 0, text: '', edited: false, deleted: false, pinned: false, reactions: [], ...o };
   m.mine = m.author === SELF;
@@ -1505,10 +1529,39 @@ Object.assign(impl, {
   },
   ChatHistory: (ref, cursor, limit) => {
     const c = chatOf(ref);
+    if (ref.kind === 'group') phoneSeed(keyOf(ref), c);
     const rev = c.msgs.filter((m) => !m.thread && (m.channel || '') === (ref.channel || '')).sort((a, b) => b.lamport - a.lamport);
     const from = cursor ? rev.findIndex((m) => m.id === cursor) + 1 : 0;
     const page = rev.slice(from, from + (limit || 50));
     return { messages: page.map((m) => shown(c, m)), next: from + page.length < rev.length ? page[page.length - 1].id : '' };
+  },
+  // MSG-FUN-3: a broken telephone game. `?phone` puts a start into the first group (Alice, Self, Bob, Carol); the moves of the
+  // others are the mock's. The real node judges the thread; this resolves it in the simplest way, in order.
+  PhoneGame: (ref, game) => {
+    const c = chatOf(ref);
+    const start = c.msgs.find((m) => m.id === game);
+    const sp = start && phoneOf(start);
+    if (!sp || sp.k !== 'start') throw new Error('not a game');
+    const players = sp.players;
+    const chain = [{ id: start.id, n: 0, kind: 'word', author: players[0], word: sp.word }];
+    const turns = [];
+    let prev = start.id;
+    let last = 'word';
+    for (let n = 1; n < players.length; n++) {
+      const mv = c.msgs.find((m) => m.thread === game && m.author === players[n] && (phoneOf(m) || {}).n === n && ['draw', 'word'].includes((phoneOf(m) || {}).k) && (phoneOf(m) || {}).k === (last === 'word' ? 'draw' : 'word'));
+      if (!mv) {
+        const kind = last === 'word' ? 'draw' : 'word';
+        turns.push({ n, player: players[n], status: 'open' });
+        for (let k = n + 1; k < players.length; k++) turns.push({ n: k, player: players[k], status: 'wait' });
+        return { game, players, chain, turns, over: false, open: { n, player: players[n], kind, on: chain[chain.length - 1].id, prev, openedMs: Date.now() - 5000, limitMs: kind === 'draw' ? 120000 : 45000 }, self: SELF, nowMs: Date.now() };
+      }
+      const p = phoneOf(mv);
+      chain.push({ id: mv.id, n, kind: p.k, author: mv.author, word: p.w, doodle: p.d });
+      turns.push({ n, player: players[n], status: 'done', id: mv.id });
+      prev = mv.id;
+      last = p.k;
+    }
+    return { game, players, chain, turns, over: true, self: SELF, nowMs: Date.now() };
   },
   ChatThread: (ref, root) => {
     const c = chatOf(ref);
@@ -1525,13 +1578,14 @@ Object.assign(impl, {
     if (!c.upgraded && ref.kind === 'group' && (req.replyTo || req.thread)) throw new Error(NOT_UPGRADED);
     if (!req.text || req.text.length > 16384) throw new Error('bad event body');
     const offline = ref.id === CAROL;
-    const m = lmsg(k, { text: req.text, replyTo: req.replyTo || undefined, thread: req.thread || undefined, channel: ref.channel || undefined, state: ref.kind === 'dm' ? (offline ? 'relayed' : 'sent') : undefined });
+    const m = lmsg(k, { text: req.text, metadata: req.metadata || undefined, replyTo: req.replyTo || undefined, thread: req.thread || undefined, channel: ref.channel || undefined, state: ref.kind === 'dm' ? (offline ? 'relayed' : 'sent') : undefined });
     c.msgs.push(m);
     const root = m.thread && c.msgs.find((x) => x.id === m.thread);
     logChanged(k, m, ...(root ? [root] : []));
     if (ref.kind === 'dm' && !offline) {
       setTimeout(() => { m.state = 'delivered'; emit('message:state', { peer_id: ref.id, id: m.id, state: 'delivered' }); logChanged(k, m); }, 900);
     }
+    if (m.thread && (req.metadata || '').includes('"phone"')) phoneBots(k, c, m.thread);
     if (ref.id === ALICE && !m.thread) {
       // Alice likes it, and answers a question with a quote
       setTimeout(() => { reactWith(m, '👍', ALICE); logChanged(k, m); }, 1800);

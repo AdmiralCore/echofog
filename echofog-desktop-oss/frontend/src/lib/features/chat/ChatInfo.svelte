@@ -17,6 +17,7 @@
   import ModLog from './ModLog.svelte';
   import PixelWall from './PixelWall.svelte';
   import SoundPack from './SoundPack.svelte';
+  import PhoneStart from './PhoneStart.svelte';
   import { hexColor } from '../../perms.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
@@ -40,6 +41,7 @@
   let members = [];
   let error = '';
   let newMemberKey = '';
+  let phoneOpen = false; // start a broken telephone game (MSG-FUN-3)
   let wallOpen = false; // the pixel wall of the space (MSG-FUN-2)
   let inviteSent = false; // the invitation to a contact went out: they are a member once they accept
   let busy = ''; // the member being changed, or 'add'
@@ -304,6 +306,7 @@
       </div>
     {/if}
     {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
+    {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
     {#if group && conv.can.manage}<SoundPack {conv} />{/if}
     {#if conv.myRole !== 'owner'}
@@ -317,6 +320,7 @@
 </Modal>
 
 {#if wallOpen}<PixelWall {conv} on:close={() => (wallOpen = false)} />{/if}
+{#if phoneOpen}<PhoneStart {conv} on:close={() => (phoneOpen = false)} />{/if}
 
 {#if deleting}
   <Modal width={440} label={$t('chats.deleteGroup')} on:close={() => (deleting = null)}>
