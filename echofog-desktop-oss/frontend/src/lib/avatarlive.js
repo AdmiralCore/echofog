@@ -15,15 +15,27 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const asc = (b, at, s) => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
 const u32 = (b, at) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
 
+/** An APNG has an acTL chunk before the first IDAT. Walks the chunks of the file only (at most as many as fit). */
+function pngAnimated(b) {
+  let at = 8;
+  while (at + 12 <= b.length) {
+    const len = u32(b, at);
+    if (asc(b, at + 4, 'acTL')) return true;
+    if (asc(b, at + 4, 'IDAT')) return false;
+    at += 12 + len;
+  }
+  return false;
+}
+
 /** The format and the size a PNG or WebP header claims: { mime, w, h } or null. No pixel is decoded. */
 export function imageHeader(b) {
   if (!b || b.length < 24) return null;
   if (PNG.every((v, i) => b[i] === v)) {
     if (u32(b, 8) !== 13 || !asc(b, 12, 'IHDR')) return null;
-    return { mime: 'image/png', w: u32(b, 16), h: u32(b, 20) };
+    return { mime: 'image/png', w: u32(b, 16), h: u32(b, 20), animated: pngAnimated(b) };
   }
   if (b.length >= 30 && asc(b, 0, 'RIFF') && asc(b, 8, 'WEBP')) {
-    if (asc(b, 12, 'VP8X')) return { mime: 'image/webp', w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+    if (asc(b, 12, 'VP8X')) return { mime: 'image/webp', w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)), animated: (b[20] & 0x02) !== 0 };
     if (asc(b, 12, 'VP8L') && b[20] === 0x2f) {
       const v = (b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)) >>> 0;
       return { mime: 'image/webp', w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 };
@@ -38,7 +50,7 @@ export function imageHeader(b) {
 /** A local file before it is sent: '' when it is fine, else 'format', 'big' or 'size' (the node checks it again). */
 export function checkFile(bytes) {
   const h = imageHeader(bytes);
-  if (!h) return 'format';
+  if (!h || h.animated) return 'format';
   if (bytes.length > MAX_POSE_BYTES) return 'big';
   if (h.w < 1 || h.h < 1 || h.w > MAX_SIDE || h.h > MAX_SIDE) return 'size';
   return '';
