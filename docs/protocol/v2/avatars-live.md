@@ -41,7 +41,7 @@ body = version (1 byte, MUST be 1) | slot (1 byte, 0..5) | image (0..43008 bytes
 | poses in a set | at most **6** (slots 0..5) |
 | one image | at most **43008** bytes (42 KiB) |
 | a whole set | at most **262144** bytes (256 KiB); six full poses are 252 KiB, so this is a second guard, not a lower one |
-| image format | **PNG** or **WebP** (the magic bytes decide, not the name); no JPEG, GIF, SVG |
+| image format | **PNG** or **WebP** (the magic bytes decide, not the name); no JPEG, GIF, SVG. **No animation**: a WebP with the animation flag of `VP8X` and a PNG with an `acTL` chunk (APNG) are refused, because a picture that animates by itself could flash faster than §7 allows |
 | picture size | at most **512 x 512** pixels, read from the header (PNG `IHDR`; WebP `VP8 `, `VP8L` or `VP8X`); a header that cannot be read is refused. This bounds what a viewer decodes: 42 KiB of PNG can claim 30000 x 30000 |
 | events of one author about poses in one group's log | at most **64** (the newest of each slot is the set; older ones are kept as history and count) |
 | who | a member of the group (the right to write is not needed: a member who may not post may still have a face) |

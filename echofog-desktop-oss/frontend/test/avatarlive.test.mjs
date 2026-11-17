@@ -63,6 +63,19 @@ test('the receiver judges a set again: a forged one is dropped whole', () => {
   for (const junk of [null, undefined, 5, 'x', [], {}, { node: 'n', poses: 'x' }, { node: 'n' }]) assert.equal(A.readSet(junk), null);
 });
 
+test('a picture that animates by itself is refused: it could flash faster than three times a second', () => {
+  const apng = Buffer.concat([png(64, 64, 33), Buffer.from([0, 0, 0, 8]), Buffer.from('acTL', 'latin1'), Buffer.alloc(8), Buffer.alloc(4), Buffer.alloc(100)]);
+  const anim = webp(64, 64);
+  anim[20] |= 0x02; // the animation flag of VP8X
+  assert.equal(A.checkFile(apng), 'format', 'APNG');
+  assert.equal(A.checkFile(anim), 'format', 'animated WebP');
+  assert.equal(A.readSet(entry([b64(png(64, 64)), b64(apng)])), null);
+  assert.equal(A.readSet(entry([b64(png(64, 64)), b64(anim)])), null);
+  const still = webp(64, 64);
+  assert.equal(A.checkFile(still), '', 'a still WebP stays');
+  assert.equal(A.checkFile(png(64, 64, 400)), '', 'a PNG without acTL stays');
+});
+
 test('a set is live with the first two poses; one pose is a still picture; none is the ordinary avatar', () => {
   const still = A.readSet(entry([b64(png(64, 64))]));
   const live = A.readSet(entry([b64(png(64, 64)), b64(png(64, 64, 400))]));
