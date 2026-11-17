@@ -659,3 +659,53 @@ func TestIPv6SameSlash64(t *testing.T) {
 	}
 	_ = math.Pi
 }
+
+// An ack that is valid under K_pair but answers another challenge (an earlier probe of the same pair) is
+// rejected: the challenge makes an ack bound to the probe it answers (auto-lan.md §4.4, §13 T5).
+func TestAckWithAnotherChallengeIsRejected(t *testing.T) {
+	a, b, _, clk := pair(t)
+	pr1 := b.e.Receive(b.ifc, a.bsrc, false, bd(t, a))
+	if len(pr1.Out) != 1 {
+		t.Fatal("no first probe")
+	}
+	ack1 := a.e.Receive(a.ifc, b.bsrc, true, pr1.Out[0].Data)
+	if len(ack1.Out) != 1 {
+		t.Fatal("no first ack")
+	}
+	// the first ack is held back; a second round makes a second challenge pending for the same address
+	clk.Add(31 * time.Second)
+	pr2 := b.e.Receive(b.ifc, a.bsrc, false, bd(t, a))
+	if len(pr2.Out) != 1 {
+		t.Fatal("no second probe")
+	}
+	before := b.e.Stats().BadAck
+	res := b.e.Receive(b.ifc, a.bsrc, true, ack1.Out[0].Data)
+	if len(res.Events) != 0 {
+		t.Fatal("an ack of an earlier challenge was accepted")
+	}
+	if b.e.Stats().BadAck != before+1 {
+		t.Fatal("the wrong challenge was not counted")
+	}
+}
+
+// R20: a contact whose node does not run the feature never answers; nothing is shown for it and its traffic is ignored.
+func TestOldNodeIgnores(t *testing.T) {
+	a, b, _, _ := pair(t)
+	for i := 0; i < 5; i++ {
+		if outs := a.e.Beacons(a.ifc); len(outs) != 1 {
+			t.Fatal("beacon")
+		}
+		a.clk.Add(time.Minute)
+	}
+	if len(a.e.Sweep()) != 0 || a.count(EventNearbyOn) != 0 {
+		t.Fatal("a nearby mark without an answer")
+	}
+	// the old node does send other UDP to the port: random bytes of any length are ignored
+	junk := make([]byte, PacketLen)
+	rand.Read(junk)
+	for _, uni := range []bool{false, true} {
+		if res := a.e.Receive(a.ifc, b.bsrc, uni, junk); len(res.Out) != 0 || len(res.Events) != 0 {
+			t.Fatal("junk from a node without the feature was answered")
+		}
+	}
+}
