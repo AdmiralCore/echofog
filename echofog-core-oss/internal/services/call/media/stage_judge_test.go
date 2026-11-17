@@ -2,6 +2,7 @@ package media
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -113,4 +114,23 @@ func TestStageJudgeNilMeansEverybodyAndIsRemovable(t *testing.T) {
 	r.d.SetStageJudge(nil)
 	r.feed(t, r.carol, r.unit(t, r.carol, r.callKey, r.carolPriv, 1, "carol, open call"))
 	assert.Equal(t, 1, r.played())
+}
+
+// R48 (U2): a second device of a host whose key is not the one the account announced has no voice, and the first device is not
+// disturbed by it, however often they alternate
+func TestStageSecondDeviceOfAHostHasNoVoiceAndTheFirstKeepsIt(t *testing.T) {
+	r := newSignRig(t, true)
+	otherPub, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
+	second := pid(9)
+	// the coordinator names the second device with its own key; the account announced only alice's key (the map is by account)
+	signers := map[types.PeerID]ed25519.PublicKey{r.alice: r.alicePub, r.bob: r.bobPub, r.mallory: r.malloryPub, second: otherPub}
+	r.dir.set(r.alice, r.alicePub)
+	r.dir.set(second, r.alicePub) // the receiver's map: this device resolves to the host's account, which announced alice's key
+	require.NoError(t, r.d.SetMediaKey(r.callKey, signers, r.past))
+	r.d.SetStageJudge(func(b types.PeerID) bool { return b == r.alice || b == second }) // both devices are the host account's
+	for i := uint32(1); i <= 5; i++ {
+		r.feed(t, second, r.unit(t, second, r.callKey, otherPriv, 100+i, "second device"))
+		r.feed(t, r.alice, r.unit(t, r.alice, r.callKey, r.alicePriv, i, "first device"))
+	}
+	assert.Equal(t, 5, r.played(), "only the first device is heard, five times, and the second never")
 }

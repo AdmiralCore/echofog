@@ -509,8 +509,10 @@ func TestAClaimedStarterIsNotAHost(t *testing.T) {
 	}
 }
 
-// R48 (U2): a second device of a host is not a speaker until it is in the roster, and the first is not disturbed by it
-func TestASecondDeviceOfAHostIsNotASpeaker(t *testing.T) {
+// R48 (U2): the judge lets the devices of a host account through and leaves who sealed the unit to the signature: a second device
+// holds another key than the one the account announced, its entry is Wrong and its units are dropped (media: TestStageSecondDevice...).
+// A roster must not name a host's device (it speaks by account), and a host's device is never given the word again.
+func TestADeviceOfAHostIsJudgedByAccountAndARosterCannotNameIt(t *testing.T) {
 	r := newStageRig(t, 3)
 	second := [32]byte{0xD2, 1, 2, 3}
 	first := devOf(r.alice)
@@ -526,22 +528,13 @@ func TestASecondDeviceOfAHostIsNotASpeaker(t *testing.T) {
 		return [32]byte{}, false
 	})
 	r.startStage(t)
-	if !r.carol.app.StageAllows(r.call.CallID, first) {
-		t.Fatal("the host's device is not heard")
+	if !r.carol.app.StageAllows(r.call.CallID, first) || !r.carol.app.StageAllows(r.call.CallID, second) {
+		t.Fatal("a device of the host's account is not let through to the signature check")
 	}
-	for i := 0; i < 5; i++ { // however often it is asked, and in whatever order
-		if r.carol.app.StageAllows(r.call.CallID, second) {
-			t.Fatal("a second device of a host is a speaker without a roster entry (R48)")
-		}
-		if !r.carol.app.StageAllows(r.call.CallID, first) {
-			t.Fatal("the first device of the host flickered")
-		}
-	}
-	// named in the roster, the second device is a speaker
 	sendCallWire(t, r.w, r.alice, r.carol, r.wire("stage", r.stageE(5, 1, base64.RawURLEncoding.EncodeToString(second[:]))))
 	r.w.drain()
-	if !r.carol.app.StageAllows(r.call.CallID, second) {
-		t.Fatal("a device named in the roster is not heard")
+	if v := r.info(r.carol); v.Epoch != 1 {
+		t.Fatalf("a roster that names a host's device was applied: %+v", v)
 	}
 }
 

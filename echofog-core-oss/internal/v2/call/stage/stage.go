@@ -354,6 +354,9 @@ func (s *State) NoteSM(m uint8) {
 	if m > 1 {
 		return
 	}
+	if m == 0 && s.held.N == 0 && s.sm == 1 {
+		return // "open" from a host that knows nothing yet does not open a node that waits for the roster of a stage; a roster closes it
+	}
 	s.sm = int(m)
 	s.hostSeen = true
 }

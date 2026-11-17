@@ -365,8 +365,9 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	g.stg().confirmed = true // this node started the call: the starter is itself
 	g.stg().st.Enter(now)
 	out := g.snapshot()
-	sv, sn, sm, sr := a.stageAnnounce(g, key, out.CallID)
+	sn, sm, sr := a.stageAnnounce(g, key)
 	a.gc.mu.Unlock()
+	sv := a.stageSV(out.CallID)
 	wv, wk := a.whisperAnnounce(out.CallID)
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID),
 		SV: sv, SN: sn, SM: sm, SR: sr})
@@ -394,6 +395,7 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	if err != nil {
 		return err
 	}
+	defer a.stageSync(callID) // a node that has just come into a call that is in stage takes the judge and the gate now
 	now := a.nowT()
 	key := callKey(group, room)
 	self := a.selfNodeHex()
@@ -434,8 +436,9 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	if room != "" && cv.Log().RightsIn(c, cv.Log().Self(), room).Moderate {
 		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
 	}
-	sv, sn, sm, sr := a.stageAnnounce(g, key, callID)
+	sn, sm, sr := a.stageAnnounce(g, key)
 	a.gc.mu.Unlock()
+	sv := a.stageSV(callID)
 	wv, wk := a.whisperAnnounce(callID)
 	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk, SK: a.signAnnounce(callID),
 		SV: sv, SN: sn, SM: sm, SR: sr}
@@ -653,6 +656,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			g = &gcall{GroupCallInfo: GroupCallInfo{Room: w.R, CallID: w.C, Coordinator: media, From: started, StartedAt: now.Unix()},
 				owner: w.O, in: map[string]int64{}}
 			g.door = a.doorOf(&w, started)
+			a.confirmStarter(g, &w, fromHex) // only here, when the record is made (U1)
 			if !a.gc.put(key, g, now) {
 				a.gc.mu.Unlock()
 				return true
@@ -676,8 +680,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
 		}
-		a.confirmStarter(g, &w, fromHex)
 		post = append(post, a.noteStageMembers(g, key, &w, fromHex, isNew, now)...)
+		if g.stage != nil {
+			a.stageRefresh(g, key)
+		}
 		// the switches of a room come from a moderator's announcement (call-events.md §5.1); an event for
 		// the screen only when one changed, so that a repeated announcement is not a stream of them
 		if w.R != "" && len(w.S) > 0 && l.RightsIn(c, peer, w.R).Moderate {
@@ -698,6 +704,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			delete(g.in, fromHex)
 			if g.stage != nil {
 				g.stage.hands.Lower(fromHex)
+				a.stageRefresh(g, key)
 			}
 			a.forgetSign(g, fromHex)
 			dev, dpost := a.diceGone(key, fromHex, g, now)

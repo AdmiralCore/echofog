@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -97,9 +98,9 @@ type stageCall struct {
 	st        *stage.State
 	hands     *stage.Hands
 	answers   *stage.Limiter
-	confirmed bool                // the starter in g.From is authenticated (U1)
-	hostDev   map[string][32]byte // host account (hex) -> the device first heard as its own (U2)
-	sv        map[string]bool     // accounts that announced sv
+	confirmed bool                      // the starter in g.From is authenticated (U1)
+	snap      atomic.Pointer[stageSnap] // what the judge reads without the call book's lock (review of the core)
+	sv        map[string]bool           // accounts that announced sv
 	gateOn    bool
 	muted     bool
 	myHand    bool
@@ -112,7 +113,7 @@ type stageCall struct {
 
 func (g *gcall) stg() *stageCall {
 	if g.stage == nil {
-		g.stage = &stageCall{st: stage.New(), hands: stage.NewHands(), answers: stage.NewLimiter(), hostDev: map[string][32]byte{}, sv: map[string]bool{}}
+		g.stage = &stageCall{st: stage.New(), hands: stage.NewHands(), answers: stage.NewLimiter(), sv: map[string]bool{}}
 	}
 	return g.stage
 }
@@ -209,24 +210,113 @@ func (a *App) hostAccounts(g *gcall, key string) []string {
 	return out
 }
 
-// hostPeers are the devices known to belong to hosts (they are speakers by §2 and are not named in a roster).
-func (sc *stageCall) hostPeers() []string {
-	out := make([]string, 0, len(sc.hostDev))
-	for _, d := range sc.hostDev {
-		out = append(out, b64Peer(d))
+// hostPeers are the devices named in a roster that belong to an account that is a host: they are speakers by §2 and a roster must not
+// name them. Call with gc.mu held.
+func (a *App) hostPeers(g *gcall, key string, sp []string) []string {
+	group, room := stageKey(key)
+	var out []string
+	for _, p := range sp {
+		if d, ok := decodeDevice(p); ok {
+			if acct, ok := a.accountOf(convlog.Group(group), d); ok && a.stageRole(g, room, acct, group) != stage.RoleNone {
+				out = append(out, p)
+			}
+		}
 	}
 	return out
+}
+
+// stageSnap is what the judge needs from the call book, copied: the judge runs in the media path and under the call layer's lock, so
+// it must never wait for the call book (a lock-order deadlock otherwise).
+type stageSnap struct {
+	group, room string
+	starter     string          // the confirmed starter, if it is in the call
+	inCall      map[string]bool // accounts in the call
+	signed      map[string]bool // accounts that announced a signing key
+	hostInCall  bool
+}
+
+// stageRefresh rebuilds the snapshot of the judge. Call with gc.mu held.
+func (a *App) stageRefresh(g *gcall, key string) {
+	sc := g.stg()
+	group, room := stageKey(key)
+	sn := &stageSnap{group: group, room: room, inCall: make(map[string]bool, len(g.in)), signed: make(map[string]bool, len(g.sign))}
+	for n := range g.in {
+		sn.inCall[n] = true
+	}
+	for n := range g.sign {
+		sn.signed[n] = true
+	}
+	if sc.confirmed && sn.inCall[g.From] {
+		sn.starter = g.From
+	}
+	sn.hostInCall = len(a.hostAccounts(g, key)) > 0
+	sc.snap.Store(sn)
+}
+
+// snapRole is who an account is by the snapshot and the live rights of the log.
+func (a *App) snapRole(sn *stageSnap, acct string) stage.Role {
+	if sn.starter != "" && sn.starter == acct {
+		return stage.RoleStarter
+	}
+	if !sn.inCall[acct] || a.cfg.Convs == nil {
+		return stage.RoleNone
+	}
+	c := convlog.Group(sn.group)
+	peer, ok := a.stagePeerOf(c, acct)
+	if !ok {
+		return stage.RoleNone
+	}
+	l := a.cfg.Convs.Log()
+	if l.Open(c) != nil || !l.Participant(c, peer) {
+		return stage.RoleNone
+	}
+	if rt := l.RightsIn(c, peer, sn.room); rt.Moderate && rt.Voice {
+		return stage.RoleModerator
+	}
+	return stage.RoleNone
+}
+
+// stageJudge is the judge of a call's stage: it reads the state of the stage (its own lock) and the snapshot, never the call book.
+func (a *App) stageJudge(sc *stageCall) func(device [32]byte) bool {
+	return func(device [32]byte) bool {
+		sn := sc.snap.Load()
+		if sn == nil {
+			return !sc.st.InStage() // no snapshot yet: a stage is closed, an open call is open
+		}
+		peer := b64Peer(device)
+		acct, known := a.accountOf(convlog.Group(sn.group), device)
+		hostPeer := known && sn.signed[acct] && a.snapRole(sn, acct) != stage.RoleNone // U2: a second device is held to the account's key by the signature
+		now := a.nowT()
+		ok := sc.st.Allow(peer, hostPeer, true, now)
+		if !ok && !sc.st.InStage() && sc.st.Held().N == 0 {
+			ok = sc.st.Allow(peer, hostPeer, sn.hostInCall, now)
+		}
+		if ok && sc.st.InStage() && known && a.cfg.Convs != nil {
+			// a speaker muted or blocked by the group's rights is not heard, exactly as in an open call
+			c := convlog.Group(sn.group)
+			if p, found := a.stagePeerOf(c, acct); found && !a.cfg.Convs.Log().RightsIn(c, p, sn.room).Voice {
+				ok = false
+			}
+		}
+		return ok
+	}
 }
 
 func (a *App) selfDevice() string { return b64Peer([32]byte(a.callPeer())) }
 
 // ---- what a node announces ----------------------------------------------------------------------------------------------------
 
-// stageAnnounce is the stage members of this node's own `call` and `alive`. Call with gc.mu held.
-func (a *App) stageAnnounce(g *gcall, key, callID string) (sv int, sn uint32, sm *int, sr string) {
+// stageSV is the `sv` of this node: it can judge and obey a stage when it has a gate and a signing key. It asks the call layer, so it is
+// called without the call book's lock.
+func (a *App) stageSV(callID string) int {
 	if a.stageGate() != nil && a.signAnnounce(callID) != "" {
-		sv = stageVersion
+		return stageVersion
 	}
+	return 0
+}
+
+// stageAnnounce is the stage members of this node's own `call` and `alive`. Call with gc.mu held.
+func (a *App) stageAnnounce(g *gcall, key string) (sn uint32, sm *int, sr string) {
 	sc := g.stg()
 	held := sc.st.Held()
 	if held.N > 0 {
@@ -280,18 +370,13 @@ func (a *App) noteStageMembers(g *gcall, key string, w *callWire, fromHex string
 	return post
 }
 
-// confirmStarter pins the starter of a call that this node heard announced by the starter itself (a `call` from its sender), or one
-// the door vouches for (U1). A starter learned from the `f` of an `alive` is a claim and is not confirmed. Call with gc.mu held.
+// confirmStarter pins the starter of a call when this node makes the record from the `call` of the starter itself (an authenticated
+// sender), or from an announcement the door vouches for (U1). It is done once, when the record is made, and never for a record that
+// exists: a starter learned from the `f` of an `alive` is a claim, and a later `call` of a member does not turn it into one. A node
+// that missed the start therefore has no confirmed starter, and its hosts are the moderators. Call with gc.mu held.
 func (a *App) confirmStarter(g *gcall, w *callWire, fromHex string) {
-	sc := g.stg()
-	if sc.confirmed {
-		return
-	}
-	switch {
-	case w.K == "call" && (w.F == "" || w.F == fromHex):
-		g.From, sc.confirmed = fromHex, true
-	case g.door.on && g.From != "" && g.From == fromHex && w.F == fromHex:
-		sc.confirmed = true
+	if w.K == "call" && (w.F == "" || w.F == fromHex) || g.door.on {
+		g.stg().confirmed = true
 	}
 }
 
@@ -367,7 +452,8 @@ func stageOnGiveTake(a *App, p callPayload, w *callWire, key, from string, g *gc
 	if a.stageRole(g, room, from, group) == stage.RoleNone || !a.issuerHere(g, key, now) {
 		return nil, nil // a request from a host, to the issuer only; anything else changes nothing
 	}
-	return a.stageIssue(g, key, now, func(sp []string) []string { return a.mutateSpeakers(g, group, sp, peer, give) }, nil)
+	evs, post, _ := a.stageIssue(g, key, now, func(sp []string) []string { return a.mutateSpeakers(g, group, sp, peer, give) }, nil)
+	return evs, post
 }
 
 // mutateSpeakers adds or removes one peer. A peer is added only if it is announced in the call with a signing key (§3.3).
@@ -395,18 +481,18 @@ func (a *App) mutateSpeakers(g *gcall, group string, sp []string, peer string, g
 	if _, signs := g.sign[acct]; !signs {
 		return sp
 	}
-	if g.stg().hostDev[acct] == dev { // a host's device is a speaker by itself
+	if a.stageRole(g, g.Room, acct, group) != stage.RoleNone { // a host's device is a speaker by itself
 		return sp
 	}
 	return append(out, peer)
 }
 
 // stageIssue builds the next roster and sends it, after the coalescing window. Call with gc.mu held.
-func (a *App) stageIssue(g *gcall, key string, now time.Time, change func(sp []string) []string, mode *uint8) ([]GroupEvent, []func()) {
+func (a *App) stageIssue(g *gcall, key string, now time.Time, change func(sp []string) []string, mode *uint8) ([]GroupEvent, []func(), error) {
 	sc := g.stg()
 	held := sc.st.Held()
 	if mode == nil && held.M != 1 && !sc.draftOn {
-		return nil, nil // a word is given on a stage only
+		return nil, nil, ErrNoStage // a word is given on a stage only
 	}
 	if !sc.draftOn {
 		sc.draftSp, sc.draftMode = held.Sp, held.M
@@ -429,7 +515,7 @@ func (a *App) stageIssue(g *gcall, key string, now time.Time, change func(sp []s
 		}
 		time.AfterFunc(wait, func() { a.stageFlushLater(key, callID) })
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 func (a *App) stageFlushLater(key, callID string) {
@@ -439,13 +525,13 @@ func (a *App) stageFlushLater(key, callID string) {
 		a.gc.mu.Unlock()
 		return
 	}
-	evs, post := a.stageFlush(g, key, a.nowT())
+	evs, post, _ := a.stageFlush(g, key, a.nowT())
 	a.gc.mu.Unlock()
 	a.stageFinish(evs, post)
 }
 
 // stageFlush issues the drafted roster. Call with gc.mu held.
-func (a *App) stageFlush(g *gcall, key string, now time.Time) ([]GroupEvent, []func()) {
+func (a *App) stageFlush(g *gcall, key string, now time.Time) ([]GroupEvent, []func(), error) {
 	sc := g.stg()
 	sp, m := sc.draftSp, sc.draftMode
 	sc.draftOn, sc.draftSp, sc.draftTimer = false, nil, false
@@ -453,17 +539,18 @@ func (a *App) stageFlush(g *gcall, key string, now time.Time) ([]GroupEvent, []f
 	role := a.stageRole(g, room, a.selfNodeHex(), group)
 	held := sc.st.Held()
 	if role == stage.RoleNone || held.N >= stage.MaxEpoch {
-		return nil, nil
+		return nil, nil, ErrNoStage
 	}
 	if sameSet(sp, held.Sp) && m == held.M {
-		return nil, nil
+		return nil, nil, nil
 	}
 	r := stage.Roster{N: held.N + 1, M: m, Sp: sp}
 	wasSpeaker := a.selfIsSpeaker(g, key)
-	if sc.st.Apply(stage.Sender{ID: a.selfNodeHex(), Role: role}, r, stage.Context{HostPeers: sc.hostPeers()}, now) == stage.Dropped {
-		return nil, nil
+	if sc.st.Apply(stage.Sender{ID: a.selfNodeHex(), Role: role}, r, stage.Context{HostPeers: a.hostPeers(g, key, sp)}, now) == stage.Dropped {
+		return nil, nil, ErrEventTooFast // the issuer's own rate (5 new epochs in 10 s) or a roster the rules refuse: the host is told, not left with a given word that never came
 	}
-	return a.afterRoster(g, key, group, room, held, wasSpeaker, true)
+	evs, post := a.afterRoster(g, key, group, room, held, wasSpeaker, true)
+	return evs, post, nil
 }
 
 func sameSet(a, b []string) bool {
@@ -563,7 +650,7 @@ func stageOnStage(a *App, p callPayload, w *callWire, key, from string, g *gcall
 	sc := g.stg()
 	prev := sc.st.Held()
 	wasSpeaker := a.selfIsSpeaker(g, key)
-	if sc.st.Apply(stage.Sender{ID: from, Role: role}, r, stage.Context{HostPeers: sc.hostPeers()}, now) == stage.Dropped {
+	if sc.st.Apply(stage.Sender{ID: from, Role: role}, r, stage.Context{HostPeers: a.hostPeers(g, key, r.Sp)}, now) == stage.Dropped {
 		return nil, nil
 	}
 	return a.afterRoster(g, key, group, room, prev, wasSpeaker, false)
@@ -574,39 +661,14 @@ func stageOnStage(a *App, p callPayload, w *callWire, key, from string, g *gcall
 // StageAllows is the judge: whether the unit of a broadcaster may be played now. A call with no stage plays everybody.
 func (a *App) StageAllows(callID string, device [32]byte) bool {
 	a.gc.mu.Lock()
-	defer a.gc.mu.Unlock()
-	key, g := a.callByID(callID)
+	_, g := a.callByID(callID)
 	if g == nil || g.stage == nil {
+		a.gc.mu.Unlock()
 		return true
 	}
 	sc := g.stage
-	now := a.nowT()
-	group, room := stageKey(key)
-	peer := b64Peer(device)
-	acct, known := a.accountOf(convlog.Group(group), device)
-	hostPeer := false
-	if known && a.stageRole(g, room, acct, group) != stage.RoleNone {
-		if _, signs := g.sign[acct]; signs {
-			bound, have := sc.hostDev[acct]
-			switch {
-			case !have && len(sc.hostDev) < maxStageSV:
-				sc.hostDev[acct], hostPeer = device, true // the first device heard as this host's (U2)
-			case have:
-				hostPeer = bound == device
-			}
-		}
-	}
-	ok := sc.st.Allow(peer, hostPeer, true, now)
-	if !ok && !sc.st.InStage() && sc.st.Held().N == 0 {
-		ok = sc.st.Allow(peer, hostPeer, len(a.hostAccounts(g, key)) > 0, now)
-	}
-	if ok && sc.st.InStage() && known && a.cfg.Convs != nil {
-		// a speaker muted or blocked by the group's rights is not heard, exactly as in an open call
-		if p, found := a.stagePeerOf(convlog.Group(group), acct); found && !a.cfg.Convs.Log().RightsIn(convlog.Group(group), p, room).Voice {
-			ok = false
-		}
-	}
-	return ok
+	a.gc.mu.Unlock()
+	return a.stageJudge(sc)(device)
 }
 
 // stageSync tells the call layer what the stage is now: the judge and the signed rule while it is on, the gate of the local
@@ -619,26 +681,32 @@ func (a *App) stageSync(callID string) {
 		return
 	}
 	sc := g.stg()
+	a.stageRefresh(g, key)
 	on := sc.st.InStage()
 	muted := on && !a.selfIsSpeaker(g, key)
 	prevOn, prevMuted := sc.gateOn, sc.muted
-	sc.gateOn, sc.muted = on, muted
 	a.gc.mu.Unlock()
 	gate := a.stageGate()
 	if gate == nil {
 		return
 	}
+	applied, nowMuted := prevOn, prevMuted
 	switch {
 	case on:
 		if !prevOn {
-			_ = gate.StageOn(callID, func(device [32]byte) bool { return a.StageAllows(callID, device) })
+			applied = gate.StageOn(callID, a.stageJudge(sc)) // false while this node is not in the call yet: asked again when it enters
 		}
-		if !prevOn || muted != prevMuted {
+		if applied && (!prevOn || muted != prevMuted) {
 			gate.StageMute(callID, muted)
+			nowMuted = muted
 		}
 	case prevOn:
 		gate.StageOff(callID)
+		applied, nowMuted = false, false
 	}
+	a.gc.mu.Lock()
+	sc.gateOn, sc.muted = applied, nowMuted
+	a.gc.mu.Unlock()
 }
 
 // stageGone is what follows the end of a call or this node's leaving it: the gate is closed and nothing is kept.
@@ -795,10 +863,10 @@ func (a *App) StageSetMode(ctx context.Context, group, room, callID string, on b
 		m = 1
 	}
 	sc.draftOn, sc.draftSp, sc.draftMode = true, sc.st.Held().Sp, m
-	evs, post := a.stageFlush(g, key, now)
+	evs, post, err := a.stageFlush(g, key, now)
 	a.gc.mu.Unlock()
 	a.stageFinish(evs, post)
-	return nil
+	return err
 }
 
 // StageGive gives the word to a call peer (a host).
@@ -834,10 +902,10 @@ func (a *App) stageGiveTake(ctx context.Context, group, room, callID, peer strin
 		return ErrEventOff
 	}
 	if a.issuerHere(g, key, now) {
-		evs, post := a.stageIssue(g, key, now, func(sp []string) []string { return a.mutateSpeakers(g, group, sp, peer, give) }, nil)
+		evs, post, err := a.stageIssue(g, key, now, func(sp []string) []string { return a.mutateSpeakers(g, group, sp, peer, give) }, nil)
 		a.gc.mu.Unlock()
 		a.stageFinish(evs, post)
-		return nil
+		return err
 	}
 	// a moderator asks the starter, who issues
 	held := g.stg().st.Held()
