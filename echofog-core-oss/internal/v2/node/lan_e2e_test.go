@@ -139,6 +139,15 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	}
 	waitFor(t, 10*time.Second, "sessions closed", func() bool { return node.OpenSessions(a.rt) == 0 && node.OpenSessions(b.rt) == 0 })
 
+	for _, pr := range []struct {
+		rt *testNode
+		of *testNode
+	}{{a, b}, {b, a}} {
+		env, _ := pr.of.rt.Cards().Own(objects.ScopePeer)
+		if err := pr.rt.rt.IngestPeerCard(env); err != nil {
+			t.Fatalf("ingest card: %v", err)
+		}
+	}
 	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
 	start := func(n, other *testNode, ip string, slot uint16) *node.LAN {
 		addr := netip.MustParseAddr(ip)
@@ -155,8 +164,13 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 		t.Cleanup(l.Stop)
 		return l
 	}
-	start(a, b, "192.168.7.10", 1)
-	start(b, a, "192.168.7.20", 2)
+	la := start(a, b, "192.168.7.10", 1)
+	lb := start(b, a, "192.168.7.20", 2)
+	defer func() {
+		if t.Failed() {
+			t.Logf("a: %+v %+v / b: %+v %+v / dials a=%v b=%v", la.State(), la.Stats(), lb.State(), lb.Stats(), da.hosts(), db.hosts())
+		}
+	}()
 
 	waitFor(t, 45*time.Second, "a session over the local address", func() bool {
 		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
@@ -179,4 +193,13 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	if len(da.hosts())+len(db.hosts()) == 0 {
 		t.Fatal("no dial over the segment: the session came from somewhere else")
 	}
+}
+
+func mustOwn(t *testing.T, n *testNode) []byte {
+	t.Helper()
+	env, ok := n.rt.Cards().Own(objects.ScopePeer)
+	if !ok {
+		t.Fatal("no peer card")
+	}
+	return env
 }

@@ -183,6 +183,9 @@ func (l *LAN) dialAllowed(settings func() lan.Settings) func() bool {
 // Poke runs a tick now. The app calls it when a setting or the contact list changed.
 func (l *LAN) Poke() { l.mgr.Poke() }
 
+// Stats returns the drop and traffic counters: no address, tag, nonce or contact (auto-lan.md §7.3).
+func (l *LAN) Stats() lan.Stats { return l.eng.Stats() }
+
 // State reports the state of the feature (§8.1).
 func (l *LAN) State() lan.State { return l.mgr.State() }
 
@@ -265,6 +268,9 @@ func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.C
 		_, _, err := r.Session(dctx, peer, DialOpt{
 			Card:     card,
 			Attempts: []carrier.Attempt{{Kind: carrier.AttemptCarrier, Suite: objects.SuiteNoise3, Addr: a}},
+			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
+			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
+			Explicit: true,
 		})
 		cancel()
 		if err == nil {
