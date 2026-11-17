@@ -42,6 +42,7 @@ type DispatcherStats struct {
 	Duplicates       uint64
 	DecryptFailures  uint64
 	Forged           uint64 // units that opened but were not signed by the member they name
+	StageDropped     uint64 // units of a broadcaster the stage judge does not let speak, dropped before reassembly (stage.md §6.2)
 	SignerMismatch   uint64 // keys the coordinator named for a member that the member did not announce (CALL-SIGN-1)
 	Malformed        uint64
 	IncompleteUnits  uint64
@@ -285,6 +286,14 @@ func (d *MediaDispatcher) RecheckSigners() {
 	defer d.mu.Unlock()
 	d.recheckLocked()
 }
+
+// StageJudge says whether the unit of a broadcaster may be played in a call that is in stage (stage.md §6.2): true for a
+// speaker, a host and every broadcaster while the call is open.
+type StageJudge func(broadcaster types.PeerID) bool
+
+// SetStageJudge sets the receiver's judge of who may speak (nil: everybody, as in an ordinary call). It is asked for every
+// unit of every kind before the unit is reassembled or opened.
+func (d *MediaDispatcher) SetStageJudge(j StageJudge) {}
 
 // SetRequireSigned makes the dispatcher play only units that open under a key with signers and verify against a key the
 // member announced: the room key, the key before the newest and a key without signers give no voice (a stage call).

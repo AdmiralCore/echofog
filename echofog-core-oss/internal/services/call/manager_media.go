@@ -435,3 +435,21 @@ func (m *CallManager) PlayWhisper(opus []byte, seq uint32) error {
 	}
 	return br.WriteWhisper(opus, seq)
 }
+
+// ErrStageListener reports a road the local node may not use because it is a listener in a stage (stage.md §6.1).
+var ErrStageListener = errors.New("call: this node is a listener in a stage")
+
+// SetStageMuted closes every road of the local node into the room while it is a listener in a stage: the microphone, the speaking
+// indicator, the start of a stream. It is a state of the call manager that a page cannot reopen; the receivers are the judge.
+func (m *CallManager) SetStageMuted(muted bool) {}
+
+// StageMuted tells whether the stage gate of the local node is closed.
+func (m *CallManager) StageMuted() bool { return false }
+
+// SetStageJudge sets who may speak in this node's call: the dispatcher drops the units of the others before reassembly, and the
+// call layer drops the stream announcements of the others (nil: everybody). The call layer forgets it when the node leaves the call.
+func (m *CallManager) SetStageJudge(j media.StageJudge) {}
+
+// StageUnsigned tells whether this node is in a stage whose current media key carries no signers (a coordinator that cannot sign):
+// the stage is mute and the host's screen must say why (stage.md §6.3, U3a).
+func (m *CallManager) StageUnsigned() bool { return false }

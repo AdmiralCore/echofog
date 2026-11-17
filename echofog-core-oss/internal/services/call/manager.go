@@ -245,6 +245,8 @@ type CallManager struct {
 	// signDir is the receiver's own map of the signing keys members announced, signedOnly the stage rule (CALL-SIGN-1).
 	signDir    SignDirectory
 	signedOnly bool
+	stageJudge media.StageJudge // who may speak in this call (nil: everybody); a state of the call, forgotten with it (stage.md §6.3, M6)
+	stageMuted atomic.Bool      // the local node is a listener in a stage (stage.md §6.1)
 	// olderNode makes this node act as a version before media key rotation (tests only).
 	olderNode bool
 	// unsignedNode makes it act as a version with rotation but before unit signatures (tests only).
