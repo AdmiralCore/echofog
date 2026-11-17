@@ -104,7 +104,7 @@ func memHost(t *testing.T, dir string) {
 	ctx := context.Background()
 	var insts []*instance
 	mk := func(name string, noise bool) {
-		inst, err := open(config{DataDir: t.TempDir(), Platform: "server"}, nil, func(dev *identity.Device) ([]cards.Listener, []node.ListenerSource, error) {
+		inst, err := open(config{DataDir: t.TempDir(), Platform: "server", Ephemeral: true}, nil, func(dev *identity.Device) ([]cards.Listener, []node.ListenerSource, error) {
 			var priv *ecdh.PrivateKey
 			if err := dev.Masking().WithPrivate(func(b []byte) (err error) { priv, err = ecdh.X25519().NewPrivateKey(b); return }); err != nil {
 				return nil, nil, err
@@ -186,7 +186,7 @@ func memClient(t *testing.T, dir string) {
 	defer cancel()
 	countryOf = func(netip.Addr) (string, bool) { return "lab", true } // same country: noise3 allowed
 	cb := &fakeCallbacks{}
-	inst, err := open(config{DataDir: t.TempDir(), Platform: "android", LowPower: true}, cb, nil)
+	inst, err := open(config{DataDir: t.TempDir(), Platform: "android", LowPower: true, Ephemeral: true}, cb, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

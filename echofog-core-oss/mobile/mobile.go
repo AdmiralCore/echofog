@@ -45,6 +45,17 @@ type Callbacks interface {
 	// LocalAddrs returns the device's addresses, one IP literal per line. It replaces
 	// net.Interfaces, which Android 11+ blocks.
 	LocalAddrs() string
+	// OnEvent receives one event as a JSON object (events.go). It is called from one goroutine, in
+	// order; a slow callback loses the oldest events, never blocks the core.
+	OnEvent(eventJSON string)
+}
+
+// SecretStore wraps and unwraps a secret with the platform keystore (Android Keystore, iOS
+// Keychain; platforms.md §2 secret_store). The entropy is mixed in, so a blob sealed for one
+// purpose does not open for another.
+type SecretStore interface {
+	Wrap(secret, entropy []byte) ([]byte, error)
+	Unwrap(blob, entropy []byte) ([]byte, error)
 }
 
 // config is the JSON the app passes to Start.
@@ -59,6 +70,9 @@ type config struct {
 	LowPower bool `json:"low_power"`
 	Metered  bool `json:"metered"`
 	MemCapMB int  `json:"mem_cap_mb"`
+	// Ephemeral makes a throwaway account that is kept nowhere (tests, hosts); without it and without a
+	// Mnemonic the account is kept sealed by the SecretStore.
+	Ephemeral bool `json:"ephemeral"`
 }
 
 // instance is one running node.
@@ -82,7 +96,8 @@ var (
 )
 
 // Start parses configJSON and starts the node. Only one node runs at a time.
-func Start(configJSON string, cb Callbacks) error {
+func Start(configJSON string, cb Callbacks, ss SecretStore) error {
+	_ = ss
 	mu.Lock()
 	defer mu.Unlock()
 	if cur != nil {

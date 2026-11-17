@@ -35,6 +35,7 @@ type fakeCallbacks struct {
 
 func (f *fakeCallbacks) Protect(int) error  { f.protected.Add(1); return nil }
 func (f *fakeCallbacks) LocalAddrs() string { return "127.0.0.1\n" }
+func (f *fakeCallbacks) OnEvent(string)     {}
 
 // reality2Source adapts a bound reality2 listener to node.ListenerSource.
 type reality2Source struct{ ln carrier.Listener }
@@ -48,12 +49,12 @@ func TestVersion(t *testing.T) {
 }
 
 func TestStartStopLifecycle(t *testing.T) {
-	cfg, _ := json.Marshal(config{DataDir: t.TempDir()})
+	cfg, _ := json.Marshal(config{DataDir: t.TempDir(), Ephemeral: true})
 	cb := &fakeCallbacks{}
-	if err := Start(string(cfg), cb); err != nil {
+	if err := Start(string(cfg), cb, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := Start(string(cfg), cb); err == nil {
+	if err := Start(string(cfg), cb, nil); err == nil {
 		t.Fatal("second Start succeeded")
 	}
 	if _, err := Dial(`{"envelope":"!"}`); err == nil {
@@ -65,7 +66,7 @@ func TestStartStopLifecycle(t *testing.T) {
 	if err := Stop(); err != nil {
 		t.Fatalf("second Stop: %v", err)
 	}
-	if err := Start(`{"data_dir":""}`, cb); err == nil {
+	if err := Start(`{"data_dir":""}`, cb, nil); err == nil {
 		t.Fatal("Start without data_dir succeeded")
 	}
 }
@@ -89,7 +90,7 @@ func TestReality2DialWithoutGODEBUG(t *testing.T) {
 	var hostCard string
 	var host *instance
 
-	hostCfg := config{DataDir: t.TempDir(), Platform: "server"}
+	hostCfg := config{DataDir: t.TempDir(), Platform: "server", Ephemeral: true}
 	host, err := open(hostCfg, nil, func(dev *identity.Device) ([]cards.Listener, []node.ListenerSource, error) {
 		var maskPriv *ecdh.PrivateKey
 		if err := dev.Masking().WithPrivate(func(b []byte) (err error) {
@@ -133,8 +134,8 @@ func TestReality2DialWithoutGODEBUG(t *testing.T) {
 	hostCard = base64.StdEncoding.EncodeToString(ic.Envelope)
 
 	cb := &fakeCallbacks{}
-	cfg, _ := json.Marshal(config{DataDir: t.TempDir(), Platform: "android", LowPower: true})
-	if err := Start(string(cfg), cb); err != nil {
+	cfg, _ := json.Marshal(config{DataDir: t.TempDir(), Platform: "android", LowPower: true, Ephemeral: true})
+	if err := Start(string(cfg), cb, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer Stop()
