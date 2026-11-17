@@ -96,6 +96,10 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// life is held for reading by every call that touches the instance and for writing by stop, so
+	// the store, the account and the device are never closed under a running command.
+	life   sync.RWMutex
+	closed bool
 }
 
 // countryOf is the GeoIP lookup of the carrier plan. The canary has no database yet (T2.7 data
@@ -148,7 +152,12 @@ func Stop() error {
 	return inst.stop()
 }
 
+// stop waits for the calls in flight (use), then stops the app and closes the store. A call that
+// arrives after it finds the instance closed.
 func (i *instance) stop() error {
+	i.life.Lock()
+	defer i.life.Unlock()
+	i.closed = true
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	err := i.app.Stop(ctx)
@@ -160,12 +169,11 @@ func (i *instance) stop() error {
 // {"envelope": "<base64 signed card>"}. It is the canary's proof that the carrier works inside
 // the library.
 func Dial(cardJSON string) (string, error) {
-	mu.Lock()
-	inst := cur
-	mu.Unlock()
-	if inst == nil {
-		return "", errors.New("mobile: not started")
+	inst, release, err := use()
+	if err != nil {
+		return "", err
 	}
+	defer release()
 	return inst.dial(cardJSON)
 }
 

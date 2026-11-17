@@ -20,23 +20,37 @@ const commandTimeout = 30 * time.Second
 
 var errNotStarted = errors.New("mobile: not started")
 
-// running returns the running instance, or an error.
-func running() (*instance, error) {
+// callHook runs inside use, once the instance is held; a test puts a Stop there.
+var callHook func()
+
+// use returns the running instance held against Stop, and the function that lets it go. Stop waits
+// for every holder; a call that comes after Stop began gets an error, never a closed store.
+func use() (*instance, func(), error) {
 	mu.Lock()
-	defer mu.Unlock()
-	if cur == nil {
-		return nil, errNotStarted
+	inst := cur
+	mu.Unlock()
+	if inst == nil {
+		return nil, nil, errNotStarted
 	}
-	return cur, nil
+	inst.life.RLock()
+	if inst.closed {
+		inst.life.RUnlock()
+		return nil, nil, errNotStarted
+	}
+	if callHook != nil {
+		callHook()
+	}
+	return inst, inst.life.RUnlock, nil
 }
 
 // Call runs one command of the app layer and returns its result as JSON. argsJSON is one JSON
 // object; a field a command does not know is an error. The commands are listed in commands.
 func Call(command, argsJSON string) (string, error) {
-	inst, err := running()
+	inst, release, err := use()
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	fn, ok := commands[command]
 	if !ok {
 		return "", fmt.Errorf("mobile: unknown command %q", command)
@@ -64,10 +78,11 @@ func Call(command, argsJSON string) (string, error) {
 // NWPathMonitor). The core asks the LocalAddrs callback again, forgets what it learned about the old
 // network and moves live sessions to the new paths.
 func NetworkChanged() error {
-	inst, err := running()
+	inst, release, err := use()
 	if err != nil {
 		return err
 	}
+	defer release()
 	addrs := inst.rt.RefreshLocalAddrs()
 	text := make([]string, 0, len(addrs))
 	for _, a := range addrs {
@@ -84,10 +99,11 @@ func NetworkChanged() error {
 // Background tells the core the app's lifecycle state: "foreground", "limited" or "suspended"
 // (platforms.md section 2).
 func Background(state string) error {
-	inst, err := running()
+	inst, release, err := use()
 	if err != nil {
 		return err
 	}
+	defer release()
 	return inst.rt.SetBackground(node.Background(state))
 }
 

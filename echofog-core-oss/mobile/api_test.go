@@ -52,10 +52,14 @@ func (a *appCallbacks) timesAsked() int   { a.mu.Lock(); defer a.mu.Unlock(); re
 
 // xorStore stands for the Android Keystore: it "wraps" with a fixed key, so a blob never equals
 // its secret.
-type xorStore struct{ wraps, unwraps int }
+type xorStore struct {
+	wraps, unwraps int
+	last           []byte // the last secret handed to Wrap
+}
 
 func (x *xorStore) Wrap(secret, entropy []byte) ([]byte, error) {
 	x.wraps++
+	x.last = append([]byte(nil), secret...)
 	out := append([]byte("KS1"), secret...)
 	for i := 3; i < len(out); i++ {
 		out[i] ^= 0x5a
@@ -72,7 +76,7 @@ func (x *xorStore) Unwrap(blob, entropy []byte) ([]byte, error) {
 	return out, nil
 }
 
-func startApp(t *testing.T, dir string, cb *appCallbacks, ss SecretStore, extra string) {
+func startApp(t *testing.T, dir string, cb Callbacks, ss SecretStore, extra string) {
 	t.Helper()
 	cfg := `{"data_dir":` + quote(dir) + extra + `}`
 	if err := Start(cfg, cb, ss); err != nil {
@@ -118,12 +122,14 @@ func TestIdentityPersistsSealedByTheKeystore(t *testing.T) {
 	if ss.wraps == 0 || ss.unwraps == 0 {
 		t.Fatalf("the keystore was not used: wraps %d unwraps %d", ss.wraps, ss.unwraps)
 	}
+	if len(ss.last) == 0 {
+		t.Fatal("the keystore saw no secret")
+	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*"))
 	for _, f := range files {
 		if st, err := os.Stat(f); err == nil && !st.IsDir() {
-			b, _ := os.ReadFile(f)
-			if bytes.Contains(b, []byte("abandon")) {
-				t.Fatalf("%s holds recovery words in clear", f)
+			if b, _ := os.ReadFile(f); bytes.Contains(b, ss.last) {
+				t.Fatalf("%s holds the recovery phrase in clear", f)
 			}
 		}
 	}
@@ -287,5 +293,136 @@ func TestBindingDependsOnNoV1Node(t *testing.T) {
 				t.Errorf("mobile depends on %s", p)
 			}
 		}
+	}
+}
+
+type panicCallbacks struct{ appCallbacks }
+
+func (p *panicCallbacks) OnEvent(string) { panic("app callback failed") }
+
+// A callback that panics is the app's problem: the core keeps running and stops cleanly.
+func TestPanickingEventCallbackIsContained(t *testing.T) {
+	cb := &panicCallbacks{appCallbacks: *newAppCallbacks()}
+	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	for i := 0; i < 5; i++ {
+		if err := Background("limited"); err != nil {
+			t.Fatal(err)
+		}
+		if err := Background("foreground"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // the pump delivers and recovers
+	if _, err := Call("status", "{}"); err != nil {
+		t.Fatalf("the core stopped after a panicking callback: %v", err)
+	}
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnknownArgumentFieldIsRefusedEverywhere(t *testing.T) {
+	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
+	defer Stop()
+	for _, cmd := range []string{"self", "status", "contacts", "conversations", "access"} {
+		if _, err := Call(cmd, `{"surprise":1}`); err == nil {
+			t.Errorf("%s accepted an unknown field", cmd)
+		}
+	}
+}
+
+func TestDoubleStartAndIdleStop(t *testing.T) {
+	if err := Stop(); err != nil {
+		t.Fatalf("Stop with nothing running: %v", err)
+	}
+	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
+	defer Stop()
+	err := Start(`{"data_dir":`+quote(t.TempDir())+`}`, newAppCallbacks(), &xorStore{})
+	if err == nil {
+		t.Fatal("a second Start succeeded")
+	}
+	if _, err := Call("self", "{}"); err != nil {
+		t.Fatalf("the first node was disturbed by the refused Start: %v", err)
+	}
+}
+
+func TestNetworkChangedMovesTheNetworkID(t *testing.T) {
+	cb := newAppCallbacks()
+	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	defer Stop()
+	if err := NetworkChanged(); err != nil {
+		t.Fatal(err)
+	}
+	first := cur.rt.NetworkID()
+	cb.setAddrs("10.9.9.9\n")
+	if err := NetworkChanged(); err != nil {
+		t.Fatal(err)
+	}
+	if second := cur.rt.NetworkID(); second == first || second == "" {
+		t.Fatalf("network id did not follow the addresses: %q -> %q", first, second)
+	}
+}
+
+// Calls that arrive while the node stops end with an error, never with a panic or a closed store.
+func TestCallsRacingStopDoNotPanic(t *testing.T) {
+	for round := 0; round < 3; round++ {
+		startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
+		var wg sync.WaitGroup
+		stop := make(chan struct{})
+		for g := 0; g < 6; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					switch g % 3 {
+					case 0:
+						_, _ = Call("self", "{}")
+						_, _ = Call("contacts", "{}")
+					case 1:
+						_ = Background("limited")
+						_ = Background("foreground")
+					default:
+						_ = NetworkChanged()
+						_, _ = Dial(`{"envelope":"!"}`)
+					}
+				}
+			}(g)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if err := Stop(); err != nil {
+			t.Fatal(err)
+		}
+		close(stop)
+		wg.Wait()
+	}
+}
+
+// A Stop that begins while a command runs waits for it: the command sees a live account and store.
+func TestStopWaitsForACommandInFlight(t *testing.T) {
+	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
+	stopped := make(chan error, 1)
+	var once sync.Once
+	callHook = func() {
+		once.Do(func() {
+			go func() { stopped <- Stop() }()
+			time.Sleep(200 * time.Millisecond) // Stop is now waiting for this command
+		})
+	}
+	defer func() { callHook = nil }()
+	out, err := Call("self", "{}")
+	if err != nil || out == "" {
+		t.Fatalf("a command in flight failed when Stop began: %q, %v", out, err)
+	}
+	callHook = nil
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Call("self", "{}"); err == nil {
+		t.Fatal("a command after Stop succeeded")
 	}
 }
