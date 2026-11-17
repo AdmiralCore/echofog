@@ -156,6 +156,7 @@ Registered types:
 | `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 | `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
 | `clip` | `e`: `s` the stream's ID 1..64, `n` seconds 1..30 ([rewind.md](rewind.md)) | 1024 | 1 per 5 s | member | `clip` | `callclip` |
+| `snap` | `e`: `n` the number of tiles in the snapshot, 1..36 ([photobooth.md](photobooth.md)) | 512 | 1 per 10 s | member | `snap` | `callsnap` |
 
 The switch of `clip` is the one switch that guards more than a decoration: the viewer's node reads it at every
 export of a clip and refuses in the core ([rewind.md](rewind.md) §5).
@@ -251,7 +252,7 @@ A node that accepts an event gives its screen one object (the group event of `Su
 `knock` and `cancel`, `from` (the knocker's node ID); `closed` is what the knocker's screen gets when
 nobody opened within 30 s. `callthrow` has the members `group`, `room`, `from` (the sender's node ID), `callId`, `throw`
 and `target`. `callscrawl` adds `scrawl` (`color` by the receiver's own rule, `width`, `points` as `[t, x, y]`), `calldanmaku` adds
-`danmaku` (`text`, `tone`). `calldice` (dice.md §14) has `dice`: `roll` (the id), `opener`, `sides` (2 is the coin), `phase`
+`danmaku` (`text`, `tone`). `callclip` has `clipStream` and `clipSeconds`; `callsnap` has `snapTiles` (the number of tiles the snapshot had). `calldice` (dice.md §14) has `dice`: `roll` (the id), `opener`, `sides` (2 is the coin), `phase`
 (`open`, `commit`, `close`, `result`, `void`, `uncheckable`, `info`), `parts` (the participants' node IDs), and for `result`
 `value` and `verified`, and `reroll` (how many void rolls in a row came before this one); "verified" is a property of
 the node that shows it (dice.md §8). `callcfg` has `group`, `room`, `callId`, `throws` (the `throw` switch, kept for the
