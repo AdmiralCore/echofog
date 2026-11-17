@@ -13,4 +13,12 @@ const (
 )
 
 // SplitHello reports whether a hello goes out split.
-func SplitHello(mode HelloSplitMode, frozen bool) bool { return false }
+func SplitHello(mode HelloSplitMode, frozen bool) bool {
+	switch mode {
+	case HelloSplitOn:
+		return true
+	case HelloSplitAuto:
+		return frozen
+	}
+	return false
+}

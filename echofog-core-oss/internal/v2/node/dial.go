@@ -10,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
@@ -172,6 +173,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	if r.cfg.DialContext == nil {
 		req.DialMSS = r.watchedDialMSS() // a direct socket can take a limited MSS; a proxy's cannot
 	}
+	req.SplitHello = routepolicy.SplitHello(r.cfg.HelloSplit, r.frozen())
 	if probeBudget > 0 {
 		req.DialContext = r.probeDialContext(probeBudget)
 		req.DialMSS = nil

@@ -440,6 +440,18 @@ TLS 1.3 over TCP with a ClientHello shaped like the current stable Chrome (uTLS)
 ALPN `h2, http/1.1`. The token (§3.2, same formula) goes into the 32-byte `legacy_session_id`;
 `ClientHello.random` stays random. `C` is the client's X25519 share as in §3.1.
 
+#### 4.1.1 Split ClientHello (client option, SURV-7 variant A)
+
+A client MAY send the ClientHello record of §4.1 as two TCP segments: the record is written in two
+`write` calls, cut at the middle of the SNI host name, with a pause of about 15 ms between them.
+The bytes on the stream are identical to the unsplit hello, so the server of §4.2 reads the same first
+record and needs no change (it reads the record with a length-driven read, not one segment). The
+option defends against a middlebox that takes the SNI from the first segment of a flow without
+reassembly; it does not help against one that reassembles. It is **off by default** (a browser sends
+the hello whole): on by user setting, or automatically on a network marked frozen (T6.4d). It applies
+to direct reality2-tcp dials only, not to ws2. Putting the hello into several TLS records (variant B)
+changes what §4.2 accepts and is out of scope here.
+
 ### 4.2 reality2-tcp server
 
 - Reads the first TLS record (≤ 16 KiB, within 10 s). Valid token (§3.2 and the checks of §3.3 step 2)

@@ -111,3 +111,49 @@ func TestSplitHelloOnAPlainPath(t *testing.T) {
 	}
 	_ = c.Close()
 }
+
+// recConn records each Write as one segment.
+type recConn struct {
+	net.Conn
+	segs [][]byte
+}
+
+func (c *recConn) Write(p []byte) (int, error) {
+	c.segs = append(c.segs, append([]byte(nil), p...))
+	return len(p), nil
+}
+
+func TestSplitHelloConnCutsInsideTheName(t *testing.T) {
+	hello := append([]byte{0x16, 3, 1, 0, 40}, bytes.Repeat([]byte{'a'}, 10)...)
+	hello = append(hello, "cover.example"...)
+	hello = append(hello, bytes.Repeat([]byte{'b'}, 10)...)
+	rc := &recConn{}
+	c := &splitHelloConn{Conn: rc, sni: []byte("cover.example"), pause: time.Millisecond}
+	if n, err := c.Write(hello); err != nil || n != len(hello) {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	if len(rc.segs) != 2 {
+		t.Fatalf("segments = %d, want 2", len(rc.segs))
+	}
+	if !bytes.Equal(append(append([]byte(nil), rc.segs[0]...), rc.segs[1]...), hello) {
+		t.Fatal("the stream changed")
+	}
+	for i, s := range rc.segs {
+		if bytes.Contains(s, []byte("cover.example")) {
+			t.Fatalf("segment %d holds the whole name", i)
+		}
+		if !bytes.Contains(s, []byte("cover")) && !bytes.Contains(s, []byte("example")) && len(s) < 20 {
+			t.Fatalf("segment %d holds no part of the name", i)
+		}
+	}
+	// the second write, and a first write that is not a hello, pass whole
+	if _, err := c.Write([]byte("more")); err != nil || len(rc.segs) != 3 {
+		t.Fatalf("second write: %v, segments %d", err, len(rc.segs))
+	}
+	rc2 := &recConn{}
+	c2 := &splitHelloConn{Conn: rc2, sni: []byte("cover.example"), pause: time.Millisecond}
+	_, _ = c2.Write([]byte("GET / HTTP/1.1 cover.example"))
+	if len(rc2.segs) != 1 {
+		t.Fatalf("a non-TLS first write was split: %d", len(rc2.segs))
+	}
+}
