@@ -17,11 +17,12 @@ type memConn struct {
 	sent    []Out
 	closed  bool
 	rotated int
+	rotErr  error
 }
 
 func (c *memConn) Send(o Out) error            { c.tr.sends++; c.sent = append(c.sent, o); return nil }
 func (c *memConn) SetHandler(h func(Datagram)) { c.handler = h }
-func (c *memConn) Rotate() error               { c.rotated++; return nil }
+func (c *memConn) Rotate() error               { c.rotated++; return c.rotErr }
 func (c *memConn) BeaconAddr() netip.AddrPort  { return netip.AddrPortFrom(c.ifc.Addr, 40000) }
 func (c *memConn) Close() error                { c.closed = true; c.tr.closes++; return nil }
 

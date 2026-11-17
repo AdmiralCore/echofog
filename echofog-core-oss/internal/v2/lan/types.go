@@ -98,6 +98,9 @@ type Out struct {
 	// Delay is how long to wait before sending (spreading of groups and the probe delay of §6.3 R6).
 	Delay time.Duration
 	Data  []byte
+	// ViaPort is the local port of the beacon socket the datagram that caused this one arrived on; 0 means the
+	// current beacon socket. It keeps an ack on the socket the peer probed even after a rotation (§4.4).
+	ViaPort uint16
 }
 
 // EventKind classifies an engine event.

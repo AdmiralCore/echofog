@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// maxPending bounds the undecided contacts.
+const maxPending = 64
+
 // ErrNoPending says there is no pending contact to confirm (never begun, already decided, or timed out).
 var ErrNoPending = errors.New("lan: no pending contact")
 
@@ -51,6 +54,12 @@ func NewMeeting(cfg MeetingConfig) *Meeting {
 // hash of the session both ends already hold.
 func (m *Meeting) Begin(node [32]byte, binding []byte) string {
 	m.mu.Lock()
+	if len(m.p) >= maxPending {
+		for n := range m.p { // the oldest decision is the one nobody is waiting for
+			delete(m.p, n)
+			break
+		}
+	}
 	m.p[node] = m.cfg.Now()
 	m.mu.Unlock()
 	return Digits(binding)

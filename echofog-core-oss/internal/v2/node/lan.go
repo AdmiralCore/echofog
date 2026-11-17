@@ -89,6 +89,10 @@ type lanDirectory struct {
 	contacts func() []LANContact
 }
 
+// Version changes every 5 seconds: the directory reads storage (cards, bindings), so the engine asks for the
+// devices only when the version or the epoch moved (auto-lan.md §7.3).
+func (d lanDirectory) Version() uint64 { return uint64(time.Now().Unix() / 5) }
+
 func (d lanDirectory) Devices() []lan.Device {
 	var out []lan.Device
 	for _, c := range d.contacts() {
@@ -143,7 +147,7 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 				opt.Sink(pe)
 			}
 			if ev.Kind == lan.EventDial {
-				go r.lanDial(ctx, ev)
+				go r.lanDial(ctx, ev, l.dialAllowed(opt.Settings))
 			}
 		},
 	})
@@ -166,6 +170,18 @@ func (l *LAN) loop(ctx context.Context) {
 		}
 	}
 }
+
+// dialAllowed says whether the switch still allows a dial: a queued dial must not leave after a flip to a
+// hard-off mode or after the sockets closed (§8).
+func (l *LAN) dialAllowed(settings func() lan.Settings) func() bool {
+	return func() bool {
+		st := settings()
+		return !st.Anonymous && !st.Strict && st.Mode != lan.ModeOff && l.mgr.State().State == "on"
+	}
+}
+
+// Poke runs a tick now. The app calls it when a setting or the contact list changed.
+func (l *LAN) Poke() { l.mgr.Poke() }
 
 // State reports the state of the feature (§8.1).
 func (l *LAN) State() lan.State { return l.mgr.State() }
@@ -202,7 +218,7 @@ func (r *Runtime) lanPorts() []lan.PortSuite {
 // lanDial dials the contact over the local address a valid ack named: the ordinary handshake with
 // the stored card, only the endpoint replaced (auto-lan.md §5.2). It tries the first port and,
 // only after it failed, the next ones.
-func (r *Runtime) lanDial(ctx context.Context, ev lan.Event) {
+func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool) {
 	if ev.Delay > 0 {
 		t := time.NewTimer(ev.Delay)
 		select {
@@ -213,6 +229,9 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event) {
 		}
 	}
 	peer := DeviceID(ev.Device)
+	if !allowed() {
+		return
+	}
 	if r.liveMainSession(peer) != nil {
 		return // already connected, over any path
 	}
@@ -231,6 +250,9 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event) {
 	for _, p := range ev.Ports {
 		if p.Suite != uint16(objects.SuiteNoise3) {
 			continue
+		}
+		if !allowed() {
+			return
 		}
 		a := &pb.Addr{Suite: base.GetSuite(), Host: host, Port: uint32(p.Port), Mask: base.GetMask(), Params: base.GetParams(), Flags: base.GetFlags()}
 		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)

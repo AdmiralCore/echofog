@@ -16,7 +16,7 @@ const (
 	epochWindow     = 3 // e-1, e, e+1
 	challengeLife   = 60 * time.Second
 	sentNonceLife   = 60 * time.Second
-	sentNonceCap    = 256
+	sentNonceCap    = 1024
 	replayCap       = 4096
 	sourceCap       = 1024
 	aggregateCap    = 64
@@ -58,11 +58,13 @@ type kdev struct {
 }
 
 type keyring struct {
-	devs  []*kdev
-	byID  map[DeviceID]*kdev
-	epoch uint64
-	fp    [32]byte
-	valid bool
+	devs   []*kdev
+	byID   map[DeviceID]*kdev
+	epoch  uint64
+	fp     [32]byte
+	valid  bool
+	ver    uint64
+	hasVer bool
 }
 
 func (k *keyring) wipe() {
@@ -85,7 +87,8 @@ func (k *keyring) count() int {
 
 type sentRec struct {
 	at    time.Time
-	acked bool
+	iface int
+	acked map[DeviceID]bool
 }
 
 type pendKey struct {
@@ -229,6 +232,16 @@ func fingerprint(devs []Device, own [][]byte) [32]byte {
 // ringLocked returns the key ring for the current epoch, rebuilding it when the directory, the own
 // keys or the epoch changed.
 func (e *Engine) ringLocked(now time.Time) *keyring {
+	// A directory that knows its version (the node's, whose lookups read storage) is read only when the
+	// version or the epoch changed; one that does not is read on every call (§7.3 cost).
+	var ver uint64
+	vd, versioned := e.cfg.Directory.(interface{ Version() uint64 })
+	if versioned {
+		ver = vd.Version()
+		if e.ring.valid && e.ring.hasVer && e.ring.ver == ver && e.ring.epoch == Epoch(now) {
+			return &e.ring
+		}
+	}
 	devs := e.cfg.Directory.Devices()
 	own := e.cfg.Keys.Publics()
 	if len(own) > 2 {
@@ -243,10 +256,11 @@ func (e *Engine) ringLocked(now time.Time) *keyring {
 	ep := Epoch(now)
 	fp := fingerprint(devs, own)
 	if e.ring.valid && e.ring.fp == fp && e.ring.epoch == ep {
+		e.ring.ver, e.ring.hasVer = ver, versioned
 		return &e.ring
 	}
 	e.ring.wipe()
-	e.ring = keyring{byID: map[DeviceID]*kdev{}, epoch: ep, fp: fp, valid: true}
+	e.ring = keyring{byID: map[DeviceID]*kdev{}, epoch: ep, fp: fp, valid: true, ver: ver, hasVer: versioned}
 	for _, d := range devs {
 		if d.Muted || len(d.HS) == 0 || len(e.ring.devs) >= MaxDevices {
 			continue
@@ -264,10 +278,14 @@ func (e *Engine) ringLocked(now time.Time) *keyring {
 				}
 				c := combo{hsPeer: append([]byte(nil), p...), hsOwn: append([]byte(nil), o...), dirIn: Dir(p, o), dirOut: Dir(o, p)}
 				pair := DerivePair(dh, o, p)
+				for i := range dh {
+					dh[i] = 0
+				}
 				for i := 0; i < epochWindow; i++ {
 					ee := ep + uint64(i) - 1 // ep-1, ep, ep+1
 					c.tag[i], c.seal[i] = TagKey(pair, ee), SealKey(pair, ee)
 				}
+				pair = [32]byte{}
 				kd.combos = append(kd.combos, c)
 			}
 		}
@@ -315,7 +333,7 @@ func (e *Engine) Beacons(ifc Iface) []Out {
 		pkt := AssembleBeacon(n, slots, pad)
 		delay := time.Duration(g)*groupSpacing + randDuration(e.cfg.Env.Rand, 0, groupJitter-1)
 		outs = append(outs, Out{Iface: ifc.Index, Multicast: true, Delay: delay, Data: pkt[:]})
-		e.noteSent(n, now)
+		e.noteSent(n, ifc.Index, now)
 	}
 	return outs
 }
@@ -340,12 +358,12 @@ func (e *Engine) perm(n int) []int {
 	return p
 }
 
-func (e *Engine) noteSent(n [16]byte, now time.Time) {
+func (e *Engine) noteSent(n [16]byte, iface int, now time.Time) {
 	for len(e.sentQ) > 0 && (len(e.sentQ) >= sentNonceCap || now.Sub(e.sent[e.sentQ[0]].at) > sentNonceLife) {
 		delete(e.sent, e.sentQ[0])
 		e.sentQ = e.sentQ[1:]
 	}
-	e.sent[n] = &sentRec{at: now}
+	e.sent[n] = &sentRec{at: now, iface: iface, acked: map[DeviceID]bool{}}
 	e.sentQ = append(e.sentQ, n)
 }
 
@@ -604,11 +622,11 @@ func (e *Engine) answerProbe(ifc Iface, from netip.AddrPort, src netip.Addr, kd 
 	var n [16]byte
 	copy(n[:], plain[:16])
 	rec, ok := e.sent[n]
-	if !ok || now.Sub(rec.at) > sentNonceLife {
+	if !ok || now.Sub(rec.at) > sentNonceLife || rec.iface != ifc.Index {
 		e.st.BadProbe++
 		return Result{}
 	}
-	if rec.acked {
+	if rec.acked[kd.id] {
 		e.st.AckBudget++
 		return Result{}
 	}
@@ -618,7 +636,7 @@ func (e *Engine) answerProbe(ifc Iface, from netip.AddrPort, src netip.Addr, kd 
 		e.st.AckBudget++
 		return Result{}
 	}
-	rec.acked = true
+	rec.acked[kd.id] = true
 	e.ackTimes[kd.id] = append(ats, now)
 
 	var ap [56]byte

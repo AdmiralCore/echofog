@@ -214,6 +214,10 @@ func TestBeaconReplayOnce(t *testing.T) {
 	if len(b.e.Receive(b.ifc, a.bsrc, false, good).Out) != 0 {
 		t.Fatal("replayed beacon answered")
 	}
+	clk.Add(31 * time.Second) // the probe limiter has run out: only the nonce cache stops the replay now
+	if len(b.e.Receive(b.ifc, a.bsrc, false, good).Out) != 0 {
+		t.Fatal("replay answered after the probe limiter expired")
+	}
 	old := bd(t, a)
 	clk.Add(31 * time.Minute)
 	if len(b.e.Receive(b.ifc, a.bsrc, false, old).Out) != 0 {

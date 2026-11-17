@@ -108,6 +108,7 @@ type netConn struct {
 	mu      sync.Mutex
 	handler func(Datagram)
 	beacon  net.PacketConn
+	live    []net.PacketConn // beacon sockets still open (the current one and the retiring ones)
 	closers []net.PacketConn
 	closed  bool
 	wg      sync.WaitGroup
@@ -188,12 +189,12 @@ func (c *netConn) track(pc net.PacketConn, beacon bool) {
 	c.mu.Unlock()
 }
 
-func (c *netConn) deliver(from netip.AddrPort, unicast bool, data []byte) {
+func (c *netConn) deliver(from netip.AddrPort, unicast bool, local uint16, data []byte) {
 	c.mu.Lock()
 	h, closed := c.handler, c.closed
 	c.mu.Unlock()
 	if h != nil && !closed {
-		h(Datagram{From: from, Unicast: unicast, Data: data})
+		h(Datagram{From: from, Unicast: unicast, Data: data, LocalPort: local})
 	}
 }
 
@@ -213,7 +214,7 @@ func (c *netConn) read4(p *ipv4.PacketConn, pc net.PacketConn, unicast bool) {
 			continue
 		}
 		ap := ua.AddrPort()
-		c.deliver(netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), unicast, append([]byte(nil), buf[:n]...))
+		c.deliver(netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), unicast, localPort(pc), append([]byte(nil), buf[:n]...))
 	}
 }
 
@@ -232,7 +233,7 @@ func (c *netConn) read6(p *ipv6.PacketConn, pc net.PacketConn, unicast bool) {
 		if !ok {
 			continue
 		}
-		c.deliver(ua.AddrPort(), unicast, append([]byte(nil), buf[:n]...))
+		c.deliver(ua.AddrPort(), unicast, localPort(pc), append([]byte(nil), buf[:n]...))
 	}
 }
 
@@ -280,10 +281,16 @@ func (c *netConn) Rotate() error {
 	c.mu.Lock()
 	old := c.beacon
 	c.beacon = pc
+	c.live = append(c.live, pc)
 	c.closers = append(c.closers, pc)
 	c.mu.Unlock()
 	if old != nil {
-		time.AfterFunc(60*time.Second, func() { _ = old.Close() })
+		time.AfterFunc(60*time.Second, func() {
+			_ = old.Close()
+			c.mu.Lock()
+			c.live, c.closers = without(c.live, old), without(c.closers, old)
+			c.mu.Unlock()
+		})
 	}
 	return nil
 }
@@ -292,6 +299,13 @@ func (c *netConn) Rotate() error {
 func (c *netConn) Send(o Out) error {
 	c.mu.Lock()
 	pc, closed := c.beacon, c.closed
+	if o.ViaPort != 0 {
+		for _, l := range c.live {
+			if localPort(l) == o.ViaPort {
+				pc = l
+			}
+		}
+	}
 	c.mu.Unlock()
 	if closed || pc == nil {
 		return errors.New("lan: closed")
@@ -327,4 +341,21 @@ func (c *netConn) Close() error {
 	}
 	c.wg.Wait()
 	return nil
+}
+
+func localPort(pc net.PacketConn) uint16 {
+	if a, ok := pc.LocalAddr().(*net.UDPAddr); ok {
+		return uint16(a.Port)
+	}
+	return 0
+}
+
+func without(l []net.PacketConn, x net.PacketConn) []net.PacketConn {
+	out := l[:0]
+	for _, p := range l {
+		if p != x {
+			out = append(out, p)
+		}
+	}
+	return out
 }

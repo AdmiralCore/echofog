@@ -76,6 +76,8 @@ type Datagram struct {
 	From    netip.AddrPort
 	Unicast bool
 	Data    []byte
+	// LocalPort is the local port the datagram arrived on (0: unknown).
+	LocalPort uint16
 }
 
 // Conn is the sockets of one interface: the multicast listener and the beacon socket.
@@ -128,8 +130,9 @@ type Manager struct {
 	cfg ManagerConfig
 
 	mu    sync.Mutex
-	conns map[int]*openConn // by link
+	conns map[int]*openConn // by interface entry (Index)
 	state State
+	cbs   []State // state changes to report once m.mu is released
 }
 
 // NewManager returns a manager. Nothing is opened until the first Tick allows it.
@@ -152,25 +155,57 @@ func (m *Manager) setState(s State) {
 		return
 	}
 	m.state = s
+	m.cbs = append(m.cbs, s)
+}
+
+// flush reports the recorded state changes; it must be called without m.mu.
+func (m *Manager) flush() {
+	m.mu.Lock()
+	cbs := m.cbs
+	m.cbs = nil
+	m.mu.Unlock()
 	if m.cfg.OnState != nil {
-		m.cfg.OnState(s)
+		for _, s := range cbs {
+			m.cfg.OnState(s)
+		}
 	}
 }
 
 // Close closes every socket and wipes the engine.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	m.closeAllLocked()
+	cl := m.takeAllLocked()
 	m.mu.Unlock()
+	closeConns(cl)
 	m.cfg.Engine.Reset()
 }
 
-func (m *Manager) closeAllLocked() {
+// takeAllLocked removes every connection and returns it; the caller closes them after releasing m.mu, because
+// Close waits for the reader goroutines, which may be inside a callback that needs m.mu.
+func (m *Manager) takeAllLocked() []Conn {
+	var out []Conn
 	for k, c := range m.conns {
-		_ = c.conn.Close()
+		out = append(out, c.conn)
 		delete(m.conns, k)
 	}
+	return out
 }
+
+func closeConns(cl []Conn) {
+	for _, c := range cl {
+		_ = c.Close()
+	}
+}
+
+// hardOff reads the settings now: a flip to anonymous, strict or off takes effect on the next datagram, not
+// at the next tick (§8).
+func (m *Manager) hardOff() bool {
+	st := m.cfg.Settings()
+	return st.Anonymous || st.Strict || st.Mode == ModeOff
+}
+
+// Poke runs a tick now: the app calls it when a setting changed, so sockets close within the same second.
+func (m *Manager) Poke() { m.Tick() }
 
 // allowed applies the switch of §8 to one interface.
 func (m *Manager) allowed(st Settings, ifc IfaceInfo) bool {
@@ -239,10 +274,12 @@ func (m *Manager) Tick() {
 		want[ifc.Index] = ifc
 		order = append(order, ifc.Index)
 	}
-	// close what is no longer wanted
+	// close what is no longer wanted, or whose address changed (a renewed lease or a new link-local address
+	// would leave the tag, the bound socket and the on-link test on a dead address)
+	var stale []Conn
 	for idx, c := range m.conns {
-		if _, ok := want[idx]; !ok {
-			_ = c.conn.Close()
+		if w, ok := want[idx]; !ok || !sameIface(c.ifc, w) {
+			stale = append(stale, c.conn)
 			delete(m.conns, idx)
 		}
 	}
@@ -261,7 +298,11 @@ func (m *Manager) Tick() {
 			m.conns[idx] = c
 			conn.SetHandler(m.handler(c))
 		} else if c.epoch != epoch {
-			if err := c.conn.Rotate(); err == nil {
+			if err := c.conn.Rotate(); err != nil {
+				// a socket that cannot rotate would keep one port across epochs (§6.3): reopen it next tick
+				stale = append(stale, c.conn)
+				delete(m.conns, idx)
+			} else {
 				c.epoch = epoch
 			}
 		}
@@ -279,8 +320,13 @@ func (m *Manager) Tick() {
 		conns = append(conns, c)
 	}
 	m.mu.Unlock()
+	closeConns(stale)
+	m.flush()
 
 	for _, c := range conns {
+		if m.hardOff() {
+			break
+		}
 		for _, o := range m.cfg.Engine.Beacons(c.ifc.Iface) {
 			m.send(c, o)
 		}
@@ -292,10 +338,12 @@ func (m *Manager) Tick() {
 
 // shutdownLocked closes everything, wipes the engine and unlocks m.mu (it is called with the lock held and returns from Tick).
 func (m *Manager) shutdownLocked(s State) {
-	m.closeAllLocked()
+	cl := m.takeAllLocked()
 	m.setState(s)
 	m.mu.Unlock()
+	closeConns(cl)
 	m.cfg.Engine.Reset()
+	m.flush()
 }
 
 func reasonOf(st Settings) string {
@@ -306,7 +354,11 @@ func reasonOf(st Settings) string {
 }
 
 func (m *Manager) send(c *openConn, o Out) {
-	do := func() { _ = c.conn.Send(o) }
+	do := func() {
+		if !m.hardOff() {
+			_ = c.conn.Send(o)
+		}
+	}
 	if o.Delay <= 0 {
 		do()
 		return
@@ -322,8 +374,12 @@ func (m *Manager) emit(ev Event) {
 
 func (m *Manager) handler(c *openConn) func(Datagram) {
 	return func(d Datagram) {
+		if m.hardOff() {
+			return
+		}
 		res := m.cfg.Engine.Receive(c.ifc.Iface, d.From, d.Unicast, d.Data)
 		for _, o := range res.Out {
+			o.ViaPort = d.LocalPort
 			m.send(c, o)
 		}
 		for _, ev := range res.Events {
@@ -348,4 +404,16 @@ func ToPublic(e Event) (PublicEvent, bool) {
 		return PublicEvent{Name: "lan.nearby", Device: hex.EncodeToString(e.Device[:]), On: false}, true
 	}
 	return PublicEvent{}, false
+}
+
+func sameIface(a, b IfaceInfo) bool {
+	if a.Addr != b.Addr || a.Zone != b.Zone || len(a.Prefixes) != len(b.Prefixes) {
+		return false
+	}
+	for i := range a.Prefixes {
+		if a.Prefixes[i] != b.Prefixes[i] {
+			return false
+		}
+	}
+	return true
 }
