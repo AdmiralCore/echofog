@@ -79,13 +79,20 @@ type callWire struct {
 	KP string `json:"kp,omitempty"`
 	CH string `json:"ch,omitempty"`
 	TK string `json:"tk,omitempty"`
+	// WV and WK are the whisper of a voice room (MSG-VWHISPER-1, vwhisper.md §4): the version of whisper the
+	// member can receive and its per-call whisper key (base64url, 43 characters). Both optional; a client
+	// that does not know them ignores them.
+	WV int    `json:"wv,omitempty"`
+	WK string `json:"wk,omitempty"`
 }
 
 type gcall struct {
 	GroupCallInfo
-	owner     string           // the account that owns the call (the wire's O)
-	door      doorCall         // the door of the call, if it has one (groupdoor.go)
-	in        map[string]int64 // hex node ID -> when it last announced
+	owner     string                // the account that owns the call (the wire's O)
+	door      doorCall              // the door of the call, if it has one (groupdoor.go)
+	in        map[string]int64      // hex node ID -> when it last announced
+	whisper   map[string]whisperKey // hex node ID -> the whisper key it announced (whisper.go)
+	heardMod  bool                  // a moderator has announced the room's state since this node knew the call
 	aliveSent time.Time
 }
 
@@ -345,7 +352,8 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	}
 	out := g.snapshot()
 	a.gc.mu.Unlock()
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self})
+	wv, wk := a.whisperAnnounce(out.CallID)
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk})
 	return out, nil
 }
 
@@ -408,7 +416,8 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
 	}
 	a.gc.mu.Unlock()
-	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw}
+	wv, wk := a.whisperAnnounce(callID)
+	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk}
 	if dsl != "" { // a call with a door repeats its salt and version in every keep-alive (services.md 9.4.4)
 		wire.DV, wire.SL = 1, dsl
 	}
@@ -616,6 +625,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		}
 		g.LastSeen = now.Unix()
 		a.doorNoteAlive(g, &w, now)
+		a.noteWhisper(g, &w, fromHex, pm.GetTimestamp(), l.RightsIn(c, peer, w.R).Moderate)
 		isNew := g.in[fromHex] == 0
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
@@ -667,6 +677,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			}
 			in = switchesWire(map[string]bool{"throw": *w.X})
 		}
+		g.heardMod = true // a moderator has told the room's state (vwhisper.md §10)
 		if applied, _ := a.gc.applySwitches(key, in); len(applied) > 0 {
 			evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
 		}

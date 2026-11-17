@@ -452,3 +452,56 @@ func TestDialRecordsWorkingSuite(t *testing.T) {
 		t.Fatalf("memory = (%d, %v), want (tcp, true)", suite, ok)
 	}
 }
+
+// SURV-15: the time limit of a UDP attempt is counted from the measured round trip, not fixed.
+func TestHandshakeLimitFollowsTheRoundTrip(t *testing.T) {
+	cases := []struct {
+		rtt  time.Duration
+		want time.Duration
+	}{
+		{0, 4 * time.Second},                              // not measured: the specification's 4 s
+		{100 * time.Millisecond, 4 * time.Second},         // a fast path never gets less than the 4 s
+		{600 * time.Millisecond, 4800 * time.Millisecond}, // 8 round trips
+		{1500 * time.Millisecond, 12 * time.Second},
+		{10 * time.Second, 20 * time.Second}, // capped
+	}
+	for _, c := range cases {
+		if got := HandshakeLimit(objects.SuiteNoise3, c.rtt); got != c.want {
+			t.Errorf("HandshakeLimit(noise3, %v) = %v, want %v", c.rtt, got, c.want)
+		}
+	}
+	if got := HandshakeLimit(999, time.Second); got != 0 {
+		t.Errorf("an unknown suite has no limit of its own, got %v", got)
+	}
+}
+
+func TestDialStretchesItsLimitWhenTheDialerMeasuresTheRTT(t *testing.T) {
+	started := make(chan uint32, 1)
+	r := NewRegistry()
+	r.RegisterDialer(objects.SuiteNoise3, dialFunc(func(ctx context.Context, req DialRequest) (mux.Carrier, error) {
+		if req.OnRTT == nil {
+			t.Error("the dialer got no OnRTT hook")
+		} else {
+			req.OnRTT(1500 * time.Millisecond)
+		}
+		started <- objects.SuiteNoise3
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+	clock := newFakeClock()
+	res := runDial(context.Background(), DialRequest{}, []Attempt{dialAttempt(objects.SuiteNoise3)},
+		DialConfig{Registry: r, Clock: clock})
+	waitStarted(t, started)
+	clock.Advance(11*time.Second + 900*time.Millisecond) // 8 × 1.5 s = 12 s is the limit
+	// real time for the timer goroutine: a Dial that gave up would answer within this
+	select {
+	case got := <-res:
+		t.Fatalf("Dial gave up at 11.9 s although the measured round trip allows 12 s: %+v", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+	clock.Advance(100 * time.Millisecond)
+	got := waitDial(t, res)
+	if !errors.Is(got.e, context.DeadlineExceeded) {
+		t.Fatalf("Dial error = %v, want context.DeadlineExceeded", got.e)
+	}
+}

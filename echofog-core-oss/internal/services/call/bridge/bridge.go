@@ -28,7 +28,32 @@ const (
 	RoleScreen = "screen"
 	// RoleScreenAudio is the sound of the shared screen; it goes out with the screen stream.
 	RoleScreenAudio = "screenaudio"
+	// RoleWhisper is the whisper branch of the microphone (vwhisper.md §7.3). It is the last line of the
+	// offer, so every other line keeps its place, and its packets never reach the room.
+	RoleWhisper = "whisper"
 )
+
+// WhisperLines is how many lines the whisper adds at the end of the offer: the one the UI sends the
+// whisper branch on, and the playback track of an incoming whisper (slot "w0").
+const WhisperLines = 2
+
+// WhisperSupported: this build has the whisper line.
+const WhisperSupported = true
+
+// whisperFmtp is what the core asks the browser's Opus encoder for on the whisper line: 20 ms frames,
+// constant bitrate, about 24 kbit/s, no DTX and no in-band FEC, so that every packet is about 60 bytes and
+// none is longer than the 120 bytes of a whisper unit, and the rhythm of 20 ms holds in pauses (the
+// encoder sends a frame of silence). The receiver of RFC 7587 parameters is the encoder's peer.
+const whisperFmtp = "minptime=20;maxptime=20;cbr=1;maxaveragebitrate=24000;usedtx=0;useinbandfec=0;stereo=0;sprop-stereo=0"
+
+const whisperPT webrtc.PayloadType = 118
+
+func whisperCodec() webrtc.RTPCodecParameters {
+	return webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: audioClock, Channels: 1, SDPFmtpLine: whisperFmtp},
+		PayloadType:        whisperPT,
+	}
+}
 
 var localRoles = []string{RoleMic, RoleCamera, RoleScreen, RoleScreenAudio}
 
@@ -98,6 +123,8 @@ type LocalMediaBridge struct {
 	audio, video   []*slot
 	streamAudio    []*slot
 	preview        []*slot
+	whisper        *slot
+	whisperRecv    *webrtc.RTPTransceiver
 
 	onLocalRTP        RTPPacketHandlerCompat
 	onSlot            func(SlotEvent)
@@ -134,6 +161,10 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 	if err := mediaEngine.RegisterDefaultCodecs(); err != nil {
 		cancel()
 		return nil, fmt.Errorf("register default codecs: %w", err)
+	}
+	if err := mediaEngine.RegisterCodec(whisperCodec(), webrtc.RTPCodecTypeAudio); err != nil {
+		cancel()
+		return nil, fmt.Errorf("register whisper codec: %w", err)
 	}
 	// MID lets Pion route UI tracks attached later with replaceTrack, before their SSRC is known.
 	for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
@@ -232,6 +263,23 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		b.preview = append(b.preview, s)
 	}
 
+	// Last of all, so that no other line moves: the whisper (vwhisper.md §7.3). The line the UI sends
+	// the whisper branch on, with the Opus parameters of whisperFmtp, and the track an incoming whisper
+	// is played on, which the UI plays in the same audio graph as the voices of the room.
+	wt, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+	if err != nil {
+		return fail(err)
+	}
+	if err := wt.SetCodecPreferences([]webrtc.RTPCodecParameters{whisperCodec()}); err != nil {
+		return fail(err)
+	}
+	b.whisperRecv = wt
+	ws, err := b.addSlot("w0", "whisper", whisperCodec().RTPCodecCapability, audioClock)
+	if err != nil {
+		return fail(err)
+	}
+	b.whisper = ws
+
 	// The loopback to the UI never crosses a network, so a failed or disconnected state means the
 	// webview side went away or broke: from then on the user hears and sees nothing.
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
@@ -304,6 +352,9 @@ func (b *LocalMediaBridge) addSlot(id, kind string, capability webrtc.RTPCodecCa
 
 // roleOf maps an incoming UI track to its capture role through the transceiver order.
 func (b *LocalMediaBridge) roleOf(receiver *webrtc.RTPReceiver) string {
+	if b.whisperRecv != nil && b.whisperRecv.Receiver() == receiver {
+		return RoleWhisper
+	}
 	for i, t := range b.peerConnection.GetTransceivers() {
 		if i >= len(localRoles) {
 			break
@@ -659,4 +710,23 @@ func (b *LocalMediaBridge) Close() error {
 	}
 	b.log.Debug("Media bridge closed")
 	return nil
+}
+
+// WriteWhisper plays one Opus frame of an incoming whisper on the whisper track. seq is the unit's
+// sequence number: it gives the RTP numbering, which the slot's rewrite keeps continuous.
+func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error {
+	p := rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: uint8(whisperPT), SequenceNumber: uint16(seq), Timestamp: seq * 960, SSRC: 0x57485350},
+		Payload: append([]byte(nil), opus...),
+	}
+	b.mu.Lock()
+	s := b.whisper
+	if s == nil {
+		b.mu.Unlock()
+		return errors.New("the bridge has no whisper line")
+	}
+	s.rewrite(&p, b.now())
+	track := s.track
+	b.mu.Unlock()
+	return track.WriteRTP(&p)
 }

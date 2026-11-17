@@ -216,7 +216,9 @@ type RoomSnapshot struct {
 
 // CallManager orchestrates Voice Backbone Trees and On-Demand Multi-Stream Video Trees.
 type CallManager struct {
-	mu sync.RWMutex
+	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.
+	whispering atomic.Bool
+	mu         sync.RWMutex
 	// beforeLayers makes this node report the way nodes from before temporal layers do (tests)
 	beforeLayers bool
 	logger       *slog.Logger
@@ -271,7 +273,9 @@ type CallManager struct {
 	roomLoops atomic.Int64
 
 	// UI / Application Callbacks
-	OnActiveSpeaker      func(speaker types.PeerID, speaking bool, db float32)
+	OnActiveSpeaker func(speaker types.PeerID, speaking bool, db float32)
+	// OnWhisperRTP takes the RTP packets of the whisper bridge role (vwhisper.md §7.3); they never reach the room.
+	OnWhisperRTP         func(payload []byte)
 	OnStreamAnnounced    func(streamID string, broadcaster types.PeerID, mediaType string, bitrate int)
 	OnStreamInfo         func(info signaling.StreamAnnouncePayload)
 	OnStreamClosed       func(streamID string)

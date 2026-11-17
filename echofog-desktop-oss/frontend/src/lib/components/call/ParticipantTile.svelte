@@ -3,6 +3,9 @@
     import { callState, speakLevels } from '../../services/call.service.js';
     import { smoothLevel, ringOf, gateRing, RING_HOLD } from '../../motion.js';
     import { callBus } from '../../callevents.js';
+    import { callService } from '../../services/call.service.js';
+    import { whisperers, roomSwitches } from '../../stores/call.store.js';
+    import { HOLD_MS, pressMode, markerOf } from '../../whisper.js';
     import { tileHitMode } from '../../overlay.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { peerName, peerAvatar, colorFor } from '../../stores/peers.store.js';
@@ -61,7 +64,44 @@
         clearTimeout(hitTimer);
         hitTimer = setTimeout(() => { hit = false; }, 600);
     });
-    onDestroy(() => { offThrow(); clearTimeout(hitTimer); clearTimeout(holdTimer); });
+    onDestroy(() => { offThrow(); clearTimeout(hitTimer); clearTimeout(holdTimer); clearTimeout(pressTimer); if (started) callService.stopWhisper(); });
+
+    // whisper: hold the avatar to whisper to this person; the core silences the room's microphone meanwhile
+    // (vwhisper.md). A tap is not a whisper: the press must last HOLD_MS.
+    $: marker = markerOf(peer, $callState.whisperTo, $whisperers);
+    $: canPress = pressMode({ self: $callState.self, peer, canWhisper: true, muted: $callState.isMicMuted, deafened: $callState.isDeafened, switchOn: $roomSwitches.whisper }) === 'hold';
+    let pressing = false;
+    let started = false;
+    let swallowClick = false;
+    let pressTimer;
+    function pressStart(e) {
+        if (e.button !== 0 || !canPress) return;
+        pressing = true;
+        started = false;
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(async () => {
+            if (!pressing) return;
+            started = true;
+            const note = await callService.startWhisper(peer);
+            if (note) callService.notify(note);
+            if (!pressing) callService.stopWhisper(); // released while the core was starting it
+        }, HOLD_MS);
+    }
+    function pressEnd() {
+        pressing = false;
+        clearTimeout(pressTimer);
+        if (!started) return;
+        started = false;
+        swallowClick = true; // the release of a long press is not a click on the tile
+        setTimeout(() => { swallowClick = false; }, 300);
+        callService.stopWhisper();
+    }
+    function onClickCapture(e) {
+        if (!swallowClick) return;
+        swallowClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+    }
 
     function openMenu(e) {
         const r = e.currentTarget.getBoundingClientRect();
@@ -69,19 +109,27 @@
     }
 </script>
 
-<!-- svelte-ignore a11y-no-static-element-interactions -->
+<!-- svelte-ignore a11y-no-static-element-interactions a11y-click-events-have-key-events -->
 <div
     class="vframe speak-ring tile"
     class:speaking
     class:strip
     class:hit
     class:still={stillHit}
+    class:whisper-from={marker === 'from'}
+    class:whisper-to={marker === 'to'}
+    class:can-whisper={canPress}
     data-peer={peer}
     style="background:var(--tile);--ring-px:{ring.px}px;--ring-a:{ring.alpha}"
-    title={strip ? name : undefined}
+    title={strip ? name : canPress ? $t('call.whisper.hold', { name }) : undefined}
     bind:clientHeight={boxH}
     use:autohide
     on:contextmenu|preventDefault={openMenu}
+    on:pointerdown={pressStart}
+    on:pointerup={pressEnd}
+    on:pointerleave={pressEnd}
+    on:pointercancel={pressEnd}
+    on:click|capture={onClickCapture}
 >
     {#if camera && !strip}
         <VideoView stream={camera} fit="cover" mirror={isSelf} />
@@ -89,6 +137,13 @@
         {#if !strip}<TileBackdrop effect={$backdropOf(peer)} color={colorFor(peer)} {speaking} />{/if}
         <div class="absolute inset-0 flex items-center justify-center">
             <Avatar id={peer} {name} src={$peerAvatar(peer)} size={avatarSize} />
+        </div>
+    {/if}
+
+    {#if marker}
+        <div class="whisper-tag" class:still={stillHit} role="status">
+            <Icon name="volume" size={12} />
+            <span>{marker === 'from' ? $t('call.whisper.from') : $t('call.whisper.to')}</span>
         </div>
     {/if}
 
@@ -111,6 +166,7 @@
             class="vbtn ov absolute right-2 top-2"
             title={$t('call.more')}
             aria-label={$t('call.moreFor', { name })}
+            on:pointerdown|stopPropagation={() => {}}
             on:click|stopPropagation={openMenu}
         >
             <Icon name="more" size={16} />
@@ -135,6 +191,16 @@
     }
     /* reduced motion (the system's, or the user's own .still): no shake; a ring says where it landed */
     .tile.hit.still { animation: none; box-shadow: inset 0 0 0 3px var(--accent); }
+    /* a whisper: a label on the avatar and a quiet ring, still when motion is reduced; it never flashes */
+    .whisper-tag { position: absolute; left: 8px; top: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+        border-radius: var(--r-pill, 999px); font-size: var(--fs-xs); background: var(--accent); color: var(--accent-fg, #fff); }
+    .tile.whisper-from, .tile.whisper-to { box-shadow: inset 0 0 0 2px var(--accent); }
+    .tile.whisper-from:not(.still) { animation: whisper-breathe 2.4s ease-in-out infinite; }
+    @keyframes whisper-breathe { 0%, 100% { box-shadow: inset 0 0 0 2px var(--accent); } 50% { box-shadow: inset 0 0 0 4px var(--accent); } }
+    .tile.can-whisper { cursor: pointer; }
+    @media (prefers-reduced-motion: reduce) {
+        .tile.whisper-from { animation: none; }
+    }
     @media (prefers-reduced-motion: reduce) {
         .tile.hit { animation: none; box-shadow: inset 0 0 0 3px var(--accent); }
     }

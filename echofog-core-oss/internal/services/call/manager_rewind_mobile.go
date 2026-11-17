@@ -42,6 +42,8 @@ func (m *CallManager) SetRewindEnabled(streamID string, enabled bool) {}
 func (m *CallManager) ExportClip(streamID string, last time.Duration) (Clip, error) {
 	return Clip{}, ErrNoWindow
 }
+func (m *CallManager) SetClipGate(gate func() bool)                             {}
+func (m *CallManager) ClipDir() string                                          { return "" }
 func (m *CallManager) SetRewindBudget(n int)                                    {}
 func (m *CallManager) SetClipMaxBytes(n int)                                    {}
 func (m *CallManager) SetClipDir(dir string)                                    {}

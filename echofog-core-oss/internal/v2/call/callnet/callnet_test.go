@@ -165,7 +165,7 @@ func TestDeliverRoutesByTypeAndKnowsTheSender(t *testing.T) {
 	tr.Deliver(Inbound{Device: dev(4), Type: frame.DgramCallAudio, Payload: []byte("a"), Path: mux.PathDirect})
 	tr.Deliver(Inbound{Device: dev(5), Type: frame.DgramCallVideo, Payload: []byte("v"), Path: mux.PathRelay})
 	tr.Deliver(Inbound{Device: dev(6), Type: frame.DgramCallSignal, Payload: []byte("s"), Path: mux.PathRelay})
-	tr.Deliver(Inbound{Device: dev(7), Type: 0x14, Payload: []byte("?"), Path: mux.PathRelay})
+	tr.Deliver(Inbound{Device: dev(7), Type: 0x15, Payload: []byte("?"), Path: mux.PathRelay})
 	if len(got) != 3 || got[0] != "a@4" || got[1] != "v@5" || got[2] != "s@6" {
 		t.Fatalf("%v", got)
 	}

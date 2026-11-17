@@ -615,3 +615,42 @@ func TestRewind_ClipFilesAreCleanedOnLeaveAndAtStart(t *testing.T) {
 	assert.FileExists(t, fresh, "a clip that may still be being sent stays")
 	assert.FileExists(t, other, "only clip files are touched")
 }
+
+// MSG-REWIND-1b: the room's switch "clips" is a gate the app puts on the export. It is read at every export,
+// by the core, before anything of the buffer is touched.
+func TestRewind_TheClipGateRefusesInTheCoreAndIsReadEveryTime(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
+	v.send("s", 12*time.Second, 60)
+	open := true
+	v.cm.SetClipGate(func() bool { return open })
+	if _, err := v.cm.ExportClip("s", 10*time.Second); err != nil {
+		t.Fatalf("an open gate cuts the clip: %v", err)
+	}
+	open = false
+	_, err := v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden, "the room turned clips off: the core refuses")
+	_, err = v.cm.ExportClip("never-seen", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden, "the gate speaks before the buffer is looked at")
+	st := v.cm.RewindState("s")
+	assert.True(t, st.Enabled, "going back is not what the gate switches")
+	_, err = v.cm.RewindStream("s", 5*time.Second)
+	assert.NoError(t, err, "a viewer can still go back")
+	open = true
+	_, err = v.cm.ExportClip("s", 10*time.Second)
+	assert.NoError(t, err, "the gate is read again: turning clips on gives the export back")
+	v.cm.SetClipGate(nil)
+	open = false
+	_, err = v.cm.ExportClip("s", 10*time.Second)
+	assert.NoError(t, err, "no gate, no ban from it")
+}
+
+func TestRewind_TheGateAndTheStreamsBanAreBothNeeded(t *testing.T) {
+	v := newRwViewer(t)
+	v.cm.SetClipDir(t.TempDir())
+	v.send("s", 12*time.Second, 60)
+	v.cm.SetClipGate(func() bool { return true })
+	v.cm.SetClipsAllowed("s", false)
+	_, err := v.cm.ExportClip("s", 10*time.Second)
+	assert.ErrorIs(t, err, ErrClipsForbidden, "the stream's own ban still holds with an open gate")
+}

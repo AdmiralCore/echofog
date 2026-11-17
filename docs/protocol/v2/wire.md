@@ -860,7 +860,7 @@ the architect (see SPEC-FIX-1106b report), so the row is unchanged here.
 | reality2 pending hellos | 256, 8 KiB per source, 500 ms; beyond: to the cover |
 | reality2 cover forwarding sockets | 1024, idle > 30 s evicted only |
 | reality2-tcp pre-token handshakes | 256, first record ≤ 16 KiB within 10 s |
-| carrier dial timeout | QUIC 4 s, TCP 6 s, ws2 8 s |
+| carrier dial timeout | QUIC 4 s, TCP 6 s, ws2 8 s; noise3 stretches to 8 × the measured round trip (first authenticated answer), at most 20 s |
 | frame payload | per type; never > 1 MiB |
 | mux stream data per frame | ≤ 16384 |
 | mux windows | 256 KiB per stream, 4 MiB per connection |

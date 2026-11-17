@@ -38,6 +38,8 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `kp` | string | the knocker's device ID, 64 hex characters (`knock`) |
 | `ch` | string | the coordinator's challenge, 32 hex characters, or 96 per offer (issuer ‖ challenge), at most 4 offers (`knock`) |
 | `tk` | string | a door ticket, base64url without padding, at most 540 characters (`admit`) |
+| `wv` | number | the version of whisper the member can receive, `1` (`call`, `alive`; [vwhisper.md](vwhisper.md) §4, MSG-VWHISPER-1) |
+| `wk` | string | the member's per-call whisper key, base64url without padding, 43 characters (`call`, `alive`; present with `wv`; vwhisper.md §4) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
@@ -113,6 +115,10 @@ Registered types:
 | `scrawl` | `e`: `w` 1..3, `p` at most 24 points ([call-scrawls.md](call-scrawls.md)) | 512 | 5 per 1 s | member | `scrawl` | `callscrawl` |
 | `danmaku` | `e`: `text` 1..60 characters, `tone` ([call-danmaku.md](call-danmaku.md)) | 512 | 1 per 2 s | member | `danmaku` | `calldanmaku` |
 | `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
+| `clip` | `e`: `s` the stream's ID 1..64, `n` seconds 1..30 ([rewind.md](rewind.md)) | 1024 | 1 per 5 s | member | `clip` | `callclip` |
+
+The switch of `clip` is the one switch that guards more than a decoration: the viewer's node reads it at every
+export of a clip and refuses in the core ([rewind.md](rewind.md) §5).
 
 A later type adds a row here, a decoder, and its tests; it adds no other branch to the node.
 
@@ -172,7 +178,10 @@ that was never set is **on**.
 - A receiver MUST apply a setting only if the sender is a moderator of the room **now** and the call
   `c` is the call it knows. A setting from anyone else is dropped, so an ordinary member cannot
   turn a type off or on for the room.
-- A switch with a name that is not in the registry is ignored; a message sets at most 16 names.
+- A switch with a name that is not in the registry is ignored; a message sets at most 16 names. The name
+  **`whisper`** (vwhisper.md §10, MSG-VWHISPER-1) is such a switch: it turns whisper off for the room; whisper is a
+  datagram and not an event of the registry of §3, so it has no row there. Its screen event `callwhisper`
+  (`group`, `room`, `callId`, `from`, `phase` = `start` | `end`) is given by the target's own node only.
 - The names **`door` and `knock` are reserved**: they are never a switch, and a reader drops them from
   `s` and from an `rcfg`. "Manage only" for switches does **not** override "the door does not change"
   (services.md §9.4.1 rule 4): nothing a moderator sends changes the door of a call that is going on.

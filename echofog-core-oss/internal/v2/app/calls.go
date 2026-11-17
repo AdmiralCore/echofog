@@ -65,7 +65,8 @@ type Calls struct {
 	cm   *call.CallManager
 	now  func() time.Time
 
-	mu sync.Mutex // serialises Join and Leave
+	mu sync.Mutex  // serialises Join and Leave
+	wh *WhisperCtl // whisper of a voice room, nil when the host cannot do it (whisper.go)
 }
 
 // NewCalls builds the call manager over the host's call transport. The manager sends its signals
@@ -84,6 +85,9 @@ func NewCalls(cfg CallsConfig) (*Calls, error) {
 	return c, nil
 }
 
+// Whisper is the whisper of a voice room, nil when this node cannot do it (EnableWhisper).
+func (c *Calls) Whisper() *WhisperCtl { return c.wh }
+
 // Manager is the v1 call manager running over the v2 sessions.
 func (c *Calls) Manager() *call.CallManager { return c.cm }
 
@@ -96,6 +100,9 @@ func (c *Calls) SetLifecycle(ctx context.Context) { _ = c.cm.Start(ctx) }
 func (c *Calls) Stop() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.wh != nil {
+		c.wh.leave()
+	}
 	err := c.cm.Stop()
 	c.host.SetCallAdmit(nil)
 	return err
@@ -179,6 +186,9 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 		c.host.SetCallAdmit(nil)
 		return "", err
 	}
+	if c.wh != nil {
+		c.wh.enter(callID)
+	}
 	return offer, nil
 }
 
@@ -201,6 +211,9 @@ func (c *Calls) roster() []types.PeerID {
 func (c *Calls) Leave() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.wh != nil {
+		c.wh.leave()
+	}
 	err := c.cm.LeaveRoom()
 	c.host.SetCallAdmit(nil)
 	return err
