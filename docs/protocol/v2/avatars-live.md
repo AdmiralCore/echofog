@@ -4,7 +4,7 @@ Status: **application-layer format, version 1** (MSG-AVA-1). This document defin
 **pose set** of a member of a group: up to six small pictures ("poses") that other members' screens
 switch between while that member speaks (mouth closed, mouth open, ...). It is not a layer of the
 wire protocol: a pose is a record of the group's conversation log, signed and synced like the group's
-picture ([convlog `profile`](services.md) in the same log), and adds no proto field, frame or number.
+picture (the `profile` record of the same conversation log), and adds no proto field, frame or number.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY and OPTIONAL are to be interpreted
 as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
@@ -27,8 +27,9 @@ body = version (1 byte, MUST be 1) | slot (1 byte, 0..5) | image (0..43008 bytes
 - The body is not a protobuf message: it is these bytes, so that no `.proto` and no generated code
   change. `version` other than 1, a `slot` above 5, or a body shorter than two bytes is refused.
 - `image` empty takes the pose away (the slot is empty). A set is **the poses an author's slots
-  hold now**; slots need not be contiguous, but a set is *live* only when slots `0` and `1` are both
-  present (§5). Slot `0` alone is a still picture.
+  hold now**; slots need not be contiguous, but a set is *live* only when slot `0` and at least one other
+  slot are present (§5). Slot `0` alone is a still picture. A set without slot `0` is no set: the
+  ordinary avatar is shown.
 - The event is a normal signed event (author, lamport, seq, timestamp). The newest event of one
   `(author, slot)` wins, by the same order as the group's picture: Lamport clock, then author, then
   sequence number. An older event of the same slot is kept in the log and has no effect.
@@ -66,9 +67,9 @@ off (§7) behaves the same way.
 
 ## 4. What the viewer shows
 
-- **Static** (a list, a chat, a profile): slot `0` of the member's set where an ordinary avatar goes and
-  the viewer has no picture of their own for that member. A contact picture the viewer set for that
-  person wins, as it did before.
+- **Static** (a list, a chat, a profile): a reader MAY show slot `0` where an ordinary avatar goes and
+  the viewer has no picture of their own for that member (a contact picture the viewer set wins). The
+  first version draws the set **only in the call**; lists and chats keep the ordinary avatar.
 - **In a call**: the tile of a member (voice room, group call; the viewer's own tile too) shows the live
   set (§5) while it has no camera on it. A stream of a member with a set MAY show their avatar in a
   corner of the stream tile (the "PNGtuber" mode, §8); the stream itself is not changed.
@@ -81,18 +82,18 @@ The viewer has, for the member, the poses of slots `s_0 < s_1 < ... < s_k` that 
 (`k >= 1` for a live set; otherwise §4 last bullet).
 
 1. Not speaking (the call's detector says the member is silent): the pose of slot `0`.
-2. Speaking, with a voice level `L` that the detector reports (`SPEAKING_LEVEL <= L`): the speaking poses
-   are `s_1 ... s_k`; the band is `min(k - 1, floor((L - SPEAKING_LEVEL) / step) )` for a `step` that
-   spreads the bands over `[SPEAKING_LEVEL, 0.35]`; the pose is `s_(band + 1)`. With two poses the
-   speaking pose is always slot `1`.
+2. Speaking, with the voice level `L` in `(0, 1]` that the call reports for the speaking ring (the
+   measured level scaled so that 1 is a full voice, in steps of 5 %): the speaking poses are
+   `s_1 ... s_k`; the band is `min(k - 1, floor(L * k))`; the pose is `s_(band + 1)`. With two poses
+   the speaking pose is always slot `1`; with four, three speaking bands share `(0, 1]`.
 3. A pose is held at least **350 ms** before the next change (the same hold as the speaking ring,
    `RING_HOLD` 340 ms, rounded up), so the picture never changes more than **three times a second**,
    whatever the voice does. The first change after a still period is immediate.
 4. The change of one picture to the next is a cut or a fade of at most 120 ms and never a bounce or a
    zoom. With reduced motion (§7) it is a cut.
 
-The level and the detector are the ones of the call (`SPEAKING_LEVEL` and the smoothed level of the
-speaking ring). The set does not add a threshold, a second detector, or a second read of the audio.
+The level and the detector are the ones of the call (the speaking threshold and the level of the speaking
+ring). The set does not add a threshold, a second detector, or a second read of the audio.
 
 ## 6. Sound stays on the device
 
