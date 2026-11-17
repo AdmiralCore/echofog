@@ -83,7 +83,7 @@ func chromeVersion(path string) string {
 // runChrome starts headless Chrome on a fresh profile against the loopback ports and stops it when
 // stop() returns. The resolver rule maps only sampleHost; every other name fails, so a stray
 // background request cannot leave the machine.
-func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() bool, limit time.Duration) {
+func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() bool, limit time.Duration, page ...string) {
 	t.Helper()
 	dir := t.TempDir()
 	args := []string{
@@ -99,7 +99,11 @@ func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() b
 	} else {
 		args = append(args, "--disable-quic")
 	}
-	args = append(args, fmt.Sprintf("https://%s:%d/", sampleHost, port))
+	if len(page) > 0 {
+		args = append(args, page[0]) // another first page, e.g. one that opens a WebSocket
+	} else {
+		args = append(args, fmt.Sprintf("https://%s:%d/", sampleHost, port))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)

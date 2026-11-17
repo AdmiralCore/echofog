@@ -2,6 +2,7 @@ package chromehello_test
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -22,11 +23,12 @@ import (
 
 const testdata = "../chromefp/testdata"
 
-var tcpFile = regexp.MustCompile(`^chrome-(\d+(?:\.\d+)*)-tcp\.json$`)
+func newestTCP(t *testing.T) (*chromefp.Sample, string) { return newest(t, "tcp") }
 
-// newestTCP is the newest stored Chrome TCP snapshot: the reference of the product.
-func newestTCP(t *testing.T) (*chromefp.Sample, string) {
+// newest is the newest stored Chrome snapshot of a transport ("tcp" or "ws"): the reference of the product.
+func newest(t *testing.T, transport string) (*chromefp.Sample, string) {
 	t.Helper()
+	tcpFile := regexp.MustCompile(`^chrome-(\d+(?:\.\d+)*)-` + transport + `\.json$`)
 	ents, err := os.ReadDir(testdata)
 	if err != nil {
 		t.Fatal(err)
@@ -48,9 +50,9 @@ func newestTCP(t *testing.T) (*chromefp.Sample, string) {
 		}
 	}
 	if best == "" {
-		t.Fatal("no Chrome TCP snapshot in testdata")
+		t.Fatal("no Chrome " + transport + " snapshot in testdata")
 	}
-	b, err := os.ReadFile(filepath.Join(testdata, "chrome-"+best+"-tcp.json"))
+	b, err := os.ReadFile(filepath.Join(testdata, "chrome-"+best+"-"+transport+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,35 +175,73 @@ func TestSigAlgGreaseIsDrawnPerConnection(t *testing.T) {
 	}
 }
 
-// The trust_anchors body is the 186 bytes the snapshot records, shaped as a list of identifiers:
-// a 2-byte length, then entries of one length byte and that many bytes. The same bytes go out on
-// every connection (Chrome sends the same list from every connection of one version).
-func TestTrustAnchorsBody(t *testing.T) {
-	var first []byte
+// rawTrustAnchors reads the trust_anchors body (0xca34) out of a stored raw capture of Chrome.
+func rawTrustAnchors(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(testdata, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := 4 + 2 + 32
+	p += 1 + int(h[p])
+	p += 2 + int(binary.BigEndian.Uint16(h[p:]))
+	p += 1 + int(h[p])
+	end := p + 2 + int(binary.BigEndian.Uint16(h[p:]))
+	p += 2
+	for p+4 <= end {
+		n := int(binary.BigEndian.Uint16(h[p+2:]))
+		if binary.BigEndian.Uint16(h[p:]) == 0xca34 {
+			return h[p+4 : p+4+n]
+		}
+		p += 4 + n
+	}
+	t.Fatalf("%s has no trust_anchors extension", name)
+	return nil
+}
+
+// The trust_anchors body is Chrome's own, byte for byte: the list is the same on every connection
+// of one version, TCP and WebSocket alike, and a parser of the extension tells a made-up one at once
+// (SURV-6a' return, D-2). The captures are the raw hellos in testdata.
+func TestTrustAnchorsBodyIsChromes(t *testing.T) {
+	_, version := newestTCP(t)
+	want := rawTrustAnchors(t, "chrome-"+version+"-tcp.hello.hex")
+	if ws := rawTrustAnchors(t, "chrome-"+version+"-ws.hello.hex"); !slices.Equal(want, ws) {
+		t.Fatal("the stored TCP and WebSocket captures carry different trust_anchors bodies")
+	}
+	if len(want) != 186 {
+		t.Fatalf("the capture's trust_anchors body is %d bytes", len(want))
+	}
 	for i := 0; i < 5; i++ {
-		var body []byte
-		for _, e := range chromehello.TCPSpec().Extensions {
-			if g, ok := e.(*utls.GenericExtension); ok && g.Id == 0xca34 {
-				body = g.Data
+		for name, spec := range map[string]utls.ClientHelloSpec{"tcp": chromehello.TCPSpec(), "ws": chromehello.WSSpec()} {
+			var body []byte
+			for _, e := range spec.Extensions {
+				if g, ok := e.(*utls.GenericExtension); ok && g.Id == 0xca34 {
+					body = g.Data
+				}
+			}
+			if !slices.Equal(body, want) {
+				t.Fatalf("%s: trust_anchors body %x, Chrome sends %x", name, body, want)
 			}
 		}
-		if len(body) != 186 {
-			t.Fatalf("trust_anchors body is %d bytes, the snapshot has 186", len(body))
+	}
+}
+
+// The WebSocket socket of Chrome 157 has no ALPS at all: ALPN is http/1.1 and 0x44cd is absent
+// (SURV-6a' return, D-1). The hello equals the newest ws snapshot, JA4 included.
+func TestWSHelloEqualsNewestWSSnapshot(t *testing.T) {
+	want, version := newest(t, "ws")
+	for i := 0; i < 25; i++ {
+		got, order := helloOf(t, chromehello.WSSpec())
+		got.Transport = "ws"
+		for _, d := range chromefp.Compare(want, got) {
+			t.Fatalf("connection %d differs from Chrome %s (WebSocket): %s", i, version, d)
 		}
-		if int(binary.BigEndian.Uint16(body)) != len(body)-2 {
-			t.Fatalf("trust_anchors list length %d does not fit the body", binary.BigEndian.Uint16(body))
-		}
-		for p := 2; p < len(body); {
-			n := int(body[p])
-			if n == 0 || p+1+n > len(body) {
-				t.Fatalf("a trust anchor entry at %d is malformed", p)
-			}
-			p += 1 + n
-		}
-		if first == nil {
-			first = slices.Clone(body)
-		} else if !slices.Equal(first, body) {
-			t.Fatal("the trust_anchors body changes between builds")
+		if slices.Contains(order, 0x44cd) || slices.Contains(order, 0x4469) {
+			t.Fatalf("the WebSocket hello carries ALPS: %v", order)
 		}
 	}
 }

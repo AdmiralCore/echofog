@@ -1,13 +1,16 @@
 package reality2
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,8 +56,44 @@ func TestDialerHelloIsTheNewestSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		got.Source = "ours"
+		if ours, theirs := extBody(t, body, 0xca34), extBody(t, rawTCPHello(t, newest), 0xca34); !bytes.Equal(ours, theirs) {
+			t.Errorf("trust_anchors body %x, Chrome sends %x", ours, theirs)
+		}
 		for _, d := range chromefp.Compare(&want, got) {
 			t.Errorf("the dialer's hello differs from %s: %s", filepath.Base(newest), d)
 		}
 	}
+}
+
+// rawTCPHello reads the raw capture stored next to a snapshot (chrome-<version>-tcp.hello.hex).
+func rawTCPHello(t *testing.T, snapshot string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(strings.TrimSuffix(snapshot, ".json") + ".hello.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// extBody is the body of extension typ in a ClientHello handshake message, nil when absent.
+func extBody(t *testing.T, h []byte, typ uint16) []byte {
+	t.Helper()
+	p := 4 + 2 + 32
+	p += 1 + int(h[p])
+	p += 2 + int(binary.BigEndian.Uint16(h[p:]))
+	p += 1 + int(h[p])
+	end := p + 2 + int(binary.BigEndian.Uint16(h[p:]))
+	p += 2
+	for p+4 <= end {
+		n := int(binary.BigEndian.Uint16(h[p+2:]))
+		if binary.BigEndian.Uint16(h[p:]) == typ {
+			return h[p+4 : p+4+n]
+		}
+		p += 4 + n
+	}
+	return nil
 }

@@ -2,11 +2,5 @@
   "chrome": "157.0.8103.51",
   "tcp": [],
   "quic": [],
-  "ws2": [
-    {
-      "divergence": "alpn: chrome h2,http/1.1, ours http/1.1",
-      "reason": "Permanent: the carrier upgrades to a WebSocket over HTTP/1.1, and the WebSocket client cannot use the RFC 8441 extended CONNECT over h2, so offering h2 would let the CDN select a protocol the upgrade cannot use. The reference Chrome also offers http/1.1, so our list is a subset of the reference rather than an unknown protocol. ALPS is narrowed to the same list, so the two extensions of one hello agree. The User-Agent now follows the hello version (Chrome 133), and the ALPS/ALPN contradiction is gone: both were SURV-3 findings.",
-      "task": "permanent"
-    }
-  ]
+  "ws2": []
 }

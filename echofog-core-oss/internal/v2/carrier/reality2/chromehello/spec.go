@@ -128,3 +128,6 @@ func TCPSpec() utls.ClientHelloSpec {
 		}),
 	}
 }
+
+// WSSpec is the hello of the socket a browser opens for a WebSocket (stub).
+func WSSpec() utls.ClientHelloSpec { return TCPSpec() }
