@@ -1,7 +1,13 @@
 # Stage: speakers and listeners in a voice room (stage)
 
-Status: **draft 2, specification before code** (MSG-STAGE-1, part 1; draft 2 answers `reports/MSG-STAGE-1-spec-accept.md`,
-S-1 to S-9). Part 2 (watching together) and part 3 (4K60 for viewers) are separate documents and are not in this one.
+Status: **draft 3, specification before code** (MSG-STAGE-1, part 1; draft 2 answered `reports/MSG-STAGE-1-spec-accept.md` S-1 to S-9,
+draft 3 answers N-1 to N-5 and the TEO's decision of order 748).
+
+**Precondition: CALL-SIGN-1** (`7aacd3bc`). The judge of §6.2 rests on who signed a unit. Today a receiver takes the list of signers
+(`p.Signers`) from the media key that the **coordinator** sends and checks it against nothing of its own; a modified coordinator can name its own key for a
+speaker. CALL-SIGN-1 closes that: the receiver builds its **own map** (account/peer → signing key `sk`) from the members' own `call`/`alive`
+announcements, and accepts the coordinator's `p.Signers` **only where it matches that map**; a mismatch means the unit is **dropped**. This document assumes it
+(§6.3): **there is no STAGE code before CALL-SIGN-1 is merged**, and the coordinator's honesty is **not** a premise of the stage. Part 2 (watching together) and part 3 (4K60 for viewers) are separate documents and are not in this one.
 This document is **application layer**: it adds no frame, no proto field and no wire number; it rides in the call
 announcement of [call-events.md](call-events.md) and in the media dispatcher of the call service.
 
@@ -94,7 +100,7 @@ The receiver applies a `stage` only if **all** hold:
 2. **the epoch is in range** (§4.1, the guard against a frozen epoch): see §4.1 for the rule by issuer;
 3. every peer of `e.sp` is a member announced in the call **with a signing key** (§6.3), and `sp` has no duplicates and no peer of an account that is
    a host (hosts are speakers by §2) and does not name the starter's peers out;
-4. a mode switch to `m` = 1 passes §6.3 (every member can obey it) and the room's switch `stage` is on; a mode switch to `m` = 0 is
+4. a mode switch to `m` = 1 needs the room's switch `stage` on (a member that cannot obey it is left out, §6.3, and does not block it); a mode switch to `m` = 0 is
    always allowed to a host (§10).
 
 Otherwise it is dropped whole. When it applies, the receiver replaces its roster by it, clears the hands of the peers of `sp`, and gives its
@@ -135,12 +141,19 @@ enters (§11, open question 3); the receivers **never** fall back to `open` by t
 
 ### 4.3 Late entry, restart, and the roster hash
 
-A node that enters the call, or restarts in it, has `n` = 0. It must not hear a listener in the meantime, so the rule is **fail closed**: a node that knows
-the call is in `stage` (a host's `call`/`alive` with `sm` = 1, accepted **only from a host** by the receiver's own copy of the log, S-9a) **drops the voice of
-everyone but the hosts' peers** until it holds a roster, with **no time limit** that opens it; if no roster comes the node stays closed and the screen says "waiting for the stage".
-A node that does not yet know that the call is in `stage` (it has not heard a host) plays what it hears; that gap is at most one `alive` (45 s) and is the same
-gap call-events.md §5.1 accepts for a room switch, with one difference that matters: the dispatcher also drops **every unsigned unit** in a call it
-knows to be signed (§6.3), so the gap exists only for a node that has no signers list either, and a node that has the signers list reads `sm` from the same announcements.
+A node that enters the call, or restarts in it, has `n` = 0. **The signature does not help here:** it tells a member of the call from a stranger, **not a listener from a speaker**,
+so the signed voice of a listener passes the signature check of any node, and a node that has not yet heard the roster would play it. (Draft 2 said the gap existed only for a node
+without a signers list; that was wrong.) The rule is therefore a short **hold**, then **fail closed where the node knows**:
+
+- **A node that has not received any announcement of a host** (a `stage`, or a `call`/`alive` of a host with `sm`) **while a host is in the call** (a member that the node's own copy of the log
+  names a host, announced in the call) **holds the voice of every non-host peer until the first `stage` or `sm` arrives, at most 3 s**; after 3 s it plays by what it holds
+  (the next item). The hold is a delay of the first words of a speaker in the first 3 s of a late entry, never a loss of what is said after it, and it is paid once per entry.
+- **A node that knows the call is in `stage`** (an `sm` = 1 from a host, accepted **only from a sender that is a host** by the receiver's own copy of the log, S-9a) **drops the voice of
+  everyone but the hosts' peers until it holds a roster**, with **no time limit**; if no roster comes the node stays closed and the screen says "waiting for the stage".
+- **The honest boundary.** If every announcement of the host is lost (the on-sight `stage`, the `alive` with `sm`), the node plays as `open` after the 3 s hold, until the host's next
+  `alive` carries `sm` (at most one `alive` period, 45 s) or the repair of item 2 below reaches it. In that window a listener who speaks **at the moment** a node enters can be heard
+  by that node, and only by that node. The red test for it (R19) is exactly this: a listener speaks at the moment of entry, and the late node must not play it within the first 3 s, and
+  must not play it after the first `stage`.
 
 Two announcements bring the roster, both **from a host**:
 
@@ -161,7 +174,7 @@ to every member (at 0, 500 ms and 2 s; the receiver applies the first and drops 
 
 | Decision | Who | How the receiver checks |
 |---|---|---|
-| switch the mode on | a host | the `stage` has `m` = 1, the sender is a host now, §6.3 holds, the room switch is on |
+| switch the mode on | a host | the `stage` has `m` = 1, the sender is a host now, the room switch is on |
 | switch the mode off | a host, or a moderator by the room switch (§10) | the sender is a host now; or the room switch is off |
 | name a speaker | the issuer (§4.1) | the `stage` names it and passes §3.5 |
 | take the word | the issuer, or the speaker itself | the speaker's own `take` is applied by its node first |
@@ -211,14 +224,21 @@ The judge of §6.2 works only if a receiver can tell **who sealed** a unit. The 
 answer: in the **signed mode** the coordinator names the signers with the media key, and every unit under it ends with its sender's signature, checked against the
 broadcaster's key (`media.VerifyUnitPayload`). **In `stage` the call is signed, and it stays signed whatever a member does:**
 
-- **A host's node** MUST refuse to send a `stage` with `m` = 1 unless it knows that **every member** of the call announced `sv` (§10) **and** a signing key and a key exchange key,
-  and the call is in the signed mode. The screen says why in words (the words belong to the screen).
-- **The coordinator in `stage` MUST NOT fall back to an unsigned key.** Where `signersLocked` today returns nothing because **one** member has no signing key, and
-  `rekeyTickLocked` then hands out a key without signatures to everybody, a coordinator of a call in `stage` instead names the signers **it has**, and keeps the call signed. A member that is
-  **without** a signing key or a key exchange key (an older node, or a modified one that sends none) is **kept out of the new key**: it gets no new key, it is a **listener** without a voice (its units
-  are unsigned and are dropped, §6.2), and it stays in the call only as far as the group's rights allow (a host can remove it, services.md §9). **It cannot end the stage, and it cannot be heard.**
-- **The receiver in `stage` drops every unit that is not signed by its broadcaster's named key** (§6.2).
-- A member that joins a call in `stage` without `sv`/`sk`/`kx` therefore **cannot hear the speakers either** (it has no new key); that is the price of fail closed (§11, open question 8: refuse the entry instead?).
+- **A host's node sends `stage` with `m` = 1 whenever it wants, and no member's missing `sv`, `sk` or `kx` blocks it** (N-3: one old or modified member cannot hold the start
+  hostage, and a member who enters after the start is treated the same way as one who was already in). A member **without** `sv`, a signing key or a key exchange key is **left out of the
+  stage**: it gets **no new key**, no voice (its units are unsigned and are dropped, §6.2; it is not named in the roster), and **it cannot end the stage or keep it from starting**.
+  The host's screen names them: **"without the stage: X, Y"** (their names), with a **"remove" button** (the removal of a member of services.md §9). There is no timeout: they stay as they are
+  until they get what they need (an update) or a host removes them. A speaker MUST have a signing key (§3.5 item 3).
+- **The coordinator in `stage` MUST NOT fall back to an unsigned key.** Where `signersLocked` today returns nothing because **one** member has no signing key, and `rekeyTickLocked` then hands
+  out a key without signatures to everybody, a coordinator of a call in `stage` instead names the signers **it has**, and keeps the call signed. The call stays signed whatever a member does.
+- **Attribution does not depend on the coordinator (N-1, CALL-SIGN-1).** The receiver checks a unit against the signer key **of its own map** (account/peer → `sk`, built from the members' own
+  announcements); it uses the coordinator's `p.Signers` only for a broadcaster whose entry **matches** its own map, and **drops** a unit whose entry does not match. A coordinator that names its own key for a speaker
+  therefore gets nothing accepted (R44).
+- **The receiver in `stage` drops every unit that is not signed by its broadcaster's key by the map above** (§6.2). **The test is by the key that opened the unit, not by whether a signer list exists
+  (N-4):** the receiver tries the current, the previous and the room key (`openKeysLocked`); a unit that opened under the **room key**, or under any key for which `used.signers` is empty,
+  carries **no signature** and is dropped in `stage`, **even when a signers list exists for the newer key**. The room key is known to every invited member, so a listener can seal under it with `Broadcaster` = a speaker; that unit
+  must be dropped (R43).
+- A member that is left out (above) cannot hear the speakers either: it has no new key. That is the price of fail closed, and the host sees it on the screen (§11, open question 8: refuse the entry instead?).
 
 The **media key is not withheld from listeners** in this version: a listener must **decrypt** the speakers, and the call's media key is one symmetric key for sealing and for opening, so a
 listener who can hear can also seal; what stops it being heard is the signature and the judge, not secrecy of a key. Withholding the key would need **a sender key per speaker**
@@ -290,19 +310,19 @@ from a sender that is a host by its own copy of the log** (a `sm` from anyone el
 5. **Whisper in `stage`:** this document **decides** that a listener's whisper is refused by the target (§6.2 item 2) and a speaker may whisper. The owner decides only whether that should be **relaxed** (for example, a whisper to a host).
 6. **Co-hosts:** only the starter and the moderators of the group are hosts. A host named by the starter for one call only needs a signed grant (more state, a longer security review).
 7. **Who sees hands:** hosts only, **on the wire too** (§3.1). Should listeners see how many hands are raised?
-8. **In `stage`, a member without a signing key, a key exchange key or `sv`** (an older node, or a modified client that sends none): this document **keeps it out of the new key and silent** (§6.3). Alternatives:
-   refuse it entry to a call in `stage`, or end the stage (rejected here: it is the bypass S-1).
+8. **In `stage`, a member without a signing key, a key exchange key or `sv`** (an older node, or a modified client that sends none): this document **keeps it out of the new key and silent, at the start of the stage and after it alike**, and the host's screen names it with a "remove" button, no timeout (§6.3, the TEO's decision of order 748). Alternatives:
+   refuse it entry to a call in `stage` (a host can do it by removal), or end the stage (rejected: it is the bypass S-1).
 9. **May a moderator override the starter's roster?** This document: a moderator moves the epoch by at most 16 and never lowers the starter's roster of the same epoch; the starter always steps over (§4.1).
 
 ## 12. Overlaps with other tasks
 
 Files the implementation will touch that others are changing (AVA-1 `1957dfd7`, BOOTH-1 later, REWIND, VWHISPER): `internal/v2/app/groupcall.go` (the `fogcall2` switch and `alive`),
-`internal/services/call/manager_media.go` (`PublishAudio`, one gate beside `whispering`), `internal/services/call/mediakey.go` (`signersLocked`/`rekeyTickLocked`: the stage keeps the call signed, §6.3),
+`internal/services/call/manager_media.go` (`PublishAudio`, one gate beside `whispering`), `internal/services/call/mediakey.go` (`signersLocked`/`rekeyTickLocked`: the stage keeps the call signed, §6.3; CALL-SIGN-1 owns the receiver's own signer map, which STAGE only uses),
 `internal/services/call/media/dispatcher.go` and the relay (`authenticateUnit`, the check before `reasm.add`), `manager_streams.go` (a listener's stream start), `lib/callevents.js`,
 `lib/stores/call.store.js`, `CallStage.svelte`, `i18n/ns/call.js`, and `vwhisper.md` §8 step 2 (add-only). Part 1 keeps to one new package for the stage state (`call/stage`), one gate in the call
 manager, one row each in `groupcall.go` and `callevents.js`, and takes CallStage.svelte last, after AVA-1 and BOOTH-1 are merged.
 
 ## 13. The tests this document needs
 
-R1–R42 are listed in `reports/MSG-STAGE-1-spec.md` (a plan, red first, one per row of its threat table and one per finding of the second review). Every one of them needs its own injected clock and forged nodes, as in
+R1–R46 are listed in `reports/MSG-STAGE-1-spec.md` (a plan, red first, one per row of its threat table and one per finding of the second review). Every one of them needs its own injected clock and forged nodes, as in
 VWHISPER-1. The vectors (the bytes of a roster and of its hash) go to `vectors/stage.json` with the implementation.
