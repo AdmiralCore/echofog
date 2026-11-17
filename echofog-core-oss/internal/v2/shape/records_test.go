@@ -113,7 +113,7 @@ func TestPlanSizesFollowTheTable(t *testing.T) {
 		var got []float64
 		for seed := uint64(0); seed < 400; seed++ {
 			s := shaperFor(t, client, seed)
-			for _, n := range []int{40, 900, 2500} { // small, medium and larger writes
+			for _, n := range []int{9000} { // a write with data enough for every draw
 				for _, pc := range s.Plan(n) {
 					got = append(got, float64(tcpWire(pc.Data+pc.Pad)))
 				}
@@ -124,6 +124,18 @@ func TestPlanSizesFollowTheTable(t *testing.T) {
 		}
 		if d := ksOf(got, ref); d > 0.12 {
 			t.Fatalf("client=%v: the records are %.3f away from the browser table, want at most 0.12", client, d)
+		}
+	}
+}
+
+// A small write is topped up a little, never to the long records of the table: those follow the data.
+func TestPlanDoesNotPadToTheLongRecords(t *testing.T) {
+	for seed := uint64(0); seed < 300; seed++ {
+		s := shaperFor(t, false, seed)
+		for _, pc := range s.Plan(60) {
+			if pc.Pad > maxRecordPad {
+				t.Fatalf("a padding of %d bytes", pc.Pad)
+			}
 		}
 	}
 }
@@ -173,13 +185,16 @@ func TestPlanCountsTheFramingOfWS2(t *testing.T) {
 	n := 0
 	for i := 0; i < 200; i++ {
 		for _, pc := range s.Plan(5) {
+			if ws(pc.Data+pc.Pad) < 60 { // under the framing's own floor (46 bytes on the client) a draw cannot be met
+				continue
+			}
 			n++
 			if tab[ws(pc.Data+pc.Pad)] {
 				hit++
 			}
 		}
 	}
-	if n == 0 || float64(hit)/float64(n) < 0.7 {
+	if n == 0 || float64(hit)/float64(n) < 0.85 {
 		t.Fatalf("%d of %d records have a length from the table", hit, n)
 	}
 }

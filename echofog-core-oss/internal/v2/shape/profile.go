@@ -113,6 +113,7 @@ var (
 		PadBudget: &Range{4096, 16384},
 		Keepalive: Range{defaultKeepaliveMin, defaultKeepaliveMax},
 		IdlePad:   &Range{500, 4000},
+		Records:   &browserRecords,
 	}
 )
 

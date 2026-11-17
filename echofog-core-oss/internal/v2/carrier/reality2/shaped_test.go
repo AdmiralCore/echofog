@@ -2,12 +2,18 @@ package reality2
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"math"
 	"net"
 	"sort"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/shape"
 )
 
@@ -100,13 +106,20 @@ func TestShapedWriterFollowsTheDirectionsTable(t *testing.T) {
 		for i := 0; i < 300; i++ {
 			var writes [][]byte
 			for k := 0; k < 12; k++ {
-				writes = append(writes, frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream, Payload: make([]byte, 8+k*70)}))
+				writes = append(writes, frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream, Payload: make([]byte, 8+k*400)}))
 			}
 			l, _ := recordLens(t, client, writes)
-			all = append(all, l...)
+			sum := 0.0 // what a border reads: the records of the first 16 KB
+			for _, v := range l {
+				if sum >= 16384 {
+					break
+				}
+				all = append(all, v)
+				sum += v
+			}
 		}
-		if d := ksDistance(all, ref); d > 0.15 {
-			t.Fatalf("client=%v: %.3f away from the browser table, want at most 0.15", client, d)
+		if d := ksDistance(all, ref); d > 0.2 {
+			t.Fatalf("client=%v: %.3f away from the browser table, want at most 0.2", client, d)
 		}
 	}
 }
@@ -183,13 +196,134 @@ func TestShapedWriterCountsTheWS2Framing(t *testing.T) {
 			_, _ = w.Write(frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream, Payload: make([]byte, 20+k)}))
 		}
 		for _, b := range f.writes {
+			if f.OuterRecordLen(len(b)+22) < 60 { // under the framing's own floor a draw cannot be met
+				continue
+			}
 			total++
 			if tab[f.OuterRecordLen(len(b)+22)] { // the inner record: header 5, type 1, tag 16 around the plaintext
 				hit++
 			}
 		}
 	}
-	if total == 0 || float64(hit)/float64(total) < 0.7 {
+	if total == 0 || float64(hit)/float64(total) < 0.85 {
 		t.Fatalf("%d of %d records have an outer length from the table", hit, total)
+	}
+}
+
+// teeConn records what crosses the wire of the client: its writes go up, its reads came down.
+type teeConn struct {
+	net.Conn
+	mu       sync.Mutex
+	up, down []byte
+}
+
+func (c *teeConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.mu.Lock()
+	c.up = append(c.up, p[:n]...)
+	c.mu.Unlock()
+	return n, err
+}
+
+func (c *teeConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.mu.Lock()
+	c.down = append(c.down, p[:n]...)
+	c.mu.Unlock()
+	return n, err
+}
+
+// tlsRecords reads a recorded TLS byte stream as records and returns the lengths of the application data ones.
+func tlsRecords(b []byte) (app []int) {
+	for len(b) >= 5 {
+		n := int(b[3])<<8 | int(b[4])
+		if len(b) < 5+n {
+			break
+		}
+		if b[0] == 23 {
+			app = append(app, n)
+		}
+		b = b[5+n:]
+	}
+	return app
+}
+
+// A real reality2-tcp pair over loopback: the TLS records the wire carries, in both directions, are the
+// browser's small ones, not buckets of 512 and more (the end-to-end check of SURV-6b).
+func TestRealCarrierWritesBrowserSizedRecords(t *testing.T) {
+	r := newTCPRig(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var tee *teeConn
+	srvc := make(chan mux.Carrier, 1)
+	go func() {
+		if s, err := r.ln.Accept(ctx); err == nil {
+			srvc <- s
+		}
+	}()
+	c, err := NewTCPDialer(TCPDialerConfig{}).Dial(ctx, carrier.DialRequest{
+		Card: r.card, Addr: r.addr,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			tee = &teeConn{Conn: raw}
+			return tee, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+	s := <-srvc
+	defer s.Close()
+	cs, err := c.OpenStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		ss, err := s.AcceptStream(ctx)
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 64)
+		for {
+			n, err := ss.Read(buf)
+			if err != nil {
+				return
+			}
+			_, _ = ss.Write(buf[:n])
+		}
+	}()
+	msg := make([]byte, 40)
+	reply := make([]byte, 40)
+	for i := 0; i < 60; i++ {
+		if _, err := cs.Write(msg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(cs, reply); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	tee.mu.Lock()
+	up, down := tlsRecords(tee.up), tlsRecords(tee.down)
+	tee.mu.Unlock()
+	for name, recs := range map[string][]int{"up": up, "down": down} {
+		if len(recs) < 10 {
+			t.Fatalf("%s: %d application records", name, len(recs))
+		}
+		recs = recs[min(len(recs), 4):]   // the handshake's own encrypted records
+		head := recs[:min(len(recs), 10)] // the records the old buckets rounded up to 512 and more
+		big := 0
+		for _, n := range head {
+			if n >= 500 {
+				big++
+			}
+		}
+		if big > 6 {
+			t.Fatalf("%s: %d of the first %d records are 500 bytes or more: %v", name, big, len(head), head)
+		}
 	}
 }

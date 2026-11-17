@@ -40,7 +40,42 @@ func wrapPad(c net.Conn, sealed bool, prof *shape.Profile) io.ReadWriteCloser {
 // wrapPadFor is wrapPad for the direction of one side of a carrier: the client's writes go up, the server's go down.
 // A built-in TCP profile shapes the record sizes of the first RecordWindow bytes like a browser (wire.md §9).
 func wrapPadFor(c net.Conn, sealed bool, prof *shape.Profile, client bool) io.ReadWriteCloser {
+	if !sealed && prof != nil && prof.Records != nil {
+		wire := recordLen
+		// ws2: the TLS runs inside WebSocket messages, and the border sees the outer record of each message
+		if o, ok := outerFraming(c); ok {
+			wire = func(plain int) int { return o.OuterRecordLen(plain + tlsInnerOverhead) }
+		}
+		if sh := shape.NewRecordShaper(prof, client, wire, nil); sh != nil {
+			return &padConn{Conn: c, sender: shape.NewSender(prof, nil, false), shaper: sh}
+		}
+	}
 	return wrapPad(c, sealed, prof)
+}
+
+// tlsInnerOverhead is what a TLS 1.3 record adds to its plaintext: the 5-byte header, the content type and the tag.
+const tlsInnerOverhead = 5 + 1 + 16
+
+// recordLen is the length a border sees for a TLS 1.3 record of plain bytes of plaintext (header not counted).
+func recordLen(plain int) int { return plain + 1 + 16 }
+
+// framer is a message connection under the TLS of a carrier (ws2) that can tell the length of the record its
+// messages end up in.
+type framer interface{ OuterRecordLen(payload int) int }
+
+// outerFraming finds the framer under a TLS side, if there is one.
+func outerFraming(c net.Conn) (framer, bool) {
+	if f, ok := c.(framer); ok {
+		return f, true
+	}
+	if u, ok := c.(interface{ NetConn() net.Conn }); ok {
+		if n := u.NetConn(); n != nil {
+			if f, ok := n.(framer); ok {
+				return f, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // padConn adds PADDING frames (wire.md §6.4) to what the mux writes, so that TLS records follow
@@ -56,11 +91,18 @@ func wrapPadFor(c net.Conn, sealed bool, prof *shape.Profile, client bool) io.Re
 type padConn struct {
 	net.Conn
 	sender *shape.Sender
+	shaper *shape.RecordShaper // browser record sizes (default-tls), when set it takes the place of the sender
 }
 
 // Write pads p when it fits one record and the budget allows; larger writes pass through (the TLS
 // layer splits them) and only spend the budget.
 func (p *padConn) Write(b []byte) (int, error) {
+	if p.shaper != nil {
+		if pieces := p.shaper.Plan(len(b)); pieces != nil {
+			return p.writePieces(b, pieces)
+		}
+		return p.Conn.Write(b)
+	}
 	pad := p.sender.PadFor(len(b))
 	if pad > maxRecordPlaintext-len(b) {
 		pad = maxRecordPlaintext - len(b)
@@ -77,6 +119,25 @@ func (p *padConn) Write(b []byte) (int, error) {
 	out = append(out, frm...)
 	if _, err := p.Conn.Write(out); err != nil {
 		return 0, err
+	}
+	return len(b), nil
+}
+
+// writePieces sends b as the records the shaper planned: each piece is one write, so one TLS record, and the padding
+// frame follows the data of the last piece, which ends on a frame boundary (b is whole frames).
+func (p *padConn) writePieces(b []byte, pieces []shape.Piece) (int, error) {
+	off := 0
+	for _, pc := range pieces {
+		out := b[off : off+pc.Data]
+		if pc.Pad > 0 {
+			if frm, ok := paddingFrame(pc.Pad); ok {
+				out = append(append(make([]byte, 0, pc.Data+pc.Pad), out...), frm...)
+			}
+		}
+		if _, err := p.Conn.Write(out); err != nil {
+			return off, err
+		}
+		off += pc.Data
 	}
 	return len(b), nil
 }

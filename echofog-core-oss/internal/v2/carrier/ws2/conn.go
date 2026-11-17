@@ -91,8 +91,20 @@ func (c *conn) Write(p []byte) (int, error) {
 
 // OuterRecordLen is the length of the TLS record the border sees for one message of this connection that carries
 // payload bytes: the WebSocket header (2 bytes, 4 from 126 bytes of payload, plus a 4-byte mask on the client's side)
-// and the TLS 1.3 record overhead of the outer connection (content type and tag, 17 bytes). Stub (red).
-func (c *conn) OuterRecordLen(payload int) int { return 0 }
+// and the TLS 1.3 record overhead of the outer connection (content type and tag, 17 bytes).
+func (c *conn) OuterRecordLen(payload int) int {
+	hdr := 2
+	switch {
+	case payload >= 1<<16:
+		hdr = 10
+	case payload >= 126:
+		hdr = 4
+	}
+	if c.client {
+		hdr += 4
+	}
+	return payload + hdr + 17
+}
 
 func (c *conn) Close() error {
 	var err error

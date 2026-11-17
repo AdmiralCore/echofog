@@ -27,6 +27,7 @@ func TestBuiltinProfilesMatchWireTable(t *testing.T) {
 		PadBudget: &Range{4096, 16384},
 		Keepalive: Range{12, 24},
 		IdlePad:   &Range{500, 4000},
+		Records:   &browserRecords,
 	}
 	none := &Profile{ID: IDNone, Keepalive: Range{12, 24}}
 
