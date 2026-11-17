@@ -114,6 +114,10 @@ type Config struct {
 	// (Release.bootstrap_list, T5.6). It is called without internal locks after the manifest is
 	// applied, and must not block for long.
 	OnBootstrapList func([]byte)
+	// OnRouteRules receives the signed country rules file carried by an applied manifest
+	// (Release.route_rules, SURV-8), like OnBootstrapList; the last one in the chain is delivered
+	// again after a restart. The node verifies it with its own rules key.
+	OnRouteRules func([]byte)
 	// Sites are the https mirrors of the release page, tried in order (SURV-4). Empty disables
 	// that source: the DHT and pex/2 remain.
 	Sites []string

@@ -260,3 +260,19 @@ func (r *Runtime) noEntry() error {
 	r.events.Emit(Event{Kind: EventNoDomesticEntry, Message: msg, At: time.Now(), Err: err})
 	return err
 }
+
+// RouteRules returns the active country policy table (SURV-8).
+func (r *Runtime) RouteRules() *routepolicy.Rules { return r.rules }
+
+// offerRouteRules applies a rules file that came in a release manifest. Not implemented yet.
+func (r *Runtime) offerRouteRules(raw []byte) error { return errors.New("node: not implemented") }
+
+// SetPlatformNetClass is the platform's report of the network class (SIM, TRANSPORT_CELLULAR). Not
+// implemented yet.
+func (r *Runtime) SetPlatformNetClass(c routepolicy.NetClass) {}
+
+// ClearNetClass removes the user's setting. Not implemented yet.
+func (r *Runtime) ClearNetClass() {}
+
+// NetClassSource says where the effective network class comes from. Not implemented yet.
+func (r *Runtime) NetClassSource() routepolicy.NetSource { return routepolicy.NetSourceNone }

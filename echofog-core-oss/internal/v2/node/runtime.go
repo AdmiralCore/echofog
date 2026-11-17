@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"github.com/echofog/echofog-core/internal/v2/call"
@@ -194,6 +195,9 @@ type Config struct {
 	Country func(netip.Addr) (string, bool)
 	// RoutePolicy is the country policy table (T6.4); nil means the built-in table.
 	RoutePolicy *routepolicy.Rules
+	// RouteRulesKey is the curator's public key that a rules file carried by a release manifest must
+	// verify under (SURV-8), separate from the release keys. Empty: manifest rules are ignored.
+	RouteRulesKey ed25519.PublicKey
 	// NetClass is the initial kind of the client's network (user setting or the platform report);
 	// the application changes it with SetNetClass. Unknown counts as wired.
 	NetClass routepolicy.NetClass
