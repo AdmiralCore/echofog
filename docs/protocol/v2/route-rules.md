@@ -30,7 +30,7 @@ most `MaxValidity` ahead (existing), all limits of the file (≤256 ranges, rang
 /16, ≤1024 ASN, ≤64 neighbours). `minSeq` is the `seq` of the active table (0 for the built-in one). Refused:
 unsigned or signed by another key, a `seq` below the active one (rollback; equal is a reload), expired,
 oversized, malformed. A refusal changes nothing and is logged by class only (no file content). Swapping
-the table is one atomic pointer store: a dial sees the old table or the new one, never a mix.
+the table is one atomic pointer store: each lookup sees the old table or the new one whole; two lookups of one dial may straddle a swap (tables are immutable, a swap changes no wire byte).
 
 Fallback: with no accepted file the **built-in table** decides (worst case, `Default()`); after a file
 was accepted a later refusal keeps the last accepted one (it cannot be older than `seq`). An accepted
@@ -77,3 +77,11 @@ trusts the curator's field check (H14).
 Table from a manifest changes the decision; unsigned / wrong key / lower seq / expired / oversized /
 no key are refused and leave the decision unchanged; fallback to built-in; replay after restart;
 concurrent swap with `-race`; network class precedence; fuzz of the manifest-rules intake.
+
+## 7. Known limits (SURV-8)
+
+* After a restart the replay offers the last rules file; if it has expired meanwhile it is refused, so
+  the built-in table applies (a node that stayed up keeps the expired file's `tcp_limit`/`udp_denied`).
+  The built-in table is the worst case, so this is not looser than the default; follow-up if wanted.
+* An equal `seq` with other bytes is taken as a reload (country-policy.md); not pinned.
+* The rules key is not checked against the release keys at start; the separation is operational.
