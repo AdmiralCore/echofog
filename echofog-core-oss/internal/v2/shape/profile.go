@@ -89,6 +89,8 @@ type Profile struct {
 	// session may take a random quiet window after a long silence without data; the profile does
 	// not describe that window, only the gap of the train (wire.md §6.4, §9).
 	IdlePad *Range
+	// Records is the browser record-size table of a built-in TCP profile (wire.md §9, SURV-6b); never on a card.
+	Records *Records
 }
 
 var (

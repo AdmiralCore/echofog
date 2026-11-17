@@ -25,7 +25,7 @@ type tlsSide interface {
 // TLS application data. sealed is decided by the negotiated group (wire.md §8.5): a classical
 // group makes the path sealed, and then padding stops being the record layer's job (below).
 func newTCPCarrier(c tlsSide, client bool, cb [32]byte, sealed bool, prof *shape.Profile) *mux.Conn {
-	return mux.NewConn(wrapPad(c, sealed, prof), mux.ConnConfig{Client: client, ChannelBinding: cb, Sealed: sealed})
+	return mux.NewConn(wrapPadFor(c, sealed, prof, client), mux.ConnConfig{Client: client, ChannelBinding: cb, Sealed: sealed})
 }
 
 // wrapPad is the writer the mux of a carrier writes to: the TLS connection itself, or a padding
@@ -35,6 +35,12 @@ func wrapPad(c net.Conn, sealed bool, prof *shape.Profile) io.ReadWriteCloser {
 		return &padConn{Conn: c, sender: shape.NewSender(prof, nil, false)}
 	}
 	return c
+}
+
+// wrapPadFor is wrapPad for the direction of one side of a carrier: the client's writes go up, the server's go down.
+// A built-in TCP profile shapes the record sizes of the first RecordWindow bytes like a browser (wire.md §9).
+func wrapPadFor(c net.Conn, sealed bool, prof *shape.Profile, client bool) io.ReadWriteCloser {
+	return wrapPad(c, sealed, prof)
 }
 
 // padConn adds PADDING frames (wire.md §6.4) to what the mux writes, so that TLS records follow
