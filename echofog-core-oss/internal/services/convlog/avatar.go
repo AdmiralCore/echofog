@@ -165,6 +165,7 @@ func (t *txn) applyAvatar(e *Event, author string) error {
 		return err
 	}
 	t.put(avaPoseKey(t.bc, author, slot), raw)
+	t.avatar = true
 	return nil
 }
 

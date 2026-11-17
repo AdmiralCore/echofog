@@ -259,6 +259,10 @@ func UserMessage(err error) string {
 		return "Стена пикселей в этой группе выключена"
 	case errors.Is(err, ErrPixelBad):
 		return "Пиксель или настройки стены указаны неверно"
+	case errors.Is(err, ErrAvatarBad):
+		return "Картинка не подходит: нужен PNG или WebP не больше 42 КБ и не больше 512 на 512 точек"
+	case errors.Is(err, ErrAvatarFull):
+		return "Слишком много изменений позы: попробуйте позже"
 	case errors.Is(err, ErrGroupClosed):
 		return "Группа закрыта владельцем: её можно только читать"
 	case errors.Is(err, ErrSavedFull):

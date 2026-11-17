@@ -46,6 +46,8 @@ type Change struct {
 	Members []MemberChange
 	// Pixels: a record of the pixel wall changed (the wall has to be drawn again). It is not a message.
 	Pixels bool
+	// Avatars: a pose of a member's avatar set changed (the set has to be read again). It is not a message.
+	Avatars bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -302,6 +304,7 @@ type txn struct {
 	synced  bool // the event came by sync: history, not news
 	members []MemberChange
 	pixel   bool // a pixel wall record was applied
+	avatar  bool // a pose record was applied
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -351,7 +354,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
