@@ -7,3 +7,5 @@ export function writable(value) {
   };
 }
 export function get(store) { let v; store.subscribe((x) => (v = x))(); return v; }
+// one source only (the tests need no more)
+export function derived(store, fn) { return { subscribe(f) { return store.subscribe((v) => f(fn(v))); } }; }
