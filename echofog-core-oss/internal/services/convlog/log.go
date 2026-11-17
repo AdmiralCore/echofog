@@ -507,6 +507,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = l.applyClose(t, e, idHex, at)
 		case KindPixel:
 			err = l.applyPixel(t, e, idHex, rights, own, mode)
+		case KindAvatar:
+			err = t.applyAvatar(e, author)
 		case KindThread:
 			err = t.applyThread(e, author, rights)
 		case KindProfile:
