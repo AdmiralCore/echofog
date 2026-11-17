@@ -1459,6 +1459,20 @@ const groupRoles = { [GROUP]: { helper: { id: 'helper', title: 'Helper', color: 
     lmsg(k, { author: CAROL, ts: t0 + 120000, text: 'New icons are in the drive', channel: 'design', lamport: ++clock }),
   );
 })();
+// the faces of the mock's pose sets (MSG-AVA-1): a PNG of a circle with eyes and a mouth that is closed or open
+const ownPoses = ['', '', '', '', '', ''];
+function faceB64(open, hue, wide = 0) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = `hsl(${hue} 70% 55%)`;
+  g.beginPath(); g.arc(64, 64, 58, 0, 7); g.fill();
+  g.fillStyle = '#222';
+  g.beginPath(); g.arc(44, 52, 7, 0, 7); g.arc(84, 52, 7, 0, 7); g.fill();
+  if (open) { g.beginPath(); g.ellipse(64, 90, wide ? 24 : 14, wide ? 22 : 14, 0, 0, 7); g.fill(); } else { g.fillRect(46, 88, 36, 5); }
+  return c.toDataURL('image/png').split(',')[1];
+}
+
 const roomThrows = { on: true, scrawl: true, danmaku: true, dice: true };
 // ?peer=a and ?peer=b in two windows: what one sends the other gets as an event of another person (the screens are
 // real, the node is not): the way to see two clients over one stream without a core
@@ -1688,6 +1702,15 @@ Object.assign(impl, {
     return null;
   },
   SetDiceParticipation: () => null,
+  // MSG-AVA-1: the pose sets of the members of a group. The mock draws two faces (mouth closed, mouth open) for Bob and
+  // Alice with a canvas; the set of this person is what the editor saved here. The real node judges every picture again.
+  GroupAvatars: () => {
+    const sets = [{ node: BOB, poses: [faceB64(false, 24), faceB64(true, 24), faceB64(true, 24, 1), '', '', ''] }, { node: ALICE, poses: [faceB64(false, 200), faceB64(true, 200), '', '', '', ''] },
+      { node: CAROL, poses: [faceB64(false, 150), faceB64(true, 150), faceB64(true, 150, 1), '', '', ''] }, { node: DAVE, poses: [faceB64(false, 300), '', '', '', '', ''] }];
+    if (ownPoses[0]) sets.push({ node: SELF, poses: ownPoses });
+    return sets;
+  },
+  GroupAvatarPose: (gid, slot, img) => { ownPoses[slot] = img || ''; emit('group:event', { kind: 'avatar', groupId: gid }); return null; },
   SetRoomSwitch: (gid, room, name, allowed) => {
     roomThrows[name === 'throw' ? 'on' : name] = !!allowed;
     emit('group:event', { kind: 'callcfg', groupId: gid, room, callId: '', throws: name === 'throw' ? !!allowed : undefined, switches: { [name]: !!allowed } });

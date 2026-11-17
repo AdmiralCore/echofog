@@ -42,7 +42,7 @@
 </script>
 
 {#if set}
-    <div class="live" class:corner style="width:{size}px;height:{size}px" role="img" aria-label={name} data-live={isLive(set) ? '1' : '0'}>
+    <div class="lavatar" class:corner style="width:{size}px;height:{size}px" role="img" aria-label={name} data-live={isLive(set) ? '1' : '0'}>
         {#each set.present as s (s)}
             <img src={set.poses[s]} alt="" draggable="false" class:on={s === slot} style="transition-duration:{fade}ms" />
         {/each}
@@ -52,9 +52,9 @@
 {/if}
 
 <style>
-    .live { position: relative; flex-shrink: 0; user-select: none; pointer-events: none; }
-    .live.corner { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5)); }
+    .lavatar { position: relative; flex-shrink: 0; user-select: none; pointer-events: none; }
+    .lavatar.corner { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5)); }
     /* the poses are stacked; only opacity changes, so a switch costs the compositor one layer */
-    .live img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition-property: opacity; transition-timing-function: linear; }
-    .live img.on { opacity: 1; }
+    .lavatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition-property: opacity; transition-timing-function: linear; }
+    .lavatar img.on { opacity: 1; }
 </style>

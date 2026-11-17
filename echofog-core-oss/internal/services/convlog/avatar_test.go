@@ -315,3 +315,32 @@ func TestAvatarBodyCodec(t *testing.T) {
 		}
 	}
 }
+
+// FuzzDecodeAvatarBody: a pose body comes from any member. Decoding must not panic, must take only what the limits
+// allow, and what it takes must encode back to the same bytes.
+func FuzzDecodeAvatarBody(f *testing.F) {
+	f.Add(EncodeAvatarBody(0, pngHdr(64, 64, 300)))
+	f.Add(EncodeAvatarBody(5, webpX(512, 512, 100)))
+	f.Add(EncodeAvatarBody(1, nil))
+	f.Add([]byte{})
+	f.Add([]byte{1})
+	f.Add(append([]byte{1, 0}, []byte("RIFF\x00\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x2f")...))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		slot, img, err := DecodeAvatarBody(b)
+		if err != nil {
+			return
+		}
+		if slot < 0 || slot >= MaxAvatarPoses || len(img) > MaxPoseBytes {
+			t.Fatalf("slot %d, %d bytes taken", slot, len(img))
+		}
+		if len(img) > 0 {
+			w, h, ok := imageSize(img)
+			if !ok || w < 1 || h < 1 || w > MaxPoseSide || h > MaxPoseSide {
+				t.Fatalf("image of %dx%d (%v) taken", w, h, ok)
+			}
+		}
+		if !bytes.Equal(EncodeAvatarBody(slot, img), b) {
+			t.Fatal("does not encode back")
+		}
+	})
+}
