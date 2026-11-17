@@ -57,13 +57,13 @@ func (r *Runtime) frozen() bool { return r.freeze.Frozen(r.NetworkID()) }
 // decide is the table row for the own country, the network class, the destination and the freeze
 // mark of the current network.
 func (r *Runtime) decide(own string, dest routepolicy.DestClass) routepolicy.Decision {
-	return r.rules.DecideFrozen(own, r.NetClass(), dest, r.frozen())
+	return r.rulesNow().DecideFrozen(own, r.NetClass(), dest, r.frozen())
 }
 
 // freezeTTL is how long a mark lasts: a day when the client knows a verified entry to go through,
 // an hour when it does not.
 func (r *Runtime) freezeTTL() time.Duration {
-	if r.rules.HasVerifiedEntries() {
+	if r.rulesNow().HasVerifiedEntries() {
 		return routepolicy.FreezeTTL
 	}
 	return routepolicy.FreezeTTLNoEntry
@@ -132,7 +132,7 @@ func (r *Runtime) watchedDialMSS() func(context.Context, string, string, int) (n
 func (r *Runtime) freezeConn(c net.Conn, ip netip.Addr) net.Conn {
 	own := r.ownCountry()
 	country, _ := r.Country(ip)
-	if r.rules.Classify(own, country) == routepolicy.DestDomestic || r.frozen() {
+	if r.rulesNow().Classify(own, country) == routepolicy.DestDomestic || r.frozen() {
 		return c
 	}
 	stall := r.cfg.FreezeStall

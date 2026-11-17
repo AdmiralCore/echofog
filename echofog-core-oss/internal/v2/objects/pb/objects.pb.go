@@ -1445,6 +1445,7 @@ type Release struct {
 	RevokedKeys   [][]byte               `protobuf:"bytes,7,rep,name=revoked_keys,json=revokedKeys,proto3" json:"revoked_keys,omitempty"`
 	MinVersion    string                 `protobuf:"bytes,8,opt,name=min_version,json=minVersion,proto3" json:"min_version,omitempty"`          // "X.Y.Z": the oldest version that may be installed or kept; empty = no bound
 	BootstrapList []byte                 `protobuf:"bytes,9,opt,name=bootstrap_list,json=bootstrapList,proto3" json:"bootstrap_list,omitempty"` // signed official entry list of the release (T5.6); additive
+	RouteRules    []byte                 `protobuf:"bytes,10,opt,name=route_rules,json=routeRules,proto3" json:"route_rules,omitempty"`         // signed country rules file (SURV-8); additive, <= 8192 bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1538,6 +1539,13 @@ func (x *Release) GetMinVersion() string {
 func (x *Release) GetBootstrapList() []byte {
 	if x != nil {
 		return x.BootstrapList
+	}
+	return nil
+}
+
+func (x *Release) GetRouteRules() []byte {
+	if x != nil {
+		return x.RouteRules
 	}
 	return nil
 }
@@ -1809,7 +1817,7 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x06cosigs\x18\x02 \x03(\v2\x19.echofog.v2.objects.CoSigR\x06cosigs\"+\n" +
 	"\x05CoSig\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x10\n" +
-	"\x03sig\x18\x02 \x01(\fR\x03sig\"\xdd\x02\n" +
+	"\x03sig\x18\x02 \x01(\fR\x03sig\"\xfe\x02\n" +
 	"\aRelease\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1f\n" +
 	"\vreleased_at\x18\x02 \x01(\x04R\n" +
@@ -1821,7 +1829,10 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\frevoked_keys\x18\a \x03(\fR\vrevokedKeys\x12\x1f\n" +
 	"\vmin_version\x18\b \x01(\tR\n" +
 	"minVersion\x12%\n" +
-	"\x0ebootstrap_list\x18\t \x01(\fR\rbootstrapList\"\x98\x01\n" +
+	"\x0ebootstrap_list\x18\t \x01(\fR\rbootstrapList\x12\x1f\n" +
+	"\vroute_rules\x18\n" +
+	" \x01(\fR\n" +
+	"routeRules\"\x98\x01\n" +
 	"\x06Policy\x12\x1c\n" +
 	"\tcomponent\x18\x01 \x01(\tR\tcomponent\x12#\n" +
 	"\rmin_supported\x18\x02 \x01(\rR\fminSupported\x12 \n" +

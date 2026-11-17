@@ -248,8 +248,9 @@ func cmdSign(args []string, stdout io.Writer) error {
 		return err
 	}
 	file := rp.Sign(priv, enc)
+	// A file above the manifest bound cannot ride in a release; the tool does not sign one.
 	// What is written is what the node will accept.
-	rules, err := rp.ParseAt(file, pub, prevSeq, now)
+	rules, err := rp.ParseManifest(file, pub, prevSeq, now)
 	if err != nil {
 		return fmt.Errorf("the body is refused by the node's own parser: %w", err)
 	}

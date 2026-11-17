@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"github.com/echofog/echofog-core/internal/v2/call"
@@ -197,6 +198,9 @@ type Config struct {
 	Country func(netip.Addr) (string, bool)
 	// RoutePolicy is the country policy table (T6.4); nil means the built-in table.
 	RoutePolicy *routepolicy.Rules
+	// RouteRulesKey is the curator's public key that a rules file carried by a release manifest must
+	// verify under (SURV-8), separate from the release keys. Empty: manifest rules are ignored.
+	RouteRulesKey ed25519.PublicKey
 	// NetClass is the initial kind of the client's network (user setting or the platform report);
 	// the application changes it with SetNetClass. Unknown counts as wired.
 	NetClass routepolicy.NetClass
@@ -234,8 +238,10 @@ type Runtime struct {
 	relayc       *relayClient
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
-	rules     *routepolicy.Rules
-	netClass  atomic.Uint32
+	rules     atomic.Pointer[routepolicy.Rules] // swapped whole by offerRouteRules (SURV-8)
+	rulesMu   sync.Mutex                        // serialises the seq floor of offerRouteRules
+	userNet   atomic.Uint32                     // the user's setting (NetClass), 0 = none
+	platNet   atomic.Uint32                     // the platform report (SIM, T12.8), 0 = none
 	routeMu   sync.Mutex
 	routeInfo map[DeviceID]RouteReport
 	// freeze marks a network whose TCP stops at 12-20 KiB (T6.4d); netID names the network.
@@ -451,17 +457,18 @@ func New(cfg Config) (*Runtime, error) {
 		live:         map[*mux.Session]struct{}{},
 		repairing:    map[[16]byte]bool{},
 		background:   cfg.Profile.Background,
-		rules:        cfg.RoutePolicy,
 	}
 	r.freeze = routepolicy.NewFreezeTracker(carrierClock.Now)
 	r.narrow = carrier.NewNarrowPath(carrierClock, r.narrowMarked)
-	if r.rules == nil {
-		r.rules = routepolicy.Default()
+	if cfg.RoutePolicy != nil {
+		r.rules.Store(cfg.RoutePolicy)
+	} else {
+		r.rules.Store(routepolicy.Default())
 	}
 	if egress != nil {
 		r.callRoute.Store(uint32(route.Relay)) // calls go through a relay behind a proxy
 	}
-	r.netClass.Store(uint32(cfg.NetClass))
+	r.userNet.Store(uint32(cfg.NetClass))
 	r.hsSem = make(chan struct{}, maxHandshaking)
 	r.dgrams = newDatagramBroker(r)
 	r.accessMgr = cfg.Access
