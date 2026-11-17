@@ -45,20 +45,49 @@ type signListener struct{ f func(callID string) }
 // SetSignListener sets what runs when a member's announced signing key changes (after the app's locks are released).
 func (a *App) SetSignListener(f func(callID string)) { a.sgl.Store(&signListener{f: f}) }
 
-// signRecheckEvery spaces out the rechecks that no key change asked for: a flood of announcements costs one check a second.
-const signRecheckEvery = time.Second
+// signRecheckEvery spaces out the rechecks of one call: a flood of announcements, or a member that changes its key in every
+// one, costs at most a few checks a second; a check that was held back runs once the interval is over (never lost).
+const signRecheckEvery = 250 * time.Millisecond
 
-func (a *App) signChanged(callID string, changed bool) {
+type signRecheck struct {
+	last    time.Time
+	pending bool
+}
+
+func (a *App) signChanged(callID string) {
 	l := a.sgl.Load()
 	if l == nil || l.f == nil {
 		return
 	}
-	now := a.nowT().UnixNano()
-	last := a.sgLast.Load()
-	if !changed && now-last < int64(signRecheckEvery) {
+	a.sgMu.Lock()
+	if a.sgRe == nil {
+		a.sgRe = map[string]*signRecheck{}
+	}
+	r := a.sgRe[callID]
+	if r == nil {
+		if len(a.sgRe) >= maxCallSenders { // bounded: a flood of call ids does not grow it
+			a.sgMu.Unlock()
+			return
+		}
+		r = &signRecheck{}
+		a.sgRe[callID] = r
+	}
+	now := time.Now()
+	if wait := signRecheckEvery - now.Sub(r.last); wait > 0 {
+		if !r.pending {
+			r.pending = true
+			time.AfterFunc(wait, func() {
+				a.sgMu.Lock()
+				r.pending, r.last = false, time.Now()
+				a.sgMu.Unlock()
+				l.f(callID)
+			})
+		}
+		a.sgMu.Unlock()
 		return
 	}
-	a.sgLast.Store(now)
+	r.last = now
+	a.sgMu.Unlock()
 	l.f(callID)
 }
 
@@ -109,19 +138,26 @@ func (a *App) noteSign(g *gcall, w *callWire, fromHex string, ts int64) (changed
 // forgetSign drops the key of a member that left the call. Call with gc.mu held.
 func (a *App) forgetSign(g *gcall, fromHex string) { delete(g.sign, fromHex) }
 
-// SignKeyOf is the signing key a member (a node ID in hex) announced in the call, if any.
+// SignKeyOf is the signing key a member (a node ID in hex) announced in the call, if any. The books may hold more than one
+// call under an id (a member of the group can announce a known id in another room): every one is read and the newest
+// announcement wins, so that a second call can neither hide the key nor replace it.
 func (a *App) SignKeyOf(callID, node string) ([]byte, bool) {
 	a.gc.mu.Lock()
 	defer a.gc.mu.Unlock()
-	_, g := a.callByID(callID)
-	if g == nil {
+	var best signKey
+	found := false
+	for _, g := range a.gc.m {
+		if g == nil || g.CallID != callID {
+			continue
+		}
+		if k, ok := g.sign[node]; ok && (!found || k.ts > best.ts) {
+			best, found = k, true
+		}
+	}
+	if !found {
 		return nil, false
 	}
-	k, ok := g.sign[node]
-	if !ok {
-		return nil, false
-	}
-	return append([]byte(nil), k.key[:]...), true
+	return append([]byte(nil), best.key[:]...), true
 }
 
 // SignDirectory adapts the app's map to the call layer's: a call peer is a device, the map is by account.

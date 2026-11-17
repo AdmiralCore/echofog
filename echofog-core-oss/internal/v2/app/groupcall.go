@@ -635,7 +635,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			// the call layer checks its signers again, outside the lock: a key changed, or the account behind a call peer
 			// became known since the last announcement (every announcement is one chance to resolve a member)
 			callID := g.CallID
-			post = append(post, func() { a.signChanged(callID, changed) })
+			post = append(post, func() { a.signChanged(callID) })
 		}
 		isNew := g.in[fromHex] == 0
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {

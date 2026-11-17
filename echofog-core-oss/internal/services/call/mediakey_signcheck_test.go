@@ -185,3 +185,24 @@ func (m *CallManager) activeRoomKeyForTest() []byte {
 	defer m.mu.RUnlock()
 	return append([]byte(nil), m.activeRoom.mediaKey...)
 }
+
+// A directory set after the key was handed out still judges it: the lie that is already in the dispatcher is dropped.
+func TestRoom_DirectorySetAfterTheKeyWasHandedOutStillJudgesIt(t *testing.T) {
+	dir := &nodesDir{}
+	nodes := signRoom(t, 3, dir, false)
+	coord, watcher, victim := nodes[0], nodes[1], nodes[2]
+	// the watcher forgets its directory, hears the lie, and gets the directory back
+	watcher.cm.SetSignDirectory(nil)
+	epoch := func(n *testNode) uint64 {
+		n.cm.mu.RLock()
+		defer n.cm.mu.RUnlock()
+		return n.cm.activeRoom.keyEpoch
+	}
+	before := epoch(coord)
+	lieAbout(t, coord, victim)
+	require.Eventually(t, func() bool { return epoch(coord) > before && epoch(watcher) == epoch(coord) },
+		10*time.Second, 50*time.Millisecond, "the lie's key never reached the watcher")
+	assert.Zero(t, watcher.cm.dispatcher().Stats().SignerMismatch, "without a directory nothing is judged")
+	watcher.cm.SetSignDirectory(dir)
+	assert.GreaterOrEqual(t, watcher.cm.dispatcher().Stats().SignerMismatch, uint64(1), "the directory judges the key already held")
+}

@@ -85,13 +85,18 @@ cryptography:
    broadcaster (neither the lie nor the member's own, since it cannot tell which is which), counts one mismatch, and the
    call report shows that the coordinator named a key that is not the member's own. The rest of the list is kept.
    The check is made again when an announcement arrives after the media key (an `alive` can follow the key by up to
-   about 45 s; the repeat is made at most once a second unless a key changed), so the order of the two does not matter.
+   about 45 s; the check of one call runs at most four times a second, and one that was held back still runs), so the order of the two does not matter. Where the books hold more than one call under an id (a member announcing a known id in another room), every one is read and the newest announcement of a member wins.
 4. **No announcement.** A member that announced no key is an older node. In an ordinary call its entry stays as the
    coordinator named it (as before CALL-SIGN-1). In a call that needs signatures (the stage of
    MSG-STAGE-1) the member is **without voice** until it announces (fail closed), and so is any unit that opened under
    the room key, the key before the newest, or a media key with no list: the check is made against the key a unit
    opened with, not against the presence of a list.
 5. **Own key.** A node knows its own key: an entry for itself that differs from it is wrong.
+6. **One key per account.** The map is by account, and a call has one signing key per account: two devices of the same
+   account in one call would overwrite each other's key and each would be called wrong by the other. A call takes one
+   device of an account at a time. A call peer whose account the node cannot tell yet (no call/2 stream and no card) is
+   unknown, as in item 4, until it can. A member that left may be revived for a moment by a late older announcement; its
+   next announcement settles it.
 
 An older reader ignores `sk` (§8), and a call with an older member works as it did (item 4), without the protection
 for that member. `sk` adds 51 bytes to an `alive`; the 1024 bytes of §1 hold with every optional member present.

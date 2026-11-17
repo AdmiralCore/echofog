@@ -3,7 +3,9 @@ package app
 import (
 	"encoding/base64"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func skOf(b byte) string {
@@ -84,5 +86,55 @@ func TestSignMemberIsInTheRegistryAndReadByExactKey(t *testing.T) {
 		strings.Repeat("s", 32) + `","wv":1,"wk":"` + wkOf(1) + `","sk":"` + skOf(1) + `"}`
 	if len(full) > 1024 {
 		t.Fatalf("an alive with every member is %d bytes", len(full))
+	}
+}
+
+// The books may hold two calls under one id (a member of the group announces a known id in another room): the key of a
+// member is found whichever the app looks at first, so that a second call can neither hide it (which would make the member
+// "unknown" and let a coordinator's word stand) nor replace it.
+func TestSignKeyOfIsNotShadowedByTheSameCallIdInAnotherRoom(t *testing.T) {
+	a := &App{}
+	real := &gcall{GroupCallInfo: GroupCallInfo{CallID: "call_x", Room: "room"}}
+	fake := &gcall{GroupCallInfo: GroupCallInfo{CallID: "call_x", Room: "room2"}}
+	a.noteSign(real, &callWire{SK: skOf(5)}, "bob", 100)
+	a.noteSign(fake, &callWire{SK: skOf(9)}, "mallory", 100)
+	a.noteSign(fake, &callWire{SK: skOf(8)}, "bob", 50) // an older word about bob from the same sender's account: bob's own is newer
+	a.gc.m = map[string]*gcall{"g/room": real, "g/room2": fake}
+	for i := 0; i < 200; i++ {
+		if k, ok := a.SignKeyOf("call_x", "bob"); !ok || k[0] != 5 {
+			t.Fatalf("round %d: bob's key = %x, %v", i, k, ok)
+		}
+		if k, ok := a.SignKeyOf("call_x", "mallory"); !ok || k[0] != 9 {
+			t.Fatalf("round %d: mallory's key = %x, %v", i, k, ok)
+		}
+	}
+}
+
+// An announcement without sk that carries the same timestamp as the one that brought the key does not take it away.
+func TestSignKeyIsNotRemovedByAnAnnouncementOfTheSameTime(t *testing.T) {
+	a := &App{}
+	g := &gcall{}
+	a.noteSign(g, &callWire{SK: skOf(1)}, "aa", 100)
+	a.noteSign(g, &callWire{}, "aa", 100)
+	if _, ok := g.sign["aa"]; !ok {
+		t.Fatal("an announcement of the same time removed the key")
+	}
+}
+
+// A flood of announcements, or a member that changes its key in every one, makes a few rechecks a second for the call and
+// not one for each; the check held back still runs.
+func TestSignRecheckIsSpacedOutAndNeverLost(t *testing.T) {
+	a := &App{}
+	var n atomic.Int64
+	a.SetSignListener(func(string) { n.Add(1) })
+	for i := 0; i < 500; i++ {
+		a.signChanged("call_x")
+	}
+	if got := n.Load(); got > 2 {
+		t.Fatalf("%d rechecks for 500 announcements at once", got)
+	}
+	time.Sleep(2 * signRecheckEvery)
+	if got := n.Load(); got < 2 || got > 3 {
+		t.Fatalf("%d rechecks after the interval, want the first one and the one held back", got)
 	}
 }
