@@ -96,7 +96,9 @@ func (d *Dialer) dialOnce(ctx context.Context, req carrier.DialRequest, a *pb.Ad
 		}
 		return nil, fmt.Errorf("ws2: upgrade at %s: %w", hostPort, err)
 	}
-	return d.inner.DialOver(ctx, newConn(ws, nil, nil), req.Card, a, hostPort)
+	wc := newConn(ws, nil, nil)
+	wc.client = true
+	return d.inner.DialOver(ctx, wc, req.Card, a, hostPort)
 }
 
 func (d *Dialer) dialTCP(req carrier.DialRequest) func(ctx context.Context, network, addr string) (net.Conn, error) {

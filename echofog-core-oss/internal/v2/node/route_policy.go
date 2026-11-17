@@ -192,7 +192,11 @@ func (c *budgetConn) Read(p []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return c.Conn.Read(p[:n])
+	r, err := c.Conn.Read(p[:n])
+	if r < n {
+		c.left.Add(int64(n - r)) // the budget counts the bytes that moved, not the size of the caller's buffer
+	}
+	return r, err
 }
 
 // probeDialContext wraps the node's socket opener with a byte budget.

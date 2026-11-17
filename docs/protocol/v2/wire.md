@@ -846,6 +846,19 @@ the next bucket size and nothing more. `pad_budget` is counted per stream direct
 `default-tls` row above lists both `pad` and `buckets`; which of the two it keeps is an open question for
 the architect (see SPEC-FIX-1106b report), so the row is unchanged here.
 
+**Browser record sizes (`default-tls`, SURV-6b).** On the TCP carriers (reality2-tcp, ws2) the record sizes of
+the first 16384 bytes of each direction after the TLS handshake follow what a browser's first records look like,
+not buckets: a write is cut into TLS records whose lengths are drawn from a built-in table of record lengths of
+that direction (client to server and server to client have separate tables, 64 quantiles each; Chrome 157, HTTP/2,
+all workload classes pooled), and a record that the data does not fill is topped up with a PADDING frame (§6.4)
+to the drawn length (nothing is added when the gap is under 3 bytes). A cut falls inside a frame when it must; the
+byte stream is the same, only the record boundaries move, and padding only follows the end of a write, which
+is a frame boundary. The table is part of the built-in profile, not of the card: a card names `default-tls` by id
+and both ends shape their own direction. On ws2 the length counts the outer TLS record (a WebSocket message of
+the inner TLS record), so a draw is turned back into the inner plaintext length. After the window, writes pass
+through unchanged. A profile that is not built in (explicit `buckets`/`pad`) keeps the rules above. A sealed path
+(§8.5) is not shaped here: its records carry their own padding (§8.4).
+
 ## 10. Limits and timeouts
 
 | Item | Value |

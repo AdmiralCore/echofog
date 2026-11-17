@@ -70,6 +70,9 @@ type rig struct {
 
 type rigOpt func(*Config)
 
+// backendWrap, when a test sets it, wraps the listener of the node's backend (what the CDN's proxy talks to).
+var backendWrap func(net.Listener) net.Listener
+
 func newRig(t *testing.T, opts ...rigOpt) *rig {
 	t.Helper()
 	sk, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -79,6 +82,9 @@ func newRig(t *testing.T, opts ...rigOpt) *rig {
 	backend, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if backendWrap != nil {
+		backend = backendWrap(backend)
 	}
 	target, _ := url.Parse("http://" + backend.Addr().String())
 	r := &rig{hellos: make(chan *tls.ClientHelloInfo, 64)}
