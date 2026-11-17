@@ -17,7 +17,7 @@ is not captured for this feature and not read twice.
 
 ## 1. Where a pose lives
 
-A pose is one event of the group's conversation log, kind **12** (`avatar`), written by the member
+A pose is one event of the group's conversation log, kind **13** (`avatar`), written by the member
 about **themselves** (the author is the member; there is no field for another member):
 
 ```
@@ -59,10 +59,10 @@ body = version (1 byte, MUST be 1) | slot (1 byte, 0..5) | image (0..43008 bytes
 
 ## 3. Old clients
 
-A build that does not know kind 12 reads it as an event of an unknown kind: it keeps and forwards it
+A build that does not know kind 13 reads it as an event of an unknown kind: it keeps and forwards it
 (subject to its limit for unknown kinds), shows nothing, and shows the member's **ordinary avatar**
 (the contact picture, or the coloured initials). It MUST NOT show an error, an empty avatar or a
-broken image. Nothing else is required of it. A build that knows kind 12 and has the feature turned
+broken image. Nothing else is required of it. A build that knows kind 13 and has the feature turned
 off (§7) behaves the same way.
 
 ## 4. What the viewer shows

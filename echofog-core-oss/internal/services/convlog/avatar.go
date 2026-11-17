@@ -16,7 +16,7 @@ import (
 // The receiver judges every limit again, whatever the sender's app did.
 
 // KindAvatar is the kind of a pose record.
-const KindAvatar uint32 = 12
+const KindAvatar uint32 = 13
 
 // Limits of a pose set (avatars-live.md §2).
 const (

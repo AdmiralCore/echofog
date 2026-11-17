@@ -76,21 +76,22 @@ Exact lines are in `internal/v2/carrier/reality2/chromefp/testdata/known-diverge
 
 | Reference → profile | Divergence | Why | Closed by |
 |---|---|---|---|
-| Chrome 157 TCP → `HelloChrome_Auto` (Chrome 133) | JA4 `t13d1517h2_…f10ceb9fcfd7` vs `t13d1516h2_…d8a2da3f94cd` | uTLS preset is 24 stable versions behind; missing extension and three signature schemes | SURV-5 |
-| Chrome 157 TCP → profile | extension set has no `0xca34` (trust_anchors) | Chrome 157 sends trust anchor IDs; the 133 preset does not | SURV-5 |
-| Chrome 157 TCP → profile | `sig_algs` has 8 classical schemes, Chrome has GREASE + ML-DSA (`0904/0905/0906`) + 8 | preset predates the post-quantum signature schemes | SURV-5 |
-| Chrome 157 TCP → profile | `body_lens`: 13 is 18 vs 26, no `51764:186` | direct consequence of the two rows above | SURV-5 |
 | Chrome 157 TCP → ws2 outer hello | `User-Agent` follows the hello: Chrome 133 | closed by SURV-3 |
-| Chrome 157 TCP → ws2 outer hello | ALPN `http/1.1` only, Chrome offers `h2,http/1.1` | the upgrade runs over HTTP/1.1 and the WebSocket client cannot use RFC 8441 over h2; the list stays a subset of the reference | permanent |
-| ws2 outer hello | ALPS agrees with ALPN (`http/1.1`) | both extensions are narrowed in one place, `ws2.outerHelloSpec` | closed by SURV-3 |
+| Chrome 157 WebSocket socket → ws2 outer hello | none | ALPN `http/1.1` and no ALPS (`0x44cd`) at all, as in the capture of Chrome's own WebSocket (`chrome-157…-ws.json`); compared field by field, JA4 included | closed by SURV-6a' |
 
 The eight QUIC Initial divergences SURV-1 recorded were all consequences of the fork's GREASE; SURV-5b
 removed it, and the `quic` array in `known-divergences.json` is now empty. `TestQUICInitialMatchesChromeReference`
 compares the QUIC hello with the stored reference without consulting that list, so a new QUIC difference
 (including GREASE coming back) fails immediately.
 
-The TCP profile is more than one stable version behind, so the T15.3 release gate stays closed until
-SURV-5 updates the preset.
+The four TCP divergences (JA4, `0xca34`, the signature schemes, `body_lens`) were the Chrome 133 uTLS preset
+lagging the browser. SURV-6a' replaced the preset: the TCP and ws2 hello is `chromehello.TCPSpec`, written out
+field by field from the stored snapshot (`internal/v2/carrier/reality2/chromehello`), and the `tcp` array of
+`known-divergences.json` is empty. `TestTCPHelloEqualsNewestSnapshot`, `TestDialerHelloIsTheNewestSnapshot`
+and `TestWS2HelloIsTheSnapshotWithTheWebSocketALPN` compare with the newest snapshot without consulting the list;
+when a newer snapshot is stored they fail until the hello is rewritten. The snapshot holds the parsed shape, not
+raw bytes: the content of the 186-byte trust_anchors body is not in it, and a fixed list of the same structure
+stands for it (see the package documentation).
 
 ## When a new stable Chrome comes out (about every 4 weeks) and before each EchoFog release
 

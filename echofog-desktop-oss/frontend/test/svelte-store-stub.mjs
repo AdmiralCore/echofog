@@ -7,5 +7,10 @@ export function writable(value) {
   };
 }
 export function get(store) { let v; store.subscribe((x) => (v = x))(); return v; }
-// one source only (the tests need no more)
-export function derived(store, fn) { return { subscribe(f) { return store.subscribe((v) => f(fn(v))); } }; }
+export function derived(stores, fn) {
+  const list = Array.isArray(stores) ? stores : [stores];
+  const out = writable(undefined);
+  const upd = () => out.set(fn(Array.isArray(stores) ? list.map((s) => get(s)) : get(stores)));
+  list.forEach((s) => s.subscribe(upd));
+  return out;
+}

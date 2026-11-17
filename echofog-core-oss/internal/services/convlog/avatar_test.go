@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/rand"
+	"reflect"
 	"testing"
 )
 
@@ -304,10 +305,10 @@ func TestAvatarIsNotAMessage(t *testing.T) {
 // A build that does not know the kind keeps the event and forwards it; this build knows it.
 func TestAvatarKindIsKnown(t *testing.T) {
 	if !KnownKind(KindAvatar) {
-		t.Fatal("kind 12 is not known")
+		t.Fatal("kind 13 is not known")
 	}
-	if KindAvatar != 12 {
-		t.Fatalf("kind %d, spec says 12", KindAvatar)
+	if KindAvatar != 13 {
+		t.Fatalf("kind %d, spec says 13", KindAvatar)
 	}
 }
 
@@ -372,4 +373,55 @@ func FuzzDecodeAvatarBody(f *testing.F) {
 			t.Fatal("does not encode back")
 		}
 	})
+}
+
+// Sounds of reactions and poses live in one log and each has its own kind and its own keys: a rebuild brings back both,
+// and neither takes the place of the other (the two once had the same kind number).
+func TestARebuildKeepsTheSoundSetAndThePoseSetTogether(t *testing.T) {
+	if KindAvatar == KindSound {
+		t.Fatalf("the avatar and the sound kind are both %d", KindSound)
+	}
+	w := newWall(t)
+	c := w.c
+	var raws [][]byte
+	snd, _, err := w.lf.AppendSound(c, "🎉", opusFile(900, 312, 3000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raws = append(raws, snd)
+	for slot := 0; slot < 2; slot++ {
+		raw, _, err := w.lx.AppendAvatarPose(c, slot, pngHdr(24, 24, 500+slot))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raws = append(raws, raw)
+	}
+	r := w.reader(t)
+	ingest(t, r, c, raws...)
+	check := func(when string) {
+		t.Helper()
+		if got := slots(r, c); !reflect.DeepEqual(got, []string{"🎉"}) {
+			t.Fatalf("%s: sounds %v", when, got)
+		}
+		set := r.AvatarSet(c, w.x.id)
+		if len(set.Poses[0]) == 0 || len(set.Poses[1]) == 0 {
+			t.Fatalf("%s: poses %d %d", when, len(set.Poses[0]), len(set.Poses[1]))
+		}
+	}
+	check("before")
+	// state that no event of the log explains: a rebuild must drop it, for both kinds
+	bc := r.bc(c.ID)
+	if err := r.st.Set(avaPoseKey(bc, peerHex(w.x.id), 4), []byte(`{"i":"AAAA","r":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.Set(soundKey(bc), []byte(`{"s":{"🙂":{"a":"AAAA"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rebuildForTest(c); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	check("after a rebuild")
+	if len(r.AvatarSet(c, w.x.id).Poses[4]) != 0 {
+		t.Fatal("a pose without an event survived the rebuild")
+	}
 }

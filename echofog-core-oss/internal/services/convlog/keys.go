@@ -24,6 +24,7 @@ const (
 	pfxAtt    = "cl/a/" // bc/fid/id       -> id: the message that carries a file
 	pfxClose  = "cl/x/" // bc              -> closeRec: the accepted close of a group
 	pfxPixel  = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
+	pfxSound  = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
 )
 
 func (l *Log) bc(c ConvID) string { return storage.BlindID(l.st, "conv:"+c.String()) }
