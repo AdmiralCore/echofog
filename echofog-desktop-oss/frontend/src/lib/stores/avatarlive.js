@@ -58,13 +58,15 @@ export function avatarEvent(ev) {
 }
 
 /**
- * Sets the poses (base64 pictures, '' takes a slot away) of this member in the groups. A group that refuses is
- * reported and does not stop the others.
+ * Sets the poses (base64 pictures, '' takes a slot away) of this member in the groups. `current` is what each group
+ * has now (group -> six base64): a slot that is the same is not sent, because the log keeps every record and each
+ * author has a limit of them. A group that refuses is reported and does not stop the others.
  */
-export async function publishPoses(api, groups, poses) {
+export async function publishPoses(api, groups, poses, current = {}) {
   const failed = [];
   for (const group of groups) {
     for (let slot = 0; slot < poses.length; slot++) {
+      if ((current[group]?.[slot] || '') === (poses[slot] || '')) continue;
       try {
         await api.GroupAvatarPose(group, slot, poses[slot] || '');
       } catch (e) {

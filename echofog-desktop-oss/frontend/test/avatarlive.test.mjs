@@ -133,8 +133,8 @@ test('what is sent is the pictures, once; the voice is not read and nothing goes
   const api = { GroupAvatarPose: async (...a) => { calls.push(a); }, GroupAvatars: async () => [] };
   const ok = await S.publishPoses(api, ['g1', 'g2'], [b64(png(8, 8)), b64(png(8, 8)), ''], {});
   assert.equal(ok.failed.length, 0);
-  assert.deepEqual(calls.map((c) => c.slice(0, 2).join('/')).sort(), ['g1/0', 'g1/1', 'g1/2', 'g2/0', 'g2/1', 'g2/2']);
-  assert.equal(calls.filter((c) => c[2] === '').length, 2, 'an empty slot takes the pose away');
+  assert.deepEqual(calls.map((c) => c.slice(0, 2).join('/')).sort(), ['g1/0', 'g1/1', 'g2/0', 'g2/1'], 'an empty slot that was empty is not a record');
+  assert.ok(calls.every((c) => c[2] !== ''));
   // the logic of the screen holds no way out: no binding, no event, no socket
   for (const f of ['../src/lib/avatarlive.js', '../src/lib/components/call/LiveAvatar.svelte']) {
     const src = readFileSync(new URL(f, import.meta.url), 'utf8');

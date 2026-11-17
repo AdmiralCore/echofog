@@ -4,7 +4,8 @@
     import { onMount } from 'svelte';
     import Toggle from '../ui/Toggle.svelte';
     import Button from '../ui/Button.svelte';
-    import { liveAvatarsOn, avatarOverStream, publishPoses } from '../../stores/avatarlive.js';
+    import { liveAvatarsOn, avatarOverStream, avatarSets, publishPoses, loadAvatarSets } from '../../stores/avatarlive.js';
+    import { selfId } from '../../stores/peers.store.js';
     import { checkFile, imageHeader, MAX_POSES } from '../../avatarlive.js';
     import { t } from '../../i18n/index.js';
 
@@ -63,7 +64,10 @@
         if (!poses[0]) { note = $t('avatarLive.needFirst'); return; }
         const ids = groups.filter((g) => chosen[g.id]).map((g) => g.id);
         busy = true;
-        const { failed } = await publishPoses(app(), ids, poses);
+        // what each group holds now, so that only a changed picture is sent
+        await Promise.all(ids.map((g) => loadAvatarSets(g, app())));
+        const current = Object.fromEntries(ids.map((g) => [g, ($avatarSets[g]?.[$selfId]?.poses || []).map((d) => d.slice(d.indexOf(',') + 1))]));
+        const { failed } = await publishPoses(app(), ids, poses, current);
         busy = false;
         const n = ids.length - failed.length;
         note = failed.length ? $t('avatarLive.failed', { n: failed.length, message: failed[0].message }) : $t('avatarLive.saved', { n });
