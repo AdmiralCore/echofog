@@ -14,6 +14,8 @@
     import ThrowFx from './ThrowFx.svelte';
     import RoomDoor from './RoomDoor.svelte';
     import DiceTray from './DiceTray.svelte';
+    import BoothDialog from './BoothDialog.svelte';
+    import { boothMenuItems } from '../../booth.js';
     import Icon from '../ui/Icon.svelte';
     import IconButton from '../ui/IconButton.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -58,6 +60,9 @@
     }
 
     let menu = null; // { peer, x, y }
+    // the photo booth (MSG-BOOTH-1): the dialog asks the room when it opens
+    let boothOpen = false;
+    $: boothGroup = ($peerInfo.chatId || '').startsWith('g:') ? $peerInfo.chatId.slice(2) : '';
     // tiles come and go with motion only once the room has been drawn, and not in a crowd (about twenty things at most)
     let armed = false;
     let arming = false;
@@ -158,10 +163,13 @@
                 { id: 'dice:part', icon: 'smile', label: $diceTakesPart ? $t('dice.skip') : $t('dice.take') },
             ]),
         ] : []),
+        ...(isRoom && s.inCall ? [{ separator: true }, ...boothMenuItems({ isRoom, inCall: s.inCall, switches: $roomSwitches, t: $t })] : []),
     ];
     function onMore(e) {
         const id = String(e.detail);
-        if (id === 'dice:part') {
+        if (id === 'booth:take') {
+            boothOpen = true;
+        } else if (id === 'dice:part') {
             setDiceParticipation(!$diceTakesPart).then((note) => { if (note) callService.notify(note); });
         } else if (id.startsWith('dice:')) {
             rollDice(Number(id.slice(5))).then((note) => { if (note) callService.notify(note); });
@@ -314,6 +322,9 @@
     <ThrowFx />
     <RoomDoor />
     <DiceTray />
+    {#if boothOpen}
+        <BoothDialog group={boothGroup} room={$peerInfo.room || ''} callId={s.callId || ''} {root} frame={{ title, date: new Date().toLocaleDateString() }} on:close={() => (boothOpen = false)} />
+    {/if}
 </section>
 
 <style>

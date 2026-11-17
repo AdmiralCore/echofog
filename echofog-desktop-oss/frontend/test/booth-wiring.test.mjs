@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, fakeClock, mount, unmountAll, byClass, byTag, all, flush } from './ui-harness.mjs';
-import { SvelteComponent, init, safe_not_equal, create_slot, transition_in, transition_out } from 'svelte/internal';
+import { SvelteComponent, init, safe_not_equal, create_slot, update_slot_base, get_all_dirty_from_scope, transition_in, transition_out } from 'svelte/internal';
 
 // The wiring of the photo booth dialog (MSG-BOOTH-1): the real component BoothDialog is mounted on a fake DOM with the
 // store of the booth as a stand-in. What each test guards: the dialog asks for the snapshot when it opens, shows the
@@ -12,16 +12,22 @@ installDom();
 fakeClock();
 
 const { writable } = await import('./svelte-store-stub.mjs');
-/** The window of the app, as its content only: the default slot is drawn in place. */
+/** The window of the app, as its content only: the default slot is drawn in place and follows the parent's updates. */
 class ModalStub extends SvelteComponent {
   constructor(o) {
     super();
-    init(this, o, (_self, $$props) => [$$props.$$slots || {}, $$props.$$scope], ([slots, scope]) => {
-      const slot = create_slot(slots.default, null, scope, null);
+    init(this, o, (self, $$props, $$invalidate) => {
+      let { $$slots = {}, $$scope } = $$props;
+      self.$$set = ($$new) => { if ('$$scope' in $$new) $$invalidate(1, ($$scope = $$new.$$scope)); };
+      return [$$slots, $$scope];
+    }, (ctx) => {
+      const slot = create_slot(ctx[0].default, ctx, ctx[1], null);
       return {
         c() { slot && slot.c(); },
         m(t, a) { slot && slot.m(t, a); },
-        p(ctx, dirty) { slot && slot.p && slot.p(ctx, dirty); },
+        p(c, dirty) {
+          if (slot && slot.p && dirty[0] & 2) update_slot_base(slot, ctx[0].default, c, c[1], get_all_dirty_from_scope(c[1]), null);
+        },
         i(l) { transition_in(slot, l); },
         o(l) { transition_out(slot, l); },
         d(d) { slot && slot.d(d); },
@@ -84,7 +90,7 @@ test('BoothDialog: the send button works where there is a chat, and is off where
   await settle();
   const sendBtn = (root) => byTag(root, 'button').find((b) => b.attrs['data-act'] === 'send');
   assert.ok(sendBtn(m.target), 'a send button');
-  assert.equal(sendBtn(m.target).attrs.disabled, undefined);
+  assert.ok(!sendBtn(m.target).disabled, 'enabled where there is a chat');
   sendBtn(m.target).handlers.click[0]();
   await settle();
   assert.deepEqual(calls.filter((c) => c[0] === 'send'), [['send', target, '/tmp/booth-1.png']]);
@@ -93,7 +99,7 @@ test('BoothDialog: the send button works where there is a chat, and is off where
   target = null;
   m = mount(BoothDialog, props);
   await settle();
-  assert.notEqual(sendBtn(m.target).attrs.disabled, undefined, 'no chat: disabled');
+  assert.ok(sendBtn(m.target).disabled, 'no chat: disabled');
   const text = all(m.target, () => true).flatMap((e) => e.childNodes.filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
   assert.ok(text.includes('booth.noChat'));
 });

@@ -17,10 +17,11 @@ export const EVENT_TYPES = {
   whisper: { screen: 'callwhisper', switch: 'whisper' }, // vwhisper.md: the node's event to the target only
   dice: { screen: 'calldice', switch: 'dice' }, // a fair roll: the node does it, the screen draws it (dice.js)
   clip: { screen: 'callclip', switch: 'clip' }, // a clip of a stream was cut (MSG-REWIND-1b); the switch turns clips off
+  snap: { screen: 'callsnap', switch: 'snap' }, // a snapshot of the tiles was taken (MSG-BOOTH-1); the switch turns the booth off
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper', 'clip'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper', 'clip', 'snap'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -97,6 +98,11 @@ export function fromGroupEvent(ev) {
     const seconds = Number(ev.clipSeconds) | 0;
     if (typeof ev.clipStream !== 'string' || !ev.clipStream || seconds < 1 || seconds > 30) return null;
     return { type, ...base, from: ev.from || '', stream: ev.clipStream, seconds };
+  }
+  if (type === 'snap') {
+    const tiles = ev.snapTiles;
+    if (!Number.isInteger(tiles) || tiles < 1 || tiles > 36) return null;
+    return { type, ...base, from: ev.from || '', tiles };
   }
   return null;
 }
