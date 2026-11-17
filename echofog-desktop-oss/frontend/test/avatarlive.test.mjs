@@ -146,6 +146,20 @@ test('what is sent is the pictures, once; the voice is not read and nothing goes
   assert.deepEqual([...new Set([...store.matchAll(/\b(?:api|app\(\))\.(\w+)/g)].map((m) => m[1]))].sort(), ['GroupAvatarPose', 'GroupAvatars']);
 });
 
+test('only the poses that changed are sent: the log keeps every record, so a repeated apply must cost nothing', async () => {
+  const calls = [];
+  const api = { GroupAvatarPose: async (...a) => { calls.push(a.slice(0, 2).join('/')); }, GroupAvatars: async () => [] };
+  const p0 = b64(png(8, 8)), p1 = b64(png(9, 9));
+  const same = [p0, p1, '', '', '', ''];
+  await S.publishPoses(api, ['g1'], same, { g1: same });
+  assert.deepEqual(calls, [], 'the same set again sends nothing');
+  await S.publishPoses(api, ['g1'], [p0, b64(png(10, 10)), '', '', '', ''], { g1: same });
+  assert.deepEqual(calls, ['g1/1'], 'one picture changed: one record');
+  calls.length = 0;
+  await S.publishPoses(api, ['g1', 'g2'], [p0, '', '', '', '', ''], { g1: same });
+  assert.deepEqual(calls.sort(), ['g1/1', 'g2/0'], 'a removal is sent where the pose was; a group with no set gets the whole of it');
+});
+
 test('a pose that the app refuses is a failure of that group, not of the rest', async () => {
   const api = { GroupAvatarPose: async (g) => { if (g === 'g2') throw new Error('Картинка не подходит'); }, GroupAvatars: async () => [] };
   const r = await S.publishPoses(api, ['g1', 'g2'], [b64(png(8, 8)), b64(png(8, 8))], {});
