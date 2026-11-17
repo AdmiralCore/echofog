@@ -72,7 +72,7 @@ test-tun:
 
 # Android library of the v2 core (platforms.md §1.1); needs the Android SDK/NDK and gomobile.
 mobile-aar:
-	go install golang.org/x/mobile/cmd/gomobile@latest
+	go install golang.org/x/mobile/cmd/gomobile
 	go get golang.org/x/mobile/bind
 	gomobile init
 	gomobile bind -target=android -androidapi 26 -o bin/mobile.aar ./mobile
