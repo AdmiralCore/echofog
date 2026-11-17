@@ -12,10 +12,17 @@ const maxPending = 64
 // ErrNoPending says there is no pending contact to confirm (never begun, already decided, or timed out).
 var ErrNoPending = errors.New("lan: no pending contact")
 
-// PassRevoker revokes the personal pass the redemption issued (access.Manager.RevokeContact).
+// PassRevoker revokes the personal pass the redemption issued. access.Manager.RevokeContact has another
+// signature (a context in, a result out): wrap it with RevokerFunc.
 type PassRevoker interface {
 	RevokeContact(node [32]byte) error
 }
+
+// RevokerFunc adapts a function (for example a closure over access.Manager.RevokeContact) to PassRevoker.
+type RevokerFunc func(node [32]byte) error
+
+// RevokeContact implements PassRevoker.
+func (f RevokerFunc) RevokeContact(node [32]byte) error { return f(node) }
 
 // ContactCommitter turns the pending contact into a contact, or removes it.
 type ContactCommitter interface {

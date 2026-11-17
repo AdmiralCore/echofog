@@ -6,6 +6,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"log/slog"
 	"net"
@@ -25,6 +26,10 @@ import (
 )
 
 var (
+	// LANDialCard runs the dial of a nearby-contacts event with a given card (auto-lan.md §5.2).
+	LANDialCard = func(r *Runtime, ctx context.Context, ev lan.Event, card *objects.Card) {
+		r.lanDialCard(ctx, ev, card, func() bool { return true })
+	}
 	// SetHealthy replaces the check that a session has a working path again.
 	SetHealthy = func(r *Runtime, f func(*mux.Session) bool) { r.healthyFn = f }
 	// RepairCardOf is the card a repair of the session would dial with.

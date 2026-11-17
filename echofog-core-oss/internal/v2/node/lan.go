@@ -239,6 +239,12 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 	if card == nil {
 		return
 	}
+	r.lanDialCard(ctx, ev, card, allowed)
+}
+
+// lanDialCard dials card over the endpoint of ev.
+func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.Card, allowed func() bool) {
+	peer := DeviceID(ev.Device)
 	base := lanBaseAddr(card)
 	if base == nil {
 		return
