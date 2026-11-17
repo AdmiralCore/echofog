@@ -83,6 +83,9 @@ type v2Settings struct {
 	// trusts and the https mirrors of the release page. Empty keys fall back to the build's;
 	// empty mirrors leave the mirror source off. Neither is ever compiled into the source tree.
 	Release *releaseSetting `json:"release,omitempty"`
+	// NetClass is the user's network class (SURV-8b): "" automatic (the platform report, else wired),
+	// "wired" or "mobile". It outranks the platform report.
+	NetClass string `json:"net_class,omitempty"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -90,6 +93,9 @@ type v2Settings struct {
 type releaseSetting struct {
 	Keys    []string `json:"keys,omitempty"`
 	Mirrors []string `json:"mirrors,omitempty"`
+	// RulesKey is the curator's public key (hex, 32 bytes) that signed route rules must verify under
+	// (SURV-8b). It is separate from Keys; empty means the build's key, and none means no rules are taken.
+	RulesKey string `json:"rules_key,omitempty"`
 }
 
 // bootstrapSetting is node.json "bootstrap": a file path (the T5.5 list), the user's own entries
