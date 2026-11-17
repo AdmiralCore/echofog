@@ -67,6 +67,9 @@ func init() {
 type StageGate interface {
 	// StageOn reports whether the call layer took the stage: false while the node is not in the call yet (it is asked again later)
 	StageOn(callID string, judge func(device [32]byte) bool) bool
+	// StageHold installs the judge alone, without the signed rule, for the hold of a late entry (stage.md §4.3): the first 3 s in a call
+	// whose host has not been heard. It reports whether the call layer took it.
+	StageHold(callID string, judge func(device [32]byte) bool) bool
 	StageOff(callID string)
 	StageMute(callID string, muted bool)
 }
@@ -130,6 +133,9 @@ func decodeDevice(s string) ([32]byte, bool) {
 	return d, true
 }
 
+// stageScans counts the scans of a group's members that the judge's lookups made (a test reads it: a flood must not cost one per unit).
+var stageScans atomic.Int64
+
 // accountOf maps a device to the account behind it.
 func (a *App) accountOf(c convlog.Conv, device [32]byte) (string, bool) {
 	if h := a.stdev.Load(); h != nil && h.f != nil {
@@ -140,6 +146,7 @@ func (a *App) accountOf(c convlog.Conv, device [32]byte) (string, bool) {
 	if a.cfg.Groups == nil {
 		return "", false
 	}
+	stageScans.Add(1)
 	for _, pub := range a.cfg.Groups.Members(c) {
 		n := convsync.NodeOf(pub)
 		if device == n || device == [32]byte(types.PeerPubKeyToID(types.PeerPublicKey(pub))) {
@@ -157,6 +164,7 @@ func (a *App) stagePeerOf(c convlog.Conv, nodeHex string) (types.PeerID, bool) {
 	}
 	var want [32]byte
 	copy(want[:], raw)
+	stageScans.Add(1)
 	for _, pub := range a.cfg.Groups.Members(c) {
 		if convsync.NodeOf(pub) == want {
 			return types.PeerPubKeyToID(types.PeerPublicKey(pub)), true
@@ -1002,6 +1010,9 @@ func (g callStageGate) StageOff(callID string) {
 	g.c.cm.SetStageJudge(nil)
 	g.c.cm.SetSignedOnly(false)
 }
+
+// StageHold is not wired yet.
+func (g callStageGate) StageHold(callID string, judge func(device [32]byte) bool) bool { return false }
 
 // StageUnsigned says whether the coordinator of this node's call cannot sign (the stage is mute).
 func (g callStageGate) StageUnsigned(callID string) bool {

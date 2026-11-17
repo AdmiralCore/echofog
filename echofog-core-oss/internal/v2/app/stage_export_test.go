@@ -25,3 +25,6 @@ func (a *App) HoldCallBook() func() {
 	a.gc.mu.Lock()
 	return a.gc.mu.Unlock
 }
+
+// StageScans is how many times the judge scanned the members of a group (Н2: it must not do so for every unit).
+func StageScans() int64 { return stageScans.Load() }

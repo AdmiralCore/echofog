@@ -134,3 +134,22 @@ func TestStageSecondDeviceOfAHostHasNoVoiceAndTheFirstKeepsIt(t *testing.T) {
 	}
 	assert.Equal(t, 5, r.played(), "only the first device is heard, five times, and the second never")
 }
+
+// R27: the judge flips in the middle of a unit of a speaker whose word is taken: nothing is played, nothing breaks, and the
+// speaker is heard again when it has the word back
+func TestStageJudgeFlipsInTheMiddleOfAUnit(t *testing.T) {
+	r, _, _ := stageRig(t)
+	var open atomic.Bool
+	open.Store(true)
+	r.d.SetStageJudge(func(b types.PeerID) bool { return b == r.alice && open.Load() })
+	frags := r.bigUnit(t, r.alice, r.callKey, r.alicePriv, 1)
+	r.feed(t, r.alice, frags[0])
+	open.Store(false) // the new epoch is applied between two fragments
+	for _, f := range frags[1:] {
+		r.feed(t, r.alice, f)
+	}
+	assert.Zero(t, r.played(), "the rest of a unit of an ex-speaker was played")
+	open.Store(true)
+	r.feed(t, r.alice, r.unit(t, r.alice, r.callKey, r.alicePriv, 5, "back"))
+	assert.Equal(t, 1, r.played())
+}

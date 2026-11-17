@@ -63,6 +63,7 @@ type gWorld struct {
 	toNode     map[[32]byte]int // letters delivered to each node
 	fw         *world           // the files of the nodes, for the fake files/2
 	fileOffers int              // personal file offers sent (a file in a group sends none)
+	sentLog    []gLetter        // every letter ever sent, in order (the tests of a stage read what a node answered)
 }
 
 type gPort struct {
@@ -80,6 +81,7 @@ func (p *gPort) Send(_ context.Context, to [32]byte, m *chatpb.PersonalMessagePr
 		p.w.fileOffers++
 	}
 	p.w.queue = append(p.w.queue, gLetter{p.self, to, proto.Clone(m).(*chatpb.PersonalMessageProto)})
+	p.w.sentLog = append(p.w.sentLog, p.w.queue[len(p.w.queue)-1])
 	p.w.toNode[to]++
 	return id, nil
 }

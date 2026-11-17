@@ -176,3 +176,69 @@ func TestAStageWhoseCoordinatorCannotSignIsNamed(t *testing.T) {
 	coord.cm.mu.RUnlock()
 	assert.NotNil(t, signers, "a coordinator in stage handed out a key without signatures")
 }
+
+// Н4 (U3a): a coordinator that cannot sign is replaced by a member that can: the stage is not left mute until the coordinator changes
+// by itself
+func TestAStageWhoseCoordinatorCannotSignGetsACoordinatorThatCan(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 4)
+	coord := nodes[0]
+	require.True(t, coordinatorOf(coord))
+	coord.cm.unsignedNode = true
+	for _, nd := range nodes {
+		nd.cm.SetSignedOnly(true)
+	}
+	require.Eventually(t, func() bool {
+		for _, nd := range nodes[1:] {
+			s, ok := nd.cm.Snapshot()
+			if !ok || s.Coordinator == coord.id || nd.cm.StageUnsigned() {
+				return false
+			}
+		}
+		return true
+	}, 20*time.Second, 50*time.Millisecond, "the stage stayed mute under a coordinator that cannot sign")
+}
+
+// Н4: the coordinator's honesty is not a premise: a coordinator that announces a listener's stream (it has no judge, or is modified)
+// does not put it on the members' books
+func TestMembersDropAStreamAnnouncementOfAListenerThatTheCoordinatorFloods(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 3)
+	coord, member, listener := nodes[0], nodes[1], nodes[2]
+	require.True(t, coordinatorOf(coord))
+	judge := func(bc types.PeerID) bool { return bc != listener.id }
+	member.cm.SetStageJudge(judge) // the coordinator and the listener have none
+	q := tree.StreamQuality{ID: "q", Width: 640, Height: 360, FPS: 15, BitrateKbps: 500}
+	require.NoError(t, listener.cm.StartStream("l-screen", "screen", q))
+	known := func(nd *testNode) bool {
+		nd.cm.mu.RLock()
+		defer nd.cm.mu.RUnlock()
+		_, ok := nd.cm.activeRoom.announces["l-screen"]
+		return ok
+	}
+	require.Eventually(t, func() bool { return known(coord) }, 5*time.Second, 10*time.Millisecond, "the control: the coordinator announces the stream")
+	time.Sleep(300 * time.Millisecond)
+	assert.False(t, known(member), "a member took a listener's stream from a coordinator that announced it")
+}
+
+// R50, member side: the members get the signed key too within the window
+func TestMembersHoldASignedKeyWithinTheWindowOfTheSwitch(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 3)
+	for _, nd := range nodes {
+		nd.cm.SetSignedOnly(true)
+	}
+	start := time.Now()
+	require.Eventually(t, func() bool {
+		for _, nd := range nodes[1:] {
+			nd.cm.mu.RLock()
+			ok := nd.cm.activeRoom != nil && nd.cm.activeRoom.keySigners != nil
+			nd.cm.mu.RUnlock()
+			if !ok {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.Less(t, time.Since(start), 600*time.Millisecond, "the members waited for the rekey timer (R50)")
+}

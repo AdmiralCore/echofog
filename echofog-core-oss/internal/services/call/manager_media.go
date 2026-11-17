@@ -488,6 +488,9 @@ func (m *CallManager) StageUnsigned() bool {
 	return !signs
 }
 
+// StageAllows asks the stage judge of this node's call whether the unit of a peer may be played (true when there is none).
+func (m *CallManager) StageAllows(p types.PeerID) bool { return true }
+
 // InCall tells whether this node is in the call with this id.
 func (m *CallManager) InCall(callID string) bool {
 	m.mu.RLock()

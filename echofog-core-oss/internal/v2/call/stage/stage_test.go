@@ -1,6 +1,7 @@
 package stage
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -407,5 +408,52 @@ func TestAnOpenAnnouncementDoesNotOpenANodeWaitingForTheRoster(t *testing.T) {
 	apply(s, starter, 1, 0, nil, t0)
 	if s.InStage() {
 		t.Fatal("a roster that closes the stage did not close it")
+	}
+}
+
+// H1: Everyone is the cheap question of the judge: the call is open and no hold is running
+func TestEveryoneIsTrueOnlyWhenNoHoldAndNoStage(t *testing.T) {
+	s := New()
+	if !s.Everyone(t0, true) {
+		t.Fatal("a call that has not been entered is open to everyone")
+	}
+	s.Enter(t0)
+	if s.Everyone(t0.Add(time.Second), true) {
+		t.Fatal("the hold is running and Everyone is true")
+	}
+	if !s.Everyone(t0.Add(time.Second), false) {
+		t.Fatal("no host in the call: nothing to wait for")
+	}
+	if !s.Everyone(t0.Add(4*time.Second), true) {
+		t.Fatal("the hold is over")
+	}
+	s.NoteSM(1)
+	if s.Everyone(t0.Add(time.Hour), true) {
+		t.Fatal("a stage is not open to everyone")
+	}
+	s.Reset()
+	apply(s, starter, 1, 0, nil, t0)
+	if !s.Everyone(t0, true) {
+		t.Fatal("an open roster is open to everyone")
+	}
+}
+
+// R30: the hash is recomputed here by a second, independent reading of stage.md §4.3 (not the code under test)
+func TestRosterHashMatchesAnIndependentReading(t *testing.T) {
+	r := Roster{N: 5, M: 1, Sp: []string{peer(2), peer(1)}}
+	var raw [][]byte
+	for _, p := range r.Sp {
+		b, _ := base64.RawURLEncoding.DecodeString(p)
+		raw = append(raw, b)
+	}
+	if string(raw[0]) > string(raw[1]) {
+		raw[0], raw[1] = raw[1], raw[0]
+	}
+	msg := []byte{0, 0, 0, 5, 1}
+	msg = append(msg, raw[0]...)
+	msg = append(msg, raw[1]...)
+	sum := sha256.Sum256(msg)
+	if got, want := r.Hash(), base64.RawURLEncoding.EncodeToString(sum[:8]); got != want {
+		t.Fatalf("hash %q, independent reading %q", got, want)
 	}
 }

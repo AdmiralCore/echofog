@@ -37,6 +37,7 @@ func (s stageSigner) SignAnnounce(string) string {
 type fakeGate struct {
 	mu   sync.Mutex
 	away bool // the node is not in the call yet: the call layer cannot take the stage
+	held bool // the judge was installed for the hold of a late entry
 
 	on    bool
 	muted bool
