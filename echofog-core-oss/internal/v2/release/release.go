@@ -225,7 +225,7 @@ func (m *Manager) replay() {
 		return
 	}
 	st := m.state.Load()
-	var lastList []byte
+	var lastList, lastRules []byte
 	for _, e := range entries {
 		if len(e.Key) != len(chainPref)+8 || len(e.Value) > MaxManifestSize {
 			m.lost("bad record")
@@ -242,11 +242,17 @@ func (m *Manager) replay() {
 		if list := mf.Release.GetBootstrapList(); len(list) > 0 {
 			lastList = append(lastList[:0], list...)
 		}
+		if rules := mf.Release.GetRouteRules(); len(rules) > 0 {
+			lastRules = append(lastRules[:0], rules...)
+		}
 	}
 	// The entry list of the last applied manifest is delivered again after a restart: the list
 	// manager may have lost its own store while the manifest chain survived.
 	if len(lastList) > 0 && m.cfg.OnBootstrapList != nil {
 		m.cfg.OnBootstrapList(lastList)
+	}
+	if len(lastRules) > 0 && m.cfg.OnRouteRules != nil {
+		m.cfg.OnRouteRules(lastRules)
 	}
 }
 
@@ -340,6 +346,9 @@ func (m *Manager) Offer(raw []byte) (bool, error) {
 	m.mu.Unlock()
 	if list := applied.Release.GetBootstrapList(); len(list) > 0 && m.cfg.OnBootstrapList != nil {
 		m.cfg.OnBootstrapList(append([]byte(nil), list...))
+	}
+	if rules := applied.Release.GetRouteRules(); len(rules) > 0 && m.cfg.OnRouteRules != nil {
+		m.cfg.OnRouteRules(append([]byte(nil), rules...))
 	}
 	if notify && m.cfg.OnEvent != nil {
 		m.cfg.OnEvent(ev)

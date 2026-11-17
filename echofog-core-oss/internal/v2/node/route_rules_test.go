@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestManifestRulesRefusals(t *testing.T) {
 		{"expired", true, func(g *rulesRig) []byte { return rp.Sign(g.priv, rulesBody(7, -time.Minute, "")) }},
 		{"no rules key configured", false, func(g *rulesRig) []byte { return rp.Sign(g.priv, rulesBody(7, time.Hour, "")) }},
 		{"oversized", true, func(g *rulesRig) []byte {
-			return rp.Sign(g.priv, rulesBody(7, time.Hour, `,"x":"`+string(make([]byte, rp.MaxManifestRules))+`"`))
+			return rp.Sign(g.priv, rulesBody(7, time.Hour, `,"x":"`+strings.Repeat("a", rp.MaxManifestRules)+`"`))
 		}},
 	}
 	for _, c := range cases {

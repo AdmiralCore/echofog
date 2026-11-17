@@ -25,7 +25,9 @@ type RouteReport struct {
 	RuleID       string
 	TableVersion string
 	Net          routepolicy.NetClass
-	Dest         routepolicy.DestClass
+	// NetSource says whether the class is the user's setting or the platform's report (SURV-8).
+	NetSource routepolicy.NetSource
+	Dest      routepolicy.DestClass
 	// ViaEntry: the first hop was an entry node inside the own country.
 	ViaEntry bool
 	// Country and CountrySource: the client's own country at that dial and where it came from.
@@ -35,11 +37,37 @@ type RouteReport struct {
 	Frozen bool
 }
 
-// SetNetClass changes the kind of the client's network (T6.4).
-func (r *Runtime) SetNetClass(c routepolicy.NetClass) { r.netClass.Store(uint32(c)) }
+// SetNetClass sets the user's setting of the kind of the client's network (T6.4). It beats the
+// platform report; NetUnknown removes it (ClearNetClass).
+func (r *Runtime) SetNetClass(c routepolicy.NetClass) { r.userNet.Store(uint32(c)) }
 
-// NetClass returns the current kind of the client's network.
-func (r *Runtime) NetClass() routepolicy.NetClass { return routepolicy.NetClass(r.netClass.Load()) }
+// ClearNetClass removes the user's setting so the platform report applies again (SURV-8).
+func (r *Runtime) ClearNetClass() { r.userNet.Store(0) }
+
+// SetPlatformNetClass is the platform's report of the network class (the SIM or TRANSPORT_CELLULAR,
+// T12.8). It applies while the user has no setting. The client carries no ASN database: the class
+// never comes from the network (SURV-8).
+func (r *Runtime) SetPlatformNetClass(c routepolicy.NetClass) { r.platNet.Store(uint32(c)) }
+
+// NetClass returns the current kind of the client's network: the user's setting, else the platform
+// report, else unknown (which counts as wired).
+func (r *Runtime) NetClass() routepolicy.NetClass {
+	if c := r.userNet.Load(); c != 0 {
+		return routepolicy.NetClass(c)
+	}
+	return routepolicy.NetClass(r.platNet.Load())
+}
+
+// NetClassSource says where NetClass comes from.
+func (r *Runtime) NetClassSource() routepolicy.NetSource {
+	switch {
+	case r.userNet.Load() != 0:
+		return routepolicy.NetSourceUser
+	case r.platNet.Load() != 0:
+		return routepolicy.NetSourcePlatform
+	}
+	return routepolicy.NetSourceNone
+}
 
 // RouteReport returns the rule applied to the last dial of peer.
 func (r *Runtime) RouteReport(peer DeviceID) (RouteReport, bool) {
@@ -64,8 +92,8 @@ func (r *Runtime) noteRoute(peer [32]byte, dec routepolicy.Decision, dest routep
 		}
 	}
 	cc, src := r.OwnCountry()
-	r.routeInfo[DeviceID(peer)] = RouteReport{RuleID: dec.RuleID, TableVersion: r.rules.Version,
-		Net: r.NetClass().Effective(), Dest: dest, ViaEntry: viaEntry, Country: cc, CountrySource: src, Frozen: r.frozen()}
+	r.routeInfo[DeviceID(peer)] = RouteReport{RuleID: dec.RuleID, TableVersion: r.rulesNow().Version,
+		Net: r.NetClass().Effective(), NetSource: r.NetClassSource(), Dest: dest, ViaEntry: viaEntry, Country: cc, CountrySource: src, Frozen: r.frozen()}
 }
 
 // addrCountry is the country of a card address; a DNS name or an unknown address has none, so it
@@ -90,7 +118,7 @@ func (r *Runtime) cardRoute(card *objects.Card) (own string, dest routepolicy.De
 	own = r.ownCountry()
 	dest = routepolicy.DestForeign
 	for _, a := range card.Addrs() {
-		if d := r.rules.Classify(own, r.addrCountry(a)); d > dest {
+		if d := r.rulesNow().Classify(own, r.addrCountry(a)); d > dest {
 			dest = d
 		}
 	}
@@ -107,7 +135,7 @@ func (r *Runtime) applyRoutePolicy(card *objects.Card, attempts []carrier.Attemp
 			kept = append(kept, at)
 			continue
 		}
-		dest := r.rules.Classify(own, r.addrCountry(at.Addr))
+		dest := r.rulesNow().Classify(own, r.addrCountry(at.Addr))
 		dec := r.decide(own, dest)
 		switch {
 		case !dec.Direct:
@@ -142,7 +170,7 @@ func (r *Runtime) udpAllowedTo(ip netip.Addr) bool {
 	dest := routepolicy.DestForeign
 	if ip.IsValid() {
 		if c, ok := r.Country(ip.Unmap()); ok {
-			dest = r.rules.Classify(own, c)
+			dest = r.rulesNow().Classify(own, c)
 		}
 	}
 	return r.decide(own, dest).UDP
@@ -233,9 +261,9 @@ func (r *Runtime) entryFilter(dec routepolicy.Decision, own string) func(*object
 			if err != nil {
 				continue
 			}
-			cls := r.rules.Classify(own, r.addrCountry(a))
+			cls := r.rulesNow().Classify(own, r.addrCountry(a))
 			if (cls == routepolicy.DestDomestic || (dec.EntryNeighbor && cls == routepolicy.DestNeighbor)) &&
-				r.rules.EntryAllowed(own, net, ip) {
+				r.rulesNow().EntryAllowed(own, net, ip) {
 				return true
 			}
 		}
@@ -253,7 +281,7 @@ func (r *Runtime) noEntry() error {
 		msg = "Сеть замораживает соединения с зарубежными узлами после нескольких килобайт: " +
 			"нужен вход в своей стране или в соседней, подходящего входа нет."
 	}
-	if !r.rules.HasVerifiedEntries() {
+	if !r.rulesNow().HasVerifiedEntries() {
 		err = ErrRouteUnsupported
 		msg = "Версия 2.0 не поддерживает эту сеть: нет проверенного входа в своей стране."
 	}
@@ -261,18 +289,36 @@ func (r *Runtime) noEntry() error {
 	return err
 }
 
+// rulesNow is the active country policy table. Tables are immutable once parsed and swapped whole.
+func (r *Runtime) rulesNow() *routepolicy.Rules { return r.rules.Load() }
+
 // RouteRules returns the active country policy table (SURV-8).
-func (r *Runtime) RouteRules() *routepolicy.Rules { return r.rules }
+func (r *Runtime) RouteRules() *routepolicy.Rules { return r.rulesNow() }
 
-// offerRouteRules applies a rules file that came in a release manifest. Not implemented yet.
-func (r *Runtime) offerRouteRules(raw []byte) error { return errors.New("node: not implemented") }
+// ErrRouteRules reports a rules file from a manifest that the node did not take.
+var ErrRouteRules = errors.New("node: route rules not applied")
 
-// SetPlatformNetClass is the platform's report of the network class (SIM, TRANSPORT_CELLULAR). Not
-// implemented yet.
-func (r *Runtime) SetPlatformNetClass(c routepolicy.NetClass) {}
+// offerRouteRules applies a rules file that came in a release manifest (SURV-8). The file must
+// verify under Config.RouteRulesKey (a second key, besides the manifest's own signatures), not be
+// expired, not be older than the active table, and fit the bound. Whatever fails, the active table
+// stays: the last accepted file, or the built-in one.
+func (r *Runtime) offerRouteRules(raw []byte) error {
+	if len(r.cfg.RouteRulesKey) == 0 {
+		return fmt.Errorf("%w: no rules key", ErrRouteRules)
+	}
+	r.rulesMu.Lock()
+	defer r.rulesMu.Unlock()
+	rules, err := routepolicy.ParseManifest(raw, r.cfg.RouteRulesKey, r.rulesNow().Seq, r.clock.Now)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRouteRules, err)
+	}
+	r.rules.Store(rules)
+	return nil
+}
 
-// ClearNetClass removes the user's setting. Not implemented yet.
-func (r *Runtime) ClearNetClass() {}
-
-// NetClassSource says where the effective network class comes from. Not implemented yet.
-func (r *Runtime) NetClassSource() routepolicy.NetSource { return routepolicy.NetSourceNone }
+// onRouteRules is the release manager's hand-over. A refusal is logged by its class only.
+func (r *Runtime) onRouteRules(raw []byte) {
+	if err := r.offerRouteRules(raw); err != nil {
+		r.log.Debug("node: route rules from the manifest not applied", "err", err)
+	}
+}

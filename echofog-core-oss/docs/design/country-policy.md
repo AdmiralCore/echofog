@@ -65,7 +65,7 @@ object and not on the wire.
   limit towards abroad and never raises it; `udp_denied` switches UDP off; `neighbors` and
   `mobile_asn` are data only; `allowed_cidrs` names the entries that a curator has checked from a
   real SIM (H14) — an entry outside them is not used for RU mobile. Unknown fields are ignored.
-* Size at most 64 KiB, at most 256 ranges, 1024 ASNs, 64 neighbour entries.
+* Size at most 64 KiB on disk and **8192 bytes** in a release manifest (`Release.route_rules`, SURV-8; `efv2-rules sign` refuses a larger file), at most 256 ranges, 1024 ASNs, 64 neighbour entries.
 
 ## What is not done yet
 
@@ -76,3 +76,15 @@ object and not on the wire.
 * Bootstrap dials (no card) are not filtered.
 * The connection report (T11.2) can read `Runtime.RouteReport(peer)`: the rule, the table version and
   whether the first hop was an in-country entry.
+
+## Rules from the release manifest and the network class (SURV-8)
+
+The rules file also rides in `Release.route_rules` (field 10) of the signed manifest. The node takes it
+only if the file verifies under its own rules key (`Config.RouteRulesKey`, separate from the release
+keys), is not expired and not older than the active table; anything else leaves the active table (the
+last accepted file, else the built-in one). The table is swapped whole, atomically. Details and the
+security review: `docs/protocol/v2/route-rules.md`.
+
+The network class is a setting: the user's (`SetNetClass`) beats the platform report
+(`SetPlatformNetClass`, for the SIM of T12.8), unknown counts as wired. The client holds no ASN
+database; `mobile_asn` stays data for the curator. The connection report names the source.

@@ -254,3 +254,17 @@ func TestToolRefusesWideRanges(t *testing.T) {
 		}
 	}
 }
+
+// SURV-8: a file too big to ride in a release manifest is not signed (the node would refuse it there).
+func TestToolRefusesFileTooBigForTheManifest(t *testing.T) {
+	r := newRig(t)
+	out := filepath.Join(r.dir, "big.bin")
+	big := `{"version":"` + strings.Repeat("v", 60) + `","allowed_cidrs":[` + strings.Repeat(`"198.51.100.0/24",`, 255) + `"198.51.100.0/24"],"neighbors":{` +
+		strings.Repeat(`"RU":[],`, 1) + `"KZ":[]},"x":"` + strings.Repeat("a", rp.MaxManifestRules) + `"}`
+	if _, err := do(t, "sign", "--key", r.key, "--body", r.body(t, big), "--out", out, "--now", strconv.Itoa(now)); err == nil {
+		t.Fatal("a file above the manifest bound was signed")
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an output file exists")
+	}
+}
