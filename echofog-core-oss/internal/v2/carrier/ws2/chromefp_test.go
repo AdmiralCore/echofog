@@ -78,13 +78,13 @@ func versionLess(a, b []int) bool {
 	return len(a) < len(b)
 }
 
-// newestTCPReference reads the newest chrome-<version>-tcp.json, the same file the chromefp tests
-// gate CI on.
-func newestTCPReference(t *testing.T) chromeTCPReference {
+// newestWSReference reads the newest chrome-<version>-ws.json: the hello of the socket Chrome opens
+// for a WebSocket, the one the ws2 outer connection imitates, ALPN included.
+func newestWSReference(t *testing.T) chromeTCPReference {
 	t.Helper()
-	files, err := filepath.Glob("../reality2/chromefp/testdata/chrome-*-tcp.json")
+	files, err := filepath.Glob("../reality2/chromefp/testdata/chrome-*-ws.json")
 	if err != nil || len(files) == 0 {
-		t.Fatalf("no stored Chrome TCP sample next to the ws2 package: %v", err)
+		t.Fatalf("no stored Chrome WebSocket sample next to the ws2 package: %v", err)
 	}
 	var best chromeTCPReference
 	bestVersion := ""
@@ -164,7 +164,7 @@ func TestWS2ALPSAgreesWithALPN(t *testing.T) {
 // and on a ws2 entry without a reason or the SURV-3 link.
 func TestWS2HelloMatchesReference(t *testing.T) {
 	k := loadWS2Known(t)
-	reference := newestTCPReference(t)
+	reference := newestWSReference(t)
 	if k.Chrome != reference.Chrome {
 		t.Errorf("%s is for Chrome %s, the stored TCP reference is %s", ws2KnownFile, k.Chrome, reference.Chrome)
 	}

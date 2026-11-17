@@ -83,7 +83,7 @@ func chromeVersion(path string) string {
 // runChrome starts headless Chrome on a fresh profile against the loopback ports and stops it when
 // stop() returns. The resolver rule maps only sampleHost; every other name fails, so a stray
 // background request cannot leave the machine.
-func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() bool, limit time.Duration) {
+func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() bool, limit time.Duration, page ...string) {
 	t.Helper()
 	dir := t.TempDir()
 	args := []string{
@@ -99,7 +99,11 @@ func runChrome(t *testing.T, path string, port int, quicOnly bool, stop func() b
 	} else {
 		args = append(args, "--disable-quic")
 	}
-	args = append(args, fmt.Sprintf("https://%s:%d/", sampleHost, port))
+	if len(page) > 0 {
+		args = append(args, page[0]) // another first page, e.g. one that opens a WebSocket
+	} else {
+		args = append(args, fmt.Sprintf("https://%s:%d/", sampleHost, port))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
@@ -238,7 +242,11 @@ func ourTCP(t *testing.T) []byte {
 	cli, srv := net.Pipe()
 	defer cli.Close()
 	defer srv.Close()
-	uc := utls.UClient(cli, &utls.Config{ServerName: sampleHost, InsecureSkipVerify: true}, utls.HelloChrome_Auto)
+	// the hello of the product dialer's default, not a preset named here (SURV-6a')
+	uc, err := reality2.NewTCPDialer(reality2.TCPDialerConfig{}).NewConn(cli, &utls.Config{ServerName: sampleHost, InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mask, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
