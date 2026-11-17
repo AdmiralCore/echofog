@@ -422,3 +422,28 @@ func (m *CallManager) sendRoomKeysLocked(room *ActiveRoomState, peer types.PeerI
 		}
 	}
 }
+
+// SignDirectory is the receiver's own record of the signing keys members announced in their own call and alive messages
+// (CALL-SIGN-1). Stub of the red commit: nothing is asked of it yet.
+type SignDirectory interface {
+	SignKeyOf(callID string, peer types.PeerID) ([]byte, bool)
+}
+
+// SetSignDirectory sets the directory the keys a coordinator names are checked against (nil: they are taken as named).
+func (m *CallManager) SetSignDirectory(d SignDirectory) {}
+
+// SignPublic is this node's signing key for the call it is in, to announce in its call and alive messages.
+func (m *CallManager) SignPublic(callID string) []byte {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.activeRoom == nil || m.activeRoom.CallID != callID {
+		return nil
+	}
+	return m.signPublicLocked(m.activeRoom)
+}
+
+// SetSignedOnly makes a call play only what verifies under a key with signers named and announced (a stage call).
+func (m *CallManager) SetSignedOnly(on bool) {}
+
+// SignKeysChanged tells the call layer that a member announced a new signing key.
+func (m *CallManager) SignKeysChanged(callID string) {}

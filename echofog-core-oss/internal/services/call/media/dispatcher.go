@@ -42,6 +42,7 @@ type DispatcherStats struct {
 	Duplicates       uint64
 	DecryptFailures  uint64
 	Forged           uint64 // units that opened but were not signed by the member they name
+	SignerMismatch   uint64 // keys the coordinator named for a member that the member did not announce (CALL-SIGN-1)
 	Malformed        uint64
 	IncompleteUnits  uint64
 	Retransmitted    uint64 // fragments resent to children from the retransmit ring
@@ -245,6 +246,19 @@ func (d *MediaDispatcher) SetMediaKey(key []byte, signers map[types.PeerID]ed255
 	d.curFrom = now.Add(MediaKeySwitch)
 	return nil
 }
+
+// SignerCheck says whether the signing key a coordinator named for a member is the one the member announced itself
+// (CALL-SIGN-1). Stub of the red commit: nothing is checked yet.
+type SignerCheck func(peer types.PeerID, claimed ed25519.PublicKey) bool
+
+// SetSignerCheck sets the check every named signing key passes before it is trusted.
+func (d *MediaDispatcher) SetSignerCheck(f SignerCheck) {}
+
+// RecheckSigners runs the check again over the keys named so far.
+func (d *MediaDispatcher) RecheckSigners() {}
+
+// SetRequireSigned makes the dispatcher play only units that open under a key with signers and verify.
+func (d *MediaDispatcher) SetRequireSigned(on bool) {}
 
 // PostponeMediaKeySwitch keeps units on the key before the newest one: a member has not confirmed
 // the new key yet, and what goes out must stay openable by it.

@@ -84,6 +84,10 @@ type callWire struct {
 	// that does not know them ignores them.
 	WV int    `json:"wv,omitempty"`
 	WK string `json:"wk,omitempty"`
+	// SK is the member's own unit signing key for this call (CALL-SIGN-1, call-events.md): 32 bytes, base64url, 43
+	// characters. A receiver keeps it as the key that member signs with, whatever a coordinator says. Optional; a
+	// client that does not know it ignores it.
+	SK string `json:"sk,omitempty"`
 }
 
 type gcall struct {
@@ -92,6 +96,7 @@ type gcall struct {
 	door      doorCall              // the door of the call, if it has one (groupdoor.go)
 	in        map[string]int64      // hex node ID -> when it last announced
 	whisper   map[string]whisperKey // hex node ID -> the whisper key it announced (whisper.go)
+	sign      map[string]signKey    // hex node ID -> the unit signing key it announced (signkeys.go)
 	heardMod  bool                  // a moderator has announced the room's state since this node knew the call
 	aliveSent time.Time
 }

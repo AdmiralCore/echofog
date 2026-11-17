@@ -1,0 +1,67 @@
+package app
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
+
+func skOf(b byte) string {
+	k := make([]byte, 32)
+	for i := range k {
+		k[i] = b
+	}
+	return base64.RawURLEncoding.EncodeToString(k)
+}
+
+// CALL-SIGN-1: the key of a member is the one of its announcement with the greatest sender timestamp.
+func TestSignKeyIsTheNewestAnnouncementNotTheLatestToArrive(t *testing.T) {
+	a := &App{}
+	g := &gcall{}
+	a.noteSign(g, &callWire{SK: skOf(1)}, "aa", 100)
+	a.noteSign(g, &callWire{SK: skOf(3)}, "aa", 300)
+	a.noteSign(g, &callWire{SK: skOf(2)}, "aa", 200) // an old alive delivered late
+	if got := g.sign["aa"].key[0]; got != 3 {
+		t.Fatalf("key = %d, want 3: a late old announcement rolled sk back", got)
+	}
+	// an announcement without sk takes the key away only if it is newer (the member was restarted as an older build)
+	a.noteSign(g, &callWire{}, "aa", 100)
+	if _, ok := g.sign["aa"]; !ok {
+		t.Fatal("an old announcement without sk removed a newer key")
+	}
+	a.noteSign(g, &callWire{}, "aa", 400)
+	if _, ok := g.sign["aa"]; ok {
+		t.Fatal("a newer announcement without sk left the key")
+	}
+}
+
+func TestSignIgnoresMalformedKeysAndBoundsTheBook(t *testing.T) {
+	a := &App{}
+	g := &gcall{}
+	for _, sk := range []string{skOf(1)[:42], skOf(1) + "A", strings.Repeat("!", 43), strings.Repeat("A", 43)[:0]} {
+		a.noteSign(g, &callWire{SK: sk}, "bb", 10)
+	}
+	if len(g.sign) != 0 {
+		t.Fatalf("a malformed announcement left %d keys", len(g.sign))
+	}
+	for i := 0; i < maxSignKeys+50; i++ {
+		a.noteSign(g, &callWire{SK: skOf(1)}, strings.Repeat("a", 4)+string(rune('A'+i%26))+strings.Repeat("b", i/26), 10)
+	}
+	if len(g.sign) == 0 || len(g.sign) > maxSignKeys {
+		t.Fatalf("%d keys held, the bound is %d", len(g.sign), maxSignKeys)
+	}
+}
+
+// A member that leaves the call takes its key with it: the key of a call member is not kept for a call it left.
+func TestSignKeysAreForgottenWhenTheMemberLeaves(t *testing.T) {
+	a := &App{}
+	g := &gcall{in: map[string]int64{"aa": 1}}
+	a.noteSign(g, &callWire{SK: skOf(1)}, "aa", 1)
+	if _, ok := g.sign["aa"]; !ok {
+		t.Fatal("the key was not kept in the first place")
+	}
+	a.forgetSign(g, "aa")
+	if _, ok := g.sign["aa"]; ok {
+		t.Fatal("a member that left kept its key")
+	}
+}
