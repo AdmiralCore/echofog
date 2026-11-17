@@ -521,6 +521,9 @@ func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.M
 	case len(req.Text) > MaxMessageText:
 		return convlog.Message{}, ErrMessageTooLong
 	}
+	if err := a.checkPhoneSend(ctx, ref, req); err != nil {
+		return convlog.Message{}, err
+	}
 	reply, err := parseEvent(req.ReplyTo)
 	if err != nil {
 		return convlog.Message{}, err
@@ -640,6 +643,7 @@ func (a *App) SubscribeChats(fn func(ConvChange)) (cancel func()) {
 // then the subscribers of the chat.
 func (a *App) onLogChange(ch convlog.Change) {
 	a.dg.onChange(ch, a.nowT())
+	a.ph.onChange(ch.Messages, a.nowT().UnixMilli())
 	fresh := a.freshOf(ch.Messages)
 	if a.cfg.Groups != nil {
 		a.onGroupChange(ch)
