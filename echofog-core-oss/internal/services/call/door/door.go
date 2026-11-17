@@ -1044,7 +1044,7 @@ type Msg struct {
 }
 
 var knownKeys = map[string]bool{"v": true, "k": true, "g": true, "r": true, "c": true, "o": true, "d": true, "f": true,
-	"t": true, "p": true, "x": true, "s": true, "e": true, "dv": true, "sl": true, "kp": true, "ch": true, "tk": true, "wv": true, "wk": true, "sk": true}
+	"t": true, "p": true, "x": true, "s": true, "e": true, "dv": true, "sl": true, "kp": true, "ch": true, "tk": true, "wv": true, "wk": true, "sk": true, "sv": true, "sn": true, "sm": true, "sr": true}
 
 // ExactKeys says whether every member of a call announcement that matches a registry key up to case is
 // written exactly as the registry has it. Go's decoder reads keys without regard to case, so any reader

@@ -88,6 +88,12 @@ type callWire struct {
 	// characters. A receiver keeps it as the key that member signs with, whatever a coordinator says. Optional; a
 	// client that does not know it ignores it.
 	SK string `json:"sk,omitempty"`
+	// SV, SN, SM and SR are the stage of a voice room (MSG-STAGE-1, stage.md §10): the node can judge and obey a stage; the epoch and the
+	// roster hash it holds; the mode a host announces (a pointer: 0 is a value). All optional; a client that does not know them ignores them.
+	SV int    `json:"sv,omitempty"`
+	SN uint32 `json:"sn,omitempty"`
+	SM *int   `json:"sm,omitempty"`
+	SR string `json:"sr,omitempty"`
 }
 
 type gcall struct {
@@ -98,6 +104,7 @@ type gcall struct {
 	whisper   map[string]whisperKey // hex node ID -> the whisper key it announced (whisper.go)
 	sign      map[string]signKey    // hex node ID -> the unit signing key it announced (signkeys.go)
 	heardMod  bool                  // a moderator has announced the room's state since this node knew the call
+	stage     *stageCall            // the stage of the call (stage.go)
 	aliveSent time.Time
 }
 
@@ -355,10 +362,14 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 		a.gc.mu.Unlock()
 		return GroupCallInfo{}, ErrTooManyTransfers
 	}
+	g.stg().confirmed = true // this node started the call: the starter is itself
+	g.stg().st.Enter(now)
 	out := g.snapshot()
+	sv, sn, sm, sr := a.stageAnnounce(g, key, out.CallID)
 	a.gc.mu.Unlock()
 	wv, wk := a.whisperAnnounce(out.CallID)
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID)})
+	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID),
+		SV: sv, SN: sn, SM: sm, SR: sr})
 	return out, nil
 }
 
@@ -397,6 +408,9 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		return nil
 	}
 	g.LastSeen = now.Unix()
+	if _, was := g.in[self]; !was {
+		g.stg().st.Enter(now) // this node enters the call: the hold of a late entry starts (stage.md §4.3)
+	}
 	g.in[self] = now.Unix()
 	if !g.aliveSent.IsZero() && now.Sub(g.aliveSent) >= 0 && now.Sub(g.aliveSent) < callAliveEvery/2 {
 		a.gc.mu.Unlock()
@@ -420,9 +434,11 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	if room != "" && cv.Log().RightsIn(c, cv.Log().Self(), room).Moderate {
 		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
 	}
+	sv, sn, sm, sr := a.stageAnnounce(g, key, callID)
 	a.gc.mu.Unlock()
 	wv, wk := a.whisperAnnounce(callID)
-	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk, SK: a.signAnnounce(callID)}
+	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk, SK: a.signAnnounce(callID),
+		SV: sv, SN: sn, SM: sm, SR: sr}
 	if dsl != "" { // a call with a door repeats its salt and version in every keep-alive (services.md 9.4.4)
 		wire.DV, wire.SL = 1, dsl
 	}
@@ -447,6 +463,7 @@ func (a *App) EndGroupCall(ctx context.Context, group, room, callID string) erro
 	delete(a.gc.m, key)
 	a.gc.markEnded(key, id, a.nowT())
 	a.gc.mu.Unlock()
+	a.stageGone(id)
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "end", G: group, R: room, C: id})
 	return nil
 }
@@ -463,8 +480,12 @@ func (a *App) LeaveRoomCall(ctx context.Context, group, room, callID string) err
 	a.gc.mu.Lock()
 	if g := a.gc.live(callKey(group, room), a.nowT()); g != nil && g.CallID == callID {
 		delete(g.in, a.selfNodeHex())
+		if g.stage != nil {
+			g.stage.gateOn, g.stage.muted = false, false
+		}
 	}
 	a.gc.mu.Unlock()
+	a.stageGone(callID)
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "leave", G: group, R: room, C: callID})
 	return nil
 }
@@ -472,11 +493,20 @@ func (a *App) LeaveRoomCall(ctx context.Context, group, room, callID string) err
 // ForgetGroupCalls drops what is known of the calls of the groups.
 func (a *App) ForgetGroupCalls() {
 	a.gc.mu.Lock()
+	var ids []string
+	for _, g := range a.gc.m {
+		if g != nil && g.stage != nil && g.stage.gateOn {
+			ids = append(ids, g.CallID)
+		}
+	}
 	a.gc.m = nil
 	a.gc.ended = nil
 	a.gc.sw = nil
 	a.gc.limit = nil
 	a.gc.mu.Unlock()
+	for _, id := range ids {
+		a.stageGone(id)
+	}
 }
 
 // EndCalls leaves the calls of groups and rooms this node is in when the node stops, as the call
@@ -490,6 +520,7 @@ func (a *App) EndCalls(ctx context.Context) {
 		end             bool
 	}
 	var exits []callExit
+	var gone []string
 	a.gc.mu.Lock()
 	for key, g := range a.gc.m {
 		if g == nil || g.CallID == "" {
@@ -506,6 +537,7 @@ func (a *App) EndCalls(ctx context.Context) {
 			continue
 		}
 		exit := callExit{group: group, room: room, id: g.CallID, end: g.From == self}
+		a.stageGoneLater(&gone, g)
 		if exit.end {
 			delete(a.gc.m, key)
 			a.gc.markEnded(key, g.CallID, now)
@@ -515,6 +547,9 @@ func (a *App) EndCalls(ctx context.Context) {
 		exits = append(exits, exit)
 	}
 	a.gc.mu.Unlock()
+	for _, id := range gone {
+		a.stageGone(id)
+	}
 	for _, exit := range exits {
 		// The members are found in the group's log; a stopped node does not insist on a group it
 		// cannot open any more.
@@ -641,11 +676,17 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		if len(g.in) < maxInCall || g.in[fromHex] != 0 {
 			g.in[fromHex] = now.Unix()
 		}
+		a.confirmStarter(g, &w, fromHex)
+		post = append(post, a.noteStageMembers(g, key, &w, fromHex, isNew, now)...)
 		// the switches of a room come from a moderator's announcement (call-events.md §5.1); an event for
 		// the screen only when one changed, so that a repeated announcement is not a stream of them
 		if w.R != "" && len(w.S) > 0 && l.RightsIn(c, peer, w.R).Moderate {
 			if applied, changed := a.gc.applySwitches(key, w.S); changed {
 				evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
+				if on, set := applied["stage"]; set && !on {
+					sev, spost := a.stageSwitchedOff(g, key)
+					evs, post = append(evs, sev...), append(post, spost...)
+				}
 			}
 		}
 		// and a moderator's node tells a member who has just come in what the room's switches are
@@ -655,6 +696,9 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	case "leave":
 		if g != nil && g.CallID == w.C {
 			delete(g.in, fromHex)
+			if g.stage != nil {
+				g.stage.hands.Lower(fromHex)
+			}
 			a.forgetSign(g, fromHex)
 			dev, dpost := a.diceGone(key, fromHex, g, now)
 			evs = append(evs, dev...)
@@ -663,6 +707,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	case "end":
 		if g != nil && g.CallID == w.C && a.mayEndCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) {
 			delete(a.gc.m, key)
+			if g.stage != nil && g.stage.gateOn {
+				endedID := g.CallID
+				post = append(post, func() { a.stageGone(endedID) })
+			}
 			if dr := a.gc.dice[key]; dr != nil {
 				dr.stop()
 				delete(a.gc.dice, key)
@@ -692,6 +740,10 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		g.heardMod = true // a moderator has told the room's state (vwhisper.md §10)
 		if applied, _ := a.gc.applySwitches(key, in); len(applied) > 0 {
 			evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
+			if on, set := applied["stage"]; set && !on {
+				sev, spost := a.stageSwitchedOff(g, key)
+				evs, post = append(evs, sev...), append(post, spost...)
+			}
 		}
 	default:
 		// an event of the registry (call-events.md §3.1)

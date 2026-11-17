@@ -903,6 +903,7 @@ func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 	}
 	c.SetLifecycle(ctx)
 	c.EnableSign(s.ap)    // CALL-SIGN-1: members announce their signing keys, the call layer checks a coordinator's list against them
+	c.EnableStage(s.ap)   // MSG-STAGE-1: the app tells the call layer who may speak in a stage
 	c.EnableWhisper(s.ap) // whisper of a voice room: off when the host or the build cannot do it
 	s.calls = c
 }

@@ -79,9 +79,11 @@ type MediaDispatcher struct {
 	// (prev), still sent until then and accepted while late units arrive. See SetMediaKey.
 	cur, prev        mediaKey
 	curFrom          time.Time
-	signKey          ed25519.PrivateKey // this node's signing key for the call, see SetSigningKey
-	signerCheck      SignerCheck        // judges the keys a coordinator names (CALL-SIGN-1), nil: taken as named
-	requireSigned    bool               // a stage call: only units that verify against an announced key are played
+	signKey          ed25519.PrivateKey         // this node's signing key for the call, see SetSigningKey
+	signerCheck      SignerCheck                // judges the keys a coordinator names (CALL-SIGN-1), nil: taken as named
+	requireSigned    bool                       // a stage call: only units that verify against an announced key are played
+	stageJudge       atomic.Pointer[StageJudge] // who may speak (stage.md §6.2); nil: everybody
+	stageDropped     atomic.Uint64
 	voiceManifest    *tree.TreeManifest
 	inCall           map[types.PeerID]bool // every peer the voice tree names, built with it
 	upstreamOverride types.PeerID
@@ -293,7 +295,24 @@ type StageJudge func(broadcaster types.PeerID) bool
 
 // SetStageJudge sets the receiver's judge of who may speak (nil: everybody, as in an ordinary call). It is asked for every
 // unit of every kind before the unit is reassembled or opened.
-func (d *MediaDispatcher) SetStageJudge(j StageJudge) {}
+func (d *MediaDispatcher) SetStageJudge(j StageJudge) {
+	if j == nil {
+		d.stageJudge.Store(nil)
+		return
+	}
+	d.stageJudge.Store(&j)
+}
+
+// stageDenies reports whether the stage judge does not let the broadcaster of a unit speak. It reads only the clear header: it is
+// asked before the unit is reassembled, opened or checked, so that a listener's flood costs a comparison and no memory.
+func (d *MediaDispatcher) stageDenies(p *MediaPacket) bool {
+	j := d.stageJudge.Load()
+	if j == nil || (*j)(p.Broadcaster) {
+		return false
+	}
+	d.stageDropped.Add(1)
+	return true
+}
 
 // SetRequireSigned makes the dispatcher play only units that open under a key with signers and verify against a key the
 // member announced: the room key, the key before the newest and a key without signers give no voice (a stage call).
@@ -521,6 +540,9 @@ func (d *MediaDispatcher) ProcessIncomingAudio(rawBytes []byte, fromPeer types.P
 		d.outsiders.Add(1)
 		return nil
 	}
+	if d.stageDenies(p) {
+		return nil
+	}
 	now := time.Now()
 	if d.dedup.seen(p) {
 		d.duplicates.Add(1)
@@ -570,6 +592,9 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	if !d.fromCall(fromPeer, p.Broadcaster) {
 		d.outsiders.Add(1)
 		return nil
+	}
+	if d.stageDenies(p) {
+		return nil // every kind of unit of a listener: the picture, the sound of a stream, the parity (stage.md §6.2 item 1)
 	}
 	if p.Kind == FrameVideoFEC {
 		// a parity cannot be authenticated by itself: it is taken only from the stream's feeder,
@@ -1355,6 +1380,7 @@ func (d *MediaDispatcher) Stats() DispatcherStats {
 		Duplicates:       d.duplicates.Load(),
 		DecryptFailures:  d.decryptFailures.Load(),
 		Forged:           d.forged.Load(),
+		StageDropped:     d.stageDropped.Load(),
 		SignerMismatch:   d.signerMismatch.Load(),
 		Malformed:        d.malformed.Load(),
 		IncompleteUnits:  d.incomplete.Load(),

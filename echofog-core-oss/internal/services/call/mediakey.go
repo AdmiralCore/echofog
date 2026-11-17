@@ -185,7 +185,9 @@ func (m *CallManager) rekeyTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 	key := room.RoomKey // an older node is in the call: everybody back to what it speaks
 	var signers map[types.PeerID][]byte
-	if missing == 0 {
+	if missing == 0 || m.signedOnly {
+		// in a stage the call stays signed whatever a member does: a member that sent no key exchange key gets no new key
+		// (it is left out, stage.md §6.3), and nobody is sent back to the room key
 		key = make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return
@@ -196,6 +198,7 @@ func (m *CallManager) rekeyTickLocked(room *ActiveRoomState, now time.Time) {
 	room.prevMediaKey, room.prevMediaKeyEpoch = room.mediaKey, room.mediaKeyEpoch
 	room.mediaKey, room.mediaKeyEpoch = append([]byte(nil), key...), room.keyEpoch
 	room.mediaKeySigners = signers
+	room.keySigners = signers
 	room.keyWait = make(map[types.PeerID]struct{})
 	room.keyWaitEpoch, room.keyWaitSince = room.keyEpoch, now
 	for p := range room.ConnectedPeers {
@@ -283,16 +286,22 @@ func (m *CallManager) releaseKeySwitchLocked(room *ActiveRoomState, now time.Tim
 // sent none (a build from before unit signatures): then units under the key go unsigned.
 func (m *CallManager) signersLocked(room *ActiveRoomState) map[types.PeerID][]byte {
 	own := m.signPublicLocked(room)
-	if own == nil {
+	if own == nil && !m.signedOnly {
 		return nil
 	}
-	out := map[types.PeerID][]byte{m.selfID: own}
+	out := map[types.PeerID][]byte{}
+	if own != nil {
+		out[m.selfID] = own
+	}
 	for p := range room.ConnectedPeers {
 		if p == m.selfID {
 			continue
 		}
 		sk, ok := room.memberSK[p]
 		if !ok {
+			if m.signedOnly {
+				continue // a stage names the signers it has: a member without a key is left out, the call stays signed (stage.md §6.3)
+			}
 			return nil
 		}
 		out[p] = sk
@@ -381,6 +390,7 @@ func (m *CallManager) installMediaKeyLocked(room *ActiveRoomState, from types.Pe
 		return false
 	}
 	room.keyEpoch, room.keyFrom = p.KeyEpoch, from
+	room.keySigners = p.Signers
 	_ = room.Dispatcher.SetMediaKey(key, signerKeys(p.Signers), now)
 	return true
 }
@@ -457,6 +467,10 @@ func (m *CallManager) SetSignedOnly(on bool) {
 	m.mu.Lock()
 	m.signedOnly = on
 	room := m.activeRoom
+	if on && room != nil && room.IsCoordinator {
+		// the stage starts: the signed key is reissued at once, not at the next tick of the rekey timer (stage.md §6.3, U3c)
+		room.rekeyAt = m.now()
+	}
 	m.mu.Unlock()
 	if room != nil {
 		m.applySignCheck(room)

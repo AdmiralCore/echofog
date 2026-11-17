@@ -69,10 +69,18 @@ type stageRig struct {
 	gates             map[*gNode]*fakeGate
 }
 
+// teamNoCoalesce is team with the issuer's window and the repeats of a removal off: the tests drive the fake network by hand.
+func teamNoCoalesce(t *testing.T, n int) (*gWorld, []*gNode, string) {
+	t.Helper()
+	groupWorldConfig = func(c *app.Config) { c.StageCoalesce = -1 }
+	defer func() { groupWorldConfig = nil }()
+	return team(t, n)
+}
+
 // newStageRig: alice (owner, starter) and two members in one voice room call; every node signs and has a gate.
 func newStageRig(t *testing.T, n int) *stageRig {
 	t.Helper()
-	w, ns, id := team(t, n)
+	w, ns, id := teamNoCoalesce(t, n)
 	r := &stageRig{w: w, ns: ns, id: id, gates: map[*gNode]*fakeGate{}}
 	for _, nd := range ns {
 		nd.app.SetSignAnnouncer(stageSigner{nd})
@@ -193,7 +201,7 @@ func TestAHandGoesToTheHostsOnly(t *testing.T) {
 	if got := r.lettersTo(r.carol); got != before {
 		t.Fatalf("a hand reached another listener (%d letters)", got-before)
 	}
-	if h := r.info(r.alice).Hands; len(h) != 1 || h[0] != devB64(r.bob) {
+	if h := r.info(r.alice).Hands; len(h) != 1 || h[0] != r.bob.nodeHex() {
 		t.Fatalf("the starter's hands: %v", h)
 	}
 	if h := r.info(r.carol).Hands; len(h) != 0 {
@@ -207,7 +215,8 @@ func TestAHandGoesToTheHostsOnly(t *testing.T) {
 	if len(ev.of("callhand")) != 0 || len(r.info(r.carol).Hands) != 0 {
 		t.Fatal("a listener kept a hand it was never meant to get (R13)")
 	}
-	// a hand is lowered and given away
+	// a hand is lowered (the rate is one in five seconds)
+	r.w.clk.off.Add(int64(6 * time.Second))
 	_ = r.bob.app.StageHand(context.Background(), r.id, "room", r.call.CallID, false)
 	r.w.drain()
 	if h := r.info(r.alice).Hands; len(h) != 0 {
@@ -250,7 +259,7 @@ func TestANonHostCannotStartGiveOrTake(t *testing.T) {
 		}
 	}
 	// and a member who calls itself the coordinator in an alive does not become a host by it (R23)
-	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+r.alice.nodeHex()+`","d":"`+hex.EncodeToString(func() []byte { d := devOf(r.bob); return d[:] }())+`","sm":1}`)
+	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","d":"`+hex.EncodeToString(func() []byte { d := devOf(r.bob); return d[:] }())+`","sm":1}`)
 	r.w.drain()
 	if r.info(r.carol).Mode == "stage" {
 		t.Fatal("an sm=1 from a member that is not a host put a node in stage (S-9a, R39)")
@@ -328,7 +337,7 @@ func TestTheStageStandsWhenTheHostLeaves(t *testing.T) {
 	r.startStage(t)
 	sendCallWire(t, r.w, r.alice, r.carol, `{"v":1,"k":"leave","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`"}`)
 	r.w.drain()
-	r.w.clk.off.Add(int64(10 * time.Minute))
+	r.w.clk.off.Add(int64(100 * time.Second))
 	if r.allows(r.carol, r.bob) {
 		t.Fatal("a listener's microphone opened because the host left (R17)")
 	}
@@ -343,7 +352,7 @@ func TestLateEntryClosesOnAHostsSmAndNotOnAnyonesElse(t *testing.T) {
 	// carol knows the call but nothing of the stage
 	hostDev := func(n *gNode) string { d := devOf(n); return hex.EncodeToString(d[:]) }
 	alive := func(from *gNode, sm int) string {
-		return `{"v":1,"k":"alive","g":"` + r.id + `","r":"room","c":"` + r.call.CallID + `","o":"` + r.alice.nodeHex() + `","d":"` + hostDev(from) + `","f":"` + r.alice.nodeHex() + `","sm":` + fmt.Sprint(sm) + `}`
+		return `{"v":1,"k":"alive","g":"` + r.id + `","r":"room","c":"` + r.call.CallID + `","o":"` + peerOf(r.alice) + `","d":"` + hostDev(from) + `","f":"` + r.alice.nodeHex() + `","sm":` + fmt.Sprint(sm) + `}`
 	}
 	sendCallWire(t, r.w, r.bob, r.carol, alive(r.bob, 1)) // not a host
 	r.w.drain()
@@ -355,7 +364,7 @@ func TestLateEntryClosesOnAHostsSmAndNotOnAnyonesElse(t *testing.T) {
 	if v := r.info(r.carol); v.Mode != "stage" || !v.Waiting {
 		t.Fatalf("an sm=1 of a host did not close the node until it holds a roster: %+v", v)
 	}
-	r.w.clk.off.Add(int64(time.Hour))
+	r.w.clk.off.Add(int64(100 * time.Second))
 	if r.allows(r.carol, r.bob) {
 		t.Fatal("the node opened after the hold although the call is known to be in stage (R20)")
 	}
@@ -437,7 +446,7 @@ func TestTurningTheSwitchOffClosesTheStageAndTheClosingMessageIsExempt(t *testin
 
 // R45, R16: a member that cannot sign or has no sv neither blocks the start nor can close it; the host's screen names it
 func TestAMemberWithoutSvDoesNotBlockTheStartAndIsNamed(t *testing.T) {
-	w, ns, id := team(t, 3)
+	w, ns, id := teamNoCoalesce(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]
 	alice.app.SetSignAnnouncer(stageSigner{alice})
 	bob.app.SetSignAnnouncer(stageSigner{bob})
@@ -473,11 +482,11 @@ func TestAClaimedStarterIsNotAHost(t *testing.T) {
 	// dave is a fresh node: forget what carol knows of the call, and let bob "announce" first with himself as the starter
 	r.carol.app.ForgetGroupCalls()
 	bobDev := devOf(r.bob)
-	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+r.alice.nodeHex()+`","d":"`+hex.EncodeToString(bobDev[:])+`","f":"`+r.bob.nodeHex()+`"}`)
+	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","d":"`+hex.EncodeToString(bobDev[:])+`","f":"`+r.bob.nodeHex()+`"}`)
 	r.w.drain()
 	// then bob, who is only a listener, tries what a host may do
 	sendCallWire(t, r.w, r.bob, r.carol, r.wire("stage", r.stageE(1, 1, devB64(r.bob))))
-	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+r.alice.nodeHex()+`","f":"`+r.bob.nodeHex()+`","sm":1}`)
+	sendCallWire(t, r.w, r.bob, r.carol, `{"v":1,"k":"alive","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.bob.nodeHex()+`","sm":1}`)
 	r.w.drain()
 	if v := r.info(r.carol); v.Mode == "stage" || len(v.Speakers) != 0 {
 		t.Fatalf("a claimed starter acted as a host (R47): %+v", v)
@@ -486,7 +495,7 @@ func TestAClaimedStarterIsNotAHost(t *testing.T) {
 		t.Fatal("open call: everybody is heard")
 	}
 	// the real starter, once heard, is a host
-	sendCallWire(t, r.w, r.alice, r.carol, `{"v":1,"k":"call","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+r.alice.nodeHex()+`","f":"`+r.alice.nodeHex()+`"}`)
+	sendCallWire(t, r.w, r.alice, r.carol, `{"v":1,"k":"call","g":"`+r.id+`","r":"room","c":"`+r.call.CallID+`","o":"`+peerOf(r.alice)+`","f":"`+r.alice.nodeHex()+`"}`)
 	sendCallWire(t, r.w, r.alice, r.carol, r.wire("stage", r.stageE(1, 1)))
 	r.w.drain()
 	if v := r.info(r.carol); v.Mode != "stage" {
@@ -595,5 +604,28 @@ func TestAListenerMayNotPressAWhisper(t *testing.T) {
 	}
 	if err := r.alice.app.WhisperMayPress(r.call.CallID); err != nil && err != app.ErrWhisperOff {
 		t.Fatalf("the host may not press: %v", err)
+	}
+}
+
+// R21: the target of a whisper drops a listener's whisper in a stage, in silence; a speaker and a host may whisper
+func TestTheTargetOfAWhisperDropsAListenersInAStage(t *testing.T) {
+	r := newStageRig(t, 3)
+	long := time.Unix(0, 0)
+	if !r.carol.app.WhisperAdmit(r.call.CallID, r.bob.nodeHex(), long) {
+		t.Fatal("the control: bob's whisper is admitted before the stage")
+	}
+	r.startStage(t)
+	if r.carol.app.WhisperAdmit(r.call.CallID, r.bob.nodeHex(), long) {
+		t.Fatal("a listener's whisper was admitted in a stage (R21)")
+	}
+	if !r.carol.app.WhisperAdmit(r.call.CallID, r.alice.nodeHex(), long) {
+		t.Fatal("a host's whisper was dropped")
+	}
+	if err := r.alice.app.StageGive(context.Background(), r.id, "room", r.call.CallID, devB64(r.bob)); err != nil {
+		t.Fatal(err)
+	}
+	r.w.drain()
+	if !r.carol.app.WhisperAdmit(r.call.CallID, r.bob.nodeHex(), long) {
+		t.Fatal("a speaker's whisper was dropped")
 	}
 }

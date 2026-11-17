@@ -106,8 +106,8 @@ func TestRosterHashIsCanonicalAndPinned(t *testing.T) {
 	if a.Hash() == (Roster{N: 6, M: 1, Sp: a.Sp}).Hash() || a.Hash() == (Roster{N: 5, M: 0, Sp: a.Sp}).Hash() {
 		t.Fatal("the hash ignores the epoch or the mode")
 	}
-	const pinned = "PIN-ME"
-	if got := a.Hash(); pinned != "PIN-ME" && got != pinned {
+	const pinned = "zv4LyVKgNA0"
+	if got := a.Hash(); got != pinned {
 		t.Fatalf("hash %q, pinned %q", got, pinned)
 	}
 	e := EncodeStage(a)
