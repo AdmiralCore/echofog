@@ -234,8 +234,9 @@ test('the call stage is wired: the booth menu items, the dialog and the bus subs
   const stage = read('lib/components/call/CallStage.svelte');
   assert.match(stage, /import BoothDialog from '\.\/BoothDialog\.svelte'/);
   assert.match(stage, /boothMenuItems\(/);
-  assert.match(stage, /<BoothDialog/);
-  assert.match(stage, /booth:take/);
+  assert.match(stage, /<BoothDialog\s[^>]*on:close=\{\(\) => \(boothOpen = false\)\}/);
+  assert.match(stage, /\{#if boothOpen\}/);
+  assert.match(stage, /id === 'booth:take'\)\s*\{\s*boothOpen = true;/);
   assert.match(stage, /sw:snap|setRoomSwitch/);
   assert.match(read('lib/stores/booth.js'), /callBus\.on\('snap'/);
   assert.match(read('lib/dev/mock.js'), /BoothSnap/);

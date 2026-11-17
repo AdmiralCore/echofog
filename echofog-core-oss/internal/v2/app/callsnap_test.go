@@ -74,7 +74,13 @@ func TestAModifiedClientSendingTenNotesIsDrawnOnceAndAgainAfterTenSeconds(t *tes
 	if got := len(evB.of("callsnap")); got != 1 {
 		t.Fatalf("ten notes in one instant drew %d, want 1", got)
 	}
-	w.clk.off.Add(int64(11 * time.Second))
+	w.clk.off.Add(int64(5 * time.Second))
+	sendCallWire(t, w, alice, bob, snapWire(id, c.CallID, 4))
+	w.drain()
+	if got := len(evB.of("callsnap")); got != 1 {
+		t.Fatalf("a note five seconds later is inside the window and must be dropped: %d", got)
+	}
+	w.clk.off.Add(int64(6 * time.Second))
 	sendCallWire(t, w, alice, bob, snapWire(id, c.CallID, 4))
 	w.drain()
 	if got := len(evB.of("callsnap")); got != 2 {

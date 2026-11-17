@@ -47,9 +47,10 @@ apply unchanged: the receiver is the judge, a refusal is silence, an older reade
 ## 4. The node
 
 `BoothSnap(group, room, callID, tiles)` checks the room's switch, sends the event (the sender's own rate applies) and
-on success gives one **grant**, valid for 60 seconds and for one picture. `BoothSavePNG(data)` and
-`SendBoothToChat(kind, id, path)` refuse without a grant; a PNG is checked by its signature and size before it is
-written. The picture goes to a chat as an ordinary file transfer (files/2); the call is told nothing more.
+on success gives one **grant**, valid for 60 seconds and for one picture. `BoothSavePNG(data)` refuses without a grant; a PNG is checked by its signature and size before it is
+written, and the file is made new (never over an existing one). `SendBoothToChat`, `ExportBooth` and `DiscardBooth` take only a path of a
+picture that `BoothSavePNG` wrote (a regular file named `booth-*.png` directly in the node's own booth folder): the
+grant was for making the picture, and a picture already made may be sent or exported again without a new one. The picture goes to a chat as an ordinary file transfer (files/2); the call is told nothing more.
 
 ## 5. An older reader
 

@@ -108,7 +108,7 @@ func (b *booth) save(b64 string) (string, error) {
 	if err != nil || len(data) > boothMaxPNG || !sanePNG(data) {
 		return "", ErrBoothPicture
 	}
-	if err := os.MkdirAll(b.dir, 0o700); err != nil {
+	if err := b.ensureDir(); err != nil {
 		return "", err
 	}
 	var id [8]byte
@@ -116,10 +116,39 @@ func (b *booth) save(b64 string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(b.dir, "booth-"+hex.EncodeToString(id[:])+".png")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := writeNew(path, data); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// ensureDir makes the booth folder and refuses one that is a link or not a folder (the temporary folder is shared).
+func (b *booth) ensureDir() error {
+	if err := os.MkdirAll(b.dir, 0o700); err != nil {
+		return err
+	}
+	st, err := os.Lstat(b.dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return ErrBoothPath
+	}
+	return nil
+}
+
+// writeNew writes a file that must not exist yet (no overwrite, no following of a link at that name).
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	return f.Close()
 }
 
 // sanePNG checks the signature and the size in the first header: sides 1..4096.
@@ -147,6 +176,12 @@ func (b *booth) pathIn(path string) (string, error) {
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsRune(rel, filepath.Separator) {
 		return "", ErrBoothPath
+	}
+	if !strings.HasPrefix(rel, "booth-") || !strings.HasSuffix(rel, ".png") {
+		return "", ErrBoothPath
+	}
+	if st, err := os.Lstat(abs); err == nil && !st.Mode().IsRegular() {
+		return "", ErrBoothPath // a link or a folder is not a picture of this node
 	}
 	return abs, nil
 }
@@ -209,7 +244,7 @@ func (n *NodeApi) ExportBooth(path string) (string, error) {
 		return "", err
 	}
 	out := filepath.Join(dir, "echofog-"+filepath.Base(abs))
-	return out, os.WriteFile(out, data, 0o600)
+	return out, writeNew(out, data)
 }
 
 // SendBoothToChat offers a picture to a chat as an ordinary file: "dm" with the contact's key, or "group" with the

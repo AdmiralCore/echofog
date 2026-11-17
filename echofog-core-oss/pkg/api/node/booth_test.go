@@ -152,3 +152,32 @@ func TestTilesOutOfRangeAreRefused(t *testing.T) {
 		t.Error("a call that is no group's has nobody to tell: the booth is refused")
 	}
 }
+
+func TestOnlyABoothNamedRegularFileCountsAndANewFileIsNeverOverwritten(t *testing.T) {
+	b, _ := newTestBooth(t)
+	if err := b.ensureDir(); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(b.dir, "notes.txt")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.pathIn(other); err == nil {
+		t.Fatal("a file that is not named like a picture of the booth was accepted")
+	}
+	old := filepath.Join(b.dir, "booth-1.png")
+	if err := os.WriteFile(old, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNew(old, []byte("new")); err == nil {
+		t.Fatal("an existing file was overwritten")
+	}
+	if got, _ := os.ReadFile(old); string(got) != "old" {
+		t.Fatal("the existing file changed")
+	}
+	if err := os.Symlink(other, filepath.Join(b.dir, "booth-2.png")); err == nil {
+		if _, err := b.pathIn(filepath.Join(b.dir, "booth-2.png")); err == nil {
+			t.Fatal("a link was accepted as a picture")
+		}
+	}
+}
