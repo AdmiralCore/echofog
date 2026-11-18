@@ -30,6 +30,37 @@ const CAROL = hex(4);
 const DAVE = hex(5);
 const NAMES = { [ALICE]: 'Alice Moreau', [BOB]: 'Bob Ivanov', [CAROL]: 'Carol Chen', [DAVE]: 'Dave Novak' };
 
+// STAGE-UI-1: a stage in the mock room. `?stage` opens the room already in stage (Alice speaks, this person hosts, Carol raises a hand
+// a moment after, Dave is "without the stage"); without it the room is open and this person may start one. `?listener` makes this
+// person a listener: the screen then shows the hand button. The real node judges who is heard; the mock only shows the screen's side.
+const stageMock = { mode: 'open', epoch: 0, speakers: [], hands: [], without: [] };
+const stageRole = () => (new URLSearchParams(location.search).has('listener') ? 'listener' : 'host');
+const stageDev = (a) => ({ account: a, devices: [a] });
+const stageSnapshot = () => {
+  const on = stageMock.mode === 'stage';
+  const host = stageRole() === 'host';
+  const hosts = host ? [SELF] : [ALICE];
+  return {
+    mode: stageMock.mode, epoch: stageMock.epoch, speakers: [...stageMock.speakers], hosts: hosts.map(stageDev),
+    hands: host ? stageMock.hands.map(stageDev) : [], without: host && on ? stageMock.without.map(stageDev) : [],
+    host, speaker: host || stageMock.speakers.includes(SELF), waiting: false, unsigned: false,
+  };
+};
+if (new URLSearchParams(location.search).has('stage')) {
+  Object.assign(stageMock, { mode: 'stage', epoch: 2, speakers: [ALICE], without: [DAVE] });
+  setTimeout(() => {
+    stageMock.hands = [CAROL];
+    emit('group:event', { kind: 'callhand', groupId: stageGid, room: stageRoom, callId: stageCall, from: CAROL, up: true });
+  }, 2500);
+}
+let stageGid = '';
+let stageRoom = '';
+let stageCall = '';
+const stageTell = (gid, room, callId) => {
+  [stageGid, stageRoom, stageCall] = [gid, room, callId];
+  emit('group:event', { kind: 'callstage', groupId: gid, room, callId, phase: 'roster', mode: stageMock.mode, epoch: stageMock.epoch, speakers: [...stageMock.speakers] });
+};
+
 const now = Date.now();
 const LOG_LINES = [
   ['info', 'Swarm: connected', { peer: 'ab12…9f', addr: '203.0.113.7:4001' }], ['debug', 'DHT: refresh bucket', { bucket: '12' }],
@@ -1764,6 +1795,27 @@ Object.assign(impl, {
     return null;
   },
   SetDiceParticipation: () => null,
+  StageInfo: (gid, room) => { [stageGid, stageRoom] = [gid, room]; return stageSnapshot(); },
+  StageSetMode: (gid, room, callId, on) => {
+    if (!roomThrows.stage && roomThrows.stage !== undefined && on) throw new Error('Сцена в этой комнате выключена');
+    Object.assign(stageMock, { mode: on ? 'stage' : 'open', epoch: stageMock.epoch + 1, speakers: on ? stageMock.speakers : [], hands: [], without: on ? [DAVE] : [] });
+    stageTell(gid, room, callId);
+    return null;
+  },
+  StageGive: (gid, room, callId, peer) => {
+    stageMock.speakers = [...new Set([...stageMock.speakers, peer])];
+    stageMock.hands = stageMock.hands.filter((h) => h !== peer);
+    stageMock.epoch += 1;
+    stageTell(gid, room, callId);
+    return null;
+  },
+  StageTake: (gid, room, callId, peer) => {
+    stageMock.speakers = stageMock.speakers.filter((p) => p !== peer);
+    stageMock.epoch += 1;
+    stageTell(gid, room, callId);
+    return null;
+  },
+  StageHand: (gid, room, callId, up) => { emit('group:event', { kind: 'callhand', groupId: gid, room, callId, from: SELF, up: !!up }); return null; },
   // MSG-AVA-1: the pose sets of the members of a group. The mock draws two faces (mouth closed, mouth open) for Bob and
   // Alice with a canvas; the set of this person is what the editor saved here. The real node judges every picture again.
   GroupAvatars: () => {
