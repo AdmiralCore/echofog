@@ -132,6 +132,10 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	if _, _, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: b.peerCard(t), Carrier: p.Client}); err != nil {
 		t.Fatalf("first meeting: %v", err)
 	}
+	// The responder binds the initiator's hs key to its device when its own side of the handshake completes, which can
+	// be a moment after the initiator's Session returns. Closing before that left b with no binding (so no contact for
+	// the LAN: "no contacts") or with a session whose peer had already gone (an Open on it: "no live path").
+	waitFor(t, 10*time.Second, "the responder has completed the first meeting", func() bool { return node.OpenSessions(b.rt) > 0 })
 	for _, n := range []*testNode{a, b} {
 		for _, est := range node.TableSessions(n.rt) {
 			_ = est.Session.Close()
