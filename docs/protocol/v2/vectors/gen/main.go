@@ -591,6 +591,7 @@ func main() {
 	writeFile(*out, "convlog.json", genConvlog())
 	writeFile(*out, "door.json", genDoor())
 	writeFile(*out, "dice.json", genDice())
+	writeFile(*out, "auto-lan.json", genAutoLan())
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -109,6 +109,7 @@ func (r *Runtime) established(ctx context.Context, peer DeviceID, opt DialOpt) (
 		return nil, Peer{}, err
 	}
 	r.rememberCard(est, card)
+	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
 	return est, r.peerOf(est), nil
 }
@@ -337,4 +338,19 @@ func (r *Runtime) maybeClockCheck() {
 			r.log.Debug("node: clock check after a failed dial", "err", err)
 		}
 	}()
+}
+
+// bindInitiatorKey binds the hs key of the card this node dialed (XK) to the responder's device once the
+// handshake completed: the handshake proved that the responder holds the key (objects.md §3.2: a key is bound
+// when a handshake completes with it). Without it the initiator side of a contact added by link never has the
+// key bound, and the nearby-contacts feature, which needs both ends bound (auto-lan.md §2), would never see it.
+// A conflict is the binding table's business (it reports abuse); nothing here changes the session.
+func (r *Runtime) bindInitiatorKey(est *session.Established, card *objects.Card) {
+	if est == nil || card == nil || est.Role != session.RoleInitiator || len(card.HsKey) <= 1 || r.bindings == nil {
+		return
+	}
+	if est.Peer == nil || est.Peer.DeviceID != card.DeviceID {
+		return
+	}
+	_ = r.bindings.Bind(card.HsKey.Key(), card.DeviceID)
 }

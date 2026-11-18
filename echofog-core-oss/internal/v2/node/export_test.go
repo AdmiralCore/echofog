@@ -6,6 +6,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"log/slog"
@@ -26,6 +27,27 @@ import (
 )
 
 var (
+	// LANDirectory is what the nearby-contacts directory sees for the contacts.
+	LANDirectory = func(r *Runtime, ds ...DeviceID) []lan.Device {
+		var cs []LANContact
+		for _, d := range ds {
+			cs = append(cs, LANContact{Device: d})
+		}
+		return lanDirectory{r: r, contacts: func() []LANContact { return cs }}.Devices()
+	}
+	// LANBound says whether the newest card's hs key of the device is bound to it in the binding table.
+	LANBound = func(r *Runtime, d DeviceID) bool {
+		c := r.cards.Peer(d)
+		if c == nil {
+			return false
+		}
+		id, ok, _ := r.bindings.Lookup(c.HsKey.Key())
+		return ok && id == [32]byte(d)
+	}
+	// LANDialCard runs the dial of a nearby-contacts event with a given card (auto-lan.md §5.2).
+	LANDialCard = func(r *Runtime, ctx context.Context, ev lan.Event, card *objects.Card) {
+		r.lanDialCard(ctx, ev, card, func() bool { return true })
+	}
 	// SetHealthy replaces the check that a session has a working path again.
 	SetHealthy = func(r *Runtime, f func(*mux.Session) bool) { r.healthyFn = f }
 	// RepairCardOf is the card a repair of the session would dial with.
