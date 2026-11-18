@@ -58,7 +58,10 @@ func TestLANDiscoveryProtocol1(t *testing.T) {
 // full tunnel with "auto" is off too. The beacon must not go out around the tunnel.
 func TestLANDiscoveryOffInTheWholeComputerMode(t *testing.T) {
 	for _, mode := range []string{"auto", "on"} {
-		api, f := newWholeApi(t, true)
+		api := newFacadeNode(t, config.ProtocolV2)
+		f := &fakeWholeVPN{fakeVPN: &fakeVPN{}, supported: true}
+		api.AttachV2(&egressApp{})
+		api.AttachV2VPN(f)
 		require.NoError(t, api.SetLANDiscovery(mode))
 		require.False(t, api.lanSettings().Strict, "mode off: nothing locks")
 		require.NoError(t, api.SetWholeComputer(true))

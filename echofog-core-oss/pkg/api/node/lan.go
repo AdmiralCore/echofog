@@ -71,10 +71,30 @@ func (n *NodeApi) lanSaved() (mode string, anon, proxy bool) {
 	return mode, anon, proxy
 }
 
+// v2net is the protocol 2 network backend, also when the VPN wraps it.
+func (n *NodeApi) v2net() *v2NetBackend {
+	switch b := n.backends.net.(type) {
+	case *v2NetBackend:
+		return b
+	case *v2NetVPN:
+		if inner, ok := b.netBackend.(*v2NetBackend); ok {
+			return inner
+		}
+	}
+	return nil
+}
+
 // torRunning says whether the running node goes out through Tor.
 func (n *NodeApi) torRunning() bool {
-	b, ok := n.backends.net.(*v2NetBackend)
-	return ok && b.app != nil && b.app.NetStatus().Tor
+	b := n.v2net()
+	return b != nil && b.app != nil && b.app.NetStatus().Tor
+}
+
+// wholeRunning says whether the whole-computer mode with its kill switch is on or holding the computer: the
+// strict mode and a full tunnel of auto-lan.md section 8.
+func (n *NodeApi) wholeRunning() bool {
+	b, ok := n.backends.vpn.(*v2VPNBackend)
+	return ok && b.KillSwitchOn()
 }
 
 // lanSettings is the switch the feature reads on every tick and datagram. The anonymous mode counts when it
@@ -86,7 +106,8 @@ func (n *NodeApi) lanSettings() lan.Settings {
 		return n.lan.cached
 	}
 	mode, anon, proxy := n.lanSaved()
-	n.lan.cached = lan.Settings{Mode: lan.ParseMode(mode, true), Anonymous: anon || n.torRunning(), Proxy: proxy}
+	n.lan.cached = lan.Settings{Mode: lan.ParseMode(mode, true), Anonymous: anon || n.torRunning(), Proxy: proxy,
+		Strict: n.wholeRunning(), FullTunnel: n.wholeRunning()}
 	n.lan.at = time.Now()
 	return n.lan.cached
 }
@@ -119,8 +140,12 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 		st.State = s.lan.State().State
 		st.Nearby = n.lanNearbyNodes(s)
 	}
-	if anon || n.torRunning() {
+	switch {
+	case anon || n.torRunning():
 		st.State, st.Locked = "locked", "anonymous"
+		st.Nearby = []string{}
+	case n.wholeRunning():
+		st.State, st.Locked = "locked", "strict"
 		st.Nearby = []string{}
 	}
 	return st, nil
