@@ -196,6 +196,13 @@ func (e *lineEnv) connect() (client, server *quic.Conn) {
 // last d-warm of it (warm lets the controllers settle).
 func offer(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d time.Duration) (gotBits float64) {
 	t.Helper()
+	return offerWith(t, from, to, mbps, size, warm, d, true)
+}
+
+// offerWith is offer; floor false leaves out the OfferMedia report, as for datagrams the session does not
+// count as its own call media (a relay leg), so that only the connection's own controller rules them.
+func offerWith(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d time.Duration, floor bool) (gotBits float64) {
+	t.Helper()
 	var got atomic.Int64
 	var measuring atomic.Bool
 	ctx, cancel := context.WithCancel(t.Context())
@@ -224,7 +231,9 @@ func offer(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d t
 			measuring.Store(true)
 		}
 		for time.Duration(sent)*interval <= el {
-			mux.OfferMedia(from, len(payload)) // what the session does for call media
+			if floor {
+				mux.OfferMedia(from, len(payload)) // what the session does for call media
+			}
 			_ = from.SendDatagram(payload)
 			sent++
 		}
