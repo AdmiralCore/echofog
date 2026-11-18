@@ -245,3 +245,6 @@ func (s *countingStream) Write(p []byte) (int, error) {
 	s.gate.meter.add(0, n)
 	return n, err
 }
+
+// DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
+func (c *countingCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }

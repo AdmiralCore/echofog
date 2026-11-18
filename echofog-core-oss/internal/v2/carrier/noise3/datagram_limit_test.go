@@ -66,3 +66,14 @@ func TestADatagramTheCarrierAcceptsArrives(t *testing.T) {
 		}
 	}
 }
+
+// The carriers noise3 hands out (accepted, routed, sibling) are wrappers; they must still report what
+// the QUIC carrier under them lost, or the counter is blind on the server side.
+func TestAcceptedAndDialedCarriersReportTheirDatagramLoss(t *testing.T) {
+	client, server := dialPair(t)
+	for name, c := range map[string]mux.Carrier{"client": client, "server": server} {
+		if _, ok := c.(mux.DatagramLossCounter); !ok {
+			t.Errorf("%s carrier %T does not report datagram loss", name, c)
+		}
+	}
+}

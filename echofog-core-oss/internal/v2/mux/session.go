@@ -394,10 +394,7 @@ func (s *Session) Stats() SessionStats {
 
 // carrierLoss is what a carrier lost inside itself, 0 when it does not count.
 func carrierLoss(c Carrier) uint64 {
-	if lc, ok := c.(DatagramLossCounter); ok {
-		return lc.DatagramLoss().Total()
-	}
-	return 0
+	return LossOf(c).Total()
 }
 
 // Paths returns the IDs of the live paths and the active one.
@@ -1084,9 +1081,9 @@ func (s *Session) SendDatagram(typ uint64, payload []byte) error {
 // datagramRoom is the largest payload of a datagram of type typ that the carrier of p takes: its
 // limit less the datagram type and, on a sealed path, the sealed wrapping (type, counter, tag).
 func (p *path) datagramRoom(typ uint64) int {
-	room := p.carrier.MaxDatagramSize() - len(frame.AppendVarint(nil, typ))
+	room := p.carrier.MaxDatagramSize() - frame.VarintLen(typ)
 	if p.sealedDatagrams() {
-		room -= len(frame.AppendVarint(nil, frame.DgramSealed)) + sealOverhead
+		room -= frame.VarintLen(frame.DgramSealed) + sealOverhead
 	}
 	return max(room, 0)
 }

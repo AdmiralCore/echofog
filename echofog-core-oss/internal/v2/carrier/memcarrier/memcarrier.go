@@ -222,3 +222,6 @@ func (d *delayRW) Close() error {
 	})
 	return d.closeErr
 }
+
+// DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
+func (c lossyCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }

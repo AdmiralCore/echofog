@@ -645,6 +645,12 @@ kind(u8) ‖ epoch(u8) ‖ sender(u8) ‖ stream(u8) ‖ gen(u8) ‖ seq(u32) �
 - **Datagram size.** The call media ceiling stays **1232 bytes** per datagram in v2.0, as in the
   runtime's `MaxDatagram`. The 1242-byte media budget is not adopted here: 1232 stands until the TEO
   decides the wire budget, and a sender does not raise it in the meantime.
+  The ceiling is an upper bound, not a promise of the path (STREAM-FIX-1): a carrier takes datagrams up to
+  its own limit (a noise3 carrier at the default 1172-byte outer ceiling takes inner datagrams of 1064 bytes,
+  §2.4 of `wire.md`), and a sender cuts fragments to the lowest of 1232 and what the paths it sends on take
+  now. A datagram over that limit is refused at the send, never handed to a carrier that would drop it. The
+  limit comes from the sender's own transport state and can only be lowered by the peer; a sender never
+  cuts below 600 bytes, and refuses what does not fit a narrower path. The wire format is unchanged.
 
 ### 9.3 Batched source authentication
 

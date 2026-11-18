@@ -68,6 +68,15 @@ type DatagramLoss struct {
 // Total is every datagram lost inside the carrier.
 func (l DatagramLoss) Total() uint64 { return l.QueueFull + l.TooLarge + l.Failed }
 
+// LossOf is what c lost inside itself, 0 when it does not count. A carrier that wraps another
+// forwards it: DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }.
+func LossOf(c Carrier) DatagramLoss {
+	if lc, ok := c.(DatagramLossCounter); ok {
+		return lc.DatagramLoss()
+	}
+	return DatagramLoss{}
+}
+
 // DatagramLossCounter is implemented by a carrier that counts what it lost (optional).
 type DatagramLossCounter interface {
 	DatagramLoss() DatagramLoss

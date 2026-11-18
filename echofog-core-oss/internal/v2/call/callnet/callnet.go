@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/transport"
@@ -48,6 +49,24 @@ type roomSeen struct {
 // every unit, so it follows the paths in use.
 func (t *Transport) DatagramFloor() int {
 	now := t.now()
+	if c := t.floorCache.Load(); c != nil && now.Sub(c.at) < floorCacheTTL && now.Sub(c.at) >= 0 {
+		return c.floor
+	}
+	floor := t.computeFloor(now)
+	t.floorCache.Store(&floorSeen{floor: floor, at: now})
+	return floor
+}
+
+// floorCacheTTL: the floor is read for every unit (thousands a second), so it is computed at most
+// this often; a path that gets narrower is noticed at once by the room check of the send itself.
+const floorCacheTTL = 250 * time.Millisecond
+
+type floorSeen struct {
+	floor int
+	at    time.Time
+}
+
+func (t *Transport) computeFloor(now time.Time) int {
 	floor := MaxDatagram
 	t.roomMu.RLock()
 	for _, r := range t.rooms {
@@ -81,6 +100,7 @@ func (t *Transport) noteRoom(peer [32]byte, room int) {
 		}
 	}
 	t.rooms[peer] = roomSeen{room: room, at: now}
+	t.floorCache.Store(nil) // a path was added or changed: the next read computes again
 }
 
 var (
@@ -147,8 +167,9 @@ type Transport struct {
 	stats    Stats
 	rate     map[[32]byte]*bucket
 
-	roomMu sync.RWMutex
-	rooms  map[[32]byte]roomSeen
+	floorCache atomic.Pointer[floorSeen]
+	roomMu     sync.RWMutex
+	rooms      map[[32]byte]roomSeen
 }
 
 type bucket struct {
