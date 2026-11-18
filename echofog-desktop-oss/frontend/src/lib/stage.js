@@ -64,3 +64,10 @@ const YOU = { given: 'call.stage.given', taken: 'call.stage.taken', waiting: 'ca
 export function youKey(phase) {
   return YOU[phase] || '';
 }
+
+/** The row of the "More" menu that turns the room's stage on or off: what it offers depends on the room's switch (off only when it is
+ *  explicitly false), and the id carries the switch name the menu's handler already understands. */
+export function stageSwitchItem(switches, t) {
+  const off = !!switches && switches.stage === false;
+  return { id: 'sw:stage', icon: 'users', label: off ? t('call.switch.stage.on') : t('call.switch.stage.off') };
+}

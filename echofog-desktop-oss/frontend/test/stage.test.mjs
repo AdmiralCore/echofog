@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitRoom, deviceIn, handQueue, withoutList, stageOn, myStanding, youKey, MAX_LISTENER_FACES } from '../src/lib/stage.js'
+import { stageSwitchItem, splitRoom, deviceIn, handQueue, withoutList, stageOn, myStanding, youKey, MAX_LISTENER_FACES } from '../src/lib/stage.js'
 import { fromGroupEvent, dispatchGroupEvent, createBus, SWITCHES, EVENT_TYPES, switchKey } from '../src/lib/callevents.js'
 import call from '../src/lib/i18n/ns/call.js'
 
@@ -90,6 +90,14 @@ const room = readFileSync(new URL('../src/lib/components/call/CallStage.svelte',
 test('the panel follows the reduced-motion preference, and a listener has no tile in a stage', () => {
   assert.match(panel, /motionReduced\(reducedMotionPreferred\(\), \$reduceMotionPref\)/)
   assert.match(room, /splitRoom\(everyone, \$stageView\)\.speakers/)
-  assert.match(room, /id: 'sw:stage'/)
+  assert.match(room, /stageSwitchItem\(\$roomSwitches, \$t\)/)
   assert.doesNotMatch(panel, /setInterval|animate:|in:fly|in:scale/, 'nothing in the panel flashes or loops')
+})
+
+test('the menu row of the room switch offers the opposite of what the room has', () => {
+  const t = (k) => k
+  assert.deepEqual(stageSwitchItem({}, t), { id: 'sw:stage', icon: 'users', label: 'call.switch.stage.off' }, 'by default the stage is allowed: the row turns it off')
+  assert.equal(stageSwitchItem({ stage: true }, t).label, 'call.switch.stage.off')
+  assert.equal(stageSwitchItem({ stage: false }, t).label, 'call.switch.stage.on', 'off in the room: the row turns it on')
+  assert.equal(stageSwitchItem(null, t).id, 'sw:stage')
 })

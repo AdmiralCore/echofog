@@ -16,7 +16,7 @@
     import DiceTray from './DiceTray.svelte';
     import StagePanel from './StagePanel.svelte';
     import { stageView } from '../../stores/stage.store.js';
-    import { splitRoom } from '../../stage.js';
+    import { splitRoom, stageSwitchItem } from '../../stage.js';
     import BoothDialog from './BoothDialog.svelte';
     import { boothMenuItems } from '../../booth.js';
     import Icon from '../ui/Icon.svelte';
@@ -161,7 +161,7 @@
             { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
             { id: 'sw:clip', icon: 'scissors', label: $roomSwitches.clip === false ? $t('rewind.roomOn') : $t('rewind.roomOff') },
             { id: 'sw:whisper', icon: 'volume', label: $roomSwitches.whisper === false ? $t('call.ov.roomWhisperOn') : $t('call.ov.roomWhisperOff') },
-            { id: 'sw:stage', icon: 'users', label: $roomSwitches.stage === false ? $t('call.switch.stage.on') : $t('call.switch.stage.off') },
+            stageSwitchItem($roomSwitches, $t),
             { id: 'sw:dice', icon: 'smile', label: $roomSwitches.dice === false ? $t('dice.menu.on') : $t('dice.menu.off') },
             ...($roomSwitches.dice === false ? [] : [
                 { separator: true },
