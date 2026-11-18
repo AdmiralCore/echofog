@@ -1147,3 +1147,5 @@ func (f *flow) maySendLocked(size int) bool {
 
 // DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
 func (c *acceptedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
+
+func (c *acceptedCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }

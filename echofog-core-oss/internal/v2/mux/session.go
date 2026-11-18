@@ -1114,6 +1114,9 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 		}
 		d = frame.AppendDatagram(nil, frame.DgramSealed, sealed)
 	}
+	if typ == frame.DgramCallAudio || typ == frame.DgramCallVideo {
+		OfferMedia(p.carrier, len(d))
+	}
 	if err := p.carrier.SendDatagram(d); err != nil {
 		if errors.Is(err, ErrDatagramTooLarge) {
 			s.count(func(st *SessionStats) { st.DatagramsTooLarge++ })

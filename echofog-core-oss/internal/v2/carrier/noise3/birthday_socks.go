@@ -207,3 +207,5 @@ func (c *sibCarrier) RemoteAddr() net.Addr {
 
 // DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
 func (c *sibCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
+
+func (c *sibCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }

@@ -135,3 +135,5 @@ func (l *Listener) DialFrom(ctx context.Context, cfg DialerConfig, req carrier.D
 
 // DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
 func (c *routedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
+
+func (c *routedCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }

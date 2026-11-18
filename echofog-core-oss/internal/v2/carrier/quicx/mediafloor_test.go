@@ -17,6 +17,20 @@ func (closedCC) TimeUntilSend(qc.ByteCount) monotime.Time { return 0 }
 func (closedCC) SetMaxDatagramSize(qc.ByteCount)          {}
 func (closedCC) GetCongestionWindow() qc.ByteCount        { return 2400 }
 
+// A tiny offered rate must never turn into an absurd wait.
+func TestMediaFloorWaitIsBounded(t *testing.T) {
+	var o offeredRate
+	f := newMediaFloor(closedCC{}, &o)
+	clock := time.Unix(1000, 0)
+	f.now = func() time.Time { return clock }
+	o.rate, o.started, o.slotAt = 1500, true, clock // just above the threshold
+	f.tokens = -float64(12 * f.size.Load())
+	f.last = monotime.Now()
+	if d := f.TimeUntilSend(0).Sub(monotime.Now()); d > rateSlot+50*time.Millisecond || d < 0 {
+		t.Fatalf("wait %v, want 0..%v", d, rateSlot)
+	}
+}
+
 func TestMediaFloorFollowsTheOfferedRateAndIsBounded(t *testing.T) {
 	var o offeredRate
 	f := newMediaFloor(closedCC{}, &o)
@@ -47,9 +61,16 @@ func TestMediaFloorFollowsTheOfferedRateAndIsBounded(t *testing.T) {
 	if r := f.floorRate(); r > maxFloorRate {
 		t.Fatalf("floor rate %.0f above the cap %d", r, maxFloorRate)
 	}
-	// and decays when media stops
-	clock = clock.Add(10 * time.Second)
+	// and is gone when media stops, even when the controller is asked all the time (as a busy connection
+	// does): no vanishing rate is left behind
+	for i := 0; i < 80; i++ { // 20 s in slots
+		clock = clock.Add(rateSlot)
+		f.floorRate()
+	}
 	if f.CanSend(60_000) || f.floorRate() != 0 {
-		t.Fatalf("the floor must be gone 10 s after the last datagram (rate %.0f)", f.floorRate())
+		t.Fatalf("the floor must be gone 20 s after the last datagram (rate %v)", f.floorRate())
+	}
+	if d := f.TimeUntilSend(0); !d.IsZero() && d.Sub(monotime.Now()) > time.Second {
+		t.Fatalf("no floor: TimeUntilSend must be the controller's, got %v ahead", d.Sub(monotime.Now()))
 	}
 }

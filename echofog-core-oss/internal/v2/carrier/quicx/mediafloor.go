@@ -20,7 +20,7 @@ import (
 //   - the floor is the datagram rate this side itself offered, never anything the peer says: the peer
 //     can only lower it, by not receiving (the call layer then offers less);
 //   - it is capped at maxFloorRate, whatever is offered;
-//   - it decays to nothing within a few seconds of the last datagram, so a connection that stops
+//   - it is zero within about ten seconds of the last datagram (halving per 250 ms slot, nothing below 1 kB/s), so a connection that stops
 //     sending media is back under the controller alone;
 //   - the controller underneath still sees every ack and loss and still rules streams and any
 //     traffic beyond the floor.
@@ -32,6 +32,11 @@ const (
 	floorWindowRTTs = 2
 	// minFloorRTT keeps a very short measured round trip from making the window smaller than a burst.
 	minFloorRTT = 30 * time.Millisecond
+	// floorHeadroom is how much more than the offered rate the floor allows, so that acknowledgements,
+	// a little stream traffic and the bursts of a frame do not push media below what is offered.
+	floorHeadroom = 1.25
+	// minFloorBytes is the offered rate (bytes per second) below which there is no floor at all.
+	minFloorBytes = 1000
 	// rateSlot is the length of the slots the offered rate is averaged over.
 	rateSlot = 250 * time.Millisecond
 	// floorBurst is how many full packets the floor pacer lets out at once.
@@ -72,6 +77,9 @@ func (o *offeredRate) roll(now time.Time) {
 	for n := 0; now.Sub(o.slotAt) >= rateSlot; n++ {
 		o.rate = 0.5*o.rate + 0.5*float64(o.bytes)/rateSlot.Seconds()
 		o.bytes = 0
+		if o.rate < minFloorBytes { // gone: never leave a vanishing rate that overflows the pacer's wait
+			o.rate = 0
+		}
 		o.slotAt = o.slotAt.Add(rateSlot)
 		if n >= 16 { // a long gap: everything has decayed
 			o.rate, o.slotAt = 0, now
@@ -109,7 +117,9 @@ func (f *mediaFloor) SetRTTStatsProvider(p qc.RTTStatsProvider) {
 }
 
 // floorRate is the rate the floor holds now, bytes per second.
-func (f *mediaFloor) floorRate() float64 { return f.offer.get(f.now()) }
+func (f *mediaFloor) floorRate() float64 {
+	return min(f.offer.get(f.now())*floorHeadroom, maxFloorRate)
+}
 
 // floorWindow is the bytes in flight the floor lets through.
 func (f *mediaFloor) floorWindow() qc.ByteCount {
@@ -167,7 +177,8 @@ func (f *mediaFloor) TimeUntilSend(inFlight qc.ByteCount) monotime.Time {
 	if f.tokens >= float64(f.size.Load()) {
 		return now
 	}
-	mine := now.Add(time.Duration((float64(f.size.Load()) - f.tokens) / rate * float64(time.Second)))
+	wait := min(time.Duration((float64(f.size.Load())-f.tokens)/rate*float64(time.Second)), rateSlot)
+	mine := now.Add(max(wait, 0))
 	if at.IsZero() || mine.Before(at) {
 		return mine
 	}

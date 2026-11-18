@@ -137,6 +137,7 @@ type Carrier struct {
 var (
 	_ mux.Carrier             = (*Carrier)(nil)
 	_ mux.DatagramLossCounter = (*Carrier)(nil)
+	_ mux.MediaOfferer        = (*Carrier)(nil)
 )
 
 // limitTTL is how long a read of the transport's datagram limit stands: the path MTU can change.
@@ -183,6 +184,10 @@ func (c *Carrier) DatagramLoss() mux.DatagramLoss {
 	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
 }
 
+// OfferMedia records n bytes of local call media about to be sent (mux.MediaOfferer): the rate the media
+// floor holds. Only the session reports it, so forwarded traffic never raises it.
+func (c *Carrier) OfferMedia(n int) { c.offered.add(n, time.Now()) }
+
 func (c *Carrier) failure() error { return c.fail }
 
 func (c *Carrier) OpenStream(ctx context.Context) (mux.RawStream, error) {
@@ -217,7 +222,6 @@ func (c *Carrier) SendDatagram(d []byte) error {
 	if len(d) > c.MaxDatagramSize() {
 		return mux.ErrDatagramTooLarge
 	}
-	c.offered.add(len(d), time.Now())
 	p := make([]byte, len(d))
 	copy(p, d)
 	select {
