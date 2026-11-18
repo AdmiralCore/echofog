@@ -127,6 +127,11 @@ type GroupEvent struct {
 	SnapTiles int `json:"snapTiles,omitempty"`
 	// calldice: a roll of fair dice or a coin among the people of the call
 	Dice *DiceDTO `json:"dice,omitempty"`
+	// callstage: the mode, the epoch and the speakers (call peers, hex); callhand: From raised (Up) or lowered a hand
+	Mode     string   `json:"mode,omitempty"`
+	Epoch    uint32   `json:"epoch,omitempty"`
+	Speakers []string `json:"speakers,omitempty"`
+	Up       bool     `json:"up,omitempty"`
 }
 
 // GroupCall is a call that a member started in a group.

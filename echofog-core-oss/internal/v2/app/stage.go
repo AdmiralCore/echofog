@@ -836,6 +836,7 @@ type StageView struct {
 	Speaker  bool     // this node may speak
 	Waiting  bool     // in stage with no roster yet
 	Without  []string // accounts (hex) that cannot be on the stage: no sv or no signing key (hosts only)
+	Devices  map[string][]string // for a host: account (hex) -> the call peers (hex) it can be in the call with, for the accounts in Hands and Without
 	Unsigned bool     // the coordinator of the call cannot sign, so the stage is mute: the screen says why (stage.md §6.3, U3a)
 }
 

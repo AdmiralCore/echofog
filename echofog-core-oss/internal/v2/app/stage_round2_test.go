@@ -319,3 +319,32 @@ func TestAFloodOfRandomBroadcastersDoesNotScanTheGroup(t *testing.T) {
 		t.Fatalf("5000 units of random Broadcasters made %d scans of the group's members; the cost of a flood must be a comparison", n)
 	}
 }
+
+// STAGE-UI-1: the host's screen names the devices of an account with a hand up (and of one without a stage), so that "give the word"
+// can name the peer that is in the call
+func TestAHostSeesTheDevicesOfAHandAndOfAMemberWithoutTheStage(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	if err := r.bob.app.StageHand(context.Background(), r.id, "room", r.call.CallID, true); err != nil {
+		t.Fatalf("hand: %v", err)
+	}
+	r.w.drain()
+	v := r.info(r.alice)
+	devs := v.Devices[r.bob.nodeHex()]
+	d := devOf(r.bob)
+	if len(v.Hands) != 1 || !containsStr(devs, hex.EncodeToString(d[:])) {
+		t.Fatalf("hands %v devices %v: the host cannot name bob's device", v.Hands, v.Devices)
+	}
+	if len(r.info(r.carol).Devices) != 0 {
+		t.Fatal("a listener is told the devices of the others")
+	}
+}
+
+func containsStr(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
