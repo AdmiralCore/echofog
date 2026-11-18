@@ -582,19 +582,16 @@ func (b *v2MsgBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, 
 
 // SubscribeGroupEvents tells the events of the groups: a message of another member, and a change of the
 // membership (the chat was computed again). Calls and the rest of the v1 kinds are the call layer's.
-func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.cancelGroup != nil {
-		b.cancelGroup()
-		b.cancelGroup = nil
-	}
-	if cb == nil {
-		return
-	}
-	cancelEv := b.app.SubscribeGroupEvents(func(ev app.GroupEvent) {
+// groupEventHandler is what the screen is told of the events of the groups: the kinds it knows, in the screen's forms.
+func (b *v2MsgBackend) groupEventHandler(cb func(GroupEvent)) func(app.GroupEvent) {
+	return func(ev app.GroupEvent) {
 		switch ev.Kind {
 		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar":
+		case "callstage", "callhand", "callyou":
+			if stageEventKind(ev.Kind) {
+				cb(stageGroupEvent(ev))
+			}
+			return
 		default:
 			return
 		}
@@ -606,7 +603,20 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 		}
 		cb(GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Title: title, From: ev.From, Reason: ev.Reason, CallID: ev.CallID, Coordinator: ev.Coordinator, Room: ev.Room,
 			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws, Switches: ev.Switches, Scrawl: scrawlDTO(ev.Scrawl), Danmaku: danmakuDTO(ev.Danmaku), Dice: diceDTO(ev.Dice), Phase: ev.Phase, ClipStream: clipStream(ev.Clip), ClipSeconds: clipSeconds(ev.Clip), SnapTiles: snapTiles(ev.Snap)})
-	})
+	}
+}
+
+func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancelGroup != nil {
+		b.cancelGroup()
+		b.cancelGroup = nil
+	}
+	if cb == nil {
+		return
+	}
+	cancelEv := b.app.SubscribeGroupEvents(b.groupEventHandler(cb))
 	cancelChats := b.app.SubscribeChats(func(c app.ConvChange) {
 		if c.Ref.Kind != app.KindGroup {
 			return

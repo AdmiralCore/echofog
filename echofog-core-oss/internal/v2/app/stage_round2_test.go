@@ -319,3 +319,46 @@ func TestAFloodOfRandomBroadcastersDoesNotScanTheGroup(t *testing.T) {
 		t.Fatalf("5000 units of random Broadcasters made %d scans of the group's members; the cost of a flood must be a comparison", n)
 	}
 }
+
+// STAGE-UI-1: the host's screen names the devices of an account with a hand up (and of one without a stage), so that "give the word"
+// can name the peer that is in the call
+func TestAHostSeesTheDevicesOfAHandAndOfAMemberWithoutTheStage(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	if err := r.bob.app.StageHand(context.Background(), r.id, "room", r.call.CallID, true); err != nil {
+		t.Fatalf("hand: %v", err)
+	}
+	r.w.drain()
+	v := r.info(r.alice)
+	devs := v.Devices[r.bob.nodeHex()]
+	d := devOf(r.bob)
+	if len(v.Hands) != 1 || !containsStr(devs, hex.EncodeToString(d[:])) {
+		t.Fatalf("hands %v devices %v: the host cannot name bob's device", v.Hands, v.Devices)
+	}
+	if _, leaked := r.info(r.carol).Devices[r.bob.nodeHex()]; leaked {
+		t.Fatal("a listener is told the devices of a member with a hand up")
+	}
+}
+
+// the layout of speakers and listeners needs the hosts: a host is a speaker without being named in the roster (stage.md §2)
+func TestEveryScreenIsToldWhoTheHostsAre(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	v := r.info(r.carol)
+	d := devOf(r.alice)
+	if !containsStr(v.Hosts, r.alice.nodeHex()) || !containsStr(v.Devices[r.alice.nodeHex()], hex.EncodeToString(d[:])) {
+		t.Fatalf("hosts %v devices %v: a listener's screen cannot tell the host's tile", v.Hosts, v.Devices)
+	}
+	if containsStr(v.Hosts, r.bob.nodeHex()) {
+		t.Fatal("a member that is no host is named a host")
+	}
+}
+
+func containsStr(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
