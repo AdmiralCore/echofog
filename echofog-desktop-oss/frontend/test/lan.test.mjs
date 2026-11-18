@@ -29,11 +29,11 @@ test('a contact is nearby only when the core lists it; the status line tells con
 });
 
 test('the banner needs the feature on, no connection out, and a short grace', () => {
-  assert.equal(lanBanner(on, false, 10000), true);
-  assert.equal(lanBanner(on, false, 1000), false, 'a start is not an outage');
-  assert.equal(lanBanner(on, true, 10000), false, 'online: no banner');
-  assert.equal(lanBanner({ ...on, state: 'locked' }, false, 10000), false, 'locked: nothing works nearby');
-  assert.equal(lanBanner({ ...on, state: 'off' }, false, 10000), false);
+  assert.equal(lanBanner({ ...on, outside: 0 }, 10000), true, 'a live session with a friend nearby, none outside: the banner shows');
+  assert.equal(lanBanner({ ...on, outside: 0 }, 1000), false, 'a start is not an outage');
+  assert.equal(lanBanner({ ...on, outside: 2 }, 10000), false, 'a session outside the network: the internet works');
+  assert.equal(lanBanner({ ...on, state: 'locked', outside: 0 }, 10000), false, 'locked: nothing works nearby');
+  assert.equal(lanBanner({ ...on, state: 'off', outside: 0 }, 10000), false);
 });
 
 test('every lan text exists in English and Russian, with the same keys and no leftovers', () => {
@@ -59,6 +59,11 @@ test('the banner and the mark respect reduced motion: no motion of their own', (
   const shell = read('views/Shell.svelte');
   const banner = shell.slice(shell.indexOf('showLan'));
   assert.match(banner, /\$reduced \? 0/, 'the banner transition has zero duration when motion is reduced');
+});
+
+test('the strict lock has its own text, and the banner no longer reads the peer count', () => {
+  assert.ok(lanNs.ru['lan.locked.strict'] && lanNs.en['lan.locked.strict']);
+  assert.doesNotMatch(read('views/Shell.svelte'), /lanBanner\(\$lan, online/);
 });
 
 test('the core binding exists for the switch and its state', () => {

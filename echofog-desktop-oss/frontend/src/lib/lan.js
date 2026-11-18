@@ -22,9 +22,10 @@ export function nearKind(l, peerId, online) {
   return online ? 'lan' : 'near';
 }
 
-/** The banner "no internet, only contacts nearby work": the feature is on, there is no connection out, and
- *  it stayed so for `graceMs` (a start is not an outage). */
-export function lanBanner(l, online, offlineMs, graceMs = 5000) {
-  return !!l && l.state === 'on' && !online && offlineMs >= graceMs;
+/** The banner "no internet, only contacts nearby work": the feature is on and no live session goes to a device
+ *  outside this network (`outside` is 0: a session with a friend nearby is not a way out), and it stayed so for
+ *  `graceMs` (a start is not an outage). */
+export function lanBanner(l, quietMs, graceMs = 5000) {
+  return !!l && l.state === 'on' && !(l.outside > 0) && quietMs >= graceMs;
 }
 

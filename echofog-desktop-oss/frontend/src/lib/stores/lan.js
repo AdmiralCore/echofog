@@ -7,12 +7,12 @@ export { lanAvailable, lanChecked, isNearby, nearKind, lanBanner };
 /** Nearby contacts (docs/protocol/v2/auto-lan.md section 8), as the core reports them (GetLANDiscovery):
  *  { mode: 'auto'|'on'|'off' (saved), state: 'on'|'off'|'locked'|'unavailable', locked: ''|'anonymous',
  *    nearby: [contact node ids seen on this network now] }. Never an address. */
-export const lan = writable({ mode: 'auto', state: 'unavailable', locked: '', nearby: [] });
+export const lan = writable({ mode: 'auto', state: 'unavailable', locked: '', nearby: [], outside: 0 });
 
 export async function refreshLan() {
   try {
     const st = await App.GetLANDiscovery();
-    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', nearby: st.nearby || [] });
+    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', nearby: st.nearby || [], outside: Number(st.outside) || 0 });
   } catch (_) {
     /* the node is not started, or a core without the feature */
   }

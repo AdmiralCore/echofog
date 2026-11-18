@@ -142,6 +142,7 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 		st.State = s.lan.State().State
 		st.Nearby = n.lanNearbyNodes(s)
 	}
+	st.Outside = n.lanOutside()
 	switch {
 	case anon || n.torRunning():
 		st.State, st.Locked = "locked", "anonymous"
@@ -272,4 +273,33 @@ func (n *NodeApi) OnLANNearby(cb func(device string, on bool)) func() {
 		on, _ := m["on"].(bool)
 		cb(d, on)
 	})
+}
+
+// lanOutside counts the live sessions to devices that are not seen on this network. A session with a friend
+// nearby is not a way out; with none left the internet is gone and only the neighbours work.
+func (n *NodeApi) lanOutside() int {
+	b := n.v2net()
+	if b == nil || b.app == nil {
+		return 0
+	}
+	n.lan.mu.Lock()
+	near := make([]string, 0, len(n.lan.near))
+	for d := range n.lan.near {
+		near = append(near, d)
+	}
+	n.lan.mu.Unlock()
+	out := 0
+	for _, p := range b.app.NetStatus().Peers {
+		nearby := false
+		for _, d := range near {
+			if p.Device != "" && strings.HasPrefix(d, p.Device) {
+				nearby = true
+				break
+			}
+		}
+		if !nearby {
+			out++
+		}
+	}
+	return out
 }

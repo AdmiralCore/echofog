@@ -990,6 +990,7 @@ export namespace node {
 	    state: string;
 	    locked?: string;
 	    nearby: string[];
+	    outside: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new LANStatus(source);
@@ -1001,6 +1002,7 @@ export namespace node {
 	        this.state = source["state"];
 	        this.locked = source["locked"];
 	        this.nearby = source["nearby"];
+	        this.outside = source["outside"];
 	    }
 	}
 	export class BootstrapNode {

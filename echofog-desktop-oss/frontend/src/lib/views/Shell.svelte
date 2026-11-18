@@ -136,7 +136,9 @@
   $: if (online) offlineSince = now;
   let lanHidden = false;
   // no internet but the nearby-contacts feature is on: say what still works instead of the node-address advice
-  $: showLan = lanBanner($lan, online, now - offlineSince) && !lanHidden && $view !== 'settings';
+  let outsideSince = Date.now();
+  $: if ($lan.state !== 'on' || $lan.outside > 0) outsideSince = now;
+  $: showLan = lanBanner($lan, now - outsideSince) && !lanHidden && $view !== 'settings';
   $: showOffline = !online && !bannerHidden && !showLan && $view !== 'settings' && now - offlineSince > 20000;
   function addNode() {
     focus.set('bootstrap');
