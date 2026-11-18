@@ -26,6 +26,9 @@ type link struct {
 	delay time.Duration
 	loss  float64
 	limit time.Duration
+	// jitter makes the one-way delay delay+-jitter, uniform, so packets overtake each other (tc netem
+	// "delay D J" without "reorder" does the same); 0 keeps the line in order.
+	jitter time.Duration
 
 	mu   sync.Mutex
 	free time.Time
@@ -49,7 +52,11 @@ func (l *link) admit(n int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	l.free = l.free.Add(time.Duration(float64(n) / l.rate * float64(time.Second)))
-	return l.free.Add(l.delay), true
+	d := l.delay
+	if l.jitter > 0 {
+		d = max(0, d+time.Duration((l.rnd.Float64()*2-1)*float64(l.jitter)))
+	}
+	return l.free.Add(d), true
 }
 
 type shaped struct {
@@ -92,6 +99,15 @@ func (s *shapedConn) Close() error {
 
 func (s *shapedConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	if at, ok := s.l.admit(len(p)); ok {
+		if s.l.jitter > 0 {
+			b := append([]byte(nil), p...)
+			select {
+			case <-s.done:
+			default:
+				time.AfterFunc(time.Until(at), func() { _, _ = s.PacketConn.WriteTo(b, addr) })
+			}
+			return len(p), nil
+		}
 		select {
 		case s.line <- shaped{append([]byte(nil), p...), addr, at}:
 		default:
@@ -370,5 +386,28 @@ func TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare(t *testing.T) {
 	t.Logf("line %.0f Mbit/s: carrier bulk %.2f, foreign flow %.2f Mbit/s", lineMbps, m, f)
 	if f < 0.25*lineMbps {
 		t.Fatalf("the foreign flow got %.2f Mbit/s of %.0f, want at least a quarter of the line", f, lineMbps)
+	}
+}
+
+// Jitter without any loss (F3): packets overtake each other by tens of milliseconds, and a loss detector
+// that reads that as loss collapses the window. Media must still get the line.
+func TestMediaDatagramsKeepTheLineThroughJitter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("emulated line, several seconds per case")
+	}
+	const offered = 12.0
+	for _, j := range []time.Duration{5 * time.Millisecond, 20 * time.Millisecond} {
+		t.Run(j.String(), func(t *testing.T) {
+			up, down := newLink(20, 15*time.Millisecond, 0, 7), newLink(20, 15*time.Millisecond, 0, 8)
+			up.jitter, down.jitter = j, j
+			e := newLineEnv(t, "noise3", up, down)
+			cConn, sConn := e.connect()
+			c, s := e.wrap(cConn, true), e.wrap(sConn, false)
+			bits := offer(t, c, s, offered, min(c.MaxDatagramSize(), 880), 2*time.Second, 8*time.Second)
+			t.Logf("jitter %v: %.2f of %.1f Mbit/s", j, bits/1e6, offered)
+			if bits < 0.8*offered*1e6 {
+				t.Fatalf("delivered %.2f Mbit/s of %.1f offered", bits/1e6, offered)
+			}
+		})
 	}
 }

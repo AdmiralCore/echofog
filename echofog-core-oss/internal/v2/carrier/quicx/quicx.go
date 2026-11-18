@@ -82,12 +82,14 @@ func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 
 	// Media rides the DATAGRAM frames of this connection, and quic-go's default controller reads every
 	// lost packet as congestion: at 2 % loss it holds a 12 Mbit/s stream near 600 kbit/s (STREAM-LOAD-1,
-	// F2). BBR follows the measured rate and delay instead. The "conservative" profile is the one that
+	// F2). BBR follows the measured rate and delay instead, and mediaFloor keeps the window from falling below what this side offers (a loss-driven detector also collapses on jitter). The "conservative" profile is the one that
 	// leaves a foreign loss-based flow on the same line its share (the standard profile took 80 % of a
 	// shared line from a Cubic flow in TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare). The rate
 	// stays bounded by what the call layer offers and by the peer's flow-control windows, not by this
 	// controller; the peer can only slow it (its acknowledgements cannot make us send what we do not have).
-	congestion.Apply(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"})
+	if cc := congestion.Build(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"}); cc != nil {
+		conn.SetCongestionControl(newMediaFloor(cc, &c.offered))
+	}
 	c.out = make(chan []byte, datagramQueue)
 	go c.sendDatagrams()
 	go c.refuseUniStreams()
@@ -112,6 +114,9 @@ type Carrier struct {
 	fail error
 
 	out chan []byte
+
+	// offered is the datagram rate this side asks the carrier to send (see mediaFloor).
+	offered offeredRate
 
 	// limit is the largest datagram the transport takes (MaxDatagramSize), read from the connection
 	// and refreshed at most once per limitTTL or when the transport refuses a datagram as too big.
@@ -212,6 +217,7 @@ func (c *Carrier) SendDatagram(d []byte) error {
 	if len(d) > c.MaxDatagramSize() {
 		return mux.ErrDatagramTooLarge
 	}
+	c.offered.add(len(d), time.Now())
 	p := make([]byte, len(d))
 	copy(p, d)
 	select {
