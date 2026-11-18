@@ -96,6 +96,8 @@ type Config struct {
 	// MaxStreams is the number of streams each side may have open (256, wire.md §10).
 	MaxStreams    int
 	DatagramQueue int
+	// DatagramQueueBytes bounds the payload bytes the receive queue holds (0 = DefaultDatagramQueueBytes).
+	DatagramQueueBytes int
 	// MaxStandby is the number of standby paths kept besides the active one (default 2,
 	// wire.md §8.3). With LowPower there are none and the keepalive is uniform(40, 55) s
 	// (platforms.md §2).
@@ -145,6 +147,8 @@ type SessionStats struct {
 	DatagramsUnknown uint64
 	DatagramsBad     uint64
 	DatagramsDropped uint64
+	// DatagramsDroppedBytes is the part of DatagramsDropped cut by the byte ceiling of the queue.
+	DatagramsDroppedBytes uint64
 	// DatagramsTooLarge counts datagrams this side refused to send because the path's carrier cannot
 	// carry them (the call layer is told and may use another way).
 	DatagramsTooLarge uint64

@@ -14,11 +14,12 @@ import (
 
 // Defaults of the byte-stream mux (wire.md §5.2, §10).
 const (
-	DefaultStreamWindow  = 256 << 10 // per stream
-	DefaultConnWindow    = 4 << 20   // per connection
-	DefaultMaxStreams    = 256       // open streams per side
-	DefaultDatagramQueue = 64
-	MaxDatagram          = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
+	DefaultStreamWindow       = 256 << 10 // per stream
+	DefaultConnWindow         = 4 << 20   // per connection
+	DefaultMaxStreams         = 256       // open streams per side
+	DefaultDatagramQueue      = 64
+	DefaultDatagramQueueBytes = 3 << 20
+	MaxDatagram               = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
 )
 
 var (
@@ -76,6 +77,8 @@ type ConnConfig struct {
 	ConnWindow     uint64
 	MaxStreams     int
 	DatagramQueue  int
+	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
+	DatagramQueueBytes int
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
 	OnViolation func(*ViolationError)
 }
@@ -97,10 +100,11 @@ func (c *ConnConfig) fill() {
 
 // ConnStats counts what the connection dropped or skipped.
 type ConnStats struct {
-	DatagramsDroppedOut uint64 // send queue full
-	DatagramsDroppedIn  uint64 // receive queue full
-	StreamsRefused      uint64 // peer exceeded MaxStreams
-	FramesSkipped       uint64 // unknown IGNORABLE frames
+	DatagramsDroppedOut   uint64 // send queue full
+	DatagramsDroppedIn    uint64 // receive queue full
+	DatagramsDroppedBytes uint64 // part of DatagramsDroppedIn cut by the byte ceiling
+	StreamsRefused        uint64 // peer exceeded MaxStreams
+	FramesSkipped         uint64 // unknown IGNORABLE frames
 }
 
 // Conn is the native byte-stream mux (wire.md §5.2, Decision D14) over one carrier byte stream
