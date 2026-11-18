@@ -233,3 +233,13 @@ var (
 	}
 	OfferRouteRules = func(r *Runtime, raw []byte) error { return r.offerRouteRules(raw) }
 )
+
+// NET-REDIAL-1 seams: the gap of redials per peer and the size of its table.
+var (
+	RedialAllowed = func(r *Runtime, peer DeviceID) bool { return r.redialAllowed(peer) }
+	RedialTracked = func(r *Runtime) int {
+		r.redialMu.Lock()
+		defer r.redialMu.Unlock()
+		return len(r.redialAt)
+	}
+)

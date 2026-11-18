@@ -354,3 +354,6 @@ func (r *Runtime) bindInitiatorKey(est *session.Established, card *objects.Card)
 	}
 	_ = r.bindings.Bind(card.HsKey.Key(), card.DeviceID)
 }
+
+// redialAllowed says whether Open may redial the peer now and notes the redial. Not implemented yet.
+func (r *Runtime) redialAllowed(peer DeviceID) bool { return true }
