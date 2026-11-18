@@ -578,3 +578,11 @@ func (t *Table) Discard(est *Established, reason string) bool {
 	go func() { _ = est.GoAway(context.Background(), frame.CodeGoingAway, reason, t.cfg.RetryAfter) }()
 	return true
 }
+
+// GetReplacing is Get for a caller that holds stale, a session of the key that it knows has no live path: stale is not returned as the
+// live one, but it stays in the table and alive until the dial succeeds; then the new session takes its place (stale is taken out first,
+// so the duplicate rule cannot keep the dead one) and stale ends with a GOAWAY. When the dial fails stale is untouched and the dial's
+// error is returned. Not implemented yet: it is Get.
+func (t *Table) GetReplacing(ctx context.Context, local LocalIdentity, peer [32]byte, stale *Established, open OpenFunc) (*Established, error) {
+	return t.Get(ctx, local, peer, open)
+}

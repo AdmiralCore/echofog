@@ -663,3 +663,88 @@ func TestTableSameInitiatorRedialReplacesTheOldSession(t *testing.T) {
 		t.Fatalf("table holds %d sessions, want 1", tB.Len())
 	}
 }
+
+// ---- NET-REDIAL-2: the dead session stays until the redial has succeeded ----------------------------------
+
+// twoSessions returns a table, the local identity, the peer and two sessions of the same key on different carriers.
+func twoSessions(t *testing.T) (*session.Table, session.LocalIdentity, [32]byte, *session.Established, *session.Established) {
+	t.Helper()
+	now := time.Now()
+	a, b := newTestNode(t), newTestNode(t)
+	ac, bc := a.cards(t, now), b.cards(t, now)
+	bCard := verifyCard(t, bc.peer, now)
+	aLocal := localWithFeatures(a, ac)
+	bLocal := localWithFeatures(b, bc)
+	e1, _ := establishWith(t, memcarrier.NewQUIC(), bCard, aLocal, session.AcceptConfig{Local: bLocal})
+	e2, _ := establishWith(t, memcarrier.NewQUIC(), bCard, aLocal, session.AcceptConfig{Local: bLocal})
+	return newTable(t), aLocal, b.device.ID(), e1, e2
+}
+
+// N5: Discard of a session the table does not hold changes nothing: the table's own session of the key stays.
+func TestTableDiscardOfAnotherEntryChangesNothing(t *testing.T) {
+	tbl, local, peer, e1, e2 := twoSessions(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := tbl.Get(ctx, local, peer, func(context.Context, ...session.DialOption) (*session.Established, error) { return e2, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if tbl.Discard(e1, "stale") {
+		t.Fatal("Discard removed a session that the table does not hold")
+	}
+	if tbl.Len() != 1 || isClosed(e2.Session) {
+		t.Fatalf("the table's session was touched: len %d closed %v", tbl.Len(), isClosed(e2.Session))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if isClosed(e1.Session) {
+		t.Fatal("the session that was not in the table was ended by Discard")
+	}
+	if !tbl.Discard(e2, "stale") || tbl.Len() != 0 {
+		t.Fatal("Discard of the held session did not remove it")
+	}
+}
+
+// GetReplacing: the stale session is neither returned nor touched while the dial runs; a failed dial leaves it; a successful one replaces it.
+func TestTableGetReplacingKeepsTheStaleSessionUntilTheDialSucceeds(t *testing.T) {
+	tbl, local, peer, e1, e2 := twoSessions(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := tbl.Get(ctx, local, peer, func(context.Context, ...session.DialOption) (*session.Established, error) { return e1, nil }); err != nil {
+		t.Fatal(err)
+	}
+	// a failing dial: the dial's own error, the stale session in the table and alive
+	boom := errors.New("no network")
+	var opens atomic.Int32
+	_, err := tbl.GetReplacing(ctx, local, peer, e1, func(context.Context, ...session.DialOption) (*session.Established, error) {
+		opens.Add(1)
+		return nil, boom
+	})
+	if opens.Load() != 1 {
+		t.Fatalf("the redial dialled %d times, want 1 (the stale session must not be returned as the live one)", opens.Load())
+	}
+	if !errors.Is(err, boom) {
+		t.Fatalf("error %v, want the dial's own", err)
+	}
+	if tbl.Len() != 1 || isClosed(e1.Session) {
+		t.Fatal("a failed redial touched the stale session")
+	}
+	if got, _ := tbl.Get(ctx, local, peer, func(context.Context, ...session.DialOption) (*session.Established, error) {
+		t.Fatal("Get dialled although the stale session is still the table's")
+		return nil, nil
+	}); got != e1 {
+		t.Fatal("the stale session left the table after a failed redial")
+	}
+	// a successful dial: untouched while it runs, replaced when it has succeeded
+	got, err := tbl.GetReplacing(ctx, local, peer, e1, func(context.Context, ...session.DialOption) (*session.Established, error) {
+		if isClosed(e1.Session) || tbl.Len() != 1 {
+			t.Error("the stale session was taken out before the dial succeeded")
+		}
+		return e2, nil
+	})
+	if err != nil || got != e2 {
+		t.Fatalf("GetReplacing: %v, session %v", err, got == e2)
+	}
+	waitDone(t, e1.Session, 5*time.Second)
+	if tbl.Len() != 1 || isClosed(e2.Session) {
+		t.Fatalf("after the replacement the table holds %d sessions, new closed %v", tbl.Len(), isClosed(e2.Session))
+	}
+}

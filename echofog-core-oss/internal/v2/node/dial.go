@@ -37,7 +37,11 @@ func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialO
 			return Peer{}, nil, err
 		}
 		pol := r.services.Policy(toChoices(est.Services))
-		st, err := service.Open(ctx, est.Session, pol, svc)
+		openSvc := r.openSvc
+		if openSvc == nil {
+			openSvc = service.Open
+		}
+		st, err := openSvc(ctx, est.Session, pol, svc)
 		if err == nil {
 			return p, st, nil
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"time"
 
@@ -243,3 +244,8 @@ var (
 		return len(r.redialAt)
 	}
 )
+
+// SetOpenService replaces what Open asks to open a stream on a session (NET-REDIAL-2: a session that is dead on demand).
+var SetOpenService = func(r *Runtime, f func(context.Context, *mux.Session, *service.Policy, uint64) (*mux.Stream, error)) {
+	r.openSvc = f
+}
