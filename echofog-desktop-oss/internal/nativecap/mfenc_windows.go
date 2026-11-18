@@ -179,6 +179,26 @@ type encodedFrame struct {
 	layer    frameLayer
 }
 
+// frameEncoder is what the stream needs of an encoder: Media Foundation's (mfEncoder) or the NVIDIA
+// encoder called directly (nvEncoder).
+type frameEncoder interface {
+	ready() bool
+	encode(tex unsafe.Pointer, pts time.Duration, keyframe bool) error
+	setBitrate(bps uint32)
+	drain(timeout time.Duration)
+	close()
+	failed() error
+	askedChan() <-chan struct{} // wakes whoever waits for the encoder to want a frame
+	rateBps() uint64
+	label() string
+	layerCount() int
+}
+
+func (e *mfEncoder) askedChan() <-chan struct{} { return e.asked }
+func (e *mfEncoder) rateBps() uint64            { return uint64(e.bitrate.Load()) }
+func (e *mfEncoder) label() string              { return e.name }
+func (e *mfEncoder) layerCount() int            { return e.layers }
+
 // mfEncoder is one hardware H.264 encoder running on the shared device.
 type mfEncoder struct {
 	name          string
