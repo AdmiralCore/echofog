@@ -72,6 +72,7 @@ func TestADatagramTheCarrierAcceptsArrives(t *testing.T) {
 func TestAcceptedAndDialedCarriersReportTheirDatagramLoss(t *testing.T) {
 	client, server := dialPair(t)
 	for name, c := range map[string]mux.Carrier{"client": client, "server": server} {
+		t.Logf("%s %T", name, c)
 		if _, ok := c.(mux.DatagramLossCounter); !ok {
 			t.Errorf("%s carrier %T does not report datagram loss", name, c)
 		}
