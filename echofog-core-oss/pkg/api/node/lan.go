@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/lan"
@@ -41,6 +42,10 @@ type lanState struct {
 	near   map[string]bool // hex device IDs seen nearby now
 	cached lan.Settings
 	at     time.Time
+	// net and vpn are the v2 backends the feature reads from its own goroutine; the facade's backends field is
+	// written by AttachV2 and AttachV2VPN without a lock, so they are published here.
+	net atomic.Pointer[v2NetBackend]
+	vpn atomic.Pointer[v2VPNBackend]
 }
 
 func lanModeValid(m string) bool { return m == "auto" || m == "on" || m == "off" }
@@ -74,17 +79,7 @@ func (n *NodeApi) lanSaved() (mode string, anon, proxy bool) {
 }
 
 // v2net is the protocol 2 network backend, also when the VPN wraps it.
-func (n *NodeApi) v2net() *v2NetBackend {
-	switch b := n.backends.net.(type) {
-	case *v2NetBackend:
-		return b
-	case *v2NetVPN:
-		if inner, ok := b.netBackend.(*v2NetBackend); ok {
-			return inner
-		}
-	}
-	return nil
-}
+func (n *NodeApi) v2net() *v2NetBackend { return n.lan.net.Load() }
 
 // torRunning says whether the running node goes out through Tor.
 func (n *NodeApi) torRunning() bool {
@@ -95,8 +90,8 @@ func (n *NodeApi) torRunning() bool {
 // wholeRunning says whether the whole-computer mode with its kill switch is on or holding the computer: the
 // strict mode and a full tunnel of auto-lan.md section 8.
 func (n *NodeApi) wholeRunning() bool {
-	b, ok := n.backends.vpn.(*v2VPNBackend)
-	return ok && b.KillSwitchOn()
+	b := n.lan.vpn.Load()
+	return b != nil && b.KillSwitchOn()
 }
 
 // lanSettings is the switch the feature reads on every tick and datagram. The anonymous mode counts when it
