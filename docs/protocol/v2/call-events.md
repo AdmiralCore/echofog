@@ -41,6 +41,10 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `wv` | number | the version of whisper the member can receive, `1` (`call`, `alive`; [vwhisper.md](vwhisper.md) §4, MSG-VWHISPER-1) |
 | `wk` | string | the member's per-call whisper key, base64url without padding, 43 characters (`call`, `alive`; present with `wv`; vwhisper.md §4) |
 | `sk` | string | the member's own per-call signing key for media units, an Ed25519 public key, base64url without padding, 43 characters (`call`, `alive`; §2.2, CALL-SIGN-1) |
+| `sv` | number | the node can judge and obey a stage, `1` (`call`, `alive`; [stage.md](stage.md) §10, MSG-STAGE-1) |
+| `sn` | number | the stage epoch this node holds (`alive`; stage.md §4.3) |
+| `sm` | number | the stage mode, `0` or `1` (a host's `call`, `alive`; accepted only from a sender that is a host by the receiver's own copy of the group log; stage.md §4.3, §10) |
+| `sr` | string | the first 8 bytes of SHA-256 of the canonical roster, base64url, 11 characters (`alive`; stage.md §4.3) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
@@ -157,6 +161,10 @@ Registered types:
 | `dice` | `e`: `ph` one of `open`, `commit`, `close`, `reveal` ([dice.md](dice.md)) | 1024 | 10 per 10 s | member | `dice` | `calldice` |
 | `clip` | `e`: `s` the stream's ID 1..64, `n` seconds 1..30 ([rewind.md](rewind.md)) | 1024 | 1 per 5 s | member | `clip` | `callclip` |
 | `snap` | `e`: `n` the number of tiles in the snapshot, 1..36 ([photobooth.md](photobooth.md)) | 512 | 1 per 10 s | member | `snap` | `callsnap` |
+| `hand` | `e`: `u` 0 or 1 ([stage.md](stage.md) §3.1) | 512 | 1 per 5 s | member; sent **only to hosts**, and a receiver that is not a host drops it | `stage` | `callhand` (hosts' nodes only) |
+| `give` | `e`: `p` peer (43), `n` epoch (stage.md §3.3) | 512 | 10 per 10 s | host | `stage` | none |
+| `take` | `e`: `p` peer (43), `n` epoch (stage.md §3.4) | 512 | 10 per 10 s | host | `stage` | none |
+| `stage` | `e`: `n` epoch, `m` 0/1, `sp` at most 16 peers (stage.md §3.5) | 1024 | 5 per 10 s | host | `stage` (for `m` = 1 only; `m` = 0 is exempt from step 7 of §3.1) | `callstage`, `callyou` |
 
 The switch of `clip` is the one switch that guards more than a decoration: the viewer's node reads it at every
 export of a clip and refuses in the core ([rewind.md](rewind.md) §5).
@@ -186,7 +194,7 @@ tells a modified client what to adjust). In order:
    exists), and the call `c` is the call this node knows in it;
 5. the decoder accepts the payload;
 6. the sender is allowed by *who* (a `member` MUST have announced itself in the call);
-7. the room's switch of the type is on (§5);
+7. the room's switch of the type is on (§5) (the one exception is a `stage` with `m` = 0, which the room's switch cannot stop: stage.md §10);
 8. the sender is within the rate of the type in this room.
 
 Only then the screen event is given to the screen. A node that is not in the call a screen shows

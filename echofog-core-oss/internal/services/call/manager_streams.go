@@ -29,6 +29,9 @@ func (m *CallManager) startStream(streamID string, mediaType string, q tree.Stre
 	if len(streamID) == 0 || len(streamID) > media.MaxStreamIDLen || streamID == "voice" {
 		return fmt.Errorf("invalid stream id %q", streamID)
 	}
+	if m.stageMuted.Load() {
+		return ErrStageListener // a listener in a stage starts no screen, camera or sound (stage.md §6.1)
+	}
 	m.mu.Lock()
 	room := m.activeRoom
 	if room == nil {
@@ -250,6 +253,9 @@ func (m *CallManager) StreamTree(streamID string) (*tree.StreamManifest, bool) {
 }
 
 func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.StreamAnnouncePayload) {
+	if m.stageDeniesLocked(ann.Broadcaster) {
+		return // the start of a stream by a listener in a stage: the coordinator does not take it (stage.md §6.2 item 1)
+	}
 	q := tree.StreamQuality{ID: ann.QualityID, Width: ann.Width, Height: ann.Height, FPS: ann.FPS, BitrateKbps: ann.BitrateKbps, Codec: ann.Codec}
 	if cur, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
 		if cur.Broadcaster != ann.Broadcaster {

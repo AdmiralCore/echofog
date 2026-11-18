@@ -699,6 +699,7 @@ func (m *CallManager) memberTickLocked(room *ActiveRoomState, now time.Time) {
 	if room.everJoined && silent > coordWait {
 		m.electLocked(room, now)
 	}
+	m.stageCoordinatorTickLocked(room, now)
 
 	if room.joined && now.Sub(room.lastReconcile) >= reconcileInterval {
 		room.lastReconcile = now
@@ -768,6 +769,7 @@ func (m *CallManager) electLocked(room *ActiveRoomState, now time.Time) {
 		standbys = room.VoiceManifest.StandbyCoordinators
 	}
 	m.doorNarrowElectionLocked(room, alive)
+	m.stageNarrowElectionLocked(room, alive)
 	leader, ok := tree.ElectNewCoordinator(standbys, alive)
 	if !ok {
 		m.warnOnce("noleader", "No coordinator candidate left, the call is stalled", "standbys", len(standbys), "alive", len(alive))

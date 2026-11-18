@@ -338,12 +338,18 @@ func (a *App) SetRoomSwitch(ctx context.Context, group, room, name string, allow
 	g := a.gc.live(key, now)
 	callID := ""
 	var to [][32]byte
+	var sevs []GroupEvent
+	var spost []func()
 	if g != nil {
 		callID = g.CallID
 		to = callNodes(g.in, self)
+		if name == "stage" && !allowed {
+			sevs, spost = a.stageSwitchedOff(g, key)
+		}
 	}
 	all := a.gc.switchesOf(key)
 	a.gc.mu.Unlock()
+	a.stageFinish(sevs, spost)
 	if callID != "" {
 		if name == "throw" {
 			a.callSend(ctx, to, callWire{V: 1, K: "tcfg", G: group, R: room, C: callID, X: &allowed})

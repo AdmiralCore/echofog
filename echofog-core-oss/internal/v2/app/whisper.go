@@ -163,8 +163,9 @@ func (a *App) WhisperAdmit(callID, node string, enteredAt time.Time) bool {
 	on := a.gc.switchOn(key, "whisper")
 	heard := g.heardMod || now.Sub(enteredAt) >= whisperHeardAfter
 	room := g.Room
+	silent := a.stageSilences(g, key, node) // in a stage a listener's whisper is dropped by its target, silently (stage.md §6.2 item 2)
 	a.gc.mu.Unlock()
-	if !on || !heard {
+	if !on || !heard || silent {
 		return false
 	}
 	group, _, ok := strings.Cut(key, "\x00")
@@ -195,8 +196,8 @@ func (a *App) WhisperMayPress(callID string) error {
 	key, g := a.callByID(callID)
 	on := g != nil && a.gc.switchOn(key, "whisper")
 	a.gc.mu.Unlock()
-	if !on {
-		return ErrWhisperOff
+	if !on || a.stageMutedNow(callID) {
+		return ErrWhisperOff // and a listener in a stage never whispers (stage.md §6.1)
 	}
 	group, room, ok := strings.Cut(key, "\x00")
 	if !ok {
