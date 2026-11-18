@@ -154,7 +154,7 @@ func (n *NodeApi) StageHand(groupID, room, callID string, up bool) error {
 }
 
 // stageEventKind says whether a group event kind belongs to the stage.
-func stageEventKind(k string) bool { return k == "callstage" || k == "callhand" }
+func stageEventKind(k string) bool { return k == "callstage" || k == "callhand" || k == "callyou" }
 
 // stageGroupEvent is the part of a stage event the screen reads, in the screen's forms.
 func stageGroupEvent(ev app.GroupEvent) GroupEvent {
