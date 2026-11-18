@@ -3,6 +3,7 @@
 package sockbuf
 
 import (
+	"runtime"
 	"syscall"
 )
 
@@ -29,5 +30,8 @@ func granted(c any) (int, int, bool) {
 	}); err != nil || e1 != nil || e2 != nil {
 		return 0, 0, false
 	}
-	return fixLinux(rb), fixLinux(wb), true
+	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
+		rb, wb = rb/2, wb/2
+	}
+	return rb, wb, true
 }
