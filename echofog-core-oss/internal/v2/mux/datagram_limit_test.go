@@ -14,9 +14,10 @@ import (
 // reports what it lost.
 type narrow struct {
 	*Conn
-	limit atomic.Int64
-	loss  atomic.Uint64
-	maxIn atomic.Int64 // the longest datagram that reached the carrier
+	limit   atomic.Int64
+	loss    atomic.Uint64
+	maxIn   atomic.Int64 // the longest datagram that reached the carrier
+	offered atomic.Int64 // bytes reported through OfferMedia
 }
 
 func (n *narrow) MaxDatagramSize() int { return int(n.limit.Load()) }
@@ -142,5 +143,34 @@ func TestTooLargeAndCarrierLossesAreInTheSessionStats(t *testing.T) {
 	waitFor(t, func() bool { return pr.a.PathKinds()[PathDirect] == 1 })
 	if got := pr.a.Stats().CarrierDatagramsLost; got != 7 {
 		t.Fatalf("after the path is gone CarrierDatagramsLost = %d, want 7", got)
+	}
+}
+
+// OfferMedia makes narrow a MediaOfferer that records what the session offered.
+func (n *narrow) OfferMedia(b int) { n.offered.Add(int64(b)) }
+
+// Only call audio and video that the local session sends count as the offered media rate: relay-forwarded
+// and exit datagrams ride the same carrier but must not raise the congestion floor (STREAM-FIX-2 review).
+func TestOnlyLocalCallMediaIsOfferedToTheCarrier(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		pr, nr := narrowPair(t, sealed, 1200)
+		payload := make([]byte, 100)
+		for _, typ := range []uint64{frame.DgramRelay, frame.DgramExitUDP} {
+			if err := pr.a.SendDatagramVia(PathDirect, typ, payload); err != nil {
+				t.Fatalf("sealed=%v type %d: %v", sealed, typ, err)
+			}
+		}
+		if got := nr.offered.Load(); got != 0 {
+			t.Fatalf("sealed=%v: relay and exit datagrams offered %d bytes, want 0", sealed, got)
+		}
+		for _, typ := range []uint64{frame.DgramCallAudio, frame.DgramCallVideo} {
+			before := nr.offered.Load()
+			if err := pr.a.SendDatagramVia(PathDirect, typ, payload); err != nil {
+				t.Fatalf("sealed=%v type %d: %v", sealed, typ, err)
+			}
+			if nr.offered.Load() <= before+int64(len(payload)) {
+				t.Fatalf("sealed=%v type %d: offered %d bytes, want more than the payload", sealed, typ, nr.offered.Load()-before)
+			}
+		}
 	}
 }

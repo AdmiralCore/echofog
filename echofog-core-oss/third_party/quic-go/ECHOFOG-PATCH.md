@@ -199,3 +199,9 @@ Raises `maxDatagramSendQueueLen` from 32 to 64 and `maxDatagramRcvQueueLen` from
 reader pauses. Adds `DiscardedDatagrams() uint64`, a process-wide counter of received
 DATAGRAM frames dropped because the receive queue was full. No wire behaviour changes;
 buffers are bounded, and the queues live only for a connection.
+
+### 5.3 `internal/ackhandler/sent_packet_handler.go`: a path migration keeps an installed controller
+`MigratedPath` replaced the congestion controller with Reno even when `SetCongestionControl` had
+installed another one, so after a NAT rebinding a media connection fell back to the loss-driven floor
+for the rest of its life. The installed controller is now kept (`customCongestion`), and the swap is
+done under `congestionMutex`. Without an installed controller nothing changes. No wire behaviour changes.

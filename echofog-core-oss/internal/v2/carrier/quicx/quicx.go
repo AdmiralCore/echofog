@@ -11,6 +11,7 @@ import (
 
 	quic "github.com/apernet/quic-go"
 
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 )
 
@@ -79,6 +80,16 @@ func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 	}
 	copy(c.binding[:], binding)
 
+	// Media rides the DATAGRAM frames of this connection, and quic-go's default controller reads every
+	// lost packet as congestion: at 2 % loss it holds a 12 Mbit/s stream near 600 kbit/s (STREAM-LOAD-1,
+	// F2). BBR follows the measured rate and delay instead, and mediaFloor keeps the window from falling below what this side offers (a loss-driven detector also collapses on jitter). The "conservative" profile is the one that
+	// leaves a foreign loss-based flow on the same line its share (the standard profile took 80 % of a
+	// shared line from a Cubic flow in TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare). The rate
+	// stays bounded by what the call layer offers and by the peer's flow-control windows, not by this
+	// controller; the peer can only slow it (its acknowledgements cannot make us send what we do not have).
+	if cc := congestion.Build(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"}); cc != nil {
+		conn.SetCongestionControl(newMediaFloor(cc, &c.offered))
+	}
 	c.out = make(chan []byte, datagramQueue)
 	go c.sendDatagrams()
 	go c.refuseUniStreams()
@@ -104,6 +115,9 @@ type Carrier struct {
 
 	out chan []byte
 
+	// offered is the datagram rate this side asks the carrier to send (see mediaFloor).
+	offered offeredRate
+
 	// limit is the largest datagram the transport takes (MaxDatagramSize), read from the connection
 	// and refreshed at most once per limitTTL or when the transport refuses a datagram as too big.
 	limit   atomic.Int64
@@ -123,6 +137,7 @@ type Carrier struct {
 var (
 	_ mux.Carrier             = (*Carrier)(nil)
 	_ mux.DatagramLossCounter = (*Carrier)(nil)
+	_ mux.MediaOfferer        = (*Carrier)(nil)
 )
 
 // limitTTL is how long a read of the transport's datagram limit stands: the path MTU can change.
@@ -168,6 +183,10 @@ func (c *Carrier) MaxDatagramSize() int {
 func (c *Carrier) DatagramLoss() mux.DatagramLoss {
 	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
 }
+
+// OfferMedia records n bytes of local call media about to be sent (mux.MediaOfferer): the rate the media
+// floor holds. Only the session reports it, so forwarded traffic never raises it.
+func (c *Carrier) OfferMedia(n int) { c.offered.add(n, time.Now()) }
 
 func (c *Carrier) failure() error { return c.fail }
 

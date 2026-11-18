@@ -77,6 +77,21 @@ func LossOf(c Carrier) DatagramLoss {
 	return DatagramLoss{}
 }
 
+// MediaOfferer is implemented by a carrier whose congestion control takes the local call-media rate
+// into account (optional). The session reports the bytes of each call-media datagram (audio, video) it
+// is about to send; forwarded and exit datagrams are not reported, so the rate is only what this side
+// itself offers. A carrier that wraps another forwards it: OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }.
+type MediaOfferer interface {
+	OfferMedia(n int)
+}
+
+// OfferMedia reports n bytes of local call media sent on c, when c counts them.
+func OfferMedia(c Carrier, n int) {
+	if m, ok := c.(MediaOfferer); ok {
+		m.OfferMedia(n)
+	}
+}
+
 // DatagramLossCounter is implemented by a carrier that counts what it lost (optional).
 type DatagramLossCounter interface {
 	DatagramLoss() DatagramLoss

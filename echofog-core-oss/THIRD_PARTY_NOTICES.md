@@ -71,10 +71,10 @@ code.
 
 Source: https://github.com/apernet/hysteria
 
-Used in `internal/network/congestion/bbr/`, `internal/network/congestion/brutal/` and
-`internal/network/congestion/common/`: the BBR and Brutal congestion controllers and the pacer.
-`internal/network/congestion/congestion.go` names the origin. The full license text is in
-`internal/network/congestion/LICENSE-hysteria.md` (Copyright 2023 Toby).
+Used in `internal/congestion/bbr/`, `internal/congestion/brutal/` and
+`internal/congestion/common/`: the BBR and Brutal congestion controllers and the pacer.
+`internal/congestion/congestion.go` names the origin. The full license text is in
+`internal/congestion/LICENSE-hysteria.md` (Copyright 2023 Toby).
 
 ## apernet/quic-go, a fork of quic-go (MIT License)
 

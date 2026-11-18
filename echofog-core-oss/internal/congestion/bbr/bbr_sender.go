@@ -12,7 +12,7 @@ import (
 	"github.com/apernet/quic-go/congestion"
 	"github.com/apernet/quic-go/monotime"
 
-	"github.com/echofog/echofog-core/internal/network/congestion/common"
+	"github.com/echofog/echofog-core/internal/congestion/common"
 )
 
 // BbrSender implements BBR congestion control algorithm.  BBR aims to estimate

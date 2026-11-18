@@ -34,7 +34,7 @@ import (
 	"github.com/apernet/quic-go"
 	"github.com/apernet/quic-go/http3"
 	"github.com/echofog/echofog-core/internal/config"
-	"github.com/echofog/echofog-core/internal/network/congestion"
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/network/mimicry"
 	"github.com/echofog/echofog-core/internal/testutil"
 	"github.com/echofog/echofog-core/internal/testutil/perf"

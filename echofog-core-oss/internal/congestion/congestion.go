@@ -15,8 +15,8 @@ import (
 
 	"github.com/apernet/quic-go"
 	qc "github.com/apernet/quic-go/congestion"
-	"github.com/echofog/echofog-core/internal/network/congestion/bbr"
-	"github.com/echofog/echofog-core/internal/network/congestion/brutal"
+	"github.com/echofog/echofog-core/internal/congestion/bbr"
+	"github.com/echofog/echofog-core/internal/congestion/brutal"
 )
 
 type Mode string
@@ -74,17 +74,25 @@ func FromEnv(c Config) Config {
 
 // Apply installs c on conn. Cubic leaves quic-go's own controller in place.
 func Apply(conn *quic.Conn, c Config) {
+	if cc := Build(conn, c); cc != nil {
+		conn.SetCongestionControl(cc)
+	}
+}
+
+// Build returns the controller c names for conn, or nil for Cubic (quic-go's own).
+func Build(conn *quic.Conn, c Config) qc.CongestionControl {
 	switch c.Mode {
 	case Cubic:
+		return nil
 	case Brutal:
-		conn.SetCongestionControl(brutal.NewBrutalSender(c.BrutalBps, false))
+		return brutal.NewBrutalSender(c.BrutalBps, false)
 	default:
 		profile, err := bbr.ParseProfile(c.BBRProfile)
 		if err != nil {
 			profile = bbr.ProfileStandard
 		}
-		conn.SetCongestionControl(bbr.NewBbrSender(bbr.DefaultClock{},
-			seedPacketSize(conn.InitialPacketSize(), bbr.GetInitialPacketSize(conn.RemoteAddr())), profile))
+		return bbr.NewBbrSender(bbr.DefaultClock{},
+			seedPacketSize(conn.InitialPacketSize(), bbr.GetInitialPacketSize(conn.RemoteAddr())), profile)
 	}
 }
 

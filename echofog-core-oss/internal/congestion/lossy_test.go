@@ -184,7 +184,7 @@ func TestBBROverALossyLink(t *testing.T) {
 
 // TestLossyLinkThroughput compares the controllers across links like those of filtered networks.
 //
-//	ECHOFOG_BENCH=1 go test ./internal/network/congestion -run TestLossyLinkThroughput -v
+//	ECHOFOG_BENCH=1 go test ./internal/congestion -run TestLossyLinkThroughput -v
 func TestLossyLinkThroughput(t *testing.T) {
 	if os.Getenv("ECHOFOG_BENCH") == "" {
 		t.Skip("set ECHOFOG_BENCH=1 to measure")

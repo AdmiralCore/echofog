@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/network/congestion/common"
+	"github.com/echofog/echofog-core/internal/congestion/common"
 
 	"github.com/apernet/quic-go/congestion"
 	"github.com/apernet/quic-go/monotime"

@@ -248,3 +248,5 @@ func (s *countingStream) Write(p []byte) (int, error) {
 
 // DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
 func (c *countingCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
+
+func (c *countingCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }

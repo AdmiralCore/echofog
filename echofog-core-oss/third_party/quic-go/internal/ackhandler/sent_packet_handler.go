@@ -101,8 +101,12 @@ type sentPacketHandler struct {
 
 	congestion      congestion.SendAlgorithmWithDebugInfos
 	congestionMutex sync.RWMutex
-	rttStats        *utils.RTTStats
-	connStats       *utils.ConnectionStats
+	// customCongestion is set once SetCongestionControl installed a controller: a path migration keeps
+	// it (it measures the new path as it goes) instead of falling back to Reno, which at ordinary loss
+	// holds a media stream at the floor for the rest of the connection.
+	customCongestion bool
+	rttStats         *utils.RTTStats
+	connStats        *utils.ConnectionStats
 
 	// The number of times a PTO has been sent without receiving an ack.
 	ptoCount uint32
@@ -1210,14 +1214,18 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	for pn := range h.appDataPackets.history.PathProbes() {
 		h.appDataPackets.history.RemovePathProbe(pn)
 	}
-	h.congestion = congestion.NewCubicSender(
-		congestion.DefaultClock{},
-		h.rttStats,
-		h.connStats,
-		initialMaxDatagramSize,
-		true, // use Reno
-		h.qlogger,
-	)
+	h.congestionMutex.Lock()
+	if !h.customCongestion {
+		h.congestion = congestion.NewCubicSender(
+			congestion.DefaultClock{},
+			h.rttStats,
+			h.connStats,
+			initialMaxDatagramSize,
+			true, // use Reno
+			h.qlogger,
+		)
+	}
+	h.congestionMutex.Unlock()
 	h.setLossDetectionTimer(now)
 }
 
@@ -1230,6 +1238,7 @@ func (h *sentPacketHandler) getCongestionControl() congestion.SendAlgorithmWithD
 
 func (h *sentPacketHandler) SetCongestionControl(cc congestionExt.CongestionControl) {
 	h.congestionMutex.Lock()
+	h.customCongestion = true
 	cc.SetRTTStatsProvider(h.rttStats)
 	if ccEx, isEx := cc.(congestionExt.CongestionControlEx); isEx {
 		h.congestion = &ccAdapterEx{ccEx}
