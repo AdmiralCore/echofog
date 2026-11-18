@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 )
 
@@ -51,4 +52,57 @@ func TestLANDiscoveryProtocol1(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", st.State)
 	require.Error(t, api.SetLANDiscovery("on"))
+}
+
+// The whole-computer mode with its kill switch is the strict mode of auto-lan.md section 8: a hard off, and a
+// full tunnel with "auto" is off too. The beacon must not go out around the tunnel.
+func TestLANDiscoveryOffInTheWholeComputerMode(t *testing.T) {
+	for _, mode := range []string{"auto", "on"} {
+		api, f := newWholeApi(t, true)
+		require.NoError(t, api.SetLANDiscovery(mode))
+		require.False(t, api.lanSettings().Strict, "mode off: nothing locks")
+		require.NoError(t, api.SetWholeComputer(true))
+		api.lanRefresh()
+		s := api.lanSettings()
+		assert.True(t, s.Strict, "%s: strict while the whole-computer mode runs", mode)
+		assert.True(t, s.FullTunnel, "%s: full tunnel", mode)
+		st, err := api.GetLANDiscovery()
+		require.NoError(t, err)
+		assert.Equal(t, "locked", st.State)
+		assert.Equal(t, "strict", st.Locked)
+		assert.Equal(t, mode, st.Mode, "the choice is kept")
+		// the mode off again: unlocked
+		require.NoError(t, api.SetWholeComputer(false))
+		api.lanRefresh()
+		assert.False(t, api.lanSettings().Strict)
+		_ = f
+	}
+}
+
+// The saved anonymous mode wins over a later "on"; and a flip of the saved choice reaches the feature at
+// once, not after the 2 s cache.
+func TestLANDiscoveryOrderAndCache(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{})
+	require.NoError(t, api.SetProxySettings("127.0.0.1:9050", ""))
+	require.NoError(t, api.SetAnonymity(config.AnonTor, false))
+	require.NoError(t, api.SetLANDiscovery("on"))
+	assert.True(t, api.lanSettings().Anonymous, "anonymous first, then on: still locked")
+	st, _ := api.GetLANDiscovery()
+	assert.Equal(t, "locked", st.State)
+
+	api2 := newFacadeNode(t, config.ProtocolV2)
+	api2.AttachV2(&egressApp{})
+	require.NoError(t, api2.SetLANDiscovery("on"))
+	require.Equal(t, lan.ModeOn, api2.lanSettings().Mode)
+	require.NoError(t, api2.SetLANDiscovery("off"))
+	assert.Equal(t, lan.ModeOff, api2.lanSettings().Mode, "read again at once: the cache was dropped")
+}
+
+// With the VPN attached the network backend is wrapped; a running Tor must still lock the feature.
+func TestLANDiscoveryTorRunningWithTheVPNAttached(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{st: app.NetStatus{Running: true, Proxy: "127.0.0.1:9050", Tor: true}})
+	api.AttachV2VPN(&fakeVPN{})
+	assert.True(t, api.lanSettings().Anonymous)
 }
