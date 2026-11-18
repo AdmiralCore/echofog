@@ -186,6 +186,7 @@ type v2Stack struct {
 	rt      *node.Runtime
 	ap      *app.App
 	calls   *app.Calls
+	lan     *node.LAN // nearby contacts (auto-lan.md); nil when it did not start
 	mode    app.Mode
 	// dir is the profile's v2 directory (node.json, the bootstrap update file).
 	dir string
@@ -236,6 +237,7 @@ func (n *NodeApi) startV2Locked() error {
 	// The call transport exists only after Runtime.Start registered the services, so the call
 	// layer is built here, not while the stack is assembled (V2-FIELD-1: "v2 calls are off").
 	s.startCalls(ctx, n.Logger)
+	n.startLAN(s)
 	n.v2s = s
 	n.AttachV2(s.ap)
 	n.AttachV2Messenger(s.ap)
@@ -283,6 +285,9 @@ func (n *NodeApi) stopV2Locked() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s.cancel()
+	if s.lan != nil {
+		s.lan.Stop()
+	}
 	if s.keep != nil {
 		s.keep.stop()
 	}

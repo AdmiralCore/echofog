@@ -246,6 +246,14 @@ export function GetAccessStatus() {
   return window['go']['main']['App']['GetAccessStatus']();
 }
 
+export function GetLANDiscovery() {
+  return window['go']['main']['App']['GetLANDiscovery']();
+}
+
+export function SetLANDiscovery(arg1) {
+  return window['go']['main']['App']['SetLANDiscovery'](arg1);
+}
+
 export function GetAnonymity() {
   return window['go']['main']['App']['GetAnonymity']();
 }

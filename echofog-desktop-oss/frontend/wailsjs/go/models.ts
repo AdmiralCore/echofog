@@ -985,6 +985,24 @@ export namespace node {
 	        this.relayNote = source["relayNote"];
 	    }
 	}
+	export class LANStatus {
+	    mode: string;
+	    state: string;
+	    locked?: string;
+	    nearby: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new LANStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.state = source["state"];
+	        this.locked = source["locked"];
+	        this.nearby = source["nearby"];
+	    }
+	}
 	export class BootstrapNode {
 	    addr: string;
 	    peerId: string;

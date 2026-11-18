@@ -314,6 +314,11 @@ func (a *App) startEventListeners(nodeAPI *api.NodeApi, ctx context.Context) {
 		safeEventsEmit(ctx, "peer:state", ev)
 	})
 
+	// a contact appeared on or left this local network (auto-lan.md): the "nearby" mark
+	nodeAPI.OnLANNearby(func(device string, on bool) {
+		safeEventsEmit(ctx, "lan:nearby", map[string]interface{}{"device": device, "on": on})
+	})
+
 	peerCh := nodeAPI.PeerDiscoveryHandler()
 	go func() {
 		for peer := range peerCh {
