@@ -68,6 +68,7 @@ func (n *NodeApi) AttachV2VPN(a v2VPN) {
 	}
 	b := &v2VPNBackend{app: a}
 	n.backends.vpn = b
+	n.lan.vpn.Store(b)
 	n.backends.net = &v2NetVPN{netBackend: n.backends.net, vpn: b}
 	n.v2v.mu.Lock()
 	n.v2v.b = b

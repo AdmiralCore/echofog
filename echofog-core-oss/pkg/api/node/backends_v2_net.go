@@ -84,7 +84,9 @@ func (n *NodeApi) AttachV2(a v2App) {
 	if a == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	n.backends.net = &v2NetBackend{app: a, api: n, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
+	nb := &v2NetBackend{app: a, api: n, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
+	n.backends.net = nb
+	n.lan.net.Store(nb)
 	n.backends.contact = &v2ContactBackend{app: a}
 	n.v2n.attach(a)
 }

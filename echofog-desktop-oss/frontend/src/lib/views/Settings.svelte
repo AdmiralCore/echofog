@@ -32,6 +32,7 @@
   import GuardCard from '../components/GuardCard.svelte';
   import ProxyCard from '../components/ProxyCard.svelte';
   import AnonymityCard from '../components/AnonymityCard.svelte';
+  import LanCard from '../components/LanCard.svelte';
   import { openLinkDialog } from '../links.js';
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
@@ -74,6 +75,7 @@
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
     { id: 'anon', g: 'network', kw: ['anon.title'] },
+    { id: 'lan', g: 'network', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
     { id: 'guard', g: 'network', kw: ['guard.title'] },
     { id: 'proxy', g: 'network', kw: ['netproxy.title'] },
     { id: 'protocol', g: 'network', kw: ['protocol.title', 'protocol.hint'] },
@@ -378,6 +380,7 @@
       {#if shown('logs')}<div id="s-logs"><Logs embedded /></div>{/if}
 
       {#if shown('anon')}<div id="s-anon"><AnonymityCard /></div>{/if}
+      {#if shown('lan')}<div id="s-lan"><LanCard /></div>{/if}
       {#if shown('country')}<div id="s-country"><CountryCard /></div>{/if}
       {#if shown('guard')}<div id="s-guard"><GuardCard /></div>{/if}
       {#if shown('proxy')}<div id="s-proxy"><ProxyCard /></div>{/if}

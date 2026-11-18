@@ -130,6 +130,10 @@ export function ForgetUnlock():Promise<void>;
 
 export function GetAccessStatus():Promise<node.AccessStatus>;
 
+export function GetLANDiscovery():Promise<node.LANStatus>;
+
+export function SetLANDiscovery(arg1:string):Promise<void>;
+
 export function GetAnonymity():Promise<node.AnonymityStatus>;
 
 export function GetAutostart():Promise<main.AutostartDTO>;
