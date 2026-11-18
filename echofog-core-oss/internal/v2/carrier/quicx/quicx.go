@@ -62,14 +62,6 @@ func WrapNoise3(conn *quic.Conn, client bool) mux.Carrier {
 
 func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 	c := &Carrier{conn: conn, client: client}
-	// Media rides the DATAGRAM frames of this connection, and quic-go's default controller reads every
-	// lost packet as congestion: at 2 % loss it holds a 12 Mbit/s stream near 600 kbit/s (STREAM-LOAD-1,
-	// F2). BBR follows the measured rate and delay instead. The "conservative" profile is the one that
-	// leaves a foreign loss-based flow on the same line its share (the standard profile took 80 % of a
-	// shared line from a Cubic flow in TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare). The rate
-	// stays bounded by what the call layer offers and by the peer's flow-control windows, not by this
-	// controller; the peer can only slow it (its acknowledgements cannot make us send what we do not have).
-	congestion.Apply(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"})
 	c.lastReceive.Store(time.Now().UnixNano())
 
 	group := conn.ConnectionState().TLS.CurveID
@@ -88,6 +80,14 @@ func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 	}
 	copy(c.binding[:], binding)
 
+	// Media rides the DATAGRAM frames of this connection, and quic-go's default controller reads every
+	// lost packet as congestion: at 2 % loss it holds a 12 Mbit/s stream near 600 kbit/s (STREAM-LOAD-1,
+	// F2). BBR follows the measured rate and delay instead. The "conservative" profile is the one that
+	// leaves a foreign loss-based flow on the same line its share (the standard profile took 80 % of a
+	// shared line from a Cubic flow in TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare). The rate
+	// stays bounded by what the call layer offers and by the peer's flow-control windows, not by this
+	// controller; the peer can only slow it (its acknowledgements cannot make us send what we do not have).
+	congestion.Apply(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"})
 	c.out = make(chan []byte, datagramQueue)
 	go c.sendDatagrams()
 	go c.refuseUniStreams()
