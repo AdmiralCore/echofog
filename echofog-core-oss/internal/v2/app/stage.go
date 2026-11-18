@@ -879,6 +879,11 @@ func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 	}
 	v.Host = a.stageRole(g, room, a.selfNodeHex(), group) != stage.RoleNone
 	v.Speaker = a.selfIsSpeaker(g, key)
+	v.Hosts = a.hostAccounts(g, key)
+	v.Devices = map[string][]string{}
+	for _, h := range v.Hosts {
+		v.Devices[h] = a.accountDevices(group, h)
+	}
 	if v.Host {
 		v.Hands = sc.hands.Order(a.nowT())
 		self := a.selfNodeHex()
@@ -891,7 +896,6 @@ func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 			}
 		}
 		sort.Strings(v.Without)
-		v.Devices = map[string][]string{}
 		for _, list := range [][]string{v.Hands, v.Without} {
 			for _, acct := range list {
 				v.Devices[acct] = a.accountDevices(group, acct)

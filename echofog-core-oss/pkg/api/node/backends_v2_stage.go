@@ -22,6 +22,7 @@ type StageDTO struct {
 	Mode     string           `json:"mode"` // "open" or "stage"
 	Epoch    uint32           `json:"epoch"`
 	Speakers []string         `json:"speakers"`          // call peers (hex) named in the roster
+	Hosts    []StageMemberDTO `json:"hosts,omitempty"`   // the hosts in the call, for every screen: a host speaks without being in the roster
 	Hands    []StageMemberDTO `json:"hands,omitempty"`   // hosts only, first raised first
 	Without  []StageMemberDTO `json:"without,omitempty"` // hosts only: cannot be on the stage
 	Host     bool             `json:"host"`
@@ -61,6 +62,9 @@ func (n *NodeApi) v2Stage() (v2GroupStage, error) {
 func stageDTO(v app.StageView) *StageDTO {
 	out := &StageDTO{Mode: v.Mode, Epoch: v.Epoch, Speakers: stageSpeakers(v.Speakers), Host: v.Host, Speaker: v.Speaker, Waiting: v.Waiting, Unsigned: v.Unsigned}
 	member := func(acct string) StageMemberDTO { return StageMemberDTO{Account: acct, Devices: v.Devices[acct]} }
+	for _, a := range v.Hosts {
+		out.Hosts = append(out.Hosts, member(a))
+	}
 	for _, a := range v.Hands {
 		out.Hands = append(out.Hands, member(a))
 	}
