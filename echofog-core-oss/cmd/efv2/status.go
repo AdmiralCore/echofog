@@ -47,7 +47,11 @@ type sessionDoc struct {
 	DatagramsUnknown uint64    `json:"datagrams_unknown"`
 	DatagramsBad     uint64    `json:"datagrams_bad"`
 	DatagramsDropped uint64    `json:"datagrams_dropped"`
-	Abuse            uint64    `json:"abuse"`
+	// DatagramsTooLarge: refused at the send, the carrier cannot carry them. CarrierDatagramsLost:
+	// lost inside the carriers (full queue, transport refusal), paths that are gone included.
+	DatagramsTooLarge    uint64 `json:"datagrams_too_large"`
+	CarrierDatagramsLost uint64 `json:"carrier_datagrams_lost"`
+	Abuse                uint64 `json:"abuse"`
 }
 
 type abuseDoc struct {
@@ -75,25 +79,27 @@ func (a *app) statusDoc() statusDoc {
 			remote = s.Remote.String()
 		}
 		doc.Sessions = append(doc.Sessions, sessionDoc{
-			NodeID:           hex.EncodeToString(s.Node[:]),
-			DeviceID:         hex.EncodeToString(s.Device[:]),
-			SID:              hex.EncodeToString(s.SID[:]),
-			Suite:            s.Suite,
-			Path:             pathName(s.Path),
-			Remote:           remote,
-			LocalDeviceID:    hex.EncodeToString(s.LocalDevice[:]),
-			Paths:            s.Paths,
-			ActivePath:       s.ActivePath,
-			Standby:          s.Standby,
-			StreamsLocal:     s.StreamsLocal,
-			StreamsPeer:      s.StreamsPeer,
-			LastActivity:     s.LastActivity,
-			GoingAway:        s.GoingAway,
-			GreaseSent:       s.Stats.GreaseSent,
-			DatagramsUnknown: s.Stats.DatagramsUnknown,
-			DatagramsBad:     s.Stats.DatagramsBad,
-			DatagramsDropped: s.Stats.DatagramsDropped,
-			Abuse:            s.Abuse,
+			NodeID:               hex.EncodeToString(s.Node[:]),
+			DeviceID:             hex.EncodeToString(s.Device[:]),
+			SID:                  hex.EncodeToString(s.SID[:]),
+			Suite:                s.Suite,
+			Path:                 pathName(s.Path),
+			Remote:               remote,
+			LocalDeviceID:        hex.EncodeToString(s.LocalDevice[:]),
+			Paths:                s.Paths,
+			ActivePath:           s.ActivePath,
+			Standby:              s.Standby,
+			StreamsLocal:         s.StreamsLocal,
+			StreamsPeer:          s.StreamsPeer,
+			LastActivity:         s.LastActivity,
+			GoingAway:            s.GoingAway,
+			GreaseSent:           s.Stats.GreaseSent,
+			DatagramsUnknown:     s.Stats.DatagramsUnknown,
+			DatagramsBad:         s.Stats.DatagramsBad,
+			DatagramsDropped:     s.Stats.DatagramsDropped,
+			DatagramsTooLarge:    s.Stats.DatagramsTooLarge,
+			CarrierDatagramsLost: s.Stats.CarrierDatagramsLost,
+			Abuse:                s.Abuse,
 		})
 	}
 	for _, c := range st.Abuse {

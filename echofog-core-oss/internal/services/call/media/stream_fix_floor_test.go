@@ -16,7 +16,7 @@ type moving struct{ floor atomic.Int64 }
 
 func (m *moving) SendRawFrame(types.PeerID, transport.Kind, []byte) error        { return nil }
 func (m *moving) SendUnreliableFrame(types.PeerID, transport.Kind, []byte) error { return nil }
-func (m *moving) DatagramFloor() int                                              { return int(m.floor.Load()) }
+func (m *moving) DatagramFloor() int                                             { return int(m.floor.Load()) }
 
 // The fragments of a unit follow the floor the transport reports at the time of sealing, not the one
 // it reported when the dispatcher was made (STREAM-FIX-1, finding F1).

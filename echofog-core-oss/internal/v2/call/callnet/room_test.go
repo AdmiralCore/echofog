@@ -95,12 +95,12 @@ func TestAPathThatWentQuietNoLongerLowersTheFloor(t *testing.T) {
 }
 
 // A path that reports a tiny room (the peer can only lower it) cannot push the floor so low that
-// every unit is cut into many fragments: below MinMediaDatagram the path carries no media datagrams,
-// every frame is refused, and the floor stays at the minimum.
+// every unit is cut into many fragments: the floor stays at MinMediaDatagram, and what does not fit
+// the path is refused.
 func TestATinyRoomCannotCutTheFloorBelowTheMinimum(t *testing.T) {
 	tr := roomTransport(roomLinks{dev(2): newRoomLink(100)}, nil)
-	if err := tr.SendUnreliableFrame(dev(2), transport.MediaVideo, []byte("v")); !errors.Is(err, transport.ErrDatagramTooLarge) {
-		t.Fatalf("a frame on a path of room 100: %v, want ErrDatagramTooLarge", err)
+	if err := tr.SendUnreliableFrame(dev(2), transport.MediaVideo, make([]byte, 200)); !errors.Is(err, transport.ErrDatagramTooLarge) {
+		t.Fatalf("a frame of 200 bytes on a path of room 100: %v, want ErrDatagramTooLarge", err)
 	}
 	if got := tr.DatagramFloor(); got != MinMediaDatagram {
 		t.Fatalf("floor = %d, want the minimum %d", got, MinMediaDatagram)

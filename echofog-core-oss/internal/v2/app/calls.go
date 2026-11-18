@@ -134,6 +134,17 @@ func (c *Calls) DoorCoordinator(callID string) (types.PeerID, bool) {
 // DoorNodeLeftGroup takes the seats of an account that left the group out of the call.
 func (c *Calls) DoorNodeLeftGroup(callID string, node [32]byte) { c.cm.DoorNodeLeftGroup(callID, node) }
 
+// DatagramFloor is the datagram payload the call's paths carry now (callnet.Transport.DatagramFloor):
+// what a capture sizes its packets to so that a unit travels as one datagram.
+func (c *Calls) DatagramFloor() int {
+	if c.cfg.Host != nil {
+		if tr := c.cfg.Host.CallTransport(); tr != nil {
+			return tr.DatagramFloor()
+		}
+	}
+	return callnet.MaxDatagram
+}
+
 // Self is this node's ID in calls.
 func (c *Calls) Self() types.PeerID { return c.cfg.Self }
 

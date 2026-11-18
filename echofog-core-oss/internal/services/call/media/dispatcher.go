@@ -119,9 +119,10 @@ type MediaDispatcher struct {
 	fecRx    *fecReceiver
 	rx       rxMeters // what the path of each watched stream does, for the broadcaster's rate
 	repeat   audioRepeat
-	// floor is the datagram floor the transport reports (0: the v1 DatagramBudget). Media seals
-	// fragments to fit it: a v2 path carries 1232 bytes, not the 1242 of the v1 QUIC budget.
-	floor int
+	// floorSrc reports the datagram floor of the transport (nil: the v1 DatagramBudget). Media seals
+	// fragments to fit it: a v2 path carries at most 1232 bytes, a noise3 one less, not the 1242 of
+	// the v1 QUIC budget.
+	floorSrc transport.DatagramFloor
 
 	// OnVideoNack fires shortly after a watched stream has a gap; the call layer sends the NACK
 	// to the stream's parent, which resends from its ring.
@@ -176,11 +177,19 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 	if sender != nil {
 		d.outbox = NewOutbox(sender)
 		if f, ok := sender.(transport.DatagramFloor); ok {
-			d.floor = f.DatagramFloor()
+			d.floorSrc = f
 		}
 	}
 	go d.housekeeping()
 	return d
+}
+
+// datagramFloor is the floor the transport reports now, 0 when it reports none.
+func (d *MediaDispatcher) datagramFloor() int {
+	if d.floorSrc == nil {
+		return 0
+	}
+	return d.floorSrc.DatagramFloor()
 }
 
 // Outbox exposes the per-peer sender so signaling shares the same non-blocking queues.
@@ -1363,10 +1372,11 @@ func (d *MediaDispatcher) seal(kind FrameKind, streamID string, seq uint32, payl
 	if key.signers != nil && signKey != nil {
 		unit.Payload = SignUnitPayload(unit, payload, signKey)
 	}
-	if d.floor > 0 && d.floor < DatagramBudget {
+	// the floor is read at every unit: it follows the paths the transport sends on now
+	if floor := d.datagramFloor(); floor > 0 && floor < DatagramBudget {
 		// the transport carries less than the v1 budget: leave the difference free in every
 		// fragment, or a full one is refused with ErrDatagramTooLarge and the video is lost
-		reserve += DatagramBudget - d.floor
+		reserve += DatagramBudget - floor
 	}
 	return sealUnit(unit, key.key, reserve)
 }
