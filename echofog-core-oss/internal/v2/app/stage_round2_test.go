@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -293,5 +294,28 @@ func TestTheCallLayerIsReachedByTheAppsCallId(t *testing.T) {
 	r.calls.EnableStage(r.bob.app)
 	if sk := r.bob.app.SignAnnounceForTest(r.call.CallID); len(sk) != 43 {
 		t.Fatalf("a node in the call announces no signing key for the call's secret (%q): there is no stage without one", sk)
+	}
+}
+
+// H2 (round 3): the Broadcaster of a unit is a field of its header that a listener forges, so a flood of random devices must cost a
+// comparison too, not a scan of the group's members per unit
+func TestAFloodOfRandomBroadcastersDoesNotScanTheGroup(t *testing.T) {
+	r := newStageRig(t, 3)
+	r.startStage(t)
+	r.gates[r.carol].mu.Lock()
+	j := r.gates[r.carol].judge
+	r.gates[r.carol].mu.Unlock()
+	j(devOf(r.bob)) // warm
+	before := app.StageScans()
+	for i := 0; i < 5000; i++ {
+		var d [32]byte
+		binary.BigEndian.PutUint64(d[:], uint64(i)+1)
+		binary.BigEndian.PutUint64(d[8:], 0x9e3779b97f4a7c15*uint64(i+7))
+		if j(d) {
+			t.Fatal("a stranger is heard on a stage")
+		}
+	}
+	if n := app.StageScans() - before; n > 2 {
+		t.Fatalf("5000 units of random Broadcasters made %d scans of the group's members; the cost of a flood must be a comparison", n)
 	}
 }
