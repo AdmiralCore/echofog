@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/apernet/quic-go"
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/network/access"
-	"github.com/echofog/echofog-core/internal/network/congestion"
 	"github.com/echofog/echofog-core/internal/network/dpi"
 	"github.com/echofog/echofog-core/internal/network/handshake"
 	"github.com/echofog/echofog-core/internal/network/jitter"

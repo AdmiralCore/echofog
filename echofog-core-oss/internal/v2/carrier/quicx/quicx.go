@@ -11,7 +11,7 @@ import (
 
 	quic "github.com/apernet/quic-go"
 
-	"github.com/echofog/echofog-core/internal/network/congestion"
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 )
 

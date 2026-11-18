@@ -15,8 +15,8 @@ import (
 
 	"github.com/apernet/quic-go"
 	qc "github.com/apernet/quic-go/congestion"
-	"github.com/echofog/echofog-core/internal/network/congestion/bbr"
-	"github.com/echofog/echofog-core/internal/network/congestion/brutal"
+	"github.com/echofog/echofog-core/internal/congestion/bbr"
+	"github.com/echofog/echofog-core/internal/congestion/brutal"
 )
 
 type Mode string
