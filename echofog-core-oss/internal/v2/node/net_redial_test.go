@@ -182,3 +182,35 @@ func TestRedialTableIsBounded(t *testing.T) {
 		t.Fatal("the same peer twice inside the gap is allowed")
 	}
 }
+
+// Only the dead session goes: the session to another peer is untouched.
+func TestOnlyTheDeadSessionIsDropped(t *testing.T) {
+	g := newRedialRig(t, 0)
+	qc := newCarrierQueue()
+	c := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qc}, nil, func(cfg *node.Config) { cfg.Chat = true })
+	c.start(t)
+	pc := memcarrier.NewQUIC()
+	qc.push(pc.Server)
+	_, sc, err := g.a.rt.Session(g.ctx, c.id.DeviceID, node.DialOpt{Card: c.peerCard(t), Carrier: pc.Client})
+	if err != nil {
+		t.Fatalf("session to c: %v", err)
+	}
+	p1, s1 := g.connect(t)
+	g.loseEveryPath(t, p1, s1)
+	p2 := memcarrier.NewQUIC()
+	g.qb.push(p2.Server)
+	if err := g.openChat(t, p2); err != nil {
+		t.Fatalf("redial of b: %v", err)
+	}
+	select {
+	case <-sc.Done():
+		t.Fatal("the session to c ended with the redial of b")
+	default:
+	}
+	if _, _, ok := sc.Paths(); !ok {
+		t.Fatal("the session to c lost its path")
+	}
+	if g.liveSessions() != 2 {
+		t.Fatalf("%d live sessions, want 2 (c and the new one to b)", g.liveSessions())
+	}
+}
