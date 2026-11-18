@@ -259,3 +259,60 @@ func waitClosed(t *testing.T, done <-chan struct{}, what string) {
 		t.Fatalf("%s did not close", what)
 	}
 }
+
+// A datagram taken on a stale (too high) limit is lost inside the transport; that loss is counted and
+// the limit is read again, so the next one is refused at the call (STREAM-FIX-1, F5).
+func TestADatagramLostInsideTheTransportIsCountedAndTheLimitRelearned(t *testing.T) {
+	clientTLS, serverTLS, conf := noise3Pair(t)
+	clientConn, serverConn := dialPair(t, clientTLS, serverTLS, conf.Clone(), conf.Clone())
+	c, s := WrapNoise3(clientConn, true), WrapNoise3(serverConn, false)
+	t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
+	cc := c.(*Carrier)
+	real := cc.MaxDatagramSize()
+	if real <= 0 || real >= mux.MaxDatagram {
+		t.Fatalf("MaxDatagramSize = %d, want 1..%d", real, mux.MaxDatagram-1)
+	}
+	cc.storeLimit(mux.MaxDatagram) // a limit that has gone stale
+	big := make([]byte, real+100)
+	if err := c.SendDatagram(big); err != nil {
+		t.Fatalf("on the stale limit the datagram is taken: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for cc.DatagramLoss().TooLarge == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := cc.DatagramLoss().TooLarge; got != 1 {
+		t.Fatalf("lost inside the transport as too large = %d, want 1", got)
+	}
+	if got := c.MaxDatagramSize(); got != real {
+		t.Fatalf("limit after the refusal = %d, want %d", got, real)
+	}
+	if err := c.SendDatagram(big); !errors.Is(err, mux.ErrDatagramTooLarge) {
+		t.Fatalf("after the limit is relearned: err = %v, want ErrDatagramTooLarge", err)
+	}
+	if err := c.SendDatagram(make([]byte, real)); err != nil {
+		t.Fatalf("a datagram of the limit: %v", err)
+	}
+}
+
+// A full send queue drops the datagram, as the interface says, and counts it.
+func TestAFullSendQueueIsCounted(t *testing.T) {
+	c := &Carrier{out: make(chan []byte, 1)}
+	c.storeLimit(1200)
+	for i := 0; i < 3; i++ {
+		if err := c.SendDatagram([]byte("x")); err != nil {
+			t.Fatalf("SendDatagram: %v", err)
+		}
+	}
+	if got := c.DatagramLoss(); got.QueueFull != 2 || got.Total() != 2 {
+		t.Fatalf("loss = %+v, want 2 lost to a full queue", got)
+	}
+}
+
+// A carrier that did not come up reports no datagram room.
+func TestAFailedCarrierHasNoDatagramRoom(t *testing.T) {
+	c := &Carrier{fail: errors.New("failed")}
+	if got := c.MaxDatagramSize(); got != 0 {
+		t.Fatalf("MaxDatagramSize = %d, want 0", got)
+	}
+}

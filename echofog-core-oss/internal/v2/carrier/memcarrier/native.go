@@ -156,6 +156,9 @@ func (e *endpoint) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 	}
 }
 
+// MaxDatagramSize is the largest datagram SendDatagram takes (mux.Carrier).
+func (e *endpoint) MaxDatagramSize() int { return mux.MaxDatagram }
+
 func (e *endpoint) SendDatagram(d []byte) error {
 	if len(d) > mux.MaxDatagram {
 		return mux.ErrDatagramTooLarge

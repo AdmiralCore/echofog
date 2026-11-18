@@ -158,6 +158,38 @@ func Run(t *testing.T, newPair NewPair) {
 		}
 	})
 
+	// A carrier says how big a datagram it carries, takes exactly that, and refuses more with an
+	// error instead of accepting it and losing it (STREAM-FIX-1).
+	t.Run("datagram_limit", func(t *testing.T) {
+		client, server := pair(t, newPair)
+		ctx, cancel := stepContext(t)
+		defer cancel()
+		if err := client.SendDatagram([]byte("warm up")); err != nil {
+			t.Fatalf("SendDatagram: %v", err)
+		}
+		if _, err := server.ReceiveDatagram(ctx); err != nil {
+			t.Fatalf("ReceiveDatagram: %v", err)
+		}
+		limit := client.MaxDatagramSize()
+		if limit < 900 || limit > mux.MaxDatagram {
+			t.Fatalf("MaxDatagramSize = %d, want 900..%d", limit, mux.MaxDatagram)
+		}
+		full := bytes.Repeat([]byte{0x5a}, limit)
+		if err := client.SendDatagram(full); err != nil {
+			t.Fatalf("a datagram of MaxDatagramSize (%d bytes) is refused: %v", limit, err)
+		}
+		got, err := server.ReceiveDatagram(ctx)
+		if err != nil {
+			t.Fatalf("a datagram of MaxDatagramSize (%d bytes) did not arrive: %v", limit, err)
+		}
+		if !bytes.Equal(got, full) {
+			t.Fatalf("the datagram arrived changed: %d bytes", len(got))
+		}
+		if err := client.SendDatagram(make([]byte, limit+1)); !errors.Is(err, mux.ErrDatagramTooLarge) {
+			t.Fatalf("a datagram of %d bytes: err = %v, want mux.ErrDatagramTooLarge", limit+1, err)
+		}
+	})
+
 	t.Run("channel_binding", func(t *testing.T) {
 		client, server := pair(t, newPair)
 		first := client.ChannelBinding()

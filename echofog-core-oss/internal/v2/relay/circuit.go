@@ -193,6 +193,19 @@ func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {
 	c.mu.Unlock()
 }
 
+// MaxDatagramSize implements mux.Carrier. A datagram circuit adds its circuit ID (at most 9 bytes) and a
+// type byte to every datagram; the limit of the session with the relay is not known here, a datagram
+// that session cannot carry comes back from SendDatagram as an error.
+func (c *Circuit) MaxDatagramSize() int {
+	c.mu.Lock()
+	dg := c.dgrams
+	c.mu.Unlock()
+	if dg != nil {
+		return mux.MaxDatagram - 1 - 9
+	}
+	return mux.MaxDatagram
+}
+
 // SendDatagram implements mux.Carrier.
 func (c *Circuit) SendDatagram(d []byte) error {
 	c.mu.Lock()

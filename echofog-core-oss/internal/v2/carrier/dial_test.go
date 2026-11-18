@@ -32,6 +32,7 @@ func (c *testCarrier) AcceptStream(context.Context) (mux.RawStream, error) {
 	return nil, errors.New("unused")
 }
 func (c *testCarrier) SendDatagram([]byte) error { return nil }
+func (c *testCarrier) MaxDatagramSize() int      { return 1200 }
 func (c *testCarrier) ReceiveDatagram(context.Context) ([]byte, error) {
 	return nil, errors.New("unused")
 }

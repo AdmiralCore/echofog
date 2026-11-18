@@ -78,6 +78,7 @@ func (stubCarrier) AcceptStream(context.Context) (mux.RawStream, error) {
 	return nil, errors.New("stub")
 }
 func (stubCarrier) SendDatagram([]byte) error                       { return nil }
+func (stubCarrier) MaxDatagramSize() int                            { return 1200 }
 func (stubCarrier) ReceiveDatagram(context.Context) ([]byte, error) { return nil, errors.New("stub") }
 func (stubCarrier) ChannelBinding() [32]byte                        { return [32]byte{} }
 func (stubCarrier) Sealed() bool                                    { return false }
