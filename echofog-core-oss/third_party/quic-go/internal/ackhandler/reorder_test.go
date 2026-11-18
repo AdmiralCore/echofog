@@ -1,0 +1,161 @@
+package ackhandler
+
+import (
+	"testing"
+	"time"
+
+	"github.com/apernet/quic-go/internal/monotime"
+	"github.com/apernet/quic-go/internal/protocol"
+	"github.com/apernet/quic-go/internal/utils"
+	"github.com/apernet/quic-go/internal/wire"
+)
+
+// Tests of the adaptive reordering tolerance (STREAM-FIX-3): a spurious loss raises the packet and time
+// thresholds of the loss detector, within bounds, and the raise decays when no spurious loss follows.
+
+type nopFrames struct{ lost int }
+
+func (*nopFrames) OnAcked(wire.Frame)  {}
+func (n *nopFrames) OnLost(wire.Frame) { n.lost++ }
+
+type reorderRig struct {
+	t  *testing.T
+	h  *sentPacketHandler
+	fh *nopFrames
+	t0 monotime.Time
+}
+
+func newReorderRig(t *testing.T) *reorderRig {
+	rtt := utils.NewRTTStats()
+	rtt.UpdateRTT(30*time.Millisecond, 0)
+	h := NewSentPacketHandler(0, 1200, rtt, &utils.ConnectionStats{}, true, false,
+		func(protocol.PacketNumber) {}, protocol.PerspectiveClient, false, nil, utils.DefaultLogger).(*sentPacketHandler)
+	h.SetCongestionControl(&stubCC{})
+	return &reorderRig{t: t, h: h, fh: &nopFrames{}, t0: monotime.Now()}
+}
+
+func (r *reorderRig) at(d time.Duration) monotime.Time { return r.t0.Add(d) }
+
+// send sends packet pn at offset d.
+func (r *reorderRig) send(pn protocol.PacketNumber, d time.Duration) {
+	r.h.SentPacket(r.at(d), pn, -1, nil, []Frame{{Frame: &wire.PingFrame{}, Handler: r.fh}},
+		protocol.Encryption1RTT, protocol.ECNNon, 1200, false, false)
+}
+
+func (r *reorderRig) ack(d time.Duration, ranges ...wire.AckRange) {
+	r.t.Helper()
+	if _, err := r.h.ReceivedAck(&wire.AckFrame{AckRanges: ranges}, protocol.Encryption1RTT, r.at(d)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// overtake sends packets 0..n-1 one millisecond apart, acks all but the first `late`, which makes the
+// detector declare them lost, and then acks them too (late): a spurious loss of reordering `n-late`.
+func (r *reorderRig) overtake(n, late protocol.PacketNumber, lateBy time.Duration) {
+	for pn := protocol.PacketNumber(0); pn < n; pn++ {
+		r.send(pn, time.Duration(pn)*time.Millisecond)
+	}
+	base := time.Duration(n) * time.Millisecond
+	r.ack(base+30*time.Millisecond, wire.AckRange{Smallest: late, Largest: n - 1})
+	if got := r.fh.lost; got != int(late) {
+		r.t.Fatalf("setup: %d packets declared lost, want %d", got, late)
+	}
+	// a newer packet rides along, as in a real flow: an ACK that acknowledges nothing new is ignored
+	r.send(n, base+lateBy) // its own round trip is a normal 30 ms
+	r.ack(base+lateBy+30*time.Millisecond, wire.AckRange{Smallest: 0, Largest: n})
+}
+
+func TestSpuriousLossRaisesTheReorderingTolerance(t *testing.T) {
+	r := newReorderRig(t)
+	if r.h.pktThreshold != 0 || r.h.lossDelayMin != 0 {
+		t.Fatal("a fresh handler already has a raised tolerance")
+	}
+	r.overtake(20, 10, 50*time.Millisecond)
+	// packets 0..9 were declared lost and then acked: the farthest was overtaken by 19 packets
+	if r.h.pktThreshold < 20 {
+		t.Fatalf("packet threshold = %d, want at least maxPacketReordering+1 = 20", r.h.pktThreshold)
+	}
+	if r.h.lossDelayMin < 50*time.Millisecond {
+		t.Fatalf("loss delay = %v, want above the 50 ms the late packets took", r.h.lossDelayMin)
+	}
+}
+
+// The raise is bounded, whatever the peer makes it look like.
+func TestReorderingToleranceIsBounded(t *testing.T) {
+	r := newReorderRig(t)
+	r.overtake(400, 200, 5*time.Second)
+	if r.h.pktThreshold != maxPacketThreshold {
+		t.Fatalf("packet threshold = %d, want the cap %d", r.h.pktThreshold, maxPacketThreshold)
+	}
+	if r.h.lossDelayMin != maxLossDelay {
+		t.Fatalf("loss delay = %v, want the cap %v", r.h.lossDelayMin, maxLossDelay)
+	}
+}
+
+// Without spurious losses the raise decays back to the default: first halving after the decay step,
+// nothing left after a long quiet.
+func TestReorderingToleranceDecays(t *testing.T) {
+	r := newReorderRig(t)
+	r.overtake(400, 200, 5*time.Second)
+	at := r.h.toleranceAt
+	r.h.decayTolerance(at.Add(minToleranceDecay - time.Millisecond))
+	if r.h.pktThreshold != maxPacketThreshold || r.h.lossDelayMin != maxLossDelay {
+		t.Fatal("the tolerance decayed before the first step")
+	}
+	r.h.decayTolerance(at.Add(max(toleranceDecayRTTs*r.h.rttStats.SmoothedRTT(), minToleranceDecay)))
+	if r.h.pktThreshold >= maxPacketThreshold || r.h.lossDelayMin >= maxLossDelay {
+		t.Fatalf("no decay after a step: %d, %v", r.h.pktThreshold, r.h.lossDelayMin)
+	}
+	r.h.decayTolerance(at.Add(10 * time.Second))
+	if r.h.pktThreshold > packetThreshold+1 && r.h.pktThreshold != 0 {
+		t.Fatalf("packet threshold after 10 s of quiet = %d, want back at the default", r.h.pktThreshold)
+	}
+	if r.h.lossDelayMin > 5*time.Millisecond {
+		t.Fatalf("loss delay after 10 s of quiet = %v, want gone", r.h.lossDelayMin)
+	}
+}
+
+// A burst of jitter must not slow the detection of real losses for good: with the raised tolerance a
+// lost packet is only noticed after hundreds of milliseconds; after 10 s of clean line it is noticed as
+// at the start, within 1.5 round trips.
+func TestRealLossIsDetectedPromptlyAfterTheToleranceDecayed(t *testing.T) {
+	const rtt = 30 * time.Millisecond
+	// time threshold: the loss timer of a packet sent at s runs to s+lossDelay
+	lossTimer := func(r *reorderRig, d time.Duration) time.Duration {
+		b := r.h.appDataPackets.largestSent + 1
+		r.send(b, d)
+		r.send(b+1, d+time.Millisecond)
+		r.send(b+2, d+2*time.Millisecond)
+		// only the last one comes back: 1000 and 1001 are the suspects, by one packet (below the
+		// packet threshold) so that only the loss timer can find them
+		r.ack(d+rtt, wire.AckRange{Smallest: b + 2, Largest: b + 2})
+		pnSpace := r.h.appDataPackets
+		if pnSpace.lossTime.IsZero() {
+			t.Fatal("no loss timer after a gap")
+		}
+		return pnSpace.lossTime.Sub(r.at(d))
+	}
+
+	burst := newReorderRig(t)
+	burst.overtake(400, 200, 5*time.Second)
+	if got := lossTimer(burst, 6*time.Second); got <= 3*rtt {
+		t.Fatalf("setup: with the raised tolerance the loss timer is %v, want far above 1.5 RTT", got)
+	}
+
+	quiet := newReorderRig(t)
+	quiet.overtake(400, 200, 5*time.Second)
+	if got := lossTimer(quiet, 16*time.Second); got > rtt*3/2 {
+		t.Fatalf("10 s after the burst the loss timer is %v, want at most 1.5 RTT = %v", got, rtt*3/2)
+	}
+	// and the packet threshold is back at the default: a packet overtaken by 3 is lost at once
+	d := 17 * time.Second
+	base := quiet.h.appDataPackets.largestSent + 1
+	for i := protocol.PacketNumber(0); i < 4; i++ {
+		quiet.send(base+i, d+time.Duration(i)*time.Millisecond)
+	}
+	before := quiet.fh.lost
+	quiet.ack(d+rtt, wire.AckRange{Smallest: base + 3, Largest: base + 3})
+	if quiet.fh.lost == before {
+		t.Fatal("after the decay a packet overtaken by 3 is not declared lost at once")
+	}
+}
