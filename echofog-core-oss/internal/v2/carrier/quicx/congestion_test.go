@@ -30,6 +30,8 @@ type link struct {
 	// "delay D J" without "reorder" does the same); 0 keeps the line in order.
 	jitter time.Duration
 
+	dropped atomic.Int64 // packets the line itself dropped (queue full or random loss)
+
 	mu   sync.Mutex
 	free time.Time
 	rnd  *mrand.Rand
@@ -49,6 +51,7 @@ func (l *link) admit(n int) (time.Time, bool) {
 		l.free = now
 	}
 	if l.free.Sub(now) > l.limit || l.rnd.Float64() < l.loss {
+		l.dropped.Add(1)
 		return time.Time{}, false
 	}
 	l.free = l.free.Add(time.Duration(float64(n) / l.rate * float64(time.Second)))
