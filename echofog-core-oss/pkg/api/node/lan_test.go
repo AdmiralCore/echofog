@@ -1,6 +1,7 @@
 package node
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,4 +109,19 @@ func TestLANDiscoveryTorRunningWithTheVPNAttached(t *testing.T) {
 	api.AttachV2(&egressApp{st: app.NetStatus{Running: true, Proxy: "127.0.0.1:9050", Tor: true}})
 	api.AttachV2VPN(&fakeVPN{})
 	assert.True(t, api.lanSettings().Anonymous)
+}
+
+// "No way out" for the banner is the count of live sessions to devices that are not seen on this network:
+// a session with a friend nearby is not the internet (auto-lan.md, AUTO-1-UI acceptance N2).
+func TestLANDiscoveryOutsideSessions(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{st: app.NetStatus{Running: true, Sessions: 1, Peers: []app.PeerStatus{{Device: "aabbccdd", Path: "direct"}}}})
+	api.lanSink(lan.PublicEvent{Name: "lan.nearby", Device: "aabbccdd" + strings.Repeat("00", 28), On: true})
+	st, err := api.GetLANDiscovery()
+	require.NoError(t, err)
+	assert.Equal(t, 0, st.Outside, "the only session is with a device nearby")
+
+	api.AttachV2(&egressApp{st: app.NetStatus{Running: true, Sessions: 2, Peers: []app.PeerStatus{{Device: "aabbccdd"}, {Device: "11223344"}}}})
+	st, _ = api.GetLANDiscovery()
+	assert.Equal(t, 1, st.Outside, "a session with a device that is not nearby is a way out")
 }

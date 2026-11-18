@@ -29,6 +29,8 @@ type LANStatus struct {
 	Locked string `json:"locked,omitempty"`
 	// Nearby lists the contacts (hex node IDs) whose device answered on this network now.
 	Nearby []string `json:"nearby"`
+	// Outside counts the live sessions to devices that are not on this network: 0 means no way out.
+	Outside int `json:"outside"`
 }
 
 const lanTopic = "lan:nearby"
