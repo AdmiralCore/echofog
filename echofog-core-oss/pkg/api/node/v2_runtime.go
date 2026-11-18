@@ -83,6 +83,9 @@ type v2Settings struct {
 	// trusts and the https mirrors of the release page. Empty keys fall back to the build's;
 	// empty mirrors leave the mirror source off. Neither is ever compiled into the source tree.
 	Release *releaseSetting `json:"release,omitempty"`
+	// NetClass is the user's network class (SURV-8b): "" automatic (the platform report, else wired),
+	// "wired" or "mobile". It outranks the platform report.
+	NetClass string `json:"net_class,omitempty"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -90,6 +93,9 @@ type v2Settings struct {
 type releaseSetting struct {
 	Keys    []string `json:"keys,omitempty"`
 	Mirrors []string `json:"mirrors,omitempty"`
+	// RulesKey is the curator's public key (hex, 32 bytes) that signed route rules must verify under
+	// (SURV-8b). It is separate from Keys; empty means the build's key, and none means no rules are taken.
+	RulesKey string `json:"rules_key,omitempty"`
 }
 
 // bootstrapSetting is node.json "bootstrap": a file path (the T5.5 list), the user's own entries
@@ -598,6 +604,14 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("v2 settings: release: %w", err)
 	}
+	rulesKey, err := routeRulesKey(relSet, akeyBytes(relKeys)...)
+	if err != nil {
+		return nil, fmt.Errorf("v2 settings: release: %w", err)
+	}
+	userNet, err := netClassOf(set.NetClass)
+	if err != nil {
+		return nil, fmt.Errorf("v2 settings: %w", err)
+	}
 	key, chain, err := n.node.V2Master()
 	if err != nil {
 		return nil, err
@@ -740,6 +754,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		// the release page come from the profile settings, else the build's keys (SURV-4)
 		ReleaseKeys:      relKeys,
 		ReleaseSites:     relSites,
+		RouteRulesKey:    rulesKey, // signed route rules of the manifest; none: not taken (SURV-8b)
+		NetClass:         userNet,
 		HTTP:             httpClient,
 		ReleaseBootstrap: s.applyBootstrapList,
 		ChatEvents: chat.Events{
