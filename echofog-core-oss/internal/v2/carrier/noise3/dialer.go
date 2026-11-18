@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	"net"
 	"net/netip"
 	"strconv"
@@ -116,6 +117,7 @@ func (d *Dialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier
 		if err != nil {
 			return nil, nil, err
 		}
+		sockbuf.Tune(c)
 		return udpPacketConn(c), c.RemoteAddr(), nil
 	}
 

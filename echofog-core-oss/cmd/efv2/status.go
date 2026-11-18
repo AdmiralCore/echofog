@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -26,6 +27,8 @@ type statusDoc struct {
 	// BirthdayTried and BirthdayOK count birthday punch attempts and the ones that found a path.
 	BirthdayTried int64 `json:"birthday_tried"`
 	BirthdayOK    int64 `json:"birthday_ok"`
+	// SocketBuffers: UDP sockets sized, how many stayed under the 4 MiB floor, and the smallest sizes.
+	SocketBuffers sockbuf.Stats `json:"socket_buffers"`
 }
 
 type sessionDoc struct {
@@ -47,6 +50,8 @@ type sessionDoc struct {
 	DatagramsUnknown uint64    `json:"datagrams_unknown"`
 	DatagramsBad     uint64    `json:"datagrams_bad"`
 	DatagramsDropped uint64    `json:"datagrams_dropped"`
+	// DatagramsDroppedBytes: the part of DatagramsDropped cut by the byte ceiling of the receive queue.
+	DatagramsDroppedBytes uint64 `json:"datagrams_dropped_bytes"`
 	// DatagramsTooLarge: refused at the send, the carrier cannot carry them. CarrierDatagramsLost:
 	// lost inside the carriers (full queue, transport refusal), paths that are gone included.
 	DatagramsTooLarge    uint64 `json:"datagrams_too_large"`
@@ -72,6 +77,7 @@ func (a *app) statusDoc() statusDoc {
 		Abuse:         make([]abuseDoc, 0, len(st.Abuse)),
 		BirthdayTried: st.Birthday.Tried,
 		BirthdayOK:    st.Birthday.OK,
+		SocketBuffers: st.SocketBuffers,
 	}
 	for _, s := range st.Sessions {
 		remote := ""
@@ -79,27 +85,28 @@ func (a *app) statusDoc() statusDoc {
 			remote = s.Remote.String()
 		}
 		doc.Sessions = append(doc.Sessions, sessionDoc{
-			NodeID:               hex.EncodeToString(s.Node[:]),
-			DeviceID:             hex.EncodeToString(s.Device[:]),
-			SID:                  hex.EncodeToString(s.SID[:]),
-			Suite:                s.Suite,
-			Path:                 pathName(s.Path),
-			Remote:               remote,
-			LocalDeviceID:        hex.EncodeToString(s.LocalDevice[:]),
-			Paths:                s.Paths,
-			ActivePath:           s.ActivePath,
-			Standby:              s.Standby,
-			StreamsLocal:         s.StreamsLocal,
-			StreamsPeer:          s.StreamsPeer,
-			LastActivity:         s.LastActivity,
-			GoingAway:            s.GoingAway,
-			GreaseSent:           s.Stats.GreaseSent,
-			DatagramsUnknown:     s.Stats.DatagramsUnknown,
-			DatagramsBad:         s.Stats.DatagramsBad,
-			DatagramsDropped:     s.Stats.DatagramsDropped,
-			DatagramsTooLarge:    s.Stats.DatagramsTooLarge,
-			CarrierDatagramsLost: s.Stats.CarrierDatagramsLost,
-			Abuse:                s.Abuse,
+			NodeID:                hex.EncodeToString(s.Node[:]),
+			DeviceID:              hex.EncodeToString(s.Device[:]),
+			SID:                   hex.EncodeToString(s.SID[:]),
+			Suite:                 s.Suite,
+			Path:                  pathName(s.Path),
+			Remote:                remote,
+			LocalDeviceID:         hex.EncodeToString(s.LocalDevice[:]),
+			Paths:                 s.Paths,
+			ActivePath:            s.ActivePath,
+			Standby:               s.Standby,
+			StreamsLocal:          s.StreamsLocal,
+			StreamsPeer:           s.StreamsPeer,
+			LastActivity:          s.LastActivity,
+			GoingAway:             s.GoingAway,
+			GreaseSent:            s.Stats.GreaseSent,
+			DatagramsUnknown:      s.Stats.DatagramsUnknown,
+			DatagramsBad:          s.Stats.DatagramsBad,
+			DatagramsDropped:      s.Stats.DatagramsDropped,
+			DatagramsDroppedBytes: s.Stats.DatagramsDroppedBytes,
+			DatagramsTooLarge:     s.Stats.DatagramsTooLarge,
+			CarrierDatagramsLost:  s.Stats.CarrierDatagramsLost,
+			Abuse:                 s.Abuse,
 		})
 	}
 	for _, c := range st.Abuse {

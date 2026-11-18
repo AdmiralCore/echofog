@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"fmt"
+	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	mrand "math/rand/v2"
 	"net"
 	"net/netip"
@@ -249,6 +250,7 @@ func Listen(addr string, cfg ListenerConfig) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("noise3: listen %q: %w", addr, err)
 	}
+	sockbuf.Tune(conn)
 	cfg.Conn = conn
 	l, err := NewListener(cfg)
 	if err != nil {

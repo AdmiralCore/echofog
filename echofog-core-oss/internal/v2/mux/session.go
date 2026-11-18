@@ -267,10 +267,12 @@ type Session struct {
 	stats    SessionStats
 	goneLost uint64 // carrier datagram losses of paths that are gone (under mu)
 
-	accept  chan *Stream
-	dgrams  chan Datagram
-	done    chan struct{}
-	onClose []func()
+	accept chan *Stream
+	dgrams chan Datagram
+	// dgramBytes is the payload bytes in dgrams: the queue is bounded by count and by bytes.
+	dgramBytes atomic.Int64
+	done       chan struct{}
+	onClose    []func()
 }
 
 // NewSession starts a session after a handshake that ran on stream 0 of the guarded carrier.
@@ -285,6 +287,9 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	}
 	if cfg.DatagramQueue == 0 {
 		cfg.DatagramQueue = DefaultDatagramQueue
+	}
+	if cfg.DatagramQueueBytes == 0 {
+		cfg.DatagramQueueBytes = DefaultDatagramQueueBytes
 	}
 	if cfg.IdlePadQuietAfter == 0 {
 		cfg.IdlePadQuietAfter = defaultIdlePadQuietAfter
@@ -1141,6 +1146,7 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 func (s *Session) ReceiveDatagram(ctx context.Context) (Datagram, error) {
 	select {
 	case d := <-s.dgrams:
+		s.dgramBytes.Add(-int64(len(d.Payload)))
 		return d, nil
 	case <-s.done:
 		return Datagram{}, s.Err()
@@ -1203,9 +1209,16 @@ func (s *Session) datagramLoop(p *path) {
 			s.count(func(st *SessionStats) { st.DatagramsUnknown++ })
 			continue
 		}
+		n := int64(len(payload))
+		if s.dgramBytes.Add(n) > int64(s.cfg.DatagramQueueBytes) {
+			s.dgramBytes.Add(-n)
+			s.count(func(st *SessionStats) { st.DatagramsDropped++; st.DatagramsDroppedBytes++ })
+			continue
+		}
 		select {
 		case s.dgrams <- Datagram{Type: typ, Payload: payload, Path: p.id, Kind: p.kind}:
 		default:
+			s.dgramBytes.Add(-n)
 			s.count(func(st *SessionStats) { st.DatagramsDropped++ })
 		}
 	}
