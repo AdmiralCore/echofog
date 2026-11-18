@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
@@ -29,6 +30,7 @@ func (r *Runtime) Session(ctx context.Context, peer DeviceID, opt DialOpt) (Peer
 // Open returns a stream of the selected version of a service (service.Open). It dials the peer
 // when needed and starts serving the session in both directions.
 func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialOpt) (Peer, *mux.Stream, error) {
+	redialed := false
 	for try := 0; ; try++ {
 		est, p, err := r.established(ctx, peer, opt)
 		if err != nil {
@@ -43,6 +45,13 @@ func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialO
 		// is draining (T3.2 risk 1). One retry redials through Table.Get, which drops an
 		// unusable session.
 		if try == 0 && (errors.Is(err, mux.ErrGoingAway) || errors.Is(err, mux.ErrSessionClosed) || errors.Is(err, mux.ErrPathFailed)) {
+			continue
+		}
+		// A session that lost every path stays in the table for the grace period (NoPathGrace) while a repair may
+		// attach a new one. A caller that needs a stream now redials once instead of being told "no live path"
+		// (docs/protocol/v2/session-redial.md).
+		if !redialed && errors.Is(err, mux.ErrNoPath) && r.dropDeadSession(est, peer) {
+			redialed = true
 			continue
 		}
 		return Peer{}, nil, fmt.Errorf("node: open service %d: %w", svc, err)
@@ -353,4 +362,58 @@ func (r *Runtime) bindInitiatorKey(est *session.Established, card *objects.Card)
 		return
 	}
 	_ = r.bindings.Bind(card.HsKey.Key(), card.DeviceID)
+}
+
+// redialGap is the least time between two redials of one peer by Open (Config.RedialGap overrides it).
+const redialGap = 5 * time.Second
+
+// maxRedialPeers bounds the table of last redials.
+const maxRedialPeers = 256
+
+// redialAllowed says whether Open may redial the peer now, and notes the redial when it may. The table holds a peer ID and
+// a time only, at most maxRedialPeers (the oldest is dropped).
+func (r *Runtime) redialAllowed(peer DeviceID) bool {
+	gap := r.cfg.RedialGap
+	if gap <= 0 {
+		gap = redialGap
+	}
+	now := r.carrierClock.Now()
+	r.redialMu.Lock()
+	defer r.redialMu.Unlock()
+	if last, ok := r.redialAt[peer]; ok && now.Sub(last) < gap {
+		return false
+	}
+	if r.redialAt == nil {
+		r.redialAt = map[DeviceID]time.Time{}
+	}
+	if _, ok := r.redialAt[peer]; !ok && len(r.redialAt) >= maxRedialPeers {
+		var oldest DeviceID
+		var oldestAt time.Time
+		first := true
+		for k, v := range r.redialAt {
+			if first || v.Before(oldestAt) {
+				oldest, oldestAt, first = k, v, false
+			}
+		}
+		delete(r.redialAt, oldest)
+	}
+	r.redialAt[peer] = now
+	return true
+}
+
+// dropDeadSession is the decision of Open after ErrNoPath: when the session really has no live path and the peer's redial gap
+// allows it, the session leaves the table (only if the table still holds that very session) and ends with a GOAWAY. It
+// reports whether Open should go round again.
+func (r *Runtime) dropDeadSession(est *session.Established, peer DeviceID) bool {
+	if est == nil || est.Session == nil || r.table == nil {
+		return false
+	}
+	if _, _, live := est.Session.Paths(); live {
+		return false // a path came back (a repair): the error was a moment's, not the session's
+	}
+	if !r.redialAllowed(peer) {
+		return false
+	}
+	r.table.Discard(est, "no live path")
+	return true
 }
