@@ -7,7 +7,6 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -244,38 +243,44 @@ type stageSnap struct {
 	signed      map[string]bool // accounts that announced a signing key
 	hostCand    map[string]bool // accounts that were hosts when the snapshot was made (the judge confirms them against the live rights)
 	hostInCall  bool
-	devAcct     sync.Map     // device (base64url) -> account (hex, "" unknown): resolved once, so a flood costs a lookup
-	devCount    atomic.Int32 // bounds devAcct
-	peers       sync.Map     // account (hex) -> types.PeerID in the log
+	devAcct     map[[32]byte]string     // every device of every member of the group -> account (hex), built once: an unknown device is a stranger, found without a scan
+	peers       map[string]types.PeerID // account (hex) -> peer ID in the log
 }
 
-// maxStageDevices bounds the devices whose account a snapshot remembers (a call has a few hundred members at most).
-const maxStageDevices = 1024
-
-// account is the account behind a device, remembered for the life of the snapshot.
+// snapAccount is the account behind a device, by the snapshot's maps (the device resolver of the call layer is asked after them). A
+// device that is in neither is not a member: no scan of the group is made for it, whatever a forged Broadcaster names.
 func (a *App) snapAccount(sn *stageSnap, device [32]byte) (string, bool) {
-	k := b64Peer(device)
-	if v, ok := sn.devAcct.Load(k); ok {
-		acct := v.(string)
-		return acct, acct != ""
+	if acct, ok := sn.devAcct[device]; ok {
+		return acct, true
 	}
-	acct, ok := a.accountOf(convlog.Group(sn.group), device)
-	if sn.devCount.Add(1) <= maxStageDevices {
-		sn.devAcct.Store(k, acct)
+	if h := a.stdev.Load(); h != nil && h.f != nil {
+		if n, ok := h.f(device); ok {
+			return hex.EncodeToString(n[:]), true
+		}
 	}
-	return acct, ok
+	return "", false
 }
 
-// snapPeer is the account's peer ID in the group's log, remembered for the life of the snapshot.
+// snapPeer is the account's peer ID in the group's log.
 func (a *App) snapPeer(sn *stageSnap, acct string) (types.PeerID, bool) {
-	if v, ok := sn.peers.Load(acct); ok {
-		return v.(types.PeerID), true
-	}
-	p, ok := a.stagePeerOf(convlog.Group(sn.group), acct)
-	if ok {
-		sn.peers.Store(acct, p)
-	}
+	p, ok := sn.peers[acct]
 	return p, ok
+}
+
+// stageMembers maps every device of every member of a group to its account, once.
+func (a *App) stageMembers(c convlog.Conv, sn *stageSnap) {
+	sn.devAcct, sn.peers = map[[32]byte]string{}, map[string]types.PeerID{}
+	if a.cfg.Groups == nil {
+		return
+	}
+	stageScans.Add(1)
+	for _, pub := range a.cfg.Groups.Members(c) {
+		n := convsync.NodeOf(pub)
+		h := hex.EncodeToString(n[:])
+		sn.devAcct[n] = h
+		sn.devAcct[[32]byte(types.PeerPubKeyToID(types.PeerPublicKey(pub)))] = h
+		sn.peers[h] = types.PeerPubKeyToID(types.PeerPublicKey(pub))
+	}
 }
 
 // stageRefresh rebuilds the snapshot of the judge. Call with gc.mu held.
@@ -292,6 +297,7 @@ func (a *App) stageRefresh(g *gcall, key string) {
 	if sc.confirmed && sn.inCall[g.From] {
 		sn.starter = g.From
 	}
+	a.stageMembers(convlog.Group(group), sn)
 	hosts := a.hostAccounts(g, key)
 	sn.hostCand = make(map[string]bool, len(hosts))
 	for _, h := range hosts {
