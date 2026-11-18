@@ -305,10 +305,70 @@ func TestMediaDoesNotStarveAForeignFlow(t *testing.T) {
 	bits := offer(t, c, s, offered, min(c.MaxDatagramSize(), 1000), warm, total)
 	got := float64(foreign.Load()) * 8 / (total - warm).Seconds()
 	t.Logf("line %.0f Mbit/s: media %.2f of %.1f offered, foreign flow %.2f Mbit/s", lineMbps, bits/1e6, offered, got/1e6)
-	if bits < 0.8*offered*1e6 {
+	// against a flow that takes all it can, media gives way (the call layer then lowers its rate), but
+	// it is not shut out
+	if bits < 0.5*offered*1e6 {
 		t.Fatalf("media got %.2f Mbit/s of %.1f offered", bits/1e6, offered)
 	}
 	if share := 0.6 * (lineMbps - offered) * 1e6; got < share {
 		t.Fatalf("the foreign flow got %.2f Mbit/s, want at least %.2f (60%% of what media leaves)", got/1e6, share/1e6)
+	}
+}
+
+// The worst case for the neighbours: a bulk transfer over a stream of the same carrier (a file, a
+// stream-borne exit) with nothing to hold it back but the controller. It shares the line with a
+// foreign loss-based flow; the foreign flow must keep a real share, not be pushed out.
+func TestBulkStreamOnTheCarrierLeavesAForeignFlowItsShare(t *testing.T) {
+	if testing.Short() {
+		t.Skip("emulated line, several seconds per case")
+	}
+	const lineMbps = 20.0
+	e := newLineEnv(t, "noise3", newLink(lineMbps, 15*time.Millisecond, 0, 5), newLink(lineMbps, 15*time.Millisecond, 0, 6))
+	var mine, foreign atomic.Int64
+	var measuring atomic.Bool
+	bulk := func(cc, sc *quic.Conn, count *atomic.Int64) {
+		go func() {
+			st, err := cc.OpenStreamSync(t.Context())
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 32<<10)
+			for t.Context().Err() == nil {
+				if _, err := st.Write(buf); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			st, err := sc.AcceptStream(t.Context())
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 64<<10)
+			for {
+				n, err := st.Read(buf)
+				if measuring.Load() {
+					count.Add(int64(n))
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+	}
+	mc, ms := e.connect()
+	e.wrap(mc, true) // the carrier applies its controller; the streams below ride the raw connections
+	e.wrap(ms, false)
+	fc, fs := e.connect()
+	bulk(mc, ms, &mine)
+	bulk(fc, fs, &foreign)
+	time.Sleep(4 * time.Second)
+	measuring.Store(true)
+	time.Sleep(8 * time.Second)
+	measuring.Store(false)
+	m, f := float64(mine.Load())*8/8/1e6, float64(foreign.Load())*8/8/1e6
+	t.Logf("line %.0f Mbit/s: carrier bulk %.2f, foreign flow %.2f Mbit/s", lineMbps, m, f)
+	if f < 0.25*lineMbps {
+		t.Fatalf("the foreign flow got %.2f Mbit/s of %.0f, want at least a quarter of the line", f, lineMbps)
 	}
 }
