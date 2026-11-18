@@ -2,6 +2,7 @@ package call
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,21 @@ func TestDoorManifestFromAMemberWhoIsNotTheCoordinatorIsNotFlooded(t *testing.T)
 	require.False(t, relayed, "and it is not relayed on")
 }
 
+// otherDoorID is a valid door id that differs from id in its last digit (N6e). Replacing the last digit by a fixed one made "another"
+// call equal to the real one one time in sixteen.
+func otherDoorID(id string) string {
+	return id[:len(id)-1] + "0"
+}
+
+func TestOtherDoorIDDiffersForEveryLastDigit(t *testing.T) {
+	for _, c := range "0123456789abcdef" {
+		id := door.IDPrefix + strings.Repeat("a", 63) + string(c)
+		other := otherDoorID(id)
+		require.NotEqual(t, id, other, "last digit %c", c)
+		require.True(t, door.ValidID(other), "the other id is a valid door id")
+	}
+}
+
 func TestDoorManifestOfAnotherCallIsNotTaken(t *testing.T) { // N6e
 	h := newDoorHarness(t)
 	_, nodes := doorRoom(t, h, 2)
@@ -116,7 +132,7 @@ func TestDoorManifestOfAnotherCallIsNotTaken(t *testing.T) { // N6e
 	h.seat(t, starter, a)
 	require.Eventually(t, func() bool { s, _ := heldSeq(a); return s >= 1 }, testutil.Slow(8*time.Second), 50*time.Millisecond)
 	before, _ := heldSeq(a)
-	payload := manifestPayload(t, starter.cm.signer, "d1."+h.callID[3:len(h.callID)-1]+"0", before+5) // the coordinator's own key, another call
+	payload := manifestPayload(t, starter.cm.signer, otherDoorID(h.callID), before+5) // the coordinator's own key, another call
 	a.cm.mu.Lock()
 	a.cm.doorTakeManifestLocked(a.cm.activeRoom, &signaling.CallSignalEnvelope{Sender: starter.id, Payload: payload})
 	a.cm.mu.Unlock()
