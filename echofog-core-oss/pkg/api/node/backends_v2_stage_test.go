@@ -51,6 +51,13 @@ func TestStageEventsReachTheScreen(t *testing.T) {
 	if !h.Up || h.From != "abc" {
 		t.Fatalf("%+v", h)
 	}
+	y := stageGroupEvent(app.GroupEvent{Kind: "callyou", Group: "g", Room: "r", CallID: "c", Phase: "given"})
+	if y.Kind != "callyou" || y.Phase != "given" || y.GroupID != "g" {
+		t.Fatalf("%+v", y)
+	}
+	if !stageEventKind("callyou") {
+		t.Fatal("the member whose state changed is told")
+	}
 	if !stageEventKind("callstage") || !stageEventKind("callhand") || stageEventKind("callx") {
 		t.Fatal("the kinds the screen is told of")
 	}
