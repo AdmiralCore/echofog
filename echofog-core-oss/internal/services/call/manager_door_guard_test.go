@@ -112,7 +112,11 @@ func TestDoorManifestFromAMemberWhoIsNotTheCoordinatorIsNotFlooded(t *testing.T)
 // otherDoorID is a valid door id that differs from id in its last digit (N6e). Replacing the last digit by a fixed one made "another"
 // call equal to the real one one time in sixteen.
 func otherDoorID(id string) string {
-	return id[:len(id)-1] + "0"
+	last := byte('0')
+	if id[len(id)-1] == last {
+		last = '1'
+	}
+	return id[:len(id)-1] + string(last)
 }
 
 func TestOtherDoorIDDiffersForEveryLastDigit(t *testing.T) {
