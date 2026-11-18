@@ -560,3 +560,21 @@ func lastActivity(est *Established) time.Time {
 	}
 	return t
 }
+
+// Discard removes est from the table when it is the table's session for its key, and ends it with a GOAWAY in the background (as an
+// evicted one). A session the table no longer holds is left alone. It reports whether est was removed.
+func (t *Table) Discard(est *Established, reason string) bool {
+	if est == nil || est.Session == nil || est.Peer == nil || est.Local.Device == nil {
+		return false
+	}
+	key := Key{Local: est.Local.Device.ID(), Peer: est.Peer.DeviceID}
+	t.mu.Lock()
+	if t.sessions[key] != est {
+		t.mu.Unlock()
+		return false
+	}
+	delete(t.sessions, key)
+	t.mu.Unlock()
+	go func() { _ = est.GoAway(context.Background(), frame.CodeGoingAway, reason, t.cfg.RetryAfter) }()
+	return true
+}

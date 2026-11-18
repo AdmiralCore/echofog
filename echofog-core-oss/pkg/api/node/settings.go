@@ -83,6 +83,8 @@ type persistedSettings struct {
 	// empty) or config.ProtocolV2. It is kept out of SettingsDTO so a frontend that does not know
 	// the field cannot wipe it by saving the ordinary settings.
 	Protocol int `json:"protocol,omitempty"`
+	// LANDiscovery is the switch of nearby contacts: "auto" (empty), "on" or "off" (auto-lan.md section 8).
+	LANDiscovery string `json:"lanDiscovery,omitempty"`
 	// HideAchievements is "do not show my achievements": the personal achievements are not counted
 	// and are not returned (docs/protocol/v2/achievements.md §5). Local only.
 	HideAchievements bool `json:"hideAchievements,omitempty"`

@@ -130,6 +130,10 @@ export function ForgetUnlock():Promise<void>;
 
 export function GetAccessStatus():Promise<node.AccessStatus>;
 
+export function GetLANDiscovery():Promise<node.LANStatus>;
+
+export function SetLANDiscovery(arg1:string):Promise<void>;
+
 export function GetAnonymity():Promise<node.AnonymityStatus>;
 
 export function GetAutostart():Promise<main.AutostartDTO>;
@@ -453,6 +457,16 @@ export function SharingReject(arg1:string):Promise<void>;
 export function SharingRevoke(arg1:string):Promise<void>;
 
 export function ShowTransferFile(arg1:string):Promise<void>;
+
+export function StageGive(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function StageHand(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageInfo(arg1:string,arg2:string):Promise<any>;
+
+export function StageSetMode(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageTake(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
 export function StartGroupCall(arg1:string):Promise<node.GroupCall>;
 

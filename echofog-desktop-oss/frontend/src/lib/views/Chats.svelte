@@ -17,6 +17,8 @@
   import { saved, loadSaved, SAVED_ID } from '../stores/saved.js';
   import { loadTransfers } from '../stores/files.js';
   import QRScan from './QRScan.svelte';
+  import { lan, isNearby } from '../stores/lan.js';
+  import { decodeQrFile } from '../qrfile.js';
   import Avatar from '../components/ui/Avatar.svelte';
   import Icon from '../components/ui/Icon.svelte';
   import Popover from '../components/ui/Popover.svelte';
@@ -228,6 +230,20 @@
     if (!parseContactInput(contactInput)) error = $t('chats.err.notEchoFog');
   }
 
+  // a code from a picture (a screenshot or a photo): no camera needed
+  async function fromFile(e) {
+    const f = e.currentTarget.files && e.currentTarget.files[0];
+    e.currentTarget.value = '';
+    if (!f) return;
+    error = '';
+    try {
+      contactInput = await decodeQrFile(f);
+      if (!parseContactInput(contactInput)) error = $t('chats.err.notEchoFog');
+    } catch (_) {
+      error = $t('lan.qr.notFound');
+    }
+  }
+
   async function copyText(what, text) {
     if (await copy(text)) {
       copied = what;
@@ -279,6 +295,8 @@
                   <button class="primary grow" type="submit" disabled={busy || !contactInput.trim()}>{$t('chats.addContact')}</button>
                   <button type="button" class="with-icon" on:click={() => (scanning = true)}><Icon name="qr" size={15} /> {$t('chats.scan')}</button>
                 </div>
+                <label class="with-icon qr-file"><Icon name="upload" size={15} /> {$t('lan.qr.file')}<input type="file" accept="image/*" on:change={fromFile} hidden /></label>
+                <p class="small faint">{$t('lan.qr.fileHint')} {$t('lan.qr.pasteHint')}</p>
               </form>
             {/if}
           {:else if panel === 'group'}
@@ -349,6 +367,7 @@
             <div class="row">
               <span class="grow name">{c.name}</span>
               {#if c.request}<span class="tag req" title={$t('chats.requestTitle')}>{$t('chats.requestTag')}</span>{/if}
+              {#if c.kind === 'direct' && isNearby($lan, c.peerId)}<span class="tag near" title={$t('lan.nearbyTitle')}><Icon name="signal" size={11} /> {$t('lan.nearby')}</span>{/if}
               {#if c.blocked}<span class="tag blk" title={$t('chats.blockedTitle')}><Icon name="lock" size={11} /></span>{/if}
               {#if $activeGroupCalls[c.id]}<span class="oncall" title={$t('chats.callActive')}><Icon name="phone" size={13} /></span>{/if}
               {#if c.ts}<span class="time">{when(c.ts, $lang)}</span>{/if}
@@ -501,6 +520,8 @@
   .ph-ic { width: 56px; height: 56px; border-radius: var(--r-xl); display: grid; place-items: center; background: var(--surface-2); color: var(--muted); margin-bottom: 8px; }
   .tag { flex: none; font-size: var(--fs-2xs); font-weight: var(--fw-bold); padding: 1px 6px; border-radius: var(--r-sm); display: inline-flex; align-items: center; }
   .tag.req { background: var(--accent-soft); color: var(--accent-fg); }
+  .tag.near { background: var(--ok-soft, var(--accent-soft)); color: var(--ok-fg, var(--accent-fg)); gap: 3px; }
+  .qr-file { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--accent-fg); }
   .tag.blk { background: var(--danger-soft); color: var(--danger-fg); }
   .tag.wait { background: var(--warn-soft); color: var(--warn-fg); }
   .tag.reqs { background: var(--accent-soft); color: var(--accent-fg); gap: 3px; }

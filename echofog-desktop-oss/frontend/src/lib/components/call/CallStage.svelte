@@ -14,6 +14,9 @@
     import ThrowFx from './ThrowFx.svelte';
     import RoomDoor from './RoomDoor.svelte';
     import DiceTray from './DiceTray.svelte';
+    import StagePanel from './StagePanel.svelte';
+    import { stageView } from '../../stores/stage.store.js';
+    import { splitRoom, stageSwitchItem } from '../../stage.js';
     import BoothDialog from './BoothDialog.svelte';
     import { boothMenuItems } from '../../booth.js';
     import Icon from '../ui/Icon.svelte';
@@ -73,7 +76,9 @@
     const PIC_MIN = 1000; // the picture is not made narrower than this by the people beside it
 
     $: s = $callState;
-    $: members = orderMembers(s.members.length ? s.members : s.self ? [s.self] : [], s.self);
+    $: everyone = orderMembers(s.members.length ? s.members : s.self ? [s.self] : [], s.self);
+    // in a stage only the speakers have tiles; the listeners are in the stage panel (STAGE-UI-1)
+    $: members = splitRoom(everyone, $stageView).speakers;
     // Camera streams render inside their owner's tile; screens get their own tiles.
     $: cameraOf = cameraMap(s, $videoStreams);
     $: screens = s.activeStreams.filter((st) => st.mediaType !== 'camera');
@@ -156,6 +161,7 @@
             { id: 'sw:danmaku', icon: 'message', label: $roomSwitches.danmaku === false ? $t('call.ov.roomCommentsOn') : $t('call.ov.roomCommentsOff') },
             { id: 'sw:clip', icon: 'scissors', label: $roomSwitches.clip === false ? $t('rewind.roomOn') : $t('rewind.roomOff') },
             { id: 'sw:whisper', icon: 'volume', label: $roomSwitches.whisper === false ? $t('call.ov.roomWhisperOn') : $t('call.ov.roomWhisperOff') },
+            stageSwitchItem($roomSwitches, $t),
             { id: 'sw:dice', icon: 'smile', label: $roomSwitches.dice === false ? $t('dice.menu.on') : $t('dice.menu.off') },
             ...($roomSwitches.dice === false ? [] : [
                 { separator: true },
@@ -229,7 +235,7 @@
             <span class="head-ic shrink-0 {s.inCall ? '' : 'animate-pulse'}" class:wait={!s.inCall}><Icon name={isRoom ? 'volume' : 'phone'} size={17} /></span>
             <span class="font-bold truncate text-fg" style="font-size:var(--fs-lg)">{title || $t('call.call')}</span>
             <span class="shrink-0 tabular-nums" style="font-size:var(--fs-sm);color:var(--muted)">
-                {#if s.inCall}{formatDuration($callDuration)} · {$t('call.people', { n: members.length })}{:else}{$t(waitingKey(s))}{/if}
+                {#if s.inCall}{formatDuration($callDuration)} · {$t('call.people', { n: everyone.length })}{:else}{$t(waitingKey(s))}{/if}
             </span>
             <span class="e2e shrink-0" title={$t('call.e2eTitle')}>
                 <Icon name="lock" size={13} />{#if wide}<span>{$t('call.e2e')}</span>{/if}
@@ -253,6 +259,8 @@
             <IconButton size="sm" icon="chevronUp" label={$t('call.minimize')} on:click={() => stageExpanded.set(false)} />
         </div>
     </header>
+
+    <StagePanel members={everyone} />
 
     <div class="flex-1 min-h-0 p-4">
         {#if main}

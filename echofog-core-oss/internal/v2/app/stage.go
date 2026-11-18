@@ -157,6 +157,17 @@ func (a *App) accountOf(c convlog.Conv, device [32]byte) (string, bool) {
 	return "", false
 }
 
+// accountDevices are the call peers (hex) an account can be in a call with: its node ID and the peer ID of its key (see accountOf).
+func (a *App) accountDevices(group, acct string) []string {
+	out := []string{acct}
+	if p, ok := a.stagePeerOf(convlog.Group(group), acct); ok {
+		if h := p.String(); h != acct {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // stagePeerOf is the account's peer ID in the group's log.
 func (a *App) stagePeerOf(c convlog.Conv, nodeHex string) (types.PeerID, bool) {
 	raw, err := hex.DecodeString(nodeHex)
@@ -830,13 +841,15 @@ func (a *App) sendStage(ctx context.Context, group, room, callID string, to [][3
 type StageView struct {
 	Mode     string // "open" or "stage"
 	Epoch    uint32
-	Speakers []string // call peers, base64url
-	Hands    []string // accounts (hex) with a hand up, first raised first (hosts only)
-	Host     bool     // this node is a host
-	Speaker  bool     // this node may speak
-	Waiting  bool     // in stage with no roster yet
-	Without  []string // accounts (hex) that cannot be on the stage: no sv or no signing key (hosts only)
-	Unsigned bool     // the coordinator of the call cannot sign, so the stage is mute: the screen says why (stage.md §6.3, U3a)
+	Speakers []string            // call peers, base64url
+	Hands    []string            // accounts (hex) with a hand up, first raised first (hosts only)
+	Host     bool                // this node is a host
+	Speaker  bool                // this node may speak
+	Waiting  bool                // in stage with no roster yet
+	Without  []string            // accounts (hex) that cannot be on the stage: no sv or no signing key (hosts only)
+	Hosts    []string            // accounts (hex) in the call that are hosts, for every screen: a host is a speaker without being in the roster
+	Devices  map[string][]string // account (hex) -> the call peers (hex) it can be in the call with, for the accounts in Hands and Without
+	Unsigned bool                // the coordinator of the call cannot sign, so the stage is mute: the screen says why (stage.md §6.3, U3a)
 }
 
 // StageInfo is the stage of a call this node knows.
@@ -866,6 +879,11 @@ func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 	}
 	v.Host = a.stageRole(g, room, a.selfNodeHex(), group) != stage.RoleNone
 	v.Speaker = a.selfIsSpeaker(g, key)
+	v.Hosts = a.hostAccounts(g, key)
+	v.Devices = map[string][]string{}
+	for _, h := range v.Hosts {
+		v.Devices[h] = a.accountDevices(group, h)
+	}
 	if v.Host {
 		v.Hands = sc.hands.Order(a.nowT())
 		self := a.selfNodeHex()
@@ -878,6 +896,11 @@ func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 			}
 		}
 		sort.Strings(v.Without)
+		for _, list := range [][]string{v.Hands, v.Without} {
+			for _, acct := range list {
+				v.Devices[acct] = a.accountDevices(group, acct)
+			}
+		}
 	}
 	return v, g.CallID, true
 }

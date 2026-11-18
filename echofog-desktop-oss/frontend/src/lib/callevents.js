@@ -18,10 +18,13 @@ export const EVENT_TYPES = {
   dice: { screen: 'calldice', switch: 'dice' }, // a fair roll: the node does it, the screen draws it (dice.js)
   clip: { screen: 'callclip', switch: 'clip' }, // a clip of a stream was cut (MSG-REWIND-1b); the switch turns clips off
   snap: { screen: 'callsnap', switch: 'snap' }, // a snapshot of the tiles was taken (MSG-BOOTH-1); the switch turns the booth off
+  stage: { screen: 'callstage', switch: 'stage' }, // the mode and the speakers of a stage (stage.md §8); the switch ends the stage and forbids a new one
+  hand: { screen: 'callhand' }, // a hand raised or lowered: to hosts only
+  you: { screen: 'callyou' }, // the word was given or taken, or the stage is awaited: to the one whose state changed
 };
 
 /** The room switches of the registry. */
-export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper', 'clip', 'snap'];
+export const SWITCHES = ['throw', 'scrawl', 'danmaku', 'dice', 'whisper', 'clip', 'snap', 'stage'];
 
 const SCREEN_TYPE = Object.fromEntries(Object.entries(EVENT_TYPES).map(([type, v]) => [v.screen, type]));
 
@@ -103,6 +106,19 @@ export function fromGroupEvent(ev) {
     const tiles = ev.snapTiles;
     if (!Number.isInteger(tiles) || tiles < 1 || tiles > 36) return null;
     return { type, ...base, from: ev.from || '', tiles };
+  }
+  if (type === 'stage') {
+    if (ev.mode !== 'open' && ev.mode !== 'stage') return null;
+    const speakers = Array.isArray(ev.speakers) ? ev.speakers.filter((x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x)).slice(0, 16) : [];
+    return { type, ...base, mode: ev.mode, epoch: Number(ev.epoch) | 0, speakers };
+  }
+  if (type === 'hand') {
+    if (!ev.from) return null;
+    return { type, ...base, from: ev.from, up: ev.up === true };
+  }
+  if (type === 'you') {
+    if (ev.phase !== 'given' && ev.phase !== 'taken' && ev.phase !== 'waiting') return null;
+    return { type, ...base, phase: ev.phase };
   }
   return null;
 }

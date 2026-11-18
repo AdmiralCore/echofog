@@ -204,6 +204,9 @@ type Config struct {
 	// NetClass is the initial kind of the client's network (user setting or the platform report);
 	// the application changes it with SetNetClass. Unknown counts as wired.
 	NetClass routepolicy.NetClass
+	// RedialGap is the least time between two redials of one peer by Open on a session without a live path
+	// (NET-REDIAL-1). Zero means 5 s.
+	RedialGap time.Duration
 	// ShapeProfile is the local shape profile used for idle PADDING when the idle-padding
 	// feature is negotiated (wire.md §6.4, §9). Nil disables idle padding.
 	ShapeProfile *shape.Profile
@@ -243,6 +246,8 @@ type Runtime struct {
 	userNet   atomic.Uint32                     // the user's setting (NetClass), 0 = none
 	platNet   atomic.Uint32                     // the platform report (SIM, T12.8), 0 = none
 	routeMu   sync.Mutex
+	redialMu  sync.Mutex             // guards redialAt (NET-REDIAL-1)
+	redialAt  map[DeviceID]time.Time // peer -> the last redial by Open, bounded
 	routeInfo map[DeviceID]RouteReport
 	// freeze marks a network whose TCP stops at 12-20 KiB (T6.4d); netID names the network.
 	freeze *routepolicy.FreezeTracker
