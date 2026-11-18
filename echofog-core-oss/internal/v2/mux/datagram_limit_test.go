@@ -1,7 +1,9 @@
 package mux
 
 import (
+	"crypto/rand"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 
@@ -11,7 +13,7 @@ import (
 // narrow is a carrier that takes datagrams of limit bytes at most, like a noise3 carrier does, and
 // reports what it lost.
 type narrow struct {
-	Carrier
+	*Conn
 	limit atomic.Int64
 	loss  atomic.Uint64
 	maxIn atomic.Int64 // the longest datagram that reached the carrier
@@ -25,23 +27,50 @@ func (n *narrow) SendDatagram(d []byte) error {
 	if int64(len(d)) > n.maxIn.Load() {
 		n.maxIn.Store(int64(len(d)))
 	}
-	return n.Carrier.SendDatagram(d)
+	return n.Conn.SendDatagram(d)
 }
 func (n *narrow) DatagramLoss() DatagramLoss { return DatagramLoss{QueueFull: n.loss.Load()} }
 
-// narrowPair is sessionPair whose side A sends through a narrow carrier.
+// narrowPair is sessionPair whose side A sends through a narrow carrier (wrapped before the session starts).
 func narrowPair(t testing.TB, sealed bool, limit int) (*pair, *narrow) {
 	t.Helper()
 	nr := &narrow{}
 	nr.limit.Store(int64(limit))
-	pr := sessionPair(t, sealed, nil)
-	// side A's carrier is the one its session was started on; swap the path's carrier for the narrow one
-	pr.a.mu.Lock()
-	for _, p := range pr.a.paths {
-		nr.Carrier = p.carrier
-		p.carrier = nr
+	ik, rk := vectorKeys(t)
+	pr := &pair{binder: NewBinder()}
+	ca := Config{Keys: ik, Policy: chatPolicy, Features: []uint16{frame.FeaturePathMigration}}
+	cb := Config{Keys: rk, Policy: chatPolicy, Features: []uint16{frame.FeaturePathMigration}}
+	a, b := net.Pipe()
+	e := &carrierEnds{ta: &tap{Conn: a}, tb: &tap{Conn: b}, sealed: sealed}
+	rand.Read(e.binding[:])
+	e.ca = NewConn(e.ta, ConnConfig{Client: true, ChannelBinding: e.binding, Sealed: sealed})
+	e.cb = NewConn(e.tb, ConnConfig{Client: false, ChannelBinding: e.binding, Sealed: sealed})
+	nr.Conn = e.ca
+	e.ga = NewGuard(nr)
+	e.gb = NewGuard(e.cb)
+	t.Cleanup(func() { e.ca.Close(); e.cb.Close() })
+	pr.path0 = e
+	ctx := ctxT(t)
+	raw0, err := e.ca.OpenStream(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	pr.a.mu.Unlock()
+	hello := frame.AppendFrame(nil, frame.Frame{Type: frame.TypeHsHello, Payload: []byte{1, 0, 1, 0, 1, 0}})
+	if _, err := raw0.Write(hello); err != nil {
+		t.Fatal(err)
+	}
+	_, pend, err := pr.binder.Accept(ctx, e.gb, PathDirect)
+	if !errors.Is(err, ErrNewSession) {
+		t.Fatalf("binder did not hand over the handshake: %v", err)
+	}
+	if pr.a, err = NewSession(ca, e.ga, raw0, PathDirect); err != nil {
+		t.Fatal(err)
+	}
+	if pr.b, err = NewSession(cb, pend.Guard, pend.Stream, PathDirect); err != nil {
+		t.Fatal(err)
+	}
+	pr.binder.Add(pr.b)
+	t.Cleanup(func() { pr.a.Close(); pr.b.Close() })
 	return pr, nr
 }
 
