@@ -15,7 +15,7 @@ import (
 	rp "github.com/echofog/echofog-core/internal/v2/routepolicy"
 )
 
-func keys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+func keys(t testing.TB) (ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

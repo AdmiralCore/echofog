@@ -62,7 +62,8 @@ func (d *TCPDialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carr
 		return nil, fmt.Errorf("%w: no host or port", ErrCard)
 	}
 	// Validate the card before touching the network.
-	if _, _, _, err := cardParams(req.Card, a); err != nil {
+	_, sni, _, err := cardParams(req.Card, a)
+	if err != nil {
 		return nil, err
 	}
 	addr := AddressString(a.GetHost(), a.GetPort())
@@ -80,6 +81,9 @@ func (d *TCPDialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carr
 		}
 		if err != nil {
 			return nil, fmt.Errorf("reality2: dial %s: %w", addr, err)
+		}
+		if req.SplitHello {
+			raw = newSplitHelloConn(raw, sni) // SURV-7: the hello goes out in two segments
 		}
 		return d.DialOver(ctx, raw, req.Card, a, addr)
 	})

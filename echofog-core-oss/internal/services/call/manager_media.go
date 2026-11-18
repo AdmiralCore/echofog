@@ -48,8 +48,8 @@ func (m *CallManager) SubmitBridgeAnswer(sdpAnswer string) error {
 
 // SetVADState notifies peers whether the local microphone is active.
 func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
-	if m.whispering.Load() {
-		// the room must not learn that a whisperer talks: not to the room, not to its own screen
+	if m.whispering.Load() || m.stageMuted.Load() {
+		// the room must not learn that a whisperer, or a listener in a stage, talks: not to the room, not to its own screen
 		speaking, audioDb = false, 0
 	}
 	m.mu.Lock()
@@ -68,6 +68,9 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 
 // PublishAudio sends one encoded audio unit (an RTP packet from the UI) to the room.
 func (m *CallManager) PublishAudio(payload []byte) error {
+	if m.stageMuted.Load() {
+		return nil // a listener in a stage: the core sends nothing, not even silence (stage.md §6.1)
+	}
 	if m.whispering.Load() {
 		// the one road of the microphone into the room: no speech leaves while a whisper goes on
 		if payload = whisperSilence(payload); payload == nil {
@@ -434,4 +437,68 @@ func (m *CallManager) PlayWhisper(opus []byte, seq uint32) error {
 		return ErrNotInCall
 	}
 	return br.WriteWhisper(opus, seq)
+}
+
+// ErrStageListener reports a road the local node may not use because it is a listener in a stage (stage.md §6.1).
+var ErrStageListener = errors.New("call: this node is a listener in a stage")
+
+// SetStageMuted closes every road of the local node into the room while it is a listener in a stage: the microphone, the speaking
+// indicator, the start of a stream. It is a state of the call manager that a page cannot reopen; the receivers are the judge.
+func (m *CallManager) SetStageMuted(muted bool) { m.stageMuted.Store(muted) }
+
+// StageMuted tells whether the stage gate of the local node is closed.
+func (m *CallManager) StageMuted() bool { return m.stageMuted.Load() }
+
+// SetStageJudge sets who may speak in this node's call: the dispatcher drops the units of the others before reassembly, and the
+// call layer drops the stream announcements of the others (nil: everybody). The call layer forgets it when the node leaves the call.
+func (m *CallManager) SetStageJudge(j media.StageJudge) {
+	m.mu.Lock()
+	m.stageJudge = j
+	var d *media.MediaDispatcher
+	if m.activeRoom != nil {
+		d = m.activeRoom.Dispatcher
+	}
+	m.mu.Unlock()
+	if d != nil {
+		d.SetStageJudge(j)
+	}
+}
+
+// stageDeniesLocked says whether the stage judge does not let a peer speak (stage.md §6.2 item 1). Call with m.mu held.
+func (m *CallManager) stageDeniesLocked(p types.PeerID) bool {
+	return m.stageJudge != nil && !m.stageJudge(p)
+}
+
+// StageUnsigned tells whether this node is in a stage whose current media key carries no signers (a coordinator that cannot sign):
+// the stage is mute and the host's screen must say why (stage.md §6.3, U3a).
+func (m *CallManager) StageUnsigned() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	room := m.activeRoom
+	if !m.signedOnly || room == nil {
+		return false
+	}
+	if room.IsCoordinator {
+		return m.signPublicLocked(room) == nil
+	}
+	if room.keyEpoch == 0 {
+		return false // no key yet: nothing to say
+	}
+	_, signs := room.keySigners[room.Coordinator]
+	return !signs
+}
+
+// StageAllows asks the stage judge of this node's call whether the unit of a peer may be played (true when there is none).
+func (m *CallManager) StageAllows(p types.PeerID) bool {
+	m.mu.RLock()
+	j := m.stageJudge
+	m.mu.RUnlock()
+	return j == nil || j(p)
+}
+
+// InCall tells whether this node is in the call with this id.
+func (m *CallManager) InCall(callID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeRoom != nil && m.activeRoom.CallID == callID
 }

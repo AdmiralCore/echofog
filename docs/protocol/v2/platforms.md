@@ -60,6 +60,41 @@ Found in the current `dev` code (`echofog-core-oss` and `echofog-desktop-oss`):
 | WebRTC loopback bridge (pion) | `internal/services/call/bridge/bridge.go` | exists to connect a desktop WebView; heavy for mobile | optional behind a build tag; mobile apps feed and receive encoded media units directly through the binding |
 | Windows-only file helpers | `internal/services/filexfer/{diskfree,motw}_windows.go` | Windows only | already tag-separated |
 
+### 1.3 The binding API (`mobile/`, T12.1)
+
+The package `echofog-core-oss/mobile` is the thin binding of §1.1. It builds the same stack as the
+desktop (runtime, links, conversations, groups) as an `internal/v2/app.App`, imports neither
+`pkg/node` nor the v1 network trees (checked by a test and by the AD1 boundary step of CI), and
+exposes only gomobile types:
+
+| Call | Meaning |
+|---|---|
+| `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests) |
+| `Stop() error` | stops the node and closes the store; safe when nothing runs |
+| `Call(command, argsJSON) (string, error)` | one domain command; the result is JSON (Go field names of the app layer's types); an unknown command or an unknown argument field is an error |
+| `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network and moves live sessions (wire.md §8.2) |
+| `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`) |
+| `NewMnemonic() (string, error)` | a new 12-word recovery phrase, for the app to show and keep |
+| `Callbacks.Protect(fd)`, `Callbacks.LocalAddrs()`, `Callbacks.OnEvent(json)` | the `protect`, `local_addrs` flags of §2, and the events |
+| `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
+
+Commands today: `self`, `status`, `report`, `contacts`, `set_alias`, `delete_contact`, `block`,
+`unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`.
+
+**Identity.** Without `mnemonic` the account phrase is made once and sealed by `SecretStore.Wrap`
+(entropy `echofog/mobile/identity/v1`) into `data_dir/identity.sealed`; the next start unwraps it. The phrase
+is never written in clear. Without a `SecretStore` and without a `mnemonic` (and not `ephemeral`) `Start`
+fails: nothing would be kept. The device keys are random and live in the sealed store (K1).
+
+**Events.** `OnEvent` gets one JSON object per event: `source` (`node`, `app`, `chat`), `kind`, and the
+fields of the source (`message`, `at`, `notice`, `text`, `ref`, `rev`, `fresh`). Events carry no address,
+key, link or message text. They are delivered from one goroutine, in order, through a queue of 64: a slow
+or stuck callback loses the oldest events and never blocks the core or `Stop`; a panic in the callback is
+caught.
+
+**Not in this task:** `tun_fd`, calls, files/2, exit, the memory-lock fallback of §1.2 (all later tasks).
+No wire format changes.
+
 ## 2. Capability profile and flags
 
 The app starts the core with a **profile** and explicit **flags**. The profile sets defaults; each flag

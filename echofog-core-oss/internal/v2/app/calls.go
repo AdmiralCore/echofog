@@ -344,6 +344,16 @@ func (m *memberCache) allow(device [32]byte) bool {
 // roomOf is the call layer's id and epoch-0 key of a call: derived from the invite for an ordinary call. A call
 // with a door has the bound id as its id and **a random key**: nothing in a link or an announcement derives it
 // (services.md 9.3 exception, 9.4.9); a knocker gets the current key from the coordinator when it is seated.
+// managerRoomID is the id the call layer knows a call by: the room derived from the call's secret (or the door's own id). The app and the
+// screen name a call by its secret, the call layer by this.
+func managerRoomID(callID string) string {
+	if door.ValidID(callID) {
+		return callID
+	}
+	id, _ := call.DeriveRoom(callID)
+	return id
+}
+
 func roomOf(callID string) (string, []byte, error) {
 	if !door.ValidID(callID) {
 		id, key := call.DeriveRoom(callID)

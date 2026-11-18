@@ -367,7 +367,8 @@ order is **cheapest first, crypto last**:
    **announced in the call**, not blocked, with the right to speak in the room and **not muted by a moderator**;
    the call's switch `whisper` is on and the node has **heard the room's state** (§10); the node's own state allows
    a whisper (**no shared screen sound unless `'own-audio-excluded'`**, §7.2); this node announces `wv` (§4), so it
-   is a node that takes whisper at all.
+   is a node that takes whisper at all; **and, when the call is in `stage` ([stage.md](stage.md) §6.2), the whisperer is a speaker** (a
+   whisper offer or unit from a listener is dropped here, silently, like any refused step).
 3. **Known `wid`, then the offer bucket.** `wid` is read from the datagram **without any crypto**. An offer whose
    `(session peer, wid)` is already **active** is dropped here, before any DH and **without spending a token** (the
    repeats of §5). An offer whose `(session peer, wid)` is in the **seen** set is dropped the same way. Only an

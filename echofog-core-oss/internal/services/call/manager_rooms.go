@@ -197,6 +197,9 @@ func (m *CallManager) leaveRoomLocked(room *ActiveRoomState, notify bool) {
 		_ = room.Bridge.Close() // the bridge logs its own close failure
 	}
 	m.activeRoom = nil
+	// the stage is the call's: its rule, its judge and its gate go with it (stage.md §6.3, M6)
+	m.signedOnly, m.stageJudge = false, nil
+	m.stageMuted.Store(false)
 
 	m.logger.Info("Left call room", "call_id", calllog.Call(room.CallID), "was_coord", room.IsCoordinator,
 		"duration", time.Since(room.startedAt).Round(time.Second).String())

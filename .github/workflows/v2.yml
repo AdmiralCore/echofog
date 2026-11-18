@@ -35,11 +35,11 @@ jobs:
           go-version: '1.27.3'
 
       - name: Vet
-        run: go vet ./internal/v2/...
+        run: go vet ./internal/v2/... ./mobile
 
       - name: Formatting
         run: |
-          unformatted=$(gofmt -l internal/v2)
+          unformatted=$(gofmt -l internal/v2 mobile)
           if [ -n "$unformatted" ]; then
             echo "these files need gofmt:"
             echo "$unformatted"
@@ -56,6 +56,12 @@ jobs:
       - name: Import boundary of v1 port packages
         env:
           ECHOFOG_IMPORT_PATTERNS: ./internal/services/contacts ./internal/network/exit_gateway/core
+        run: go test ./internal/v2 -run '^TestImportBoundary$' -v -count=1
+
+      # The thin binding of the apps (T12.1) must not reach pkg/node or the v1 network trees either.
+      - name: Import boundary of the mobile binding
+        env:
+          ECHOFOG_IMPORT_PATTERNS: ./mobile
         run: go test ./internal/v2 -run '^TestImportBoundary$' -v -count=1
 
       # link.json is excluded: its DEFLATE bytes depend on the compressor, decoding is what is
@@ -92,7 +98,7 @@ jobs:
       - name: Tests with the race detector
         run: |
           set -euo pipefail
-          go list ./internal/v2/... | awk -v p=${{ matrix.part }} 'NR % 3 == p' > part.txt
+          go list ./internal/v2/... ./mobile | awk -v p=${{ matrix.part }} 'NR % 3 == p' > part.txt
           echo "$(wc -l < part.txt) packages in this part"
           test -s part.txt
           xargs go test -race -p 1 -count=1 -timeout 20m < part.txt
@@ -120,18 +126,19 @@ jobs:
             os=${target%/*}
             arch=${target#*/}
             echo "::group::$target"
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build ./internal/v2/...
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build ./internal/v2/... ./mobile
             echo "::endgroup::"
           done
 
-      # platforms.md §1.1 requires `gomobile bind -target=android` to succeed. The T12.6 canary
-      # binding lives in echofog-core-oss/mobile; the step waits for the directory to exist.
+      # platforms.md §1.1 requires `gomobile bind -target=android` to succeed. The binding lives in
+      # echofog-core-oss/mobile (T12.6, T12.1). gomobile is built from the version go.mod pins, not
+      # from @latest. The iOS bind needs a macOS runner with Xcode and is not run here.
       # No GODEBUG or //go:debug is involved: the REALITY client needs neither (T12.6).
       - name: gomobile bind (android)
         if: hashFiles('echofog-core-oss/mobile/**') != ''
         run: |
           set -eux
-          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gomobile
           go get golang.org/x/mobile/bind
           "$(go env GOPATH)/bin/gomobile" init
           "$(go env GOPATH)/bin/gomobile" bind -target=android -androidapi 26 -o mobile.aar ./mobile

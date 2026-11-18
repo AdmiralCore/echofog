@@ -824,3 +824,45 @@ func TestFetchSite(t *testing.T) {
 		t.Fatal("a bad download became current")
 	}
 }
+
+// SURV-8: the rules file carried by a manifest reaches the node, also after a restart.
+func TestRouteRulesDelivered(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	var mu sync.Mutex
+	var got [][]byte
+	cfg := r.config()
+	cfg.OnRouteRules = func(b []byte) {
+		mu.Lock()
+		got = append(got, append([]byte(nil), b...))
+		mu.Unlock()
+	}
+	m, err := release.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withRules := func(b string) func(*pb.Release) { return func(rel *pb.Release) { rel.RouteRules = []byte(b) } }
+	m1 := r.seal("0.3.1", 5*time.Hour, withRules("rules-1"), r.k[0], r.k[1])
+	m2 := r.seal("0.3.2", 3*time.Hour, nil, r.k[0], r.k[1]) // no rules: nothing delivered
+	for _, raw := range [][]byte{m1, m2} {
+		if ok, err := m.Offer(raw); err != nil || !ok {
+			t.Fatalf("Offer: %v, %v", ok, err)
+		}
+	}
+	mu.Lock()
+	if len(got) != 1 || string(got[0]) != "rules-1" {
+		t.Fatalf("delivered %q, want exactly rules-1", got)
+	}
+	got = nil
+	mu.Unlock()
+
+	// restart: the last rules in the chain are delivered again, even though m2 carries none
+	if _, err := release.Open(cfg); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || string(got[0]) != "rules-1" {
+		t.Fatalf("after restart delivered %q, want rules-1", got)
+	}
+}

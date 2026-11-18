@@ -200,8 +200,16 @@ type GroupEvent struct {
 	Danmaku *DanmakuMsg
 	// a clip of a stream was made by somebody in the call (MSG-REWIND-1b): the stream and its length
 	Clip *ClipNote
+	// a snapshot of the call's tiles was taken by somebody in the call (MSG-BOOTH-1): how many tiles
+	Snap *SnapNote
 	// a roll of the dice or the coin (MSG-DICE-1): what the screen draws of it
 	Dice *DiceView
+	// a stage (MSG-STAGE-1): callstage carries the mode ("open" or "stage"), the epoch and the speakers' call peers; callhand carries
+	// who raised or lowered a hand (From, Up); callyou carries Phase given, taken or waiting
+	Mode     string
+	Epoch    uint32
+	Speakers []string
+	Up       bool
 }
 
 // groupEvents holds the subscribers of group events.

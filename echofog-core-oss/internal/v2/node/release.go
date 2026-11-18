@@ -48,6 +48,7 @@ func (r *Runtime) newReleaseManager() (*release.Manager, error) {
 			})
 		},
 		OnBootstrapList: r.cfg.ReleaseBootstrap,
+		OnRouteRules:    r.onRouteRules,
 		Log:             r.log,
 	})
 }

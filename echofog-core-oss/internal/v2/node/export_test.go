@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -224,3 +225,11 @@ var PeerOfForLog = func(log *slog.Logger, est *session.Established) Peer {
 	r := &Runtime{log: log, carrierClock: systemClock{}}
 	return r.peerOf(est)
 }
+
+// SURV-8 seams: the table row the dial uses and the intake of a rules file from a manifest.
+var (
+	DecideOf = func(r *Runtime, own string, dest routepolicy.DestClass) routepolicy.Decision {
+		return r.decide(own, dest)
+	}
+	OfferRouteRules = func(r *Runtime, raw []byte) error { return r.offerRouteRules(raw) }
+)

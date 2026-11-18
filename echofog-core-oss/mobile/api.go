@@ -1,0 +1,256 @@
+package mobile
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/node"
+)
+
+// commandTimeout bounds one command; the app layer's calls dial the network.
+const commandTimeout = 30 * time.Second
+
+var errNotStarted = errors.New("mobile: not started")
+
+// callHook runs inside use, once the instance is held; a test puts a Stop there.
+var callHook func()
+
+// use returns the running instance held against Stop, and the function that lets it go. Stop waits
+// for every holder; a call that comes after Stop began gets an error, never a closed store.
+func use() (*instance, func(), error) {
+	mu.Lock()
+	inst := cur
+	mu.Unlock()
+	if inst == nil {
+		return nil, nil, errNotStarted
+	}
+	inst.life.RLock()
+	if inst.closed {
+		inst.life.RUnlock()
+		return nil, nil, errNotStarted
+	}
+	if callHook != nil {
+		callHook()
+	}
+	return inst, inst.life.RUnlock, nil
+}
+
+// Call runs one command of the app layer and returns its result as JSON. argsJSON is one JSON
+// object; a field a command does not know is an error. The commands are listed in commands.
+func Call(command, argsJSON string) (string, error) {
+	inst, release, err := use()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	fn, ok := commands[command]
+	if !ok {
+		return "", fmt.Errorf("mobile: unknown command %q", command)
+	}
+	if argsJSON == "" {
+		argsJSON = "{}"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	res, err := fn(ctx, inst, []byte(argsJSON))
+	if err != nil {
+		return "", err
+	}
+	if res == nil {
+		res = struct{}{}
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return "", fmt.Errorf("mobile: result: %w", err)
+	}
+	return string(b), nil
+}
+
+// NetworkChanged tells the core that the device's network changed (ConnectivityManager,
+// NWPathMonitor). The core asks the LocalAddrs callback again, forgets what it learned about the old
+// network and moves live sessions to the new paths.
+func NetworkChanged() error {
+	inst, release, err := use()
+	if err != nil {
+		return err
+	}
+	defer release()
+	addrs := inst.rt.RefreshLocalAddrs()
+	text := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		text = append(text, a.String())
+	}
+	sort.Strings(text)
+	sum := sha256.Sum256([]byte(fmt.Sprint(text)))
+	inst.rt.SetNetworkID("mobile-" + hex.EncodeToString(sum[:6]))
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	return inst.rt.NetworkChanged(ctx, node.DialOpt{})
+}
+
+// Background tells the core the app's lifecycle state: "foreground", "limited" or "suspended"
+// (platforms.md section 2).
+func Background(state string) error {
+	inst, release, err := use()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return inst.rt.SetBackground(node.Background(state))
+}
+
+type command func(ctx context.Context, i *instance, raw []byte) (any, error)
+
+// decode reads the arguments of a command; unknown fields are refused.
+func decode(raw []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return fmt.Errorf("mobile: arguments: %w", err)
+	}
+	return nil
+}
+
+type none struct{}
+
+type nodeArg struct {
+	Node string `json:"node"`
+}
+
+type textArg struct {
+	Text string `json:"text"`
+}
+
+type refArg struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Channel string `json:"channel"`
+}
+
+func (r refArg) ref() app.ChatRef { return app.ChatRef{Kind: r.Kind, ID: r.ID, Channel: r.Channel} }
+
+// commands are the domain commands of the binding. Results are the app layer's own types as JSON
+// (Go field names).
+var commands = map[string]command{
+	"self": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		nd, dv := i.account.NodeID(), i.device.ID()
+		return map[string]string{"node": hex.EncodeToString(nd[:]), "device": hex.EncodeToString(dv[:])}, nil
+	},
+	"status": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		return i.app.NetStatus(), nil
+	},
+	"report": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		return map[string]string{"text": i.app.Report()}, nil
+	},
+	"contacts": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		cs, err := i.app.Contacts()
+		if cs == nil {
+			cs = []app.Contact{}
+		}
+		return cs, err
+	},
+	"set_alias": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		var a struct {
+			Node  string `json:"node"`
+			Alias string `json:"alias"`
+		}
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, i.app.SetAlias(a.Node, a.Alias)
+	},
+	"delete_contact": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		var a nodeArg
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, i.app.DeleteContact(a.Node)
+	},
+	"block": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		var a nodeArg
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, i.app.Block(a.Node)
+	},
+	"unblock": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		var a nodeArg
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, i.app.Unblock(a.Node)
+	},
+	"link_preview": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		var a textArg
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return i.app.Preview(a.Text)
+	},
+	"add_by_link": func(ctx context.Context, i *instance, raw []byte) (any, error) {
+		var a textArg
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return i.app.AddByLink(ctx, a.Text)
+	},
+	"access": func(ctx context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		return i.app.AccessStatus(ctx)
+	},
+	"conversations": func(_ context.Context, i *instance, raw []byte) (any, error) {
+		if err := decode(raw, &none{}); err != nil {
+			return nil, err
+		}
+		cs, err := i.app.Conversations()
+		if cs == nil {
+			cs = []app.ConvEntry{}
+		}
+		return cs, err
+	},
+	"chat_history": func(ctx context.Context, i *instance, raw []byte) (any, error) {
+		var a struct {
+			Ref    refArg `json:"ref"`
+			Cursor string `json:"cursor"`
+			Limit  int    `json:"limit"`
+		}
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return i.app.ChatHistory(ctx, a.Ref.ref(), a.Cursor, a.Limit)
+	},
+	"chat_send": func(ctx context.Context, i *instance, raw []byte) (any, error) {
+		var a struct {
+			Ref     refArg `json:"ref"`
+			Text    string `json:"text"`
+			ReplyTo string `json:"reply_to"`
+			Thread  string `json:"thread"`
+		}
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return i.app.ChatSend(ctx, a.Ref.ref(), app.SendReq{Text: a.Text, ReplyTo: a.ReplyTo, Thread: a.Thread})
+	},
+}

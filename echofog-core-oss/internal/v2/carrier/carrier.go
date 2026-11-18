@@ -58,4 +58,8 @@ type DialRequest struct {
 	// OnRTT, when not nil, is called by a dialer that has measured the round trip of the path (noise3: the
 	// first authenticated responder packet); Dial stretches the attempt's time limit from it (SURV-15).
 	OnRTT func(rtt time.Duration)
+	// SplitHello asks a TCP dialer to send its ClientHello as two TCP segments cut inside the SNI, with a
+	// short pause between them (SURV-7, variant A). The wire is unchanged and the server needs nothing.
+	// False (the default) sends the hello as one write, as a browser does.
+	SplitHello bool
 }

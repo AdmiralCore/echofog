@@ -246,6 +246,9 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if decodePayload(env.Payload, &ann) != nil {
 			return m.rejectLocked(room, env, "malformed", true)
 		}
+		if m.stageDeniesLocked(ann.Broadcaster) {
+			return true // a stream of a listener in a stage is not taken by any member
+		}
 		if _, known := room.announces[ann.StreamID]; !known {
 			m.logger.Info("Stream announced", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster),
 				"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)

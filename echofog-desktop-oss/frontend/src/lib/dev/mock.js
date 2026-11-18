@@ -952,6 +952,12 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   ClipChunk: () => ({ data: '', size: 0 }),
   DiscardClip: () => null,
   SendClipToChat: () => null,
+  // the photo booth of a call (preview only: the room allows it, the picture is not kept)
+  BoothSnap: () => null,
+  BoothSavePNG: () => 'mock-booth.png',
+  ExportBooth: () => 'mock-export.png',
+  SendBoothToChat: () => null,
+  DiscardBooth: () => null,
   SetUploadCapacity: () => null,
   SetCallBackdrop: (name) => { backdrops[SELF] = name; if (call.members.length) emit('call:roster', roster()); return null; },
   JoinRoom: () => joinRoom(),
