@@ -59,7 +59,26 @@ func (n *NodeApi) v2Stage() (v2GroupStage, error) {
 // stageDTO turns the app's view into the screen's: a call peer base64url becomes the hex a call member has, and an account gets
 // the devices it can be in the call with.
 func stageDTO(v app.StageView) *StageDTO {
-	return &StageDTO{}
+	out := &StageDTO{Mode: v.Mode, Epoch: v.Epoch, Speakers: stageSpeakers(v.Speakers), Host: v.Host, Speaker: v.Speaker, Waiting: v.Waiting, Unsigned: v.Unsigned}
+	member := func(acct string) StageMemberDTO { return StageMemberDTO{Account: acct, Devices: v.Devices[acct]} }
+	for _, a := range v.Hands {
+		out.Hands = append(out.Hands, member(a))
+	}
+	for _, a := range v.Without {
+		out.Without = append(out.Without, member(a))
+	}
+	return out
+}
+
+// stageSpeakers are the roster's call peers in hex; a malformed one is left out.
+func stageSpeakers(sp []string) []string {
+	out := []string{}
+	for _, p := range sp {
+		if h := stagePeerHex(p); h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // stagePeerHex is a call peer (base64url, 32 bytes) in hex; "" when it is not one.
@@ -135,7 +154,9 @@ func (n *NodeApi) StageHand(groupID, room, callID string, up bool) error {
 }
 
 // stageEventKind says whether a group event kind belongs to the stage.
-func stageEventKind(k string) bool { return false }
+func stageEventKind(k string) bool { return k == "callstage" || k == "callhand" }
 
 // stageGroupEvent is the part of a stage event the screen reads, in the screen's forms.
-func stageGroupEvent(ev app.GroupEvent) GroupEvent { return GroupEvent{} }
+func stageGroupEvent(ev app.GroupEvent) GroupEvent {
+	return GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Room: ev.Room, CallID: ev.CallID, From: ev.From, Phase: ev.Phase, Mode: ev.Mode, Epoch: ev.Epoch, Speakers: stageSpeakers(ev.Speakers), Up: ev.Up}
+}

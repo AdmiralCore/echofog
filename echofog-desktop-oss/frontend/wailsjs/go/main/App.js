@@ -894,6 +894,26 @@ export function ShowTransferFile(arg1) {
   return window['go']['main']['App']['ShowTransferFile'](arg1);
 }
 
+export function StageGive(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageGive'](arg1, arg2, arg3, arg4);
+}
+
+export function StageHand(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageHand'](arg1, arg2, arg3, arg4);
+}
+
+export function StageInfo(arg1, arg2) {
+  return window['go']['main']['App']['StageInfo'](arg1, arg2);
+}
+
+export function StageSetMode(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageSetMode'](arg1, arg2, arg3, arg4);
+}
+
+export function StageTake(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageTake'](arg1, arg2, arg3, arg4);
+}
+
 export function StartGroupCall(arg1) {
   return window['go']['main']['App']['StartGroupCall'](arg1);
 }

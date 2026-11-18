@@ -157,6 +157,17 @@ func (a *App) accountOf(c convlog.Conv, device [32]byte) (string, bool) {
 	return "", false
 }
 
+// accountDevices are the call peers (hex) an account can be in a call with: its node ID and the peer ID of its key (see accountOf).
+func (a *App) accountDevices(group, acct string) []string {
+	out := []string{acct}
+	if p, ok := a.stagePeerOf(convlog.Group(group), acct); ok {
+		if h := p.String(); h != acct {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // stagePeerOf is the account's peer ID in the group's log.
 func (a *App) stagePeerOf(c convlog.Conv, nodeHex string) (types.PeerID, bool) {
 	raw, err := hex.DecodeString(nodeHex)
@@ -879,6 +890,12 @@ func (a *App) stageInfo(group, room string) (StageView, string, bool) {
 			}
 		}
 		sort.Strings(v.Without)
+		v.Devices = map[string][]string{}
+		for _, list := range [][]string{v.Hands, v.Without} {
+			for _, acct := range list {
+				v.Devices[acct] = a.accountDevices(group, acct)
+			}
+		}
 	}
 	return v, g.CallID, true
 }

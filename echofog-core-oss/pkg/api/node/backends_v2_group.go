@@ -595,6 +595,11 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 	cancelEv := b.app.SubscribeGroupEvents(func(ev app.GroupEvent) {
 		switch ev.Kind {
 		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar":
+		case "callstage", "callhand":
+			if stageEventKind(ev.Kind) {
+				cb(stageGroupEvent(ev))
+			}
+			return
 		default:
 			return
 		}

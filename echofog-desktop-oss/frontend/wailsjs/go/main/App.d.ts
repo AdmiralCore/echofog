@@ -454,6 +454,16 @@ export function SharingRevoke(arg1:string):Promise<void>;
 
 export function ShowTransferFile(arg1:string):Promise<void>;
 
+export function StageGive(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function StageHand(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageInfo(arg1:string,arg2:string):Promise<any>;
+
+export function StageSetMode(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageTake(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
 export function StartGroupCall(arg1:string):Promise<node.GroupCall>;
 
 export function StartLocalDiscovery(arg1:string):Promise<boolean>;
