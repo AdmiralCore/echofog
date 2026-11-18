@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { isCallActive, stageExpanded, peerInfo } from '../../stores/call.store.js';
   import { t } from '../../i18n/index.js';
+  import { lan, nearKind } from '../../stores/lan.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
 
@@ -46,7 +47,7 @@
       </div>
       <div class="title">
         <h3>{conv.name}</h3>
-        <p class="small" class:online={conv.online}>{conv.online ? $t('common.online') : $t('common.offline')}</p>
+        <p class="small" class:online={conv.online}>{#if nearKind($lan, conv.peerId, conv.online) === 'lan'}{$t('lan.via')}{:else if nearKind($lan, conv.peerId, conv.online) === 'near'}{$t('lan.seen')}{:else}{conv.online ? $t('common.online') : $t('common.offline')}{/if}</p>
       </div>
     </button>
   {/if}

@@ -13,6 +13,8 @@
   import { view, focus } from '../stores/nav.js';
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
+  import { lan, startLan, lanBanner } from '../stores/lan.js';
+  import { reduced } from '../motion.js';
   import { fly, slide } from 'svelte/transition';
   import { netStatus, netState, netText } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
@@ -104,6 +106,7 @@
 
   let net = { peerCount: 0, status: 'OFFLINE' };
   let poll;
+  let offLan;
   let width = 1200;
 
   // the sections sit on a narrow icon rail (the space goes to the channels, the call and the chat);
@@ -131,7 +134,10 @@
   let now = Date.now();
   let bannerHidden = false;
   $: if (online) offlineSince = now;
-  $: showOffline = !online && !bannerHidden && $view !== 'settings' && now - offlineSince > 20000;
+  let lanHidden = false;
+  // no internet but the nearby-contacts feature is on: say what still works instead of the node-address advice
+  $: showLan = lanBanner($lan, online, now - offlineSince) && !lanHidden && $view !== 'settings';
+  $: showOffline = !online && !bannerHidden && !showLan && $view !== 'settings' && now - offlineSince > 20000;
   function addNode() {
     focus.set('bootstrap');
     view.set('settings');
@@ -179,6 +185,7 @@
     checkUpdate();
     checkCrash();
     refreshAnon();
+    offLan = startLan();
     offSounds = bindSounds();
     offReactSounds = bindReactionSounds();
     initCallEvents();
@@ -186,7 +193,7 @@
     refresh();
     poll = setInterval(() => { now = Date.now(); refresh(); }, 5000);
   });
-  onDestroy(() => { clearInterval(poll); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); });
+  onDestroy(() => { clearInterval(poll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); });
 </script>
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
@@ -304,6 +311,16 @@
         <span class="off-ic"><Icon name="info" size={17} /></span>
         <div class="grow off-text"><span>{$t(noticeKey($notice.kind))}</span></div>
         <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => notice.set(null)}><Icon name="close" size={15} /></button>
+      </div>
+    {/if}
+    {#if showLan}
+      <div class="banner offline lan" role="status" transition:slide={{ duration: $reduced ? 0 : 200 }}>
+        <span class="off-ic"><Icon name="signal" size={17} /></span>
+        <div class="grow off-text">
+          <b>{$t('lan.banner.title')}</b>
+          <span>{$t('lan.banner.text')}</span>
+        </div>
+        <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => (lanHidden = true)}><Icon name="close" size={15} /></button>
       </div>
     {/if}
     {#if showOffline}

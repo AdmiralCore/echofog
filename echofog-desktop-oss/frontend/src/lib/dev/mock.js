@@ -211,6 +211,7 @@ function postGroupFile(groupId, path, channel = '', thread = '') {
 }
 
 const rewindMock = { behind: 0 };
+const lanMock = { mode: 'auto' };
 const anonMock = { mode: 'relay', wallet: false, running: 'relay' };
 
 const qualities = [
@@ -943,6 +944,13 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GetStreamQualities: () => qualities,
   GetAnonymity: () => ({ mode: anonMock.mode, walletDirect: anonMock.wallet, running: anonMock.running, seenBy: anonMock.running === 'tor' ? 'nobody' : anonMock.running === 'relay' ? 'relay' : 'network', hasProxy: true, hasRelay: true, restart: anonMock.mode !== anonMock.running }),
   SetAnonymity: (mode, wallet) => { anonMock.mode = mode; anonMock.wallet = wallet; return null; },
+  // nearby contacts (preview only): locked while anonymous mode is saved; Bob is on the network when it is on
+  GetLANDiscovery: () => {
+    const locked = anonMock.mode !== '';
+    const off = lanMock.mode === 'off';
+    return { mode: lanMock.mode, state: locked ? 'locked' : off ? 'off' : 'on', locked: locked ? 'anonymous' : '', nearby: locked || off ? [] : [BOB] };
+  },
+  SetLANDiscovery: (mode) => { if (!['auto', 'on', 'off'].includes(mode)) throw new Error('mode'); lanMock.mode = mode; return null; },
   CallStreamStats: () => { const s = Date.now() / 1000; return { own: false, unitsSent: Math.floor(s * 1100), delivered: Math.floor(s * 1050), lost: Math.floor(s / 3), nacked: Math.floor(s * 2), retransmitted: 0, sendKbps: 11800, videoSent: Math.floor(s * 1100), videoDropped: Math.floor(s / 7), videoFailed: 0, keyframesServed: 4, netDroppedOut: 0, netDroppedIn: Math.floor(s / 5) }; },
   // going back in a stream and clips (preview only: a 45 s window, 20 s behind)
   StreamRewindStatus: () => ({ supported: true, windowSeconds: 45, behindSeconds: rewindMock.behind, rewound: rewindMock.behind > 0, short: false, clipsAllowed: true, enabled: true, budgetMB: 256 }),
