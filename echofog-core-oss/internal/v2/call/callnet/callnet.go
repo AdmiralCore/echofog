@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/transport"
@@ -25,9 +26,82 @@ import (
 // path, wire.md 6.5). A larger frame is refused with transport.ErrDatagramTooLarge.
 const MaxDatagram = 1232
 
-// DatagramFloor tells the call layer what one datagram carries on this transport (the v2 floor,
-// not the v1 1242-byte budget): media seals its fragments to fit instead of losing full ones.
-func (t *Transport) DatagramFloor() int { return MaxDatagram }
+// MinMediaDatagram is the lowest datagram floor the call layer is told. A path whose carrier takes
+// less (the peer can only lower the limit) does not make this node cut every media unit into many
+// small fragments: the floor stays here, and what does not fit that path is refused and counted.
+const MinMediaDatagram = 600
+
+const (
+	// roomTTL is how long the room of a path counts for the floor after the last send on it.
+	roomTTL = 30 * time.Second
+	// maxRoomPeers bounds the peers whose room is kept.
+	maxRoomPeers = 4096
+)
+
+type roomSeen struct {
+	room int
+	at   time.Time
+}
+
+// DatagramFloor tells the call layer what one datagram carries on this transport: the lowest room
+// of the paths media was sent on lately, at most the 1232 of the specification and at least
+// MinMediaDatagram. Media seals its fragments to fit it instead of losing full ones; it is read for
+// every unit, so it follows the paths in use.
+func (t *Transport) DatagramFloor() int {
+	now := t.now()
+	if c := t.floorCache.Load(); c != nil && now.Sub(c.at) < floorCacheTTL && now.Sub(c.at) >= 0 {
+		return c.floor
+	}
+	floor := t.computeFloor(now)
+	t.floorCache.Store(&floorSeen{floor: floor, at: now})
+	return floor
+}
+
+// floorCacheTTL: the floor is read for every unit (thousands a second), so it is computed at most
+// this often; a path that gets narrower is noticed at once by the room check of the send itself.
+const floorCacheTTL = 250 * time.Millisecond
+
+type floorSeen struct {
+	floor int
+	at    time.Time
+}
+
+func (t *Transport) computeFloor(now time.Time) int {
+	floor := MaxDatagram
+	t.roomMu.RLock()
+	for _, r := range t.rooms {
+		if now.Sub(r.at) <= roomTTL && r.room < floor {
+			floor = r.room
+		}
+	}
+	t.roomMu.RUnlock()
+	return max(floor, MinMediaDatagram)
+}
+
+// noteRoom records the room of the path used for peer.
+func (t *Transport) noteRoom(peer [32]byte, room int) {
+	now := t.now()
+	t.roomMu.RLock()
+	r, known := t.rooms[peer]
+	t.roomMu.RUnlock()
+	if known && r.room == room && now.Sub(r.at) < time.Second {
+		return // a send at 4000 a second need not write the map each time
+	}
+	t.roomMu.Lock()
+	defer t.roomMu.Unlock()
+	if _, known := t.rooms[peer]; !known && len(t.rooms) >= maxRoomPeers {
+		for p, r := range t.rooms {
+			if now.Sub(r.at) > roomTTL {
+				delete(t.rooms, p)
+			}
+		}
+		if len(t.rooms) >= maxRoomPeers {
+			return
+		}
+	}
+	t.rooms[peer] = roomSeen{room: room, at: now}
+	t.floorCache.Store(nil) // a path was added or changed: the next read computes again
+}
 
 var (
 	// ErrNoLink: no live session with the participant.
@@ -73,6 +147,9 @@ const maxSources = 1024
 // Stats counts what Deliver dropped and what could not be sent.
 type Stats struct {
 	DroppedRoute, DroppedAdmit, DroppedUnknown, DroppedRate, SendNoPath uint64
+	// SendTooLarge counts frames refused because they did not fit the path's datagram room; the
+	// call layer is told with ErrDatagramTooLarge, nothing is handed to a carrier that would drop it.
+	SendTooLarge uint64
 	// SignalRefused counts signals the signal port refused, SignalReasons says why (a stable name
 	// per reason), and LastSignalError keeps the last error text: a refused path report is not a
 	// silent loss.
@@ -89,6 +166,10 @@ type Transport struct {
 	whisper  func(from [32]byte, payload []byte)
 	stats    Stats
 	rate     map[[32]byte]*bucket
+
+	floorCache atomic.Pointer[floorSeen]
+	roomMu     sync.RWMutex
+	rooms      map[[32]byte]roomSeen
 }
 
 type bucket struct {
@@ -104,7 +185,8 @@ var (
 
 // New returns a transport.
 func New(cfg Config) *Transport {
-	return &Transport{cfg: cfg, handlers: map[transport.Kind]transport.Handler{}, rate: map[[32]byte]*bucket{}}
+	return &Transport{cfg: cfg, handlers: map[transport.Kind]transport.Handler{}, rate: map[[32]byte]*bucket{},
+		rooms: map[[32]byte]roomSeen{}}
 }
 
 // Inbound is one datagram received from a participant's session.
@@ -159,7 +241,18 @@ func (t *Transport) SendUnreliableFrame(peer types.PeerID, kind transport.Kind, 
 	if !ok {
 		return ErrNoLink
 	}
+	if room, ok := route.Room(t.route(), l, typ); ok {
+		t.noteRoom(peer, room)
+		if len(payload) > room {
+			t.count(func(s *Stats) { s.SendTooLarge++ })
+			return transport.ErrDatagramTooLarge
+		}
+	}
 	if _, err := route.Send(t.route(), l, typ, payload); err != nil {
+		if errors.Is(err, mux.ErrDatagramTooLarge) {
+			t.count(func(s *Stats) { s.SendTooLarge++ })
+			return transport.ErrDatagramTooLarge
+		}
 		if errors.Is(err, route.ErrNoPath) {
 			t.count(func(s *Stats) { s.SendNoPath++ })
 		}
@@ -201,17 +294,21 @@ func (t *Transport) RegisterFastFrameHandler(kind transport.Kind, h transport.Ha
 	t.mu.Unlock()
 }
 
+// now is the corrected clock (Config.Now), time.Now without one.
+func (t *Transport) now() time.Time {
+	if t.cfg.Now != nil {
+		return t.cfg.Now()
+	}
+	return time.Now()
+}
+
 // admitRate takes one token from the device's bucket.
 func (t *Transport) admitRate(device [32]byte) bool {
 	limit := float64(t.cfg.MaxPerSecond)
 	if limit <= 0 {
 		limit = DefaultMaxPerSecond
 	}
-	now := time.Now
-	if t.cfg.Now != nil {
-		now = t.cfg.Now
-	}
-	at := now()
+	at := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.rate[device]

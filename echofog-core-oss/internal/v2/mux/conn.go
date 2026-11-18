@@ -288,6 +288,9 @@ func (c *Conn) AcceptStream(ctx context.Context) (RawStream, error) {
 	}
 }
 
+// MaxDatagramSize is the largest datagram SendDatagram takes (Carrier).
+func (c *Conn) MaxDatagramSize() int { return MaxDatagram }
+
 // SendDatagram queues one datagram in a MUX_DATAGRAM frame. A full queue drops it (counted).
 func (c *Conn) SendDatagram(d []byte) error {
 	if len(d) > MaxDatagram {

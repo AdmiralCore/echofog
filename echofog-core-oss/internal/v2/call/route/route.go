@@ -105,6 +105,26 @@ func Send(r Route, l Link, typ uint64, payload []byte) (mux.PathKind, error) {
 	return k, nil
 }
 
+// RoomLink is a Link that can tell how much payload a datagram of a type carries on a path kind.
+type RoomLink interface {
+	MaxDatagramVia(kind mux.PathKind, typ uint64) int
+}
+
+// Room is the largest payload of a datagram of type typ that Send sends on the path kind the policy
+// picks. ok is false when the link cannot tell (or no path fits the policy): the caller then relies on
+// the carrier refusing what does not fit.
+func Room(r Route, l Link, typ uint64) (room int, ok bool) {
+	rl, can := l.(RoomLink)
+	if !can {
+		return 0, false
+	}
+	k, err := Choose(r, l.PathKinds())
+	if err != nil {
+		return 0, false
+	}
+	return rl.MaxDatagramVia(k, typ), true
+}
+
 // OnlyRelayed reports whether the live paths are relay paths only: the peer is reached through a
 // relay and not directly. A session with no live path is not "relayed".
 func OnlyRelayed(kinds map[mux.PathKind]int) bool {

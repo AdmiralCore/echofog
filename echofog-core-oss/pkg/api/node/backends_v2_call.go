@@ -28,6 +28,7 @@ type v2Calls interface {
 	NetDrops() (out, in uint64)
 	Path() app.CallPath
 	Relays() []app.CallRelay
+	DatagramFloor() int
 }
 
 var _ v2Calls = (*app.Calls)(nil)
@@ -361,8 +362,13 @@ func (b *v2CallBackend) PublishCaptureRTP(role string, packet []byte) {
 }
 
 // CaptureRTPBudget is the largest RTP packet of a stream that travels to the first relay as one
-// datagram. A v2 session carries 1232 bytes, not the v1 QUIC budget: a capture that sizes its
-// packets by the v1 figure would send every unit as two datagrams.
+// datagram. A v2 session carries 1232 bytes at most, a noise3 path less, not the v1 QUIC budget: a
+// capture that sizes its packets by the v1 figure would send every unit as two datagrams. The figure
+// is the floor of the paths the call sends on now (callnet.Transport.DatagramFloor).
 func (b *v2CallBackend) CaptureRTPBudget(streamID string) int {
-	return media.VideoUnitBudgetFor(len(streamID), callnet.MaxDatagram)
+	floor := callnet.MaxDatagram
+	if b.calls != nil {
+		floor = b.calls.DatagramFloor()
+	}
+	return media.VideoUnitBudgetFor(len(streamID), floor)
 }

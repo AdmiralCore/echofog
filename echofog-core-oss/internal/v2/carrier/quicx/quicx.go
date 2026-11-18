@@ -104,13 +104,70 @@ type Carrier struct {
 
 	out chan []byte
 
+	// limit is the largest datagram the transport takes (MaxDatagramSize), read from the connection
+	// and refreshed at most once per limitTTL or when the transport refuses a datagram as too big.
+	limit   atomic.Int64
+	limitAt atomic.Int64 // Unix nanoseconds of the last refresh
+
+	// what was lost inside the carrier (mux.DatagramLoss)
+	lostQueueFull atomic.Uint64
+	lostTooLarge  atomic.Uint64
+	lostFailed    atomic.Uint64
+
 	lastReceive atomic.Int64 // Unix nanoseconds, updated on every successful read
 
 	closeOnce sync.Once
 	closeErr  error
 }
 
-var _ mux.Carrier = (*Carrier)(nil)
+var (
+	_ mux.Carrier             = (*Carrier)(nil)
+	_ mux.DatagramLossCounter = (*Carrier)(nil)
+)
+
+// limitTTL is how long a read of the transport's datagram limit stands: the path MTU can change.
+const limitTTL = time.Second
+
+// probePayload is larger than any datagram the transport can take, so offering it to the connection
+// is always refused with DatagramTooLargeError, which names the current limit, and sends nothing.
+var probePayload = make([]byte, 1<<16)
+
+// refreshLimit reads the limit from the connection.
+func (c *Carrier) refreshLimit() int {
+	n := 0
+	var tooLarge *quic.DatagramTooLargeError
+	switch err := c.conn.SendDatagram(probePayload); {
+	case errors.As(err, &tooLarge):
+		n = int(max(0, min(tooLarge.MaxDatagramPayloadSize, mux.MaxDatagram)))
+	case err == nil:
+		n = mux.MaxDatagram // cannot happen: no transport takes 64 KiB
+	}
+	c.storeLimit(n)
+	return n
+}
+
+func (c *Carrier) storeLimit(n int) {
+	c.limit.Store(int64(n))
+	c.limitAt.Store(time.Now().UnixNano())
+}
+
+// MaxDatagramSize is the largest datagram SendDatagram takes now (mux.Carrier): the smaller of what
+// this side's path allows and what the peer advertised, at most mux.MaxDatagram. The peer can only
+// lower it. 0 when datagrams are off.
+func (c *Carrier) MaxDatagramSize() int {
+	if c.fail != nil {
+		return 0
+	}
+	if at := c.limitAt.Load(); at != 0 && time.Since(time.Unix(0, at)) < limitTTL {
+		return int(c.limit.Load())
+	}
+	return c.refreshLimit()
+}
+
+// DatagramLoss counts what was lost inside the carrier (mux.DatagramLossCounter).
+func (c *Carrier) DatagramLoss() mux.DatagramLoss {
+	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
+}
 
 func (c *Carrier) failure() error { return c.fail }
 
@@ -137,10 +194,14 @@ func (c *Carrier) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 }
 
 // SendDatagram queues one datagram. It never blocks: when the queue is full or the connection
-// is gone, the datagram is dropped, as mux.Carrier requires.
+// is gone, the datagram is dropped (counted), as mux.Carrier requires. A datagram larger than
+// MaxDatagramSize is refused with mux.ErrDatagramTooLarge, not accepted and lost.
 func (c *Carrier) SendDatagram(d []byte) error {
 	if err := c.failure(); err != nil {
 		return err
+	}
+	if len(d) > c.MaxDatagramSize() {
+		return mux.ErrDatagramTooLarge
 	}
 	p := make([]byte, len(d))
 	copy(p, d)
@@ -148,6 +209,7 @@ func (c *Carrier) SendDatagram(d []byte) error {
 	case c.out <- p:
 		return nil
 	default:
+		c.lostQueueFull.Add(1)
 		return nil // best effort
 	}
 }
@@ -190,11 +252,32 @@ func (c *Carrier) sendDatagrams() {
 	for {
 		select {
 		case p := <-c.out:
-			_ = c.conn.SendDatagram(p)
+			c.sendOne(p)
 		case <-c.conn.Context().Done():
 			return
 		}
 	}
+}
+
+// sendOne hands one datagram to the connection and counts it when the connection does not take it:
+// too large for the limit it has by now (the limit is read again), or any other refusal.
+func (c *Carrier) sendOne(p []byte) {
+	err := c.conn.SendDatagram(p)
+	if err == nil {
+		return
+	}
+	var tooLarge *quic.DatagramTooLargeError
+	if errors.As(err, &tooLarge) {
+		c.storeLimit(int(max(0, min(tooLarge.MaxDatagramPayloadSize, mux.MaxDatagram))))
+		c.lostTooLarge.Add(1)
+		return
+	}
+	select {
+	case <-c.conn.Context().Done():
+		return // the connection ended: nothing was lost that mattered
+	default:
+	}
+	c.lostFailed.Add(1)
 }
 
 // refuseUniStreams enforces the mux.Carrier contract: v2 has no unidirectional streams. The

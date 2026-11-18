@@ -1144,3 +1144,6 @@ func (f *flow) maySendLocked(size int) bool {
 	}
 	return f.outBytes+int64(size) <= ampFactor*f.inBytes
 }
+
+// DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
+func (c *acceptedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }

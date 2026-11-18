@@ -145,6 +145,13 @@ type SessionStats struct {
 	DatagramsUnknown uint64
 	DatagramsBad     uint64
 	DatagramsDropped uint64
+	// DatagramsTooLarge counts datagrams this side refused to send because the path's carrier cannot
+	// carry them (the call layer is told and may use another way).
+	DatagramsTooLarge uint64
+	// CarrierDatagramsLost counts datagrams that the carriers of this session lost inside
+	// themselves: a full send queue, a transport that refused them, a limit that fell. It includes
+	// paths that are gone.
+	CarrierDatagramsLost uint64
 	// GreaseSent counts the GREASE frames this side wrote (D18). It is the observable side of
 	// the runtime's per-session GREASE timer.
 	GreaseSent uint64
@@ -254,6 +261,7 @@ type Session struct {
 	closed   bool
 	closeErr error
 	stats    SessionStats
+	goneLost uint64 // carrier datagram losses of paths that are gone (under mu)
 
 	accept  chan *Stream
 	dgrams  chan Datagram
@@ -376,7 +384,17 @@ func (s *Session) StreamCounts() (local, peer int) {
 func (s *Session) Stats() SessionStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stats
+	st := s.stats
+	st.CarrierDatagramsLost = s.goneLost
+	for _, p := range s.paths {
+		st.CarrierDatagramsLost += carrierLoss(p.carrier)
+	}
+	return st
+}
+
+// carrierLoss is what a carrier lost inside itself, 0 when it does not count.
+func carrierLoss(c Carrier) uint64 {
+	return LossOf(c).Total()
 }
 
 // Paths returns the IDs of the live paths and the active one.
@@ -1025,6 +1043,7 @@ func (s *Session) failPath(p *path, cause error) {
 	}
 	s.mu.Lock()
 	delete(s.paths, p.id)
+	s.goneLost += carrierLoss(p.carrier)
 	streams := make([]*Stream, 0, len(p.streams))
 	for st := range p.streams {
 		streams = append(streams, st)
@@ -1059,7 +1078,34 @@ func (s *Session) SendDatagram(typ uint64, payload []byte) error {
 	return s.sendDatagramOn(p, typ, payload)
 }
 
+// datagramRoom is the largest payload of a datagram of type typ that the carrier of p takes: its
+// limit less the datagram type and, on a sealed path, the sealed wrapping (type, counter, tag).
+func (p *path) datagramRoom(typ uint64) int {
+	room := p.carrier.MaxDatagramSize() - frame.VarintLen(typ)
+	if p.sealedDatagrams() {
+		room -= frame.VarintLen(frame.DgramSealed) + sealOverhead
+	}
+	return max(room, 0)
+}
+
+// MaxDatagramVia is the largest payload of a datagram of type typ that SendDatagramVia sends on a
+// live path of the given kind now (0: there is no such path, or its carrier takes no datagrams).
+// It follows the carrier, which can only be lowered by the peer.
+func (s *Session) MaxDatagramVia(kind PathKind, typ uint64) int {
+	s.mu.Lock()
+	p := s.pickKindLocked(kind)
+	s.mu.Unlock()
+	if p == nil {
+		return 0
+	}
+	return p.datagramRoom(typ)
+}
+
 func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
+	if len(payload) > p.datagramRoom(typ) {
+		s.count(func(st *SessionStats) { st.DatagramsTooLarge++ })
+		return ErrDatagramTooLarge
+	}
 	d := frame.AppendDatagram(nil, typ, payload)
 	if p.sealedDatagrams() {
 		sealed, err := s.sealer.Seal(nil, d, ClassDatagram, p.id, 0)
@@ -1069,6 +1115,9 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 		d = frame.AppendDatagram(nil, frame.DgramSealed, sealed)
 	}
 	if err := p.carrier.SendDatagram(d); err != nil {
+		if errors.Is(err, ErrDatagramTooLarge) {
+			s.count(func(st *SessionStats) { st.DatagramsTooLarge++ })
+		}
 		return err
 	}
 	p.touchSend()
