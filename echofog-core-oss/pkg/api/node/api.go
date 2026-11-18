@@ -27,6 +27,10 @@ import (
 type NodeApi struct {
 	node *node.Node
 
+	// the photo booth (MSG-BOOTH-1): its grant and its folder, made on first use
+	booth     *booth
+	boothOnce sync.Once
+
 	uploadKbps int    // declared upstream bandwidth used to size call streams
 	backdrop   string // the animated background the others see on our call tile
 
