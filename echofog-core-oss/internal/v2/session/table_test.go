@@ -748,3 +748,31 @@ func TestTableGetReplacingKeepsTheStaleSessionUntilTheDialSucceeds(t *testing.T)
 		t.Fatalf("after the replacement the table holds %d sessions, new closed %v", tbl.Len(), isClosed(e2.Session))
 	}
 }
+
+// The dead session goes out of the table before the new one goes in: otherwise the duplicate rule (smaller initiator wins) could keep a
+// dead session that the peer had opened, and refuse the session this node has just dialled.
+func TestTableGetReplacingReplacesAStaleSessionTheOtherSideOpened(t *testing.T) {
+	now := time.Now()
+	a, b := newTestNode(t), newTestNode(t)
+	if ia, ib := a.device.ID(), b.device.ID(); bytes.Compare(ia[:], ib[:]) > 0 {
+		a, b = b, a // a has the smaller device ID: a session opened by a would win the duplicate rule over one opened by b
+	}
+	ac, bc := a.cards(t, now), b.cards(t, now)
+	aLocal, bLocal := localWithFeatures(a, ac), localWithFeatures(b, bc)
+	_, stale := establishWith(t, memcarrier.NewQUIC(), verifyCard(t, bc.peer, now), aLocal, session.AcceptConfig{Local: bLocal}) // b's side: opened by a
+	fresh, _ := establishWith(t, memcarrier.NewQUIC(), verifyCard(t, ac.peer, now), bLocal, session.AcceptConfig{Local: aLocal}) // b dials a
+	tb := newTable(t)
+	if kept, err := tb.Add(bLocal, stale); err != nil || kept != stale {
+		t.Fatalf("Add: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	got, err := tb.GetReplacing(ctx, bLocal, a.device.ID(), stale, func(context.Context, ...session.DialOption) (*session.Established, error) { return fresh, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != fresh {
+		t.Fatal("the dead session that the other side opened was kept over the session just dialled")
+	}
+	waitDone(t, stale.Session, 5*time.Second)
+}
