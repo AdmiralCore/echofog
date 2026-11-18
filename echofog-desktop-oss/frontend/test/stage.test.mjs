@@ -82,3 +82,14 @@ test('the stage has a room switch with its labels in both languages', () => {
 })
 
 test('listener faces are bounded', () => { assert.ok(MAX_LISTENER_FACES >= 12 && MAX_LISTENER_FACES <= 60) })
+
+// the screen keeps its promises in the source: a still version under reduced motion, no tile for a listener, the switch in the menu
+import { readFileSync } from 'node:fs'
+const panel = readFileSync(new URL('../src/lib/components/call/StagePanel.svelte', import.meta.url), 'utf8')
+const room = readFileSync(new URL('../src/lib/components/call/CallStage.svelte', import.meta.url), 'utf8')
+test('the panel follows the reduced-motion preference, and a listener has no tile in a stage', () => {
+  assert.match(panel, /motionReduced\(reducedMotionPreferred\(\), \$reduceMotionPref\)/)
+  assert.match(room, /splitRoom\(everyone, \$stageView\)\.speakers/)
+  assert.match(room, /id: 'sw:stage'/)
+  assert.doesNotMatch(panel, /setInterval|animate:|in:fly|in:scale/, 'nothing in the panel flashes or loops')
+})

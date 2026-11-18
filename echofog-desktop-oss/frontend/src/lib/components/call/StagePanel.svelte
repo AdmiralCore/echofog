@@ -96,7 +96,7 @@
                 {/if}
                 {#if without.length}
                     <div class="row without">
-                        <span class="label">{$t('call.stage.without', { names: without.map((w) => $peerName(w.peer)).join(', ') })}</span>
+                        <span class="label">{$t('call.stage.without', { names: '' }).trim()}</span>
                         {#each without as w (w.peer)}
                             <span class="chip">
                                 <span class="nm">{$peerName(w.peer)}</span>
