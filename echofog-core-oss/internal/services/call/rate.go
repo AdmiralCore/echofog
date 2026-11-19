@@ -57,6 +57,7 @@ type sendRateState struct {
 	sinceCut    int     // ticks since the last cut
 	clean       int     // clean ticks in a row
 	ceiling     float64 // the rate the last trouble began at; 0: none known
+	heavyRun    int     // rate ticks in a row in which a viewer reported a heavy path
 }
 
 // congestion is how backed up the path is in one tick: the viewers' grades and the queue's are
@@ -115,7 +116,16 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	level = max(level, min(viewer.fb.Level, pathHeavy))
 	floor := float64(rateFloorKbps * len(room.localStreams))
 	r.kbps = r.next(float64(capKbps), floor, level)
-	if viewer.fb.Level >= pathHeavy && viewer.fb.Kbps > 0 {
+	// What reached a viewer in one window is not what its path carries: the first window of a
+	// stream (the keyframe burst, the encoder's ramp) or a stall of the viewer's own host looked
+	// like a link of a tenth of the rate, and the rate followed it down for minutes. The cap
+	// waits for a second heavy report in a row; a lone one is an ordinary heavy cut.
+	if viewer.fb.Level >= pathHeavy {
+		r.heavyRun++
+	} else {
+		r.heavyRun = 0
+	}
+	if r.heavyRun >= 2 && viewer.fb.Kbps > 0 {
 		r.kbps = max(min(r.kbps, rateObserved*float64(viewer.fb.Kbps)), floor)
 	}
 	if queue >= pathMild {

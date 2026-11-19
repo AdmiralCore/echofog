@@ -4,12 +4,14 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/videolayer"
 )
 
 // STREAM-INV-4: the send rate on a path that loses 2 % of datagrams and recovers every unit by NACK
@@ -156,4 +158,22 @@ func TestSendRateLoss_AHeavyReportBetweenCleanOnesIsNotInARow(t *testing.T) {
 	clean := media.Feedback{Level: media.PathClean, Kbps: 12000}
 	got := rateAfterReports(t, 12000, 12000, heavy, clean, heavy)
 	require.Greater(t, got, 0.9*4000+1, "heavy, clean, heavy capped the rate at %.0f kbit/s", got)
+}
+
+// A child whose path loses 5 % to 8 % (the NACKs and the parity repair it, no queue) keeps every
+// layer: the grade is "hold", not "heavy", so nothing is cut; one that loses 12 % goes down to the base.
+func TestChildLayers_RecoveredLossBelowTenPercentKeepsEveryLayer(t *testing.T) {
+	for _, tc := range []struct {
+		loss    float64
+		wantCap uint8
+	}{{0.05, videolayer.All}, {0.079, videolayer.All}, {0.12, 0}} {
+		c := newChildLayers()
+		now := time.Unix(1000, 0)
+		for i := 0; i < 40; i++ {
+			now = now.Add(media.FeedbackInterval)
+			c.note(media.CongestionOf(tc.loss, tc.loss, true, 3, 3), true, now)
+			c.step(media.PathClean, videolayer.All, now)
+		}
+		require.Equal(t, tc.wantCap, c.cap, "loss %.3f", tc.loss)
+	}
 }
