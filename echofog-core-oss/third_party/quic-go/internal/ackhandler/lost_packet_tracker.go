@@ -46,6 +46,20 @@ func (t *lostPacketTracker) Delete(pn protocol.PacketNumber) {
 	})
 }
 
+// DeleteMany deletes several packets in one pass. pns must be in ascending order, as the tracker is.
+func (t *lostPacketTracker) DeleteMany(pns []protocol.PacketNumber) {
+	if len(pns) == 0 {
+		return
+	}
+	i := 0
+	t.lostPackets = slices.DeleteFunc(t.lostPackets, func(p lostPacket) bool {
+		for i < len(pns) && pns[i] < p.PacketNumber {
+			i++
+		}
+		return i < len(pns) && pns[i] == p.PacketNumber
+	})
+}
+
 func (t *lostPacketTracker) All() iter.Seq2[protocol.PacketNumber, monotime.Time] {
 	return func(yield func(protocol.PacketNumber, monotime.Time) bool) {
 		for _, p := range t.lostPackets {

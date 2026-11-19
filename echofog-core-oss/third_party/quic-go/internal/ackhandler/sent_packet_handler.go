@@ -23,6 +23,13 @@ const (
 	timeThreshold = 9.0 / 8
 	// Maximum reordering in packets before packet threshold loss detection considers a packet lost.
 	packetThreshold = 3
+	// Upper bounds of the reordering tolerance that spurious losses may raise (STREAM-FIX-3).
+	maxPacketThreshold = 128
+	maxLossDelay       = 300 * time.Millisecond
+	// The raised tolerance falls back toward the original: its excess halves for every
+	// toleranceDecayRTTs round trips (at least minToleranceDecay) without a spurious loss.
+	toleranceDecayRTTs = 16
+	minToleranceDecay  = 500 * time.Millisecond
 	// Before validating the client's address, the server won't send more than 3x bytes than it received.
 	amplificationFactor = 3
 	// We use Retry packets to derive an RTT estimate. Make sure we don't set the RTT to a super low value yet.
@@ -77,6 +84,10 @@ type sentPacketHandler struct {
 	handshakePackets *packetNumberSpace
 	appDataPackets   *packetNumberSpace
 	lostPackets      lostPacketTracker // only for application-data packet number space
+	// Adaptive reordering tolerance (STREAM-FIX-3): raised by a spurious loss, halved back by time.
+	pktThreshold protocol.PacketNumber // 0: the default packetThreshold
+	lossDelayMin time.Duration         // 0: only timeThreshold x RTT
+	toleranceAt  monotime.Time         // of the last raise or halving
 	// send time of the largest acknowledged packet, across all packet number spaces
 	largestAckedTime monotime.Time
 
@@ -171,7 +182,7 @@ func NewSentPacketHandler(
 		initialPackets:                 newPacketNumberSpace(initialPN, false),
 		handshakePackets:               newPacketNumberSpace(0, false),
 		appDataPackets:                 newPacketNumberSpace(0, true),
-		lostPackets:                    *newLostPacketTracker(64),
+		lostPackets:                    *newLostPacketTracker(512),
 		rttStats:                       rttStats,
 		connStats:                      connStats,
 		congestion:                     congestion,
@@ -496,9 +507,10 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 		h.detectSpuriousLosses(
 			ack,
 			rcvTime.Add(-min(ack.DelayTime, h.rttStats.MaxAckDelay())),
+			rcvTime,
 		)
 		// clean up lost packet history
-		h.lostPackets.DeleteBefore(rcvTime.Add(-3 * h.rttStats.PTO(false)))
+		h.lostPackets.DeleteBefore(rcvTime.Add(-max(3*h.rttStats.PTO(false), 2*maxLossDelay)))
 	}
 
 	// After this point, we must not use ackedPackets any longer!
@@ -526,7 +538,7 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 	return acked1RTTPacket, nil
 }
 
-func (h *sentPacketHandler) detectSpuriousLosses(ack *wire.AckFrame, ackTime monotime.Time) {
+func (h *sentPacketHandler) detectSpuriousLosses(ack *wire.AckFrame, ackTime, now monotime.Time) {
 	var maxPacketReordering protocol.PacketNumber
 	var maxTimeReordering time.Duration
 	ackRangeIdx := len(ack.AckRanges) - 1
@@ -561,8 +573,44 @@ func (h *sentPacketHandler) detectSpuriousLosses(ack *wire.AckFrame, ackTime mon
 			spuriousLosses = append(spuriousLosses, pn)
 		}
 	}
-	for _, pn := range spuriousLosses {
-		h.lostPackets.Delete(pn)
+	h.lostPackets.DeleteMany(spuriousLosses)
+	if len(spuriousLosses) > 0 {
+		h.decayTolerance(now) // settle the elapsed time first, so a raise is not halved at once
+		pkt := min(max(h.pktThreshold, maxPacketReordering+1), maxPacketThreshold)
+		delay := min(max(h.lossDelayMin, maxTimeReordering+maxTimeReordering/8), maxLossDelay)
+		// the decay clock restarts only when the tolerance actually grew, so a trickle of spurious
+		// losses at the current level cannot hold it up for ever
+		if pkt > h.pktThreshold || delay > h.lossDelayMin || h.toleranceAt.IsZero() {
+			h.toleranceAt = now
+		}
+		h.pktThreshold, h.lossDelayMin = pkt, delay
+	}
+}
+
+// decayTolerance halves the excess of the raised reordering tolerance over the default for every
+// stretch of toleranceDecayRTTs round trips since the last raise or halving, so a burst of jitter does
+// not slow the detection of real losses for the rest of the connection.
+func (h *sentPacketHandler) decayTolerance(now monotime.Time) {
+	if h.pktThreshold == 0 && h.lossDelayMin == 0 {
+		return
+	}
+	step := max(toleranceDecayRTTs*h.rttStats.SmoothedRTT(), minToleranceDecay)
+	for n := 0; now.Sub(h.toleranceAt) >= step; n++ {
+		if n >= 16 { // a long quiet: all of it is gone
+			h.pktThreshold, h.lossDelayMin = 0, 0
+			return
+		}
+		h.toleranceAt = h.toleranceAt.Add(step)
+		if h.pktThreshold > 0 {
+			h.pktThreshold = packetThreshold + (h.pktThreshold-packetThreshold)/2
+			if h.pktThreshold <= packetThreshold+1 {
+				h.pktThreshold = 0
+			}
+		}
+		h.lossDelayMin /= 2
+		if h.lossDelayMin < time.Millisecond {
+			h.lossDelayMin = 0
+		}
 	}
 }
 
@@ -834,7 +882,12 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 	pnSpace.lossTime = 0
 
 	maxRTT := float64(max(h.rttStats.LatestRTT(), h.rttStats.SmoothedRTT()))
-	lossDelay := time.Duration(timeThreshold * maxRTT)
+	h.decayTolerance(now)
+	lossDelay := max(time.Duration(timeThreshold*maxRTT), h.lossDelayMin)
+	pktThr := protocol.PacketNumber(packetThreshold)
+	if h.pktThreshold > pktThr {
+		pktThr = h.pktThreshold
+	}
 
 	// Minimum time of granularity before packets are deemed lost.
 	lossDelay = max(lossDelay, protocol.TimerGranularity)
@@ -867,7 +920,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 					})
 				}
 			}
-		} else if pnSpace.history.Difference(pnSpace.largestAcked, pn) >= packetThreshold {
+		} else if pnSpace.history.Difference(pnSpace.largestAcked, pn) >= pktThr {
 			packetLost = true
 			if !p.isPathProbePacket && p.IsAckEliciting() {
 				if h.logger.Debug() {

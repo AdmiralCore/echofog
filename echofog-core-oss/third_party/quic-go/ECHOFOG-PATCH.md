@@ -205,3 +205,15 @@ buffers are bounded, and the queues live only for a connection.
 installed another one, so after a NAT rebinding a media connection fell back to the loss-driven floor
 for the rest of its life. The installed controller is now kept (`customCongestion`), and the swap is
 done under `congestionMutex`. Without an installed controller nothing changes. No wire behaviour changes.
+
+### 5.4 `internal/ackhandler/sent_packet_handler.go`: adaptive reordering tolerance (STREAM-FIX-3)
+The loss detector declares a packet lost when 3 packets or 9/8 RTT have passed. On a line with jitter
+and no loss that reads every overtaken packet as lost, and `detectSpuriousLosses` computed the
+reordering it saw (`maxPacketReordering`, `maxTimeReordering`) but never used it. Now a spurious loss
+raises the packet threshold to `maxPacketReordering+1` (at most 128) and the minimum loss delay to
+`1.125 x maxTimeReordering` (at most 300 ms); the lost-packet tracker holds 512 packets (was 64) and
+its horizon is at least 600 ms. The raise decays: its excess over the default halves for every
+`max(16 x SRTT, 500 ms)` without a spurious loss, so a burst of jitter does not slow the detection of
+real losses for the rest of the connection. A peer can raise the tolerance only by acknowledging
+packets late, and only up to the caps; the cost is a later retransmission of lost stream data (at
+most 300 ms), and it decays. No wire behaviour changes. Unit tests: `internal/ackhandler/reorder_test.go`.

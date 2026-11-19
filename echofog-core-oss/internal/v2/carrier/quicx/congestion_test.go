@@ -30,6 +30,8 @@ type link struct {
 	// "delay D J" without "reorder" does the same); 0 keeps the line in order.
 	jitter time.Duration
 
+	dropped atomic.Int64 // packets the line itself dropped (queue full or random loss)
+
 	mu   sync.Mutex
 	free time.Time
 	rnd  *mrand.Rand
@@ -49,6 +51,7 @@ func (l *link) admit(n int) (time.Time, bool) {
 		l.free = now
 	}
 	if l.free.Sub(now) > l.limit || l.rnd.Float64() < l.loss {
+		l.dropped.Add(1)
 		return time.Time{}, false
 	}
 	l.free = l.free.Add(time.Duration(float64(n) / l.rate * float64(time.Second)))
@@ -196,6 +199,13 @@ func (e *lineEnv) connect() (client, server *quic.Conn) {
 // last d-warm of it (warm lets the controllers settle).
 func offer(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d time.Duration) (gotBits float64) {
 	t.Helper()
+	return offerWith(t, from, to, mbps, size, warm, d, true)
+}
+
+// offerWith is offer; floor false leaves out the OfferMedia report, as for datagrams the session does not
+// count as its own call media (a relay leg), so that only the connection's own controller rules them.
+func offerWith(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d time.Duration, floor bool) (gotBits float64) {
+	t.Helper()
 	var got atomic.Int64
 	var measuring atomic.Bool
 	ctx, cancel := context.WithCancel(t.Context())
@@ -224,7 +234,9 @@ func offer(t *testing.T, from, to mux.Carrier, mbps float64, size int, warm, d t
 			measuring.Store(true)
 		}
 		for time.Duration(sent)*interval <= el {
-			mux.OfferMedia(from, len(payload)) // what the session does for call media
+			if floor {
+				mux.OfferMedia(from, len(payload)) // what the session does for call media
+			}
 			_ = from.SendDatagram(payload)
 			sent++
 		}
