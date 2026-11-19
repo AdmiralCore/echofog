@@ -75,7 +75,7 @@ test('the cut is not a click: there is no step in the wave where the sound is dr
 });
 
 test('running dry fades out without a click, and the start fades in', () => {
-  const { out } = run({ seconds: 2, events: steady(0, 1000) }); // the source ends at 1 s
+  const { out } = run({ seconds: 2, events: steady(0, 1010), freq: 437 }); // the source ends at ~1 s, in the middle of a wave
   assert.ok(maxStep(out, 1, out.length) < 0.08, `largest step ${maxStep(out, 1, out.length)}`);
   assert.equal(out[out.length - 1], 0);
 });
@@ -84,6 +84,13 @@ test('a source a tenth of a percent faster than the sound card does not grow the
   const ev = []; for (let m = 0; m < 60000; m += 19.98) ev.push([m, 1]);
   const { log } = run({ seconds: 60, events: ev });
   assert.ok(maxQueued(log, 1000, 60000) <= 125, `queue ${maxQueued(log, 1000, 60000)} ms`);
+});
+
+test('a queue between the lines (more than 80, less than 120 ms) drifts down by skipping a frame now and then', () => {
+  const ev = [[0, 5], ...steady(20, 30000)]; // 100 ms to start with, then one piece per piece played
+  const { log } = run({ seconds: 30, events: ev });
+  const early = maxQueued(log, 500, 2000), late = maxQueued(log, 28000, 30000);
+  assert.ok(late <= early - 10 && late <= 85, `from ${early} to ${late} ms`);
 });
 
 test('the worklet text runs where the browser runs it and plays what it is sent', () => {

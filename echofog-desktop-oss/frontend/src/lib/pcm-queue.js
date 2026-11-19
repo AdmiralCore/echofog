@@ -12,12 +12,12 @@ export class PcmQueue {
   constructor(rate = 48000) {
     // interleaved stereo samples in `v` ms
     this.ms = (v) => (2 * rate * v) / 1000;
-    this.START_MS = 80;
-    this.HOLD_MS = 40; // below this a frame is held now and then
-    this.SKIP_MS = 120; // above this a frame is skipped now and then
-    this.TRIM_ABOVE_MS = 400; // above this the queue is cut at once
-    this.TRIM_TO_MS = 400; // to this
-    this.XFADE = 0; // frames of the ramp after a cut
+    this.START_MS = 40; // starts to play when this much is queued (was 80)
+    this.HOLD_MS = 15; // below this a frame is held now and then
+    this.SKIP_MS = 80; // above this a frame is skipped now and then
+    this.TRIM_ABOVE_MS = 120; // above this the queue is cut at once
+    this.TRIM_TO_MS = 60; // to this
+    this.XFADE = 128; // frames of the ramp after a cut
     this.q = [];
     this.at = 0;
     this.queued = 0;
@@ -27,6 +27,8 @@ export class PcmQueue {
     this.l = 0;
     this.r = 0;
     this.fade = 0; // frames of the ramp that are left
+    this.hl = 0;
+    this.hr = 0;
     this.trims = 0;
   }
 
@@ -49,6 +51,7 @@ export class PcmQueue {
       if (have <= drop) { drop -= have; this.queued -= have; this.q.shift(); this.at = 0; } else { this.at += drop; this.queued -= drop; drop = 0; }
     }
     this.fade = this.XFADE;
+    this.hl = this.l * this.gain; this.hr = this.r * this.gain; // the last sample played, the start of the ramp
     this.trims++;
   }
 
@@ -74,7 +77,6 @@ export class PcmQueue {
         if (this.queued > this.ms(this.SKIP_MS)) this.take();
         else if (this.queued < this.ms(this.HOLD_MS) && this.gain === 1) { l[i] = this.l; r[i] = this.r; continue; }
       }
-      const pl = this.l, pr = this.r;
       if (this.take()) {
         this.gain = Math.min(1, this.gain + 1 / 128);
       } else {
@@ -83,9 +85,9 @@ export class PcmQueue {
       }
       let ol = this.l * this.gain, or = this.r * this.gain;
       if (this.fade > 0) {
-        // from the sample that went out before the cut to the sample that follows it
+        // from the sample that went out before the cut to the sound that follows it
         const a = 1 - this.fade / this.XFADE;
-        ol = pl * (1 - a) + ol * a; or = pr * (1 - a) + or * a;
+        ol = this.hl * (1 - a) + ol * a; or = this.hr * (1 - a) + or * a;
         this.fade--;
       }
       l[i] = ol; r[i] = or;

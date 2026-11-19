@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { createPace, paceKind } from '../pace-loop.js';
+import { pcmPlayerSource } from '../pcm-queue.js';
 import { on as EventsOn } from '../api.js';
 import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
@@ -807,7 +808,7 @@ class CallService {
     try {
       const ctx = this.ensureAudioContext();
       if (!this.pcmModule) {
-        const url = URL.createObjectURL(new Blob([PCM_PLAYER], { type: 'text/javascript' }));
+        const url = URL.createObjectURL(new Blob([pcmPlayerSource()], { type: 'text/javascript' }));
         this.pcmModule = ctx.audioWorklet.addModule(url);
       }
       await this.pcmModule;
@@ -1436,60 +1437,6 @@ export function opusStereo(sdp, lines) {
   }
   return parts.join('\r\n');
 }
-
-// Plays the PCM Go sends (20 ms at a time, through the UI's event queue, which stalls now and then)
-// into the screen-sound track. It keeps about 80 ms queued: the sound card that captures and the
-// one this context runs on keep slightly different time, so a frame in 500 is skipped or held to
-// stay near that, which nobody hears. Running dry fades the last sample out over 64 samples and
-// starting again fades in, where a hard stop and start were clicks; a queue far too long (a stall
-// that ended) drops to the target at once.
-const PCM_PLAYER = `
-const ms = (v) => 2 * sampleRate * v / 1000; // interleaved stereo samples
-class EchofogPcm extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.q = []; this.at = 0; this.queued = 0;
-    this.playing = false; this.gain = 0; this.n = 0; this.l = 0; this.r = 0;
-    this.port.onmessage = (e) => {
-      this.q.push(e.data);
-      this.queued += e.data.length;
-      while (this.queued > ms(400) && this.q.length > 1) {
-        const d = this.q.shift();
-        this.queued -= d.length - this.at;
-        this.at = 0;
-      }
-    };
-  }
-  take() {
-    const d = this.q[0];
-    if (!d) return false;
-    this.l = d[this.at]; this.r = d[this.at + 1];
-    this.at += 2; this.queued -= 2;
-    if (this.at >= d.length) { this.q.shift(); this.at = 0; }
-    return true;
-  }
-  process(_, outputs) {
-    const l = outputs[0][0], r = outputs[0][1] || l;
-    if (!this.playing && this.queued < ms(80)) return true;
-    this.playing = true;
-    for (let i = 0; i < l.length; i++) {
-      if (++this.n % 500 === 0) {
-        if (this.queued > ms(120)) this.take();
-        else if (this.queued < ms(40) && this.gain === 1) { l[i] = this.l; r[i] = this.r; continue; }
-      }
-      if (this.take()) {
-        this.gain = Math.min(1, this.gain + 1 / 128);
-      } else {
-        this.gain = Math.max(0, this.gain - 1 / 64);
-        if (this.gain === 0) this.playing = false;
-      }
-      l[i] = this.l * this.gain; r[i] = this.r * this.gain;
-    }
-    return true;
-  }
-}
-registerProcessor('echofog-pcm', EchofogPcm);
-`;
 
 // The Go bridge receives one SDP and has no trickle channel, so send the answer with candidates.
 function waitIceGathering(pc, timeoutMs) {
