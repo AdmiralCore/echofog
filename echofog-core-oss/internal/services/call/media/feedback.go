@@ -51,6 +51,14 @@ type Feedback struct {
 	DelayMs int     // the queue: how far the window's delay is above the path's lowest
 }
 
+// A loss the NACKs and the parity repair, with no queue building, is the path's random loss, not
+// its limit. A stream that held and cut itself at 2 % found no way back up: that grade was "hold",
+// which never climbs, and the noise of a few hundred units a window cut it again (STREAM-INV-4).
+const (
+	holdLoss = 0.04 // the rate stays
+	mildLoss = 0.08 // the rate goes down a little
+)
+
 // congestionOf grades a window by the loss of the last two (one window of a quarter second is
 // a few hundred units, too few to tell 10% from 15%) and a burst in the last one alone. Delay
 // must last two windows, as one large frame (a keyframe) fills the path for a moment on its own.
@@ -61,9 +69,9 @@ func congestionOf(loss, burst float64, lossKnown bool, q, prevQ int) Congestion 
 		return PathFlood
 	case lossKnown && loss >= 0.10, both(200):
 		return PathHeavy
-	case lossKnown && loss >= 0.05, q >= 80 && prevQ >= 40 && q > prevQ, both(120):
+	case lossKnown && loss >= mildLoss, q >= 80 && prevQ >= 40 && q > prevQ, both(120):
 		return PathMild
-	case lossKnown && loss >= 0.02, q >= 40:
+	case lossKnown && loss >= holdLoss, q >= 40:
 		return PathHold
 	}
 	return PathClean
@@ -221,4 +229,11 @@ func (d *MediaDispatcher) StreamFeedback(interval time.Duration) map[string]Feed
 		}
 	}
 	return out
+}
+
+// CongestionOf grades a window by loss and queue delay as a viewer's report does (loss and burst
+// are shares, q and prevQ the delay above the path's lowest, in ms, this window and the last).
+// Exported for the call layer's tests of the rate control.
+func CongestionOf(loss, burst float64, lossKnown bool, q, prevQ int) Congestion {
+	return congestionOf(loss, burst, lossKnown, q, prevQ)
 }

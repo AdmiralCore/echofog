@@ -305,6 +305,9 @@ func TestRoom_ALateReportDoesNotHandTheRateToAWeakViewer(t *testing.T) {
 	room.feedback["s"] = map[types.PeerID]viewerReport{weak: {fb: heavy, viewer: weak, at: b.cm.now()}}
 	room.sendRate = sendRateState{kbps: 6000}
 	b.cm.rateTickLocked(room, b.cm.now())
+	// the cap to what arrived waits for a second heavy report in a row (rate.go heavyRun)
+	room.sendRate.sinceCut = rateCooldown + 1
+	b.cm.rateTickLocked(room, b.cm.now().Add(rateInterval))
 	alone := room.sendRate.kbps
 	b.cm.mu.Unlock()
 	require.Less(t, alone, 4000.0, "the only viewer, found weak, no longer sets the rate: %.0f kbps", alone)
