@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -43,7 +44,8 @@ const (
 	nvBitstreamBuffer = 0
 )
 
-// nvBuf is a vendor structure as bytes.
+// nvBuf is a vendor structure as bytes. addr() gives its address as a plain number, which does not keep
+// the bytes alive: the caller holds the buffer with runtime.KeepAlive until the call that reads it is over.
 type nvBuf []byte
 
 func newNvBuf(size int, version uint32) nvBuf {
@@ -160,7 +162,9 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 	open.u32(off_NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_deviceType, 0) // DirectX
 	open.ptr(off_NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_device, d.dev)
 	open.u32(off_NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_apiVersion, nvAPIVersion)
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncOpenEncodeSessionEx), open.addr(), uintptr(unsafe.Pointer(&e.enc))); st != 0 {
+	st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncOpenEncodeSessionEx), open.addr(), uintptr(unsafe.Pointer(&e.enc)))
+	runtime.KeepAlive(open)
+	if st != 0 {
 		return fail(e.nvErr("OpenEncodeSessionEx", st))
 	}
 
@@ -186,8 +190,10 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 	pc := newNvBuf(size_NV_ENC_PRESET_CONFIG, ver_PRESET)
 	pc.u32(8+off_NV_ENC_CONFIG_version, ver_CONFIG) // presetCfg is aligned to 8
 	codec, pr := nvGuidH264, preset
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodePresetConfigEx), uintptr(e.enc),
-		uintptr(unsafe.Pointer(&codec)), uintptr(unsafe.Pointer(&pr)), nvTuningLowLat, pc.addr()); st != 0 {
+	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodePresetConfigEx), uintptr(e.enc),
+		uintptr(unsafe.Pointer(&codec)), uintptr(unsafe.Pointer(&pr)), nvTuningLowLat, pc.addr())
+	runtime.KeepAlive(pc)
+	if st != 0 {
 		return fail(e.nvErr("GetEncodePresetConfigEx", st))
 	}
 	e.cfg = make(nvBuf, size_NV_ENC_CONFIG)
@@ -210,13 +216,18 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeWidth, uint32(width))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeHeight, uint32(height))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_tuningInfo, nvTuningLowLat)
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncInitializeEncoder), uintptr(e.enc), e.initP.addr()); st != 0 {
+	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncInitializeEncoder), uintptr(e.enc), e.initP.addr())
+	runtime.KeepAlive(e.initP)
+	runtime.KeepAlive(e.cfg) // initP points into it
+	if st != 0 {
 		return fail(e.nvErr("InitializeEncoder", st))
 	}
 
 	for i := 0; i < nvOutputBuffers; i++ {
 		cb := newNvBuf(size_NV_ENC_CREATE_BITSTREAM_BUFFER, ver_CREATEBS)
-		if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncCreateBitstreamBuffer), uintptr(e.enc), cb.addr()); st != 0 {
+		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncCreateBitstreamBuffer), uintptr(e.enc), cb.addr())
+		runtime.KeepAlive(cb)
+		if st != 0 {
 			return fail(e.nvErr("CreateBitstreamBuffer", st))
 		}
 		bs := cb.getPtr(off_NV_ENC_CREATE_BITSTREAM_BUFFER_bitstreamBuffer)
@@ -298,7 +309,9 @@ func (e *nvEncoder) register(tex unsafe.Pointer) (unsafe.Pointer, error) {
 	rr.ptr(off_NV_ENC_REGISTER_RESOURCE_resourceToRegister, tex)
 	rr.u32(off_NV_ENC_REGISTER_RESOURCE_bufferFormat, nvBufferNV12)
 	rr.u32(off_NV_ENC_REGISTER_RESOURCE_bufferUsage, 0) // input image
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncRegisterResource), uintptr(e.enc), rr.addr()); st != 0 {
+	st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncRegisterResource), uintptr(e.enc), rr.addr())
+	runtime.KeepAlive(rr)
+	if st != 0 {
 		return nil, e.nvErr("RegisterResource", st)
 	}
 	r := rr.getPtr(off_NV_ENC_REGISTER_RESOURCE_registeredResource)
@@ -321,6 +334,8 @@ func (e *nvEncoder) failed() error {
 }
 
 // encode hands the encoder an NV12 texture. It must not be written until its frame comes out.
+// It runs on the stream's goroutine, the same one that calls close, and never after it: close ends the
+// job channel, so an encode after close would panic.
 func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool) error {
 	var bs unsafe.Pointer
 	select {
@@ -337,7 +352,9 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 	}
 	mp := newNvBuf(size_NV_ENC_MAP_INPUT_RESOURCE, ver_MAP)
 	mp.ptr(off_NV_ENC_MAP_INPUT_RESOURCE_registeredResource, reg)
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncMapInputResource), uintptr(e.enc), mp.addr()); st != 0 {
+	st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncMapInputResource), uintptr(e.enc), mp.addr())
+	runtime.KeepAlive(mp)
+	if st != 0 {
 		e.mu.Unlock()
 		e.free <- bs
 		return e.nvErr("MapInputResource", st)
@@ -355,7 +372,8 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 	pp.ptr(off_NV_ENC_PIC_PARAMS_outputBitstream, bs)
 	pp.u32(off_NV_ENC_PIC_PARAMS_bufferFmt, nvBufferNV12)
 	pp.u32(off_NV_ENC_PIC_PARAMS_pictureStruct, nvPicStructFrame)
-	st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), pp.addr())
+	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), pp.addr())
+	runtime.KeepAlive(pp)
 	if st != 0 {
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnmapInputResource), uintptr(e.enc), uintptr(mapped))
 		e.mu.Unlock()
@@ -379,7 +397,9 @@ func (e *nvEncoder) outputLoop() {
 	for j := range e.jobs {
 		lk := newNvBuf(size_NV_ENC_LOCK_BITSTREAM, ver_LOCK)
 		lk.ptr(off_NV_ENC_LOCK_BITSTREAM_outputBitstream, j.bs)
-		if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncLockBitstream), uintptr(e.enc), lk.addr()); st != 0 {
+		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncLockBitstream), uintptr(e.enc), lk.addr())
+		runtime.KeepAlive(lk)
+		if st != 0 {
 			e.fail(e.nvErr("LockBitstream", st))
 			e.release(j)
 			continue
@@ -425,7 +445,9 @@ func (e *nvEncoder) setBitrate(bps uint32) {
 	e.setRate(uint64(bps))
 	rp := newNvBuf(size_NV_ENC_RECONFIGURE_PARAMS, ver_RECONF)
 	copy(rp[off_NV_ENC_RECONFIGURE_PARAMS_reInitEncodeParams:], e.initP)
-	if st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncReconfigureEncoder), uintptr(e.enc), rp.addr()); st == 0 {
+	st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncReconfigureEncoder), uintptr(e.enc), rp.addr())
+	runtime.KeepAlive(rp)
+	if st == 0 {
 		e.bitrate.Store(uint64(bps))
 	}
 }
@@ -451,6 +473,7 @@ func (e *nvEncoder) close() {
 		eos := newNvBuf(size_NV_ENC_PIC_PARAMS, ver_PIC)
 		eos.u32(off_NV_ENC_PIC_PARAMS_encodePicFlags, nvPicFlagEOS)
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), eos.addr())
+		runtime.KeepAlive(eos)
 	}
 	close(e.jobs)
 	if !e.started {
@@ -458,9 +481,16 @@ func (e *nvEncoder) close() {
 	}
 	select {
 	case <-e.done:
+		e.destroy()
 	case <-time.After(2 * time.Second):
-		return // leaked, not freed under the loop
+		// The output loop is stuck in the driver: the session is not destroyed under it, but it is once
+		// the loop returns, so the slot (consumer cards allow a few sessions) is not lost for good.
+		go func() { <-e.done; e.destroy() }()
 	}
+}
+
+// destroy frees the session's resources; the output loop is over.
+func (e *nvEncoder) destroy() {
 	if e.enc != nil {
 		for _, r := range e.regs {
 			nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnregisterResource), uintptr(e.enc), uintptr(r))

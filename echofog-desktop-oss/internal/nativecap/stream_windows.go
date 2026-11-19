@@ -530,10 +530,10 @@ func (s *Stream) cur() frameEncoder {
 // newEncoder opens the stream's encoder: the NVIDIA one called directly on a NVIDIA card where it opens,
 // Media Foundation's otherwise (another vendor, an old driver, ECHOFOG_ENCODER=mft).
 func newEncoder(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
-	if nvencWanted() {
+	if nvencWanted() && d.adapterVendor == nvidiaVendor {
 		if e, err := startNvEncoder(d, w, h, fps, kbps, layers, out); err == nil {
 			return e, nil
-		} else if d.adapterVendor == nvidiaVendor {
+		} else {
 			slog.Warn("direct NVENC not used, falling back to Media Foundation", "err", err)
 		}
 	}
