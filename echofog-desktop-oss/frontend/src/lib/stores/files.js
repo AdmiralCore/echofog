@@ -83,6 +83,8 @@ export const accept = (id) => act(() => App.AcceptFile(id));
 export const decline = (id) => act(async () => { await App.DeclineFile(id); return refresh(id); });
 export const cancel = (id) => act(async () => { await App.CancelFile(id); return refresh(id); });
 export const showInFolder = (id) => act(() => App.ShowTransferFile(id));
+/** Keeps a received file out of the media cache clean-up (or lets it go); the core answers with the changed transfer. */
+export const pin = (id, on) => act(async () => { await App.PinFile(id, on); return refresh(id); });
 
 /** Opens a received file; a file that runs a program opens only after the user confirms. */
 export async function openFile(t) {

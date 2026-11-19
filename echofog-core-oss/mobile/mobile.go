@@ -331,7 +331,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	var amu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { amu.RLock(); defer amu.RUnlock(); return ap }
-	states := app.NewChatStates()
+	states := app.NewChatStatesKV(i.store.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
 	sink := node.EventFunc(func(e node.Event) {
 		i.ev.emit(nodeEvent(e))
 		if a := getApp(); a != nil {
@@ -420,6 +420,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.app = a
+	rt.ProtectCards(a.IsContact) // a contact's card is the last the book drops (STORE-1)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) { i.ev.emit(chatEvent(c)) }),

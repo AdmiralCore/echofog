@@ -549,3 +549,13 @@ export function SetRoomSwitch(arg1:string,arg2:string,arg3:string,arg4:boolean):
 export function GroupAvatarPose(arg1:string,arg2:number,arg3:string):Promise<void>;
 
 export function GroupAvatars(arg1:string):Promise<Array<node.AvatarSetDTO>>;
+
+export function ClearMediaCache():Promise<dto.CacheClearedDTO>;
+
+export function GetStorageUsage():Promise<dto.StorageUsageDTO>;
+
+export function PinFile(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetAutoDownload(arg1:number):Promise<void>;
+
+export function SetMediaLimit(arg1:number):Promise<void>;

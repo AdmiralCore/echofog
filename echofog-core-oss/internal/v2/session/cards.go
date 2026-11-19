@@ -49,6 +49,12 @@ type CardBook struct {
 	mu   sync.Mutex
 	book *objects.CardBook
 	kv   store.KV
+
+	// the ceiling and its bookkeeping (cards_cap.go)
+	maxCards int
+	protect  func(node [32]byte) bool
+	touched  map[string]uint64 // card record key -> when it was added or used last
+	tick     uint64
 }
 
 // OpenCardBook opens the card book over a store namespace and restores cards, device lists and
@@ -58,10 +64,13 @@ func OpenCardBook(kv store.KV) (*CardBook, error) {
 	if kv == nil {
 		return nil, fmt.Errorf("%w: no KV for the card book", ErrConfig)
 	}
-	b := &CardBook{book: objects.NewCardBook(), kv: kv}
+	b := &CardBook{book: objects.NewCardBook(), kv: kv, touched: map[string]uint64{}}
 	if err := b.load(); err != nil {
 		return nil, err
 	}
+	b.mu.Lock()
+	b.enforceLocked(nil)
+	b.mu.Unlock()
 	return b, nil
 }
 
@@ -92,7 +101,9 @@ func (b *CardBook) load() error {
 		if err != nil {
 			continue
 		}
-		_, _ = b.book.Add(c)
+		if _, err := b.book.Add(c); err == nil {
+			b.touchLocked(c)
+		}
 	}
 
 	bad, err := b.scan(badRecordType)
@@ -143,6 +154,8 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 		if perr := b.kv.Put(cardRecord(c), c.Env.Raw); perr != nil {
 			return res, perr
 		}
+		b.touchLocked(c)
+		b.enforceLocked(c)
 	}
 	if err != nil {
 		b.persistMisbehavingLocked()
@@ -187,7 +200,11 @@ func (b *CardBook) Get(deviceID [32]byte, scope objects.Scope, inviteID []byte) 
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.book.Get(deviceID, scope, inviteID)
+	c := b.book.Get(deviceID, scope, inviteID)
+	if c != nil {
+		b.touchLocked(c)
+	}
+	return c
 }
 
 // Latest returns the device's newest card of any scope, or nil.
@@ -197,7 +214,11 @@ func (b *CardBook) Latest(deviceID [32]byte) *objects.Card {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.book.Latest(deviceID)
+	c := b.book.Latest(deviceID)
+	if c != nil {
+		b.touchLocked(c)
+	}
+	return c
 }
 
 // LatestCards returns the newest live card of every device, newest first. It is the read-only view

@@ -1085,3 +1085,23 @@ export function GroupAvatarPose(arg1, arg2, arg3) {
 export function GroupAvatars(arg1) {
   return window['go']['main']['App']['GroupAvatars'](arg1);
 }
+
+export function ClearMediaCache() {
+  return window['go']['main']['App']['ClearMediaCache']();
+}
+
+export function GetStorageUsage() {
+  return window['go']['main']['App']['GetStorageUsage']();
+}
+
+export function PinFile(arg1, arg2) {
+  return window['go']['main']['App']['PinFile'](arg1, arg2);
+}
+
+export function SetAutoDownload(arg1) {
+  return window['go']['main']['App']['SetAutoDownload'](arg1);
+}
+
+export function SetMediaLimit(arg1) {
+  return window['go']['main']['App']['SetMediaLimit'](arg1);
+}

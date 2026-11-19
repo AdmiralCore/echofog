@@ -314,6 +314,10 @@ type FileTransferDTO struct {
 	Fetching  int   `json:"fetching,omitempty"`
 	Created   int64 `json:"created"` // unix milliseconds
 	Updated   int64 `json:"updated"`
+	// Pinned: the user keeps this received file, the media cache never removes it. Cleared: the received file was
+	// removed from this computer by the cache limit or by clearing the cache.
+	Pinned  bool `json:"pinned,omitempty"`
+	Cleared bool `json:"cleared,omitempty"`
 }
 
 // SavedMessageDTO is a message the user bookmarked: a copy, so it stays even when the chat goes.
@@ -333,4 +337,32 @@ type SavedMessageDTO struct {
 	FileSize int64  `json:"fileSize,omitempty"`
 	Ts       int64  `json:"ts"`      // when the message was written, unix milliseconds
 	SavedAt  int64  `json:"savedAt"` // unix milliseconds
+}
+
+// StorageChatDTO is what one chat takes on this computer (the Storage screen).
+type StorageChatDTO struct {
+	ChatID string `json:"chatId"` // "d:<peer>" or "g:<group>", as the UI names chats
+	Bytes  int64  `json:"bytes"`
+	Files  int    `json:"files"`
+}
+
+// StorageUsageDTO is what the app keeps on this computer, in bytes, and the two settings of the media cache.
+type StorageUsageDTO struct {
+	History         int64            `json:"history"`
+	Media           int64            `json:"media"`
+	Voice           int64            `json:"voice"`
+	Logs            int64            `json:"logs"`
+	DB              int64            `json:"db"`
+	Total           int64            `json:"total"`
+	MediaFiles      int              `json:"mediaFiles"`
+	Chats           []StorageChatDTO `json:"chats"` // the ten with the most media, biggest first
+	DownloadDir     string           `json:"downloadDir"`
+	MediaLimit      int64            `json:"mediaLimit"`      // bytes; the oldest received files go beyond it
+	AutoDownloadMax int64            `json:"autoDownloadMax"` // bytes; 0: pictures and video are not fetched without asking
+}
+
+// CacheClearedDTO is what clearing the media cache removed.
+type CacheClearedDTO struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
 }

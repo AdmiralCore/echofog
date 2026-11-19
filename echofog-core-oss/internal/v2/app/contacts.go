@@ -102,6 +102,9 @@ func (a *App) saveContact(node string, r contactRec) error {
 }
 
 // Contacts lists contacts by alias.
+// IsContact says whether the account is one of the contacts and not blocked.
+func (a *App) IsContact(account [32]byte) bool { return a.contactOK(account) == nil }
+
 func (a *App) Contacts() ([]Contact, error) {
 	ents, err := a.scanContacts(a.maxContacts())
 	if err != nil {
