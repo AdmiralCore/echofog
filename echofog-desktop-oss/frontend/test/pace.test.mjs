@@ -38,6 +38,7 @@ test('a slower output device or a deeper audio buffer raises the picture delay b
 test('network jitter wins when it asks for more than the sound does; nothing goes past the ceiling', () => {
   assert.equal(videoTarget({ jitterMs: 60, hasAudio: true, audioJbMs: 0, outLatMs: 0 }), Math.max(150, syncTarget({ audioJbMs: 0, outLatMs: 0 })));
   assert.equal(videoTarget({ jitterMs: 1e6, hasAudio: true, audioJbMs: 1e6, outLatMs: 1e6 }), TARGET_MAX_MS);
+  assert.equal(TARGET_MAX_MS, 200, 'a picture is never held for more than 200 ms');
   assert.equal(videoTarget({ jitterMs: 3, hasAudio: true, audioJbMs: NaN, outLatMs: undefined }), videoTarget({ jitterMs: 3, hasAudio: true, audioJbMs: 0, outLatMs: 0 }));
 });
 
@@ -47,6 +48,7 @@ test('a viewer takes the highest temporal layer that divides the screen rate eve
   assert.equal(layerFps(120, 60, [60, 30]), 60, '120 / 60 = 2 ticks per frame, even');
   assert.equal(layerFps(60, 144, [144, 72, 36]), 36, 'nothing divides 60: the highest layer under it');
   assert.equal(layerFps(144, 60, [60, 30]), 60, 'nothing divides 144 either: every layer is shown, no layer helps');
+  assert.equal(layerFps(144, 144, [96, 72, 48]), 72, '72 divides 144, 96 does not: the even one wins over the higher one');
   assert.equal(layerFps(60, 60, [60, 30]), 60);
   assert.equal(layerFps(0, 60, [60, 30]), 60, 'an unknown screen keeps every layer');
   assert.equal(layerFps(60, 60, []), 0, 'no layers offered: nothing to pick');
