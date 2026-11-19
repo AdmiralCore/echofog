@@ -237,6 +237,8 @@ type fileNode struct {
 	dir  string // downloads
 	src  string // where the files to send are
 	lim  app.FileLimits
+	// storage: the folders the Storage screen sizes (storage_test.go)
+	storage []app.StorageDir
 
 	mu    sync.Mutex
 	free  uint64
@@ -263,7 +265,7 @@ func (n *fileNode) build() {
 	n.t.Helper()
 	a, err := app.New(app.Config{
 		Runtime: n.rig.rt, Links: n.rig.ln, Store: n.rig.kv, Clock: n.clk, Self: n.node, Mode: app.ModePublic, Version: "0.3.0",
-		Chat: n.log, Files: n.hold, FileNet: n.net, FileDir: n.dir, FileLimits: n.lim,
+		Chat: n.log, Files: n.hold, FileNet: n.net, FileDir: n.dir, FileLimits: n.lim, StorageDirs: n.storage,
 		FileFree: func(string) (uint64, error) { n.mu.Lock(); defer n.mu.Unlock(); return n.free, nil },
 		FileWait: func(ctx context.Context, _ time.Duration) bool {
 			n.mu.Lock()

@@ -73,7 +73,11 @@ type Transfer struct {
 	// Members, Delivered: for a file posted in a group, who it was offered to and who has all of it.
 	Members, Delivered int
 	Voice              bool
-	Created, Updated   time.Time
+	// Pinned: the user keeps this received file; the media cache never evicts or clears it (storage.go).
+	Pinned bool
+	// Cleared: the received file was removed from this device by the cache limit or by clearing the cache.
+	Cleared          bool
+	Created, Updated time.Time
 }
 
 // FileHolder is the part of *files.Server the app uses.
