@@ -302,6 +302,10 @@ export function GetDownloadDir() {
   return window['go']['main']['App']['GetDownloadDir']();
 }
 
+export function GetFeatures() {
+  return window['go']['main']['App']['GetFeatures']();
+}
+
 export function GetExitPayment() {
   return window['go']['main']['App']['GetExitPayment']();
 }
@@ -812,6 +816,10 @@ export function SetExitFreePeers(arg1) {
 
 export function SetExitName(arg1, arg2) {
   return window['go']['main']['App']['SetExitName'](arg1, arg2);
+}
+
+export function SetFeatures(arg1) {
+  return window['go']['main']['App']['SetFeatures'](arg1);
 }
 
 export function SetGroupRole(arg1, arg2, arg3) {

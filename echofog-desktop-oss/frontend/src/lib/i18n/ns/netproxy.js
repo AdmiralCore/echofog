@@ -27,7 +27,7 @@ export default {
     'netproxy.now.on': 'Now through the proxy {addr}',
     'netproxy.now.off': 'Now without a proxy',
     'netproxy.now.calls': 'calls: {route}',
-    'netproxy.limits': 'Through a proxy the app goes over TCP only and is slower. Whole-computer VPN mode is off while it is on. Relays on port 443 work best: many Tor exits do not let other ports out.',
+    'netproxy.limits': 'Through a proxy the app goes over TCP only and is slower. Relays on port 443 work best: many Tor exits do not let other ports out.',
   },
   ru: {
     'netproxy.title': 'Tor и прокси',
@@ -56,6 +56,6 @@ export default {
     'netproxy.now.on': 'Сейчас через прокси {addr}',
     'netproxy.now.off': 'Сейчас без прокси',
     'netproxy.now.calls': 'звонки: {route}',
-    'netproxy.limits': 'Через прокси приложение ходит только по TCP и работает медленнее. Режим VPN «весь компьютер» с ним не включается. Лучше всего работают релеи на порту 443: многие выходы Tor не выпускают на другие порты.',
+    'netproxy.limits': 'Через прокси приложение ходит только по TCP и работает медленнее. Лучше всего работают релеи на порту 443: многие выходы Tor не выпускают на другие порты.',
   },
 };

@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"testing"
 )
 
@@ -99,5 +102,51 @@ func TestTheKillSwitchCannotBeTurnedOnWhileTheVPNIsHidden(t *testing.T) {
 	}
 	if err := a.SetKillSwitch(false); errors.Is(err, errFeatureOff) {
 		t.Fatalf("turning it off must stay possible, got %v", err)
+	}
+}
+
+// Turning the VPN off in Settings lets go of what it held: the person must not keep a block and lose the button for it.
+func TestHidingTheVPNLetsGoOfAHeldKillSwitch(t *testing.T) {
+	isolateConfig(t)
+	a := NewApp()
+	if err := a.SetFeatures(Features{VPN: true}); err != nil {
+		t.Fatal(err)
+	}
+	n := stubKill(t, true, nil)
+	if err := a.SetFeatures(Features{VPN: false}); err != nil {
+		t.Fatal(err)
+	}
+	if *n != 1 {
+		t.Fatalf("released %d times after the VPN was hidden, want 1", *n)
+	}
+	if a.GetFeatures().VPN {
+		t.Fatal("the VPN is still on")
+	}
+}
+
+// startup needs a running window, so the test reads its source: the release of a held kill switch must be one of its calls.
+func TestStartupLetsGoOfAHeldKillSwitch(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "app.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "startup" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "applyFeatureSafety" {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	if !found {
+		t.Fatal("startup does not call applyFeatureSafety: a kill switch left by an old build would keep the computer offline")
 	}
 }

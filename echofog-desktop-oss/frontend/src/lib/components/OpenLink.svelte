@@ -9,6 +9,7 @@
   import { addContact, joinGroup, loadChats, openChat } from '../stores/chats.js';
   import { showPaid } from '../stores/protocol.js';
   import { view } from '../stores/nav.js';
+  import { features } from '../features.js'; // the "use as exit" actions are the VPN's: hidden with it (UI-HIDE-1)
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
 
@@ -154,9 +155,9 @@
         <div class="actions">
           {#if hidden}
             <button class="primary" disabled={!!busy} on:click={joinHidden}>{#if busy === 'join'}<span class="spinner light"></span>{/if}{$t('links.join')}</button>
-            <button disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner"></span>{/if}{$t('links.joinAndVpn')}</button>
+            {#if $features.vpn}<button disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner"></span>{/if}{$t('links.joinAndVpn')}</button>{/if}
           {:else if node}
-            <button class="primary" disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner light"></span>{/if}<Icon name="shield" size={16} /> {$t('links.useAsExit')}</button>
+            {#if $features.vpn}<button class="primary" disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner light"></span>{/if}<Icon name="shield" size={16} /> {$t('links.useAsExit')}</button>{/if}
             {#if $showPaid}
               <button disabled={!!busy} on:click={addRelay}>{#if busy === 'relay'}<span class="spinner"></span>{/if}<Icon name="relay" size={16} /> {$t('links.addRelay')}</button>
             {:else}

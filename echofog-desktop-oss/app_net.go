@@ -175,6 +175,9 @@ func (a *App) StopVPNForSwitch() error {
 
 // SetKillSwitch turns the kill switch of whole-computer mode on or off.
 func (a *App) SetKillSwitch(on bool) error {
+	if on && !a.GetFeatures().VPN {
+		return errFeatureOff // UI-HIDE-1: the VPN is hidden, its kill switch cannot be turned on
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return errors.New("node not started")

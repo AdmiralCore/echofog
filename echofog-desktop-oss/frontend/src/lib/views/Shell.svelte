@@ -32,19 +32,16 @@
   import Avatar from '../components/ui/Avatar.svelte';
   import SpacesRail from '../features/chat/SpacesRail.svelte';
   import { t } from '../i18n/index.js';
+  import { features, railDestinations, bottomItems, hotkeyView, viewAllowed, loadFeatures, refreshFunds } from '../features.js';
 
   // the rail is "where I go": the personal chats and the spaces on top (SpacesRail), then the places of
-  // the app at the foot (VPN, wallet); settings sit behind the avatar, the logs in Settings > Diagnostics.
-  // The bottom bar of a very narrow window has no spaces rail, so it holds the four of them
-  const DEST = [
-    { id: 'proxy', label: 'shell.proxy', icon: 'globe', key: 'Ctrl+2' },
-    { id: 'wallet', label: 'shell.wallet', icon: 'wallet', key: 'Ctrl+3' },
-  ];
-  const BOTTOM = [
-    { id: 'chats', label: 'shell.personal', icon: 'message' },
-    ...DEST,
-    { id: 'settings', label: 'shell.settings', icon: 'settings' },
-  ];
+  // the app at the foot; settings sit behind the avatar, the logs in Settings > Diagnostics. The VPN and the wallet are
+  // in the rail only while their flags are on (features.js; hidden by default, UI-HIDE-1).
+  // The bottom bar of a very narrow window has no spaces rail, so it holds the personal chats and the settings as well
+  $: DEST = railDestinations($features);
+  $: BOTTOM = bottomItems($features);
+  // a view whose section is hidden is never drawn: the flag may be turned off while it is open
+  $: if (!viewAllowed($view, $features)) view.set('chats');
   const goPersonal = () => {
     const c = $chats.find((x) => x.id === $activeId);
     view.set('chats');
@@ -167,8 +164,8 @@
     }
     // the places of the rail
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-      const go = { '1': goPersonal, '2': () => view.set('proxy'), '3': () => view.set('wallet'), ',': () => view.set('settings') }[e.key];
-      if (go) { e.preventDefault(); go(); }
+      const to = hotkeyView(e.key, $features); // a hidden section has no key
+      if (to) { e.preventDefault(); if (to === 'chats') goPersonal(); else view.set(to); }
     }
   }
   function onPaste(e) {
@@ -187,6 +184,7 @@
     checkUpdate();
     checkCrash();
     refreshAnon();
+    loadFeatures(App).then(() => { if (!$features.wallet) refreshFunds(App, $profile); }); // money in a hidden wallet keeps a way to it
     offLan = startLan();
     offSounds = bindSounds();
     offReactSounds = bindReactionSounds();
@@ -343,8 +341,8 @@
     {#key $view}
       {#if $view !== 'chats'}
         <div class="fill enter">
-          {#if $view === 'proxy'}<Proxy />{/if}
-          {#if $view === 'wallet'}<Wallet />{/if}
+          {#if $view === 'proxy' && viewAllowed($view, $features)}<Proxy />{/if}
+          {#if $view === 'wallet' && viewAllowed($view, $features)}<Wallet />{/if}
           {#if $view === 'settings'}<Settings />{/if}
         </div>
       {/if}

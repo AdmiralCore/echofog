@@ -55,6 +55,7 @@ func (a *App) startup(ctx context.Context) {
 		_ = os.Setenv("ECHOFOG_LOG_FILE", logging.DefaultFilePath())
 	}
 	runtime.LogInfo(ctx, "Wails frontend connected via bridge")
+	a.applyFeatureSafety()
 	a.serveLinkHandoff(ctx)
 	go a.followDisplayRate(ctx)
 }

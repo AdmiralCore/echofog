@@ -72,3 +72,55 @@ test('the "wallet with funds" item shows only while the wallet is hidden and the
   assert.equal(fundsMenuShown({ wallet: false, funds: false }), false);
   assert.equal(fundsMenuShown({ wallet: true, funds: true }), false);
 });
+
+import { reportText, refreshFunds, features } from '../src/lib/features.js';
+
+const REPORT = 'app: v0.1.0\nnat: cone\nvpn: connected, exit ok  whole computer: no  kill switch: yes  blocked: no\nrecent problems:\n  12:01 WARN x\n';
+
+test('the report has no VPN line while the VPN is hidden, and keeps everything else', () => {
+  const t = reportText(REPORT, { vpn: false });
+  assert.ok(!/vpn:/.test(t));
+  assert.ok(t.includes('nat: cone') && t.includes('recent problems:') && t.includes('WARN x'));
+});
+
+test('with the VPN shown the report is untouched', () => {
+  assert.equal(reportText(REPORT, { vpn: true }), REPORT);
+});
+
+// the funds check: once a day, never says "no funds" when it could not read
+const memory = () => { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; };
+const flags = () => { let v; features.subscribe((x) => (v = x))(); return v; };
+const app = (ton, vault) => ({
+  GetTonBalance: async () => { if (ton instanceof Error) throw ton; return ton; },
+  GetVault: async () => { if (vault instanceof Error) throw vault; return vault; },
+});
+
+test('funds: a balance, or only a vault deposit, are found', async () => {
+  await refreshFunds(app({ ton: '2.5', usdt: '0' }, { depositTon: '0' }), 'p', { storage: memory(), now: 1 });
+  assert.equal(flags().funds, true);
+  await refreshFunds(app({ ton: '0', usdt: '0' }, { depositTon: '3' }), 'q', { storage: memory(), now: 1 });
+  assert.equal(flags().funds, true);
+  await refreshFunds(app({ ton: '0', usdt: '0' }, { depositTon: '0' }), 'r', { storage: memory(), now: 1 });
+  assert.equal(flags().funds, false);
+});
+
+test('funds: a read that fails does not hide money that was seen', async () => {
+  const storage = memory();
+  const DAY = 24 * 3600 * 1000;
+  await refreshFunds(app({ ton: '1', usdt: '0' }, { depositTon: '0' }), 'p', { storage, now: 0 });
+  assert.equal(flags().funds, true);
+  features.update((c) => ({ ...c, funds: false }));
+  await refreshFunds(app(new Error('offline'), new Error('offline')), 'p', { storage, now: DAY + 1 });
+  assert.equal(flags().funds, true, 'the earlier answer stays');
+});
+
+test('funds: the network is asked once a day', async () => {
+  const storage = memory();
+  let asked = 0;
+  const a = { GetTonBalance: async () => { asked++; return { ton: '0' }; }, GetVault: async () => ({ depositTon: '0' }) };
+  await refreshFunds(a, 'p', { storage, now: 0 });
+  await refreshFunds(a, 'p', { storage, now: 1000 });
+  assert.equal(asked, 1);
+  await refreshFunds(a, 'p', { storage, now: 25 * 3600 * 1000 });
+  assert.equal(asked, 2);
+});

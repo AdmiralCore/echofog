@@ -9,6 +9,7 @@
   import { App, errText } from '../api.js';
   import { short } from '../format.js';
   import { t } from '../i18n/index.js';
+  import { features } from '../features.js';
   import Icon from './ui/Icon.svelte';
   import { protocolRunning } from './call/protocol.js';
 
@@ -161,7 +162,7 @@
     {#if pinError}<p class="small error">{pinError}</p>{/if}
   </div>
 
-  <p class="small muted note">{$t('guard.exitNote')}</p>
+  <p class="small muted note">{$t($features.vpn ? 'guard.exitNoteVpn' : 'guard.exitNote')}</p>
 </div>
 
 <style>

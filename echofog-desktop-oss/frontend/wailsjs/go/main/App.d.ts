@@ -158,6 +158,8 @@ export function GetCountry():Promise<node.CountryStatus>;
 
 export function GetDownloadDir():Promise<string>;
 
+export function GetFeatures():Promise<main.Features>;
+
 export function GetExitPayment():Promise<node.ExitPaymentStatus>;
 
 export function GetGroupInvite(arg1:string):Promise<string>;
@@ -413,6 +415,8 @@ export function SetExitFavorite(arg1:string,arg2:boolean):Promise<void>;
 export function SetExitFreePeers(arg1:Array<string>):Promise<void>;
 
 export function SetExitName(arg1:string,arg2:string):Promise<void>;
+
+export function SetFeatures(arg1:main.Features):Promise<void>;
 
 export function SetGroupRole(arg1:string,arg2:string,arg3:string):Promise<void>;
 

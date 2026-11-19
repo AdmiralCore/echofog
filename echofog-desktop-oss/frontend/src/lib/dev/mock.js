@@ -1052,7 +1052,10 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   }, 800)),
   // ?testnet: the wallet is on the TON testnet, to see the test-coins notice on the money screens
   GetTonWallet: () => ({ address: 'UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ', rawAddress: '0:0000…', network: new URLSearchParams(location.search).has('testnet') ? 'testnet' : 'mainnet', topUpLink: 'ton://transfer/UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ', frozen: false }),
-  GetTonBalance: () => ({ nano: '2483100000', ton: '2.4831', deployed: true, usdRate: 5.42, usdtAvailable: true, usdt: '25.5' }),
+  // ?nofunds: an empty wallet and vault (with funds the hidden wallet keeps its item in Settings > Advanced)
+  GetTonBalance: () => (new URLSearchParams(location.search).has('nofunds')
+    ? { nano: '0', ton: '0', deployed: true, usdRate: 5.42, usdtAvailable: true, usdt: '0' }
+    : { nano: '2483100000', ton: '2.4831', deployed: true, usdRate: 5.42, usdtAvailable: true, usdt: '25.5' }),
   GetTonHistory: () => [
     { hash: 'a1', time: sec(now - 40 * min), incoming: false, ton: '0.05', counterparty: 'UQCx1nodeOperatorAddressExample000000000000000', comment: 'echofog: 4.8 GB via node 7f3a', feeTon: '0.004', failed: false },
     { hash: 'a2', time: sec(now - 3 * 60 * min), incoming: false, ton: '0.02', counterparty: 'UQDy2anotherNodeAddressExample0000000000000000', comment: 'echofog: 1.9 GB via node c41e', feeTon: '0.004', failed: false },
@@ -1104,6 +1107,10 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   },
   SetVPNAutoSwitch: (on) => { vpnMock.autoSwitch = on; return null; },
   StopVPN: () => { Object.assign(vpnMock, { running: false, wholeComputer: false, tunnelReady: false }); emit('vpn:stopped', {}); return null; },
+  // UI-HIDE-1: the VPN and the wallet are hidden; ?vpn and ?wallet show them (as ECHOFOG_FEATURES does)
+  featuresMock: { vpn: new URLSearchParams(location.search).has('vpn'), wallet: new URLSearchParams(location.search).has('wallet') },
+  GetFeatures() { return this.featuresMock; },
+  SetFeatures(f) { this.featuresMock = { vpn: !!f.vpn, wallet: !!f.wallet }; },
   // ?held: the kill switch holds the traffic after a crash (shown before login too)
   killHeld: new URLSearchParams(location.search).has('held'),
   KillSwitchHeld() { return this.killHeld; },
@@ -1124,7 +1131,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GetOnRampURL: () => 'https://example.invalid/buy?address=UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ',
   PayForTraffic: () => new Promise((r) => setTimeout(() => r('c0ffee…mock'), 900)),
   // the TON deposit for paid nodes: ?vault=none (no deposit yet), ?vault=closing, ?vault=ready (withdrawal can finish)
-  GetVault: () => ({ ...vaultMock, canFinish: vaultMock.closing && Date.now() / 1000 >= vaultMock.withdrawAt }),
+  GetVault: () => ({ ...vaultMock, ...(new URLSearchParams(location.search).has('nofunds') ? { depositTon: '0' } : {}), canFinish: vaultMock.closing && Date.now() / 1000 >= vaultMock.withdrawAt }),
   VaultDeposit: (a) => new Promise((r, j) => setTimeout(() => {
     const n = Number(a);
     if (!(n > 0)) return j(new Error('enter an amount in TON'));
