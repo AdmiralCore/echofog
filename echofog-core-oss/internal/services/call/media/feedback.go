@@ -222,3 +222,10 @@ func (d *MediaDispatcher) StreamFeedback(interval time.Duration) map[string]Feed
 	}
 	return out
 }
+
+// CongestionOf grades a window by loss and queue delay as a viewer's report does (loss and burst
+// are shares, q and prevQ the delay above the path's lowest, in ms, this window and the last).
+// Exported for the call layer's tests of the rate control.
+func CongestionOf(loss, burst float64, lossKnown bool, q, prevQ int) Congestion {
+	return congestionOf(loss, burst, lossKnown, q, prevQ)
+}
