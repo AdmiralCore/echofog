@@ -12,6 +12,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -130,6 +131,8 @@ type ChatStates struct {
 	byMsg map[[16]byte]string // chat/2 message id -> event id
 	state map[string]string   // event id -> state
 	order []string
+	kv    store.KV // delivered marks outlive the process (chatstates_store.go); nil: memory only
+	seq   uint64
 }
 
 // NewChatStates returns an empty tracker.
@@ -168,6 +171,7 @@ func (s *ChatStates) note(msg [16]byte, event string) {
 			old := s.order[0]
 			s.order = s.order[1:]
 			delete(s.state, old)
+			s.forgetLocked(old)
 			for k, v := range s.byMsg {
 				if v == old {
 					delete(s.byMsg, k)
@@ -213,6 +217,9 @@ func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
 		return // delivered is final; a message in a mailbox does not go back to waiting
 	}
 	s.state[ev] = v
+	if v == StateDelivered {
+		s.persistLocked(ev)
+	}
 }
 
 // chatState holds the subscribers of chat changes.

@@ -175,6 +175,11 @@ type xferRec struct {
 	Offer     []byte   `json:"r"`
 	Members   []string `json:"w,omitempty"`
 	Delivered []string `json:"x,omitempty"`
+	// storage (storage.go): a pinned file is never evicted, Access is when a received file was last opened,
+	// Cleared says its file was removed by the cache limit or by clearing the cache
+	Pin     bool  `json:"k,omitempty"`
+	Access  int64 `json:"a,omitempty"`
+	Cleared bool  `json:"G,omitempty"`
 }
 
 type xfer struct {
@@ -300,7 +305,7 @@ func snap(x *xfer) Transfer {
 	r := x.rec
 	t := Transfer{ID: r.ID, Peer: r.Peer, Dir: r.Dir, Name: r.Name, Size: r.Size, Mime: r.Mime, State: r.State,
 		Error: r.Error, Group: r.Group, Channel: r.Channel, Thread: r.Thread, Done: r.Done, Voice: r.Voice,
-		Created: time.UnixMilli(r.Created), Updated: time.UnixMilli(r.Updated)}
+		Pinned: r.Pin, Cleared: r.Cleared, Created: time.UnixMilli(r.Created), Updated: time.UnixMilli(r.Updated)}
 	switch r.Dir {
 	case DirIn:
 		if r.State == FileDone {
@@ -617,7 +622,10 @@ func (a *App) OnFileOffer(from [32]byte, m *chatpb.PersonalMessageProto) error {
 	case !found && a.contactOK(from) != nil:
 		return ErrBadOffer // a stranger offers a file only if the log of a group it is in holds it
 	}
-	_, err = a.addIncomingIn(from, pl, o, nil)
+	x, err := a.addIncomingIn(from, pl, o, nil)
+	if err == nil {
+		a.autoAccept(x, from)
+	}
 	return err
 }
 
@@ -882,10 +890,12 @@ func (a *App) finish(x *xfer, st *files.FileStore) {
 		return
 	}
 	x.rec.State, x.rec.Path, x.rec.Done, x.rec.Error, x.stalled = FileDone, path, x.rec.Size, "", false
+	x.rec.Access = a.now().UnixMilli()
 	a.save(x)
 	t := snap(x)
 	s.mu.Unlock()
 	a.emit(t)
+	a.enforceMediaLimit(x)
 }
 
 // dropPartial removes what a download left on disk.
@@ -999,6 +1009,7 @@ func (a *App) FileTransferPath(id string) (string, error) {
 		return "", err
 	}
 	if x.rec.Dir == DirOut || (x.rec.State == FileDone && x.rec.Path != "") {
+		a.touchLocked(x)
 		return x.rec.Path, nil
 	}
 	return "", ErrBadState

@@ -264,3 +264,16 @@ func TestAutoDownloadPicturesAndVideoUnderTheLimit(t *testing.T) {
 		t.Error("a negative size was accepted")
 	}
 }
+
+// A file bigger than the whole ceiling is not thrown away the moment it arrives.
+func TestMediaLimitKeepsTheFileThatJustArrived(t *testing.T) {
+	a, b := pair(t, app.FileLimits{})
+	if err := b.app.SetMediaLimit(500); err != nil {
+		t.Fatal(err)
+	}
+	f := receive(t, a, b, "big.bin", 2000)
+	time.Sleep(50 * time.Millisecond)
+	if !exists(f.Path) || b.state(f.ID).Cleared {
+		t.Fatal("the file that just arrived was evicted")
+	}
+}
