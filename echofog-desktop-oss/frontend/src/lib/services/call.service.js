@@ -1,4 +1,5 @@
 import { writable, get } from 'svelte/store';
+import { createPace, paceKind } from '../pace-loop.js';
 import { on as EventsOn } from '../api.js';
 import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
@@ -113,6 +114,7 @@ class CallService {
     this.camera = null;
     this.audioCtx = null;
     this.audioSlots = new Map(); // slot -> { gain, analyser, el, data }
+    this.pace = createPace({ ctx: () => this.audioCtx, log }); // the picture buffer of watched streams (lib/pace.js)
     this.selfAnalyser = null;
     this.levelTimer = null;
     this.eventsReady = false;
@@ -216,6 +218,7 @@ class CallService {
     this.audioSlots.clear();
     this.selfAnalyser = null;
     if (this.pc) {
+      this.pace.stop();
       try { this.pc.close(); } catch (_) { /* closed */ }
       this.pc = null;
     }
@@ -332,7 +335,8 @@ class CallService {
     // tracks end by themselves while in the call only when the bridge drops them; leaving ends all
     ev.track.onended = () => { if (this.pc) log.info('call', 'remote track ended', { slot, kind: ev.track.kind }); };
     const stream = ev.streams?.[0] || new MediaStream([ev.track]);
-    if (ev.track.kind === 'video' && !slot.startsWith('p')) smoothPlayout(ev.receiver); // our own preview goes at once
+    const kind = paceKind(slot, ev.track.kind); // our own preview goes at once
+    if (kind) { this.pace.add(ev.receiver, kind); this.pace.start(); }
     if (slot === 'w0') {
       this.attachWhisper(stream);
     } else if (ev.track.kind === 'audio') {
@@ -1361,20 +1365,6 @@ function rateKbps(r, before) {
   const prevBytes = before ? (before.bytesSent ?? before.bytesReceived ?? 0) : 0;
   const dt = before ? (r.timestamp - before.timestamp) / 1000 : 0;
   return dt > 0 ? Math.round(((bytes - prevBytes) * 8) / dt / 1000) : 0;
-}
-
-// Frames that cross relays come unevenly; the browser shows them as they come, so the picture
-// stutters even when none is lost. A short buffer before showing them evens that out, at the cost
-// of as much delay (the sound waits with them).
-const PLAYOUT_MS = 100;
-function smoothPlayout(receiver) {
-  if (!receiver) return;
-  try {
-    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = PLAYOUT_MS;
-    else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = PLAYOUT_MS / 1000;
-  } catch (e) {
-    log.warn('call', 'could not set the playout buffer', errAttrs(e));
-  }
 }
 
 /** A voice level in steps of 5 % (0.05..1) for the ring of a tile. */
