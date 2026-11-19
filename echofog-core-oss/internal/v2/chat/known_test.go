@@ -644,3 +644,63 @@ func TestKnownDirFallsBackToTheDHTWhenTheBundleFails(t *testing.T) {
 		t.Fatal("the DHT was not asked")
 	}
 }
+
+// R4: older prekeys (a bundle replayed from before a rotation) never replace newer kept ones.
+func TestKnownDirDoesNotRollBackThePrekeys(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	old := b.prekeys()
+	e.w.clock.Add(25 * 24 * time.Hour) // b's prekeys are renewed: a higher seq
+	newer := b.prekeys()
+	if newer.Env.Seq <= old.Env.Seq {
+		t.Skip("the prekeys were not renewed")
+	}
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // keeps the newer ones
+		t.Fatal(err)
+	}
+	e.dhtDown = true
+	e.bundle = func([32]byte) ([]byte, error) { return old.Env.Raw, nil }
+	e.w.clock.Add(6 * time.Minute)
+	d.Report(b.self.Node, b.self.Device, ReasonRefused) // a fresh bundle is wanted
+	res, err := d.Resolve(context.Background(), b.self.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Prekeys[0].Env.Seq != newer.Env.Seq {
+		t.Fatalf("rolled back to seq %d", res.Prekeys[0].Env.Seq)
+	}
+}
+
+// R3: the DHT still serves the old list and prekeys of a removed device; the newest list in the book decides.
+func TestKnownDirDHTCannotReviveARemovedDevice(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	other, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Destroy()
+	now := e.w.clock.Now()
+	raw, err := b.tw.Account.SealDeviceList(2, uint64(now.Add(identity.DeviceListLifetime).Unix()),
+		[]identity.DeviceEntry{{Key: other.Device.Public(), Added: now, Primary: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.books[a.self.Node].AddDeviceList(dl); err != nil {
+		t.Fatal(err)
+	}
+	e.direct = false // only the DHT, which still knows the seq-1 list
+	res, err := e.dirFor(a.self.Node).Resolve(context.Background(), b.self.Node)
+	if err == nil {
+		for _, p := range res.Prekeys {
+			if p.DeviceID == b.self.Device {
+				t.Fatal("the DHT revived a removed device")
+			}
+		}
+	}
+}
