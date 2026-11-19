@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	"io"
 	"log"
 	"net"
@@ -324,6 +325,7 @@ func (n *Node) startQUIC(site http.Handler) error {
 	if err != nil {
 		return fmt.Errorf("selfcover: UDP listen: %w", err)
 	}
+	sockbuf.Tune(udp)
 	n.udpAddr = udp.LocalAddr()
 	n.ql, err = reality2.Listen(udp, reality2.ListenerConfig{
 		Cover:      reality2.CoverProfile{Group: n.group},

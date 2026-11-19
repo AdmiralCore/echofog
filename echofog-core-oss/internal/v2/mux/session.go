@@ -96,6 +96,8 @@ type Config struct {
 	// MaxStreams is the number of streams each side may have open (256, wire.md §10).
 	MaxStreams    int
 	DatagramQueue int
+	// DatagramQueueBytes bounds the payload bytes the receive queue holds (0 = DefaultDatagramQueueBytes).
+	DatagramQueueBytes int
 	// MaxStandby is the number of standby paths kept besides the active one (default 2,
 	// wire.md §8.3). With LowPower there are none and the keepalive is uniform(40, 55) s
 	// (platforms.md §2).
@@ -145,6 +147,8 @@ type SessionStats struct {
 	DatagramsUnknown uint64
 	DatagramsBad     uint64
 	DatagramsDropped uint64
+	// DatagramsDroppedBytes is the part of DatagramsDropped cut by the byte ceiling of the queue.
+	DatagramsDroppedBytes uint64
 	// DatagramsTooLarge counts datagrams this side refused to send because the path's carrier cannot
 	// carry them (the call layer is told and may use another way).
 	DatagramsTooLarge uint64
@@ -263,10 +267,12 @@ type Session struct {
 	stats    SessionStats
 	goneLost uint64 // carrier datagram losses of paths that are gone (under mu)
 
-	accept  chan *Stream
-	dgrams  chan Datagram
-	done    chan struct{}
-	onClose []func()
+	accept chan *Stream
+	dgrams chan Datagram
+	// dgramBytes is the payload bytes in dgrams: the queue is bounded by count and by bytes.
+	dgramBytes atomic.Int64
+	done       chan struct{}
+	onClose    []func()
 }
 
 // NewSession starts a session after a handshake that ran on stream 0 of the guarded carrier.
@@ -281,6 +287,9 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	}
 	if cfg.DatagramQueue == 0 {
 		cfg.DatagramQueue = DefaultDatagramQueue
+	}
+	if cfg.DatagramQueueBytes == 0 {
+		cfg.DatagramQueueBytes = DefaultDatagramQueueBytes
 	}
 	if cfg.IdlePadQuietAfter == 0 {
 		cfg.IdlePadQuietAfter = defaultIdlePadQuietAfter
@@ -804,6 +813,9 @@ func (s *Session) SendGrease() error {
 // LowPower reports the platform profile's low_power flag of this session (platforms.md §2).
 func (s *Session) LowPower() bool { return s.cfg.LowPower }
 
+// DatagramQueueBytes is the byte ceiling of the receive datagram queue of this session.
+func (s *Session) DatagramQueueBytes() int { return s.cfg.DatagramQueueBytes }
+
 // Ping measures the RTT of the active path.
 func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 	s.mu.Lock()
@@ -1137,6 +1149,7 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 func (s *Session) ReceiveDatagram(ctx context.Context) (Datagram, error) {
 	select {
 	case d := <-s.dgrams:
+		s.dgramBytes.Add(-int64(len(d.Payload)))
 		return d, nil
 	case <-s.done:
 		return Datagram{}, s.Err()
@@ -1199,9 +1212,16 @@ func (s *Session) datagramLoop(p *path) {
 			s.count(func(st *SessionStats) { st.DatagramsUnknown++ })
 			continue
 		}
+		n := int64(len(payload))
+		if s.dgramBytes.Add(n) > int64(s.cfg.DatagramQueueBytes) {
+			s.dgramBytes.Add(-n)
+			s.count(func(st *SessionStats) { st.DatagramsDropped++; st.DatagramsDroppedBytes++ })
+			continue
+		}
 		select {
 		case s.dgrams <- Datagram{Type: typ, Payload: payload, Path: p.id, Kind: p.kind}:
 		default:
+			s.dgramBytes.Add(-n)
 			s.count(func(st *SessionStats) { st.DatagramsDropped++ })
 		}
 	}

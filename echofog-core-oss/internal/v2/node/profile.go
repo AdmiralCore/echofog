@@ -168,6 +168,19 @@ func (p Profile) WithDefaults() Profile {
 	return p
 }
 
+// ServerDatagramQueueBytes is the byte ceiling of the receive datagram queue of one session on a
+// server: a relay holds many sessions, so each gets a third of the client ceiling (STREAM-FIX-6).
+const ServerDatagramQueueBytes = 1 << 20
+
+// DatagramQueueBytes is the receive datagram queue ceiling the profile asks of every session; 0 keeps
+// the mux default.
+func (p Profile) DatagramQueueBytes() int {
+	if p.Platform == PlatformServer {
+		return ServerDatagramQueueBytes
+	}
+	return 0
+}
+
 // Mobile reports whether the platform is a phone.
 func (p Profile) Mobile() bool {
 	return p.Platform == PlatformAndroid || p.Platform == PlatformIOS

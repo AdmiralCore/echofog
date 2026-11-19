@@ -75,6 +75,8 @@ type AcceptConfig struct {
 	// LowPower marks the platform as low_power (platforms.md §2): no standby paths and no
 	// idle-padding feature offered.
 	LowPower bool
+	// DatagramQueueBytes is the byte ceiling of the session receive datagram queue (0 = mux default).
+	DatagramQueueBytes int
 	// IdlePadding is the shape profile whose idle_pad_ms drives PADDING-only frames when the
 	// feature was negotiated (wire.md §6.4, §9). Nil disables idle padding.
 	IdlePadding *shape.Profile
@@ -311,7 +313,7 @@ func AcceptCarrier(ctx context.Context, c mux.Carrier, cfg AcceptConfig) (*Estab
 				return nil, sendRejectAfterFinish(c, pend.Stream, clk, hs, cfg.Kind, handshake.ReasonBanned, ErrBanned)
 			}
 			return finish(c, pend.Guard, pend.Stream, hs, RoleResponder, cfg.Kind, local, remoteOf(c),
-				cfg.Control, cfg.Timers, cfg.Policy, cfg.LowPower,
+				cfg.Control, cfg.Timers, cfg.Policy, cfg.LowPower, cfg.DatagramQueueBytes,
 				newIdlePadding(cfg.IdlePadding, cfg.IdlePaddingRand, cfg.LowPower),
 				cfg.OnEstablished, cfg.OnPathFailed, cfg.Limits)
 		default:

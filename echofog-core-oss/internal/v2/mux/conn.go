@@ -14,11 +14,15 @@ import (
 
 // Defaults of the byte-stream mux (wire.md §5.2, §10).
 const (
-	DefaultStreamWindow  = 256 << 10 // per stream
-	DefaultConnWindow    = 4 << 20   // per connection
-	DefaultMaxStreams    = 256       // open streams per side
-	DefaultDatagramQueue = 64
-	MaxDatagram          = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
+	DefaultStreamWindow = 256 << 10 // per stream
+	DefaultConnWindow   = 4 << 20   // per connection
+	DefaultMaxStreams   = 256       // open streams per side
+	// DefaultDatagramQueue is the number of datagrams a queue holds: a key frame of a 4K stream is
+	// several hundred datagrams within milliseconds (F7). DefaultDatagramQueueBytes bounds the bytes
+	// of one receive queue, so a session costs at most that much however the queue is filled.
+	DefaultDatagramQueue      = 2048
+	DefaultDatagramQueueBytes = 3 << 20
+	MaxDatagram               = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
 )
 
 var (
@@ -76,6 +80,8 @@ type ConnConfig struct {
 	ConnWindow     uint64
 	MaxStreams     int
 	DatagramQueue  int
+	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
+	DatagramQueueBytes int
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
 	OnViolation func(*ViolationError)
 }
@@ -93,14 +99,18 @@ func (c *ConnConfig) fill() {
 	if c.DatagramQueue == 0 {
 		c.DatagramQueue = DefaultDatagramQueue
 	}
+	if c.DatagramQueueBytes == 0 {
+		c.DatagramQueueBytes = DefaultDatagramQueueBytes
+	}
 }
 
 // ConnStats counts what the connection dropped or skipped.
 type ConnStats struct {
-	DatagramsDroppedOut uint64 // send queue full
-	DatagramsDroppedIn  uint64 // receive queue full
-	StreamsRefused      uint64 // peer exceeded MaxStreams
-	FramesSkipped       uint64 // unknown IGNORABLE frames
+	DatagramsDroppedOut   uint64 // send queue full
+	DatagramsDroppedIn    uint64 // receive queue full
+	DatagramsDroppedBytes uint64 // part of DatagramsDroppedIn cut by the byte ceiling
+	StreamsRefused        uint64 // peer exceeded MaxStreams
+	FramesSkipped         uint64 // unknown IGNORABLE frames
 }
 
 // Conn is the native byte-stream mux (wire.md §5.2, Decision D14) over one carrier byte stream
@@ -141,9 +151,11 @@ type Conn struct {
 	acceptQ  []*connStream
 	acceptCh chan struct{}
 	dgramIn  chan []byte
-	wake     chan struct{}
-	done     chan struct{}
-	lastRecv atomic.Int64
+	// dgramInBytes is the payload bytes in dgramIn: the queue is bounded by count and by bytes.
+	dgramInBytes atomic.Int64
+	wake         chan struct{}
+	done         chan struct{}
+	lastRecv     atomic.Int64
 }
 
 // NewConn starts a mux connection on rw.
@@ -291,6 +303,13 @@ func (c *Conn) AcceptStream(ctx context.Context) (RawStream, error) {
 // MaxDatagramSize is the largest datagram SendDatagram takes (Carrier).
 func (c *Conn) MaxDatagramSize() int { return MaxDatagram }
 
+// DatagramLoss is what the connection dropped at its datagram queues (DatagramLossCounter).
+func (c *Conn) DatagramLoss() DatagramLoss {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return DatagramLoss{QueueFull: c.stats.DatagramsDroppedOut, RecvFull: c.stats.DatagramsDroppedIn}
+}
+
 // SendDatagram queues one datagram in a MUX_DATAGRAM frame. A full queue drops it (counted).
 func (c *Conn) SendDatagram(d []byte) error {
 	if len(d) > MaxDatagram {
@@ -318,6 +337,7 @@ func (c *Conn) SendDatagram(d []byte) error {
 func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 	select {
 	case d := <-c.dgramIn:
+		c.dgramInBytes.Add(-int64(len(d)))
 		return d, nil
 	case <-c.done:
 		return nil, c.Err()
@@ -565,9 +585,19 @@ func (c *Conn) handle(f frame.Frame) error {
 		c.mu.Unlock()
 		return nil
 	case frame.TypeMuxDatagram:
+		n := int64(len(f.Payload))
+		if c.dgramInBytes.Add(n) > int64(c.cfg.DatagramQueueBytes) {
+			c.dgramInBytes.Add(-n)
+			c.mu.Lock()
+			c.stats.DatagramsDroppedIn++
+			c.stats.DatagramsDroppedBytes++
+			c.mu.Unlock()
+			return nil
+		}
 		select {
 		case c.dgramIn <- f.Payload:
 		default:
+			c.dgramInBytes.Add(-n)
 			c.mu.Lock()
 			c.stats.DatagramsDroppedIn++
 			c.mu.Unlock()
