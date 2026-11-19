@@ -137,6 +137,10 @@ func (b *CardBook) live(c *Card) *Card {
 	if dl := b.lists[c.NodeID]; dl != nil && !dl.Contains(c.DeviceKey) {
 		return nil
 	}
+	// the expiry rule of Verify: a card is dialled only while it would still verify (not_after past by less than ClockSkew)
+	if t := b.now().Unix(); t > 0 && c.Env.NotAfter <= uint64(t) && uint64(t)-c.Env.NotAfter >= ClockSkew {
+		return nil
+	}
 	return c
 }
 

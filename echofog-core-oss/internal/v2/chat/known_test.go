@@ -245,6 +245,7 @@ func TestKnownDirDoesNotConnectWhereDirectIsNotAllowed(t *testing.T) {
 		t.Fatalf("%d BUNDLE_GET without a direct connection", bn)
 	}
 	e.dhtDown = false
+	e.w.clock.Add(2 * time.Minute) // the DHT is tried again a minute after a failure
 	res, err := e.dirFor(a.self.Node).Resolve(ctx, b.self.Node)
 	if err != nil || len(res.Prekeys) == 0 {
 		t.Fatalf("DHT answer: %v %v", res, err)
@@ -562,19 +563,18 @@ func TestKnownDirPrekeysHashMismatchAsksTheDevice(t *testing.T) {
 	}
 }
 
-// Bound of the kept data: contacts are evicted last.
+// Bound of the kept data: contacts are evicted last. (Few peers: many nodes in one Windows test binary hang in memguard.)
 func TestKnownDirBoundKeepsContacts(t *testing.T) {
 	e := newKenv(t)
-	a := e.w.newPeer()
-	var peers []*peer
-	for i := 0; i < 4; i++ {
-		peers = append(peers, e.w.newPeer())
-	}
-	contact := peers[0].self.Node
-	e.maxAcc = 2
+	var contact [32]byte
+	e.maxAcc = 2 // before the first peer: the directory of a peer is built with the peer
 	e.protect = func(n [32]byte) bool { return n == contact }
+	a := e.w.newPeer()
+	contactP, otherP, thirdP := e.w.newPeer(), e.w.newPeer(), e.w.newPeer()
+	contact = contactP.self.Node
 	d := e.dirFor(a.self.Node)
-	for _, p := range peers {
+	// the non-contact is the newer one: only the contact policy can keep the older contact
+	for _, p := range []*peer{contactP, otherP, thirdP} {
 		if _, err := d.Resolve(context.Background(), p.self.Node); err != nil {
 			t.Fatal(err)
 		}
@@ -582,17 +582,14 @@ func TestKnownDirBoundKeepsContacts(t *testing.T) {
 	}
 	e.dhtDown = true
 	e.direct = false
-	if _, err := d.Resolve(context.Background(), contact); err != nil {
+	if _, err := d.Resolve(context.Background(), contactP.self.Node); err != nil {
 		t.Fatalf("the contact was evicted: %v", err)
 	}
-	kept := 0
-	for _, p := range peers[1:] {
-		if _, err := d.Resolve(context.Background(), p.self.Node); err == nil {
-			kept++
-		}
+	if _, err := d.Resolve(context.Background(), otherP.self.Node); err == nil {
+		t.Fatal("the oldest non-contact is kept above the bound")
 	}
-	if kept > 1 {
-		t.Fatalf("%d non-contacts kept above the bound", kept)
+	if _, err := d.Resolve(context.Background(), thirdP.self.Node); err != nil {
+		t.Fatalf("the newest account was evicted: %v", err)
 	}
 }
 

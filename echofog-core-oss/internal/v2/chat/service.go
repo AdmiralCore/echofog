@@ -453,7 +453,14 @@ func (s *Service) retry(it *item, st State) {
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
 	l, ok := lookups[it.To]
 	if !ok {
-		l.res, l.err = s.cfg.Dir.Resolve(ctx, it.To)
+		s.mu.Lock()
+		forced := it.ForceInit || s.fresh[it.To]
+		s.mu.Unlock()
+		rctx := ctx
+		if forced {
+			rctx = WithFreshStart(ctx) // a new Start must not take a one-time prekey that was used
+		}
+		l.res, l.err = s.cfg.Dir.Resolve(rctx, it.To)
 		lookups[it.To] = l
 	}
 	res, err := l.res, l.err
@@ -497,12 +504,16 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 	device, env := it.Device, it.Env
 	s.mu.Unlock()
 	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	if err != nil && errors.Is(err, ErrKeyMismatch) {
+		s.report(it.To, device, ReasonKeyMismatch)
+	}
 	if err == nil {
 		switch status {
 		case chatpb.StatusOK, chatpb.StatusDuplicate:
 			s.set(it, StateDelivered, time.Time{})
 		case chatpb.StatusNoSession:
 			// the recipient lost the session: start again with a fresh PQXDH
+			s.report(it.To, device, ReasonRefused)
 			s.mu.Lock()
 			it.Env, it.ForceInit = nil, true
 			s.resizeLocked(it)
@@ -511,6 +522,9 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 		case chatpb.StatusTooLarge:
 			s.set(it, StateFailed, time.Time{})
 		default:
+			if status == chatpb.StatusRefused {
+				s.report(it.To, device, ReasonRefused)
+			}
 			s.retry(it, s.keepState(it))
 		}
 		return
@@ -539,6 +553,13 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 		}
 	}
 	s.retry(it, StateWaiting)
+}
+
+// report tells a directory that wants to know what a send learned.
+func (s *Service) report(account, device [32]byte, r Reason) {
+	if rp, ok := s.cfg.Dir.(Reporter); ok {
+		rp.Report(account, device, r)
+	}
 }
 
 // keepState is the state an item keeps when an attempt failed: one in a mailbox stays there.
@@ -585,6 +606,7 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 			return nil, err
 		}
 		in.PqxdhInit = init
+		s.report(it.To, pk.DeviceID, ReasonStarted)
 	}
 	raw, err := objects.Marshal(in)
 	if err != nil {

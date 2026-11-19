@@ -35,7 +35,8 @@ without the DHT goes through the mailbox hint (`MailDirectory`, kept locally) ex
 **Direct connection allowed** = the same condition as for a call/redial dial: the node is not in the background-suspended mode,
 `network.anonymous` is off, no proxy is configured, and the call route is not relay-only. When it does not hold, step 2 is **not
 attempted**: no connection is opened, no address is revealed; the directory goes to step 3 or returns the error (the send retries
-later). A live session counts as allowed (nothing new is opened) but only if the session is already there.
+later). A live session does not change this: BUNDLE_GET is served on direct paths only, and a node that may not connect
+directly does not use the session for it either.
 
 A DHT failure after step 1 or 2 succeeded is not an error of the send.
 
@@ -66,15 +67,17 @@ bounded by the account bound below.
   device and its `spk`/`kem` must not be older (compare keys and `*_created`, not the envelope hash: a bundle is a separate object
   with a one-time prekey). A different `ik` is a re-key: accepted only from the DHT (a higher `seq` list vouching the new
   prekeys) or an authenticated Reset, never from a bundle.
-- `card.prekeys_hash` (objects.md §3.1) is the hash of the device's current published prekeys/2: a mismatch with the hash of the
-  kept object means "rotated": go to step 2/3 instead of using the kept object. It is a hint, not trusted data.
+- `card.prekeys_hash` (objects.md §3.1) is the hash of the device's current published prekeys/2: a mismatch with the hash of a
+  kept **published** object (no one-time prekey) means "rotated": ask the device (step 2) instead of using the kept object. A kept
+  bundle carries a one-time prekey and is another object by design, so it is not compared. It is a hint, not trusted data.
 
 ## 5. Refresh, refusal, key change (Z2, Z3)
 Interfaces (§6): the service reports to the directory what it learned from a send; the directory decides.
 - **Refused / NoSession** from `Deliver` (a normal case: the peer lost its state): the account is marked **stale**. Nothing is erased.
   The next resolution tries the DHT first (≤ 1 forced try per account per minute) and, if it does not answer, **still uses the known
   data** until the first successful DHT answer. A stale account also gets a fresh bundle (step 2) for the next `Start`.
-- **Key mismatch** at the handshake with the device (`ErrKeyMismatch`): the kept prekeys of that device are dropped and the account is
+- **Key mismatch** at the handshake with the device (`chat.ErrKeyMismatch`, which the node makes of `handshake.ErrPeerCard` and
+  `handshake.ErrKeyBinding` when it opens the chat stream): the kept prekeys of that device are dropped and the account is
   marked stale; no bundle from that device is trusted until the DHT or an authenticated Reset says so.
 - **Refresh due:** `now − checked_at > 6 h`: try the DHT (≤ 1/min); failure keeps the data until its own expiry, never past it.
 - A higher-`seq` device list that no longer lists the chosen device (from any path) removes the device from the candidates and drops
