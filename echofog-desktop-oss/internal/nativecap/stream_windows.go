@@ -5,6 +5,7 @@ package nativecap
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -65,8 +66,8 @@ type Stream struct {
 	bitrate atomic.Uint64
 	viewers atomic.Pointer[[]int] // the refresh rates of the viewers' screens
 
-	enc     atomic.Pointer[mfEncoder] // a change of level replaces it
-	encMu   sync.Mutex                // keeps a bitrate change off an encoder being closed
+	enc     atomic.Pointer[encRef] // a change of level replaces it
+	encMu   sync.Mutex             // keeps a bitrate change off an encoder being closed
 	pacer   *pacer
 	pk      *packetizer
 	tsAt    uint32        // RTP timestamp of pts 0
@@ -114,7 +115,7 @@ func (s *Stream) SetBitrate(bps uint64) {
 	}
 	s.bitrate.Store(bps)
 	s.encMu.Lock()
-	if e := s.enc.Load(); e != nil {
+	if e := s.cur(); e != nil {
 		e.setBitrate(uint32(min(bps, 1<<31)))
 	}
 	s.encMu.Unlock()
@@ -143,7 +144,7 @@ func (s *Stream) viewerRates() []int {
 
 // closeEncoder closes an encoder with encMu held, so SetBitrate (called from the call's rate loop on
 // another goroutine) never touches one that is being closed.
-func (s *Stream) closeEncoder(e *mfEncoder) {
+func (s *Stream) closeEncoder(e frameEncoder) {
 	s.encMu.Lock()
 	e.close()
 	s.encMu.Unlock()
@@ -158,8 +159,8 @@ func (s *Stream) Stats() Stats {
 		st.Sent, st.Packets, st.Bytes = p.frames.Load(), p.packets.Load(), p.sentBytes.Load()
 		st.PacerDelayMs = float64(p.lastDelay.Load()) / 1e6
 	}
-	if e := s.enc.Load(); e != nil {
-		st.BitrateKbps = int(e.bitrate.Load() / 1000)
+	if e := s.cur(); e != nil {
+		st.BitrateKbps = int(e.rateBps() / 1000)
 	}
 	return st
 }
@@ -240,14 +241,14 @@ func (s *Stream) run(ready chan<- error) {
 
 	s.pk = newPacketizer(s.o.MTU)
 	s.pacer = newPacer(s.o.Publish, s.bitrate.Load())
-	enc, err := newMFEncoder(d, outW, outH, fps, int(s.bitrate.Load()/1000), encoderQuality, s.temporalLayers(fps), s.onFrame)
+	enc, err := newEncoder(d, outW, outH, fps, int(s.bitrate.Load()/1000), s.temporalLayers(fps), s.onFrame)
 	if err != nil {
 		endErr = fmt.Errorf("encoder: %w", err)
 		return
 	}
-	s.enc.Store(enc)
+	s.enc.Store(&encRef{enc})
 	defer func() {
-		e := s.enc.Load()
+		e := s.cur()
 		e.drain(time.Second)
 		s.closeEncoder(e)
 	}()
@@ -256,7 +257,7 @@ func (s *Stream) run(ready chan<- error) {
 	s.mu.Lock()
 	s.st.Width, s.st.Height, s.st.FPS, s.st.Lowered = outW, outH, fps, lad.lowered()
 	s.st.SourceWidth, s.st.SourceHeight = int(c.contentW), int(c.contentH)
-	s.st.Encoder, s.st.Adapter, s.st.Hardware, s.st.TemporalLayers = enc.name, d.adapterName, true, enc.layers
+	s.st.Encoder, s.st.Adapter, s.st.Hardware, s.st.TemporalLayers = enc.label(), d.adapterName, true, enc.layerCount()
 	s.mu.Unlock()
 	started = true
 	ready <- nil
@@ -279,7 +280,7 @@ func (s *Stream) run(ready chan<- error) {
 			return nil // the picture is smaller than both levels
 		}
 		took := time.Now()
-		old := s.enc.Load()
+		old := s.cur()
 		old.drain(200 * time.Millisecond)
 		s.closeEncoder(old)
 		if w != outW || h != outH {
@@ -299,12 +300,12 @@ func (s *Stream) run(ready chan<- error) {
 			}
 			s.mu.Unlock()
 		}
-		e, err := newMFEncoder(d, w, h, l.FPS, int(s.bitrate.Load()/1000), encoderQuality, s.temporalLayers(l.FPS), s.onFrame)
+		e, err := newEncoder(d, w, h, l.FPS, int(s.bitrate.Load()/1000), s.temporalLayers(l.FPS), s.onFrame)
 		if err != nil {
 			return fmt.Errorf("encoder: %w", err)
 		}
 		s.encMu.Lock()
-		s.enc.Store(e)
+		s.enc.Store(&encRef{e})
 		// a SetBitrate that came while the encoder was being made went to the old one
 		e.setBitrate(uint32(min(s.bitrate.Load(), 1<<31)))
 		s.encMu.Unlock()
@@ -312,7 +313,7 @@ func (s *Stream) run(ready chan<- error) {
 		clock = newFrameClock(fps, time.Now())
 		beat.Reset(time.Until(clock.next))
 		s.mu.Lock()
-		s.st.Width, s.st.Height, s.st.FPS, s.st.TemporalLayers = outW, outH, fps, e.layers
+		s.st.Width, s.st.Height, s.st.FPS, s.st.TemporalLayers = outW, outH, fps, e.layerCount()
 		s.mu.Unlock()
 		if s.o.OnLevel != nil {
 			s.o.OnLevel(Level{Width: w, Height: h, FPS: fps, Kbps: l.Kbps}, why+", "+time.Since(took).Round(time.Millisecond).String())
@@ -367,7 +368,7 @@ func (s *Stream) run(ready chan<- error) {
 				send(now)
 			}
 			beat.Reset(time.Until(clock.next))
-		case <-s.enc.Load().asked:
+		case <-s.cur().askedChan():
 			if waiting {
 				send(time.Now())
 			}
@@ -377,8 +378,8 @@ func (s *Stream) run(ready chan<- error) {
 				endErr = errors.New("the shared window was closed")
 			case d.removed() != nil:
 				endErr = fmt.Errorf("the graphics driver reset: %w", d.removed())
-			case s.enc.Load().failed() != nil:
-				endErr = fmt.Errorf("encoder: %w", s.enc.Load().failed())
+			case s.cur().failed() != nil:
+				endErr = fmt.Errorf("encoder: %w", s.cur().failed())
 			}
 			if endErr != nil {
 				break
@@ -464,7 +465,7 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 			break
 		}
 	}
-	if slot < 0 || !s.enc.Load().ready() {
+	if slot < 0 || !s.cur().ready() {
 		s.st.Skipped++
 		s.mu.Unlock()
 		return false, nil
@@ -478,7 +479,7 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 	}
 	d.flush()
 	key := s.wantKey.Swap(false)
-	if err := s.enc.Load().encode(sl.tex, pts, key); err != nil {
+	if err := s.cur().encode(sl.tex, pts, key); err != nil {
 		s.mu.Lock()
 		s.slots[slot].busy = false
 		s.mu.Unlock()
@@ -514,3 +515,45 @@ func (s *Stream) onFrame(f encodedFrame) {
 	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
 	s.pk.frame(f.layered, f.data, ts, f.layer, f.keyframe, s.pacer.push)
 }
+
+// encRef holds the encoder in an atomic pointer.
+type encRef struct{ frameEncoder }
+
+// cur is the encoder now in use.
+func (s *Stream) cur() frameEncoder {
+	if r := s.enc.Load(); r != nil {
+		return r.frameEncoder
+	}
+	return nil
+}
+
+// newEncoder opens the stream's encoder: the NVIDIA one called directly on a NVIDIA card where it opens,
+// Media Foundation's otherwise (another vendor, an old driver, ECHOFOG_ENCODER=mft).
+func newEncoder(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
+	if nvencWanted() && d.adapterVendor == nvidiaVendor {
+		if e, err := startNvEncoder(d, w, h, fps, kbps, layers, out); err == nil {
+			return e, nil
+		} else {
+			slog.Warn("direct NVENC not used, falling back to Media Foundation", "err", err)
+		}
+	}
+	return startMFEncoder(d, w, h, fps, kbps, layers, out)
+}
+
+// The two ways to open an encoder, as variables so a test can stand in for the hardware.
+var (
+	startNvEncoder = func(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
+		e, err := newNvEncoder(d, w, h, fps, kbps, layers, out)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+	startMFEncoder = func(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
+		e, err := newMFEncoder(d, w, h, fps, kbps, encoderQuality, layers, out)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+)
