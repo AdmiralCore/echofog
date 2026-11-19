@@ -246,8 +246,9 @@ type Runtime struct {
 	userNet   atomic.Uint32                     // the user's setting (NetClass), 0 = none
 	platNet   atomic.Uint32                     // the platform report (SIM, T12.8), 0 = none
 	routeMu   sync.Mutex
-	redialMu  sync.Mutex             // guards redialAt (NET-REDIAL-1)
-	redialAt  map[DeviceID]time.Time // peer -> the last redial by Open, bounded
+	redialMu  sync.Mutex                                                                        // guards redialAt (NET-REDIAL-1)
+	redialAt  map[DeviceID]time.Time                                                            // peer -> the last redial by Open, bounded
+	openSvc   func(context.Context, *mux.Session, *service.Policy, uint64) (*mux.Stream, error) // test seam; nil is service.Open
 	routeInfo map[DeviceID]RouteReport
 	// freeze marks a network whose TCP stops at 12-20 KiB (T6.4d); netID names the network.
 	freeze *routepolicy.FreezeTracker

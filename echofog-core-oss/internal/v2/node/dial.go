@@ -31,13 +31,18 @@ func (r *Runtime) Session(ctx context.Context, peer DeviceID, opt DialOpt) (Peer
 // when needed and starts serving the session in both directions.
 func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialOpt) (Peer, *mux.Stream, error) {
 	redialed := false
+	var stale *session.Established // the session that had no live path: it stays until the redial succeeds
 	for try := 0; ; try++ {
-		est, p, err := r.established(ctx, peer, opt)
+		est, p, err := r.establishedReplacing(ctx, peer, opt, stale)
 		if err != nil {
 			return Peer{}, nil, err
 		}
 		pol := r.services.Policy(toChoices(est.Services))
-		st, err := service.Open(ctx, est.Session, pol, svc)
+		openSvc := r.openSvc
+		if openSvc == nil {
+			openSvc = service.Open
+		}
+		st, err := openSvc(ctx, est.Session, pol, svc)
 		if err == nil {
 			return p, st, nil
 		}
@@ -50,8 +55,8 @@ func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialO
 		// A session that lost every path stays in the table for the grace period (NoPathGrace) while a repair may
 		// attach a new one. A caller that needs a stream now redials once instead of being told "no live path"
 		// (docs/protocol/v2/session-redial.md).
-		if !redialed && errors.Is(err, mux.ErrNoPath) && r.dropDeadSession(est, peer) {
-			redialed = true
+		if !redialed && errors.Is(err, mux.ErrNoPath) && r.redialWorthwhile(est, peer) {
+			redialed, stale = true, est
 			continue
 		}
 		return Peer{}, nil, fmt.Errorf("node: open service %d: %w", svc, err)
@@ -59,6 +64,13 @@ func (r *Runtime) Open(ctx context.Context, peer DeviceID, svc uint64, opt DialO
 }
 
 func (r *Runtime) established(ctx context.Context, peer DeviceID, opt DialOpt) (*session.Established, Peer, error) {
+	return r.establishedReplacing(ctx, peer, opt, nil)
+}
+
+// establishedReplacing is established for an Open that found stale without a live path: stale is not taken as the live session and
+// stays in the table until a new one is up (Table.GetReplacing). A one-shot carrier in opt that an earlier dial of the same call
+// consumed cannot be used again: the redial then fails with the dial's own error.
+func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt DialOpt, stale *session.Established) (*session.Established, Peer, error) {
 	if !r.running() {
 		return nil, Peer{}, ErrClosed
 	}
@@ -73,7 +85,7 @@ func (r *Runtime) established(ctx context.Context, peer DeviceID, opt DialOpt) (
 		// A module may answer on a session the runtime already has, for example the echo
 		// service replying to a datagram of the peer that just sent it. The card is only
 		// needed to dial a new session, so reuse a live main-identity session first.
-		if est := r.liveMainSession(peer); est != nil {
+		if est := r.liveMainSessionExcept(peer, stale); est != nil {
 			r.ensureServing(est)
 			return est, r.peerOf(est), nil
 		}
@@ -94,7 +106,7 @@ func (r *Runtime) established(ctx context.Context, peer DeviceID, opt DialOpt) (
 	if table == nil {
 		return nil, Peer{}, ErrClosed
 	}
-	est, err := table.Get(ctx, local, [32]byte(peer), func(ctx context.Context, extra ...session.DialOption) (*session.Established, error) {
+	est, err := table.GetReplacing(ctx, local, [32]byte(peer), stale, func(ctx context.Context, extra ...session.DialOption) (*session.Established, error) {
 		if opt.ViaRelay && opt.Carrier == nil && opt.CarrierFunc == nil {
 			return r.dialViaRelay(ctx, card, local, opt, extra)
 		}
@@ -304,13 +316,18 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 // liveMainSession returns a live session of the main local identity to peer, without dialing.
 // It lets a module answer on a session it did not open with an explicit card.
 func (r *Runtime) liveMainSession(peer DeviceID) *session.Established {
+	return r.liveMainSessionExcept(peer, nil)
+}
+
+// liveMainSessionExcept is liveMainSession that does not return skip (the session an Open found without a live path).
+func (r *Runtime) liveMainSessionExcept(peer DeviceID, skip *session.Established) *session.Established {
 	table := r.table
 	if table == nil || r.cfg.Device == nil {
 		return nil
 	}
 	local := r.cfg.Device.ID()
 	for _, est := range table.Sessions() {
-		if est == nil || est.Peer == nil || est.Session == nil {
+		if est == nil || est == skip || est.Peer == nil || est.Session == nil {
 			continue
 		}
 		if DeviceID(est.Peer.DeviceID) != peer || est.Local.Device == nil || est.Local.Device.ID() != local {
@@ -402,19 +419,14 @@ func (r *Runtime) redialAllowed(peer DeviceID) bool {
 	return true
 }
 
-// dropDeadSession is the decision of Open after ErrNoPath: when the session really has no live path and the peer's redial gap
-// allows it, the session leaves the table (only if the table still holds that very session) and ends with a GOAWAY. It
-// reports whether Open should go round again.
-func (r *Runtime) dropDeadSession(est *session.Established, peer DeviceID) bool {
+// redialWorthwhile is the decision of Open after ErrNoPath: the session really has no live path and the peer's redial gap allows a
+// redial. It only decides; the session stays where it is until the new one is up (Table.GetReplacing).
+func (r *Runtime) redialWorthwhile(est *session.Established, peer DeviceID) bool {
 	if est == nil || est.Session == nil || r.table == nil {
 		return false
 	}
 	if _, _, live := est.Session.Paths(); live {
 		return false // a path came back (a repair): the error was a moment's, not the session's
 	}
-	if !r.redialAllowed(peer) {
-		return false
-	}
-	r.table.Discard(est, "no live path")
-	return true
+	return r.redialAllowed(peer)
 }

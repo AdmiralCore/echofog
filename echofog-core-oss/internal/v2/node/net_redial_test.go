@@ -214,3 +214,83 @@ func TestOnlyTheDeadSessionIsDropped(t *testing.T) {
 		t.Fatalf("%d live sessions, want 2 (c and the new one to b)", g.liveSessions())
 	}
 }
+
+// NET-REDIAL-2 (1): the dead session is not cut for a redial that fails: a recoverable session keeps its place.
+func TestAFailedRedialLeavesTheOldSessionAlone(t *testing.T) {
+	g := newRedialRig(t, 0)
+	p1, s1 := g.connect(t)
+	g.loseEveryPath(t, p1, s1)
+
+	bad := memcarrier.NewQUIC()
+	_ = bad.Client.Close() // the redial's carrier is dead: the dial fails
+	if err := g.openChat(t, bad); err == nil {
+		t.Fatal("Open succeeded on a dead carrier")
+	}
+	time.Sleep(300 * time.Millisecond) // a GOAWAY would have closed it by now
+	select {
+	case <-s1.Done():
+		t.Fatal("a failed redial ended the old session")
+	default:
+	}
+	found := false
+	for _, est := range node.TableSessions(g.a.rt) {
+		if est.Session == s1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a failed redial took the old session out of the table")
+	}
+}
+
+// N1: one redial per call, whatever the gap: a session that is dead again after the redial is reported, not redialled in a loop.
+func TestOneRedialPerCallEvenWithATinyGap(t *testing.T) {
+	g := newRedialRig(t, time.Nanosecond)
+	p1, s1 := g.connect(t)
+	g.loseEveryPath(t, p1, s1)
+	p2 := memcarrier.NewQUIC()
+	g.qb.push(p2.Server)
+	var calls int
+	node.SetOpenService(g.a.rt, func(ctx context.Context, s *mux.Session, pol *service.Policy, svc uint64) (*mux.Stream, error) {
+		calls++
+		if calls == 2 { // the session of the redial dies before the stream opens
+			_ = p2.Client.Close()
+			waitFor(t, 10*time.Second, "the new session has lost its path", func() bool { _, _, ok := s.Paths(); return !ok })
+		}
+		return nil, mux.ErrNoPath
+	})
+	_, _, err := g.a.rt.Open(g.ctx, g.b.id.DeviceID, service.Chat, node.DialOpt{Card: g.b.peerCard(t), Carrier: p2.Client})
+	if !errors.Is(err, mux.ErrNoPath) {
+		t.Fatalf("Open: %v, want mux.ErrNoPath", err)
+	}
+	if calls != 2 {
+		t.Fatalf("the stream was asked for %d times, want 2 (the session, then one redial)", calls)
+	}
+}
+
+// N6: the gap is exact: refused just inside it, allowed when it has passed.
+func TestRedialGapBoundaryIsExact(t *testing.T) {
+	const gap = 5 * time.Second
+	raw := &fakeRaw{now: time.Unix(1_800_000_000, 0)}
+	n := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
+		c.CarrierClock, c.RedialGap = fakeCarrierClock{raw: raw}, gap
+	})
+	var peer node.DeviceID
+	peer[0] = 9
+	step := func(d time.Duration) {
+		raw.mu.Lock()
+		raw.now = raw.now.Add(d)
+		raw.mu.Unlock()
+	}
+	if !node.RedialAllowed(n.rt, peer) {
+		t.Fatal("the first redial is refused")
+	}
+	step(gap - time.Nanosecond)
+	if node.RedialAllowed(n.rt, peer) {
+		t.Fatal("a redial 1 ns before the gap has passed is allowed")
+	}
+	step(time.Nanosecond)
+	if !node.RedialAllowed(n.rt, peer) {
+		t.Fatal("a redial when the gap has just passed is refused")
+	}
+}

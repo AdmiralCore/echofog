@@ -12,13 +12,18 @@ for up to a minute on opening a chat or a call although a new session could be d
 ## 2. Rule
 `Runtime.Open`, when `service.Open` fails with `mux.ErrNoPath` **and** the session confirms it has no live path (`Session.Paths()` says
 none), does this **at most once per call**:
-1. **drops the dead session from the table** (only if the table still holds that very session) and ends it with a GOAWAY in the
-   background, as the table does for an evicted one; its repair, if one is under way, is abandoned: the new session replaces it;
-2. dials again through the ordinary road (`established` → `Table.Get` → `dial`): the same route policy, carrier plan, dial limits, session
+1. **dials first**: it asks the table for a session to the peer that is *not* the dead one (`Table.GetReplacing`); the dead session **stays
+   in the table and alive**, so a short outage on a session that a call or a stream still rides (and that a repair may restore) is not
+   cut by a redial that then fails;
+2. **only when the new session is established** does the table take the dead one out and end it with a GOAWAY in the background (the new one
+   takes its place under the same key, atomically; the dead session is removed only if the table still holds that very session);
+3. the dial is the ordinary road (`established` → `Table.GetReplacing` → `dial`): the same route policy, carrier plan, dial limits, session
    limit and eviction as any first `Open`. Nothing is skipped and nothing is added to the wire;
-3. returns the new stream, or the dial's own error, or `ErrNoPath` if the redial is refused (§3).
+4. returns the new stream, or **the dial's own error** (the dead session is then untouched), or `ErrNoPath` if the redial is refused (§3).
 The redial uses the caller's `DialOpt` (card, carrier, relay choice, local identity) unchanged. A caller that gave no card uses the
-latest card of the book, as without a session.
+latest card of the book, as without a session. **A one-shot carrier injected through `DialOpt.Carrier` is consumed by one dial**: if the
+first attempt of this `Open` already used it, the redial cannot use it again and fails with the dial's error (it is a test and relay-circuit
+device; a normal caller has none). `liveMainSession` (no card) skips the dead session while looking for a live one.
 
 ## 3. Limits
 - **Once per call:** the second `ErrNoPath` in one `Open` is returned (no loop).
@@ -40,7 +45,7 @@ has a reason to give up on it, so the decision is made in `Open`, narrowly, and 
 |---|---|---|
 | 1 | A hostile peer keeps killing paths so that every `Open` redials it (dial amplification, load on the peer) | once per call; 5 s gap per peer; the redial is an ordinary dial with its limits |
 | 2 | Redial loop | one retry per call; the gap |
-| 3 | Dropping a good session by mistake | only after `OpenStream` said `ErrNoPath` **and** `Paths()` shows no path; dropped only if the table entry is that session |
+| 3 | Dropping a good session by mistake, or cutting a recoverable one for a redial that fails | redial only after `OpenStream` said `ErrNoPath` **and** `Paths()` shows no path; the dead session is taken out only **after** the new one is established, and only if the table entry is that very session (`Discard` of another entry changes nothing) |
 | 4 | Bypass of limits or privacy (route policy, anonymous mode, proxy) | redial = `established` again; no new code path to the network |
 | 5 | Leak of a session (resources) | the dropped session gets GOAWAY; the new one is subject to the table's limit and eviction |
 | 6 | Memory growth of the gap table | 256 entries, time + peer ID only |
@@ -49,6 +54,9 @@ has a reason to give up on it, so the decision is made in `Open`, narrowly, and 
 Residual: a path that comes back within the grace is not used if the user opened in that moment (the new session replaces it).
 
 ## 6. Tests (red first)
-Session without paths → `Open` returns a stream on a new session (not `ErrNoPath`), the old session leaves the table and ends; a second
-redial of the same peer inside the gap is refused (`ErrNoPath`) and dials nothing; a session with a live path is never redialled;
-only that session is dropped (another peer's untouched); the gap table is bounded; mutations: no retry, no gap, no `Paths()` check.
+Session without paths → `Open` returns a stream on a new session (not `ErrNoPath`), the old session leaves the table and ends **after** the
+new one is up; a failed redial leaves the old session in the table and alive (`TestAFailedRedialLeavesTheOldSessionAlone`); `Table.GetReplacing`
+keeps the stale session until the dial succeeds; `Discard` of an entry the table does not hold changes nothing; a second redial of the same peer inside
+the gap is refused (`ErrNoPath`) and dials nothing; the gap is exact (`gap-1ns` refused, `gap` allowed); one redial per call even with a tiny
+gap; a session with a live path is never redialled; only that session is dropped; the gap table is bounded; mutations: no retry, no gap,
+gap boundary, no per-call flag, `Discard` without the identity check, discard before dial.

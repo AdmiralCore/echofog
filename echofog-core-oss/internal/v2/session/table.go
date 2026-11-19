@@ -277,6 +277,10 @@ func (t *Table) evictLocked(keep *Established) []*Established {
 // dial; the first to finish stores the session and every waiter receives it. A session that is
 // closed or draining is replaced.
 func (t *Table) Get(ctx context.Context, local LocalIdentity, peer [32]byte, open OpenFunc) (*Established, error) {
+	return t.get(ctx, local, peer, nil, open)
+}
+
+func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, stale *Established, open OpenFunc) (*Established, error) {
 	if open == nil {
 		return nil, fmt.Errorf("%w: no open function", ErrConfig)
 	}
@@ -295,7 +299,7 @@ func (t *Table) Get(ctx context.Context, local LocalIdentity, peer [32]byte, ope
 			t.mu.Unlock()
 			return nil, fmt.Errorf("%w: table is closed", ErrConfig)
 		}
-		if est := t.sessions[key]; est != nil {
+		if est := t.sessions[key]; est != nil && est != stale {
 			if sessionUsable(est) {
 				t.mu.Unlock()
 				return est, nil
@@ -328,7 +332,7 @@ func (t *Table) Get(ctx context.Context, local LocalIdentity, peer [32]byte, ope
 		}
 		est, err := open(ctx, opts...)
 
-		var kept, loser *Established
+		var kept, loser, dropped *Established
 		if err == nil {
 			switch {
 			case est == nil || est.Session == nil:
@@ -340,6 +344,11 @@ func (t *Table) Get(ctx context.Context, local LocalIdentity, peer [32]byte, ope
 				_ = est.Session.Close()
 			default:
 				t.mu.Lock()
+				if stale != nil && t.sessions[key] == stale {
+					// the redial succeeded: the dead session goes first, so that the duplicate rule cannot keep it
+					delete(t.sessions, key)
+					dropped = stale
+				}
 				kept, loser = t.insertLocked(key, est)
 				evicted := t.evictLocked(kept)
 				t.mu.Unlock()
@@ -363,6 +372,11 @@ func (t *Table) Get(ctx context.Context, local LocalIdentity, peer [32]byte, ope
 
 		if loser != nil {
 			go t.closeDuplicate(loser)
+		}
+		if dropped != nil {
+			go func() {
+				_ = dropped.GoAway(context.Background(), frame.CodeGoingAway, "no live path", t.cfg.RetryAfter)
+			}()
 		}
 		if err != nil {
 			return nil, err
@@ -577,4 +591,12 @@ func (t *Table) Discard(est *Established, reason string) bool {
 	t.mu.Unlock()
 	go func() { _ = est.GoAway(context.Background(), frame.CodeGoingAway, reason, t.cfg.RetryAfter) }()
 	return true
+}
+
+// GetReplacing is Get for a caller that holds stale, a session of the key that it knows has no live path: stale is not returned as the
+// live one, but it stays in the table and alive until the dial succeeds; then the new session takes its place (stale is taken out first,
+// so the duplicate rule cannot keep the dead one) and stale ends with a GOAWAY. When the dial fails stale is untouched and the dial's
+// error is returned.
+func (t *Table) GetReplacing(ctx context.Context, local LocalIdentity, peer [32]byte, stale *Established, open OpenFunc) (*Established, error) {
+	return t.get(ctx, local, peer, stale, open)
 }
