@@ -175,11 +175,32 @@ func TestRoom_SoundSurvivesScatteredLoss(t *testing.T) {
 		return ok && len(sm.ParentMap) == 4
 	}, 5*time.Second, 20*time.Millisecond)
 
+	// Every tenth datagram of sound on a link is lost, counted on the link and kind itself. One
+	// count over all links would make the spacing of a unit and its copy (two datagrams on their
+	// link) depend on how the links interleave: where that came to ten, both were lost and a
+	// unit went with them, one run in a few dozen under load.
+	type linkKind struct {
+		from, to types.PeerID
+		kind     media.FrameKind
+	}
 	var n atomic.Uint64
+	var cmu sync.Mutex
+	count := map[linkKind]int{}
 	m.mu.Lock()
-	m.drop = func(tp transport.Kind, payload []byte) bool {
+	m.dropTo = func(from, to types.PeerID, tp transport.Kind, payload []byte) bool {
 		p, err := media.Decode(payload)
-		return err == nil && (p.Kind == media.FrameAudio || p.Kind == media.FrameStreamAudio) && n.Add(1)%10 == 0
+		if err != nil || (p.Kind != media.FrameAudio && p.Kind != media.FrameStreamAudio) {
+			return false
+		}
+		cmu.Lock()
+		defer cmu.Unlock()
+		k := linkKind{from, to, p.Kind}
+		count[k]++
+		if count[k]%10 != 0 {
+			return false
+		}
+		n.Add(1)
+		return true
 	}
 	m.mu.Unlock()
 	const units = 200
