@@ -100,6 +100,9 @@ def build_scenarios():
     for su in ("reality2-quic", "reality2-tcp", "ws2"):
         for n in ("clean", "loss2"):
             add(cell(f"car-{su}-1to3-1080p60-{n}", 3, "1080p60", n, suite=su))
+    for su in ("reality2-quic", "reality2-tcp"):
+        for n in ("clean", "loss2"):
+            add(cell(f"car-{su}-1to3-2160p60-{n}", 3, "2160p60", n, suite=su))
     return S
 
 
@@ -222,6 +225,11 @@ def run_cell(cell, rep, runid, minutes, log):
         # timed events
         def timeline():
             t0 = start_ms / 1000 + 25 + 0.35 * minutes * 60
+            # socket buffers as the kernel grants them (skmem rb/tb of every UDP socket), once the call is up
+            wait(start_ms / 1000 + 40)
+            for nm in (names[0], names[1] if len(names) > 1 else names[0]):
+                txt = sh(f"docker exec {pre}{nm} sh -c 'cat /proc/sys/net/core/rmem_max /proc/sys/net/core/wmem_max; ss -uamn'", check=False)
+                open(f"{d}/ss-{nm}.txt", "w").write(txt)
             if n.get("cut"):
                 for k in range(max(1, int(minutes * 60 // 60))):
                     tc = t0 + 40 * k
