@@ -201,3 +201,61 @@ func TestDeleteManyRemovesOnlyTheNamedPackets(t *testing.T) {
 		}
 	}
 }
+
+// The decay clock is judged on the detector itself: a spurious loss that stays under the raised tolerance
+// leaves the clock where it is, one that raises either bound moves it to now.
+func TestDecayClockMovesOnlyWhenTheToleranceGrows(t *testing.T) {
+	spurious := func(r *reorderRig, reordering protocol.PacketNumber, took, now time.Duration) {
+		t.Helper()
+		const pn = protocol.PacketNumber(5)
+		r.h.appDataPackets.largestSent = pn + reordering
+		r.h.lostPackets.Add(pn, r.at(0))
+		ack := &wire.AckFrame{AckRanges: []wire.AckRange{{Smallest: pn, Largest: pn + reordering}}}
+		r.h.detectSpuriousLosses(ack, r.at(took), r.at(now))
+	}
+	setup := func() (*reorderRig, monotime.Time) {
+		r := newReorderRig(t)
+		r.h.pktThreshold, r.h.lossDelayMin = 50, 100*time.Millisecond
+		r.h.toleranceAt = r.at(10 * time.Millisecond)
+		return r, r.h.toleranceAt
+	}
+
+	// within both bounds: the clock stays
+	r, at := setup()
+	spurious(r, 8, 30*time.Millisecond, 100*time.Millisecond)
+	if !r.h.toleranceAt.Equal(at) {
+		t.Fatalf("clock moved to %v on a spurious loss within the tolerance, want %v", r.h.toleranceAt, at)
+	}
+	if r.h.pktThreshold != 50 || r.h.lossDelayMin != 100*time.Millisecond {
+		t.Fatalf("tolerance changed within its bounds: %d, %v", r.h.pktThreshold, r.h.lossDelayMin)
+	}
+
+	// the packet bound grows: the clock moves to now
+	r, _ = setup()
+	spurious(r, 70, 30*time.Millisecond, 100*time.Millisecond)
+	if !r.h.toleranceAt.Equal(r.at(100*time.Millisecond)) || r.h.pktThreshold != 71 {
+		t.Fatalf("packet bound raised to %d, clock %v: want 71 and now", r.h.pktThreshold, r.h.toleranceAt)
+	}
+
+	// the delay bound grows: the clock moves to now
+	r, _ = setup()
+	spurious(r, 8, 200*time.Millisecond, 250*time.Millisecond)
+	if !r.h.toleranceAt.Equal(r.at(250*time.Millisecond)) || r.h.lossDelayMin != 225*time.Millisecond {
+		t.Fatalf("delay raised to %v, clock %v: want 225ms and now", r.h.lossDelayMin, r.h.toleranceAt)
+	}
+
+	// the decay itself runs from that clock: one step after it the excess is halved, a step too early is not
+	r, at = setup()
+	step := max(toleranceDecayRTTs*r.h.rttStats.SmoothedRTT(), minToleranceDecay)
+	r.h.decayTolerance(at.Add(step - time.Millisecond))
+	if r.h.pktThreshold != 50 {
+		t.Fatalf("decayed %v early", time.Millisecond)
+	}
+	r.h.decayTolerance(at.Add(step))
+	if r.h.pktThreshold != packetThreshold+(50-packetThreshold)/2 || r.h.lossDelayMin != 50*time.Millisecond {
+		t.Fatalf("after one step: %d, %v", r.h.pktThreshold, r.h.lossDelayMin)
+	}
+	if !r.h.toleranceAt.Equal(at.Add(step)) {
+		t.Fatalf("clock after the step = %v, want %v", r.h.toleranceAt, at.Add(step))
+	}
+}
