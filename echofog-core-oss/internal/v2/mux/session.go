@@ -813,6 +813,9 @@ func (s *Session) SendGrease() error {
 // LowPower reports the platform profile's low_power flag of this session (platforms.md §2).
 func (s *Session) LowPower() bool { return s.cfg.LowPower }
 
+// DatagramQueueBytes is the byte ceiling of the receive datagram queue of this session.
+func (s *Session) DatagramQueueBytes() int { return s.cfg.DatagramQueueBytes }
+
 // Ping measures the RTT of the active path.
 func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 	s.mu.Lock()

@@ -75,6 +75,8 @@ type AcceptConfig struct {
 	// LowPower marks the platform as low_power (platforms.md §2): no standby paths and no
 	// idle-padding feature offered.
 	LowPower bool
+	// DatagramQueueBytes is the byte ceiling of the session receive datagram queue (0 = mux default).
+	DatagramQueueBytes int
 	// IdlePadding is the shape profile whose idle_pad_ms drives PADDING-only frames when the
 	// feature was negotiated (wire.md §6.4, §9). Nil disables idle padding.
 	IdlePadding *shape.Profile

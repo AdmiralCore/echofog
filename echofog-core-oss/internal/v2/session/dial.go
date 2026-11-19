@@ -32,6 +32,7 @@ type dialConfig struct {
 	dialConfig carrier.DialConfig
 	pathKind   mux.PathKind
 	lowPower   bool
+	dgramBytes int
 	idlePad    *shape.Profile
 	idleRand   *mrand.Rand
 	onEst      func(*mux.Session)
@@ -110,6 +111,11 @@ func WithPathKind(kind mux.PathKind) DialOption {
 // [40, 55] s keepalive, and no idle-padding feature offered.
 func WithLowPower(on bool) DialOption {
 	return func(o *dialConfig) { o.lowPower = on }
+}
+
+// WithDatagramQueueBytes sets the byte ceiling of the session receive datagram queue (0 = mux default).
+func WithDatagramQueueBytes(n int) DialOption {
+	return func(o *dialConfig) { o.dgramBytes = n }
 }
 
 // WithIdlePadding supplies the shape profile whose idle_pad_ms drives PADDING-only frames when
