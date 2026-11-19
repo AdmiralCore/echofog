@@ -531,11 +531,29 @@ func (s *Stream) cur() frameEncoder {
 // Media Foundation's otherwise (another vendor, an old driver, ECHOFOG_ENCODER=mft).
 func newEncoder(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
 	if nvencWanted() {
-		if e, err := newNvEncoder(d, w, h, fps, kbps, layers, out); err == nil {
+		if e, err := startNvEncoder(d, w, h, fps, kbps, layers, out); err == nil {
 			return e, nil
-		} else if d.adapterVendor == 0x10de {
+		} else if d.adapterVendor == nvidiaVendor {
 			slog.Warn("direct NVENC not used, falling back to Media Foundation", "err", err)
 		}
 	}
-	return newMFEncoder(d, w, h, fps, kbps, encoderQuality, layers, out)
+	return startMFEncoder(d, w, h, fps, kbps, layers, out)
 }
+
+// The two ways to open an encoder, as variables so a test can stand in for the hardware.
+var (
+	startNvEncoder = func(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
+		e, err := newNvEncoder(d, w, h, fps, kbps, layers, out)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+	startMFEncoder = func(d *device, w, h, fps, kbps, layers int, out func(encodedFrame)) (frameEncoder, error) {
+		e, err := newMFEncoder(d, w, h, fps, kbps, encoderQuality, layers, out)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+)

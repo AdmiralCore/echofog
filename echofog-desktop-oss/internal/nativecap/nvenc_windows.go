@@ -125,6 +125,9 @@ func (e *nvEncoder) nvErr(op string, st uint32) error {
 	return fmt.Errorf("NVENC %s: status %d %s", op, st, msg)
 }
 
+// nvidiaVendor is the PCI vendor id of NVIDIA.
+const nvidiaVendor = 0x10de
+
 // nvencWanted says whether the direct NVENC path is tried first on a NVIDIA card: it is, unless
 // ECHOFOG_ENCODER=mft says to use Media Foundation.
 func nvencWanted() bool { return os.Getenv("ECHOFOG_ENCODER") != "mft" }
