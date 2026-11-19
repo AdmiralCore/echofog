@@ -510,6 +510,36 @@ const autostartMock = (() => {
   const v = new URLSearchParams(location.search).get('autostart');
   return { on: v === '' || v === 'other', other: v === 'other', blocked: v === 'blocked' };
 })();
+// Settings → Storage (STORE-1): sizes that change when the cache is cleared or its limit is lowered.
+// ?storage=empty has nothing received yet.
+const storageMock = (() => {
+  const MBx = 1024 * 1024;
+  const empty = new URLSearchParams(location.search).get('storage') === 'empty';
+  const st = {
+    media: empty ? 0 : 1710 * MBx, history: empty ? 0 : 214 * MBx, voice: empty ? 0 : 38 * MBx, db: empty ? 12 * MBx : 96 * MBx, logs: 5 * MBx,
+    limit: 2 * 1024 * MBx, auto: 0,
+    chats: empty ? [] : [['d:' + ALICE, 612 * MBx, 9], ['g:demo-group', 540 * MBx, 21], ['d:' + BOB, 322 * MBx, 4], ['d:' + CAROL, 150 * MBx, 6], ['d:' + DAVE, 86 * MBx, 2]],
+  };
+  const total = () => st.media + st.history + st.voice + st.db + st.logs;
+  return {
+    GetStorageUsage: () => ({
+      history: st.history, media: st.media, voice: st.voice, logs: st.logs, db: st.db, total: total(),
+      mediaFiles: st.chats.reduce((n, c) => n + c[2], 0),
+      chats: st.chats.map(([chatId, bytes, files]) => ({ chatId, bytes, files })),
+      downloadDir: 'C:/Users/demo/Downloads/EchoFog', mediaLimit: st.limit, autoDownloadMax: st.auto,
+    }),
+    SetMediaLimit: (n) => {
+      st.limit = n;
+      // over the new limit the files opened longest ago go first (the last chats of the list stand for them)
+      while (st.media > n && st.chats.length) { const c = st.chats.pop(); st.media -= c[1]; }
+      return null;
+    },
+    SetAutoDownload: (n) => { st.auto = n; return null; },
+    ClearMediaCache: () => { const r = { files: st.chats.reduce((n, c) => n + c[2], 0), bytes: st.media }; st.media = 0; st.chats = []; return r; },
+    PinFile: () => null,
+    OpenDownloadDir: () => { console.info('[mock] open the download folder'); return null; },
+  };
+})();
 const impl = {
   GetProfiles: () => ['demo'],
   AppVersion: () => '0.1.0',
@@ -850,6 +880,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   OpenTransferFile: (id, allowRisky) => { if (RISKY.test(fx[id].name) && !allowRisky) throw new Error('this file runs a program when opened'); console.info('[mock] open', fx[id].path); return null; },
   ShowTransferFile: (id) => { console.info('[mock] show in folder', fx[id].path); return null; },
   GetDownloadDir: () => 'C:/Users/demo/Downloads/EchoFog',
+  ...storageMock,
   // the pixel wall of a space (MSG-FUN-2): a small wall with a few pixels, one pixel a minute
   PixelWall: () => {
     const cells = new Uint8Array(wallMock.side * wallMock.side).fill(255);

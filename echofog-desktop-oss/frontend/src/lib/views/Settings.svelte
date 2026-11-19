@@ -38,6 +38,7 @@
   import RememberCard from '../components/RememberCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
+  import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
   import Logs from './Logs.svelte';
   import { t, locale, LANGUAGES } from '../i18n/index.js';
@@ -83,6 +84,7 @@
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
     { id: 'links', g: 'app', kw: ['links.title', 'links.hint'] },
+    { id: 'storage', g: 'app', kw: ['storage.title', 'storage.hint', 'storage.cache', 'storage.clear', 'storage.limit', 'storage.auto'] },
   ];
 
   // the offline banner sends people to the node-address card: open its group
@@ -376,6 +378,8 @@
           </div>
         </section>
       {/if}
+
+      {#if shown('storage')}<StorageCard />{/if}
 
       {#if shown('logs')}<div id="s-logs"><Logs embedded /></div>{/if}
 

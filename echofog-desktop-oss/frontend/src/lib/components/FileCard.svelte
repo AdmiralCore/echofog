@@ -1,6 +1,6 @@
 <script>
   /** A file in a chat: what it is, how far it got, and what can be done with it. */
-  import { transfers, accept, decline, cancel, openFile, showInFolder, progress, eta } from '../stores/files.js';
+  import { transfers, accept, decline, cancel, openFile, showInFolder, pin, progress, eta } from '../stores/files.js';
   import { bytes, duration } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
@@ -21,6 +21,8 @@
   $: ext = (file.name.match(/\.([^.]{1,6})$/) || [])[1] || '';
   // a group's file (.fogzip): opened in the app, with its password, not by the system
   $: groupFile = ext.toLowerCase() === 'fogzip';
+  // the file was removed from this computer by the cache limit or by clearing the cache: the message stays
+  $: cleared = !!xfer?.cleared && !mine;
   let busy = false;
 
   async function run(fn) {
@@ -75,12 +77,15 @@
       {#if xfer.path}<button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>{/if}
     {:else if state === 'active' || (state === 'offered' && mine)}
       <button class="ghost small" disabled={busy} on:click={() => run(() => cancel(file.fid))}>{$t('common.cancel')}</button>
+    {:else if state === 'done' && cleared}
+      <span class="note">{$t('files.cleared')}</span>
     {:else if state === 'done' && !mine && groupFile && xfer?.path}
       <button class="primary small with-icon" on:click={() => openLinkDialog('', xfer.path)}><Icon name="users" size={14} /> {$t('files.openGroup')}</button>
       <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
     {:else if state === 'done' && !mine}
       <button class="small with-icon" on:click={() => openFile(xfer)}><Icon name="external" size={14} /> {$t('files.open')}</button>
       <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
+      <button class="ghost small with-icon" aria-pressed={!!xfer.pinned} disabled={busy} on:click={() => run(() => pin(file.fid, !xfer.pinned))}><Icon name="pin" size={14} /> {xfer.pinned ? $t('files.unpin') : $t('files.pin')}</button>
     {:else if mine && xfer && xfer.path && state !== 'failed'}
       <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
     {/if}
