@@ -313,7 +313,7 @@ func AcceptCarrier(ctx context.Context, c mux.Carrier, cfg AcceptConfig) (*Estab
 				return nil, sendRejectAfterFinish(c, pend.Stream, clk, hs, cfg.Kind, handshake.ReasonBanned, ErrBanned)
 			}
 			return finish(c, pend.Guard, pend.Stream, hs, RoleResponder, cfg.Kind, local, remoteOf(c),
-				cfg.Control, cfg.Timers, cfg.Policy, cfg.LowPower,
+				cfg.Control, cfg.Timers, cfg.Policy, cfg.LowPower, cfg.DatagramQueueBytes,
 				newIdlePadding(cfg.IdlePadding, cfg.IdlePaddingRand, cfg.LowPower),
 				cfg.OnEstablished, cfg.OnPathFailed, cfg.Limits)
 		default:

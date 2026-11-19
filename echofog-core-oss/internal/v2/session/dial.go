@@ -316,7 +316,7 @@ func dialOnce(ctx context.Context, c mux.Carrier, card *objects.Card, remote *ha
 				return nil, nil, err
 			}
 			est, err := finish(c, g, raw, hs, RoleInitiator, o.pathKind, local, remoteOfCard(attempt.Addr),
-				o.control, o.timers, o.policy, o.lowPower,
+				o.control, o.timers, o.policy, o.lowPower, o.dgramBytes,
 				newIdlePadding(o.idlePad, o.idleRand, o.lowPower), o.onEst, o.onFail, nil)
 			return est, nil, err
 		default:

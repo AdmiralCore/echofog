@@ -174,7 +174,12 @@ const ServerDatagramQueueBytes = 1 << 20
 
 // DatagramQueueBytes is the receive datagram queue ceiling the profile asks of every session; 0 keeps
 // the mux default.
-func (p Profile) DatagramQueueBytes() int { return 0 }
+func (p Profile) DatagramQueueBytes() int {
+	if p.Platform == PlatformServer {
+		return ServerDatagramQueueBytes
+	}
+	return 0
+}
 
 // Mobile reports whether the platform is a phone.
 func (p Profile) Mobile() bool {
