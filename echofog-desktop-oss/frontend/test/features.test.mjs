@@ -124,3 +124,27 @@ test('funds: the network is asked once a day', async () => {
   await refreshFunds(a, 'p', { storage, now: 25 * 3600 * 1000 });
   assert.equal(asked, 2);
 });
+
+import { fundsUnknownShown } from '../src/lib/features.js';
+
+test('a balance that could not be read, with no earlier answer, is unknown, not "no funds"', async () => {
+  features.set({ vpn: false, wallet: false, funds: false, fundsUnknown: false });
+  await refreshFunds(app(new Error('offline'), new Error('offline')), 'fresh-profile', { storage: memory(), now: 1 });
+  assert.equal(flags().funds, false);
+  assert.equal(flags().fundsUnknown, true);
+  assert.equal(fundsUnknownShown(flags()), true);
+  assert.equal(viewAllowed('wallet', flags()), true, 'the way to the wallet stays');
+});
+
+test('force asks again even inside the day', async () => {
+  const storage = memory();
+  await refreshFunds(app({ ton: '0' }, { depositTon: '0' }), 'p', { storage, now: 0 });
+  assert.equal(flags().funds, false);
+  await refreshFunds(app({ ton: '5' }, { depositTon: '0' }), 'p', { storage, now: 1000, force: true });
+  assert.equal(flags().funds, true);
+});
+
+test('the report loses every VPN line while the VPN is hidden', () => {
+  const t = reportText('a: 1\nvpn: off\nvpn switches: 2\nwhole computer: no\nstreams the exit refused: 1\nnat: cone\n', { vpn: false });
+  assert.equal(t, 'a: 1\nnat: cone\n');
+});

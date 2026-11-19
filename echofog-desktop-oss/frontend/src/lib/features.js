@@ -5,7 +5,7 @@
 import { writable } from 'svelte/store';
 
 /** `funds`: the wallet or the vault holds money, so the wallet stays reachable from the settings while it is hidden. */
-export const features = writable({ vpn: false, wallet: false, funds: false });
+export const features = writable({ vpn: false, wallet: false, funds: false, fundsUnknown: false });
 
 const DEST_ALL = [
   { id: 'proxy', flag: 'vpn', label: 'shell.proxy', icon: 'globe', key: 'Ctrl+2' },
@@ -30,10 +30,10 @@ export function hotkeyView(key, f) {
   return d && f && f[d.flag] ? d.id : null;
 }
 
-/** May this view be drawn. The wallet with funds in it may, even while hidden: the way to the money is never cut. */
+/** May this view be drawn. The wallet with funds in it, or one that could not be checked, may even while hidden: the way to the money is never cut. */
 export function viewAllowed(view, f) {
   if (view === 'proxy') return !!(f && f.vpn);
-  if (view === 'wallet') return !!(f && (f.wallet || f.funds));
+  if (view === 'wallet') return !!(f && (f.wallet || f.funds || f.fundsUnknown));
   return true;
 }
 
@@ -46,6 +46,9 @@ export function hasFunds(b) {
 
 /** The item "Wallet (there are funds)" of the settings: only while the wallet is hidden and holds money. */
 export const fundsMenuShown = (f) => !!f && !f.wallet && !!f.funds;
+
+/** The wallet is hidden and the balance could not be read, with no earlier answer: say so and still give the way to it. */
+export const fundsUnknownShown = (f) => !!f && !f.wallet && !f.funds && !!f.fundsUnknown;
 
 /** Reads the flags from the node of this computer (before login too). An older core keeps the defaults: all hidden. */
 export async function loadFeatures(app) {
@@ -67,12 +70,12 @@ const DAY = 24 * 3600 * 1000;
  * Finds out whether the hidden wallet holds money, at most once a day (the balance comes from the TON network), and
  * remembers the answer per profile. A read that fails never says "no funds": the earlier answer stays.
  */
-export async function refreshFunds(app, profile, { now = Date.now(), storage = globalThis.localStorage } = {}) {
+export async function refreshFunds(app, profile, { now = Date.now(), storage = globalThis.localStorage, force = false } = {}) {
   const key = 'echofog.funds.' + (profile || '');
   let cached = null;
   try { cached = JSON.parse(storage.getItem(key) || 'null'); } catch (_) { /* nothing cached */ }
-  const set = (funds) => features.update((c) => ({ ...c, funds }));
-  if (cached && now - cached.at < DAY) { set(!!cached.funds); return; }
+  const set = (funds, fundsUnknown = false) => features.update((c) => ({ ...c, funds, fundsUnknown }));
+  if (!force && cached && now - cached.at < DAY) { set(!!cached.funds); return; }
   let funds = false;
   let failed = false;
   try { funds = hasFunds(await app.GetTonBalance()) || funds; } catch (_) { failed = true; }
@@ -80,7 +83,7 @@ export async function refreshFunds(app, profile, { now = Date.now(), storage = g
     const v = await app.GetVault();
     funds = hasFunds({ deposit: v?.depositTon }) || funds;
   } catch (_) { failed = true; }
-  if (failed && !funds) { set(!!cached?.funds); return; } // not told: do not hide money that was seen
+  if (failed && !funds) { set(!!cached?.funds, !cached); return; } // not told: do not hide money that was seen; with no earlier answer, say it is unknown
   try { storage.setItem(key, JSON.stringify({ at: now, funds })); } catch (_) { /* private mode */ }
   set(funds);
 }
@@ -88,5 +91,5 @@ export async function refreshFunds(app, profile, { now = Date.now(), storage = g
 /** The connection report without the VPN line while the VPN is hidden (no empty VPN fields for people who never see it). */
 export function reportText(text, f) {
   if (f && f.vpn) return text;
-  return String(text || '').split('\n').filter((l) => !/^\s*vpn:/i.test(l)).join('\n');
+  return String(text || '').split('\n').filter((l) => !/^\s*(vpn(?![a-z])|whole computer:|streams the exit refused:)/i.test(l)).join('\n');
 }

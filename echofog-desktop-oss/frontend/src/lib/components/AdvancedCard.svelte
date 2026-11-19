@@ -5,9 +5,10 @@
    * without a way out.
    */
   import { App, errText } from '../api.js';
+  import { profile } from '../stores/session.js';
   import { t } from '../i18n/index.js';
   import { view } from '../stores/nav.js';
-  import { features, saveFeatures, fundsMenuShown } from '../features.js';
+  import { features, saveFeatures, fundsMenuShown, fundsUnknownShown, refreshFunds } from '../features.js';
   import Icon from './ui/Icon.svelte';
 
   let busy = false;
@@ -15,6 +16,10 @@
 
   $: on = !!($features.vpn && $features.wallet);
   $: funds = fundsMenuShown($features);
+  $: unknown = fundsUnknownShown($features);
+  // opening the card asks again (the answer of an earlier start may be old), so money is never left out of sight
+  let asked = false;
+  $: if (!asked) { asked = true; if (!$features.wallet) refreshFunds(App, $profile, { force: true }); }
 
   async function flip(e) {
     const want = e.currentTarget.checked;
@@ -47,6 +52,16 @@
         <p class="small muted">{$t('advanced.walletFundsHint')}</p>
       </div>
       <button class="primary" on:click={openWallet}>{$t('advanced.walletOpen')}<span class="sr"> · {$t('advanced.walletFunds')}</span></button>
+    </div>
+  {/if}
+
+  {#if unknown}
+    <div class="funds" role="status">
+      <div class="grow">
+        <b>{$t('advanced.fundsUnknown')}</b>
+        <p class="small muted">{$t('advanced.fundsUnknownHint')}</p>
+      </div>
+      <button on:click={openWallet}>{$t('advanced.walletOpen')}</button>
     </div>
   {/if}
 

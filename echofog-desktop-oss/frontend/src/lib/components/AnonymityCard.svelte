@@ -89,7 +89,7 @@
       <li>{$t('anon.what.lookups')}</li>
       {#if mode === 'relay'}<li>{$t('anon.what.relayOnly')}</li>{/if}
     </ul>
-    {#if $features.wallet}<label class="check">
+    {#if $features.wallet || $features.funds || $features.fundsUnknown}<label class="check">
       <input type="checkbox" bind:checked={wallet} on:change={() => { touched = true; saved = false; }} />
       <span class="small">{$t('anon.wallet')}</span>
     </label>{/if}
