@@ -149,6 +149,9 @@ type Config struct {
 	FileWait   func(ctx context.Context, d time.Duration) bool
 	// StorageDirs name the folders the Storage screen sizes: the conversation history, the node's database, the logs (storage.go).
 	StorageDirs []StorageDir
+	// HistoryKV is the namespace of the conversation log. It lives inside the node's database, so its bytes count as the
+	// history and are taken off the database (storage.go).
+	HistoryKV store.KV
 	// Prefs holds the notification settings and followed threads of this device; nil turns them off.
 	Prefs *convsync.Prefs
 	// VerifyCard checks the card a contact answered a knock with: true when it is a valid card of

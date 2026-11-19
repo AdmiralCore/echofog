@@ -63,18 +63,30 @@ func (b *CardBook) touchLocked(c *objects.Card) {
 func (b *CardBook) enforceLocked(keep *objects.Card) {
 	limit := b.ceilingLocked()
 	cards := b.book.AllCards()
-	if over := len(cards) - limit; over > 0 {
+	// a big book is brought a little under the ceiling, so that the pass (a lookup of every account) is not repeated
+	// on every card that arrives
+	target := limit
+	if limit >= 256 {
+		target = limit - limit/16
+	}
+	if over := len(cards) - target; len(cards) > limit && over > 0 {
 		type cand struct {
 			c    *objects.Card
 			prot bool
 			t    uint64
 		}
 		cs := make([]cand, 0, len(cards))
+		prot := map[[32]byte]bool{}
 		for _, c := range cards {
 			if c == keep {
 				continue
 			}
-			cs = append(cs, cand{c, b.protect != nil && b.protect(c.NodeID), b.touched[string(cardRecord(c))]})
+			p, seen := prot[c.NodeID]
+			if !seen {
+				p = b.protect != nil && b.protect(c.NodeID)
+				prot[c.NodeID] = p
+			}
+			cs = append(cs, cand{c, p, b.touched[string(cardRecord(c))]})
 		}
 		sort.Slice(cs, func(i, j int) bool {
 			if cs[i].prot != cs[j].prot {

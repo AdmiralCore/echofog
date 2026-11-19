@@ -11,7 +11,7 @@ import (
 func transferDTO(t app.Transfer) dto.FileTransferDTO {
 	return dto.FileTransferDTO{ID: t.ID, Peer: t.Peer, Dir: t.Dir, Name: t.Name, Size: t.Size, Mime: t.Mime, State: t.State, Error: t.Error,
 		Path: t.Path, Done: t.Done, Rate: t.Rate, Stalled: t.Stalled, Group: t.Group, Members: t.Members, Delivered: t.Delivered,
-		Created: t.Created.UnixMilli(), Updated: t.Updated.UnixMilli()}
+		Pinned: t.Pinned, Cleared: t.Cleared, Created: t.Created.UnixMilli(), Updated: t.Updated.UnixMilli()}
 }
 
 func (b *v2MsgBackend) AcceptFile(id string) (dto.FileTransferDTO, error) {

@@ -277,3 +277,23 @@ func TestMediaLimitKeepsTheFileThatJustArrived(t *testing.T) {
 		t.Fatal("the file that just arrived was evicted")
 	}
 }
+
+// The history lives inside the database: its bytes are shown as history and taken off the database.
+func TestStorageUsageSizesTheHistoryInsideTheDatabase(t *testing.T) {
+	_, b := pair(t, app.FileLimits{})
+	db := t.TempDir()
+	writeSized(t, filepath.Join(db, "000.vlog"), 10000)
+	hist := newKV()
+	_ = hist.Put([]byte("k1"), make([]byte, 3000))
+	_ = hist.Put([]byte("k2"), make([]byte, 1996))
+	b.storage = []app.StorageDir{{Kind: app.StorageDB, Path: db}}
+	b.historyKV = hist
+	b.restart()
+	u, err := b.app.StorageUsage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.History != 5000 || u.DB != 5000 || u.Total != 10000 {
+		t.Fatalf("history %d, db %d, total %d; want 5000, 5000, 10000", u.History, u.DB, u.Total)
+	}
+}

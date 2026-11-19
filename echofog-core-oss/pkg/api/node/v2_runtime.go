@@ -740,7 +740,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	var appMu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
-	chatStates := app.NewChatStates()
+	chatStates := app.NewChatStatesKV(s.st.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
 
 	// the app's own lookups (the release mirrors, the clock): through the proxy or the VPN exit, or
 	// none in anonymous mode with no route out (the DHT and pex/2 stay as sources)
@@ -895,6 +895,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			return rt.OpenFiles(ctx, nd)
 		}),
 		FileDir: downloads,
+		// the Storage screen: the conversation log lives inside the database folder
+		StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
+		HistoryKV:   s.st.Store("v2/app/convs"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
@@ -903,6 +906,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	ap = a
 	appMu.Unlock()
 	s.ap = a
+	rt.ProtectCards(a.IsContact) // the card book gives up the cards of contacts last (STORE-1)
 
 	ok = true
 	return s, nil

@@ -331,7 +331,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	var amu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { amu.RLock(); defer amu.RUnlock(); return ap }
-	states := app.NewChatStates()
+	states := app.NewChatStatesKV(i.store.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
 	sink := node.EventFunc(func(e node.Event) {
 		i.ev.emit(nodeEvent(e))
 		if a := getApp(); a != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/files"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/internal/v2/voice"
 	"github.com/echofog/echofog-core/internal/v2/voice/voicetest"
 	"google.golang.org/protobuf/proto"
@@ -238,7 +239,8 @@ type fileNode struct {
 	src  string // where the files to send are
 	lim  app.FileLimits
 	// storage: the folders the Storage screen sizes (storage_test.go)
-	storage []app.StorageDir
+	storage   []app.StorageDir
+	historyKV store.KV
 
 	mu    sync.Mutex
 	free  uint64
@@ -265,7 +267,7 @@ func (n *fileNode) build() {
 	n.t.Helper()
 	a, err := app.New(app.Config{
 		Runtime: n.rig.rt, Links: n.rig.ln, Store: n.rig.kv, Clock: n.clk, Self: n.node, Mode: app.ModePublic, Version: "0.3.0",
-		Chat: n.log, Files: n.hold, FileNet: n.net, FileDir: n.dir, FileLimits: n.lim, StorageDirs: n.storage,
+		Chat: n.log, Files: n.hold, FileNet: n.net, FileDir: n.dir, FileLimits: n.lim, StorageDirs: n.storage, HistoryKV: n.historyKV,
 		FileFree: func(string) (uint64, error) { n.mu.Lock(); defer n.mu.Unlock(); return n.free, nil },
 		FileWait: func(ctx context.Context, _ time.Duration) bool {
 			n.mu.Lock()

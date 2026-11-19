@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // Storage (STORE-1): how much the app keeps on this device, a ceiling for the media cache with eviction of the file
@@ -345,8 +347,32 @@ func (a *App) StorageUsage() (StorageUsage, error) {
 	if len(u.Chats) > topChats {
 		u.Chats = u.Chats[:topChats]
 	}
+	if a.cfg.HistoryKV != nil {
+		h := kvSize(a.cfg.HistoryKV)
+		u.History += h
+		u.DB = max(0, u.DB-h)
+	}
 	u.Total = u.History + u.Media + u.Voice + u.Logs + u.DB
 	return u, nil
+}
+
+// kvSize adds up the keys and values of a namespace.
+func kvSize(kv store.KV) int64 {
+	var n int64
+	var start []byte
+	for {
+		page, err := kv.ScanFrom(nil, start, store.MaxScanLimit)
+		if err != nil || len(page) == 0 {
+			return n
+		}
+		for _, e := range page {
+			n += int64(len(e.Key) + len(e.Value))
+			start = e.Key
+		}
+		if len(page) < store.MaxScanLimit {
+			return n
+		}
+	}
 }
 
 // dirSize adds up the regular files under a folder; links are not followed, and what cannot be read counts as nothing.
