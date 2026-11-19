@@ -118,3 +118,34 @@ func TestSessionByteCeilingIsReleasedByReading(t *testing.T) {
 		t.Fatalf("dropped %d datagrams although the consumer kept up", got)
 	}
 }
+
+// The connection-level queue has the byte ceiling too.
+func TestConnReceiveQueueIsBoundedByBytes(t *testing.T) {
+	const ceiling = 8 << 10
+	c, s := connPair(t, ConnConfig{}, ConnConfig{DatagramQueue: 4096, DatagramQueueBytes: ceiling})
+	d := frame.AppendDatagram(nil, frame.DgramCallVideo, burstPayload())
+	const sent = 100
+	for i := 0; i < sent; i++ {
+		if err := c.SendDatagram(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for uint64(len(s.dgramIn))+s.Stats().DatagramsDroppedIn < sent && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	st := s.Stats()
+	queued := 0
+	for len(s.dgramIn) > 0 {
+		queued += len(<-s.dgramIn)
+	}
+	if queued > ceiling {
+		t.Fatalf("queued %d bytes, the ceiling is %d", queued, ceiling)
+	}
+	if st.DatagramsDroppedBytes == 0 || st.DatagramsDroppedIn != st.DatagramsDroppedBytes {
+		t.Fatalf("dropped %d, by the byte ceiling %d", st.DatagramsDroppedIn, st.DatagramsDroppedBytes)
+	}
+	if l := s.DatagramLoss(); l.RecvFull != st.DatagramsDroppedIn {
+		t.Fatalf("DatagramLoss.RecvFull = %d, want %d", l.RecvFull, st.DatagramsDroppedIn)
+	}
+}
