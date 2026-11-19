@@ -43,6 +43,7 @@ import (
 type slConfig struct {
 	data, name, role, listenIP string
 	listenPort                 int
+	suite, cover, siteDir      string
 	peersDir, coordName        string
 	expect, members            int
 	callID                     string
@@ -68,7 +69,10 @@ func cmdStreamload(args []string) error {
 	fs.StringVar(&c.name, "name", "", "node name (file names, logs)")
 	fs.StringVar(&c.role, "role", "viewer", "streamer, viewer, speaker or idle")
 	fs.StringVar(&c.listenIP, "listen-ip", "", "IP to listen on (default: the address of the default route)")
-	fs.IntVar(&c.listenPort, "listen-port", 7000, "noise3 port")
+	fs.IntVar(&c.listenPort, "listen-port", 7000, "port of the carrier (443 for ws2)")
+	fs.StringVar(&c.suite, "suite", "noise3", "carrier the node listens on: noise3, reality2-quic, reality2-tcp or ws2")
+	fs.StringVar(&c.cover, "cover", "cover.lab:443", "cover host:port of the camouflaged suites (the name every node resolves to the streamer for ws2)")
+	fs.StringVar(&c.siteDir, "site-dir", "", "site of the cover (camouflaged suites; default: a one-page site made in --data)")
 	fs.StringVar(&c.peersDir, "peers-dir", "", "shared directory of cards: this node writes <name>.json and reads the others'")
 	fs.IntVar(&c.expect, "expect", 1, "wait for this many cards in --peers-dir (this node's included)")
 	fs.IntVar(&c.members, "members", 0, "wait for this many members in the room before streaming or watching (0: --expect)")
@@ -122,6 +126,28 @@ func cmdStreamload(args []string) error {
 		return err
 	}
 	return runStreamload(c)
+}
+
+// slPrepareCover writes the cover of a camouflaged suite into the node file: the name of the cover and a
+// one-page site folder, the same fields `efv2 run --cover --site-dir` sets. The certificate is the node's own
+// self-signed one (the product's lab fallback), so nothing leaves the stand.
+func slPrepareCover(c slConfig) error {
+	nf, err := loadNodeFile(c.data)
+	if err != nil {
+		return err
+	}
+	site := c.siteDir
+	if site == "" {
+		site = filepath.Join(c.data, "site")
+		if err := os.MkdirAll(site, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(site, "index.html"), []byte("<!doctype html><title>cover</title><p>ok</p>"), 0o644); err != nil {
+			return err
+		}
+	}
+	nf.Cover, nf.SiteDir = c.cover, site
+	return saveNodeFile(c.data, nf)
 }
 
 // slOutIP is the address of the default route: the one a peer on the stand's network dials.
@@ -214,7 +240,14 @@ func runStreamload(c slConfig) error {
 	if ip == "" {
 		ip = slOutIP()
 	}
-	listeners, err := parseListen(fmt.Sprintf("noise3=%s:%d", ip, c.listenPort), "")
+	cover := ""
+	if c.suite != "noise3" {
+		cover = c.cover
+		if err := slPrepareCover(c); err != nil {
+			return err
+		}
+	}
+	listeners, err := parseListen(fmt.Sprintf("%s=%s:%d", c.suite, ip, c.listenPort), cover)
 	if err != nil {
 		return err
 	}

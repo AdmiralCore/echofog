@@ -64,6 +64,14 @@ checks goroutine and memory growth over a run and that no more units are deliver
 
 `efv2 streamload` and `efv2 streamload-trace` are subcommands of the `efv2` binary; they build on every platform.
 
+## Carriers
+
+Every cell runs over noise3 unless its id says otherwise. `car-<suite>-1to3-1080p60-<net>` (suites `reality2-quic`,
+`reality2-tcp`, `ws2`) starts the nodes with `efv2 streamload --suite <suite>`: the node file gets the cover name
+`cover.lab:443` and a one-page site, the certificate is the node's own self-signed one, and nothing leaves the stand.
+`ws2` is not usable here: its listener is plain HTTP meant to sit behind a CDN, so the stand would need a TLS
+terminator in front of it (the dial ends with "first record does not look like a TLS handshake").
+
 ## Traces
 
 `ffmpeg ... -f h264` (libx264, 60 s: 45 s of moving test picture with noise, 15 s static) and

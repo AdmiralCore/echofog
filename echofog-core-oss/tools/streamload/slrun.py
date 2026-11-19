@@ -53,9 +53,9 @@ def sh(cmd, check=True, timeout=None):
 
 # ---------------------------------------------------------------- scenarios
 def cell(cid, viewers=3, qual="1080p60", net="clean", streamers=1, speakers=0, churn=None, switch=None,
-         minutes=None, expect_red=(), notes=""):
+         minutes=None, expect_red=(), notes="", suite="noise3"):
     return dict(id=cid, viewers=viewers, qual=qual, net=net, streamers=streamers, speakers=speakers,
-                churn=churn, switch=switch, minutes=minutes, expect_red=list(expect_red), notes=notes)
+                churn=churn, switch=switch, minutes=minutes, expect_red=list(expect_red), notes=notes, suite=suite)
 
 
 def build_scenarios():
@@ -96,6 +96,10 @@ def build_scenarios():
     add(cell("slow-viewer-1080", 4, "1080p60", "slowviewer"))
     add(cell("slow-viewer-4k", 4, "2160p60", "slowviewer"))
     add(cell("soak-4k60", 8, "2160p60", "soak", minutes=60))
+    # the carriers: the same 1 to 3 1080p60 stream over each suite (noise3 is every other cell)
+    for su in ("reality2-quic", "reality2-tcp", "ws2"):
+        for n in ("clean", "loss2"):
+            add(cell(f"car-{su}-1to3-1080p60-{n}", 3, "1080p60", n, suite=su))
     return S
 
 
@@ -176,6 +180,8 @@ def run_cell(cell, rep, runid, minutes, log):
             a = (f"--data /data --name {nm} --role {role} --peers-dir /w/peers --expect {N} --coordinator s1 "
                  f"--call-id sl-{cid}-{rep} --out /tmp/out --start-at {start_ms} --duration {dur}s --pprof :6060 "
                  f"--log-level info")
+            if cell["suite"] != "noise3":
+                a += f" --suite {cell['suite']} --listen-port {443 if cell['suite'] == 'ws2' else 7000}"
             if role == "streamer":
                 a += f" --trace /traces/{trace}.trace.json --quality {preset} --stream-id screen_{nm}"
             if role == "viewer":
@@ -188,7 +194,11 @@ def run_cell(cell, rep, runid, minutes, log):
                     pass
                 if cell["id"].startswith("self-slowviewer") and nm == "v2":
                     a += " --slow 500ms"
-            cmd = (f"docker run -d --name {pre}{nm} --network {net} --cap-add NET_ADMIN --ulimit memlock=-1 -e SL_QUIET={os.environ.get('SL_QUIET', '')} -e SL_MTU={os.environ.get('SL_MTU', '')} "
+            host = ""
+            if cell["suite"] == "ws2" and nm != names[0]:
+                # every ws2 card names the cover by host name: it resolves to the first node (the streamer)
+                host = f"--add-host cover.lab:{sh('docker inspect -f ' + chr(39) + '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' + chr(39) + f' {pre}{names[0]}')} "
+            cmd = (f"docker run -d {host}--name {pre}{nm} --network {net} --cap-add NET_ADMIN --ulimit memlock=-1 -e SL_QUIET={os.environ.get('SL_QUIET', '')} -e SL_MTU={os.environ.get('SL_MTU', '')} "
                    f"-v {d}:/w -v {TRACES}:/traces:ro --entrypoint sh {IMAGE} "
                    f"-c 'mkdir -p /tmp/out; efv2 init --data /data --profile desktop >/dev/null 2>&1 && efv2 streamload {a} >/tmp/out/{nm}.stdout 2>&1; "
                    f"cp -r /tmp/out/. /w/out/'")
