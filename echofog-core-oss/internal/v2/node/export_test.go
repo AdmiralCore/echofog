@@ -249,3 +249,6 @@ var (
 var SetOpenService = func(r *Runtime, f func(context.Context, *mux.Session, *service.Policy, uint64) (*mux.Stream, error)) {
 	r.openSvc = f
 }
+
+// CHAT-ADDR-1 seam: whether the chat directory may open a direct connection for a send.
+var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }

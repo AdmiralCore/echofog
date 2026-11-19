@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"time"
 )
 
 // CardBook keeps verified cards by the rules of objects.md §3.2: per (device ID, scope, invite_id)
@@ -15,6 +16,7 @@ type CardBook struct {
 	cards       map[cardSlot]*Card
 	lists       map[[32]byte]*DeviceList // node ID → newest device list
 	misbehaving map[[32]byte]bool        // signer IDs seen equivocating
+	now         func() time.Time         // the clock of the expiry check of cards (time.Now by default)
 }
 
 type cardSlot struct {
@@ -43,9 +45,17 @@ var (
 	ErrEquivocation = errors.New("objects: equivocation")
 )
 
-// NewCardBook returns an empty card book.
-func NewCardBook() *CardBook {
+// NewCardBook returns an empty card book that reads the time from time.Now.
+func NewCardBook() *CardBook { return NewCardBookAt(time.Now) }
+
+// NewCardBookAt returns an empty card book with a clock. Get, Latest and LatestCards do not return a card that
+// is expired by the rule of Verify (not_after past by more than ClockSkew at that time).
+func NewCardBookAt(now func() time.Time) *CardBook {
+	if now == nil {
+		now = time.Now
+	}
 	return &CardBook{
+		now:         now,
 		cards:       make(map[cardSlot]*Card),
 		lists:       make(map[[32]byte]*DeviceList),
 		misbehaving: make(map[[32]byte]bool),

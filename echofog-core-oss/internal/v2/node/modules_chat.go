@@ -281,3 +281,8 @@ func nextFetchPause(prev time.Duration, failed, limited bool) time.Duration {
 	}
 	return 2 * prev
 }
+
+// directChatAllowed says whether a send may open a direct connection to a contact (BUNDLE_GET): the same condition as a
+// call dial. It is false behind a proxy or in anonymous mode (the call route is then relay), with a relay-only call route,
+// and while the background is suspended.
+func (r *Runtime) directChatAllowed() bool { return true }

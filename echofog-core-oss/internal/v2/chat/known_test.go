@@ -1,0 +1,649 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
+	"github.com/echofog/echofog-core/internal/v2/dht"
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/store"
+)
+
+// memKV is a store.KV in memory; puts counts the writes.
+type memKV struct {
+	mu   sync.Mutex
+	m    map[string][]byte
+	puts int
+}
+
+func newMemKV() *memKV { return &memKV{m: map[string][]byte{}} }
+
+func (k *memKV) Get(key []byte) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v, ok := k.m[string(key)]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return append([]byte(nil), v...), nil
+}
+func (k *memKV) Put(key, v []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.puts++
+	k.m[string(key)] = append([]byte(nil), v...)
+	return nil
+}
+func (k *memKV) PutTTL(key, v []byte, _ time.Duration) error { return k.Put(key, v) }
+func (k *memKV) Delete(key []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.m, string(key))
+	return nil
+}
+func (k *memKV) Has(key []byte) (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	_, ok := k.m[string(key)]
+	return ok, nil
+}
+func (k *memKV) Scan(prefix []byte, limit int) ([]store.Entry, error) {
+	return k.ScanFrom(prefix, nil, limit)
+}
+func (k *memKV) ScanFrom(prefix, start []byte, limit int) ([]store.Entry, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var ks []string
+	for key := range k.m {
+		if bytes.HasPrefix([]byte(key), prefix) && (start == nil || key > string(start)) {
+			ks = append(ks, key)
+		}
+	}
+	sort.Strings(ks)
+	var out []store.Entry
+	for _, key := range ks {
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+		out = append(out, store.Entry{Key: []byte(key), Value: append([]byte(nil), k.m[key]...)})
+	}
+	return out, nil
+}
+
+// kenv is a world whose peers look each other up through a KnownDir.
+type kenv struct {
+	w       *world
+	mu      sync.Mutex
+	dhtDown bool
+	dhtN    int
+	bundleN map[[32]byte]int
+	bundle  func(dev [32]byte) ([]byte, error) // nil: the device's own Bundle()
+	live    map[[32]byte]bool
+	direct  bool
+	hash    map[[32]byte][]byte
+	books   map[[32]byte]*objects.CardBook
+	kvs     map[[32]byte]*memKV
+	dirs    map[[32]byte]*KnownDir
+	maxAcc  int
+	protect func([32]byte) bool
+}
+
+func newKenv(t *testing.T) *kenv {
+	w := newWorld(t)
+	e := &kenv{w: w, bundleN: map[[32]byte]int{}, live: map[[32]byte]bool{}, direct: true, hash: map[[32]byte][]byte{},
+		books: map[[32]byte]*objects.CardBook{}, kvs: map[[32]byte]*memKV{}, dirs: map[[32]byte]*KnownDir{}}
+	w.tune = func(sc *ServiceConfig) { sc.Dir = e.dirFor(sc.Self.Node) }
+	return e
+}
+
+type kdht struct{ e *kenv }
+
+func (d kdht) Resolve(ctx context.Context, node [32]byte) (*dht.Resolved, error) {
+	d.e.mu.Lock()
+	d.e.dhtN++
+	down := d.e.dhtDown
+	d.e.mu.Unlock()
+	if down {
+		return nil, errors.New("dht down")
+	}
+	return (*dirFake)(d.e.w).Resolve(ctx, node)
+}
+
+type kbundle struct{ e *kenv }
+
+func (b kbundle) Bundle(ctx context.Context, dev [32]byte) ([]byte, error) {
+	b.e.mu.Lock()
+	b.e.bundleN[dev]++
+	f := b.e.bundle
+	b.e.mu.Unlock()
+	if f != nil {
+		return f(dev)
+	}
+	b.e.w.mu.Lock()
+	p := b.e.w.byDev[dev]
+	b.e.w.mu.Unlock()
+	if p == nil {
+		return nil, errors.New("no such device")
+	}
+	return p.cr.Bundle()
+}
+
+func (e *kenv) cfg(self [32]byte) KnownDirConfig {
+	book := e.books[self]
+	if book == nil {
+		book = objects.NewCardBookAt(e.w.clock.Now)
+		e.books[self] = book
+	}
+	kv := e.kvs[self]
+	if kv == nil {
+		kv = newMemKV()
+		e.kvs[self] = kv
+	}
+	return KnownDirConfig{
+		DHT: kdht{e}, Book: book, Link: kbundle{e}, KV: kv, Now: e.w.clock.Now, MaxAccounts: e.maxAcc, Protected: e.protect,
+		Live:        func(d [32]byte) bool { e.mu.Lock(); defer e.mu.Unlock(); return e.live[d] },
+		Direct:      func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.direct },
+		PrekeysHash: func(d [32]byte) []byte { e.mu.Lock(); defer e.mu.Unlock(); return e.hash[d] },
+	}
+}
+
+func (e *kenv) dirFor(self [32]byte) *KnownDir {
+	if d := e.dirs[self]; d != nil {
+		return d
+	}
+	d, err := NewKnownDir(e.cfg(self))
+	if err != nil {
+		e.w.t.Fatal(err)
+	}
+	e.dirs[self] = d
+	return d
+}
+
+// restart rebuilds the directory of a peer over the same store and book.
+func (e *kenv) restart(self [32]byte) *KnownDir {
+	delete(e.dirs, self)
+	return e.dirFor(self)
+}
+
+// know puts the device list of b into the book of a, as a card of b would have.
+func (e *kenv) know(a, b *peer) {
+	e.dirFor(a.self.Node)
+	if err := e.books[a.self.Node].AddDeviceList(b.dl); err != nil {
+		e.w.t.Fatal(err)
+	}
+}
+
+func (e *kenv) calls() (dhtN, bundleN int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, n := range e.bundleN {
+		bundleN += n
+	}
+	return e.dhtN, bundleN
+}
+
+func (e *kenv) pair() (a, b *peer) {
+	a, b = e.w.newPeer(), e.w.newPeer()
+	e.know(a, b)
+	e.know(b, a)
+	e.live[a.self.Device], e.live[b.self.Device] = true, true
+	return
+}
+
+// R1: with the DHT down, a message to a contact the node can reach is delivered.
+func TestKnownDirDeliversWithoutTheDHT(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	e.w.send(a, b, "hello")
+	for i := 0; i < 3; i++ {
+		e.w.tick(a, b)
+	}
+	if got := b.texts(); len(got) != 1 || got[0] != "hello" {
+		t.Fatalf("b got %v", got)
+	}
+}
+
+// The prekeys come once; the next send needs neither the device nor the DHT again.
+func TestKnownDirKeepsThePrekeys(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	for _, s := range []string{"one", "two", "three"} {
+		e.w.send(a, b, s)
+		e.w.tick(a, b)
+	}
+	if got := len(b.texts()); got != 3 {
+		t.Fatalf("b got %d messages", got)
+	}
+	e.mu.Lock()
+	n := e.bundleN[b.self.Device]
+	e.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d BUNDLE_GET to b, want 1", n)
+	}
+}
+
+// R11: where a direct connection may not be opened, no bundle is asked for: the DHT answers, or the send waits.
+func TestKnownDirDoesNotConnectWhereDirectIsNotAllowed(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.direct = false
+	ctx := context.Background()
+	e.dhtDown = true
+	if _, err := e.dirFor(a.self.Node).Resolve(ctx, b.self.Node); err == nil {
+		t.Fatal("resolved with the DHT down and no direct connection")
+	}
+	if _, bn := e.calls(); bn != 0 {
+		t.Fatalf("%d BUNDLE_GET without a direct connection", bn)
+	}
+	e.dhtDown = false
+	res, err := e.dirFor(a.self.Node).Resolve(ctx, b.self.Node)
+	if err != nil || len(res.Prekeys) == 0 {
+		t.Fatalf("DHT answer: %v %v", res, err)
+	}
+	if _, bn := e.calls(); bn != 0 {
+		t.Fatalf("%d BUNDLE_GET without a direct connection", bn)
+	}
+}
+
+// The BUNDLE_GET goes at most once per device per five minutes.
+func TestKnownDirBundleGetRate(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	e.bundle = func([32]byte) ([]byte, error) { return nil, errors.New("no answer") }
+	d := e.dirFor(a.self.Node)
+	for i := 0; i < 5; i++ {
+		if _, err := d.Resolve(context.Background(), b.self.Node); err == nil {
+			t.Fatal("resolved without any answer")
+		}
+	}
+	if _, bn := e.calls(); bn != 1 {
+		t.Fatalf("%d BUNDLE_GET in a row, want 1", bn)
+	}
+	e.w.clock.Add(6 * time.Minute)
+	_, _ = d.Resolve(context.Background(), b.self.Node)
+	if _, bn := e.calls(); bn != 2 {
+		t.Fatalf("%d BUNDLE_GET after the pause, want 2", bn)
+	}
+}
+
+// R5: a bundle of another device is refused; a refused bundle keeps nothing.
+func TestKnownDirRefusesAForeignBundle(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	c := e.w.newPeer()
+	e.dhtDown = true
+	e.bundle = func([32]byte) ([]byte, error) { return c.cr.Bundle() } // signed by c, not by b
+	if _, err := e.dirFor(a.self.Node).Resolve(context.Background(), b.self.Node); err == nil {
+		t.Fatal("a bundle of another device was taken")
+	}
+}
+
+// R5: a bundle of the right device with another identity key does not replace the kept one.
+func TestKnownDirRefusesABundleWithAnotherIdentityKey(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // keeps b's prekeys
+		t.Fatal(err)
+	}
+	// the same device key with a new identity key: a second key store for the same device
+	st, err := store.Open(store.Options{Dir: t.TempDir(), Key: b.key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ids, err := store.NewIDs(b.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ids.Close()
+	cr2, err := chatcrypto.New(chatcrypto.Config{Device: b.tw.Device, Store: st.Store, IDs: ids, Now: e.w.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cr2.Close()
+	raw, err := cr2.Bundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, _ := objects.VerifyPrekeys(raw, e.w.clock.Now())
+	if bytes.Equal(p2.Body.GetIk(), b.prekeys().Body.GetIk()) {
+		t.Skip("the identity key does not depend on the store")
+	}
+	e.dhtDown = true
+	e.bundle = func([32]byte) ([]byte, error) { return raw, nil }
+	e.w.clock.Add(6 * time.Minute)
+	d.Report(b.self.Node, b.self.Device, ReasonRefused) // stale: a fresh bundle is wanted
+	res, err := d.Resolve(context.Background(), b.self.Node)
+	if err != nil {
+		t.Fatal(err) // the kept prekeys still serve
+	}
+	for _, p := range res.Prekeys {
+		if bytes.Equal(p.Body.GetIk(), p2.Body.GetIk()) {
+			t.Fatal("a bundle with another identity key replaced the kept one")
+		}
+	}
+}
+
+// R3: a higher-seq device list without the device: it is not addressed, however much is kept.
+func TestKnownDirDropsADeviceTheNewestListRemoves(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	other, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Destroy()
+	now := e.w.clock.Now()
+	raw, err := b.tw.Account.SealDeviceList(2, uint64(now.Add(identity.DeviceListLifetime).Unix()),
+		[]identity.DeviceEntry{{Key: other.Device.Public(), Added: now, Primary: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.books[a.self.Node].AddDeviceList(dl); err != nil {
+		t.Fatal(err)
+	}
+	e.dhtDown = true
+	res, err := d.Resolve(context.Background(), b.self.Node)
+	if err == nil {
+		for _, p := range res.Prekeys {
+			if p.DeviceID == b.self.Device {
+				t.Fatal("the removed device is still addressed")
+			}
+		}
+	}
+}
+
+// R4: an older device list from the DHT does not replace a newer one in the book.
+func TestKnownDirDoesNotRollBackTheDeviceList(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	now := e.w.clock.Now()
+	raw, err := b.tw.Account.SealSingleDeviceList(b.tw.Device, 9, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, _ := objects.VerifyDeviceList(raw, now)
+	if err := e.books[a.self.Node].AddDeviceList(newer); err != nil {
+		t.Fatal(err)
+	}
+	e.w.clock.Add(7 * time.Hour) // a refresh is due; the DHT knows the seq-1 list only
+	d := e.dirFor(a.self.Node)
+	res, err := d.Resolve(context.Background(), b.self.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Devices.Env.Seq != 9 || e.books[a.self.Node].DeviceList(b.self.Node).Env.Seq != 9 {
+		t.Fatalf("rolled back to seq %d", res.Devices.Env.Seq)
+	}
+}
+
+// R12: the six hours count from the local check, not from the signature of the list.
+func TestKnownDirRefreshCountsFromTheLocalCheck(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.w.clock.Add(3 * 24 * time.Hour) // the list is three days old
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	n0, _ := e.calls()
+	for i := 0; i < 5; i++ {
+		if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := e.calls(); n != n0 {
+		t.Fatalf("%d DHT lookups for data checked a moment ago", n-n0)
+	}
+	e.w.clock.Add(7 * time.Hour)
+	e.dhtDown = true
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatalf("a failing refresh failed the lookup: %v", err) // R9
+	}
+	if n, _ := e.calls(); n != n0+1 {
+		t.Fatalf("%d DHT lookups after six hours, want 1", n-n0)
+	}
+}
+
+// R8 / Z2: a refusal marks the data stale; the DHT is tried, but the known data stays the fallback.
+func TestKnownDirStaleKeepsTheFallback(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	e.dhtDown = true
+	n0, _ := e.calls()
+	d.Report(b.self.Node, b.self.Device, ReasonRefused)
+	for i := 0; i < 3; i++ {
+		res, err := d.Resolve(context.Background(), b.self.Node)
+		if err != nil || len(res.Prekeys) == 0 {
+			t.Fatalf("the known data was erased by a refusal: %v", err)
+		}
+	}
+	if n, _ := e.calls(); n != n0+1 {
+		t.Fatalf("%d DHT tries in a minute, want 1", n-n0)
+	}
+	e.dhtDown = false
+	e.w.clock.Add(2 * time.Minute)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	n1, _ := e.calls()
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := e.calls(); n != n1 {
+		t.Fatal("still stale after a DHT answer")
+	}
+}
+
+// A key mismatch drops what was kept for the device.
+func TestKnownDirKeyMismatchDropsThePrekeys(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // by BUNDLE_GET
+		t.Fatal(err)
+	}
+	_, n0 := e.calls()
+	d.Report(b.self.Node, b.self.Device, ReasonKeyMismatch)
+	e.w.clock.Add(6 * time.Minute)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := e.calls(); n != n0+1 {
+		t.Fatalf("the kept prekeys survived a key mismatch (%d bundles)", n-n0)
+	}
+}
+
+// R7: a DHT answer is written to the book, and to the store only when something changed.
+func TestKnownDirWritesOnlyOnChange(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.books[a.self.Node] = objects.NewCardBookAt(e.w.clock.Now) // nothing known: the DHT answers
+	delete(e.dirs, a.self.Node)
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if e.books[a.self.Node].DeviceList(b.self.Node) == nil {
+		t.Fatal("the DHT answer did not update the book")
+	}
+	puts := e.kvs[a.self.Node].puts
+	for i := 0; i < 4; i++ {
+		d.Report(b.self.Node, b.self.Device, ReasonRefused)
+		e.w.clock.Add(2 * time.Minute)
+		if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := e.kvs[a.self.Node].puts; got > puts+1 {
+		t.Fatalf("%d store writes for answers that changed nothing", got-puts)
+	}
+}
+
+// R10: what was kept survives a restart (verified again); the used flag survives too; an expired record is dropped.
+func TestKnownDirRestart(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	_, n0 := e.calls()
+	d = e.restart(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := e.calls(); n != n0 {
+		t.Fatal("the kept prekeys did not survive a restart")
+	}
+	// used: a new Start must not take the same one-time prekey again
+	d.Report(b.self.Node, b.self.Device, ReasonStarted)
+	d = e.restart(a.self.Node)
+	e.w.clock.Add(6 * time.Minute)
+	if _, err := d.Resolve(WithFreshStart(context.Background()), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := e.calls(); n != n0+1 {
+		t.Fatalf("a used one-time prekey was offered again after a restart (%d bundles)", n-n0)
+	}
+	// expired: past every lifetime nothing is served
+	e.w.clock.Add(60 * 24 * time.Hour)
+	e.bundle = func([32]byte) ([]byte, error) { return nil, errors.New("gone") }
+	d = e.restart(a.self.Node)
+	if res, err := d.Resolve(context.Background(), b.self.Node); err == nil && len(res.Prekeys) > 0 {
+		t.Fatal("expired data was served")
+	}
+}
+
+// Z7: a card that names other prekeys than the kept ones sends the lookup to the device.
+func TestKnownDirPrekeysHashMismatchAsksTheDevice(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // kept: the DHT copy
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.hash[b.self.Device] = bytes.Repeat([]byte{7}, 32) // the card names something else
+	e.mu.Unlock()
+	e.dhtDown = true
+	e.w.clock.Add(6 * time.Minute)
+	_, n0 := e.calls()
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := e.calls(); n != n0+1 {
+		t.Fatalf("a rotated prekeys hash did not send a BUNDLE_GET (%d)", n-n0)
+	}
+}
+
+// Bound of the kept data: contacts are evicted last.
+func TestKnownDirBoundKeepsContacts(t *testing.T) {
+	e := newKenv(t)
+	a := e.w.newPeer()
+	var peers []*peer
+	for i := 0; i < 4; i++ {
+		peers = append(peers, e.w.newPeer())
+	}
+	contact := peers[0].self.Node
+	e.maxAcc = 2
+	e.protect = func(n [32]byte) bool { return n == contact }
+	d := e.dirFor(a.self.Node)
+	for _, p := range peers {
+		if _, err := d.Resolve(context.Background(), p.self.Node); err != nil {
+			t.Fatal(err)
+		}
+		e.w.clock.Add(time.Second)
+	}
+	e.dhtDown = true
+	e.direct = false
+	if _, err := d.Resolve(context.Background(), contact); err != nil {
+		t.Fatalf("the contact was evicted: %v", err)
+	}
+	kept := 0
+	for _, p := range peers[1:] {
+		if _, err := d.Resolve(context.Background(), p.self.Node); err == nil {
+			kept++
+		}
+	}
+	if kept > 1 {
+		t.Fatalf("%d non-contacts kept above the bound", kept)
+	}
+}
+
+type reportingDir struct {
+	Directory
+	f func(Reason)
+}
+
+func (r reportingDir) Report(_, _ [32]byte, why Reason) { r.f(why) }
+
+// The service tells the directory about a Start and about a refusal.
+func TestServiceReportsToTheDirectory(t *testing.T) {
+	w := newWorld(t)
+	got := map[Reason]int{}
+	var mu sync.Mutex
+	w.tune = func(sc *ServiceConfig) {
+		sc.Dir = reportingDir{Directory: (*dirFake)(w), f: func(r Reason) { mu.Lock(); got[r]++; mu.Unlock() }}
+	}
+	a, b := w.newPeer(), w.newPeer()
+	w.send(a, b, "x")
+	w.tick(a, b)
+	mu.Lock()
+	started := got[ReasonStarted]
+	mu.Unlock()
+	if started == 0 {
+		t.Fatal("no ReasonStarted after a first message")
+	}
+	// b loses its sessions (a fresh store): a's next message is answered with no-session or refused
+	b.close()
+	b.dir = t.TempDir()
+	b.open()
+	w.send(a, b, "y")
+	w.tick(a, b)
+	mu.Lock()
+	defer mu.Unlock()
+	if got[ReasonRefused] == 0 {
+		t.Fatalf("no ReasonRefused after a refusal: %v", got)
+	}
+}
+
+// Z4: a bundle that cannot be had (the contact's session is relayed: BUNDLE_GET is served on direct paths only) falls back
+// to the DHT, not to an error.
+func TestKnownDirFallsBackToTheDHTWhenTheBundleFails(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.bundle = func([32]byte) ([]byte, error) { return nil, errors.New("refused: not a direct path") }
+	res, err := e.dirFor(a.self.Node).Resolve(context.Background(), b.self.Node)
+	if err != nil || len(res.Prekeys) == 0 {
+		t.Fatalf("no DHT fallback: %v", err)
+	}
+	if n, _ := e.calls(); n == 0 {
+		t.Fatal("the DHT was not asked")
+	}
+}

@@ -55,16 +55,23 @@ type CardBook struct {
 	protect  func(node [32]byte) bool
 	touched  map[string]uint64 // card record key -> when it was added or used last
 	tick     uint64
+	now      func() time.Time
 }
 
 // OpenCardBook opens the card book over a store namespace and restores cards, device lists and
 // the misbehaving markers. kv is required: the handshake memory S15 is not complete without
 // persistence.
-func OpenCardBook(kv store.KV) (*CardBook, error) {
+func OpenCardBook(kv store.KV) (*CardBook, error) { return OpenCardBookAt(kv, time.Now) }
+
+// OpenCardBookAt is OpenCardBook with a clock: the expiry of cards (on load and on every read) is judged by it.
+func OpenCardBookAt(kv store.KV, now func() time.Time) (*CardBook, error) {
 	if kv == nil {
 		return nil, fmt.Errorf("%w: no KV for the card book", ErrConfig)
 	}
-	b := &CardBook{book: objects.NewCardBook(), kv: kv, touched: map[string]uint64{}}
+	if now == nil {
+		now = time.Now
+	}
+	b := &CardBook{book: objects.NewCardBookAt(now), kv: kv, touched: map[string]uint64{}, now: now}
 	if err := b.load(); err != nil {
 		return nil, err
 	}
@@ -78,7 +85,7 @@ func OpenCardBook(kv store.KV) (*CardBook, error) {
 // verifies (expired, damaged, written by another build) is dropped from memory; the store
 // keeps it until the next write replaces it.
 func (b *CardBook) load() error {
-	now := time.Now()
+	now := b.now()
 
 	lists, err := b.scan(listRecordType)
 	if err != nil {
