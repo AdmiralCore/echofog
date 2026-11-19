@@ -1,5 +1,5 @@
 import { writable, get } from 'svelte/store';
-import { videoTarget, smoothed } from '../pace.js';
+import { createPace, paceKind } from '../pace-loop.js';
 import { on as EventsOn } from '../api.js';
 import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
@@ -114,11 +114,7 @@ class CallService {
     this.camera = null;
     this.audioCtx = null;
     this.audioSlots = new Map(); // slot -> { gain, analyser, el, data }
-    this.paceRx = new Set(); // video receivers of watched streams (not our own preview)
-    this.paceAudioRx = new Set(); // receivers of the sound that comes with a stream
-    this.paceTimer = null;
-    this.paceJitter = null;
-    this.paceAudioJb = null;
+    this.pace = createPace({ ctx: () => this.audioCtx, log }); // the picture buffer of watched streams (lib/pace.js)
     this.selfAnalyser = null;
     this.levelTimer = null;
     this.eventsReady = false;
@@ -222,7 +218,7 @@ class CallService {
     this.audioSlots.clear();
     this.selfAnalyser = null;
     if (this.pc) {
-      this.stopPace();
+      this.pace.stop();
       try { this.pc.close(); } catch (_) { /* closed */ }
       this.pc = null;
     }
@@ -339,9 +335,8 @@ class CallService {
     // tracks end by themselves while in the call only when the bridge drops them; leaving ends all
     ev.track.onended = () => { if (this.pc) log.info('call', 'remote track ended', { slot, kind: ev.track.kind }); };
     const stream = ev.streams?.[0] || new MediaStream([ev.track]);
-    if (ev.track.kind === 'video' && !slot.startsWith('p')) this.paceRx.add(ev.receiver); // our own preview goes at once
-    if (ev.track.kind === 'audio' && slot.startsWith('s')) this.paceAudioRx.add(ev.receiver);
-    this.startPace();
+    const kind = paceKind(slot, ev.track.kind); // our own preview goes at once
+    if (kind) { this.pace.add(ev.receiver, kind); this.pace.start(); }
     if (slot === 'w0') {
       this.attachWhisper(stream);
     } else if (ev.track.kind === 'audio') {
@@ -1249,47 +1244,6 @@ class CallService {
     }
   }
 
-  startPace() {
-    if (this.paceTimer) return;
-    this.paceTimer = setInterval(() => this.paceTick().catch((e) => log.warn('call', 'playout check failed', errAttrs(e))), PACE_EVERY_MS);
-    this.paceTick().catch(() => {});
-  }
-
-  stopPace() {
-    clearInterval(this.paceTimer);
-    this.paceTimer = null;
-    this.paceRx.clear();
-    this.paceAudioRx.clear();
-    this.paceJitter = null;
-    this.paceAudioJb = null;
-  }
-
-  /** Reads the jitter of the watched pictures and the delay of their sound, and sets the picture buffer. */
-  async paceTick() {
-    for (const r of [...this.paceRx]) if (r.track?.readyState === 'ended') this.paceRx.delete(r);
-    for (const r of [...this.paceAudioRx]) if (r.track?.readyState === 'ended') this.paceAudioRx.delete(r);
-    if (!this.paceRx.size) return;
-    let jit = 0;
-    for (const rx of this.paceRx) {
-      const rep = await rx.getStats();
-      rep.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video' && Number.isFinite(r.jitter)) jit = Math.max(jit, r.jitter * 1000); });
-    }
-    this.paceJitter = smoothed(this.paceJitter, jit);
-    let audioJb = 0;
-    for (const rx of this.paceAudioRx) {
-      const rep = await rx.getStats();
-      rep.forEach((r) => {
-        if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.jitterBufferEmittedCount > 0) audioJb = Math.max(audioJb, (r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000);
-      });
-    }
-    this.paceAudioJb = smoothed(this.paceAudioJb, audioJb);
-    const ctx = this.audioCtx;
-    const outLatMs = ctx ? ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000 : 0;
-    const ms = videoTarget({ jitterMs: this.paceJitter ?? 0, hasAudio: this.paceAudioRx.size > 0, audioJbMs: this.paceAudioJb ?? 0, outLatMs });
-    for (const rx of this.paceRx) setPlayout(rx, ms);
-    this.paceMs = ms;
-  }
-
   notify(text) {
     clearTimeout(this.noticeTimer);
     callState.update((s) => ({ ...s, notice: text }));
@@ -1411,19 +1365,6 @@ function rateKbps(r, before) {
   const prevBytes = before ? (before.bytesSent ?? before.bytesReceived ?? 0) : 0;
   const dt = before ? (r.timestamp - before.timestamp) / 1000 : 0;
   return dt > 0 ? Math.round(((bytes - prevBytes) * 8) / dt / 1000) : 0;
-}
-
-// Frames that cross relays come unevenly, and the sound of a stream arrives on its own line, later than the picture.
-// The buffer before the picture is shown follows the jitter the browser measures, and with sound it also waits for the
-// sound (rules and the numbers behind them: lib/pace.js). It is looked at again every few seconds.
-const PACE_EVERY_MS = 2000;
-function setPlayout(receiver, ms) {
-  try {
-    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = ms;
-    else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = ms / 1000;
-  } catch (e) {
-    log.warn('call', 'could not set the playout buffer', errAttrs(e));
-  }
 }
 
 /** A voice level in steps of 5 % (0.05..1) for the ring of a tile. */

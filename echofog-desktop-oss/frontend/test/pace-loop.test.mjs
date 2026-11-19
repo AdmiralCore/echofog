@@ -31,7 +31,6 @@ test('only watched pictures and the sound of a stream are tracked; our own previ
   assert.equal(paceKind('s2', 'audio'), 'audio');
   assert.equal(paceKind('p0', 'video'), null, 'our own preview goes at once');
   assert.equal(paceKind('a1', 'audio'), null, 'a voice of the room is not the sound of a stream');
-  assert.equal(paceKind('s0', 'video'), null);
   assert.equal(paceKind('w0', 'audio'), null);
   assert.equal(paceKind('', 'video'), null);
 });

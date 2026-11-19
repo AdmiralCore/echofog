@@ -60,10 +60,8 @@ test('the smoothing moves a fraction of the way and ignores a bad reading', () =
   assert.equal(smoothed(10, NaN, 0.5), 10);
 });
 
-test('the call service uses these rules instead of a fixed 100 ms, and keeps its own preview at once', () => {
+test('the call service uses the loop instead of a fixed 100 ms', () => {
   const src = read('services/call.service.js');
   assert.ok(!/const PLAYOUT_MS\s*=\s*100/.test(src), 'the fixed playout target is gone');
-  assert.match(src, /from '\.\.\/pace\.js'/);
-  assert.match(src, /videoTarget\(/);
-  assert.match(src, /startsWith\('p'\)/, 'the preview slot is not delayed');
+  assert.match(src, /createPace\(/);
 });
