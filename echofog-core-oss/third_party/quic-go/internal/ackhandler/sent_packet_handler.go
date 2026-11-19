@@ -573,14 +573,17 @@ func (h *sentPacketHandler) detectSpuriousLosses(ack *wire.AckFrame, ackTime, no
 			spuriousLosses = append(spuriousLosses, pn)
 		}
 	}
-	for _, pn := range spuriousLosses {
-		h.lostPackets.Delete(pn)
-	}
+	h.lostPackets.DeleteMany(spuriousLosses)
 	if len(spuriousLosses) > 0 {
 		h.decayTolerance(now) // settle the elapsed time first, so a raise is not halved at once
-		h.pktThreshold = min(max(h.pktThreshold, maxPacketReordering+1), maxPacketThreshold)
-		h.lossDelayMin = min(max(h.lossDelayMin, maxTimeReordering+maxTimeReordering/8), maxLossDelay)
-		h.toleranceAt = now
+		pkt := min(max(h.pktThreshold, maxPacketReordering+1), maxPacketThreshold)
+		delay := min(max(h.lossDelayMin, maxTimeReordering+maxTimeReordering/8), maxLossDelay)
+		// the decay clock restarts only when the tolerance actually grew, so a trickle of spurious
+		// losses at the current level cannot hold it up for ever
+		if pkt > h.pktThreshold || delay > h.lossDelayMin || h.toleranceAt.IsZero() {
+			h.toleranceAt = now
+		}
+		h.pktThreshold, h.lossDelayMin = pkt, delay
 	}
 }
 

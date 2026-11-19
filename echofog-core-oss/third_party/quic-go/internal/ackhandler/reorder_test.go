@@ -159,3 +159,45 @@ func TestRealLossIsDetectedPromptlyAfterTheToleranceDecayed(t *testing.T) {
 		t.Fatal("after the decay a packet overtaken by 3 is not declared lost at once")
 	}
 }
+
+// A trickle of spurious losses that does not raise the tolerance must not hold its decay up.
+func TestSpuriousLossesAtTheSameLevelDoNotPostponeTheDecay(t *testing.T) {
+	r := newReorderRig(t)
+	r.overtake(20, 10, 50*time.Millisecond)
+	at := r.h.toleranceAt
+	n := protocol.PacketNumber(21)
+	for i := 0; i < 3; i++ { // the same overtaking again, at the same level
+		d := 200*time.Millisecond + time.Duration(i)*110*time.Millisecond // all within one decay step
+		for pn := n; pn < n+20; pn++ {
+			r.send(pn, d+time.Duration(pn-n)*time.Millisecond)
+		}
+		r.ack(d+50*time.Millisecond, wire.AckRange{Smallest: n + 10, Largest: n + 19})
+		r.send(n+20, d+80*time.Millisecond)
+		r.ack(d+130*time.Millisecond, wire.AckRange{Smallest: n, Largest: n + 20})
+		n += 21
+	}
+	if !r.h.toleranceAt.Equal(at) {
+		t.Fatalf("the decay clock moved from %v to %v without the tolerance growing", at, r.h.toleranceAt)
+	}
+}
+
+func TestDeleteManyRemovesOnlyTheNamedPackets(t *testing.T) {
+	tr := newLostPacketTracker(16)
+	for pn := protocol.PacketNumber(0); pn < 10; pn++ {
+		tr.Add(pn, monotime.Now())
+	}
+	tr.DeleteMany([]protocol.PacketNumber{1, 4, 5, 9, 12})
+	var got []protocol.PacketNumber
+	for pn := range tr.All() {
+		got = append(got, pn)
+	}
+	want := []protocol.PacketNumber{0, 2, 3, 6, 7, 8}
+	if len(got) != len(want) {
+		t.Fatalf("left %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("left %v, want %v", got, want)
+		}
+	}
+}
