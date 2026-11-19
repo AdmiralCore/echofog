@@ -328,6 +328,8 @@ export namespace dto {
 	    members?: number;
 	    delivered?: number;
 	    fetching?: number;
+	    pinned?: boolean;
+	    cleared?: boolean;
 	    created: number;
 	    updated: number;
 	
@@ -353,9 +355,91 @@ export namespace dto {
 	        this.members = source["members"];
 	        this.delivered = source["delivered"];
 	        this.fetching = source["fetching"];
+	        this.pinned = source["pinned"];
+	        this.cleared = source["cleared"];
 	        this.created = source["created"];
 	        this.updated = source["updated"];
 	    }
+	}
+	export class CacheClearedDTO {
+	    files: number;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CacheClearedDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.files = source["files"];
+	        this.bytes = source["bytes"];
+	    }
+	}
+	export class StorageChatDTO {
+	    chatId: string;
+	    bytes: number;
+	    files: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StorageChatDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.chatId = source["chatId"];
+	        this.bytes = source["bytes"];
+	        this.files = source["files"];
+	    }
+	}
+	export class StorageUsageDTO {
+	    history: number;
+	    media: number;
+	    voice: number;
+	    logs: number;
+	    db: number;
+	    total: number;
+	    mediaFiles: number;
+	    chats: StorageChatDTO[];
+	    downloadDir: string;
+	    mediaLimit: number;
+	    autoDownloadMax: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StorageUsageDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.history = source["history"];
+	        this.media = source["media"];
+	        this.voice = source["voice"];
+	        this.logs = source["logs"];
+	        this.db = source["db"];
+	        this.total = source["total"];
+	        this.mediaFiles = source["mediaFiles"];
+	        this.chats = this.convertValues(source["chats"], StorageChatDTO);
+	        this.downloadDir = source["downloadDir"];
+	        this.mediaLimit = source["mediaLimit"];
+	        this.autoDownloadMax = source["autoDownloadMax"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class MessageDTO {
 	    id: string;

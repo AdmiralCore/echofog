@@ -68,8 +68,8 @@ export default {
     'storage.loadFailed': 'Не удалось прочитать данные хранилища',
     'storage.refresh': 'Обновить',
     'files.cleared': 'удалён с этого компьютера, чтобы освободить место',
-    'files.pin': 'Сохранить',
-    'files.unpin': 'Не сохранять',
-    'files.pinned': 'сохранён',
+    'files.pin': 'Закрепить',
+    'files.unpin': 'Открепить',
+    'files.pinned': 'закреплён',
   },
 };

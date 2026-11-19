@@ -84,10 +84,14 @@ func (a *App) loadStorage() {
 	s.loaded = true
 	s.limit = DefaultMediaLimit
 	if v, err := a.cfg.Store.Get([]byte(limitKey)); err == nil && len(v) == 8 {
-		s.limit = int64(binary.BigEndian.Uint64(v))
+		if n := int64(binary.BigEndian.Uint64(v)); n >= 0 {
+			s.limit = n
+		}
 	}
 	if v, err := a.cfg.Store.Get([]byte(autoKey)); err == nil && len(v) == 8 {
-		s.auto = int64(binary.BigEndian.Uint64(v))
+		if n := int64(binary.BigEndian.Uint64(v)); n >= 0 {
+			s.auto = n
+		}
 	}
 }
 

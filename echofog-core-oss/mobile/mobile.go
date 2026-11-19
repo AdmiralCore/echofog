@@ -420,6 +420,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.app = a
+	rt.ProtectCards(a.IsContact) // a contact's card is the last the book drops (STORE-1)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) { i.ev.emit(chatEvent(c)) }),
