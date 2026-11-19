@@ -40,6 +40,10 @@ func run(args []string) error {
 		return cmdEcho(args[1:])
 	case "status":
 		return cmdStatus(args[1:])
+	case "streamload":
+		return cmdStreamload(args[1:])
+	case "streamload-trace":
+		return cmdStreamloadTrace(args[1:])
 	case "killswitch":
 		return cmdKillswitch(args[1:], os.Stdout)
 	case "help", "-h", "--help":
