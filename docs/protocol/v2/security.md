@@ -188,6 +188,13 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) Â
     is dropped, the call report shows it). Residual: a member that announced nothing (an older node) keeps what the
     coordinator named in an ordinary call, and there a coordinator can still speak as it, until that node updates; in
     a stage call that member has no voice.
+27. **Revoked device without a DHT answer (CHAT-ADDR-1, accepted).** Chat/2 addresses a known contact from the card book
+    and kept prekeys (chat-addressing.md). With no DHT answer, a **revoked device that is still held by someone keeps
+    receiving new messages until a newer device list arrives by any path or the list expires (â‰¤ 30 days)**: the refusal and
+    handshake-mismatch signals do not catch it, because it answers `delivered`. With a DHT answer the window is the 6 h
+    refresh. The UI must not promise that no message arrives after a revocation. Also accepted: a send may now open a
+    direct session to the contact (BUNDLE_GET), which shows the sender's address to the contact; it is not done in
+    anonymous, proxy, relay-only or background-suspended modes.
 
 ## 5. Coverage of the v1 weaknesses
 
