@@ -177,3 +177,20 @@ func TestChildLayers_RecoveredLossBelowTenPercentKeepsEveryLayer(t *testing.T) {
 		require.Equal(t, tc.wantCap, c.cap, "loss %.3f", tc.loss)
 	}
 }
+
+// A hold between clean ticks starts the count of clean ticks again: the rate climbs only after
+// rateCleanRun clean ticks in a row, never on a hold.
+func TestSendRate_AHoldRestartsTheCleanRun(t *testing.T) {
+	r := &sendRateState{kbps: 5000}
+	for i := 0; i < rateCleanRun-1; i++ {
+		r.kbps = r.next(12000, 600, pathClean)
+	}
+	require.Equal(t, 5000.0, r.kbps, "not climbing before the run is complete")
+	r.kbps = r.next(12000, 600, pathHold)
+	r.kbps = r.next(12000, 600, pathClean)
+	require.Equal(t, 5000.0, r.kbps, "one clean tick after a hold climbed")
+	for i := 0; i < rateCleanRun-1; i++ {
+		r.kbps = r.next(12000, 600, pathClean)
+	}
+	require.Greater(t, r.kbps, 5000.0, "a full clean run after the hold did not climb")
+}
