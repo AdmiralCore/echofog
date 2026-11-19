@@ -265,6 +265,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		session.WithCarrierFunc(carrierFn),
 		session.WithPathKind(opt.PathKind),
 		session.WithLowPower(r.cfg.Profile.LowPower),
+		session.WithDatagramQueueBytes(r.cfg.Profile.DatagramQueueBytes()),
 		session.WithIdlePadding(r.cfg.ShapeProfile, nil),
 		session.WithOnEstablished(onEstablished),
 		session.WithOnPathFailed(onPathFailed),
