@@ -5,3 +5,6 @@ func NoteStateForTest(s *ChatStates, msg [16]byte, event string) { s.note(msg, e
 
 // MaxTrackedStates is how many own events the tracker keeps, in memory and on disk.
 const MaxTrackedStates = maxTracked
+
+// InDownloadsForTest is the rule that decides which files the cache may remove.
+func InDownloadsForTest(a *App, p string) bool { return a.inDownloads(p) }

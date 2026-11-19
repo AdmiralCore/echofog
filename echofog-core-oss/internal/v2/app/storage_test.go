@@ -297,3 +297,23 @@ func TestStorageUsageSizesTheHistoryInsideTheDatabase(t *testing.T) {
 		t.Fatalf("history %d, db %d, total %d; want 5000, 5000, 10000", u.History, u.DB, u.Total)
 	}
 }
+
+// The cache removes only files directly in the download folder: never one outside it, in a sub-folder, or named by a path that climbs out.
+func TestCacheRemovesOnlyFilesInTheDownloadFolder(t *testing.T) {
+	_, b := pair(t, app.FileLimits{})
+	in := filepath.Join(b.dir, "a.bin")
+	for p, want := range map[string]bool{
+		in:                                   true,
+		filepath.Join(b.dir, "sub", "a.bin"): false,
+		filepath.Join(b.dir, "..", "a.bin"):  false,
+		filepath.Join(filepath.Dir(b.dir), "a.bin"):               false,
+		filepath.Join(b.dir, "..", filepath.Base(b.dir), "a.bin"): true, // the same folder by another way
+		"":      false,
+		b.dir:   false, // the folder itself
+		"a.bin": false,
+	} {
+		if got := app.InDownloadsForTest(b.app, p); got != want {
+			t.Errorf("%q: %v, want %v", p, got, want)
+		}
+	}
+}

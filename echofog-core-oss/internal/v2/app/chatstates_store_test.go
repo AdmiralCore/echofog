@@ -82,7 +82,7 @@ func TestPersistedDeliveryIsBounded(t *testing.T) {
 	}
 }
 
-// The saved mark is what dress() shows: own messages of an earlier run are delivered, not "not sent".
+// Without a store the tracker still works in memory, as before.
 func TestChatStatesKVWithoutStoreStillWorks(t *testing.T) {
 	s := app.NewChatStatesKV(nil)
 	app.NoteStateForTest(s, msgID(1), eventName(1))
