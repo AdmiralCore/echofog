@@ -696,6 +696,20 @@ export namespace main {
 	        this.os = source["os"];
 	    }
 	}
+	export class Features {
+	    vpn: boolean;
+	    wallet: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Features(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.vpn = source["vpn"];
+	        this.wallet = source["wallet"];
+	    }
+	}
 	export class NativeScreenInfo {
 	    available: boolean;
 	    reason?: string;

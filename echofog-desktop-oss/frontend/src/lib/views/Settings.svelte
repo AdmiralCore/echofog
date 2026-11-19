@@ -33,6 +33,7 @@
   import ProxyCard from '../components/ProxyCard.svelte';
   import AnonymityCard from '../components/AnonymityCard.svelte';
   import LanCard from '../components/LanCard.svelte';
+  import AdvancedCard from '../components/AdvancedCard.svelte';
   import { openLinkDialog } from '../links.js';
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
@@ -83,6 +84,7 @@
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
     { id: 'links', g: 'app', kw: ['links.title', 'links.hint'] },
+    { id: 'advanced', g: 'app', kw: ['advanced.title', 'advanced.hint', 'advanced.experimental', 'advanced.walletFunds'] },
   ];
 
   // the offline banner sends people to the node-address card: open its group
@@ -376,6 +378,8 @@
           </div>
         </section>
       {/if}
+
+      {#if shown('advanced')}<div id="s-advanced"><AdvancedCard /></div>{/if}
 
       {#if shown('logs')}<div id="s-logs"><Logs embedded /></div>{/if}
 

@@ -16,6 +16,7 @@
   import Checkbox from '../components/ui/Checkbox.svelte';
   import Badge from '../components/ui/Badge.svelte';
   import { t, lang, locale, LANGUAGES } from '../i18n/index.js';
+  import { features, loadFeatures } from '../features.js';
 
   let password = '';
   let confirm = '';
@@ -42,6 +43,7 @@
     }
   }
 
+  loadFeatures(App); // the hidden VPN and wallet: which of their words the login screen may use
   // the kill switch held the computer's traffic after EchoFog went away: say so before login
   let held = false;
   App.KillSwitchHeld().then((h) => (held = h)).catch(() => {});
@@ -282,7 +284,7 @@
           </button>
         {/each}
       </div>
-      <p class="small faint">{$t('auth.access.hint')}</p>
+      {#if $features.vpn}<p class="small faint">{$t('auth.access.hint')}</p>{/if}
       <Button variant="primary" size="lg" block loading={busy} on:click={() => run(() => chooseAccess(accessMode))}>{$t('auth.access.start')}</Button>
     {/if}
     </div>

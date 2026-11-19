@@ -10,6 +10,7 @@
   import { App, errText } from '../api.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { t } from '../i18n/index.js';
+  import { features } from '../features.js';
   import Icon from './ui/Icon.svelte';
 
   const MODES = ['', 'tor', 'relay'];
@@ -88,10 +89,10 @@
       <li>{$t('anon.what.lookups')}</li>
       {#if mode === 'relay'}<li>{$t('anon.what.relayOnly')}</li>{/if}
     </ul>
-    <label class="check">
+    {#if $features.wallet || $features.funds || $features.fundsUnknown}<label class="check">
       <input type="checkbox" bind:checked={wallet} on:change={() => { touched = true; saved = false; }} />
       <span class="small">{$t('anon.wallet')}</span>
-    </label>
+    </label>{/if}
     <p class="small faint">{$t('anon.limits')}</p>
   {/if}
 

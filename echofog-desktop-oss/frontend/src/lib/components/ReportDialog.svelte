@@ -12,6 +12,8 @@
   import Sheet from './ui/Sheet.svelte';
   import Badge from './ui/Badge.svelte';
   import { t } from '../i18n/index.js';
+  import { get } from 'svelte/store';
+  import { features, reportText } from '../features.js';
 
   const dispatch = createEventDispatcher();
   const ISSUE = 'https://github.com/AdmiralCore/echofog/issues/new';
@@ -22,7 +24,10 @@
   let savedPath = '';
 
   onMount(async () => {
-    try { report = await App.ConnectionReport(); } catch (err) { error = errText(err); }
+    try {
+      const r = await App.ConnectionReport();
+      report = { ...r, text: reportText(r.text, get(features)) }; // the hidden VPN leaves no empty fields in it
+    } catch (err) { error = errText(err); }
   });
 
   const close = () => dispatch('close');
@@ -59,7 +64,7 @@
     <section class="what" aria-label={$t('report.willSend')}>
       <div class="col">
         <div class="eyebrow">{$t('report.willSend')}</div>
-        <p class="small muted">{$t('report.included')}</p>
+        <p class="small muted">{$t($features.vpn ? 'report.includedVpn' : 'report.included')}</p>
         {#if report.country || report.provider}
           <div class="row wrap tags">
             {#if report.country}<Badge variant="neutral">{report.country}</Badge>{/if}
