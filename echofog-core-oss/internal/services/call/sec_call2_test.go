@@ -1,6 +1,8 @@
 package call
 
 import (
+	"crypto/rand"
+	"github.com/echofog/echofog-core/internal/services/call/media"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/testutil"
@@ -159,4 +161,46 @@ func forgedDoorSync(callID string, sender types.PeerID, epoch uint64, victim typ
 	rs := forgedRoomSync(sender, epoch, victim)
 	rs.Voice.CallID = callID
 	return rs
+}
+
+// A member that sent no key exchange key (an older build, or a client that leaves it out on purpose) must not send the
+// whole call back to the room key, which every invite holder can derive: the others move to a fresh key, and that
+// member is left without it, as in a stage (stage.md §6.3).
+func TestMemberWithoutKXDoesNotSendTheCallBackToTheRoomKey(t *testing.T) {
+	m := newMesh()
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	d := media.NewMediaDispatcher(types.PeerID{}, nil, nil, nil)
+	require.NoError(t, d.SetRoomKey(key))
+	roomID := d.SendKeyID()
+	nodes := make([]*testNode, 3)
+	for i := range nodes {
+		s := newTestSigner()
+		cm := newCallManager(meshPort{m, s.id()}, s, s.id())
+		log := &mediaLog{units: make(map[string]map[uint32]bool)}
+		cm.OnMedia = log.tap
+		nodes[i] = &testNode{cm: cm, id: s.id(), log: log}
+		m.mu.Lock()
+		m.nodes[s.id()] = cm
+		m.mu.Unlock()
+	}
+	nodes[2].cm.olderNode = true // announces no key exchange key
+	for _, nd := range nodes {
+		require.NoError(t, nd.cm.JoinRoom("room-1", nodes[0].id, key, tree.PeerNodeProfile{UploadKbps: 40000, MaxRelayChildren: 2}))
+	}
+	t.Cleanup(func() {
+		for _, nd := range nodes {
+			_ = nd.cm.LeaveRoom()
+		}
+	})
+	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		nodes[0].cm.mu.RLock()
+		defer nodes[0].cm.mu.RUnlock()
+		return nodes[0].cm.activeRoom.keyEpoch > 0
+	}, testutil.Slow(kxWait+5*time.Second), 50*time.Millisecond, "the coordinator never handed out a key")
+	require.Eventually(t, func() bool {
+		ids := sendKeyIDs(nodes[:2], nil)
+		return len(ids) == 1 && ids[roomID] == 0
+	}, testutil.Slow(5*time.Second), 50*time.Millisecond, "the members went back to the room key: %v", sendKeyIDs(nodes, nil))
 }
