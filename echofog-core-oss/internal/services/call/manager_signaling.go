@@ -302,13 +302,14 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 }
 
 // memberOnly lists the unicast actions that change what everyone in the call sees: only a
-// connected member may send them. Their payload names the sender as its subject, so the spoof
+// connected member may send them (a keyframe request makes the broadcaster cut an IDR and uses up the interval the
+// members' requests are merged in). Their payload names the sender as its subject, so the spoof
 // check says the envelope came from that device, not that the device is in the call.
 func memberOnly(a signaling.SignalAction) bool {
 	switch a {
 	case signaling.ActionParentLost, signaling.ActionStreamRegister, signaling.ActionStreamUnregister,
 		signaling.ActionStreamSubscribe, signaling.ActionStreamUnsub, signaling.ActionStreamReparent,
-		signaling.ActionPing:
+		signaling.ActionPing, signaling.ActionKeyframeRequest:
 		return true
 	}
 	return false
