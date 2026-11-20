@@ -275,6 +275,7 @@ type CallManager struct {
 	rewindCfg rewindConfig
 
 	keyframesServed atomic.Uint64
+	boundDrops      atomic.Uint64 // requests dropped at a bound, see bounds.go
 	// roomLoops counts the room loops still running: a manager outside a call has none. The node
 	// checks it when it stops, so that a room does not outlive the node it was joined on.
 	roomLoops atomic.Int64

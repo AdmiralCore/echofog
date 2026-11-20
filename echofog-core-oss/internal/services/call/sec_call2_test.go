@@ -2,6 +2,7 @@ package call
 
 import (
 	"crypto/rand"
+	"fmt"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"time"
 
@@ -203,4 +204,64 @@ func TestMemberWithoutKXDoesNotSendTheCallBackToTheRoomKey(t *testing.T) {
 		ids := sendKeyIDs(nodes[:2], nil)
 		return len(ids) == 1 && ids[roomID] == 0
 	}, testutil.Slow(5*time.Second), 50*time.Millisecond, "the members went back to the room key: %v", sendKeyIDs(nodes, nil))
+}
+
+// A member cannot make the coordinator hold any number of streams: past maxStreamsPerMember a registration is dropped
+// and counted, and the member stays in the call.
+func TestCoordinatorBoundsStreamsPerMember(t *testing.T) {
+	nodes, signers, _ := signedRoom(t, 2)
+	coord := nodes[0].cm
+	for i := 0; i < maxStreamsPerMember+3; i++ {
+		sendSigned(t, coord, signers[1], nodes[1].id, signaling.ActionStreamRegister, 1, signaling.StreamAnnouncePayload{
+			StreamID: fmt.Sprintf("s%d", i), Broadcaster: nodes[1].id, MediaType: "screen", BitrateKbps: 1000,
+			Profile: tree.PeerNodeProfile{UploadKbps: 40000}})
+	}
+	coord.mu.RLock()
+	n := len(coord.activeRoom.StreamEngine.Snapshot())
+	_, member := coord.activeRoom.ConnectedPeers[nodes[1].id]
+	coord.mu.RUnlock()
+	assert.Equal(t, maxStreamsPerMember, n, "a member registered streams past the bound")
+	assert.Equal(t, uint64(3), coord.BoundDrops(), "the drops were not counted")
+	assert.True(t, member, "a member past the bound was disconnected")
+}
+
+// A member keeps at most maxStreamsPerMember announcements of one broadcaster, whatever the coordinator floods.
+func TestMemberBoundsAnnouncesPerBroadcaster(t *testing.T) {
+	nodes, signers, _ := signedRoom(t, 3)
+	member := nodes[1].cm
+	_, epoch := roomEpoch(nodes[1])
+	for i := 0; i < maxStreamsPerMember+2; i++ {
+		env, err := signaling.EncodeSignedSignal(signers[0], signaling.ActionStreamAnnounce, "room-1", nodes[0].id, epoch,
+			signaling.StreamAnnouncePayload{StreamID: fmt.Sprintf("a%d", i), Broadcaster: nodes[2].id, MediaType: "camera"})
+		require.NoError(t, err)
+		require.NoError(t, member.handleIncomingSignaling(env, nodes[0].id))
+	}
+	member.mu.RLock()
+	n := 0
+	for _, ann := range member.activeRoom.announces {
+		if ann.Broadcaster == nodes[2].id {
+			n++
+		}
+	}
+	member.mu.RUnlock()
+	assert.Equal(t, maxStreamsPerMember, n, "a member kept announcements past the bound")
+	assert.Equal(t, uint64(2), member.BoundDrops())
+}
+
+// A call without a door admits at most maxCallMembers: the next join is dropped and counted.
+func TestCoordinatorBoundsMembersOfACallWithoutADoor(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 1)
+	coord := nodes[0].cm
+	for i := 0; i < maxCallMembers+2; i++ {
+		s := newTestSigner()
+		kx := make([]byte, 32)
+		_, _ = rand.Read(kx)
+		sendSigned(t, coord, s, s.id(), signaling.ActionJoin, 1, signaling.JoinPayload{
+			Profile: tree.PeerNodeProfile{UploadKbps: 4000}, KX: kx})
+	}
+	coord.mu.RLock()
+	n := len(coord.activeRoom.ConnectedPeers)
+	coord.mu.RUnlock()
+	assert.Equal(t, maxCallMembers, n, "a call without a door admitted members past the bound")
+	assert.Equal(t, uint64(3), coord.BoundDrops()) // the coordinator is a member too: 64 seats, 66 asked, 63 taken
 }
