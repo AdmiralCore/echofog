@@ -173,10 +173,11 @@ func (r simResult) use(from, to int) float64 {
 	return sent / capk
 }
 
-// rampS is how long after t0 the wire first filled share of the limit for a second; -1 never.
+// rampS is how long after t0 the wire first filled share of the limit over 4 s (two keyframe
+// periods, so one keyframe's burst does not count as the climb); -1 never.
 func (r simResult) rampS(t0 int, share float64) float64 {
-	for s := t0; s < len(r.WireSent); s++ {
-		if r.CapKbps[s] > 0 && r.WireSent[s] >= share*r.CapKbps[s] {
+	for s := t0; s+4 <= len(r.WireSent); s++ {
+		if r.use(s, s+4) >= share {
 			return float64(s - t0)
 		}
 	}
