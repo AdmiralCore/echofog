@@ -21,8 +21,8 @@ import (
 // ("cut by a tenth").
 
 // grade is the viewer's grade of a window: loss only, no queue.
-func grade(loss, burst float64, known bool) media.Congestion {
-	return media.CongestionOf(loss, burst, known, 0, 0)
+func grade(loss, burst, units float64, known bool) media.Congestion {
+	return media.CongestionOf(loss, burst, units, known, 0, 0)
 }
 
 // lossLoop runs sendRateState against a viewer that sees `p` of the units lost the first time.
@@ -51,7 +51,7 @@ func lossLoop(seed int64, p float64, capKbps, startKbps float64, seconds int) (f
 			if n >= 30 {
 				burst = float64(lost) / float64(n)
 			}
-			level = grade(math.Min(1, ls/units), burst, known)
+			level = grade(math.Min(1, ls/units), burst, units, known)
 			prevUnits, prevLost = float64(n), float64(lost)
 		}
 		r.kbps = r.next(capKbps, rateFloorKbps, level)
@@ -171,7 +171,7 @@ func TestChildLayers_RecoveredLossBelowTenPercentKeepsEveryLayer(t *testing.T) {
 		now := time.Unix(1000, 0)
 		for i := 0; i < 40; i++ {
 			now = now.Add(media.FeedbackInterval)
-			c.note(media.CongestionOf(tc.loss, tc.loss, true, 3, 3), true, now)
+			c.note(media.CongestionOf(tc.loss, tc.loss, 100, true, 3, 3), true, now)
 			c.step(media.PathClean, videolayer.All, now)
 		}
 		require.Equal(t, tc.wantCap, c.cap, "loss %.3f", tc.loss)
@@ -193,4 +193,98 @@ func TestSendRate_AHoldRestartsTheCleanRun(t *testing.T) {
 		r.kbps = r.next(12000, 600, pathClean)
 	}
 	require.Greater(t, r.kbps, 5000.0, "a full clean run after the hold did not climb")
+}
+
+// satLoop is lossLoop on a path whose loss depends on the rate: below satKbps the loss is lowP, at
+// and above it highP, with no queue (a host that drops datagrams for want of CPU, as the lab's 1->8
+// cell of 2K144: eight viewers on one machine). It returns the mean rate over the last half.
+func satLoop(seed int64, lowP, highP, satKbps, capKbps, startKbps float64, seconds int) float64 {
+	rng := rand.New(rand.NewSource(seed))
+	r := &sendRateState{kbps: startKbps}
+	var prevUnits, prevLost, sum float64
+	var cnt int
+	for tick := 0; tick < seconds*2; tick++ {
+		var level media.Congestion
+		for w := 0; w < 2; w++ {
+			p := lowP
+			if r.kbps >= satKbps {
+				p = highP
+			}
+			n := int((100 + r.kbps/8) / 4)
+			lost := 0
+			for i := 0; i < n; i++ {
+				if rng.Float64() < p {
+					lost++
+				}
+			}
+			units, ls := float64(n)+prevUnits, float64(lost)+prevLost
+			level = grade(math.Min(1, ls/units), float64(lost)/float64(n), units, units >= 30)
+			prevUnits, prevLost = float64(n), float64(lost)
+		}
+		r.kbps = r.next(capKbps, rateFloorKbps, level)
+		if tick >= seconds {
+			sum += r.kbps
+			cnt++
+		}
+	}
+	return sum / float64(cnt)
+}
+
+// STREAM-FIX-7c: a path that carries 20 Mbit/s and drops 6.5 % of what is sent above it (no queue,
+// every unit recovered by NACK, at a price in resends) must bring the rate down to what it carries;
+// at 6.5 % of thousands of units that is PathMild, not a loss to hold at.
+func TestSendRateLoss_ASaturatedPathWithoutAQueueBringsTheRateDown(t *testing.T) {
+	high := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		mean := satLoop(seed, 0.02, 0.065, 20000, 35000, 30000, 90)
+		t.Logf("seed %2d: mean of the last 45 s %5.0f kbit/s", seed, mean)
+		if mean > 24000 {
+			high++
+		}
+	}
+	if high > 2 {
+		t.Fatalf("%d of 20 seeds held the rate above 24 Mbit/s on a path that drops 6.5 %% above 20", high)
+	}
+}
+
+// The other side of it, as STREAM-INV-4 left it: the same 2 % below the limit keeps the rate at the
+// preset of 12 Mbit/s (the cap), the rate never being cut by noise.
+func TestSendRateLoss_TwoPercentStillHoldsThePresetOfThe1080p60Cell(t *testing.T) {
+	low := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		if mean := satLoop(seed, 0.02, 0.02, 1e9, 12000, 12000, 90); mean < 11000 {
+			low++
+		}
+	}
+	if low > 1 {
+		t.Fatalf("%d of 20 seeds fell below 11 Mbit/s at 2 %% loss", low)
+	}
+}
+
+// A path that loses 3 % without a queue (the lab's loss2 rep that stuck at 5.4 of 12 Mbit/s for
+// three minutes) must climb back: 3 % is below the hold band, so four clean ticks come in time.
+func TestSendRateLoss_ThreePercentRecoveredLossClimbsFromHalfThePreset(t *testing.T) {
+	low := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		if f, _, _ := lossLoop(seed, 0.03, 12000, 5400, 90); f < 9000 {
+			low++
+		}
+	}
+	if low > 2 {
+		t.Fatalf("%d of 20 seeds stayed below 9 Mbit/s after 90 s at 3 %% loss from 5.4", low)
+	}
+}
+
+// The same path with a milder host: 3.5 % lost above 20 Mbit/s. Not a cut, but no climb either:
+// thousands of units say it is real, and the stream must not walk up to the cap of 35 Mbit/s.
+func TestSendRateLoss_ThreeAndAHalfPercentOnManyUnitsDoesNotClimbToTheCap(t *testing.T) {
+	high := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		if mean := satLoop(seed, 0.02, 0.035, 20000, 35000, 18000, 90); mean > 26000 {
+			high++
+		}
+	}
+	if high > 2 {
+		t.Fatalf("%d of 20 seeds climbed above 26 Mbit/s on a path that loses 3.5 %% above 20", high)
+	}
 }
