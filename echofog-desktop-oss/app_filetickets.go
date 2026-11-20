@@ -38,8 +38,9 @@ type PickedFile struct {
 }
 
 type fileTicket struct {
-	path  string
-	until time.Time
+	target string // the chat the user confirmed: "dm:<public key>" or "group:<group ID>"
+	path   string
+	until  time.Time
 }
 
 // fileTickets maps one-time numbers to the paths they stand for.
@@ -53,7 +54,7 @@ func newFileTickets() *fileTickets {
 	return &fileTickets{m: map[string]fileTicket{}, now: time.Now}
 }
 
-// issue keeps path under a fresh random number (128 bits, hex) for fileTicketTTL.
+// issue keeps path for the chat target under a fresh random number (128 bits, hex) for fileTicketTTL.
 func (t *fileTickets) issue(target, path string) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -68,11 +69,11 @@ func (t *fileTickets) issue(target, path string) string {
 			delete(t.m, k)
 		}
 	}
-	t.m[n] = fileTicket{path: path, until: now.Add(fileTicketTTL)}
+	t.m[n] = fileTicket{target: target, path: path, until: now.Add(fileTicketTTL)}
 	return n
 }
 
-// take spends a ticket: it answers once, and never after its time.
+// take spends a ticket: it answers once, only for the chat it was issued for, and never after its time.
 func (t *fileTickets) take(target, token string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -81,7 +82,7 @@ func (t *fileTickets) take(target, token string) (string, error) {
 		return "", errFileTicket
 	}
 	delete(t.m, token)
-	if t.now().After(v.until) {
+	if v.target != target || t.now().After(v.until) {
 		return "", errFileTicket
 	}
 	return v.path, nil
@@ -114,9 +115,13 @@ func (a *App) SendPickedGroupFile(groupID, channel, thread, token string) (api.G
 }
 
 // OfferDroppedFiles turns files dropped on a chat into tickets after the user confirms, in a native dialog that names
-// each full path, that these files are to be sent. Folders, missing files and relative paths are left out; a drop of
-// more than maxDroppedFiles is refused. A no answers an error and no tickets.
+// the chat ("dm" with a contact's public key, "group" with a group's ID) and each full path. The tickets are good for
+// that chat only. Folders, missing files and relative paths are left out; a drop of more than maxDroppedFiles is
+// refused. A no answers an error and no tickets.
 func (a *App) OfferDroppedFiles(kind, id string, paths []string) ([]PickedFile, error) {
+	if (kind != "dm" && kind != "group") || id == "" {
+		return nil, errors.New("drop files on a chat")
+	}
 	if len(paths) > maxDroppedFiles {
 		return nil, fmt.Errorf("drop at most %d files at once", maxDroppedFiles)
 	}
@@ -144,7 +149,7 @@ func (a *App) OfferDroppedFiles(kind, id string, paths []string) ([]PickedFile, 
 		list.WriteString("\n")
 		list.WriteString(f.path)
 	}
-	if err := a.confirmNative("Send files", "Send to this chat:"+list.String()); err != nil {
+	if err := a.confirmNative("Send files", "Send to "+a.chatLabel(kind, id)+":"+list.String()); err != nil {
 		return nil, err
 	}
 	out := make([]PickedFile, 0, len(files))
@@ -154,5 +159,36 @@ func (a *App) OfferDroppedFiles(kind, id string, paths []string) ([]PickedFile, 
 	return out, nil
 }
 
-// dropTarget names the chat a ticket is for (red stub).
+// dropTarget names the chat a ticket is for.
 func dropTarget(kind, id string) string { return kind + ":" + id }
+
+// chatLabel is how the native dialog names a chat: the contact's name or the group's title, with the key or ID, which
+// the window cannot dress up as another chat's.
+func (a *App) chatLabel(kind, id string) string {
+	name := ""
+	if n := a.getAPI(); n != nil {
+		if kind == "dm" {
+			if cs, err := n.GetContacts(); err == nil {
+				for _, c := range cs {
+					if strings.EqualFold(c.PubKey, id) {
+						name = c.Alias
+					}
+				}
+			}
+		} else if gs, err := n.ListGroups(); err == nil {
+			for _, g := range gs {
+				if g.ID == id {
+					name = g.Title
+				}
+			}
+		}
+	}
+	what := "contact"
+	if kind == "group" {
+		what = "group"
+	}
+	if name == "" {
+		return what + " " + id
+	}
+	return what + " \"" + name + "\" (" + id + ")"
+}

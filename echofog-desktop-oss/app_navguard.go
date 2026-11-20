@@ -21,8 +21,9 @@ var execJS = runtime.WindowExecJS
 // wailsStartURL is where Wails v2 serves the app on Windows (its internal startURL).
 const wailsStartURL = "http://wails.localhost"
 
-// appOrigin is the origin of the app's own pages for this run: the dev server under `wails dev`, else the built-in
-// asset server, on a port when Wails was told one.
+// appOrigin is the origin of the app's own pages for this run. It follows the rules of Wails' own start URL
+// (frontend.go of each platform): a "starturl" in the context wins, else the built-in asset server, on the port of
+// `wails dev` ("assetserverport") when there is one.
 func appOrigin(ctx context.Context) string {
 	if u, _ := ctx.Value("starturl").(*url.URL); u != nil && u.Host != "" {
 		return u.Scheme + "://" + u.Host

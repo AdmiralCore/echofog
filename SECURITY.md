@@ -45,8 +45,9 @@ fixed:
 - **Local attacks on the desktop app.** Profile deletion could be tricked into touching files
   outside the profiles folder (it now also requires the app password); the local status page could
   be reached from a web page through DNS rebinding; and the **Emergency lock** left a copy of the
-  identity key in memory. All three are fixed. Large wallet sends now ask for confirmation, and
-  logs mask IP addresses.
+  identity key in memory. All three are fixed. Every wallet send now asks for confirmation in a
+  system dialog, a hidden wallet refuses to pay, the app window has a content policy, cannot send a
+  file by naming its path and does not follow links away from the app; logs mask IP addresses.
 
 Between 20 and 27 October more work landed, part of it after problems found in our own testing:
 
@@ -246,8 +247,10 @@ EchoFog — **экспериментальный** проект.
 - **Локальные атаки на десктопное приложение.** Удаление профиля можно было обманом направить на
   файлы за пределами папки профилей (теперь оно ещё и требует пароль приложения); до локальной
   страницы статуса можно было достучаться с веб-страницы через DNS rebinding; а **Экстренная
-  блокировка** оставляла в памяти копию ключа личности. Все три исправлены. Кроме того, крупные
-  переводы из кошелька теперь требуют подтверждения, а в логах IP-адреса скрыты.
+  блокировка** оставляла в памяти копию ключа личности. Все три исправлены. Кроме того, любой
+  перевод из кошелька подтверждается в системном окне, скрытый кошелёк не платит, у окна приложения
+  есть политика содержимого, оно не может отправить файл по пути и не уходит по ссылкам со своих
+  страниц, а в логах IP-адреса скрыты.
 
 С 20 по 27 октября сделано ещё кое-что, частью после проблем, найденных нашими же тестами:
 

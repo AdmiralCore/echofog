@@ -76,7 +76,10 @@ export const pickAndSend = (conv, channel = '', thread = '') =>
  *  user in its own dialog and hands back a one-time number per file (SEC-WV-1, app_filetickets.go); a no sends nothing. */
 export async function sendPaths(conv, paths, channel = '', thread = '') {
   if (!paths?.length) return;
-  const picked = await act(() => App.OfferDroppedFiles(paths));
+  // the dialog names the chat, and the numbers are good for this chat only
+  const picked = await act(() => conv.kind === 'group'
+    ? App.OfferDroppedFiles('group', conv.groupId, paths)
+    : App.OfferDroppedFiles('dm', conv.pubKey, paths));
   for (const f of picked || []) {
     if (conv.kind === 'group') await postInGroup(conv, () => App.SendPickedGroupFile(conv.groupId, channel, thread, f.token));
     else await act(() => App.SendPickedFile(conv.pubKey, f.token));

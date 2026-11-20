@@ -132,7 +132,7 @@ export function GetAccessStatus():Promise<node.AccessStatus>;
 
 export function GetLANDiscovery():Promise<node.LANStatus>;
 
-export function OfferDroppedFiles(arg1:Array<string>):Promise<Array<main.PickedFile>>;
+export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
 export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
 

@@ -250,8 +250,8 @@ export function GetLANDiscovery() {
   return window['go']['main']['App']['GetLANDiscovery']();
 }
 
-export function OfferDroppedFiles(arg1) {
-  return window['go']['main']['App']['OfferDroppedFiles'](arg1);
+export function OfferDroppedFiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
 
 export function SendPickedFile(arg1, arg2) {
