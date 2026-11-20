@@ -41,7 +41,6 @@ type viewerReport struct {
 	fb     media.Feedback
 	viewer types.PeerID
 	at     time.Time
-	peak   int // the most that arrived in its last rateCarriedOf reports seen at rate ticks (viewersLocked)
 }
 
 // worse reports whether a describes a worse path than b: more congested, or as congested and
@@ -62,7 +61,6 @@ type viewerPath struct {
 	lastSeen  time.Time
 	lastHeavy time.Time
 	weak      bool
-	apart     bool // at its last report its trouble was its own (weak, or worse than one better all along)
 }
 
 // add notes a rate tick's report of the viewer's path (its grade, what arrived, whether it queued)
@@ -182,8 +180,9 @@ func (m *CallManager) worstFeedbackLocked(room *ActiveRoomState, streamID string
 
 // viewersLocked grades the viewers of our own streams once a rate tick, finds the weak ones and
 // tells the coordinator when that changes. It returns the worst report of the strong viewers and
-// of the weak ones.
-func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (strong, weak viewerReport) {
+// of the weak ones, and what their full paths carried (fullPaths).
+func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (strong, weak viewerReport, full fullPaths) {
+	var sq, wq quorum
 	for id := range room.paths {
 		if _, ok := room.localStreams[id]; !ok {
 			delete(room.paths, id)
@@ -270,21 +269,55 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 		}
 		for _, r := range fresh {
 			p := paths[r.viewer]
-			own := p != nil && (p.weak || apart(r))
-			if p != nil {
-				r.peak = p.peak(rateCarriedOf)
-				p.apart = own
+			if p == nil {
+				continue
 			}
-			if own {
+			if p.weak || apart(r) {
+				wq.note(p)
 				if r.worse(weak) {
 					weak = r
 				}
-			} else if r.worse(strong) {
-				strong = r
+			} else {
+				sq.note(p)
+				if r.worse(strong) {
+					strong = r
+				}
 			}
 		}
 	}
-	return strong, weak
+	return strong, weak, fullPaths{strong: sq.figure(), weak: wq.figure()}
+}
+
+// fullPaths is what the paths of the viewers the rate follows carried when most of them were
+// full (quorum.figure), the strong ones' and the weak ones'; 0: no figure.
+type fullPaths struct{ strong, weak int }
+
+// quorum counts viewers and those whose path is full, and the most any of these carried.
+//
+// A path is full when its viewer queues at what arrives (a hold or worse with rateFullMs above its
+// lowest delay) or is heavy twice in a row: what arrived lately (viewerPath.peak) is then what
+// it carries, and the rate goes below it (rate.go). A figure is taken only when most viewers say
+// so, and it is the most any of them carried: one viewer's figure held a stream at the floor for
+// a minute after a single report, or for as long as it liked next to viewers that queue at every
+// keyframe (CC-2a-lite self-check). A liar can raise the figure, not lower it. The broadcaster's
+// own link full reaches every viewer; one viewer's own trouble is its own.
+type quorum struct{ n, full, most int }
+
+func (q *quorum) note(p *viewerPath) {
+	q.n++
+	last := (p.n - 1) % pathSamples
+	heavy := p.grades[last] >= media.PathHeavy && p.n >= 2 && p.grades[(p.n-2)%pathSamples] >= media.PathHeavy
+	if p.queued[last] && p.grades[last] >= media.PathHold || heavy {
+		q.full++
+		q.most = max(q.most, p.peak(rateCarriedOf))
+	}
+}
+
+func (q quorum) figure() int {
+	if 2*q.full > q.n {
+		return q.most
+	}
+	return 0
 }
 
 // otherViewerLocked says whether a stream has a viewer other than weak, not itself weak, whose
@@ -379,15 +412,4 @@ func (m *CallManager) feedbackTickLocked(room *ActiveRoomState, now time.Time) {
 		// a datagram on the audio lane: a late report is worth nothing, the next one comes soon
 		ob.Send(up, media.ClassAudio, transport.SignalLossy, m.sealSignalLocked(room, up, b))
 	}
-}
-
-// apartLocked reports whether a viewer's trouble was its own at its last report on any of our
-// streams (viewersLocked).
-func (m *CallManager) apartLocked(room *ActiveRoomState, viewer types.PeerID) bool {
-	for _, paths := range room.paths {
-		if p := paths[viewer]; p != nil && p.apart {
-			return true
-		}
-	}
-	return false
 }
