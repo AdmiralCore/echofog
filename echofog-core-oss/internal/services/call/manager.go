@@ -228,6 +228,8 @@ type CallManager struct {
 	treeLog *slog.Logger
 	// lim folds repeating lines (rejected signals, failed publishes, retries) into one per key.
 	lim *calllog.Limiter
+	// boundDrops counts requests dropped at a bound (bounds.go)
+	boundDrops atomic.Uint64
 
 	selfID types.PeerID
 	sender media.FrameSender
@@ -275,7 +277,6 @@ type CallManager struct {
 	rewindCfg rewindConfig
 
 	keyframesServed atomic.Uint64
-	boundDrops      atomic.Uint64 // requests dropped at a bound, see bounds.go
 	// roomLoops counts the room loops still running: a manager outside a call has none. The node
 	// checks it when it stops, so that a room does not outlive the node it was joined on.
 	roomLoops atomic.Int64
