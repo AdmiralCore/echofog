@@ -354,3 +354,32 @@ func TestDoorElectionFromAnAccountTheLogDropsIsRefused(t *testing.T) {
 	assert.Equal(t, starter.id, coord, "an account the log dropped took the lead by an election")
 	assert.Equal(t, epoch, now)
 }
+
+// The coordinator a member follows is not judged again by the member's replica of the group log, which may lag behind
+// the seats: its room_sync (an answer to a sync request, say) is taken.
+func TestDoorOwnCoordinatorIsNotJudgedByALaggingLog(t *testing.T) {
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 2)
+	starter, a := nodes[0], nodes[1]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	require.Eventually(t, func() bool {
+		a.cm.mu.RLock()
+		defer a.cm.mu.RUnlock()
+		return a.cm.activeRoom.VoiceManifest != nil && a.cm.activeRoom.joined
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond)
+	h.log.mu.Lock()
+	delete(h.log.members, h.starter.node) // a's replica does not show the starter's right yet
+	h.log.mu.Unlock()
+	a.cm.mu.RLock()
+	mf := *a.cm.activeRoom.VoiceManifest
+	epoch := a.cm.activeRoom.Epoch
+	a.cm.mu.RUnlock()
+	mf.Epoch = epoch + 1
+	env, err := signaling.EncodeSignedSignal(starter.cm.signer.(*testSigner), signaling.ActionRoomSync, h.callID, starter.id, epoch+1,
+		signaling.RoomSyncPayload{Voice: &mf})
+	require.NoError(t, err)
+	require.NoError(t, a.cm.handleIncomingSignaling(env, starter.id))
+	_, now := roomEpoch(a)
+	assert.Equal(t, epoch+1, now, "the member refused its own coordinator's room_sync on a lagging log")
+}

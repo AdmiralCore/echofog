@@ -609,9 +609,10 @@ outside the call see neither (P8).
   never read either.
 - `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated. The receiver drops it before
   the signature check.
-- A `room_sync` is taken only from a peer the call knows as a participant, and in a call with a door from an
-  account the group log lets speak in the room; from a coordinator other than the receiver's own it may move the
-  epoch at most 1024 ahead (SEC-CALL-2, security.md §4.26).
+- A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
+  a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
+  room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
+  an admitted member's epoch at most 1024 ahead (SEC-CALL-2, security.md §4.26).
 - Bounds kept by the coordinator and the members: at most 8 streams and 8 stream announcements per broadcaster, at
   most 64 members in a call without a door (a call with a door has its 64 seats, §9.4.6). Past a bound the request
   is dropped and counted; the sender is not disconnected.
