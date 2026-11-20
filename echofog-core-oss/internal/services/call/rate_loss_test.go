@@ -260,3 +260,17 @@ func TestSendRateLoss_TwoPercentStillHoldsThePresetOfThe1080p60Cell(t *testing.T
 		t.Fatalf("%d of 20 seeds fell below 11 Mbit/s at 2 %% loss", low)
 	}
 }
+
+// A path that loses 3 % without a queue (the lab's loss2 rep that stuck at 5.4 of 12 Mbit/s for
+// three minutes) must climb back: 3 % is below the hold band, so four clean ticks come in time.
+func TestSendRateLoss_ThreePercentRecoveredLossClimbsFromHalfThePreset(t *testing.T) {
+	low := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		if f, _, _ := lossLoop(seed, 0.03, 12000, 5400, 90); f < 9000 {
+			low++
+		}
+	}
+	if low > 2 {
+		t.Fatalf("%d of 20 seeds stayed below 9 Mbit/s after 90 s at 3 %% loss from 5.4", low)
+	}
+}
