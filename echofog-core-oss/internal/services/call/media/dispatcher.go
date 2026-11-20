@@ -220,6 +220,11 @@ func (d *MediaDispatcher) SetRoomKey(key []byte) error {
 // others get theirs at about the same time, and until then they could not open it.
 const MediaKeySwitch = 2 * time.Second
 
+// RoomKeyGrace is how long after the first media key a unit under the room key (epoch 0, which every
+// invite holder can derive) is still opened: the coordinator holds the switch for at most kxWait
+// (10 s) while members confirm, and a member switches MediaKeySwitch after its key arrives.
+const RoomKeyGrace = 11 * time.Second
+
 // mediaKey is a key units may be sealed with. A key handed out to members that all sign names
 // each one's signing key for the call: every unit under it ends with its sender's signature, so a
 // member, who can seal under the key as well as anybody, still cannot pass a unit off as another's.
