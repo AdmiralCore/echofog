@@ -250,6 +250,18 @@ export function GetLANDiscovery() {
   return window['go']['main']['App']['GetLANDiscovery']();
 }
 
+export function OfferDroppedFiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
+}
+
+export function SendPickedFile(arg1, arg2) {
+  return window['go']['main']['App']['SendPickedFile'](arg1, arg2);
+}
+
+export function SendPickedGroupFile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SendPickedGroupFile'](arg1, arg2, arg3, arg4);
+}
+
 export function SetLANDiscovery(arg1) {
   return window['go']['main']['App']['SetLANDiscovery'](arg1);
 }
@@ -740,14 +752,6 @@ export function SaveTextFile(arg1, arg2) {
 
 export function SelectProfile(arg1) {
   return window['go']['main']['App']['SelectProfile'](arg1);
-}
-
-export function SendFile(arg1, arg2) {
-  return window['go']['main']['App']['SendFile'](arg1, arg2);
-}
-
-export function SendGroupFile(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['SendGroupFile'](arg1, arg2, arg3, arg4);
 }
 
 export function SendGroupMessage(arg1, arg2) {

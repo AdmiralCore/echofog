@@ -72,11 +72,17 @@ export const pickAndSend = (conv, channel = '', thread = '') =>
   conv.kind === 'group'
     ? postInGroup(conv, () => App.PickAndSendGroupFile(conv.groupId, channel, thread))
     : act(() => App.PickAndSendFile(conv.pubKey));
-/** Offers files dropped on the chat (in a group, where pickAndSend posts). */
+/** Offers files dropped on the chat (in a group, where pickAndSend posts). The window never sends a path: Go asks the
+ *  user in its own dialog and hands back a one-time number per file (SEC-WV-1, app_filetickets.go); a no sends nothing. */
 export async function sendPaths(conv, paths, channel = '', thread = '') {
-  for (const p of paths || []) {
-    if (conv.kind === 'group') await postInGroup(conv, () => App.SendGroupFile(conv.groupId, channel, thread, p));
-    else await act(() => App.SendFile(conv.pubKey, p));
+  if (!paths?.length) return;
+  // the dialog names the chat, and the numbers are good for this chat only
+  const picked = await act(() => conv.kind === 'group'
+    ? App.OfferDroppedFiles('group', conv.groupId, paths)
+    : App.OfferDroppedFiles('dm', conv.pubKey, paths));
+  for (const f of picked || []) {
+    if (conv.kind === 'group') await postInGroup(conv, () => App.SendPickedGroupFile(conv.groupId, channel, thread, f.token));
+    else await act(() => App.SendPickedFile(conv.pubKey, f.token));
   }
 }
 export const accept = (id) => act(() => App.AcceptFile(id));

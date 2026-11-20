@@ -864,6 +864,22 @@ export namespace main {
 	        this.pacerDelayMs = source["pacerDelayMs"];
 	    }
 	}
+	export class PickedFile {
+	    token: string;
+	    name: string;
+	    size: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PickedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	    }
+	}
 	export class ProtocolDTO {
 	    running: number;
 	    next: number;

@@ -183,6 +183,13 @@ const savedMock = [
   { id: `d:${ALICE}/al-old-1`, chatId: 'd:' + ALICE, chatName: NAMES[ALICE], msgId: 'al-old-1', sender: NAMES[ALICE], mine: false, text: history[ALICE][0].text, ts: now - 3 * 24 * 60 * min, savedAt: now - 60 * min },
 ];
 const RISKY = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jar|lnk|reg|dll|hta|iso)$/i;
+const dropped = {};
+function takeDropped(token) {
+  const p = dropped[token];
+  delete dropped[token];
+  if (!p) throw new Error('this file was not chosen in this window, or the choice has expired');
+  return p;
+}
 function offerFile(pub, path) {
   const c = contacts.find((x) => x.pub_key === pub);
   if (!c) throw new Error('unknown contact');
@@ -862,9 +869,11 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   // files: see fx above
   ListFileTransfers: (peer) => Object.values(fx).filter((t) => !peer || t.peer === peer).map((t) => ({ ...t })),
   PickAndSendFile: (pub) => new Promise((r) => setTimeout(() => r(offerFile(pub, 'C:/Users/demo/Pictures/holiday-photos.7z')), 300)),
-  SendFile: (pub, path) => offerFile(pub, path),
+  // a drop: the real core asks in its own dialog and hands back one-time numbers (SEC-WV-1)
+  OfferDroppedFiles: (_kind, _id, paths) => (paths || []).map((p) => { const t = 'tk' + Math.random().toString(16).slice(2); dropped[t] = p; return { token: t, name: p.split(/[\/]/).pop(), size: 0 }; }),
+  SendPickedFile: (pub, token) => offerFile(pub, takeDropped(token)),
   PickAndSendGroupFile: (g, ch, th) => new Promise((r) => setTimeout(() => r(postGroupFile(g, 'C:/Users/demo/Documents/roadmap-q4.xlsx', ch, th)), 300)),
-  SendGroupFile: (g, ch, th, path) => postGroupFile(g, path, ch, th),
+  SendPickedGroupFile: (g, ch, th, token) => postGroupFile(g, takeDropped(token), ch, th),
   AcceptFile: (id) => {
     const t = fx[id];
     if (!t || t.state !== 'offered') throw new Error('the transfer is ' + (t ? t.state : 'gone'));

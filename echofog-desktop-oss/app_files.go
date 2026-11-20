@@ -32,14 +32,7 @@ func (a *App) PickAndSendFile(pubKey string) (*dto.FileTransferDTO, error) {
 	return &t, nil
 }
 
-// SendFile offers a file (dropped on the window) to the contact with this public key.
-func (a *App) SendFile(pubKey string, path string) (dto.FileTransferDTO, error) {
-	nodeAPI := a.getAPI()
-	if nodeAPI == nil {
-		return dto.FileTransferDTO{}, errors.New("node not started")
-	}
-	return nodeAPI.SendFile(pubKey, path)
-}
+// A file dropped on the window goes by ticket: OfferDroppedFiles, SendPickedFile (app_filetickets.go).
 
 func (a *App) AcceptFile(id string) (dto.FileTransferDTO, error) {
 	nodeAPI := a.getAPI()

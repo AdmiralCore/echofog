@@ -3,42 +3,27 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// Wallet send methods are bound to the WebView, so a future XSS in the UI could call them directly
-// and move funds. Above these amounts a send must be confirmed in a native OS dialog, which the web
-// layer cannot script, suppress or fake. No XSS exists today (the frontend uses no {@html} or
-// innerHTML); this is defence in depth. Amounts at or below the threshold go through unprompted so
-// small, frequent payments (per-chunk traffic payments) are not interrupted.
-const (
-	confirmThresholdTON  = 1.0
-	confirmThresholdUSDT = 1.0
-)
+// Wallet send methods are bound to the WebView, so a script in the window could call them directly and move funds.
+// SEC-WV-1: every payment is confirmed in a native OS dialog, which the web layer cannot script, suppress or fake;
+// there is no amount that goes through unasked (the old "below 1 TON/USDT without a prompt" let a page drain the wallet
+// a little at a time). While the wallet is hidden (UI-HIDE-1, features.go) the payment methods refuse outright, before
+// they look at the node: no dialog, no request to the TON network. The window can switch the wallet back on
+// (SetFeatures), but a payment still needs the native yes.
 
 // dialogFunc is the native dialog; a package variable so tests can stand in for it.
 var dialogFunc = runtime.MessageDialog
 
-func thresholdFor(asset string) float64 {
-	if strings.EqualFold(strings.TrimSpace(asset), "usdt") {
-		return confirmThresholdUSDT
+// walletOn refuses while the wallet is hidden.
+func (a *App) walletOn() error {
+	if !a.GetFeatures().Wallet {
+		return errFeatureOff
 	}
-	return confirmThresholdTON
-}
-
-// aboveThreshold reports whether a decimal amount string meets or exceeds threshold. An amount that
-// does not parse is treated as above it, so a malformed value is confirmed rather than waved through.
-func aboveThreshold(amount string, threshold float64) bool {
-	v, err := strconv.ParseFloat(strings.TrimSpace(amount), 64)
-	if err != nil {
-		return true
-	}
-	return v >= threshold
+	return nil
 }
 
 // confirmNative shows a native yes/no dialog and returns nil only if the user approves. In headless
@@ -69,64 +54,15 @@ func (a *App) confirmNative(title, message string) error {
 	return nil
 }
 
-// confirmSendAboveThreshold prompts for confirmation when amount of asset meets the asset's
-// threshold. Below it, it is a no-op. Every payment goes through here, so it is also where a
-// session that asks the password before payments asks it (app_unlock.go).
-func (a *App) confirmSendAboveThreshold(asset, amount, to string) error {
+// confirmPayment is the gate of every payment the window asks for: the wallet must be shown, a session that asks the
+// password before payments asks it (app_unlock.go), and the user approves this amount to this address natively.
+func (a *App) confirmPayment(asset, amount, to string) error {
+	if err := a.walletOn(); err != nil {
+		return err
+	}
 	if err := a.checkPaymentPassword(); err != nil {
 		return err
 	}
 	key := strings.ToUpper(strings.TrimSpace(asset))
-	if !aboveThreshold(amount, thresholdFor(asset)) {
-		// a small send goes through unprompted, but small sends add up: many of them would drain
-		// the wallet one at a time, so once the sends left unconfirmed within the hour reach the
-		// threshold, this one is confirmed too
-		v, _ := strconv.ParseFloat(strings.TrimSpace(amount), 64)
-		if quietSends.add(key, v, time.Now()) < thresholdFor(asset) {
-			return nil
-		}
-	}
-	if err := a.confirmNative("Confirm transfer", fmt.Sprintf("Send %s %s to\n%s?", amount, key, to)); err != nil {
-		return err
-	}
-	quietSends.reset(key)
-	return nil
-}
-
-// quietSends adds up the sends that went through without a prompt, per asset, over an hour.
-var quietSends = &quietLedger{sends: map[string][]quietSend{}}
-
-const quietWindow = time.Hour
-
-type quietSend struct {
-	at     time.Time
-	amount float64
-}
-
-type quietLedger struct {
-	mu    sync.Mutex
-	sends map[string][]quietSend
-}
-
-// add records amount for asset and returns the total sent unprompted within the window,
-// this one included.
-func (l *quietLedger) add(asset string, amount float64, now time.Time) float64 {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	kept := l.sends[asset][:0]
-	total := amount
-	for _, s := range l.sends[asset] {
-		if now.Sub(s.at) < quietWindow {
-			kept = append(kept, s)
-			total += s.amount
-		}
-	}
-	l.sends[asset] = append(kept, quietSend{now, amount})
-	return total
-}
-
-func (l *quietLedger) reset(asset string) {
-	l.mu.Lock()
-	delete(l.sends, asset)
-	l.mu.Unlock()
+	return a.confirmNative("Confirm transfer", fmt.Sprintf("Send %s %s to\n%s?", strings.TrimSpace(amount), key, to))
 }

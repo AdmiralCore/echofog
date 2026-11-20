@@ -132,6 +132,12 @@ export function GetAccessStatus():Promise<node.AccessStatus>;
 
 export function GetLANDiscovery():Promise<node.LANStatus>;
 
+export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
+
+export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
+
+export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
+
 export function SetLANDiscovery(arg1:string):Promise<void>;
 
 export function GetAnonymity():Promise<node.AnonymityStatus>;
@@ -377,10 +383,6 @@ export function SaveStreamLog(arg1:string,arg2:string):Promise<string>;
 export function SaveTextFile(arg1:string,arg2:string):Promise<string>;
 
 export function SelectProfile(arg1:string):Promise<void>;
-
-export function SendFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
-
-export function SendGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
 
 export function SendGroupMessage(arg1:string,arg2:string):Promise<node.GroupMessageDTO>;
 
