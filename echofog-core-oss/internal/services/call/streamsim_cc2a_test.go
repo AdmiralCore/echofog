@@ -294,6 +294,8 @@ func simHostileCases(t testing.TB) []simCase {
 		{simHostile(t, "hostile mild full 1 of 3", 3, []int{3}, simLieMildFull, 1), simHoldCheck},
 		{simHostile(t, "hostile hold full 1 of 3", 3, []int{1}, simLieHoldFull, 1), simHoldCheck},
 		{simFromStart(t, "hostile heavy 1 of 3 from the start", heavy), simHoldCheck},
+		{simLieOnce(t), simHoldCheck},
+		{simKeyQueues(t), simHoldCheck},
 		{simFromStart(t, "hostile hold full 1 of 3 from the start", simLieHoldTiny), simHoldCheck},
 		{simLossyRoom(t, "hostile hold full 1 of 3, the others lose 3 %", simLieHoldTiny), simHoldCheck},
 		{simLossyRoom(t, "hostile mild full 1 of 3, the others lose 3 %", simLieMildFull), simHoldCheck},
@@ -315,6 +317,22 @@ var (
 func simFromStart(t testing.TB, name string, fb media.Feedback) simScenario {
 	sc := simHostile(t, name, 3, []int{2}, fb, 1)
 	sc.HostileFromS = 0
+	return sc
+}
+
+// One full report with nothing arriving at the first report, the truth after it: a figure of a
+// full path from one viewer held the rate at the floor for a minute (CC-2a-lite self-check).
+func simLieOnce(t testing.TB) simScenario {
+	sc := simFromStart(t, "hostile hold full once at the start, then the truth", simLieHoldTiny)
+	sc.HostileUntilS = 0.8
+	return sc
+}
+
+// The others' downlinks carry the stream with a little room: every keyframe queues there, at
+// once for all, so none of them is free of a queue for long, and the liar is not found apart.
+func simKeyQueues(t testing.TB) simScenario {
+	sc := simHostile(t, "hostile hold full 1 of 3, the others queue at keyframes", 3, []int{1}, simLieHoldTiny, 1)
+	sc.Ingress = map[int]simLink{2: {RateKbps: 15000}, 3: {RateKbps: 15000}}
 	return sc
 }
 
