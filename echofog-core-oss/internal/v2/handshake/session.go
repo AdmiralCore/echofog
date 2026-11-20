@@ -13,14 +13,16 @@ import (
 
 // Errors of the handshake state machines.
 var (
-	ErrState      = errors.New("handshake: call out of order")
-	ErrClockSkew  = errors.New("handshake: peer clock differs by more than 600 s")
-	ErrVersion    = errors.New("handshake: peer proto_ver below 200")
-	ErrPeerCard   = errors.New("handshake: peer card invalid or does not match the handshake")
-	ErrKeyBinding = errors.New("handshake: hs key already bound to another device")
-	ErrSelection  = errors.New("handshake: responder selected something that was not offered")
-	ErrRetries    = errors.New("handshake: too many retries")
-	ErrConfig     = errors.New("handshake: invalid configuration")
+	ErrState     = errors.New("handshake: call out of order")
+	ErrClockSkew = errors.New("handshake: peer clock differs by more than 600 s")
+	ErrVersion   = errors.New("handshake: peer proto_ver below 200")
+	ErrPeerCard  = errors.New("handshake: peer card invalid or does not match the handshake")
+	// ErrDeviceMismatch: the device that answered is not the device the initiator asked for (wraps ErrPeerCard).
+	ErrDeviceMismatch = errors.New("handshake: the device that answered is another device")
+	ErrKeyBinding     = errors.New("handshake: hs key already bound to another device")
+	ErrSelection      = errors.New("handshake: responder selected something that was not offered")
+	ErrRetries        = errors.New("handshake: too many retries")
+	ErrConfig         = errors.New("handshake: invalid configuration")
 )
 
 // Timeouts of handshake.md §11. The state machines do not run timers; the carrier code applies

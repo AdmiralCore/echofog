@@ -343,6 +343,9 @@ type Runtime struct {
 	releaseM          *release.Manager
 	devList           ownDevices
 	chat              *chat.Service
+	knownOnce         sync.Once
+	known             *chat.KnownDir
+	protectFn         atomic.Pointer[func(account [32]byte) bool]
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
@@ -503,7 +506,7 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	r.registry = reg
 
-	r.cardBook, err = session.OpenCardBook(cfg.Store.Store(session.CardsNamespace))
+	r.cardBook, err = session.OpenCardBookAt(cfg.Store.Store(session.CardsNamespace), r.clock.Now)
 	if err != nil {
 		return nil, fmt.Errorf("node: card book: %w", err)
 	}

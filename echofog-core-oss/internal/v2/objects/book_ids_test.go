@@ -3,6 +3,7 @@ package objects
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // TestCardBookMisbehavingIDs covers the read and the restore a persistent card book needs: the
@@ -10,7 +11,7 @@ import (
 // restart without replaying both objects.
 func TestCardBookMisbehavingIDs(t *testing.T) {
 	f := newFixture(t)
-	book := NewCardBook()
+	book := NewCardBookAt(func() time.Time { return vectorNow })
 	mk := func(seq uint64, release string) *Card {
 		c := f.public(t)
 		c.Release = release
@@ -36,7 +37,7 @@ func TestCardBookMisbehavingIDs(t *testing.T) {
 		t.Fatalf("MisbehavingIDs = %x, want [%x]", ids, c1.DeviceID)
 	}
 
-	restored := NewCardBook()
+	restored := NewCardBookAt(func() time.Time { return vectorNow })
 	restored.MarkMisbehaving(ids[0])
 	if !restored.Misbehaving(c1.DeviceID) {
 		t.Fatal("the misbehaving marker was not restored")

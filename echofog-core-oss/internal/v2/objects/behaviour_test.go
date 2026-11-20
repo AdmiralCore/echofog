@@ -1057,7 +1057,7 @@ func TestLinkRules(t *testing.T) {
 
 func TestCardBook(t *testing.T) {
 	f := newFixture(t)
-	book := NewCardBook()
+	book := NewCardBookAt(func() time.Time { return vectorNow })
 	mk := func(seq uint64, mut func(*pb.NodeCard)) *Card {
 		c := f.public(t)
 		if mut != nil {

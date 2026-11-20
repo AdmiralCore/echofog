@@ -4,7 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/call/route"
+	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
@@ -34,12 +39,58 @@ func (r *Runtime) Chat() *chat.Service {
 	return r.chat
 }
 
-// chatDirectory is the directory chat/2 and files/2 look accounts up in.
+// chatDirectory is the directory chat/2 and files/2 look accounts up in: Config.ChatDir when set, otherwise the known-data
+// directory (card book and kept prekeys first, the device itself next, the DHT last: docs/protocol/v2/chat-addressing.md).
 func (r *Runtime) chatDirectory() chat.Directory {
 	if r.cfg.ChatDir != nil {
 		return r.cfg.ChatDir
 	}
-	return chatDir{r}
+	r.knownOnce.Do(func() {
+		kd, err := chat.NewKnownDir(chat.KnownDirConfig{
+			DHT:    chatDir{r},
+			Book:   r.cardBook,
+			Link:   &chat.StreamLink{Open: r.openChatStream},
+			Live:   func(device [32]byte) bool { return r.liveMainSessionExcept(DeviceID(device), nil) != nil },
+			Direct: r.directChatAllowed,
+			PrekeysHash: func(device [32]byte) []byte {
+				if c := r.cardBook.Latest(device); c != nil {
+					return c.Body.GetPrekeysHash()
+				}
+				return nil
+			},
+			Protected: func(node [32]byte) bool {
+				if f := r.protectFn.Load(); f != nil && *f != nil {
+					return (*f)(node)
+				}
+				return false
+			},
+			MaxAccounts: r.cardBook.MaxCards(),
+			KV:          r.cfg.Store.Store(KnownChatNamespace),
+			Now:         r.clock.Now,
+		})
+		if err != nil {
+			r.log.Warn("node: chat directory", "err", err)
+			return
+		}
+		r.known = kd
+	})
+	if r.known == nil {
+		return chatDir{r}
+	}
+	return r.known
+}
+
+// KnownChatNamespace is the store namespace of the kept prekeys of chat/2 contacts (chat-addressing.md §3).
+const KnownChatNamespace = "v2/chat/known"
+
+// openChatStream opens a chat/2 stream to a device; a handshake that failed on the device's key is reported as
+// chat.ErrKeyMismatch so that the directory drops what it kept for the device.
+func (r *Runtime) openChatStream(ctx context.Context, device [32]byte) (chat.Stream, error) {
+	_, st, err := r.Open(ctx, DeviceID(device), service.Chat, DialOpt{})
+	if err != nil {
+		return nil, keyMismatch(err)
+	}
+	return st, nil
 }
 
 // chatDir looks up contacts through the DHT client, which exists only after Start.
@@ -84,13 +135,7 @@ func (r *Runtime) registerChat() {
 		},
 		Crypto: cr,
 		Dir:    r.chatDirectory(),
-		Link: &chat.StreamLink{Open: func(ctx context.Context, device [32]byte) (chat.Stream, error) {
-			_, st, err := r.Open(ctx, DeviceID(device), service.Chat, DialOpt{})
-			if err != nil {
-				return nil, err
-			}
-			return st, nil
-		}},
+		Link:   &chat.StreamLink{Open: r.openChatStream},
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
@@ -280,4 +325,25 @@ func nextFetchPause(prev time.Duration, failed, limited bool) time.Duration {
 		return mailboxLimitedPoll
 	}
 	return 2 * prev
+}
+
+// directChatAllowed says whether a send may open a direct connection to a contact (BUNDLE_GET): the same condition as a
+// call dial. It is false behind a proxy or in anonymous mode (the call route is then relay), with a relay-only call route,
+// and while the background is suspended.
+func (r *Runtime) directChatAllowed() bool {
+	if r.egress != nil || r.CallRoute() == route.Relay || r.Background() == BackgroundSuspended {
+		return false
+	}
+	// an anonymous node opens no direct connection (the same rule as a whisper): checked here as well as through the
+	// call route, so that a relay mode added later cannot reach a contact directly for a send
+	return r.cfg.Cards == nil || r.cfg.Cards.Visibility() != cards.Anonymous
+}
+
+// keyMismatch marks an Open error that says the device behind the address is not the one asked for (another device ID, or its
+// handshake key bound to another device) as chat.ErrKeyMismatch; an invalid or expired card of the peer is not a mismatch.
+func keyMismatch(err error) error {
+	if errors.Is(err, handshake.ErrDeviceMismatch) || errors.Is(err, handshake.ErrKeyBinding) {
+		return fmt.Errorf("%w: %v", chat.ErrKeyMismatch, err)
+	}
+	return err
 }
