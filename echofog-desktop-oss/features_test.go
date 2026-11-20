@@ -150,3 +150,26 @@ func TestStartupLetsGoOfAHeldKillSwitch(t *testing.T) {
 		t.Fatal("startup does not call applyFeatureSafety: a kill switch left by an old build would keep the computer offline")
 	}
 }
+
+// C6: a hidden wallet makes no background request to the TON network. The reads that go there answer "switched off"
+// before they look at the node (with the node not started, a real call would answer errNodeNotStarted).
+func TestTheWalletReadsAnswerSwitchedOffWhileTheWalletIsHidden(t *testing.T) {
+	isolateConfig(t)
+	a := NewApp()
+	reads := map[string]func() error{
+		"GetTonBalance": func() error { _, err := a.GetTonBalance(); return err },
+		"GetTonHistory": func() error { _, err := a.GetTonHistory(20); return err },
+		"GetVault":      func() error { _, err := a.GetVault(); return err },
+	}
+	for name, call := range reads {
+		if err := call(); !errors.Is(err, errFeatureOff) {
+			t.Errorf("%s with the wallet hidden: error %v, want errFeatureOff", name, err)
+		}
+	}
+	t.Setenv("ECHOFOG_FEATURES", "wallet")
+	for name, call := range reads {
+		if err := call(); !errors.Is(err, errNodeNotStarted) {
+			t.Errorf("%s with the wallet shown: error %v, want it to reach the node (errNodeNotStarted)", name, err)
+		}
+	}
+}
