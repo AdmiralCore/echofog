@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -35,6 +37,7 @@ const (
 	collectionItem               = 4
 	deviceGetID                  = 5
 	policySetDefaultEndpoint     = 13
+	policySetEndpointVisibility  = 14
 	eRender, eConsole, stateLive = 0, 0, 1
 )
 
@@ -105,6 +108,24 @@ func setDefaultOutput(t *testing.T, id string) {
 	}
 }
 
+// setOutputEnabled turns an output device on or off, as unplugging it would (Sound settings, Disable).
+func setOutputEnabled(t *testing.T, id string, on bool) {
+	t.Helper()
+	pc, err := coCreate(&clsidPolicyConfig, &iidIPolicyConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release(pc)
+	u, _ := windows.UTF16PtrFromString(id)
+	v := uintptr(0)
+	if on {
+		v = 1
+	}
+	if err := comCall(pc, policySetEndpointVisibility, uintptr(unsafe.Pointer(u)), v).err("SetEndpointVisibility"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // processCounts is this process's open handles and threads.
 func processCounts() (handles, threads uint32) {
 	procGetProcessHandleCount := modKernel.NewProc("GetProcessHandleCount")
@@ -125,18 +146,42 @@ func processCounts() (handles, threads uint32) {
 	return handles, threads
 }
 
-// TestAudioDeviceSwitchBench shares a window's sound (ffplay playing 440 Hz, quietly) and moves the
-// default output device to another live one and back, twice. After each switch the tone has to come
-// back in the shared sound within 3 s, without restarting the capture. The default device is put
-// back at the end. A fresh capture checks that the player itself kept playing after a switch; if it
-// did not, the result says nothing and the test skips. Handles and threads are compared before and
-// after, to catch what the reconnects leak.
+// TestAudioDeviceSwitchBench shares a window's sound (ffplay playing 440 Hz, quietly) and changes
+// the output under it: the default device moves to another live one and back; then the sound goes to
+// that other device and it is turned off, as unplugged headphones are, and on again. After each step
+// the tone has to come back in the shared sound within 3 s, without restarting the capture. The
+// device is turned on and the default put back at the end. A fresh capture checks that the player
+// itself kept playing after a step; if it did not, the result says nothing and the test skips.
+// Handles and threads, counted after the first round (the sound system's own start) and at the
+// end, show what the reconnects leak. With _MONITOR=1 it shares a monitor's sound instead (all but
+// the capturing process's tree): the player runs from this process, the capture from a copy of the
+// test it starts.
 //
 //	ECHOFOG_AUDIO_BENCH=path\to\ffplay.exe go test -run TestAudioDeviceSwitchBench -v ./internal/nativecap/
 func TestAudioDeviceSwitchBench(t *testing.T) {
 	ffplay := os.Getenv("ECHOFOG_AUDIO_BENCH")
 	if ffplay == "" {
 		t.Skip("set ECHOFOG_AUDIO_BENCH to ffplay.exe")
+	}
+	child := os.Getenv("ECHOFOG_AUDIO_BENCH_CHILD") != ""
+	if os.Getenv("ECHOFOG_AUDIO_BENCH_MONITOR") != "" && !child {
+		c := exec.Command(ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "lavfi", "-i", "sine=frequency=440:duration=40", "-af", "volume=0.003")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+		time.Sleep(time.Second)
+		run := exec.Command(os.Args[0], "-test.run=^TestAudioDeviceSwitchBench$", "-test.v", "-test.count=1")
+		run.Env = append(os.Environ(), "ECHOFOG_AUDIO_BENCH_CHILD=1")
+		out, err := run.CombinedOutput()
+		t.Logf("monitor capture:\n%s", out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), "--- SKIP") {
+			t.Skip("the monitor capture skipped")
+		}
+		return
 	}
 	undo, err := mtaThread()
 	if err != nil {
@@ -147,29 +192,35 @@ func TestAudioDeviceSwitchBench(t *testing.T) {
 	if def == "" || len(others) == 0 {
 		t.Skip("one output device only: switch headphones and speakers by hand (owner's checklist)")
 	}
-	t.Cleanup(func() { setDefaultOutput(t, def) })
+	victim := others[0]
+	// on this goroutine's COM thread, before undo: put the default device back, the victim on
+	defer setDefaultOutput(t, def)
+	defer setOutputEnabled(t, victim, true)
 
-	c := exec.Command(ffplay, "-autoexit", "-loglevel", "quiet", "-f", "lavfi", "-i", "sine=frequency=440:duration=40",
-		"-af", "volume=0.003", "-showmode", "1", "-x", "320", "-y", "180")
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
-	var hwnd windows.HWND
-	for i := 0; i < 50 && hwnd == 0; i++ {
-		time.Sleep(100 * time.Millisecond)
-		for _, h := range topWindows() {
-			var pid uint32
-			_, _ = windows.GetWindowThreadProcessId(h, &pid)
-			if int(pid) == c.Process.Pid && windows.IsWindowVisible(h) {
-				hwnd = h
+	source := "monitor:0"
+	if !child {
+		c := exec.Command(ffplay, "-autoexit", "-loglevel", "quiet", "-f", "lavfi", "-i", "sine=frequency=440:duration=40",
+			"-af", "volume=0.003", "-showmode", "1", "-x", "320", "-y", "180")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+		var hwnd windows.HWND
+		for i := 0; i < 50 && hwnd == 0; i++ {
+			time.Sleep(100 * time.Millisecond)
+			for _, h := range topWindows() {
+				var pid uint32
+				_, _ = windows.GetWindowThreadProcessId(h, &pid)
+				if int(pid) == c.Process.Pid && windows.IsWindowVisible(h) {
+					hwnd = h
+				}
 			}
 		}
+		if hwnd == 0 {
+			t.Fatal("ffplay showed no window")
+		}
+		source = "window:" + strconv.FormatUint(uint64(hwnd), 10)
 	}
-	if hwnd == 0 {
-		t.Fatal("ffplay showed no window")
-	}
-	source := "window:" + strconv.FormatUint(uint64(hwnd), 10)
 
 	// the 440 Hz strength of each 250 ms of captured sound, with when it was captured
 	type slot struct {
@@ -197,7 +248,6 @@ func TestAudioDeviceSwitchBench(t *testing.T) {
 	var mu sync.Mutex
 	var slots []slot
 	time.Sleep(time.Second) // let ffplay start playing
-	h0, th0 := processCounts()
 	a, err := listen(func(s slot) { mu.Lock(); slots = append(slots, s); mu.Unlock() })
 	if err != nil {
 		t.Fatal(err)
@@ -221,38 +271,51 @@ func TestAudioDeviceSwitchBench(t *testing.T) {
 	if _, ok := heard(time.Now(), 2*time.Second); !ok {
 		t.Fatal("the tone is not heard before any switch")
 	}
-	for round, to := range []string{others[0], def, others[0], def} {
-		setDefaultOutput(t, to)
+	var h0, th0 uint32
+	steps := []struct {
+		name string
+		do   func()
+	}{
+		{"default to another device", func() { setDefaultOutput(t, victim) }},
+		{"default back", func() { setDefaultOutput(t, def) }},
+		{"default to another device", func() { setDefaultOutput(t, victim) }},
+		{"that device off (unplugged)", func() { setOutputEnabled(t, victim, false) }},
+		{"that device on again", func() { setOutputEnabled(t, victim, true) }},
+		{"default back", func() { setDefaultOutput(t, def) }},
+	}
+	for i, step := range steps {
+		if i == 2 {
+			h0, th0 = processCounts()
+		}
+		step.do()
 		switched := time.Now()
-		time.Sleep(300 * time.Millisecond) // the switch itself mutes for a moment
+		time.Sleep(300 * time.Millisecond) // the change itself mutes for a moment
 		back, ok := heard(switched.Add(300*time.Millisecond), 3*time.Second)
 		if !ok {
 			// did the player go on playing? a fresh capture tells
-			var fresh bool
+			var fresh atomic.Bool
 			b, err := listen(func(s slot) {
 				if s.amp > 1 {
-					fresh = true
+					fresh.Store(true)
 				}
 			})
 			if err == nil {
 				time.Sleep(time.Second)
 				b.Stop()
 			}
-			if !fresh {
-				t.Skipf("switch %d: the player stopped playing after the switch; nothing to measure", round+1)
+			if !fresh.Load() {
+				t.Skipf("step %d (%s): the player stopped playing; nothing to measure", i+1, step.name)
 			}
-			t.Fatalf("switch %d: the tone did not come back within 3 s (a fresh capture hears it)", round+1)
+			t.Fatalf("step %d (%s): the tone did not come back within 3 s (a fresh capture hears it)", i+1, step.name)
 		}
-		t.Logf("switch %d: tone back %v after the switch", round+1, back.Round(10*time.Millisecond)+300*time.Millisecond)
+		t.Logf("step %d (%s): tone back %v after it", i+1, step.name, back.Round(10*time.Millisecond)+300*time.Millisecond)
 	}
-	a.Stop()
-	time.Sleep(500 * time.Millisecond)
 	h1, th1 := processCounts()
-	t.Logf("handles %d -> %d, threads %d -> %d", h0, h1, th0, th1)
+	t.Logf("from step 3 to the end: handles %d -> %d, threads %d -> %d", h0, h1, th0, th1)
 	if h1 > h0+20 {
-		t.Errorf("handles grew by %d over 4 reconnects", h1-h0)
+		t.Errorf("handles grew by %d over four changes", h1-h0)
 	}
 	if th1 > th0+4 {
-		t.Errorf("threads grew by %d over 4 reconnects", th1-th0)
+		t.Errorf("threads grew by %d over four changes", th1-th0)
 	}
 }
