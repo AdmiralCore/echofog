@@ -8,7 +8,11 @@ them to a result: a doubtful case is recorded, not argued away.
 """
 import argparse, glob, json, math, os, re, statistics, subprocess, sys, threading, time
 
+import slresume
+
 OUT = os.environ.get("SL_OUT", "/mnt/d/tmp/streamload/runs")
+PSI_MAX = 30.0   # host CPU pressure ("some avg10", %) over which a run is invalid; set by --psi-max
+BUSY_MAX = 90.0  # same for the fallback signal (host CPU busy %); set by --busy-max
 TRACES = os.environ.get("SL_TRACES", "/mnt/d/tmp/streamload/traces")
 IMAGE = "efv2-streamload:latest"
 
@@ -260,6 +264,8 @@ def run_cell(cell, rep, runid, minutes, log):
         th.start()
         stats = threading.Thread(target=stats_loop, args=(pre, names, d, start_ms / 1000 + dur + 30), daemon=True)
         stats.start()
+        psi = []
+        threading.Thread(target=pressure_loop, args=(psi, d, start_ms / 1000 + dur + 1), daemon=True).start()
         # wait for the summaries
         end = start_ms / 1000 + dur + 90
         while time.time() < end:
@@ -278,7 +284,29 @@ def run_cell(cell, rep, runid, minutes, log):
         for nm in started:
             sh(f"docker rm -f -v {pre}{nm} >/dev/null 2>&1", check=False)
         sh(f"docker network rm {net} >/dev/null 2>&1", check=False)
-    return judge_rep(cell, d, minutes, preset, fps, kbps, events)
+    res = judge_rep(cell, d, minutes, preset, fps, kbps, events)
+    res["minutes"] = minutes
+    ok, why, peak = slresume.pressure_verdict(psi, start_ms / 1000, start_ms / 1000 + dur, PSI_MAX, BUSY_MAX)
+    res["cpu_pressure_peak"] = peak
+    if not ok:
+        res = slresume.mark_invalid(res, why)
+    elif why:
+        res["pressure_note"] = why
+    return res
+
+
+def pressure_loop(samples, d, until):
+    """Host CPU pressure every 5 s into `samples` and pressure.csv (psi: some avg10; busy: host CPU % fallback)."""
+    sp = slresume.PressureSampler()
+    with open(f"{d}/pressure.csv", "w") as f:
+        f.write("t,kind,percent\n")
+        while time.time() < until:
+            s = sp.sample()
+            if s:
+                samples.append(s)
+                f.write(f"{int(s[0])},{s[1]},{s[2]:.1f}\n")
+                f.flush()
+            time.sleep(5)
 
 
 def stats_loop(pre, names, d, until):
@@ -512,9 +540,12 @@ ICON = {"green": "GREEN", "yellow": "YELLOW", "red": "RED"}
 def write_summary(runid, results):
     root = f"{OUT}/{runid}"
     json.dump(results, open(f"{root}/summary.json", "w"), indent=1)
-    by = {}
+    by, bad = {}, []
     for r in results:
-        by.setdefault(r["cell"], []).append(r)
+        if r["color"] == "invalid":
+            bad.append(r)
+        else:
+            by.setdefault(r["cell"], []).append(r)
     lines = [f"# STREAM-LOAD-1 run {runid}", "",
              "| cell | reps | fps min (src) | freezes | lat p95 ms | pkts missing after recovery | CPU max % | RSS max MB | colour |",
              "|---|---|---|---|---|---|---|---|---|"]
@@ -524,6 +555,9 @@ def write_summary(runid, results):
         lines.append(f"| {cid} | {len(rs)} | {fm:.0f} ({rs[0]['src_fps']}) | {sum(r['freezes'] for r in rs)} | "
                      f"{max(r['lat95'] for r in rs):.0f} | {sum(r['pkt_gaps'] for r in rs)} | "
                      f"{max(r['cpu_max'] for r in rs):.0f} | {max(r['rss_max_mb'] for r in rs):.0f} | {ICON[c]} |")
+    if bad:
+        lines += ["", "## Invalid (host CPU pressure; not green, not red, not counted; --resume runs them again)", ""]
+        lines += [f"- {r['cell']} rep{r['rep']}: {r['invalid_reason']} (would have been {r['judged_color']})" for r in bad]
     lines += ["", "## Reasons", ""]
     for cid, rs in by.items():
         for i, r in enumerate(rs):
@@ -535,13 +569,21 @@ def write_summary(runid, results):
 
 
 def main():
+    global PSI_MAX, BUSY_MAX
     ap = argparse.ArgumentParser()
     ap.add_argument("what", help="cell id, group (selfcheck, small) or all")
     ap.add_argument("--minutes", type=float, default=5)
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--run-id", default=time.strftime("%Y%m%d-%H%M%S"))
     ap.add_argument("--judge-only", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue the run --run-id: skip repeats already done and valid, run the rest (invalid ones too)")
+    ap.add_argument("--psi-max", type=float, default=PSI_MAX,
+                    help="host CPU pressure (/proc/pressure/cpu some avg10, %%) over which a run is invalid (default %(default)s)")
+    ap.add_argument("--busy-max", type=float, default=BUSY_MAX,
+                    help="same limit for the fallback signal, host CPU busy %% (default %(default)s)")
     a = ap.parse_args()
+    PSI_MAX, BUSY_MAX = a.psi_max, a.busy_max
     S = build_scenarios()
     if a.what == "all":
         ids = [k for k in S if k != "soak-4k60"]
@@ -552,15 +594,28 @@ def main():
     else:
         sys.exit(f"unknown scenario {a.what}; groups: {list(GROUPS)}; cells: {list(S)[:5]}...")
     runid = a.run_id
+    if a.resume and not any(x == "--run-id" or x.startswith("--run-id=") for x in sys.argv):
+        sys.exit("--resume needs --run-id of the run to continue")
     os.makedirs(f"{OUT}/{runid}", exist_ok=True)
-    results = []
+    done = slresume.load_results(f"{OUT}/{runid}") if a.resume else {}
+    results = list(done.values())
     for cid in ids:
         c = S[cid]
         reps = 1 if (c["minutes"] or 0) >= 30 else a.repeat
+        mins = c["minutes"] or a.minutes
+        todo = slresume.pending(done, cid, reps, mins, a.resume)
         for rep in range(1, reps + 1):
+            if rep not in todo:
+                print(f"{cid} rep{rep}: done, skipped", flush=True)
+                continue
+            results = [r for r in results if not (r["cell"] == cid and r["rep"] == rep)]
             print(f"[{time.strftime('%H:%M:%S')}] {cid} rep{rep}", flush=True)
             r = run_cell(c, rep, runid, a.minutes, print)
+            r.update(cell=cid, rep=rep)
+            slresume.save_result(f"{OUT}/{runid}", cid, rep, r)
             print(f"  -> {r['color']} fps_min={r['fps_min']} freezes={r['freezes']} lat95={r['lat95']:.0f} {r['selfcheck'] or ''}", flush=True)
+            if r["color"] == "invalid":
+                print(f"     INVALID (not counted, --resume repeats it): {r['invalid_reason']}", flush=True)
             for f in r["findings"][:6]:
                 print(f"     [{f['color']}] {f['node']}: {f['why']}", flush=True)
             results.append(r)

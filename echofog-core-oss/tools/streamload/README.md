@@ -10,8 +10,8 @@ the lab (`testbed/`) is neither used nor changed (only its local Docker image is
 - WSL Ubuntu as root with a working Docker (Docker Desktop on Windows is not used), `tc` (iproute2) in the base image.
 - The local image `echofog-testbed:latest` (Alpine with `tc`); nothing is pulled from the network.
 - Go in WSL (`/opt/gosdk/go/bin`), Python 3, and `ffmpeg` only to make new traces.
-- The heavy locks `heavy-1`, `heavy-2` and `testbed` of the task board, held by a task whose name starts with
-  `STREAM-LOAD` (`SL_TASK` changes that; `SL_NOLOCKCHECK=1` skips the check).
+- The heavy lock `heavy.lock` of the task board (process v4), taken with the word `стенд` in its line:
+  `tools/lock.sh take heavy "<who> <task> стенд"` (`SL_NOLOCKCHECK=1` skips the check).
 - Run alone: one run per machine; the load of the host is written to `host.csv` so a slow stand can be told apart.
 
 ## One command
@@ -29,7 +29,36 @@ the scenario list (`build_scenarios`), so a cell id is the name in that list. Va
 `/mnt/d/tmp/streamload/runs`), `SL_TRACES` (default `/mnt/d/tmp/streamload/traces`), `SL_BIN`, `SL_LOCKS`, `SL_NOBUILD=1`.
 `SL_MTU` is the size of the bot's RTP packet; the default is the application's own.
 
-## Output and metrics
+## Long runs: results are kept, resume, invalid runs
+
+Every repeat is written to `$SL_OUT/<run>/results/<cell>.rep<N>.json` right after it ends (temp file, fsync, rename:
+a power cut leaves the old file or the new one, never half). The file is the judged result plus the key `<cell>/rep<N>`.
+`summary.md` / `summary.json` are rebuilt after every repeat.
+
+```bash
+tools/streamload/run.sh all --minutes 3 --repeat 3 --run-id nightA           # name the run
+# power cut, reboot, a noisy neighbour ...
+tools/streamload/run.sh all --minutes 3 --repeat 3 --run-id nightA --resume  # same arguments + --resume
+```
+
+`--resume` needs `--run-id`. It skips every repeat that is done, valid and of the same `--minutes`, and runs the rest
+(cut off, never started, or invalid). Use the same cell list and `--repeat`.
+
+**Invalid runs.** During the measured window the stand samples the host CPU every 5 s into `pressure.csv` of the repeat:
+`/proc/pressure/cpu`, line `some avg10` (percent of time some task waited for a CPU; present in the WSL2 kernel, checked on
+6.18). If the file is missing, the fallback is the host CPU busy % from `/proc/stat`. Two samples in a row over the limit
+make the repeat **invalid**: colour `invalid`, neither green nor red, not counted as a repeat, listed under "Invalid" in
+`summary.md` with the colour it would have had, and run again by `--resume`. One spike does not count. Samples outside
+the window (start-up, tear-down) are ignored. A run with no pressure data at all stays valid and says `no pressure data`.
+
+| Flag | Default | Why |
+|---|---|---|
+| `--psi-max` | 30 | `some avg10` is a 10 s average. The stand's own 4 to 10 containers on 12 cores raise it a little (a calm run is expected under 10), a neighbour that takes the cores (go test, build, race) pushes it well past 50. 30 leaves room for the stand and cuts real noise; tune it from `cpu_pressure_peak` in `results/*.json` and `pressure.csv` of good and bad runs (not measured yet: no real run was made for this task) |
+| `--busy-max` | 90 | fallback only: host busy % includes the stand's own load, so the limit is high |
+
+Unit tests of this logic (no Docker, no stand): `cd tools/streamload && python3 -m unittest test_slresume`.
+
+
 
 `$SL_OUT/<run>/summary.md` and `summary.json`; per cell `<cell>/rep<k>/out/` holds, for each node, `<node>.log` (JSON),
 `<node>.metrics.jsonl` (once a second), `<node>.summary.json`, `<node>.snap-*` (profiles and the last 30 s of logs on an
@@ -59,6 +88,7 @@ checks goroutine and memory growth over a run and that no more units are deliver
 | `cmd/efv2/streamload_media.go` | trace file, synthetic access units of the real encoder's frame sizes, RTP packetizer with the layer mark, the capture's pacer |
 | `cmd/efv2/streamload_viewer.go` | frames, fps, intervals, freezes, latency, gaps per stream |
 | `cmd/efv2/streamload_obs.go` | JSON log, pprof, metrics, snapshots on an anomaly |
+| `slresume.py`, `test_slresume.py` | per-repeat results, `--resume`, host CPU pressure verdict; its unit tests |
 | `slrun.py` | scenarios, Docker + tc netem orchestration, the judge (thresholds fixed in code) |
 | `Dockerfile`, `run.sh` | the node image and the entry point |
 

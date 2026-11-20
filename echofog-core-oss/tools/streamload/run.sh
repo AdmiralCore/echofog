@@ -1,8 +1,8 @@
 #!/bin/bash
 # STREAM-LOAD-1 stand. One command:  tools/streamload/run.sh <scenario|all|small|selfcheck> [--minutes N] [--repeat R]
 # Runs in WSL Ubuntu as root (Docker Desktop on Windows is broken here). Heavy: the caller must hold
-# locks/heavy-1.lock, locks/heavy-2.lock and locks/testbed.lock (research_notes/2026-11-v2-tasks); the lock files must name
-# the task: SL_TASK (default "STREAM-LOAD", which matches STREAM-LOAD-1, STREAM-LOAD-2 ...).
+# locks/heavy.lock (research_notes/2026-11-v2-tasks, tools/lock.sh) with the word "стенд" in its line.
+# Extra flags go to slrun.py: --resume --run-id <id> (continue after a cut), --psi-max, --busy-max (see README).
 # Output: $SL_OUT (default /mnt/d/tmp/streamload/runs)/<run>/ with summary.json and summary.md.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,12 +13,11 @@ export SL_BIN="${SL_BIN:-/mnt/d/tmp/streamload/bin}"
 export PATH=/opt/gosdk/go/bin:$PATH
 LOCKS="${SL_LOCKS:-/mnt/c/projects/echofog-dev/research_notes/2026-11-v2-tasks/locks}"
 if [ "${SL_NOLOCKCHECK:-0}" != 1 ]; then
-  for l in heavy-1 heavy-2 testbed; do
-    if ! grep -q "${SL_TASK:-STREAM-LOAD}" "$LOCKS/$l.lock" 2>/dev/null; then
-      echo "run.sh: $LOCKS/$l.lock is not held by ${SL_TASK:-STREAM-LOAD}* (take heavy-1, heavy-2 and testbed first)" >&2
-      exit 2
-    fi
-  done
+  # process v4: one lock; its line must carry the word "стенд" (the others then keep quiet), see AGENTS.md section 0
+  if ! grep -q "стенд" "$LOCKS/heavy.lock" 2>/dev/null; then
+    echo "run.sh: $LOCKS/heavy.lock is not held with the word 'стенд' (tools/lock.sh take heavy \"<who> <task> стенд\")" >&2
+    exit 2
+  fi
 fi
 mkdir -p "$SL_BIN" "$SL_OUT"
 if [ "${SL_NOBUILD:-0}" != 1 ]; then
