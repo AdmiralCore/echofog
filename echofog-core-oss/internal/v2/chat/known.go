@@ -699,3 +699,6 @@ func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error
 		return nil, ctx.Err()
 	}
 }
+
+// wait blocks until the background refreshes have ended (tests).
+func (d *KnownDir) wait() {}

@@ -92,6 +92,7 @@ type kenv struct {
 	kvs     map[[32]byte]*memKV
 	dirs    map[[32]byte]*KnownDir
 	maxAcc  int
+	block   chan struct{} // when set, the DHT does not answer until it is closed or the context ends
 	protect func([32]byte) bool
 }
 
@@ -112,6 +113,16 @@ func (d kdht) Resolve(ctx context.Context, node [32]byte) (*dht.Resolved, error)
 	d.e.mu.Unlock()
 	if down {
 		return nil, errors.New("dht down")
+	}
+	d.e.mu.Lock()
+	blk := d.e.block
+	d.e.mu.Unlock()
+	if blk != nil {
+		select {
+		case <-blk:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return (*dirFake)(d.e.w).Resolve(ctx, node)
 }
@@ -406,6 +417,7 @@ func TestKnownDirRefreshCountsFromTheLocalCheck(t *testing.T) {
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatal(err)
 	}
+	d.wait()
 	n0, _ := e.calls()
 	for i := 0; i < 5; i++ {
 		if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
@@ -420,6 +432,7 @@ func TestKnownDirRefreshCountsFromTheLocalCheck(t *testing.T) {
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatalf("a failing refresh failed the lookup: %v", err) // R9
 	}
+	d.wait()
 	if n, _ := e.calls(); n != n0+1 {
 		t.Fatalf("%d DHT lookups after six hours, want 1", n-n0)
 	}
@@ -433,6 +446,7 @@ func TestKnownDirStaleKeepsTheFallback(t *testing.T) {
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatal(err)
 	}
+	d.wait()
 	e.dhtDown = true
 	n0, _ := e.calls()
 	d.Report(b.self.Node, b.self.Device, ReasonRefused)
@@ -441,6 +455,7 @@ func TestKnownDirStaleKeepsTheFallback(t *testing.T) {
 		if err != nil || len(res.Prekeys) == 0 {
 			t.Fatalf("the known data was erased by a refusal: %v", err)
 		}
+		d.wait()
 	}
 	if n, _ := e.calls(); n != n0+1 {
 		t.Fatalf("%d DHT tries in a minute, want 1", n-n0)
@@ -450,6 +465,7 @@ func TestKnownDirStaleKeepsTheFallback(t *testing.T) {
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatal(err)
 	}
+	d.wait()
 	n1, _ := e.calls()
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatal(err)
@@ -459,8 +475,8 @@ func TestKnownDirStaleKeepsTheFallback(t *testing.T) {
 	}
 }
 
-// A key mismatch drops what was kept for the device.
-func TestKnownDirKeyMismatchDropsThePrekeys(t *testing.T) {
+// A key mismatch drops what was kept for the device, and no bundle of that device is trusted until the DHT answers (K4).
+func TestKnownDirKeyMismatchBlocksBundlesUntilTheDHTAnswers(t *testing.T) {
 	e := newKenv(t)
 	a, b := e.pair()
 	e.dhtDown = true
@@ -468,14 +484,103 @@ func TestKnownDirKeyMismatchDropsThePrekeys(t *testing.T) {
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // by BUNDLE_GET
 		t.Fatal(err)
 	}
+	d.wait()
 	_, n0 := e.calls()
 	d.Report(b.self.Node, b.self.Device, ReasonKeyMismatch)
 	e.w.clock.Add(6 * time.Minute)
+	if res, err := d.Resolve(context.Background(), b.self.Node); err == nil {
+		t.Fatalf("a bundle was taken after a key mismatch: %v", res.Prekeys[0].DeviceID)
+	}
+	d.wait()
+	if _, n := e.calls(); n != n0 {
+		t.Fatalf("%d BUNDLE_GET to a device whose key did not match", n-n0)
+	}
+	e.dhtDown = false
+	e.w.clock.Add(2 * time.Minute)
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
+		t.Fatalf("the DHT answer did not lift the block: %v", err)
+	}
+}
+
+// K1: lookups from several goroutines (chat, files/2) while the service reports.
+func TestKnownDirConcurrent(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := 0; n < 150; n++ {
+				ctx := context.Background()
+				if i%4 != 0 {
+					ctx = WithFreshStart(ctx)
+				}
+				_, _ = d.Resolve(ctx, b.self.Node)
+				e.w.clock.Add(6 * time.Minute)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for n := 0; n < 600; n++ {
+			d.Report(b.self.Node, b.self.Device, ReasonStarted)
+			d.Report(b.self.Node, b.self.Device, ReasonRefused)
+		}
+	}()
+	wg.Wait()
+	d.wait()
+}
+
+// K2: a DHT that does not answer must not delay a send to a contact whose data is known.
+func TestKnownDirSilentDHTDoesNotDelayTheSend(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.block = make(chan struct{})
+	t.Cleanup(func() { close(e.block) })
+	d := e.dirFor(a.self.Node)
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := d.Resolve(ctx, b.self.Node)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took > 300*time.Millisecond {
+			t.Fatalf("send %d waited %v for a silent DHT", i, took)
+		}
+		e.w.clock.Add(61 * time.Second)
+	}
+}
+
+// K3: a device list past its own term is not used, however fresh the prekeys.
+func TestKnownDirDoesNotUseAnExpiredDeviceList(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	now := e.w.clock.Now()
+	raw, err := b.tw.Account.SealDeviceList(5, uint64(now.Add(time.Hour).Unix()),
+		[]identity.DeviceEntry{{Key: b.tw.Device.Public(), Added: now, Primary: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.books[a.self.Node].AddDeviceList(dl); err != nil {
+		t.Fatal(err)
+	}
+	e.dhtDown = true
+	d := e.dirFor(a.self.Node)
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 		t.Fatal(err)
 	}
-	if _, n := e.calls(); n != n0+1 {
-		t.Fatalf("the kept prekeys survived a key mismatch (%d bundles)", n-n0)
+	e.w.clock.Add(2 * time.Hour)
+	if res, err := d.Resolve(context.Background(), b.self.Node); err == nil {
+		t.Fatalf("an expired device list was used: seq %d", res.Devices.Env.Seq)
 	}
 }
 
