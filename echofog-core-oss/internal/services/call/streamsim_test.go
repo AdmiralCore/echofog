@@ -52,6 +52,25 @@ const (
 
 var simBase = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 
+// The wire (simScenario.Wire, STREAM-SIM-1b). A unit is one RTP packet of the stand's bot, of its
+// mtu: the unit budget of a stream ID like the bot's under the 1232-byte datagram floor
+// (callnet.MaxDatagram), at most 1200. It carries video after the RTP header, the layer mark and
+// FU-A; sealing adds the media header, nonce, tag and the sender's signature; the carrier adds its
+// share per datagram. That share is an estimate from the constants, not a measurement (the stand
+// does not log wire bytes): the mux seal 24 and frame ~3, QUIC's short header, datagram frame and
+// tag ~30, noise3 22, UDP/IPv4 28, Ethernet 14 (tbf counts the frame).
+const (
+	simStreamID = "screen_s1"
+	simFloor    = 1232
+	simCarrierB = 121
+)
+
+var (
+	simWireRTP   = min(media.VideoUnitBudgetFor(len(simStreamID), simFloor), 1200)
+	simWireVideo = simWireRTP - 12 - videolayer.ExtensionLen - 2
+	simWireUnit  = simWireRTP + media.UnitSigLen + media.SealOverhead(len(simStreamID)) + simCarrierB
+)
+
 // simGE is netem's gemodel: P good->bad, R bad->good, the loss in the bad and in the good state.
 type simGE struct{ P, R, LossBad, LossGood float64 }
 
@@ -91,6 +110,15 @@ type simScenario struct {
 	LimitedFromS float64 // when the limit starts, for the over-capacity share
 	ReportLagMs  float64 // extra delay of every report on its way up
 	Flat         bool    // no temporal layers
+	// STREAM-SIM-1b
+	Trace        *simTrace       // the frames of a stand trace, looped and scaled to the rate as the bot does; nil: KeyRatio
+	T0Ratio      float64         // a base frame is this many mean frames, the upper ones smaller (the mean kept); 0: as the source
+	Wire         bool            // the egress carries the wire's bytes: headers, seal, signature, carrier (simWireUnit)
+	Ingress      map[int]simLink // a viewer's own downlink after its parent's egress
+	Hostile      []int           // viewers whose own reports lie from HostileFromS on
+	HostileFromS float64
+	HostileFb    media.Feedback
+	HostileEvery int // one lie in this many reports, the truth between; 0: every one
 }
 
 // simResult is what the stand's judge reads, and a little more.
@@ -108,6 +136,14 @@ type simResult struct {
 	KeyReqs      int
 	LayerCuts    int
 	Rates        []float64 // the rate at every rate tick
+	// STREAM-SIM-1b
+	RateT       []float64 // the time of each of Rates, s
+	Freezes1s   int       // gaps over 1 s after warm-up, all viewers
+	FpsOthers   float64   // FpsMedian of the viewers with no Ingress of their own
+	OverCapWire float64   // share of the seconds under a limit on the broadcaster's egress in which its offered wire bytes were above it
+	// per second, on the broadcaster's egress: kbit/s offered and sent, its limit (0: none), the
+	// longest queue a packet met (ms); and what the encoder made (kbit/s)
+	WireOffer, WireSent, CapKbps, QueueMs, EncKbps []float64
 }
 
 // ---------------------------------------------------------------- the egress
@@ -118,6 +154,7 @@ type simEgress struct {
 	tokens float64 // policer
 	tokAt  int64
 	bad    bool
+	lastQ  int64 // µs the last packet sent waited in the shaper
 }
 
 // lose draws netem's loss.
@@ -172,6 +209,7 @@ func (e *simEgress) send(rng *rand.Rand, now int64, size int, shaped bool) (int6
 			depart = max(now, int64(math.Ceil(free)))
 		}
 	}
+	e.lastQ = depart - now
 	return depart + int64(e.cfg.DelayMs*1000), true
 }
 
@@ -183,6 +221,7 @@ type simUnit struct {
 	tid    uint8
 	last   bool
 	size   int
+	wire   int    // bytes on the wire (size without Wire)
 	ts     uint32 // sealing time, ms on the broadcaster's clock
 	sealed int64
 	group  int
@@ -224,6 +263,8 @@ type simNode struct {
 	parent  int
 	kids    []int
 	eg      simEgress
+	in      *simEgress // its own downlink, if any
+	fbN     int        // its own reports so far
 	phase   int64
 	have    []bool
 	gotIn   map[int]int
@@ -244,6 +285,7 @@ type simNode struct {
 	lastDone  int64
 	perSec    map[int64]int
 	freezes   int
+	freezes1s int
 	freezeMax int64
 }
 
@@ -374,6 +416,9 @@ func runSim(rig *simRig, sc simScenario) simResult {
 		if i == 0 && sc.Streamer != nil {
 			nd.eg.cfg = *sc.Streamer
 		}
+		if l, ok := sc.Ingress[i]; ok && i > 0 {
+			nd.in = &simEgress{cfg: l}
+		}
 		s.nodes = append(s.nodes, nd)
 		var id types.PeerID
 		id[0], id[1] = 0x5a, byte(i)
@@ -408,6 +453,9 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	s.kbps = float64(sc.PresetKbps)
 
 	end := int64(sc.Seconds * 1e6)
+	secs := int(math.Ceil(sc.Seconds)) + 1
+	s.res.WireOffer, s.res.WireSent, s.res.CapKbps = make([]float64, secs), make([]float64, secs), make([]float64, secs)
+	s.res.QueueMs, s.res.EncKbps = make([]float64, secs), make([]float64, secs)
 	s.at(0, &simEv{kind: evFrame})
 	for i := range s.nodes {
 		s.at(s.nodes[i].phase, &simEv{kind: evTick, node: i})
@@ -467,14 +515,28 @@ func (s *simRun) encode(now int64) {
 	f := s.frame
 	s.frame++
 	s.at(now+int64(1e6)/int64(s.sc.Fps), &simEv{kind: evFrame})
-	gop := s.sc.KeyEveryS * float64(s.sc.Fps)
-	key := s.forceKey || f%int(gop) == 0
+	var key bool
+	var size float64
+	if tr := s.sc.Trace; tr != nil {
+		// the stand's bot (cmd/efv2 playTrace): the trace's frame, a requested keyframe the trace's
+		// average one, scaled by the rate over the trace's own
+		fr := tr.Frames[f%len(tr.Frames)]
+		key, size = fr.K, float64(fr.S)
+		if s.forceKey {
+			key, size = true, tr.avgKey
+		}
+		size *= s.kbps / tr.Kbps
+	} else {
+		gop := s.sc.KeyEveryS * float64(s.sc.Fps)
+		key = s.forceKey || f%int(gop) == 0
+		mean := s.kbps * 125 / float64(s.sc.Fps) // bytes of an average frame
+		size = mean * gop / (gop - 1 + s.sc.KeyRatio)
+		if key {
+			size *= s.sc.KeyRatio
+		}
+	}
 	s.forceKey = false
-	mean := s.kbps * 125 / float64(s.sc.Fps) // bytes of an average frame
-	pSize := mean * gop / (gop - 1 + s.sc.KeyRatio)
-	size := pSize
 	if key {
-		size = pSize * s.sc.KeyRatio
 		s.lastKeyAt = now
 	}
 	tid := uint8(0)
@@ -486,13 +548,29 @@ func (s *simRun) encode(now int64) {
 		default:
 			tid = 2
 		}
+		// big base frames: one in four is T0, so the others give up (T0Ratio-1)/3 each
+		if r := s.sc.T0Ratio; r > 0 {
+			if tid == 0 {
+				size *= r
+			} else {
+				size *= (4 - r) / 3
+			}
+		}
 	}
-	units := max(1, int(math.Ceil(size/simUnitBytes)))
+	if sec := int(now / 1_000_000); sec < len(s.res.EncKbps) {
+		s.res.EncKbps[sec] += size * 8 / 1000
+	}
+	video, hdr, wire := float64(simUnitBytes), 0, 0
+	if s.sc.Wire {
+		video, hdr, wire = float64(simWireVideo), simWireRTP-simWireVideo, simWireUnit-simWireRTP
+	}
+	units := max(1, int(math.Ceil(size/video)))
 	per := int(size) / units
 	pace := simPace * s.kbps * 125 / 1e6 // bytes per µs
 	s.pacerFree = max(s.pacerFree, now)
 	for i := 0; i < units; i++ {
-		u := &simUnit{seq: uint32(len(s.units)), frame: f, tid: tid, last: i == units-1, size: max(per, 200)}
+		sz := max(per, 200) + hdr
+		u := &simUnit{seq: uint32(len(s.units)), frame: f, tid: tid, last: i == units-1, size: sz, wire: sz + wire}
 		for sp := range 3 {
 			if sp == 2 || int(tid) <= sp {
 				s.pos[sp]++
@@ -504,12 +582,18 @@ func (s *simRun) encode(now int64) {
 		u.group = s.groupOf(u, key, s.pacerFree)
 		s.at(s.pacerFree, &simEv{kind: evSeal, seq: u.seq})
 	}
-	// groups left open too long go out as they are
+	// groups left open too long go out as they are, in the order they opened (a map's order would
+	// change the order of the losses drawn: one seed, two runs)
+	var stale [][2]int
 	for k, g := range s.open {
-		if gr := s.grps[g]; now-gr.opened > int64(100_000) {
-			delete(s.open, k)
-			s.at(max(now, s.pacerFree), &simEv{kind: evParity, node: 0, n: g})
+		if now-s.grps[g].opened > int64(100_000) {
+			stale = append(stale, k)
 		}
+	}
+	slices.SortFunc(stale, func(a, b [2]int) int { return s.open[a] - s.open[b] })
+	for _, k := range stale {
+		s.at(max(now, s.pacerFree), &simEv{kind: evParity, node: 0, n: s.open[k]})
+		delete(s.open, k)
 	}
 }
 
@@ -561,9 +645,31 @@ func (s *simRun) forward(now int64, from int, u *simUnit) {
 }
 
 func (s *simRun) sendUnit(now int64, from, to int, u *simUnit) {
-	if at, ok := s.nodes[from].eg.send(s.rng, now, u.size, true); ok {
+	if at, ok := s.carry(now, from, to, u.wire); ok {
 		s.at(at, &simEv{kind: evMedia, node: to, seq: u.seq})
 	}
+}
+
+// carry takes a packet of media from a node to its child: its egress, then the child's own
+// downlink if it has one. The broadcaster's egress is counted per second.
+func (s *simRun) carry(now int64, from, to, wire int) (int64, bool) {
+	eg := &s.nodes[from].eg
+	at, ok := eg.send(s.rng, now, wire, true)
+	if from == 0 {
+		if sec := int(now / 1_000_000); sec < len(s.res.WireOffer) {
+			kb := float64(wire) * 8 / 1000
+			s.res.WireOffer[sec] += kb
+			s.res.CapKbps[sec] = eg.cfg.RateKbps
+			if ok {
+				s.res.WireSent[sec] += kb
+				s.res.QueueMs[sec] = max(s.res.QueueMs[sec], float64(eg.lastQ)/1000)
+			}
+		}
+	}
+	if in := s.nodes[to].in; ok && in != nil {
+		at, ok = in.send(s.rng, at, wire, true)
+	}
+	return at, ok
 }
 
 // spaceFor is the layer space a child gets from its parent now.
@@ -642,6 +748,9 @@ func (s *simRun) frameIn(now int64, nd *simNode, u *simUnit) {
 		if gap := now - nd.lastDone; gap > simFreezeUs {
 			nd.freezes++
 			nd.freezeMax = max(nd.freezeMax, gap)
+			if gap > 1_000_000 {
+				nd.freezes1s++
+			}
 		}
 	}
 	nd.lastDone = now
@@ -663,7 +772,11 @@ func (s *simRun) parityIn(now int64, at int, g int) {
 		if gr.class > nd.out[k].cap {
 			continue
 		}
-		if t, ok := nd.eg.send(s.rng, now, simUnitBytes+30, true); ok {
+		size := simUnitBytes + 30
+		if s.sc.Wire {
+			size = simWireUnit // a parity is as long as the group's longest unit, plus its own header
+		}
+		if t, ok := s.carry(now, at, k, size); ok {
 			s.at(t, &simEv{kind: evParity, node: k, n: g})
 		}
 	}
@@ -736,6 +849,9 @@ func (s *simRun) tick(now int64, at int) {
 		if nd.meter.started {
 			fb := nd.meter.window(min(since, 2*media.FeedbackInterval))
 			nd.own = fb.Level
+			if s.lies(at, now) {
+				fb = s.sc.HostileFb // what it tells, not what it has: its own layers still follow the truth
+			}
 			reps := []simRepOf{{at, fb}}
 			for _, v := range s.subtree(at) {
 				if r, ok := nd.reps[v]; ok && now-r.at <= int64(feedbackTTL/time.Microsecond) && len(reps) < simMaxReport {
@@ -774,6 +890,7 @@ func (s *simRun) tick(now int64, at int) {
 			s.kbps = r
 		}
 		s.res.Rates = append(s.res.Rates, s.kbps)
+		s.res.RateT = append(s.res.RateT, float64(now)/1e6)
 		if float64(now)/1e6 >= s.sc.LimitedFromS {
 			over, limited := false, false
 			for _, nd := range s.nodes {
@@ -793,6 +910,16 @@ func (s *simRun) tick(now int64, at int) {
 			s.res.RecoverRateS = float64(now)/1e6 - s.sc.ReleaseAtS
 		}
 	}
+}
+
+// lies says whether a viewer's own report now is a lie (simScenario.Hostile).
+func (s *simRun) lies(at int, now int64) bool {
+	if !slices.Contains(s.sc.Hostile, at) || float64(now)/1e6 < s.sc.HostileFromS {
+		return false
+	}
+	nd := s.nodes[at]
+	nd.fbN++
+	return nd.fbN%max(s.sc.HostileEvery, 1) == 0
 }
 
 // subtree lists the nodes below one, in order.
@@ -831,9 +958,11 @@ func (s *simRun) reportIn(now int64, at, child int, reps []simRepOf) {
 func (s *simRun) finish(end int64) {
 	fps := float64(s.sc.Fps)
 	s.res.FpsMedian, s.res.FpsMin = math.Inf(1), math.MaxInt
+	s.res.FpsOthers = math.Inf(1)
 	recover := -1.0
 	for _, nd := range s.nodes[1:] {
 		s.res.Freezes += nd.freezes
+		s.res.Freezes1s += nd.freezes1s
 		s.res.FreezeMaxMs = max(s.res.FreezeMaxMs, int(nd.freezeMax/1000))
 		if nd.firstDone == 0 {
 			s.res.FpsMedian, s.res.FpsMin = 0, 0
@@ -848,6 +977,9 @@ func (s *simRun) finish(end int64) {
 		if len(secs) > 0 {
 			slices.Sort(secs)
 			s.res.FpsMedian = min(s.res.FpsMedian, secs[len(secs)/2])
+			if nd.in == nil {
+				s.res.FpsOthers = min(s.res.FpsOthers, secs[len(secs)/2])
+			}
 		}
 		if s.sc.ReleaseAtS > 0 && recover != -2 {
 			rel := int64(s.sc.ReleaseAtS)
@@ -870,6 +1002,22 @@ func (s *simRun) finish(end int64) {
 	}
 	if math.IsInf(s.res.FpsMedian, 1) {
 		s.res.FpsMedian = 0
+	}
+	if math.IsInf(s.res.FpsOthers, 1) {
+		s.res.FpsOthers = 0
+	}
+	// the saw by the wire: seconds under a limit whose offered bytes were above it
+	var over, lim int
+	for sec := int(s.sc.LimitedFromS); sec < len(s.res.WireOffer)-1; sec++ {
+		if c := s.res.CapKbps[sec]; c > 0 && (s.sc.ReleaseAtS == 0 || float64(sec+1) <= s.sc.ReleaseAtS) {
+			lim++
+			if s.res.WireOffer[sec] > c {
+				over++
+			}
+		}
+	}
+	if lim > 0 {
+		s.res.OverCapWire = float64(over) / float64(lim)
 	}
 	if s.res.FpsMin == math.MaxInt {
 		s.res.FpsMin = 0
