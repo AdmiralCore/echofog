@@ -62,7 +62,7 @@ const (
 // congestionOf grades a window by the loss of the last two (one window of a quarter second is
 // a few hundred units, too few to tell 10% from 15%) and a burst in the last one alone. Delay
 // must last two windows, as one large frame (a keyframe) fills the path for a moment on its own.
-func congestionOf(loss, burst float64, lossKnown bool, q, prevQ int) Congestion {
+func congestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Congestion {
 	both := func(ms int) bool { return q >= ms && prevQ >= ms }
 	switch {
 	case lossKnown && (loss >= 0.25 || burst >= 0.30), both(500):
@@ -153,7 +153,7 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 		}
 		fb.DelayMs = int(max(0, r.delaySum/int64(r.delayN)-base))
 	}
-	fb.Level = congestionOf(fb.Loss, burst, lossKnown, fb.DelayMs, r.prevQ)
+	fb.Level = congestionOf(fb.Loss, burst, units, lossKnown, fb.DelayMs, r.prevQ)
 	r.prevQ = fb.DelayMs
 	if r.units >= feedbackMinUnits/2 {
 		r.prevUnits, r.prevLost = r.units, r.lost
@@ -234,6 +234,6 @@ func (d *MediaDispatcher) StreamFeedback(interval time.Duration) map[string]Feed
 // CongestionOf grades a window by loss and queue delay as a viewer's report does (loss and burst
 // are shares, q and prevQ the delay above the path's lowest, in ms, this window and the last).
 // Exported for the call layer's tests of the rate control.
-func CongestionOf(loss, burst float64, lossKnown bool, q, prevQ int) Congestion {
-	return congestionOf(loss, burst, lossKnown, q, prevQ)
+func CongestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Congestion {
+	return congestionOf(loss, burst, units, lossKnown, q, prevQ)
 }
