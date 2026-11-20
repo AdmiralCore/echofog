@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/door"
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
@@ -144,6 +145,29 @@ func (m *CallManager) knownInCallLocked(room *ActiveRoomState, id types.PeerID) 
 		}
 	}
 	return false
+}
+
+// maxEpochLead bounds how far ahead of ours a room_sync from another coordinator may put the epoch.
+// Every rebuild of the voice tree (a join, a leave, a timeout, a takeover) adds one; a half cut off
+// from the call does not run up a thousand of them before the halves meet again.
+const maxEpochLead = 1024
+
+// mayLeadLocked says whether id may hand this node the call's state as its coordinator: a peer the
+// call knows (knownInCallLocked) and, in a call with a door whose group log this node holds, a member
+// of the group that may speak in the room by that log.
+func (m *CallManager) mayLeadLocked(room *ActiveRoomState, id types.PeerID) bool {
+	if !m.knownInCallLocked(room, id) {
+		return false
+	}
+	if !isDoorCall(room) || m.doors.env == nil {
+		return true
+	}
+	cfg, ok := m.doors.env.Door(room.CallID)
+	if !ok || cfg.CallID != room.CallID || cfg.Log == nil || !cfg.Log.HasLog() {
+		return true // no log here to judge by: the call's own record above is what this node has
+	}
+	node, ok := m.doors.env.NodeOf(id)
+	return ok && cfg.Log.Member(door.Node(node))
 }
 
 func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.CallSignalEnvelope, from types.PeerID) bool {
@@ -495,6 +519,20 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 		var rs signaling.RoomSyncPayload
 		if decodePayload(env.Payload, &rs) != nil || rs.Voice == nil || rs.Voice.Coordinator != sender {
 			m.rejectLocked(room, env, "malformed or not from its coordinator", true)
+			return
+		}
+		// A room_sync names its sender the coordinator. A signature proves who sent it, not that the
+		// sender belongs to the call: whoever learnt the call's ID (an invite holder that never joined,
+		// a member that left) must not take the lead with a higher epoch (SEC-CALL-2). The membership
+		// check comes before the epochs, so the lone half below still takes its own coordinator back.
+		if !m.mayLeadLocked(room, sender) {
+			m.rejectLocked(room, env, "room sync from outside the call", true)
+			return
+		}
+		if sender != room.Coordinator && room.joined && rs.Voice.Epoch > room.Epoch && rs.Voice.Epoch-room.Epoch > maxEpochLead {
+			// one signal must not put the epoch out of everyone's reach: the lead would be the
+			// sender's for good, whatever the others do afterwards
+			m.rejectLocked(room, env, "epoch too far ahead", true)
 			return
 		}
 		if !m.authorityLocked(room, sender, rs.Voice.Epoch) {
