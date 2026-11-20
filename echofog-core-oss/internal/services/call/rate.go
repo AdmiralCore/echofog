@@ -72,6 +72,7 @@ type sendRateState struct {
 	ceiling     float64 // the rate the last trouble began at; 0: none known
 	heavyRun    int     // rate ticks in a row in which a viewer reported a heavy path
 	carried     float64 // the encoder rate a full path carried lately; 0: none known
+	carriedBy   types.PeerID
 }
 
 // congestion is how backed up the path is in one tick: the viewers' grades and the queue's are
@@ -145,6 +146,11 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 			share = min(share, room.Dispatcher.VideoShare(id))
 		}
 		carried = share * float64(viewer.peak)
+		r.carriedBy = viewer.viewer
+	} else if r.carried > 0 && m.apartLocked(room, r.carriedBy) {
+		// the viewer that told it was set before the others had a record, and its trouble turned
+		// out its own: the figure was its path's, not the stream's
+		r.carried = 0
 	}
 	r.kbps = r.step(float64(capKbps), floor, level, carried)
 	if queue >= pathMild {

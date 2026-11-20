@@ -62,6 +62,7 @@ type viewerPath struct {
 	lastSeen  time.Time
 	lastHeavy time.Time
 	weak      bool
+	apart     bool // at its last report its trouble was its own (weak, or worse than one better all along)
 }
 
 // add notes a rate tick's report of the viewer's path (its grade, what arrived, whether it queued)
@@ -269,10 +270,12 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 		}
 		for _, r := range fresh {
 			p := paths[r.viewer]
+			own := p != nil && (p.weak || apart(r))
 			if p != nil {
 				r.peak = p.peak(rateCarriedOf)
+				p.apart = own
 			}
-			if p != nil && (p.weak || apart(r)) {
+			if own {
 				if r.worse(weak) {
 					weak = r
 				}
@@ -376,4 +379,15 @@ func (m *CallManager) feedbackTickLocked(room *ActiveRoomState, now time.Time) {
 		// a datagram on the audio lane: a late report is worth nothing, the next one comes soon
 		ob.Send(up, media.ClassAudio, transport.SignalLossy, m.sealSignalLocked(room, up, b))
 	}
+}
+
+// apartLocked reports whether a viewer's trouble was its own at its last report on any of our
+// streams (viewersLocked).
+func (m *CallManager) apartLocked(room *ActiveRoomState, viewer types.PeerID) bool {
+	for _, paths := range room.paths {
+		if p := paths[viewer]; p != nil && p.apart {
+			return true
+		}
+	}
+	return false
 }
