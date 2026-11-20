@@ -54,7 +54,7 @@ func newFileTickets() *fileTickets {
 }
 
 // issue keeps path under a fresh random number (128 bits, hex) for fileTicketTTL.
-func (t *fileTickets) issue(path string) string {
+func (t *fileTickets) issue(target, path string) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		panic(err) // crypto/rand does not fail on supported systems
@@ -73,7 +73,7 @@ func (t *fileTickets) issue(path string) string {
 }
 
 // take spends a ticket: it answers once, and never after its time.
-func (t *fileTickets) take(token string) (string, error) {
+func (t *fileTickets) take(target, token string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	v, ok := t.m[token]
@@ -89,7 +89,7 @@ func (t *fileTickets) take(token string) (string, error) {
 
 // SendPickedFile offers a chosen file (by its ticket) to the contact with this public key.
 func (a *App) SendPickedFile(pubKey, token string) (dto.FileTransferDTO, error) {
-	path, err := a.files.take(token)
+	path, err := a.files.take(dropTarget("dm", pubKey), token)
 	if err != nil {
 		return dto.FileTransferDTO{}, err
 	}
@@ -102,7 +102,7 @@ func (a *App) SendPickedFile(pubKey, token string) (dto.FileTransferDTO, error) 
 
 // SendPickedGroupFile posts a chosen file (by its ticket) in the group, like PickAndSendGroupFile.
 func (a *App) SendPickedGroupFile(groupID, channel, thread, token string) (api.GroupMessageDTO, error) {
-	path, err := a.files.take(token)
+	path, err := a.files.take(dropTarget("group", groupID), token)
 	if err != nil {
 		return api.GroupMessageDTO{}, err
 	}
@@ -116,7 +116,7 @@ func (a *App) SendPickedGroupFile(groupID, channel, thread, token string) (api.G
 // OfferDroppedFiles turns files dropped on a chat into tickets after the user confirms, in a native dialog that names
 // each full path, that these files are to be sent. Folders, missing files and relative paths are left out; a drop of
 // more than maxDroppedFiles is refused. A no answers an error and no tickets.
-func (a *App) OfferDroppedFiles(paths []string) ([]PickedFile, error) {
+func (a *App) OfferDroppedFiles(kind, id string, paths []string) ([]PickedFile, error) {
 	if len(paths) > maxDroppedFiles {
 		return nil, fmt.Errorf("drop at most %d files at once", maxDroppedFiles)
 	}
@@ -149,7 +149,10 @@ func (a *App) OfferDroppedFiles(paths []string) ([]PickedFile, error) {
 	}
 	out := make([]PickedFile, 0, len(files))
 	for _, f := range files {
-		out = append(out, PickedFile{Token: a.files.issue(f.path), Name: filepath.Base(f.path), Size: f.size})
+		out = append(out, PickedFile{Token: a.files.issue(dropTarget(kind, id), f.path), Name: filepath.Base(f.path), Size: f.size})
 	}
 	return out, nil
 }
+
+// dropTarget names the chat a ticket is for (red stub).
+func dropTarget(kind, id string) string { return kind + ":" + id }

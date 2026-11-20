@@ -43,19 +43,19 @@ func TestNoBoundMethodTakesAPathToSend(t *testing.T) {
 func TestAFileTicketIsUsedOnce(t *testing.T) {
 	tk := newFileTickets()
 	path := filepath.Join(t.TempDir(), "a.txt")
-	n := tk.issue(path)
+	n := tk.issue("dm:pubA", path)
 	if len(n) < 32 {
 		t.Fatalf("ticket %q: want at least 128 random bits in hex", n)
 	}
-	got, err := tk.take(n)
+	got, err := tk.take("dm:pubA", n)
 	if err != nil || got != path {
 		t.Fatalf("take: %q, %v; want %q", got, err, path)
 	}
-	if _, err := tk.take(n); !errors.Is(err, errFileTicket) {
+	if _, err := tk.take("dm:pubA", n); !errors.Is(err, errFileTicket) {
 		t.Errorf("second take: %v, want errFileTicket", err)
 	}
 	for _, bad := range []string{"", "deadbeef", path} {
-		if _, err := tk.take(bad); !errors.Is(err, errFileTicket) {
+		if _, err := tk.take("dm:pubA", bad); !errors.Is(err, errFileTicket) {
 			t.Errorf("take(%q): %v, want errFileTicket", bad, err)
 		}
 	}
@@ -65,9 +65,9 @@ func TestAFileTicketExpires(t *testing.T) {
 	now := time.Now()
 	tk := newFileTickets()
 	tk.now = func() time.Time { return now }
-	n := tk.issue("x")
+	n := tk.issue("dm:pubA", "x")
 	now = now.Add(fileTicketTTL + time.Second)
-	if _, err := tk.take(n); !errors.Is(err, errFileTicket) {
+	if _, err := tk.take("dm:pubA", n); !errors.Is(err, errFileTicket) {
 		t.Errorf("an expired ticket: %v, want errFileTicket", err)
 	}
 }
@@ -81,11 +81,11 @@ func TestSendingByTicketRefusesAnUnknownOne(t *testing.T) {
 		t.Errorf("SendPickedGroupFile: %v, want errFileTicket", err)
 	}
 	// a ticket is spent even when the send fails (here: no node)
-	n := a.files.issue(filepath.Join(t.TempDir(), "a.txt"))
+	n := a.files.issue(dropTarget("dm", "pub"), filepath.Join(t.TempDir(), "a.txt"))
 	if _, err := a.SendPickedFile("pub", n); err == nil {
 		t.Fatal("no node: the send must fail")
 	}
-	if _, err := a.files.take(n); !errors.Is(err, errFileTicket) {
+	if _, err := a.files.take(dropTarget("dm", "pub"), n); !errors.Is(err, errFileTicket) {
 		t.Errorf("the ticket outlived its send: %v", err)
 	}
 }
@@ -106,23 +106,23 @@ func TestDroppedFilesNeedANativeYes(t *testing.T) {
 	a := withEventsCtx()
 
 	msgs := stubDialog(t, "No")
-	got, err := a.OfferDroppedFiles([]string{f})
+	got, err := a.OfferDroppedFiles("dm", "pubA", []string{f})
 	if err == nil || len(got) != 0 {
 		t.Fatalf("declined: %v, %v; want an error and no tickets", got, err)
 	}
-	if len(*msgs) != 1 || !strings.Contains((*msgs)[0], f) {
-		t.Fatalf("the dialog must show the full path: %q", *msgs)
+	if len(*msgs) != 1 || !strings.Contains((*msgs)[0], f) || !strings.Contains((*msgs)[0], "pubA") {
+		t.Fatalf("the dialog must show the full path and the recipient: %q", *msgs)
 	}
 
 	stubDialog(t, "Yes")
-	got, err = a.OfferDroppedFiles([]string{f, sub, filepath.Join(dir, "missing"), "relative.txt"})
+	got, err = a.OfferDroppedFiles("dm", "pubA", []string{f, sub, filepath.Join(dir, "missing"), "relative.txt"})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("approved: %+v, %v; want the one regular file", got, err)
 	}
 	if got[0].Name != "a.txt" || got[0].Size != 5 || got[0].Token == "" {
 		t.Errorf("picked file %+v", got[0])
 	}
-	if p, err := a.files.take(got[0].Token); err != nil || p != f {
+	if p, err := a.files.take(dropTarget("dm", "pubA"), got[0].Token); err != nil || p != f {
 		t.Errorf("the ticket leads to %q, %v", p, err)
 	}
 
@@ -131,8 +131,44 @@ func TestDroppedFilesNeedANativeYes(t *testing.T) {
 		many[i] = f
 	}
 	prompts := stubDialog(t, "Yes")
-	if _, err := a.OfferDroppedFiles(many); err == nil || len(*prompts) != 0 {
+	if _, err := a.OfferDroppedFiles("dm", "pubA", many); err == nil || len(*prompts) != 0 {
 		t.Errorf("more than %d files: %v, %d prompts; want a refusal without a dialog", maxDroppedFiles, err, len(*prompts))
+	}
+}
+
+// A yes is for one chat: a script must not take a ticket confirmed for one contact and send the file to another, and a
+// drop names a chat the dialog can show.
+func TestATicketGoesOnlyToTheChatItWasConfirmedFor(t *testing.T) {
+	isolateConfig(t)
+	f := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := withEventsCtx()
+	stubDialog(t, "Yes")
+	got, err := a.OfferDroppedFiles("dm", "pubA", []string{f})
+	if err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+	if _, err := a.SendPickedFile("pubB", got[0].Token); !errors.Is(err, errFileTicket) {
+		t.Errorf("another contact: %v, want errFileTicket", err)
+	}
+	got, _ = a.OfferDroppedFiles("dm", "pubA", []string{f})
+	if _, err := a.SendPickedGroupFile("pubA", "", "", got[0].Token); !errors.Is(err, errFileTicket) {
+		t.Errorf("a group of the same ID: %v, want errFileTicket", err)
+	}
+	got, _ = a.OfferDroppedFiles("group", "g1", []string{f})
+	if _, err := a.SendPickedGroupFile("g2", "", "", got[0].Token); !errors.Is(err, errFileTicket) {
+		t.Errorf("another group: %v, want errFileTicket", err)
+	}
+	prompts := stubDialog(t, "Yes")
+	for _, k := range [][2]string{{"", "pubA"}, {"dm", ""}, {"bcast", "x"}} {
+		if _, err := a.OfferDroppedFiles(k[0], k[1], []string{f}); err == nil {
+			t.Errorf("chat %q/%q: want a refusal", k[0], k[1])
+		}
+	}
+	if len(*prompts) != 0 {
+		t.Errorf("an unnamed chat asked %d times", len(*prompts))
 	}
 }
 
