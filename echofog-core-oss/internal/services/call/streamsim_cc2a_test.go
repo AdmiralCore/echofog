@@ -293,6 +293,8 @@ func simHostileCases(t testing.TB) []simCase {
 		{simHostile(t, "hostile mild 2 of 5", 5, []int{2, 5}, simLieMild, 1), simHoldCheck},
 		{simHostile(t, "hostile mild full 1 of 3", 3, []int{3}, simLieMildFull, 1), simHoldCheck},
 		{simHostile(t, "hostile hold full 1 of 3", 3, []int{1}, simLieHoldFull, 1), simHoldCheck},
+		{simFromStart(t, "hostile heavy 1 of 3 from the start", heavy), simHoldCheck},
+		{simFromStart(t, "hostile hold full 1 of 3 from the start", simLieHoldTiny), simHoldCheck},
 		{simLossyRoom(t, "hostile hold full 1 of 3, the others lose 3 %", simLieHoldTiny), simHoldCheck},
 		{simLossyRoom(t, "hostile mild full 1 of 3, the others lose 3 %", simLieMildFull), simHoldCheck},
 		{simHoldAfterDip(t, "hostile hold 1 of 3 after a dip", []int{2}), simBackCheck},
@@ -307,6 +309,14 @@ var (
 	simLieHoldFull = media.Feedback{Level: media.PathHold, Kbps: 1500, DelayMs: 45}
 	simLieHoldTiny = media.Feedback{Level: media.PathHold, Kbps: 1, DelayMs: 45}
 )
+
+// A liar from the first report on, before the others have a record: what it said the path carried
+// must not outlive the moment the others show its trouble is its own.
+func simFromStart(t testing.TB, name string, fb media.Feedback) simScenario {
+	sc := simHostile(t, name, 3, []int{2}, fb, 1)
+	sc.HostileFromS = 0
+	return sc
+}
 
 // The others lose 3 % on their own downlinks: their grades go hold now and then, so "clean all
 // along" does not hold for them, and a liar must not pass for the path's figure (self-check of
