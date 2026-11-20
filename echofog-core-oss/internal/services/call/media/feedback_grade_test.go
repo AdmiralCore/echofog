@@ -45,6 +45,8 @@ func TestCongestionOf_TheBandsNarrowWithTheUnitsMeasured(t *testing.T) {
 		{0.035, 3000, PathHold}, // a few thousand units say 3.5 % is real, if not yet a limit
 		{0.045, 3000, PathHold},
 		{0.12, 100, PathHeavy},
+		{0.052, 30, PathHold}, // the fewest units: the bands stop at 5 % and 9 %, short of heavy
+		{0.095, 30, PathMild},
 	}
 	for _, c := range cases {
 		if got := CongestionOf(c.loss, c.loss, c.units, true, 0, 0); got != c.want {

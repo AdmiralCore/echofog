@@ -1,6 +1,7 @@
 package media
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -54,10 +55,25 @@ type Feedback struct {
 // A loss the NACKs and the parity repair, with no queue building, is the path's random loss, not
 // its limit. A stream that held and cut itself at 2 % found no way back up: that grade was "hold",
 // which never climbs, and the noise of a few hundred units a window cut it again (STREAM-INV-4).
+// But the noise is a matter of how many units a window holds: ~100 at 600 kbit/s, thousands at
+// 25 Mbit/s. A fixed 4 % / 8 % let eight viewers of a 2K144 stream lose 5-9 % at 25-38 Mbit/s with
+// no queue, hold there and resend five times as much (STREAM-FIX-7c). So the bands are the old
+// ones (hold 2 %, mild 5 %) plus a margin of lossNoise standard deviations of the loss measured
+// over the units of the two windows, capped: about 4 % / 8 % at a hundred units, 2.4 % / 5.6 % at
+// three thousand.
 const (
-	holdLoss = 0.04 // the rate stays
-	mildLoss = 0.08 // the rate goes down a little
+	holdLoss  = 0.02 // the rate stays: the loss of a path that is not yet full
+	mildLoss  = 0.05 // the rate goes down a little
+	lossNoise = 1.4  // standard deviations of margin on both
+	holdMax   = 0.05
+	mildMax   = 0.09 // below heavy (10 %), however few the units
 )
+
+// lossBand is the loss from which a window counts as `base` or worse, given the units it holds.
+func lossBand(base, ceiling, units float64) float64 {
+	n := max(units, feedbackMinUnits)
+	return min(ceiling, base+lossNoise*math.Sqrt(base*(1-base)/n))
+}
 
 // congestionOf grades a window by the loss of the last two (one window of a quarter second is
 // a few hundred units, too few to tell 10% from 15%) and a burst in the last one alone. Delay
@@ -69,9 +85,9 @@ func congestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Cong
 		return PathFlood
 	case lossKnown && loss >= 0.10, both(200):
 		return PathHeavy
-	case lossKnown && loss >= mildLoss, q >= 80 && prevQ >= 40 && q > prevQ, both(120):
+	case lossKnown && loss >= lossBand(mildLoss, mildMax, units), q >= 80 && prevQ >= 40 && q > prevQ, both(120):
 		return PathMild
-	case lossKnown && loss >= holdLoss, q >= 40:
+	case lossKnown && loss >= lossBand(holdLoss, holdMax, units), q >= 40:
 		return PathHold
 	}
 	return PathClean
