@@ -101,6 +101,10 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 		OnLevel: func(l nativecap.Level, why string) {
 			screenLog.Info("Native screen capture changed its level", "stream", streamID, "width", l.Width, "height", l.Height, "fps", l.FPS, "why", why)
 		},
+		OnMinimized: func(minimized bool) {
+			screenLog.Info("Native screen capture: the shared window was minimized or shown again", "stream", streamID, "minimized", minimized)
+			safeEventsEmit(ctx, "screen:native_minimized", map[string]any{"streamId": streamID, "minimized": minimized})
+		},
 		OnEnd: func(err error) {
 			screenLog.Warn("Native screen capture ended by itself", "stream", streamID, "err", err)
 			a.screen.mu.Lock()

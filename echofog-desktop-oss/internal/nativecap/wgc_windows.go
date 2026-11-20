@@ -55,41 +55,40 @@ const (
 	asyncInfoGetStatus      = 7
 )
 
-var (
-	borderlessOnce sync.Once
-	borderless     bool
-)
+var borderlessAccess = &borderlessGate{ask: askBorderless, now: time.Now}
 
-// allowBorderless asks once whether captures may go without the yellow frame Windows draws around
-// what is captured (Windows 11; an unpackaged app is granted it without asking the user). The frame
-// shows on the user's own screen for as long as the stream runs, which they found in the way.
-func allowBorderless() bool {
-	borderlessOnce.Do(func() {
-		statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureAccess", &iidCaptureAccessStatics)
-		if err != nil {
-			return // older Windows: the frame cannot be turned off
+// allowBorderless says whether captures may go without the yellow frame Windows draws around what is
+// captured (Windows 11; an unpackaged app is granted it without asking the user). The frame shows on
+// the user's own screen for as long as the stream runs, which they found in the way. Only a yes is
+// remembered: a refusal is asked again, at most every 30 s, so a failure once does not leave the frame
+// on for the rest of the process.
+func allowBorderless() bool { return borderlessAccess.allowed() }
+
+// askBorderless asks the system once.
+func askBorderless() bool {
+	statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureAccess", &iidCaptureAccessStatics)
+	if err != nil {
+		return false // older Windows: the frame cannot be turned off
+	}
+	defer release(statics)
+	var op unsafe.Pointer
+	if comCall(statics, accessRequestAsync, 0 /* GraphicsCaptureAccessKind.Borderless */, uintptr(unsafe.Pointer(&op))) < 0 {
+		return false
+	}
+	defer release(op)
+	info, err := queryInterface(op, &iidIAsyncInfo, "IAsyncInfo")
+	if err != nil {
+		return false
+	}
+	defer release(info)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var status int32
+		comCall(info, asyncInfoGetStatus, uintptr(unsafe.Pointer(&status)))
+		if status != 0 { // Started
+			return status == 1 // Completed; the session says itself whether it is allowed
 		}
-		defer release(statics)
-		var op unsafe.Pointer
-		if comCall(statics, accessRequestAsync, 0 /* GraphicsCaptureAccessKind.Borderless */, uintptr(unsafe.Pointer(&op))) < 0 {
-			return
-		}
-		defer release(op)
-		info, err := queryInterface(op, &iidIAsyncInfo, "IAsyncInfo")
-		if err != nil {
-			return
-		}
-		defer release(info)
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			var status int32
-			comCall(info, asyncInfoGetStatus, uintptr(unsafe.Pointer(&status)))
-			if status != 0 { // Started
-				borderless = status == 1 // Completed; the session says itself whether it is allowed
-				return
-			}
-		}
-	})
-	return borderless
+	}
+	return false
 }
 
 // poolBuffers is how many frames a stream's capture may hold; a thumbnail needs one.
@@ -340,9 +339,6 @@ func closeObject(obj unsafe.Pointer) {
 		release(cl)
 	}
 }
-
-// gone reports whether the captured window was closed.
-func (c *wgcCapture) gone() bool { return c.hwnd != 0 && !windows.IsWindow(c.hwnd) }
 
 // close ends the capture. The delegate stays registered for a few seconds more: the pool may still be
 // inside it on another thread.

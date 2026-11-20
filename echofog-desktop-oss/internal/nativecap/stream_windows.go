@@ -271,6 +271,7 @@ func (s *Stream) run(ready chan<- error) {
 	defer check.Stop()
 	// a frame that finds the encoder busy waits for it to ask for the next one
 	waiting := false
+	wasMinimized := false
 	// change moves the stream to another level: a new encoder (size and frame rate are fixed for
 	// its life) and, for a new size, new NV12 frames. The old encoder lets out what it holds first,
 	// so the frames keep their order; the new one starts with a keyframe.
@@ -373,9 +374,16 @@ func (s *Stream) run(ready chan<- error) {
 				send(time.Now())
 			}
 		case now := <-check.C:
+			minimized, goneErr := checkSource(tg, systemProbes)
+			if minimized != wasMinimized {
+				wasMinimized = minimized
+				if s.o.OnMinimized != nil {
+					s.o.OnMinimized(minimized)
+				}
+			}
 			switch {
-			case c.gone():
-				endErr = errors.New("the shared window was closed")
+			case goneErr != nil:
+				endErr = goneErr
 			case d.removed() != nil:
 				endErr = fmt.Errorf("the graphics driver reset: %w", d.removed())
 			case s.cur().failed() != nil:
