@@ -120,6 +120,7 @@ func TestBadRememberedUnlockAsksThePassword(t *testing.T) {
 // option off does not lift that, only the password does.
 func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 	home := rememberedHome(t, "home", true)
+	t.Setenv("ECHOFOG_FEATURES", "wallet") // a hidden wallet refuses before the password is asked (SEC-WV-1)
 
 	app := NewApp()
 	app.ctx = context.Background()
@@ -131,22 +132,22 @@ func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 		t.Fatal("payments must ask the password")
 	}
 
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatalf("a payment without the password: %v", err)
 	}
 	if err := app.AuthorizePayment("typo"); err == nil {
 		t.Fatal("a wrong password must not allow a payment")
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatalf("a wrong password allowed a payment: %v", err)
 	}
 	if err := app.AuthorizePayment(unlockPass); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); err != nil {
+	if err := app.confirmPayment("TON", "0.1", "addr"); err != nil {
 		t.Fatalf("the payment after the password: %v", err)
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatal("the password allows one payment, not the next")
 	}
 
@@ -157,7 +158,7 @@ func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 	app.unlock.mu.Lock()
 	app.unlock.payOK = time.Now().Add(-time.Second)
 	app.unlock.mu.Unlock()
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatal("a stale consent allowed a payment")
 	}
 
@@ -168,7 +169,7 @@ func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 	if _, err := os.Stat(rememberFile(home, "home")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("switching the option off must delete the remembered unlock")
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatal("forgetting the unlock lifted the password for payments in a session opened without it")
 	}
 
@@ -176,7 +177,7 @@ func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 	if err := app.RememberUnlock(unlockPass, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); err != nil {
+	if err := app.confirmPayment("TON", "0.1", "addr"); err != nil {
 		t.Fatalf("payments with the setting off: %v", err)
 	}
 }
@@ -185,6 +186,7 @@ func TestPaymentsAskThePasswordAfterAutoUnlock(t *testing.T) {
 // when the option is switched off.
 func TestPaymentsAskThePasswordAfterPasswordLogin(t *testing.T) {
 	rememberedHome(t, "home", true)
+	t.Setenv("ECHOFOG_FEATURES", "wallet")
 
 	app := NewApp()
 	app.ctx = context.Background()
@@ -193,13 +195,13 @@ func TestPaymentsAskThePasswordAfterPasswordLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Logout()
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
+	if err := app.confirmPayment("TON", "0.1", "addr"); !errors.Is(err, errPaymentPassword) {
 		t.Fatalf("a payment without the password: %v", err)
 	}
 	if err := app.ForgetUnlock(); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.confirmSendAboveThreshold("TON", "0.1", "addr"); err != nil {
+	if err := app.confirmPayment("TON", "0.1", "addr"); err != nil {
 		t.Fatalf("with the option off a payment goes as before: %v", err)
 	}
 }

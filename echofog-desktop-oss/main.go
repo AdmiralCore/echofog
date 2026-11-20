@@ -99,6 +99,8 @@ func main() {
 			WindowIsTranslucent: false,
 		},
 		OnStartup: app.startup,
+		// after every navigation: a window that left the app's own origin is sent back (app_navguard.go)
+		OnDomReady: app.domReady,
 		// close the database properly: a process killed while it writes leaves a broken table
 		OnShutdown: app.shutdown,
 		Bind: []interface{}{

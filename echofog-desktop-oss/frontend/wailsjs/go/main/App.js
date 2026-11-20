@@ -742,14 +742,6 @@ export function SelectProfile(arg1) {
   return window['go']['main']['App']['SelectProfile'](arg1);
 }
 
-export function SendFile(arg1, arg2) {
-  return window['go']['main']['App']['SendFile'](arg1, arg2);
-}
-
-export function SendGroupFile(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['SendGroupFile'](arg1, arg2, arg3, arg4);
-}
-
 export function SendGroupMessage(arg1, arg2) {
   return window['go']['main']['App']['SendGroupMessage'](arg1, arg2);
 }

@@ -307,14 +307,7 @@ func (a *App) PickAndSendGroupFile(groupID, channel, thread string) (*api.GroupM
 	return &m, nil
 }
 
-// SendGroupFile posts a file (dropped on the window) in the group, like PickAndSendGroupFile.
-func (a *App) SendGroupFile(groupID, channel, thread, path string) (api.GroupMessageDTO, error) {
-	n := a.getAPI()
-	if n == nil {
-		return api.GroupMessageDTO{}, errNodeNotStarted
-	}
-	return n.SendGroupFile(groupID, channel, thread, path)
-}
+// A file dropped on the window goes by ticket: OfferDroppedFiles, SendPickedGroupFile (app_filetickets.go).
 
 // GroupInvites lists a private group's invitations, the newest first.
 func (a *App) GroupInvites(groupID string) ([]api.GroupInviteDTO, error) {
