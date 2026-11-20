@@ -252,12 +252,15 @@ func TestMemberBoundsAnnouncesPerBroadcaster(t *testing.T) {
 func TestCoordinatorBoundsMembersOfACallWithoutADoor(t *testing.T) {
 	nodes, _, _ := signedRoom(t, 1)
 	coord := nodes[0].cm
+	coord.mu.RLock()
+	roomKey := append([]byte(nil), coord.activeRoom.RoomKey...)
+	coord.mu.RUnlock()
 	for i := 0; i < maxCallMembers+2; i++ {
 		s := newTestSigner()
 		kx := make([]byte, 32)
 		_, _ = rand.Read(kx)
 		sendSigned(t, coord, s, s.id(), signaling.ActionJoin, 1, signaling.JoinPayload{
-			Profile: tree.PeerNodeProfile{UploadKbps: 4000}, KX: kx})
+			Profile: tree.PeerNodeProfile{UploadKbps: 4000}, KX: kx, Proof: signaling.JoinProof(roomKey, "room-1", s.id())})
 	}
 	coord.mu.RLock()
 	n := len(coord.activeRoom.ConnectedPeers)
