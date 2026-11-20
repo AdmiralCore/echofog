@@ -98,7 +98,7 @@ func parseRunFlags(args []string) options {
 	f.StringVar(&o.mnemonicFile, "mnemonic-file", getEnv("ECHOFOG_MNEMONIC_FILE", ""), "on first start, restore the identity from the recovery phrase in this file")
 	f.BoolVar(&o.noCreate, "no-create", envBool("ECHOFOG_NO_CREATE", false), "refuse to start without an identity instead of creating a new one")
 	f.StringVar(&o.role, "role", getEnv("ECHOFOG_ROLE", config.RoleClient), "client (chat, calls, file transfer and everything else) or server (a relay or exit on a VPS: network services only; nobody can chat with or call this node, mail for others still passes)")
-	f.StringVar(&o.bootstrap, "bootstrap", getEnv("ECHOFOG_BOOTSTRAP", ""), "comma-separated host:port/peerid of nodes to join through (host may be a domain name; default: the built-in seed nodes)")
+	f.StringVar(&o.bootstrap, "bootstrap", getEnv("ECHOFOG_BOOTSTRAP", ""), "comma-separated host:port/peerid of nodes to join through (host may be a domain name; default: none, the node joins no network by itself)")
 
 	f.StringVar(&o.transport, "transport", getEnv("ECHOFOG_TRANSPORT", ""), "auto (QUIC, then TCP), quic, or tcp")
 	f.StringVar(&o.tcpListen, "tcp-listen", getEnv("ECHOFOG_TCP_LISTEN", ""), "TCP fallback listen address, e.g. :443 (default: the --listen-addr port); 'off' disables it")
