@@ -64,28 +64,15 @@ export async function saveFeatures(app, vpn, wallet) {
   features.update((c) => ({ ...c, vpn: !!vpn, wallet: !!wallet }));
 }
 
-const DAY = 24 * 3600 * 1000;
-
 /**
- * Finds out whether the hidden wallet holds money, at most once a day (the balance comes from the TON network), and
- * remembers the answer per profile. A read that fails never says "no funds": the earlier answer stays.
+ * The hidden wallet holds money or not: answered from what was remembered per profile, never from the TON network. A
+ * wallet that is off makes no request at all (a request from the user's address would say "this is an EchoFog wallet").
+ * The wallet section itself reads the balance when a person opens it.
  */
-export async function refreshFunds(app, profile, { now = Date.now(), storage = globalThis.localStorage, force = false } = {}) {
-  const key = 'echofog.funds.' + (profile || '');
+export async function refreshFunds(_app, profile, { storage = globalThis.localStorage } = {}) {
   let cached = null;
-  try { cached = JSON.parse(storage.getItem(key) || 'null'); } catch (_) { /* nothing cached */ }
-  const set = (funds, fundsUnknown = false) => features.update((c) => ({ ...c, funds, fundsUnknown }));
-  if (!force && cached && now - cached.at < DAY) { set(!!cached.funds); return; }
-  let funds = false;
-  let failed = false;
-  try { funds = hasFunds(await app.GetTonBalance()) || funds; } catch (_) { failed = true; }
-  try {
-    const v = await app.GetVault();
-    funds = hasFunds({ deposit: v?.depositTon }) || funds;
-  } catch (_) { failed = true; }
-  if (failed && !funds) { set(!!cached?.funds, !cached); return; } // not told: do not hide money that was seen; with no earlier answer, say it is unknown
-  try { storage.setItem(key, JSON.stringify({ at: now, funds })); } catch (_) { /* private mode */ }
-  set(funds);
+  try { cached = JSON.parse(storage.getItem('echofog.funds.' + (profile || '')) || 'null'); } catch (_) { /* nothing remembered */ }
+  features.update((c) => ({ ...c, funds: !!cached?.funds, fundsUnknown: false }));
 }
 
 /** The connection report without the VPN line while the VPN is hidden (no empty VPN fields for people who never see it). */

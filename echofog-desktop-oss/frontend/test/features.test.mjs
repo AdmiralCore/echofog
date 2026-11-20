@@ -87,61 +87,29 @@ test('with the VPN shown the report is untouched', () => {
   assert.equal(reportText(REPORT, { vpn: true }), REPORT);
 });
 
-// the funds check: once a day, never says "no funds" when it could not read
+// C6: the hidden wallet makes no request to the TON network. The funds check reads only what was remembered.
 const memory = () => { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; };
 const flags = () => { let v; features.subscribe((x) => (v = x))(); return v; };
-const app = (ton, vault) => ({
-  GetTonBalance: async () => { if (ton instanceof Error) throw ton; return ton; },
-  GetVault: async () => { if (vault instanceof Error) throw vault; return vault; },
-});
+const spyApp = () => { const calls = []; const f = (n) => async () => { calls.push(n); return { ton: '9', usdt: '0', depositTon: '9' }; }; return { calls, GetTonBalance: f('GetTonBalance'), GetVault: f('GetVault'), GetTonHistory: f('GetTonHistory'), GetTonWallet: f('GetTonWallet') }; };
 
-test('funds: a balance, or only a vault deposit, are found', async () => {
-  await refreshFunds(app({ ton: '2.5', usdt: '0' }, { depositTon: '0' }), 'p', { storage: memory(), now: 1 });
-  assert.equal(flags().funds, true);
-  await refreshFunds(app({ ton: '0', usdt: '0' }, { depositTon: '3' }), 'q', { storage: memory(), now: 1 });
-  assert.equal(flags().funds, true);
-  await refreshFunds(app({ ton: '0', usdt: '0' }, { depositTon: '0' }), 'r', { storage: memory(), now: 1 });
-  assert.equal(flags().funds, false);
-});
-
-test('funds: a read that fails does not hide money that was seen', async () => {
-  const storage = memory();
-  const DAY = 24 * 3600 * 1000;
-  await refreshFunds(app({ ton: '1', usdt: '0' }, { depositTon: '0' }), 'p', { storage, now: 0 });
-  assert.equal(flags().funds, true);
-  features.update((c) => ({ ...c, funds: false }));
-  await refreshFunds(app(new Error('offline'), new Error('offline')), 'p', { storage, now: DAY + 1 });
-  assert.equal(flags().funds, true, 'the earlier answer stays');
-});
-
-test('funds: the network is asked once a day', async () => {
-  const storage = memory();
-  let asked = 0;
-  const a = { GetTonBalance: async () => { asked++; return { ton: '0' }; }, GetVault: async () => ({ depositTon: '0' }) };
-  await refreshFunds(a, 'p', { storage, now: 0 });
-  await refreshFunds(a, 'p', { storage, now: 1000 });
-  assert.equal(asked, 1);
-  await refreshFunds(a, 'p', { storage, now: 25 * 3600 * 1000 });
-  assert.equal(asked, 2);
-});
-
-import { fundsUnknownShown } from '../src/lib/features.js';
-
-test('a balance that could not be read, with no earlier answer, is unknown, not "no funds"', async () => {
+test('C6: with the wallet off, refreshFunds calls no wallet method, even forced and on a new day', async () => {
   features.set({ vpn: false, wallet: false, funds: false, fundsUnknown: false });
-  await refreshFunds(app(new Error('offline'), new Error('offline')), 'fresh-profile', { storage: memory(), now: 1 });
+  const a = spyApp();
+  await refreshFunds(a, 'p', { storage: memory(), now: 0 });
+  await refreshFunds(a, 'p', { storage: memory(), now: 99 * 24 * 3600 * 1000, force: true });
+  assert.deepEqual(a.calls, []);
   assert.equal(flags().funds, false);
-  assert.equal(flags().fundsUnknown, true);
-  assert.equal(fundsUnknownShown(flags()), true);
-  assert.equal(viewAllowed('wallet', flags()), true, 'the way to the wallet stays');
+  assert.equal(flags().fundsUnknown, false, 'no request means no "could not read" notice for everyone');
 });
 
-test('force asks again even inside the day', async () => {
+test('C6: funds seen earlier (remembered) still keep the way to the wallet, with no request', async () => {
+  features.set({ vpn: false, wallet: false, funds: false, fundsUnknown: false });
   const storage = memory();
-  await refreshFunds(app({ ton: '0' }, { depositTon: '0' }), 'p', { storage, now: 0 });
-  assert.equal(flags().funds, false);
-  await refreshFunds(app({ ton: '5' }, { depositTon: '0' }), 'p', { storage, now: 1000, force: true });
+  storage.setItem('echofog.funds.p', JSON.stringify({ at: 0, funds: true }));
+  const a = spyApp();
+  await refreshFunds(a, 'p', { storage, now: 99 * 24 * 3600 * 1000 });
   assert.equal(flags().funds, true);
+  assert.deepEqual(a.calls, []);
 });
 
 test('the report loses every VPN line while the VPN is hidden', () => {

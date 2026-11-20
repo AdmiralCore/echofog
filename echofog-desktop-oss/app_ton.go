@@ -30,6 +30,9 @@ func (a *App) GetTonWallet() (dto.TonWalletDTO, error) {
 
 // GetTonBalance reads the confirmed balance from TON liteservers.
 func (a *App) GetTonBalance() (dto.TonBalanceDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return dto.TonBalanceDTO{}, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return dto.TonBalanceDTO{}, errNodeNotStarted
@@ -41,6 +44,9 @@ func (a *App) GetTonBalance() (dto.TonBalanceDTO, error) {
 
 // GetTonHistory returns recent wallet transactions, newest first.
 func (a *App) GetTonHistory(limit int) ([]dto.TonTxDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return nil, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return nil, errNodeNotStarted
@@ -141,6 +147,9 @@ func (a *App) PayForTraffic(asset, to, amount, memo string) (string, error) {
 
 // GetVault describes the user's vault: address, deposit, and any pending withdrawal.
 func (a *App) GetVault() (dto.VaultDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return dto.VaultDTO{}, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return dto.VaultDTO{}, errNodeNotStarted

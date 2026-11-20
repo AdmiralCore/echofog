@@ -14,7 +14,8 @@ const feat = await import('../src/lib/features.js');
 const view = writable('settings');
 const saved = [];
 let balance = { ton: '0' };
-const App = { SetFeatures: async (f) => { saved.push(f); }, GetTonBalance: async () => { if (balance instanceof Error) throw balance; return balance; }, GetVault: async () => { if (balance instanceof Error) throw balance; return { depositTon: '0' }; } };
+let walletCalls = 0;
+const App = { SetFeatures: async (f) => { saved.push(f); }, GetTonBalance: async () => { walletCalls++; if (balance instanceof Error) throw balance; return balance; }, GetVault: async () => { walletCalls++; if (balance instanceof Error) throw balance; return { depositTon: '0' }; } };
 const stubs = {
   '../api.js': { App },
   '../stores/nav.js': { view },
@@ -77,24 +78,13 @@ test('without funds, or with the wallet shown, there is no such item', async () 
   assert.ok(!has(second.target, 'advanced.walletFunds'));
 });
 
-// the answer of an earlier start may be old: opening the card asks again, and finds money that came meanwhile
-test('opening the card checks the balance again and shows the item when money is found', async () => {
+// C6: the hidden wallet is not asked about money: opening the card makes no wallet call, and says nothing about a read
+test('opening the card with the wallet hidden calls no wallet method and shows no "could not read" notice', async () => {
+  walletCalls = 0;
   balance = { ton: '3' };
   const { target } = mount(AdvancedCard);
   await settle();
-  assert.ok(has(target, 'advanced.walletFunds'));
-});
-
-// no connection and no earlier answer: it is said so, and the way to the wallet is there anyway
-test('a balance that cannot be read is said so, with the way to the wallet', async () => {
-  balance = new Error('offline');
-  const { target } = mount(AdvancedCard);
-  await settle();
-  assert.ok(has(target, 'advanced.fundsUnknown'));
+  assert.equal(walletCalls, 0);
   assert.ok(!has(target, 'advanced.walletFunds'));
-  let v;
-  const btn = all(target, (e) => e.tagName === 'BUTTON' && texts(e).some((x) => x.includes('advanced.walletOpen')))[0];
-  btn.handlers.click[0]({});
-  view.subscribe((x) => (v = x))();
-  assert.equal(v, 'wallet');
+  assert.ok(!has(target, 'advanced.fundsUnknown'));
 });
