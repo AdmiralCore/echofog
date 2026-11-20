@@ -391,9 +391,16 @@ func (m *CallManager) installMediaKeyLocked(room *ActiveRoomState, from types.Pe
 		m.warnOnce("mediakey:"+from.String(), "Call media key did not open", "coordinator", calllog.Peer(from))
 		return false
 	}
+	first := room.keyEpoch == 0
 	room.keyEpoch, room.keyFrom = p.KeyEpoch, from
 	room.keySigners = p.Signers
 	_ = room.Dispatcher.SetMediaKey(key, signerKeys(p.Signers), now)
+	if first {
+		// The first key this node takes is the one the room speaks (or, at the call's first rotation, the one
+		// everybody takes now): the others open the room key only for a while after their own first key
+		// (media.RoomKeyGrace), so a member that joined later would go unheard while it waited the switch.
+		room.Dispatcher.ReleaseMediaKeySwitch(now)
+	}
 	return true
 }
 
