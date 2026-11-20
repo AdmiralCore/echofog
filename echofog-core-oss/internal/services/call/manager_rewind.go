@@ -93,6 +93,7 @@ func (h *rewindHub) streamLocked(id string, from types.PeerID) *rewindStream {
 	}
 	s := &rewindStream{ring: rewind.NewRing(h.budget), broadcaster: from}
 	h.streams[id] = s
+	applyRewindMemoryLimit(h.budget)
 	h.rebalanceLocked()
 	return s
 }
@@ -519,6 +520,9 @@ func (m *CallManager) SetRewindBudget(n int) {
 		h.mu.Lock()
 		h.budget = n
 		h.rebalanceLocked()
+		if len(h.streams) > 0 {
+			applyRewindMemoryLimit(n)
+		}
 		h.mu.Unlock()
 	}
 }
