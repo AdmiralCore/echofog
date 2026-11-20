@@ -607,7 +607,14 @@ outside the call see neither (P8).
 - A join to a call with a door carries a signed **door ticket** (§9.4.5) in the optional member
   `ticket`, and a member that can coordinate such a call says so in `door_v`; calls without a door
   never read either.
-- `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated.
+- `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated. The receiver drops it before
+  the signature check.
+- A `room_sync` is taken only from a peer the call knows as a participant, and in a call with a door from an
+  account the group log lets speak in the room; from a coordinator other than the receiver's own it may move the
+  epoch at most 1024 ahead (SEC-CALL-2, security.md §4.26).
+- Bounds kept by the coordinator and the members: at most 8 streams and 8 stream announcements per broadcaster, at
+  most 64 members in a call without a door (a call with a door has its 64 seats, §9.4.6). Past a bound the request
+  is dropped and counted; the sender is not disconnected.
 - Timestamps and the replay windows of call signals use the **corrected** clock — the offset of
   [handshake.md](handshake.md) §7 — not the raw clock. The handshake and card checks keep using the
   raw clock; only call signalling applies the offset.
@@ -708,6 +715,9 @@ are the same bytes as the AAD of §9.2.
   On every join, leave or kick the coordinator draws a new random epoch secret, sends it to each
   participant over its end-to-end session, and switches `uniform(1.5, 2.5)` s later; a kicked member
   never receives it.
+  After the first new epoch a receiver opens units under the epoch 0 key for at most 11 s (the coordinator
+  holds a switch for at most 10 s while members confirm). A participant that gave no key exchange key gets no
+  new epoch; nobody is sent back to epoch 0 for it.
 - **Epoch-scoped indices.** `sender` and the other manifest indices are meaningful only within one epoch.
   Within an epoch participants keep their indices. A new manifest with different indices is introduced only
   together with a change of epoch, which already happens on every join, leave or kick. A unit and a

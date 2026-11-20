@@ -188,6 +188,17 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
     is dropped, the call report shows it). Residual: a member that announced nothing (an older node) keeps what the
     coordinator named in an ordinary call, and there a coordinator can still speak as it, until that node updates; in
     a stage call that member has no voice.
+    **SEC-CALL-2 (0.3.1).** (1) A `room_sync` names its sender the coordinator; it is taken only from a peer the call
+    knows (coordinator, former coordinator, member, standby, a member lost to a timeout, not banned) and, in a call with a
+    door whose group log the receiver holds, from an account the log lets speak in the room; the membership check comes
+    before the epochs. A `room_sync` from another coordinator may move the epoch at most 1024 ahead of the receiver's.
+    (2) After the first media key the room key (epoch 0, derived from the invite's secret) opens units for 11 s only.
+    (3) A member that sent no key exchange key gets no new media key and the call is never sent back to the room key
+    (as in a stage, stage.md §6.3). (4) `msg_id = 0` is dropped before verification (services §9.1). (5) At most 8
+    streams and 8 announcements per broadcaster and 64 members in a call without a door; past a bound the request is
+    dropped and counted, nobody is disconnected. Residual: a member lost to a timeout keeps the key it had (no rotation:
+    it is not a departure, and a rotation would leave it unable to open what reaches it on return); the next join,
+    leave or kick rotates. Coordinator heartbeats, elections and tree manifests check membership but not the epoch bound.
 27. **Revoked device without a DHT answer (CHAT-ADDR-1, accepted).** Chat/2 addresses a known contact from the card book
     and kept prekeys (chat-addressing.md). With no DHT answer, a **revoked device that is still held by someone keeps
     receiving new messages until a newer device list arrives by any path or the list expires (≤ 30 days)**: the refusal and
