@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
@@ -183,17 +184,18 @@ func (m *CallManager) rekeyTickLocked(room *ActiveRoomState, now time.Time) {
 	if others == 0 {
 		return // alone: nobody to keep anything from yet; the next member brings a new key
 	}
-	key := room.RoomKey // an older node is in the call: everybody back to what it speaks
-	var signers map[types.PeerID][]byte
-	if missing == 0 || m.signedOnly {
-		// in a stage the call stays signed whatever a member does: a member that sent no key exchange key gets no new key
-		// (it is left out, stage.md §6.3), and nobody is sent back to the room key
-		key = make([]byte, 32)
-		if _, err := rand.Read(key); err != nil {
-			return
-		}
-		signers = m.signersLocked(room)
+	// A member that sent no key exchange key gets no new key: it is left out, as in a stage (stage.md §6.3).
+	// Nobody is sent back to the room key for it (SEC-CALL-2): every invite holder can derive that one, a
+	// member that left as well, so one such member would open the call to all of them.
+	if missing > 0 {
+		m.lim.Log(m.logger, slog.LevelWarn, "nokx:"+room.CallID, "Call members without a key exchange key get no media key",
+			"call_id", calllog.Call(room.CallID), "members", missing)
 	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return
+	}
+	signers := m.signersLocked(room)
 	room.keyEpoch++
 	room.prevMediaKey, room.prevMediaKeyEpoch = room.mediaKey, room.mediaKeyEpoch
 	room.mediaKey, room.mediaKeyEpoch = append([]byte(nil), key...), room.keyEpoch
@@ -389,9 +391,16 @@ func (m *CallManager) installMediaKeyLocked(room *ActiveRoomState, from types.Pe
 		m.warnOnce("mediakey:"+from.String(), "Call media key did not open", "coordinator", calllog.Peer(from))
 		return false
 	}
+	first := room.keyEpoch == 0
 	room.keyEpoch, room.keyFrom = p.KeyEpoch, from
 	room.keySigners = p.Signers
 	_ = room.Dispatcher.SetMediaKey(key, signerKeys(p.Signers), now)
+	if first {
+		// The first key this node takes is the one the room speaks (or, at the call's first rotation, the one
+		// everybody takes now): the others open the room key only for a while after their own first key
+		// (media.RoomKeyGrace), so a member that joined later would go unheard while it waited the switch.
+		room.Dispatcher.ReleaseMediaKeySwitch(now)
+	}
 	return true
 }
 

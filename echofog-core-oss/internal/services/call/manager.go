@@ -228,6 +228,8 @@ type CallManager struct {
 	treeLog *slog.Logger
 	// lim folds repeating lines (rejected signals, failed publishes, retries) into one per key.
 	lim *calllog.Limiter
+	// boundDrops counts requests dropped at a bound (bounds.go)
+	boundDrops atomic.Uint64
 
 	selfID types.PeerID
 	sender media.FrameSender

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/door"
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
@@ -146,6 +147,38 @@ func (m *CallManager) knownInCallLocked(room *ActiveRoomState, id types.PeerID) 
 	return false
 }
 
+// maxEpochLead bounds how far ahead of ours a claim of the lead (room_sync, election, tree manifest, heartbeat) from
+// another coordinator may put the epoch.
+// Every rebuild of the voice tree (a join, a leave, a timeout, a takeover) adds one; a half cut off
+// from the call does not run up a thousand of them before the halves meet again.
+const maxEpochLead = 1024
+
+// mayLeadLocked says whether id may hand this node the call's state as its coordinator: a peer the
+// call knows (knownInCallLocked) and, in a call with a door whose group log this node holds, a member
+// of the group that may speak in the room by that log.
+func (m *CallManager) mayLeadLocked(room *ActiveRoomState, id types.PeerID) bool {
+	if !m.knownInCallLocked(room, id) {
+		return false
+	}
+	if id == room.Coordinator || !isDoorCall(room) || m.doors.env == nil {
+		return true // the coordinator we follow is not judged again by a log replica that may lag behind its seats
+	}
+	cfg, ok := m.doors.env.Door(room.CallID)
+	if !ok || cfg.CallID != room.CallID || cfg.Log == nil || !cfg.Log.HasLog() {
+		return true // no log here to judge by: the call's own record above is what this node has
+	}
+	node, ok := m.doors.env.NodeOf(id)
+	return ok && cfg.Log.Member(door.Node(node))
+}
+
+// tooFarAheadLocked says whether a claim of the lead by sender at epoch would move a joined member's epoch more than
+// maxEpochLead ahead: one signal must not put the epoch out of everyone's reach, or the lead would be the sender's for
+// good, whatever the others do afterwards. Our own coordinator is not bounded (a replica far behind catches up), nor a
+// node not admitted yet (it starts at epoch 0).
+func (m *CallManager) tooFarAheadLocked(room *ActiveRoomState, sender types.PeerID, epoch uint64) bool {
+	return sender != room.Coordinator && room.joined && epoch > room.Epoch && epoch-room.Epoch > maxEpochLead
+}
+
 func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.CallSignalEnvelope, from types.PeerID) bool {
 	now := m.now()
 	switch env.Action {
@@ -157,8 +190,11 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if manifest.Coordinator != env.Sender || manifest.CallID != room.CallID {
 			return m.rejectLocked(room, env, "manifest not signed by its coordinator", true)
 		}
-		if !m.knownInCallLocked(room, env.Sender) {
+		if !m.mayLeadLocked(room, env.Sender) {
 			return m.rejectLocked(room, env, "manifest from outside the call", true)
+		}
+		if m.tooFarAheadLocked(room, env.Sender, manifest.Epoch) {
+			return m.rejectLocked(room, env, "epoch too far ahead", true)
 		}
 		if !m.authorityLocked(room, env.Sender, manifest.Epoch) {
 			return m.rejectLocked(room, env, "stale epoch", false)
@@ -168,7 +204,10 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 
 	case signaling.ActionCoordinatorHeartbeat:
 		if env.Sender != room.Coordinator {
-			known := m.knownInCallLocked(room, env.Sender)
+			if m.tooFarAheadLocked(room, env.Sender, env.Epoch) {
+				return m.rejectLocked(room, env, "epoch too far ahead", true)
+			}
+			known := m.mayLeadLocked(room, env.Sender)
 			if !known {
 				// a flooded claim our own coordinator forwarded to us is one it took: the half
 				// it joined is the call, and this is how its members learn where it went.
@@ -229,8 +268,11 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if decodePayload(env.Payload, &leader) != nil || leader != env.Sender {
 			return m.rejectLocked(room, env, "election not announced by its winner", true) // only the winner may announce its own election
 		}
-		if !m.knownInCallLocked(room, leader) {
+		if !m.mayLeadLocked(room, leader) {
 			return m.rejectLocked(room, env, "election won outside the call", true)
+		}
+		if m.tooFarAheadLocked(room, leader, env.Epoch) {
+			return m.rejectLocked(room, env, "epoch too far ahead", true)
 		}
 		if !m.authorityLocked(room, leader, env.Epoch) {
 			return m.rejectLocked(room, env, "stale epoch", false)
@@ -253,7 +295,9 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			m.logger.Info("Stream announced", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster),
 				"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)
 		}
-		room.announces[ann.StreamID] = ann
+		if !m.keepAnnounceLocked(room, ann) {
+			return false // past the bound: neither kept nor passed on
+		}
 		m.notifyAnnounceLocked(ann)
 		return true
 
@@ -350,6 +394,10 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			return
 		}
 		if !m.doorAdmitLocked(room, env, jp) {
+			return
+		}
+		if _, member := room.ConnectedPeers[sender]; !member && !isDoorCall(room) && len(room.ConnectedPeers) >= maxCallMembers {
+			m.boundDropLocked("member", sender) // a call with a door is bounded by its seats (door.MaxSeats)
 			return
 		}
 		m.noteKXLocked(room, sender, jp.KX, jp.SK, now)
@@ -497,6 +545,18 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			m.rejectLocked(room, env, "malformed or not from its coordinator", true)
 			return
 		}
+		// A room_sync names its sender the coordinator. A signature proves who sent it, not that the
+		// sender belongs to the call: whoever learnt the call's ID (an invite holder that never joined,
+		// a member that left) must not take the lead with a higher epoch (SEC-CALL-2). The membership
+		// check comes before the epochs, so the lone half below still takes its own coordinator back.
+		if !m.mayLeadLocked(room, sender) {
+			m.rejectLocked(room, env, "room sync from outside the call", true)
+			return
+		}
+		if m.tooFarAheadLocked(room, sender, rs.Voice.Epoch) {
+			m.rejectLocked(room, env, "epoch too far ahead", true)
+			return
+		}
 		if !m.authorityLocked(room, sender, rs.Voice.Epoch) {
 			// A coordinator cut off with nobody left counted its members down on its own, so it
 			// comes back at a higher epoch. The half that kept the others is the call: the lone
@@ -524,8 +584,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			}
 		}
 		for _, ann := range rs.Announces {
-			if _, known := room.announces[ann.StreamID]; !known {
-				room.announces[ann.StreamID] = ann
+			if _, known := room.announces[ann.StreamID]; !known && m.keepAnnounceLocked(room, ann) {
 				m.notifyAnnounceLocked(ann)
 			}
 		}

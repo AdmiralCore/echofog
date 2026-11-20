@@ -74,7 +74,10 @@ type MediaDispatcher struct {
 	streamEngine *tree.StreamTreeEngine
 
 	mu      sync.RWMutex
-	roomKey []byte // the invite's key: what everybody starts with, always accepted
+	roomKey []byte // the invite's key: what everybody starts with, opened until roomKeyUntil
+	// roomKeyUntil ends the room key's use once a media key came: RoomKeyGrace after the first one
+	// (zero: no key came yet, the room key is the call's key).
+	roomKeyUntil time.Time
 	// The key the coordinator handed out last (cur), sent with from curFrom on, and the one before
 	// (prev), still sent until then and accepted while late units arrive. See SetMediaKey.
 	cur, prev        mediaKey
@@ -220,6 +223,11 @@ func (d *MediaDispatcher) SetRoomKey(key []byte) error {
 // others get theirs at about the same time, and until then they could not open it.
 const MediaKeySwitch = 2 * time.Second
 
+// RoomKeyGrace is how long after the first media key a unit under the room key (epoch 0, which every
+// invite holder can derive) is still opened: the coordinator holds the switch for at most kxWait
+// (10 s) while members confirm, and a member switches MediaKeySwitch after its key arrives.
+const RoomKeyGrace = 11 * time.Second
+
 // mediaKey is a key units may be sealed with. A key handed out to members that all sign names
 // each one's signing key for the call: every unit under it ends with its sender's signature, so a
 // member, who can seal under the key as well as anybody, still cannot pass a unit off as another's.
@@ -261,6 +269,9 @@ func (d *MediaDispatcher) SetMediaKey(key []byte, signers map[types.PeerID]ed255
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.prev = d.sendKeyLocked(now)
+	if d.roomKeyUntil.IsZero() {
+		d.roomKeyUntil = now.Add(RoomKeyGrace) // counted from the first key: a later one does not reopen it
+	}
 	d.cur = mediaKey{key: append([]byte(nil), key...), raw: raw}
 	d.resolveLocked(&d.cur)
 	d.curFrom = now.Add(MediaKeySwitch)
@@ -418,11 +429,14 @@ func (d *MediaDispatcher) sendKeyLocked(now time.Time) mediaKey {
 	return mediaKey{key: d.roomKey}
 }
 
-// openKeysLocked are the keys a unit may be sealed with, the likeliest first.
-func (d *MediaDispatcher) openKeysLocked() []mediaKey {
+// openKeysLocked are the keys a unit may be sealed with, the likeliest first. The room key is among
+// them only until RoomKeyGrace after the first media key (SEC-CALL-2): every invite holder can derive
+// it, a member that left as well.
+func (d *MediaDispatcher) openKeysLocked(now time.Time) []mediaKey {
 	out := make([]mediaKey, 0, 3)
+	roomKeyDone := !d.roomKeyUntil.IsZero() && now.After(d.roomKeyUntil)
 	for _, k := range []mediaKey{d.cur, d.prev, {key: d.roomKey}} {
-		if k.key == nil {
+		if k.key == nil || (roomKeyDone && string(k.key) == string(d.roomKey)) {
 			continue
 		}
 		dup := false
@@ -796,7 +810,7 @@ func (d *MediaDispatcher) authenticateUnit(p *MediaPacket, raw []byte, verify, r
 	}
 	defer func() { d.reasm.settle(p, ok) }()
 	d.mu.RLock()
-	keys := d.openKeysLocked()
+	keys := d.openKeysLocked(now)
 	strict := d.requireSigned
 	d.mu.RUnlock()
 

@@ -304,6 +304,11 @@ func (s *Service) Process(ctx context.Context, p Peer, raw []byte) error {
 	if err != nil {
 		return err
 	}
+	if sig.Msg.MsgId == 0 {
+		// services.md 9.1: msg_id 0 is invalid, dropped and not deduplicated. The replay window never
+		// records it, so a copy of such a signal could be played back at will.
+		return ErrMalformed
+	}
 	if err := sig.Verify(p.Device); err != nil {
 		return err
 	}

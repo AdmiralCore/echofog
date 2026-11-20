@@ -153,50 +153,6 @@ func TestRoom_MemberWithoutSigningKeyGetsAnUnsignedKey(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "the member without a signing key hears nothing")
 }
 
-// With a node of an older version in the call, which cannot take a new key, everybody stays on
-// the room key it speaks, and the call works as it did before rotation.
-func TestRoom_OlderNodeKeepsEverybodyOnTheRoomKey(t *testing.T) {
-	m := newMesh()
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	d := media.NewMediaDispatcher(types.PeerID{}, nil, nil, nil)
-	require.NoError(t, d.SetRoomKey(key))
-	roomID := d.SendKeyID()
-
-	nodes := make([]*testNode, 3)
-	for i := range nodes {
-		s := newTestSigner()
-		cm := newCallManager(meshPort{m, s.id()}, s, s.id())
-		log := &mediaLog{units: make(map[string]map[uint32]bool)}
-		cm.OnMedia = log.tap
-		nodes[i] = &testNode{cm: cm, id: s.id(), log: log}
-		m.mu.Lock()
-		m.nodes[s.id()] = cm
-		m.mu.Unlock()
-	}
-	nodes[2].cm.olderNode = true
-	for _, nd := range nodes {
-		require.NoError(t, nd.cm.JoinRoom("room-1", nodes[0].id, key, tree.PeerNodeProfile{UploadKbps: 40000, MaxRelayChildren: 2}))
-	}
-	t.Cleanup(func() {
-		for _, nd := range nodes {
-			_ = nd.cm.LeaveRoom()
-		}
-	})
-	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 5*time.Second, 20*time.Millisecond)
-	time.Sleep(rekeyDelay + media.MediaKeySwitch + 500*time.Millisecond)
-	assert.Equal(t, map[string]int{roomID: 3}, sendKeyIDs(nodes, nil))
-	for _, nd := range nodes {
-		assert.False(t, nd.cm.dispatcher().SignsUnits(), "the room key is never signed under")
-	}
-
-	before := nodes[2].log.count(media.FrameAudio, nodes[1].id, "voice")
-	require.NoError(t, nodes[1].cm.dispatcher().BroadcastLocalAudio([]byte("hello, older node")))
-	require.Eventually(t, func() bool {
-		return nodes[2].log.count(media.FrameAudio, nodes[1].id, "voice") > before
-	}, 5*time.Second, 20*time.Millisecond, "the older node hears nothing")
-}
-
 // A node whose line breaks elects itself while the others go on without it. The coordinator hands
 // it the new media key when it is taken back in, but it still thinks it leads the call and drops
 // it. When the two halves meet and the node yields to the coordinator that kept the others, it
