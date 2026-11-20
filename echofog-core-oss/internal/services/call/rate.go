@@ -37,7 +37,9 @@ import (
 // and the signature travel too, and the parity in the same proportion). The rate goes to nine
 // tenths of that at once and climbs no higher while the figure is fresh: a rate that probed at
 // the path's capacity parked on a full queue, lost a keyframe to it, and a 4K60 stream froze
-// (STREAM-LOAD-2-final). Then it probes past it two percent a tick and forgets it once well past.
+// (STREAM-LOAD-2-final). Then it probes past it two percent a tick, past it too (left behind at
+// 1.1 x, six percent a tick ran a 4K60 stream into its link before a report could tell), and
+// forgets it after a while clean, as the rate the last trouble began at.
 const (
 	rateInterval   = 500 * time.Millisecond
 	rateCutMild    = 0.9  // a few drops, or a queue filling up
@@ -52,7 +54,7 @@ const (
 	rateCleanRun   = 4    // clean ticks before climbing back
 	rateFloorKbps  = 600
 	rateObserved   = 0.9 // of what a full path carried
-	rateCarriedTTL = 20  // clean ticks the climb stays below that before it probes past it
+	rateCarriedTTL = 20  // clean ticks the climb waits below that before it probes past it
 	rateCarriedOf  = 4   // rate ticks over which the most that arrived is what the path carries
 	rateFullMs     = 40  // a viewer's queue this long above its lowest delay: its path is full
 	heavyDrops     = 8   // new drops in one tick that make it heavy
@@ -206,8 +208,8 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 	} else {
 		r.clean = 0
 	}
-	if r.clean >= rateCeilingTTL {
-		r.ceiling = 0
+	if r.clean >= rateCeilingTTL { // as links get better too
+		r.ceiling, r.carried = 0, 0
 	}
 	if carried > 0 {
 		r.carried = carried
@@ -234,20 +236,20 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 		if r.ceiling > 0 && kbps > r.ceiling*ratePastCeil {
 			r.ceiling = 0
 		}
-		if r.carried > 0 && kbps > r.carried*ratePastCeil {
-			r.carried = 0
-		}
 		climb := rateClimb
 		if r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil {
 			climb = rateProbe
 		}
+		// below the figure of a full path the climb is as ever, up to nine tenths of it; there it
+		// waits, then probes two percent a tick until the figure is forgotten (rateCeilingTTL)
+		top := rateObserved * r.carried
 		switch {
-		case r.carried > 0 && r.clean < rateCarriedTTL:
-			kbps = min(kbps*climb, max(kbps, rateObserved*r.carried))
-		case r.carried > 0:
-			kbps *= rateProbe
-		default:
+		case r.carried == 0:
 			kbps *= climb
+		case kbps < top:
+			kbps = min(kbps*climb, top)
+		case r.clean >= rateCarriedTTL:
+			kbps *= rateProbe
 		}
 	}
 	if carried > 0 {

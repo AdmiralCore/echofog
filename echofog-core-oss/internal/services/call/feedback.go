@@ -57,16 +57,20 @@ func (a viewerReport) worse(b viewerReport) bool {
 type viewerPath struct {
 	grades    [pathSamples]media.Congestion
 	kbps      [pathSamples]int
+	queued    [pathSamples]bool // the report said its path was full (a queue of rateFullMs or more)
 	n         int
 	lastSeen  time.Time
 	lastHeavy time.Time
 	weak      bool
 }
 
-// add notes a rate tick's grade of the viewer's path and what arrived, and when it was heavy.
-func (p *viewerPath) add(c media.Congestion, kbps int, now time.Time) {
+// add notes a rate tick's report of the viewer's path (its grade, what arrived, whether it queued)
+// and when it was heavy.
+func (p *viewerPath) add(fb media.Feedback, now time.Time) {
+	c := fb.Level
 	p.grades[p.n%pathSamples] = c
-	p.kbps[p.n%pathSamples] = kbps
+	p.kbps[p.n%pathSamples] = fb.Kbps
+	p.queued[p.n%pathSamples] = fb.DelayMs >= rateFullMs
 	p.n++
 	p.lastSeen = now
 	if c >= media.PathHeavy {
@@ -81,6 +85,18 @@ func (p *viewerPath) peak(n int) int {
 		most = max(most, p.kbps[(p.n-i)%pathSamples])
 	}
 	return most
+}
+
+// calm reports whether every kept tick, two at least, graded bar or better and, with noQueue, had
+// no queue.
+func (p *viewerPath) calm(bar media.Congestion, noQueue bool) bool {
+	kept := min(p.n, pathSamples)
+	for i := range kept {
+		if p.grades[i] > bar || noQueue && p.queued[i] {
+			return false
+		}
+	}
+	return kept >= 2
 }
 
 // count returns how many of the kept grades pass ok, and how many are kept.
@@ -186,7 +202,7 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 				p = &viewerPath{}
 				paths[r.viewer] = p
 			}
-			p.add(r.fb.Level, r.fb.Kbps, now)
+			p.add(r.fb, now)
 			seen[r.viewer] = true
 		}
 		changed := false
@@ -228,21 +244,24 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 		}
 		// A viewer worse than another that has been better all along has trouble of its own, and
 		// the stream does not follow it down: heavy or mild next to one clean or held for its last
-		// ticks, a hold next to one clean. Only a heavy one is found weak after a while; a mild one
-		// that never said heavy held the rate down as long as it liked (STREAM-SIM-1b), and a hold,
-		// which never climbs, kept it wherever a dip had left it. A trouble of the broadcaster's
-		// own link reaches every viewer, and then none has been better all along.
+		// ticks, a hold next to one clean, a hold with a queue (a full path: it sets the rate,
+		// rate.go) next to one that held only from loss, with no queue. Only a heavy one is found
+		// weak after a while; a mild one that never said heavy held the rate down as long as it
+		// liked (STREAM-SIM-1b), a hold, which never climbs, kept it wherever a dip had left it,
+		// and a full one next to viewers that lose a little cut it to the floor. A trouble of the
+		// broadcaster's own link reaches every viewer, and then none has been better all along.
 		apart := func(r viewerReport) bool {
-			bar := media.PathHold
-			switch r.fb.Level {
-			case media.PathClean:
+			bar, noQueue := media.PathHold, false
+			switch {
+			case r.fb.Level == media.PathClean:
 				return false
-			case media.PathHold:
+			case r.fb.Level == media.PathHold && r.fb.DelayMs >= rateFullMs:
+				noQueue = true
+			case r.fb.Level == media.PathHold:
 				bar = media.PathClean
 			}
 			for o, q := range paths {
-				ok, kept := q.count(func(c media.Congestion) bool { return c <= bar })
-				if o != r.viewer && kept >= 2 && ok == kept {
+				if o != r.viewer && q.calm(bar, noQueue) {
 					return true
 				}
 			}
