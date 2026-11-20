@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/echofog/echofog-core/internal/services/call/media"
 )
@@ -111,11 +112,16 @@ func TestSendRate_StaysBelowWhatAFullPathCarried(t *testing.T) {
 	assert.Equal(t, 2700.0, r.kbps, "no probe at the capacity while the figure is fresh")
 	r.kbps = r.step(12000, 600, pathClean, 0)
 	assert.InDelta(t, 2700*rateProbe, r.kbps, 1, "then a slow probe past it")
-	for i := 0; r.carried != 0 && i < 40; i++ {
+	// well past it too: a 4K60 stream that left it behind at 1.1 x climbed six percent a tick
+	// straight into its link and froze 1.4 s (CC-2a-lite stand, iteration 1)
+	for r.clean < rateCeilingTTL-1 {
+		at := r.kbps
 		r.kbps = r.step(12000, 600, pathClean, 0)
+		require.LessOrEqual(t, r.kbps, at*rateProbe+1e-9, "a slow probe while the figure is known (clean %d)", r.clean)
 	}
-	assert.Zero(t, r.carried, "forgotten once well past")
 	assert.Greater(t, r.kbps, 3000*ratePastCeil)
+	r.kbps = r.step(12000, 600, pathClean, 0)
+	assert.Zero(t, r.carried, "forgotten after a while clean")
 }
 
 // A cut that knows what the full path carried goes straight below it, not a tenth at a time.
@@ -132,4 +138,13 @@ func TestVideoShare_IsTheEncodersShareOfAFragment(t *testing.T) {
 	assert.InDelta(t, want, media.VideoShareFor(len(simStreamID), simFloor), 1e-9)
 	assert.Greater(t, want, 0.8)
 	assert.Less(t, want, 0.9)
+}
+
+// The figure of what a full path carried does not outlive a long clean run: one report of a
+// figure above the preset would otherwise hold every later climb at 0.9 of it and two percent a tick.
+func TestSendRate_ForgetsWhatAFullPathCarriedAfterAWhileClean(t *testing.T) {
+	r := &sendRateState{kbps: 9000, clean: rateCleanRun, sinceCut: rateCooldown + 1}
+	r.kbps = r.step(12000, 600, pathHold, 50000)
+	stepCap(r, rateCeilingTTL, 12000, pathClean)
+	assert.Zero(t, r.carried, "forgotten after a while clean")
 }

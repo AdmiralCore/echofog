@@ -293,6 +293,8 @@ func simHostileCases(t testing.TB) []simCase {
 		{simHostile(t, "hostile mild 2 of 5", 5, []int{2, 5}, simLieMild, 1), simHoldCheck},
 		{simHostile(t, "hostile mild full 1 of 3", 3, []int{3}, simLieMildFull, 1), simHoldCheck},
 		{simHostile(t, "hostile hold full 1 of 3", 3, []int{1}, simLieHoldFull, 1), simHoldCheck},
+		{simLossyRoom(t, "hostile hold full 1 of 3, the others lose 3 %", simLieHoldTiny), simHoldCheck},
+		{simLossyRoom(t, "hostile mild full 1 of 3, the others lose 3 %", simLieMildFull), simHoldCheck},
 		{simHoldAfterDip(t, "hostile hold 1 of 3 after a dip", []int{2}), simBackCheck},
 		{simHoldAfterDip(t, "no liar after a dip (control)", nil), simBackCheck},
 		{simHonestLossy(t), simHonestCheck},
@@ -303,7 +305,17 @@ var (
 	simLieMild     = media.Feedback{Level: media.PathMild, Kbps: 11000, Loss: 0.06, DelayMs: 50}
 	simLieMildFull = media.Feedback{Level: media.PathMild, Kbps: 1500, Loss: 0.06, DelayMs: 90} // a full path at 1.5 Mbit/s
 	simLieHoldFull = media.Feedback{Level: media.PathHold, Kbps: 1500, DelayMs: 45}
+	simLieHoldTiny = media.Feedback{Level: media.PathHold, Kbps: 1, DelayMs: 45}
 )
+
+// The others lose 3 % on their own downlinks: their grades go hold now and then, so "clean all
+// along" does not hold for them, and a liar must not pass for the path's figure (self-check of
+// CC-2a-lite: a hold with a queue and 1 kbit/s arriving cut the rate to the floor at once).
+func simLossyRoom(t testing.TB, name string, fb media.Feedback) simScenario {
+	sc := simHostile(t, name, 3, []int{1}, fb, 1)
+	sc.Ingress = map[int]simLink{2: {Loss: 0.03}, 3: {Loss: 0.03}}
+	return sc
+}
 
 // A hold neither cuts nor climbs: a viewer that says hold for good would keep a stream down where a
 // dip of the broadcaster's link left it. From 15 s on, the others clean, the rate must be back.
