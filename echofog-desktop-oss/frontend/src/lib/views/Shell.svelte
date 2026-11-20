@@ -126,7 +126,7 @@
   // does not repeat it
   $: railCard = railCardShown($selfCards);
 
-  // offline for a while after start (the built-in nodes may be blocked): offer to add a node by hand
+  // offline for a while after start (there are no built-in nodes): offer to open a link or an invitation, or to add a node by hand
   let offlineSince = Date.now();
   let now = Date.now();
   let bannerHidden = false;
@@ -330,7 +330,8 @@
           <b>{$t('boot.offlineTitle')}</b>
           <span>{$t('boot.offlineText')}</span>
         </div>
-        <button class="primary small" on:click={addNode}>{$t('boot.offlineAction')}</button>
+        <button class="primary small" on:click={() => openLinkDialog('')}>{$t('boot.offlineOpen')}</button>
+        <button class="small" on:click={addNode}>{$t('boot.offlineAction')}</button>
         <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => (bannerHidden = true)}><Icon name="close" size={15} /></button>
       </div>
     {/if}

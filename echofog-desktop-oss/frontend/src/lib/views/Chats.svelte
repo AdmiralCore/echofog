@@ -4,6 +4,8 @@
   import QRCode from 'qrcode';
   import { me, profile } from '../stores/session.js';
   import { openLinkDialog } from '../links.js';
+  import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
+  import { netStatus } from '../stores/net.js';
   import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
   import { canCreate, createSpace as makeSpace, DEFAULT_TEMPLATE } from '../features/chat/spaceCreate.js';
   import { isCallActive, peerInfo, stageExpanded } from '../stores/call.store.js';
@@ -250,6 +252,10 @@
       setTimeout(() => (copied = ''), 1500);
     }
   }
+  // fresh profile: paste a link or an invitation (no built-in entry nodes)
+  let firstText = '';
+  let firstSkipped = firstLinkSkipped();
+  function openFirst() { const v = firstText.trim(); firstText = ''; openLinkDialog(v); }
 </script>
 
 <svelte:window on:mousemove={onResize} on:mouseup={endResize} on:keydown={onKey} bind:innerWidth={winW} />
@@ -394,6 +400,17 @@
           {:else}
             <span class="empty-ic"><Icon name="message" size={22} /></span>
             <p class="small muted">{$t('chats.empty')}</p>
+            {#if needsFirstLink($chats, $netStatus, firstSkipped)}
+              <div class="firstlink">
+                <b class="small">{$t('links.first.title')}</b>
+                <p class="small muted">{$t('links.first.text')}</p>
+                <input class="fl-in" bind:value={firstText} placeholder={$t('links.first.placeholder')} aria-label={$t('links.first.title')} on:keydown={(e) => e.key === 'Enter' && openFirst()} />
+                <div class="row fl-act">
+                  <button class="primary small" on:click={openFirst}>{$t('links.first.open')}</button>
+                  <button class="small" on:click={() => { skipFirstLink(); firstSkipped = true; }}>{$t('links.first.skip')}</button>
+                </div>
+              </div>
+            {/if}
           {/if}
         </div>
         {/if}
@@ -506,6 +523,9 @@
   .conv .badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-2xs); font-weight: var(--fw-bold); display: inline-grid; place-items: center; }
   .conv .badge.mention { background: var(--danger); color: var(--danger-ink); }
   .empty { padding: 28px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+  .firstlink { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 12px; border-radius: var(--r-xl); background: var(--surface-2); }
+  .fl-in { width: 100%; }
+  .fl-act { gap: 8px; }
   .empty-ic { width: 44px; height: 44px; border-radius: var(--r-xl); display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
   .skel { display: flex; align-items: center; gap: 10px; padding: 8px 8px; }
   .skel .lines { flex: 1; display: flex; flex-direction: column; gap: 6px; }
