@@ -141,6 +141,9 @@ type ActiveRoomState struct {
 	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
 	clipKeyframe map[string]time.Time
 	sendRate     sendRateState
+	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
+	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
+	pressure func() (dropped uint64, backlog int)
 	// feedback holds the latest path report of each child on each stream (feedback.go)
 	feedback     map[string]map[types.PeerID]viewerReport
 	lastFeedback time.Time
@@ -201,6 +204,15 @@ type ActiveRoomState struct {
 	// coordinator: a member's tile backdrop changed since the manifest last went out
 	backdropsChanged  bool
 	lastBackdropFlood time.Time
+}
+
+// videoPressure is how much video the room's send queue has dropped so far and its deepest queue
+// now (rate.go): the pressure set on the room, else the dispatcher's outbox.
+func (room *ActiveRoomState) videoPressure() (dropped uint64, backlog int) {
+	if room.pressure != nil {
+		return room.pressure()
+	}
+	return room.Dispatcher.VideoPressure()
 }
 
 // RoomSnapshot is a read-only view of the room, for UI and tests.
