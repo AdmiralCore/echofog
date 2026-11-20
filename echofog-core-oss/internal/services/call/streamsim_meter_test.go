@@ -108,3 +108,89 @@ func TestStreamSim_MeterMatchesMedia(t *testing.T) {
 	}
 }
 
+// simMeter is media's rxMeter (media/feedback.go), copied: the call package cannot reach it. The grade
+// is the real one (media.CongestionOf). Keep it line for line with rxMeter; TestStreamSim_MeterMatchesMedia
+// says when it is not.
+const (
+	simFbBaseline = 40
+	simFbMinUnits = 30
+	simFbLateMs   = 25
+	simFbJump     = 4096
+)
+
+type simMeter struct {
+	started   bool
+	highest   uint32
+	newestTs  uint32
+	units     float64
+	lost      float64
+	prevUnits float64
+	prevLost  float64
+	bytes     int
+	delaySum  int64
+	delayN    int
+	delayMin  int64
+	baselines [simFbBaseline]int64
+	nBase     int
+	prevQ     int
+}
+
+func newSimMeter() *simMeter { return &simMeter{} }
+
+func (r *simMeter) add(seq uint32, ts uint32, size int, now int64) {
+	if jump := int32(seq - r.highest); !r.started || jump > simFbJump || jump < -simFbJump {
+		r.started, r.highest, r.newestTs = true, seq, ts
+		r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+	}
+	if jump := int32(seq - r.highest); jump > 0 {
+		r.units += float64(jump)
+		r.highest = seq
+	}
+	if int32(ts-r.newestTs) > 0 {
+		r.newestTs = ts
+	}
+	if int32(r.newestTs-ts) > simFbLateMs {
+		return
+	}
+	r.bytes += size
+	d := int64(int32(uint32(now) - ts))
+	if r.delayN == 0 || d < r.delayMin {
+		r.delayMin = d
+	}
+	r.delaySum += d
+	r.delayN++
+}
+
+func (r *simMeter) window(interval time.Duration) media.Feedback {
+	var fb media.Feedback
+	if !r.started {
+		return fb
+	}
+	fb.Kbps = int(int64(r.bytes) * 8 / max(interval.Milliseconds(), 1))
+	units, lost := r.units+r.prevUnits, r.lost+r.prevLost
+	lossKnown := units >= simFbMinUnits
+	burst := 0.0
+	if units > 0 {
+		fb.Loss = min(1, lost/units)
+	}
+	if r.units >= simFbMinUnits {
+		burst = min(1, r.lost/r.units)
+	}
+	if r.delayN > 0 {
+		r.baselines[r.nBase%simFbBaseline] = r.delayMin
+		r.nBase++
+		base := r.baselines[0]
+		for i := 1; i < min(r.nBase, simFbBaseline); i++ {
+			base = min(base, r.baselines[i])
+		}
+		fb.DelayMs = int(max(0, r.delaySum/int64(r.delayN)-base))
+	}
+	fb.Level = media.CongestionOf(fb.Loss, burst, units, lossKnown, fb.DelayMs, r.prevQ)
+	r.prevQ = fb.DelayMs
+	if r.units >= simFbMinUnits/2 {
+		r.prevUnits, r.prevLost = r.units, r.lost
+		r.units, r.lost = 0, 0
+	}
+	r.bytes, r.delaySum, r.delayN = 0, 0, 0
+	return fb
+}
