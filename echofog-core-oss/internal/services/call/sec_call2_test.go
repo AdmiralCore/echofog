@@ -296,3 +296,61 @@ func TestLateJoinerSpeaksTheRoomsKeyAtOnce(t *testing.T) {
 	require.Eventually(t, func() bool { return keyed(late) }, testutil.Slow(5*time.Second), 2*time.Millisecond, "the late joiner got no key")
 	assert.NotEqual(t, roomID, late.cm.dispatcher().SendKeyID(), "the late joiner sends under the room key the others no longer open")
 }
+
+// The lead is claimed by more than room_sync: an election, a tree manifest and a coordinator heartbeat name their
+// sender the coordinator too. A member that claims it with an epoch far ahead is refused by each of them, or the bound on
+// room_sync would only move the attack to another signal.
+func TestLeadClaimsFarAheadAreRefusedOnEverySignal(t *testing.T) {
+	nodes, signers, _ := signedRoom(t, 3)
+	member := nodes[1]
+	claimant, cs := nodes[2].id, signers[2]
+	_, epoch := roomEpoch(member)
+	far := epoch + maxEpochLead + 1
+	send := func(a signaling.SignalAction, e uint64, payload any) {
+		env, err := signaling.EncodeSignedSignal(cs, a, "room-1", claimant, e, payload)
+		require.NoError(t, err)
+		require.NoError(t, member.cm.handleIncomingSignaling(env, claimant))
+	}
+	send(signaling.ActionCoordinatorElection, far, claimant)
+	send(signaling.ActionTreeManifest, far+1, tree.BuildVoiceTopology("room-1", far+1, claimant, nil))
+	send(signaling.ActionCoordinatorHeartbeat, far+2, signaling.CoordinatorHeartbeatPayload{})
+	coord, now := roomEpoch(member)
+	assert.Equal(t, nodes[0].id, coord, "a claim far ahead took the lead")
+	assert.Equal(t, epoch, now)
+
+	// within the bound an election of a member is taken: it is the bound that refused the claims above
+	send(signaling.ActionCoordinatorElection, epoch+1, claimant)
+	coord, _ = roomEpoch(member)
+	assert.Equal(t, claimant, coord, "a member's election within the bound was refused")
+}
+
+// In a call with a door an account the group log no longer lets speak cannot take the lead by an election either.
+func TestDoorElectionFromAnAccountTheLogDropsIsRefused(t *testing.T) {
+	h := newDoorHarness(t)
+	_, nodes := doorRoom(t, h, 3)
+	starter, a, b := nodes[0], nodes[1], nodes[2]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	bacc := h.seat(t, starter, b)
+	require.Eventually(t, func() bool {
+		a.cm.mu.RLock()
+		defer a.cm.mu.RUnlock()
+		mf := a.cm.activeRoom.VoiceManifest
+		if mf == nil {
+			return false
+		}
+		_, in := mf.Profiles[b.id]
+		return in && a.cm.activeRoom.joined
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "b is not in a's manifest")
+	h.log.mu.Lock()
+	delete(h.log.members, bacc.node)
+	h.log.mu.Unlock()
+	bs := b.cm.signer.(*testSigner)
+	_, epoch := roomEpoch(a)
+	env, err := signaling.EncodeSignedSignal(bs, signaling.ActionCoordinatorElection, h.callID, b.id, epoch+1, b.id)
+	require.NoError(t, err)
+	require.NoError(t, a.cm.handleIncomingSignaling(env, b.id))
+	coord, now := roomEpoch(a)
+	assert.Equal(t, starter.id, coord, "an account the log dropped took the lead by an election")
+	assert.Equal(t, epoch, now)
+}
