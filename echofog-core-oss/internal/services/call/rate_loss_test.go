@@ -313,3 +313,46 @@ func TestSendRateLoss_AHoldWithoutAQueueKeepsTheRate(t *testing.T) {
 	lossy := media.Feedback{Level: media.PathHold, Loss: 0.03, DelayMs: 5, Kbps: 3000}
 	require.Equal(t, 3400.0, rateAfterReports(t, 3400, 12000, lossy))
 }
+
+// rateWithViewers runs rate ticks of a broadcaster with three viewers whose reports at each tick
+// are fb(tick, viewer) and returns the rate after them.
+func rateWithViewers(t *testing.T, ticks int, fb func(tick, viewer int) media.Feedback) float64 {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	b := nodes[1]
+	b.cm.mu.Lock()
+	defer b.cm.mu.Unlock()
+	room := b.cm.activeRoom
+	require.NotNil(t, room)
+	room.localStreams["s"] = signaling.StreamAnnouncePayload{StreamID: "s", MediaType: "screen", BitrateKbps: 12000}
+	room.sendRate = sendRateState{kbps: 12000, sinceCut: rateCooldown + 1}
+	viewers := []types.PeerID{{1}, {2}, {3}}
+	now := b.cm.now()
+	for tick := range ticks {
+		reps := make(map[types.PeerID]viewerReport, len(viewers))
+		for i, v := range viewers {
+			reps[v] = viewerReport{fb: fb(tick, i), viewer: v, at: now}
+		}
+		room.feedback["s"] = reps
+		b.cm.rateTickLocked(room, now)
+		now = now.Add(rateInterval)
+	}
+	return room.sendRate.kbps
+}
+
+// A liar that says its path is full with nothing arriving, next to two viewers whose paths queue
+// at every keyframe (a hold with a queue one tick in four, what the stream sends arriving): the
+// others are never free of a queue, so the liar is not found apart; its figure alone must not set
+// the rate (CC-2a-lite self-check: it held the stream at the floor for as long as it lied).
+func TestSendRateLoss_OneViewersFigureOfAFullPathDoesNotSetTheRate(t *testing.T) {
+	got := rateWithViewers(t, 40, func(tick, viewer int) media.Feedback {
+		switch {
+		case viewer == 0:
+			return media.Feedback{Level: media.PathHold, DelayMs: 45, Kbps: 1}
+		case tick%4 == 0:
+			return media.Feedback{Level: media.PathHold, DelayMs: 45, Kbps: 14000}
+		}
+		return media.Feedback{Level: media.PathClean, DelayMs: 5, Kbps: 14000}
+	})
+	require.Greater(t, got, 0.85*12000, "the liar held the rate at %.0f kbit/s", got)
+}
