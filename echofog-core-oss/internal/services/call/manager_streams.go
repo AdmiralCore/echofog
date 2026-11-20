@@ -263,6 +263,9 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 				"stream", ann.StreamID, "owner", calllog.Peer(cur.Broadcaster), "claimant", calllog.Peer(ann.Broadcaster))
 			return // stream IDs are owned by their first broadcaster
 		}
+	} else if streamsOfLocked(room, ann.Broadcaster) >= maxStreamsPerMember {
+		m.boundDropLocked("stream", ann.Broadcaster) // the member stays; this stream is not taken
+		return
 	} else if _, err := room.StreamEngine.RegisterStream(ann.StreamID, ann.Broadcaster, ann.MediaType, ann.BitrateKbps, ann.Profile); err != nil {
 		m.logger.Warn("Stream registration failed", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster), "err", err)
 		return

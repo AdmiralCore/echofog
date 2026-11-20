@@ -277,7 +277,9 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			m.logger.Info("Stream announced", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster),
 				"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)
 		}
-		room.announces[ann.StreamID] = ann
+		if !m.keepAnnounceLocked(room, ann) {
+			return false // past the bound: neither kept nor passed on
+		}
 		m.notifyAnnounceLocked(ann)
 		return true
 
@@ -374,6 +376,10 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			return
 		}
 		if !m.doorAdmitLocked(room, env, jp) {
+			return
+		}
+		if _, member := room.ConnectedPeers[sender]; !member && !isDoorCall(room) && len(room.ConnectedPeers) >= maxCallMembers {
+			m.boundDropLocked("member", sender) // a call with a door is bounded by its seats (door.MaxSeats)
 			return
 		}
 		m.noteKXLocked(room, sender, jp.KX, jp.SK, now)
@@ -562,8 +568,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			}
 		}
 		for _, ann := range rs.Announces {
-			if _, known := room.announces[ann.StreamID]; !known {
-				room.announces[ann.StreamID] = ann
+			if _, known := room.announces[ann.StreamID]; !known && m.keepAnnounceLocked(room, ann) {
 				m.notifyAnnounceLocked(ann)
 			}
 		}
