@@ -25,9 +25,9 @@ type BootstrapNode struct {
 	Kind string `json:"kind,omitempty"`
 }
 
-// BootstrapStatus lists the nodes built into this release and the ones the user added. When the
-// built-in ones are blocked (or a release ships none), a node address from a friend or from the
-// project's channel gets the app into the network.
+// BootstrapStatus lists the entry nodes the user added and, if a build or the operator supplied
+// any, the preset ones (BuiltIn; empty in a release: there are no built-in nodes). A link, an
+// invitation or a node address from a friend gets the app into the network.
 type BootstrapStatus struct {
 	BuiltIn []BootstrapNode `json:"builtIn"`
 	Custom  []BootstrapNode `json:"custom"`
@@ -86,7 +86,8 @@ func normalizeBootstrap(in []string) ([]string, error) {
 	return out, nil
 }
 
-// bootstrapList is the built-in nodes plus the user's, once each. The node's maintainer dials it,
+// bootstrapList is the preset nodes (empty unless a build or the operator supplied some) plus the
+// user's, once each. The node's maintainer dials it,
 // so a node added later is retried when the app goes offline.
 func bootstrapList(builtIn, custom []string) []string {
 	have := map[string]bool{}
