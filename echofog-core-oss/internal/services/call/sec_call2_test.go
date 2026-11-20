@@ -268,3 +268,31 @@ func TestCoordinatorBoundsMembersOfACallWithoutADoor(t *testing.T) {
 	assert.Equal(t, maxCallMembers, n, "a call without a door admitted members past the bound")
 	assert.Equal(t, uint64(3), coord.BoundDrops()) // the coordinator is a member too: 64 seats, 66 asked, 63 taken
 }
+
+// A member that joins after the first rotation, when the others no longer open the room key, gets the key the room
+// speaks and sends with it at once: waiting the switch delay on the room key would leave its first words unheard.
+func TestLateJoinerSpeaksTheRoomsKeyAtOnce(t *testing.T) {
+	m := newMesh()
+	nodes, key := newRoom(t, m, 2)
+	keyed := func(nd *testNode) bool {
+		nd.cm.mu.RLock()
+		defer nd.cm.mu.RUnlock()
+		return nd.cm.activeRoom != nil && nd.cm.activeRoom.keyEpoch > 0
+	}
+	require.Eventually(t, func() bool { return keyed(nodes[0]) && keyed(nodes[1]) }, testutil.Slow(5*time.Second), 20*time.Millisecond)
+	time.Sleep(media.RoomKeyGrace + time.Second) // the others open the room key no more
+
+	s := newTestSigner()
+	cm := newCallManager(meshPort{m, s.id()}, s, s.id())
+	late := &testNode{cm: cm, id: s.id(), log: &mediaLog{units: make(map[string]map[uint32]bool)}}
+	m.mu.Lock()
+	m.nodes[s.id()] = cm
+	m.mu.Unlock()
+	require.NoError(t, cm.JoinRoom("room-1", nodes[0].id, key, tree.PeerNodeProfile{UploadKbps: 40000, MaxRelayChildren: 2}))
+	t.Cleanup(func() { _ = cm.LeaveRoom() })
+	d := media.NewMediaDispatcher(types.PeerID{}, nil, nil, nil)
+	require.NoError(t, d.SetRoomKey(key))
+	roomID := d.SendKeyID()
+	require.Eventually(t, func() bool { return keyed(late) }, testutil.Slow(5*time.Second), 2*time.Millisecond, "the late joiner got no key")
+	assert.NotEqual(t, roomID, late.cm.dispatcher().SendKeyID(), "the late joiner sends under the room key the others no longer open")
+}
