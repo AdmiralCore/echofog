@@ -274,3 +274,17 @@ func TestSendRateLoss_ThreePercentRecoveredLossClimbsFromHalfThePreset(t *testin
 		t.Fatalf("%d of 20 seeds stayed below 9 Mbit/s after 90 s at 3 %% loss from 5.4", low)
 	}
 }
+
+// The same path with a milder host: 3.5 % lost above 20 Mbit/s. Not a cut, but no climb either:
+// thousands of units say it is real, and the stream must not walk up to the cap of 35 Mbit/s.
+func TestSendRateLoss_ThreeAndAHalfPercentOnManyUnitsDoesNotClimbToTheCap(t *testing.T) {
+	high := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		if mean := satLoop(seed, 0.02, 0.035, 20000, 35000, 18000, 90); mean > 26000 {
+			high++
+		}
+	}
+	if high > 2 {
+		t.Fatalf("%d of 20 seeds climbed above 26 Mbit/s on a path that loses 3.5 %% above 20", high)
+	}
+}

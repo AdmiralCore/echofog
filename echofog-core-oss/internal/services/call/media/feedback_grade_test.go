@@ -42,8 +42,9 @@ func TestCongestionOf_TheBandsNarrowWithTheUnitsMeasured(t *testing.T) {
 		{0.02, 100, PathClean}, // the lab's loss2 at the floor
 		{0.02, 800, PathClean}, // ... and at the preset: it climbs
 		{0.03, 100, PathClean},
-		{0.035, 3000, PathClean}, // hold starts at 4 % at any rate: a 3 % path must climb
-		{0.04, 3000, PathHold},
+		{0.03, 3000, PathHold}, // thousands of units: 3 % is real, the rate stays
+		{0.03, 800, PathClean}, // 12 Mbit/s: not yet
+		{0.035, 3000, PathHold},
 		{0.045, 3000, PathHold},
 		{0.12, 100, PathHeavy},
 		{0.052, 30, PathHold}, // the fewest units: the mild band stops at 9 %, short of heavy

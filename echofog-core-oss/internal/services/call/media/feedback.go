@@ -54,26 +54,28 @@ type Feedback struct {
 
 // A loss the NACKs and the parity repair, with no queue building, is the path's random loss, not
 // its limit. A stream that held and cut itself at 2 % found no way back up: that grade was "hold",
-// which never climbs, and the noise of a few hundred units a window cut it again (STREAM-INV-4):
-// hold starts at 4 %, whatever the rate.
-// The mild band, the cut, is another matter: its noise depends on how many units a window holds
-// (~100 at 600 kbit/s, thousands at 25 Mbit/s). A fixed 8 % let eight viewers of a 2K144 stream
-// lose 5-9 % at 25-38 Mbit/s with no queue, hold there and resend five times as much
-// (STREAM-FIX-7c). So mild is the old 5 % plus a margin of lossNoise standard deviations of the
-// loss measured over the units of the two windows, capped: about 8 % at a hundred units, 5.6 % at
-// three thousand. (Narrowing the hold band the same way kept a 3 % path at a third of its rate:
-// the climb needs four clean ticks in a row.)
+// which never climbs, and the noise of a few hundred units a window cut it again (STREAM-INV-4).
+// But the noise is a matter of how many units a window holds: ~100 at 600 kbit/s, thousands at
+// 25 Mbit/s. A fixed 4 % / 8 % let eight viewers of a 2K144 stream lose 2-9 % at 25-38 Mbit/s with
+// no queue, climb or hold there and resend five times as much (STREAM-FIX-7c). So both bands are
+// the old ones (hold 2 %, mild 5 %) plus a margin of standard deviations of the loss measured
+// over the units of the two windows, capped at what STREAM-FIX-7 had (hold 4 %, mild 8 %; mild
+// stays below heavy): at a hundred units that is 4 % / 8 %, at three thousand 2.4 % / 5.6 %. The
+// hold margin is wide (2.5): the climb needs four clean ticks in a row, and one at 1.4 pinned a
+// 3 % path at a third of its rate.
 const (
-	holdLoss  = 0.04 // the rate stays
-	mildLoss  = 0.05 // the rate goes down a little, from here on with many units
-	lossNoise = 1.4  // standard deviations of margin on mild
-	mildMax   = 0.09 // below heavy (10 %), however few the units
+	holdLoss  = 0.02
+	mildLoss  = 0.05
+	holdNoise = 2.5
+	mildNoise = 1.4
+	holdMax   = 0.04 // the rate stays
+	mildMax   = 0.08 // the rate goes down a little
 )
 
-// mildBand is the loss from which a window counts as mild, given the units it holds.
-func mildBand(units float64) float64 {
+// band is the loss from which a window counts as `base` or worse, given the units it holds.
+func band(base, noise, ceiling, units float64) float64 {
 	n := max(units, feedbackMinUnits)
-	return min(mildMax, mildLoss+lossNoise*math.Sqrt(mildLoss*(1-mildLoss)/n))
+	return min(ceiling, base+noise*math.Sqrt(base*(1-base)/n))
 }
 
 // congestionOf grades a window by the loss of the last two (one window of a quarter second is
@@ -86,9 +88,9 @@ func congestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Cong
 		return PathFlood
 	case lossKnown && loss >= 0.10, both(200):
 		return PathHeavy
-	case lossKnown && loss >= mildBand(units), q >= 80 && prevQ >= 40 && q > prevQ, both(120):
+	case lossKnown && loss >= band(mildLoss, mildNoise, mildMax, units), q >= 80 && prevQ >= 40 && q > prevQ, both(120):
 		return PathMild
-	case lossKnown && loss >= holdLoss, q >= 40:
+	case lossKnown && loss >= band(holdLoss, holdNoise, holdMax, units), q >= 40:
 		return PathHold
 	}
 	return PathClean
