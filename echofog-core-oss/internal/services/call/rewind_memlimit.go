@@ -2,7 +2,12 @@
 
 package call
 
-import "sync"
+import (
+	"math"
+	"os"
+	"runtime/debug"
+	"sync"
+)
 
 // The rewind rings hold up to rewind.DefaultBudget (200 MB) by design: it is what going back in a
 // stream is made of, not a leak (STREAM-INV-6: the pprof of a viewer of 2K144 shows 200 of 254 MB
@@ -23,4 +28,20 @@ var memLimit struct {
 
 // applyRewindMemoryLimit sets the soft memory limit of the process to the rings' budget plus the
 // headroom. A limit somebody else chose (GOMEMLIMIT or another SetMemoryLimit) is left alone.
-func applyRewindMemoryLimit(budget int) { _ = budget }
+func applyRewindMemoryLimit(budget int) {
+	memLimit.mu.Lock()
+	defer memLimit.mu.Unlock()
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	cur := debug.SetMemoryLimit(-1)
+	if cur != math.MaxInt64 && cur != memLimit.mine {
+		return
+	}
+	want := int64(budget) + rewindMemoryHeadroom
+	if want == cur {
+		return
+	}
+	debug.SetMemoryLimit(want)
+	memLimit.mine = want
+}
