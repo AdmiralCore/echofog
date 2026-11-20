@@ -36,6 +36,10 @@ type Options struct {
 	Levels []Level
 	// OnLevel is told each change of level and why ("bitrate", "screens"), on the stream's goroutine.
 	OnLevel func(l Level, why string)
+	// OnMinimized is told when the shared window is minimized (true) or shown again (false), on the
+	// stream's goroutine, so it must not block. A minimized window shows no new picture; the stream
+	// goes on and repeats the last one.
+	OnMinimized func(minimized bool)
 	// TemporalLayers is how many temporal layers to ask the encoder for (1: none); 0 picks by the
 	// frame rate. An encoder that cannot make them sends one layer, as before.
 	TemporalLayers int

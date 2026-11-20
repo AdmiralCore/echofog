@@ -249,7 +249,11 @@ class CallService {
     EventsOn('screen:native_ended', ({ streamId, reason } = {}) => {
       if (!streamId || get(callState).screenStreamId !== streamId) return;
       log.warn('screen', "the app's own screen capture ended by itself", { streamId, reason });
-      this.stopScreenShare().then(() => this.notify(/closed/.test(reason || '') ? tr('call.notice.sharedWindowClosed') : tr('call.notice.nativeEnded')));
+      this.stopScreenShare().then(() => this.notify(/monitor/.test(reason || '') ? tr('call.notice.sharedMonitorGone') : /closed/.test(reason || '') ? tr('call.notice.sharedWindowClosed') : tr('call.notice.nativeEnded')));
+    });
+    EventsOn('screen:native_minimized', ({ streamId, minimized } = {}) => {
+      if (!streamId || get(callState).screenStreamId !== streamId) return;
+      this.notify(minimized ? tr('call.notice.sharedWindowMinimized') : tr('call.notice.sharedWindowShown'));
     });
     EventsOn('call:kicked', () => {
       log.warn('call', 'removed from the call by the room');
