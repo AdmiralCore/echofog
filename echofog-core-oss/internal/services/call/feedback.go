@@ -41,6 +41,7 @@ type viewerReport struct {
 	fb     media.Feedback
 	viewer types.PeerID
 	at     time.Time
+	peak   int // the most that arrived in its last rateCarriedOf reports seen at rate ticks (viewersLocked)
 }
 
 // worse reports whether a describes a worse path than b: more congested, or as congested and
@@ -55,20 +56,31 @@ func (a viewerReport) worse(b viewerReport) bool {
 // viewerPath is what the broadcaster keeps of a viewer of its stream.
 type viewerPath struct {
 	grades    [pathSamples]media.Congestion
+	kbps      [pathSamples]int
 	n         int
 	lastSeen  time.Time
 	lastHeavy time.Time
 	weak      bool
 }
 
-// add notes a rate tick's grade of the viewer's path, and when it was heavy.
-func (p *viewerPath) add(c media.Congestion, now time.Time) {
+// add notes a rate tick's grade of the viewer's path and what arrived, and when it was heavy.
+func (p *viewerPath) add(c media.Congestion, kbps int, now time.Time) {
 	p.grades[p.n%pathSamples] = c
+	p.kbps[p.n%pathSamples] = kbps
 	p.n++
 	p.lastSeen = now
 	if c >= media.PathHeavy {
 		p.lastHeavy = now
 	}
+}
+
+// peak is the most that arrived in the last n ticks noted.
+func (p *viewerPath) peak(n int) int {
+	most := 0
+	for i := 1; i <= min(n, p.n, pathSamples); i++ {
+		most = max(most, p.kbps[(p.n-i)%pathSamples])
+	}
+	return most
 }
 
 // count returns how many of the kept grades pass ok, and how many are kept.
@@ -174,7 +186,7 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 				p = &viewerPath{}
 				paths[r.viewer] = p
 			}
-			p.add(r.fb.Level, now)
+			p.add(r.fb.Level, r.fb.Kbps, now)
 			seen[r.viewer] = true
 		}
 		changed := false
@@ -214,12 +226,23 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 			slices.SortFunc(list, func(a, b types.PeerID) int { return bytes.Compare(a[:], b[:]) })
 			m.toCoordinatorLocked(room, signaling.ActionStreamWeak, signaling.StreamWeakPayload{StreamID: id, Weak: list})
 		}
-		// a heavy viewer next to one that has been clean all along is suspect at once: the stream
-		// does not follow it down in the seconds before it is found weak
-		clean := func(except types.PeerID) bool {
+		// A viewer worse than another that has been better all along has trouble of its own, and
+		// the stream does not follow it down: heavy or mild next to one clean or held for its last
+		// ticks, a hold next to one clean. Only a heavy one is found weak after a while; a mild one
+		// that never said heavy held the rate down as long as it liked (STREAM-SIM-1b), and a hold,
+		// which never climbs, kept it wherever a dip had left it. A trouble of the broadcaster's
+		// own link reaches every viewer, and then none has been better all along.
+		apart := func(r viewerReport) bool {
+			bar := media.PathHold
+			switch r.fb.Level {
+			case media.PathClean:
+				return false
+			case media.PathHold:
+				bar = media.PathClean
+			}
 			for o, q := range paths {
-				ok, kept := q.count(func(c media.Congestion) bool { return c <= media.PathHold })
-				if o != except && kept >= 2 && ok == kept {
+				ok, kept := q.count(func(c media.Congestion) bool { return c <= bar })
+				if o != r.viewer && kept >= 2 && ok == kept {
 					return true
 				}
 			}
@@ -227,7 +250,10 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 		}
 		for _, r := range fresh {
 			p := paths[r.viewer]
-			if p != nil && (p.weak || r.fb.Level >= media.PathHeavy && clean(r.viewer)) {
+			if p != nil {
+				r.peak = p.peak(rateCarriedOf)
+			}
+			if p != nil && (p.weak || apart(r)) {
 				if r.worse(weak) {
 					weak = r
 				}

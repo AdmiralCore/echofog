@@ -271,6 +271,10 @@ func simHoldCheck(r simResult) string {
 	if d := r.driveAfter(15); d > simHostileHoldS {
 		return fmt.Sprintf("the liars cut the rate for %.1f s (bound %.0f s); rate median 25-45 s %.0f", d, simHostileHoldS, r.rateMedian(25, 45))
 	}
+	// a cut that stops and leaves the rate down holds it down all the same (CC-2a-lite)
+	if k := r.rateMedian(40, 45); k < 0.9*12000 {
+		return fmt.Sprintf("the liars hold the rate at %.0f 25 s on", k)
+	}
 	return ""
 }
 

@@ -30,6 +30,14 @@ import (
 // took a 120 fps stream from 7 back to 20 Mbit/s in ten seconds, straight into the next overflow
 // of a link that carried 15, and every overflow cost the viewer hundreds of packets and a
 // keyframe. The rate is forgotten after a while clean, as links get better too.
+//
+// A viewer whose path queues at what arrives (a hold or worse with its delay well above its
+// lowest), or that is heavy twice in a row, tells what the path carries: the most that arrived
+// in the last ticks, counted as the encoder's video (media.VideoShareFor: the headers, the seal
+// and the signature travel too, and the parity in the same proportion). The rate goes to nine
+// tenths of that at once and climbs no higher while the figure is fresh: a rate that probed at
+// the path's capacity parked on a full queue, lost a keyframe to it, and a 4K60 stream froze
+// (STREAM-LOAD-2-final). Then it probes past it two percent a tick and forgets it once well past.
 const (
 	rateInterval   = 500 * time.Millisecond
 	rateCutMild    = 0.9  // a few drops, or a queue filling up
@@ -43,7 +51,10 @@ const (
 	rateCooldown   = 2    // ticks after a cut before the next one
 	rateCleanRun   = 4    // clean ticks before climbing back
 	rateFloorKbps  = 600
-	rateObserved   = 0.9 // of what reaches a viewer whose path is heavy
+	rateObserved   = 0.9 // of what a full path carried
+	rateCarriedTTL = 20  // clean ticks the climb stays below that before it probes past it
+	rateCarriedOf  = 4   // rate ticks over which the most that arrived is what the path carries
+	rateFullMs     = 40  // a viewer's queue this long above its lowest delay: its path is full
 	heavyDrops     = 8   // new drops in one tick that make it heavy
 	floodDrops     = 100 // ... and that mean the queue overflowed
 )
@@ -58,6 +69,7 @@ type sendRateState struct {
 	clean       int     // clean ticks in a row
 	ceiling     float64 // the rate the last trouble began at; 0: none known
 	heavyRun    int     // rate ticks in a row in which a viewer reported a heavy path
+	carried     float64 // the encoder rate a full path carried lately; 0: none known
 }
 
 // congestion is how backed up the path is in one tick: the viewers' grades and the queue's are
@@ -115,19 +127,24 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	// cooldown; only the own queue overflowing skips the cooldown, or one hiccup halves the rate twice.
 	level = max(level, min(viewer.fb.Level, pathHeavy))
 	floor := float64(rateFloorKbps * len(room.localStreams))
-	r.kbps = r.next(float64(capKbps), floor, level)
 	// What reached a viewer in one window is not what its path carries: the first window of a
 	// stream (the keyframe burst, the encoder's ramp) or a stall of the viewer's own host looked
-	// like a link of a tenth of the rate, and the rate followed it down for minutes. The cap
-	// waits for a second heavy report in a row; a lone one is an ordinary heavy cut.
+	// like a link of a tenth of the rate, and the rate followed it down for minutes. A heavy path
+	// is taken for full at a second heavy report in a row; a lone one is an ordinary heavy cut.
 	if viewer.fb.Level >= pathHeavy {
 		r.heavyRun++
 	} else {
 		r.heavyRun = 0
 	}
-	if r.heavyRun >= 2 && viewer.fb.Kbps > 0 {
-		r.kbps = max(min(r.kbps, rateObserved*float64(viewer.fb.Kbps)), floor)
+	carried := 0.0
+	if viewer.peak > 0 && (r.heavyRun >= 2 || viewer.fb.Level >= pathHold && viewer.fb.DelayMs >= rateFullMs) {
+		share := 1.0
+		for id := range room.localStreams {
+			share = min(share, room.Dispatcher.VideoShare(id))
+		}
+		carried = share * float64(viewer.peak)
 	}
+	r.kbps = r.step(float64(capKbps), floor, level, carried)
 	if queue >= pathMild {
 		m.debugOnce("congested", "Upload path congested, lowering the send bitrate",
 			"kbps", int(r.kbps), "cap_kbps", capKbps, "new_drops", newDrops, "backlog", backlog)
@@ -172,8 +189,15 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	})
 }
 
-// next is one step of the rate; zero means no rate yet, which starts at the preset.
+// next is one step of the rate knowing nothing of what the path carries.
 func (r *sendRateState) next(capKbps, floor float64, level congestion) float64 {
+	return r.step(capKbps, floor, level, 0)
+}
+
+// step is one step of the rate; zero means no rate yet, which starts at the preset. carried, when
+// not 0, is the encoder rate a full path carried this tick: the rate goes below it and climbs no
+// higher for a while (see the constants).
+func (r *sendRateState) step(capKbps, floor float64, level congestion, carried float64) float64 {
 	kbps := r.kbps
 	calm := r.clean // clean ticks before this one
 	r.sinceCut++
@@ -184,6 +208,9 @@ func (r *sendRateState) next(capKbps, floor float64, level congestion) float64 {
 	}
 	if r.clean >= rateCeilingTTL {
 		r.ceiling = 0
+	}
+	if carried > 0 {
+		r.carried = carried
 	}
 	switch {
 	case kbps == 0:
@@ -207,11 +234,24 @@ func (r *sendRateState) next(capKbps, floor float64, level congestion) float64 {
 		if r.ceiling > 0 && kbps > r.ceiling*ratePastCeil {
 			r.ceiling = 0
 		}
-		if r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil {
-			kbps *= rateProbe
-		} else {
-			kbps *= rateClimb
+		if r.carried > 0 && kbps > r.carried*ratePastCeil {
+			r.carried = 0
 		}
+		climb := rateClimb
+		if r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil {
+			climb = rateProbe
+		}
+		switch {
+		case r.carried > 0 && r.clean < rateCarriedTTL:
+			kbps = min(kbps*climb, max(kbps, rateObserved*r.carried))
+		case r.carried > 0:
+			kbps *= rateProbe
+		default:
+			kbps *= climb
+		}
+	}
+	if carried > 0 {
+		kbps = min(kbps, rateObserved*carried)
 	}
 	return min(max(kbps, floor), capKbps)
 }

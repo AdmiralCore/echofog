@@ -4,6 +4,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"github.com/echofog/echofog-core/pkg/videolayer"
 )
 
 // What a viewer tells the broadcaster about its path. The broadcaster's own rate control only sees
@@ -255,4 +257,24 @@ func (d *MediaDispatcher) StreamFeedback(interval time.Duration) map[string]Feed
 // Exported for the call layer's tests of the rate control.
 func CongestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Congestion {
 	return congestionOf(loss, burst, units, lossKnown, q, prevQ)
+}
+
+// rtpVideoHeader is what a capture's RTP packet carries besides the encoder's video: the RTP
+// header, the layer mark and the FU-A indicator and header.
+const rtpVideoHeader = 12 + videolayer.ExtensionLen + 2
+
+// VideoShareFor is the share of a full video fragment's bytes, as a viewer counts what arrived
+// (Feedback.Kbps), that is the encoder's own video, for a stream ID this long on a transport with
+// this datagram floor (0: none): a unit is one RTP packet of VideoUnitBudgetFor bytes, sealed with
+// the header, nonce and tag and signed. The rate control sets the encoder's bits; the path carries
+// all of them, so what arrived times this share is the encoder rate the path carried. The parity
+// is not counted in what arrived, and it goes in the same proportion to the video either way.
+func VideoShareFor(streamIDLen, floor int) float64 {
+	unit := VideoUnitBudgetFor(streamIDLen, floor)
+	return float64(unit-rtpVideoHeader) / float64(unit+UnitSigLen+SealOverhead(streamIDLen))
+}
+
+// VideoShare is VideoShareFor a stream on the paths this node sends on now.
+func (d *MediaDispatcher) VideoShare(streamID string) float64 {
+	return VideoShareFor(len(streamID), d.datagramFloor())
 }
