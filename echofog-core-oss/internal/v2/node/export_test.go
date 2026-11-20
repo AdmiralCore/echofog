@@ -251,4 +251,7 @@ var SetOpenService = func(r *Runtime, f func(context.Context, *mux.Session, *ser
 }
 
 // CHAT-ADDR-1 seam: whether the chat directory may open a direct connection for a send.
+// KeyMismatch is the mapping of an Open error to chat.ErrKeyMismatch.
+var KeyMismatch = keyMismatch
+
 var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }

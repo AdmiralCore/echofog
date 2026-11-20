@@ -200,8 +200,19 @@ func (e *kenv) calls() (dhtN, bundleN int) {
 	return e.dhtN, bundleN
 }
 
+// newPeer makes a peer; background refreshes must end before it closes (cleanups run last in, first out).
+func (e *kenv) newPeer() *peer {
+	p := e.w.newPeer()
+	e.w.t.Cleanup(func() {
+		for _, d := range e.dirs {
+			d.wait()
+		}
+	})
+	return p
+}
+
 func (e *kenv) pair() (a, b *peer) {
-	a, b = e.w.newPeer(), e.w.newPeer()
+	a, b = e.newPeer(), e.newPeer()
 	e.know(a, b)
 	e.know(b, a)
 	e.live[a.self.Device], e.live[b.self.Device] = true, true
@@ -292,7 +303,7 @@ func TestKnownDirBundleGetRate(t *testing.T) {
 func TestKnownDirRefusesAForeignBundle(t *testing.T) {
 	e := newKenv(t)
 	a, b := e.pair()
-	c := e.w.newPeer()
+	c := e.newPeer()
 	e.dhtDown = true
 	e.bundle = func([32]byte) ([]byte, error) { return c.cr.Bundle() } // signed by c, not by b
 	if _, err := e.dirFor(a.self.Node).Resolve(context.Background(), b.self.Node); err == nil {
@@ -538,9 +549,9 @@ func TestKnownDirConcurrent(t *testing.T) {
 func TestKnownDirSilentDHTDoesNotDelayTheSend(t *testing.T) {
 	e := newKenv(t)
 	a, b := e.pair()
+	d := e.dirFor(a.self.Node)
 	e.block = make(chan struct{})
 	t.Cleanup(func() { close(e.block) })
-	d := e.dirFor(a.self.Node)
 	for i := 0; i < 3; i++ {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -597,15 +608,20 @@ func TestKnownDirWritesOnlyOnChange(t *testing.T) {
 	if e.books[a.self.Node].DeviceList(b.self.Node) == nil {
 		t.Fatal("the DHT answer did not update the book")
 	}
-	puts := e.kvs[a.self.Node].puts
-	for i := 0; i < 4; i++ {
+	step := func() {
 		d.Report(b.self.Node, b.self.Device, ReasonRefused)
-		e.w.clock.Add(2 * time.Minute)
+		e.w.clock.Add(10 * time.Second)
 		if _, err := d.Resolve(context.Background(), b.self.Node); err != nil {
 			t.Fatal(err)
 		}
+		d.wait()
 	}
-	if got := e.kvs[a.self.Node].puts; got > puts+1 {
+	step() // may fetch a bundle: one write
+	puts := e.kvs[a.self.Node].puts
+	for i := 0; i < 4; i++ {
+		step()
+	}
+	if got := e.kvs[a.self.Node].puts; got != puts {
 		t.Fatalf("%d store writes for answers that changed nothing", got-puts)
 	}
 }
@@ -651,9 +667,11 @@ func TestKnownDirPrekeysHashMismatchAsksTheDevice(t *testing.T) {
 	e := newKenv(t)
 	a, b := e.pair()
 	d := e.dirFor(a.self.Node)
+	e.direct = false                                                        // no bundle: the DHT copy is kept
 	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // kept: the DHT copy
 		t.Fatal(err)
 	}
+	e.direct = true
 	e.mu.Lock()
 	e.hash[b.self.Device] = bytes.Repeat([]byte{7}, 32) // the card names something else
 	e.mu.Unlock()
@@ -674,8 +692,8 @@ func TestKnownDirBoundKeepsContacts(t *testing.T) {
 	var contact [32]byte
 	e.maxAcc = 2 // before the first peer: the directory of a peer is built with the peer
 	e.protect = func(n [32]byte) bool { return n == contact }
-	a := e.w.newPeer()
-	contactP, otherP, thirdP := e.w.newPeer(), e.w.newPeer(), e.w.newPeer()
+	a := e.newPeer()
+	contactP, otherP, thirdP := e.newPeer(), e.newPeer(), e.newPeer()
 	contact = contactP.self.Node
 	d := e.dirFor(a.self.Node)
 	// the non-contact is the newer one: only the contact policy can keep the older contact
@@ -761,9 +779,11 @@ func TestKnownDirDoesNotRollBackThePrekeys(t *testing.T) {
 		t.Skip("the prekeys were not renewed")
 	}
 	d := e.dirFor(a.self.Node)
-	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // keeps the newer ones
+	e.direct = false
+	if _, err := d.Resolve(context.Background(), b.self.Node); err != nil { // keeps the newer ones (the DHT copy)
 		t.Fatal(err)
 	}
+	e.direct = true
 	e.dhtDown = true
 	e.bundle = func([32]byte) ([]byte, error) { return old.Env.Raw, nil }
 	e.w.clock.Add(6 * time.Minute)

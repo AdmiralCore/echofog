@@ -9,6 +9,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
@@ -87,10 +88,7 @@ const KnownChatNamespace = "v2/chat/known"
 func (r *Runtime) openChatStream(ctx context.Context, device [32]byte) (chat.Stream, error) {
 	_, st, err := r.Open(ctx, DeviceID(device), service.Chat, DialOpt{})
 	if err != nil {
-		if errors.Is(err, handshake.ErrPeerCard) || errors.Is(err, handshake.ErrKeyBinding) {
-			err = fmt.Errorf("%w: %v", chat.ErrKeyMismatch, err)
-		}
-		return nil, err
+		return nil, keyMismatch(err)
 	}
 	return st, nil
 }
@@ -333,5 +331,19 @@ func nextFetchPause(prev time.Duration, failed, limited bool) time.Duration {
 // call dial. It is false behind a proxy or in anonymous mode (the call route is then relay), with a relay-only call route,
 // and while the background is suspended.
 func (r *Runtime) directChatAllowed() bool {
-	return r.CallRoute() != route.Relay && r.Background() != BackgroundSuspended
+	if r.egress != nil || r.CallRoute() == route.Relay || r.Background() == BackgroundSuspended {
+		return false
+	}
+	// an anonymous node opens no direct connection (the same rule as a whisper): checked here as well as through the
+	// call route, so that a relay mode added later cannot reach a contact directly for a send
+	return r.cfg.Cards == nil || r.cfg.Cards.Visibility() != cards.Anonymous
+}
+
+// keyMismatch marks an Open error that says the device behind the address is not the one asked for (another device ID, or its
+// handshake key bound to another device) as chat.ErrKeyMismatch; an invalid or expired card of the peer is not a mismatch.
+func keyMismatch(err error) error {
+	if errors.Is(err, handshake.ErrDeviceMismatch) || errors.Is(err, handshake.ErrKeyBinding) {
+		return fmt.Errorf("%w: %v", chat.ErrKeyMismatch, err)
+	}
+	return err
 }

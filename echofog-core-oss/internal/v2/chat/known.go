@@ -104,24 +104,27 @@ type KnownDir struct {
 	mu   sync.Mutex
 	accs map[[32]byte]*acct
 	tick uint64
+	bg   sync.WaitGroup // background refreshes
 }
 
 // acct is what is kept for one account.
 type acct struct {
-	checked   time.Time // the last successful check of the device list (local, not signed)
-	persisted time.Time // checked as written to the store
-	stale     bool      // a send was refused: ask the DHT first, keep the rest as a fallback
-	lastFail  time.Time // the last failed DHT try
-	devs      map[[32]byte]*device
-	touched   uint64
-	written   []byte // the record as last written
+	checked    time.Time              // the last successful check of the device list (local, not signed)
+	persisted  time.Time              // checked as written to the store
+	stale      bool                   // a send was refused: ask the DHT first, keep the rest as a fallback
+	lastFail   time.Time              // the last failed DHT try
+	refreshing bool                   // a background DHT refresh is running
+	blocked    map[[32]byte]bool      // devices whose key did not match: no bundle is trusted until the DHT answers
+	asked      map[[32]byte]time.Time // the last BUNDLE_GET to a device
+	devs       map[[32]byte]*device
+	touched    uint64
+	written    []byte // the record as last written
 }
 
 type device struct {
 	raw    []byte
 	pk     *objects.Prekeys
 	used   bool
-	asked  time.Time // the last BUNDLE_GET
 	hasOPK bool
 }
 
@@ -211,7 +214,8 @@ func listLive(dl *objects.DeviceList, now time.Time) bool {
 	return t <= 0 || dl.Env.NotAfter > uint64(t) || uint64(t)-dl.Env.NotAfter < objects.ClockSkew
 }
 
-// Resolve implements Directory.
+// Resolve implements Directory. Known data comes first and a refresh of it runs in the background, so a DHT that does not
+// answer never delays a send; the DHT is asked in the call only when nothing known is usable.
 func (d *KnownDir) Resolve(ctx context.Context, account [32]byte) (*dht.Resolved, error) {
 	now := d.cfg.Now()
 	fresh := ctx.Value(freshKey{}) != nil
@@ -219,37 +223,51 @@ func (d *KnownDir) Resolve(ctx context.Context, account [32]byte) (*dht.Resolved
 	if !listLive(dl, now) {
 		dl = nil
 	}
-	refresh := d.refreshDue(account, dl, now)
-	if dl != nil && !refresh {
+	if dl != nil {
 		if res := d.known(ctx, account, dl, fresh, now); res != nil {
+			if d.refreshDue(account, dl, now) {
+				d.refreshAsync(account, now)
+			}
 			return res, nil
 		}
 	}
 	var dhtErr error = errNoData
-	if refresh || dl == nil {
-		if d.dhtAllowed(account, now) {
-			res, err := d.fromDHT(ctx, account, now)
-			if err == nil {
-				return res, nil
-			}
-			dhtErr = err
-		}
-	}
-	if dl != nil && refresh {
-		if res := d.known(ctx, account, dl, fresh, d.cfg.Now()); res != nil {
+	if d.claimDHT(account, now, false) {
+		res, err := d.fromDHT(ctx, account, now)
+		d.releaseDHT(account)
+		if err == nil {
 			return res, nil
 		}
+		dhtErr = err
 	}
 	return nil, dhtErr
 }
 
-// refreshDue says the DHT should be asked: nothing is known, a send was refused, or the last check is old.
-func (d *KnownDir) refreshDue(account [32]byte, dl *objects.DeviceList, now time.Time) bool {
-	if d.cfg.DHT == nil {
-		return false
+// dhtBackground bounds a refresh that runs without a caller.
+const dhtBackground = 20 * time.Second
+
+// refreshAsync asks the DHT in the background (one at a time per account, a minute apart after a failure).
+func (d *KnownDir) refreshAsync(account [32]byte, now time.Time) {
+	if !d.claimDHT(account, now, true) {
+		return
 	}
-	if dl == nil {
-		return true
+	d.bg.Add(1)
+	go func() {
+		defer d.bg.Done()
+		defer d.releaseDHT(account)
+		ctx, cancel := context.WithTimeout(context.Background(), dhtBackground)
+		defer cancel()
+		_, _ = d.fromDHT(ctx, account, now)
+	}()
+}
+
+// wait blocks until the background refreshes have ended (tests).
+func (d *KnownDir) wait() { d.bg.Wait() }
+
+// refreshDue says the DHT should be asked: nothing was checked yet, a send was refused, or the last check is old.
+func (d *KnownDir) refreshDue(account [32]byte, dl *objects.DeviceList, now time.Time) bool {
+	if d.cfg.DHT == nil || dl == nil {
+		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -260,15 +278,33 @@ func (d *KnownDir) refreshDue(account [32]byte, dl *objects.DeviceList, now time
 	return now.Sub(a.checked) > knownRefresh
 }
 
-// dhtAllowed says the DHT may be tried now (one try a minute after a failure).
-func (d *KnownDir) dhtAllowed(account [32]byte, now time.Time) bool {
+// claimDHT reserves a DHT try for the account: allowed when there is a DHT, none is running for it and the last one did not
+// fail within a minute. A call that is not a refresh (nothing usable is known) does not wait for a running refresh.
+func (d *KnownDir) claimDHT(account [32]byte, now time.Time, refresh bool) bool {
 	if d.cfg.DHT == nil {
 		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	a := d.accs[account]
-	return a == nil || a.lastFail.IsZero() || now.Sub(a.lastFail) >= knownRetry
+	a := d.entryLocked(account)
+	if refresh && a.refreshing {
+		return false
+	}
+	if !a.lastFail.IsZero() && now.Sub(a.lastFail) < knownRetry {
+		return false
+	}
+	if refresh {
+		a.refreshing = true
+	}
+	return true
+}
+
+func (d *KnownDir) releaseDHT(account [32]byte) {
+	d.mu.Lock()
+	if a := d.accs[account]; a != nil {
+		a.refreshing = false
+	}
+	d.mu.Unlock()
 }
 
 // entryLocked returns the record of an account, making an empty one. d.mu is held.
@@ -325,20 +361,24 @@ func (d *KnownDir) candidates(dl *objects.DeviceList) [][32]byte {
 func (d *KnownDir) keptFor(account, dev [32]byte, dl *objects.DeviceList, now time.Time) (*device, bool) {
 	d.mu.Lock()
 	a := d.accs[account]
-	var kd *device
+	var cp *device
 	var stale bool
 	if a != nil {
-		kd, stale = a.devs[dev], a.stale
+		stale = a.stale
+		if kd := a.devs[dev]; kd != nil && kd.pk != nil {
+			c := *kd // a copy: the stored one is written under the lock by keep and Report
+			cp = &c
+		}
 	}
 	d.mu.Unlock()
-	if kd == nil || kd.pk == nil {
+	if cp == nil {
 		return nil, stale
 	}
-	if _, err := objects.VerifyPrekeys(kd.raw, now); err != nil || !kd.pk.VouchedBy(dl) {
+	if _, err := objects.VerifyPrekeys(cp.raw, now); err != nil || !cp.pk.VouchedBy(dl) {
 		d.dropDevice(account, dev)
 		return nil, stale
 	}
-	return kd, stale
+	return cp, stale
 }
 
 func (d *KnownDir) dropDevice(account, dev [32]byte) {
@@ -415,19 +455,18 @@ func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects
 	}
 	d.mu.Lock()
 	a := d.entryLocked(account)
-	kd := a.devs[dev]
-	if kd == nil {
-		if len(a.devs) >= MaxKnownDevices {
-			d.mu.Unlock()
-			return nil
-		}
-		kd = &device{}
-		a.devs[dev] = kd
-	} else if !kd.asked.IsZero() && now.Sub(kd.asked) < bundlePause {
+	if a.blocked[dev] {
+		d.mu.Unlock()
+		return nil // a key mismatch: no bundle of this device until the DHT answers
+	}
+	if t, ok := a.asked[dev]; ok && now.Sub(t) < bundlePause {
 		d.mu.Unlock()
 		return nil
 	}
-	kd.asked = now
+	if a.asked == nil {
+		a.asked = map[[32]byte]time.Time{}
+	}
+	a.asked[dev] = now
 	d.mu.Unlock()
 
 	raw, err := d.cfg.Link.Bundle(ctx, dev)
@@ -511,7 +550,7 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 	}
 	d.mu.Lock()
 	a := d.entryLocked(account)
-	a.checked, a.stale, a.lastFail = now, false, time.Time{}
+	a.checked, a.stale, a.lastFail, a.blocked = now, false, time.Time{}, nil // the DHT has spoken: a re-key is allowed
 	d.mu.Unlock()
 	d.persist(account)
 
@@ -541,6 +580,10 @@ func (d *KnownDir) Report(account, dev [32]byte, r Reason) {
 		a.stale = true
 	case ReasonKeyMismatch:
 		a.stale = true
+		if a.blocked == nil {
+			a.blocked = map[[32]byte]bool{}
+		}
+		a.blocked[dev] = true
 		if _, ok := a.devs[dev]; ok {
 			delete(a.devs, dev)
 			changed = true
@@ -699,6 +742,3 @@ func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error
 		return nil, ctx.Err()
 	}
 }
-
-// wait blocks until the background refreshes have ended (tests).
-func (d *KnownDir) wait() {}

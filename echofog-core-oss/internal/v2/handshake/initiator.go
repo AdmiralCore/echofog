@@ -403,7 +403,7 @@ func (i *Initiator) HandleMsg2(msg2 []byte) (msg3 []byte, s *Session, err error)
 			return nil, nil, fmt.Errorf("%w: hs_key is not the Noise static key", ErrPeerCard)
 		}
 		if i.rid != nil && !bytes.Equal(info.DeviceID[:], i.rid) {
-			return nil, nil, fmt.Errorf("%w: unexpected device ID", ErrPeerCard)
+			return nil, nil, fmt.Errorf("%w: %w: unexpected device ID", ErrPeerCard, ErrDeviceMismatch)
 		}
 		if err := bindCard(i.cfg.Bindings, info); err != nil {
 			return nil, nil, err

@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
+	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -155,5 +157,40 @@ func TestChatDirectIsNotAllowedWhereDialsAreNot(t *testing.T) {
 	}
 	if node.DirectChatAllowed(a.rt) {
 		t.Fatal("direct is allowed while the background is suspended")
+	}
+}
+
+// K5: behind a proxy (Tor or SOCKS5) and for an anonymous node no direct connection is opened for a send, whatever the call route.
+func TestChatDirectIsNotAllowedBehindAProxyOrForAnAnonymousNode(t *testing.T) {
+	px := newFakeSocks(t)
+	for _, tor := range []bool{false, true} {
+		a := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Egress = egressTo(px, tor) })
+		if node.DirectChatAllowed(a.rt) {
+			t.Fatalf("tor=%v: direct is allowed behind a proxy", tor)
+		}
+	}
+	// anonymous by visibility alone: the call route says nothing against a direct connection
+	b := newTestNode(t, cards.Anonymous, false, nil, nil)
+	b.rt.SetCallRoute(route.Auto)
+	if node.DirectChatAllowed(b.rt) {
+		t.Fatal("direct is allowed for an anonymous node")
+	}
+}
+
+// K6: only a device that is not the one asked for counts as a key mismatch; an invalid or expired card of the peer does not.
+func TestOpenErrorsMapToAKeyMismatchOnlyForAnotherDevice(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("%w: %w: unexpected device ID", handshake.ErrPeerCard, handshake.ErrDeviceMismatch), true},
+		{fmt.Errorf("dial: %w", handshake.ErrKeyBinding), true},
+		{fmt.Errorf("%w: card expired", handshake.ErrPeerCard), false},
+		{handshake.ErrPeerCard, false},
+		{errors.New("timeout"), false},
+	} {
+		if got := errors.Is(node.KeyMismatch(c.err), chat.ErrKeyMismatch); got != c.want {
+			t.Errorf("%v: key mismatch %v, want %v", c.err, got, c.want)
+		}
 	}
 }

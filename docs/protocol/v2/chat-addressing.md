@@ -30,10 +30,13 @@ without the DHT goes through the mailbox hint (`MailDirectory`, kept locally) ex
 2. **The device itself (BUNDLE_GET).** If a candidate has no usable prekeys, or the kept ones are marked *used* and a fresh start is
    needed (§3), or the card's `prekeys_hash` differs from the hash of the kept prekeys (the device rotated them): one BUNDLE_GET to
    that device over the chat service. **Only if the direct connection is allowed** (below). Rate: at most one per device per 5 min.
-3. **DHT.** When 1–2 give nothing, or a refresh is due (§5). A DHT answer is merged by §4 and updates the card book.
+3. **DHT.** When 1–2 give nothing, the DHT is asked **in the call** (at most one try a minute after a failure). When 1–2 gave an
+   answer and a refresh is due (§5), the DHT is asked **in the background** and the send does not wait for it: a DHT that does not
+   answer (censored UDP) costs a send nothing. A DHT answer is merged by §4 and updates the card book.
 
 **Direct connection allowed** = the same condition as for a call/redial dial: the node is not in the background-suspended mode,
-`network.anonymous` is off, no proxy is configured, and the call route is not relay-only. When it does not hold, step 2 is **not
+no proxy is configured (Tor and SOCKS5 force the relay call route), the node's visibility is not Anonymous, and the call route
+is not relay-only. When it does not hold, step 2 is **not
 attempted**: no connection is opened, no address is revealed; the directory goes to step 3 or returns the error (the send retries
 later). A live session does not change this: BUNDLE_GET is served on direct paths only, and a node that may not connect
 directly does not use the session for it either.
@@ -42,12 +45,15 @@ A DHT failure after step 1 or 2 succeeded is not an error of the send.
 
 ## 3. What is kept (storage schema)
 Store namespace `v2/chat/known` (new; no existing record changes, no migration). Key: `'a' ‖ account node ID(32)`. Value: version
-byte `1` ‖ JSON of `{checked_at, stale, devices:[{id, prekeys(raw envelope), used, asked_at}], used_at}`. The signed objects are the
+byte `1` ‖ JSON of `{checked_at, devices:[{id, prekeys(raw envelope), used}]}` (JSON, not protobuf: a service record of the node
+that is never sent; the signed objects inside are the exact envelopes). The state of the current run is **not** stored: `stale`,
+the blocked devices of a key mismatch, the time of the last BUNDLE_GET and of the last failed DHT try start empty after a restart,
+which at worst costs one more lookup. The signed objects are the
 exact envelopes: on load every object is verified again at the current time; an expired, damaged or unknown-version record is
 dropped, never trusted (the store keeps it until the next write replaces it). Reads are by key, the only scan is on start,
 bounded by the account bound below.
-- `checked_at`: the **local** time of the last successful check of the device list by a DHT answer or a verified card/list from a
-  peer; the 6 h refresh (§5) counts from it, not from the signature. Not signed, never sent.
+- `checked_at`: the **local** time of the last successful DHT answer for the account (a list that came with a card has no
+  check until the first background refresh answers); the 6 h refresh (§5) counts from it, not from the signature. Not signed, never sent.
 - `used`: the kept prekeys carry a one-time prekey that a `Start` has consumed. It is persisted, so it survives a restart: the
   same one-time prekey is never put in a second init. A used record still serves `ik`/`spk` for ratchet messages; a new `Start`
   asks for a fresh bundle first (step 2/3), and falls back to the used one only if both are impossible.
@@ -76,9 +82,12 @@ Interfaces (§6): the service reports to the directory what it learned from a se
 - **Refused / NoSession** from `Deliver` (a normal case: the peer lost its state): the account is marked **stale**. Nothing is erased.
   The next resolution tries the DHT first (≤ 1 forced try per account per minute) and, if it does not answer, **still uses the known
   data** until the first successful DHT answer. A stale account also gets a fresh bundle (step 2) for the next `Start`.
-- **Key mismatch** at the handshake with the device (`chat.ErrKeyMismatch`, which the node makes of `handshake.ErrPeerCard` and
-  `handshake.ErrKeyBinding` when it opens the chat stream): the kept prekeys of that device are dropped and the account is
-  marked stale; no bundle from that device is trusted until the DHT or an authenticated Reset says so.
+- **Key mismatch** at the handshake with the device (`chat.ErrKeyMismatch`, which the node makes of `handshake.ErrDeviceMismatch` — the device
+  that answered is not the one asked for — and `handshake.ErrKeyBinding` when it opens the chat stream; an invalid or expired card
+  of the peer is **not** a mismatch. Most wrong-device answers surface as a Noise decryption failure, which is not told apart
+  from a damaged packet and is therefore not mapped): the kept prekeys of that device are dropped and the account is
+  marked stale; no bundle from that device is asked for or trusted until a DHT answer
+  for the account arrives (a re-key then goes through the DHT rules of §4).
 - **Refresh due:** `now − checked_at > 6 h`: try the DHT (≤ 1/min); failure keeps the data until its own expiry, never past it.
 - A higher-`seq` device list that no longer lists the chosen device (from any path) removes the device from the candidates and drops
   its kept prekeys (the card book already stops returning its cards).
