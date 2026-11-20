@@ -130,3 +130,8 @@ func (l *quietLedger) reset(asset string) {
 	delete(l.sends, asset)
 	l.mu.Unlock()
 }
+
+// confirmPayment: red stub (SEC-WV-1)
+func (a *App) confirmPayment(asset, amount, to string) error {
+	return a.confirmSendAboveThreshold(asset, amount, to)
+}

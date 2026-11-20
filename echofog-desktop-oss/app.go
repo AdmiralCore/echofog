@@ -26,11 +26,12 @@ type App struct {
 	profileService ProfileService
 	unlock         unlockState  // "remember on this computer" (app_unlock.go)
 	screen         nativeScreen // the app's own screen capture, while it runs
+	files          *fileTickets // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
 }
 
 // NewApp creates a new App facade instance.
 func NewApp() *App {
-	return &App{profileService: NewProfileService()}
+	return &App{profileService: NewProfileService(), files: newFileTickets()}
 }
 
 // SetProfileService allows injection of custom or mock ProfileService for testing.
