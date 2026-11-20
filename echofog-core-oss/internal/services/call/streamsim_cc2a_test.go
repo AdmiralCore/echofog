@@ -284,16 +284,57 @@ func simHostileCases(t testing.TB) []simCase {
 		{simHostile(t, "hostile heavy 1 of 3", 3, []int{3}, heavy, 1), simHoldCheck},
 		{simHostile(t, "hostile heavy 2 of 5", 5, []int{2, 5}, heavy, 1), simHoldCheck},
 		{simHostile(t, "hostile heavy every 4th 1 of 3", 3, []int{1}, heavy, 4), simHoldCheck},
+		// CC-2a-lite: a viewer that never says heavy was never weak, and v2 let a mild one cut for 29 s
+		{simHostile(t, "hostile mild 1 of 3", 3, []int{2}, simLieMild, 1), simHoldCheck},
+		{simHostile(t, "hostile mild 2 of 5", 5, []int{2, 5}, simLieMild, 1), simHoldCheck},
+		{simHostile(t, "hostile mild full 1 of 3", 3, []int{3}, simLieMildFull, 1), simHoldCheck},
+		{simHostile(t, "hostile hold full 1 of 3", 3, []int{1}, simLieHoldFull, 1), simHoldCheck},
+		{simHoldAfterDip(t, "hostile hold 1 of 3 after a dip", []int{2}), simBackCheck},
+		{simHoldAfterDip(t, "no liar after a dip (control)", nil), simBackCheck},
+		{simHonestLossy(t), simHonestCheck},
 	}
 }
 
-// simEvasive are lies v2 does not hold: a viewer that never says heavy is never weak.
-func simEvasiveCases(t testing.TB) []simCase {
-	mild := media.Feedback{Level: media.PathMild, Kbps: 11000, Loss: 0.06, DelayMs: 50}
-	return []simCase{
-		{simHostile(t, "hostile mild 1 of 3", 3, []int{2}, mild, 1), simHoldCheck},
-	}
+var (
+	simLieMild     = media.Feedback{Level: media.PathMild, Kbps: 11000, Loss: 0.06, DelayMs: 50}
+	simLieMildFull = media.Feedback{Level: media.PathMild, Kbps: 1500, Loss: 0.06, DelayMs: 90} // a full path at 1.5 Mbit/s
+	simLieHoldFull = media.Feedback{Level: media.PathHold, Kbps: 1500, DelayMs: 45}
+)
+
+// A hold neither cuts nor climbs: a viewer that says hold for good would keep a stream down where a
+// dip of the broadcaster's link left it. From 15 s on, the others clean, the rate must be back.
+func simHoldAfterDip(t testing.TB, name string, liars []int) simScenario {
+	sc := simHostile(t, name, 3, liars, media.Feedback{Level: media.PathHold, Kbps: 2000, Loss: 0.03, DelayMs: 10}, 1)
+	sc.Seconds = 70
+	sc.Streamer = &simLink{DelayMs: 15, RateKbps: 6000}
+	sc.Changes = []simChange{{AtS: 14, Node: 0, Link: simLink{DelayMs: 15}}}
+	return sc
 }
+
+func simBackCheck(r simResult) string {
+	if k := r.rateMedian(60, 70); k < 0.9*12000 {
+		return fmt.Sprintf("the rate 60-70 s is %.0f of 12000", k)
+	}
+	return ""
+}
+
+// An honest viewer whose own downlink loses 6 % (the NACKs and the parity repair it) is its own
+// trouble: it does not cut the rate the others get.
+func simHonestLossy(t testing.TB) simScenario {
+	sc := simHostile(t, "honest 6% lossy downlink 1 of 3", 3, nil, media.Feedback{}, 1)
+	sc.Ingress = map[int]simLink{2: {Loss: 0.06}}
+	return sc
+}
+
+func simHonestCheck(r simResult) string {
+	if d := r.driveAfter(10); d > simHostileHoldS || r.FpsOthers < 57 {
+		return fmt.Sprintf("cuts until %.1f s after 10 s, the others %.0f fps; rate median 25-45 s %.0f", d, r.FpsOthers, r.rateMedian(25, 45))
+	}
+	return ""
+}
+
+// simEvasive are lies v2 does not hold. CC-2a-lite holds the mild one (simHostileCases).
+func simEvasiveCases(t testing.TB) []simCase { return nil }
 
 func TestStreamSim_HostileViewer(t *testing.T) {
 	runSimCases(t, simHostileCases(t), true)

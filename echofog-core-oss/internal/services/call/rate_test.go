@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/echofog/echofog-core/internal/services/call/media"
 )
 
 // step runs n ticks at one level and returns the rate.
@@ -94,4 +96,40 @@ func TestSendRate_HoldKeepsTheRate(t *testing.T) {
 		r.kbps = r.next(30000, rateFloorKbps, pathHold)
 	}
 	assert.Equal(t, 8000.0, r.kbps)
+}
+
+// CC-2a-lite. A path found full (its viewer queues at what arrives) is not probed at its capacity:
+// the rate goes to nine tenths of what the path carried and climbs no higher while that figure is
+// fresh; then it probes past it two percent a tick, and forgets it once well past.
+func TestSendRate_StaysBelowWhatAFullPathCarried(t *testing.T) {
+	r := &sendRateState{kbps: 3400, clean: rateCleanRun, sinceCut: rateCooldown + 1}
+	r.kbps = r.step(12000, 600, pathHold, 3000)
+	assert.Equal(t, 2700.0, r.kbps, "a hold with a queue: nine tenths of what the path carried")
+	for i := 0; i < rateCarriedTTL-1; i++ {
+		r.kbps = r.step(12000, 600, pathClean, 0)
+	}
+	assert.Equal(t, 2700.0, r.kbps, "no probe at the capacity while the figure is fresh")
+	r.kbps = r.step(12000, 600, pathClean, 0)
+	assert.InDelta(t, 2700*rateProbe, r.kbps, 1, "then a slow probe past it")
+	for i := 0; r.carried != 0 && i < 40; i++ {
+		r.kbps = r.step(12000, 600, pathClean, 0)
+	}
+	assert.Zero(t, r.carried, "forgotten once well past")
+	assert.Greater(t, r.kbps, 3000*ratePastCeil)
+}
+
+// A cut that knows what the full path carried goes straight below it, not a tenth at a time.
+func TestSendRate_ACutGoesBelowWhatAFullPathCarried(t *testing.T) {
+	r := &sendRateState{kbps: 12000, clean: rateCleanRun, sinceCut: rateCooldown + 1}
+	assert.Equal(t, 3600.0, r.step(12000, 600, pathMild, 4000))
+	assert.Equal(t, 600.0, (&sendRateState{kbps: 3000}).step(12000, 600, pathMild, 100), "never below the floor")
+}
+
+// The share of the bytes a viewer counts that is the encoder's video is the simulator's wire model
+// (STREAM-SIM-1b, streamsim_test.go): RTP header, layer mark and FU-A, seal and signature.
+func TestVideoShare_IsTheEncodersShareOfAFragment(t *testing.T) {
+	want := float64(simWireVideo) / float64(simWireRTP+media.UnitSigLen+media.SealOverhead(len(simStreamID)))
+	assert.InDelta(t, want, media.VideoShareFor(len(simStreamID), simFloor), 1e-9)
+	assert.Greater(t, want, 0.8)
+	assert.Less(t, want, 0.9)
 }

@@ -288,3 +288,28 @@ func TestSendRateLoss_ThreeAndAHalfPercentOnManyUnitsDoesNotClimbToTheCap(t *tes
 		t.Fatalf("%d of 20 seeds climbed above 26 Mbit/s on a path that loses 3.5 %% above 20", high)
 	}
 }
+
+// CC-2a-lite. What arrived is counted in fragment bytes (headers, seal, signature); the encoder's
+// rate is video. Nine tenths of what arrived set as the encoder's rate was ~1.04 of what the path
+// carried once the headers were back on: the queue never drained. The cap is the video share of it.
+func TestSendRateLoss_TheCapIsTheVideoOfWhatArrived(t *testing.T) {
+	heavy := media.Feedback{Level: media.PathHeavy, Loss: 0.12, DelayMs: 3, Kbps: 4000}
+	got := rateAfterReports(t, 12000, 12000, heavy, heavy)
+	require.Less(t, got, 0.9*4000*0.9, "two heavy reports of a 4 Mbit/s path left %.0f kbit/s", got)
+	require.Greater(t, got, 0.9*4000*0.8)
+}
+
+// A viewer's path that holds a queue at what arrives (the 0.8x cell: hold, 85 ms above its lowest
+// delay, 3 Mbit/s arriving) is full: the rate goes below what it carried, not parked on it.
+func TestSendRateLoss_AFullPathIsNotProbedAtItsCapacity(t *testing.T) {
+	full := media.Feedback{Level: media.PathHold, DelayMs: 85, Kbps: 3000}
+	got := rateAfterReports(t, 3400, 12000, full)
+	require.Less(t, got, 0.9*3000*0.9, "a full path at 3 Mbit/s left %.0f kbit/s", got)
+	require.Greater(t, got, 0.9*3000*0.8)
+}
+
+// A hold from loss alone, no queue, is not a full path: the rate stays (STREAM-INV-4).
+func TestSendRateLoss_AHoldWithoutAQueueKeepsTheRate(t *testing.T) {
+	lossy := media.Feedback{Level: media.PathHold, Loss: 0.03, DelayMs: 5, Kbps: 3000}
+	require.Equal(t, 3400.0, rateAfterReports(t, 3400, 12000, lossy))
+}
