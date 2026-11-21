@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/echofog/echofog-core/internal/storage"
+)
 
 // TestMobileBadgerOptions pins platforms.md §1.2: under the mem_cap_mb flag badger must stay
 // inside a phone's memory budget.
@@ -61,6 +65,10 @@ func TestDesktopBadgerOptions(t *testing.T) {
 	}
 	if opt.ValueThreshold != 64<<10 {
 		t.Errorf("ValueThreshold = %d, want 64 KiB", opt.ValueThreshold)
+	}
+	// INV-6b: not badger's 256 MiB default, which would not fit next to the rewind rings.
+	if opt.BlockCacheSize != storage.DesktopBlockCacheSize {
+		t.Errorf("BlockCacheSize = %d, want %d", opt.BlockCacheSize, storage.DesktopBlockCacheSize)
 	}
 }
 

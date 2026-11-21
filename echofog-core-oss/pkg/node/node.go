@@ -191,16 +191,22 @@ func (n *Node) tcpCamouflageCert() *tls.Certificate {
 	return &cert
 }
 
-func (n *Node) initDB() error {
-	if n.Storage != nil {
-		return nil
-	}
-	opts := badger.DefaultOptions(n.Cfg.Storage.DatabasePath)
+// nodeBadgerOptions are the options of the node's database.
+func nodeBadgerOptions(path string) badger.Options {
+	opts := badger.DefaultOptions(path)
 	opts.Logger = nil
 	opts.ValueLogFileSize = 16 * 1024 * 1024
 	opts.ValueThreshold = 64 * 1024
 	opts.BaseTableSize = 8 * 1024 * 1024
 	opts.MemTableSize = 8 * 1024 * 1024
+	return opts
+}
+
+func (n *Node) initDB() error {
+	if n.Storage != nil {
+		return nil
+	}
+	opts := nodeBadgerOptions(n.Cfg.Storage.DatabasePath)
 
 	_ = os.MkdirAll(n.Cfg.Storage.DatabasePath, 0755)
 

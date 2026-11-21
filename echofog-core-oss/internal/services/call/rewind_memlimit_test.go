@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/rewind"
+	"github.com/echofog/echofog-core/internal/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,10 +35,31 @@ func freshLimit(t *testing.T) {
 // rewind rings (200 MB by design). The process gets a soft limit of the rings plus a headroom.
 func TestRewindMemoryLimit_IsTheRingsBudgetPlusTheHeadroom(t *testing.T) {
 	freshLimit(t)
-	applyRewindMemoryLimit(200 << 20)
-	assert.EqualValues(t, 200<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
-	applyRewindMemoryLimit(100 << 20) // the app lowered the budget
-	assert.EqualValues(t, 100<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+	applyRewindMemoryLimit(400 << 20)
+	assert.EqualValues(t, 400<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+	applyRewindMemoryLimit(300 << 20) // the app lowered the budget
+	assert.EqualValues(t, 300<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+}
+
+// INV-6b (З2): a budget of zero or a tiny one would bring the limit down to the bare headroom, and
+// the collector of the whole process would run at its limit. The limit never goes below the one
+// of the default rings.
+func TestRewindMemoryLimit_NeverGoesBelowTheDefaultRings(t *testing.T) {
+	floor := int64(rewind.DefaultBudget) + rewindMemoryHeadroom
+	for _, budget := range []int{0, -1, 1, 40 << 20, rewind.DefaultBudget - 1} {
+		freshLimit(t)
+		applyRewindMemoryLimit(400 << 20)
+		applyRewindMemoryLimit(budget)
+		assert.EqualValues(t, floor, debug.SetMemoryLimit(-1), "budget %d", budget)
+	}
+}
+
+// INV-6b: the desktop badger block cache lives in the Go heap; it must fit in the headroom next
+// to the rest of the node (about 54 MB alive outside the rings on a 2K144 viewer, STREAM-INV-6),
+// with room left for the garbage between two collections.
+func TestRewindMemoryLimit_HeadroomHoldsTheBlockCache(t *testing.T) {
+	const restOfTheNode = 54 << 20
+	assert.LessOrEqual(t, storage.DesktopBlockCacheSize+restOfTheNode, rewindMemoryHeadroom*3/4)
 }
 
 func TestRewindMemoryLimit_LeavesALimitSomebodyElseChoseAlone(t *testing.T) {
@@ -56,12 +79,12 @@ func TestRewindMemoryLimit_LeavesGOMEMLIMITAlone(t *testing.T) {
 // The first ring of a room sets the limit; the app changing the budget moves it.
 func TestRewindMemoryLimit_IsSetWhenTheFirstRingIsMadeAndFollowsTheBudget(t *testing.T) {
 	freshLimit(t)
-	h := newRewindHub(time.Now, rewindConfig{budget: 50 << 20, clipMax: 1 << 20, clipDir: t.TempDir()})
+	h := newRewindHub(time.Now, rewindConfig{budget: 250 << 20, clipMax: 1 << 20, clipDir: t.TempDir()})
 	assert.EqualValues(t, math.MaxInt64, debug.SetMemoryLimit(-1), "no ring, no limit")
 	h.mu.Lock()
 	require.NotNil(t, h.streamLocked("s", [32]byte{1}))
 	h.mu.Unlock()
-	assert.EqualValues(t, 50<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+	assert.EqualValues(t, 250<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
 
 	m := newMesh()
 	nodes, _ := newRoom(t, m, 2)
@@ -70,6 +93,8 @@ func TestRewindMemoryLimit_IsSetWhenTheFirstRingIsMadeAndFollowsTheBudget(t *tes
 	room := cm.activeRoom
 	room.rewind = h
 	cm.mu.Unlock()
-	cm.SetRewindBudget(80 << 20)
-	assert.EqualValues(t, 80<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+	cm.SetRewindBudget(300 << 20)
+	assert.EqualValues(t, 300<<20+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
+	cm.SetRewindBudget(0) // INV-6b (З2): the live rings get nothing, the limit stays at the floor
+	assert.EqualValues(t, rewind.DefaultBudget+rewindMemoryHeadroom, debug.SetMemoryLimit(-1))
 }
