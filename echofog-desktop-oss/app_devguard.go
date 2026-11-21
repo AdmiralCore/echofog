@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/logging"
 )
 
@@ -322,14 +321,14 @@ func (a *App) loginWait() error {
 	return nil
 }
 
-// loginResult counts a login: a wrong password slows the next, the right one clears the count.
+// loginResult counts a login: a failed one slows the next (the core words a wrong password in more than one way:
+// every failure counts), the right one clears the count.
 func (a *App) loginResult(err error) {
-	switch {
-	case err == nil:
+	if err == nil {
 		a.pw.ok()
-	case errors.Is(err, api.ErrWrongPassword):
-		a.pw.failed()
+		return
 	}
+	a.pw.failed()
 }
 
 // ---- the web view's own data --------------------------------------------------------------------------------------
