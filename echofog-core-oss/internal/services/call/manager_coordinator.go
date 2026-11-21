@@ -524,11 +524,24 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 		m.requestKeyframeLocked(room, streamID, now)
 		return
 	}
-	role := captureRole(ann.MediaType)
 	if now.Sub(room.keyframeServed[streamID]) < keyframeServeInterval {
+		// The key picture asked for last may have left before this request came, before its
+		// sender was on the path (a buffer's periodic one asked for as the viewer attached):
+		// merged into it, the request was lost for good. It is served once the interval is over,
+		// once for all the requests of one interval (keyframeTickLocked).
+		if _, owed := room.keyframeOwed[streamID]; !owed {
+			room.keyframeOwed[streamID] = struct{}{}
+			m.debugOnce("kf-owe:"+streamID, "Keyframe request inside the serve interval, served when it ends", "stream", streamID)
+		}
 		return
 	}
+	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now)
+}
+
+// serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
+func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time) {
 	room.keyframeServed[streamID] = now
+	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
 	m.debugOnce("kf-serve:"+streamID, "Serving keyframe request for our stream", "stream", streamID, "role", role)
 	br, cb, enc := room.Bridge, m.OnKeyframeRequest, m.encoders[role]
@@ -543,6 +556,22 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 			cb(streamID)
 		}
 	})
+}
+
+// keyframeTickLocked is the periodic keyframe work of our own streams: the requests that came
+// inside the serve interval, then the key pictures of the viewers' buffers (which wait for those).
+func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
+	for id := range room.keyframeOwed {
+		ann, local := room.localStreams[id]
+		if !local {
+			delete(room.keyframeOwed, id) // the stream has stopped
+			continue
+		}
+		if now.Sub(room.keyframeServed[id]) >= keyframeServeInterval {
+			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now)
+		}
+	}
+	m.clipKeyframesLocked(room, now)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -573,7 +602,7 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.feedbackTickLocked(room, now)
 			m.layersTickLocked(room, now)
 			m.rateTickLocked(room, now)
-			m.clipKeyframesLocked(room, now)
+			m.keyframeTickLocked(room, now)
 			m.statsTickLocked(room, now)
 			if now.Sub(room.lastSeenGC) > time.Second {
 				room.lastSeenGC = now

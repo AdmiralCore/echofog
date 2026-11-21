@@ -237,7 +237,11 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, received.Own)
 	require.GreaterOrEqual(t, received.Delivered, deliveredBefore.Delivered+uint64(units/2), "the viewer counts what it played")
-	require.Eventually(t, func() bool { return sent.KeyframesServed > 0 }, 10*time.Second, 50*time.Millisecond,
+	require.Eventually(t, func() bool {
+		// re-read: the keyframe request arrives asynchronously, the snapshot above never changes
+		st, err := a.api.CallStreamStats("screen_1")
+		return err == nil && st.KeyframesServed > 0
+	}, 10*time.Second, 50*time.Millisecond,
 		"the viewer's keyframe request reached the broadcaster")
 	require.Eventually(t, func() bool { return enc.requests() > 0 }, 10*time.Second, 50*time.Millisecond,
 		"the rate control or a keyframe request reached the app's own encoder")
