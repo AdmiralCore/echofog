@@ -7,6 +7,8 @@ import (
 	"os"
 	"runtime/debug"
 	"sync"
+
+	"github.com/echofog/echofog-core/internal/services/call/rewind"
 )
 
 // The rewind rings hold up to rewind.DefaultBudget (200 MB) by design: it is what going back in a
@@ -18,7 +20,9 @@ import (
 
 // rewindMemoryHeadroom is what the process may hold above the rings before the collector runs
 // at its limit: the node's other heaps (reassembly, parity, the store) and the garbage between
-// two collections.
+// two collections. The desktop badger block caches (v1 node database and v2 store) are held to
+// storage.DesktopBlockCacheSize each so that they fit here (INV-6b); badger's own default of
+// 256 MiB per database would not.
 const rewindMemoryHeadroom = 128 << 20
 
 var memLimit struct {
@@ -28,7 +32,12 @@ var memLimit struct {
 
 // applyRewindMemoryLimit sets the soft memory limit of the process to the rings' budget plus the
 // headroom. A limit somebody else chose (GOMEMLIMIT or another SetMemoryLimit) is left alone.
+// A budget below rewind.DefaultBudget (zero included) counts as the default one: a smaller limit
+// would make the collector of the whole process run at its limit for nothing (INV-6b).
 func applyRewindMemoryLimit(budget int) {
+	if budget < rewind.DefaultBudget {
+		budget = rewind.DefaultBudget
+	}
 	memLimit.mu.Lock()
 	defer memLimit.mu.Unlock()
 	if os.Getenv("GOMEMLIMIT") != "" {

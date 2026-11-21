@@ -1,6 +1,10 @@
 package store
 
-import "github.com/dgraph-io/badger/v4"
+import (
+	"github.com/dgraph-io/badger/v4"
+
+	"github.com/echofog/echofog-core/internal/storage"
+)
 
 const (
 	// desktopMemTableSize and desktopBaseTableSize match the v1 options in pkg/node/node.go.
@@ -39,6 +43,7 @@ func badgerOptions(opts Options) badger.Options {
 	o.MemTableSize = desktopMemTableSize
 	o.BaseTableSize = desktopBaseTableSize
 	o.ValueThreshold = desktopValueThreshold
+	o.BlockCacheSize = storage.DesktopBlockCacheSize // not badger's 256 MiB (INV-6b)
 
 	if opts.MemCapMB > 0 {
 		o.MemTableSize = mobileMemTableSize

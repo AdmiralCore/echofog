@@ -199,6 +199,7 @@ func nodeBadgerOptions(path string) badger.Options {
 	opts.ValueThreshold = 64 * 1024
 	opts.BaseTableSize = 8 * 1024 * 1024
 	opts.MemTableSize = 8 * 1024 * 1024
+	opts.BlockCacheSize = storage.DesktopBlockCacheSize // not badger's 256 MiB (INV-6b)
 	return opts
 }
 

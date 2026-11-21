@@ -54,12 +54,13 @@ func TestRewindMemoryLimit_NeverGoesBelowTheDefaultRings(t *testing.T) {
 	}
 }
 
-// INV-6b: the desktop badger block cache lives in the Go heap; it must fit in the headroom next
-// to the rest of the node (about 54 MB alive outside the rings on a 2K144 viewer, STREAM-INV-6),
-// with room left for the garbage between two collections.
-func TestRewindMemoryLimit_HeadroomHoldsTheBlockCache(t *testing.T) {
+// INV-6b: the desktop badger block caches (one per open database) live in the Go heap; they must
+// fit in the headroom next to the rest of the node (about 54 MB alive outside the rings on a 2K144
+// viewer, STREAM-INV-6), with room left for the garbage between two collections.
+func TestRewindMemoryLimit_HeadroomHoldsTheBlockCaches(t *testing.T) {
 	const restOfTheNode = 54 << 20
-	assert.LessOrEqual(t, storage.DesktopBlockCacheSize+restOfTheNode, rewindMemoryHeadroom*3/4)
+	caches := storage.DesktopDatabases * storage.DesktopBlockCacheSize
+	assert.LessOrEqual(t, caches+restOfTheNode, rewindMemoryHeadroom*3/4)
 }
 
 func TestRewindMemoryLimit_LeavesALimitSomebodyElseChoseAlone(t *testing.T) {
