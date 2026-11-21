@@ -109,6 +109,10 @@ func TestPasswordChecksInTheSessionShareTheAttemptCount(t *testing.T) {
 		t.Fatalf("wrong passwords at the TON phrase and the group deletion counted %d, want 2", a.pw.fails)
 	}
 	a.pw.ok()
+	// the right password gets past the check on the open profile (the group itself is unknown here)
+	if err := a.DeleteGroup("00", "pass12345"); err == nil || err.Error() == "wrong app password" {
+		t.Fatalf("the right password at the group deletion: %v", err)
+	}
 	if api.RememberSupported() {
 		if err := a.RememberUnlock("wrong", true); err == nil {
 			t.Fatal("a wrong password remembered the unlock")
