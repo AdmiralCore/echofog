@@ -13,10 +13,8 @@ import (
 // member's request needs.
 func TestNonMemberCannotRequestAKeyframe(t *testing.T) {
 	nodes, signers, _ := signedRoom(t, 3)
-	b := nodes[0].cm // the broadcaster
-	b.mu.Lock()
-	b.activeRoom.localStreams["s1"] = signaling.StreamAnnouncePayload{StreamID: "s1", Broadcaster: nodes[0].id, MediaType: "screen"}
-	b.mu.Unlock()
+	b := nodes[0].cm                       // the broadcaster
+	kfStream(t, nodes, nodes[1], nodes[2]) // both members watch it: since SEC-KF-2 only a child may ask
 
 	strangerSigner := newTestSigner()
 	stranger := strangerSigner.id()

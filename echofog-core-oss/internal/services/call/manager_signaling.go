@@ -348,12 +348,14 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 // memberOnly lists the unicast actions that change what everyone in the call sees: only a
 // connected member may send them (a keyframe request makes the broadcaster cut an IDR and uses up the interval the
 // members' requests are merged in). Their payload names the sender as its subject, so the spoof
-// check says the envelope came from that device, not that the device is in the call.
+// check says the envelope came from that device, not that the device is in the call. A nack and a stream_feedback are
+// dropped further on unless they come from our child on the stream; the gate drops a stranger's before it touches the
+// room at all (a nack's key in room.seen).
 func memberOnly(a signaling.SignalAction) bool {
 	switch a {
 	case signaling.ActionParentLost, signaling.ActionStreamRegister, signaling.ActionStreamUnregister,
 		signaling.ActionStreamSubscribe, signaling.ActionStreamUnsub, signaling.ActionStreamReparent,
-		signaling.ActionPing, signaling.ActionKeyframeRequest:
+		signaling.ActionPing, signaling.ActionKeyframeRequest, signaling.ActionNack, signaling.ActionStreamFeedback:
 		return true
 	}
 	return false
