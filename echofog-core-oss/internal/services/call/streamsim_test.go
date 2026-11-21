@@ -35,7 +35,9 @@ import (
 //
 // What it does not model: the broadcaster's own send queue (VideoPressure reads the real
 // dispatcher, which sees nothing here: the queue part of the grade is always clean), the carrier's
-// congestion control, CPU of the hosts, reordering, weak viewers moving in the tree, audio.
+// congestion control, CPU of the hosts, reordering, weak viewers moving in the tree, audio. With
+// simScenario.Carrier (STREAM-SIM-1c) every copy rides the carrier's queue and pacer
+// (streamsim_carrier_test.go) and the room's pressure is the outbox's, clean as on the stand.
 // Time is int64 microseconds from the start of the stream.
 
 const (
@@ -93,6 +95,10 @@ type simChange struct {
 }
 
 type simScenario struct {
+	// STREAM-SIM-1c (streamsim_carrier_test.go)
+	Carrier         bool // every copy rides a carrier (simCarrier) before the egress
+	CarrierPressure bool // counterfactual: the broadcaster's carrier drops are the rate control's queue; false: as the stand, never
+
 	Name         string
 	Seed         int64
 	Seconds      float64
@@ -144,6 +150,10 @@ type simResult struct {
 	// per second, on the broadcaster's egress: kbit/s offered and sent, its limit (0: none), the
 	// longest queue a packet met (ms); and what the encoder made (kbit/s)
 	WireOffer, WireSent, CapKbps, QueueMs, EncKbps []float64
+	// STREAM-SIM-1c: datagrams the carriers dropped (all, the broadcaster's), and the drops the rate
+	// control's queue read last
+	CarrierDrops, CarrierDropsOut int
+	QueueDrops                    uint64
 }
 
 // ---------------------------------------------------------------- the egress
@@ -287,6 +297,7 @@ type simNode struct {
 	freezes   int
 	freezes1s int
 	freezeMax int64
+	cars      map[int]*simCarrier // by child (STREAM-SIM-1c)
 }
 
 // ---------------------------------------------------------------- events
@@ -302,6 +313,7 @@ const (
 	evTick
 	evChange
 	evKeyReq
+	evWire // a datagram leaves a carrier for the egress (STREAM-SIM-1c)
 )
 
 type simEv struct {
@@ -314,6 +326,7 @@ type simEv struct {
 	n    int
 	t0   int64
 	reps []simRepOf
+	next *simEv // evWire: what arrives
 }
 
 type simRepOf struct {
@@ -442,6 +455,7 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	defer func() {
 		s.room.localStreams = map[string]signaling.StreamAnnouncePayload{}
 		s.room.feedback, s.room.paths = map[string]map[types.PeerID]viewerReport{}, map[string]map[types.PeerID]*viewerPath{}
+		s.room.pressure = nil
 		rig.cm.pending = nil
 		rig.cm.mu.Unlock()
 	}()
@@ -450,6 +464,9 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	s.room.feedback = map[string]map[types.PeerID]viewerReport{}
 	s.room.paths = map[string]map[types.PeerID]*viewerPath{}
 	s.room.sendRate = sendRateState{}
+	if sc.Carrier {
+		s.room.pressure = s.pressure
+	}
 	s.kbps = float64(sc.PresetKbps)
 
 	end := int64(sc.Seconds * 1e6)
@@ -506,6 +523,10 @@ func (s *simRun) handle(e *simEv) {
 	case evKeyReq:
 		if now-s.lastKeyAt >= int64(250_000) {
 			s.forceKey = true
+		}
+	case evWire:
+		if at, ok := s.carry(now, e.node, e.peer, e.n); ok {
+			s.at(at, e.next)
 		}
 	}
 }
@@ -645,9 +666,7 @@ func (s *simRun) forward(now int64, from int, u *simUnit) {
 }
 
 func (s *simRun) sendUnit(now int64, from, to int, u *simUnit) {
-	if at, ok := s.carry(now, from, to, u.wire); ok {
-		s.at(at, &simEv{kind: evMedia, node: to, seq: u.seq})
-	}
+	s.emit(now, from, to, u.wire, &simEv{kind: evMedia, node: to, seq: u.seq})
 }
 
 // carry takes a packet of media from a node to its child: its egress, then the child's own
@@ -776,9 +795,7 @@ func (s *simRun) parityIn(now int64, at int, g int) {
 		if s.sc.Wire {
 			size = simWireUnit // a parity is as long as the group's longest unit, plus its own header
 		}
-		if t, ok := s.carry(now, at, k, size); ok {
-			s.at(t, &simEv{kind: evParity, node: k, n: g})
-		}
+		s.emit(now, at, k, size, &simEv{kind: evParity, node: k, n: g})
 	}
 }
 
