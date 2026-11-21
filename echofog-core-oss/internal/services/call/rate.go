@@ -107,7 +107,7 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 		return
 	}
 
-	dropped, backlog := room.Dispatcher.VideoPressure()
+	dropped, backlog := room.videoPressure()
 	newDrops := dropped - r.lastDropped
 	r.lastDropped = dropped
 	level := pathClean
