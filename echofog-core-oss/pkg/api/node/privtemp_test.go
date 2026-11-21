@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/services/call"
+	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/node"
 	"github.com/stretchr/testify/require"
 )
@@ -71,4 +73,50 @@ func TestStopNodeClearsPrivateTemp(t *testing.T) {
 	api.StopNode()
 	_, err := os.Stat(dir)
 	require.True(t, os.IsNotExist(err), "a clip stayed after the node stopped: %v", err)
+}
+
+// SEC-REST-1b: a start clears what a crash left before anything else, even a start that then fails: the profile's
+// temporary folder and the old folders in the system's temporary one.
+func TestStartNodeClearsTheTemporaryFoldersFirst(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+	api, _ := privTempAPI(t)
+	own := api.privateTemp("booth")
+	require.NoError(t, os.MkdirAll(own, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(own, "shot.png"), []byte("x"), 0o600))
+	for _, d := range []string{"echofog-clips", "echofog-booth"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(os.TempDir(), d), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(os.TempDir(), d, "old"), []byte("x"), 0o600))
+	}
+	require.Error(t, api.StartNode(), "a node without a login started")
+	_, err := os.Stat(own)
+	require.True(t, os.IsNotExist(err), "the profile's temporary folder stayed: %v", err)
+	for _, d := range []string{"echofog-clips", "echofog-booth"} {
+		_, err := os.Stat(filepath.Join(os.TempDir(), d))
+		require.True(t, os.IsNotExist(err), "%s stayed after a start", d)
+	}
+}
+
+// clipCalls is the v2 call layer as far as the clip gate needs it.
+type clipCalls struct {
+	v2Calls
+	cm *call.CallManager
+}
+
+func (c clipCalls) Manager() *call.CallManager { return c.cm }
+
+// SEC-REST-1b: when the v2 call layer is attached, clips go into the profile's folder, not the shared temporary one.
+func TestClipGatePutsClipsInTheProfile(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultConfig("t")
+	cfg.Protocol = config.ProtocolV2
+	cfg.Storage.DatabasePath = filepath.Join(root, "db")
+	api := NewNodeApi(node.NewNode(t.Context(), cfg, "t"))
+	cm := call.NewCallManager(nil, nil, types.PeerID{})
+	require.False(t, inside(root, cm.ClipDir()), "the default clip folder is already in the profile")
+	api.AttachV2Calls(clipCalls{cm: cm})
+	api.AttachClipGate()
+	require.True(t, inside(root, cm.ClipDir()), "clips go to %s, outside the profile %s", cm.ClipDir(), root)
 }

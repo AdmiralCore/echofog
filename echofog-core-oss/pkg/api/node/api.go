@@ -703,3 +703,9 @@ func CheckRecoveryPhrase(phrase string) string {
 	}
 	return ""
 }
+
+// KeysInMemory reports whether the long-term keys of the logged-in identity are held in memory: false after
+// TriggerPanicButton and before a login (SEC-REST-1b).
+func (n *NodeApi) KeysInMemory() bool {
+	return n != nil && n.node != nil && n.node.KeysInMemory()
+}

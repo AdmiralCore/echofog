@@ -208,7 +208,7 @@ func TestCrashLogIsScrubbed(t *testing.T) {
 	}
 }
 
-// The auto-lock wipes the keys and the app stays open: the same profile opens again with its password, in the same
+// The auto-lock wipes the long-term keys and the app stays open: the same profile opens again with its password, in the same
 // process. Wrong passwords on the way are counted.
 func TestLoginAgainAfterAutoLock(t *testing.T) {
 	home := t.TempDir()
@@ -224,11 +224,19 @@ func TestLoginAgainAfterAutoLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := a.GetMyID()
+	nodeAPI := a.getAPI()
+	if !nodeAPI.KeysInMemory() {
+		t.Fatal("the long-term keys are not in memory after the login")
+	}
 	if !a.autoLock("idle") {
 		t.Fatal("an open session was not locked")
 	}
 	if a.getAPI() != nil {
 		t.Fatal("the session is still open after the auto-lock")
+	}
+	// SEC-REST-1b: the lock wipes the long-term keys, not only closes the session
+	if nodeAPI.KeysInMemory() {
+		t.Fatal("the auto-lock left the long-term keys in memory")
 	}
 	for i := 0; i < pwFreeTries; i++ {
 		if err := a.Login("wrong"); err == nil {

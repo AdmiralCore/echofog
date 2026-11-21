@@ -68,3 +68,43 @@ func TestForgetReceivedFileDropsAnOfferAndItsParts(t *testing.T) {
 		t.Errorf("an unknown file should be a no-op, got %v", err)
 	}
 }
+
+// SEC-REST-1b: the author deletes a message that carried a file; the copy another member received goes when the
+// delete arrives in its log, without anybody calling ForgetReceivedFile by hand.
+func TestADeletedMessageTakesTheReceivedFileThroughTheLog(t *testing.T) {
+	w, ns, g1 := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	path, _ := writeTemp(t, 1500)
+	tr, err := alice.app.SendGroupFile(ctx, g1, "", "", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = alice.app.CancelFile(tr.ID) })
+	w.drain()
+	got := accepted(t, bob, tr.ID)
+	if !exists(got.Path) {
+		t.Fatal("the received file is not on disk")
+	}
+	page, _ := alice.app.ChatHistory(ctx, gref(g1, ""), "", 20)
+	var msgID string
+	for _, m := range page.Messages {
+		if m.File != nil && m.File.ID == tr.ID {
+			msgID = m.ID
+		}
+	}
+	if msgID == "" {
+		t.Fatal("no card for the file")
+	}
+	if err := alice.app.ChatDelete(ctx, gref(g1, ""), msgID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	until(t, "the received copy to go", func() bool { return !exists(got.Path) })
+	if st, _ := bob.app.GetFileTransfer(tr.ID); st.Path != "" || !st.Cleared {
+		t.Errorf("record after the delete: %+v", st)
+	}
+	if !exists(path) {
+		t.Error("the sender's original was removed")
+	}
+}
