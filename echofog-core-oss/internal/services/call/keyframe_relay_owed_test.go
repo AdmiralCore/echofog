@@ -135,7 +135,9 @@ func TestKeyframe_ARequestRightAfterAPeriodicKeyPictureIsServedWhenTheIntervalEn
 	nodes, _ := newRoom(t, m, 2)
 	b, w := nodes[1], nodes[0]
 	clk := &rwClock{t: time.Now()}
+	b.cm.mu.Lock()
 	b.cm.now = clk.now
+	b.cm.mu.Unlock()
 	enc := rwEncoder{clk: clk.now}
 	b.cm.SetLocalEncoder("screen", &enc)
 	q, _ := tree.QualityByID("1080p60")
@@ -153,6 +155,8 @@ func TestKeyframe_ARequestRightAfterAPeriodicKeyPictureIsServedWhenTheIntervalEn
 		b.cm.keyframeTickLocked(b.cm.activeRoom, clk.now())
 		b.cm.unlockAndFlush()
 	}
+	tick()                        // whatever the join left owed goes now,
+	clk.advance(10 * time.Second) // and is long past too
 	n0, s0 := enc.count(), b.cm.KeyframesServed()
 	tick()
 	require.Equal(t, n0+1, enc.count(), "the periodic key picture for the buffer")
@@ -173,4 +177,52 @@ func TestKeyframe_ARequestRightAfterAPeriodicKeyPictureIsServedWhenTheIntervalEn
 	tick()
 	assert.Equal(t, n0+2, enc.count(), "the viewer's request is served when the interval ends, not at the next periodic one")
 	assert.Equal(t, s0+1, b.cm.KeyframesServed(), "and counts as served")
+}
+
+// A weak child's requests inside weakKeyframeInterval are held back before a relay could owe them: the
+// weak-viewer interval applies to the debt too.
+func TestKeyframe_ARelayOwesNothingForAWeakChildsHeldBackRequest(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 3)
+	relayChain(t, nodes)
+	r := nodes[1].cm
+	clk := &rwClock{t: time.Now().Add(10 * time.Second)}
+	r.mu.Lock()
+	defer r.unlockAndFlush()
+	r.now = clk.now
+	_, _, err := r.activeRoom.StreamEngine.SetWeak("s1", []types.PeerID{nodes[2].id})
+	require.NoError(t, err)
+	r.handleKeyframeRequestLocked(r.activeRoom, nodes[2].id, "s1", clk.now())
+	t0 := r.activeRoom.keyframeSent["s1"]
+	require.Equal(t, clk.now(), t0, "the weak child's first request goes up")
+	clk.advance(20 * time.Millisecond)
+	r.handleKeyframeRequestLocked(r.activeRoom, nodes[2].id, "s1", clk.now())
+	_, owed := r.activeRoom.keyframeUpOwed["s1"]
+	assert.False(t, owed, "a weak child's held-back request left a debt")
+	clk.advance(keyframeMinInterval)
+	r.keyframeTickLocked(r.activeRoom, clk.now())
+	assert.Equal(t, t0, r.activeRoom.keyframeSent["s1"], "a weak child's held-back request went up")
+}
+
+// The relay's own request up (a loss, a new parent) brings a key picture its children get too: it pays
+// what the relay owed, and no second request follows when the interval ends.
+func TestKeyframe_ARelaysOwnRequestUpPaysTheDebt(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 3)
+	relayChain(t, nodes)
+	r := nodes[1].cm
+	clk := &rwClock{t: time.Now().Add(10 * time.Second)}
+	r.mu.Lock()
+	defer r.unlockAndFlush()
+	r.now = clk.now
+	r.handleKeyframeRequestLocked(r.activeRoom, nodes[2].id, "s1", clk.now())
+	clk.advance(20 * time.Millisecond)
+	r.handleKeyframeRequestLocked(r.activeRoom, nodes[2].id, "s1", clk.now()) // owed
+	clk.advance(keyframeMinInterval)
+	r.requestKeyframeLocked(r.activeRoom, "s1", clk.now()) // the relay's own need, before the tick
+	own := clk.now()
+	require.Equal(t, own, r.activeRoom.keyframeSent["s1"])
+	for i := 0; i < 10; i++ {
+		clk.advance(100 * time.Millisecond)
+		r.keyframeTickLocked(r.activeRoom, clk.now())
+	}
+	assert.Equal(t, own, r.activeRoom.keyframeSent["s1"], "the debt went up again after the relay's own request")
 }
