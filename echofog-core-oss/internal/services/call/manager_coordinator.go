@@ -500,10 +500,19 @@ func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID stri
 
 // handleKeyframeRequestLocked serves the request if we broadcast the stream, otherwise passes
 // it one hop up; per-hop rate limiting collapses a burst from many viewers into one PLI. A weak
-// viewer's requests go on once in weakKeyframeInterval.
+// viewer's requests go on once in weakKeyframeInterval. A request comes one hop up the stream's tree
+// (requestKeyframeLocked), so only our direct child on the stream may send one: another member would
+// otherwise make us cut an IDR or use up the interval our children's requests are merged in. A child
+// the tree moved under us before our manifest shows it asks again (WantKeyframe, a periodic IDR).
 func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from types.PeerID, streamID string, now time.Time) {
 	if from != m.selfID {
-		if sm, ok := room.StreamEngine.GetStreamManifest(streamID); ok && slices.Contains(sm.Weak, from) {
+		sm, ok := room.StreamEngine.GetStreamManifest(streamID)
+		if !ok || sm.ParentMap[from] != m.selfID {
+			m.debugOnce("kf-stranger:"+streamID, "Ignored keyframe request from a peer that is not our child on the stream",
+				"stream", streamID, "from", calllog.Peer(from))
+			return
+		}
+		if slices.Contains(sm.Weak, from) {
 			if now.Sub(room.weakKeyframe[streamID]) < weakKeyframeInterval {
 				return
 			}
