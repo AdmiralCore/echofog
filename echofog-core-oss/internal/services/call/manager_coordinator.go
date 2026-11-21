@@ -536,6 +536,12 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 	})
 }
 
+// keyframeTickLocked is the periodic keyframe work of our own streams: the key pictures of the
+// viewers' buffers.
+func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
+	m.clipKeyframesLocked(room, now)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Periodic work
 
@@ -564,7 +570,7 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.feedbackTickLocked(room, now)
 			m.layersTickLocked(room, now)
 			m.rateTickLocked(room, now)
-			m.clipKeyframesLocked(room, now)
+			m.keyframeTickLocked(room, now)
 			m.statsTickLocked(room, now)
 			if now.Sub(room.lastSeenGC) > time.Second {
 				room.lastSeenGC = now

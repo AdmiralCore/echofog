@@ -138,6 +138,9 @@ type ActiveRoomState struct {
 	seen           map[floodKey]time.Time
 	keyframeSent   map[string]time.Time
 	keyframeServed map[string]time.Time
+	// keyframeOwed holds our streams with a keyframe request that came inside keyframeServeInterval
+	// of the last key picture: it is served when the interval is over (keyframeTickLocked)
+	keyframeOwed map[string]struct{}
 	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
 	clipKeyframe map[string]time.Time
 	sendRate     sendRateState
