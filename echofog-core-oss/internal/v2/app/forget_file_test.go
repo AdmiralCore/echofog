@@ -20,7 +20,11 @@ func TestForgetReceivedFileRemovesTheCopy(t *testing.T) {
 	if !exists(got.Path) {
 		t.Fatal("the received file is not on disk")
 	}
-	if err := b.app.ForgetReceivedFile(got.ID); err != nil {
+	// a message of another author naming the same file removes nothing
+	if err := b.app.ForgetReceivedFile(got.ID, b.hex()); err != nil || !exists(got.Path) {
+		t.Fatalf("a file was removed for a message of somebody else: %v", err)
+	}
+	if err := b.app.ForgetReceivedFile(got.ID, a.hex()); err != nil {
 		t.Fatal(err)
 	}
 	if exists(got.Path) {
@@ -34,7 +38,7 @@ func TestForgetReceivedFileRemovesTheCopy(t *testing.T) {
 	if !exists(src) {
 		t.Error("the sender's original was removed")
 	}
-	if err := a.app.ForgetReceivedFile(got.ID); err != nil {
+	if err := a.app.ForgetReceivedFile(got.ID, a.hex()); err != nil {
 		t.Errorf("forgetting an outgoing file should be a no-op, got %v", err)
 	}
 }
@@ -51,7 +55,7 @@ func TestForgetReceivedFileDropsAnOfferAndItsParts(t *testing.T) {
 	}
 	part := filepath.Join(b.dir, tr.ID+".part")
 	writeSized(t, part, 100) // what an interrupted download leaves
-	if err := b.app.ForgetReceivedFile(tr.ID); err != nil {
+	if err := b.app.ForgetReceivedFile(tr.ID, a.hex()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(part); !os.IsNotExist(err) {
@@ -60,7 +64,7 @@ func TestForgetReceivedFileDropsAnOfferAndItsParts(t *testing.T) {
 	if st := b.state(tr.ID); st.State != app.FileCancelled {
 		t.Errorf("the offer is %q, want cancelled", st.State)
 	}
-	if err := b.app.ForgetReceivedFile("unknown"); err != nil {
+	if err := b.app.ForgetReceivedFile("unknown", a.hex()); err != nil {
 		t.Errorf("an unknown file should be a no-op, got %v", err)
 	}
 }

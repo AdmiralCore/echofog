@@ -61,3 +61,14 @@ func TestLegacyTempFoldersAreRemoved(t *testing.T) {
 		require.True(t, os.IsNotExist(err), "%s stayed", d)
 	}
 }
+
+// StopNode itself clears the folder (not only the helper).
+func TestStopNodeClearsPrivateTemp(t *testing.T) {
+	api, _ := privTempAPI(t)
+	dir := api.privateTemp("clips")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "clip-1.mp4"), []byte("x"), 0o600))
+	api.StopNode()
+	_, err := os.Stat(dir)
+	require.True(t, os.IsNotExist(err), "a clip stayed after the node stopped: %v", err)
+}

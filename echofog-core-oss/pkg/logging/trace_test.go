@@ -76,3 +76,18 @@ func TestScrub(t *testing.T) {
 		t.Errorf("Scrub broke the rest: %s", out)
 	}
 }
+
+// The live view of the window (an Extra handler) gets the line scrubbed like the file.
+func TestExtraHandlersGetScrubbedLines(t *testing.T) {
+	var buf bytes.Buffer
+	extra := slog.NewTextHandler(&buf, nil)
+	h := scrubbed{extra}.WithAttrs([]slog.Attr{slog.String("profile", "Marta-private")})
+	rec := slog.NewRecord(time.Now(), slog.LevelInfo, "peer 203.0.113.7 in "+longGroup, 0)
+	rec.AddAttrs(slog.String("device", longDevice))
+	_ = h.Handle(context.Background(), rec)
+	for _, leak := range []string{"203.0.113.7", "Marta-private", longGroup, longDevice} {
+		if strings.Contains(buf.String(), leak) {
+			t.Errorf("the live line keeps %q: %s", leak, buf.String())
+		}
+	}
+}

@@ -150,11 +150,12 @@ func NewNode(parentCtx context.Context, cfg *config.AppConfig, nodeName string) 
 	if logFile == "off" {
 		logFile = ""
 	}
+	// The profile's name is not put on every line (SEC-REST-1): it is often a person's name, and the log stays on
+	// the computer.
 	compositeLogger := logging.Setup(logging.Options{
-		Level:     logLevel(),
-		FilePath:  logFile,
-		Extra:     []slog.Handler{busLogHandler},
-		BaseAttrs: []slog.Attr{slog.String("name", nodeName)},
+		Level:    logLevel(),
+		FilePath: logFile,
+		Extra:    []slog.Handler{busLogHandler},
 	})
 
 	parentCtx, cancel := context.WithCancel(parentCtx)

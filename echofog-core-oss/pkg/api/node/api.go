@@ -128,6 +128,9 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 func (n *NodeApi) StartNode() error {
 	// a kill switch from an earlier run holds the traffic: the node's own goes around it
 	pinned := n.pinHeldNode()
+	// what a crash left of clips and booth pictures goes before anything new is made (SEC-REST-1)
+	n.clearPrivateTemp()
+	purgeLegacyTemp()
 	if err := n.node.Start(); err != nil {
 		return err
 	}
@@ -142,6 +145,9 @@ func (n *NodeApi) StartNode() error {
 	}
 	if pinned != 0 && n.node.Transport != nil {
 		_ = n.node.Transport.BindToInterface(pinned)
+	}
+	if cm := n.node.CallManager; cm != nil {
+		cm.SetClipDir(n.privateTemp("clips"))
 	}
 	// domestic connections use the cheaper noise obfs; cross-border keeps REALITY
 	n.applyRegionObfs()
@@ -170,6 +176,7 @@ func (n *NodeApi) StopNode() {
 	if n.node != nil {
 		n.node.Stop()
 	}
+	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
 }
 
 func (n *v1NetBackend) GetPeers() []dto.PeerDTO {
