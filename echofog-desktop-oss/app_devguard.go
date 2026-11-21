@@ -17,8 +17,9 @@ import (
 )
 
 // SEC-REST-1. What protects an unlocked computer that is left or taken: the app locks itself after a while without
-// input, when Windows locks or the computer wakes from sleep; a lock is the emergency lock without closing the app
-// (the keys leave memory, the node stops, the password screen comes back). Wrong passwords slow down after five
+// input, when Windows locks or the computer wakes from sleep; a lock stops the node, wipes the long-term keys and
+// brings the password screen back. Unlike the emergency lock it does not close the app, so what only the end of the
+// process takes (session keys of chats, messages already decrypted) stays in memory. Wrong passwords slow down after five
 // tries: that only slows guessing in the window; a copied disk is guarded by the password's key derivation alone.
 // The window can be hidden from screen capture where Windows supports it. The settings are kept for this computer
 // (not in the profile: the lock must work while no profile is open), next to features.json.
@@ -229,8 +230,9 @@ func (a *App) inCall() (yes bool) {
 	return yes
 }
 
-// autoLock is the emergency lock without closing the app: the keys leave memory, the node stops, the window goes
-// back to the password of the same profile. It reports whether a session was open.
+// autoLock stops the node, wipes the long-term keys (identity, wallet, database) and sends the window back to the
+// password of the same profile. It does not close the app as the emergency lock does: session keys and decrypted
+// messages stay in this process. It reports whether a session was open.
 func (a *App) autoLock(reason string) bool {
 	if a.getAPI() == nil {
 		return false

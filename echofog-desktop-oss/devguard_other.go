@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Elsewhere the app knows neither the idle time nor the lock of the system yet: the auto-lock waits for them, the
-// sleep check (a jump of the clock) still works.
+// Elsewhere the app knows neither the idle time, nor the lock of the system, nor its sleep yet: the auto-lock does
+// not fire there until they are wired.
 
 func systemIdle() time.Duration { return 0 }
 func watchSystemLock()          {}

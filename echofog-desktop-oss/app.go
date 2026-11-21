@@ -224,14 +224,15 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	if appPassword == "" {
 		return errors.New("the app password is required to delete a profile")
 	}
+	// the same count of wrong passwords as the login, for an open profile and one on disk (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 
 	// The active profile keeps its database open, so the profile service cannot reopen it to check
 	// the password. Verify against the live node first (a typo then leaves the session untouched),
 	// then stop the node to release the database before the directory is removed.
 	if isActive && activeAPI != nil {
-		if err := a.loginWait(); err != nil {
-			return err
-		}
 		if err := activeAPI.VerifyPassword(appPassword); err != nil {
 			a.pw.failed()
 			slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
@@ -246,8 +247,12 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	}
 
 	if err := svc.DeleteProfile(profileName, appPassword); err != nil {
+		if errors.Is(err, errWrongAppPassword) {
+			a.pw.failed()
+		}
 		return err
 	}
+	a.pw.ok()
 
 	a.mu.Lock()
 	if a.activeProfile == profileName {

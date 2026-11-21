@@ -2,7 +2,7 @@
 export default {
   en: {
     'devguard.title': 'Lock automatically',
-    'devguard.hint': 'Locks EchoFog the way the emergency lock does, without closing it: the keys leave memory, the node stops and the password is asked again.',
+    'devguard.hint': 'Stops the node, wipes the long-term keys (identity, wallet, database) from memory and asks for the password again. Unlike the emergency lock, the app stays open: chat session keys and messages already decrypted stay in its memory until it is closed.',
     'devguard.after': 'After a while without using the computer',
     'devguard.never': 'Never',
     'devguard.min': { one: '{n} minute', other: '{n} minutes' },
@@ -17,7 +17,7 @@ export default {
   },
   ru: {
     'devguard.title': 'Автоматическая блокировка',
-    'devguard.hint': 'Блокирует EchoFog так же, как экстренная блокировка, но не закрывает приложение: ключи стираются из памяти, нода останавливается, снова нужен пароль.',
+    'devguard.hint': 'Останавливает ноду, стирает из памяти долговременные ключи (личность, кошелёк, база) и снова спрашивает пароль. В отличие от экстренной блокировки приложение остаётся открытым: ключи сессий чатов и уже расшифрованные сообщения остаются в его памяти до закрытия.',
     'devguard.after': 'Через время без работы за компьютером',
     'devguard.never': 'Никогда',
     'devguard.min': { one: '{n} минута', few: '{n} минуты', many: '{n} минут', other: '{n} минуты' },
