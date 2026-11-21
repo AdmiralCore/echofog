@@ -202,9 +202,14 @@ func (a *App) AuthorizePayment(appPassword string) error {
 	if nodeAPI == nil {
 		return errNodeNotStarted
 	}
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 	if err := nodeAPI.VerifyPassword(appPassword); err != nil {
+		a.pw.failed()
 		return errors.New("wrong app password")
 	}
+	a.pw.ok()
 	a.unlock.mu.Lock()
 	a.unlock.payOK = time.Now().Add(paymentAuthWindow)
 	a.unlock.mu.Unlock()

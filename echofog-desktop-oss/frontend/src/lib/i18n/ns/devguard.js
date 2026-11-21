@@ -1,0 +1,33 @@
+// The protection of an unlocked computer (SEC-REST-1), on the Settings screen.
+export default {
+  en: {
+    'devguard.title': 'Lock automatically',
+    'devguard.hint': 'Locks EchoFog the way the emergency lock does, without closing it: the keys leave memory, the node stops and the password is asked again.',
+    'devguard.after': 'After a while without using the computer',
+    'devguard.never': 'Never',
+    'devguard.min': { one: '{n} minute', other: '{n} minutes' },
+    'devguard.callNote': 'Not while a call or a stream is open.',
+    'devguard.system': 'When Windows locks or the computer goes to sleep',
+    'devguard.capture': 'Hide the window from screenshots and screen capture',
+    'devguard.captureHint': 'Where Windows supports it, screenshots, recordings and screen sharing show nothing in place of the window. This includes your own screen sharing from EchoFog. A camera pointed at the screen and some remote-access tools still see it.',
+    'devguard.password': 'App password',
+    'devguard.passwordWhy': 'Less protection needs the app password.',
+    'devguard.attempts': 'After five wrong passwords each next try waits longer. This only slows guessing in this window; a copied disk is protected by the strength of the password itself.',
+    'devguard.wait': 'Too many wrong passwords. Try again in {n} s.',
+  },
+  ru: {
+    'devguard.title': 'Автоматическая блокировка',
+    'devguard.hint': 'Блокирует EchoFog так же, как экстренная блокировка, но не закрывает приложение: ключи стираются из памяти, нода останавливается, снова нужен пароль.',
+    'devguard.after': 'Через время без работы за компьютером',
+    'devguard.never': 'Никогда',
+    'devguard.min': { one: '{n} минута', few: '{n} минуты', many: '{n} минут', other: '{n} минуты' },
+    'devguard.callNote': 'Во время звонка или трансляции не срабатывает.',
+    'devguard.system': 'При блокировке Windows или уходе компьютера в сон',
+    'devguard.capture': 'Скрывать окно от снимков и записи экрана',
+    'devguard.captureHint': 'Там, где Windows это поддерживает, на снимках, записях и при показе экрана вместо окна будет пусто. Это касается и собственной трансляции экрана из EchoFog. Камера, направленная на экран, и некоторые программы удалённого доступа окно всё равно видят.',
+    'devguard.password': 'Пароль приложения',
+    'devguard.passwordWhy': 'Для ослабления защиты нужен пароль приложения.',
+    'devguard.attempts': 'После пяти неверных паролей каждая следующая попытка ждёт дольше. Это только замедляет подбор в этом окне; копию диска защищает лишь стойкость самого пароля.',
+    'devguard.wait': 'Слишком много неверных паролей. Повторите через {n} с.',
+  },
+};

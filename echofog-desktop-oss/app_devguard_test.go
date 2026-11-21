@@ -64,33 +64,28 @@ func TestWeakeningTheGuardTakesThePassword(t *testing.T) {
 
 func TestAutoLockDecides(t *testing.T) {
 	g := DeviceGuard{AutoLockMinutes: 10, LockOnSystemLock: true}
-	t0 := time.Date(2026, 11, 21, 3, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name     string
-		idle     time.Duration
-		locked   bool
-		inCall   bool
-		prevTick time.Time
-		now      time.Time
-		want     string
+		name string
+		in   autoLockInput
+		want string
 	}{
-		{"busy", time.Minute, false, false, t0, t0.Add(5 * time.Second), ""},
-		{"idle", 10 * time.Minute, false, false, t0, t0.Add(5 * time.Second), "idle"},
-		{"idle in a call", 30 * time.Minute, false, true, t0, t0.Add(5 * time.Second), ""},
-		{"system locked", 0, true, false, t0, t0.Add(5 * time.Second), "system"},
-		{"system locked in a call", 0, true, true, t0, t0.Add(5 * time.Second), "system"},
-		{"woke from sleep", 0, false, false, t0, t0.Add(10 * time.Minute), "sleep"},
-		{"first tick", 0, false, false, time.Time{}, t0, ""},
+		{"busy", autoLockInput{idle: time.Minute}, ""},
+		{"idle", autoLockInput{idle: 10 * time.Minute}, "idle"},
+		{"idle in a call", autoLockInput{idle: 30 * time.Minute, inCall: true}, ""},
+		{"system locked", autoLockInput{systemLocked: true}, "system"},
+		{"system locked in a call", autoLockInput{systemLocked: true, inCall: true}, "system"},
+		{"went to sleep", autoLockInput{slept: true}, "sleep"},
 	}
 	for _, c := range cases {
-		got := autoLockReason(g, autoLockInput{idle: c.idle, systemLocked: c.locked, inCall: c.inCall, prev: c.prevTick, now: c.now})
-		if got != c.want {
+		if got := autoLockReason(g, c.in); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	off := DeviceGuard{}
-	if r := autoLockReason(off, autoLockInput{idle: time.Hour, systemLocked: true, prev: t0, now: t0.Add(time.Hour)}); r != "" {
+	if r := autoLockReason(DeviceGuard{}, autoLockInput{idle: time.Hour, systemLocked: true, slept: true}); r != "" {
 		t.Errorf("a switched-off guard locked: %q", r)
+	}
+	if r := autoLockReason(DeviceGuard{AutoLockMinutes: 10}, autoLockInput{systemLocked: true, slept: true}); r != "" {
+		t.Errorf("locked with Windows although that is off: %q", r)
 	}
 }
 
@@ -210,5 +205,48 @@ func TestCrashLogIsScrubbed(t *testing.T) {
 	r := crashReport(text)
 	if strings.Contains(r.Text, "203.0.113.9") || strings.Contains(r.Reason, "203.0.113.9") || strings.Contains(r.Text, group) {
 		t.Fatalf("the crash report keeps an address or an ID: %+v", r)
+	}
+}
+
+// The auto-lock wipes the keys and the app stays open: the same profile opens again with its password, in the same
+// process. Wrong passwords on the way are counted.
+func TestLoginAgainAfterAutoLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	a := NewApp()
+	a.ctx = context.Background()
+	a.SelectProfile("lockme")
+	if _, err := a.Register("pass123", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StartNode(); err != nil {
+		t.Fatal(err)
+	}
+	id := a.GetMyID()
+	if !a.autoLock("idle") {
+		t.Fatal("an open session was not locked")
+	}
+	if a.getAPI() != nil {
+		t.Fatal("the session is still open after the auto-lock")
+	}
+	for i := 0; i < pwFreeTries; i++ {
+		if err := a.Login("wrong"); err == nil {
+			t.Fatal("a wrong password opened the profile")
+		}
+	}
+	if a.pw.wait() <= 0 {
+		t.Fatal("five wrong passwords at login were not counted")
+	}
+	a.pw.ok() // the test does not wait the delay out
+	if err := a.Login("pass123"); err != nil {
+		t.Fatalf("login after the auto-lock: %v", err)
+	}
+	if err := a.StartNode(); err != nil {
+		t.Fatalf("start after the auto-lock: %v", err)
+	}
+	defer a.Logout()
+	if got := a.GetMyID(); got == "" || got != id {
+		t.Fatalf("the profile came back as %q, want %q", got, id)
 	}
 }

@@ -3,6 +3,7 @@ import { App, waitForBridge, errText } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { log } from '../uilog.js';
 import { loadProtocol } from './protocol.js';
+import { forgetLocalTraces } from '../traces.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -107,6 +108,13 @@ export async function logout() {
   await boot();
 }
 
+/** The Go side locked by itself (SEC-REST-1): the session is gone already; the same profile's password screen comes back. */
+export function lockedByApp() {
+  me.set({ id: '', pubKey: '' });
+  unlockNote.set({ reason: 'autolock' });
+  screen.set('login');
+}
+
 /** Lock: the node stops and the same profile's password screen comes back; the remembered unlock stays. */
 export async function lock() {
   try { await App.Lock(); } catch (_) { /* already stopped */ }
@@ -116,6 +124,7 @@ export async function lock() {
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
+  forgetLocalTraces(); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');
 }
