@@ -51,8 +51,11 @@ type Config struct {
 	DNS      DNSGuard
 	Plan     Plan
 	Tun      TunConfig
-	// OnState is called after every state change, outside the locks, one call at a time and in the
-	// order of the changes.
+	// OnState is called after every state change, one call at a time and in the order of the
+	// changes, outside opmu and mu but under dmu. It must return promptly and must not call the
+	// Switch's operations (Start, Reconnect, Update, Stop, Recover): while it runs, every operation
+	// and the tunnel watcher wait for it at their end, and an operation called from it waits for
+	// itself. State may be called. A slow consumer copies the state and hands it on elsewhere.
 	OnState func(State, error)
 	// PollInterval is how often the Switch asks Tunnel.Alive (0: once per second).
 	PollInterval time.Duration

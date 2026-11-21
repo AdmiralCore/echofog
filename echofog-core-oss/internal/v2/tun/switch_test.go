@@ -23,7 +23,7 @@ type rig struct {
 	tn     *tuntest.Tunnel
 	dns    *tuntest.DNS
 	j      *tuntest.Journal
-	states chan tun.State
+	states chan tun.State // a wake-up for waitState; the history is in hist
 
 	hmu  sync.Mutex
 	hist []tun.State // every state OnState reported, in the order it reported them
@@ -31,7 +31,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 32)}
+	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 1)}
 	r.fw = &tuntest.Firewall{K: r.kernel, J: r.j}
 	r.tn = tuntest.NewTunnel()
 	r.tn.J = r.j
@@ -48,7 +48,11 @@ func (r *rig) build(fw tun.Firewall, tn tun.Tunnel, dns tun.DNSGuard) *tun.Switc
 			r.hmu.Lock()
 			r.hist = append(r.hist, s)
 			r.hmu.Unlock()
-			r.states <- s
+			// Never block: OnState runs under the Switch's delivery lock (Config.OnState).
+			select {
+			case r.states <- s:
+			default:
+			}
 		},
 	})
 	r.t.Cleanup(func() { _ = sw.Close() })
