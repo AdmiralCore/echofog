@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -107,7 +109,19 @@ func (a *App) ExportTonRecoveryPhrase(appPassword string) ([]string, error) {
 	if nodeAPI == nil {
 		return nil, errNodeNotStarted
 	}
-	return nodeAPI.ExportTonRecoveryPhrase(appPassword)
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return nil, err
+	}
+	words, err := nodeAPI.ExportTonRecoveryPhrase(appPassword)
+	if errors.Is(err, api.ErrWrongPassword) {
+		a.pw.failed()
+		return nil, err
+	}
+	if err == nil {
+		a.pw.ok()
+	}
+	return words, err
 }
 
 // GetSupport returns the voluntary project share of traffic payments (Available=false: hidden).
