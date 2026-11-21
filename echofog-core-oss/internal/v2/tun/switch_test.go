@@ -23,12 +23,15 @@ type rig struct {
 	tn     *tuntest.Tunnel
 	dns    *tuntest.DNS
 	j      *tuntest.Journal
-	states chan tun.State
+	states chan tun.State // a wake-up for waitState; the history is in hist
+
+	hmu  sync.Mutex
+	hist []tun.State // every state OnState reported, in the order it reported them
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 32)}
+	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 1)}
 	r.fw = &tuntest.Firewall{K: r.kernel, J: r.j}
 	r.tn = tuntest.NewTunnel()
 	r.tn.J = r.j
@@ -40,11 +43,26 @@ func newRig(t *testing.T) *rig {
 func (r *rig) build(fw tun.Firewall, tn tun.Tunnel, dns tun.DNSGuard) *tun.Switch {
 	sw := tun.New(tun.Config{
 		Firewall: fw, Tunnel: tn, DNS: dns, Plan: testPlan(),
-		Tun:     tun.TunConfig{Name: "echofog0", Addrs: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/15")}, Resolver: resolver},
-		OnState: func(s tun.State, _ error) { r.states <- s },
+		Tun: tun.TunConfig{Name: "echofog0", Addrs: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/15")}, Resolver: resolver},
+		OnState: func(s tun.State, _ error) {
+			r.hmu.Lock()
+			r.hist = append(r.hist, s)
+			r.hmu.Unlock()
+			// Never block: OnState runs under the Switch's delivery lock (Config.OnState).
+			select {
+			case r.states <- s:
+			default:
+			}
+		},
 	})
 	r.t.Cleanup(func() { _ = sw.Close() })
 	return sw
+}
+
+func (r *rig) history() []tun.State {
+	r.hmu.Lock()
+	defer r.hmu.Unlock()
+	return append([]tun.State(nil), r.hist...)
 }
 
 func (r *rig) waitState(want tun.State) {
@@ -334,5 +352,46 @@ func TestConcurrentOperations(t *testing.T) {
 	// Whatever happened, the end state never leaks.
 	if st := r.sw.State(); st != tun.StateOff && len(r.leaks()) != 0 {
 		t.Fatalf("state %s leaks %v", st, r.leaks())
+	}
+}
+
+// More state changes than any buffer of the rig, with nobody waiting on the notifications: the
+// test's OnState must not block (contract of Config.OnState), or the Switch stalls on dmu as in the
+// race run of CI. The notifications still arrive all and in order.
+func TestManyTransitionsNobodyReading(t *testing.T) {
+	r := newRig(t)
+	r.start()
+	const cycles = 40
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < cycles; i++ {
+			r.tn.Kill(nil)
+			for r.sw.State() != tun.StateHeld {
+				time.Sleep(time.Millisecond)
+			}
+			if err := r.sw.Reconnect(context.Background()); err != nil {
+				t.Errorf("Reconnect %d: %v", i, err)
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		stalled := len(r.history())
+		go func() { // unblock the Switch so the cleanup can close it
+			for range r.states {
+			}
+		}()
+		<-done
+		t.Fatalf("the Switch stalled after %d notifications: OnState blocked", stalled)
+	}
+	want := []tun.State{tun.StateActive}
+	for i := 0; i < cycles; i++ {
+		want = append(want, tun.StateHeld, tun.StateActive)
+	}
+	if got := r.history(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("notifications %v, want %v", got, want)
 	}
 }
