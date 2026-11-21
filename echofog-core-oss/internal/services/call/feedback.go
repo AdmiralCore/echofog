@@ -55,20 +55,47 @@ func (a viewerReport) worse(b viewerReport) bool {
 // viewerPath is what the broadcaster keeps of a viewer of its stream.
 type viewerPath struct {
 	grades    [pathSamples]media.Congestion
+	kbps      [pathSamples]int
+	queued    [pathSamples]bool // the report said its path was full (a queue of rateFullMs or more)
 	n         int
 	lastSeen  time.Time
 	lastHeavy time.Time
 	weak      bool
 }
 
-// add notes a rate tick's grade of the viewer's path, and when it was heavy.
-func (p *viewerPath) add(c media.Congestion, now time.Time) {
+// add notes a rate tick's report of the viewer's path (its grade, what arrived, whether it queued)
+// and when it was heavy.
+func (p *viewerPath) add(fb media.Feedback, now time.Time) {
+	c := fb.Level
 	p.grades[p.n%pathSamples] = c
+	p.kbps[p.n%pathSamples] = fb.Kbps
+	p.queued[p.n%pathSamples] = fb.DelayMs >= rateFullMs
 	p.n++
 	p.lastSeen = now
 	if c >= media.PathHeavy {
 		p.lastHeavy = now
 	}
+}
+
+// peak is the most that arrived in the last n ticks noted.
+func (p *viewerPath) peak(n int) int {
+	most := 0
+	for i := 1; i <= min(n, p.n, pathSamples); i++ {
+		most = max(most, p.kbps[(p.n-i)%pathSamples])
+	}
+	return most
+}
+
+// calm reports whether every kept tick, two at least, graded bar or better and, with noQueue, had
+// no queue.
+func (p *viewerPath) calm(bar media.Congestion, noQueue bool) bool {
+	kept := min(p.n, pathSamples)
+	for i := range kept {
+		if p.grades[i] > bar || noQueue && p.queued[i] {
+			return false
+		}
+	}
+	return kept >= 2
 }
 
 // count returns how many of the kept grades pass ok, and how many are kept.
@@ -153,8 +180,9 @@ func (m *CallManager) worstFeedbackLocked(room *ActiveRoomState, streamID string
 
 // viewersLocked grades the viewers of our own streams once a rate tick, finds the weak ones and
 // tells the coordinator when that changes. It returns the worst report of the strong viewers and
-// of the weak ones.
-func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (strong, weak viewerReport) {
+// of the weak ones, and what their full paths carried (fullPaths).
+func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (strong, weak viewerReport, full fullPaths) {
+	var sq, wq quorum
 	for id := range room.paths {
 		if _, ok := room.localStreams[id]; !ok {
 			delete(room.paths, id)
@@ -174,7 +202,7 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 				p = &viewerPath{}
 				paths[r.viewer] = p
 			}
-			p.add(r.fb.Level, now)
+			p.add(r.fb, now)
 			seen[r.viewer] = true
 		}
 		changed := false
@@ -214,12 +242,26 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 			slices.SortFunc(list, func(a, b types.PeerID) int { return bytes.Compare(a[:], b[:]) })
 			m.toCoordinatorLocked(room, signaling.ActionStreamWeak, signaling.StreamWeakPayload{StreamID: id, Weak: list})
 		}
-		// a heavy viewer next to one that has been clean all along is suspect at once: the stream
-		// does not follow it down in the seconds before it is found weak
-		clean := func(except types.PeerID) bool {
+		// A viewer worse than another that has been better all along has trouble of its own, and
+		// the stream does not follow it down: heavy or mild next to one clean or held for its last
+		// ticks, a hold next to one clean, a hold with a queue (a full path: it sets the rate,
+		// rate.go) next to one that held only from loss, with no queue. Only a heavy one is found
+		// weak after a while; a mild one that never said heavy held the rate down as long as it
+		// liked (STREAM-SIM-1b), a hold, which never climbs, kept it wherever a dip had left it,
+		// and a full one next to viewers that lose a little cut it to the floor. A trouble of the
+		// broadcaster's own link reaches every viewer, and then none has been better all along.
+		apart := func(r viewerReport) bool {
+			bar, noQueue := media.PathHold, false
+			switch {
+			case r.fb.Level == media.PathClean:
+				return false
+			case r.fb.Level == media.PathHold && r.fb.DelayMs >= rateFullMs:
+				noQueue = true
+			case r.fb.Level == media.PathHold:
+				bar = media.PathClean
+			}
 			for o, q := range paths {
-				ok, kept := q.count(func(c media.Congestion) bool { return c <= media.PathHold })
-				if o != except && kept >= 2 && ok == kept {
+				if o != r.viewer && q.calm(bar, noQueue) {
 					return true
 				}
 			}
@@ -227,16 +269,55 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 		}
 		for _, r := range fresh {
 			p := paths[r.viewer]
-			if p != nil && (p.weak || r.fb.Level >= media.PathHeavy && clean(r.viewer)) {
+			if p == nil {
+				continue
+			}
+			if p.weak || apart(r) {
+				wq.note(p)
 				if r.worse(weak) {
 					weak = r
 				}
-			} else if r.worse(strong) {
-				strong = r
+			} else {
+				sq.note(p)
+				if r.worse(strong) {
+					strong = r
+				}
 			}
 		}
 	}
-	return strong, weak
+	return strong, weak, fullPaths{strong: sq.figure(), weak: wq.figure()}
+}
+
+// fullPaths is what the paths of the viewers the rate follows carried when most of them were
+// full (quorum.figure), the strong ones' and the weak ones'; 0: no figure.
+type fullPaths struct{ strong, weak int }
+
+// quorum counts viewers and those whose path is full, and the most any of these carried.
+//
+// A path is full when its viewer queues at what arrives (a hold or worse with rateFullMs above its
+// lowest delay) or is heavy twice in a row: what arrived lately (viewerPath.peak) is then what
+// it carries, and the rate goes below it (rate.go). A figure is taken only when most viewers say
+// so, and it is the most any of them carried: one viewer's figure held a stream at the floor for
+// a minute after a single report, or for as long as it liked next to viewers that queue at every
+// keyframe (CC-2a-lite self-check). A liar can raise the figure, not lower it. The broadcaster's
+// own link full reaches every viewer; one viewer's own trouble is its own.
+type quorum struct{ n, full, most int }
+
+func (q *quorum) note(p *viewerPath) {
+	q.n++
+	last := (p.n - 1) % pathSamples
+	heavy := p.grades[last] >= media.PathHeavy && p.n >= 2 && p.grades[(p.n-2)%pathSamples] >= media.PathHeavy
+	if p.queued[last] && p.grades[last] >= media.PathHold || heavy {
+		q.full++
+		q.most = max(q.most, p.peak(rateCarriedOf))
+	}
+}
+
+func (q quorum) figure() int {
+	if 2*q.full > q.n {
+		return q.most
+	}
+	return 0
 }
 
 // otherViewerLocked says whether a stream has a viewer other than weak, not itself weak, whose

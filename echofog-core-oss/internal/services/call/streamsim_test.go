@@ -111,14 +111,15 @@ type simScenario struct {
 	ReportLagMs  float64 // extra delay of every report on its way up
 	Flat         bool    // no temporal layers
 	// STREAM-SIM-1b
-	Trace        *simTrace       // the frames of a stand trace, looped and scaled to the rate as the bot does; nil: KeyRatio
-	T0Ratio      float64         // a base frame is this many mean frames, the upper ones smaller (the mean kept); 0: as the source
-	Wire         bool            // the egress carries the wire's bytes: headers, seal, signature, carrier (simWireUnit)
-	Ingress      map[int]simLink // a viewer's own downlink after its parent's egress
-	Hostile      []int           // viewers whose own reports lie from HostileFromS on
-	HostileFromS float64
-	HostileFb    media.Feedback
-	HostileEvery int // one lie in this many reports, the truth between; 0: every one
+	Trace         *simTrace       // the frames of a stand trace, looped and scaled to the rate as the bot does; nil: KeyRatio
+	T0Ratio       float64         // a base frame is this many mean frames, the upper ones smaller (the mean kept); 0: as the source
+	Wire          bool            // the egress carries the wire's bytes: headers, seal, signature, carrier (simWireUnit)
+	Ingress       map[int]simLink // a viewer's own downlink after its parent's egress
+	Hostile       []int           // viewers whose own reports lie from HostileFromS on
+	HostileFromS  float64
+	HostileFb     media.Feedback
+	HostileEvery  int     // one lie in this many reports, the truth between; 0: every one
+	HostileUntilS float64 // the lies stop here; 0: they go on
 }
 
 // simResult is what the stand's judge reads, and a little more.
@@ -914,7 +915,8 @@ func (s *simRun) tick(now int64, at int) {
 
 // lies says whether a viewer's own report now is a lie (simScenario.Hostile).
 func (s *simRun) lies(at int, now int64) bool {
-	if !slices.Contains(s.sc.Hostile, at) || float64(now)/1e6 < s.sc.HostileFromS {
+	if !slices.Contains(s.sc.Hostile, at) || float64(now)/1e6 < s.sc.HostileFromS ||
+		s.sc.HostileUntilS > 0 && float64(now)/1e6 >= s.sc.HostileUntilS {
 		return false
 	}
 	nd := s.nodes[at]
