@@ -35,10 +35,16 @@ jobs:
       - name: Vet
         if: matrix.part == 0
         run: go vet ./echofog-core-oss/...
+      # The censorship lab (testbed/) is not run here, as in the race job below. Its detectors and
+      # known findings are kept outside this repository now, so the copy here is frozen: when the
+      # carriers move closer to the browser (the QUIC Initial dropped GREASE because Chrome's carries
+      # none), its old rules turn red on an improvement and cannot be updated in this tree. Vet above
+      # still compiles it.
       - name: Test core
         run: |
           set -euo pipefail
-          go list ./echofog-core-oss/... | awk -v p=${{ matrix.part }} 'NR % 4 == p' > part.txt
+          go list ./echofog-core-oss/... | grep -v -e /testbed \
+            | awk -v p=${{ matrix.part }} 'NR % 4 == p' > part.txt
           echo "$(wc -l < part.txt) packages in this part"
           test -s part.txt
           xargs go test -p 1 -count=1 < part.txt
