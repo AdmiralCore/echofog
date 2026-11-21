@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 )
@@ -59,7 +60,7 @@ func TestTheWindowIsHiddenFromCaptureWhenItLoads(t *testing.T) {
 	}
 }
 
-// Changing the password and remembering the unlock check the app password inside an open session: wrong ones count
+// Changing the password, remembering the unlock, showing the TON phrase and deleting a group check the app password inside an open session: wrong ones count
 // toward the same delay as the login, and while it runs they are refused before the password is tried.
 func TestPasswordChecksInTheSessionShareTheAttemptCount(t *testing.T) {
 	home := t.TempDir()
@@ -72,6 +73,8 @@ func TestPasswordChecksInTheSessionShareTheAttemptCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Logout()
+	now := time.Now()
+	a.pw.now = func() time.Time { return now } // the delay does not run out while argon2 works
 	for i := 0; i < pwFreeTries; i++ {
 		if err := a.ChangePassword("wrong", "newpass123"); err == nil {
 			t.Fatal("a wrong password changed the password")
@@ -88,6 +91,22 @@ func TestPasswordChecksInTheSessionShareTheAttemptCount(t *testing.T) {
 	}
 	if err := a.RememberUnlock("pass12345", true); err == nil || !strings.Contains(err.Error(), "too many wrong passwords") {
 		t.Fatalf("remembering the unlock while waiting: %v", err)
+	}
+	if err := a.DeleteGroup("00", "pass12345"); err == nil || !strings.Contains(err.Error(), "too many wrong passwords") {
+		t.Fatalf("deleting a group while waiting: %v", err)
+	}
+	if _, err := a.ExportTonRecoveryPhrase("pass12345"); err == nil || !strings.Contains(err.Error(), "too many wrong passwords") {
+		t.Fatalf("showing the TON phrase while waiting: %v", err)
+	}
+	a.pw.ok()
+	if _, err := a.ExportTonRecoveryPhrase("wrong"); err == nil {
+		t.Fatal("a wrong password showed the TON phrase")
+	}
+	if err := a.DeleteGroup("00", "wrong"); err == nil {
+		t.Fatal("a wrong password deleted a group")
+	}
+	if a.pw.fails != 2 {
+		t.Fatalf("wrong passwords at the TON phrase and the group deletion counted %d, want 2", a.pw.fails)
 	}
 	a.pw.ok()
 	if api.RememberSupported() {
