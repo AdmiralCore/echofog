@@ -75,7 +75,8 @@ func TestStreamSim_CarrierPressureWiring(t *testing.T) {
 	sc.CarrierPressure = true
 	r = runSim(rig, sc)
 	assert.Positive(t, r.QueueDrops, "the counterfactual: the carrier's drops reach the rate control")
-	assert.Equal(t, uint64(r.CarrierDropsOut), r.QueueDrops, "the broadcaster's own carriers only")
+	// read at the last rate tick: drops after it are not in yet
+	assert.LessOrEqual(t, r.QueueDrops, uint64(r.CarrierDropsOut), "the broadcaster's own carriers only")
 
 	rig.cm.mu.Lock()
 	assert.Nil(t, rig.cm.activeRoom.pressure, "the run leaves the room as it found it")
@@ -97,15 +98,17 @@ func TestStreamSim_CarrierSameSeedSameRun(t *testing.T) {
 // code has it; the sizes and rates are the code's constants, not fitted:
 //
 //   - the best-effort queue: quicx's own (datagramQueue, 64) in front of quic-go's (64,
-//     third_party/quic-go datagram_queue.go), which blocks the first; quicx.SendDatagram never
-//     blocks, so a full queue drops the datagram inside the carrier and the outbox goes on;
+//     third_party/quic-go datagram_queue.go), which blocks the first with one more in hand;
+//     quicx.SendDatagram never blocks, so a full queue drops the datagram inside the carrier and
+//     the outbox goes on; mux counts the datagram as offered before (session.go sendDatagramOn);
 //   - the pacer of mediaFloor (quicx/mediafloor.go): 1.25 x the media offered, the offer averaged
 //     over 250 ms slots that halve each slot (offeredRate), a burst of 12 datagrams of 1200 bytes,
 //     no floor before the first slot or below 1 kB/s (BBR's startup lets those out);
 //   - not modeled: BBR underneath (it is OR'ed with the floor, so it can only let more out), the
-//     floor's window of two round trips, acknowledgements.
+//     floor's window of two round trips, acknowledgements; a datagram's departure is set when it
+//     is queued, at the floor of that moment (the real pacer reads the floor again at each send).
 const (
-	simCarrierQueue  = 64 + 64
+	simCarrierQueue  = 64 + 64 + 1
 	simFloorHeadroom = 1.25
 	simFloorSlotUs   = int64(250_000)
 	simFloorSize     = 1200
@@ -113,6 +116,7 @@ const (
 	// what of simCarrierB (an estimate) is outside the datagram mux offers: QUIC ~30, UDP/IPv4 28,
 	// Ethernet 14
 	simCarrierOuter = 30 + 28 + 14
+	simCarrierLink  = 28 + 14 // of those, outside the QUIC packet the pacer counts
 )
 
 type simCarrier struct {
@@ -154,11 +158,11 @@ func (c *simCarrier) depart(now int64, wire int) (int64, bool) {
 		i++
 	}
 	c.deps = c.deps[i:]
+	c.roll(now)
+	c.bytes += float64(wire - simCarrierOuter) // mux offers before it hands the datagram over
 	if len(c.deps) >= simCarrierQueue {
 		return 0, false
 	}
-	c.roll(now)
-	c.bytes += float64(wire - simCarrierOuter) // mux offers before it hands the datagram over
 	t := now
 	if n := len(c.deps); n > 0 {
 		t = max(t, c.deps[n-1])
@@ -172,10 +176,11 @@ func (c *simCarrier) depart(now int64, wire int) (int64, bool) {
 			c.last = t
 		}
 		if c.tokens < simFloorSize {
-			t += int64((simFloorSize-c.tokens)/rate) + 1
-			c.tokens, c.last = simFloorSize, t
+			wait := min(int64((simFloorSize-c.tokens)/rate)+1, simFloorSlotUs) // TimeUntilSend's cap
+			t += wait
+			c.tokens, c.last = min(c.tokens+rate*float64(wait), simFloorBurst), t
 		}
-		c.tokens = max(c.tokens-float64(wire), -simFloorBurst)
+		c.tokens = max(c.tokens-float64(wire-simCarrierLink), -simFloorBurst) // the QUIC packet
 	}
 	c.deps = append(c.deps, t)
 	return t, true
