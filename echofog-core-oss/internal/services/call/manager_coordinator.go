@@ -494,6 +494,7 @@ func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID stri
 		return
 	}
 	room.keyframeSent[streamID] = now
+	delete(room.keyframeUpOwed, streamID)
 	m.debugOnce("kf:"+streamID, "Asking for a keyframe", "stream", streamID, "parent", calllog.Peer(up))
 	m.sendLocked(room, up, signaling.ActionKeyframeRequest, streamID)
 }
@@ -521,6 +522,16 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 	}
 	ann, local := room.localStreams[streamID]
 	if !local {
+		if now.Sub(room.keyframeSent[streamID]) < keyframeMinInterval {
+			// The key picture our last request up brings may have passed us before this child was
+			// under us: merged into it, the request was lost for good. It goes up once the interval
+			// is over, once for all the requests of one interval (keyframeTickLocked).
+			if _, owed := room.keyframeUpOwed[streamID]; !owed {
+				room.keyframeUpOwed[streamID] = struct{}{}
+				m.debugOnce("kf-owe-up:"+streamID, "Child's keyframe request inside the request interval, passed up when it ends", "stream", streamID)
+			}
+			return
+		}
 		m.requestKeyframeLocked(room, streamID, now)
 		return
 	}
@@ -558,9 +569,16 @@ func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role 
 	})
 }
 
-// keyframeTickLocked is the periodic keyframe work of our own streams: the requests that came
-// inside the serve interval, then the key pictures of the viewers' buffers (which wait for those).
+// keyframeTickLocked is the periodic keyframe work: the children's requests a relay owes its parent,
+// then, for our own streams, the requests that came inside the serve interval and the key pictures
+// of the viewers' buffers (which wait for those).
 func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
+	for id := range room.keyframeUpOwed {
+		if now.Sub(room.keyframeSent[id]) >= keyframeMinInterval {
+			delete(room.keyframeUpOwed, id) // a stream with no parent left has nobody to ask
+			m.requestKeyframeLocked(room, id, now)
+		}
+	}
 	for id := range room.keyframeOwed {
 		ann, local := room.localStreams[id]
 		if !local {
