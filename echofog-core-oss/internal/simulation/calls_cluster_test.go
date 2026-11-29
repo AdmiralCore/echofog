@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,9 +99,17 @@ type liveStream struct {
 	size  int // bytes per unit, ~one RTP packet
 }
 
+// pubTick is one pacing tick of publishFor: the wall time and the next index of every stream.
+type pubTick struct {
+	at   time.Time
+	next []uint32
+}
+
 // publishFor pushes units for every stream at its real bitrate, plus voice from two speakers.
-// It returns the end index (exclusive) per stream.
-func publishFor(t *testing.T, streams []liveStream, speakers []*node.Node, start []uint32, d time.Duration) []uint32 {
+// It returns the end index (exclusive) per stream. When trace is not nil, every tick is
+// recorded there, so a caller can tell which units were published after a given moment even
+// when the machine ran the publisher behind real time.
+func publishFor(t *testing.T, streams []liveStream, speakers []*node.Node, start []uint32, d time.Duration, trace *[]pubTick) []uint32 {
 	const tick = 10 * time.Millisecond
 	perTick := make([]float64, len(streams))
 	for i, s := range streams {
@@ -129,10 +138,89 @@ func publishFor(t *testing.T, streams []liveStream, speakers []*node.Node, start
 			}
 			voiceIdx++
 		}
+		if trace != nil {
+			*trace = append(*trace, pubTick{time.Now(), append([]uint32(nil), next...)})
+		}
 		ticks++
 		time.Sleep(tick)
 	}
 	return next
+}
+
+var spinSink atomic.Uint64
+
+// spin burns a fixed amount of CPU; cpuShare runs it in parallel to measure the cores this
+// process is actually given.
+func spin(iters uint64) {
+	x := uint64(1)
+	for i := uint64(0); i < iters; i++ {
+		x = x*1664525 + 1013904223
+	}
+	spinSink.Add(x)
+}
+
+// cpuShare reports how many cores this process gets: n goroutines run the same fixed work in
+// parallel, and their wall time against one goroutine's gives the share. Run alone, it is about
+// n; sharing the host with seven other go test binaries, it is about one however many cores the
+// host has. The one-goroutine reference keeps it independent of the clock and the CPU model.
+func cpuShare(n int) float64 {
+	const target = 20 * time.Millisecond
+	iters := uint64(20_000)
+	var one time.Duration
+	for {
+		start := time.Now()
+		spin(iters)
+		one = time.Since(start)
+		if one >= target/4 {
+			break
+		}
+		iters *= 2
+	}
+	iters = uint64(float64(iters) * target.Seconds() / one.Seconds())
+	start := time.Now()
+	spin(iters)
+	one = time.Since(start)
+	start = time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			spin(iters)
+		}()
+	}
+	wg.Wait()
+	many := time.Since(start)
+	if one <= 0 || many <= 0 {
+		return 0
+	}
+	return float64(n) * one.Seconds() / many.Seconds()
+}
+
+// deliveryGate says whether the delivery ratio can judge the protocol on this run. The promise
+// is stated for 8+ cores, and the process must actually get them: go test ./... -p 8 runs eight
+// test binaries at once, and on an 8-core host the cluster gets about one core, so its relay
+// queues starve and the ratio measures the host, not the protocol. Five of the eight cores keep
+// a margin above that starvation and below a quiet run, which measures about six. cpuShare
+// measures the cores instead of trusting the count. Every other check stays strict either way.
+func deliveryGate(t *testing.T, phase string, usable int) bool {
+	t.Helper()
+	if usable < 8 {
+		t.Logf("[calls] %s: %d CPUs, delivery ratio not gated", phase, usable)
+		return false
+	}
+	// Three samples, the middle one: the cluster's own periodic work can dip a single 20 ms
+	// window, while a host shared with seven other test binaries stays low in all of them.
+	share := []float64{cpuShare(usable), cpuShare(usable), cpuShare(usable)}
+	sort.Float64s(share)
+	gate := share[1] >= 5
+	state := "not gated"
+	if gate {
+		state = "gated"
+	}
+	t.Logf("[calls] %s: process got %.1f of %d cores when it asked for all of them; delivery ratio %s",
+		phase, share[1], usable, state)
+	return gate
 }
 
 const (
@@ -273,16 +361,12 @@ func TestCluster_Calls_TenNodesTwoStreamers(t *testing.T) {
 	speakers := []*node.Node{c.Nodes[1], c.Nodes[7]}
 
 	// Phase 1: steady state.
+	usable := runtime.NumCPU()
+	steadyGate := deliveryGate(t, "steady", usable)
 	phase1 := 4 * time.Second
-	end1 := publishFor(t, streams, speakers, make([]uint32, len(streams)), phase1)
+	end1 := publishFor(t, streams, speakers, make([]uint32, len(streams)), phase1, nil)
 	time.Sleep(500 * time.Millisecond)
 
-	// Ten nodes in one process at 18 Mbit/s need CPU for the simulator itself. On a 2-4 core
-	// runner the relay queues starve and the delivery ratio measures the machine, not the
-	// protocol; there it is only logged. On 8+ cores the 97 % gate stays: that is the protocol's
-	// promise at the full load. Every other check below stays strict on every runner.
-	usable := runtime.NumCPU()
-	ratioGate := usable >= 8
 	report := func(phase string, from, to []uint32, minRatio float64, gateRatio bool) {
 		var allLat []time.Duration
 		for _, n := range c.Nodes {
@@ -300,8 +384,8 @@ func TestCluster_Calls_TenNodesTwoStreamers(t *testing.T) {
 				if gateRatio {
 					assert.GreaterOrEqualf(t, ratio, minRatio, "%s: node %s got %d/%d units of %s", phase, n.ID.String()[:8], got, to[i]-from[i], s.id)
 				} else {
-					t.Logf("[calls] %s: node %s got %d/%d units of %s (%.1f%%, not gated on %d CPUs)",
-						phase, n.ID.String()[:8], got, to[i]-from[i], s.id, 100*ratio, usable)
+					t.Logf("[calls] %s: node %s got %d/%d units of %s (%.1f%%, ratio not gated on this run)",
+						phase, n.ID.String()[:8], got, to[i]-from[i], s.id, 100*ratio)
 				}
 				assert.Positivef(t, got, "%s: node %s got no units of %s", phase, n.ID.String()[:8], s.id)
 			}
@@ -327,7 +411,7 @@ func TestCluster_Calls_TenNodesTwoStreamers(t *testing.T) {
 		// at a tenth of real speed does not fit the window. Corruption and decrypt checks stay strict.
 		steadyMin, crashMin = 0.5, 0.05
 	}
-	report("steady", make([]uint32, len(streams)), end1, steadyMin, ratioGate)
+	report("steady", make([]uint32, len(streams)), end1, steadyMin, steadyGate)
 	for i, s := range streams {
 		t.Logf("[calls] %s published %d units (%d kbps)", s.id, end1[i], s.q.BitrateKbps)
 	}
@@ -343,6 +427,7 @@ func TestCluster_Calls_TenNodesTwoStreamers(t *testing.T) {
 	assert.Positive(t, relayed, "viewers must relay, not only the streamers")
 
 	// Phase 2: a relaying viewer crashes without saying goodbye.
+	crashGate := deliveryGate(t, "after-crash", usable)
 	sm, _ := coord.CallManager.StreamTree("a-screen")
 	var victim *node.Node
 	for _, n := range c.Nodes {
@@ -374,20 +459,30 @@ func TestCluster_Calls_TenNodesTwoStreamers(t *testing.T) {
 		}
 		healed <- -1
 	}()
-	end2 := publishFor(t, streams, speakers, start2, 8*time.Second)
+	var trace []pubTick
+	end2 := publishFor(t, streams, speakers, start2, 8*time.Second, &trace)
 	time.Sleep(500 * time.Millisecond)
 	healTime := <-healed
 	require.Positive(t, healTime, "room did not heal")
 	t.Logf("[calls] room and both trees healed %v after the crash", healTime.Round(10*time.Millisecond))
 
 	// Everything published once the room healed (plus a 500 ms margin) must reach all survivors.
-	from2 := make([]uint32, len(streams))
-	for i, s := range streams {
-		perSec := float64(s.q.BitrateKbps*1000/8) / float64(s.size)
-		from2[i] = start2[i] + uint32(perSec*(healTime+500*time.Millisecond).Seconds())
-		require.Less(t, from2[i], end2[i], "publishing window too short to judge recovery")
+	// The boundary comes from the publisher's own tick trace, not from a rate assumed from the
+	// quality: on a shared machine the publisher falls behind real time, and a wall-clock formula
+	// then points past the units it actually published.
+	judgeFrom := crashAt.Add(healTime + 500*time.Millisecond)
+	var from2 []uint32
+	for _, tick := range trace {
+		if !tick.at.Before(judgeFrom) {
+			from2 = tick.next
+			break
+		}
 	}
-	report("after-crash", from2, end2, crashMin, ratioGate)
+	require.NotNilf(t, from2, "publishing window too short to judge recovery")
+	for i := range from2 {
+		require.Lessf(t, from2[i], end2[i], "publishing window too short to judge recovery")
+	}
+	report("after-crash", from2, end2, crashMin, crashGate)
 
 	if os.Getenv("SIM_CALLS_VERBOSE") != "" {
 		for _, n := range c.Nodes {
