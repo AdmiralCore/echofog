@@ -25,13 +25,21 @@ type rig struct {
 	j      *tuntest.Journal
 	states chan tun.State // a wake-up for waitState; the history is in hist
 
+	// gate, when set, holds the first OnState call until it is closed; entered is closed when that
+	// call has arrived. A test uses them to queue changes behind a delivery in flight.
+	gate     chan struct{}
+	entered  chan struct{}
+	gateOnce sync.Once
+
 	hmu  sync.Mutex
 	hist []tun.State // every state OnState reported, in the order it reported them
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigWith(t, nil, nil) }
+
+func newRigWith(t *testing.T, gate, entered chan struct{}) *rig {
 	t.Helper()
-	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 1)}
+	r := &rig{t: t, kernel: &tuntest.Kernel{}, j: &tuntest.Journal{}, states: make(chan tun.State, 1), gate: gate, entered: entered}
 	r.fw = &tuntest.Firewall{K: r.kernel, J: r.j}
 	r.tn = tuntest.NewTunnel()
 	r.tn.J = r.j
@@ -45,6 +53,14 @@ func (r *rig) build(fw tun.Firewall, tn tun.Tunnel, dns tun.DNSGuard) *tun.Switc
 		Firewall: fw, Tunnel: tn, DNS: dns, Plan: testPlan(),
 		Tun: tun.TunConfig{Name: "echofog0", Addrs: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/15")}, Resolver: resolver},
 		OnState: func(s tun.State, _ error) {
+			r.gateOnce.Do(func() {
+				if r.entered != nil {
+					close(r.entered)
+				}
+				if r.gate != nil {
+					<-r.gate
+				}
+			})
 			r.hmu.Lock()
 			r.hist = append(r.hist, s)
 			r.hmu.Unlock()
@@ -78,6 +94,19 @@ func (r *rig) waitState(want tun.State) {
 			r.t.Fatalf("state %s, want %s", r.sw.State(), want)
 		}
 	}
+}
+
+// waitUntil polls the state until it is want or within passes. It never calls the test, so a
+// goroutine can use it; the caller turns false into a failure with a readable state.
+func (r *rig) waitUntil(want tun.State, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for r.sw.State() != want {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
 }
 
 func (r *rig) start() {
@@ -367,8 +396,9 @@ func TestManyTransitionsNobodyReading(t *testing.T) {
 		defer close(done)
 		for i := 0; i < cycles; i++ {
 			r.tn.Kill(nil)
-			for r.sw.State() != tun.StateHeld {
-				time.Sleep(time.Millisecond)
+			if !r.waitUntil(tun.StateHeld, 5*time.Second) {
+				t.Errorf("cycle %d: state %s after Kill, want held", i, r.sw.State())
+				return
 			}
 			if err := r.sw.Reconnect(context.Background()); err != nil {
 				t.Errorf("Reconnect %d: %v", i, err)
@@ -394,4 +424,62 @@ func TestManyTransitionsNobodyReading(t *testing.T) {
 	if got := r.history(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("notifications %v, want %v", got, want)
 	}
+}
+
+// flush drains the queue inside dmu. A change made while a delivery is in flight waits for that
+// delivery and joins the queue, so the next flush may find more than one change. It must hand over
+// every one, in order, not only the last. A single change is the positive control.
+func TestFlushDeliversEveryQueuedChange(t *testing.T) {
+	t.Run("one change", func(t *testing.T) {
+		gate, entered := make(chan struct{}), make(chan struct{})
+		r := newRigWith(t, gate, entered)
+		release := sync.OnceFunc(func() { close(gate) })
+		defer release()
+
+		started := make(chan error, 1)
+		go func() { started <- r.sw.Start(context.Background()) }()
+		<-entered // the delivery of Active is in flight; nothing else changes yet
+		release()
+		if err := <-started; err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if got, want := r.history(), []tun.State{tun.StateActive}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("notifications %v, want %v", got, want)
+		}
+	})
+
+	t.Run("two changes behind the gate", func(t *testing.T) {
+		gate, entered := make(chan struct{}), make(chan struct{})
+		r := newRigWith(t, gate, entered)
+		release := sync.OnceFunc(func() { close(gate) })
+		defer release()
+
+		started := make(chan error, 1)
+		go func() { started <- r.sw.Start(context.Background()) }()
+		<-entered // Active is delivered and held under dmu
+
+		// The watcher moves Active -> Held and then Reconnect moves Held -> Active. Both changes
+		// queue behind the held delivery before it is let go, so one flush finds two of them.
+		r.tn.Kill(nil)
+		if !r.waitUntil(tun.StateHeld, 5*time.Second) {
+			t.Fatalf("state %s, want held", r.sw.State())
+		}
+		reconnected := make(chan error, 1)
+		go func() { reconnected <- r.sw.Reconnect(context.Background()) }()
+		if !r.waitUntil(tun.StateActive, 5*time.Second) {
+			t.Fatalf("state %s, want active", r.sw.State())
+		}
+
+		release()
+		if err := <-started; err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := <-reconnected; err != nil {
+			t.Fatalf("Reconnect: %v", err)
+		}
+		want := []tun.State{tun.StateActive, tun.StateHeld, tun.StateActive}
+		if got := r.history(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("notifications %v, want %v (a flush dropped a queued change)", got, want)
+		}
+	})
 }
