@@ -103,8 +103,12 @@ type MediaDispatcher struct {
 	rtt              map[string]time.Duration           // stream -> smoothed time a NACK takes to be answered
 	keyWanted        map[string]time.Time               // stream -> when we asked for a keyframe that has not come yet
 	streamStats      map[string]*StreamCounters
-	feeders          map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
-	resend           map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
+	// forgotten marks a stream ForgetStream dropped: its book must not come back when an in-flight
+	// unit (which read watching before the drop) writes its counters after. sink absorbs such writes.
+	forgotten map[string]bool
+	sink      StreamCounters
+	feeders   map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
+	resend    map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
 
 	// temporal layers, see layers.go
 	filters    map[linkKey]*childFilter // (stream, child) -> the layers it gets
@@ -168,6 +172,7 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 		rtt:             make(map[string]time.Duration),
 		keyWanted:       make(map[string]time.Time),
 		streamStats:     make(map[string]*StreamCounters),
+		forgotten:       make(map[string]bool),
 		log:             slog.Default().With("component", "call-media"),
 		lim:             calllog.New(calllog.Every),
 		dedup:           newDedupTable(),
@@ -505,6 +510,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 	defer d.mu.Unlock()
 	if watching {
 		d.watchingStreams[streamID] = true
+		delete(d.forgotten, streamID) // a stream watched again is live again
 	} else {
 		delete(d.watchingStreams, streamID)
 		d.rx.drop(streamID)
@@ -962,6 +968,10 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 	var gap []uint32
 	lostNow := false
 	d.mu.Lock()
+	if d.forgotten[p.StreamID] {
+		d.mu.Unlock()
+		return
+	}
 	d.streamLocked(p.StreamID).Delivered++
 	last, seen := d.lastDelivered[k]
 	diff := int32(p.Seq - last)
@@ -1078,8 +1088,13 @@ var bookWriteGate func(streamID string)
 // SetBookWriteGate installs the hook above (nil clears it). Tests only.
 func SetBookWriteGate(g func(streamID string)) { bookWriteGate = g }
 
-// streamLocked returns the counters of a stream, creating them; d.mu must be held.
+// streamLocked returns the counters of a stream, creating them; d.mu must be held. A stream that
+// was forgotten keeps no book: writes go to a sink and are dropped, so an in-flight unit cannot
+// resurrect the book of a stream that ended (ForgetStream).
 func (d *MediaDispatcher) streamLocked(streamID string) *StreamCounters {
+	if d.forgotten[streamID] {
+		return &d.sink
+	}
 	c := d.streamStats[streamID]
 	if c == nil {
 		c = &StreamCounters{}
@@ -1168,6 +1183,7 @@ func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte
 		ctr = &atomic.Uint32{}
 		d.videoSeq[streamID] = ctr
 	}
+	delete(d.forgotten, streamID) // a stream broadcast again is live again
 	d.mu.Unlock()
 
 	seq := ctr.Add(1)
@@ -1310,6 +1326,7 @@ func (d *MediaDispatcher) BroadcastLocalStreamAudio(streamID string, opusBytes [
 		ctr = &atomic.Uint32{}
 		d.streamAudioSeq[streamID] = ctr
 	}
+	delete(d.forgotten, streamID) // a stream broadcast again is live again
 	d.mu.Unlock()
 
 	frags, err := d.seal(FrameStreamAudio, streamID, ctr.Add(1), opusBytes, 0)
@@ -1489,6 +1506,7 @@ func (d *MediaDispatcher) housekeeping() {
 func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.forgotten[streamID] = true
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
 	delete(d.streamAudioSeq, streamID)
