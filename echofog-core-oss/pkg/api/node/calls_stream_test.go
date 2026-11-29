@@ -208,6 +208,10 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 		return ok && info.QualityID == "2160p60" && info.Width == 3840 && info.Height == 2160 && info.FPS == 60
 	}, 20*time.Second, 50*time.Millisecond, "the viewer was not told the stream's quality")
 
+	// the viewer's keyframe request is served by the broadcaster: take the count before the viewer
+	// asks, so a serve from an earlier moment cannot pass for this request.
+	servedBefore, err := a.api.CallStreamStats("screen_1")
+	require.NoError(t, err)
 	sink := watch(t, a, b, "screen_1")
 
 	// units of the capture budget arrive whole: one datagram each, nothing split or dropped
@@ -240,7 +244,7 @@ func TestV2ScreenShareReachesTheViewer(t *testing.T) {
 	require.Eventually(t, func() bool {
 		// re-read: the keyframe request arrives asynchronously, the snapshot above never changes
 		st, err := a.api.CallStreamStats("screen_1")
-		return err == nil && st.KeyframesServed > 0
+		return err == nil && st.KeyframesServed > servedBefore.KeyframesServed
 	}, 10*time.Second, 50*time.Millisecond,
 		"the viewer's keyframe request reached the broadcaster")
 	require.Eventually(t, func() bool { return enc.requests() > 0 }, 10*time.Second, 50*time.Millisecond,
