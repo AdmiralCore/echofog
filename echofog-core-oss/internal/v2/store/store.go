@@ -71,6 +71,11 @@ type Options struct {
 	// (platforms.md §1.2).
 	MemCapMB int
 
+	// Server selects the server block cache size: a relay/mailbox/dht-server node has no rewind
+	// rings, so it is not constrained to the desktop's small cache (INV-6B-VPS). Ignored when
+	// MemCapMB is positive (the mobile set wins).
+	Server bool
+
 	// Log receives one warning per repair or migration. Nil is silent.
 	Log *slog.Logger
 }

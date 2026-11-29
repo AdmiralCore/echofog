@@ -11,5 +11,13 @@ package storage
 // reads fast. Phones use their own smaller value (internal/v2/store, platforms.md §1.2).
 const DesktopBlockCacheSize = 16 << 20
 
+// ServerBlockCacheSize is the badger block cache of the v2 store a server node opens (relay,
+// mailbox, dht-server; cmd/efv2 and internal/v2/servernode). A server has no rewind rings and no
+// soft memory limit, so it is not bound to the desktop's 16 MiB cap, which exists only to fit the
+// rings next to the memory limit (INV-6b). 64 MiB serves the mailbox's hot reads from memory at a
+// modest Go-heap cost on a VPS; the operator of a RAM-rich mailbox may raise it if profiling says
+// so (INV-6B-VPS).
+const ServerBlockCacheSize = 64 << 20
+
 // DesktopDatabases is how many badger databases a desktop node keeps open at once.
 const DesktopDatabases = 2
