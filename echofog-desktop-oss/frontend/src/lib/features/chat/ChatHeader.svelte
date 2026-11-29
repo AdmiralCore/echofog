@@ -7,9 +7,10 @@
   import Icon from '../../components/ui/Icon.svelte';
 
   /** The chat's head. A direct chat or a plain group: who or what it is, calls, search, info. A
-   *  space: the channel shown and its topic, search, threads and members; its calls live in its
-   *  voice rooms, so it has no call buttons once it has one. The side column hides from its own head
-   *  (Chats, ChannelBar), not from here. */
+   *  space: the channel shown and its topic, search, threads and members. A space's calls live in
+   *  its voice rooms, so its head never offers one: a text channel is no place to ring anybody, and
+   *  a call started from here would have no channel to sit in. The side column hides from its own
+   *  head (Chats, ChannelBar), not from here. */
   export let conv;
   export let back = false;
   export let indent = false;
@@ -17,12 +18,12 @@
   export let info = false;
   export let threadsOpen = false;
   export let channel = null; // the channel shown in a space: { name, topic } (null: the main one)
-  export let hasRooms = false; // the space has voice rooms
   export let channelsButton = false; // a narrow space: its channels open from here
 
   const dispatch = createEventDispatcher();
   $: space = conv.kind === 'group';
-  $: calls = !space || !hasRooms;
+  // calls are the one-to-one (or plain group) surface; in a space they are started from a voice room
+  $: calls = !space;
 </script>
 
 <header class:indent>

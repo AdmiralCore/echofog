@@ -240,8 +240,7 @@
   }
   $: shownChan = $activeChannel ? $channels.find((c) => c.id === $activeChannel) || null : null;
   $: channelName = shownChan ? shownChan.name : '';
-  $: hasRooms = $channels.some((c) => c.voice);
-  // in a channel only managers post to, the others comment; a channel's overrides can also let a
+    // in a channel only managers post to, the others comment; a channel's overrides can also let a
   // role post there that may not elsewhere, or keep it from posting
   $: mutedUntil = conv.can?.mutedUntil || 0;
   // a narrow chat area: a space's column of channels slides out over the chat when asked for, and
@@ -346,7 +345,7 @@
   {/if}
   {#if stage}<div class="stage-slot"><slot {compact} toggleChannels={() => (chansOpen = !chansOpen)} /></div>{/if}
   <div class="main">
-    <ChatHeader {conv} {back} channelsButton={compact} on:channels={() => (chansOpen = !chansOpen)} {searching} info={conv.kind === 'group' ? membersOpen : info} {threadsOpen} {hasRooms} channel={shownChan} on:back={() => dispatch('back')} on:info={() => (conv.kind === 'group' ? toggleMembers() : toggleInfo())} on:threads={toggleThreads}
+    <ChatHeader {conv} {back} channelsButton={compact} on:channels={() => (chansOpen = !chansOpen)} {searching} info={conv.kind === 'group' ? membersOpen : info} {threadsOpen} channel={shownChan} on:back={() => dispatch('back')} on:info={() => (conv.kind === 'group' ? toggleMembers() : toggleInfo())} on:threads={toggleThreads}
       on:search={() => (searching ? closeSearch() : openSearch())} on:call={(e) => call(e.detail)} on:achievements={() => (achievementsOpen = true)} />
 
     {#if achievementsOpen}

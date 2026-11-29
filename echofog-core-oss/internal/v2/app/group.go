@@ -28,6 +28,12 @@ var ErrStillIn = errors.New("app: leave the group first")
 // ErrTooManyInvites reports one invitation more than a maker may keep active in a group.
 var ErrTooManyInvites = errors.New("app: too many active invitations")
 
+// ErrChannelRequest reports a channel or a category whose parameters are not usable (a name that is
+// too long, a topic, a slow mode, a category that is a room). It is separate from ErrRequest so the
+// window says what is wrong with the channel instead of talking about the term and the entries of
+// an invitation.
+var ErrChannelRequest = errors.New("app: bad channel")
+
 const (
 	// inviteMin and inviteMax bound the term of an invitation.
 	inviteMin = time.Minute
@@ -678,7 +684,7 @@ func (a *App) saveChannel(ctx context.Context, cv Convs, c convlog.Conv, s convl
 	raw, _, err := cv.Log().AppendChannel(c, s)
 	if err != nil {
 		if errors.Is(err, convlog.ErrBadBody) {
-			return convlog.Channel{}, ErrRequest
+			return convlog.Channel{}, ErrChannelRequest
 		}
 		return convlog.Channel{}, rightErr(err)
 	}
@@ -687,14 +693,33 @@ func (a *App) saveChannel(ctx context.Context, cv Convs, c convlog.Conv, s convl
 	return ch, nil
 }
 
-// GroupChannelSave makes or changes a channel or a category.
+// GroupChannelSave makes or changes a channel or a category. A new one may come with no id at all:
+// the core mints one, as the protocol-1 backend does, so a client never invents an identifier. A
+// channel that exists keeps its id and its kind (a text channel stays text, a room a room), and a
+// category is never a room and sits in no category.
 func (a *App) GroupChannelSave(ctx context.Context, id string, s convlog.ChannelSpec) (convlog.Channel, error) {
 	_, cv, c, _, err := a.grp(id)
 	if err != nil {
 		return convlog.Channel{}, err
 	}
 	if s.ID == "" {
-		return convlog.Channel{}, ErrRequest // the main channel has its own call
+		b := make([]byte, 6)
+		if _, err := rand.Read(b); err != nil {
+			return convlog.Channel{}, err
+		}
+		s.ID = "c" + hex.EncodeToString(b)
+		n := 0
+		for _, ch := range cv.Log().Channels(c) {
+			if ch.ID != "" && !ch.Removed && sameKind(ch, convlog.Channel{Voice: s.Voice, Category: s.Category}) {
+				n++
+			}
+		}
+		s.Position = int32(n) // a new one goes to the end of its kind
+	} else if cur, ok := cv.Log().ChannelOf(c, s.ID); ok && !cur.Removed {
+		s.Voice, s.Category = cur.Voice, cur.Category
+	}
+	if s.Category {
+		s.Voice, s.Parent, s.ReadOnly, s.SlowSecs = false, "", false, 0
 	}
 	return a.saveChannel(ctx, cv, c, s)
 }
