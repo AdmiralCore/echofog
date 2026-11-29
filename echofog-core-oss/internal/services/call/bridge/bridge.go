@@ -274,7 +274,11 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		return fail(err)
 	}
 	b.whisperRecv = wt
-	ws, err := b.addSlot("w0", "whisper", whisperCodec().RTPCodecCapability, audioClock)
+	// The track an incoming whisper is played on. It is declared as the browser's own Opus: a
+	// browser ignores the whisper parameters of the line above and always answers Opus as two
+	// channels, so a track declared mono with whisperFmtp could not be bound to that answer at all
+	// (pion: "codec is not supported by remote") and the whole loopback failed to come up.
+	ws, err := b.addSlot("w0", "whisper", webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: audioClock, Channels: 2}, audioClock)
 	if err != nil {
 		return fail(err)
 	}

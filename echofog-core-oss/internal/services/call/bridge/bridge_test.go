@@ -37,7 +37,8 @@ func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
 	t.Helper()
 	me := &webrtc.MediaEngine{}
 	require.NoError(t, me.RegisterDefaultCodecs())
-	require.NoError(t, me.RegisterCodec(whisperCodec(), webrtc.RTPCodecTypeAudio)) // a browser takes any Opus variant
+	// A browser knows its own Opus and nothing else: it does not carry the whisper parameters, and
+	// its answer names Opus as two channels. The bridge has to come up against exactly that.
 	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
 		require.NoError(t, me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: sdp.SDESMidURI}, k))
 	}
