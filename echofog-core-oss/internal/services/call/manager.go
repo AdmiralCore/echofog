@@ -141,6 +141,9 @@ type ActiveRoomState struct {
 	// keyframeOwed holds our streams with a keyframe request that came inside keyframeServeInterval
 	// of the last key picture: it is served when the interval is over (keyframeTickLocked)
 	keyframeOwed map[string]struct{}
+	// keyframeUpOwed holds the streams we relay with a child's keyframe request that came inside
+	// keyframeMinInterval of our last request up: it goes up when the interval is over (keyframeTickLocked)
+	keyframeUpOwed map[string]struct{}
 	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
 	clipKeyframe map[string]time.Time
 	sendRate     sendRateState
