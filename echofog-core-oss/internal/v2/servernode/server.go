@@ -182,7 +182,7 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 		CreatedAt: now.Unix(), DeviceListSeq: 1, DeviceListNotAfter: uint64(now.Add(identity.DeviceListLifetime).Unix()),
 	}
 	// The store first: a profile whose store cannot be created is not a profile.
-	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: node.DefaultProfile(node.PlatformServer).MemCapMB})
+	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: node.DefaultProfile(node.PlatformServer).MemCapMB, Server: true})
 	if err != nil {
 		return "", fmt.Errorf("create the v2 store: %w", err)
 	}
@@ -607,7 +607,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 			return nil, err
 		}
 	}
-	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: profile.MemCapMB, Log: log})
+	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: profile.MemCapMB, Server: true, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
 	}

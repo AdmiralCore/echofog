@@ -87,6 +87,7 @@ func openApp(ctx context.Context, dataDir string, listeners []listenSpec, log *s
 		Dir:      store.Path(dataDir),
 		Key:      account.StorageKey(),
 		MemCapMB: a.profile.MemCapMB,
+		Server:   platform == node.PlatformServer,
 		Log:      log,
 	})
 	if err != nil {

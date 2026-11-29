@@ -187,6 +187,7 @@ func createIdentity(dataDir, profile string) (*identityFile, error) {
 		Dir:      store.Path(dataDir),
 		Key:      account.StorageKey(),
 		MemCapMB: prof.MemCapMB,
+		Server:   platform == node.PlatformServer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create the v2 store: %w", err)
