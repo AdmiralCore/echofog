@@ -955,6 +955,9 @@ func (d *MediaDispatcher) sampleRTTLocked(streamID string, sample time.Duration)
 }
 
 func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
+	if bookWriteGate != nil {
+		bookWriteGate(p.StreamID)
+	}
 	k := sourceKey{p.Kind, p.Broadcaster, p.StreamID}
 	var gap []uint32
 	lostNow := false
@@ -1066,6 +1069,14 @@ func (d *MediaDispatcher) noteDeliveredLocked(k sourceKey, lay unitLayer) {
 	}
 	d.lastLayer[k] = lay
 }
+
+// bookWriteGate, when set, runs just before a delivered video unit writes the book of its stream:
+// the window an in-flight unit races ForgetStream with. Tests set it to pin that window; it is nil
+// in production.
+var bookWriteGate func(streamID string)
+
+// SetBookWriteGate installs the hook above (nil clears it). Tests only.
+func SetBookWriteGate(g func(streamID string)) { bookWriteGate = g }
 
 // streamLocked returns the counters of a stream, creating them; d.mu must be held.
 func (d *MediaDispatcher) streamLocked(streamID string) *StreamCounters {
