@@ -35,7 +35,8 @@ const (
 )
 
 // badgerOptions are the database options for the platform. A positive mem_cap_mb selects the
-// mobile set of platforms.md §1.2; everything else keeps the v1 desktop values.
+// mobile set of platforms.md §1.2; a server node (no rewind rings) gets its own larger block
+// cache (INV-6B-VPS); everything else keeps the v1 desktop values.
 func badgerOptions(opts Options) badger.Options {
 	o := badger.DefaultOptions(opts.Dir)
 	o.Logger = nil
@@ -45,7 +46,8 @@ func badgerOptions(opts Options) badger.Options {
 	o.ValueThreshold = desktopValueThreshold
 	o.BlockCacheSize = storage.DesktopBlockCacheSize // not badger's 256 MiB (INV-6b)
 
-	if opts.MemCapMB > 0 {
+	switch {
+	case opts.MemCapMB > 0:
 		o.MemTableSize = mobileMemTableSize
 		o.BaseTableSize = mobileBaseTableSize
 		o.ValueThreshold = mobileValueThreshold
@@ -53,6 +55,10 @@ func badgerOptions(opts Options) badger.Options {
 		o.BlockCacheSize = mobileBlockCacheSize
 		o.IndexCacheSize = mobileIndexCacheSize
 		o.NumCompactors = badgerMinCompactors
+	case opts.Server:
+		// A server has no rewind rings and no soft memory limit, so it is not bound to the
+		// desktop's small cache (INV-6B-VPS).
+		o.BlockCacheSize = storage.ServerBlockCacheSize
 	}
 	return o
 }

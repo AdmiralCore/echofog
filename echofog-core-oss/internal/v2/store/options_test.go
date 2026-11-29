@@ -72,6 +72,31 @@ func TestDesktopBadgerOptions(t *testing.T) {
 	}
 }
 
+// TestServerBadgerOptions pins the server block cache (INV-6B-VPS): a server node has no rewind
+// rings, so it keeps a larger block cache than the desktop, while the desktop stays at 16 MiB and
+// a positive MemCapMB still selects the mobile set.
+func TestServerBadgerOptions(t *testing.T) {
+	t.Parallel()
+
+	server := badgerOptions(Options{Dir: "x", Server: true})
+	if server.BlockCacheSize != storage.ServerBlockCacheSize {
+		t.Errorf("server BlockCacheSize = %d, want %d", server.BlockCacheSize, storage.ServerBlockCacheSize)
+	}
+	if server.MemTableSize != 8<<20 {
+		t.Errorf("server MemTableSize = %d, want 8 MiB (unchanged)", server.MemTableSize)
+	}
+
+	desktop := badgerOptions(Options{Dir: "x"})
+	if desktop.BlockCacheSize != storage.DesktopBlockCacheSize {
+		t.Errorf("desktop BlockCacheSize = %d, want %d (unchanged)", desktop.BlockCacheSize, storage.DesktopBlockCacheSize)
+	}
+
+	mobile := badgerOptions(Options{Dir: "x", Server: true, MemCapMB: 128})
+	if mobile.BlockCacheSize != mobileBlockCacheSize {
+		t.Errorf("mobile BlockCacheSize = %d, want %d", mobile.BlockCacheSize, mobileBlockCacheSize)
+	}
+}
+
 // TestMobileOptionsActuallyOpen proves badger accepts the values: the compactor minimum and the
 // ValueThreshold/memtable limit are checked by badger itself at Open.
 func TestMobileOptionsActuallyOpen(t *testing.T) {
