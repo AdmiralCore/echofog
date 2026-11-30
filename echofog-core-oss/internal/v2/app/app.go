@@ -261,6 +261,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.running.Store(true)
 	a.startTroubleWatch()
+	a.resumeFiles()
 	return nil
 }
 

@@ -113,7 +113,8 @@ type fetchOver struct {
 func (f fetchOver) Fetch(ctx context.Context, from [32]byte, o files.Offer, st files.Store, opt files.FetchOptions) error {
 	s, err := f.open(ctx, from)
 	if err != nil {
-		return err
+		// not reached now (offline, or just after a start): the download waits for the sender
+		return fmt.Errorf("%w: %w", files.ErrUnavailable, err)
 	}
 	return files.Fetch(ctx, s, o, st, opt)
 }
@@ -200,6 +201,7 @@ type xfer struct {
 	src       io.Closer // the open source of an outgoing file
 	entry     *voice.Entry
 
+	resume   bool // left unfinished by the last process: Start goes on with it (files_resume.go)
 	running  bool
 	stalled  bool
 	cancel   context.CancelFunc
@@ -251,8 +253,8 @@ func nodeOfHex(s string) ([32]byte, bool) {
 	return n, true
 }
 
-// load reads the saved records once; the caller holds fx.mu. A file this process was sending, or a
-// voice clip it was fetching, cannot go on after a restart: the source or the message is gone.
+// load reads the saved records once; the caller holds fx.mu. Outgoing files and accepted downloads go on
+// after a restart (files_resume.go). A voice clip does not: it is held in memory, and that is gone.
 func (a *App) load() {
 	s := &a.fx
 	if s.loaded {
@@ -281,9 +283,13 @@ func (a *App) load() {
 			}
 			x := &xfer{rec: r, offer: o}
 			restoreSets(x)
-			if !final(r.State) && (r.Dir == DirOut || r.Voice) {
-				x.rec.State, x.rec.Error = FileFailed, "interrupted by a restart"
+			switch {
+			case final(r.State):
+			case r.Voice:
+				x.rec.State, x.rec.Error = FileFailed, FileErrRestart
 				a.save(x)
+			case r.Dir == DirOut || r.State == FileActive:
+				x.resume = true
 			}
 			s.m[r.ID] = x
 		}
@@ -409,7 +415,7 @@ func (a *App) sweepLocked() (changed []Transfer, drop []*xfer) {
 	ttl, now := a.limits().OfferTTL, a.now()
 	for _, x := range a.fx.m {
 		if x.rec.Dir == DirOut && x.rec.State == FileOffered && now.Sub(time.UnixMilli(x.rec.Created)) > ttl {
-			x.rec.State, x.rec.Error = FileFailed, "expired: nobody took the file"
+			x.rec.State, x.rec.Error = FileFailed, FileErrExpired
 			a.save(x)
 			changed = append(changed, snap(x))
 			drop = append(drop, x)
@@ -707,7 +713,10 @@ func doneBytes(chunks int, o files.Offer) int64 {
 
 // AcceptFile starts (or, after a restart or a stall, resumes) the download of an offered file. The
 // chunks already verified are kept: the store is bound to the root of the offer.
-func (a *App) AcceptFile(id string) (Transfer, error) {
+func (a *App) AcceptFile(id string) (Transfer, error) { return a.accept(nil, id) }
+
+// accept is AcceptFile with the context the fetch lives under; nil means the one of the running fetches.
+func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 	if a.cfg.FileNet == nil {
 		return Transfer{}, ErrFilesOff
 	}
@@ -753,9 +762,12 @@ func (a *App) AcceptFile(id string) (Transfer, error) {
 		}
 		return Transfer{}, err
 	}
-	ctx, cancel := context.WithCancel(a.ctx())
+	if parent == nil {
+		parent = a.ctx()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	x.cancel = cancel
-	x.stalled = false
+	x.stalled, x.resume = false, false
 	x.rec.State, x.rec.Error = FileActive, ""
 	x.rec.Done = doneBytes(st.Count(), offer)
 	x.rate, x.lastAt, x.lastDone = 0, a.now(), x.rec.Done
@@ -783,7 +795,11 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 		s.mu.Lock()
 		x.running, x.cancel = false, nil
 		close(x.finished)
+		root := s.root
 		s.mu.Unlock()
+		if root != nil {
+			a.resumeDownloads(root) // a slot is free
+		}
 	}()
 	wait := fetchRetryFirst
 	for {
