@@ -176,6 +176,29 @@ only by guessing among nodes it already knows. An R that enforces this offers fe
 dialed only at relays that offered it. Personal passes work with any relay. The entry nodes in use
 have to be updated first.
 
+**W3 as built at R** (accepted by the architect; the rest of this draft is still a draft):
+
+- A node lists `0x0015` in both directions, because a feature is negotiated only when both ends
+  list it. On a session a dialer opened to a relay it means that the relay honours `expect`.
+- `expect` of any other length than 32 bytes is a protocol violation. With `target_kind = 0` it
+  changes nothing.
+- Without `expect`, a rendezvous `CONNECT` is served only if exactly one node besides the requester
+  registered the ID. With two or more it is the uniform refusal.
+- `INCOMING.source` is left empty on a rendezvous circuit without `expect`: no registrant passed a
+  check, so none is told who calls (T1). `target_kind = 0` and `expect` circuits carry it as before.
+- At most 2 circuits per (requester node, target node), whatever the target kind. The third is the
+  uniform refusal, not `limit`: `limit` would tell that two rendezvous IDs lead to one node (T2).
+- No frame removes an ID. When a node holds 256 and registers a new one, R drops an ID of that node
+  which the node stopped naming: some later `REGISTER` of the node for the same day, at least 5 s
+  (the REGISTER timeout) after the last one that carried the ID, did not carry it. The one unnamed
+  longest goes first, and only as many as needed. With no such ID the answer is as before (the
+  node is full). So a node sends the whole set of a day in each round (one frame holds the 128
+  secrets of a day). The latest round of a day is never dropped. A revoked ID that nobody needs the
+  slot of stays until its day ends: the `INCOMING` check of §5 is still what revokes (T13).
+- R does not see which secrets are shared. A lone squatter of a shared ID is called by a dialer
+  that sends no `expect`, though without learning its node ID: the fail-closed rule above is the
+  dialer's duty.
+
 **W4.** `Event.kind = 14`, body
 `message ReachBody { bytes card = 1; bytes secret = 2; }`: `card` is an invitation card of the
 author's device, scope `invite`, at most 1024 bytes, no addresses, `invite_id = pass_id(secret)`;
