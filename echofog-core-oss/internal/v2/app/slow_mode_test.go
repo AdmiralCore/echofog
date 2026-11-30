@@ -13,13 +13,14 @@ import (
 // A channel in slow mode lets a member write once per its term: a second message sooner is refused
 // with the seconds left. Moderators and managers are not held back (the same rule as the v1 backend).
 func TestSlowModeRefusesASecondMessageSoonerThanItsTerm(t *testing.T) {
-	_, ns, id := team(t, 2)
+	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
 	ch, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{Name: "медленный", SlowSecs: 60})
 	if err != nil {
 		t.Fatalf("a slow channel: %v", err)
 	}
+	w.drain() // bob learns of the channel from the log before he writes in it
 	ref := gref(id, ch.ID)
 	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "раз"}); err != nil {
 		t.Fatalf("the first message: %v", err)
@@ -42,13 +43,14 @@ func TestSlowModeRefusesASecondMessageSoonerThanItsTerm(t *testing.T) {
 
 // After the term has passed the member may write again.
 func TestSlowModeAcceptsAfterItsTerm(t *testing.T) {
-	_, ns, id := team(t, 2)
+	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
 	ch, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{Name: "короткий", SlowSecs: 1})
 	if err != nil {
 		t.Fatalf("a slow channel: %v", err)
 	}
+	w.drain() // bob learns of the channel from the log before he writes in it
 	ref := gref(id, ch.ID)
 	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "раз"}); err != nil {
 		t.Fatalf("the first message: %v", err)
