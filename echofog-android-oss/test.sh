@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# JVM tests of the host parts that need no Android. Needs a JDK 17 (JAVA_HOME) and nothing else.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
+out="$here/build/test-classes"
+rm -rf "$out"
+mkdir -p "$out"
+cd "$here/app/src"
+"${bin}javac" -encoding UTF-8 -Xlint:all -d "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" \
+  main/java/org/echofog/android/Bridge.java \
+  main/java/org/echofog/android/Assets.java \
+  main/java/org/echofog/android/SealedBlob.java \
+  test/java/org/echofog/android/HostTests.java
+"${bin}java" -cp "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" org.echofog.android.HostTests
