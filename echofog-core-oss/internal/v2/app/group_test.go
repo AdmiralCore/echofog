@@ -1809,3 +1809,38 @@ func TestARemovedMemberDoesNotJoinAgainByItself(t *testing.T) {
 		t.Errorf("the removed member came back by itself: %v", roles)
 	}
 }
+
+// Past its deadline a wait is over: nothing is repeated, and the group says so instead of "waiting".
+func TestAnExpiredWaitReadsAsExpired(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	info, err := bob.app.JoinGroup(ctx, inv.Link)
+	if err != nil || !info.Pending || info.PendingExpired {
+		t.Fatalf("a fresh wait: %+v, %v", info, err)
+	}
+	w.clk.off.Store(int64(time.Hour)) // the deadline itself
+	got, err := bob.app.GroupInfoOf(g.ID)
+	if err != nil || !got.Pending || !got.PendingExpired || got.PendingUntil != info.PendingUntil {
+		t.Errorf("GroupInfoOf after the deadline: %+v, %v", got, err)
+	}
+	if list, err := bob.app.Groups(); err != nil || len(list) != 1 || !list[0].PendingExpired {
+		t.Errorf("Groups after the deadline: %+v, %v", list, err)
+	}
+	page, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20)
+	if !errors.Is(err, app.ErrAdmissionExpired) || errors.Is(err, app.ErrPendingAdmission) || len(page.Messages) != 0 {
+		t.Errorf("history after the deadline: %+v, %v", page, err)
+	}
+	if pins, err := bob.app.ChatPins(ctx, gref(g.ID, "")); !errors.Is(err, app.ErrAdmissionExpired) || len(pins) != 0 {
+		t.Errorf("pins after the deadline: %+v, %v", pins, err)
+	}
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
+		t.Errorf("asked after the deadline: %d groups, %d messages", n, w.joinsSent(bob))
+	}
+	if own, _ := alice.app.GroupInfoOf(g.ID); own.PendingExpired {
+		t.Errorf("a member waits for nothing: %+v", own)
+	}
+}

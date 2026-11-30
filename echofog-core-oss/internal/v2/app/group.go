@@ -33,6 +33,10 @@ var ErrTooManyInvites = errors.New("app: too many active invitations")
 // ErrPendingAdmission reports the chat of a group this node asked to join and has not been let into.
 var ErrPendingAdmission = errors.New("app: waiting to be let in")
 
+// ErrAdmissionExpired reports the chat of a group whose wait for an admission is over: the request is
+// not repeated any more.
+var ErrAdmissionExpired = errors.New("app: nobody answered in time")
+
 const (
 	// joinRetry is the time between two repeats of a join message while a group waits for an answer.
 	joinRetry = 30 * time.Minute
@@ -124,7 +128,9 @@ type GroupInfo struct {
 	// PendingUntil is the time (unix seconds) up to which a newcomer's request is repeated; 0 when the
 	// group does not wait for an admission.
 	PendingUntil int64
-	Unread       int
+	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
+	PendingExpired bool
+	Unread         int
 }
 
 // GroupMember is one member of a group.

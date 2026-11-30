@@ -49,6 +49,8 @@ type GroupDTO struct {
 	// PendingUntil: while we wait to be let in, the time (unix seconds) up to which the request is
 	// repeated (protocol 2)
 	PendingUntil int64 `json:"pendingUntil,omitempty"`
+	// PendingExpired: that time has passed and nobody answered; the request is not repeated
+	PendingExpired bool `json:"pendingExpired,omitempty"`
 }
 
 type GroupMemberDTO struct {

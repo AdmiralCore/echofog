@@ -445,13 +445,15 @@ func TestV2ConversationsShowAPendingGroupAndItsRequests(t *testing.T) {
 func TestV2ThePendingGroupTellsTheWindowHowLongItWaits(t *testing.T) {
 	api, f := newMsgApi(t)
 	f.entries = []app.ConvEntry{{Ref: app.ChatRef{Kind: "group", ID: groupID}, Kind: "group", Name: "Г"}}
-	f.groups = []app.GroupInfo{{ID: groupID, Title: "Г", Pending: true, PendingUntil: 1800000000}}
+	f.groups = []app.GroupInfo{{ID: groupID, Title: "Г", Pending: true, PendingUntil: 1800000000, PendingExpired: true}}
 	rows, err := api.Conversations()
 	require.NoError(t, err)
 	require.Equal(t, int64(1800000000), rows[0].PendingUntil, "the row of the chat, where the wait is shown")
 	gs, err := api.ListGroups()
 	require.NoError(t, err)
 	require.Equal(t, int64(1800000000), gs[0].PendingUntil, "the line of the group")
+	require.True(t, rows[0].PendingExpired, "the row says the wait is over")
+	require.True(t, gs[0].PendingExpired, "and so does the line")
 
 	n, err := api.RetryPendingJoins()
 	require.NoError(t, err)
