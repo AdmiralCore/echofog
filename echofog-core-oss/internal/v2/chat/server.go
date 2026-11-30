@@ -94,6 +94,7 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[[16]byte][]time.Time
 	units    map[netip.Prefix][]time.Time
+	passes   map[string][]time.Time   // BUNDLE_GETs of the last day over relayed sessions, by pass
 	delivers map[[16]byte][]time.Time // DELIVER times of the last second, by session
 }
 
@@ -110,6 +111,7 @@ func New(cfg Config) *Server {
 		after:    after,
 		sessions: map[[16]byte][]time.Time{},
 		units:    map[netip.Prefix][]time.Time{},
+		passes:   map[string][]time.Time{},
 		delivers: map[[16]byte][]time.Time{},
 	}
 }
@@ -141,6 +143,33 @@ func (s *Server) allow(p Peer) bool {
 	if unit.IsValid() {
 		s.units[unit] = append(s.units[unit], now)
 	}
+	return true
+}
+
+// allowPass counts one request of a relayed session with a pass: 2 per minute per session, and 2 per
+// minute and PassBundlePerDay a day per pass, so that new sessions do not reset the quota
+// (drafts/reach-card.md §2.1). The quota per network unit does not apply: every circuit comes from
+// the relay.
+func (s *Server) allowPass(p Peer) bool {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prune(now)
+	sess, pass := s.sessions[p.SID], s.passes[p.PassKey]
+	lastMinute := 0
+	for _, t := range pass {
+		if now.Sub(t) < BundleGetWindow {
+			lastMinute++
+		}
+	}
+	if len(sess) >= BundleGetLimit || lastMinute >= BundleGetLimit || len(pass) >= PassBundlePerDay {
+		return false
+	}
+	if (len(sess) == 0 && len(s.sessions) >= maxTracked) || (len(pass) == 0 && len(s.passes) >= maxTracked) {
+		return false
+	}
+	s.sessions[p.SID] = append(sess, now)
+	s.passes[p.PassKey] = append(pass, now)
 	return true
 }
 
@@ -182,6 +211,17 @@ func (s *Server) prune(now time.Time) {
 			delete(s.sessions, k)
 		} else {
 			s.sessions[k] = ts
+		}
+	}
+	for k, ts := range s.passes {
+		i := 0
+		for i < len(ts) && now.Sub(ts[i]) >= 24*time.Hour {
+			i++
+		}
+		if ts = ts[i:]; len(ts) == 0 {
+			delete(s.passes, k)
+		} else {
+			s.passes[k] = ts
 		}
 	}
 	for k, ts := range s.units {
@@ -263,7 +303,15 @@ func (s *Server) handleBundleGet(p Peer, st Stream, f frame.Frame) bool {
 		_ = st.CloseWithCode(frame.CodeProtocolViolation, "")
 		return false
 	}
-	if p.Path != mux.PathDirect || !s.allow(p) {
+	var allowed bool
+	switch {
+	case p.Path == mux.PathDirect:
+		allowed = s.allow(p)
+	case p.PassKey != "":
+		// A relayed session that a pass admitted or opened (drafts/reach-card.md §2.1).
+		allowed = s.allowPass(p)
+	}
+	if !allowed {
 		_ = st.CloseWithCode(frame.CodeRefused, "")
 		return false
 	}

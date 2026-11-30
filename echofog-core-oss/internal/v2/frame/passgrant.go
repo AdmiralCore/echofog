@@ -1,6 +1,6 @@
 package frame
 
-import "errors"
+import "google.golang.org/protobuf/encoding/protowire"
 
 // MaxPassGrant is the largest payload of PASS_GRANT.
 const MaxPassGrant = 64
@@ -16,10 +16,42 @@ type PassGrant struct {
 	NotAfter uint64
 }
 
-// Append encodes g canonically.
-func (g PassGrant) Append(b []byte) []byte { return b }
+// Append encodes g canonically: fields in ascending order, default values omitted.
+func (g PassGrant) Append(b []byte) []byte {
+	if len(g.Secret) > 0 {
+		b = protowire.AppendTag(b, 1, protowire.BytesType)
+		b = protowire.AppendBytes(b, g.Secret)
+	}
+	return pbUint(b, 2, g.NotAfter)
+}
 
-// ParsePassGrant decodes PASS_GRANT, skipping unknown fields.
+// ParsePassGrant decodes PASS_GRANT, skipping unknown fields (versioning.md §3.5). The secret is a
+// copy of its own.
 func ParsePassGrant(p []byte) (PassGrant, error) {
-	return PassGrant{}, errors.New("frame: pass_grant: not implemented")
+	var g PassGrant
+	if len(p) > MaxPassGrant {
+		return PassGrant{}, malformed("pass_grant too long")
+	}
+	err := pbWalk(p, func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error {
+		switch num {
+		case 1:
+			if typ != protowire.BytesType || len(s) != PassGrantSecretLen {
+				return malformed("pass_grant.secret")
+			}
+			g.Secret = append([]byte(nil), s...)
+		case 2:
+			if typ != protowire.VarintType {
+				return malformed("pass_grant.not_after")
+			}
+			g.NotAfter = v
+		}
+		return nil
+	})
+	if err != nil {
+		return PassGrant{}, err
+	}
+	if g.Secret == nil || g.NotAfter == 0 {
+		return PassGrant{}, malformed("pass_grant: a field is missing")
+	}
+	return g, nil
 }
