@@ -447,3 +447,149 @@ func TestStreamSync_ACountDoesNotOutliveAChangeOfTheLead(t *testing.T) {
 	beat(t, coord, viewer, "screen_1")
 	assert.True(t, held(viewer, "screen_1"), "heartbeats from before the change of the lead were counted")
 }
+
+// ended is a watched room whose member has closed the stream the coordinator still has, and what it
+// takes to ask whether a room_sync that lists the stream brings it back.
+func ended(t *testing.T) (coord, viewer *testNode, clock *testClock, comesBack func() bool) {
+	t.Helper()
+	coord, viewer, clock = watched(t)
+	for range 3 {
+		beat(t, coord, viewer, "screen_1")
+		clock.advance(1100 * time.Millisecond)
+	}
+	require.True(t, gone(viewer, "screen_1"))
+	return coord, viewer, clock, func() bool {
+		coord.cm.mu.RLock()
+		rs := signaling.RoomSyncPayload{Voice: coord.cm.activeRoom.VoiceManifest, Streams: coord.cm.activeRoom.StreamEngine.Snapshot()}
+		coord.cm.mu.RUnlock()
+		fromCoordinator(t, coord, viewer, signaling.ActionRoomSync, rs)
+		_, _, known := streamAt(viewer, "screen_1")
+		return known
+	}
+}
+
+func TestStreamSync_OneHeartbeatBringsNothingBack(t *testing.T) {
+	coord, viewer, clock, comesBack := ended(t)
+	beat(t, coord, viewer)
+	_, _, known := streamAt(viewer, "screen_1")
+	assert.False(t, known, "a heartbeat brought the stream back by itself")
+	clock.advance(time.Minute)
+	assert.False(t, comesBack(), "one heartbeat that lists an ended stream let a room sync bring it back")
+}
+
+// The heartbeats that bring a stream back are of the epoch the member is at; another epoch starts the
+// count again.
+func TestStreamSync_OnlyHeartbeatsOfTheEpochBringAStreamBack(t *testing.T) {
+	coord, viewer, clock, comesBack := ended(t)
+	coord.cm.mu.Lock()
+	old := coord.cm.coordinatorHeartbeatLocked(coord.cm.activeRoom)
+	coord.cm.mu.Unlock()
+	old.Epoch--
+	for range 4 {
+		fromCoordinator(t, coord, viewer, signaling.ActionCoordinatorHeartbeat, old)
+		clock.advance(1100 * time.Millisecond)
+	}
+	require.False(t, comesBack(), "heartbeats of an epoch gone by brought the stream back")
+
+	beat(t, coord, viewer)
+	clock.advance(1500 * time.Millisecond)
+	beat(t, coord, viewer)
+	for _, nd := range []*testNode{coord, viewer} { // the voice tree is rebuilt: the next epoch
+		nd.cm.mu.Lock()
+		nd.cm.activeRoom.Epoch++
+		nd.cm.mu.Unlock()
+	}
+	clock.advance(1500 * time.Millisecond)
+	beat(t, coord, viewer)
+	require.False(t, comesBack(), "the count went on into another epoch")
+
+	for range 2 {
+		clock.advance(1100 * time.Millisecond)
+		beat(t, coord, viewer)
+	}
+	assert.True(t, comesBack(), "three heartbeats of the new epoch did not bring the stream back")
+}
+
+// Only the coordinator the member follows brings a stream back: a heartbeat of another member, which
+// leads nobody, or of a stranger does not.
+func TestStreamSync_NobodyElsesHeartbeatsBringAStreamBack(t *testing.T) {
+	m, nodes, clocks := clockedRoom(t, 3)
+	coord, viewer, other, clock := nodes[0], nodes[1], nodes[2], clocks[1]
+	var seq uint32
+	startAndWatch(t, coord, viewer, "screen_1", &seq)
+	muteCoordinator(m, coord, viewer)
+	for range 3 {
+		beat(t, coord, viewer, "screen_1")
+		clock.advance(1100 * time.Millisecond)
+	}
+	require.True(t, gone(viewer, "screen_1"))
+	coord.cm.mu.RLock()
+	rs := signaling.RoomSyncPayload{Voice: coord.cm.activeRoom.VoiceManifest, Streams: coord.cm.activeRoom.StreamEngine.Snapshot()}
+	coord.cm.mu.RUnlock()
+	_, epoch := roomEpoch(viewer)
+
+	stranger := newTestSigner()
+	claim := func(from types.PeerID) signaling.CoordinatorHeartbeatPayload {
+		return signaling.CoordinatorHeartbeatPayload{Coordinator: from, Epoch: epoch, Members: 1, Streams: map[string]uint64{"screen_1": 1}}
+	}
+	for range 4 {
+		other.cm.mu.Lock()
+		raw, err := other.cm.encodeLocked(other.cm.activeRoom, signaling.ActionCoordinatorHeartbeat, claim(other.id))
+		other.cm.mu.Unlock()
+		require.NoError(t, err)
+		require.NoError(t, viewer.cm.handleIncomingSignaling(raw, other.id))
+		raw, err = signaling.EncodeSignedSignal(stranger, signaling.ActionCoordinatorHeartbeat, "room-1", stranger.id(), epoch, claim(stranger.id()))
+		require.NoError(t, err)
+		require.NoError(t, viewer.cm.handleIncomingSignaling(raw, stranger.id()))
+		clock.advance(1100 * time.Millisecond)
+	}
+	lead, _ := roomEpoch(viewer)
+	require.Equal(t, coord.id, lead, "the viewer follows another coordinator: the test proves nothing")
+	fromCoordinator(t, coord, viewer, signaling.ActionRoomSync, rs)
+	_, _, known := streamAt(viewer, "screen_1")
+	require.False(t, known, "heartbeats of somebody else brought an ended stream back")
+
+	for range 3 {
+		beat(t, coord, viewer)
+		clock.advance(1100 * time.Millisecond)
+	}
+	fromCoordinator(t, coord, viewer, signaling.ActionRoomSync, rs)
+	_, _, known = streamAt(viewer, "screen_1")
+	assert.True(t, known, "the coordinator's own heartbeats did not bring it back: the check above proves nothing")
+}
+
+// The link from the coordinator to a member goes quiet for a couple of seconds. The member takes the
+// lead and ends the streams of the coordinator it gave up on; then it hears the coordinator again and
+// follows it. The stream was never ended: the member has it again.
+func TestStreamSync_AMemberThatLedForAMomentGetsTheStreamBack(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	coord, viewer := nodes[0], nodes[1]
+	var seq uint32
+	startAndWatch(t, coord, viewer, "screen_1", &seq)
+
+	m.mu.Lock()
+	m.block = func(from, to types.PeerID, _ transport.Kind) bool { return from == coord.id && to == viewer.id }
+	m.mu.Unlock()
+	require.Eventually(t, func() bool {
+		s, ok := viewer.cm.Snapshot()
+		return ok && s.IsCoordinator
+	}, testutil.Slow(8*time.Second), 10*time.Millisecond, "the member did not take the lead")
+	m.mu.Lock()
+	m.block = nil
+	m.mu.Unlock()
+	_, _, known := streamAt(viewer, "screen_1")
+	require.False(t, known, "taking the lead did not end the stream: the test proves nothing")
+
+	require.Eventually(t, func() bool {
+		s, ok := viewer.cm.Snapshot()
+		return ok && s.Coordinator == coord.id && s.Joined
+	}, testutil.Slow(10*time.Second), 20*time.Millisecond, "the member did not go back to the coordinator")
+	require.Eventually(t, func() bool {
+		_, _, known := streamAt(viewer, "screen_1")
+		return known
+	}, testutil.Slow(12*time.Second), 20*time.Millisecond, "the stream never comes back to the member that led for a moment")
+	require.NoError(t, viewer.cm.WatchStream("screen_1"))
+	waitInStreamTree(t, viewer, "screen_1")
+	keepsPlaying(t, coord, viewer, "screen_1", &seq)
+}
