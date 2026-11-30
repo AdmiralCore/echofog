@@ -37,6 +37,7 @@ type streamDoubts struct {
 	absent map[string]heartbeatRun // streams the heartbeats do not list
 	behind map[string]heartbeatRun // streams they list at an epoch below the one held here
 	back   map[string]heartbeatRun // streams that ended here and they go on listing
+	epoch  uint64                  // the epoch of the call the run of back was counted in
 }
 
 // addToRun counts one more heartbeat against a stream and reports whether the run is long enough to act
@@ -137,8 +138,16 @@ func (m *CallManager) judgeStreamsLocked(room *ActiveRoomState, from types.PeerI
 // listing it: this node closed it while the call had not (it led a half of its own for a moment), or it
 // lost both floods of a new registration of the ID, and a room_sync does not bring back an ended ID.
 // It takes as long a run of heartbeats as closing does, so heartbeats from before a close are not
-// enough, and one that does not list the stream starts it again.
+// enough, and one that does not list the stream starts it again. Only heartbeats of the epoch this
+// node is at count, and another epoch starts the run again. Nothing is opened here but the ID: the
+// stream comes back the ordinary way, with the next room_sync or flooded tree.
 func (m *CallManager) takeBackListedLocked(room *ActiveRoomState, from types.PeerID, hb signaling.CoordinatorHeartbeatPayload, now time.Time) {
+	if hb.Epoch != room.Epoch {
+		return // sent before the voice tree this node knows was built, or after one it does not know yet
+	}
+	if room.doubts.epoch != hb.Epoch {
+		room.doubts.back, room.doubts.epoch = nil, hb.Epoch
+	}
 	for id := range room.doubts.back {
 		if _, listed := hb.Streams[id]; !listed {
 			delete(room.doubts.back, id)
