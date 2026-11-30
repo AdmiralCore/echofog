@@ -51,6 +51,16 @@ const (
 	DirOut = "out"
 )
 
+// Why a transfer failed, for the reasons a screen has words for (Transfer.Error). They are codes, not text to
+// show; FileErrRestart is also what the records of earlier builds hold.
+const (
+	FileErrRestart       = "interrupted by a restart"
+	FileErrSourceMissing = "source-missing" // the file to send is not there or cannot be read
+	FileErrSourceChanged = "source-changed" // it is not the file that was offered any more
+	FileErrShare         = "share-failed"   // it is there, but the node cannot serve it again
+	FileErrExpired       = "expired: nobody took the file"
+)
+
 // Transfer is a file sent to or received from a contact.
 type Transfer struct {
 	ID    string
