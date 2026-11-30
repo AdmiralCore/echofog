@@ -71,6 +71,7 @@ func TestV2MessageRequestFromAStranger(t *testing.T) {
 		return false
 	})
 	require.False(t, row.Can.Send, "a request is read only until it is accepted")
+	require.True(t, row.Asks, "it waits for a decision: the window draws the request bar")
 
 	reqs, err := b.api.GetMessageRequests()
 	require.NoError(t, err)
@@ -110,7 +111,7 @@ func TestV2MessageRequestFromAStranger(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrV2NotBuilt)
 
-	// a former contact one has written to is no request: no bar, and the history stays
+	// a former contact one has written to is not a contact, but asks nothing: no bar, and the history stays
 	require.NoError(t, b.api.DeleteContact(aNode))
 	rows, err := b.api.Conversations()
 	require.NoError(t, err)
@@ -118,7 +119,8 @@ func TestV2MessageRequestFromAStranger(t *testing.T) {
 	for _, r := range rows {
 		if r.PeerID == aNode {
 			seen = true
-			require.False(t, r.Request, "nothing waits for a decision")
+			require.True(t, r.Request, "not a contact")
+			require.False(t, r.Asks, "nothing waits for a decision")
 			require.False(t, r.Can.Send)
 		}
 	}

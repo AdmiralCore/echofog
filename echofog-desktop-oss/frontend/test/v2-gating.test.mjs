@@ -173,6 +173,8 @@ test('protocol 2: a message request has Accept and Remove, and no Block', () => 
   assert.match(CONVERSATION, /\{#if conv\.kind === 'direct'\}<RequestBar \{conv\} \/>\{\/if\}/, 'the request bar is mounted on both protocols');
   assert.match(REQUEST_BAR, /acceptRequest\(conv, name\)/);
   assert.match(REQUEST_BAR, /dismissRequest\(conv\)/);
+  assert.match(REQUEST_BAR, /\{:else if conv\.request && \(!\$isV2 \|\| conv\.asks\)\}/, 'protocol 2 draws it only while a request waits');
+  assert.match(CHATS, /asks: !!d\.asks/, 'the row keeps what the core says');
   assert.match(REQUEST_BAR, /\{#if !\$isV2\}<button class="danger small" on:click=\{block\}/, 'no block button for a stranger on protocol 2');
   assert.match(REQUEST_BAR, /\$isV2 \? 'chats\.requestNoteV2' : 'chats\.requestNote'/, 'protocol 2 says to accept before answering');
   const accept = CHATS.slice(CHATS.indexOf('export async function acceptRequest'), CHATS.indexOf('export async function dismissRequest'));
