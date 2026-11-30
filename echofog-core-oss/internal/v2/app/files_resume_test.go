@@ -360,3 +360,34 @@ func TestAnAbsentSenderDoesNotHoldTheQueueAfterARestart(t *testing.T) {
 		return x.State == app.FileDone && y.Stalled || y.State == app.FileDone && x.Stalled
 	})
 }
+
+// ---- review: blocked contacts -------------------------------------------------------------------------------------
+
+func TestAfterARestartNothingIsOfferedToABlockedContact(t *testing.T) {
+	a, b, _, _, tr := sending(t, 100)
+	if err := a.app.Block(b.hex()); err != nil {
+		t.Fatal(err)
+	}
+	a.reboot(nil)
+	got := a.waitState(tr.ID, app.FileFailed)
+	if got.Error != app.FileErrShare || len(a.hold.added) != 0 {
+		t.Fatalf("%+v, %d shares", got, len(a.hold.added))
+	}
+}
+
+func TestAfterARestartNothingIsFetchedFromABlockedContact(t *testing.T) {
+	a, b, ids := receiving(t, app.FileLimits{}, 1)
+	if err := b.app.Block(a.hex()); err != nil {
+		t.Fatal(err)
+	}
+	b.reboot(nil)
+	if err := b.app.Stop(context.Background()); err != nil { // waits for what Start began
+		t.Fatal(err)
+	}
+	if calls, _, _ := b.net.stats(); calls != 1 {
+		t.Fatalf("%d fetches: the node called a blocked contact", calls)
+	}
+	if got := b.state(ids[0]); got.State != app.FileActive || !got.Stalled {
+		t.Fatalf("%+v", got)
+	}
+}
