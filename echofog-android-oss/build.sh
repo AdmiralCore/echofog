@@ -96,6 +96,6 @@ java -jar "$(w "$tools/lib/apksigner.jar")" sign --ks "$(w "$keystore")" --ks-pa
   --key-pass pass:android --out "$(w "$apk")" "$(w "$out/aligned.apk")"
 java -jar "$(w "$tools/lib/apksigner.jar")" verify "$(w "$apk")"
 "$tools/zipalign$EXE" -c -p 4 "$(w "$apk")"
-bash "$here/check-apk.sh" "$apk"
+bash "$here/check-apk.sh" "$apk" "$tools/aapt2$EXE"
 rm -f "$out/base.apk" "$out/unaligned.apk" "$out/aligned.apk"
 echo "== done: $apk ($(du -h "$apk" | cut -f1))"

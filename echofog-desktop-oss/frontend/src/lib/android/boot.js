@@ -11,5 +11,7 @@ if (typeof window !== 'undefined' && !window.go) {
     onRefused: (name) => {
       if (name === 'GetProfiles') showNotice(document, tr('shell.notOnAndroid'));
     },
+    // the screens swallow this error at the start: without a line the window would just look empty
+    onCoreDown: (error) => showNotice(document, tr('shell.androidCoreDown', { error })),
   });
 }

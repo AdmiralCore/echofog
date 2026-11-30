@@ -12,9 +12,11 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
@@ -40,9 +42,14 @@ public final class MainActivity extends Activity {
     // a call may take 30 s; a page that floods the bridge is refused, not queued without end
     private final ThreadPoolExecutor calls = new ThreadPoolExecutor(
             4, 4, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
+    private static final long CRASH_LOOP_MS = 10_000;
+    private static long rendererLostAt; // outlives the activity that is made again
+
+    private FrameLayout root;
     private WebView web;
     private PortPage page;
     private boolean portSent;
+    private boolean askingAboutLink;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -52,7 +59,6 @@ public final class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
-        startForegroundService(new Intent(this, CoreService.class));
 
         WebView.setWebContentsDebuggingEnabled(
                 (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -72,7 +78,7 @@ public final class MainActivity extends Activity {
             }
         });
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.addView(web);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // from Android 15 a window draws under the system bars: keep the page clear of them
@@ -88,9 +94,18 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // also when the window comes back after the system stopped the service
+        startForegroundService(new Intent(this, CoreService.class));
+    }
+
+    @Override
     protected void onDestroy() {
         closePort();
-        web.destroy();
+        if (web != null) {
+            web.destroy();
+        }
         calls.shutdown();
         super.onDestroy();
     }
@@ -145,7 +160,13 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmLink(String url) {
-        runOnUiThread(() -> new AlertDialog.Builder(this)
+        runOnUiThread(() -> {
+            // one question at a time: a script cannot pile dialogs up
+            if (askingAboutLink || isFinishing()) {
+                return;
+            }
+            askingAboutLink = true;
+            new AlertDialog.Builder(this)
                 .setTitle(R.string.open_link)
                 .setMessage(url)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -157,11 +178,16 @@ public final class MainActivity extends Activity {
                         // no browser on the device
                     }
                 })
-                .show());
+                .setOnDismissListener(dialog -> askingAboutLink = false)
+                .show();
+        });
     }
 
     private final class Client extends WebViewClient {
-        /** Every request is answered from the package or refused: nothing is loaded from the network. */
+        /**
+         * Every load of the page is answered from the package or refused. This and the page's
+         * content policy do not cover WebRTC.
+         */
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri u = request.getUrl();
@@ -187,6 +213,27 @@ public final class MainActivity extends Activity {
             }
             if (request.isForMainFrame() && request.hasGesture() && Bridge.isWebLink(u.toString())) {
                 confirmLink(u.toString());
+            }
+            return true;
+        }
+
+        /**
+         * The page's process is gone (the system took its memory, or it crashed). Unanswered, this
+         * ends the whole app and the core with it: the window is made again instead.
+         */
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            closePort();
+            root.removeView(view);
+            view.destroy();
+            web = null;
+            long now = SystemClock.elapsedRealtime();
+            boolean loop = rendererLostAt != 0 && now - rendererLostAt < CRASH_LOOP_MS;
+            rendererLostAt = now;
+            if (loop) {
+                finish(); // the core stays in its service
+            } else {
+                recreate();
             }
             return true;
         }

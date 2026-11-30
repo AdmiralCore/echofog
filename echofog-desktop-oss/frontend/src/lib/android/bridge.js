@@ -10,6 +10,7 @@ export const ANDROID_HOST = 'app.echofog.invalid'; // the origin of the app's as
 export const PORT_MESSAGE = 'efbridge-port';
 export const NOT_ON_ANDROID_CODE = 'not-on-android';
 const NOT_ALLOWED = 'bridge: the method is not allowed';
+const CORE_DOWN = 'the core did not start'; // CoreLifecycle.java
 const NOTICE_ID = 'android-notice';
 
 /** The bridge over the host's message port. Calls made before the port arrives wait for it. */
@@ -68,7 +69,7 @@ export function createPortBridge(win) {
  * Puts win.go.main.App and win.runtime over win.__efbridge. Does nothing, and answers false, where
  * Wails already runs or there is no bridge.
  */
-export function installShim(win, { unavailable, onRefused = () => {} } = {}) {
+export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown = () => {} } = {}) {
   const bridge = win.__efbridge;
   if (win.go || !bridge) return false;
 
@@ -79,6 +80,7 @@ export function installShim(win, { unavailable, onRefused = () => {} } = {}) {
       result = await bridge.call(name, JSON.stringify(args));
     } catch (err) {
       const text = String(err?.message || err);
+      if (text.startsWith(CORE_DOWN)) onCoreDown(text.slice(CORE_DOWN.length).replace(/^:?\s*/, ''));
       if (!text.startsWith(NOT_ALLOWED)) throw new Error(text);
       onRefused(name);
       throw Object.assign(new Error(unavailable()), { code: NOT_ON_ANDROID_CODE });

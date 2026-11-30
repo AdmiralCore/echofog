@@ -40,10 +40,17 @@ public final class CoreService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notification shown = notification(getString(R.string.core_running));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIFICATION, shown);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFICATION, shown);
+            }
+        } catch (IllegalStateException e) {
+            // Android 12+ may refuse a service it restarts from the background: wait for the
+            // window to ask again instead of crashing in a loop
+            stopSelf();
+            return START_NOT_STICKY;
         }
         CoreHost.get().start(this, error -> {
             if (error != null) {
@@ -102,7 +109,7 @@ public final class CoreService extends Service {
             networks = null;
         }
         main.removeCallbacks(networkSettled);
-        new Thread(() -> CoreHost.get().stop(), "echofog-stop").start();
+        CoreHost.get().stop(); // only queued: the main thread does not wait for the node
         super.onDestroy();
     }
 

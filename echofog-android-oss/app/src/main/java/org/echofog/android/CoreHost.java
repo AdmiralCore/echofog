@@ -9,10 +9,6 @@ import android.os.PowerManager;
 import android.util.Log;
 import java.io.File;
 import java.net.InetAddress;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import mobile.Callbacks;
 import mobile.Mobile;
 import org.json.JSONObject;
@@ -36,48 +32,36 @@ final class CoreHost implements Bridge.Core {
         void started(String error);
     }
 
-    private CompletableFuture<Void> started;
+    private final CoreLifecycle life = new CoreLifecycle(new CoreLifecycle.Node() {
+        @Override
+        public void start() throws Exception {
+            Mobile.start(config(context), callbacks(context), new KeystoreSecretStore());
+        }
+
+        @Override
+        public void stop() throws Exception {
+            Mobile.stop();
+        }
+    });
+    private volatile Context context; // the application's, set before the first start
     private volatile Bridge.Page page;
 
     private CoreHost() {}
 
-    synchronized void start(Context context, StartListener listener) {
-        if (started != null && !started.isCompletedExceptionally()) {
-            return;
-        }
-        CompletableFuture<Void> mine = new CompletableFuture<>();
-        started = mine;
-        Context app = context.getApplicationContext();
-        new Thread(() -> {
-            try {
-                Mobile.start(config(app), callbacks(app), new KeystoreSecretStore());
-                mine.complete(null);
-                listener.started(null);
-            } catch (Exception e) {
+    void start(Context from, StartListener listener) {
+        context = from.getApplicationContext();
+        life.start().whenComplete((ok, e) -> {
+            if (e != null) {
                 Log.e(TAG, "the core did not start: " + e.getClass().getSimpleName());
-                mine.completeExceptionally(e);
-                listener.started(String.valueOf(e.getMessage()));
             }
-        }, "echofog-start").start();
+            listener.started(e == null ? null : String.valueOf(e.getMessage()));
+        });
     }
 
     /** A call waits for the start: the page asks its first questions while the node comes up. */
     @Override
     public String call(String method, String args) throws Exception {
-        CompletableFuture<Void> start;
-        synchronized (this) {
-            start = started;
-        }
-        if (start == null) {
-            throw new IllegalStateException("not started");
-        }
-        try {
-            start.get(START_WAIT_SECONDS, TimeUnit.SECONDS);
-        } catch (ExecutionException e) {
-            throw new Exception("the core did not start: " + e.getCause().getMessage());
-        } catch (TimeoutException e) {
-            throw new Exception("the core did not start in time");
-        }
+        life.await(START_WAIT_SECONDS);
         return Mobile.call(method, args);
     }
 
@@ -99,13 +83,8 @@ final class CoreHost implements Bridge.Core {
         }
     }
 
-    synchronized void stop() {
-        started = null;
-        try {
-            Mobile.stop();
-        } catch (Exception e) {
-            Log.w(TAG, "stop failed: " + e.getClass().getSimpleName());
-        }
+    void stop() {
+        life.stop();
     }
 
     private static String config(Context context) throws Exception {

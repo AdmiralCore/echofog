@@ -64,7 +64,7 @@ final class Bridge {
         }
         if (message.startsWith(OPEN)) {
             String url = message.substring(OPEN.length());
-            if (isWebLink(url)) {
+            if (url.length() <= MAX_LINK && isWebLink(url)) {
                 links.open(url);
             }
             return;
