@@ -225,6 +225,8 @@ type Info struct {
 	// user has not accepted (drafts/reach-card.md §3, §4).
 	Standing bool
 	Pending  bool
+	// Space names the space of a group pass.
+	Space string
 }
 
 // MintOptions are the per-invitation settings.
