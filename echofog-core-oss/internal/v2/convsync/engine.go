@@ -9,6 +9,7 @@
 package convsync
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -85,10 +86,11 @@ type Engine struct {
 	now   func() time.Time
 	limit *ratelimit.Keyed[[32]byte]
 
-	mu     sync.Mutex
-	byNode map[[32]byte][32]byte     // node ID -> public key, as far as learned
-	byID   map[types.PeerID][32]byte // peer id -> public key
-	passed map[string]bool           // events already passed on (large groups), bounded
+	mu      sync.Mutex
+	byNode  map[[32]byte][32]byte     // node ID -> public key, as far as learned
+	byID    map[types.PeerID][32]byte // peer id -> public key
+	passed  map[string]bool           // events already passed on, bounded
+	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 }
 
 // New opens the log.
@@ -99,7 +101,8 @@ func New(cfg Config) (*Engine, error) {
 	e := &Engine{
 		cfg: cfg, now: cfg.Now,
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
-		limit: ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
+		greeted: map[[32]byte]time.Time{},
+		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -282,12 +285,14 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 	}
 }
 
-// passOn gives a fresh event of a large group to a few other members, once, so that it reaches everybody
-// in a few hops instead of waiting for the sync.
+// passOn gives a fresh event on, once. In a large group it goes to a few other members, so that it
+// reaches everybody in a few hops instead of waiting for the sync. In a small group the author sends
+// to everybody, but may not reach everybody: a member who holds a session with others carries it to
+// them (drafts/reach-card.md §7.1).
 func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw []byte) {
 	members := e.recipients(c)
-	if len(members) <= MeshLimit {
-		return // the author sent it to everybody
+	if len(members) <= MeshLimit && e.cfg.Live == nil {
+		return
 	}
 	sum := sha256.Sum256(raw)
 	key := string(sum[:])
@@ -301,13 +306,50 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 	}
 	e.passed[key] = true
 	e.mu.Unlock()
+	var author []byte
+	if ev, _, err := convlog.Decode(raw); err == nil {
+		author = ev.Author
+	}
+	small := len(members) <= MeshLimit
 	var others [][32]byte
 	for _, m := range members {
-		if NodeOf(m) != from {
-			others = append(others, m)
+		node := NodeOf(m)
+		if node == from || bytes.Equal(m[:], author) || small && !e.cfg.Live(node) {
+			continue
 		}
+		others = append(others, m)
 	}
-	_ = e.sendAll(ctx, pick(others, PassOn), &chatpb.PersonalMessageProto{ConvEvent: raw})
+	if !small {
+		others = pick(others, PassOn)
+	}
+	if len(others) == 0 {
+		return
+	}
+	_ = e.sendAll(ctx, others, &chatpb.PersonalMessageProto{ConvEvent: raw})
+}
+
+// helloGap is the least time between two comparisons that sessions with one member start.
+const helloGap = time.Minute
+
+// PeerUp tells the engine that a session with an account came up. With a member of a shared group
+// the two compare their logs, so that what one missed comes whoever wrote it; a session that comes
+// and goes starts it at most once a minute.
+func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
+	if e.cfg.SharedGroups == nil || len(e.cfg.SharedGroups(peer)) == 0 {
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	if last, ok := e.greeted[peer]; ok && now.Sub(last) < helloGap {
+		e.mu.Unlock()
+		return
+	}
+	if len(e.greeted) > 4096 {
+		e.greeted = map[[32]byte]time.Time{}
+	}
+	e.greeted[peer] = now
+	e.mu.Unlock()
+	_ = e.Hello(ctx, peer)
 }
 
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {
@@ -337,9 +379,6 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		_ = e.cfg.Net.Send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b})
 	}
 }
-
-// PeerUp tells the engine that a session with a member of a shared group came up.
-func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {}
 
 // Hello opens a sync with a peer for the conversations both are in.
 func (e *Engine) Hello(ctx context.Context, peer [32]byte) error {
