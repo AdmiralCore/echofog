@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,5 +133,37 @@ func TestMediaDispatcher_InFlightUnitDoesNotResurrectMeter(t *testing.T) {
 			require.True(t, stopped, "the unit never reached the meter, so the test proves nothing")
 			assert.NotContains(t, d.StreamFeedback(time.Second), "s1", "an in-flight unit resurrected the meter")
 		})
+	}
+}
+
+// The IDs a dispatcher is told to forget come from other members too (a stream close carries any
+// string), so what it remembers of them is bounded: the newest ones, and none longer than a unit on
+// the wire can name.
+func TestMediaDispatcher_ForgottenStreamsAreBounded(t *testing.T) {
+	d := NewMediaDispatcher(pid(1), &mockSender{}, nil, tree.NewStreamTreeEngine())
+	defer d.Close()
+	require.NoError(t, d.SetRoomKey(newKey(t)))
+
+	d.ForgetStream(strings.Repeat("x", MaxStreamIDLen+1))
+	assert.Empty(t, d.forgotten, "an ID no unit can carry is remembered")
+
+	const many = 4 * maxForgotten
+	for i := range many {
+		d.ForgetStream("s" + strconv.Itoa(i))
+		d.ForgetStream("s" + strconv.Itoa(i)) // a stream closed twice takes one place
+		if i%3 == 0 {
+			d.OpenStream("s" + strconv.Itoa(i)) // and one registered again gives its place back
+		}
+		require.LessOrEqual(t, len(d.forgotten), maxForgotten, "after %d streams", i+1)
+	}
+	assert.Len(t, d.forgotten, maxForgotten, "places given back or taken twice shrink what is remembered")
+
+	for i := many - 20; i < many; i++ {
+		if i%3 == 0 {
+			continue
+		}
+		id := "s" + strconv.Itoa(i)
+		require.NoError(t, d.BroadcastLocalVideo(id, []byte("late frame")))
+		assert.NotContains(t, d.StreamStats(), id, "a stream forgotten a moment ago is no longer held back")
 	}
 }

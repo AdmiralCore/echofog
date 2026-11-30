@@ -52,6 +52,9 @@ type DispatcherStats struct {
 	Outbox           OutboxStats
 }
 
+// maxForgotten bounds how many ended streams a dispatcher remembers.
+const maxForgotten = 256
+
 // StreamCounters is what one stream did on this node, for the summary logged when a call ends.
 type StreamCounters struct {
 	UnitsSent      uint64 // units this node broadcast on its own stream
