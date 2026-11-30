@@ -15,14 +15,14 @@ func (c *dropClock) AfterFunc(time.Duration, func()) carrier.Timer { return nil 
 
 // After the drop of a node the user named, the first three pauses are short (2, 4, 8 s); a pair
 // that still fails then gets the ordinary H15 backoff (120 s, doubling). A success starts over.
-func TestPenalizeAfterDropIsBriefThenOrdinary(t *testing.T) {
+func TestPauseAfterADropIsBriefThenOrdinary(t *testing.T) {
 	clk := &dropClock{now: time.Unix(1_800_000_000, 0)}
 	p := session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})
 	pair := session.Pair{Host: "192.0.2.1"}
 
 	step := func(want time.Duration) {
 		t.Helper()
-		until := p.PenalizeAfterDrop(pair)
+		until := p.PenalizeReleased(pair, true)
 		if got := until.Sub(clk.now); got != want {
 			t.Fatalf("pause %v, want %v", got, want)
 		}
@@ -39,12 +39,12 @@ func TestPenalizeAfterDropIsBriefThenOrdinary(t *testing.T) {
 }
 
 // A brief pause never shortens a longer window that is already open.
-func TestPenalizeAfterDropKeepsALongerWindow(t *testing.T) {
+func TestPauseAfterADropKeepsALongerWindow(t *testing.T) {
 	clk := &dropClock{now: time.Unix(1_800_000_000, 0)}
 	p := session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})
 	pair := session.Pair{Host: "192.0.2.2"}
 	p.Penalize(pair)
-	if until := p.PenalizeAfterDrop(pair); until.Sub(clk.now) != 120*time.Second {
+	if until := p.PenalizeReleased(pair, true); until.Sub(clk.now) != 120*time.Second {
 		t.Fatalf("the open window became %v", until.Sub(clk.now))
 	}
 }

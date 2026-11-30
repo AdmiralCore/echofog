@@ -226,6 +226,8 @@ type v2KeeperConfig struct {
 	hasRoute func() bool
 	// onChange is told each change of the state or its class, in the order the journal gets it.
 	onChange func(v2LinkStatus)
+	// beginRun starts a dial run for one pass (v2node.Runtime.BeginDialRun): the pauses of a
+	// carrier pair wait until every candidate of the pass had its turn. Nil: no runs.
 	beginRun func(context.Context) (context.Context, func())
 }
 
@@ -584,6 +586,11 @@ func (k *v2Keeper) dial(ctx context.Context) {
 	dctx, cancel := context.WithTimeout(ctx, k.cfg.dialTimeout())
 	defer cancel()
 
+	end := func() {}
+	if k.cfg.beginRun != nil {
+		dctx, end = k.cfg.beginRun(dctx)
+	}
+
 	joined, class := 0, ""
 	if k.cfg.dialCards != nil {
 		joined, class = k.cfg.dialCards(dctx)
@@ -597,6 +604,8 @@ func (k *v2Keeper) dial(ctx context.Context) {
 			class = c
 		}
 	}
+
+	end() // the pauses the run owes start before the next pass can
 
 	now := k.cfg.nowTime()
 	route := joined > 0 || k.cfg.anyRoute()
@@ -686,6 +695,7 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange fu
 		dialEntries: s.dialEntries,
 		hasRoute:    s.hasRoute,
 		onChange:    onChange,
+		beginRun:    s.rt.BeginDialRun,
 		networkChanged: func(c context.Context) error {
 			return s.rt.NetworkChanged(c, v2node.DialOpt{})
 		},
