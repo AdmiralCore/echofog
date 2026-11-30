@@ -762,6 +762,52 @@ func TestProtocol1DoesNotStartTheV2Stack(t *testing.T) {
 	require.Nil(t, api.v2App())
 }
 
+// Two accounts that are not contacts: a link alone brings the newcomer in, and an approval link brings
+// the request to its maker. It tells whether the way between strangers works at all.
+func TestV2JoinByLinkBetweenStrangers(t *testing.T) {
+	a, b := newV2Pair(t)
+	joined := func(id string) bool {
+		gs, err := b.api.ListGroups()
+		if err != nil {
+			return false
+		}
+		for _, g := range gs {
+			if g.ID == id && g.MyRole != "" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// the quick link: no approval
+	open, err := a.api.CreateGroup("По ссылке", "", "private")
+	require.NoError(t, err)
+	quick, err := a.api.GetGroupInvite(open.ID)
+	require.NoError(t, err)
+	_, err = b.api.JoinGroup(quick)
+	require.NoError(t, err)
+	eventually(t, "quick link: b is in", func() bool { return joined(open.ID) })
+	eventually(t, "quick link: a counts both", func() bool {
+		ms, err := a.api.ListGroupMembers(open.ID)
+		return err == nil && len(ms) == 2
+	})
+
+	// the approval link: a request, a decision, then in
+	ask, err := a.api.CreateGroup("По заявкам", "", "private")
+	require.NoError(t, err)
+	inv, err := a.api.GroupInviteCreate(ask.ID, GroupInviteSpec{Hours: 1, Approval: true})
+	require.NoError(t, err)
+	_, err = b.api.JoinGroup(inv.Link)
+	require.NoError(t, err)
+	eventually(t, "approval link: the request reaches a", func() bool {
+		rs, err := a.api.GroupJoinRequests(ask.ID)
+		return err == nil && len(rs) == 1 && rs[0].PeerID == b.wantNode()
+	})
+	require.False(t, joined(ask.ID), "nobody is in before the decision")
+	require.NoError(t, a.api.GroupJoinDecide(ask.ID, b.wantNode(), true))
+	eventually(t, "approval link: b is in after the decision", func() bool { return joined(ask.ID) })
+}
+
 // sessionGoroutines counts the goroutines of live sessions: the mux loops, the GoAway waiting for a drain.
 func sessionGoroutines() int {
 	buf := make([]byte, 4<<20)
