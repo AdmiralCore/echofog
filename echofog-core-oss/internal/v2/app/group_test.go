@@ -18,6 +18,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/links"
@@ -68,6 +69,8 @@ type gWorld struct {
 	sentLog    []gLetter        // every letter ever sent, in order (the tests of a stage read what a node answered)
 	// drop loses a letter on the way: it is sent (and logged), and does not arrive
 	drop func(gLetter) bool
+	// outbox says where a sent message is, as chat/2 does; nil: it knows of none
+	outbox func([16]byte) (chat.State, bool)
 }
 
 type gPort struct {
@@ -88,6 +91,16 @@ func (p *gPort) Send(_ context.Context, to [32]byte, m *chatpb.PersonalMessagePr
 	p.w.sentLog = append(p.w.sentLog, p.w.queue[len(p.w.queue)-1])
 	p.w.toNode[to]++
 	return id, nil
+}
+
+func (p *gPort) Status(id [16]byte) (chat.State, bool) {
+	p.w.mu.Lock()
+	f := p.w.outbox
+	p.w.mu.Unlock()
+	if f == nil {
+		return 0, false
+	}
+	return f(id)
 }
 
 type engNet struct{ p *gPort }
@@ -1621,5 +1634,53 @@ func TestRequestsOfOneInviteCannotFillTheGroup(t *testing.T) {
 	}
 	if count["a"] != 20 || count["b"] != 1 {
 		t.Errorf("requests by invitation: %v, want a=20 b=1", count)
+	}
+}
+
+// The outbox of chat/2 repeats the delivery of a message by itself and keeps it for a week: while the join
+// message waits there, another copy is only another letter in a bounded queue.
+func TestAJoinMessageStillQueuedIsNotSentAgain(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	at := func(st chat.State) {
+		w.mu.Lock()
+		w.outbox = func([16]byte) (chat.State, bool) { return st, true }
+		w.mu.Unlock()
+	}
+	at(chat.StateWaiting)
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox} {
+		at(st)
+		w.clk.off.Store(int64(time.Duration(i+1) * 31 * time.Minute))
+		if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
+			t.Errorf("state %d: %d groups asked, %d messages, want the one that waits", st, n, w.joinsSent(bob))
+		}
+	}
+	// the same link taken again is the same message
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.joinsSent(bob); got != 1 {
+		t.Errorf("the same link again: %d messages, want 1", got)
+	}
+	// another invitation is another message
+	inv2, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	if _, err := bob.app.JoinGroup(ctx, inv2.Link); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.joinsSent(bob); got != 2 {
+		t.Errorf("another link: %d messages, want 2", got)
+	}
+	// once it has arrived (and was not answered), it is asked again
+	at(chat.StateDelivered)
+	w.clk.off.Store(int64(3 * time.Hour))
+	if n := bob.app.RetryPendingJoins(ctx); n != 1 || w.joinsSent(bob) != 3 {
+		t.Errorf("after the delivery: %d groups, %d messages, want 1 and 3", n, w.joinsSent(bob))
 	}
 }
