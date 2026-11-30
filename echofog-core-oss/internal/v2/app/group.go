@@ -59,7 +59,8 @@ const (
 	// handOverEvery is the least time between two hand-overs of a group's history to one key.
 	handOverEvery = 10 * time.Minute
 	maxHanded     = 4096
-	// requestTTL is how long a join request and a pending group wait for an answer.
+	// requestTTL is how long a join request waits for a decision, the longest a newcomer's message is
+	// repeated, and how long a wait that is over stays in the list.
 	requestTTL    = 7 * 24 * time.Hour
 	joinPrefix    = "fogjoin2:"
 	maxJoinMsg    = 2 << 10
@@ -373,8 +374,9 @@ func (a *App) Groups() ([]GroupInfo, error) {
 			continue
 		}
 		gi := a.info(cv, c, r)
-		if gi.Pending && a.cfg.Clock.Now().Sub(time.UnixMilli(r.Joined)) >= requestTTL {
-			// nobody answered in a week: the entry goes (a refusal is never told)
+		if gi.Pending && a.cfg.Clock.Now().Unix() >= r.dropAt() {
+			// nobody answered, and the end of the wait was there to see: the entry goes (a refusal is
+			// never told)
 			b.forget(id)
 			a.dropRequests(id)
 			_ = cv.Log().Drop(c)

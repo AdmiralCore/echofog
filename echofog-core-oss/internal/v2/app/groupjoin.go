@@ -43,6 +43,17 @@ func (r groupRec) waitOver(now time.Time) bool {
 	return end != 0 && end <= now.Unix()
 }
 
+// dropAt is the time (unix seconds) from which a group we are not in leaves the list by itself. A wait
+// stays for requestTTL past its deadline, so that its end is seen; any other such record goes requestTTL
+// after it was made. The person may remove either sooner (ForgetGroup).
+func (r groupRec) dropAt() int64 {
+	from := r.pendingUntil()
+	if from == 0 {
+		from = r.Joined / 1000
+	}
+	return from + int64(requestTTL/time.Second)
+}
+
 // joinDelay is the time to the next repeat for a random r in [0, 1]: joinRetry ±20 % (AD13).
 func joinDelay(r float64) time.Duration {
 	return joinRetry*4/5 + time.Duration(r*float64(joinRetry*2/5))
