@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -109,9 +110,11 @@ type MediaDispatcher struct {
 	// forgotten marks a stream ForgetStream dropped: its book must not come back when an in-flight
 	// unit (which read watching before the drop) writes its counters after. sink absorbs such writes.
 	forgotten map[string]bool
-	sink      StreamCounters
-	feeders   map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
-	resend    map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
+	// forgottenOrder is what forgotten holds, oldest first: it is kept to the newest maxForgotten.
+	forgottenOrder []string
+	sink           StreamCounters
+	feeders        map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
+	resend         map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
 
 	// temporal layers, see layers.go
 	filters    map[linkKey]*childFilter // (stream, child) -> the layers it gets
@@ -516,7 +519,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 	defer d.mu.Unlock()
 	if watching {
 		d.watchingStreams[streamID] = true
-		delete(d.forgotten, streamID) // a stream watched again is live again
+		d.unforgetLocked(streamID) // a stream watched again is live again
 	} else {
 		delete(d.watchingStreams, streamID)
 		d.rx.drop(streamID)
@@ -1524,18 +1527,43 @@ func (d *MediaDispatcher) housekeeping() {
 func (d *MediaDispatcher) OpenStream(streamID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.unforgetLocked(streamID)
+}
+
+// markForgottenLocked remembers that a stream ended. A unit in flight lives for moments, so only the
+// newest maxForgotten IDs are kept: other members name the IDs, and the list must not grow with what
+// they send. An ID longer than a unit on the wire can name has none in flight. d.mu must be held.
+func (d *MediaDispatcher) markForgottenLocked(streamID string) {
+	if len(streamID) > MaxStreamIDLen || d.forgotten[streamID] {
+		return
+	}
+	if len(d.forgottenOrder) >= maxForgotten {
+		delete(d.forgotten, d.forgottenOrder[0])
+		d.forgottenOrder = slices.Delete(d.forgottenOrder, 0, 1)
+	}
+	d.forgotten[streamID] = true
+	d.forgottenOrder = append(d.forgottenOrder, streamID)
+}
+
+// unforgetLocked takes a stream ID back into use; d.mu must be held.
+func (d *MediaDispatcher) unforgetLocked(streamID string) {
+	if !d.forgotten[streamID] {
+		return
+	}
 	delete(d.forgotten, streamID)
+	i := slices.Index(d.forgottenOrder, streamID)
+	d.forgottenOrder = slices.Delete(d.forgottenOrder, i, i+1)
 }
 
 // ForgetStream drops what this node kept of a stream that is over: its counters, sequence numbers
 // and per-stream rate and layer state. A desktop starts a new stream for every share, so books kept
 // after the stream ends would grow for as long as the call runs. Aggregate counters (what the
-// transport and the outbox did) stay: they are not per stream. What is still arriving for the ID
-// after this call (a late unit on the wire) is dropped as a stream the room does not know.
+// transport and the outbox did) stay: they are not per stream. The ID is remembered as ended until
+// OpenStream or a new watch takes it back, so what is still in flight for it writes nothing here.
 func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.forgotten[streamID] = true
+	d.markForgottenLocked(streamID)
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
 	delete(d.streamAudioSeq, streamID)
