@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -87,4 +88,48 @@ func TestMediaDispatcher_LateLocalUnitDoesNotResurrectBook(t *testing.T) {
 	require.NoError(t, d.BroadcastLocalStreamAudio("s1", []byte("opus of the new share")))
 	assert.Equal(t, uint64(1), d.StreamStats()["s1"].UnitsSent, "the stream opened again keeps no book")
 	assert.Equal(t, uint64(1), d.StreamStats()["s1"].SoundSent, "the stream opened again keeps no book of its sound")
+}
+
+// A unit that read "watching" before the stream was unwatched or forgotten is still being handled
+// when the stream's meter is dropped: counting it must not bring the meter back, or the node would
+// report on a stream it does not watch for the rest of the call.
+func TestMediaDispatcher_InFlightUnitDoesNotResurrectMeter(t *testing.T) {
+	for name, stop := range map[string]func(*MediaDispatcher){
+		"unwatched": func(d *MediaDispatcher) { d.SetStreamWatching("s1", false) },
+		"forgotten": func(d *MediaDispatcher) { d.ForgetStream("s1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bcast, self := pid(1), pid(2)
+			key := newKey(t)
+			engine := tree.NewStreamTreeEngine()
+			engine.ApplyManifest(&tree.StreamManifest{
+				StreamID: "s1", Broadcaster: bcast, Epoch: 2, Subscribers: []types.PeerID{self},
+				ParentMap:        map[types.PeerID]types.PeerID{self: bcast},
+				DistributionTree: map[types.PeerID][]types.PeerID{bcast: {self}},
+			})
+			d := NewMediaDispatcher(self, &mockSender{}, &mockConsumer{}, engine)
+			defer d.Close()
+			require.NoError(t, d.SetRoomKey(key))
+			send := func(seq uint32) {
+				frags, err := SealUnit(&MediaPacket{Kind: FrameVideo, Seq: seq, Broadcaster: bcast, StreamID: "s1", Payload: bytes.Repeat([]byte{byte(seq)}, 200)}, key)
+				require.NoError(t, err)
+				for _, f := range frags {
+					require.NoError(t, d.ProcessIncomingVideo(f, bcast))
+				}
+			}
+
+			d.SetStreamWatching("s1", true)
+			send(1)
+			require.Contains(t, d.StreamFeedback(time.Second), "s1", "a watched stream has a meter")
+
+			stopped := false
+			d.beforeRx = func(string) { // runs after the unit read "watching", before it is metered
+				stop(d)
+				stopped = true
+			}
+			send(2)
+			require.True(t, stopped, "the unit never reached the meter, so the test proves nothing")
+			assert.NotContains(t, d.StreamFeedback(time.Second), "s1", "an in-flight unit resurrected the meter")
+		})
+	}
 }

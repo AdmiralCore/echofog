@@ -130,6 +130,9 @@ type MediaDispatcher struct {
 	// fragments to fit it: a v2 path carries at most 1232 bytes, a noise3 one less, not the 1242 of
 	// the v1 QUIC budget.
 	floorSrc transport.DatagramFloor
+	// beforeRx, when set, runs just before a watched video unit is metered: the window an in-flight
+	// unit races an unwatch or ForgetStream with. Tests set it to pin that window; nil in production.
+	beforeRx func(streamID string)
 
 	// OnVideoNack fires shortly after a watched stream has a gap; the call layer sends the NACK
 	// to the stream's parent, which resends from its ring.
@@ -685,6 +688,9 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	if watching {
 		if p.Kind == FrameVideo {
 			space, pos := lay.space(p.Seq, plain)
+			if d.beforeRx != nil {
+				d.beforeRx(p.StreamID)
+			}
 			for _, raw := range raws {
 				d.rx.add(p, len(raw), now, space, pos)
 			}
