@@ -572,6 +572,7 @@ func (r *Runtime) MintInvitation(ctx context.Context, opt access.MintOptions) (*
 	if err != nil {
 		return nil, err
 	}
+	r.relayc.kickRegister()
 	if err := r.RefreshAccess(ctx); err != nil {
 		return minted, err
 	}

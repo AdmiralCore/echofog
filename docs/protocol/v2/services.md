@@ -159,7 +159,11 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
   itself; the old session is kept 7 days for late messages.
 - Every v2 bundle has a KEM prekey and every init MUST use it; a classic X3DH init is refused (no
   downgrade window; audit P1). The label `FOG_X3DH_V2` is therefore retired in v2.
-- DELIVER: 20/s per session. BUNDLE_GET: 2 per minute per session, direct sessions only.
+- DELIVER: 20/s per session. BUNDLE_GET: 2 per minute per session; on direct sessions, and on a
+  relayed session that was admitted by a pass or opened with one. On such a relayed session it is
+  also limited to 2 per minute and 20 per day per pass, and the limit per network unit does not
+  apply (every circuit comes from the relay); other relayed sessions are refused
+  ([drafts/reach-card.md](drafts/reach-card.md) §2.1).
 - Delivery when the recipient is offline: mailbox/2 (§5).
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.

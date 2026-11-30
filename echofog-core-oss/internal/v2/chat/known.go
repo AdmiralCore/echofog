@@ -483,6 +483,16 @@ func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects
 	return pk
 }
 
+// SessionUp tells the directory that a session with the device came up: the pause between two
+// BUNDLE_GETs to it ends, so a request that found no way to the device is repeated at once.
+func (d *KnownDir) SessionUp(device [32]byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, a := range d.accs {
+		delete(a.asked, device)
+	}
+}
+
 // keep stores prekeys by the rules of §4. A bundle (fromDHT false) never changes the identity key and never goes back; the
 // DHT may re-key with a higher seq. It reports whether the object is the one kept.
 func (d *KnownDir) keep(account [32]byte, pk *objects.Prekeys, raw []byte, fromDHT bool) bool {

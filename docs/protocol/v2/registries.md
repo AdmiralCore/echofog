@@ -33,6 +33,7 @@ is given by the service of the stream they appear on (§4).
 | 0x0b | UNSUPPORTED | A | `varint service ‖ varint min ‖ varint max` | 24 | wire.md §6.3 |
 | 0x0c | OBSERVED_ADDR | S | `u8 family ‖ addr (4/16) ‖ u16 port` | 19 | wire.md §7.2 |
 | 0x0d | CARD_UPDATE | S | a signed node card | 4096 | objects.md §3.6 |
+| 0x0e | PASS_GRANT | S | `{ bytes secret = 1; uint64 not_after = 2; }`; IGNORABLE; feature `reach` | 64 | drafts/reach-card.md §4, §6 |
 | 0x10 | PATH_BIND | H (instead of HS_HELLO) | `sid(16) ‖ varint path_id ‖ mac(32)` | 56 | wire.md §8.2 |
 | 0x11 | PATH_BIND_OK | H | `varint path_id` | 8 | wire.md §8.2 |
 | 0x12 | PATH_ABANDON | S | `varint path_id ‖ varint code` | 16 | wire.md §8.3 |
@@ -132,6 +133,7 @@ negotiated set is the intersection ([handshake.md](handshake.md) §7).
 | 0x0011 | `sealed-header` | reserved: encrypted ratchet headers in chat/2 (later) |
 | 0x0012 | `mls` | reserved: MLS groups (later) |
 | 0x0013 | `cluster` | reserved: the peer is a member of an operator cluster and speaks `cluster/2` extensions (cluster.md) |
+| 0x0014 | `reach` | either side may hand the other a pass to reach it with PASS_GRANT (drafts/reach-card.md §4) |
 | 0x0a0a, 0x1a1a, 0x2a2a, …, 0xeaea | GREASE | never meaningful; see below |
 | 0xf000–0xfeff | — | experimental (0xfafa is not GREASE) |
 

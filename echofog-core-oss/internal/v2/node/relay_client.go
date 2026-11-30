@@ -46,6 +46,12 @@ type relayClient struct {
 	pendingAddr map[*mux.Session]netip.AddrPort // PEER_ADDR of an answered circuit until its engine exists
 	early       map[*mux.Session][]frame.Frame  // F1: PUNCH frames that beat the session into the table
 	lastRelay   map[[32]byte][32]byte           // peer device → relay device that carried the last session
+
+	kick    chan struct{}                      // register now: a pass is new or gone
+	changed chan struct{}                      // closed and replaced when held changes
+	held    map[*mux.Session]map[[32]byte]bool // today's rendezvous IDs each relay session took
+	shaking map[[32]byte]int                   // handshakes in flight by rendezvous ID
+	live    map[[32]byte]int                   // answered circuits still open by invitation ID
 }
 
 // punchState is what the node keeps for the punching of one relayed session.
@@ -63,7 +69,93 @@ func newRelayClient(r *Runtime) *relayClient {
 		engines:     map[*mux.Session]*punchState{},
 		pendingAddr: map[*mux.Session]netip.AddrPort{},
 		early:       map[*mux.Session][]frame.Frame{},
-		lastRelay:   map[[32]byte][32]byte{}}
+		lastRelay:   map[[32]byte][32]byte{},
+		kick:        make(chan struct{}, 1),
+		changed:     make(chan struct{}),
+		held:        map[*mux.Session]map[[32]byte]bool{},
+		shaking:     map[[32]byte]int{},
+		live:        map[[32]byte]int{}}
+}
+
+// kickRegister asks the register loop to run now.
+func (c *relayClient) kickRegister() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// holds says whether some connected relay took the rendezvous ID.
+func (c *relayClient) holds(id [32]byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for sess, ids := range c.held {
+		select {
+		case <-sess.Done():
+			continue
+		default:
+		}
+		if ids[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// registeredChanged is closed at the next change of what the relays hold.
+func (c *relayClient) registeredChanged() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.changed
+}
+
+// setHeld records what a relay session took; nil forgets the session.
+func (c *relayClient) setHeld(sess *mux.Session, ids [][32]byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ids == nil {
+		delete(c.held, sess)
+		return
+	}
+	m := make(map[[32]byte]bool, len(ids))
+	for _, id := range ids {
+		m[id] = true
+	}
+	c.held[sess] = m
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+// takeCircuit counts a circuit this node is about to answer on one of its rendezvous IDs. It
+// refuses when two handshakes on the ID are already in flight, or when an invitation ID already
+// holds maxCircuitsPerInvite circuits. shaken ends the handshake part, closed the circuit.
+func (c *relayClient) takeCircuit(id [32]byte, invitation bool) (ok bool, shaken, closed func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.shaking[id] >= maxShakingPerID || (invitation && c.live[id] >= maxCircuitsPerInvite) {
+		return false, nil, nil
+	}
+	c.shaking[id]++
+	if invitation {
+		c.live[id]++
+	}
+	var once, onceClosed sync.Once
+	drop := func(m map[[32]byte]int) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if m[id]--; m[id] <= 0 {
+			delete(m, id)
+		}
+	}
+	shaken = func() { once.Do(func() { drop(c.shaking) }) }
+	closed = func() {
+		onceClosed.Do(func() {
+			if invitation {
+				drop(c.live)
+			}
+		})
+	}
+	return true, shaken, closed
 }
 
 // punchEnabled: punching needs a datagram side and a profile that may send extra datagrams.
@@ -80,10 +172,19 @@ func hopOf(est *session.Established) relay.Hop {
 	}
 }
 
+// errUnboundRelay: a relay of an older build; it would ignore CONNECT.expect.
+var errUnboundRelay = errors.New("node: the relay does not bind a rendezvous to its node")
+
+// bindsRendezvous says whether the relay at the other end of the session offered bound-rendezvous.
+func bindsRendezvous(sess *mux.Session) bool {
+	return sess != nil && sess.HasFeature(frame.FeatureBoundRendezvous)
+}
+
 // hops returns the relays to try to reach target, best first (relay.Choose): relays that carried the
 // last session to the same peer first, then the other connected relays, then relay cards from PEX
-// that have no session yet (N2; their Open dials first).
-func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Card) bool) []relay.Hop {
+// that have no session yet (N2; their Open dials first). With bound, only relays that offer
+// bound-rendezvous.
+func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Card) bool, bound bool) []relay.Hop {
 	r := c.r
 	byNode := map[[32]byte]*session.Established{}
 	var cands []relay.Candidate
@@ -92,6 +193,9 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 			continue
 		}
 		if est.Peer.NodeID == target || est.Peer.DeviceID == targetDevice {
+			continue
+		}
+		if bound && !bindsRendezvous(est.Session) {
 			continue
 		}
 		if keep != nil {
@@ -138,6 +242,9 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 					if err != nil {
 						return nil, err
 					}
+					if bound && !bindsRendezvous(sess) {
+						return nil, errUnboundRelay
+					}
 					return sess.OpenStream(ctx, service.Relay, 2)
 				}})
 			added++
@@ -153,7 +260,11 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c := r.relayc
 	own, dest, dec := r.cardRoute(card)
 	keep := r.entryFilter(dec, own)
-	hops := c.hops(card.NodeID, card.DeviceID, keep)
+	// A secret that came with a link is held by everybody the link reached: any of them could
+	// register its ID. It is dialed with CONNECT.expect, and only through a relay that honours it
+	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
+	shared := len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
 	if len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()
@@ -161,11 +272,15 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		return nil, relay.ErrNoRelay
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	co := relay.ConnectOptions{WantAddr: punching}
+	co := relay.ConnectOptions{WantAddr: punching && r.mayAskAddress(card, local.AccessSecret)}
 	target := card.NodeID
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).
 		target, co.TargetKind = punch.RendezvousID(local.AccessSecret, punch.Day(r.clock.Now())), relay.TargetRendezvous
+		if shared {
+			expect := relay.ExpectTag(target, card.NodeID)
+			co.Expect = expect[:]
+		}
 	}
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
@@ -222,11 +337,50 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		st.Reset(frame.CodeOverloaded)
 		return
 	}
+	var (
+		pass           access.Info
+		byPass         = r.answersByPassOnly()
+		shaken, closed func()
+	)
 	in, err := relay.AnswerFrame(st, first, [32]byte(p.Node), nil, nil,
-		func(in relay.Incoming) bool { return in.Mode != relay.ModeDatagram },
-		func(relay.Incoming) bool { return r.punchEnabled() && r.udpAllowedTo(netip.Addr{}) })
+		func(in relay.Incoming) bool {
+			if in.Mode == relay.ModeDatagram {
+				return false
+			}
+			if !byPass {
+				return true
+			}
+			// Only a rendezvous ID of a pass that is active now is answered.
+			found, ok := r.answerable(in.Target)
+			if !ok {
+				return false
+			}
+			pass = found
+			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), found.Kind == access.Invitation)
+			return ok
+		},
+		func(relay.Incoming) bool {
+			// No address exchange on an invitation ID, nor with a redeemer the user has not accepted.
+			if byPass && r.ReachOnly() && (pass.Kind != access.Personal || pass.Pending || !r.contactAccepted(pass.Contact)) {
+				return false
+			}
+			return r.punchEnabled() && r.udpAllowedTo(netip.Addr{})
+		})
+	if shaken != nil {
+		defer shaken()
+	}
 	if err != nil || in.Stream == nil {
+		if closed != nil {
+			closed()
+		}
 		return
+	}
+	if closed != nil {
+		done := in.Stream.Done()
+		go func() {
+			<-done
+			closed()
+		}()
 	}
 	r.serveCarrierAs(ctx, in.Stream, mux.PathRelay, in.PeerAddr)
 }
@@ -336,6 +490,10 @@ func (c *relayClient) rules(ps *punchState) punch.Rules {
 func (c *relayClient) allowed(ps *punchState) bool {
 	r := c.r
 	if !r.punchEnabled() || ps.est.Session.GoingAway() || !ps.est.HasFeature(frame.FeaturePathMigration) {
+		return false
+	}
+	// A node without a listener offers its addresses to accepted contacts only.
+	if r.ReachOnly() && !r.contactAccepted(ps.est.Peer.NodeID) {
 		return false
 	}
 	rl := c.rules(ps)
@@ -477,6 +635,8 @@ func (c *relayClient) registerLoop(ctx context.Context) {
 			t.Stop()
 			return
 		case <-ch:
+		case <-c.kick:
+			t.Stop()
 		}
 	}
 }
@@ -484,22 +644,53 @@ func (c *relayClient) registerLoop(ctx context.Context) {
 // registerOnce registers the current IDs at every relay that does not hold them yet.
 func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]string) (all, failed bool) {
 	r := c.r
-	list, err := r.accessMgr.List(ctx)
-	if err != nil {
-		return false, false
-	}
-	var secrets [][]byte
-	for _, in := range list {
-		if in.Kind == access.Personal && in.State == access.Active && len(in.Secret) > 0 {
-			secrets = append(secrets, in.Secret)
+	// secrets is what a relay that binds a rendezvous takes; unbound is what any relay takes: the
+	// secrets one other party holds. A shared one (an invitation, the standing link) is registered
+	// only where nobody else who holds it can take the calls (W3: fail closed).
+	var secrets, unbound [][]byte
+	now := r.clock.Now()
+	reachOnly := r.ReachOnly()
+	if reachOnly {
+		// Every pass the node can be reached by, the invitations included, the most important first
+		// (drafts/reach-card.md §5).
+		if err := r.accessMgr.Promote(); err != nil {
+			r.log.Debug("node: pending passes", "err", err)
 		}
+		for _, in := range r.accessMgr.Reachable() {
+			secrets = append(secrets, in.Secret)
+			if in.Kind == access.Personal {
+				unbound = append(unbound, in.Secret)
+			}
+		}
+		if over := len(secrets) - relay.MaxRegisterIDs/2; over > 0 {
+			r.log.Warn("node: the entry node holds no more IDs; some contacts cannot reach this node", "left out", over)
+		}
+	} else {
+		list, err := r.accessMgr.List(ctx)
+		if err != nil {
+			return false, false
+		}
+		for _, in := range list {
+			if in.Kind == access.Personal && in.State == access.Active && len(in.Secret) > 0 {
+				secrets = append(secrets, in.Secret)
+			}
+		}
+		unbound = secrets
 	}
-	set := punch.IDs(secrets, r.clock.Now(), relay.MaxRegisterIDs)
-	h := sha256.New()
-	for _, id := range append(append([][32]byte(nil), set.Today...), set.Tomorrow...) {
-		h.Write(id[:])
+	build := func(secrets [][]byte) (punch.IDSet, string) {
+		set := punch.IDs(secrets, now, relay.MaxRegisterIDs)
+		if reachOnly && now.UTC().Hour() < 22 {
+			// Each ID holds a slot until its day ends: tomorrow's are registered in the last two hours.
+			set.Tomorrow = nil
+		}
+		h := sha256.New()
+		for _, id := range append(append([][32]byte(nil), set.Today...), set.Tomorrow...) {
+			h.Write(id[:])
+		}
+		return set, fmt.Sprintf("%d/%d/%x", set.Day, len(set.Tomorrow), h.Sum(nil))
 	}
-	print := fmt.Sprintf("%d/%x", set.Day, h.Sum(nil))
+	boundSet, boundPrint := build(secrets)
+	anySet, anyPrint := build(unbound)
 	live := map[*mux.Session]bool{}
 	all = true
 	seen := 0
@@ -510,14 +701,24 @@ func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]st
 		}
 		live[est.Session] = true
 		seen++
+		set, print := anySet, anyPrint
+		if bindsRendezvous(est.Session) {
+			set, print = boundSet, boundPrint
+		}
 		if len(set.Today) == 0 || done[est.Session] == print {
 			continue
 		}
 		open := hopOf(est).Open
 		rctx, cancel := context.WithTimeout(ctx, 2*relay.RegisterTimeout)
 		_, err1 := relay.RegisterIDs(rctx, open, set.Today, set.Day)
-		_, err2 := relay.RegisterIDs(rctx, open, set.Tomorrow, set.Day+1)
+		var err2 error
+		if len(set.Tomorrow) > 0 {
+			_, err2 = relay.RegisterIDs(rctx, open, set.Tomorrow, set.Day+1)
+		}
 		cancel()
+		if err1 == nil {
+			c.setHeld(est.Session, set.Today) // REGISTERED answers success only for the whole request
+		}
 		if err1 == nil && err2 == nil {
 			done[est.Session] = print
 		} else {
@@ -527,6 +728,7 @@ func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]st
 	for s := range done {
 		if !live[s] {
 			delete(done, s)
+			c.setHeld(s, nil)
 		}
 	}
 	return all && seen > 0, failed

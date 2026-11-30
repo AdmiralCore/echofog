@@ -35,6 +35,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/pex"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/release"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"github.com/echofog/echofog-core/internal/v2/service"
@@ -223,6 +224,9 @@ type Config struct {
 	// NATOverride replaces the NAT that peers' reports imply (lab and tests: a lab with every public
 	// node in one /16 never reaches the three networks the classification needs).
 	NATOverride func() punch.NATInfo
+	// noBoundRendezvous makes the node a relay of an older build, which does not offer
+	// bound-rendezvous (tests only).
+	noBoundRendezvous bool
 }
 
 // Runtime is one running v2 node (02-architecture AD5).
@@ -239,6 +243,9 @@ type Runtime struct {
 	services     *service.Registry
 	localInfo    carrier.LocalInfo
 	relayc       *relayClient
+	reach        reachState
+	relaySrv     *relay.Server // the relay/2 server side, set when the modules are registered
+	relayForget  sync.Mutex    // orders forgetRelayNode against the streams of relay/2
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
 	rules     atomic.Pointer[routepolicy.Rules] // swapped whole by offerRouteRules (SURV-8)
@@ -346,6 +353,7 @@ type Runtime struct {
 	knownOnce         sync.Once
 	known             *chat.KnownDir
 	protectFn         atomic.Pointer[func(account [32]byte) bool]
+	knownUp           atomic.Pointer[chat.KnownDir] // the directory of chatDirectory, once built
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
@@ -549,7 +557,11 @@ func New(cfg Config) (*Runtime, error) {
 		Clock:    r.carrierClock,
 		Observer: r.observer,
 		OnPunch:  r.relayc.onPunch,
+		OnGrant:  r.onPassGrant,
 	})
+	if err := r.openReachStore(); err != nil {
+		return nil, err
+	}
 
 	r.vis = cfg.Cards.Visibility()
 	r.identity = Identity{
@@ -1232,6 +1244,14 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	}
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))
+	}
+	if r.cfg.Chat || r.accessMgr != nil {
+		features = withFeature(features, uint32(frame.FeatureReach))
+	}
+	// Both directions list it: negotiated on a session with a relay, it tells the dialer that the
+	// relay honours CONNECT.expect. Every relay/2 server of this build does.
+	if !r.cfg.noBoundRendezvous {
+		features = withFeature(features, uint32(frame.FeatureBoundRendezvous))
 	}
 	return session.LocalIdentity{
 		Device:   r.cfg.Device,

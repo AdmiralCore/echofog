@@ -127,6 +127,16 @@ type Config struct {
 	PersonalTTL time.Duration
 	// ContactKeyOverlap is how long the previous contacts key stays accepted; zero means 30 days.
 	ContactKeyOverlap time.Duration
+	// NoListener marks a node without a listener of its own: Listeners must be empty, there is no
+	// contacts masking key, and cards carry no address (drafts/reach-card.md §2).
+	NoListener bool
+	// Accepted reports whether the user keeps the account as a contact. With NoListener, a pass of
+	// a redeemer that is not accepted is pending (§4). Nil means everybody is accepted. It is never
+	// called with the manager's lock held.
+	Accepted func(node [32]byte) bool
+	// Barred reports an account the user blocked: it gets no pass, by an invitation or otherwise.
+	// Nil bars nobody. It is never called with the manager's lock held.
+	Barred func(node [32]byte) bool
 }
 
 // Kind is the kind of a pass.
@@ -211,6 +221,10 @@ type Info struct {
 	Card []byte
 	// Link is the invitation link (empty for a personal pass).
 	Link string
+	// Standing marks the standing contact invitation; Pending a personal pass of a redeemer the
+	// user has not accepted (drafts/reach-card.md §3, §4).
+	Standing bool
+	Pending  bool
 }
 
 // MintOptions are the per-invitation settings.
@@ -325,6 +339,10 @@ type Manager struct {
 	personalTTL time.Duration
 	overlap     time.Duration
 
+	noListener bool
+	accepted   func(node [32]byte) bool
+	barred     func(node [32]byte) bool
+
 	contactsKeyID   [8]byte
 	contactsVersion uint64
 	invitations     map[PassID]*invitationRecord
@@ -339,8 +357,8 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.KV == nil || cfg.Cards == nil {
 		return nil, fmt.Errorf("%w: KV and cards are required", ErrConfig)
 	}
-	if len(cfg.Listeners) == 0 {
-		return nil, fmt.Errorf("%w: no invitation listener", ErrConfig)
+	if cfg.NoListener != (len(cfg.Listeners) == 0) {
+		return nil, fmt.Errorf("%w: no invitation listener, or a listener on a node without one", ErrConfig)
 	}
 	for i, l := range cfg.Listeners {
 		if err := validateListener(l); err != nil {
@@ -348,6 +366,9 @@ func New(cfg Config) (*Manager, error) {
 		}
 	}
 	m := &Manager{
+		noListener:  cfg.NoListener,
+		accepted:    cfg.Accepted,
+		barred:      cfg.Barred,
 		kv:          cfg.KV,
 		cards:       cfg.Cards,
 		clk:         cfg.Clock,
@@ -400,9 +421,11 @@ func New(cfg Config) (*Manager, error) {
 		m.Close()
 		return nil, err
 	}
-	if err := m.initContactsKey(cfg.ContactsKey); err != nil {
-		m.Close()
-		return nil, err
+	if !m.noListener {
+		if err := m.initContactsKey(cfg.ContactsKey); err != nil {
+			m.Close()
+			return nil, err
+		}
 	}
 	if err := m.dropKeysOutsideConfigLocked(); err != nil {
 		m.Close()
@@ -573,6 +596,18 @@ func (m *Manager) Mint(ctx context.Context, opt MintOptions) (*Minted, error) {
 	if m.closed {
 		return nil, ErrClosed
 	}
+	if m.noListener {
+		rec, err := m.mintAddresslessLocked(ctx, linkTTL, accessTTL, maxEntries, false)
+		if err != nil {
+			return nil, err
+		}
+		link, err := objects.EncodeLink(rec.Card, rec.Secret)
+		if err != nil {
+			return nil, fmt.Errorf("%w: link: %v", ErrState, err)
+		}
+		return &Minted{PassID: rec.PassID, Secret: append([]byte(nil), rec.Secret...), Card: append([]byte(nil), rec.Card...),
+			Link: link, LinkExpires: time.Unix(rec.LinkExpires, 0), MaxEntries: maxEntries, Listener: -1}, nil
+	}
 	if len(m.invitations) >= MaxPasses {
 		return nil, ErrLimit
 	}
@@ -689,6 +724,11 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	if req.Node == ([32]byte{}) {
 		return nil, fmt.Errorf("%w: no contact node id", ErrConfig)
 	}
+	// both before the lock: the application may hold its own
+	if m.Barred(req.Node) {
+		return nil, ErrRevoked
+	}
+	accepted := m.isAccepted(req.Node)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -737,9 +777,15 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 		pers.Device = req.Device
 		pers.LastSeen = unix(now)
 		pers.CardVersion = m.contactsVersion
-		pers.Expires = laterUnix(existing.Expires, termEnd)
+		if pers.Pending && accepted {
+			pers.Pending = false
+		}
+		if !pers.Pending {
+			pers.Expires = laterUnix(existing.Expires, termEnd)
+		}
 	} else {
-		if len(m.personal) >= MaxPasses {
+		pending := m.noListener && !accepted
+		if len(m.personal) >= MaxPasses || (pending && !m.pendingRoomLocked(now)) {
 			return nil, ErrLimit
 		}
 		secret, pid, err := m.newPassIDLocked()
@@ -750,11 +796,19 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 			PassID: pid, Secret: secret, Created: unix(now), Expires: termEnd,
 			LastSeen: unix(now), CardVersion: m.contactsVersion, Node: req.Node, Device: req.Device,
 		}
+		if pending {
+			pers.Pending = true
+			pers.Expires = minInt64(termEnd, unix(now)+int64(PendingTTL/time.Second))
+		}
 	}
 
 	next := *inv
-	next.Entries++
-	if next.Entries == 1 {
+	// Coming in by the standing link again spends nothing: otherwise one identity would use up the
+	// link that was posted for everybody (drafts/reach-card.md §8, T12).
+	if !(inv.Standing && existing != nil && unix(now) < existing.Expires) {
+		next.Entries++
+	}
+	if next.Entries == 1 && inv.Entries == 0 {
 		next.AccessExpires = termEnd
 	}
 	if next.Entries >= next.MaxEntries {
@@ -794,6 +848,12 @@ func (m *Manager) peerCardLocked(ctx context.Context, now time.Time) (*cards.Iss
 	if c.Scope != objects.ScopePeer {
 		return nil, fmt.Errorf("%w: scope %v", ErrPeerCard, c.Scope)
 	}
+	if m.noListener {
+		if len(c.Body.GetAddrs()) != 0 || len(c.Body.GetMaskKeys()) != 0 {
+			return nil, fmt.Errorf("%w: a node without a listener names an address or a key", ErrPeerCard)
+		}
+		return ic, nil
+	}
 	used := false
 	for _, a := range c.Body.GetAddrs() {
 		i := int(a.GetMask())
@@ -818,6 +878,10 @@ func (m *Manager) peerCardLocked(ctx context.Context, now time.Time) (*cards.Iss
 // Renew extends a personal pass from now and records that the contact has the current contacts
 // card; the runtime calls it after every completed session (handshake.md §5).
 func (m *Manager) Renew(ctx context.Context, id PassID) (Info, error) {
+	accepted := false
+	if p, ok := m.Pass(id); ok && p.Pending {
+		accepted = m.isAccepted(p.Contact) // before the lock
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -838,7 +902,13 @@ func (m *Manager) Renew(ctx context.Context, id PassID) (Info, error) {
 		return Info{}, ErrExpired
 	}
 	next := *r
-	next.Expires = laterUnix(r.Expires, m.capped(now, m.personalTTL))
+	if next.Pending && accepted {
+		next.Pending = false
+	}
+	if !next.Pending {
+		// a pending pass keeps its end: only the acceptance of the user extends it
+		next.Expires = laterUnix(r.Expires, m.capped(now, m.personalTTL))
+	}
 	next.LastSeen = unix(now)
 	next.CardVersion = m.contactsVersion
 	if err := m.savePersonal(&next); err != nil {
@@ -873,6 +943,9 @@ func (m *Manager) Extend(ctx context.Context, id PassID, d time.Duration) (Info,
 			return Info{}, ErrRevoked
 		case inv.Entries >= inv.MaxEntries || len(inv.Secret) != secretLen:
 			return Info{}, ErrUsedUp
+		}
+		if m.noListener {
+			return Info{}, fmt.Errorf("%w: an invitation of a node without a listener is not extended; a new one is made", ErrConfig)
 		}
 		key := m.keys[inv.KeyID]
 		if key == nil {
@@ -913,6 +986,7 @@ func (m *Manager) Extend(ctx context.Context, id PassID, d time.Duration) (Info,
 			return Info{}, ErrRevoked
 		}
 		next := *r
+		next.Pending = false // the owner extends it: the contact is kept
 		base := r.Expires
 		if unix(now) > base {
 			base = unix(now)
@@ -982,6 +1056,9 @@ func (m *Manager) RevokeContact(ctx context.Context, node [32]byte) (*RevokeResu
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
+	if m.noListener {
+		return &RevokeResult{Pass: m.infoPersonalLocked(records[0], now)}, nil
+	}
 	next, old, err := m.rotateContactsLocked(now)
 	if err != nil {
 		return nil, err
@@ -1001,6 +1078,9 @@ func (m *Manager) revokePersonalLocked(r *personalRecord, now time.Time) (*Revok
 	if err := m.savePersonal(&next); err != nil {
 		return nil, fmt.Errorf("%w: save personal pass: %v", ErrState, err)
 	}
+	if m.noListener {
+		return &RevokeResult{Pass: m.infoPersonalLocked(r, now)}, nil
+	}
 	nextKey, old, err := m.rotateContactsLocked(now)
 	if err != nil {
 		return nil, err
@@ -1012,6 +1092,12 @@ func (m *Manager) revokeInvitationLocked(ctx context.Context, r *invitationRecor
 	info := m.infoInvitationLocked(r, now)
 	if r.Revoked && len(r.Secret) == 0 {
 		return &RevokeResult{Pass: info}, nil
+	}
+	if m.noListener {
+		if err := m.markRevokedLocked([]*invitationRecord{r}); err != nil {
+			return nil, err
+		}
+		return &RevokeResult{Pass: m.infoInvitationLocked(r, now)}, nil
 	}
 	var others []*invitationRecord
 	for _, o := range m.holdersLocked(r.KeyID) {
@@ -1154,6 +1240,9 @@ func (m *Manager) RotateKeys(ctx context.Context) (*Rotation, error) {
 	if m.closed {
 		return nil, ErrClosed
 	}
+	if m.noListener {
+		return &Rotation{}, nil // no masking keys
+	}
 	now := m.clk.Now()
 
 	// Snapshot the invitation-key groups before touching the key map. Expired invitations are
@@ -1234,8 +1323,8 @@ func (m *Manager) MaskKeys() []KeyInfo {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.closed {
-		return nil
+	if m.closed || m.noListener {
+		return nil // keys left by an earlier configuration with a listener are not used
 	}
 	now := m.clk.Now()
 	out := make([]KeyInfo, 0, len(m.keys))
@@ -1358,7 +1447,7 @@ func (m *Manager) infoInvitationLocked(r *invitationRecord, now time.Time) Info 
 		ID: r.PassID, Kind: Invitation, Secret: append([]byte(nil), r.Secret...),
 		Created: time.Unix(r.Created, 0), LinkExpires: time.Unix(r.LinkExpires, 0),
 		MaxEntries: r.MaxEntries, Entries: r.Entries, Contact: r.Node, Device: r.Device,
-		Card: append([]byte(nil), r.Card...),
+		Card: append([]byte(nil), r.Card...), Standing: r.Standing,
 	}
 	if r.AccessExpires != 0 {
 		in.AccessExpires = time.Unix(r.AccessExpires, 0)
@@ -1386,7 +1475,7 @@ func (m *Manager) infoPersonalLocked(r *personalRecord, now time.Time) Info {
 	in := Info{
 		ID: r.PassID, Kind: Personal, Secret: append([]byte(nil), r.Secret...),
 		Created: time.Unix(r.Created, 0), AccessExpires: time.Unix(r.Expires, 0),
-		Contact: r.Node, Device: r.Device,
+		Contact: r.Node, Device: r.Device, Pending: r.Pending,
 	}
 	if r.Revoked {
 		in.State = Revoked
