@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
@@ -27,7 +28,8 @@ const (
 
 // DialFailureClass maps a dial error to one of the classes the journal names. The checks are
 // ordered: a policy refusal that wraps a timeout is a policy refusal, and a proxy error that
-// wraps a network error is a proxy error.
+// wraps a network error is a proxy error. A carrier that failed by running out of time is a
+// timeout: "no-carrier" is left for the failures that say nothing more precise.
 func DialFailureClass(err error) string {
 	if err == nil {
 		return ""
@@ -41,6 +43,21 @@ func DialFailureClass(err error) string {
 		return FailProxy
 	case errors.Is(err, ErrBootstrapTarget), errors.Is(err, ErrNoPeerCard), errors.Is(err, ErrPeerCard), errors.Is(err, ErrConfig):
 		return FailBadEntry
+	}
+	var (
+		backoff  *session.PathBackoffError
+		limit    *session.PathLimitError
+		rejected *session.ErrRejected
+	)
+	switch {
+	case errors.As(err, &backoff):
+		return FailBackoff
+	case errors.As(err, &limit):
+		return FailPathLimit
+	case errors.As(err, &rejected):
+		return FailRejected
+	case errors.Is(err, carrier.ErrNeedRelay):
+		return FailNeedRelay
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return FailTimeout
 	case errors.Is(err, session.ErrSilent), errors.Is(err, ErrNoRoute), errors.Is(err, ErrNoSession):
@@ -49,6 +66,9 @@ func DialFailureClass(err error) string {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return FailTimeout
+	}
+	if errors.Is(err, errCarrierDial) {
+		return FailNoCarrier
 	}
 	return FailOther
 }
