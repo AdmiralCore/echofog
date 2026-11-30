@@ -47,14 +47,14 @@ func TestV2RunningNodeAnswersTheConditionalCalls(t *testing.T) {
 // request: no answer until it is accepted.
 func TestV2MessageRequestFromAStranger(t *testing.T) {
 	a, b := newV2Pair(t)
-	st, err := b.api.GetAccessStatus()
+	// a has b in its contacts and b has no a: for b, a is a stranger. b still knows a's keys, as a
+	// running node does once chat/2 has looked up a sender (chat.KnownDir puts the device list into
+	// the card book); the directory of these tests does not fill the book, a session does.
+	aSeesB, bSeesA := befriend(t, a, b)
+	bNode, aNode := aSeesB, bSeesA
+	require.NoError(t, b.api.DeleteContact(aNode))
+	_, err := a.api.ChatSend(ChatRef{Kind: "dm", ID: bNode}, SendRequest{Text: "здравствуйте"})
 	require.NoError(t, err)
-	// only a adds b: for b, a is a stranger
-	bNode, err := a.api.JoinInvite(st.Link)
-	require.NoError(t, err)
-	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: bNode}, SendRequest{Text: "здравствуйте"})
-	require.NoError(t, err)
-	aNode := a.wantNode()
 
 	var row ConversationDTO
 	eventually(t, "b sees the stranger's chat", func() bool {
