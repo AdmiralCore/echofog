@@ -24,6 +24,7 @@ type Limits struct {
 	PerSession    int           // circuits per session (16)
 	PerIP         int           // circuits per source IP (32)
 	Total         int           // circuits in total (200)
+	PerPair       int           // circuits per (requester, target) node pair (2)
 	Idle          time.Duration // idle circuit (5 min)
 	PerCircuit    uint64        // bytes per circuit (4 GiB)
 	PerPeerDay    uint64        // bytes per peer per day (16 GiB)

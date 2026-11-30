@@ -55,6 +55,8 @@ const (
 	FeatureObservedAddr  uint16 = 0x0004
 	FeatureCardPush      uint16 = 0x0006
 	FeatureBirthdayPunch uint16 = 0x0008
+	// FeatureBoundRendezvous: this relay/2 server binds rendezvous circuits to CONNECT.expect.
+	FeatureBoundRendezvous uint16 = 0x0015
 )
 
 // TypeInfo describes a known session-level frame type.

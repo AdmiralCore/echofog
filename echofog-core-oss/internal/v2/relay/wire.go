@@ -77,6 +77,8 @@ type Connect struct {
 	Token      []byte
 	TargetKind uint32
 	WantAddr   bool
+	// Expect binds a rendezvous CONNECT to one registrant.
+	Expect []byte
 }
 
 // Incoming is INCOMING (R → B).

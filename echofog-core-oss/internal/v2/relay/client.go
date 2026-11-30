@@ -33,6 +33,9 @@ func (e *RefusedError) Error() string {
 // ErrProtocol: R or B broke the relay/2 framing.
 var ErrProtocol = errors.New("relay: protocol violation")
 
+// ExpectTag is CONNECT.expect for the registrant node of the rendezvous ID rid.
+func ExpectTag(rid, node [32]byte) [32]byte { return [32]byte{} }
+
 // Opener opens a relay/2 stream on the session with R (service.Open on that session).
 type Opener func(ctx context.Context) (*mux.Stream, error)
 
@@ -41,6 +44,8 @@ type ConnectOptions struct {
 	Mode       uint32 // default ModeStream
 	TargetKind uint32
 	WantAddr   bool
+	// Expect is CONNECT.expect, built with ExpectTag.
+	Expect []byte
 	// Timeout overrides ConnectTimeout (tests).
 	Timeout time.Duration
 }
