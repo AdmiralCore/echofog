@@ -900,6 +900,18 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 		inviteMu.Unlock()
 		return GroupInvite{}, ErrRequest
 	}
+	if s.Approval {
+		if r.Genesis.Type != groups.GroupTypePrivateGroup {
+			// the log lets anybody join an open group or a channel by themselves: no border there
+			inviteMu.Unlock()
+			return GroupInvite{}, ErrRequest
+		}
+		if !cv.Log().RightsOf(c, cv.Log().Self()).Roles {
+			// only who may let in keeps the requests: made by anybody else, they would be lost
+			inviteMu.Unlock()
+			return GroupInvite{}, ErrNoRight
+		}
+	}
 	nonce, err := newNonce(rand.Read)
 	if err != nil {
 		inviteMu.Unlock()
