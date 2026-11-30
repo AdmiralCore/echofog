@@ -73,6 +73,12 @@ func (a *App) resumeDownloads(root context.Context) {
 		if root.Err() != nil {
 			return
 		}
+		if !a.mayResume(x.offer.Sender, x.rec.Group) {
+			a.fx.mu.Lock()
+			x.resume = false
+			a.fx.mu.Unlock()
+			continue
+		}
 		_, err := a.accept(root, x.rec.ID)
 		if errors.Is(err, ErrTooManyTransfers) {
 			return
@@ -83,6 +89,13 @@ func (a *App) resumeDownloads(root context.Context) {
 			a.fx.mu.Unlock()
 		}
 	}
+}
+
+// mayResume says whether the rule a transfer was taken under still holds for the other side: a contact
+// that is not blocked; in a group a member need not be a contact (addIncomingIn).
+func (a *App) mayResume(peer [32]byte, group string) bool {
+	err := a.contactOK(peer)
+	return err == nil || group != "" && !errors.Is(err, ErrBlocked)
 }
 
 // shareAgain serves an outgoing file again. The offer is not sent again: the chat keeps its own messages
@@ -99,6 +112,18 @@ func (a *App) shareAgain(ctx context.Context, x *xfer) {
 	if !wanted {
 		return
 	}
+	var to [][32]byte // of a file to a contact; a group's file is ruled by its log at every request
+	if group == "" {
+		for n := range x.members { // not written after the record is made
+			if a.mayResume(n, "") {
+				to = append(to, n)
+			}
+		}
+		if len(to) == 0 {
+			a.fail(x, errors.New(FileErrShare))
+			return
+		}
+	}
 	sh, f, why := reopen(ctx, path, x.offer)
 	if ctx.Err() != nil { // stopped: the next start tries again
 		if f != nil {
@@ -110,12 +135,9 @@ func (a *App) shareAgain(ctx context.Context, x *xfer) {
 		a.fail(x, errors.New(why))
 		return
 	}
+	sh.Recipients = to
 	if group != "" {
 		sh.Authorize = a.fileAuth(x.offer.FID)
-	} else {
-		for n := range x.members {
-			sh.Recipients = append(sh.Recipients, n)
-		}
 	}
 	s.mu.Lock()
 	if final(x.rec.State) { // cancelled or expired while it was hashed
