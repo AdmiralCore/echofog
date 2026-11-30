@@ -304,6 +304,10 @@ func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 		return ok
 	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "the stream was not registered")
 	muteCoordinator(m, coord, broadcaster)
+	var closed atomic.Bool // ending it would be undone at once by the registration: watch for the end itself
+	broadcaster.cm.mu.Lock()
+	broadcaster.cm.OnStreamClosed = func(string) { closed.Store(true) }
+	broadcaster.cm.mu.Unlock()
 
 	var asked atomic.Int32
 	m.mu.Lock()
@@ -336,8 +340,7 @@ func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 	beat(t, coord, broadcaster, "screen_1")
 	sent(2, "did not ask again after two seconds")
 
-	_, ok := broadcaster.cm.StreamTree("screen_1")
-	assert.True(t, ok, "the broadcaster ended its own stream because the coordinator lacks it")
+	assert.False(t, closed.Load(), "the broadcaster ended its own stream because the coordinator lacks it")
 }
 
 // The count is the followed coordinator's: heartbeats of the one before add nothing to the next one's.
