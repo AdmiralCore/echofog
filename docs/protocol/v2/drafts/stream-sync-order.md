@@ -68,15 +68,23 @@ when that was lost, by the heartbeats of the coordinator the member follows.**
    coordinator: another one starts it again.
 5. **A broadcaster** never closes a stream of its own this way. When a heartbeat lacks one, it registers it
    again at once, at most once in **2 s** (counted from any registration it sent).
-6. **A tree further along than the coordinator's.** A new registration starts a stream's epoch at 1, and a
-   member takes a manifest only above the epoch it holds, so a member that kept the old tree would refuse
-   the new one for good (before this change the sync removed the old tree first). When **3** heartbeats in a
-   row over at least **2 s** list a held stream at a **lower** epoch, the member takes the coordinator's
+6. **A tree further along than the coordinator's.** A member takes a manifest only above the epoch it
+   holds, so one that kept an old tree would refuse a tree started anew below it for good (before this change
+   the sync removed the old tree first). A coordinator therefore counts a new registration from its clock
+   (milliseconds), not from 1. For a coordinator whose clock is behind, and for older ones: when **3**
+   heartbeats in a row over at least **2 s** list a held stream at a **lower** epoch, the member takes the coordinator's
    next manifest whatever its epoch. The stream and the watch stay. A broadcaster does the same for its
    own stream as soon as it registers it again.
 7. **A stream that ended.** A `room_sync` does not bring back a stream ID the member has seen end (the media
-   dispatcher's mark, kept for the newest 256 ended IDs). Only what the coordinator floods does: a
+   dispatcher's mark, kept for the newest 256 ended IDs). What the coordinator floods does: a
    `stream_tree_update` or a `stream_announce`.
+8. **An ended stream the coordinator still has** (amendment to item 7, architect, 2026-11-30). When at least
+   **3** heartbeats in a row of the **current** coordinator, over at least **2 s**, list an ended ID, the mark
+   is taken off. Only heartbeats of the epoch the member is at count; one that does not list the ID, another
+   coordinator or another epoch starts the count again. The heartbeat opens nothing by itself: the stream
+   comes back with the next `room_sync` or flooded tree. Without this, a member that led a half of its own
+   for a moment (a link silent for about 2 s) closed the coordinator's stream, followed it again, and never
+   learnt the stream again: its syncs were refused and nothing made the coordinator flood the tree.
 
 Why heartbeats: they take the same way as the stream's tree and close, hop by hop, so on call/2 they arrive
 in order with them (the datagram copy of a heartbeat is not sent on call/2:
@@ -88,15 +96,17 @@ old and new members mix freely.
 **Costs.**
 
 - A lost close is noticed after about 2 s instead of after the next `sync_request` (up to about a second).
-- A broadcaster whose stream a new coordinator does not know closes it, and so re-registers it, about 2 s
-  later than today. Re-registering as soon as a heartbeat lacks its **own** stream would remove the delay.
+- A broadcaster whose stream a new coordinator does not know keeps it and registers it again at once (item
+  5). If that first asking is lost, the next goes 2 s later, when viewers may already be ending the stream:
+  they then get it back but not their watch.
 - A stale sync can bring back a stream the member **never saw end** (it missed the close and the stream).
   The heartbeats end it again after the same 2 s.
-- By item 7, a member that saw a stream end and then lost **both** floods of a new registration of the same
-  ID does not learn it from a sync, until the next flood of that stream (a subscriber joining or leaving,
-  a rebuild, a new announcement). **Open question for the architect.**
-- By item 6, when a coordinator starts a stream's tree anew, members keep the old tree for about 2 s,
-  during which the broadcaster already feeds by the new one: the picture can stop for that long.
+- By item 8, a member that ended a stream the coordinator still has gets it again after about 2 s and one
+  `sync_request`; the watch, ended with the stream, does not come back by itself.
+- A new registration's tree is counted from the coordinator's clock (its epoch starts at the clock's
+  milliseconds, not at 1), so members take it at once. Where it still comes below what a member holds (a
+  coordinator with an earlier clock, or an older one that starts at 1), item 6 applies and the picture can
+  stop for about 2 s. With an older coordinator two trees of one epoch are still possible.
 
 ## 5. Rejected: a stream revision on the wire
 
