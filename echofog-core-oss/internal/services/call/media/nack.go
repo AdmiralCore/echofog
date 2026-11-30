@@ -353,7 +353,9 @@ func (d *MediaDispatcher) holdoff(streamID string, lost []NackEntry, now time.Ti
 			a.first = now
 		}
 		a.last = now
-		d.nackAsked[k] = a
+		if !d.forgotten[streamID] {
+			d.nackAsked[k] = a
+		}
 		out = append(out, e)
 	}
 	return out

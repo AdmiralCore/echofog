@@ -622,7 +622,9 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	}
 	now := time.Now()
 	d.mu.Lock()
-	d.lastFromFeeder[linkKey{p.StreamID, fromPeer}] = now
+	if !d.forgotten[p.StreamID] {
+		d.lastFromFeeder[linkKey{p.StreamID, fromPeer}] = now
+	}
 	d.mu.Unlock()
 	if p.Kind == FramePulse || p.Broadcaster == d.selfID {
 		return nil
@@ -938,6 +940,9 @@ func (d *MediaDispatcher) WantKeyframe(streamID string) bool {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.forgotten[streamID] {
+		return false // nothing is left to send one
+	}
 	if at, ok := d.keyWanted[streamID]; ok && now.Sub(at) < KeyframePending {
 		return false
 	}
@@ -1248,6 +1253,10 @@ func (d *MediaDispatcher) countLayers(streamID string, seq uint32, pkt []byte) (
 		return pkt, unitLayer{cap: capAll}
 	}
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return pkt, unitLayer{cap: capAll} // the stream stopped while this frame was on its way
+	}
 	if d.layerCount == nil {
 		d.layerCount = make(map[string]*[2]uint16)
 	}
@@ -1373,7 +1382,9 @@ func (d *MediaDispatcher) BroadcastLocalStreamAudio(streamID string, opusBytes [
 
 func (d *MediaDispatcher) markForwarded(streamID string, now time.Time) {
 	d.mu.Lock()
-	d.lastForward[streamID] = now
+	if !d.forgotten[streamID] {
+		d.lastForward[streamID] = now
+	}
 	d.mu.Unlock()
 }
 
@@ -1403,7 +1414,8 @@ func (d *MediaDispatcher) sendPulses(now time.Time) {
 	}
 	for streamID, children := range d.streamEngine.RelayDuties(d.selfID) {
 		d.mu.Lock()
-		idle := now.Sub(d.lastForward[streamID]) >= PulseInterval
+		// the duties were read before the lock: a stream may have stopped since
+		idle := !d.forgotten[streamID] && now.Sub(d.lastForward[streamID]) >= PulseInterval
 		if idle {
 			d.lastForward[streamID] = now
 		}
@@ -1661,6 +1673,9 @@ func (d *MediaDispatcher) fromFeeder(streamID string, from types.PeerID, now tim
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.forgotten[streamID] {
+		return from == up // the tree was read before the stream stopped
+	}
 	if d.feeders == nil {
 		d.feeders = make(map[string]feederState)
 	}

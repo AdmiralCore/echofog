@@ -48,8 +48,9 @@ func TestMediaDispatcher_StreamWatchedAgainKeepsItsBook(t *testing.T) {
 	assert.Equal(t, uint64(1), d.StreamStats()["s1"].Delivered, "the stream watched again keeps no book")
 }
 
-// A NACK from a child that crossed the end of the stream is answered after ForgetStream while the
-// tree still names the child: counting it must not bring the book back.
+// Counting a NACK of a forgotten stream must not bring its book back. This is the dispatcher's own
+// contract: the call layer serves NACKs and closes streams under one lock, so there the two do not
+// cross.
 func TestMediaDispatcher_LateNackDoesNotResurrectBook(t *testing.T) {
 	bcast, self, child := pid(1), pid(2), pid(3)
 	engine := tree.NewStreamTreeEngine()
