@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -43,14 +44,24 @@ func use() (*instance, func(), error) {
 	return inst, inst.life.RUnlock, nil
 }
 
-// Call runs one command of the app layer and returns its result as JSON. argsJSON is one JSON
-// object; a field a command does not know is an error. The commands are listed in commands.
+// Call runs one command of the app layer and returns its result as JSON.
+//
+// When argsJSON is one JSON object (or empty), command is one of the named commands listed in
+// commands; a field a command does not know is an error. When argsJSON is a JSON array, command is
+// a method of the allow list of the screens and the array holds its arguments in order
+// (internal/bridge); a name that is not listed is refused.
 func Call(command, argsJSON string) (string, error) {
 	inst, release, err := use()
 	if err != nil {
 		return "", err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	if strings.HasPrefix(strings.TrimSpace(argsJSON), "[") {
+		b, err := inst.methods.Call(ctx, command, []byte(argsJSON))
+		return string(b), err
+	}
 	fn, ok := commands[command]
 	if !ok {
 		return "", fmt.Errorf("mobile: unknown command %q", command)
@@ -58,8 +69,6 @@ func Call(command, argsJSON string) (string, error) {
 	if argsJSON == "" {
 		argsJSON = "{}"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
 	res, err := fn(ctx, inst, []byte(argsJSON))
 	if err != nil {
 		return "", err
