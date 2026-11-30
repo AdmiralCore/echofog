@@ -30,7 +30,7 @@
       <b>{myName}</b>
       {#if $anon && $anon.running && !$anon.broken}<span class="sc-anon" title={$t('anon.now.' + $anon.seenBy)}><Icon name="eyeOff" size={12} /> {$t('anon.badge.' + $anon.seenBy)}</span>{/if}
     {/if}
-    <span>{netText($netStatus, $t)}</span>
+    <span class="sc-net" title={netText($netStatus, $t)}>{netText($netStatus, $t)}</span>
   </div>
   {#if $isCallActive}
     <button class="ib" class:off={s.isMicMuted} title={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-label={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-pressed={s.isMicMuted} on:click={toggleMute}><Icon name={s.isMicMuted ? 'micOff' : 'mic'} size={17} /></button>
@@ -51,6 +51,7 @@
   .ib { width: 30px; height: 30px; padding: 0; border: none; border-radius: var(--r-md); display: grid; place-items: center; flex: none; background: transparent; color: var(--muted); }
   .ib:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
   .ib.off { color: var(--danger-fg); }
+  .sc-who span.sc-net { white-space: normal; overflow-wrap: anywhere; }
   .sc-who span.sc-name { color: var(--text); display: flex; align-items: center; gap: 5px; min-width: 0; }
   .sc-name b { min-width: 0; }
   .sc-who span.sc-anon.ic { flex: none; }
