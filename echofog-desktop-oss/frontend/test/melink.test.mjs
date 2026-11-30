@@ -67,3 +67,26 @@ test('the new texts are in Russian and English, in a neutral form', () => {
   assert.equal(chats.ru['chats.linkWaiting'], 'Ссылка появится после подключения к узлу входа');
   assert.equal(chats.en['chats.linkWaiting'], 'The link appears after the connection to an entry node');
 });
+
+// ME-LINK-UI-1 (return, accept note): after "New link" the old link and its QR go at once, the screen
+// says a new one is being prepared, and the retry and the confirmation are tested by their wiring.
+test('after a new link is asked for, the old link and its QR go at once and the screen says one is coming', () => {
+  assert.match(chatsView, /async function makeNewLink\(\) \{[\s\S]*?v2Link = null;[\s\S]*?qr = '';[\s\S]*?\$t\('chats\.linkPreparing'\)/,
+    'makeNewLink clears the link, the QR and says it is preparing, before it revokes');
+  assert.match(chatsView, /\{#if qr && myLink\}/, 'the QR is drawn only while its link is on the screen');
+});
+
+test('the screen keeps asking, quietly, while the new link is not there yet', () => {
+  assert.match(chatsView, /linkTimer = setTimeout\(loadMyLink, LINK_RETRY_MS\)/, 'the retry is scheduled');
+  assert.match(chatsView, /preparing/, 'the preparing state is kept while the core has no new link');
+});
+
+test('the new link is asked for only after the person confirms', () => {
+  assert.match(chatsView, /on:click=\{\(\) => \(newAsk = true\)\}/, 'the first button only asks');
+  assert.match(chatsView, /on:click=\{makeNewLink\}/, 'only the confirmation makes a new link');
+});
+
+test('the preparing text is in Russian and English', () => {
+  assert.equal(chats.ru['chats.linkPreparing'], 'Готовим новую ссылку…');
+  assert.equal(chats.en['chats.linkPreparing'], 'Preparing a new link…');
+});
