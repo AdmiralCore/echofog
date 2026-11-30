@@ -160,17 +160,6 @@ var v2PendingCallsAllowed = []v2PendingAllowance{
 		Why:  "путь v1: свои сайты выхода v1 не монтируются на protocol 2",
 		Test: "v2-gating.test.mjs", Case: "protocol 2: SiteCheck is not mounted, so CheckSites, GetSiteLists, GetProbeDomains, SetProbeDomains and SetCustomSites are not called",
 	},
-	// The chat's request bar is v1; its blocked branch belongs to both protocols and stays.
-	{
-		Method: "AcceptMessageRequest", File: "lib/stores/chats.js",
-		Why:  "метод скрыт: кнопки запроса на переписку не монтируются на protocol 2 (RequestBar через Conversation)",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat",
-	},
-	{
-		Method: "DismissMessageRequest", File: "lib/stores/chats.js",
-		Why:  "метод скрыт: отклонение запроса на переписку недоступно на protocol 2",
-		Test: "v2-gating.test.mjs", Case: "protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat",
-	},
 	// The link dialog is mounted on both protocols, but adding a relay is a v1 action: on protocol 2
 	// its button is not drawn, a neutral note says why, and a stale click does not reach the core.
 	{

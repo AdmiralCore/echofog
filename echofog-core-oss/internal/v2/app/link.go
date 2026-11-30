@@ -160,7 +160,7 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 		} else if full {
 			return Contact{}, ErrTooManyContacts
 		}
-		rec = contactRec{Alias: "Контакт " + info.Node[:6], Added: a.cfg.Clock.Now().Unix()}
+		rec = contactRec{Alias: defaultAlias(info.Node), Added: a.cfg.Clock.Now().Unix()}
 	case err != nil:
 		return Contact{}, err
 	case rec.Blocked:

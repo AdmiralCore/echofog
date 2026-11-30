@@ -38,6 +38,9 @@ func (r contactRec) contact(node string) Contact {
 	return Contact{Node: node, Device: r.Device, Alias: r.Alias, Added: time.Unix(r.Added, 0), Blocked: r.Blocked}
 }
 
+// defaultAlias is the name of a contact nobody has named yet.
+func defaultAlias(node string) string { return "Контакт " + node[:6] }
+
 // maxContacts is the contact limit in force.
 func (a *App) maxContacts() int {
 	if a.cfg.MaxContacts > 0 {

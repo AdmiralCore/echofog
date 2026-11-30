@@ -27,6 +27,9 @@ type v2App interface {
 	DeleteContact(node string) error
 	Block(node string) error
 	Unblock(node string) error
+	Requests() ([]app.ConvEntry, error)
+	AcceptRequest(node, alias string) error
+	DismissRequest(node string) error
 	NetStatus() app.NetStatus
 	Report() string
 	Subscribe(fn func(app.Notice)) (cancel func())
@@ -309,6 +312,33 @@ func (b *v2ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
 		}
 	}
 	return out, nil
+}
+
+// GetMessageRequests lists the strangers who wrote. First and Last are both the time of the latest
+// message, in seconds as on protocol 1: the time of the first one is not kept apart. Count is what
+// is unread, at least one.
+func (b *v2ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
+	list, err := b.app.Requests()
+	if err != nil {
+		return nil, v2Err(err)
+	}
+	out := []contacts.Request{}
+	for _, e := range list {
+		at := e.LastTS / 1000
+		out = append(out, contacts.Request{PeerID: e.PeerID, PubKey: e.PeerID, First: at, Last: at, Count: max(e.Unread, 1)})
+	}
+	return out, nil
+}
+
+// AcceptMessageRequest makes the stranger behind a request a contact; an empty alias takes the
+// default name.
+func (b *v2ContactBackend) AcceptMessageRequest(peerID, alias string) error {
+	return v2Err(b.app.AcceptRequest(peerID, alias))
+}
+
+// DismissMessageRequest removes a request without blocking.
+func (b *v2ContactBackend) DismissMessageRequest(peerID string) error {
+	return v2Err(b.app.DismissRequest(peerID))
 }
 
 var (

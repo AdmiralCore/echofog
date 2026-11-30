@@ -1,17 +1,94 @@
 package app
 
-import "errors"
+import (
+	"errors"
+	"strings"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+)
 
 // A message request is a direct chat that somebody outside the contacts has written into. The chat
-// itself is an ordinary conversation of the log; only the contact record is missing.
-
-var errRequestsPending = errors.New("app: message requests are not built")
+// itself is an ordinary conversation of the log; only the contact record is missing, so nothing
+// about requests is stored apart.
 
 // Requests lists the direct chats of strangers that hold a message, the newest first.
-func (a *App) Requests() ([]ConvEntry, error) { return nil, errRequestsPending }
+func (a *App) Requests() ([]ConvEntry, error) {
+	all, err := a.Conversations()
+	if err != nil {
+		return nil, err
+	}
+	var out []ConvEntry
+	for _, e := range all {
+		if e.Ref.Kind == KindDM && e.Request && e.Last != nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
 
-// AcceptRequest makes the stranger behind a message request a contact.
-func (a *App) AcceptRequest(node, alias string) error { return errRequestsPending }
+// request finds the message request of node: ErrNoContact when there is none, so that neither call
+// below works on a node that has not written or on a contact.
+func (a *App) request(node string) (ConvEntry, error) {
+	reqs, err := a.Requests()
+	if err != nil {
+		return ConvEntry{}, err
+	}
+	for _, e := range reqs {
+		if e.Ref.ID == node {
+			return e, nil
+		}
+	}
+	return ConvEntry{}, ErrNoContact
+}
 
-// DismissRequest removes a message request without blocking anybody.
-func (a *App) DismissRequest(node string) error { return errRequestsPending }
+// AcceptRequest makes the stranger behind a message request a contact; an empty alias takes the
+// default name. The record has no device: only a link names one.
+func (a *App) AcceptRequest(node, alias string) error {
+	if _, err := a.request(node); err != nil {
+		return err
+	}
+	if strings.TrimSpace(alias) == "" {
+		alias = defaultAlias(node)
+	}
+	alias, err := cleanAlias(alias)
+	if err != nil {
+		return err
+	}
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {
+		return err // added meanwhile (nil), or the record cannot be read
+	}
+	if full, err := a.full(); err != nil {
+		return err
+	} else if full {
+		return ErrTooManyContacts
+	}
+	return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+}
+
+// DismissRequest removes a message request without blocking anybody: the conversation is forgotten
+// on this device and comes back when its events do.
+func (a *App) DismissRequest(node string) error {
+	e, err := a.request(node)
+	if err != nil {
+		return err
+	}
+	cv, err := a.convs()
+	if err != nil {
+		return err
+	}
+	metas, err := cv.Log().Conversations()
+	if err != nil {
+		return err
+	}
+	for _, m := range metas {
+		if m.Conv != e.Conv {
+			continue
+		}
+		if c, ok := convOfMeta(m); ok && c.Kind == convlog.KindDM {
+			return cv.Log().Drop(c)
+		}
+	}
+	return ErrNoContact
+}
