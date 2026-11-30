@@ -513,6 +513,15 @@ func (l lazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// Status says where a message of ours is: the app does not queue a copy of one that still waits.
+func (l lazyChat) Status(id [16]byte) (chat.State, bool) {
+	rt := l.r.get()
+	if rt == nil || rt.Chat() == nil {
+		return 0, false
+	}
+	return rt.Chat().Status(id)
+}
+
 // lazyFiles adds shares to the files/2 server of the runtime once it runs.
 type lazyFiles struct{ r *rtRef }
 
@@ -537,6 +546,9 @@ type v2Directory struct {
 	r    *rtRef
 	self [32]byte
 	pub  [32]byte
+	// lookup stands for the DHT when the chat directory is replaced (v2Hooks.ChatDir, tests only): the
+	// real one learns an account into the card book on the way, so it needs no second look.
+	lookup chat.Directory
 }
 
 func accountPub(a []byte) ([32]byte, bool) {
@@ -561,8 +573,14 @@ func (d v2Directory) Pub(ctx context.Context, nd [32]byte) ([32]byte, error) {
 			return pub, nil
 		}
 	}
-	if cl := rt.DHT(); cl != nil {
-		res, err := cl.Resolve(ctx, nd)
+	var dir chat.Directory = d.lookup
+	if dir == nil {
+		if cl := rt.DHT(); cl != nil {
+			dir = cl
+		}
+	}
+	if dir != nil {
+		res, err := dir.Resolve(ctx, nd)
 		if err != nil {
 			return [32]byte{}, err
 		}
@@ -873,7 +891,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("groups: %w", err)
 	}
-	directory := v2Directory{r: ref, self: account.NodeID(), pub: pub}
+	directory := v2Directory{r: ref, self: account.NodeID(), pub: pub, lookup: n.v2h.ChatDir}
 	eng, err := convsync.New(convsync.Config{
 		Pub: pub, Sign: sign, Store: s.st.Store("v2/app/convs"), IDs: s.ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,

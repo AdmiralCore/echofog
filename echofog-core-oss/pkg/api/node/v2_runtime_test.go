@@ -20,6 +20,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
@@ -116,6 +117,7 @@ type v2Peer struct {
 	mnemonic string
 	mu       sync.Mutex
 	q        *v2Queue
+	rt       *v2node.Runtime // the runtime that runs now (mu)
 	other    *v2Peer
 	// net and all are set when three or more stacks share one process: the dialer then routes by
 	// device, and the test directory resolves every node of the net.
@@ -183,6 +185,9 @@ func newV2Peer(t *testing.T, name string) *v2Peer {
 		},
 		Dialer: func(rt *v2node.Runtime) links.Dialer {
 			keepTheClockCheckOffTheNetwork(rt.Clock())
+			p.mu.Lock()
+			p.rt = rt
+			p.mu.Unlock()
 			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() },
 				onPair: p.trackPair,
 				byDevice: func(d v2node.DeviceID) *v2Queue {
@@ -276,7 +281,9 @@ func (p *v2Peer) wantNode() string {
 
 // v2TestDir is the directory of two stacks in one process: two nodes are too few for the DHT to conclude a
 // lookup, so an account is looked up in the records the other stack publishes about itself (device
-// list, cards, prekeys), verified as the DHT client would verify them.
+// list, cards, prekeys), verified as the DHT client would verify them. A hidden node publishes nothing
+// (dht.md section 7), so another stack does not find it. What a contact knows of a hidden node (from
+// its invitation) is not modelled: no test needs it.
 type v2TestDir struct{ p *v2Peer }
 
 func (d v2TestDir) Resolve(_ context.Context, nd [32]byte) (*dht.Resolved, error) {
@@ -292,6 +299,9 @@ func (d v2TestDir) Resolve(_ context.Context, nd [32]byte) (*dht.Resolved, error
 		q.api.v2l.Unlock()
 		if s == nil {
 			return nil, errors.New("not running")
+		}
+		if q != d.p && s.mode == app.ModeHidden {
+			return nil, errors.New("unknown account")
 		}
 		res := &dht.Resolved{}
 		now := time.Now()
@@ -760,6 +770,119 @@ func TestProtocol1DoesNotStartTheV2Stack(t *testing.T) {
 	require.Error(t, api.startV2(), "startV2 is for protocol 2 only")
 	require.False(t, api.V2Running())
 	require.Nil(t, api.v2App())
+}
+
+// reach opens the session from p to the public node q by q's public card. It stands for the dial the
+// runtime itself makes to the card the DHT gives: the in-memory network has no addresses to dial, so
+// without it only contacts (whose link dialer is the in-memory one) ever get a session.
+func reach(t *testing.T, p, q *v2Peer) {
+	t.Helper()
+	p.mu.Lock()
+	rt := p.rt
+	p.mu.Unlock()
+	q.mu.Lock()
+	qrt := q.rt
+	q.mu.Unlock()
+	raw, ok := qrt.Cards().Own(objects.ScopePublic)
+	require.True(t, ok, "a public node has a public card")
+	card, err := objects.VerifyCard(raw, time.Now())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _, err = p.api.v2h.Dialer(rt).Session(ctx, v2node.DeviceID(card.DeviceID), v2node.DialOpt{Card: card})
+	require.NoError(t, err)
+}
+
+// Two accounts that are not contacts: a link alone brings the newcomer in, and an approval link brings
+// the request to its maker. It tells whether the way between strangers works at all once a dial between
+// them works (reach).
+func TestV2JoinByLinkBetweenStrangers(t *testing.T) {
+	a, b := newV2Pair(t)
+	reach(t, b, a)
+	joined := func(id string) bool {
+		gs, err := b.api.ListGroups()
+		if err != nil {
+			return false
+		}
+		for _, g := range gs {
+			if g.ID == id && g.MyRole != "" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// the quick link: no approval
+	open, err := a.api.CreateGroup("По ссылке", "", "private")
+	require.NoError(t, err)
+	quick, err := a.api.GetGroupInvite(open.ID)
+	require.NoError(t, err)
+	_, err = b.api.JoinGroup(quick)
+	require.NoError(t, err)
+	eventually(t, "quick link: b is in", func() bool { return joined(open.ID) })
+	eventually(t, "quick link: a counts both", func() bool {
+		ms, err := a.api.ListGroupMembers(open.ID)
+		return err == nil && len(ms) == 2
+	})
+
+	// the approval link: a request, a decision, then in
+	ask, err := a.api.CreateGroup("По заявкам", "", "private")
+	require.NoError(t, err)
+	inv, err := a.api.GroupInviteCreate(ask.ID, GroupInviteSpec{Hours: 1, Approval: true})
+	require.NoError(t, err)
+	_, err = b.api.JoinGroup(inv.Link)
+	require.NoError(t, err)
+	eventually(t, "approval link: the request reaches a", func() bool {
+		rs, err := a.api.GroupJoinRequests(ask.ID)
+		return err == nil && len(rs) == 1 && rs[0].PeerID == b.wantNode()
+	})
+	require.False(t, joined(ask.ID), "nobody is in before the decision")
+	require.NoError(t, a.api.GroupJoinDecide(ask.ID, b.wantNode(), true))
+	eventually(t, "approval link: b is in after the decision", func() bool { return joined(ask.ID) })
+}
+
+// A hidden node publishes no records (dht.md section 7), so a stranger who holds its group link cannot
+// reach it: the newcomer waits, is told until when, and nothing arrives at the owner. The wait shows as
+// a wait, not as a chat that does not exist.
+func TestV2JoinByLinkToAHiddenOwner(t *testing.T) {
+	a, b := newV2Pair(t)
+	require.NoError(t, a.api.SetAccessMode("hidden"))
+	eventually(t, "a runs in hidden mode", func() bool {
+		st, err := a.api.GetAccessStatus()
+		return err == nil && st.Mode == "hidden" && st.NextMode == "" && a.api.V2Running()
+	})
+	g, err := a.api.CreateGroup("Скрытый", "", "private")
+	require.NoError(t, err)
+	link, err := a.api.GetGroupInvite(g.ID)
+	require.NoError(t, err)
+
+	// why nobody reaches it: it has no public card, and the directory a stranger asks knows nothing
+	a.mu.Lock()
+	art := a.rt
+	a.mu.Unlock()
+	_, public := art.Cards().Own(objects.ScopePublic)
+	require.False(t, public, "a hidden node has no public card")
+	raw, err := hex.DecodeString(a.wantNode())
+	require.NoError(t, err)
+	_, err = v2TestDir{p: b}.Resolve(context.Background(), [32]byte(raw))
+	require.Error(t, err, "a stranger's lookup finds no records of a hidden node")
+
+	got, err := b.api.JoinGroup(link)
+	require.NoError(t, err)
+	require.Empty(t, got.MyRole)
+	require.Greater(t, got.PendingUntil, time.Now().Unix(), "the newcomer is told until when the request is repeated")
+	require.Never(t, func() bool {
+		ms, err := a.api.ListGroupMembers(g.ID)
+		return err != nil || len(ms) != 1
+	}, 3*time.Second, 100*time.Millisecond, "nobody reaches a hidden node")
+	gs, err := b.api.ListGroups()
+	require.NoError(t, err)
+	require.Len(t, gs, 1)
+	require.Empty(t, gs[0].MyRole)
+	require.Equal(t, got.PendingUntil, gs[0].PendingUntil)
+	_, err = b.api.ChatHistory(ChatRef{Kind: "group", ID: g.ID}, "", 20)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "Такого чата нет")
 }
 
 // sessionGoroutines counts the goroutines of live sessions: the mux loops, the GoAway waiting for a drain.

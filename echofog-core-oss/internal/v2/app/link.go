@@ -209,6 +209,10 @@ func UserMessage(err error) string {
 		return "Эта сеть пока не поддерживается без проверенного входного узла"
 	case errors.Is(err, ErrRunning):
 		return "Сеть уже запущена"
+	case errors.Is(err, ErrAdmissionExpired):
+		return "Ответа нет. Ссылка могла устареть — попросите новую"
+	case errors.Is(err, ErrPendingAdmission):
+		return "Ждём, пока впустят: история появится после этого"
 	case errors.Is(err, ErrNoChat), errors.Is(err, ErrNoGroup), errors.Is(err, convlog.ErrNotParticipant):
 		return "Такого чата нет" // a chat that is not there and one the user is not in read alike
 	case errors.Is(err, chatpb.ErrDoodleBase):

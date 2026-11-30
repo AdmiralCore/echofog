@@ -172,6 +172,7 @@ type groupBackend interface {
 	ListGroupMembers(groupID string) ([]GroupMemberDTO, error)
 	ListGroups() ([]GroupDTO, error)
 	RemoveGroupMember(groupID, memberID string, ban bool) error
+	RetryPendingJoins() (int, error)
 	SendGroupMessage(groupID, text string) (GroupMessageDTO, error)
 	SetGroupRole(groupID, memberID, role string) error
 	SubscribeGroupEvents(cb func(GroupEvent))

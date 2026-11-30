@@ -69,6 +69,14 @@ type groupRec struct {
 	Joined  int64                        `json:"joined"`
 	Via     string                       `json:"via,omitempty"`
 	Issuer  string                       `json:"issuer,omitempty"` // hex key of who let us in
+	// Until is the end of the term of the link we joined by, unix seconds; 0: a record made before it
+	// was kept.
+	Until int64 `json:"until,omitempty"`
+	// Approval: the link we joined by asks for a decision.
+	Approval bool `json:"approval,omitempty"`
+	// Asks are the chat/2 message ids (hex) of the join messages of Via sent last, by the key (hex) they
+	// went to. The map is replaced, never changed: copies of a record share it.
+	Asks map[string]string `json:"asks,omitempty"`
 	// JoinSent: our own join event was written for the invitation we hold; it is written once, so that a
 	// member who was removed does not come back by themselves.
 	JoinSent bool `json:"joinSent,omitempty"`
@@ -153,13 +161,14 @@ func (b *GroupBook) put(r groupRec) error {
 }
 
 // claimJoin marks the join of a group as written and returns its record; false when it was written
-// already or the group is not kept.
+// already, when we were let in by this invitation once (by whatever event: a removed member does not
+// come back by itself) or when the group is not kept.
 func (b *GroupBook) claimJoin(id string) (groupRec, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load()
 	r, ok := b.recs[id]
-	if !ok || r.JoinSent || r.Via == "" {
+	if !ok || r.JoinSent || r.Added || r.Via == "" {
 		return groupRec{}, false
 	}
 	r.JoinSent = true
@@ -167,6 +176,27 @@ func (b *GroupBook) claimJoin(id string) (groupRec, bool) {
 		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
 	}
 	return *r, true
+}
+
+// noteAsk keeps the id of the join message that went to a key, for the invitation via.
+func (b *GroupBook) noteAsk(id, via, to, msg string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || r.Via != via {
+		return
+	}
+	asks := map[string]string{to: msg}
+	for k, v := range r.Asks {
+		if k != to {
+			asks[k] = v
+		}
+	}
+	r.Asks = asks
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
 }
 
 // forget removes a record.

@@ -461,7 +461,7 @@ func convOfMeta(m convlog.Meta) (convlog.Conv, bool) {
 func (a *App) ChatHistory(ctx context.Context, ref ChatRef, cursor string, limit int) (ChatPage, error) {
 	c, err := a.resolve(ctx, ref, false)
 	if err != nil {
-		return ChatPage{}, err
+		return ChatPage{}, a.pendingErr(ref, err)
 	}
 	cv, _ := a.convs()
 	msgs, next, err := cv.Log().HistoryIn(c, ref.Channel, cursor, limit)
@@ -493,7 +493,7 @@ func (a *App) ChatThread(ctx context.Context, ref ChatRef, root, cursor string, 
 func (a *App) ChatPins(ctx context.Context, ref ChatRef) ([]convlog.Message, error) {
 	c, err := a.resolve(ctx, ref, false)
 	if err != nil {
-		return nil, err
+		return nil, a.pendingErr(ref, err)
 	}
 	cv, _ := a.convs()
 	msgs, err := cv.Log().Pins(c)
@@ -686,6 +686,22 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 	for _, f := range subs {
 		f(out)
 	}
+}
+
+// pendingErr says why a group's history is not there: a group we asked to join and were not let into is
+// a wait (ErrPendingAdmission), or a wait that is over (ErrAdmissionExpired), not a missing chat.
+// Reading it gives nothing either way.
+func (a *App) pendingErr(ref ChatRef, err error) error {
+	if ref.Kind != KindGroup || a.cfg.Groups == nil || !errors.Is(err, ErrNoChat) {
+		return err
+	}
+	if r, ok := a.cfg.Groups.rec(ref.ID); ok && r.pendingUntil() != 0 {
+		if r.waitOver(a.cfg.Clock.Now()) {
+			return ErrAdmissionExpired
+		}
+		return ErrPendingAdmission
+	}
+	return err
 }
 
 // resolveGroup turns a group reference into its conversation. A group this node does not keep, one

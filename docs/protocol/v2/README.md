@@ -26,6 +26,7 @@ capitals.
 | [services.md](services.md) | L3: dht, pex, chat, mailbox, relay, exit, files, call |
 | [door-threats.md](door-threats.md) | the door of a voice room (services.md §9.4): attack, why it fails, the test |
 | [group-file.md](group-file.md) | the local group file (`.fogzip`): the formats with and without a password, what is sealed, how it is read |
+| [group-invite.md](group-invite.md) | group invitation links (`echofog-group:2:`) and the `fogjoin2:` join message: formats, whom it goes to and when, what the receiver checks, limits (application layer) |
 | [doodles.md](doodles.md) | vector strokes in a message: the grid, the palette, delta-encoded points, layers as edits, playback, limits (application layer, in the `convlog.MsgBody.metadata` of a `MSG` event carried by chat/2 `conv_event`) |
 | [vwhisper.md](vwhisper.md) | whisper in a voice room: a pair key sealed to one member, 149-byte fixed units, limits at the receiver, threats (application layer, draft for review) |
 | [achievements.md](achievements.md) | personal and shared achievements counted on the device from signed log events: the set, why foreign events cannot count, the switch, the card and the motion (application layer, no server) |
