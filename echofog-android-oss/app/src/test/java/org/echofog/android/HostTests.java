@@ -363,7 +363,7 @@ public final class HostTests {
         test("the window in front is the foreground, at once", () -> {
             Clockwork c = new Clockwork();
             CoreState state = new CoreState(c, c);
-            state.coreStarted(); // nothing is shown and no service: a scheduled job started the core
+            state.coreStarted("foreground"); // nothing is shown and no service: a scheduled job started the core
             same(c.applied, Arrays.asList("suspended"), "a core nobody asked to stay connected");
             state.window(true);
             same(c.applied, Arrays.asList("suspended", "foreground"), "the window opened");
@@ -374,7 +374,7 @@ public final class HostTests {
             CoreState state = new CoreState(c, c);
             state.window(true);
             state.service(true);
-            state.coreStarted();
+            state.coreStarted("foreground");
             state.window(false);
             same(c.applied, new ArrayList<String>(), "at once");
             same(c.lastDelay, CoreState.GRACE_MS, "grace");
@@ -387,7 +387,7 @@ public final class HostTests {
             CoreState state = new CoreState(c, c);
             state.window(true);
             state.service(true);
-            state.coreStarted();
+            state.coreStarted("foreground");
             for (int i = 0; i < 3; i++) {
                 state.window(false);
                 state.window(true);
@@ -402,7 +402,7 @@ public final class HostTests {
             CoreState state = new CoreState(c, c);
             state.window(true);
             state.service(true);
-            state.coreStarted();
+            state.coreStarted("foreground");
             state.window(false);
             state.service(false); // the user switched "stay connected" off before the grace time ended
             c.pass();
@@ -418,9 +418,35 @@ public final class HostTests {
             state.service(true);
             c.pass();
             c.applied.clear();
-            state.coreStarted();
+            state.coreStarted("foreground");
             same(c.applied, Arrays.asList("limited"), "told again, at once");
             same(c.due.size(), 0, "changes still due");
+        });
+
+        test("a core started suspended is told what has changed since", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            same(state.current(), "suspended", "nothing shown, no service");
+            String startedAs = state.current();
+            state.window(true); // the window opened while the core was starting
+            c.applied.clear();
+            state.coreStarted(startedAs);
+            same(c.applied, Arrays.asList("foreground"), "told");
+            c.applied.clear();
+            state.coreStarted("foreground");
+            same(c.applied, new ArrayList<String>(), "nothing to tell");
+        });
+
+        test("a delayed step that runs after it was called off does nothing", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.window(false);
+            Runnable late = c.due.get(0);
+            state.window(true);
+            late.run(); // the system may run what was already on its way
+            same(c.applied, new ArrayList<String>(), "applied");
         });
 
         test("what is shown and what runs are told apart", () -> {

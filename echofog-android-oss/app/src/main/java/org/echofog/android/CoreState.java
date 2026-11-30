@@ -46,7 +46,11 @@ final class CoreState {
     }
 
     /** A core that has just started knows nothing yet: it is told how things stand, at once. */
-    synchronized void coreStarted() {
+    String current() {
+        return ""; // stub: the tests come first
+    }
+
+    synchronized void coreStarted(String startedAs) {
         drop();
         told = FOREGROUND;
         tell(target());
