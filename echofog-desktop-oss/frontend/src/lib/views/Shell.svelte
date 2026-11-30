@@ -7,7 +7,7 @@
   import { errorScreen, notice, noticeKey } from '../errscreen.js';
   import CrashDialog from '../components/CrashDialog.svelte';
   import { profile } from '../stores/session.js';
-  import { chats, activeId } from '../stores/chats.js';
+  import { chats, activeId, listedChats } from '../stores/chats.js';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
   import { view, focus } from '../stores/nav.js';
@@ -120,7 +120,7 @@
   $: rail = !bottom && !(wideNav && width >= 980);
   $: showSpaces = !bottom;
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
-  $: unread = $chats.reduce((n, c) => n + (c.unread || 0), 0);
+  $: unread = $listedChats.reduce((n, c) => n + (c.unread || 0), 0);
   $: online = netState(net) === 'connected' && net.peerCount > 0;
   // a column on screen carries its own "you" card (the personal list, a space's channels), so the rail
   // does not repeat it

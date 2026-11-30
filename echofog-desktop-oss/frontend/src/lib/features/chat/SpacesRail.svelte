@@ -1,5 +1,5 @@
 <script>
-  import { chats, activeId, openChat, activeGroupCalls } from '../../stores/chats.js';
+  import { chats, listedChats, activeId, openChat, activeGroupCalls } from '../../stores/chats.js';
   import { view, chatsAction } from '../../stores/nav.js';
   import { openLinkDialog } from '../../links.js';
   import { t } from '../../i18n/index.js';
@@ -23,7 +23,7 @@
   let order = [];
   try { order = JSON.parse(localStorage.getItem(ORDER) || '[]'); } catch (_) {}
 
-  $: spaces = [...$chats.filter((c) => c.kind === 'group')].sort((a, b) => {
+  $: spaces = [...$listedChats.filter((c) => c.kind === 'group')].sort((a, b) => {
     const ia = order.indexOf(a.id);
     const ib = order.indexOf(b.id);
     if (ia >= 0 && ib >= 0) return ia - ib;
