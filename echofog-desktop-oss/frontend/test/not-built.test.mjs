@@ -46,6 +46,15 @@ for (const [l, text] of [['ru', 'Пока недоступно в этой ве�
   });
 }
 
+test('a call that hits "not built" keeps its own plain line, in English too', async () => {
+  lang = 'en';
+  const err = await failure('StartCallX', RAW);
+  const { callErrorMessage, streamErrorMessage } = await import('../src/lib/call-errors.js');
+  const tr = (key) => key;
+  assert.equal(callErrorMessage(err, tr), 'call.err.unavailable');
+  assert.equal(streamErrorMessage(err, tr), 'call.err.unavailable');
+});
+
 test('any other refusal reaches the caller unchanged', async () => {
   const err = await failure('ChatSend', 'Такого контакта нет');
   assert.equal(err, 'Такого контакта нет');
