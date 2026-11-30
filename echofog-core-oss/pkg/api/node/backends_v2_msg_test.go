@@ -237,6 +237,10 @@ func (f *fakeMsg) JoinGroup(_ context.Context, link string) (app.GroupInfo, erro
 	}
 	return app.GroupInfo{ID: groupID, Title: "Команда", Kind: app.GroupPrivate, Role: "member", Members: 2, Pending: true}, nil
 }
+func (f *fakeMsg) RetryPendingJoins(context.Context) int {
+	f.note("retryjoins")
+	return 3
+}
 func (f *fakeMsg) GroupJoinRequests(id string) ([]app.JoinRequest, error) {
 	return []app.JoinRequest{{Node: nodeBob, TS: 7, Invite: "n1"}}, f.fail
 }
@@ -436,6 +440,23 @@ func TestV2ConversationsShowAPendingGroupAndItsRequests(t *testing.T) {
 	rows, _ = api.Conversations()
 	require.Empty(t, rows[0].Pending)
 	require.Equal(t, 1, rows[0].Requests, "the requests that wait for a decision are counted")
+}
+
+func TestV2ThePendingGroupTellsTheWindowHowLongItWaits(t *testing.T) {
+	api, f := newMsgApi(t)
+	f.entries = []app.ConvEntry{{Ref: app.ChatRef{Kind: "group", ID: groupID}, Kind: "group", Name: "Г"}}
+	f.groups = []app.GroupInfo{{ID: groupID, Title: "Г", Pending: true, PendingUntil: 1800000000}}
+	rows, err := api.Conversations()
+	require.NoError(t, err)
+	require.Equal(t, int64(1800000000), rows[0].PendingUntil, "the row of the chat, where the wait is shown")
+	gs, err := api.ListGroups()
+	require.NoError(t, err)
+	require.Equal(t, int64(1800000000), gs[0].PendingUntil, "the line of the group")
+
+	n, err := api.RetryPendingJoins()
+	require.NoError(t, err)
+	require.Equal(t, 3, n, "asking again reaches the app")
+	require.Contains(t, f.calls, "retryjoins")
 }
 
 func TestV2SubscribeConversationsMapsChangesAndReplacesTheOldHandler(t *testing.T) {
