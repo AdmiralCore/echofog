@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +43,37 @@ func TestKeeperLeavesAManualEntryNodeToTheEntryList(t *testing.T) {
 	require.Zero(t, joined, "the card of a manual entry node was dialed outside the entry list")
 	joined, _ = s.dialEntries(ctx)
 	require.Equal(t, 1, joined, "the entry list reaches its node")
+}
+
+// An entry line may be older than the card its node published since: when the line gives nothing
+// the card is the last try, and its success is not reported as the line's failure.
+func TestKeeperFallsBackToTheCardOfAStaleEntry(t *testing.T) {
+	a := newV2Peer(t, "sa")
+	b := newV2Peer(t, "sb")
+	a.other, b.other = b, a
+	a.start()
+	b.start()
+	aSeesB, _ := befriend(t, a, b)
+	_, err := a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: "до обрыва"})
+	require.NoError(t, err)
+
+	a.api.v2l.Lock()
+	s := a.api.v2s
+	a.api.v2l.Unlock()
+	eventually(t, "a holds a live session", func() bool { return s.rt.LiveCount() > 0 })
+	b.api.v2l.Lock()
+	device := b.api.v2s.rt.Self().DeviceID
+	b.api.v2l.Unlock()
+	// Nothing listens on port 1 of the loopback address: the line is refused at once.
+	_, err = s.boot.AddCustom("reality2-tcp://127.0.0.1:1?sni=example.com&mask=" + strings.Repeat("02", 32) +
+		"&device=" + hex.EncodeToString(device[:]))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	joined, class := s.dialEntries(ctx)
+	require.Equal(t, 1, joined, "the card of the entry node is the last try")
+	require.Empty(t, class)
 }
 
 // With no entry and no card there is nothing to dial: the state says so instead of "connecting",

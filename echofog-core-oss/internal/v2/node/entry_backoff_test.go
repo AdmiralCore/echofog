@@ -41,9 +41,10 @@ func (d *pairDialer) last() *memcarrier.Pair {
 	return d.pairs[len(d.pairs)-1]
 }
 
-// dropAndRedial dials b directly, resets the carrier from b's side and dials again at once. It
-// returns the refusal of the second dial and the journal of a.
-func dropAndRedial(t *testing.T, opt node.DialOpt) (*testNode, *testNode, *session.PathBackoffError, *lockedBuffer) {
+// dropAndRedial dials b directly, resets the carrier from b's side and dials again at once. A
+// reuse is asked of the live session before the reset: it opens no carrier. It returns the
+// refusal of the redial and the journal of a.
+func dropAndRedial(t *testing.T, opt node.DialOpt, reuse ...node.DialOpt) (*testNode, *testNode, *session.PathBackoffError, *lockedBuffer) {
 	t.Helper()
 	qb := newCarrierQueue()
 	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{qb}, nil, func(c *cards.Config) {
@@ -68,6 +69,12 @@ func dropAndRedial(t *testing.T, opt node.DialOpt) (*testNode, *testNode, *sessi
 	_, s, err := a.rt.Session(ctx, b.id.DeviceID, opt)
 	if err != nil {
 		t.Fatalf("first dial: %v", err)
+	}
+	for _, o := range reuse {
+		o.Card = opt.Card
+		if _, again, err := a.rt.Session(ctx, b.id.DeviceID, o); err != nil || again != s {
+			t.Fatalf("reuse of the live session: same=%v err=%v", again == s, err)
+		}
 	}
 	_ = dialer.last().Server.Close()
 	waitFor(t, 10*time.Second, "the session has lost every path", func() bool { _, _, ok := s.Paths(); return !ok })
@@ -114,6 +121,15 @@ func TestDroppedEntryNodeIsBackedOffBriefly(t *testing.T) {
 		_, _, err := a.rt.Session(ctx, b.id.DeviceID, opt)
 		return err == nil
 	})
+}
+
+// The session may be older than the entry: opened by a link, then the user adds the node to the
+// list, and the entry's dial gets the live session. Its pair is an entry pair all the same.
+func TestEntryOnALiveSessionMarksItsPair(t *testing.T) {
+	_, _, backoff, _ := dropAndRedial(t, node.DialOpt{Explicit: true}, node.DialOpt{Explicit: true, EntryNode: true})
+	if wait := time.Until(backoff.Until); wait > 3*time.Second {
+		t.Fatalf("the pause after the drop is %v, want a brief one", wait)
+	}
 }
 
 // Any other peer keeps the ordinary H15 backoff, a named one (a link, a call) too.
