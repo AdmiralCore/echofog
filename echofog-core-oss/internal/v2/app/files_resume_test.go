@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"testing"
@@ -281,4 +282,81 @@ func TestAnUnreachableSenderIsWaitedFor(t *testing.T) {
 	if !files.Waiting(err) {
 		t.Fatalf("%v ends the transfer", err)
 	}
+}
+
+// receiving is a running b that accepted the files a sent it, each of two chunks, their fetches held back.
+func receiving(t *testing.T, lim app.FileLimits, n int) (a, b *fileNode, ids []string) {
+	t.Helper()
+	a, b = pair(t, lim)
+	if err := b.app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b.net.block = make(chan struct{})
+	for i := range n {
+		ids = append(ids, offered(t, a, b, fmt.Sprintf("%d.bin", i)))
+		if _, err := b.app.AcceptFile(ids[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until(t, "the fetches", func() bool { _, in, _ := b.net.stats(); return in == n })
+	return a, b, ids
+}
+
+// offered sends a file of two chunks from a to b, who does not answer yet.
+func offered(t *testing.T, a, b *fileNode, name string) string {
+	t.Helper()
+	path, _ := a.file(name, 2*chunk)
+	tr, err := a.app.SendFile(context.Background(), b.hex(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := offerTo(t, a, b); err != nil {
+		t.Fatal(err)
+	}
+	return tr.ID
+}
+
+// ---- review: slots ------------------------------------------------------------------------------------------------
+
+// a download that waits for its sender holds no slot, and needs one again before it goes on
+func TestADownloadWaitingForItsSenderHoldsNoSlot(t *testing.T) {
+	a, b := pair(t, app.FileLimits{MaxActive: 1})
+	first, second := offered(t, a, b, "1.bin"), offered(t, a, b, "2.bin")
+	b.net.failAfter = 1
+	b.retry = make(chan struct{})
+	if _, err := b.app.AcceptFile(first); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, b, first, func(x app.Transfer) bool { return x.Stalled })
+	b.net.mu.Lock()
+	b.net.block = make(chan struct{})
+	b.net.mu.Unlock()
+	if _, err := b.app.AcceptFile(second); err != nil {
+		t.Fatalf("a waiting download kept the only slot: %v", err)
+	}
+	until(t, "the second fetch", func() bool { _, in, _ := b.net.stats(); return in == 1 })
+	b.retry <- struct{}{} // its time to try again, but the slot is taken: it waits on
+	b.retry <- struct{}{}
+	if calls, _, _ := b.net.stats(); calls != 2 || !b.state(first).Stalled {
+		t.Fatalf("%d fetches with one slot, the first %+v", calls, b.state(first))
+	}
+	close(b.net.block)
+	b.waitState(second, app.FileDone)
+	close(b.retry)
+	b.waitState(first, app.FileDone)
+}
+
+// after a restart a sender that is not there does not hold back the downloads queued behind its own
+func TestAnAbsentSenderDoesNotHoldTheQueueAfterARestart(t *testing.T) {
+	_, b, ids := receiving(t, app.FileLimits{}, 2)
+	b.lim.MaxActive = 1
+	b.reboot(func() {
+		b.net.block = nil
+		b.net.failAfter = 1 // whichever goes first loses its sender after one chunk
+		b.retry = make(chan struct{})
+	})
+	until(t, "one download to arrive while the other waits", func() bool {
+		x, y := b.state(ids[0]), b.state(ids[1])
+		return x.State == app.FileDone && y.Stalled || y.State == app.FileDone && x.Stalled
+	})
 }
