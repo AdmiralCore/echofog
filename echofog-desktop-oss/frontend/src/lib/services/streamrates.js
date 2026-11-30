@@ -45,5 +45,5 @@ export function rates(a, b, own) {
 /** nativeLimit(lowered): why the app's own capture goes out under the chosen quality, as the key of
  *  the line the window shows. */
 export function nativeLimit(lowered) {
-    return lowered === 'bitrate' ? 'bandwidth' : lowered === 'screens' ? 'screens' : '';
+    return lowered === 'bitrate' ? 'bandwidth' : lowered === 'screens' || lowered === 'source' ? lowered : '';
 }

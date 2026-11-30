@@ -6,6 +6,7 @@ import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
+import { nativeLimit } from './streamrates.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -1387,12 +1388,6 @@ function rms(analyser, data) {
 // What gives way when the encoder is short of time or bitrate. A screen in 'detail' mode gives up
 // frame rate and keeps its resolution (blurred text is worse than a lower frame rate); in 'motion'
 // mode, and a camera at 60 fps, it keeps moving and loses detail instead.
-/** Why the app's own capture goes out under the chosen quality, as the browser's limitation
- *  reasons say it: the bitrate the path carries ('bandwidth') or the viewers' screens. */
-function nativeLimit(lowered) {
-  return lowered === 'bitrate' ? 'bandwidth' : lowered === 'screens' ? 'screens' : '';
-}
-
 async function applySenderQuality(sender, quality, screenMode = '') {
   if (!sender) return;
   try {

@@ -223,7 +223,7 @@ func (s *Stream) run(ready chan<- error) {
 	top := Level{Width: s.o.Width, Height: s.o.Height, FPS: s.o.FPS, Kbps: s.o.BitrateKbps}
 	lad := newLadder(top, s.o.Levels)
 	sourceHz := refreshRate(tg)
-	lad.fps = pickFPS(top.FPS, sourceHz, s.viewerRates())
+	lad.follow(top.FPS, sourceHz, s.viewerRates())
 	lv := lad.start(int(s.bitrate.Load()/1000), time.Now())
 	outW, outH := outputSize(int(c.contentW), int(c.contentH), lv.Width, lv.Height)
 	fps := lv.FPS
@@ -395,7 +395,7 @@ func (s *Stream) run(ready chan<- error) {
 			if hz := refreshRate(tg); hz > 0 {
 				sourceHz = hz // the monitor's mode changed, or the window moved to another one
 			}
-			lad.fps = pickFPS(top.FPS, sourceHz, s.viewerRates())
+			lad.follow(top.FPS, sourceHz, s.viewerRates())
 			if l, why, ok := lad.next(int(s.bitrate.Load()/1000), now); ok {
 				if err := change(l, why); err != nil {
 					endErr = err
