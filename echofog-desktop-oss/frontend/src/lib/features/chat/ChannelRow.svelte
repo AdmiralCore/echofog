@@ -19,10 +19,14 @@
 
   const dispatch = createEventDispatcher();
   const { nameOf } = useChat();
+  // The call layer names people by their device id, the rest of the window by its peer id: in the
+  // room I am in, my own row is the call's own self (`$callState.self`), not `$me.id`, or the same
+  // person is listed twice — once as "You" and once by the hex of the device.
+  $: selfId = (inRoom === ch.id && $callState.self) || $me.id;
   // in the room I am in, the live call is the truth (the channel list is read again only on a core event
   // and lags behind a join); in the others the list's members, as before
   $: members = inRoom === ch.id
-    ? [...new Set([$me.id, ...($callState.members?.length ? $callState.members : ch.call?.members || [])])]
+    ? [...new Set([selfId, ...($callState.members?.length ? $callState.members : ch.call?.members || [])])]
     : ch.call?.members || [];
   $: people = members.length;
   // the last message of a text channel (T11.3e): who wrote it and the start of it, so a column says what is new
@@ -66,7 +70,7 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div class="in-room" class:joinable={inRoom === ch.id || (ch.canJoin ?? conv.can.call)} on:click={() => (inRoom === ch.id || (ch.canJoin ?? conv.can.call)) && enterRoom()}>
     {#each members as id (id)}
-      <div class="who-in"><Avatar {id} name={id === $me.id ? $t('chats.You') : $nameOf(id)} size={18} /><span class="nm">{id === $me.id ? $t('chats.You') : $nameOf(id)}</span></div>
+      <div class="who-in"><Avatar {id} name={id === selfId ? $t('chats.You') : $nameOf(id)} size={18} /><span class="nm">{id === selfId ? $t('chats.You') : $nameOf(id)}</span></div>
     {/each}
   </div>
 {/if}

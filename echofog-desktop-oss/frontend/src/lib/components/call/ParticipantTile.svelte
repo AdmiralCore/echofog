@@ -52,7 +52,8 @@
     $: micOff = isSelf && $callState.isMicMuted;
     $: deaf = isSelf && $callState.isDeafened;
     $: localMuted = !!$callState.localMuted[peer];
-    $: name = $peerName(peer);
+    // the call names my own tile by the device id, which the address book does not know: it is "You"
+    $: name = isSelf ? $t('chats.You') : $peerName(peer);
     $: isCoordinator = peer === $callState.coordinator;
     // the avatar reacts to a projectile that lands on it; the throw layer draws the flight
     let hit = false;

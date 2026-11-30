@@ -20,3 +20,20 @@ test('the head of a space offers no call: calls belong to its voice rooms', () =
   assert.doesNotMatch(conv, /hasRooms/, 'the view no longer passes a room count to the head');
   assert.match(header, /\{conv\.kind === 'group'\}|space = conv\.kind === 'group'/, 'a space is the group kind');
 });
+
+// The call layer names people by their device id; the rest of the window (the account, the address
+// book) knows the peer id. In a room the two must not both be counted: the owner saw himself twice,
+// once as "You" and once by the hex of his own device.
+const row = readFileSync(new URL('../src/lib/features/chat/ChannelRow.svelte', import.meta.url), 'utf8');
+const tile = readFileSync(new URL('../src/lib/components/call/ParticipantTile.svelte', import.meta.url), 'utf8');
+
+test('my own row in a room is the call self, not the account peer: no second me', () => {
+  assert.match(row, /\$: selfId = \(inRoom === ch\.id && \$callState\.self\) \|\| \$me\.id;/,
+    'the room I am in takes the call self');
+  assert.match(row, /new Set\(\[selfId,/, 'the roster is deduplicated by that id');
+  assert.doesNotMatch(row, /new Set\(\[\$me\.id,/, 'the account peer id is no longer what the room counts');
+  assert.match(row, /id === selfId \? \$t\('chats\.You'\)/, 'the row is named "You" by that id');
+
+  assert.match(tile, /\$: name = isSelf \? \$t\('chats\.You'\) : \$peerName\(peer\);/,
+    'my own tile is "You", not the hex of the device');
+});
