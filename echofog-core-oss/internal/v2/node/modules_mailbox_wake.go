@@ -1,6 +1,9 @@
 package node
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // WakeMailbox ends the pause of the mailbox fetch loop, so that it looks at the queues now. A phone
 // calls for it when something the pause did not foresee changed: the network came back, the app came
@@ -29,4 +32,9 @@ func (r *Runtime) FetchMailbox(ctx context.Context) error {
 		return nil
 	}
 	return recv.Tick(ctx)
+}
+
+// fetchPause is a stub: the tests come first.
+func fetchPause(prev time.Duration, failed bool, bg Background) time.Duration {
+	return nextFetchPause(prev, failed, bg == BackgroundLimited)
 }

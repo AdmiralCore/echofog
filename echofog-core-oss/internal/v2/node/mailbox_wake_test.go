@@ -119,3 +119,34 @@ func TestFetchMailboxRefusesWhenSuspendedOrStopped(t *testing.T) {
 		t.Fatalf("a node without a mailbox: %v", err)
 	}
 }
+
+// FetchMailbox does the work itself: it does not just ask the loop to, which would hide a failure.
+func TestFetchMailboxReportsWhatStoppedIt(t *testing.T) {
+	_, rcpt, _ := sleepingRecipient(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := rcpt.rt.FetchMailbox(ctx); err == nil {
+		t.Fatal("a fetch with a cancelled context reported nothing")
+	}
+}
+
+func TestMailboxLoopWakesFromSuspended(t *testing.T) {
+	w, rcpt, deposit := sleepingRecipient(t)
+	if err := rcpt.rt.SetBackground(node.BackgroundSuspended); err != nil {
+		t.Fatal(err)
+	}
+	if !drained(w, 10*time.Second) {
+		t.Fatal("the message left from before was not fetched on the change")
+	}
+	deposit()
+	time.Sleep(2 * time.Second)
+	if drained(w, 0) {
+		t.Fatal("a suspended node fetched")
+	}
+	if err := rcpt.rt.SetBackground(node.BackgroundForeground); err != nil {
+		t.Fatal(err)
+	}
+	if !drained(w, 10*time.Second) {
+		t.Fatal("not fetched after the suspension ended")
+	}
+}
