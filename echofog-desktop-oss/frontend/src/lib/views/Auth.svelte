@@ -244,6 +244,7 @@
       <div>
         <h2>{$t('auth.restoreTitle')}</h2>
         <p class="muted small lead">{$t('auth.restoreHint')}</p>
+        <p class="muted small lead">{$t('auth.restoredNote')}</p>
       </div>
       <form class="stack" on:submit|preventDefault={submitRestore}>
         <Textarea rows={3} label={$t('auth.recoveryPhrase')} bind:value={phrase} spellcheck="false" autocomplete="off" placeholder={$t('auth.phrasePlaceholder')} />

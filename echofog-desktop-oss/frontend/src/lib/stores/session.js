@@ -91,6 +91,7 @@ export async function chooseAccess(mode) {
 export async function restore(phrase, password, passphrase = '') {
   await App.Recover(phrase.trim().split(/\s+/).join(' '), passphrase, password);
   await start();
+  restoredNote.set(true);
 }
 
 async function start() {
@@ -106,6 +107,7 @@ export async function logout() {
   try { await App.Logout(); } catch (_) { /* already stopped */ }
   me.set({ id: '', pubKey: '' });
   profile.set('');
+  restoredNote.set(false);
   await boot();
 }
 
