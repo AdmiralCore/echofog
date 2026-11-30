@@ -905,7 +905,21 @@ func TestTransferEvents(t *testing.T) {
 	tr, _ := a.app.SendFile(context.Background(), b.hex(), path)
 	_ = offerTo(t, a, b)
 	_, _ = b.app.AcceptFile(tr.ID)
-	b.waitState(tr.ID, app.FileDone)
+	// A transfer is saved before its event is emitted (files.go: finish unlocks, then emit), so the
+	// state can be visible a moment before the subscriber is called: wait for the event itself.
+	until(t, "the done event", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, s := range seen {
+			if s.State == app.FileDone {
+				return true
+			}
+		}
+		return false
+	})
+	if got := b.state(tr.ID); got.State != app.FileDone {
+		t.Fatalf("event done but state %q", got.State)
+	}
 	stop()
 	mu.Lock()
 	n := len(seen)
