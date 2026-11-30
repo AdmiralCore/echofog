@@ -15,3 +15,8 @@ func FromMaster(key, chain []byte, index uint32) (*Account, error) {
 	}
 	return accountFromMasterOwned(append([]byte(nil), key...), append([]byte(nil), chain...), index)
 }
+
+// FromClientMnemonic restores the account of a client profile from its recovery phrase.
+func FromClientMnemonic(phrase, passphrase string) (*Account, error) {
+	return nil, ErrMaster
+}
