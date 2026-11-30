@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -389,5 +391,41 @@ func TestAfterARestartNothingIsFetchedFromABlockedContact(t *testing.T) {
 	}
 	if got := b.state(ids[0]); got.State != app.FileActive || !got.Stalled {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// ---- review: stop -------------------------------------------------------------------------------------------------
+
+// an offer accepted by itself (a picture, a voice clip) may come while Stop waits: neither it nor the
+// downloads queued after a restart outlive the Stop
+func TestStopEndsWhatIsAcceptedWhileItWaits(t *testing.T) {
+	a, b, _ := receiving(t, app.FileLimits{}, 3)
+	late := offered(t, a, b, "late.bin")
+	b.lim.MaxActive = 2
+	b.reboot(nil)
+	until(t, "two fetches", func() bool { _, in, _ := b.net.stats(); return in == 2 })
+	var once atomic.Bool
+	b.net.mu.Lock()
+	b.net.cancelled = func() {
+		if once.CompareAndSwap(false, true) {
+			until(t, "a free slot", func() bool {
+				_, err := b.app.AcceptFile(late)
+				return !errors.Is(err, app.ErrTooManyTransfers)
+			})
+		}
+	}
+	b.net.mu.Unlock()
+	stopped := make(chan error, 1)
+	go func() { stopped <- b.app.Stop(context.Background()) }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop does not return: a fetch started while it waited")
+	}
+	if _, in, _ := b.net.stats(); in != 0 {
+		t.Fatalf("%d fetches outlived Stop", in)
 	}
 }

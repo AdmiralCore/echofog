@@ -141,6 +141,7 @@ type fakeFiles struct {
 	block     chan struct{} // when set, Fetch waits for it (or for its context)
 	confirm   bool          // tell the sender that the file arrived, as files.Fetch does
 	err       error
+	cancelled func() // called when a held back fetch is cancelled, before it returns
 }
 
 func (f *fakeFiles) Fetch(ctx context.Context, from [32]byte, o files.Offer, st files.Store, opt files.FetchOptions) error {
@@ -174,6 +175,12 @@ func (f *fakeFiles) Fetch(ctx context.Context, from [32]byte, o files.Offer, st 
 	if block != nil {
 		select {
 		case <-ctx.Done():
+			f.mu.Lock()
+			hook := f.cancelled
+			f.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			return ctx.Err()
 		case <-block:
 		}
