@@ -1721,3 +1721,28 @@ func TestRequestLimitHoldsForMessagesAtOnce(t *testing.T) {
 		t.Errorf("%d requests wait on one invitation (%v), want 20", len(reqs), err)
 	}
 }
+
+// Two who may let in hold the same request. One lets the newcomer in and later removes them, and the other
+// never looked in between: the old request must not be there to bring them back.
+func TestRequestGoesWithTheMemberItAskedFor(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	ask, _ := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drain()
+	if _, err := carol.app.JoinGroup(ctx, ask.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.GroupJoinDecide(ctx, id, carol.nodeHex(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.GroupRemove(ctx, id, carol.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(id); err != nil || len(reqs) != 0 {
+		t.Errorf("the request of a member who was let in and removed: %+v, %v", reqs, err)
+	}
+}
