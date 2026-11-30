@@ -82,6 +82,9 @@ type config struct {
 	// Ephemeral makes a throwaway account that is kept nowhere (tests, hosts); without it and without a
 	// Mnemonic the account is kept sealed by the SecretStore.
 	Ephemeral bool `json:"ephemeral"`
+	// Background is the lifecycle state to start in (Background's values); empty is foreground. A
+	// scheduled job starts a node nobody looks at: it must not open sessions before it is told so.
+	Background string `json:"background"`
 }
 
 // instance is one running node.
@@ -353,6 +356,11 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	if err := inst.compose(cfg, prof, local, sources, ss); err != nil {
 		return nil, err
 	}
+	if cfg.Background != "" {
+		if err := inst.setState(node.Background(cfg.Background)); err != nil {
+			return nil, fmt.Errorf("mobile: config: %w", err)
+		}
+	}
 	return inst, nil
 }
 
@@ -458,7 +466,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
-			i.onChat(c, newsRules{now: time.Now, alert: a.ChatAlert, blocked: func(string) bool { return false }})
+			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
 		}),
 	)
 	return nil

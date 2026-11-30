@@ -1,9 +1,9 @@
 package org.echofog.android;
 
 /**
- * One run of the scheduled job that fetches mail without a push service: while the foreground
- * service lives, the core polls by itself and there is nothing to do; otherwise the core is started
- * (a process the system made anew has none), its mailbox fetched once, and the job is over.
+ * One run of the scheduled job that fetches mail without a push service. While the window is shown
+ * the core polls by itself. Otherwise the job does, beside the foreground service too: that service
+ * does not keep the processor awake, so the core's own pauses can last far longer than they say.
  */
 final class FetchRun {
     /** The shortest period the system allows a periodic job. */
@@ -14,6 +14,7 @@ final class FetchRun {
     interface Steps {
         boolean windowVisible();
 
+        /** Tells the core to look at the network again: without the service nobody watched it. */
         void networkChanged();
 
         void startCore();
@@ -27,12 +28,13 @@ final class FetchRun {
 
     /** The outcome, for the log: the text of an error may hold anything, so only its type is named. */
     static String run(Steps steps) {
-        if (false) { // stub: the tests come first
+        if (steps.windowVisible()) {
             return "skipped";
         }
         try {
             steps.startCore();
             steps.awaitCore();
+            steps.networkChanged();
             steps.fetch(FETCH_SECONDS);
             return "fetched";
         } catch (Exception e) {

@@ -49,8 +49,9 @@ final class CoreHost implements Bridge.Core {
     private CoreHost() {}
 
     private void startCore() throws Exception {
-        Mobile.start(config(context), callbacks(context), new KeystoreSecretStore());
-        state.coreStarted(); // once for each start that succeeded
+        String as = state.current();
+        Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
+        state.coreStarted(as); // once for each start that succeeded
     }
 
     /** The window is in front of the user, or not. */
@@ -67,8 +68,13 @@ final class CoreHost implements Bridge.Core {
     FetchRun.Steps fetchSteps(Context from) {
         return new FetchRun.Steps() {
             @Override
-            public boolean serviceAlive() {
-                return state.serviceAlive();
+            public boolean windowVisible() {
+                return state.windowVisible();
+            }
+
+            @Override
+            public void networkChanged() {
+                CoreHost.this.networkChanged();
             }
 
             @Override
@@ -123,12 +129,13 @@ final class CoreHost implements Bridge.Core {
         }
     }
 
-    private static String config(Context context) throws Exception {
+    private static String config(Context context, String background) throws Exception {
         PowerManager power = context.getSystemService(PowerManager.class);
         ConnectivityManager net = context.getSystemService(ConnectivityManager.class);
         return new JSONObject()
                 .put("data_dir", new File(context.getFilesDir(), "core").getAbsolutePath())
                 .put("platform", "android")
+                .put("background", background)
                 .put("low_power", power.isPowerSaveMode())
                 .put("metered", net.isActiveNetworkMetered())
                 .toString();

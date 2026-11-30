@@ -99,7 +99,12 @@ public final class MainActivity extends Activity {
         CoreHost.get().window(true);
         MessageNotice.cancel(this);
         // also when the window comes back after the service was stopped, by the system or the user
-        startForegroundService(new Intent(this, CoreService.class));
+        try {
+            startForegroundService(new Intent(this, CoreService.class));
+        } catch (IllegalStateException e) {
+            // Android 12+ refuses when the system does not count the window as in front (a window
+            // made again after its web view died): the next time it is shown asks again
+        }
         FetchJob.schedule(this);
     }
 

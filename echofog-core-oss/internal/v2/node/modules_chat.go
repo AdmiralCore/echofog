@@ -229,7 +229,7 @@ func (r *Runtime) registerChat() {
 						r.log.Debug("node: mailbox fetch", "err", err)
 					}
 				}
-				pause = nextFetchPause(pause, failed, r.Background() == BackgroundLimited)
+				pause = fetchPause(pause, failed, r.Background())
 				select {
 				case <-r.ctx.Done():
 					return

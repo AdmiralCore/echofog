@@ -45,14 +45,15 @@ final class CoreState {
         change();
     }
 
-    /** A core that has just started knows nothing yet: it is told how things stand, at once. */
-    String current() {
-        return ""; // stub: the tests come first
+    /** The state that holds now: a core is started in it. */
+    synchronized String current() {
+        return target();
     }
 
+    /** A core has started in startedAs; what changed while it started is told at once. */
     synchronized void coreStarted(String startedAs) {
         drop();
-        told = FOREGROUND;
+        told = startedAs;
         tell(target());
     }
 

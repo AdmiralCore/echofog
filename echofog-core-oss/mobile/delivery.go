@@ -19,31 +19,80 @@ const newMessageEvent = `{"kind":"message.new","source":"chat"}`
 const (
 	fetchDefault = 25 * time.Second
 	fetchMax     = 120 * time.Second
+	// maxNewsAge is how old a message may be and still be news: a mailbox keeps one for 7 days
+	// (services.md 5), and the sender's clock may be off by a little.
+	maxNewsAge = 7*24*time.Hour + time.Hour
 )
 
-// The calls into the runtime that a test replaces.
-var (
-	fetchMailbox = func(ctx context.Context, rt *node.Runtime) error { return rt.FetchMailbox(ctx) }
-	wakeMailbox  = func(rt *node.Runtime) { rt.WakeMailbox() }
-)
+// fetchSettle is how long a suspended node stays awake after a fetch: the receipt of what came, and
+// what waited to be sent, leave through the outbox, which looks every 2 seconds. A test shortens it.
+var fetchSettle = 5 * time.Second
 
-// announces says whether a change brings a message to tell the user about: one that is new to the
-// reader, of somebody else, and that the chat's settings do not silence (alert: App.ChatAlert).
+// mailboxes is the part of the runtime a fetch and a change of network use.
+type mailboxes interface {
+	FetchMailbox(context.Context) error
+	WakeMailbox()
+}
+
+// mailboxOf gives the node's own; a test puts a fake in its place.
+var mailboxOf = func(i *instance) mailboxes { return i.rt }
+
+// newsRules is what says whether a message is news.
+type newsRules struct {
+	now     func() time.Time
+	alert   func(convlog.Message) string // App.ChatAlert: the user's own, mutes, modes, mentions
+	blocked func(author string) bool
+}
+
+// announces says whether a change brings a message to tell the user about. The log calls a message
+// new when it first sees it in this run, so that alone is not news: history that comes by sync, or
+// an old message whose last reaction is taken back, would be. News is of somebody else, recent, not
+// silenced, and unread (a reply in a followed thread is not counted as unread, and is loud). A
+// stranger's request and a blocked sender never ring the phone.
 func announces(c app.ConvChange, r newsRules) bool {
-	alert := r.alert
+	if c.Conversation.Request || c.Conversation.Blocked {
+		return false
+	}
+	unread := c.Conversation.Unread > 0 || c.Conversation.Mentions > 0
+	oldest := r.now().Add(-maxNewsAge).UnixMilli()
 	fresh := make(map[string]bool, len(c.Fresh))
 	for _, id := range c.Fresh {
 		fresh[id] = true
 	}
 	for _, m := range c.Messages {
-		if !fresh[m.ID] || m.Mine || m.Legacy || m.Kind == "system" {
+		if !fresh[m.ID] || m.Mine || m.Legacy || m.Kind == "system" || m.TS < oldest {
 			continue
 		}
-		if alert(m) != app.AlertNone {
+		alert := r.alert(m)
+		if alert == app.AlertNone || !unread && (m.Thread == "" || alert != app.AlertLoud) {
+			continue
+		}
+		if !r.blocked(m.Author) {
 			return true
 		}
 	}
 	return false
+}
+
+// blockedAuthors answers whether the author of a message, named by peer id, is a blocked contact.
+// A blocked member of a shared group still writes into its log.
+func blockedAuthors(contacts func() ([]app.Contact, error), nodeOf func(string) (string, bool)) func(string) bool {
+	return func(peer string) bool {
+		node, ok := nodeOf(peer)
+		if !ok {
+			return false
+		}
+		list, err := contacts()
+		if err != nil {
+			return false
+		}
+		for _, c := range list {
+			if c.Node == node {
+				return c.Blocked
+			}
+		}
+		return false
+	}
 }
 
 // onChat passes a change of a chat to the app, followed by the signal of a new message.
@@ -53,6 +102,9 @@ func (i *instance) onChat(c app.ConvChange, r newsRules) {
 		i.ev.emit(newMessageEvent)
 	}
 }
+
+// chatSubscriber is onChat; a test watches the subscription through it.
+var chatSubscriber = (*instance).onChat
 
 // setState keeps the state the app asks for and tells the runtime.
 func (i *instance) setState(wanted node.Background) error {
@@ -75,6 +127,12 @@ func (i *instance) applyState() error {
 		state = node.BackgroundLimited
 	}
 	return i.rt.SetBackground(state)
+}
+
+func (i *instance) wantsSuspended() bool {
+	i.stateMu.Lock()
+	defer i.stateMu.Unlock()
+	return i.wanted == node.BackgroundSuspended
 }
 
 func (i *instance) countFetch(by int) error {
@@ -104,31 +162,12 @@ func FetchOnce(timeoutSeconds int) error {
 	defer func() { _ = inst.countFetch(-1) }()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	return fetchMailbox(ctx, inst.rt)
+	err = mailboxOf(inst).FetchMailbox(ctx)
+	if inst.wantsSuspended() { // some of it may have come even when the fetch failed
+		select {
+		case <-time.After(fetchSettle):
+		case <-ctx.Done():
+		}
+	}
+	return err
 }
-
-// newsRules is what says whether a message is news.
-type newsRules struct {
-	now     func() time.Time
-	alert   func(convlog.Message) string
-	blocked func(author string) bool
-}
-
-// blockedAuthors is a stub: the tests come first.
-func blockedAuthors(func() ([]app.Contact, error), func(string) (string, bool)) func(string) bool {
-	return func(string) bool { return false }
-}
-
-// chatSubscriber is a stub: the tests come first.
-var chatSubscriber = (*instance).onChat
-
-// mailboxes is a stub: the tests come first.
-type mailboxes interface {
-	FetchMailbox(context.Context) error
-	WakeMailbox()
-}
-
-var mailboxOf = func(*instance) mailboxes { return nil }
-
-// fetchSettle is a stub: the tests come first.
-var fetchSettle = 5 * time.Second

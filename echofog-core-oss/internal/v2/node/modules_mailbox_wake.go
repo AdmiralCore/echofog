@@ -34,7 +34,9 @@ func (r *Runtime) FetchMailbox(ctx context.Context) error {
 	return recv.Tick(ctx)
 }
 
-// fetchPause is a stub: the tests come first.
+// fetchPause is the pause of the fetch loop before its next turn. Out of the foreground it is long:
+// a limited node looks rarely, and a suspended one fetches nothing, so it need not wake until
+// WakeMailbox says that something changed.
 func fetchPause(prev time.Duration, failed bool, bg Background) time.Duration {
-	return nextFetchPause(prev, failed, bg == BackgroundLimited)
+	return nextFetchPause(prev, failed, bg != BackgroundForeground)
 }
