@@ -111,6 +111,8 @@
     if (e.key === 'Escape') { e.preventDefault(); close(); }
   }
   const short = (id) => (id ? id.slice(0, 8) + '…' + id.slice(-4) : '');
+  // the host and port of a node line: the key in it (mask=) is never shown
+  const entryHost = (s) => { try { return new URL(s).host; } catch (_) { return ''; } };
 </script>
 
 <svelte:window on:keydown={onKey} />
@@ -143,6 +145,9 @@
               {#if invite?.sni}{' · '}{$t('links.cover', { sni: invite.sni })}{/if}
               {#if invite?.relays}{' · '}{$t('links.viaRelay', { n: invite.relays })}{/if}
             </span>
+          {:else if link.kind === 'entry'}
+            <b>{$t('links.entryAsk')}</b>
+            <span class="small faint">{$t('links.kind.entry')} · <span class="mono">{entryHost(link.text)}</span></span>
           {:else if link.kind === 'contact'}
             <b>{$t('links.kind.contact')}</b>
             <span class="small faint mono">{short(link.key)}</span>
@@ -164,6 +169,8 @@
               <span class="small faint">{$t('links.relayUnavailableV2')}</span>
             {/if}
             <button disabled={!!busy} on:click={addBootstrap}>{#if busy === 'boot'}<span class="spinner"></span>{/if}<Icon name="globe" size={16} /> {$t('links.addBootstrap')}</button>
+          {:else if link.kind === 'entry'}
+            <button class="primary" disabled={!!busy} on:click={() => act('entry', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')))}>{#if busy === 'entry'}<span class="spinner light"></span>{/if}<Icon name="globe" size={16} /> {$t('links.addEntry')}</button>
           {:else if link.kind === 'contact'}
             <input bind:value={name} maxlength="64" placeholder={$t('links.contactName')} on:keydown={(e) => e.key === 'Enter' && name.trim() && addPerson()} />
             <button class="primary" disabled={!!busy || !name.trim()} on:click={addPerson}>{#if busy === 'contact'}<span class="spinner light"></span>{/if}<Icon name="userPlus" size={16} /> {$t('links.addContact')}</button>

@@ -103,7 +103,7 @@ export function webLinkOf(link) {
   return '';
 }
 
-/** What a pasted text is: { kind: 'join' | 'node' | 'contact' | 'group', … } or null. */
+/** What a pasted text is: { kind: 'join' | 'node' | 'entry' | 'contact' | 'group', … } or null. */
 export function classifyLink(text) {
   text = fromWebLink((text || '').trim()).trim();
   if (!text || text.length > MAX_LINK) return null;
@@ -111,6 +111,8 @@ export function classifyLink(text) {
   const group = /^echofog-group:2:(.*)$/i.exec(text);
   if (group) return groupDataOK(group[1]) && text.length <= MAX_GROUP_LINK ? { kind: 'group', text } : null;
   if (/^fogroup[12]:/i.test(text)) return { kind: 'group', text };
+  // one line of the entry-node list (Settings > Network > Entry nodes): the core checks the rest
+  if (/^(noise3|reality2-quic|reality2-tcp):\/\/\S+$/i.test(text)) return { kind: 'entry', text };
   const node = parseRelayLink(text);
   if (node) return { kind: 'node', text, peerId: node.peerId, addr: node.addr };
   const c = parseContactInput(text);
