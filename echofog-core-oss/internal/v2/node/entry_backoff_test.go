@@ -18,7 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
-// pairDialer answers a direct noise3 dial with an in-memory carrier to target and keeps the pairs,
+// pairDialer answers a direct dial with an in-memory carrier to target and keeps the pairs,
 // so a test can reset the one in use.
 type pairDialer struct {
 	target *carrierQueue
@@ -46,10 +46,14 @@ func (d *pairDialer) last() *memcarrier.Pair {
 func dropAndRedial(t *testing.T, opt node.DialOpt) (*testNode, *testNode, *session.PathBackoffError, *lockedBuffer) {
 	t.Helper()
 	qb := newCarrierQueue()
-	b := newTestNodeWith(t, cards.Visible, false, []carrier.Listener{qb}, nil, nil)
+	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{qb}, nil, func(c *cards.Config) {
+		// one camouflaged address: the only suite a plan keeps while the countries are unknown
+		c.Listeners = []cards.Listener{{Suite: objects.SuiteReality2TCP, Host: "203.0.113.10", Port: 443,
+			SNI: "example.com", Mask: c.Listeners[0].Mask}}
+	}, nil)
 	dialer := &pairDialer{target: qb}
 	reg := carrier.NewRegistry()
-	reg.RegisterDialer(objects.SuiteNoise3, dialer)
+	reg.RegisterDialer(objects.SuiteReality2TCP, dialer)
 	journal := &lockedBuffer{}
 	a := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
 		c.Registry = reg
@@ -98,7 +102,7 @@ func TestDroppedEntryNodeIsBackedOffBriefly(t *testing.T) {
 		t.Fatalf("the journal does not say the pair is backed off: %s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "backed off until") && (strings.Contains(line, "127.0.0.1") || strings.Contains(line, b.id.DeviceID.String())) {
+		if strings.Contains(line, "backed off until") && (strings.Contains(line, "203.0.113.10") || strings.Contains(line, "example.com") || strings.Contains(line, b.id.DeviceID.String())) {
 			t.Fatalf("the pause line carries an address or a device: %s", line)
 		}
 	}
