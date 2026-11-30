@@ -162,9 +162,11 @@ the phrase and its optional passphrase. The root the path starts at depends on t
 | client: desktop, CLI node, phone | `S` itself: key = `S[0..32]`, chain code = `S[32..64]`. There is **no** SLIP-0010 master step. |
 | server (`identity.json`) | the SLIP-0010 master of `S`: the two halves of `HMAC-SHA512("ed25519 seed", S)` |
 
-The same phrase therefore gives one account in a client profile and another in a server profile, and
-restores a profile of its own kind only. This difference is to be unified later, together with a
-version in `identity.json`. A client profile stores its root, not the phrase.
+The same phrase therefore gives one account in a client profile and another in a server profile: a
+client restore of a server phrase does not give the server's account (and there is no command yet
+that restores a server profile from its phrase). This difference is to be unified later, together
+with a version in `identity.json`. A desktop or CLI node profile stores its root, not the phrase; a
+phone seals the phrase ([platforms.md](platforms.md)) and derives the root at every start.
 
 Vector of a client profile, phrase `abandon` eleven times followed by `about`, no passphrase, account
 0: account public key `289e5e82407b93d2c9ff6eaff81da2c8db971b505036fa1d72f9438531662b84`, node ID

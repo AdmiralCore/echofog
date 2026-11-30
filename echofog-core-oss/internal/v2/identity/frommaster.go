@@ -12,9 +12,9 @@ import (
 var ErrMaster = errors.New("identity: bad master key")
 
 // FromMaster restores the account from the root of a key tree: the key and the chain code the path
-// m/44'/999'/index'/0' starts at. A client profile keeps exactly that pair, never the phrase, and
-// AD7 requires the same account key as v1: the derivation from here on is the one FromMnemonicIndex
-// runs. The caller keeps its slices; FromMaster copies them.
+// m/44'/999'/index'/0' starts at. A desktop or CLI node profile keeps exactly that pair, never the
+// phrase, and AD7 requires the same account key as v1: the derivation from here on is the one
+// FromMnemonicIndex runs. The caller keeps its slices; FromMaster copies them.
 func FromMaster(key, chain []byte, index uint32) (*Account, error) {
 	if len(key) != 32 || len(chain) != 32 {
 		return nil, ErrMaster
