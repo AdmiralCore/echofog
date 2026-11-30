@@ -50,7 +50,8 @@ SHA-256(group_id || title || type (1 byte) || creator (32) || creator_pub (32)
 ```
 
 `description` is **not** in the hash, and the invitation digest covers the genesis only through the
-hash, so neither signature protects the description.
+hash, so neither signature protects the description. The hash has no length prefixes between the two
+strings `group_id` and `title`.
 
 ### 1.2 Reading
 
@@ -59,12 +60,15 @@ not verify (title and group ID present, known type, signature, `creator` matchin
 nonce is not 32 characters, or whose signature by `i` does not verify. Every such failure, and a term
 that is over, gives one and the same refusal.
 
-The signature only shows that the link was not changed on the way. Whether it lets anybody in is
-decided by the group's log: the invitation event carries the term, the number of uses, the role, the
-approval flag and the revocation. In a private group the log counts a member's own join only with an
-invitation that does not ask for approval. In an open room and in a channel a member's own join needs no
-invitation, so approval is no border there, and the app does not make approval links for them. Only a
-member who may manage roles makes an approval link.
+The signatures only show that the signed fields were not changed on the way. Whether the link lets
+anybody in is decided by the group's log and by those who read the join message. The log's invitation
+event carries the term, the number of uses, the role, the approval flag and the revocation. When it
+counts a member's own join, the log checks the revocation, the uses and the approval flag; it does not
+check the term. The term is checked by the newcomer when it reads the link, and by whoever receives a
+join message. In a private group the log counts a member's own join only with an invitation that does
+not ask for approval. In an open room and in a channel a member's own join needs no invitation, so
+approval is no border there. The app makes an approval link only in a private group and only for a
+member who may manage roles; this is a rule of the app, the log lets anybody who may invite make one.
 
 ## 2. The join message `fogjoin2:` (v1)
 
@@ -80,21 +84,27 @@ at most 2048 bytes. It is not shown as a chat message.
 **To whom.** To the maker of the invitation (`i`) and to the creator of the group
 (`genesis.creator_pub`) when that is another account: either may be the one who can let in.
 
-**When.** At once when the newcomer joins. While the group waits, again at the start of the node and
-every 30 minutes ±20 %, until the earlier of seven days after joining and the end of the link's term.
-The person may ask again by hand, at most once a minute per group. A node that was ever let in does not
-repeat it, so a removed member does not come back by itself.
+**When.** At once when the newcomer joins. The one exception is a node that holds the history and the
+invitation already (it was in the group before) and joins by a link without approval: it writes its join
+event directly. While the group waits, the message goes again at the start of the node and every 30
+minutes ±20 %, until the earlier of seven days after joining and the end of the link's term. The person
+may ask again by hand, at most once a minute per group. While the last copy to an account still waits in
+the chat/2 outbox (which repeats its delivery by itself), no other copy is queued for that account. A
+node that was ever let in does not repeat it, so a removed member does not come back by itself.
 
 **The receiver** drops it without an answer unless all of this holds: `v` is 1; `p` is the account the
 message was authenticated from; the receiver keeps the group, is a member of it and the group is not
-closed; `n` names an invitation of its log that is not used up and not past its term; `p` is not banned.
+closed; `n` names an invitation of its log that is not revoked, not used up and not past its term; `p`
+is not banned.
 A blocked contact is dropped too. Then:
 
 - `p` is already a member (a device that lost its copy): the history is handed over;
 - the invitation asks for approval: a request is kept, only by a member who may manage roles. At most
-  20 requests wait per invitation and 200 per group, for seven days. A request that was declined is not
-  kept again for the same invitation during those days. A request of an account that is a member by now
-  is dropped. A declined newcomer is told nothing;
+  20 requests wait per invitation and 200 per group, for seven days. A request is kept by each of the
+  receivers that may manage roles, and each decides for itself. A node that declined a request does not
+  keep it again for the same invitation for seven days from the decline; the other holder of it is not
+  told. A request goes when the log says that its account joined, was removed or was banned. A declined
+  newcomer is told nothing;
 - otherwise the history is handed over.
 
 **Handing over** sends the events of the group's log (at most 1 MiB; the sync brings the rest) and
