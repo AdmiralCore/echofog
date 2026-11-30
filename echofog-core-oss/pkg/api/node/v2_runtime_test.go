@@ -117,6 +117,7 @@ type v2Peer struct {
 	mnemonic string
 	mu       sync.Mutex
 	q        *v2Queue
+	rt       *v2node.Runtime // the runtime that runs now (mu)
 	other    *v2Peer
 	// net and all are set when three or more stacks share one process: the dialer then routes by
 	// device, and the test directory resolves every node of the net.
@@ -184,6 +185,9 @@ func newV2Peer(t *testing.T, name string) *v2Peer {
 		},
 		Dialer: func(rt *v2node.Runtime) links.Dialer {
 			keepTheClockCheckOffTheNetwork(rt.Clock())
+			p.mu.Lock()
+			p.rt = rt
+			p.mu.Unlock()
 			return v2MemDialer{rt: rt, peer: func() *v2Queue { return p.other.queue() },
 				onPair: p.trackPair,
 				byDevice: func(d v2node.DeviceID) *v2Queue {
@@ -768,10 +772,33 @@ func TestProtocol1DoesNotStartTheV2Stack(t *testing.T) {
 	require.Nil(t, api.v2App())
 }
 
+// reach opens the session from p to the public node q by q's public card. It stands for the dial the
+// runtime itself makes to the card the DHT gives: the in-memory network has no addresses to dial, so
+// without it only contacts (whose link dialer is the in-memory one) ever get a session.
+func reach(t *testing.T, p, q *v2Peer) {
+	t.Helper()
+	p.mu.Lock()
+	rt := p.rt
+	p.mu.Unlock()
+	q.mu.Lock()
+	qrt := q.rt
+	q.mu.Unlock()
+	raw, ok := qrt.Cards().Own(objects.ScopePublic)
+	require.True(t, ok, "a public node has a public card")
+	card, err := objects.VerifyCard(raw, time.Now())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _, err = p.api.v2h.Dialer(rt).Session(ctx, v2node.DeviceID(card.DeviceID), v2node.DialOpt{Card: card})
+	require.NoError(t, err)
+}
+
 // Two accounts that are not contacts: a link alone brings the newcomer in, and an approval link brings
-// the request to its maker. It tells whether the way between strangers works at all.
+// the request to its maker. It tells whether the way between strangers works at all once a dial between
+// them works (reach).
 func TestV2JoinByLinkBetweenStrangers(t *testing.T) {
 	a, b := newV2Pair(t)
+	reach(t, b, a)
 	joined := func(id string) bool {
 		gs, err := b.api.ListGroups()
 		if err != nil {
