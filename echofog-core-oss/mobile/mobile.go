@@ -36,6 +36,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/mobile/internal/bridge"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -96,6 +97,10 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// methods is the allow list of the generic call (Call with a JSON array). It lists nothing until
+	// the object that answers it is chosen (docs/design/android-client.md §2.3); a nil table refuses
+	// every name.
+	methods *bridge.Table
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
