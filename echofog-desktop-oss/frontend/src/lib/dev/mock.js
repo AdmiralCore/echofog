@@ -737,8 +737,11 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GetSettings: () => ({ ...settingsMock }),
   SetSettings: (v) => { if (v.socketBufferMb < 1 || v.socketBufferMb > 256) throw new Error('socket buffer must be between 1 and 256 MB'); Object.assign(settingsMock, v); return null; },
   AddContactByKey: (key, alias) => {
-    if (!/^[0-9a-f]{64}$/i.test(key.trim())) throw new Error('a contact key is 64 hexadecimal characters');
-    const c = { peer_id: hex(contacts.length + 20), pub_key: key.trim(), alias, is_online: false };
+    // protocol 2 (?v2) adds a contact by a link, protocol 1 by a key
+    const ok = V2 ? /^echofog:\/\/join\?/i : /^[0-9a-f]{64}$/i;
+    if (!ok.test(key.trim())) throw new Error(V2 ? 'Это не ссылка EchoFog' : 'a contact key is 64 hexadecimal characters');
+    const id = hex(contacts.length + 20);
+    const c = { peer_id: id, pub_key: V2 ? id : key.trim(), alias, is_online: false };
     contacts.push(c);
     return c;
   },

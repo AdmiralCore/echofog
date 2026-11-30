@@ -118,9 +118,16 @@ export function classifyLink(text) {
   return null;
 }
 
-/** What the "new contact" box holds: { key, name } to add, or { error } with the key of a text. */
+/**
+ * What the "new contact" box holds: { key, name } to add, or { error } with the key of a text.
+ * Protocol 1 takes a contact link or a 64-character key. Protocol 2 adds a contact by its EchoFog
+ * link only (a key does not say where the node is); `key` is then the link as read.
+ */
 export function readContactBox(text, v2) {
-  return { error: '' };
+  if (!v2) return parseContactInput(text) || { error: 'chats.err.notContact' };
+  const link = classifyLink(text);
+  if (link?.kind === 'join') return { key: link.text, name: '' };
+  return { error: parseContactInput(text) ? 'chats.err.keyNeedsLink' : 'chats.err.needLink' };
 }
 
 /** Whether the text looks like a link worth offering to open; a bare 64-hex key counts too (the dialog

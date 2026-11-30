@@ -151,6 +151,13 @@ func (a *App) update(node string, fn func(*contactRec)) error {
 	return a.saveContact(node, r)
 }
 
+// CheckAlias says whether SetAlias would take the name, so that a caller can refuse it before it
+// joins anyone.
+func CheckAlias(alias string) error {
+	_, err := cleanAlias(alias)
+	return err
+}
+
 // SetAlias renames a contact.
 func (a *App) SetAlias(node, alias string) error {
 	alias, err := cleanAlias(alias)
