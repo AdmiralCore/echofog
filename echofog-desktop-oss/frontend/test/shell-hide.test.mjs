@@ -23,7 +23,8 @@ const t = writable((k) => k);
 const stubs = {
   '../api.js': { App, openURL() {}, on: () => () => {} },
   '../stores/nav.js': { view, focus: writable('') },
-  '../stores/chats.js': { chats, activeId: writable('') },
+  // the shared selector (SPACE-DELETED-1) is the same list here: no chat in this test is deleted
+  '../stores/chats.js': { chats, listedChats: chats, activeId: writable('') },
   '../stores/session.js': { profile: writable('p') },
   '../stores/panels.js': { selfCards: writable({}), railCardShown: () => false },
   '../stores/call.store.js': { isCallActive: writable(false), initCallEvents() {} },

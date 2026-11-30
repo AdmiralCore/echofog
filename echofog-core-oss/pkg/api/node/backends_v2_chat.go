@@ -203,6 +203,7 @@ func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) C
 	var have bool
 	if info != nil {
 		out.Title, out.Role, out.Members = info.Title, info.Role, info.Members
+		out.Closed = info.Closed
 		if info.Pending {
 			out.Pending = "admission"
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {

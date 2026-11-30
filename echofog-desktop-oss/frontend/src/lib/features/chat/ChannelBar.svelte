@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher, tick } from 'svelte';
-  import { chats, activeId, openChat, channels, activeChannel, mainChannel, openChannel, createChannel, createCategory, removeChannel, saveChannel, saveMainChannel, moveChannel, placeChannel, setupCategories } from '../../stores/chats.js';
+  import { listedChats, activeId, openChat, channels, activeChannel, mainChannel, openChannel, createChannel, createCategory, removeChannel, saveChannel, saveMainChannel, moveChannel, placeChannel, setupCategories, loadVoiceRoster } from '../../stores/chats.js';
   import { isCallActive, peerInfo, stageExpanded } from '../../stores/call.store.js';
   import { t } from '../../i18n/index.js';
   import { ask } from '../../stores/dialog.js';
@@ -54,6 +54,8 @@
     openChannel('');
   }
   $: inRoom = $isCallActive && $peerInfo.chatId === conv.id ? $peerInfo.room || '' : '';
+  // I came into or left a room: who is in the rooms now is read again
+  $: inRoom, loadVoiceRoster();
   $: manage = !!(conv.can.channels ?? conv.can.manage);
   $: mainName = $mainChannel.name || $t('chats.mainChannel');
 
@@ -68,7 +70,8 @@
   });
   $: showSec = (sec) => (filter === 'all' && !q) || shownItems(sec).length > 0 || adding?.sec?.key === sec.key;
   $: anyShown = sections.some((sec) => shownItems(sec).length > 0);
-  $: sortedChats = [...$chats].sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  // the chats the switcher lists: a deleted space is not one of them (the shared selector, as in the rest of the window)
+  $: sortedChats = [...$listedChats].sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
   // ---- switching to another chat without leaving the column ---------------------------------------
   let switchBtn;

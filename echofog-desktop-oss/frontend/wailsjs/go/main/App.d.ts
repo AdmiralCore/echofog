@@ -52,6 +52,8 @@ export function ChatChannelSave(arg1:node.ChatRef,arg2:node.ChannelSpec):Promise
 
 export function ChatChannels(arg1:node.ChatRef):Promise<Array<node.ChannelDTO>>;
 
+export function ChatVoiceRoster(arg1:node.ChatRef,arg2:string):Promise<Array<node.VoiceMemberDTO>>;
+
 export function ChatDelete(arg1:node.ChatRef,arg2:string):Promise<void>;
 
 export function ChatEdit(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
