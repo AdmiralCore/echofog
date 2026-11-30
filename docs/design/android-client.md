@@ -140,12 +140,13 @@ are already connected. Until they are in the binding (E19-2a), nothing below del
 - Lost key: `Start` fails; the host offers recovery by phrase and never wipes or renews an account silently.
 - **Gaps:** no call returns the sealed phrase (such an account cannot be backed up), and a phrase from the
   config is not sealed. Both need host-only functions and `FLAG_SECURE` native screens [plan], not the page.
-- **Memory locking, blocking risk.** `internal/v2/secret` probes once and falls back to ordinary memory below
+- **Memory locking, open risk.** `internal/v2/secret` probes once and falls back to ordinary memory below
   256 KiB of `RLIMIT_MEMLOCK` (Android often has 64 KiB); the binding reports it as the event
   `node.memory-protection` [code]. But other packages linked into `mobile` call memguard directly
   (`v2/chat/crypto`, `internal/crypto/x3dh` and `keymanager`, `internal/storage`, `wallet/tonwallet`), and
-  memguard panics when a lock fails. The best-effort rule of platforms.md §1.2 is therefore not shown to
-  hold. First step of E19-3: run the binding's chat tests on Linux with a 64 KiB lock limit.
+  memguard panics when a lock fails. On Linux with `ulimit -l 64`, not root, the tests of `mobile`,
+  `v2/secret` and `v2/chat` pass (2026-11-30); they do not hold many sessions at once, so the rule of
+  platforms.md §1.2 is not shown to hold. First step of E19-3: a run with many concurrent chat sessions.
 
 ## 5. Memory
 
@@ -186,7 +187,7 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | ID | Task | Class | Model |
 |---|---|---|---|
 | E19-1 | generic call over `Call` with an empty allow list (this change) | B | sonnet |
-| E19-3 | memory-lock run first, `.aar` in CI, size budget, drop wallet code | B | sonnet |
+| E19-3 | memory lock under many sessions first, `.aar` in CI, size budget, drop wallet code | B | sonnet |
 | E19-2 | after cand11: extract `pkg/api/v2api` (§2.3); fill the list domain by domain; event signals (§2.4) | B | sonnet |
 | E19-2a | bootstrap and connection keeper in the binding (§3), after E19-2 or as its first domain | B | sonnet |
 | E19-4 | Keystore store, backup exclusion, show and restore the phrase, fsync, memory notice | A | sonnet, architect review |
