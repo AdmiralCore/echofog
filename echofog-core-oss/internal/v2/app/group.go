@@ -599,10 +599,17 @@ func (a *App) GroupRoleSave(ctx context.Context, id string, r GroupRole) (GroupR
 	if err != nil {
 		return GroupRole{}, err
 	}
+	if r.ID == "" { // a new role: the core mints its id, as the protocol-1 backend does
+		b := make([]byte, 4)
+		if _, err := rand.Read(b); err != nil {
+			return GroupRole{}, err
+		}
+		r.ID = "r-" + hex.EncodeToString(b)
+	}
 	raw, _, err := cv.Log().AppendRole(c, &convlog.RoleDef{Id: r.ID, Title: r.Title, Color: r.Color, Rank: int32(r.Rank), Perms: r.Perms})
 	if err != nil {
 		if errors.Is(err, convlog.ErrBadBody) {
-			return GroupRole{}, ErrRequest
+			return GroupRole{}, ErrRoleRequest
 		}
 		return GroupRole{}, rightErr(err)
 	}
