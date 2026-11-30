@@ -193,6 +193,7 @@ type App struct {
 	hmu       sync.Mutex // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
 	handRate  map[string]*handBucket // per group, under hmu
+	reqMu     sync.Mutex             // a join request: the limits counted and the request written
 	fx        fileState
 	st        storageState
 	ph        phoneSeen // when this node first saw the entries of a telephone game (phone.go)
