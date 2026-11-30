@@ -198,6 +198,39 @@ func (b *GroupBook) noteAsk(id, via, to, msg string) {
 	}
 }
 
+// unclaimJoin lets the join be written again: its write was refused here, so it is not written yet.
+func (b *GroupBook) unclaimJoin(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || !r.JoinSent {
+		return
+	}
+	r.JoinSent = false
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+}
+
+// reopenJoin takes back a join written on a part of the history and since undone by the rest of it: it
+// counts neither as written nor as having let us in, so it is written again and the wait goes on. It
+// returns the record as it is now.
+func (b *GroupBook) reopenJoin(id string) (groupRec, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok {
+		return groupRec{}, false
+	}
+	r.JoinSent, r.Added = false, false
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+	return *r, true
+}
+
 // forget removes a record.
 func (b *GroupBook) forget(id string) {
 	b.mu.Lock()

@@ -196,6 +196,24 @@ func (b *v2MsgBackend) RemoveGroupMember(groupID, memberID string, ban bool) err
 	return v2Err(b.app.GroupRemove(ctx, groupID, memberID, ban))
 }
 
+func (b *v2MsgBackend) UnbanGroupMember(groupID, memberID string) error {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(b.app.GroupUnban(ctx, groupID, memberID))
+}
+
+func (b *v2MsgBackend) GroupBans(groupID string) ([]string, error) {
+	bans, err := b.app.GroupBans(groupID)
+	if err != nil {
+		return nil, v2Err(err)
+	}
+	out := make([]string, 0, len(bans))
+	for _, x := range bans {
+		out = append(out, x.Node)
+	}
+	return out, nil
+}
+
 func (b *v2MsgBackend) GroupTimeout(groupID, memberID string, minutes int) error {
 	ctx, cancel := v2Ctx()
 	defer cancel()

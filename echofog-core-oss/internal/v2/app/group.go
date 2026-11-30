@@ -1225,11 +1225,12 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if err := cv.Log().Open(c); err != nil {
 		return GroupInfo{}, err
 	}
-	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known {
-		// the history and the invitation are here already (we were in before): write the join now,
-		// the members weigh it
-		a.joinNow(ctx, b, cv, c)
+	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known && a.joinNow(ctx, b, cv, c) {
+		// the history and the invitation are here already (we were in before): the join is written
+		// now, the members weigh it
 	} else {
+		// not written here: our copy may still hold a ban whose lifting never reached us (the banned
+		// get no members' events), so the maker decides, and holds the lifted ban
 		a.noteJoinAsked(id)
 		a.askToJoin(ctx, rec)
 	}
@@ -1237,25 +1238,28 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	return a.info(cv, c, rec), nil
 }
 
-// joinNow writes our own join event, once per invitation we took, and sends it to the members. A
-// refusal is silent.
-func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) {
+// joinNow writes our own join event, once per invitation we took, and sends it to the members. It
+// reports whether the join was written: a refusal (our copy holds a ban) is silent here and leaves
+// the join unclaimed, so that the maker can be asked instead.
+func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) bool {
 	if cv.Log().Closed(c) {
-		return
+		return false
 	}
 	r, ok := b.claimJoin(c.Group)
 	if !ok {
-		return
+		return false
 	}
 	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: convlog.MemberJoin, Member: a.selfPubBytes(), Via: r.Via})
 	if err != nil {
-		return
+		b.unclaimJoin(c.Group)
+		return false
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// our own list may not name the one who let us in (we were removed once): they get it directly
 	if p, ok := keyOfHex(r.Issuer); ok {
 		a.sendEvent(ctx, p, raw)
 	}
+	return true
 }
 
 // hello opens a sync with a peer when the engine can.
@@ -1610,8 +1614,8 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			// another who may let in: an old one must not bring a removed member back
 			_ = a.cfg.Store.Delete(requestKey(ch.Conv.Group, nodeHexOfPub([32]byte(m.Member))))
 		}
-		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
-			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
+		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
+			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
 		}
 	}
 	// the member list itself says who left: a change that rebuilt the views names no members
@@ -1638,6 +1642,11 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			}
 		}
 	}
+	if ok && r.JoinSent && !l.Participant(ch.Conv, l.Self()) && endedBefore(ch.Members, l.Self(), r.Joined) {
+		// our join was written on a part of the history that was still coming: what undoes it here was
+		// written before we took the link, so the join is written again, after it
+		r, ok = b.reopenJoin(ch.Conv.Group)
+	}
 	if !ok || r.JoinSent || l.Participant(ch.Conv, l.Self()) || !l.HasRoster(ch.Conv) {
 		return
 	}
@@ -1646,6 +1655,22 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		return
 	}
 	a.joinNow(context.Background(), b, cv, ch.Conv)
+}
+
+// endedBefore reports whether these events hold the end of an earlier stay of ours, written before we
+// took the link at joined (ms): our own leaving, or the lifting of a ban. It is asked of the events that
+// have just arrived, never of what the log has held for long: a removal made after we are in, and our
+// own leaving now, stay final.
+func endedBefore(changes []convlog.MemberChange, self types.PeerID, joined int64) bool {
+	for _, m := range changes {
+		if len(m.Member) != 32 || m.TS >= joined || types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) != self {
+			continue
+		}
+		if m.Action == convlog.MemberUnban || m.Action == convlog.MemberRemove && m.Author == self {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrAlreadyMember reports an invitation to somebody who is in the group.

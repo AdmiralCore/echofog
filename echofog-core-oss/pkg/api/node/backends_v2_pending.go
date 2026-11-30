@@ -459,6 +459,14 @@ func (v2PendingBackend) RetryPendingJoins() (int, error) {
 	return 0, ErrV2NotBuilt
 }
 
+func (v2PendingBackend) UnbanGroupMember(groupID, memberID string) error {
+	return ErrV2NotBuilt
+}
+
+func (v2PendingBackend) GroupBans(groupID string) ([]string, error) {
+	return nil, ErrV2NotBuilt
+}
+
 func (v2PendingBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
 	return GroupMessageDTO{}, ErrV2NotBuilt
 }

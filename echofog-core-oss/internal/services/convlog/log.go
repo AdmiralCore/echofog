@@ -55,6 +55,7 @@ type MemberChange struct {
 	Author types.PeerID
 	Member []byte // 32-byte identity public key (empty for a roster)
 	Action uint32
+	TS     int64 // the author's clock when the event was written, ms
 }
 
 // nextRev numbers a change. Call with l.mu held, so the numbers follow the order of the writes.
@@ -615,7 +616,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 		return ErrForbidden
 	}
 	if mode == modeNew {
-		t.members = append(t.members, MemberChange{Author: AuthorID(e), Member: append([]byte(nil), b.Member...), Action: b.Action})
+		t.members = append(t.members, MemberChange{Author: AuthorID(e), Member: append([]byte(nil), b.Member...), Action: b.Action, TS: e.TsMs})
 	}
 	if mode == modeNew && (e.Lamport <= t.meta.MaxLamport || e.Lamport <= t.meta.HeldLamport) {
 		// it changes who could do what at points already applied or held
@@ -1105,6 +1106,11 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	t := l.newTxn(c, bc, meta)
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {
 		if !keepRefused || !rejectable(err) {
+			if e.Kind == KindMember {
+				// not kept: nor in the membership history held in memory (apply put it there), or a
+				// later change would give it effect here and nowhere else
+				l.membersOf(bc).remove(pos{e.Lamport, id.String()})
+			}
 			l.mu.Unlock()
 			return nil, id, err
 		}
