@@ -101,6 +101,10 @@ type instance struct {
 	// the object that answers it is chosen (docs/design/android-client.md §2.3); a nil table refuses
 	// every name.
 	methods *bridge.Table
+	// wanted is the state Background asked for, fetching the fetches in flight (delivery.go).
+	stateMu  sync.Mutex
+	wanted   node.Background
+	fetching int
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -453,7 +457,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	rt.ProtectCards(a.IsContact) // a contact's card is the last the book drops (STORE-1)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
-		a.SubscribeChats(func(c app.ConvChange) { i.ev.emit(chatEvent(c)) }),
+		a.SubscribeChats(func(c app.ConvChange) { i.onChat(c, a.ChatAlert) }),
 	)
 	return nil
 }

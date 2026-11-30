@@ -112,18 +112,22 @@ func NetworkChanged() error {
 	inst.rt.SetNetworkID("mobile-" + hex.EncodeToString(sum[:6]))
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	return inst.rt.NetworkChanged(ctx, node.DialOpt{})
+	err = inst.rt.NetworkChanged(ctx, node.DialOpt{})
+	// Sessions that did not survive are not rebuilt here. The mailbox dials the relays of its
+	// queues again now, not after the pause its failures on the old network led to.
+	wakeMailbox(inst.rt)
+	return err
 }
 
 // Background tells the core the app's lifecycle state: "foreground", "limited" or "suspended"
-// (platforms.md section 2).
+// (platforms.md section 2). A return from limited or suspended makes the mailbox fetch at once.
 func Background(state string) error {
 	inst, release, err := use()
 	if err != nil {
 		return err
 	}
 	defer release()
-	return inst.rt.SetBackground(node.Background(state))
+	return inst.setState(node.Background(state))
 }
 
 type command func(ctx context.Context, i *instance, raw []byte) (any, error)
