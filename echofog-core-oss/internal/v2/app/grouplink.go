@@ -9,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,22 @@ func (b *GroupBook) encodeInvite(p *invitePayload) (string, error) {
 			return "", ErrInviteTooLong
 		}
 	}
+}
+
+// withoutWay is a link of this node signed again as :2, without c and d.
+func (b *GroupBook) withoutWay(link string) (string, error) {
+	p, err := b.parseInvite(link)
+	if err != nil {
+		return "", err
+	}
+	if p.C == nil && len(p.D) == 0 {
+		return link, nil
+	}
+	if p.Issuer != hex.EncodeToString(b.cfg.Pub[:]) {
+		return "", ErrInvite
+	}
+	p.C, p.D = nil, nil
+	return b.encodeInvite(p)
 }
 
 // checkInvite3 checks the d and c of a :3 link; the card's lifetime is for who uses it.

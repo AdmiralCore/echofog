@@ -96,6 +96,10 @@ func (s *reachStore) put(e reachEntry) error {
 
 func decodeReach(v []byte) (reachEntry, bool) {
 	var e reachEntry
+	// version 1 had no flags: every secret of it was one a device gave this node
+	if len(v) == reachRecordLen-1 && v[0] == 1 {
+		v = append(append([]byte{reachVersion}, v[1:]...), 0)
+	}
 	if len(v) != reachRecordLen || v[0] != reachVersion {
 		return e, false
 	}
@@ -442,10 +446,20 @@ func (r *Runtime) reachSecret(device [32]byte) []byte {
 	return secret
 }
 
-// dialSecret is the secret a dial to the device uses: whether it came from the way of a space, or
-// is one of a link that others hold too.
+// dialSecret is the secret a dial to the device uses, and whether it came from the way of a space
+// or is one of a link that others hold too. A pass the device gave this node alone wins; then the
+// way a member of a shared space published, which is current while the account is a member; the
+// secret of a link, which may be spent or revoked, comes last.
 func (r *Runtime) dialSecret(device [32]byte) (secret []byte, space, shared bool) {
 	secret, shared = r.reachEntryOf(device)
+	if secret != nil && !shared {
+		return secret, false, false
+	}
+	if w := r.spaceWays(); w != nil {
+		if s, ok := w.Way(device); ok {
+			return s, true, false
+		}
+	}
 	return secret, false, shared
 }
 

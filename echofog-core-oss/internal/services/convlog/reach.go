@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/echofog/echofog-core/internal/storage"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -96,7 +97,14 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 	}
 	if mode == modeNew && !own {
 		if t.meta.Reaches[author] >= MaxReachPerAuthor {
-			return ErrQuota
+			// Past the bound an event is kept without its body and counts no more: refusing it would
+			// stop the author's version vector, and everything they write after it.
+			if len(e.Body) != 0 {
+				if out, err := Encode(Strip(e)); err == nil {
+					*store = out
+				}
+			}
+			return nil
 		}
 		if t.meta.Reaches == nil {
 			t.meta.Reaches = map[string]uint32{}
@@ -128,6 +136,38 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 	}
 	t.put(key, raw)
 	return nil
+}
+
+// upgradeReach takes the full copy of a reach event whose stripped copy came first: whoever passes
+// events on could otherwise hide the record of another member for good. It counts when it is not
+// older than the record kept.
+func (l *Log) upgradeReach(c Conv, bc string, e *Event, raw []byte) *Change {
+	if _, err := checkReachBody(e.Body); err != nil {
+		return nil
+	}
+	author := peerHex(AuthorID(e))
+	ekey := eventKey(bc, l.ba(author), e.Seq)
+	kept, err := l.st.Get(ekey)
+	if err != nil {
+		return nil
+	}
+	var old Event
+	if proto.Unmarshal(kept, &old) != nil || !Stripped(&old) {
+		return nil
+	}
+	t := l.newTxn(c, bc, l.loadMeta(bc, c))
+	if cur, ok := t.reach(reachKey(bc, l.ba(author))); ok && cur.Reg.after(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}) {
+		return nil // a newer record counts: the body of this one stays out
+	}
+	store := raw
+	if l.applyReach(t, e, author, false, modeReplay, &store) != nil {
+		return nil
+	}
+	t.head = append(t.head, storage.Entry{Key: ekey, Value: store})
+	if t.commit(nil, "") != nil {
+		return nil
+	}
+	return t.change()
 }
 
 // reach is the stored record under key as this transaction sees it.

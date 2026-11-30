@@ -185,7 +185,7 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 	if cv.Log().Closed(c) {
 		return ErrGroupClosed // its invitations are closed with it
 	}
-	inv, err := a.GroupInviteCreate(ctx, id, InviteSpec{TTL: snapInviteTTL, Uses: snapInviteUses, Label: "snapshot"})
+	inv, err := a.GroupInviteCreate(ctx, id, InviteSpec{TTL: snapInviteTTL, Uses: snapInviteUses, Label: "snapshot", noWay: true})
 	if errors.Is(err, ErrTooManyInvites) {
 		// the ceiling is the panel's, not the group file's: the quick link the group already has
 		// lets the newcomer in as well, and no new invitation is made
@@ -196,7 +196,12 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 	if err != nil {
 		return err
 	}
-	doc := &snapshotDoc{V: snapVersion, Title: r.Genesis.Title, Invite: inv.Link, At: a.cfg.Clock.Now().Unix(),
+	// a file may have no password: its link carries no way to anybody (drafts/reach-card.md, T14)
+	fileLink, err := a.cfg.Groups.withoutWay(inv.Link)
+	if err != nil {
+		return err
+	}
+	doc := &snapshotDoc{V: snapVersion, Title: r.Genesis.Title, Invite: fileLink, At: a.cfg.Clock.Now().Unix(),
 		Events: cv.Log().ExportFile(c, snapEventBytes)}
 	var groupKey []byte
 	if password == "" {

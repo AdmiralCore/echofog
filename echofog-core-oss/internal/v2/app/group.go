@@ -165,6 +165,8 @@ type InviteSpec struct {
 	Uses        uint32 // 0: no limit
 	Role, Label string
 	Approval    bool
+	// noWay makes the invitation of a group file, whose link carries no way to anybody.
+	noWay bool
 }
 
 // GroupInvite is an invitation of a group.
@@ -980,7 +982,7 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 			"group", id, "in_a_minute", made)
 	}
 	a.publishGroup(ctx, cv, c, raw)
-	way, err := a.inviteWayOf(ctx, id, nonce, s.Uses, exp, true)
+	way, err := a.inviteWayOf(ctx, id, nonce, s.Uses, exp, !s.noWay)
 	if err != nil {
 		return GroupInvite{}, err
 	}
@@ -1610,9 +1612,10 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		}
 		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
 			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
-			a.spaceMemberGone(ch.Conv.Group, [32]byte(m.Member))
 		}
 	}
+	// the member list itself says who left: a change that rebuilt the views names no members
+	a.checkSpaceMembers(ch.Conv.Group)
 	a.kickSpaces() // members and their records may have changed
 	r, ok := b.rec(ch.Conv.Group)
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {

@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 const (
@@ -65,12 +68,93 @@ type spaceState struct {
 	stop context.CancelFunc
 	done chan struct{}
 
-	rot      sync.Mutex
-	rotated  map[string]time.Time // space: the last rotation
-	pending  map[string]bool      // spaces that wait for a rotation
-	day      int64                // the day the budgets below count
-	perSpace map[string]int
-	inDay    int
+	// rot guards what is kept about the spaces over restarts: the members last seen, the rotations
+	// that wait and the budgets (spaceMemory).
+	rot sync.Mutex
+
+	learned map[string]node.DeviceID // a reach card already in the book: its device
+}
+
+// spaceMemory is kept in the store of the app, so that a removal seen before a restart still
+// rotates after it, and the budgets of the day hold (drafts/reach-card.md §5, T13).
+type spaceMemory struct {
+	Members []string `json:"m,omitempty"` // account keys (hex) of the members last seen, this node's too
+	Pending bool     `json:"p,omitempty"`
+	Rotated int64    `json:"r,omitempty"` // unix seconds of the last rotation
+	Day     int64    `json:"d,omitempty"`
+	Count   int      `json:"c,omitempty"` // rotations of the day
+}
+
+const (
+	spaceMemoryPrefix = "sp/"
+	spaceBudgetKey    = "spbudget"
+)
+
+type spaceBudget struct {
+	Day   int64 `json:"d"`
+	Count int   `json:"c"`
+}
+
+func (a *App) spaceMemoryOf(group string) (spaceMemory, bool) {
+	var m spaceMemory
+	v, err := a.cfg.Store.Get([]byte(spaceMemoryPrefix + group))
+	if err != nil || json.Unmarshal(v, &m) != nil {
+		return spaceMemory{}, false
+	}
+	return m, true
+}
+
+func (a *App) keepSpaceMemory(group string, m spaceMemory) {
+	if v, err := json.Marshal(m); err == nil {
+		_ = a.cfg.Store.Put([]byte(spaceMemoryPrefix+group), v)
+	}
+}
+
+// checkSpaceMembers compares the members of a space by the log with those seen last, and acts on
+// whoever is gone: a removal or ban may reach the log in a change that names nobody (the views are
+// computed again), and a restart must not forget it.
+func (a *App) checkSpaceMembers(group string) {
+	if _, ok := a.spaceRT(); !ok || a.cfg.Groups == nil || a.cfg.Convs == nil {
+		return
+	}
+	if _, ok := a.cfg.Groups.rec(group); !ok {
+		return
+	}
+	l := a.cfg.Convs.Log()
+	c := convlog.Group(group)
+	if !l.HasRoster(c) {
+		return
+	}
+	now := map[string]bool{}
+	for _, m := range l.Members(c) {
+		now[hex.EncodeToString(m.Pub[:])] = true
+	}
+	var gone [][32]byte
+	a.spc.rot.Lock()
+	mem, seen := a.spaceMemoryOf(group)
+	self := hex.EncodeToString(a.cfg.Groups.cfg.Pub[:])
+	for _, was := range mem.Members {
+		if !now[was] {
+			if pub, ok := keyOfHex(was); ok {
+				gone = append(gone, pub)
+				if was != self {
+					mem.Pending = true
+				}
+			}
+		}
+	}
+	if !seen || len(gone) > 0 || len(mem.Members) != len(now) {
+		mem.Members = mem.Members[:0]
+		for k := range now {
+			mem.Members = append(mem.Members, k)
+		}
+		sort.Strings(mem.Members)
+		a.keepSpaceMemory(group, mem)
+	}
+	a.spc.rot.Unlock()
+	for _, pub := range gone {
+		a.spaceMemberGone(group, pub)
+	}
 }
 
 func (a *App) spaceRT() (spaceRuntime, bool) {
@@ -238,9 +322,22 @@ func (a *App) indexWays(spaces []convlog.Conv) {
 				continue
 			}
 			account := convsync.NodeOf(pub)
-			device, err := rt.LearnReachCard(r.Card, r.Secret, node.NodeID(account))
-			if err != nil {
-				continue
+			// a card verified before needs no second look: a busy chat passes here often
+			key := string(account[:]) + string(r.Card) + string(r.Secret)
+			a.spc.mu.Lock()
+			device, known := a.spc.learned[key]
+			a.spc.mu.Unlock()
+			if !known {
+				var err error
+				if device, err = rt.LearnReachCard(r.Card, r.Secret, node.NodeID(account)); err != nil {
+					continue
+				}
+				a.spc.mu.Lock()
+				if a.spc.learned == nil || len(a.spc.learned) > 4096 {
+					a.spc.learned = map[string]node.DeviceID{}
+				}
+				a.spc.learned[key] = device
+				a.spc.mu.Unlock()
 			}
 			ways[device] = append(ways[device], spaceWay{space: c.Group, account: account,
 				secret: append([]byte(nil), r.Secret...), notAfter: r.NotAfter})
@@ -263,6 +360,10 @@ func (a *App) indexWays(spaces []convlog.Conv) {
 // refreshSpaces is one pass of the worker: the ways of the others, then the rotations that wait,
 // then this node's own records. It reports whether every record could be looked at.
 func (a *App) refreshSpaces(ctx context.Context) bool {
+	for _, id := range a.cfg.Groups.ids() {
+		a.checkSpaceMembers(id)
+	}
+	a.dropEndedLinkWays(ctx)
 	spaces := a.joinedSpaces()
 	a.indexWays(spaces)
 	rt, ok := a.spaceRT()
@@ -338,9 +439,10 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	return true
 }
 
-// spaceMemberGone is told that the log removed or banned a member of a space. Its sessions by the
-// group pass end at once, and this node's secret of the space is replaced: the one who left holds
-// the old one (it admits only members, so a rotation merged into a later one lets nobody in).
+// spaceMemberGone acts on an account that is no member of a space any more. Its sessions by the
+// group pass end at once; this node's secret of the space is replaced by rotatePending: the one who
+// left holds the old one (it admits only members, so a rotation merged into a later one lets nobody
+// in). When we left, our own pass goes at once.
 func (a *App) spaceMemberGone(group string, member [32]byte) {
 	rt, ok := a.spaceRT()
 	if !ok {
@@ -351,39 +453,68 @@ func (a *App) spaceMemberGone(group string, member [32]byte) {
 		return
 	}
 	rt.CloseSpaceSessions(group, node.NodeID(convsync.NodeOf(member)))
-	a.spc.rot.Lock()
-	if a.spc.pending == nil {
-		a.spc.pending = map[string]bool{}
-	}
-	a.spc.pending[group] = true
-	a.spc.rot.Unlock()
 }
 
 // rotatePending makes the rotations that wait, within the budgets.
 func (a *App) rotatePending(rt spaceRuntime) {
 	now := a.cfg.Clock.Now()
+	day := now.Unix() / 86400
 	a.spc.rot.Lock()
 	defer a.spc.rot.Unlock()
-	if day := now.Unix() / 86400; day != a.spc.day || a.spc.perSpace == nil {
-		a.spc.day, a.spc.perSpace, a.spc.inDay = day, map[string]int{}, 0
+	var all spaceBudget
+	if v, err := a.cfg.Store.Get([]byte(spaceBudgetKey)); err == nil {
+		_ = json.Unmarshal(v, &all)
 	}
-	if a.spc.rotated == nil {
-		a.spc.rotated = map[string]time.Time{}
+	if all.Day != day {
+		all = spaceBudget{Day: day}
 	}
-	for group := range a.spc.pending {
-		if last, ok := a.spc.rotated[group]; ok && now.Sub(last) < rotationMerge {
+	for _, group := range a.cfg.Groups.ids() {
+		mem, ok := a.spaceMemoryOf(group)
+		if !ok || !mem.Pending {
 			continue
 		}
-		if a.spc.perSpace[group] >= rotationsPerDay || a.spc.inDay >= rotationsDayAll {
+		if mem.Day != day {
+			mem.Day, mem.Count = day, 0
+		}
+		if mem.Rotated != 0 && now.Sub(time.Unix(mem.Rotated, 0)) < rotationMerge ||
+			mem.Count >= rotationsPerDay || all.Count >= rotationsDayAll {
 			continue
 		}
 		if rt.RotateGroupPass(group) != nil {
 			continue
 		}
-		a.spc.rotated[group] = now
-		a.spc.perSpace[group]++
-		a.spc.inDay++
-		delete(a.spc.pending, group)
+		mem.Pending, mem.Rotated = false, now.Unix()
+		mem.Count++
+		all.Count++
+		a.keepSpaceMemory(group, mem)
+		if v, err := json.Marshal(all); err == nil {
+			_ = a.cfg.Store.Put([]byte(spaceBudgetKey), v)
+		}
+	}
+}
+
+// dropEndedLinkWays ends the ways of our links whose invitation is over: revoked by us or by
+// another member, spent, expired, or of a space we are not in any more.
+func (a *App) dropEndedLinkWays(ctx context.Context) {
+	ents, err := a.cfg.Store.ScanFrom([]byte(linkCardPrefix), nil, store.MaxScanLimit)
+	if err != nil {
+		return
+	}
+	l := a.cfg.Convs.Log()
+	now := a.cfg.Clock.Now().Unix()
+	for _, e := range ents {
+		group, nonce, ok := strings.Cut(strings.TrimPrefix(string(e.Key), linkCardPrefix), "/")
+		if !ok {
+			continue
+		}
+		c := convlog.Group(group)
+		_, kept := a.cfg.Groups.rec(group)
+		if kept && l.HasRoster(c) && l.Participant(c, l.Self()) && !l.Closed(c) {
+			if inv, known := l.InviteOf(c, nonce); known && !inv.Spent() && inv.Exp > now {
+				continue
+			}
+		}
+		a.dropInviteWay(ctx, group, nonce)
 	}
 }
 

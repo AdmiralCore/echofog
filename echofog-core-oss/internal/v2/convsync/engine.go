@@ -285,14 +285,27 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 	}
 }
 
-// passOn gives a fresh event on, once. In a large group it goes to a few other members, so that it
-// reaches everybody in a few hops instead of waiting for the sync. In a small group the author sends
-// to everybody, but may not reach everybody: a member who holds a session with others carries it to
-// them (drafts/reach-card.md §7.1).
+// passOnNews is how old, by its own clock, an event a small group passes on may be: a history
+// handed over or caught up with is not news.
+const passOnNews = 5 * time.Minute
+
+// passOn gives a fresh event on, once, to a few other members, so that it reaches everybody in a
+// few hops instead of waiting for the sync. In a large group they are any of the members. In a small
+// group the author sends to everybody but may not reach everybody: a member who holds a session with
+// others carries news to a few of them (drafts/reach-card.md §7.1).
 func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw []byte) {
 	members := e.recipients(c)
 	if len(members) <= MeshLimit && e.cfg.Live == nil {
 		return
+	}
+	var author []byte
+	if ev, _, err := convlog.Decode(raw); err == nil {
+		author = ev.Author
+		if len(members) <= MeshLimit {
+			if age := e.now().Sub(time.UnixMilli(ev.TsMs)); age > passOnNews || age < -passOnNews {
+				return
+			}
+		}
 	}
 	sum := sha256.Sum256(raw)
 	key := string(sum[:])
@@ -306,10 +319,6 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 	}
 	e.passed[key] = true
 	e.mu.Unlock()
-	var author []byte
-	if ev, _, err := convlog.Decode(raw); err == nil {
-		author = ev.Author
-	}
 	small := len(members) <= MeshLimit
 	var others [][32]byte
 	for _, m := range members {
@@ -319,9 +328,7 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		}
 		others = append(others, m)
 	}
-	if !small {
-		others = pick(others, PassOn)
-	}
+	others = pick(others, PassOn)
 	if len(others) == 0 {
 		return
 	}

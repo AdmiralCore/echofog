@@ -951,6 +951,9 @@ func (l *Log) marker(e *Event, rejected bool) []byte {
 // upgradeWithheld takes the full copy of a message that first arrived without its body, unless
 // it has been deleted since.
 func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byte) *Change {
+	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
+		return l.upgradeReach(c, bc, e, raw)
+	}
 	if e.Kind != KindMsg || Stripped(e) {
 		return nil
 	}
