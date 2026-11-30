@@ -52,9 +52,9 @@
 
   // The core's "not built" is a state — the v2 stack is not up yet — not a fault of the person's
   // entry: it never reaches the settings screen as raw text.
+  // the core's "not built" is already in plain words here (api.js)
   function bootError(err) {
-    const raw = String(err?.message || err || '');
-    return /not built|не собран/i.test(raw) ? '' : errText(err);
+    return errText(err);
   }
 
   async function load() {

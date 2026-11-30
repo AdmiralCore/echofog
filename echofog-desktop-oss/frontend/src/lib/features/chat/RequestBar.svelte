@@ -28,7 +28,7 @@
     <p class="small"><Icon name="lock" size={14} /> {$t('chats.blockedNote')}</p>
     <div class="row wrap"><button class="small" on:click={() => run(() => unblockPeer(conv))} disabled={busy}>{$t('chats.unblock')}</button></div>
   </div>
-{:else if conv.request}
+{:else if conv.request && (!$isV2 || conv.asks)}
   <div class="reqbar">
     <p class="small"><b>{$t('chats.requestHead')}</b> {$t($isV2 ? 'chats.requestNoteV2' : 'chats.requestNote')}</p>
     <div class="row wrap">

@@ -8,6 +8,7 @@
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
   import { t, lang } from '../../i18n/index.js';
+  import { isV2 } from '../../stores/protocol.js';
   import { ask } from '../../stores/dialog.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
@@ -190,7 +191,8 @@
       </div>
       {#if conv.blocked}
         <button class="with-icon wide" on:click={() => run(() => unblockPeer(conv))} disabled={busy}><Icon name="lockOpen" size={16} /> {$t('chats.unblock')}</button>
-      {:else}
+      {:else if !($isV2 && !conv.can.send)}
+        <!-- protocol 2 blocks contacts only: whoever one cannot write to is not one -->
         <button class="danger with-icon wide" on:click={block} disabled={busy}><Icon name="lock" size={16} /> {$t('chats.block')}</button>
         <p class="small faint">{$t('chats.blockHint')}</p>
       {/if}

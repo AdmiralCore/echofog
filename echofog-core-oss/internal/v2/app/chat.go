@@ -64,7 +64,7 @@ type ConvEntry struct {
 	MutedUntil int64 // unix seconds; 0: not silenced
 	Mentions   int   // unread messages that name me (apart from Unread)
 	Request    bool  // a stranger's chat
-	Asks       bool  // a message request waits (see Requests)
+	Asks       bool  // a message request waits (see asks)
 	Upgraded   bool
 	Kind       string // "direct" or "group"
 	Name       string
@@ -391,6 +391,7 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 		r, err := a.loadContact(ref.ID)
 		a.cmu.Unlock()
 		e.Request = err != nil
+		e.Asks = errors.Is(err, ErrNoContact) && asks(cv.Log(), c)
 		if err == nil {
 			e.Blocked = r.Blocked
 			e.Name = r.Alias

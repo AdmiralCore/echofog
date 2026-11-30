@@ -7,11 +7,19 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 )
 
-// A message request is a direct chat that somebody outside the contacts has written into. The chat
-// itself is an ordinary conversation of the log; only the contact record is missing, so nothing
-// about requests is stored apart.
+// A message request is a direct chat that somebody outside the contacts has written into and has got
+// nothing back from. The chat itself is an ordinary conversation of the log; only the contact record
+// is missing, so nothing about requests is stored apart.
 
-// Requests lists the direct chats of strangers that hold a message, the newest first.
+// asks reports whether the other side of a direct chat has written and no event of this account is in
+// it. A chat that holds own events (a former contact's, as a rule) is never a request: removing it
+// would also forget how far the own numbering went, and the next messages would repeat it. The caller
+// has found no contact record.
+func asks(l *convlog.Log, c convlog.Conv) bool {
+	return l.AuthorSeq(c, c.Peer) > 0 && l.AuthorSeq(c, l.Self()) == 0
+}
+
+// Requests lists the chats where a message request waits, the newest first.
 func (a *App) Requests() ([]ConvEntry, error) {
 	all, err := a.Conversations()
 	if err != nil {
@@ -19,7 +27,7 @@ func (a *App) Requests() ([]ConvEntry, error) {
 	}
 	var out []ConvEntry
 	for _, e := range all {
-		if e.Ref.Kind == KindDM && e.Request && e.Last != nil {
+		if e.Asks {
 			out = append(out, e)
 		}
 	}
@@ -27,7 +35,7 @@ func (a *App) Requests() ([]ConvEntry, error) {
 }
 
 // request finds the message request of node: ErrNoContact when there is none, so that neither call
-// below works on a node that has not written or on a contact.
+// below works on a contact, a node that has not written or a chat that was answered.
 func (a *App) request(node string) (ConvEntry, error) {
 	reqs, err := a.Requests()
 	if err != nil {

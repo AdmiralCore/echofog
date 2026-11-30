@@ -188,7 +188,7 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
 
 // row builds one entry of the chat list; info is the group's line for a group.
 func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) ConversationDTO {
-	out := ConversationDTO{Ref: chatRef(e.Ref), Conv: e.Conv, LastTS: e.LastTS, Unread: e.Unread, MutedUntil: e.MutedUntil, Request: e.Request,
+	out := ConversationDTO{Ref: chatRef(e.Ref), Conv: e.Conv, LastTS: e.LastTS, Unread: e.Unread, MutedUntil: e.MutedUntil, Request: e.Request, Asks: e.Asks,
 		Upgraded: e.Upgraded, Kind: e.Kind, Name: e.Name, PeerID: e.PeerID, PubKey: e.PeerID, Online: e.Online, Blocked: e.Blocked}
 	if e.Last != nil {
 		m := p.msg(*e.Last)
