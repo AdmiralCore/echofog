@@ -251,3 +251,17 @@ func TestNewLooksInsideArgumentTypes(t *testing.T) {
 		}
 	}
 }
+
+// A long array is refused at the first argument too many: it is not unpacked first.
+func TestTooManyArgumentsAreNotUnpacked(t *testing.T) {
+	tb := table(t, &target{})
+	args := []byte("[" + strings.Repeat("0,", 200_000) + "0]")
+	var err error
+	allocs := testing.AllocsPerRun(1, func() { _, err = tb.Call(context.Background(), "Touch", args) })
+	if !errors.Is(err, ErrArguments) {
+		t.Fatalf("err = %v, want ErrArguments", err)
+	}
+	if allocs > 1000 {
+		t.Fatalf("%.0f allocations to refuse a long array", allocs)
+	}
+}
