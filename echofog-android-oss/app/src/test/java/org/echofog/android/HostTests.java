@@ -4,9 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
@@ -258,7 +261,107 @@ public final class HostTests {
         });
     }
 
+    /** A node whose stop can be held, and that records what was done to it, in order. */
+    private static final class SlowNode implements CoreLifecycle.Node {
+        final List<String> done = Collections.synchronizedList(new ArrayList<>());
+        final CountDownLatch stopHeld = new CountDownLatch(1);
+        volatile boolean holdStop;
+        volatile Exception startFails;
+
+        @Override
+        public void start() throws Exception {
+            if (startFails != null) {
+                done.add("start failed");
+                throw startFails;
+            }
+            done.add("start");
+        }
+
+        @Override
+        public void stop() throws Exception {
+            if (holdStop) {
+                stopHeld.await(10, TimeUnit.SECONDS);
+            }
+            done.add("stop");
+        }
+    }
+
+    private static String awaitError(CoreLifecycle life) {
+        try {
+            life.await(5);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        }
+    }
+
+    private static void lifecycleTests() {
+        // the service is destroyed and created again at once: the node must end up running
+        test("a start that comes while a stop runs starts the node after it", () -> {
+            SlowNode node = new SlowNode();
+            CoreLifecycle life = new CoreLifecycle(node);
+            life.start();
+            same(awaitError(life), null, "first start");
+            node.holdStop = true;
+            life.stop();
+            long before = System.nanoTime();
+            life.start();
+            life.stop();
+            life.start();
+            check(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "start or stop waited on the caller");
+            node.stopHeld.countDown();
+            same(awaitError(life), null, "the last start");
+            same(node.done, Arrays.asList("start", "stop", "start", "stop", "start"), "order");
+        });
+
+        test("a call without a running core says so", () -> {
+            SlowNode node = new SlowNode();
+            CoreLifecycle life = new CoreLifecycle(node);
+            same(awaitError(life), "the core did not start: it is not running", "before any start");
+            life.start();
+            life.stop();
+            same(awaitError(life), "the core did not start: it is not running", "after a stop");
+        });
+
+        test("a failed start is reported to every call and can be tried again", () -> {
+            SlowNode node = new SlowNode();
+            node.startFails = new Exception("mobile: store: broken");
+            CoreLifecycle life = new CoreLifecycle(node);
+            life.start();
+            same(awaitError(life), "the core did not start: mobile: store: broken", "first call");
+            same(awaitError(life), "the core did not start: mobile: store: broken", "second call");
+            node.startFails = null;
+            life.start();
+            same(awaitError(life), null, "after another start");
+            life.start();
+            same(awaitError(life), null, "a start of a running node");
+            same(node.done, Arrays.asList("start failed", "start"), "one start of a running node");
+        });
+
+        test("a start that hangs does not hold the caller of a call for ever", () -> {
+            CountDownLatch never = new CountDownLatch(1);
+            CoreLifecycle life = new CoreLifecycle(new CoreLifecycle.Node() {
+                @Override
+                public void start() throws Exception {
+                    never.await();
+                }
+
+                @Override
+                public void stop() {}
+            });
+            life.start();
+            try {
+                life.await(1);
+                check(false, "no error");
+            } catch (Exception e) {
+                same(e.getMessage(), "the core did not start in time", "error");
+            }
+            never.countDown();
+        });
+    }
+
     public static void main(String[] args) {
+        lifecycleTests();
         bridgeTests();
         assetTests();
         blobTests();

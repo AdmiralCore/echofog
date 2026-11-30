@@ -10,6 +10,7 @@ cd "$here/app/src"
 "${bin}javac" -encoding UTF-8 -Xlint:all -d "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" \
   main/java/org/echofog/android/Bridge.java \
   main/java/org/echofog/android/Assets.java \
+  main/java/org/echofog/android/CoreLifecycle.java \
   main/java/org/echofog/android/SealedBlob.java \
   test/java/org/echofog/android/HostTests.java
 "${bin}java" -cp "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" org.echofog.android.HostTests
