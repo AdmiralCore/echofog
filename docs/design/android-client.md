@@ -9,8 +9,8 @@ written, **[check]** needs a device or an emulator (the `.aar` builds; nothing h
 |---|---|---|
 | Core | Go, `echofog-core-oss/internal/v2/…`, the same code as the desktop | [code] |
 | Binding | `echofog-core-oss/mobile` (gomobile bind): `Start`, `Stop`, `Call`, `NetworkChanged`, `Background`, `Callbacks`, `SecretStore`. One facade; no second one | [code] |
-| Host | Kotlin: one Activity, WebView, foreground service, notifications, Keystore, link intents | [plan] |
-| UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK | [plan] |
+| Host | `echofog-android-oss`: Activity with WebView, foreground service, Keystore; Java, built without Gradle (first apk); link intents and message notifications to come | [code], not run on a device |
+| UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK; `src/lib/android` stands in for the Wails runtime | [code] |
 
 The binding imports no `pkg/node`, `pkg/api/node` or v1 network tree (AD1, AD8; a test and a CI step).
 
@@ -90,13 +90,12 @@ or link goes on the event bus (platforms.md §1.3), although the desktop `conv:c
 `link:open` carry them: the transport reads the data with `Call`. A dropped event must be harmless: after a gap or
 a resume the page reloads by revision.
 
-### 2.5 Host hardening [plan]
+### 2.5 Host hardening
 
-- Web view: assets only from the APK, no network loads; file and content access off; the bridge answers only
-  the main frame of the app's origin (a message channel with an origin check **[check]**); external links
-  open in the system browser after confirmation; no debugging in release.
-- Only the launcher and link activities are exported; `PendingIntent`s are immutable. A link from outside opens
-  a preview and acts only after a tap. Calls that weaken protection (anonymity, proxy, access mode, bootstrap
+- [code] Assets only from the APK, no file or content access, a message channel to the main frame of the app's
+  origin (**[check]**), only arrays reach `Call`, links open after confirmation, no backup, no release debugging.
+- [plan] Only the launcher and link activities are exported; `PendingIntent`s are immutable. A link from outside
+  opens a preview and acts only after a tap. Calls that weaken protection (anonymity, proxy, access mode, bootstrap
   nodes) need a native confirmation. No message text on the lock screen by default, no links or secrets in logcat.
 
 ## 3. Background and delivery without Google
@@ -183,6 +182,7 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | ID | Task | Class | Model |
 |---|---|---|---|
 | E19-1 | generic call with an empty allow list; panics in `Call`; `Stop` without the node lock (this branch) | B | sonnet |
+| E19-3h | **memguard hang** (seen on Windows): on the Android emulator, start/stop rounds and many chat sessions; does `Start` hang? | A | sonnet |
 | E19-3m | memguard bypasses: every direct call goes through `internal/v2/secret`; run many sessions and start/stop cycles under 64 KiB | A | sonnet, architect review |
 | E19-3 | `.aar` in CI, size budget, **take the wallet code out of the `.aar`** (`exit_gateway/core` → `tonwallet`, AD16) | B | sonnet |
 | E19-2 | after cand11: extract `pkg/api/v2api` (§2.3); fill the list domain by domain; event signals (§2.4) | B | sonnet |
