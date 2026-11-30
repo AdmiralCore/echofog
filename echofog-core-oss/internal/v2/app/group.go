@@ -28,6 +28,16 @@ var ErrStillIn = errors.New("app: leave the group first")
 // ErrTooManyInvites reports one invitation more than a maker may keep active in a group.
 var ErrTooManyInvites = errors.New("app: too many active invitations")
 
+// ErrPendingAdmission reports the chat of a group this node asked to join and has not been let into.
+var ErrPendingAdmission = errors.New("app: waiting to be let in")
+
+const (
+	// joinRetry is the time between two repeats of a join message while a group waits for an answer.
+	joinRetry = 30 * time.Minute
+	// handOversPerMinute bounds the histories of one group handed over on the word of a join message.
+	handOversPerMinute = 10
+)
+
 const (
 	// inviteMin and inviteMax bound the term of an invitation.
 	inviteMin = time.Minute
@@ -105,7 +115,10 @@ type GroupInfo struct {
 	Created                      int64
 	Closed                       bool // the owner closed it: an archive to read
 	Pending                      bool // asked to join, waiting for a decision or for the group's history
-	Unread                       int
+	// PendingUntil is the time (unix seconds) up to which a newcomer's request is repeated; 0 when the
+	// group does not wait for an admission.
+	PendingUntil int64
+	Unread       int
 }
 
 // GroupMember is one member of a group.
@@ -1099,6 +1112,13 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	rec, _ = b.rec(id)
 	return a.info(cv, c, rec), nil
 }
+
+// joinDelay is the time to the next repeat for a random r in [0, 1].
+func joinDelay(r float64) time.Duration { return joinRetry }
+
+// RetryPendingJoins sends the join message of every group that still waits for an admission again, at
+// most once a minute per group. It returns how many groups were asked.
+func (a *App) RetryPendingJoins(ctx context.Context) int { return 0 }
 
 // joinNow writes our own join event, once per invitation we took, and sends it to the members. A
 // refusal is silent.

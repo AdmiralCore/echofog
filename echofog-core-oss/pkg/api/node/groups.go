@@ -46,6 +46,9 @@ type GroupDTO struct {
 	MyRole      string `json:"myRole"`
 	// Closed: the owner closed the group; it is an archive to read
 	Closed bool `json:"closed,omitempty"`
+	// PendingUntil: while we wait to be let in, the time (unix seconds) up to which the request is
+	// repeated (protocol 2)
+	PendingUntil int64 `json:"pendingUntil,omitempty"`
 }
 
 type GroupMemberDTO struct {

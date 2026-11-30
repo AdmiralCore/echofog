@@ -20,6 +20,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
@@ -276,7 +277,9 @@ func (p *v2Peer) wantNode() string {
 
 // v2TestDir is the directory of two stacks in one process: two nodes are too few for the DHT to conclude a
 // lookup, so an account is looked up in the records the other stack publishes about itself (device
-// list, cards, prekeys), verified as the DHT client would verify them.
+// list, cards, prekeys), verified as the DHT client would verify them. A hidden node publishes nothing
+// (dht.md section 7), so another stack does not find it. What a contact knows of a hidden node (from
+// its invitation) is not modelled: no test needs it.
 type v2TestDir struct{ p *v2Peer }
 
 func (d v2TestDir) Resolve(_ context.Context, nd [32]byte) (*dht.Resolved, error) {
@@ -292,6 +295,9 @@ func (d v2TestDir) Resolve(_ context.Context, nd [32]byte) (*dht.Resolved, error
 		q.api.v2l.Unlock()
 		if s == nil {
 			return nil, errors.New("not running")
+		}
+		if q != d.p && s.mode == app.ModeHidden {
+			return nil, errors.New("unknown account")
 		}
 		res := &dht.Resolved{}
 		now := time.Now()
@@ -806,6 +812,39 @@ func TestV2JoinByLinkBetweenStrangers(t *testing.T) {
 	require.False(t, joined(ask.ID), "nobody is in before the decision")
 	require.NoError(t, a.api.GroupJoinDecide(ask.ID, b.wantNode(), true))
 	eventually(t, "approval link: b is in after the decision", func() bool { return joined(ask.ID) })
+}
+
+// A hidden node publishes no records (dht.md section 7), so a stranger who holds its group link cannot
+// reach it: the newcomer waits, is told until when, and nothing arrives at the owner. The wait shows as
+// a wait, not as a chat that does not exist.
+func TestV2JoinByLinkToAHiddenOwner(t *testing.T) {
+	a, b := newV2Pair(t)
+	require.NoError(t, a.api.SetAccessMode("hidden"))
+	eventually(t, "a runs in hidden mode", func() bool {
+		st, err := a.api.GetAccessStatus()
+		return err == nil && st.Mode == "hidden" && st.NextMode == "" && a.api.V2Running()
+	})
+	g, err := a.api.CreateGroup("Скрытый", "", "private")
+	require.NoError(t, err)
+	link, err := a.api.GetGroupInvite(g.ID)
+	require.NoError(t, err)
+
+	got, err := b.api.JoinGroup(link)
+	require.NoError(t, err)
+	require.Empty(t, got.MyRole)
+	require.Greater(t, got.PendingUntil, time.Now().Unix(), "the newcomer is told until when the request is repeated")
+	require.Never(t, func() bool {
+		ms, err := a.api.ListGroupMembers(g.ID)
+		return err != nil || len(ms) != 1
+	}, 3*time.Second, 100*time.Millisecond, "nobody reaches a hidden node")
+	gs, err := b.api.ListGroups()
+	require.NoError(t, err)
+	require.Len(t, gs, 1)
+	require.Empty(t, gs[0].MyRole)
+	require.Equal(t, got.PendingUntil, gs[0].PendingUntil)
+	_, err = b.api.ChatHistory(ChatRef{Kind: "group", ID: g.ID}, "", 20)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "Такого чата нет")
 }
 
 // sessionGoroutines counts the goroutines of live sessions: the mux loops, the GoAway waiting for a drain.
