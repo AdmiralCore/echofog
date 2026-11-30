@@ -155,6 +155,8 @@ func (k Kind) String() string {
 		return "invitation"
 	case Personal:
 		return "personal"
+	case Group:
+		return "group"
 	}
 	return "unknown"
 }
@@ -347,6 +349,7 @@ type Manager struct {
 
 	contactsKeyID   [8]byte
 	contactsVersion uint64
+	groups          map[PassID]*groupRecord
 	invitations     map[PassID]*invitationRecord
 	personal        map[PassID]*personalRecord
 	keys            map[[8]byte]*keyRecord
@@ -380,6 +383,7 @@ func New(cfg Config) (*Manager, error) {
 		accessTTL:   cfg.AccessTTL,
 		personalTTL: cfg.PersonalTTL,
 		overlap:     cfg.ContactKeyOverlap,
+		groups:      make(map[PassID]*groupRecord),
 		invitations: make(map[PassID]*invitationRecord),
 		personal:    make(map[PassID]*personalRecord),
 		keys:        make(map[[8]byte]*keyRecord),
@@ -420,6 +424,10 @@ func New(cfg Config) (*Manager, error) {
 	}
 
 	if err := m.loadState(); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if err := m.loadGroups(); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -533,6 +541,10 @@ func (m *Manager) Close() {
 		wipe(r.Secret)
 		r.Secret = nil
 	}
+	for _, r := range m.groups {
+		wipe(r.Secret)
+		r.Secret = nil
+	}
 	for _, r := range m.keys {
 		wipe(r.Private)
 		r.Private = nil
@@ -558,6 +570,9 @@ func (m *Manager) LookupPass(id []byte, now time.Time) (handshake.Pass, bool) {
 	}
 	if r, ok := m.personal[pid]; ok && personalActive(r, now) {
 		return handshake.Pass{Secret: append([]byte(nil), r.Secret...), Personal: true}, true
+	}
+	if r, ok := m.groups[pid]; ok && groupActive(r, now) {
+		return handshake.Pass{Secret: append([]byte(nil), r.Secret...)}, true
 	}
 	return handshake.Pass{}, false
 }
@@ -715,6 +730,9 @@ func (m *Manager) newPassIDLocked() ([]byte, PassID, error) {
 		if _, dup := m.personal[pid]; dup {
 			continue
 		}
+		if _, dup := m.groups[pid]; dup {
+			continue
+		}
 		return secret, pid, nil
 	}
 	return nil, PassID{}, fmt.Errorf("%w: pass id collision", ErrState)
@@ -739,6 +757,9 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	now := m.clk.Now()
 	inv := m.invitations[req.PassID]
 	if inv == nil {
+		if _, ok := m.groups[req.PassID]; ok {
+			return nil, ErrNotInvitation
+		}
 		if _, ok := m.personal[req.PassID]; ok {
 			return nil, ErrNotInvitation
 		}

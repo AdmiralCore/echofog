@@ -219,12 +219,16 @@ func (m *Manager) Pass(id PassID) (Info, bool) {
 	if r := m.invitations[id]; r != nil {
 		return m.infoInvitationLocked(r, now), true
 	}
+	if r := m.groups[id]; r != nil {
+		return m.infoGroupLocked(r, now), true
+	}
 	return Info{}, false
 }
 
 // Reachable lists the passes that must be reachable through the entry node now, the most important
-// first (drafts/reach-card.md §5): invitations with entries left, personal passes by last use, and
-// the pending passes last. The entry node holds a bounded number of IDs, so the order matters.
+// first (drafts/reach-card.md §5): invitations with entries left, personal passes by last use,
+// group passes, and the pending passes last. The entry node holds a bounded number of IDs, so the
+// order matters.
 func (m *Manager) Reachable() []Info {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -260,12 +264,22 @@ func (m *Manager) Reachable() []Info {
 		}
 		return bytesCompare(a.PassID[:], b.PassID[:]) < 0
 	})
-	out := make([]Info, 0, len(invites)+len(personal))
+	out := make([]Info, 0, len(invites)+len(personal)+len(m.groups))
 	for _, r := range invites {
 		out = append(out, m.infoInvitationLocked(r, now))
 	}
+	groups := m.activeGroupsLocked(now)
 	for _, r := range personal {
+		if r.Pending && groups != nil {
+			for _, g := range groups {
+				out = append(out, m.infoGroupLocked(g, now))
+			}
+			groups = nil
+		}
 		out = append(out, m.infoPersonalLocked(r, now))
+	}
+	for _, g := range groups {
+		out = append(out, m.infoGroupLocked(g, now))
 	}
 	return out
 }
