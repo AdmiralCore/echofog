@@ -21,6 +21,8 @@ const SITE_CHECK = src('components/SiteCheck.svelte');
 const OPEN_LINK = src('components/OpenLink.svelte');
 const CHATS = src('stores/chats.js');
 const REQUEST_BAR = src('features/chat/RequestBar.svelte');
+const PROFILE = src('features/chat/ContactProfile.svelte');
+const CHATS_TEXT = src('i18n/ns/chats.js');
 
 // A handler of the VPN screen: `const <name> = …` at the top level of the script.
 function handler(name) {
@@ -175,6 +177,26 @@ test('protocol 2: a message request has Accept and Remove, and no Block', () => 
   assert.match(REQUEST_BAR, /\$isV2 \? 'chats\.requestNoteV2' : 'chats\.requestNote'/, 'protocol 2 says to accept before answering');
   const accept = CHATS.slice(CHATS.indexOf('export async function acceptRequest'), CHATS.indexOf('export async function dismissRequest'));
   assert.ok(accept.includes('await loadChats()'), 'the rights of the chat are read again: the composer opens');
+});
+
+// accepting lets the other person do more than write: the bar says so before the choice
+test('protocol 2: the request note says what accepting allows', () => {
+  const ru = CHATS_TEXT.slice(CHATS_TEXT.lastIndexOf("'chats.requestNoteV2'"));
+  const line = ru.split(/?
+/)[0];
+  assert.match(line, /звонить/);
+  assert.match(line, /файлы/);
+});
+
+test('protocol 2: the contact profile offers no Block for somebody who is not a contact', () => {
+  assert.match(PROFILE, /\{:else if !\(\$isV2 && !conv\.can\.send\)\}/, 'protocol 2 blocks contacts only');
+});
+
+// api.js replaces the raw text, so a screen cannot tell the case by it any more
+test('no screen of protocol 2 matches on the raw "not built" text', () => {
+  for (const [name, text] of [['Conversation', CONVERSATION], ['BootstrapCard', src('components/BootstrapCard.svelte')]]) {
+    assert.ok(!text.includes('/not built|не собран/'), name);
+  }
 });
 
 // The link dialog is mounted for both protocols, but adding a relay is a v1 action: on protocol 2

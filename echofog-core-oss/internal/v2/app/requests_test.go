@@ -41,6 +41,9 @@ func TestAChatNobodyWroteInIsNoRequest(t *testing.T) {
 	if reqs, err := b.app.Requests(); err != nil || len(reqs) != 0 {
 		t.Fatalf("an opened chat without messages: %+v, %v", reqs, err)
 	}
+	if list, err := b.app.Conversations(); err != nil || len(list) != 1 || list[0].Asks {
+		t.Fatalf("it asks for nothing: %+v, %v", list, err)
+	}
 }
 
 func TestAcceptRequestMakesTheStrangerAContactAndAllowsTheAnswer(t *testing.T) {
@@ -139,5 +142,71 @@ func TestDismissRequestLeavesAContactsChat(t *testing.T) {
 	}
 	if list, _ := b.app.Conversations(); len(list) != 1 {
 		t.Fatalf("the chat is gone: %+v", list)
+	}
+}
+
+// A chat with somebody who was a contact, or one that holds only own messages, is no request: removing
+// it would erase the numbering of the own events, and the next messages would repeat it.
+func TestAFormerContactsChatIsNoRequestAndIsNotRemoved(t *testing.T) {
+	net, a, b := newChatPair(t)
+	a.befriend(t, b)
+	b.befriend(t, a)
+	ctx := context.Background()
+	for _, c := range []struct {
+		from *chatNode
+		to   *chatNode
+	}{{a, b}, {b, a}} {
+		if _, err := c.from.app.ChatSend(ctx, dm(c.to.nodeHex()), app.SendReq{Text: "было"}); err != nil {
+			t.Fatal(err)
+		}
+		net.drain(t)
+	}
+	if err := b.app.DeleteContact(a.nodeHex()); err != nil {
+		t.Fatal(err)
+	}
+
+	if reqs, err := b.app.Requests(); err != nil || len(reqs) != 0 {
+		t.Fatalf("requests: %+v, %v", reqs, err)
+	}
+	list, err := b.app.Conversations()
+	if err != nil || len(list) != 1 || !list[0].Request || list[0].Asks {
+		t.Fatalf("a stranger's chat that asks for nothing: %+v, %v", list, err)
+	}
+	if err := b.app.DismissRequest(a.nodeHex()); !errors.Is(err, app.ErrNoContact) {
+		t.Fatalf("DismissRequest: %v", err)
+	}
+	if page, err := b.app.ChatHistory(ctx, dm(a.nodeHex()), "", 20); err != nil || len(page.Messages) != 2 {
+		t.Fatalf("the history is kept: %+v, %v", page, err)
+	}
+}
+
+func TestOwnMessagesAloneAreNoRequest(t *testing.T) {
+	_, a, b := newChatPair(t)
+	a.befriend(t, b)
+	if _, err := a.app.ChatSend(context.Background(), dm(b.nodeHex()), app.SendReq{Text: "без ответа"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.app.DeleteContact(b.nodeHex()); err != nil {
+		t.Fatal(err)
+	}
+	if reqs, err := a.app.Requests(); err != nil || len(reqs) != 0 {
+		t.Fatalf("requests: %+v, %v", reqs, err)
+	}
+	if err := a.app.DismissRequest(b.nodeHex()); !errors.Is(err, app.ErrNoContact) {
+		t.Fatalf("DismissRequest: %v", err)
+	}
+}
+
+// A contact record that cannot be read may be a blocked one: it is not offered as a request.
+func TestADamagedContactRecordIsNoRequest(t *testing.T) {
+	_, a, b := strangerWrites(t)
+	if err := b.rig.kv.Put([]byte("c/"+a.nodeHex()), []byte("{damaged")); err != nil {
+		t.Fatal(err)
+	}
+	if reqs, err := b.app.Requests(); err != nil || len(reqs) != 0 {
+		t.Fatalf("requests: %+v, %v", reqs, err)
+	}
+	if err := b.app.DismissRequest(a.nodeHex()); !errors.Is(err, app.ErrNoContact) {
+		t.Fatalf("DismissRequest: %v", err)
 	}
 }

@@ -110,8 +110,33 @@ func TestV2MessageRequestFromAStranger(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrV2NotBuilt)
 
-	// a stranger again: dismissing takes the chat away
+	// a former contact one has written to is no request: no bar, and the history stays
 	require.NoError(t, b.api.DeleteContact(aNode))
+	rows, err := b.api.Conversations()
+	require.NoError(t, err)
+	var seen bool
+	for _, r := range rows {
+		if r.PeerID == aNode {
+			seen = true
+			require.False(t, r.Request, "nothing waits for a decision")
+			require.False(t, r.Can.Send)
+		}
+	}
+	require.True(t, seen)
+	require.Error(t, b.api.DismissMessageRequest(aNode))
+}
+
+// Removing a stranger's request takes the chat away.
+func TestV2DismissedMessageRequestIsGone(t *testing.T) {
+	a, b := newV2Pair(t)
+	bNode, aNode := befriend(t, a, b)
+	require.NoError(t, b.api.DeleteContact(aNode))
+	_, err := a.api.ChatSend(ChatRef{Kind: "dm", ID: bNode}, SendRequest{Text: "здравствуйте"})
+	require.NoError(t, err)
+	eventually(t, "the request waits", func() bool {
+		reqs, err := b.api.GetMessageRequests()
+		return err == nil && len(reqs) == 1
+	})
 	require.NoError(t, b.api.DismissMessageRequest(aNode))
 	rows, err := b.api.Conversations()
 	require.NoError(t, err)

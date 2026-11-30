@@ -64,6 +64,7 @@ type ConvEntry struct {
 	MutedUntil int64 // unix seconds; 0: not silenced
 	Mentions   int   // unread messages that name me (apart from Unread)
 	Request    bool  // a stranger's chat
+	Asks       bool  // a message request waits (see Requests)
 	Upgraded   bool
 	Kind       string // "direct" or "group"
 	Name       string
