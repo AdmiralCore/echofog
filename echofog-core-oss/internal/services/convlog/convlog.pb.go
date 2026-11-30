@@ -2011,6 +2011,77 @@ func (x *SoundBody) GetAudio() []byte {
 	return nil
 }
 
+// ReachBody (kind 14) says how a member without a listener is reached through its entry node
+// (docs/protocol/v2/drafts/reach-card.md §6 W4, §7). It travels only inside the group's end-to-end
+// encrypted log: a group file export leaves it out. An empty body withdraws the author's record.
+type ReachBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Card          []byte                 `protobuf:"bytes,1,opt,name=card,proto3" json:"card,omitempty"`                          // an invitation card of the author's device: no addresses, at most 1024 bytes
+	Secret        []byte                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`                      // S_g, the 16-byte secret of the author's group pass
+	Relay         []byte                 `protobuf:"bytes,3,opt,name=relay,proto3" json:"relay,omitempty"`                        // node ID (32 bytes) of the entry node the author registered at
+	NotAfter      uint64                 `protobuf:"varint,4,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"` // unix seconds
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReachBody) Reset() {
+	*x = ReachBody{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReachBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReachBody) ProtoMessage() {}
+
+func (x *ReachBody) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReachBody.ProtoReflect.Descriptor instead.
+func (*ReachBody) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ReachBody) GetCard() []byte {
+	if x != nil {
+		return x.Card
+	}
+	return nil
+}
+
+func (x *ReachBody) GetSecret() []byte {
+	if x != nil {
+		return x.Secret
+	}
+	return nil
+}
+
+func (x *ReachBody) GetRelay() []byte {
+	if x != nil {
+		return x.Relay
+	}
+	return nil
+}
+
+func (x *ReachBody) GetNotAfter() uint64 {
+	if x != nil {
+		return x.NotAfter
+	}
+	return 0
+}
+
 var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
@@ -2155,7 +2226,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecs\"7\n" +
 	"\tSoundBody\x12\x14\n" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x14\n" +
-	"\x05audio\x18\x02 \x01(\fR\x05audioBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
+	"\x05audio\x18\x02 \x01(\fR\x05audio\"j\n" +
+	"\tReachBody\x12\x12\n" +
+	"\x04card\x18\x01 \x01(\fR\x04card\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\fR\x06secret\x12\x14\n" +
+	"\x05relay\x18\x03 \x01(\fR\x05relay\x12\x1b\n" +
+	"\tnot_after\x18\x04 \x01(\x04R\bnotAfterBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
 
 var (
 	file_internal_services_convlog_convlog_proto_rawDescOnce sync.Once
@@ -2169,7 +2245,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),        // 0: convlog.Event
 	(*MsgBody)(nil),      // 1: convlog.MsgBody
@@ -2200,6 +2276,7 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*PixelClear)(nil),   // 26: convlog.PixelClear
 	(*PixelCfg)(nil),     // 27: convlog.PixelCfg
 	(*SoundBody)(nil),    // 28: convlog.SoundBody
+	(*ReachBody)(nil),    // 29: convlog.ReachBody
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	2,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -2247,7 +2324,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
