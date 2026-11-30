@@ -853,6 +853,13 @@ func (s *Server) indexLocked(day uint32, k regKey) {
 	set[k] = struct{}{}
 }
 
+// Registrations is how many rendezvous IDs R holds for a node.
+func (s *Server) Registrations(node [32]byte) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.rdvOf[node])
+}
+
 // ForgetNode drops the registrations of a node whose session with R ended.
 func (s *Server) ForgetNode(node [32]byte) {
 	s.mu.Lock()

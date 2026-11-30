@@ -35,6 +35,7 @@ func (r *Runtime) registerRelay() {
 	serves := relaysForOthers(r.cfg.Profile)
 	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: relayLimits(r.cfg.Profile),
 		Refuse: !serves, Incoming: r.relayc.onIncoming})
+	r.relaySrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
 		srv.Handle(ctx, r.relayPeer(p, nil), st)
 	})

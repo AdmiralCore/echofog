@@ -35,6 +35,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/pex"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/release"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
 	"github.com/echofog/echofog-core/internal/v2/service"
@@ -223,6 +224,9 @@ type Config struct {
 	// NATOverride replaces the NAT that peers' reports imply (lab and tests: a lab with every public
 	// node in one /16 never reaches the three networks the classification needs).
 	NATOverride func() punch.NATInfo
+	// noBoundRendezvous makes the node a relay of an older build, which does not offer
+	// bound-rendezvous (tests only).
+	noBoundRendezvous bool
 }
 
 // Runtime is one running v2 node (02-architecture AD5).
@@ -240,6 +244,7 @@ type Runtime struct {
 	localInfo    carrier.LocalInfo
 	relayc       *relayClient
 	reach        reachState
+	relaySrv     *relay.Server // the relay/2 server side, set when the modules are registered
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
 	rules     atomic.Pointer[routepolicy.Rules] // swapped whole by offerRouteRules (SURV-8)
