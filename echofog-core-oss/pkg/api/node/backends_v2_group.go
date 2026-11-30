@@ -41,7 +41,8 @@ func appKind(k string) string {
 // not brought yet shows none.
 func (b *v2MsgBackend) groupDTO(g app.GroupInfo) GroupDTO {
 	out := GroupDTO{ID: g.ID, Title: g.Title, Description: g.Description, Kind: v1Kind(g.Kind), CreatedAt: g.Created,
-		Members: g.Members, MyRole: g.Role, Closed: g.Closed, PendingUntil: g.PendingUntil}
+		Members: g.Members, MyRole: g.Role, Closed: g.Closed,
+		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired}
 	if g.Closed {
 		out.ReadOnly = true // an archive: read, nothing else
 	}

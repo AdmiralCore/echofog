@@ -37,6 +37,12 @@ func (r groupRec) pendingUntil() int64 {
 	return end
 }
 
+// waitOver says whether a record's wait for an admission has passed its deadline.
+func (r groupRec) waitOver(now time.Time) bool {
+	end := r.pendingUntil()
+	return end != 0 && end <= now.Unix()
+}
+
 // joinDelay is the time to the next repeat for a random r in [0, 1]: joinRetry ±20 % (AD13).
 func joinDelay(r float64) time.Duration {
 	return joinRetry*4/5 + time.Duration(r*float64(joinRetry*2/5))
@@ -86,12 +92,15 @@ func (a *App) RetryPendingJoins(ctx context.Context) int {
 			break
 		}
 		r, ok := b.rec(id)
-		if !ok || r.pendingUntil() <= now.Unix() {
+		if !ok || r.pendingUntil() == 0 || r.waitOver(now) {
 			continue
 		}
 		c := convlog.Group(id)
 		if cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) || !a.claimJoinAsk(id, now) {
 			continue
+		}
+		if cur, ok := b.rec(id); !ok || cur.Via != r.Via {
+			continue // left or forgotten meanwhile: nothing goes after that
 		}
 		if a.askToJoin(ctx, r) {
 			n++

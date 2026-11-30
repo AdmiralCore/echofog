@@ -287,7 +287,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Unread = meta.UnreadAll()
 		}
 	} else {
-		out.PendingUntil = r.pendingUntil()
+		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
 	}
 	return out
 }

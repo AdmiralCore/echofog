@@ -686,13 +686,17 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 	}
 }
 
-// pendingErr says why a group's history is not there: a group we asked to join and were not let into
-// yet is a wait (ErrPendingAdmission), not a missing chat. Reading it gives nothing either way.
+// pendingErr says why a group's history is not there: a group we asked to join and were not let into is
+// a wait (ErrPendingAdmission), or a wait that is over (ErrAdmissionExpired), not a missing chat.
+// Reading it gives nothing either way.
 func (a *App) pendingErr(ref ChatRef, err error) error {
 	if ref.Kind != KindGroup || a.cfg.Groups == nil || !errors.Is(err, ErrNoChat) {
 		return err
 	}
 	if r, ok := a.cfg.Groups.rec(ref.ID); ok && r.pendingUntil() != 0 {
+		if r.waitOver(a.cfg.Clock.Now()) {
+			return ErrAdmissionExpired
+		}
 		return ErrPendingAdmission
 	}
 	return err
