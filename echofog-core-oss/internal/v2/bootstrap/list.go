@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -184,8 +185,11 @@ type Manager struct {
 	stored  *SignedList
 	custom  []Entry
 	lines   []string
-	off     map[[32]byte]bool
-	err     error
+	// disabled are the saved records this build does not use: a line it cannot read, or one over
+	// the limit. They are never dialed, and saving writes them back as they were.
+	disabled []string
+	off      map[[32]byte]bool
+	err      error
 }
 
 // OpenManager loads the built-in list, the applied update and the user's entries.
@@ -226,22 +230,28 @@ func OpenManager(cfg ManagerConfig) *Manager {
 			}
 		}
 	}
-	for _, line := range cfg.Custom {
+	for i, line := range cfg.Custom {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		es, err := Parse(line, now)
-		if err != nil || len(es) != 1 {
-			m.warn("bootstrap: a saved entry is not usable")
-			continue
+		reason := unusableReason(es, err)
+		if reason == "" {
+			if m.hasCustom(es[0].Line) {
+				continue
+			}
+			if len(m.custom) == customMax {
+				reason = "over-limit"
+			}
 		}
-		if m.hasCustom(es[0].Line) {
+		if reason != "" {
+			// The place in the saved list and the class only: the line holds an address and keys.
+			m.warn("bootstrap: a saved entry is not usable, it is kept disabled", "entry", i+1, "reason", reason)
+			if m.disabledIndex(line) < 0 {
+				m.disabled = append(m.disabled, line)
+			}
 			continue
-		}
-		if len(m.custom) == customMax {
-			m.warn("bootstrap: too many saved entries")
-			break
 		}
 		m.custom = append(m.custom, es[0])
 		m.lines = append(m.lines, es[0].Line)
@@ -286,6 +296,10 @@ func (m *Manager) hasCustom(line string) bool {
 	return false
 }
 
+func (m *Manager) disabledIndex(line string) int {
+	return slices.IndexFunc(m.disabled, func(l string) bool { return strings.EqualFold(l, line) })
+}
+
 // Builtin returns the official entries with their enabled state and 1-based numbers.
 func (m *Manager) Builtin() []Origin {
 	m.mu.Lock()
@@ -302,15 +316,26 @@ func (m *Manager) Builtin() []Origin {
 	return out
 }
 
-// Custom returns the user's entries.
+// Custom returns the user's entries, then the saved records that are disabled (Enabled false:
+// only the Line of such an entry is set).
 func (m *Manager) Custom() []Origin {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]Origin, 0, len(m.custom))
+	out := make([]Origin, 0, len(m.custom)+len(m.disabled))
 	for _, e := range m.custom {
 		out = append(out, Origin{Entry: e, Enabled: true})
 	}
+	for _, line := range m.disabled {
+		out = append(out, Origin{Entry: Entry{Line: line}})
+	}
 	return out
+}
+
+// Listed reports whether line is an enabled entry of the user's own list.
+func (m *Manager) Listed(line string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hasCustom(strings.TrimSpace(line))
 }
 
 // Entries returns what is dialed: enabled official entries followed by the user's.
@@ -362,10 +387,15 @@ func (m *Manager) AddCustom(line string) (Entry, error) {
 	}
 	prevLines := append([]string(nil), m.lines...)
 	prevCustom := append([]Entry(nil), m.custom...)
+	prevDisabled := slices.Clone(m.disabled)
+	// A record that was disabled for the limit and fits now stops being disabled.
+	if i := m.disabledIndex(es[0].Line); i >= 0 {
+		m.disabled = slices.Delete(m.disabled, i, i+1)
+	}
 	m.custom = append(m.custom, es[0])
 	m.lines = append(m.lines, es[0].Line)
 	if err := m.saveLocked(); err != nil {
-		m.custom, m.lines = prevCustom, prevLines
+		m.custom, m.lines, m.disabled = prevCustom, prevLines, prevDisabled
 		return Entry{}, err
 	}
 	return es[0], nil
@@ -390,6 +420,16 @@ func (m *Manager) RemoveCustom(line string) error {
 		}
 	}
 	if idx < 0 {
+		i := m.disabledIndex(line)
+		if i < 0 {
+			return nil
+		}
+		prev := slices.Clone(m.disabled)
+		m.disabled = slices.Delete(m.disabled, i, i+1)
+		if err := m.saveLocked(); err != nil {
+			m.disabled = prev
+			return err
+		}
 		return nil
 	}
 	prevLines := append([]string(nil), m.lines...)
@@ -444,7 +484,7 @@ func (m *Manager) saveLocked() error {
 	if m.cfg.SaveCustom == nil {
 		return nil
 	}
-	return m.cfg.SaveCustom(append([]string(nil), m.lines...))
+	return m.cfg.SaveCustom(slices.Concat(m.lines, m.disabled))
 }
 
 // Check verifies a signed list without applying it: the release signature, the term and a seq

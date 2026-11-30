@@ -94,6 +94,9 @@ type DialOpt struct {
 	// carrier, and the unknown row would otherwise cut, for example, the noise3 listener of the
 	// link (T6.4c). Automatic dials (the official list, DHT, PEX) stay under the policy.
 	Explicit bool
+	// EntryNode marks a dial of a node the user's own entry list names (T5.5). A carrier pair that
+	// held such a session is backed off only briefly after it drops.
+	EntryNode bool
 }
 
 // PeerStore is Host.Peers(): the new/tried candidate table of pex/2 (services.md §3). A candidate

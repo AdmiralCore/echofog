@@ -249,7 +249,7 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	s.runBootstrap(n.v2Dir(), n.Logger)
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.
-	s.startKeeper(ctx, n.Logger)
+	s.startKeeper(ctx, n.Logger, n.emitLinkState)
 	return nil
 }
 

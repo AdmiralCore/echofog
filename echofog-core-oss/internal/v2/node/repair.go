@@ -28,7 +28,8 @@ const (
 )
 
 // pathFailing is the reaction to mux.Session.SetOnPathFailing.
-func (r *Runtime) pathFailing(s *mux.Session, _ mux.PathFailure) {
+func (r *Runtime) pathFailing(s *mux.Session, f mux.PathFailure) {
+	r.tracePathFailing(s.SID(), f.Kind)
 	est := r.establishedOf(s)
 	if est == nil || est.Role != session.RoleInitiator {
 		// The accepting side has nothing to dial with in general; the dialer repairs.
@@ -111,6 +112,7 @@ func (r *Runtime) repair(est *session.Established) {
 		}
 		// No path-migration: the session cannot take another carrier. End it and dial a new one;
 		// streams on it were lost with the path anyway.
+		r.traceCloser(est.SID, "repair")
 		_ = est.Session.Close()
 		if _, _, err := r.established(ctx, DeviceID(est.Peer.DeviceID), opt); err == nil {
 			return

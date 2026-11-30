@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -31,16 +32,21 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.liveMu.Lock()
 		r.live[s] = struct{}{}
 		r.liveMu.Unlock()
+		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
 		go func() {
 			<-s.Done()
+			r.traceEnd(s)
 			r.liveMu.Lock()
 			delete(r.live, s)
 			r.liveMu.Unlock()
 			r.releaseSessionPathPairs(s.SID())
 		}()
 	}
-	onPathFailed := func(f mux.PathFailure) { r.pathFailed(f) }
+	onPathFailed := func(f mux.PathFailure) {
+		r.tracePathLost(f)
+		r.pathFailed(f)
+	}
 	return onEstablished, onPathFailed
 }
 
@@ -64,7 +70,72 @@ func (r *Runtime) pathFailed(f mux.PathFailure) {
 		r.policy.Release(pair)
 	default:
 		// A reset or a handshake timeout is the penalty signal of H15.
-		r.policy.Penalize(pair)
+		r.penalize(pair)
+	}
+}
+
+// maxEntryPairs bounds the pairs of the user's entry nodes: 32 entries with a few addresses each.
+const maxEntryPairs = 128
+
+// noteEntryPair remembers a pair that carried a session to a node of the user's entry list.
+func (r *Runtime) noteEntryPair(pair session.Pair) {
+	r.pathsMu.Lock()
+	defer r.pathsMu.Unlock()
+	r.noteEntryPairLocked(pair)
+}
+
+// noteEntrySession remembers the pairs of a live session an entry's dial got: the session may be
+// older than the entry (a link, then the user added the node), and the dial opened no carrier.
+func (r *Runtime) noteEntrySession(sid [16]byte) {
+	r.pathsMu.Lock()
+	defer r.pathsMu.Unlock()
+	for k, pair := range r.pathPairs {
+		if k.sid == sid {
+			r.noteEntryPairLocked(pair)
+		}
+	}
+}
+
+func (r *Runtime) noteEntryPairLocked(pair session.Pair) {
+	if r.entryPairs == nil {
+		r.entryPairs = map[session.Pair]struct{}{}
+	}
+	if len(r.entryPairs) < maxEntryPairs {
+		r.entryPairs[pair] = struct{}{}
+	}
+}
+
+// penalize returns the slot of a pair and applies the H15 penalty to it. A pair that served a node
+// of the user's entry list gets the brief pauses first.
+func (r *Runtime) penalize(pair session.Pair) {
+	r.policy.Release(pair)
+	r.penalizeReleased(pair)
+}
+
+// penalizeDialed is penalize for a pair a dial has just failed on. Inside a dial run the slot is
+// returned at once and the penalty waits for the end of the run.
+func (r *Runtime) penalizeDialed(ctx context.Context, pair session.Pair) {
+	if r.dialRunOf(ctx).owe(pair) {
+		r.policy.Release(pair)
+		return
+	}
+	r.penalize(pair)
+}
+
+// penalizeReleased applies the penalty to a pair whose slot was returned and says in the journal
+// until when the pair is closed; the line names no address, SNI or device.
+func (r *Runtime) penalizeReleased(pair session.Pair) {
+	r.pathsMu.Lock()
+	_, entry := r.entryPairs[pair]
+	r.pathsMu.Unlock()
+	level := slog.LevelDebug
+	if entry {
+		level = slog.LevelInfo
+	}
+	until := r.policy.PenalizeReleased(pair, entry)
+	if r.log != nil {
+		r.log.Log(context.Background(), level, "node: a carrier pair is backed off until the given time",
+			"until", until.UTC().Format(time.RFC3339), "entry_node", entry)
 	}
 }
 
@@ -355,7 +426,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 				if opt.repair {
 					r.policy.Release(p)
 				} else {
-					r.policy.Penalize(p)
+					r.penalize(p)
 				}
 				last = err
 				continue
@@ -385,7 +456,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			if opt.repair || errors.Is(err, mux.ErrSessionClosed) || errors.Is(err, mux.ErrFeatureNotSelected) {
 				r.policy.Release(pair)
 			} else {
-				r.policy.Penalize(pair)
+				r.penalize(pair)
 			}
 		}
 		return 0, err
@@ -457,11 +528,11 @@ func (r *Runtime) settleReservations(reserved []session.Pair, chosen session.Pai
 
 // failReservations penalties the first attempt's pair and releases the rest. A carrier.Dial
 // failure is a reset/timeout (H15); the first attempt is the one the plan preferred.
-func (r *Runtime) failReservations(reserved []session.Pair) {
+func (r *Runtime) failReservations(ctx context.Context, reserved []session.Pair) {
 	if len(reserved) == 0 {
 		return
 	}
-	r.policy.Penalize(reserved[0])
+	r.penalizeDialed(ctx, reserved[0])
 	for _, p := range reserved[1:] {
 		r.policy.Release(p)
 	}
