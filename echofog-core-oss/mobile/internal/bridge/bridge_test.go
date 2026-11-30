@@ -191,3 +191,22 @@ func TestTableIsFixedAtNew(t *testing.T) {
 		t.Fatalf("a name added after New: %v", err)
 	}
 }
+
+type panicking struct{}
+
+func (*panicking) UnmarshalJSON(b []byte) error { panic("boom with " + string(b)) }
+
+// A panic while an argument is decoded is a panic of the call: it must not end the process.
+func TestPanicWhileDecodingAnArgumentBecomesAnError(t *testing.T) {
+	tb, err := New(map[string]any{"X": func(panicking) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tb.Call(context.Background(), "X", []byte(`["hunter2-secret"]`))
+	if !errors.Is(err, ErrPanic) || out != nil {
+		t.Fatalf("Call = %s, %v; want ErrPanic", out, err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("the error repeats the argument: %v", err)
+	}
+}
