@@ -20,6 +20,7 @@ const RELAY = src('components/RelayCard.svelte');
 const SITE_CHECK = src('components/SiteCheck.svelte');
 const OPEN_LINK = src('components/OpenLink.svelte');
 const CHATS = src('stores/chats.js');
+const REQUEST_BAR = src('features/chat/RequestBar.svelte');
 
 // A handler of the VPN screen: `const <name> = …` at the top level of the script.
 function handler(name) {
@@ -117,6 +118,10 @@ test('protocol 2: RelayCard is not mounted, so GetRelayStatus, SetRelaySettings 
 // the call screens read the protocol before they offer a v1-only action: until the answer is known
 // they stay shut, and a refusal is never remembered as "version 1"
 test('protocol 2: SetGuardMode, PinGuard and UnpinGuard stay inactive', () => {
+  // protocol 2 has no guard mode yet: the whole card is left out of the settings, and of their search
+  assert.match(SETTINGS, /\{#if !\$isV2 && shown\('guard'\)\}<div id="s-guard"><GuardCard \/><\/div>\{\/if\}/, 'the guard card is not mounted on protocol 2');
+  assert.match(SETTINGS, /hits = new Set\(SECTIONS\.filter\(\(x\) => !\(\$isV2 && x\.v1\)/, 'the search does not count it on protocol 2');
+  assert.match(SETTINGS, /\{ id: 'guard', g: 'network', kw: \['guard\.title'\], v1: true \}/, 'the section is marked v1 only');
   assert.match(GUARD, /disabled=\{busy \|\| !v1\}/, 'the mode buttons are disabled unless the core is protocol 1');
   assert.match(GUARD, /disabled=\{pinBusy \|\| !v1\}/, 'the pin controls are disabled unless the core is protocol 1');
   assert.match(GUARD, /if \(busy \|\| !v1/, 'the mode action refuses unless the core is protocol 1');
@@ -160,12 +165,16 @@ test('BootstrapCard shows the v2 list and never the raw "not built"', () => {
   assert.match(SETTINGS, /\{#if shown\('boot'\)\}<div id="s-boot"><BootstrapCard \/><\/div>\{\/if\}/, 'settings still mount it');
 });
 
-// protocol 2 has no message requests: the request bar is not mounted, so its buttons cannot call.
-test('protocol 2: AcceptMessageRequest and DismissMessageRequest are not reachable from the chat', () => {
-  assert.match(CONVERSATION, /\{#if conv\.kind === 'direct' && \(!v2 \|\| conv\.blocked \|\| !conv\.request\)\}/, 'the request bar is not mounted on protocol 2');
-  for (const m of ['AcceptMessageRequest', 'DismissMessageRequest']) {
-    assert.ok(CHATS.includes('App.' + m + '('), 'the chat still calls ' + m + ' on protocol 1');
-  }
+// V2-STUBS-REST-1: a stranger's message waits as a request on protocol 2 too, so the bar is mounted
+// there. Blocking somebody who is not a contact is not built on protocol 2: that one button is not drawn.
+test('protocol 2: a message request has Accept and Remove, and no Block', () => {
+  assert.match(CONVERSATION, /\{#if conv\.kind === 'direct'\}<RequestBar \{conv\} \/>\{\/if\}/, 'the request bar is mounted on both protocols');
+  assert.match(REQUEST_BAR, /acceptRequest\(conv, name\)/);
+  assert.match(REQUEST_BAR, /dismissRequest\(conv\)/);
+  assert.match(REQUEST_BAR, /\{#if !\$isV2\}<button class="danger small" on:click=\{block\}/, 'no block button for a stranger on protocol 2');
+  assert.match(REQUEST_BAR, /\$isV2 \? 'chats\.requestNoteV2' : 'chats\.requestNote'/, 'protocol 2 says to accept before answering');
+  const accept = CHATS.slice(CHATS.indexOf('export async function acceptRequest'), CHATS.indexOf('export async function dismissRequest'));
+  assert.ok(accept.includes('await loadChats()'), 'the rights of the chat are read again: the composer opens');
 });
 
 // The link dialog is mounted for both protocols, but adding a relay is a v1 action: on protocol 2
