@@ -5,20 +5,18 @@ package app
 // the secret of it) and, if the maker chose, keys of others who may let a newcomer in (d).
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/convsync"
-	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/node"
-	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 const (
@@ -100,21 +98,6 @@ func checkInvite3(p *invitePayload, issuer [32]byte) bool {
 	return p.C == nil || len(p.C.Card) > 0 && len(p.C.Card) <= maxInviteCard && len(p.C.S) == 16
 }
 
-// wayOfInvite verifies c of a link: an invitation card of the maker's device without an address,
-// for the pass of its secret.
-func wayOfInvite(p *invitePayload, now time.Time) (*objects.Card, bool) {
-	issuer, ok := keyOfHex(p.Issuer)
-	if !ok || p.C == nil {
-		return nil, false
-	}
-	card, err := objects.VerifyCard(p.C.Card, now)
-	if err != nil || card.Scope != objects.ScopeInvite || len(card.Body.GetAddrs()) != 0 ||
-		card.NodeID != convsync.NodeOf(issuer) || !bytes.Equal(card.Body.GetInviteId(), handshake.PassID(p.C.S)) {
-		return nil, false
-	}
-	return card, true
-}
-
 // verifyInvite checks the signature of a link of either form.
 func verifyInvite(prefix string, p *invitePayload, key [32]byte) bool {
 	if prefix == linkPrefix {
@@ -138,7 +121,9 @@ func invitePrefix(link string) string {
 type linkRuntime interface {
 	ReachOnly() bool
 	LinkWay(ctx context.Context, uses uint32, ttl time.Duration) (card, secret []byte, err error)
-	AddLinkWay(card, secret []byte, notAfter time.Time, account node.NodeID) error
+	// AddLinkWay verifies the card (an invitation card of the account, without an address, for the
+	// pass of the secret) before it keeps the way.
+	AddLinkWay(card, secret []byte, account node.NodeID) error
 	RevokeLinkWay(ctx context.Context, secret []byte)
 }
 
@@ -203,13 +188,16 @@ func (a *App) useInviteWay(p *invitePayload) error {
 	if p.C == nil {
 		return nil
 	}
-	card, ok := wayOfInvite(p, a.cfg.Clock.Now())
+	issuer, ok := keyOfHex(p.Issuer)
+	rt, has := a.cfg.Runtime.(linkRuntime)
 	if !ok {
 		return ErrInvite
 	}
-	rt, ok := a.cfg.Runtime.(linkRuntime)
-	if !ok {
+	if !has {
 		return nil
 	}
-	return rt.AddLinkWay(p.C.Card, p.C.S, time.Unix(int64(card.Env.NotAfter), 0), node.NodeID(card.NodeID))
+	if err := rt.AddLinkWay(p.C.Card, p.C.S, node.NodeID(convsync.NodeOf(issuer))); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvite, err)
+	}
+	return nil
 }

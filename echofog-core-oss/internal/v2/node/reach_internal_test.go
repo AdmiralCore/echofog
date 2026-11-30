@@ -174,6 +174,37 @@ func TestReachNoAddressExchangeWithAStranger(t *testing.T) {
 	}
 }
 
+type fixedWays struct{ secret []byte }
+
+func (fixedWays) Member(string, [32]byte) bool  { return true }
+func (w fixedWays) Way([32]byte) ([]byte, bool) { return w.secret, w.secret != nil }
+
+// A pass the device gave this node alone wins over the way a space tells; that wins over the secret
+// of a link, which may be spent or revoked (review F7).
+func TestReachWayOfADevice(t *testing.T) {
+	r := reachTestRuntime(t)
+	device := [32]byte{4}
+	if err := r.reach.store.put(reachEntry{secret: bytes.Repeat([]byte{1}, 16), notAfter: time.Now().Add(time.Hour),
+		node: [32]byte{4, 1}, device: device, shared: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s, space, shared := r.dialSecret(device); s == nil || s[0] != 1 || space || !shared {
+		t.Fatalf("a link's secret alone: %v %v %v", s, space, shared)
+	}
+	ways := SpaceWays(fixedWays{bytes.Repeat([]byte{2}, 16)})
+	r.spaces.Store(&ways)
+	if s, space, shared := r.dialSecret(device); s == nil || s[0] != 2 || !space || shared {
+		t.Fatalf("a space's way beside a link's secret: %v %v %v", s, space, shared)
+	}
+	if err := r.reach.store.put(reachEntry{secret: bytes.Repeat([]byte{3}, 16), notAfter: time.Now().Add(time.Hour),
+		node: [32]byte{4, 1}, device: device}); err != nil {
+		t.Fatal(err)
+	}
+	if s, space, shared := r.dialSecret(device); s == nil || s[0] != 3 || space || shared {
+		t.Fatalf("a pass of its own: %v %v %v", s, space, shared)
+	}
+}
+
 // INCOMING is answered only for a rendezvous ID of a pass that is active now.
 func TestReachIncomingTarget(t *testing.T) {
 	s := bytes.Repeat([]byte{8}, 16)

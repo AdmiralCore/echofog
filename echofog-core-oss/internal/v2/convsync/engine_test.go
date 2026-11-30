@@ -133,13 +133,16 @@ type cluster struct {
 	group   convlog.Conv
 	clock   time.Time
 	roster  []byte // the last roster rosterOf wrote
+	// now is the engines' clock
+	now time.Time
 	// live says whether self holds a session with peer (nodes); nil: nobody does
 	live func(self, peer [32]byte) bool
 }
 
 func newCluster(t testing.TB, size int, groupMembers int) *cluster {
 	t.Helper()
-	c := &cluster{t: t, n: &netw{engines: map[[32]byte]*Engine{}, pubs: map[[32]byte][32]byte{}, sentBy: map[[32]byte]int{}}, group: convlog.Group("g1")}
+	c := &cluster{t: t, n: &netw{engines: map[[32]byte]*Engine{}, pubs: map[[32]byte][32]byte{}, sentBy: map[[32]byte]int{}}, group: convlog.Group("g1"),
+		now: time.Unix(1_800_000_000, 0)}
 	var accts []acct
 	for i := 0; i < size; i++ {
 		accts = append(accts, newAcct(t))
@@ -170,7 +173,7 @@ func newCluster(t testing.TB, size int, groupMembers int) *cluster {
 			Pub: a.pub, Sign: func(b []byte) ([]byte, error) { return ed25519.Sign(a.priv, b), nil },
 			Store: st.Store(fmt.Sprintf("v2/convlog/%d", i)), IDs: ids, Rules: rules{founder: founder},
 			Net: port{c.n, a.node}, Dir: c.n,
-			Now:          func() time.Time { return time.Unix(1_800_000_000, 0) }, // frozen: the rate limit does not refill mid-test
+			Now:          func() time.Time { return c.now }, // frozen unless a test moves it: the rate limit does not refill mid-test
 			Groups:       func(id convlog.ConvID) (convlog.Conv, bool) { return c.group, id == c.group.ID },
 			Members:      func(convlog.Conv) [][32]byte { return gm },
 			SharedGroups: func([32]byte) []convlog.Conv { return []convlog.Conv{c.group} },

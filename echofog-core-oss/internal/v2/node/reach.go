@@ -442,6 +442,13 @@ func (r *Runtime) reachSecret(device [32]byte) []byte {
 	return secret
 }
 
+// dialSecret is the secret a dial to the device uses: whether it came from the way of a space, or
+// is one of a link that others hold too.
+func (r *Runtime) dialSecret(device [32]byte) (secret []byte, space, shared bool) {
+	secret, shared = r.reachEntryOf(device)
+	return secret, false, shared
+}
+
 // reachEntryOf is the secret of the reach store for a device and whether others hold it too.
 func (r *Runtime) reachEntryOf(device [32]byte) ([]byte, bool) {
 	if r.reach.store == nil {

@@ -167,6 +167,62 @@ func TestReachNeverLeavesTheGroupInAFile(t *testing.T) {
 	}
 }
 
+// A stripped copy of the latest record, passed on by somebody else, does not take its place for
+// good: the full copy that comes later counts (review F2).
+func TestReachStrippedCopyFirstDoesNotHideTheRecord(t *testing.T) {
+	g := newReachGroup(t)
+	full, _, err := g.subLog.AppendReach(g.c, reachBody(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := Decode(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped, err := Encode(Strip(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := g.ownerLog.Ingest(g.c, stripped); err != nil {
+		t.Fatalf("the stripped copy: %v", err)
+	}
+	if _, _, err := g.ownerLog.Ingest(g.c, full); err != nil {
+		t.Fatalf("the full copy: %v", err)
+	}
+	if r := g.ownerLog.Reaches(g.c)[ownerKey(g.sub)]; len(r.Secret) == 0 || r.Secret[0] != 5 {
+		t.Fatalf("the record hidden by a stripped copy: %v", r.Secret)
+	}
+	found := false
+	for _, raw := range g.ownerLog.Export(g.c, 1<<20) {
+		found = found || bytes.Equal(raw, full)
+	}
+	if !found {
+		t.Fatal("the full copy is not kept for the others")
+	}
+}
+
+// Past the bound of reach events of one author the next ones are still taken into the vector, so
+// that the rest of what the author writes still syncs; they count no more (review F8).
+func TestReachBoundDoesNotStallSync(t *testing.T) {
+	g := newReachGroup(t)
+	var last []byte
+	for i := 0; i <= MaxReachPerAuthor; i++ {
+		raw, _, err := g.subLog.AppendReach(g.c, reachBody(byte(i%250+1)))
+		if err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+		if _, _, err := g.ownerLog.Ingest(g.c, raw); err != nil {
+			t.Fatalf("ingest %d: %v", i, err)
+		}
+		last = raw
+	}
+	e, _, _ := Decode(last)
+	m, ok := g.ownerLog.Meta(g.c)
+	if !ok || m.VV[peerHex(AuthorID(e))] != e.Seq {
+		t.Fatalf("the vector stopped at %d of %d", m.VV[peerHex(AuthorID(e))], e.Seq)
+	}
+}
+
 // An older build sees a kind it does not know: it keeps and forwards it from a member who may
 // write, and does not break.
 func TestReachAsAnUnknownKindOfAnOlderBuild(t *testing.T) {

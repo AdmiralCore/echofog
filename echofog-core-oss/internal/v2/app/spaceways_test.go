@@ -17,12 +17,12 @@ type spaceFake struct {
 	*fakeRuntime
 	self [32]byte
 
-	mu       sync.Mutex
-	version  map[string]byte
-	rotated  []string
-	closed   [][32]byte
-	accounts map[byte][32]byte // the first byte of a secret -> whose it is
-	ways     node.SpaceWays
+	mu      sync.Mutex
+	version map[string]byte
+	rotated []string
+	closed  [][32]byte
+	links   int
+	ways    node.SpaceWays
 }
 
 func (f *spaceFake) ReachOnly() bool               { return true }
@@ -60,6 +60,22 @@ func (f *spaceFake) CloseSpaceSessions(_ string, account node.NodeID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closed = append(f.closed, account)
+}
+
+func (f *spaceFake) LinkWay(context.Context, uint32, time.Duration) ([]byte, []byte, error) {
+	return append([]byte("card of "), f.self[:]...), bytes.Repeat([]byte{f.self[0]}, 16), nil
+}
+func (f *spaceFake) AddLinkWay([]byte, []byte, node.NodeID) error { return nil }
+func (f *spaceFake) RevokeLinkWay(context.Context, []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.links++
+}
+
+func (f *spaceFake) linkRevoked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.links
 }
 
 // LearnReachCard: in the fake a card names its account, which is also its device.

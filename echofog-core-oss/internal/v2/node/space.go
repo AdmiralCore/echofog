@@ -165,7 +165,7 @@ func (r *Runtime) waitRegistered(ctx context.Context, secret []byte) error {
 // to its device uses the secret of the link. Everybody the link reached holds that secret, so it is
 // dialed as a shared one (CONNECT.expect, a bound relay). A pass the maker gives this node later
 // replaces it.
-func (r *Runtime) AddLinkWay(envelope, secret []byte, notAfter time.Time, account NodeID) error {
+func (r *Runtime) AddLinkWay(envelope, secret []byte, account NodeID) error {
 	if _, err := r.LearnReachCard(envelope, secret, account); err != nil {
 		return err
 	}
@@ -179,7 +179,8 @@ func (r *Runtime) AddLinkWay(envelope, secret []byte, notAfter time.Time, accoun
 	if cur, ok := r.reach.store.get(card.DeviceID, r.clock.Now()); ok && !cur.shared {
 		return nil // the maker gave this node a pass of its own
 	}
-	return r.reach.store.put(reachEntry{secret: secret, notAfter: notAfter, node: account, device: card.DeviceID, shared: true})
+	return r.reach.store.put(reachEntry{secret: secret, notAfter: time.Unix(int64(card.Env.NotAfter), 0), node: account,
+		device: card.DeviceID, shared: true})
 }
 
 // HasEntry says whether the node holds a session with an entry node that binds a rendezvous: only

@@ -3,6 +3,10 @@ package convsync
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // A small group does not depend on its author: a member who gets a fresh event carries it to the
@@ -30,6 +34,34 @@ func TestSmallGroupCarriesAnEventPastItsAuthor(t *testing.T) {
 	}
 	if got := c.n.sentBy[b.a.node] - before; got != 1 {
 		t.Fatalf("b sent %d messages, want 1: neither back to the author nor to members without a session", got)
+	}
+}
+
+// What a small group passes on is news, not history, and it goes to a few: a handed-over history or
+// a catch-up must not be copied to everybody (review F4).
+func TestSmallGroupPassesOnNewsToAFew(t *testing.T) {
+	c := newCluster(t, 8, 8)
+	c.rosterOf(8, nil)
+	a, b := c.members[0], c.members[1]
+	c.n.cut = func(from, to [32]byte) bool { return from == a.a.node && to != b.a.node }
+	c.live = func(self, peer [32]byte) bool { return self == b.a.node }
+	before := c.n.sentBy[b.a.node]
+	c.say(0, "новое")
+	c.n.drain(t)
+	if got := c.n.sentBy[b.a.node] - before; got > PassOn {
+		t.Fatalf("b passed an event to %d members, more than %d", got, PassOn)
+	}
+	// an event written long ago is history
+	raw, _, err := a.e.Log().AppendMessage(c.group, "старое", 0, "", convlog.EventID{}, convlog.EventID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.now = c.now.Add(time.Hour)
+	before = c.n.sentBy[b.a.node]
+	b.e.Receive(context.Background(), a.a.node, &chatpb.PersonalMessageProto{ConvEvent: raw})
+	c.n.drain(t)
+	if got := c.n.sentBy[b.a.node] - before; got != 0 {
+		t.Fatalf("b passed old history on to %d members", got)
 	}
 }
 
