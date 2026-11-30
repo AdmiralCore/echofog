@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,6 +209,9 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 			return nil
 		}
 		defer func() { fetchMailbox = old }()
+		var once sync.Once
+		open := func() { once.Do(func() { close(gate) }) }
+		defer open() // a failed check must not leave a fetch that Stop would wait for
 		done := make(chan error, 2)
 		go func() { done <- FetchOnce(30) }()
 		go func() { done <- FetchOnce(30) }()
@@ -218,7 +222,7 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		if got := cur.rt.Background(); got != node.BackgroundLimited {
 			t.Fatalf("one fetch still runs and the node is %q", got)
 		}
-		close(gate)
+		open()
 		within(t, done, "the second fetch")
 		if got := cur.rt.Background(); got != node.BackgroundSuspended {
 			t.Fatalf("after both: %q", got)
