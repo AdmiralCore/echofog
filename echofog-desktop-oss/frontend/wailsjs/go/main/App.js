@@ -710,6 +710,14 @@ export function RemoveGroupMember(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveGroupMember'](arg1, arg2, arg3);
 }
 
+export function UnbanGroupMember(arg1, arg2) {
+  return window['go']['main']['App']['UnbanGroupMember'](arg1, arg2);
+}
+
+export function GroupBans(arg1) {
+  return window['go']['main']['App']['GroupBans'](arg1);
+}
+
 export function RemoveJoinedPeer(arg1) {
   return window['go']['main']['App']['RemoveJoinedPeer'](arg1);
 }
