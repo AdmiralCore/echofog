@@ -280,10 +280,13 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		local = prof.LocalAddrs()
 	}
 
-	inst = &instance{cb: cb}
+	// built, not the result: "return nil, err" clears the result before the deferred call runs, and
+	// the store would stay open, so that no Start of this process could open it again
+	built := &instance{cb: cb}
+	inst = built
 	defer func() {
 		if err != nil {
-			inst.close()
+			built.close()
 			inst = nil
 		}
 	}()

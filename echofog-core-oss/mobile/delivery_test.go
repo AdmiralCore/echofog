@@ -124,8 +124,19 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		t.Fatalf("FetchOnce before Start: %v", err)
 	}
 	cb := newAppCallbacks()
-	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	// A Start that fails, here after the store is open, closes what it opened: the node below starts
+	// in the same data directory.
+	dir, ss := t.TempDir(), &xorStore{}
+	if err := Start(`{"data_dir":`+quote(dir)+`,"background":"asleep"}`, cb, ss); err == nil {
+		_ = Stop()
+		t.Fatal("Start took an unknown state")
+	}
+	// A scheduled job starts the core with nothing on screen: it starts in the state it is given.
+	startApp(t, dir, cb, ss, `,"background":"suspended"`)
 	defer Stop()
+	if got := cur.rt.Background(); got != node.BackgroundSuspended {
+		t.Fatalf("started in %q, want suspended", got)
+	}
 	run := func(name string, check func(t *testing.T)) {
 		t.Run(name, func(t *testing.T) {
 			if err := Background("foreground"); err != nil {
@@ -409,32 +420,5 @@ func TestBlockedAuthorsAreFoundByTheirNode(t *testing.T) {
 		if got := blocked(peer); got != want {
 			t.Errorf("blocked(%q) = %v", peer, got)
 		}
-	}
-}
-
-// A scheduled job starts the core with nothing on screen. Started in the foreground it would open
-// sessions and long-poll before it is told otherwise.
-func TestStartInTheStateTheAppGives(t *testing.T) {
-	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, `,"background":"suspended"`)
-	defer Stop()
-	if got := cur.rt.Background(); got != node.BackgroundSuspended {
-		t.Fatalf("started in %q", got)
-	}
-	fakeFetch(t, func(context.Context, *node.Runtime) error { return nil })
-	if err := FetchOnce(1); err != nil || cur.rt.Background() != node.BackgroundSuspended {
-		t.Fatalf("after a fetch: %q, %v", cur.rt.Background(), err)
-	}
-	if err := Stop(); err != nil {
-		t.Fatal(err)
-	}
-	// a Start that fails, here after the store is open, closes what it opened: the next one in the
-	// same process gets the same data directory
-	dir, ss := t.TempDir(), &xorStore{}
-	if err := Start(`{"data_dir":`+quote(dir)+`,"background":"asleep"}`, newAppCallbacks(), ss); err == nil {
-		_ = Stop()
-		t.Fatal("Start took an unknown state")
-	}
-	if err := Start(`{"data_dir":`+quote(dir)+`}`, newAppCallbacks(), ss); err != nil {
-		t.Fatalf("Start after a failed one: %v", err)
 	}
 }
