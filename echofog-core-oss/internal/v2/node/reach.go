@@ -39,11 +39,12 @@ const (
 	grantGap = time.Minute
 	// maxEarlyGrants bounds the grants held for sessions that are not in the table yet.
 	maxEarlyGrants = 64
-	// maxShakingPerID bounds the handshakes answered at once on one rendezvous ID, maxCircuitsPerInvite
-	// the live circuits on one invitation ID: the holders of a shared link must not take every slot.
+	// maxShakingPerID bounds the handshakes answered at once on one rendezvous ID. On one invitation
+	// a caller holds at most maxCircuitsPerCaller live circuits and all callers together
+	// maxCircuitsPerInvite: a link is posted for many people, and none of them may take every slot.
 	maxShakingPerID      = 2
-	maxCircuitsPerInvite = 4
-	maxCircuitsPerPair   = 2
+	maxCircuitsPerCaller = 2
+	maxCircuitsPerInvite = 64
 	// linkRegisterWait is how long ReachLink waits for an entry node to take the registration.
 	linkRegisterWait = 2 * time.Second
 )
