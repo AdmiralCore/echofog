@@ -1099,6 +1099,11 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	t := l.newTxn(c, bc, meta)
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {
 		if !keepRefused || !rejectable(err) {
+			if e.Kind == KindMember {
+				// not kept: nor in the membership history held in memory (apply put it there), or a
+				// later change would give it effect here and nowhere else
+				l.membersOf(bc).remove(pos{e.Lamport, id.String()})
+			}
 			l.mu.Unlock()
 			return nil, id, err
 		}
