@@ -483,7 +483,7 @@ func deviceKeys(kv store.KV) (*identity.Device, error) {
 }
 
 // nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV) (uint64, error) {
+func nextDeviceListSeq(kv store.KV, _ time.Time) (uint64, error) {
 	var seq uint64
 	if raw, err := kv.Get([]byte(v2DeviceListSeq)); err == nil {
 		seq, _ = strconv.ParseUint(string(raw), 10, 64)
@@ -655,7 +655,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if s.device, err = deviceKeys(s.st.Store(v2DeviceNS)); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
-	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS))
+	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), time.Now())
 	if err != nil {
 		return nil, err
 	}

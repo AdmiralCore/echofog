@@ -271,7 +271,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 			return nil, err
 		}
 	}
-	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS))
+	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS), time.Now())
 	if err != nil {
 		return nil, err
 	}

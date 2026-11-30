@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -144,7 +145,7 @@ func deviceKeys(kv store.KV, ephemeral bool) (*identity.Device, error) {
 }
 
 // nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV) (uint64, error) {
+func nextDeviceListSeq(kv store.KV, _ time.Time) (uint64, error) {
 	var seq uint64
 	if raw, err := kv.Get([]byte(deviceSeqKey)); err == nil {
 		seq, _ = strconv.ParseUint(string(raw), 10, 64)

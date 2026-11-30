@@ -159,13 +159,24 @@ func (p *v2Peer) dirPeers() []*v2Peer {
 
 func newV2Peer(t *testing.T, name string) *v2Peer {
 	t.Helper()
+	return newV2PeerAs(t, name, func(api *NodeApi) (string, error) { return api.Register("пароль-"+name, "") })
+}
+
+// restoredV2Peer is a peer whose empty data directory is restored from a recovery phrase.
+func restoredV2Peer(t *testing.T, name, phrase string) *v2Peer {
+	t.Helper()
+	return newV2PeerAs(t, name, func(api *NodeApi) (string, error) { return phrase, api.Recover(phrase, "", "пароль-"+name) })
+}
+
+func newV2PeerAs(t *testing.T, name string, identify func(*NodeApi) (string, error)) *v2Peer {
+	t.Helper()
 	cfg := config.DefaultConfig("")
 	cfg.Protocol = config.ProtocolV2
 	cfg.Storage.DatabasePath = filepath.Join(t.TempDir(), "db")
 	nd := coreNode.NewNode(context.Background(), cfg, name)
 	t.Cleanup(nd.Cancel)
 	api := NewNodeApi(nd)
-	phrase, err := api.Register("пароль-"+name, "")
+	phrase, err := identify(api)
 	require.NoError(t, err)
 	p := &v2Peer{t: t, api: api, node: nd, mnemonic: phrase}
 	api.v2h = v2Hooks{
