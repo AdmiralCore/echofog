@@ -81,16 +81,20 @@ A newcomer who holds a link asks to be let in with one chat/2 personal message
 
 at most 2048 bytes. It is not shown as a chat message.
 
-**To whom.** To the maker of the invitation (`i`) and to the creator of the group
-(`genesis.creator_pub`) when that is another account: either may be the one who can let in.
+**To whom.** To the maker of the invitation (`i`). For a link with approval (`a`) also to the creator of
+the group (`genesis.creator_pub`) when that is another account: either may be the one who can decide.
+The nonce of a link without approval lets in whoever holds it, and the creator may have left the group
+or been removed since, so such a message goes to the maker alone.
 
 **When.** At once when the newcomer joins. The one exception is a node that holds the history and the
 invitation already (it was in the group before) and joins by a link without approval: it writes its join
 event directly. While the group waits, the message goes again at the start of the node and every 30
 minutes ±20 %, until the earlier of seven days after joining and the end of the link's term. The person
 may ask again by hand, at most once a minute per group. While the last copy to an account still waits in
-the chat/2 outbox (which repeats its delivery by itself), no other copy is queued for that account. A
-node that was ever let in does not repeat it, so a removed member does not come back by itself.
+the chat/2 outbox (which repeats its delivery by itself), no other copy is queued for that account.
+Past that deadline nothing is sent and the node shows the wait as expired. A node that was let in by an
+invitation once, whether by its own join event or by another's, neither repeats the message nor writes a
+join by that invitation again, so a removed member does not come back by itself.
 
 **The receiver** drops it without an answer unless all of this holds: `v` is 1; `p` is the account the
 message was authenticated from; the receiver keeps the group, is a member of it and the group is not
