@@ -93,5 +93,5 @@ func (n *NodeApi) PinFile(id string, pin bool) error {
 	if err != nil {
 		return err
 	}
-	return s.PinFile(id, pin)
+	return v2Err(s.PinFile(id, pin))
 }
