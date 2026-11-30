@@ -691,9 +691,15 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 			if d.beforeRx != nil {
 				d.beforeRx(p.StreamID)
 			}
-			for _, raw := range raws {
-				d.rx.add(p, len(raw), now, space, pos)
+			// "watching" was read a while ago. The meter is dropped under d.mu, so holding it for
+			// reading while the unit is counted means a dropped meter stays dropped.
+			d.mu.RLock()
+			if d.watchingStreams[p.StreamID] {
+				for _, raw := range raws {
+					d.rx.add(p, len(raw), now, space, pos)
+				}
 			}
+			d.mu.RUnlock()
 		}
 		// a unit of a layer this node does not get (rebuilt from a parity that covered it as
 		// the cap changed) would have no place in the numbering its webview sees
