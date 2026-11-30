@@ -71,7 +71,10 @@ type Config struct {
 	Members func(convlog.Conv) [][32]byte
 	// SharedGroups lists the groups we and a peer are both in.
 	SharedGroups func(peer [32]byte) []convlog.Conv
-	Now          func() time.Time
+	// Live says whether a session with the account behind node is up; nil: unknown, and a member of
+	// a small group passes nothing on.
+	Live func(node [32]byte) bool
+	Now  func() time.Time
 }
 
 // Engine moves the events of one account's conversation log.
@@ -334,6 +337,9 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		_ = e.cfg.Net.Send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b})
 	}
 }
+
+// PeerUp tells the engine that a session with a member of a shared group came up.
+func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {}
 
 // Hello opens a sync with a peer for the conversations both are in.
 func (e *Engine) Hello(ctx context.Context, peer [32]byte) error {

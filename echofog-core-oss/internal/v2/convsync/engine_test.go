@@ -133,6 +133,8 @@ type cluster struct {
 	group   convlog.Conv
 	clock   time.Time
 	roster  []byte // the last roster rosterOf wrote
+	// live says whether self holds a session with peer (nodes); nil: nobody does
+	live func(self, peer [32]byte) bool
 }
 
 func newCluster(t testing.TB, size int, groupMembers int) *cluster {
@@ -172,6 +174,7 @@ func newCluster(t testing.TB, size int, groupMembers int) *cluster {
 			Groups:       func(id convlog.ConvID) (convlog.Conv, bool) { return c.group, id == c.group.ID },
 			Members:      func(convlog.Conv) [][32]byte { return gm },
 			SharedGroups: func([32]byte) []convlog.Conv { return []convlog.Conv{c.group} },
+			Live:         func(peer [32]byte) bool { return c.live != nil && c.live(a.node, peer) },
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)
