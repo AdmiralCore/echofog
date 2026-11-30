@@ -31,10 +31,12 @@ func TestV2ReachContactLinkTenInARow(t *testing.T) {
 		joinEntry(t, b, entry)
 		started := time.Now()
 		var joinErr error
-		require.Eventuallyf(t, func() bool {
-			_, joinErr = b.api.JoinInvite(link)
-			return joinErr == nil
-		}, 30*time.Second, time.Second, "person %d of %d opens the link: %v", i, people, &joinErr)
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Second) {
+			if _, joinErr = b.api.JoinInvite(link); joinErr == nil || time.Now().After(end) {
+				break
+			}
+		}
+		require.NoErrorf(t, joinErr, "person %d of %d opens the link", i, people)
 		text := fmt.Sprintf("пишет человек %d", i)
 		v2SendAndSee(t, b, a, text)
 		t.Logf("person %d: in and heard after %s", i, time.Since(started).Round(time.Millisecond))

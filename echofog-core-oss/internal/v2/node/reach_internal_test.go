@@ -287,7 +287,7 @@ func TestReachCircuitLimitsOfAnInvitation(t *testing.T) {
 func TestReachCircuitsWithoutASource(t *testing.T) {
 	c := newRelayClient(nil)
 	pass := access.PassID{1}
-	for i := 0; i < maxCircuitsPerPair; i++ {
+	for i := 0; i < maxCircuitsPerCaller; i++ {
 		if ok, _ := openCircuit(c, 1, pass, nil); !ok {
 			t.Fatalf("circuit %d", i)
 		}

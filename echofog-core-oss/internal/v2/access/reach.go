@@ -23,9 +23,9 @@ const (
 	// StandingRenewBefore: a new standing invitation is made when the current one has less left.
 	StandingRenewBefore = 7 * 24 * time.Hour
 	// MaxPendingContacts is how many redeemers the user has not accepted may hold a pass at once.
-	MaxPendingContacts = 16
+	MaxPendingContacts = 100
 	// MaxNewPendingPerHour bounds the new passes of such redeemers.
-	MaxNewPendingPerHour = 8
+	MaxNewPendingPerHour = 30
 	// PendingTTL is how long such a pass lives unless the redeemer is accepted.
 	PendingTTL = 7 * 24 * time.Hour
 )
