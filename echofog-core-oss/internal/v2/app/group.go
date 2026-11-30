@@ -708,20 +708,34 @@ func (a *App) GroupChannelSave(ctx context.Context, id string, s convlog.Channel
 			return convlog.Channel{}, err
 		}
 		s.ID = "c" + hex.EncodeToString(b)
-		n := 0
+		next := int32(0) // one past the highest live position of its kind: after removals too
 		for _, ch := range cv.Log().Channels(c) {
-			if ch.ID != "" && !ch.Removed && sameKind(ch, convlog.Channel{Voice: s.Voice, Category: s.Category}) {
-				n++
+			if ch.ID != "" && !ch.Removed && sameKind(ch, convlog.Channel{Voice: s.Voice, Category: s.Category}) && ch.Position+1 > next {
+				next = ch.Position + 1
 			}
 		}
-		s.Position = int32(n) // a new one goes to the end of its kind
+		s.Position = next // a new one goes to the end of its kind
 	} else if cur, ok := cv.Log().ChannelOf(c, s.ID); ok && !cur.Removed {
 		s.Voice, s.Category = cur.Voice, cur.Category
 	}
 	if s.Category {
 		s.Voice, s.Parent, s.ReadOnly, s.SlowSecs = false, "", false, 0
 	}
+	if !channelLineOK(s.Name) || !channelLineOK(s.Topic) {
+		return convlog.Channel{}, ErrChannelRequest // refused before anything is written
+	}
 	return a.saveChannel(ctx, cv, c, s)
+}
+
+// channelLineOK: a channel name or topic is one line of text, with no line break and no control
+// character (the window sends it so; the receiving side checks only its length and UTF-8).
+func channelLineOK(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // GroupChannelRemove removes a channel or a category.

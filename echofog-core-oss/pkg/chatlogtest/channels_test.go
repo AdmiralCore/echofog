@@ -108,3 +108,34 @@ func TestDeletedGroupLeavesNoChat(t *testing.T) {
 		return err != nil || len(page.Messages) == 0
 	})
 }
+
+// A new text channel of a space goes after the live ones of its kind, also after channels were
+// removed from the middle: its position is one past the highest live position, not their count.
+func TestNewChannelGoesLastAfterRemovalsV1(t *testing.T) {
+	_, alice := startNode(t, "alice")
+	_, err := alice.Conversations()
+	require.NoError(t, err)
+	g, err := alice.CreateGroup("Space", "", "group")
+	require.NoError(t, err)
+	ref := groupRef(g.ID)
+	eventually(t, "the group runs on the log", func() bool { return upgraded(t, alice, g.ID) })
+
+	var made []node.ChannelDTO
+	for i := 0; i < 5; i++ {
+		ch, err := alice.ChatChannelSave(ref, node.ChannelSpec{Name: "ch" + string(rune('0'+i))})
+		require.NoError(t, err)
+		made = append(made, ch)
+	}
+	for _, ch := range made[:3] {
+		require.NoError(t, alice.ChatChannelRemove(ref, ch.ID))
+	}
+	added, err := alice.ChatChannelSave(ref, node.ChannelSpec{Name: "new"})
+	require.NoError(t, err)
+	live, err := alice.ChatChannels(ref)
+	require.NoError(t, err)
+	for _, ch := range live {
+		if !ch.Voice && !ch.Category && ch.ID != added.ID {
+			require.Greater(t, added.Position, ch.Position, "the new channel is not after %q: %+v", ch.Name, live)
+		}
+	}
+}
