@@ -33,8 +33,8 @@ const (
 // NoListener reports a manager of a node without a listener.
 func (m *Manager) NoListener() bool { return m != nil && m.noListener }
 
-// Barred reports an account the user blocked.
-func (m *Manager) Barred(node [32]byte) bool { return false }
+// Barred reports an account the user blocked. It must be called without m.mu.
+func (m *Manager) Barred(node [32]byte) bool { return m != nil && m.barred != nil && m.barred(node) }
 
 // isAccepted asks the application about a contact. It must be called without m.mu.
 func (m *Manager) isAccepted(node [32]byte) bool { return m.accepted == nil || m.accepted(node) }
@@ -148,13 +148,19 @@ func (m *Manager) activePersonalLocked(node [32]byte, now time.Time) *personalRe
 }
 
 // Grant returns the personal pass this node gives to a contact it opened a session with, so that the
-// contact can open the next one (drafts/reach-card.md §4). An active pass of the contact is reused;
-// a pending one stays pending: a session this node opened by itself accepts nobody. A new pass is
-// made for a contact the user just added by its link and is not pending.
+// contact can open the next one (drafts/reach-card.md §4). byLink says the user opened the
+// contact's link with this session, which accepts the contact (it is saved only after). A session
+// this node opened by itself accepts nobody: an active pass is reused and stays as it is, and a
+// stranger without one gets a pending pass under the limits of the pending ones. A blocked account
+// gets nothing.
 func (m *Manager) Grant(ctx context.Context, node, device [32]byte, byLink bool) (Info, error) {
 	if node == ([32]byte{}) {
 		return Info{}, fmt.Errorf("%w: no contact node id", ErrConfig)
 	}
+	if m.Barred(node) {
+		return Info{}, ErrRevoked
+	}
+	accepted := byLink || m.isAccepted(node) // before the lock
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -164,13 +170,17 @@ func (m *Manager) Grant(ctx context.Context, node, device [32]byte, byLink bool)
 	var next personalRecord
 	if r := m.activePersonalLocked(node, now); r != nil {
 		next = *r
+		if byLink {
+			next.Pending = false
+		}
 		if !next.Pending {
 			next.Expires = laterUnix(r.Expires, m.capped(now, m.personalTTL))
 			next.LastSeen = unix(now)
 		}
 		next.Device = device
 	} else {
-		if len(m.personal) >= MaxPasses {
+		pending := m.noListener && !accepted
+		if len(m.personal) >= MaxPasses || (pending && !m.pendingRoomLocked(now)) {
 			return Info{}, ErrLimit
 		}
 		secret, pid, err := m.newPassIDLocked()
@@ -179,6 +189,10 @@ func (m *Manager) Grant(ctx context.Context, node, device [32]byte, byLink bool)
 		}
 		next = personalRecord{PassID: pid, Secret: secret, Created: unix(now), Expires: m.capped(now, m.personalTTL),
 			LastSeen: unix(now), CardVersion: m.contactsVersion, Node: node, Device: device}
+		if pending {
+			next.Pending = true
+			next.Expires = m.capped(now, PendingTTL)
+		}
 	}
 	if err := m.savePersonal(&next); err != nil {
 		return Info{}, fmt.Errorf("%w: save personal pass: %v", ErrState, err)

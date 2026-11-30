@@ -802,9 +802,10 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if invite == nil && s.mode == app.ModeHidden {
 		return nil, errV2NoListen
 	}
+	barred := func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
 	if reachOnly {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder, NoListener: true,
-			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }})
+			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }, Barred: barred})
 		if err != nil {
 			return nil, fmt.Errorf("access manager: %w", err)
 		}
@@ -812,7 +813,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	if invite != nil {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder,
-			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}})
+			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}, Barred: barred})
 		if err != nil {
 			return nil, fmt.Errorf("access manager: %w", err)
 		}

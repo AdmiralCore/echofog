@@ -341,6 +341,7 @@ type Manager struct {
 
 	noListener bool
 	accepted   func(node [32]byte) bool
+	barred     func(node [32]byte) bool
 
 	contactsKeyID   [8]byte
 	contactsVersion uint64
@@ -367,6 +368,7 @@ func New(cfg Config) (*Manager, error) {
 	m := &Manager{
 		noListener:  cfg.NoListener,
 		accepted:    cfg.Accepted,
+		barred:      cfg.Barred,
 		kv:          cfg.KV,
 		cards:       cfg.Cards,
 		clk:         cfg.Clock,
@@ -722,7 +724,11 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	if req.Node == ([32]byte{}) {
 		return nil, fmt.Errorf("%w: no contact node id", ErrConfig)
 	}
-	accepted := m.isAccepted(req.Node) // before the lock: the application may hold its own
+	// both before the lock: the application may hold its own
+	if m.Barred(req.Node) {
+		return nil, ErrRevoked
+	}
+	accepted := m.isAccepted(req.Node)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -797,8 +803,12 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	}
 
 	next := *inv
-	next.Entries++
-	if next.Entries == 1 {
+	// Coming in by the standing link again spends nothing: otherwise one identity would use up the
+	// link that was posted for everybody (drafts/reach-card.md §8, T12).
+	if !(inv.Standing && existing != nil && unix(now) < existing.Expires) {
+		next.Entries++
+	}
+	if next.Entries == 1 && inv.Entries == 0 {
 		next.AccessExpires = termEnd
 	}
 	if next.Entries >= next.MaxEntries {

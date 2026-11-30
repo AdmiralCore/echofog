@@ -149,11 +149,42 @@ func (s *reachStore) forgetNode(node [32]byte) error {
 
 // reachState is what the runtime keeps about grants.
 type reachState struct {
-	mu    sync.Mutex
-	store *reachStore
-	last  map[*mux.Session]time.Time   // the last grant taken on a session
-	early map[*mux.Session]frame.Frame // a grant that came before its session entered the table
+	// grants orders every grant, taken or given, against ForgetReach: none slips in beside the
+	// revocation of a contact. It is held before mu and the access manager's lock.
+	grants sync.Mutex
+
+	mu     sync.Mutex
+	store  *reachStore
+	last   map[*mux.Session]time.Time   // the last grant taken on a session
+	early  map[*mux.Session]frame.Frame // a grant that came before its session entered the table
+	byLink map[*mux.Session]bool        // sessions the user opened by a contact's link
+	cut    map[*mux.Session]bool        // sessions of a forgotten contact, until they end
 }
+
+// mark puts a session into one of the per-session sets until the session ends.
+func (s *reachState) mark(set map[*mux.Session]bool, sess *mux.Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if set[sess] {
+		return
+	}
+	set[sess] = true
+	go func() {
+		<-sess.Done()
+		s.mu.Lock()
+		delete(set, sess)
+		s.mu.Unlock()
+	}()
+}
+
+func (s *reachState) marked(set map[*mux.Session]bool, sess *mux.Session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return set[sess]
+}
+
+// barred reports an account the user blocked.
+func (r *Runtime) barred(node [32]byte) bool { return r.accessMgr.Barred(node) }
 
 func (r *Runtime) openReachStore() error {
 	ids, err := store.NewIDs(r.cfg.Account.StorageKey())
@@ -163,6 +194,8 @@ func (r *Runtime) openReachStore() error {
 	r.reach.store = &reachStore{kv: r.cfg.Store.Store(ReachNamespace), ids: ids}
 	r.reach.last = map[*mux.Session]time.Time{}
 	r.reach.early = map[*mux.Session]frame.Frame{}
+	r.reach.byLink = map[*mux.Session]bool{}
+	r.reach.cut = map[*mux.Session]bool{}
 	return nil
 }
 
@@ -186,7 +219,8 @@ func (r *Runtime) admissionOf(est *session.Established) (admission, bool) {
 // passSession names the pass of a session of the main identity: the one that admitted it, while it
 // is still active, or the one it was opened with. "" means the session has no pass.
 func (r *Runtime) passSession(est *session.Established) string {
-	if est == nil || est.Session == nil || est.Peer == nil || est.Local.Device != r.cfg.Device || est.Local.Throwaway {
+	if est == nil || est.Session == nil || est.Peer == nil || est.Local.Device != r.cfg.Device || est.Local.Throwaway ||
+		r.reach.marked(r.reach.cut, est.Session) {
 		return ""
 	}
 	switch est.Role {
@@ -247,7 +281,12 @@ func (r *Runtime) bookPeer(est *session.Established) {
 // only this node (drafts/reach-card.md §4): the responder sends the personal pass it booked; the
 // initiator, when it has no listener, makes one for the node it opened the session to.
 func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
-	if r.accessMgr == nil || !est.Session.HasFeature(frame.FeatureReach) || r.passSession(est) == "" {
+	if r.accessMgr == nil || !est.Session.HasFeature(frame.FeatureReach) {
+		return
+	}
+	r.reach.grants.Lock()
+	defer r.reach.grants.Unlock()
+	if r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
 		return
 	}
 	var in access.Info
@@ -265,7 +304,8 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 			return
 		}
 		var err error
-		if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID, false); err != nil {
+		byLink := r.reach.marked(r.reach.byLink, est.Session)
+		if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID, byLink); err != nil {
 			r.log.Warn("node: no pass for the peer", "err", err)
 			return
 		}
@@ -325,7 +365,9 @@ func (r *Runtime) replayGrant(sess *mux.Session) {
 // acceptGrant keeps the secret of a grant under the authenticated device of the session. A grant on
 // a session without a pass is ignored, and so is a second one within a minute.
 func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
-	if r.reach.store == nil || r.passSession(est) == "" {
+	r.reach.grants.Lock()
+	defer r.reach.grants.Unlock()
+	if r.reach.store == nil || r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
 		return
 	}
 	g, err := frame.ParsePassGrant(f.Payload)
@@ -371,9 +413,33 @@ func (r *Runtime) reachSecret(device [32]byte) []byte {
 	return e.secret
 }
 
-// ForgetReach ends what a contact and this node can do to reach each other: its entry of the reach
-// store goes and the passes issued to it are revoked (drafts/reach-card.md §4).
+// cutSessions ends every session with the account, in both directions. From the moment it returns
+// they count as sessions without a pass.
+func (r *Runtime) cutSessions(node [32]byte) {
+	if r.table == nil {
+		return
+	}
+	for _, est := range r.table.Sessions() {
+		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node {
+			continue
+		}
+		r.reach.mark(r.reach.cut, est.Session)
+		if r.track() {
+			go func(est *session.Established) {
+				defer r.wg.Done()
+				closeRevoked(est)
+			}(est)
+		}
+	}
+}
+
+// ForgetReach ends what a contact and this node can do to reach each other: the sessions with it
+// end, its entry of the reach store goes and the passes issued to it are revoked
+// (drafts/reach-card.md §4).
 func (r *Runtime) ForgetReach(ctx context.Context, node NodeID) error {
+	r.reach.grants.Lock()
+	defer r.reach.grants.Unlock()
+	r.cutSessions(node)
 	var errs []error
 	if r.reach.store != nil {
 		errs = append(errs, r.reach.store.forgetNode(node))
@@ -428,6 +494,11 @@ func (r *Runtime) RevokeReachLink(ctx context.Context) error {
 // mayAskAddress says whether a dial through a relay may ask for the address exchange
 // (CONNECT{want_addr}).
 func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte) bool {
+	// Asking gives ours too: a node without a listener asks accepted contacts only, not a redeemer
+	// it answers.
+	if r.ReachOnly() && !r.contactAccepted(card.NodeID) {
+		return false
+	}
 	// A link names an invitation card: whoever posted it must not learn this node's address, nor
 	// ours reach them, before the user keeps them as a contact (drafts/reach-card.md §5).
 	return !(len(secret) > 0 && card.Scope == objects.ScopeInvite)

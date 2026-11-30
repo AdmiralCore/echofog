@@ -11,7 +11,9 @@ import (
 func v2HasSession(p, other *v2Peer) bool {
 	device := v2DeviceOf(other)
 	for _, s := range v2RuntimeOf(p).Status().Sessions {
-		if s.Device == device {
+		// the table keeps a closed session until its sweep, and one whose other end closed it stays
+		// without a path for the grace of a repair
+		if s.Device == device && !s.GoingAway && len(s.Paths) > 0 {
 			return true
 		}
 	}

@@ -109,6 +109,9 @@ func (a *App) saveContact(node string, r contactRec) error {
 	return a.cfg.Store.Put(ckey(node), v)
 }
 
+// IsBlocked says whether the account is a blocked contact.
+func (a *App) IsBlocked(account [32]byte) bool { return errors.Is(a.contactOK(account), ErrBlocked) }
+
 // Contacts lists contacts by alias.
 // IsContact says whether the account is one of the contacts and not blocked.
 func (a *App) IsContact(account [32]byte) bool { return a.contactOK(account) == nil }
@@ -177,18 +180,23 @@ func (a *App) SetAlias(node, alias string) error {
 
 // DeleteContact removes a contact.
 func (a *App) DeleteContact(node string) error {
-	err := func() error {
+	exists := func() error {
 		a.cmu.Lock()
 		defer a.cmu.Unlock()
-		if _, err := a.loadContact(node); err != nil {
-			return err
-		}
-		return a.cfg.Store.Delete(ckey(node))
-	}()
-	if err != nil {
+		_, err := a.loadContact(node)
 		return err
 	}
-	return a.forgetReach(node)
+	if err := exists(); err != nil {
+		return err
+	}
+	// The way to each other ends first: when that fails the contact stays, and deleting it again
+	// tries again.
+	if err := a.forgetReach(node); err != nil {
+		return err
+	}
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	return a.cfg.Store.Delete(ckey(node))
 }
 
 // Block marks a contact blocked: a link to it is not followed.
