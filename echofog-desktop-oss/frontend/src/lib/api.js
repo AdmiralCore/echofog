@@ -1,6 +1,11 @@
 import { tr } from './i18n/index.js';
 import { log } from './uilog.js';
 
+// The core's "not built" answer (ErrV2NotBuilt). Screens hide what is not there yet; whatever still
+// gets through is said in plain words, with a code for the screens that have a line of their own.
+const NOT_BUILT = 'v2 ещё не собран';
+export const NOT_BUILT_CODE = 'v2-not-built';
+
 // Thin access to the Go side. Every bound method of main.App is reachable as App.Name(...args).
 export const App = new Proxy({}, {
   get(_, name) {
@@ -10,7 +15,12 @@ export const App = new Proxy({}, {
       // every failed call to the core lands in the log, by method; the arguments do not (they
       // can be passwords or messages)
       return Promise.resolve(fn(...args)).catch((err) => {
-        if (name !== 'LogUI') log.warn('api', 'call to the core failed', { method: String(name), err });
+        if (name === 'LogUI') throw err;
+        if (String(err?.message || err).includes(NOT_BUILT)) {
+          log.warn('api', 'method not available in this version', { method: String(name) });
+          throw Object.assign(new Error(tr('shell.notInVersion')), { code: NOT_BUILT_CODE });
+        }
+        log.warn('api', 'call to the core failed', { method: String(name), err });
         throw err;
       });
     };

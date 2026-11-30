@@ -727,6 +727,7 @@ export async function deleteContact(conv) {
 export async function acceptRequest(conv, name) {
   await App.AcceptMessageRequest(conv.peerId, (name || '').trim());
   patch(conv.id, (c) => ({ ...c, request: false, name: (name || '').trim() || c.name }));
+  await loadChats(); // what may be done in the chat comes from the core: it opens now
 }
 
 /** Removes a request without blocking; the conversation goes until the stranger writes again. */
