@@ -121,3 +121,11 @@ func blockedAuthors(func() ([]app.Contact, error), func(string) (string, bool)) 
 
 // chatSubscriber is a stub: the tests come first.
 var chatSubscriber = (*instance).onChat
+
+// mailboxes is a stub: the tests come first.
+type mailboxes interface {
+	FetchMailbox(context.Context) error
+	WakeMailbox()
+}
+
+var mailboxOf = func(*instance) mailboxes { return nil }

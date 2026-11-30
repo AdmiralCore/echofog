@@ -76,12 +76,32 @@ func TestWhatAnnouncesANewMessage(t *testing.T) {
 	}
 }
 
-// fetches replaces the fetch of the core for one test and records the state each fetch ran in.
+// fakeMailbox stands for the runtime's mailbox in a test.
+type fakeMailbox struct {
+	fetch func(context.Context) error
+	woken *int
+}
+
+func (f fakeMailbox) FetchMailbox(ctx context.Context) error { return f.fetch(ctx) }
+func (f fakeMailbox) WakeMailbox()                           { *f.woken++ }
+
+// fakeFetch replaces the node's mailbox for one test; the result counts the wakes.
+func fakeFetch(t *testing.T, fetch func(context.Context, *node.Runtime) error) *int {
+	t.Helper()
+	woken := new(int)
+	old := mailboxOf
+	mailboxOf = func(i *instance) mailboxes {
+		return fakeMailbox{fetch: func(ctx context.Context) error { return fetch(ctx, i.rt) }, woken: woken}
+	}
+	t.Cleanup(func() { mailboxOf = old })
+	return woken
+}
+
+// fetches records the state each fetch ran in.
 func fetches(t *testing.T, during func()) *[]node.Background {
 	t.Helper()
 	seen := &[]node.Background{}
-	old := fetchMailbox
-	fetchMailbox = func(ctx context.Context, rt *node.Runtime) error {
+	fakeFetch(t, func(ctx context.Context, rt *node.Runtime) error {
 		*seen = append(*seen, rt.Background())
 		if _, ok := ctx.Deadline(); !ok {
 			return errors.New("a fetch without a time limit")
@@ -90,8 +110,7 @@ func fetches(t *testing.T, during func()) *[]node.Background {
 			during()
 		}
 		return nil
-	}
-	t.Cleanup(func() { fetchMailbox = old })
+	})
 	return seen
 }
 
@@ -168,6 +187,11 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		}
 	})
 	// A scheduled job: a suspended node may dial for the fetch, and is suspended again afterwards.
+	run("without a test in the way the mailbox is the node's own", func(t *testing.T) {
+		if got := mailboxOf(cur); got != mailboxes(cur.rt) {
+			t.Fatalf("mailboxOf gives %T", got)
+		}
+	})
 	run("a fetch lifts a suspended node", func(t *testing.T) {
 		seen := fetches(t, nil)
 		if err := Background("suspended"); err != nil {
@@ -225,13 +249,11 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		entered, gate := make(chan struct{}, 2), make(chan struct{})
-		old := fetchMailbox
-		fetchMailbox = func(_ context.Context, rt *node.Runtime) error {
+		fakeFetch(t, func(context.Context, *node.Runtime) error {
 			entered <- struct{}{}
 			<-gate
 			return nil
-		}
-		defer func() { fetchMailbox = old }()
+		})
 		var once sync.Once
 		open := func() { once.Do(func() { close(gate) }) }
 		defer open() // a failed check must not leave a fetch that Stop would wait for
@@ -252,14 +274,12 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		}
 	})
 	run("a failed fetch and the time limit", func(t *testing.T) {
-		old := fetchMailbox
-		defer func() { fetchMailbox = old }()
 		var left []time.Duration
-		fetchMailbox = func(ctx context.Context, _ *node.Runtime) error {
+		fakeFetch(t, func(ctx context.Context, _ *node.Runtime) error {
 			end, _ := ctx.Deadline()
 			left = append(left, time.Until(end).Round(time.Second))
 			return errors.New("no relay")
-		}
+		})
 		if err := Background("suspended"); err != nil {
 			t.Fatal(err)
 		}
@@ -278,15 +298,12 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 	})
 	// After a change of network the fetch loop may be in a long pause that failures of the old one made.
 	run("a network change wakes the mailbox", func(t *testing.T) {
-		woken := 0
-		old := wakeMailbox
-		wakeMailbox = func(*node.Runtime) { woken++ }
-		defer func() { wakeMailbox = old }()
+		woken := fakeFetch(t, func(context.Context, *node.Runtime) error { return nil })
 		if err := NetworkChanged(); err != nil {
 			t.Fatal(err)
 		}
-		if woken != 1 {
-			t.Fatalf("the mailbox was woken %d times", woken)
+		if *woken != 1 {
+			t.Fatalf("the mailbox was woken %d times", *woken)
 		}
 	})
 }
