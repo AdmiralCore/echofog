@@ -26,6 +26,14 @@ test('one shared selector leaves out a deleted space, but not the one that is op
   assert.match(store, /import \{ writable, get, derived \} from 'svelte\/store';/, 'derived is imported');
 });
 
+// the chat switcher of a space (ChannelBar) lists the chats too: a deleted space must not be there either
+test('the chat switcher reads the shared selector', () => {
+  const bar = readFileSync(new URL('../src/lib/features/chat/ChannelBar.svelte', import.meta.url), 'utf8');
+  assert.match(bar, /import \{ [^}]*\blistedChats\b[^}]*\} from '\.\.\/\.\.\/stores\/chats\.js';/, 'ChannelBar imports listedChats');
+  assert.match(bar, /\$: sortedChats = \[\.\.\.\$listedChats\]\.sort\(/, 'the switcher sorts the listed chats');
+  assert.doesNotMatch(bar, /\$: sortedChats = \[\.\.\.\$chats\]/, 'the switcher does not read all chats');
+});
+
 test('the chat list reads the shared selector', () => {
   const at = chatsView.indexOf('$: sorted = [...$listedChats]');
   assert.ok(at >= 0, 'the sorted list reads listedChats');
