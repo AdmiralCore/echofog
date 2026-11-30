@@ -32,16 +32,21 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.liveMu.Lock()
 		r.live[s] = struct{}{}
 		r.liveMu.Unlock()
+		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
 		go func() {
 			<-s.Done()
+			r.traceEnd(s)
 			r.liveMu.Lock()
 			delete(r.live, s)
 			r.liveMu.Unlock()
 			r.releaseSessionPathPairs(s.SID())
 		}()
 	}
-	onPathFailed := func(f mux.PathFailure) { r.pathFailed(f) }
+	onPathFailed := func(f mux.PathFailure) {
+		r.tracePathLost(f)
+		r.pathFailed(f)
+	}
 	return onEstablished, onPathFailed
 }
 
@@ -100,21 +105,34 @@ func (r *Runtime) noteEntryPairLocked(pair session.Pair) {
 	}
 }
 
-// penalize applies the H15 penalty to a pair and says in the journal until when it is closed; the
-// line names no address, SNI or device. A pair that served a node of the user's entry list gets
-// the brief pauses first (PenalizeAfterDrop).
+// penalize returns the slot of a pair and applies the H15 penalty to it. A pair that served a node
+// of the user's entry list gets the brief pauses first.
 func (r *Runtime) penalize(pair session.Pair) {
+	r.policy.Release(pair)
+	r.penalizeReleased(pair)
+}
+
+// penalizeDialed is penalize for a pair a dial has just failed on. Inside a dial run the slot is
+// returned at once and the penalty waits for the end of the run.
+func (r *Runtime) penalizeDialed(ctx context.Context, pair session.Pair) {
+	if r.dialRunOf(ctx).owe(pair) {
+		r.policy.Release(pair)
+		return
+	}
+	r.penalize(pair)
+}
+
+// penalizeReleased applies the penalty to a pair whose slot was returned and says in the journal
+// until when the pair is closed; the line names no address, SNI or device.
+func (r *Runtime) penalizeReleased(pair session.Pair) {
 	r.pathsMu.Lock()
 	_, entry := r.entryPairs[pair]
 	r.pathsMu.Unlock()
-	var until time.Time
 	level := slog.LevelDebug
 	if entry {
-		until, level = r.policy.PenalizeAfterDrop(pair), slog.LevelInfo
-	} else {
-		r.policy.Penalize(pair)
-		until, _ = r.policy.Backoff(pair)
+		level = slog.LevelInfo
 	}
+	until := r.policy.PenalizeReleased(pair, entry)
 	if r.log != nil {
 		r.log.Log(context.Background(), level, "node: a carrier pair is backed off until the given time",
 			"until", until.UTC().Format(time.RFC3339), "entry_node", entry)
@@ -510,11 +528,11 @@ func (r *Runtime) settleReservations(reserved []session.Pair, chosen session.Pai
 
 // failReservations penalties the first attempt's pair and releases the rest. A carrier.Dial
 // failure is a reset/timeout (H15); the first attempt is the one the plan preferred.
-func (r *Runtime) failReservations(reserved []session.Pair) {
+func (r *Runtime) failReservations(ctx context.Context, reserved []session.Pair) {
 	if len(reserved) == 0 {
 		return
 	}
-	r.penalize(reserved[0])
+	r.penalizeDialed(ctx, reserved[0])
 	for _, p := range reserved[1:] {
 		r.policy.Release(p)
 	}
