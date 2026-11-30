@@ -898,6 +898,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		// the Storage screen: the conversation log lives inside the database folder
 		StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 		HistoryKV:   s.st.Store("v2/app/convs"),
+		// who is in a space's voice room, from the announcements of the room's call
+		Voice: app.NewCallVoiceRooms(getApp),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
