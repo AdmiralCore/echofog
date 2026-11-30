@@ -92,3 +92,35 @@ func TestReachBundleNotSentStartsNoPause(t *testing.T) {
 		t.Fatalf("%d tries of a request that never left, want one for each lookup", bn)
 	}
 }
+
+// A way to the recipient appeared (a session with it, or with the entry node): what waits is tried
+// at once and its pauses start over (drafts/reach-card.md §5.1).
+func TestReachRetryNowEndsThePause(t *testing.T) {
+	w := newWorld(t)
+	a, b, c := w.newPeer(), w.newPeer(), w.newPeer()
+	w.down[b.self.Device], w.down[c.self.Device] = true, true
+	w.mailDown = true
+	w.send(a, b, "x")
+	w.send(a, c, "y")
+	w.tick(a)
+	for i := 0; i < 3; i++ { // the pauses have grown to 45 s
+		w.clock.Add(time.Minute)
+		w.tick(a)
+	}
+	n := len(w.sent)
+	a.svc.RetryNow(&b.self.Node)
+	w.tick(a)
+	if len(w.sent) != n+1 {
+		t.Fatalf("%d attempts after a way to b appeared, want the item to b only", len(w.sent)-n)
+	}
+	w.clock.Add(3 * time.Second)
+	w.tick(a)
+	if len(w.sent) != n+2 {
+		t.Fatal("the pauses did not start over")
+	}
+	a.svc.RetryNow(nil)
+	w.tick(a)
+	if len(w.sent) != n+4 {
+		t.Fatalf("%d attempts after the entry node came back, want both items", len(w.sent)-n-2)
+	}
+}

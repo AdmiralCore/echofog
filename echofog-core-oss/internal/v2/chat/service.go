@@ -363,6 +363,10 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 	}
 }
 
+// RetryNow makes the items that wait for an account (every one when to is nil) due at once: a way
+// to it has appeared.
+func (s *Service) RetryNow(to *[32]byte) {}
+
 // Tick works on the outbox items that are due. The runtime calls it on a timer.
 func (s *Service) Tick(ctx context.Context) error {
 	s.tickMu.Lock()
