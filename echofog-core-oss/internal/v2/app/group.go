@@ -1430,6 +1430,12 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			}
 		}
 	}
+	if ok && r.JoinSent && !l.Participant(ch.Conv, l.Self()) && endedBefore(ch.Members, l.Self(), r.Joined) {
+		// our join was written on a part of the history that was still coming: what undoes it here was
+		// written before we took the link, so the join is written again, after it
+		b.unclaimJoin(ch.Conv.Group)
+		r.JoinSent = false
+	}
 	if !ok || r.JoinSent || l.Participant(ch.Conv, l.Self()) || !l.HasRoster(ch.Conv) {
 		return
 	}
@@ -1438,6 +1444,22 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		return
 	}
 	a.joinNow(context.Background(), b, cv, ch.Conv)
+}
+
+// endedBefore reports whether these events hold the end of an earlier stay of ours, written before we
+// took the link at joined (ms): our own leaving, or the lifting of a ban. It is asked of the events that
+// have just arrived, never of what the log has held for long: a removal made after we are in, and our
+// own leaving now, stay final.
+func endedBefore(changes []convlog.MemberChange, self types.PeerID, joined int64) bool {
+	for _, m := range changes {
+		if len(m.Member) != 32 || m.TS >= joined || types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) != self {
+			continue
+		}
+		if m.Action == convlog.MemberUnban || m.Action == convlog.MemberRemove && m.Author == self {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrAlreadyMember reports an invitation to somebody who is in the group.
