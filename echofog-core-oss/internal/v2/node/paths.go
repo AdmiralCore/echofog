@@ -76,6 +76,22 @@ const maxEntryPairs = 128
 func (r *Runtime) noteEntryPair(pair session.Pair) {
 	r.pathsMu.Lock()
 	defer r.pathsMu.Unlock()
+	r.noteEntryPairLocked(pair)
+}
+
+// noteEntrySession remembers the pairs of a live session an entry's dial got: the session may be
+// older than the entry (a link, then the user added the node), and the dial opened no carrier.
+func (r *Runtime) noteEntrySession(sid [16]byte) {
+	r.pathsMu.Lock()
+	defer r.pathsMu.Unlock()
+	for k, pair := range r.pathPairs {
+		if k.sid == sid {
+			r.noteEntryPairLocked(pair)
+		}
+	}
+}
+
+func (r *Runtime) noteEntryPairLocked(pair session.Pair) {
 	if r.entryPairs == nil {
 		r.entryPairs = map[session.Pair]struct{}{}
 	}

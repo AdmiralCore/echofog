@@ -129,6 +129,9 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if err != nil {
 		return nil, Peer{}, err
 	}
+	if opt.EntryNode {
+		r.noteEntrySession(est.SID)
+	}
 	r.rememberCard(est, card)
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
