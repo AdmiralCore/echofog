@@ -390,23 +390,31 @@ $DC exec node rm /data/recovery-phrase.txt
 
 The phrase restores the node ID. Anyone who has it controls the node; keep it off the server.
 
-To restore a lost node, prepare the new server as above (up to this section) with its own
-`deploy/v2/.env`, put the phrase into the file `recovery-phrase.txt` there and run this **instead of
-the first start**, while the data volume is still empty:
+To restore a lost node, follow sections 2–6 on the new server with its own `deploy/v2/.env`. Do not
+run `up.sh` or section 7: a start creates a **new** node, and restore then refuses the volume. Put
+the phrase, **only its words** (not the whole `/data/recovery-phrase.txt` with the lines around
+them), into the file `recovery-phrase.txt` and run this while the data volume is still empty:
 
 ```sh
 $DC run --rm -T node v2 restore < recovery-phrase.txt
+```
+
+The command takes the configuration from `.env`, as the first start does, and prints the node ID.
+**Go on only if it succeeded and the ID is that of the lost node**: after a failure `up -d` would
+create a new node, and another valid phrase gives another node (to try again, remove the volume,
+section 10). Then:
+
+```sh
 $DC up -d
 rm recovery-phrase.txt
 ```
 
-The command takes the configuration from `.env`, as the first start does. It prints the node ID, which
-is the old one. The device keys are new, so hand out the entry line, links and invitations again;
-passes, invitations and stored messages of the lost node do not come back. A volume that already holds
-a profile is refused. Without Docker the command is
+The device keys are new, so hand out the entry line, links and invitations again; passes,
+invitations and stored messages of the lost node do not come back. Without Docker the command is
 `echofog-node v2 restore --mnemonic-file FILE --data DIR`, followed by the `--preset` or `--listen`
-flags of `v2 init`. Do not use `echofog-node restore` or the desktop app for a server phrase: they
-give another account.
+flags of `v2 init`; it makes the profile only, not a service, and `v2 setup` and `v2 install` do not
+take over an existing profile. Do not use `echofog-node restore` or the desktop app for a server
+phrase: they give another account.
 
 Look at the node:
 
