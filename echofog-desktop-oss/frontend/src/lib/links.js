@@ -118,6 +118,11 @@ export function classifyLink(text) {
   return null;
 }
 
+/** What the "new contact" box holds: { key, name } to add, or { error } with the key of a text. */
+export function readContactBox(text, v2) {
+  return { error: '' };
+}
+
 /** Whether the text looks like a link worth offering to open; a bare 64-hex key counts too (the dialog
  * offers to add the contact, and the person confirms the action). */
 export const looksLikeLink = (text) => {

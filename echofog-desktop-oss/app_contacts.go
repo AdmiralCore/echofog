@@ -6,8 +6,19 @@ import (
 	"errors"
 	"strings"
 
+	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
+
+// linkContacts is the part of the core that adds a contact by a link (protocol 2).
+type linkContacts interface {
+	ParseInvite(link string) (api.InviteInfo, error)
+	NewContact(c dto.ContactDTO) error
+}
+
+func addContactByLink(core linkContacts, text, alias string) (dto.ContactDTO, error) {
+	return dto.ContactDTO{}, errors.New("not implemented")
+}
 
 // AddContactByKey saves a contact from the public key the other person shared (64 hex characters).
 // The peer ID is derived from the key, so a mistyped key cannot point at someone else.
