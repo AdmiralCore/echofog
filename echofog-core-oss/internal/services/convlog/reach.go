@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -178,7 +179,7 @@ func isReach(raw []byte) bool {
 func (l *Log) ExportFile(c Conv, maxBytes int) [][]byte {
 	var out [][]byte
 	size := 0
-	for _, raw := range l.Export(c, 1<<62) {
+	for _, raw := range l.Export(c, math.MaxInt) {
 		if isReach(raw) {
 			continue
 		}
