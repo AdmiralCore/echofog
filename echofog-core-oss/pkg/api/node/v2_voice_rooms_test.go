@@ -29,6 +29,14 @@ func TestV2VoiceRoomListsWhoIsInIt(t *testing.T) {
 		list, err := b.api.ChatChannels(ref)
 		return err == nil && slices.ContainsFunc(list, func(c ChannelDTO) bool { return c.ID == room.ID && c.Voice })
 	})
+	// A call's announcement goes to the members its sender counts when it is sent, and b can have the
+	// room before a has written b in: both must count two before anybody calls.
+	for _, p := range []*v2Peer{a, b} {
+		eventually(t, "both count two members", func() bool {
+			list, err := p.api.ListGroups()
+			return err == nil && slices.ContainsFunc(list, func(x GroupDTO) bool { return x.ID == g.ID && x.Members == 2 })
+		})
+	}
 
 	// who lists the room on one desktop, as sorted node IDs; nil while it cannot be asked
 	who := func(p *v2Peer) []string {
