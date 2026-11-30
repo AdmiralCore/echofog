@@ -6,4 +6,7 @@
     <string name="core_failed">EchoFog не запускается: %1$s</string>
     <string name="open_link">Открыть эту ссылку в браузере?</string>
     <string name="open">Открыть</string>
+    <string name="channel_messages">Сообщения</string>
+    <string name="new_message">Новое сообщение</string>
+    <string name="release_connection">Не держать связь</string>
 </resources>

@@ -6,4 +6,7 @@
     <string name="core_failed">EchoFog could not start: %1$s</string>
     <string name="open_link">Open this link in the browser?</string>
     <string name="open">Open</string>
+    <string name="channel_messages">Messages</string>
+    <string name="new_message">New message</string>
+    <string name="release_connection">Stop staying connected</string>
 </resources>

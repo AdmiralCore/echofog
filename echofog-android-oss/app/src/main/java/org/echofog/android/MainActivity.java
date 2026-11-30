@@ -96,8 +96,17 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        // also when the window comes back after the system stopped the service
+        CoreHost.get().window(true);
+        MessageNotice.cancel(this);
+        // also when the window comes back after the service was stopped, by the system or the user
         startForegroundService(new Intent(this, CoreService.class));
+        FetchJob.schedule(this);
+    }
+
+    @Override
+    protected void onStop() {
+        CoreHost.get().window(false);
+        super.onStop();
     }
 
     @Override

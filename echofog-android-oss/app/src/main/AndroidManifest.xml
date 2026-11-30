@@ -36,6 +36,12 @@
             </intent-filter>
         </activity>
 
+        <!-- bound by the system's job scheduler only, as its permission says -->
+        <service
+            android:name=".FetchJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <service
             android:name=".CoreService"
             android:exported="false"

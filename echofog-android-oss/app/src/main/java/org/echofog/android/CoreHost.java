@@ -5,6 +5,8 @@ import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import java.io.File;
@@ -14,8 +16,8 @@ import mobile.Mobile;
 import org.json.JSONObject;
 
 /**
- * The one core of the process: the service starts it, the page calls it through the bridge. Nothing
- * here writes arguments, results or events to the system log.
+ * The one core of the process: the service or the scheduled job starts it, the page calls it through
+ * the bridge. Nothing here writes arguments, results or events to the system log.
  */
 final class CoreHost implements Bridge.Core {
     private static final String TAG = "EchoFog";
@@ -32,21 +34,59 @@ final class CoreHost implements Bridge.Core {
         void started(String error);
     }
 
-    private final CoreLifecycle life = new CoreLifecycle(new CoreLifecycle.Node() {
-        @Override
-        public void start() throws Exception {
-            Mobile.start(config(context), callbacks(context), new KeystoreSecretStore());
-        }
-
-        @Override
-        public void stop() throws Exception {
-            Mobile.stop();
-        }
-    });
+    private final CoreLifecycle life = new CoreLifecycle(this::startCore);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    // a change of state is queued behind the start of the core, so the main thread never waits
+    private final CoreState state = new CoreState(
+            next -> life.then(() -> Mobile.background(next)),
+            (ms, task) -> {
+                main.postDelayed(task, ms);
+                return () -> main.removeCallbacks(task);
+            });
     private volatile Context context; // the application's, set before the first start
     private volatile Bridge.Page page;
 
     private CoreHost() {}
+
+    private void startCore() throws Exception {
+        Mobile.start(config(context), callbacks(context), new KeystoreSecretStore());
+        state.coreStarted(); // once for each start that succeeded
+    }
+
+    /** The window is in front of the user, or not. */
+    void window(boolean visible) {
+        state.window(visible);
+    }
+
+    /** The foreground service lives, or not. */
+    void service(boolean alive) {
+        state.service(alive);
+    }
+
+    /** What the scheduled job does with the core. */
+    FetchRun.Steps fetchSteps(Context from) {
+        return new FetchRun.Steps() {
+            @Override
+            public boolean serviceAlive() {
+                return state.serviceAlive();
+            }
+
+            @Override
+            public void startCore() {
+                start(from, error -> {}); // awaitCore reports a failure
+            }
+
+            @Override
+            public void awaitCore() throws Exception {
+                life.await(START_WAIT_SECONDS);
+            }
+
+            @Override
+            public void fetch(int seconds) throws Exception {
+                Mobile.fetchOnce(seconds);
+            }
+        };
+    }
 
     void start(Context from, StartListener listener) {
         context = from.getApplicationContext();
@@ -81,10 +121,6 @@ final class CoreHost implements Bridge.Core {
         } catch (Exception e) {
             Log.w(TAG, "network change not applied: " + e.getClass().getSimpleName());
         }
-    }
-
-    void stop() {
-        life.stop();
     }
 
     private static String config(Context context) throws Exception {
@@ -129,6 +165,9 @@ final class CoreHost implements Bridge.Core {
 
             @Override
             public void onEvent(String json) {
+                if (Alerts.announce(json, state.windowVisible())) {
+                    MessageNotice.show(context);
+                }
                 Bridge.Page to = page;
                 if (to != null) {
                     to.post(Bridge.event(json));

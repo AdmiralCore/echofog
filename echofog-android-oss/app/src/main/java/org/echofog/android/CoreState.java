@@ -1,30 +1,105 @@
 package org.echofog.android;
 
-/** Stub: the tests come first. */
+/**
+ * Which lifecycle state the core is told (docs/design/android-client.md §3): the window in front is
+ * "foreground"; a hidden window with the foreground service is "limited"; neither is "suspended".
+ *
+ * <p>Foreground is told at once. A step down waits a grace time: a user who switches away for a
+ * moment must not lose the sessions, which "limited" and "suspended" close.
+ */
 final class CoreState {
-    static final long GRACE_MS = 0;
+    static final String FOREGROUND = "foreground";
+    static final String LIMITED = "limited";
+    static final String SUSPENDED = "suspended";
+    static final long GRACE_MS = 30_000;
 
     interface Core {
         void apply(String state);
     }
 
     interface Timer {
+        /** Runs task after ms; the result cancels it. */
         Runnable after(long ms, Runnable task);
     }
 
-    CoreState(Core core, Timer timer) {}
+    private final Core core;
+    private final Timer timer;
+    private boolean visible;
+    private boolean service;
+    private String told = FOREGROUND; // a core starts in the foreground state
+    private Runnable cancel;
+    private int turn; // a delayed step of an earlier turn that still runs does nothing
 
-    void window(boolean visible) {}
-
-    void service(boolean alive) {}
-
-    void coreStarted() {}
-
-    boolean windowVisible() {
-        return false;
+    CoreState(Core core, Timer timer) {
+        this.core = core;
+        this.timer = timer;
     }
 
-    boolean serviceAlive() {
-        return false;
+    synchronized void window(boolean shown) {
+        visible = shown;
+        change();
+    }
+
+    synchronized void service(boolean alive) {
+        service = alive;
+        change();
+    }
+
+    /** A core that has just started knows nothing yet: it is told how things stand, at once. */
+    synchronized void coreStarted() {
+        drop();
+        told = FOREGROUND;
+        tell(target());
+    }
+
+    synchronized boolean windowVisible() {
+        return visible;
+    }
+
+    synchronized boolean serviceAlive() {
+        return service;
+    }
+
+    private String target() {
+        if (visible) {
+            return FOREGROUND;
+        }
+        return service ? LIMITED : SUSPENDED;
+    }
+
+    private void change() {
+        drop();
+        String next = target();
+        if (next.equals(told)) {
+            return;
+        }
+        if (next.equals(FOREGROUND)) {
+            tell(next);
+            return;
+        }
+        int mine = turn;
+        cancel = timer.after(GRACE_MS, () -> {
+            synchronized (this) {
+                if (mine == turn) {
+                    cancel = null;
+                    tell(target());
+                }
+            }
+        });
+    }
+
+    private void drop() {
+        turn++;
+        if (cancel != null) {
+            cancel.run();
+            cancel = null;
+        }
+    }
+
+    private void tell(String state) {
+        if (!state.equals(told)) {
+            told = state;
+            core.apply(state);
+        }
     }
 }
