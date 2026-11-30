@@ -66,6 +66,7 @@ func (m *CallManager) confirmStreamLocked(room *ActiveRoomState, streamID string
 // newLeadLocked forgets what was counted and asked under the lead that just ended.
 func newLeadLocked(room *ActiveRoomState) {
 	room.doubts = streamDoubts{}
+	room.registeredAt = nil // the next coordinator has not been asked: it is told at once if it lacks a stream
 }
 
 // heldStreamsLocked is every stream this node holds a tree or an announcement of.
@@ -83,7 +84,10 @@ func heldStreamsLocked(room *ActiveRoomState) []string {
 // from the coordinator it follows.
 func (m *CallManager) judgeStreamsLocked(room *ActiveRoomState, from types.PeerID, hb signaling.CoordinatorHeartbeatPayload, now time.Time) {
 	if from != room.doubts.from {
-		room.doubts = streamDoubts{from: from} // another coordinator: nothing is counted yet
+		if room.doubts.from != (types.PeerID{}) {
+			newLeadLocked(room)
+		}
+		room.doubts.from = from
 	}
 
 	// a stream of ours it lacks it is told of again, and ours is never ended over that
