@@ -52,13 +52,20 @@ func use() (*instance, func(), error) {
 // When argsJSON is one JSON object (or empty), command is one of the named commands listed in
 // commands; a field a command does not know is an error. When argsJSON is a JSON array, command is
 // a method of the allow list of the screens and the array holds its arguments in order
-// (internal/bridge); a name that is not listed is refused.
-func Call(command, argsJSON string) (string, error) {
+// (internal/bridge); a name that is not listed is refused. A panic becomes an error.
+func Call(command, argsJSON string) (out string, err error) {
 	inst, release, err := use()
 	if err != nil {
 		return "", err
 	}
 	defer release()
+	// A panic that leaves an exported function ends the app's process. Its value may hold what the
+	// arguments held, so it is not repeated.
+	defer func() {
+		if recover() != nil {
+			out, err = "", fmt.Errorf("%w: %.64q", errCommandPanic, command)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	if strings.HasPrefix(strings.TrimSpace(argsJSON), "[") {

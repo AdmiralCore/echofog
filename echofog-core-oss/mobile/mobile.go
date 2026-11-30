@@ -115,11 +115,26 @@ var countryOf = func(netip.Addr) (string, bool) { return "", false }
 var (
 	mu  sync.Mutex
 	cur *instance
+	// stopping is open while a Stop closes a node, and nil otherwise. mu is not held meanwhile, so
+	// a call that comes then is refused at once instead of waiting for the calls in flight.
+	stopping chan struct{}
 )
 
-// Start parses configJSON and starts the node. Only one node runs at a time.
-func Start(configJSON string, cb Callbacks, ss SecretStore) error {
+// lockIdle takes mu once no Stop is closing a node.
+func lockIdle() {
 	mu.Lock()
+	for stopping != nil {
+		done := stopping
+		mu.Unlock()
+		<-done
+		mu.Lock()
+	}
+}
+
+// Start parses configJSON and starts the node. Only one node runs at a time; a node that is being
+// stopped is closed first.
+func Start(configJSON string, cb Callbacks, ss SecretStore) error {
+	lockIdle()
 	defer mu.Unlock()
 	if cur != nil {
 		return errors.New("mobile: already started")
@@ -145,15 +160,25 @@ func Start(configJSON string, cb Callbacks, ss SecretStore) error {
 // start starts the runtime through the app layer.
 func (i *instance) start(ctx context.Context) error { return i.app.Start(ctx) }
 
-// Stop stops the node and closes the store. It is safe to call when nothing runs.
+// Stop stops the node and closes the store. It is safe to call when nothing runs. When it returns,
+// also after waiting for another Stop, the node is closed.
 func Stop() error {
-	mu.Lock()
-	defer mu.Unlock()
-	if cur == nil {
+	lockIdle()
+	inst := cur
+	if inst == nil {
+		mu.Unlock()
 		return nil
 	}
-	inst := cur
 	cur = nil
+	done := make(chan struct{})
+	stopping = done
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		stopping = nil
+		mu.Unlock()
+		close(done)
+	}()
 	return inst.stop()
 }
 
