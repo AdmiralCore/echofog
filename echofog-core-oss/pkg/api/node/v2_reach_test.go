@@ -63,7 +63,10 @@ func v2RuntimeOf(p *v2Peer) *v2node.Runtime {
 
 func v2DeviceOf(p *v2Peer) v2node.DeviceID { return v2RuntimeOf(p).Self().DeviceID }
 
-// joinEntry gives the client a live session to the entry node, which it holds as the initiator.
+// joinEntry gives the client a live session to a listening stack (the entry node, or a public owner),
+// which the client holds as the initiator. It returns once the other side holds the session too: only
+// then can a relay route to the client. A dial of the node's own (the keeper redials stored cards)
+// that is in flight to the same device hands its failure to this one, so the join is tried again.
 func joinEntry(t *testing.T, p, entry *v2Peer) {
 	t.Helper()
 	st, err := entry.api.GetAccessStatus()
@@ -72,16 +75,30 @@ func joinEntry(t *testing.T, p, entry *v2Peer) {
 	require.NoError(t, err)
 	card, err := l.Verify(time.Now())
 	require.NoError(t, err)
-	pair := memcarrier.NewQUIC()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	select {
-	case entry.queue().ch <- pair.Server:
-	case <-ctx.Done():
-		t.Fatal("the entry node does not accept")
-	}
-	_, _, err = v2RuntimeOf(p).Session(ctx, v2DeviceOf(entry), v2node.DialOpt{Card: card, Carrier: pair.Client})
-	require.NoError(t, err, "the client reaches the entry node")
+	var last error
+	require.Eventually(t, func() bool {
+		pair := memcarrier.NewQUIC()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		select {
+		case entry.queue().ch <- pair.Server:
+		case <-ctx.Done():
+			last = ctx.Err()
+			return false
+		}
+		_, _, last = v2RuntimeOf(p).Session(ctx, v2DeviceOf(entry), v2node.DialOpt{Card: card, Carrier: pair.Client})
+		return last == nil
+	}, 30*time.Second, 200*time.Millisecond, "the client reaches the listening stack")
+	require.NoError(t, last)
+	device := v2DeviceOf(p)
+	eventually(t, "the listening stack holds the client's session", func() bool {
+		for _, s := range v2RuntimeOf(entry).Status().Sessions {
+			if s.Device == device {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // v2HasMessage says whether the history of a chat holds a message with this text.
@@ -149,8 +166,14 @@ func v2ReachContacts(t *testing.T, a, b *v2Peer) {
 	require.Equal(t, []carrier.Attempt{{Kind: carrier.AttemptRelay}}, carrier.Plan(card, carrier.LocalInfo{}),
 		"the card names no direct address: the way to the client goes through its entry node")
 
-	aNode, err := b.api.JoinInvite(link)
-	require.NoError(t, err, "b opens the link of a client that has no listener")
+	// the way to a new invitation exists once the entry node has the registration, so opening is retried
+	var aNode string
+	var joinErr error
+	require.Eventually(t, func() bool {
+		aNode, joinErr = b.api.JoinInvite(link)
+		return joinErr == nil
+	}, 30*time.Second, time.Second, "b opens the link of a client that has no listener")
+	require.NoError(t, joinErr)
 	require.Equal(t, a.wantNode(), aNode)
 
 	v2SendAndSee(t, b, a, "B пишет A через узел входа")
@@ -196,22 +219,81 @@ func TestV2ReachContactComesBackAfterARestart(t *testing.T) {
 	v2SendAndSee(t, b, a, "и B отвечает")
 }
 
+// ---- what must stay closed ------------------------------------------------------------------------------------
+
+// v2PublicCard is the public card of a stack that listens.
+func v2PublicCard(t *testing.T, p *v2Peer) *objects.Card {
+	t.Helper()
+	st, err := p.api.GetAccessStatus()
+	require.NoError(t, err)
+	l, err := objects.ParseLink(st.Link)
+	require.NoError(t, err)
+	card, err := l.Verify(time.Now())
+	require.NoError(t, err)
+	return card
+}
+
+// requireClosedByNodeID: a stranger that knows the node ID of a client and holds a card of it (the
+// public card it had while it listened) gets no circuit and no session through the entry node.
+func requireClosedByNodeID(t *testing.T, entry, client *v2Peer, old *objects.Card) {
+	t.Helper()
+	stranger := newV2Client(t, "closed-stranger")
+	stranger.start()
+	joinEntry(t, stranger, entry)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, _, err := v2RuntimeOf(stranger).Session(ctx, v2DeviceOf(client), v2node.DialOpt{Card: old, ViaRelay: true})
+	require.Error(t, err, "the node ID and a card are not enough to reach a node without a listener")
+}
+
+// A node without a listener is reached by a rendezvous ID only. Otherwise the node ID, which any
+// former contact or member knows, reaches it, and the entry node tells anybody whether it is online.
+func TestV2ReachClientIsNotServedByItsNodeID(t *testing.T) {
+	entry := newV2Entry(t)
+	c := newV2Peer(t, "closed-c")
+	c.other = c
+	c.start()
+	old := v2PublicCard(t, c)
+	c.api.stopV2()
+	asClient(c)
+	require.NoError(t, c.api.startV2())
+	joinEntry(t, c, entry)
+
+	requireClosedByNodeID(t, entry, c, old)
+}
+
 // ---- members of one space -------------------------------------------------------------------------------------
 
-// v2SpaceOfStrangers: an owner and two members who, at the end, are contacts of the owner only. Both
-// are in the owner's space and see each other in the member list. The space is set up while all three
-// have listeners and the two members are contacts too (joining as a stranger and learning a
-// stranger's account are other tasks, so the stand does not depend on them). Then the two drop each
-// other from their contacts, the owner goes offline and the two come back as clients without a
-// listener, connected to the entry node only, and without the test directory. What a member stored
-// while it had a listener stays stored (an old card whose addresses nobody answers on); learning an
-// account from a link alone is the business of the contact link tests.
-func v2SpaceOfStrangers(t *testing.T) (b, c *v2Peer, space string) {
+// v2Space is what v2SpaceOfStrangers leaves: the two members, their space, the entry node and the
+// public card b had while it listened.
+type v2Space struct {
+	entry, b, c *v2Peer
+	id          string
+	bPublic     *objects.Card
+}
+
+// v2SpaceOfStrangers: an owner and two members who, at the end, are contacts of the owner only, both
+// clients without a listener. The space is set up while all three have listeners and the two members
+// are contacts too (joining as a stranger and learning a stranger's account are other tasks, so the
+// stand does not depend on them). Then the two drop each other from their contacts and all restart
+// without the test directory. The members become clients one after the other, as nothing but the
+// author itself carries a group event in a small space:
+//
+//  1. b comes back without a listener while the owner and c still listen; b holds a session to each of
+//     them. A message of b reaches c. Events of one author are numbered, so whatever b put into the
+//     group log when it started is either with c or visibly missing there and asked for.
+//  2. The owner goes offline.
+//  3. c comes back without a listener, connected to the entry node only. The only way from c to b
+//     goes through the entry node, by what c got from b in step 1.
+//
+// What a member stored while it or the other had a listener stays stored (an old card whose addresses
+// nobody answers on).
+func v2SpaceOfStrangers(t *testing.T) v2Space {
 	t.Helper()
 	entry := newV2Entry(t)
 	net := newV2Net()
 	owner := newV2Peer(t, "space-owner")
-	b, c = newV2Peer(t, "space-b"), newV2Peer(t, "space-c")
+	b, c := newV2Peer(t, "space-b"), newV2Peer(t, "space-c")
 	all := []*v2Peer{owner, b, c}
 	for _, p := range all {
 		p.net, p.all = net, all
@@ -244,42 +326,68 @@ func v2SpaceOfStrangers(t *testing.T) (b, c *v2Peer, space string) {
 		})
 	}
 
+	bPublic := v2PublicCard(t, b)
 	require.NoError(t, b.api.DeleteContact(c.wantNode()))
 	require.NoError(t, c.api.DeleteContact(b.wantNode()))
-	owner.api.stopV2()
-	for _, p := range []*v2Peer{b, c} {
+	for _, p := range []*v2Peer{owner, c} { // still with listeners
 		p.api.stopV2()
-		asClient(p)
+		p.api.v2h.ChatDir = nil
 		require.NoError(t, p.api.startV2())
-		joinEntry(t, p, entry)
 	}
+
+	b.api.stopV2()
+	asClient(b)
+	require.NoError(t, b.api.startV2())
+	joinEntry(t, b, entry)
+	joinEntry(t, b, owner)
+	joinEntry(t, b, c)
+	_, err = b.api.SendGroupMessage(g.ID, "b теперь без слушателя")
+	require.NoError(t, err)
+	eventually(t, "while c still listens, it gets the message of b", func() bool {
+		return v2HasMessage(c, ChatRef{Kind: "group", ID: g.ID}, "b теперь без слушателя")
+	})
+
+	owner.api.stopV2()
+	c.api.stopV2()
+	asClient(c)
+	require.NoError(t, c.api.startV2())
+	joinEntry(t, c, entry)
 	// the stand is sound only if the two are not contacts of each other
 	cs, err := b.api.GetContacts()
 	require.NoError(t, err)
 	for _, x := range cs {
 		require.NotEqual(t, c.wantNode(), x.PeerID, "b and c are not contacts")
 	}
-	return b, c, g.ID
+	return v2Space{entry: entry, b: b, c: c, id: g.ID, bPublic: bPublic}
 }
 
 // A member writes directly to another member it never had a link of: the shared space tells where
 // that member is.
 func TestV2ReachSpaceMemberDirectMessage(t *testing.T) {
-	b, c, _ := v2SpaceOfStrangers(t)
+	sp := v2SpaceOfStrangers(t)
+	b, c := sp.b, sp.c
 
-	require.NoError(t, b.api.NewContact(dto.ContactDTO{PubKey: c.api.GetMyPubKey()}),
-		"a member of a shared space can be added by its key")
+	key := c.api.GetMyPubKey()
+	var addErr error
+	require.Eventually(t, func() bool {
+		addErr = b.api.NewContact(dto.ContactDTO{PubKey: key})
+		return addErr == nil
+	}, 30*time.Second, time.Second, "a member of a shared space can be added by its key")
+	require.NoError(t, addErr)
 	v2SendAndSee(t, b, c, "напрямую участнику пространства")
 }
 
-// With the owner offline a message of one member still reaches the other: members connect to each
-// other, not only through the owner.
+// With the owner offline a message of one member still reaches the other, and not by the way of the
+// node ID: members connect to each other by what the space told them. The second half is needed here:
+// in this stand c still holds the public card and the prekeys b had while it listened, so a node ID
+// the entry node serves would carry the message too. A member that never listened has no such card.
 func TestV2ReachSpaceMessageWithoutTheOwner(t *testing.T) {
-	b, c, space := v2SpaceOfStrangers(t)
+	sp := v2SpaceOfStrangers(t)
 
-	_, err := c.api.SendGroupMessage(space, "владелец не в сети")
+	_, err := sp.c.api.SendGroupMessage(sp.id, "владелец не в сети")
 	require.NoError(t, err)
 	eventually(t, "b gets the message of c while the owner is away", func() bool {
-		return v2HasMessage(b, ChatRef{Kind: "group", ID: space}, "владелец не в сети")
+		return v2HasMessage(sp.b, ChatRef{Kind: "group", ID: sp.id}, "владелец не в сети")
 	})
+	requireClosedByNodeID(t, sp.entry, sp.b, sp.bPublic)
 }
