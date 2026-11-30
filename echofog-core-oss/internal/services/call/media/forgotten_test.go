@@ -167,3 +167,52 @@ func TestMediaDispatcher_ForgottenStreamsAreBounded(t *testing.T) {
 		assert.NotContains(t, d.StreamStats(), id, "a stream forgotten a moment ago is no longer held back")
 	}
 }
+
+// Every place that writes per-stream state when it first needs it takes a forgotten stream as
+// ended: a tick, a timer or a frame that was on its way leaves nothing behind. Each of them is shown
+// to write before ForgetStream, so that the check after it says something.
+func TestMediaDispatcher_LazyWritersLeaveNothingOfAForgottenStream(t *testing.T) {
+	bcast, self, child := pid(1), pid(2), pid(3)
+	engine := tree.NewStreamTreeEngine()
+	engine.ApplyManifest(&tree.StreamManifest{
+		StreamID: "s1", Broadcaster: bcast, Epoch: 2, Subscribers: []types.PeerID{self, child},
+		ParentMap:        map[types.PeerID]types.PeerID{self: bcast, child: self},
+		DistributionTree: map[types.PeerID][]types.PeerID{bcast: {self}, self: {child}},
+	})
+	d := NewMediaDispatcher(self, &mockSender{}, nil, engine)
+	defer d.Close()
+	marked := layeredFrames(t, 1)[0]
+	pulse := (&MediaPacket{Kind: FramePulse, Broadcaster: bcast, StreamID: "s1", FragCount: 1}).Encode()
+
+	writers := []struct {
+		name  string
+		write func()
+		kept  func() bool // d.mu is held
+	}{
+		{"forwarding", func() { d.markForwarded("s1", time.Now()) }, func() bool { _, ok := d.lastForward["s1"]; return ok }},
+		{"idle pulse", func() { d.sendPulses(time.Now()) }, func() bool { _, ok := d.lastForward["s1"]; return ok }},
+		{"keyframe request", func() { d.WantKeyframe("s1") }, func() bool { _, ok := d.keyWanted["s1"]; return ok }},
+		{"feeder check", func() { d.fromFeeder("s1", bcast, time.Now()) }, func() bool { _, ok := d.feeders["s1"]; return ok }},
+		{"frame from the feeder", func() { require.NoError(t, d.ProcessIncomingVideo(pulse, bcast)) },
+			func() bool { _, ok := d.lastFromFeeder[linkKey{"s1", bcast}]; return ok }},
+		{"NACK upstream", func() { require.Len(t, d.holdoff("s1", []NackEntry{{Seq: 7}}, time.Now()), 1) },
+			func() bool { _, ok := d.nackAsked[ringKey{"s1", 7}]; return ok }},
+		{"layer counts", func() { d.countLayers("s1", 1, marked) }, func() bool { _, ok := d.layerCount["s1"]; return ok }},
+	}
+	kept := func(f func() bool) bool {
+		d.mu.RLock()
+		defer d.mu.RUnlock()
+		return f()
+	}
+	for _, w := range writers {
+		w.write()
+		require.True(t, kept(w.kept), "%s writes nothing even for a live stream", w.name)
+	}
+
+	d.ForgetStream("s1")
+	for _, w := range writers {
+		w.write()
+		assert.False(t, kept(w.kept), "%s brought state of a forgotten stream back", w.name)
+	}
+	assert.False(t, d.WantKeyframe("s1"), "a keyframe is asked of a stream that ended")
+}
