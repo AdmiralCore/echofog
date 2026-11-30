@@ -721,7 +721,21 @@ func (a *App) GroupChannelSave(ctx context.Context, id string, s convlog.Channel
 	if s.Category {
 		s.Voice, s.Parent, s.ReadOnly, s.SlowSecs = false, "", false, 0
 	}
+	if !channelLineOK(s.Name) || !channelLineOK(s.Topic) {
+		return convlog.Channel{}, ErrChannelRequest // refused before anything is written
+	}
 	return a.saveChannel(ctx, cv, c, s)
+}
+
+// channelLineOK: a channel name or topic is one line of text, with no line break and no control
+// character (the window sends it so; the receiving side checks only its length and UTF-8).
+func channelLineOK(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // GroupChannelRemove removes a channel or a category.
