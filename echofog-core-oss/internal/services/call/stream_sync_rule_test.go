@@ -494,11 +494,14 @@ func TestStreamSync_OnlyHeartbeatsOfTheEpochBringAStreamBack(t *testing.T) {
 	beat(t, coord, viewer)
 	clock.advance(1500 * time.Millisecond)
 	beat(t, coord, viewer)
-	for _, nd := range []*testNode{coord, viewer} { // the voice tree is rebuilt: the next epoch
-		nd.cm.mu.Lock()
-		nd.cm.activeRoom.Epoch++
-		nd.cm.mu.Unlock()
-	}
+	_, before := roomEpoch(viewer)
+	coord.cm.mu.Lock() // the voice tree is rebuilt, as on a join or a leave: the next epoch
+	coord.cm.rebuildVoiceLocked(coord.cm.activeRoom, false)
+	coord.cm.unlockAndFlush()
+	require.Eventually(t, func() bool {
+		_, now := roomEpoch(viewer)
+		return now > before
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "the rebuilt voice tree did not reach the member")
 	clock.advance(1500 * time.Millisecond)
 	beat(t, coord, viewer)
 	require.False(t, comesBack(), "the count went on into another epoch")
