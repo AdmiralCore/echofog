@@ -168,10 +168,12 @@
   let linkTimer;
   let newAsk = false;
   let qrFor = '';
+  let preparing = false; // a new link was asked for and the core has not given it yet
   $: myLink = meLinkOf({ v2: $isV2, pubKey: $me.pubKey, name: currentDisplayName($profile), v2Link });
   $: if (panel === 'me' && myLink && myLink !== qrFor) { qrFor = myLink; makeQR(myLink); }
   async function makeQR(text) {
-    qr = await QRCode.toDataURL(text, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
+    const img = await QRCode.toDataURL(text, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
+    if (qrFor === text) qr = img; // a QR of a link that is gone is not shown
   }
   // a core error as the person reads it: the waiting note, a plain failure, or the core's own text
   function linkFail(err) {
@@ -186,18 +188,39 @@
     try {
       v2Link = await App.GetContactLink();
       linkNote = '';
+      preparing = false;
     } catch (err) {
-      // the link appears once the node has joined an entry node: ask again, quietly
-      if (linkFail(err) === 'chats.linkWaiting') linkTimer = setTimeout(loadMyLink, LINK_RETRY_MS);
+      // the link appears once the node has joined an entry node (or once a new one is made): ask again, quietly
+      const key = linkErrorKey(errText(err));
+      // no link now: the old text and its QR do not stay on the screen
+      v2Link = null;
+      qr = '';
+      qrFor = '';
+      if (key === 'chats.linkWaiting') {
+        if (preparing) linkNote = $t('chats.linkPreparing');
+        else linkFail(err);
+        linkTimer = setTimeout(loadMyLink, LINK_RETRY_MS);
+      } else {
+        linkFail(err);
+      }
     }
   }
   async function makeNewLink() {
     newAsk = false;
+    const old = v2Link;
+    // the old link stops here: its text and its QR go at once, and the screen says a new one is coming
+    v2Link = null;
+    qr = '';
+    qrFor = '';
+    preparing = true;
+    linkNote = $t('chats.linkPreparing');
     try {
       await App.RevokeContactLink();
-      v2Link = null;
       await loadMyLink();
     } catch (err) {
+      // the revoke did not happen: the old link still works, so it comes back
+      preparing = false;
+      v2Link = old;
       linkFail(err);
     }
   }
@@ -383,7 +406,7 @@
           {:else if panel === 'me'}
             <div class="stack tight">
               <p class="small muted">{$t('chats.meHint', { name: currentDisplayName($profile) })}</p>
-              {#if qr}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
+              {#if qr && myLink}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
               <div class="row">
                 <button class="grow with-icon center" disabled={!myLink} on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
                 <button class="grow with-icon center" on:click={() => copyText('key', $me.pubKey)}><Icon name={copied === 'key' ? 'check' : 'key'} size={15} />{copied === 'key' ? $t('common.copied') : $t('chats.copyKey')}</button>
