@@ -7,6 +7,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/testutil"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,4 +92,38 @@ func TestRoom_ManySharesInOneCallKeepNoHistory(t *testing.T) {
 			return !booksFor(broadcaster, id) && !booksFor(viewer, id)
 		}, testutil.Slow(10*time.Second), 20*time.Millisecond, "books of %s stay after it stopped", id)
 	}
+}
+
+// A stream stopped and started again under the same ID (the core does that itself after a member
+// timed out or a room sync missed the stream) is live again: the broadcaster keeps its books, and
+// a member that only learns of the new registration, without watching, takes it as live too.
+func TestRoom_AStreamStartedAgainUnderItsIDIsLive(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	broadcaster, viewer := nodes[0], nodes[1]
+	q, err := tree.QualityByID("720p30")
+	require.NoError(t, err)
+
+	require.NoError(t, broadcaster.cm.StartStream("screen_1", "screen", q))
+	require.NoError(t, viewer.cm.WatchStream("screen_1"))
+	waitInStreamTree(t, viewer, "screen_1")
+	require.NoError(t, broadcaster.cm.PublishVideo("screen_1", unit(1, 700)))
+	require.NoError(t, broadcaster.cm.StopScreenShare("screen_1"))
+	require.Eventually(t, func() bool {
+		_, still := viewer.cm.StreamTree("screen_1")
+		return !still && !booksFor(broadcaster, "screen_1") && !booksFor(viewer, "screen_1")
+	}, testutil.Slow(10*time.Second), 20*time.Millisecond, "the stopped stream did not end")
+
+	require.NoError(t, broadcaster.cm.StartStream("screen_1", "screen", q))
+	require.NoError(t, broadcaster.cm.PublishVideo("screen_1", unit(2, 700)))
+	assert.True(t, booksFor(broadcaster, "screen_1"), "the broadcaster keeps no book of the stream started again")
+
+	require.Eventually(t, func() bool {
+		_, known := viewer.cm.StreamTree("screen_1")
+		return known
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "the viewer did not learn of the new registration")
+	viewer.cm.mu.RLock()
+	dispatcher := viewer.cm.activeRoom.Dispatcher
+	viewer.cm.mu.RUnlock()
+	assert.True(t, dispatcher.WantKeyframe("screen_1"), "the member takes the stream started again as dead")
 }
