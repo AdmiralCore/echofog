@@ -277,6 +277,8 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		if meta, ok := cv.Log().Meta(c); ok {
 			out.Unread = meta.UnreadAll()
 		}
+	} else {
+		out.PendingUntil = r.pendingUntil()
 	}
 	return out
 }
