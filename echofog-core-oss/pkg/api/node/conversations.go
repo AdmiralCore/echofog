@@ -69,6 +69,8 @@ type ConversationDTO struct {
 	Pending string `json:"pending,omitempty"`
 	// a group whose requests to join wait for me to decide (those who let members in)
 	Requests int `json:"requests,omitempty"`
+	// Closed: the owner deleted the space; it is an archive to read, and the window takes it off the list
+	Closed bool `json:"closed,omitempty"`
 }
 
 // ChatPage is one page of a chat or a thread; Next is the cursor of the following page, "" at the

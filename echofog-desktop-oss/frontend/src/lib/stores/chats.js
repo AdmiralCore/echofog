@@ -1,4 +1,4 @@
-import { writable, get } from 'svelte/store';
+import { writable, get, derived } from 'svelte/store';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
 import { callState } from '../services/call.service.js';
@@ -20,6 +20,9 @@ const inCall = () => get(callState).inCall;
  *  send, files, react, pin, manage, invite, call), readOnly (= !can.send) }. The core decides every right. */
 export const chats = writable([]);
 export const activeId = writable('');
+// the chats the windows show (the chat list, the rail of spaces, the unread count): a space its owner
+// deleted is an archive and leaves them, unless it is the one open
+export const listedChats = derived([chats, activeId], ([$chats, $activeId]) => $chats.filter((c) => !c.closed || c.id === $activeId));
 /** Group calls going on right now, by chat id ('g:<group>'): { callId, coordinator, from } */
 export const activeGroupCalls = writable({});
 
@@ -191,6 +194,7 @@ function rowOf(d) {
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
     upgraded: !!d.upgraded,
     pending: d.pending || '', requests: d.requests || 0,
+    closed: !!d.closed,
   };
 }
 

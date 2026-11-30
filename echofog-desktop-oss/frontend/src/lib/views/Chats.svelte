@@ -7,7 +7,7 @@
   import { isV2 } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
-  import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
+  import { chats, listedChats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
   import { canCreate, createSpace as makeSpace, DEFAULT_TEMPLATE } from '../features/chat/spaceCreate.js';
   import { isCallActive, peerInfo, stageExpanded } from '../stores/call.store.js';
   import CallStage from '../components/call/CallStage.svelte';
@@ -91,7 +91,7 @@
 
   let query = '';
   $: q = query.trim().toLowerCase();
-  $: sorted = [...$chats]
+  $: sorted = [...$listedChats]
     .filter((c) => !q || (c.name || '').toLowerCase().includes(q) || (c.last || '').toLowerCase().includes(q))
     .sort((a, b) => (b.ts || 0) - (a.ts || 0));
   // the rail of spaces shows the spaces, so the list holds the people only; a search looks through
