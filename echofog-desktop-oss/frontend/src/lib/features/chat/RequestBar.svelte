@@ -2,6 +2,7 @@
   import { acceptRequest, dismissRequest, blockPeer, unblockPeer } from '../../stores/chats.js';
   import { errText } from '../../api.js';
   import { t } from '../../i18n/index.js';
+  import { isV2 } from '../../stores/protocol.js';
   import { ask } from '../../stores/dialog.js';
   import Icon from '../../components/ui/Icon.svelte';
 
@@ -27,14 +28,15 @@
     <p class="small"><Icon name="lock" size={14} /> {$t('chats.blockedNote')}</p>
     <div class="row wrap"><button class="small" on:click={() => run(() => unblockPeer(conv))} disabled={busy}>{$t('chats.unblock')}</button></div>
   </div>
-{:else if conv.request}
+{:else if conv.request && (!$isV2 || conv.asks)}
   <div class="reqbar">
-    <p class="small"><b>{$t('chats.requestHead')}</b> {$t('chats.requestNote')}</p>
+    <p class="small"><b>{$t('chats.requestHead')}</b> {$t($isV2 ? 'chats.requestNoteV2' : 'chats.requestNote')}</p>
     <div class="row wrap">
       <input class="grow" bind:value={name} placeholder={$t('chats.requestName')} maxlength="64" />
       <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t('chats.acceptRequest')}</button>
       <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t('chats.dismissRequest')}</button>
-      <button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>
+      <!-- protocol 2 blocks contacts only: blocking a stranger is not built there -->
+      {#if !$isV2}<button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>{/if}
     </div>
     {#if error}<p class="small error">{error}</p>{/if}
   </div>

@@ -40,6 +40,7 @@ export default {
     'net.reason.other': 'not connected',
     'shell.me': 'me',
     'shell.somethingWrong': 'Something went wrong',
+    'shell.notInVersion': 'Not available in this version yet',
   },
   ru: {
     'update.title': 'Доступна новая версия v{v}',
@@ -81,5 +82,6 @@ export default {
     'net.reason.other': 'нет подключения',
     'shell.me': 'я',
     'shell.somethingWrong': 'Что-то пошло не так',
+    'shell.notInVersion': 'Пока недоступно в этой версии',
   },
 };

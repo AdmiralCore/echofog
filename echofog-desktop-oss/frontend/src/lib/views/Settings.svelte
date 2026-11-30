@@ -27,6 +27,7 @@
   import { achievementsHidden, loadHiddenSwitch, setHideMine } from '../stores/achievements.js';
   import { wrappedHidden, loadWrappedHidden, setWrappedHidden } from '../stores/wrapped.js';
   import { focus } from '../stores/nav.js';
+  import { isV2 } from '../stores/protocol.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
   import GuardCard from '../components/GuardCard.svelte';
@@ -78,7 +79,7 @@
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
     { id: 'anon', g: 'network', kw: ['anon.title'] },
     { id: 'lan', g: 'network', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
-    { id: 'guard', g: 'network', kw: ['guard.title'] },
+    { id: 'guard', g: 'network', kw: ['guard.title'], v1: true },
     { id: 'proxy', g: 'network', kw: ['netproxy.title'] },
     { id: 'protocol', g: 'network', kw: ['protocol.title', 'protocol.hint'] },
     { id: 'boot', g: 'network', kw: ['boot.title'] },
@@ -94,7 +95,7 @@
   let query = '';
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
-  $: hits = new Set(SECTIONS.filter((x) => x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
+  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
   $: shown = (id) => (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
   $: anyShown = hits.size > 0;
   function pick(id) { query = ''; active = id; }
@@ -389,7 +390,7 @@
       {#if shown('anon')}<div id="s-anon"><AnonymityCard /></div>{/if}
       {#if shown('lan')}<div id="s-lan"><LanCard /></div>{/if}
       {#if shown('country')}<div id="s-country"><CountryCard /></div>{/if}
-      {#if shown('guard')}<div id="s-guard"><GuardCard /></div>{/if}
+      {#if !$isV2 && shown('guard')}<div id="s-guard"><GuardCard /></div>{/if}
       {#if shown('proxy')}<div id="s-proxy"><ProxyCard /></div>{/if}
       {#if shown('protocol')}<div id="s-protocol"><ProtocolCard /></div>{/if}
       {#if shown('boot')}<div id="s-boot"><BootstrapCard /></div>{/if}

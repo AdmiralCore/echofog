@@ -185,7 +185,7 @@ function rowOf(d) {
   return {
     id: chatIdOf(d.ref), kind: group ? 'group' : 'direct', groupKind: d.kind === 'channel' ? 'channel' : 'group', ref: d.ref,
     name: d.name || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
-    online: !!d.online, blocked: !!d.blocked, request: !!d.request, myRole: d.role || '', members: d.members || 0,
+    online: !!d.online, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
     can, readOnly: !can.send,
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
@@ -727,6 +727,7 @@ export async function deleteContact(conv) {
 export async function acceptRequest(conv, name) {
   await App.AcceptMessageRequest(conv.peerId, (name || '').trim());
   patch(conv.id, (c) => ({ ...c, request: false, name: (name || '').trim() || c.name }));
+  await loadChats(); // what may be done in the chat comes from the core: it opens now
 }
 
 /** Removes a request without blocking; the conversation goes until the stranger writes again. */

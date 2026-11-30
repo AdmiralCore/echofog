@@ -1441,6 +1441,7 @@ function convOf(k, withLast = true) {
   const d = {
     ref: c.ref, conv: k, lastTs: last ? last.ts : 0, unread: c.unread, upgraded: c.upgraded,
     request: c.ref.kind === 'dm' && !contacts.some((x) => x.peer_id === c.ref.id),
+    asks: c.ref.kind === 'dm' && privacyMock.requests.some((x) => x.peer_id === c.ref.id),
   };
   if (c.ref.kind === 'dm') {
     const ct = contacts.find((x) => x.peer_id === c.ref.id);
