@@ -117,6 +117,9 @@ func fetches(t *testing.T, during func()) *[]node.Background {
 // The checks of delivery that need a node share one: on Windows a test binary that starts many nodes
 // runs out of locked memory (each keeps pages locked).
 func TestDeliveryOnARunningNode(t *testing.T) {
+	settle := fetchSettle
+	fetchSettle = 0 // the checks of states do not wait
+	defer func() { fetchSettle = settle }()
 	if err := FetchOnce(5); !errors.Is(err, errNotStarted) {
 		t.Fatalf("FetchOnce before Start: %v", err)
 	}
@@ -208,6 +211,48 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		}
 	})
 	// What the app says while a fetch runs wins: the window may open in the middle of a job.
+	run("a suspended node stays awake a moment after a fetch", func(t *testing.T) {
+		fakeFetch(t, func(context.Context, *node.Runtime) error { return nil })
+		old := fetchSettle
+		fetchSettle = 1500 * time.Millisecond
+		defer func() { fetchSettle = old }()
+		if err := Background("suspended"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		start := time.Now()
+		go func() { done <- FetchOnce(20) }()
+		time.Sleep(500 * time.Millisecond)
+		if got := cur.rt.Background(); got != node.BackgroundLimited {
+			t.Fatalf("right after the fetch the node is %q: the receipt of what came cannot leave", got)
+		}
+		if err := within(t, done, "FetchOnce"); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took < fetchSettle {
+			t.Fatalf("FetchOnce took %v", took)
+		}
+		if got := cur.rt.Background(); got != node.BackgroundSuspended {
+			t.Fatalf("afterwards: %q", got)
+		}
+		// the time limit of the caller wins over the moment
+		fetchSettle = time.Minute
+		start = time.Now()
+		if err := FetchOnce(1); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("FetchOnce(1) took %v", took)
+		}
+		// in the foreground nothing is about to be closed: no waiting
+		if err := Background("foreground"); err != nil {
+			t.Fatal(err)
+		}
+		start = time.Now()
+		if err := FetchOnce(20); err != nil || time.Since(start) > 5*time.Second {
+			t.Fatalf("a fetch in the foreground waited %v, %v", time.Since(start), err)
+		}
+	})
 	run("a state set during a fetch stays", func(t *testing.T) {
 		during := ""
 		fetches(t, func() {

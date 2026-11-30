@@ -129,3 +129,6 @@ type mailboxes interface {
 }
 
 var mailboxOf = func(*instance) mailboxes { return nil }
+
+// fetchSettle is a stub: the tests come first.
+var fetchSettle = 5 * time.Second
