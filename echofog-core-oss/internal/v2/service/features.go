@@ -11,18 +11,19 @@ import (
 
 // Feature IDs (registries.md §5). A feature changes behaviour only when both sides list it.
 const (
-	FeaturePathMigration uint16 = frame.FeaturePathMigration // 0x0001
-	FeatureMultipath     uint16 = 0x0002                     // reserved
-	FeatureIdlePadding   uint16 = 0x0003
-	FeatureObservedAddr  uint16 = frame.FeatureObservedAddr // 0x0004
-	FeatureEarlyData     uint16 = 0x0005
-	FeatureCardPush      uint16 = frame.FeatureCardPush // 0x0006
-	FeatureStreamResume  uint16 = 0x0007                // reserved
-	FeatureBirthdayPunch uint16 = 0x0008                // reserved
-	FeatureWakePush      uint16 = 0x0009                // reserved
-	FeatureSPQR          uint16 = 0x0010                // reserved
-	FeatureSealedHeader  uint16 = 0x0011                // reserved
-	FeatureMLS           uint16 = 0x0012                // reserved
+	FeaturePathMigration   uint16 = frame.FeaturePathMigration // 0x0001
+	FeatureMultipath       uint16 = 0x0002                     // reserved
+	FeatureIdlePadding     uint16 = 0x0003
+	FeatureObservedAddr    uint16 = frame.FeatureObservedAddr // 0x0004
+	FeatureEarlyData       uint16 = 0x0005
+	FeatureCardPush        uint16 = frame.FeatureCardPush        // 0x0006
+	FeatureStreamResume    uint16 = 0x0007                       // reserved
+	FeatureBirthdayPunch   uint16 = 0x0008                       // reserved
+	FeatureWakePush        uint16 = 0x0009                       // reserved
+	FeatureSPQR            uint16 = 0x0010                       // reserved
+	FeatureSealedHeader    uint16 = 0x0011                       // reserved
+	FeatureMLS             uint16 = 0x0012                       // reserved
+	FeatureBoundRendezvous uint16 = frame.FeatureBoundRendezvous // 0x0015
 
 	FeatureExperimentalMin uint16 = 0xf000
 	FeatureExperimentalMax uint16 = 0xfeff

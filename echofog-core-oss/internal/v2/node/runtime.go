@@ -1233,6 +1233,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))
 	}
+	// Both directions list it: negotiated on a session with a relay, it tells the dialer that the
+	// relay honours CONNECT.expect. Every relay/2 server of this build does.
+	features = withFeature(features, uint32(frame.FeatureBoundRendezvous))
 	return session.LocalIdentity{
 		Device:   r.cfg.Device,
 		Card:     peer.Envelope,
