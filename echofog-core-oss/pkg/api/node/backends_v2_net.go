@@ -325,15 +325,24 @@ func (b *v2ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 // asked only of a saved contact, and a node does not answer that question to a stranger.
 const v2NeedContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
 
+// keyContactApp adds a member of a shared space by its account key.
+type keyContactApp interface {
+	AddByKey(ctx context.Context, key string) (app.Contact, error)
+}
+
 // NewContact adds a contact by its EchoFog link, taken from contact.PubKey. The node ID comes from
 // the link (contact.PeerID is not read), and a non-empty alias names the contact.
 func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
 	text := strings.TrimSpace(contact.PubKey)
-	if _, ok := app.ExtractLink(text); !ok {
-		if isContactKey(text) {
+	_, isLink := app.ExtractLink(text)
+	byKey, canKey := b.app.(keyContactApp)
+	if !isLink {
+		if !isContactKey(text) {
+			return v2Err(links.ErrNotLink)
+		}
+		if !canKey || strings.HasPrefix(text, "fogcontact1:") {
 			return &v2UserError{msg: v2NeedContactLink}
 		}
-		return v2Err(links.ErrNotLink)
 	}
 	alias := strings.TrimSpace(contact.Alias)
 	if alias != "" {
@@ -344,7 +353,14 @@ func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	c, err := b.app.AddByLink(ctx, text)
+	var c app.Contact
+	var err error
+	if isLink {
+		c, err = b.app.AddByLink(ctx, text)
+	} else {
+		// a member of a shared space is known by its key: the space tells the way to it
+		c, err = byKey.AddByKey(ctx, text)
+	}
 	if err != nil {
 		return v2Err(err)
 	}

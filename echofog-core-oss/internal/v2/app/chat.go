@@ -556,6 +556,7 @@ func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.M
 	if err != nil {
 		return convlog.Message{}, err
 	}
+	a.reachFirst(ctx, c, raw)
 	sendErr := cv.Publish(ctx, c, raw)
 	m, _ := cv.Log().Message(c, id)
 	return a.dress([]convlog.Message{m})[0], sendErr
@@ -575,6 +576,7 @@ func (a *App) chatOp(ctx context.Context, ref ChatRef, target string, do func(*c
 	if err != nil {
 		return err
 	}
+	a.reachFirst(ctx, c, raw)
 	return cv.Publish(ctx, c, raw)
 }
 

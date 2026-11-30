@@ -181,6 +181,8 @@ func UserMessage(err error) string {
 		return "Это ссылка на этот же узел"
 	case errors.Is(err, ErrBlocked):
 		return "Контакт заблокирован"
+	case errors.Is(err, ErrNoWay):
+		return "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
 	case errors.Is(err, ErrAlias):
 		return "Имя должно быть непустым, не длиннее 64 символов и без служебных знаков"
 	case errors.Is(err, ErrNoContact):

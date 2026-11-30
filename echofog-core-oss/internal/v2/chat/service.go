@@ -363,9 +363,19 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 	}
 }
 
-// RetryNow makes the items that wait for an account (every one when to is nil) due at once: a way
-// to it has appeared.
-func (s *Service) RetryNow(to *[32]byte) {}
+// RetryNow makes the items that wait for an account (every one when to is nil) due at once and
+// starts their pauses over: a way to it has appeared (a session with it, or with the entry node).
+// The dial backoff of the session table still bounds how often the network is tried.
+func (s *Service) RetryNow(to *[32]byte) {
+	now := s.cfg.Now().UnixNano()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, it := range s.items {
+		if it.State == StateWaiting && (to == nil || it.To == *to) {
+			it.Next, it.Attempts = now, 0
+		}
+	}
+}
 
 // Tick works on the outbox items that are due. The runtime calls it on a timer.
 func (s *Service) Tick(ctx context.Context) error {

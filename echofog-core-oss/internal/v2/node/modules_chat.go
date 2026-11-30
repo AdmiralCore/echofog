@@ -81,12 +81,29 @@ func (r *Runtime) chatDirectory() chat.Directory {
 	return r.known
 }
 
-// chatSessionUp tells the chat directory that a session with the device is up: a prekeys request
-// that found no way to the device may be tried again at once (drafts/reach-card.md §5.1).
-func (r *Runtime) chatSessionUp(device [32]byte) {
+// chatSessionUp tells chat/2 that a session with a device is up: a prekeys request that found no
+// way to it may be tried again at once, and what waits for its account goes now. Through a relay a
+// node without a listener has its way to everybody: what waits for anybody goes then
+// (drafts/reach-card.md §5.1).
+func (r *Runtime) chatSessionUp(peer Peer, relay bool) {
 	if kd := r.knownUp.Load(); kd != nil {
-		kd.SessionUp(device)
+		kd.SessionUp([32]byte(peer.Device))
 	}
+	if relay {
+		r.RetryChat(nil)
+		return
+	}
+	account := peer.Node
+	r.RetryChat(&account)
+}
+
+// RetryChat makes what chat/2 has waiting for an account (nil: for anybody) due at once.
+func (r *Runtime) RetryChat(account *NodeID) {
+	svc := r.Chat()
+	if svc == nil {
+		return
+	}
+	svc.RetryNow((*[32]byte)(account))
 }
 
 // KnownChatNamespace is the store namespace of the kept prekeys of chat/2 contacts (chat-addressing.md §3).

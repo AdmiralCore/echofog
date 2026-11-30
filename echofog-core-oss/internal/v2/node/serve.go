@@ -155,6 +155,7 @@ func (r *Runtime) takeAccepted(ctx context.Context, local session.LocalIdentity,
 	if f := beforeAdd.Load(); f != nil {
 		(*f)(est)
 	}
+	r.dropDeadSessions(local, est)
 	kept, err := r.table.Add(local, est)
 	if err != nil {
 		r.forgetAdmitted(est)
@@ -184,6 +185,26 @@ func (r *Runtime) takeAccepted(ctx context.Context, local session.LocalIdentity,
 	}
 	r.ensureServing(kept)
 	r.relayc.sessionReady(kept.Session)
+}
+
+// dropDeadSessions takes out a session of the same peer that has no path left before the peer's new
+// one is added. The peer dialed again, so it gave the old one up (it restarted, or lost the network);
+// without this the duplicate rule of wire.md section 7.3 may keep the dead one for the whole grace
+// of a repair, and the peer is not heard meanwhile. It is the step of NET-REDIAL-1
+// (session-redial.md) when the other end redials; nothing on the wire changes.
+func (r *Runtime) dropDeadSessions(local session.LocalIdentity, est *session.Established) {
+	if r.table == nil || est.Peer == nil || local.Device == nil {
+		return
+	}
+	for _, old := range r.table.Sessions() {
+		if old == nil || old == est || old.Session == nil || old.Peer == nil || old.Local.Device == nil ||
+			old.Peer.DeviceID != est.Peer.DeviceID || old.Local.Device.ID() != local.Device.ID() || !liveSession(old) {
+			continue
+		}
+		if _, _, ok := old.Session.Paths(); !ok {
+			r.table.Discard(old, "replaced by the peer")
+		}
+	}
 }
 
 // ensureServing starts exactly one service loop and one datagram pump per live session. A
@@ -229,7 +250,13 @@ func (r *Runtime) ensureServing(est *session.Established) {
 			r.replayGrant(est.Session)
 			r.sendPassGrant(r.ctx, est)
 		}()
-		r.chatSessionUp([32]byte(peer.Device))
+		r.chatSessionUp(peer, est.Role == session.RoleInitiator && est.Peer != nil && est.Peer.Flags&objects.FlagRelay != 0)
+		if f := r.sessionUp.Load(); f != nil && r.track() {
+			go func() {
+				defer r.wg.Done()
+				(*f)(peer.Node)
+			}()
+		}
 		if r.track() {
 			go func() {
 				defer r.wg.Done()

@@ -896,6 +896,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Pub: pub, Sign: sign, Store: s.st.Store("v2/app/convs"), IDs: s.ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 		Net: chatStates.Wrap(lazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Live: func(account [32]byte) bool { r := ref.get(); return r != nil && r.HasSession(node.NodeID(account)) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)

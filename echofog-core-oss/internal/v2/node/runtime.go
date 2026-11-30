@@ -244,6 +244,8 @@ type Runtime struct {
 	localInfo    carrier.LocalInfo
 	relayc       *relayClient
 	reach        reachState
+	spaces       atomic.Pointer[SpaceWays]
+	sessionUp    atomic.Pointer[func(NodeID)]
 	relaySrv     *relay.Server // the relay/2 server side, set when the modules are registered
 	relayForget  sync.Mutex    // orders forgetRelayNode against the streams of relay/2
 

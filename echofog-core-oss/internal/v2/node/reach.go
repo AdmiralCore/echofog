@@ -159,6 +159,7 @@ type reachState struct {
 	early  map[*mux.Session]frame.Frame // a grant that came before its session entered the table
 	byLink map[*mux.Session]bool        // sessions the user opened by a contact's link
 	cut    map[*mux.Session]bool        // sessions of a forgotten contact, until they end
+	space  map[*mux.Session]bool        // sessions opened by what a member of a space published
 }
 
 // mark puts a session into one of the per-session sets until the session ends.
@@ -196,6 +197,7 @@ func (r *Runtime) openReachStore() error {
 	r.reach.early = map[*mux.Session]frame.Frame{}
 	r.reach.byLink = map[*mux.Session]bool{}
 	r.reach.cut = map[*mux.Session]bool{}
+	r.reach.space = map[*mux.Session]bool{}
 	return nil
 }
 
@@ -234,6 +236,10 @@ func (r *Runtime) passSession(est *session.Established) string {
 		}
 		if _, live := r.accessMgr.LookupPass(adm.pass[:], r.clock.Now()); !live {
 			return ""
+		}
+		if adm.space != "" {
+			// many members share a group pass: each has the quota of its own
+			return "g/" + adm.pass.String() + "/" + hex.EncodeToString(adm.node[:])
 		}
 		return "in/" + adm.pass.String()
 	case session.RoleInitiator:
@@ -294,6 +300,13 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 	if r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
 		return
 	}
+	// On a session of a space nothing is given until the user adds the other side as a contact:
+	// otherwise a member would keep a way in after being removed from the space
+	// (drafts/reach-card.md §4, T11).
+	space := r.spaceSession(est)
+	if space && !r.contactAccepted(est.Peer.NodeID) {
+		return
+	}
 	var in access.Info
 	switch est.Role {
 	case session.RoleResponder:
@@ -301,7 +314,13 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 		if !ok {
 			return
 		}
-		if in, ok = r.accessMgr.Pass(adm.pass); !ok {
+		if space {
+			var err error
+			if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID, false); err != nil {
+				r.log.Warn("node: no pass for the peer", "err", err)
+				return
+			}
+		} else if in, ok = r.accessMgr.Pass(adm.pass); !ok {
 			return
 		}
 	case session.RoleInitiator:
@@ -373,6 +392,9 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 	r.reach.grants.Lock()
 	defer r.reach.grants.Unlock()
 	if r.reach.store == nil || r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
+		return
+	}
+	if r.spaceSession(est) && !r.contactAccepted(est.Peer.NodeID) {
 		return
 	}
 	g, err := frame.ParsePassGrant(f.Payload)

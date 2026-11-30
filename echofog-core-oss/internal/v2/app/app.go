@@ -42,6 +42,8 @@ var (
 	ErrNoContact = errors.New("app: no such contact")
 	// ErrNoPass reports an unknown pass.
 	ErrNoPass = errors.New("app: no such pass")
+	// ErrNoWay: no shared space tells how to reach the account of a key.
+	ErrNoWay = errors.New("app: no way to the account")
 	// ErrLinkNotRevocable: the contact link of a node with a listener is its public card.
 	ErrLinkNotRevocable = errors.New("app: the contact link cannot be revoked")
 	// ErrTooManyContacts reports a new contact beyond the limit.
@@ -206,6 +208,7 @@ type App struct {
 	whole     wholeState
 	gc        callBook
 	jr        joinState                       // the repeats of the join messages (groupjoin.go)
+	spc       spaceState                      // the ways between members of spaces (spaceways.go)
 	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
 	sg        atomic.Pointer[signHolder]      // who says what signing key this node announces (signkeys.go)
 	stg       atomic.Pointer[stageGateHolder] // the call layer's side of a stage (stage.go)
@@ -249,6 +252,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Convs != nil {
 		cfg.Convs.Log().OnChange(a.onLogChange)
 	}
+	a.attachSpaces()
 	return a, nil
 }
 
@@ -268,6 +272,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startTroubleWatch()
 	a.resumeFiles()
 	a.startJoinRetry()
+	a.startSpaces()
 	return nil
 }
 
@@ -281,6 +286,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.running.Store(false)
 	a.stopTroubleWatch()
 	a.stopJoinRetry()
+	a.stopSpaces()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

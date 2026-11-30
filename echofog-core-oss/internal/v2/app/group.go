@@ -238,6 +238,7 @@ func (a *App) selfPubBytes() []byte { p := a.cfg.Groups.cfg.Pub; return p[:] }
 // publishGroup sends an event of ours to the group. An unreachable member is not a failure of the author:
 // the event is in the log and the sync brings it.
 func (a *App) publishGroup(ctx context.Context, cv Convs, c convlog.Conv, raw []byte) {
+	a.reachFirst(ctx, c, raw)
 	_ = cv.Publish(ctx, c, raw)
 }
 
@@ -1592,8 +1593,10 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		}
 		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
 			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
+			a.spaceMemberGone(ch.Conv.Group, [32]byte(m.Member))
 		}
 	}
+	a.kickSpaces() // members and their records may have changed
 	r, ok := b.rec(ch.Conv.Group)
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
 		r.Added = true
