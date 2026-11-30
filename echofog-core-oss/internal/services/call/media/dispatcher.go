@@ -1498,6 +1498,9 @@ func (d *MediaDispatcher) housekeeping() {
 	}
 }
 
+// OpenStream says a stream ID is in use (again): the room registered it.
+func (d *MediaDispatcher) OpenStream(streamID string) {}
+
 // ForgetStream drops what this node kept of a stream that is over: its counters, sequence numbers
 // and per-stream rate and layer state. A desktop starts a new stream for every share, so books kept
 // after the stream ends would grow for as long as the call runs. Aggregate counters (what the

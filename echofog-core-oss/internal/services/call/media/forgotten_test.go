@@ -63,3 +63,28 @@ func TestMediaDispatcher_LateNackDoesNotResurrectBook(t *testing.T) {
 		"the NACK must reach the counting step, or the test proves nothing")
 	assert.NotContains(t, d.StreamStats(), "s1", "a late NACK resurrected the book of a forgotten stream")
 }
+
+// A capture's frame (or sound) already past the call layer's "do we broadcast this" check may reach
+// the dispatcher after the stream was stopped: it must neither bring the book back nor make the
+// stream live again. Only the room registering the ID again does that.
+func TestMediaDispatcher_LateLocalUnitDoesNotResurrectBook(t *testing.T) {
+	d := NewMediaDispatcher(pid(1), &mockSender{}, nil, tree.NewStreamTreeEngine())
+	defer d.Close()
+	require.NoError(t, d.SetRoomKey(newKey(t)))
+
+	require.NoError(t, d.BroadcastLocalVideo("s1", []byte("frame")))
+	require.NoError(t, d.BroadcastLocalStreamAudio("s1", []byte("opus")))
+	require.Contains(t, d.StreamStats(), "s1")
+	d.ForgetStream("s1")
+
+	require.NoError(t, d.BroadcastLocalVideo("s1", []byte("late frame")))
+	assert.NotContains(t, d.StreamStats(), "s1", "a late frame resurrected the book of a stopped stream")
+	require.NoError(t, d.BroadcastLocalStreamAudio("s1", []byte("late opus")))
+	assert.NotContains(t, d.StreamStats(), "s1", "late sound resurrected the book of a stopped stream")
+
+	d.OpenStream("s1")
+	require.NoError(t, d.BroadcastLocalVideo("s1", []byte("frame of the new share")))
+	require.NoError(t, d.BroadcastLocalStreamAudio("s1", []byte("opus of the new share")))
+	assert.Equal(t, uint64(1), d.StreamStats()["s1"].UnitsSent, "the stream opened again keeps no book")
+	assert.Equal(t, uint64(1), d.StreamStats()["s1"].SoundSent, "the stream opened again keeps no book of its sound")
+}
