@@ -239,6 +239,7 @@ type Runtime struct {
 	services     *service.Registry
 	localInfo    carrier.LocalInfo
 	relayc       *relayClient
+	reach        reachState
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
 	rules     atomic.Pointer[routepolicy.Rules] // swapped whole by offerRouteRules (SURV-8)
@@ -346,6 +347,7 @@ type Runtime struct {
 	knownOnce         sync.Once
 	known             *chat.KnownDir
 	protectFn         atomic.Pointer[func(account [32]byte) bool]
+	knownUp           atomic.Pointer[chat.KnownDir] // the directory of chatDirectory, once built
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
@@ -549,7 +551,11 @@ func New(cfg Config) (*Runtime, error) {
 		Clock:    r.carrierClock,
 		Observer: r.observer,
 		OnPunch:  r.relayc.onPunch,
+		OnGrant:  r.onPassGrant,
 	})
+	if err := r.openReachStore(); err != nil {
+		return nil, err
+	}
 
 	r.vis = cfg.Cards.Visibility()
 	r.identity = Identity{
@@ -1232,6 +1238,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	}
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))
+	}
+	if r.cfg.Chat || r.accessMgr != nil {
+		features = withFeature(features, uint32(frame.FeatureReach))
 	}
 	return session.LocalIdentity{
 		Device:   r.cfg.Device,

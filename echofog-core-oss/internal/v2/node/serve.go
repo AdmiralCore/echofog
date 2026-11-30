@@ -211,6 +211,7 @@ func (r *Runtime) ensureServing(est *session.Established) {
 			(*f)(1)
 		}
 		defer r.forgetAdmitted(est)
+		r.onPassSession(est)
 		peer := r.peerOf(est)
 		r.noteSession(peer.Card)
 		r.notePeerSession(peer, est.Remote)
@@ -222,6 +223,13 @@ func (r *Runtime) ensureServing(est *session.Established) {
 			defer r.wg.Done()
 			r.pex.Run(r.ctx, est.Session, r.cfg.Profile.LowPower)
 		}()
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.replayGrant(est.Session)
+			r.sendPassGrant(r.ctx, est)
+		}()
+		r.chatSessionUp([32]byte(peer.Device))
 		r.serveSession(est, peer)
 	}()
 }

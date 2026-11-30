@@ -723,8 +723,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			local = append(local, a.Unmap())
 		}
 	}
+	// A node without a listener is reached through its entry node only (drafts/reach-card.md §2):
+	// a property of the configuration, not a mode. Its cards are unlisted and name no address, so
+	// the entry node never serves it by node ID, and it answers as a hidden node.
+	reachOnly := len(cardLs) == 0
 	visibility := cards.Visible
-	if s.mode == app.ModeHidden {
+	if s.mode == app.ModeHidden || reachOnly {
 		visibility = cards.Hidden
 	}
 	builder, err := cards.New(cards.Config{
@@ -797,6 +801,14 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	if invite == nil && s.mode == app.ModeHidden {
 		return nil, errV2NoListen
+	}
+	if reachOnly {
+		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder, NoListener: true,
+			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }})
+		if err != nil {
+			return nil, fmt.Errorf("access manager: %w", err)
+		}
+		ncfg.Access = mgr
 	}
 	if invite != nil {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder,

@@ -131,6 +131,14 @@ func (v2PendingBackend) RemovePassDevice(id, peerID string) error {
 	return ErrV2NotBuilt
 }
 
+func (v2PendingBackend) GetContactLink() (ContactLinkView, error) {
+	return ContactLinkView{}, ErrV2NotBuilt
+}
+
+func (v2PendingBackend) RevokeContactLink() error {
+	return ErrV2NotBuilt
+}
+
 func (v2PendingBackend) RevokePass(id string) (PassView, error) {
 	return PassView{}, ErrV2NotBuilt
 }

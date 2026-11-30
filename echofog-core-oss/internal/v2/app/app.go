@@ -42,6 +42,8 @@ var (
 	ErrNoContact = errors.New("app: no such contact")
 	// ErrNoPass reports an unknown pass.
 	ErrNoPass = errors.New("app: no such pass")
+	// ErrLinkNotRevocable: the contact link of a node with a listener is its public card.
+	ErrLinkNotRevocable = errors.New("app: the contact link cannot be revoked")
 	// ErrTooManyContacts reports a new contact beyond the limit.
 	ErrTooManyContacts = errors.New("app: too many contacts")
 	// ErrRequest reports a request with a bad term or count.

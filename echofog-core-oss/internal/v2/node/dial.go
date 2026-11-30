@@ -102,6 +102,11 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if err != nil {
 		return nil, Peer{}, err
 	}
+	if opt.Local == nil && len(local.AccessSecret) == 0 {
+		// The secret the device gave this node wins over any address: through a relay it is reached
+		// by the rendezvous ID of it only (drafts/reach-card.md §5).
+		local.AccessSecret = r.reachSecret([32]byte(peer))
+	}
 	table := r.table
 	if table == nil {
 		return nil, Peer{}, ErrClosed

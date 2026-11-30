@@ -60,6 +60,7 @@ type netBackend interface {
 	GetAccessStatus() (AccessStatus, error)
 	GetAnonymity() (AnonymityStatus, error)
 	GetBootstrapNodes() (BootstrapStatus, error)
+	GetContactLink() (ContactLinkView, error)
 	GetGuardStatus() (GuardStatus, error)
 	GetNetworkStats() NetworkStats
 	GetPass(id string) (PassView, error)
@@ -77,6 +78,7 @@ type netBackend interface {
 	RemoveBootstrapNode(entry string) error
 	RemoveJoinedPeer(peerID string) error
 	RemovePassDevice(id, peerID string) error
+	RevokeContactLink() error
 	RevokePass(id string) (PassView, error)
 	RotateAccessSecret() (string, error)
 	SetAccessMode(mode string) error

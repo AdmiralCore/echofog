@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
+	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -62,12 +63,43 @@ type AccessStatus struct {
 	Joined    []Joined
 }
 
+// reachRuntime is the part of *node.Runtime of a node without a listener (drafts/reach-card.md);
+// a runtime that does not have it has a listener.
+type reachRuntime interface {
+	ReachOnly() bool
+	ReachLink(ctx context.Context) (string, time.Time, error)
+	RevokeReachLink(ctx context.Context) error
+	ForgetReach(ctx context.Context, node node.NodeID) error
+}
+
+// ContactLink is the standing contact link of this node: its public card, or, without a listener,
+// the standing contact invitation that leads through the entry node.
+func (a *App) ContactLink(ctx context.Context) (*links.Link, error) {
+	if rt, ok := a.cfg.Runtime.(reachRuntime); ok && rt.ReachOnly() {
+		url, expires, err := rt.ReachLink(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &links.Link{URL: url, Expires: expires}, nil
+	}
+	return a.cfg.Links.ContactLink(ctx)
+}
+
+// RevokeContactLink revokes the standing contact link of a node without a listener: whoever has it
+// cannot come in any more, contacts stay. The next ContactLink is a new one.
+func (a *App) RevokeContactLink(ctx context.Context) error {
+	if rt, ok := a.cfg.Runtime.(reachRuntime); ok && rt.ReachOnly() {
+		return rt.RevokeReachLink(ctx)
+	}
+	return ErrLinkNotRevocable
+}
+
 // AccessStatus reports the access screen. A hidden node has no standing link: people come in by
 // invitations (Invite).
 func (a *App) AccessStatus(ctx context.Context) (AccessStatus, error) {
 	st := AccessStatus{Mode: a.cfg.Mode, NextMode: a.NextMode()}
 	if a.cfg.Mode == ModePublic {
-		l, err := a.cfg.Links.ContactLink(ctx)
+		l, err := a.ContactLink(ctx)
 		if err != nil {
 			st.LinkError = UserMessage(err)
 		} else {

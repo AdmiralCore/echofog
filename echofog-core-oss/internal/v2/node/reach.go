@@ -1,0 +1,463 @@
+package node
+
+// A node without a listener is reached through its entry node only, by rendezvous IDs of secrets it
+// gave out (docs/protocol/v2/drafts/reach-card.md). This file keeps the secrets other nodes gave to
+// this one (the reach store), exchanges them with PASS_GRANT and decides which circuits of the entry
+// node this node answers.
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/access"
+	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/session"
+	"github.com/echofog/echofog-core/internal/v2/store"
+)
+
+// ReachNamespace is the store namespace of the reach store. Values are encrypted by the store; the
+// keys are blinded device IDs.
+const ReachNamespace = "v2/reach"
+
+const (
+	reachVersion   = 1
+	reachRecordLen = 1 + frame.PassGrantSecretLen + 8 + 32 + 32
+	// maxGrantTerm is the longest term a grant may name (one year, plus the clock tolerance of the
+	// handshake).
+	maxGrantTerm = access.MaxPersonalTTL + objects.ClockSkew*time.Second
+	// grantGap: at most one grant per session is taken in this time.
+	grantGap = time.Minute
+	// maxEarlyGrants bounds the grants held for sessions that are not in the table yet.
+	maxEarlyGrants = 64
+	// maxShakingPerID bounds the handshakes answered at once on one rendezvous ID, maxCircuitsPerInvite
+	// the live circuits on one invitation ID: the holders of a shared link must not take every slot.
+	maxShakingPerID      = 2
+	maxCircuitsPerInvite = 4
+	// linkRegisterWait is how long ReachLink waits for an entry node to take the registration.
+	linkRegisterWait = 2 * time.Second
+)
+
+// ErrNotReachOnly: the node has a listener of its own.
+var ErrNotReachOnly = errors.New("node: the node has a listener of its own")
+
+// ErrLinkNotRegistered: no entry node holds the registration of the contact link yet.
+var ErrLinkNotRegistered = errors.New("node: no entry node has taken the contact link yet")
+
+// reachStore maps a device to the secret it gave this node.
+type reachStore struct {
+	kv  store.KV
+	ids *store.IDs
+}
+
+type reachEntry struct {
+	secret       []byte
+	notAfter     time.Time
+	node, device [32]byte
+}
+
+func (s *reachStore) key(device [32]byte) ([]byte, error) {
+	id, err := s.ids.Blind(store.DomainDevice, device[:])
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte("d/"), id.Bytes()...), nil
+}
+
+func (s *reachStore) put(e reachEntry) error {
+	k, err := s.key(e.device)
+	if err != nil {
+		return err
+	}
+	v := make([]byte, 0, reachRecordLen)
+	v = append(v, reachVersion)
+	v = append(v, e.secret...)
+	v = binary.BigEndian.AppendUint64(v, uint64(e.notAfter.Unix()))
+	v = append(v, e.node[:]...)
+	v = append(v, e.device[:]...)
+	return s.kv.Put(k, v)
+}
+
+func decodeReach(v []byte) (reachEntry, bool) {
+	var e reachEntry
+	if len(v) != reachRecordLen || v[0] != reachVersion {
+		return e, false
+	}
+	b := v[1:]
+	e.secret, b = append([]byte(nil), b[:frame.PassGrantSecretLen]...), b[frame.PassGrantSecretLen:]
+	e.notAfter, b = time.Unix(int64(binary.BigEndian.Uint64(b)), 0), b[8:]
+	copy(e.node[:], b)
+	copy(e.device[:], b[32:])
+	return e, true
+}
+
+// get returns the live entry of a device.
+func (s *reachStore) get(device [32]byte, now time.Time) (reachEntry, bool) {
+	k, err := s.key(device)
+	if err != nil {
+		return reachEntry{}, false
+	}
+	v, err := s.kv.Get(k)
+	if err != nil {
+		return reachEntry{}, false
+	}
+	e, ok := decodeReach(v)
+	if !ok || e.device != device {
+		return reachEntry{}, false
+	}
+	if !now.Before(e.notAfter) {
+		_ = s.kv.Delete(k)
+		return reachEntry{}, false
+	}
+	return e, true
+}
+
+// forgetNode drops every entry of an account.
+func (s *reachStore) forgetNode(node [32]byte) error {
+	var keys [][]byte
+	var start []byte
+	for {
+		page, err := s.kv.ScanFrom([]byte("d/"), start, store.MaxScanLimit)
+		if err != nil {
+			return err
+		}
+		for _, p := range page {
+			if e, ok := decodeReach(p.Value); ok && e.node == node {
+				keys = append(keys, p.Key)
+			}
+		}
+		if len(page) < store.MaxScanLimit {
+			break
+		}
+		start = page[len(page)-1].Key
+	}
+	var errs []error
+	for _, k := range keys {
+		errs = append(errs, s.kv.Delete(k))
+	}
+	return errors.Join(errs...)
+}
+
+// reachState is what the runtime keeps about grants.
+type reachState struct {
+	mu    sync.Mutex
+	store *reachStore
+	last  map[*mux.Session]time.Time   // the last grant taken on a session
+	early map[*mux.Session]frame.Frame // a grant that came before its session entered the table
+}
+
+func (r *Runtime) openReachStore() error {
+	ids, err := store.NewIDs(r.cfg.Account.StorageKey())
+	if err != nil {
+		return fmt.Errorf("node: reach ids: %w", err)
+	}
+	r.reach.store = &reachStore{kv: r.cfg.Store.Store(ReachNamespace), ids: ids}
+	r.reach.last = map[*mux.Session]time.Time{}
+	r.reach.early = map[*mux.Session]frame.Frame{}
+	return nil
+}
+
+// ReachOnly reports a node without a listener: it is reached through its entry node only.
+func (r *Runtime) ReachOnly() bool { return r.accessMgr != nil && r.accessMgr.NoListener() }
+
+// contactAccepted asks the application whether the account is a contact the user keeps.
+func (r *Runtime) contactAccepted(node [32]byte) bool {
+	f := r.protectFn.Load()
+	return f != nil && *f != nil && (*f)(node)
+}
+
+// admissionOf is the pass a session of a hidden responder was booked with.
+func (r *Runtime) admissionOf(est *session.Established) (admission, bool) {
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	a, ok := r.admitted[est]
+	return a, ok
+}
+
+// passSession names the pass of a session of the main identity: the one that admitted it, while it
+// is still active, or the one it was opened with. "" means the session has no pass.
+func (r *Runtime) passSession(est *session.Established) string {
+	if est == nil || est.Session == nil || est.Peer == nil || est.Local.Device != r.cfg.Device || est.Local.Throwaway {
+		return ""
+	}
+	switch est.Role {
+	case session.RoleResponder:
+		if r.accessMgr == nil || est.Access == nil {
+			return ""
+		}
+		adm, ok := r.admissionOf(est)
+		if !ok {
+			return ""
+		}
+		if _, live := r.accessMgr.LookupPass(adm.pass[:], r.clock.Now()); !live {
+			return ""
+		}
+		return "in/" + adm.pass.String()
+	case session.RoleInitiator:
+		if len(est.Local.AccessSecret) != frame.PassGrantSecretLen {
+			return ""
+		}
+		return "out/" + hex.EncodeToString(handshake.PassID(est.Local.AccessSecret))
+	}
+	return ""
+}
+
+// passKeyOf is passSession by session ID (chat/2, prekeys over a relayed session).
+func (r *Runtime) passKeyOf(sid [16]byte) string { return r.passSession(r.sessionBySID(sid)) }
+
+// onPassSession runs once for a session with a pass, before its services are served: the node keeps
+// the peer's card and device list, which no DHT has for a node without a listener, and hands the
+// peer its pass.
+func (r *Runtime) onPassSession(est *session.Established) {
+	if r.passSession(est) == "" {
+		return
+	}
+	r.bookPeer(est)
+}
+
+// bookPeer puts the verified card of the session's peer and the device list it carries into the
+// card book, so the account of a new contact is known without a DHT.
+func (r *Runtime) bookPeer(est *session.Established) {
+	card, err := objects.VerifyCard(est.Peer.Raw, r.carrierClock.Now())
+	if err != nil || card.DeviceID != est.Peer.DeviceID || card.NodeID != est.Peer.NodeID {
+		return
+	}
+	if _, err := r.cardBook.Add(card); err != nil {
+		r.log.Debug("node: the card of a pass session was not kept", "err", err)
+	}
+	dl, err := objects.VerifyDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
+	if err != nil || dl.NodeID != card.NodeID {
+		return
+	}
+	if err := r.cardBook.AddDeviceList(dl); err != nil {
+		r.log.Debug("node: the device list of a pass session was not kept", "err", err)
+	}
+}
+
+// sendPassGrant hands the peer of a pass session a secret with which it can reach this node, and
+// only this node (drafts/reach-card.md §4): the responder sends the personal pass it booked; the
+// initiator, when it has no listener, makes one for the node it opened the session to.
+func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
+	if r.accessMgr == nil || !est.Session.HasFeature(frame.FeatureReach) || r.passSession(est) == "" {
+		return
+	}
+	var in access.Info
+	switch est.Role {
+	case session.RoleResponder:
+		adm, ok := r.admissionOf(est)
+		if !ok {
+			return
+		}
+		if in, ok = r.accessMgr.Pass(adm.pass); !ok {
+			return
+		}
+	case session.RoleInitiator:
+		if !r.ReachOnly() {
+			return
+		}
+		var err error
+		if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID); err != nil {
+			r.log.Warn("node: no pass for the peer", "err", err)
+			return
+		}
+	}
+	if in.Kind != access.Personal || in.State != access.Active || len(in.Secret) != frame.PassGrantSecretLen {
+		return
+	}
+	// registered at the entry node before the peer learns of it, as far as the loop is concerned
+	r.relayc.kickRegister()
+	payload := frame.PassGrant{Secret: in.Secret, NotAfter: uint64(in.AccessExpires.Unix())}.Append(nil)
+	if err := est.Session.SendControl(frame.TypePassGrant, frame.FlagIgnorable, payload); err != nil {
+		r.log.Debug("node: pass grant was not sent", "err", err)
+	}
+}
+
+// onPassGrant takes PASS_GRANT from the control stream of a session.
+func (r *Runtime) onPassGrant(sess *mux.Session, f frame.Frame) {
+	if est := r.estOf(sess); est != nil {
+		r.acceptGrant(est, f)
+		return
+	}
+	// The session is not in the table yet (a hidden node books the pass first): hold one grant.
+	r.reach.mu.Lock()
+	if _, held := r.reach.early[sess]; !held {
+		if len(r.reach.early) >= maxEarlyGrants {
+			r.reach.mu.Unlock()
+			return
+		}
+		go func() {
+			<-sess.Done()
+			r.reach.mu.Lock()
+			delete(r.reach.early, sess)
+			r.reach.mu.Unlock()
+		}()
+	}
+	r.reach.early[sess] = frame.Frame{Type: f.Type, Flags: f.Flags, Payload: append([]byte(nil), f.Payload...)}
+	r.reach.mu.Unlock()
+	if r.estOf(sess) != nil {
+		r.replayGrant(sess)
+	}
+}
+
+// replayGrant takes the grant held for a session that has entered the table.
+func (r *Runtime) replayGrant(sess *mux.Session) {
+	r.reach.mu.Lock()
+	f, ok := r.reach.early[sess]
+	delete(r.reach.early, sess)
+	r.reach.mu.Unlock()
+	if !ok {
+		return
+	}
+	if est := r.estOf(sess); est != nil {
+		r.acceptGrant(est, f)
+	}
+}
+
+// acceptGrant keeps the secret of a grant under the authenticated device of the session. A grant on
+// a session without a pass is ignored, and so is a second one within a minute.
+func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
+	if r.reach.store == nil || r.passSession(est) == "" {
+		return
+	}
+	g, err := frame.ParsePassGrant(f.Payload)
+	if err != nil {
+		return
+	}
+	now := r.clock.Now()
+	if g.NotAfter <= uint64(now.Unix()) || g.NotAfter > uint64(now.Add(maxGrantTerm).Unix()) {
+		return
+	}
+	r.reach.mu.Lock()
+	if last, ok := r.reach.last[est.Session]; ok && now.Sub(last) < grantGap {
+		r.reach.mu.Unlock()
+		return
+	}
+	if _, ok := r.reach.last[est.Session]; !ok {
+		sess := est.Session
+		go func() {
+			<-sess.Done()
+			r.reach.mu.Lock()
+			delete(r.reach.last, sess)
+			r.reach.mu.Unlock()
+		}()
+	}
+	r.reach.last[est.Session] = now
+	r.reach.mu.Unlock()
+	err = r.reach.store.put(reachEntry{secret: g.Secret, notAfter: time.Unix(int64(g.NotAfter), 0),
+		node: est.Peer.NodeID, device: est.Peer.DeviceID})
+	if err != nil {
+		r.log.Warn("node: the pass of a peer was not kept", "err", err)
+	}
+}
+
+// reachSecret is the secret the device gave this node, or nil.
+func (r *Runtime) reachSecret(device [32]byte) []byte {
+	if r.reach.store == nil {
+		return nil
+	}
+	e, ok := r.reach.store.get(device, r.clock.Now())
+	if !ok {
+		return nil
+	}
+	return e.secret
+}
+
+// ForgetReach ends what a contact and this node can do to reach each other: its entry of the reach
+// store goes and the passes issued to it are revoked (drafts/reach-card.md §4).
+func (r *Runtime) ForgetReach(ctx context.Context, node NodeID) error {
+	var errs []error
+	if r.reach.store != nil {
+		errs = append(errs, r.reach.store.forgetNode(node))
+	}
+	if r.accessMgr != nil {
+		if _, err := r.RevokeContactAccess(ctx, node); err != nil && !errors.Is(err, access.ErrNotFound) {
+			errs = append(errs, err)
+		}
+		r.relayc.kickRegister()
+	}
+	return errors.Join(errs...)
+}
+
+// ReachLink returns the standing contact link of a node without a listener. It is handed out only
+// when an entry node holds its registration, since nobody could open it before.
+func (r *Runtime) ReachLink(ctx context.Context) (string, time.Time, error) {
+	if !r.ReachOnly() {
+		return "", time.Time{}, ErrNotReachOnly
+	}
+	in, err := r.accessMgr.StandingInvite(ctx)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	wait := time.NewTimer(linkRegisterWait)
+	defer wait.Stop()
+	for {
+		changed := r.relayc.registeredChanged()
+		if r.relayc.holds(punch.RendezvousID(in.Secret, punch.Day(r.clock.Now()))) {
+			return in.Link, in.LinkExpires, nil
+		}
+		r.relayc.kickRegister()
+		select {
+		case <-changed:
+		case <-wait.C:
+			return "", time.Time{}, ErrLinkNotRegistered
+		case <-ctx.Done():
+			return "", time.Time{}, ctx.Err()
+		}
+	}
+}
+
+// RevokeReachLink revokes the standing contact link. Contacts keep their passes.
+func (r *Runtime) RevokeReachLink(ctx context.Context) error {
+	if !r.ReachOnly() {
+		return ErrNotReachOnly
+	}
+	err := r.accessMgr.RevokeStanding(ctx)
+	r.relayc.kickRegister()
+	return err
+}
+
+// ownRendezvous finds the pass of this node that a circuit's rendezvous ID belongs to: today's or
+// tomorrow's ID, or yesterday's in the first two hours of a day. The entry node keeps an ID until its
+// day ends and has no way to remove one, so this check is what makes a revocation take effect
+// (drafts/reach-card.md §5).
+func ownRendezvous(passes []access.Info, target []byte, now time.Time) (access.Info, bool) {
+	if len(target) != 32 {
+		return access.Info{}, false
+	}
+	day := punch.Day(now)
+	days := []uint32{day, day + 1}
+	if now.UTC().Hour() < 2 {
+		days = append(days, day-1)
+	}
+	for _, in := range passes {
+		if in.State != access.Active || len(in.Secret) == 0 {
+			continue
+		}
+		for _, d := range days {
+			if punch.RendezvousID(in.Secret, d) == [32]byte(target) {
+				return in, true
+			}
+		}
+	}
+	return access.Info{}, false
+}
+
+// answerable is ownRendezvous over the passes active now.
+func (r *Runtime) answerable(target []byte) (access.Info, bool) {
+	return ownRendezvous(r.accessMgr.Reachable(), target, r.clock.Now())
+}
+
+// answersByPassOnly: a hidden or unlisted node with an access manager answers circuits on the
+// rendezvous IDs of its passes only.
+func (r *Runtime) answersByPassOnly() bool {
+	return r.accessMgr != nil && r.Self().Visibility != cards.Visible
+}
