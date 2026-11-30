@@ -9,6 +9,7 @@
   import Button from '../../components/ui/Button.svelte';
   import IconButton from '../../components/ui/IconButton.svelte';
   import ChannelPerms from './ChannelPerms.svelte';
+  import { nameOk, topicOk } from './channelText.js';
 
   /** The settings of a channel, a voice room, the main channel or a category, in a window over the app:
    *  General (name, topic, category, slow mode, "only admins write"), Permissions (by role) and Danger
@@ -41,7 +42,10 @@
   $: slowOptions = SLOW.map((s) => ({ value: s, label: slowLabel(s) }));
   $: catOptions = [{ value: '', label: $t('chats.noCategory') }, ...cats.map((c) => ({ value: c.id, label: c.name }))];
   $: openOptions = [{ value: '', label: mainName }, ...textChannels.map((c) => ({ value: c.id, label: '#' + c.name }))];
-  $: canSave = ed.main || !!ed.name.trim();
+  // the limits are in bytes and one line, as the core counts them: a field that breaks them says so
+  $: nameBad = !ed.main && !nameOk((ed.name || '').trim());
+  $: topicBad = text && !topicOk((ed.topic || '').trim()); // a topic is shown for a channel only
+  $: canSave = !nameBad && !topicBad;
   const slowSet = (e) => (ed.slowSecs = Number(e.currentTarget.value));
 </script>
 
@@ -58,9 +62,9 @@
 
     <div class="body">
       {#if tab === 'general'}
-        <Input label={isCat ? $t('chats.categoryName') : $t('chats.channelName')} bind:value={ed.name} maxlength="64" placeholder={ed.main ? $t('chats.mainChannel') : ''} />
+        <Input label={isCat ? $t('chats.categoryName') : $t('chats.channelName')} bind:value={ed.name} placeholder={ed.main ? $t('chats.mainChannel') : ''} error={nameBad ? $t('chats.channelLimits') : ''} />
         {#if text}
-          <Input label={$t('chats.channelTopic')} bind:value={ed.topic} maxlength="256" />
+          <Input label={$t('chats.channelTopic')} bind:value={ed.topic} error={topicBad ? $t('chats.channelLimits') : ''} />
           {#if !isCat}
             <Select label={$t('chats.slowMode')} options={slowOptions} value={ed.slowSecs} on:change={slowSet} />
             <Toggle label={$t('cset.onlyAdmins')} hint={$t('chats.readOnlyHint')} bind:checked={ed.readOnly} />

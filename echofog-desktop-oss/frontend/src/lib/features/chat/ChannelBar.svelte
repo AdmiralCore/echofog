@@ -8,6 +8,7 @@
   import Popover from '../../components/ui/Popover.svelte';
   import ChannelRow from './ChannelRow.svelte';
   import ChannelSettings from './ChannelSettings.svelte';
+  import { nameOk } from './channelText.js';
   import IconButton from '../../components/ui/IconButton.svelte';
   import Menu from '../../components/ui/Menu.svelte';
   import { panelHidden, togglePanel } from '../../stores/panels.js';
@@ -106,6 +107,7 @@
   let adding = null; // { kind: 'text' | 'voice' | 'category', sec }
   let name = '';
   let input;
+  $: nameBad = !!name.trim() && !nameOk(name.trim()); // too long, or not one line: the field says so
   async function startAdd(k, sec = null) {
     adding = { kind: k, sec };
     name = '';
@@ -117,6 +119,7 @@
   async function add() {
     const a = adding;
     const n = name.trim();
+    if (a && n && !nameOk(n)) return; // the field stays open and says why
     adding = null;
     name = '';
     if (!a || !n) return;
@@ -150,7 +153,7 @@
   }
   async function saveEdit() {
     const ed = editing;
-    if (!ed.main && !ed.name.trim()) return;
+    if (!ed.main && !nameOk(ed.name.trim())) return;
     editing = null;
     if (ed.sec) {
       const id = await categoryOf(ed.sec);
@@ -290,7 +293,8 @@
     {#if adding && adding.sec?.key === sec.key}
       <form class="adding" on:submit|preventDefault={add}>
         {#if adding.kind === 'voice' || adding.kind === 'closedvoice'}<Icon name="volume" size={14} />{:else}<span class="hash">#</span>{/if}
-        <input bind:this={input} bind:value={name} maxlength="64" placeholder={$t('chats.channelName')} on:keydown={key} on:blur={add} />
+        <input bind:this={input} bind:value={name} placeholder={$t('chats.channelName')} on:keydown={key} on:blur={add} />
+        {#if nameBad}<span class="small faint">{$t('chats.channelLimits')}</span>{/if}
         {#if adding.kind === 'closedvoice'}<span class="small faint">{$t('chats.closedRoomHint')}</span>{/if}
       </form>
     {/if}
@@ -298,7 +302,7 @@
   {/each}
   {#if (q || filter !== 'all') && !anyShown}<p class="small faint empty-rooms">{$t('layout.nothing')}</p>{/if}
   {#if adding?.kind === 'category'}
-    <form class="adding" on:submit|preventDefault={add}><Icon name="folder" size={14} /><input bind:this={input} bind:value={name} maxlength="64" placeholder={$t('chats.categoryName')} on:keydown={key} on:blur={add} /></form>
+    <form class="adding" on:submit|preventDefault={add}><Icon name="folder" size={14} /><input bind:this={input} bind:value={name} placeholder={$t('chats.categoryName')} on:keydown={key} on:blur={add} />{#if nameBad}<span class="small faint">{$t('chats.channelLimits')}</span>{/if}</form>
   {/if}
   </div>
   <SelfCard />
