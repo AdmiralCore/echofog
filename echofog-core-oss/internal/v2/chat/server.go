@@ -48,6 +48,9 @@ type Peer struct {
 	SID    [16]byte
 	Path   mux.PathKind
 	Remote netip.AddrPort
+	// PassKey names the pass that admitted this relayed session, or the one it was opened with;
+	// empty for a session without a pass (drafts/reach-card.md §2.1, W6).
+	PassKey string
 }
 
 // Config configures a Server.
@@ -73,6 +76,9 @@ const (
 	BundleGetTimeout = 5 * time.Second
 	// DeliverRate is the most DELIVER frames per second one session may send (services.md 4.4).
 	DeliverRate = 20
+	// PassBundlePerDay is how many BUNDLE_GETs one pass may ask over relayed sessions in a day; the
+	// per-minute limit of a pass is BundleGetLimit (drafts/reach-card.md §2.1).
+	PassBundlePerDay = 20
 )
 
 // maxTracked bounds the rate tables: a flood of sessions cannot grow them without limit.

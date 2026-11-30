@@ -15,6 +15,7 @@ const (
 	TypeUnsupported  uint64 = 0x0b
 	TypeObservedAddr uint64 = 0x0c
 	TypeCardUpdate   uint64 = 0x0d
+	TypePassGrant    uint64 = 0x0e
 	TypePathBind     uint64 = 0x10
 	TypePathBindOK   uint64 = 0x11
 	TypePathAbandon  uint64 = 0x12
@@ -55,6 +56,7 @@ const (
 	FeatureObservedAddr  uint16 = 0x0004
 	FeatureCardPush      uint16 = 0x0006
 	FeatureBirthdayPunch uint16 = 0x0008
+	FeatureReach         uint16 = 0x0014
 )
 
 // TypeInfo describes a known session-level frame type.
@@ -81,6 +83,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypeUnsupported:  {"UNSUPPORTED", 24, WhereAny, 0},
 	TypeObservedAddr: {"OBSERVED_ADDR", 19, WhereControl, FeatureObservedAddr},
 	TypeCardUpdate:   {"CARD_UPDATE", 4096, WhereControl, FeatureCardPush},
+	TypePassGrant:    {"PASS_GRANT", MaxPassGrant, WhereControl, FeatureReach},
 	TypePathBind:     {"PATH_BIND", 56, WherePreHS, FeaturePathMigration},
 	TypePathBindOK:   {"PATH_BIND_OK", 8, WherePreHS, FeaturePathMigration},
 	TypePathAbandon:  {"PATH_ABANDON", 16, WhereControl, 0},

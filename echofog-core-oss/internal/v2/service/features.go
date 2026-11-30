@@ -23,6 +23,7 @@ const (
 	FeatureSPQR          uint16 = 0x0010                // reserved
 	FeatureSealedHeader  uint16 = 0x0011                // reserved
 	FeatureMLS           uint16 = 0x0012                // reserved
+	FeatureReach         uint16 = frame.FeatureReach    // 0x0014
 
 	FeatureExperimentalMin uint16 = 0xf000
 	FeatureExperimentalMax uint16 = 0xfeff

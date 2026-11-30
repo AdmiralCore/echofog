@@ -127,6 +127,13 @@ type Config struct {
 	PersonalTTL time.Duration
 	// ContactKeyOverlap is how long the previous contacts key stays accepted; zero means 30 days.
 	ContactKeyOverlap time.Duration
+	// NoListener marks a node without a listener of its own: Listeners must be empty, there is no
+	// contacts masking key, and cards carry no address (drafts/reach-card.md §2).
+	NoListener bool
+	// Accepted reports whether the user keeps the account as a contact. With NoListener, a pass of
+	// a redeemer that is not accepted is pending (§4). Nil means everybody is accepted. It is never
+	// called with the manager's lock held.
+	Accepted func(node [32]byte) bool
 }
 
 // Kind is the kind of a pass.
@@ -211,6 +218,10 @@ type Info struct {
 	Card []byte
 	// Link is the invitation link (empty for a personal pass).
 	Link string
+	// Standing marks the standing contact invitation; Pending a personal pass of a redeemer the
+	// user has not accepted (drafts/reach-card.md §3, §4).
+	Standing bool
+	Pending  bool
 }
 
 // MintOptions are the per-invitation settings.
