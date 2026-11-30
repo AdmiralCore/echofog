@@ -134,3 +134,31 @@ func TestNewChannelGoesLastAfterRemovals(t *testing.T) {
 		}
 	}
 }
+
+// A channel name or topic is sent as one line of text: a line break or a control character is a
+// channel error when the core saves it, before anything is written. The limits are in bytes, so
+// the channel error speaks of bytes, not of letters.
+func TestChannelNameAndTopicAreOneLineWithoutControls(t *testing.T) {
+	_, ns, id := team(t, 2)
+	alice := ns[0]
+	ctx := context.Background()
+	for _, bad := range []convlog.ChannelSpec{
+		{Name: "a\nb"},
+		{Name: "a\x01b"},
+		{Name: "a\tb"},
+		{Name: "ok", Topic: "тема\nвторая"},
+	} {
+		if _, err := alice.app.GroupChannelSave(ctx, id, bad); !errors.Is(err, app.ErrChannelRequest) {
+			t.Fatalf("%q / %q: %v, want ErrChannelRequest", bad.Name, bad.Topic, err)
+		}
+	}
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{Name: strings.Repeat("я", 32)}); err != nil {
+		t.Fatalf("32 letters (64 bytes): %v", err)
+	}
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{Name: strings.Repeat("я", 33)}); !errors.Is(err, app.ErrChannelRequest) {
+		t.Fatalf("33 letters (66 bytes): %v, want ErrChannelRequest", err)
+	}
+	if msg := app.UserMessage(app.ErrChannelRequest); !strings.Contains(msg, "байт") || strings.Contains(msg, "символ") {
+		t.Fatalf("the channel error reads %q, want the limits in bytes", msg)
+	}
+}
