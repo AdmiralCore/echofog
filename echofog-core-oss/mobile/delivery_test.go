@@ -427,7 +427,14 @@ func TestStartInTheStateTheAppGives(t *testing.T) {
 	if err := Stop(); err != nil {
 		t.Fatal(err)
 	}
-	if err := Start(`{"data_dir":`+quote(t.TempDir())+`,"background":"asleep"}`, newAppCallbacks(), &xorStore{}); err == nil {
+	// a Start that fails, here after the store is open, closes what it opened: the next one in the
+	// same process gets the same data directory
+	dir, ss := t.TempDir(), &xorStore{}
+	if err := Start(`{"data_dir":`+quote(dir)+`,"background":"asleep"}`, newAppCallbacks(), ss); err == nil {
+		_ = Stop()
 		t.Fatal("Start took an unknown state")
+	}
+	if err := Start(`{"data_dir":`+quote(dir)+`}`, newAppCallbacks(), ss); err != nil {
+		t.Fatalf("Start after a failed one: %v", err)
 	}
 }
