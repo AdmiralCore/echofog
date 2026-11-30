@@ -1166,6 +1166,11 @@ func TestWaitingEntriesExpire(t *testing.T) {
 	if err := alice.app.GroupJoinDecide(ctx, g.ID, bob.nodeHex(), true); !errors.Is(err, app.ErrRequest) {
 		t.Fatalf("deciding on an expired request: %v", err)
 	}
+	// the newcomer's own entry says the wait is over, and goes a week past the deadline
+	if list, _ := carol.app.Groups(); len(list) != 1 || !list[0].PendingExpired {
+		t.Fatalf("a day past the deadline: %+v, want the group, its wait over", list)
+	}
+	w.clk.off.Store(int64(14 * 24 * time.Hour))
 	if list, _ := carol.app.Groups(); len(list) != 0 {
 		t.Fatalf("a pending group that nobody answered is still listed: %+v", list)
 	}
