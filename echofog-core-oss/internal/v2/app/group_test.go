@@ -1844,3 +1844,68 @@ func TestAnExpiredWaitReadsAsExpired(t *testing.T) {
 		t.Errorf("a member waits for nothing: %+v", own)
 	}
 }
+
+// A wait that is over stays in the list, saying so, for a week past its deadline: whatever the term of
+// the link, the person sees that nobody answered before the group goes. Only the person removes it sooner.
+func TestAnExpiredWaitStaysForAWeekPastItsDeadline(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		name     string
+		ttl      time.Duration
+		deadline time.Duration // after joining
+	}{
+		{"a link longer than the wait", 8 * day, 7 * day},
+		{"a link shorter than the wait", time.Hour, time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, ns := newGroupWorld(t, 2)
+			alice, bob := ns[0], ns[1]
+			ctx := context.Background()
+			g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+			inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: c.ttl, Approval: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.drop = joinLettersTo(alice)
+			if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range []time.Duration{c.deadline, c.deadline + 7*day - time.Second} {
+				w.clk.off.Store(int64(at))
+				list, err := bob.app.Groups()
+				if err != nil || len(list) != 1 || !list[0].Pending || !list[0].PendingExpired {
+					t.Fatalf("%v after joining: %+v, %v; want the group, its wait over", at, list, err)
+				}
+				if _, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20); !errors.Is(err, app.ErrAdmissionExpired) {
+					t.Errorf("%v after joining, history: %v, want ErrAdmissionExpired", at, err)
+				}
+			}
+			w.clk.off.Store(int64(c.deadline + 7*day))
+			if list, err := bob.app.Groups(); err != nil || len(list) != 0 {
+				t.Errorf("a week past the deadline: %+v, %v; want nothing", list, err)
+			}
+			if _, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20); !errors.Is(err, app.ErrNoChat) {
+				t.Errorf("history of a group that went: %v", err)
+			}
+		})
+	}
+}
+
+func TestTheUserRemovesAnExpiredWaitSooner(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.clk.off.Store(int64(2 * time.Hour))
+	if err := bob.app.ForgetGroup(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := bob.app.Groups(); err != nil || len(list) != 0 {
+		t.Errorf("after the removal: %+v, %v", list, err)
+	}
+}
