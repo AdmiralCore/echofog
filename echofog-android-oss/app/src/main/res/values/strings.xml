@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EchoFog</string>
+    <string name="channel_core">Connection</string>
+    <string name="core_running">EchoFog is running</string>
+    <string name="core_failed">EchoFog could not start: %1$s</string>
+    <string name="open_link">Open this link in the browser?</string>
+    <string name="open">Open</string>
+</resources>

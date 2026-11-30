@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EchoFog</string>
+    <string name="channel_core">Связь</string>
+    <string name="core_running">EchoFog работает</string>
+    <string name="core_failed">EchoFog не запускается: %1$s</string>
+    <string name="open_link">Открыть эту ссылку в браузере?</string>
+    <string name="open">Открыть</string>
+</resources>
