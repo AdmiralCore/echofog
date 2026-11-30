@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,8 @@ const (
 	joinPrefix    = "fogjoin2:"
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
+	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
+	declinedPrefix = "jd/"
 	// MaxActiveInvites bounds the invitations of one maker in a group that still let people in.
 	MaxActiveInvites = 20
 	// QuickInviteLabel marks the invitation shown as the quick link of a group.
@@ -1128,7 +1131,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
-	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer}
+	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp}
 	if err := b.put(rec); err != nil {
 		return GroupInfo{}, err
 	}
@@ -1140,18 +1143,12 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		// the members weigh it
 		a.joinNow(ctx, b, cv, c)
 	} else {
+		a.noteJoinAsked(id)
 		a.askToJoin(ctx, rec)
 	}
 	rec, _ = b.rec(id)
 	return a.info(cv, c, rec), nil
 }
-
-// joinDelay is the time to the next repeat for a random r in [0, 1].
-func joinDelay(r float64) time.Duration { return joinRetry }
-
-// RetryPendingJoins sends the join message of every group that still waits for an admission again, at
-// most once a minute per group. It returns how many groups were asked.
-func (a *App) RetryPendingJoins(ctx context.Context) int { return 0 }
 
 // joinNow writes our own join event, once per invitation we took, and sends it to the members. A
 // refusal is silent.
@@ -1288,10 +1285,27 @@ type requestRec struct {
 
 func requestKey(group, node string) []byte { return []byte(requestPrefix + group + "/" + node) }
 
+func declinedKey(group, node, nonce string) []byte {
+	return []byte(declinedPrefix + group + "/" + node + "/" + nonce)
+}
+
+// declined says whether the request of node by this invitation was declined within requestTTL.
+func (a *App) declined(group, node, nonce string) bool {
+	raw, err := a.cfg.Store.Get(declinedKey(group, node, nonce))
+	if err != nil {
+		return false
+	}
+	ts, err := strconv.ParseInt(string(raw), 10, 64)
+	return err == nil && !a.expired(ts)
+}
+
 // noteRequest keeps a newcomer's request when we may decide on it.
 func (a *App) noteRequest(c convlog.Conv, pub [32]byte, inv convlog.Invite) {
 	l := a.cfg.Convs.Log()
 	if !l.RightsOf(c, l.Self()).Roles {
+		return
+	}
+	if a.declined(c.Group, nodeHexOfPub(pub), inv.N) {
 		return
 	}
 	prefix := []byte(requestPrefix + c.Group + "/")
@@ -1317,12 +1331,14 @@ func (a *App) expired(ts int64) bool {
 }
 
 func (a *App) dropRequests(group string) {
-	es, err := a.cfg.Store.Scan([]byte(requestPrefix+group+"/"), maxJoinRequests)
-	if err != nil {
-		return
-	}
-	for _, e := range es {
-		_ = a.cfg.Store.Delete(e.Key)
+	for _, prefix := range []string{requestPrefix, declinedPrefix} {
+		es, err := a.cfg.Store.Scan([]byte(prefix+group+"/"), maxJoinRequests)
+		if err != nil {
+			continue
+		}
+		for _, e := range es {
+			_ = a.cfg.Store.Delete(e.Key)
+		}
 	}
 }
 
@@ -1387,6 +1403,10 @@ func (a *App) GroupJoinDecide(ctx context.Context, id, node string, accept bool)
 		return nil
 	}
 	if !accept {
+		ts := []byte(strconv.FormatInt(a.cfg.Clock.Now().Unix(), 10))
+		if err := a.cfg.Store.PutTTL(declinedKey(id, node, r.Via), ts, requestTTL); err != nil {
+			return err
+		}
 		err := a.cfg.Store.Delete(key)
 		a.emitGroup(GroupEvent{Kind: "requests", Group: id})
 		return err

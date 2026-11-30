@@ -69,6 +69,9 @@ type groupRec struct {
 	Joined  int64                        `json:"joined"`
 	Via     string                       `json:"via,omitempty"`
 	Issuer  string                       `json:"issuer,omitempty"` // hex key of who let us in
+	// Until is the end of the term of the link we joined by, unix seconds; 0: a record made before it
+	// was kept.
+	Until int64 `json:"until,omitempty"`
 	// JoinSent: our own join event was written for the invitation we hold; it is written once, so that a
 	// member who was removed does not come back by themselves.
 	JoinSent bool `json:"joinSent,omitempty"`

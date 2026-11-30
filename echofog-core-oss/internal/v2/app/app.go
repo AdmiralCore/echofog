@@ -201,6 +201,7 @@ type App struct {
 	exit      exitState
 	whole     wholeState
 	gc        callBook
+	jr        joinState                       // the repeats of the join messages (groupjoin.go)
 	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
 	sg        atomic.Pointer[signHolder]      // who says what signing key this node announces (signkeys.go)
 	stg       atomic.Pointer[stageGateHolder] // the call layer's side of a stage (stage.go)
@@ -261,6 +262,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.running.Store(true)
 	a.startTroubleWatch()
+	a.startJoinRetry()
 	return nil
 }
 
@@ -273,6 +275,7 @@ func (a *App) Stop(ctx context.Context) error {
 	}
 	a.running.Store(false)
 	a.stopTroubleWatch()
+	a.stopJoinRetry()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }
