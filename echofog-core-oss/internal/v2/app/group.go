@@ -45,8 +45,10 @@ const (
 	inviteMax = 365 * 24 * time.Hour
 	// maxTimeoutMinutes is the longest timeout the log takes (28 days).
 	maxTimeoutMinutes = 28 * 24 * 60
-	// maxJoinRequests bounds the requests kept for one group.
-	maxJoinRequests = 200
+	// maxJoinRequests bounds the requests kept for one group, maxRequestsPerInvite those of one
+	// invitation in it: one link in many hands does not fill the group's list.
+	maxJoinRequests      = 200
+	maxRequestsPerInvite = 20
 	// handOverBytes bounds the history sent to a newcomer at once; the sync brings the rest.
 	handOverBytes = 1 << 20
 	// handOverEvery is the least time between two hand-overs of a group's history to one key.
@@ -1345,7 +1347,18 @@ func (a *App) noteRequest(c convlog.Conv, pub [32]byte, inv convlog.Invite) {
 	}
 	prefix := []byte(requestPrefix + c.Group + "/")
 	key := requestKey(c.Group, nodeHexOfPub(pub))
-	if es, err := a.cfg.Store.Scan(prefix, maxJoinRequests); err != nil || len(es) >= maxJoinRequests {
+	es, err := a.cfg.Store.Scan(prefix, maxJoinRequests)
+	if err != nil || len(es) >= maxJoinRequests {
+		return
+	}
+	ofInvite := 0
+	for _, e := range es {
+		var r requestRec
+		if json.Unmarshal(e.Value, &r) == nil && r.Via == inv.N && !a.expired(r.TS) {
+			ofInvite++
+		}
+	}
+	if ofInvite >= maxRequestsPerInvite {
 		return
 	}
 	if old, err := a.cfg.Store.Get(key); err == nil {
