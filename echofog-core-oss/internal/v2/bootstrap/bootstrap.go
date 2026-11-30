@@ -53,6 +53,35 @@ const (
 // ErrList reports a bad bootstrap list.
 var ErrList = errors.New("bootstrap: bad list")
 
+// entryError is why one line was refused. Its text may quote a part of the line, so a journal
+// names only the reason class.
+type entryError struct {
+	reason string
+	err    error
+}
+
+func (e *entryError) Error() string { return e.err.Error() }
+func (e *entryError) Unwrap() error { return e.err }
+
+func refuse(reason string, err error) error { return &entryError{reason: reason, err: err} }
+
+// unusableReason says why a saved record is not exactly one usable entry, as a class that is safe
+// for the journal. It is empty for a usable record.
+func unusableReason(es []Entry, err error) string {
+	var ee *entryError
+	switch {
+	case errors.As(err, &ee):
+		return ee.reason
+	case err != nil:
+		return "bad-record"
+	case len(es) == 0:
+		return "no-record"
+	case len(es) > 1:
+		return "more-than-one"
+	}
+	return ""
+}
+
 // Kind is the kind of a list entry.
 type Kind uint8
 
@@ -103,7 +132,7 @@ func Parse(text string, now time.Time) ([]Entry, error) {
 			continue
 		}
 		if len(line) > MaxLineBytes {
-			return nil, fmt.Errorf("%w: line %d is too long", ErrList, i+1)
+			return nil, fmt.Errorf("%w: line %d: %w", ErrList, i+1, refuse("too-long", errors.New("the line is too long")))
 		}
 		if _, dup := seen[line]; dup {
 			continue
@@ -111,7 +140,7 @@ func Parse(text string, now time.Time) ([]Entry, error) {
 		seen[line] = struct{}{}
 		e, err := parseLine(line, now)
 		if err != nil {
-			return nil, fmt.Errorf("%w: line %d: %v", ErrList, i+1, err)
+			return nil, fmt.Errorf("%w: line %d: %w", ErrList, i+1, err)
 		}
 		e.Line = line
 		if len(out) == MaxEntries {
@@ -126,10 +155,14 @@ func parseLine(line string, now time.Time) (Entry, error) {
 	if strings.HasPrefix(line, "echofog:") {
 		p, err := links.Open(line, now)
 		if err != nil {
-			return Entry{}, errors.New(links.UserMessage(err))
+			reason := "bad-link"
+			if errors.Is(err, links.ErrExpired) {
+				reason = "expired-link"
+			}
+			return Entry{}, refuse(reason, errors.New(links.UserMessage(err)))
 		}
 		if p.Kind != links.KindContact {
-			return Entry{}, errors.New("an invitation link does not belong in a bootstrap list")
+			return Entry{}, refuse("invitation-link", errors.New("an invitation link does not belong in a bootstrap list"))
 		}
 		return Entry{Kind: KindCard, Card: p.Card}, nil
 	}
@@ -145,30 +178,30 @@ var suiteByName = map[string]uint32{
 func parseAddress(line string) (Entry, error) {
 	u, err := url.Parse(line)
 	if err != nil || u.Scheme == "" {
-		return Entry{}, errors.New("not a bootstrap entry")
+		return Entry{}, refuse("not-an-entry", errors.New("not a bootstrap entry"))
 	}
 	suite, ok := suiteByName[u.Scheme]
 	if !ok {
-		return Entry{}, fmt.Errorf("unknown suite %q", u.Scheme)
+		return Entry{}, refuse("unknown-suite", fmt.Errorf("unknown suite %q", u.Scheme))
 	}
 	host := u.Hostname()
 	port, perr := strconv.ParseUint(u.Port(), 10, 16)
 	if host == "" || perr != nil || port == 0 || len(host) > 253 {
-		return Entry{}, errors.New("bad host or port")
+		return Entry{}, refuse("bad-address", errors.New("bad host or port"))
 	}
 	if u.User != nil || (u.Path != "" && u.Path != "/") || u.Fragment != "" {
-		return Entry{}, errors.New("unexpected parts in the address")
+		return Entry{}, refuse("bad-address", errors.New("unexpected parts in the address"))
 	}
 	q := u.Query()
 	mask, err := hexN(q.Get("mask"), 32)
 	if err != nil {
-		return Entry{}, fmt.Errorf("mask: %v", err)
+		return Entry{}, refuse("bad-mask", fmt.Errorf("mask: %v", err))
 	}
 	a := &pb.Addr{Suite: suite, Host: host, Port: uint32(port), Mask: 1, Flags: objects.AddrFlagBootstrap}
 	if suite != objects.SuiteNoise3 {
 		sni := q.Get("sni")
 		if sni == "" || len(sni) > 253 {
-			return Entry{}, errors.New("sni is required")
+			return Entry{}, refuse("sni-required", errors.New("sni is required"))
 		}
 		a.Params, err = objects.Marshal(&pb.SuiteParams{Sni: sni})
 		if err != nil {
@@ -179,7 +212,7 @@ func parseAddress(line string) (Entry, error) {
 	if d := q.Get("device"); d != "" {
 		id, err := hexN(d, 32)
 		if err != nil {
-			return Entry{}, fmt.Errorf("device: %v", err)
+			return Entry{}, refuse("bad-device", fmt.Errorf("device: %v", err))
 		}
 		e.Kind = KindDevice
 		copy(e.Device[:], id)
