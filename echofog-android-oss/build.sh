@@ -54,14 +54,12 @@ mkdir -p "$out/aar"
 
 echo "== interface: the desktop frontend"
 (cd "$front" && npm run build >"$out/frontend.log" 2>&1) || { tail -20 "$out/frontend.log"; exit 1; }
-rm -rf "$out/assets" && mkdir -p "$out/assets/www"
-cp -r "$front/dist/." "$out/assets/www/"
 
 echo "== resources"
 rm -rf "$out/gen" "$out/classes" "$out/dex" "$out/pkg" && mkdir -p "$out/gen" "$out/classes" "$out/dex" "$out/pkg"
 "$tools/aapt2$EXE" compile --dir "$(w "$app/res")" -o "$(w "$out/res.zip")"
 "$tools/aapt2$EXE" link -I "$(w "$android_jar")" --manifest "$(w "$app/AndroidManifest.xml")" \
-  -A "$(w "$out/assets")" --java "$(w "$out/gen")" --debug-mode \
+  --java "$(w "$out/gen")" --debug-mode \
   --min-sdk-version $API_MIN --target-sdk-version $API_TARGET \
   -o "$(w "$out/base.apk")" "$(w "$out/res.zip")"
 
@@ -79,8 +77,10 @@ java -cp "$(w "$tools/lib/d8.jar")" com.android.tools.r8.D8 --debug --min-api $A
 
 echo "== package"
 cp "$out"/dex/classes*.dex "$out/pkg/"
-mkdir -p "$out/pkg/lib"
+mkdir -p "$out/pkg/lib" "$out/pkg/assets/www"
 cp -r "$out/aar/jni/." "$out/pkg/lib/"
+# jar writes the names of the assets: aapt2 -A on Windows writes them with backslashes
+cp -r "$front/dist/." "$out/pkg/assets/www/"
 cp "$out/base.apk" "$out/unaligned.apk"
 jar -u -M -f "$(w "$out/unaligned.apk")" -C "$(w "$out/pkg")" .
 "$tools/zipalign$EXE" -f -p 4 "$(w "$out/unaligned.apk")" "$(w "$out/aligned.apk")"
