@@ -16,17 +16,21 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/pkg/events"
 )
 
-// v2LinkState is what the status line says about the connection. It has exactly three values:
-// there is no route, the node is looking for one, or it holds N live sessions.
+// v2LinkState is what the status line says about the connection. It has exactly four values:
+// there is no route, there is nothing to dial, the node is looking for a route, or it holds N live
+// sessions.
 type v2LinkState string
 
 const (
 	v2LinkOffline    v2LinkState = "offline"
 	v2LinkConnecting v2LinkState = "connecting"
 	v2LinkConnected  v2LinkState = "connected"
-	v2LinkNoEntry    v2LinkState = "no-entry"
+	// v2LinkNoEntry: no entry node and no known card, so no dial can be made until the user adds
+	// an entry or opens a link.
+	v2LinkNoEntry v2LinkState = "no-entry"
 )
 
 // v2LinkStatus is the connection state and the failure class behind it. It never carries an
@@ -218,9 +222,13 @@ type v2KeeperConfig struct {
 	// syncDial runs the dial on the caller's goroutine; production keeps it false so the network
 	// watcher is never blocked by a dial.
 	syncDial bool
+	// hasRoute says whether there is anything to dial: an entry or a known card. Nil: there is.
 	hasRoute func() bool
+	// onChange is told each change of the state or its class, in the order the journal gets it.
 	onChange func(v2LinkStatus)
 }
+
+func (c v2KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
 
 func (c v2KeeperConfig) tick() time.Duration {
 	if c.interval > 0 {
@@ -443,6 +451,9 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 		k.migrate(ctx)
 	}
 
+	// Asked outside the lock: it reads the entry list and the card stores.
+	route := k.cfg.liveSessions() > 0 || k.cfg.anyRoute()
+
 	k.mu.Lock()
 	k.seen, k.lastFP, k.up = true, fp, up
 	sessions := k.cfg.liveSessions()
@@ -459,6 +470,9 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 	case !up:
 		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
 		k.next = now.Add(k.cfg.offline())
+	case !route:
+		k.state = v2LinkStatus{State: v2LinkNoEntry}
+		k.backoff, k.next = 0, time.Time{} // the first entry or card is dialed at once
 	default:
 		reason := ""
 		if k.state.State == v2LinkConnecting {
@@ -584,6 +598,7 @@ func (k *v2Keeper) dial(ctx context.Context) {
 	}
 
 	now := k.cfg.nowTime()
+	route := joined > 0 || k.cfg.anyRoute()
 	k.mu.Lock()
 	k.running = false
 	switch {
@@ -594,6 +609,9 @@ func (k *v2Keeper) dial(ctx context.Context) {
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.offline())
 		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+	case !route:
+		k.backoff, k.next = 0, time.Time{}
+		k.state = v2LinkStatus{State: v2LinkNoEntry}
 	default:
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.spread(k.backoff))
@@ -619,12 +637,9 @@ func (k *v2Keeper) status() v2LinkStatus {
 	return st
 }
 
-// logState writes one line per change. It names the state, the failure class and the number of
-// sessions — never an address, a card or a list line.
+// logState reports one change: it tells onChange and writes one line. Both name the state, the
+// failure class and the number of sessions — never an address, a card or a list line.
 func (k *v2Keeper) logState() {
-	if k.cfg.log == nil {
-		return
-	}
 	k.mu.Lock()
 	st := k.state
 	key := string(st.State) + "/" + st.Reason
@@ -634,6 +649,13 @@ func (k *v2Keeper) logState() {
 	}
 	k.logged = key
 	k.mu.Unlock()
+
+	if k.cfg.onChange != nil {
+		k.cfg.onChange(st)
+	}
+	if k.cfg.log == nil {
+		return
+	}
 
 	attrs := []any{"state", string(st.State)}
 	if st.Reason != "" {
@@ -649,7 +671,7 @@ func (k *v2Keeper) logState() {
 
 // startKeeper attaches the keeper to the running stack. It is called once, after the app layer
 // started and the entry list was offered.
-func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
+func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange func(v2LinkStatus)) {
 	if s == nil || s.rt == nil {
 		return
 	}
@@ -661,6 +683,8 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 		background:  s.rt.Background,
 		dialCards:   s.dialCards,
 		dialEntries: s.dialEntries,
+		hasRoute:    s.hasRoute,
+		onChange:    onChange,
 		networkChanged: func(c context.Context) error {
 			return s.rt.NetworkChanged(c, v2node.DialOpt{})
 		},
@@ -668,17 +692,41 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 	s.keep.start(ctx)
 }
 
-func (s *v2Stack) hasRoute() bool { return true }
+// hasRoute says whether there is anything to dial: an entry in force or a known card.
+func (s *v2Stack) hasRoute() bool {
+	if s.boot != nil && len(s.boot.Entries()) > 0 {
+		return true
+	}
+	return len(s.knownCards()) > 0
+}
 
-// LinkStateEvent is one change of the connection state, as the window gets it.
+// linkTopic is the event bus topic of the connection state.
+const linkTopic = "v2:link"
+
+// LinkStateEvent is one change of the connection state, as the window gets it. State is "offline",
+// "no-entry", "connecting" or "connected"; Reason is a failure class, never an address.
 type LinkStateEvent struct {
 	State    string `json:"state"`
 	Reason   string `json:"reason"`
 	Sessions int    `json:"sessions"`
 }
 
-// OnLinkState calls cb on every change of the connection state. It returns the cancel.
-func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() { return func() {} }
+func (n *NodeApi) emitLinkState(st v2LinkStatus) {
+	n.emit(linkTopic, LinkStateEvent{State: string(st.State), Reason: st.Reason, Sessions: st.Sessions})
+}
+
+// OnLinkState calls cb on every change of the connection state. It returns the cancel. Events may
+// arrive out of order: take one as the signal to read GetNetworkStats.
+func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() {
+	if n.node == nil || n.node.EventBus == nil {
+		return func() {}
+	}
+	return n.node.EventBus.On(linkTopic, func(ev events.Event) {
+		if e, ok := ev.Payload.(LinkStateEvent); ok {
+			cb(e)
+		}
+	})
+}
 
 // knownCards are the peers the node already knows: the card book and the DHT routing table first,
 // then the pex candidates.
