@@ -182,8 +182,7 @@ test('protocol 2: a message request has Accept and Remove, and no Block', () => 
 // accepting lets the other person do more than write: the bar says so before the choice
 test('protocol 2: the request note says what accepting allows', () => {
   const ru = CHATS_TEXT.slice(CHATS_TEXT.lastIndexOf("'chats.requestNoteV2'"));
-  const line = ru.split(/?
-/)[0];
+  const [line] = ru.split(String.fromCharCode(10));
   assert.match(line, /звонить/);
   assert.match(line, /файлы/);
 });
