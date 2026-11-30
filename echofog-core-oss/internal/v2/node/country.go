@@ -77,6 +77,14 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 	return "", CountryUnknown
 }
 
+// SuggestedCountry is the GeoIP country of the public address that the peers' OBSERVED_ADDR
+// reports lead with when the observer has not confirmed it yet (fewer than two networks agree).
+// It is a suggestion for the user to confirm with SetCountry, never a source of OwnCountry: one
+// peer must not be able to move the client to a looser row (draft join-policy.md §2.3).
+func (r *Runtime) SuggestedCountry() (string, bool) {
+	return "", false // JOIN-POLICY-SPEC-1: signature stub, the behaviour is the implementation task
+}
+
 // ownCountry is the country the policy decides by; "" selects the unknown row.
 func (r *Runtime) ownCountry() string {
 	cc, _ := r.OwnCountry()

@@ -1,6 +1,7 @@
 package carrier
 
 import (
+	"fmt"
 	"net/netip"
 	"net/url"
 	"sort"
@@ -52,6 +53,27 @@ type LocalInfo struct {
 	// Preferred overrides the built-in suite preference order. Suites named here are tried in
 	// this order; the rest keep the default order.
 	Preferred []uint32
+	// OwnCountry is the initiator's own country as the runtime decided it (wire.md §1 rule 3: the
+	// user's setting, or GeoIP of the confirmed public address). When set it replaces the GeoIP of
+	// Addrs in the same-country test; the responder's country still comes from CountryOf only
+	// (draft join-policy.md §2, JOIN-POLICY-SPEC-1).
+	OwnCountry string
+	// CountryUnknown is the user's choice "do not specify a country": every responder is across a
+	// border, whatever Addrs or OwnCountry say (draft join-policy.md §2).
+	CountryUnknown bool
+}
+
+// ErrBorderNoCamouflage is the named local refusal of D21 rule 4 when the card offers a direct
+// suite only inside one country (noise3) and the responder is across a border or its country is
+// unknown: no packet is sent. It wraps ErrNeedRelay, so a relay is still the fallback
+// (draft join-policy.md §1).
+var ErrBorderNoCamouflage = fmt.Errorf("%w: the card has no camouflaged suite for a link across a border", ErrNeedRelay)
+
+// Refusal explains an empty direct plan: nil when Plan yields a carrier attempt,
+// ErrBorderNoCamouflage when an address was left out only by the border rule, ErrNeedRelay
+// otherwise (draft join-policy.md §1).
+func Refusal(card *objects.Card, self LocalInfo) error {
+	return nil // JOIN-POLICY-SPEC-1: signature stub, the behaviour is the implementation task
 }
 
 // defaultPreference is the order used when LocalInfo.Preferred does not name a suite. Inside one

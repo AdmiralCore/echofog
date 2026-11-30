@@ -165,6 +165,13 @@ func jittered(d time.Duration) time.Duration {
 }
 
 // repairCard is the card the session was dialed with; nil when unknown.
+// repairOptFor is what a repair of the session dials with: the runtime's repair options, plus the
+// Explicit mark of the dial that opened the session, so a peer the user named keeps the T6.4
+// exemption on its redials while D21 still applies (draft join-policy.md §1.3).
+func (r *Runtime) repairOptFor(sid [16]byte) DialOpt {
+	return r.repairOpt // JOIN-POLICY-SPEC-1: signature stub, the behaviour is the implementation task
+}
+
 func (r *Runtime) repairCard(sid [16]byte) *objects.Card {
 	r.pathsMu.Lock()
 	defer r.pathsMu.Unlock()
