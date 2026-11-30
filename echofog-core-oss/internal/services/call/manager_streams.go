@@ -51,6 +51,7 @@ func (m *CallManager) startStream(streamID string, mediaType string, q tree.Stre
 	m.logger.Info("Stream started", "call_id", calllog.Call(room.CallID), "stream", streamID, "media", mediaType,
 		"quality", q.ID, "kbps", q.BitrateKbps, "width", q.Width, "height", q.Height, "fps", q.FPS, "upload_kbps", room.MyProfile.UploadKbps)
 	ann := m.announceFor(room, streamID, mediaType, q)
+	room.Dispatcher.OpenStream(streamID)
 	room.localStreams[streamID] = ann
 	room.localByRole[captureRole(mediaType)] = streamID
 	m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
@@ -274,6 +275,7 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 			"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)
 	}
 	_ = room.StreamEngine.SetStreamQuality(ann.StreamID, q) // the stream was found or created just above
+	room.Dispatcher.OpenStream(ann.StreamID)
 	room.announces[ann.StreamID] = ann
 	m.floodLocked(room, signaling.ActionStreamAnnounce, ann)
 	if sm, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
@@ -334,6 +336,7 @@ func (m *CallManager) applyStreamManifestLocked(room *ActiveRoomState, sm *tree.
 	if !room.StreamEngine.ApplyManifest(sm) {
 		return
 	}
+	room.Dispatcher.OpenStream(sm.StreamID)
 	parent, attached := sm.ParentMap[m.selfID]
 	switch {
 	case attached && (!wasAttached || parent != prevParent):

@@ -1178,12 +1178,15 @@ func (d *MediaDispatcher) BroadcastLocalAudio(opusBytes []byte) error {
 // BroadcastLocalVideo sends a screen/webcam unit to the first hop of the stream tree.
 func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte) error {
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return nil // a frame that was on its way when the stream stopped
+	}
 	ctr := d.videoSeq[streamID]
 	if ctr == nil {
 		ctr = &atomic.Uint32{}
 		d.videoSeq[streamID] = ctr
 	}
-	delete(d.forgotten, streamID) // a stream broadcast again is live again
 	d.mu.Unlock()
 
 	seq := ctr.Add(1)
@@ -1321,12 +1324,15 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 // back, the sound would be too late to play.
 func (d *MediaDispatcher) BroadcastLocalStreamAudio(streamID string, opusBytes []byte) error {
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return nil // sound that was on its way when the stream stopped
+	}
 	ctr := d.streamAudioSeq[streamID]
 	if ctr == nil {
 		ctr = &atomic.Uint32{}
 		d.streamAudioSeq[streamID] = ctr
 	}
-	delete(d.forgotten, streamID) // a stream broadcast again is live again
 	d.mu.Unlock()
 
 	frags, err := d.seal(FrameStreamAudio, streamID, ctr.Add(1), opusBytes, 0)
@@ -1498,8 +1504,13 @@ func (d *MediaDispatcher) housekeeping() {
 	}
 }
 
-// OpenStream says a stream ID is in use (again): the room registered it.
-func (d *MediaDispatcher) OpenStream(streamID string) {}
+// OpenStream says a stream ID is in use (again): the room registered it. It ends what ForgetStream
+// set up for that ID; nothing a late unit or frame does can end it.
+func (d *MediaDispatcher) OpenStream(streamID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.forgotten, streamID)
+}
 
 // ForgetStream drops what this node kept of a stream that is over: its counters, sequence numbers
 // and per-stream rate and layer state. A desktop starts a new stream for every share, so books kept
