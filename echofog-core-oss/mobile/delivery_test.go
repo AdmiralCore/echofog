@@ -21,8 +21,20 @@ func TestNewMessageEventIsAFixedSignal(t *testing.T) {
 	}
 }
 
+// A change of a chat with one unread message in it; messages without a time are of now.
 func change(fresh []string, msgs ...convlog.Message) app.ConvChange {
-	return app.ConvChange{Ref: app.ChatRef{Kind: "dm", ID: "x"}, Messages: msgs, Fresh: fresh, Rev: 1}
+	for i := range msgs {
+		if msgs[i].TS == 0 {
+			msgs[i].TS = time.Now().UnixMilli()
+		}
+	}
+	return app.ConvChange{Ref: app.ChatRef{Kind: "dm", ID: "x"}, Conversation: app.ConvEntry{Unread: 1},
+		Messages: msgs, Fresh: fresh, Rev: 1}
+}
+
+// rules are the news rules with a given alert and nobody blocked.
+func rules(alert func(convlog.Message) string) newsRules {
+	return newsRules{now: time.Now, alert: alert, blocked: func(string) bool { return false }}
 }
 
 func TestWhatAnnouncesANewMessage(t *testing.T) {
@@ -57,7 +69,7 @@ func TestWhatAnnouncesANewMessage(t *testing.T) {
 		"one of two is for me": {change([]string{"1", "2"},
 			msg("1", "hi", func(m *convlog.Message) { m.Mine = true }), msg("2", "hi", nil)), true},
 	} {
-		if got := announces(tc.c, loud); got != tc.want {
+		if got := announces(tc.c, rules(loud)); got != tc.want {
 			t.Errorf("%s: announces = %v, want %v", what, got, tc.want)
 		}
 	}
@@ -106,8 +118,8 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 	// Neither carries the message.
 	run("a chat change emits the signal", func(t *testing.T) {
 		quiet := func(convlog.Message) string { return app.AlertQuiet }
-		cur.onChat(change([]string{"1"}, convlog.Message{ID: "1", Text: "my secret", Kind: "text", Mine: true}), quiet)
-		cur.onChat(change([]string{"2"}, convlog.Message{ID: "2", Text: "their secret", Kind: "text"}), quiet)
+		cur.onChat(change([]string{"1"}, convlog.Message{ID: "1", Text: "my secret", Kind: "text", Mine: true}), rules(quiet))
+		cur.onChat(change([]string{"2"}, convlog.Message{ID: "2", Text: "their secret", Kind: "text"}), rules(quiet))
 		waitEvent(t, cb, "message.new")
 		cb.mu.Lock()
 		defer cb.mu.Unlock()
@@ -266,4 +278,63 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 			t.Fatalf("the mailbox was woken %d times", woken)
 		}
 	})
+}
+
+// The log calls a message new when it sees it for the first time in this run, so history that comes by
+// sync, or an old message after a reaction is taken back, looks new too. What the user is told is news.
+func TestOnlyNewsIsAnnounced(t *testing.T) {
+	quiet := func(convlog.Message) string { return app.AlertQuiet }
+	loud := func(convlog.Message) string { return app.AlertLoud }
+	one := func(edit func(*app.ConvChange)) app.ConvChange {
+		c := change([]string{"1"}, convlog.Message{ID: "1", Text: "hi", Kind: "text", Author: "them"})
+		if edit != nil {
+			edit(&c)
+		}
+		return c
+	}
+	at := func(age time.Duration) func(*app.ConvChange) {
+		return func(c *app.ConvChange) { c.Messages[0].TS = time.Now().Add(-age).UnixMilli() }
+	}
+	read := func(c *app.ConvChange) { c.Conversation.Unread = 0 }
+	thread := func(c *app.ConvChange) { c.Conversation.Unread = 0; c.Messages[0].Thread = "root" }
+	for what, tc := range map[string]struct {
+		c     app.ConvChange
+		alert func(convlog.Message) string
+		want  bool
+	}{
+		"mail that waited six days":        {one(at(6 * 24 * time.Hour)), quiet, true},
+		"history of last month":            {one(at(30 * 24 * time.Hour)), quiet, false},
+		"old history that names me":        {one(at(30 * 24 * time.Hour)), loud, false},
+		"everything is read":               {one(read), quiet, false},
+		"read, and loud outside a thread":  {one(read), loud, false},
+		"a reply in a followed thread":     {one(thread), loud, true},
+		"a reply in a thread not followed": {one(thread), quiet, false},
+		"a message request of a stranger":  {one(func(c *app.ConvChange) { c.Conversation.Request = true }), loud, false},
+		"the chat of a blocked contact":    {one(func(c *app.ConvChange) { c.Conversation.Blocked = true }), loud, false},
+		"a message without a time":         {one(func(c *app.ConvChange) { c.Messages[0].TS = 0 }), quiet, false},
+	} {
+		if got := announces(tc.c, rules(tc.alert)); got != tc.want {
+			t.Errorf("%s: announces = %v, want %v", what, got, tc.want)
+		}
+	}
+	r := rules(quiet)
+	r.blocked = func(author string) bool { return author == "them" }
+	if announces(one(nil), r) {
+		t.Error("a blocked member of a group is announced")
+	}
+}
+
+func TestBlockedAuthorsAreFoundByTheirNode(t *testing.T) {
+	nodeOf := func(peer string) (string, bool) {
+		n, ok := map[string]string{"peer-a": "node-a", "peer-b": "node-b"}[peer]
+		return n, ok
+	}
+	blocked := blockedAuthors(func() ([]app.Contact, error) {
+		return []app.Contact{{Node: "node-a", Blocked: true}, {Node: "node-b"}}, nil
+	}, nodeOf)
+	for peer, want := range map[string]bool{"peer-a": true, "peer-b": false, "unknown": false, "": false} {
+		if got := blocked(peer); got != want {
+			t.Errorf("blocked(%q) = %v", peer, got)
+		}
+	}
 }

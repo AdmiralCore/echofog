@@ -29,7 +29,8 @@ var (
 
 // announces says whether a change brings a message to tell the user about: one that is new to the
 // reader, of somebody else, and that the chat's settings do not silence (alert: App.ChatAlert).
-func announces(c app.ConvChange, alert func(convlog.Message) string) bool {
+func announces(c app.ConvChange, r newsRules) bool {
+	alert := r.alert
 	fresh := make(map[string]bool, len(c.Fresh))
 	for _, id := range c.Fresh {
 		fresh[id] = true
@@ -46,9 +47,9 @@ func announces(c app.ConvChange, alert func(convlog.Message) string) bool {
 }
 
 // onChat passes a change of a chat to the app, followed by the signal of a new message.
-func (i *instance) onChat(c app.ConvChange, alert func(convlog.Message) string) {
+func (i *instance) onChat(c app.ConvChange, r newsRules) {
 	i.ev.emit(chatEvent(c))
-	if announces(c, alert) {
+	if announces(c, r) {
 		i.ev.emit(newMessageEvent)
 	}
 }
@@ -104,4 +105,16 @@ func FetchOnce(timeoutSeconds int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	return fetchMailbox(ctx, inst.rt)
+}
+
+// newsRules is what says whether a message is news.
+type newsRules struct {
+	now     func() time.Time
+	alert   func(convlog.Message) string
+	blocked func(author string) bool
+}
+
+// blockedAuthors is a stub: the tests come first.
+func blockedAuthors(func() ([]app.Contact, error), func(string) (string, bool)) func(string) bool {
+	return func(string) bool { return false }
 }
