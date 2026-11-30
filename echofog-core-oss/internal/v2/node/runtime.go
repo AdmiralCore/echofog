@@ -1242,6 +1242,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	if r.cfg.Chat || r.accessMgr != nil {
 		features = withFeature(features, uint32(frame.FeatureReach))
 	}
+	// Both directions list it: negotiated on a session with a relay, it tells the dialer that the
+	// relay honours CONNECT.expect. Every relay/2 server of this build does.
+	features = withFeature(features, uint32(frame.FeatureBoundRendezvous))
 	return session.LocalIdentity{
 		Device:   r.cfg.Device,
 		Card:     peer.Envelope,
