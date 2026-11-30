@@ -560,10 +560,10 @@ async function reloadOpen() {
   if (th) openThread(th.root);
 }
 
-// the newest page of the open chat
+// the newest page of the open chat; a chat that waits to be let in has no history yet (the core answers "no such chat")
 async function reload() {
   const conv = openConv();
-  if (!conv) return;
+  if (!conv || conv.pending) return;
   try {
     const page = await App.ChatHistory(openRef(conv), '', PAGE);
     if (get(activeId) !== conv.id) return;
@@ -579,7 +579,7 @@ let loadingOlder = false;
 /** Loads the page before the oldest loaded message; false when there is none. */
 export async function loadOlder() {
   const conv = openConv();
-  if (!conv || !olderCursor || loadingOlder) return false;
+  if (!conv || conv.pending || !olderCursor || loadingOlder) return false;
   loadingOlder = true;
   try {
     const page = await App.ChatHistory(openRef(conv), olderCursor, PAGE);
@@ -599,7 +599,7 @@ export async function loadOlder() {
 
 export async function loadPins() {
   const conv = openConv();
-  if (!conv) return;
+  if (!conv || conv.pending) return;
   try {
     const list = ((await App.ChatPins(conv.ref)) || []).map(norm);
     if (get(activeId) === conv.id) pins.set(list);
