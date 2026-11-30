@@ -90,7 +90,9 @@
 
   let query = '';
   $: q = query.trim().toLowerCase();
+  // a space its owner deleted is an archive: it leaves the list, but not while it is the one open
   $: sorted = [...$chats]
+    .filter((c) => !c.closed || c.id === $activeId)
     .filter((c) => !q || (c.name || '').toLowerCase().includes(q) || (c.last || '').toLowerCase().includes(q))
     .sort((a, b) => (b.ts || 0) - (a.ts || 0));
   // the rail of spaces shows the spaces, so the list holds the people only; a search looks through

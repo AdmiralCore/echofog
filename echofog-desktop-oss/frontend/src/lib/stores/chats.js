@@ -191,6 +191,7 @@ function rowOf(d) {
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
     upgraded: !!d.upgraded,
     pending: d.pending || '', requests: d.requests || 0,
+    closed: !!d.closed,
   };
 }
 
