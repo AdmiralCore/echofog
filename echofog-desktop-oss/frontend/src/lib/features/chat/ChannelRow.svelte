@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
-  import { activeChannel, openChannel } from '../../stores/chats.js';
+  import { activeChannel, openChannel, voiceRoster } from '../../stores/chats.js';
   import { me } from '../../stores/session.js';
   import { callState } from '../../services/call.service.js';
   import { isCallActive, peerInfo, stageExpanded } from '../../stores/call.store.js';
@@ -27,7 +27,7 @@
   // and lags behind a join); in the others the list's members, as before
   $: members = inRoom === ch.id
     ? [...new Set([selfId, ...($callState.members?.length ? $callState.members : ch.call?.members || [])])]
-    : ch.call?.members || [];
+    : $voiceRoster[ch.id] || ch.call?.members || [];
   $: people = members.length;
   // the last message of a text channel (T11.3e): who wrote it and the start of it, so a column says what is new
   $: lastLine = ch.last && !ch.voice

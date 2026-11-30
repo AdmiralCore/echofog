@@ -63,6 +63,9 @@ export const channels = writable([]);
 export const activeChannel = writable('');
 /** The open group's main channel settings (ChatMainChannel): { name, topic, readOnly, slowSecs, open, canSend }. */
 export const mainChannel = writable({});
+/** Who is in each voice room of the open group now (ChatVoiceRoster): { [channelId]: [peerId] }. A room
+ *  whose read failed has no entry: its row keeps the list's own members. */
+export const voiceRoster = writable({});
 /** Messages of the open conversation, oldest first (see norm). Comments in threads are not here. */
 export const messages = writable([]);
 /** Whether the open conversation has older messages than those loaded. */
@@ -352,6 +355,7 @@ function listen() {
 
   refreshGroupCalls();
   setInterval(refreshGroupCalls, 20_000);
+  setInterval(loadVoiceRoster, 20_000); // who came into or left a voice room of the open group
 }
 
 function nameOfPeer(peerId) {
@@ -370,6 +374,7 @@ function closeOpen() {
   pins.set([]);
   thread.set(null);
   quotes.set({});
+  voiceRoster.set({});
 }
 
 export async function openChat(id) {
@@ -411,6 +416,20 @@ export async function loadChannels() {
     const main = (await App.ChatMainChannel(conv.ref)) || {};
     if (get(activeId) === conv.id) mainChannel.set(main);
   } catch (_) { /* an older core: no settings of the main channel */ }
+  await loadVoiceRoster();
+}
+
+/** Reads who is in each voice room of the open group (the core's call book, never the log). */
+export async function loadVoiceRoster() {
+  const conv = openConv();
+  if (!conv || conv.kind !== 'group') return;
+  const next = {};
+  await Promise.all(get(channels).filter((c) => c.voice && !c.category).map(async (ch) => {
+    try {
+      next[ch.id] = ((await App.ChatVoiceRoster(conv.ref, ch.id)) || []).map((m) => m.peerId);
+    } catch (_) { /* an older core, or the room is gone: the list's own members stand */ }
+  }));
+  if (get(activeId) === conv.id) voiceRoster.set(next);
 }
 
 /** Changes the open group's main channel: { name, topic, readOnly, slowSecs, open }. */

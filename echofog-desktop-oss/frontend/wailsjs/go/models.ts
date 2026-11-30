@@ -1378,6 +1378,24 @@ export namespace node {
 		    return a;
 		}
 	}
+	export class VoiceMemberDTO {
+	    peerId: string;
+	    muted: boolean;
+	    camera?: boolean;
+	    stream?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new VoiceMemberDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.peerId = source["peerId"];
+	        this.muted = source["muted"];
+	        this.camera = source["camera"];
+	        this.stream = source["stream"];
+	    }
+	}
 	export class ChannelSpec {
 	    id: string;
 	    name: string;

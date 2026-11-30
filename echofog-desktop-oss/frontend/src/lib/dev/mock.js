@@ -1744,6 +1744,7 @@ Object.assign(impl, {
     logChanged(keyOf(ref), m);
     return null;
   },
+  ChatVoiceRoster: (ref, channel) => ((spaceChans[ref.id] || []).find((x) => x.id === channel)?.call?.members || []).map((peerId) => ({ peerId, muted: false })),
   ChatChannels: (ref) => {
     const g = groups.find((x) => x.id === ref.id);
     const manager = ['owner', 'admin'].includes(g?.myRole);
