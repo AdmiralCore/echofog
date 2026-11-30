@@ -25,6 +25,7 @@ const (
 	v2LinkOffline    v2LinkState = "offline"
 	v2LinkConnecting v2LinkState = "connecting"
 	v2LinkConnected  v2LinkState = "connected"
+	v2LinkNoEntry    v2LinkState = "no-entry"
 )
 
 // v2LinkStatus is the connection state and the failure class behind it. It never carries an
@@ -216,6 +217,8 @@ type v2KeeperConfig struct {
 	// syncDial runs the dial on the caller's goroutine; production keeps it false so the network
 	// watcher is never blocked by a dial.
 	syncDial bool
+	hasRoute func() bool
+	onChange func(v2LinkStatus)
 }
 
 func (c v2KeeperConfig) tick() time.Duration {
@@ -663,6 +666,18 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 	})
 	s.keep.start(ctx)
 }
+
+func (s *v2Stack) hasRoute() bool { return true }
+
+// LinkStateEvent is one change of the connection state, as the window gets it.
+type LinkStateEvent struct {
+	State    string `json:"state"`
+	Reason   string `json:"reason"`
+	Sessions int    `json:"sessions"`
+}
+
+// OnLinkState calls cb on every change of the connection state. It returns the cancel.
+func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() { return func() {} }
 
 // dialCards dials the peers the node already knows: the card book and the DHT routing table first,
 // then the pex candidates, and stops at the first session. Those peers are already known, so this

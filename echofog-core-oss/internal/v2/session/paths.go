@@ -216,6 +216,13 @@ func (p *PathPolicy) Penalize(pair Pair) {
 	st.until = p.clock.Now().Add(d)
 }
 
+// PenalizeAfterDrop is the penalty of a pair that served a node the user named.
+func (p *PathPolicy) PenalizeAfterDrop(pair Pair) time.Time {
+	p.Penalize(pair)
+	until, _ := p.Backoff(pair)
+	return until
+}
+
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
 	p.mu.Lock()

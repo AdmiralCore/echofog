@@ -18,6 +18,11 @@ const (
 	FailBadEntry   = "bad-entry"  // the entry line or the card it names is not usable
 	FailTimeout    = "timeout"    // the dial ran out of time
 	FailOther      = "other"      // nothing more precise; still never the address
+	FailBackoff    = "backoff"    // the carrier pair is inside a penalty window (H15)
+	FailPathLimit  = "path-limit" // the carrier pair already holds its limit of carriers (H11)
+	FailNeedRelay  = "need-relay" // no direct suite is left: only a relay could reach the peer
+	FailNoCarrier  = "no-carrier" // no direct carrier could be opened
+	FailRejected   = "rejected"   // the handshake was refused with a REJECT
 )
 
 // DialFailureClass maps a dial error to one of the classes the journal names. The checks are
