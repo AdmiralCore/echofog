@@ -265,8 +265,13 @@ func (r *Runtime) bookPeer(est *session.Established) {
 	if err != nil || card.DeviceID != est.Peer.DeviceID || card.NodeID != est.Peer.NodeID {
 		return
 	}
-	if _, err := r.cardBook.Add(card); err != nil {
-		r.log.Debug("node: the card of a pass session was not kept", "err", err)
+	// An invitation card with addresses is not kept: its address and masking key die with the
+	// invitation, and it must not stand for the peer card. One without addresses is the way to a
+	// node without a listener.
+	if card.Scope != objects.ScopeInvite || len(card.Body.GetAddrs()) == 0 {
+		if _, err := r.cardBook.Add(card); err != nil {
+			r.log.Debug("node: the card of a pass session was not kept", "err", err)
+		}
 	}
 	dl, err := objects.VerifyDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
 	if err != nil || dl.NodeID != card.NodeID {
@@ -413,14 +418,16 @@ func (r *Runtime) reachSecret(device [32]byte) []byte {
 	return e.secret
 }
 
-// cutSessions ends every session with the account, in both directions. From the moment it returns
-// they count as sessions without a pass.
+// cutSessions ends every session with the account that a pass admitted or opened, in both
+// directions; a session without a pass gives no way back and stays. From the moment it returns they
+// count as sessions without a pass.
 func (r *Runtime) cutSessions(node [32]byte) {
 	if r.table == nil {
 		return
 	}
 	for _, est := range r.table.Sessions() {
-		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node {
+		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node ||
+			(est.Access == nil && len(est.Local.AccessSecret) == 0) {
 			continue
 		}
 		r.reach.mark(r.reach.cut, est.Session)
@@ -433,8 +440,8 @@ func (r *Runtime) cutSessions(node [32]byte) {
 	}
 }
 
-// ForgetReach ends what a contact and this node can do to reach each other: the sessions with it
-// end, its entry of the reach store goes and the passes issued to it are revoked
+// ForgetReach ends what a contact and this node can do to reach each other: the pass sessions with
+// it end, its entry of the reach store goes and the passes issued to it are revoked
 // (drafts/reach-card.md §4).
 func (r *Runtime) ForgetReach(ctx context.Context, node NodeID) error {
 	r.reach.grants.Lock()
