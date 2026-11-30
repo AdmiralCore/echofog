@@ -1,7 +1,7 @@
 <script>
   import { profile } from '../../stores/session.js';
   import { displayName } from '../../contact.js';
-  import { view } from '../../stores/nav.js';
+  import { view, focus } from '../../stores/nav.js';
   import { netStatus, netState, netText } from '../../stores/net.js';
   import { anon } from '../../stores/anon.js';
   import { callState } from '../../services/call.service.js';
@@ -15,6 +15,8 @@
   $: myName = ($displayName || '').trim() || $profile || $t('layout.you');
   $: online = netState($netStatus) === 'connected' && $netStatus.peerCount > 0;
   $: s = $callState;
+  // no entry node yet: the way to add one is the Settings part where the entry nodes are kept
+  function openEntryNodes() { focus.set('bootstrap'); view.set('settings'); }
 </script>
 
 <div class="selfbar">
@@ -31,6 +33,7 @@
       {#if $anon && $anon.running && !$anon.broken}<span class="sc-anon" title={$t('anon.now.' + $anon.seenBy)}><Icon name="eyeOff" size={12} /> {$t('anon.badge.' + $anon.seenBy)}</span>{/if}
     {/if}
     <span>{netText($netStatus, $t)}</span>
+    {#if netState($netStatus) === 'no-entry'}<button class="sc-link" on:click={openEntryNodes}>{$t('shell.noEntryOpen')}</button>{/if}
   </div>
   {#if $isCallActive}
     <button class="ib" class:off={s.isMicMuted} title={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-label={s.isMicMuted ? $t('call.unmute') : $t('call.mute')} aria-pressed={s.isMicMuted} on:click={toggleMute}><Icon name={s.isMicMuted ? 'micOff' : 'mic'} size={17} /></button>
@@ -48,6 +51,8 @@
   .sc-who { text-align: left; flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .sc-who b { font-size: var(--fs-sm); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sc-who span { font-size: var(--fs-xs); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc-link { padding: 0; margin: 0; border: none; background: none; color: var(--accent-fg); font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+  .sc-link:hover { text-decoration: underline; }
   .ib { width: 30px; height: 30px; padding: 0; border: none; border-radius: var(--r-md); display: grid; place-items: center; flex: none; background: transparent; color: var(--muted); }
   .ib:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
   .ib.off { color: var(--danger-fg); }

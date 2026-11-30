@@ -8,9 +8,16 @@ export const netStatus = writable({ status: 'OFFLINE', peerCount: 0, state: 'off
 /** The failure classes the core names in `reason`; anything else is treated as no reason. */
 const REASONS = ['network', 'policy', 'proxy', 'no-answer', 'timeout', 'bad-entry', 'background', 'other'];
 
-/** offline / connecting / connected; a core that only sends the old ONLINE status still works. */
+/** Classes that are a whole sentence (what happened and what to do): shown as they are, not
+ *  inside "Connecting… {why}". */
+const SENTENCES = ['backoff', 'path-limit', 'rejected', 'need-relay', 'no-carrier'];
+
+/** offline / connecting / connected / no-entry (no entry node and no known card: nothing can be
+ *  dialled until the user adds one); a core that only sends the old ONLINE status still works. */
 export function netState(net) {
-  if (net && (net.state === 'offline' || net.state === 'connecting' || net.state === 'connected')) return net.state;
+  if (net && (net.state === 'offline' || net.state === 'connecting' || net.state === 'connected' || net.state === 'no-entry')) {
+    return net.state;
+  }
   return net && net.status === 'ONLINE' ? 'connected' : 'offline';
 }
 
@@ -19,7 +26,9 @@ export function netState(net) {
 export function netText(net, t) {
   const state = netState(net);
   const n = Number(net?.peerCount) || 0;
+  if (state === 'no-entry') return t('shell.noEntry');
   if (state === 'connected') return n > 0 ? t('shell.peers', { n }) : t('shell.connecting');
+  if (SENTENCES.includes(net?.reason)) return t('net.reason.' + net.reason);
   if (state === 'connecting' && REASONS.includes(net?.reason)) {
     return t('shell.connectingWhy', { why: t('net.reason.' + net.reason) });
   }
