@@ -411,3 +411,23 @@ func TestBlockedAuthorsAreFoundByTheirNode(t *testing.T) {
 		}
 	}
 }
+
+// A scheduled job starts the core with nothing on screen. Started in the foreground it would open
+// sessions and long-poll before it is told otherwise.
+func TestStartInTheStateTheAppGives(t *testing.T) {
+	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, `,"background":"suspended"`)
+	defer Stop()
+	if got := cur.rt.Background(); got != node.BackgroundSuspended {
+		t.Fatalf("started in %q", got)
+	}
+	fakeFetch(t, func(context.Context, *node.Runtime) error { return nil })
+	if err := FetchOnce(1); err != nil || cur.rt.Background() != node.BackgroundSuspended {
+		t.Fatalf("after a fetch: %q, %v", cur.rt.Background(), err)
+	}
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(`{"data_dir":`+quote(t.TempDir())+`,"background":"asleep"}`, newAppCallbacks(), &xorStore{}); err == nil {
+		t.Fatal("Start took an unknown state")
+	}
+}
