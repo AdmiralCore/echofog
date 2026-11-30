@@ -245,10 +245,20 @@ func TestStreamSync_AnOlderRoomSyncDoesNotBringBackAnEndedStream(t *testing.T) {
 
 // A coordinator that does not know a stream (it took the call over without it) is told again by the
 // broadcaster, and the viewer goes on watching: also when its tree of the stream is further along
-// than the one the coordinator starts anew.
+// than the one the coordinator starts anew. The new registration's tree is counted from above the old
+// one, so it is taken at once and never has the old one's epoch with another tree under it. A
+// coordinator whose clock is behind that of the one that registered the stream before counts from
+// below it: its tree is taken once the heartbeats have said so long enough.
 func TestStreamSync_AStreamTheCoordinatorLacksComesBackAndKeepsItsViewer(t *testing.T) {
-	_, nodes, _ := clockedRoom(t, 3)
+	t.Run("counted from above the old tree", func(t *testing.T) { streamComesBack(t, 0) })
+	t.Run("a coordinator with an earlier clock", func(t *testing.T) { streamComesBack(t, time.Hour) })
+}
+
+// streamComesBack has the coordinator lose a stream it registered while its clock was ahead by this.
+func streamComesBack(t *testing.T, wasAhead time.Duration) {
+	_, nodes, clocks := clockedRoom(t, 3)
 	coord, broadcaster, viewer := nodes[0], nodes[1], nodes[2]
+	clocks[0].advance(wasAhead)
 	var seq uint32
 	startAndWatch(t, broadcaster, viewer, "screen_1", &seq)
 	for range 3 { // the tree moves on: its epoch grows well past a new registration's
@@ -268,6 +278,7 @@ func TestStreamSync_AStreamTheCoordinatorLacksComesBackAndKeepsItsViewer(t *test
 	before, ok := viewer.cm.StreamTree("screen_1")
 	require.True(t, ok)
 
+	clocks[0].advance(-wasAhead)
 	coord.cm.mu.Lock()
 	coord.cm.activeRoom.StreamEngine.UnregisterStream("screen_1")
 	delete(coord.cm.activeRoom.announces, "screen_1")
@@ -284,8 +295,15 @@ func TestStreamSync_AStreamTheCoordinatorLacksComesBackAndKeepsItsViewer(t *test
 			return false
 		}
 		_, attached := ours.ParentMap[viewer.id]
-		return attached && theirs.Epoch < before.Epoch
+		return attached
 	}, testutil.Slow(12*time.Second), 20*time.Millisecond, "the viewer does not have the coordinator's new tree of the stream")
+	after, ok := viewer.cm.StreamTree("screen_1")
+	require.True(t, ok)
+	if wasAhead == 0 {
+		assert.Greater(t, after.Epoch, before.Epoch, "the new tree is not counted from above the old one")
+	} else {
+		assert.Less(t, after.Epoch, before.Epoch, "the earlier clock did not count from below: the test proves nothing")
+	}
 	assert.False(t, lostWatch.Load(), "the viewer lost its watch on the way")
 	assert.True(t, held(viewer, "screen_1"))
 	keepsPlaying(t, broadcaster, viewer, "screen_1", &seq)
@@ -336,14 +354,20 @@ func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 	clock.advance(2 * time.Second)
 	beat(t, coord, broadcaster, "screen_1")
 	sent(1, "did not ask again for a stream the heartbeat lacks")
-	for range 3 {
-		clock.advance(500 * time.Millisecond)
+	for range 3 { // under -race the waits above are real time too: keep well short of two seconds
+		clock.advance(300 * time.Millisecond)
 		beat(t, coord, broadcaster, "screen_1")
 	}
 	sent(1, "asked again within two seconds")
-	clock.advance(600 * time.Millisecond)
+	clock.advance(1100 * time.Millisecond)
 	beat(t, coord, broadcaster, "screen_1")
 	sent(2, "did not ask again after two seconds")
+
+	// the two seconds are between askings of one coordinator: another one is told at once
+	broadcaster.cm.mu.Lock()
+	broadcaster.cm.judgeStreamsLocked(broadcaster.cm.activeRoom, newTestSigner().id(), signaling.CoordinatorHeartbeatPayload{}, broadcaster.cm.now())
+	broadcaster.cm.unlockAndFlush()
+	sent(3, "a new coordinator that lacks our stream was not told at once")
 
 	assert.False(t, closed.Load(), "the broadcaster ended its own stream because the coordinator lacks it")
 }
@@ -368,4 +392,58 @@ func TestStreamSync_AnotherCoordinatorStartsTheCountAgain(t *testing.T) {
 	clock.advance(1500 * time.Millisecond)
 	judge(coord.id)
 	assert.True(t, held(viewer, "screen_1"), "heartbeats of two coordinators were counted together")
+}
+
+// What ended here comes back when the coordinator goes on listing it. A member that closed a stream
+// the coordinator never ended (it led a half of its own for a moment, or lost both floods of a new
+// registration of the ID) would otherwise never learn it again. Heartbeats take the way a close takes,
+// so it needs as many of them as closing does, and one without the stream starts the count again.
+func TestStreamSync_AnEndedStreamTheCoordinatorKeepsListingComesBack(t *testing.T) {
+	coord, viewer, clock := watched(t)
+	for range 3 {
+		beat(t, coord, viewer, "screen_1")
+		clock.advance(1100 * time.Millisecond)
+	}
+	require.True(t, gone(viewer, "screen_1"))
+	coord.cm.mu.RLock()
+	rs := signaling.RoomSyncPayload{Voice: coord.cm.activeRoom.VoiceManifest, Streams: coord.cm.activeRoom.StreamEngine.Snapshot()}
+	coord.cm.mu.RUnlock()
+	known := func() bool {
+		fromCoordinator(t, coord, viewer, signaling.ActionRoomSync, rs)
+		_, _, k := streamAt(viewer, "screen_1")
+		return k
+	}
+
+	beat(t, coord, viewer)
+	clock.advance(2500 * time.Millisecond)
+	beat(t, coord, viewer)
+	require.False(t, known(), "two heartbeats that list an ended stream let a room sync bring it back")
+	beat(t, coord, viewer, "screen_1")
+	beat(t, coord, viewer)
+	clock.advance(1500 * time.Millisecond)
+	beat(t, coord, viewer)
+	require.False(t, known(), "a heartbeat without the stream did not start the count again")
+
+	clock.advance(time.Second)
+	beat(t, coord, viewer)
+	assert.True(t, known(), "a stream the coordinator keeps listing never comes back")
+}
+
+// A count does not go on across a change of the lead, also when the same coordinator leads again.
+func TestStreamSync_ACountDoesNotOutliveAChangeOfTheLead(t *testing.T) {
+	coord, viewer, clock := watched(t)
+	beat(t, coord, viewer, "screen_1")
+	clock.advance(1500 * time.Millisecond)
+	beat(t, coord, viewer, "screen_1")
+
+	viewer.cm.mu.Lock()
+	room := viewer.cm.activeRoom
+	epoch := room.Epoch
+	viewer.cm.setCoordinatorLocked(room, viewer.id, epoch, viewer.cm.now())
+	viewer.cm.setCoordinatorLocked(room, coord.id, epoch, viewer.cm.now())
+	viewer.cm.unlockAndFlush()
+
+	clock.advance(1500 * time.Millisecond)
+	beat(t, coord, viewer, "screen_1")
+	assert.True(t, held(viewer, "screen_1"), "heartbeats from before the change of the lead were counted")
 }
