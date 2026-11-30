@@ -161,13 +161,14 @@ func (b *GroupBook) put(r groupRec) error {
 }
 
 // claimJoin marks the join of a group as written and returns its record; false when it was written
-// already or the group is not kept.
+// already, when we were let in by this invitation once (by whatever event: a removed member does not
+// come back by itself) or when the group is not kept.
 func (b *GroupBook) claimJoin(id string) (groupRec, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load()
 	r, ok := b.recs[id]
-	if !ok || r.JoinSent || r.Via == "" {
+	if !ok || r.JoinSent || r.Added || r.Via == "" {
 		return groupRec{}, false
 	}
 	r.JoinSent = true
