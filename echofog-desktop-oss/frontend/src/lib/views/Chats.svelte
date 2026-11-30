@@ -3,7 +3,8 @@
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
   import { me, profile } from '../stores/session.js';
-  import { openLinkDialog } from '../links.js';
+  import { openLinkDialog, readContactBox } from '../links.js';
+  import { isV2 } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
   import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
@@ -13,7 +14,7 @@
   import { errText, copy, App } from '../api.js';
   import { when } from '../format.js';
   import { t, lang } from '../i18n/index.js';
-  import { makeContactLink, parseContactInput, displayName, currentDisplayName } from '../contact.js';
+  import { makeContactLink, displayName, currentDisplayName } from '../contact.js';
   import Conversation from './Conversation.svelte';
   import Saved from './Saved.svelte';
   import { saved, loadSaved, SAVED_ID } from '../stores/saved.js';
@@ -157,7 +158,8 @@
   $: trackMissed($messages, chatOpen, showCall, $activeId + '/' + $activeChannel);
   // a voice room's call is named after the room, a chat's after the person or the group
   const stageTitle = (c) => ($peerInfo.room ? String($peerInfo.alias || '').split(' \u00b7 ').pop() : c.name);
-  $: parsed = parseContactInput(contactInput);
+  $: box = readContactBox(contactInput, $isV2);
+  $: parsed = box.error ? null : box;
   $: myLink = $me.pubKey ? makeContactLink(currentDisplayName($profile), $me.pubKey) : '';
 
   // the list is a skeleton until the first load answers
@@ -209,7 +211,7 @@
   }
 
   function submitContact() {
-    if (!parsed) { error = $t('chats.err.notContact'); return; }
+    if (!parsed) { error = $t(box.error); return; }
     const finalName = name.trim() || parsed.name;
     if (!finalName) { error = $t('chats.err.noName'); return; }
     run(() => addContact(parsed.key, finalName));
@@ -226,10 +228,17 @@
     });
   }
 
+  // what a scanned or pictured code is refused with, '' when the box takes it
+  function codeProblem(text) {
+    const r = readContactBox(text, $isV2);
+    if (!r.error) return '';
+    return $t($isV2 ? r.error : 'chats.err.notEchoFog');
+  }
+
   function scanned(e) {
     scanning = false;
     contactInput = e.detail;
-    if (!parseContactInput(contactInput)) error = $t('chats.err.notEchoFog');
+    error = codeProblem(contactInput);
   }
 
   // a code from a picture (a screenshot or a photo): no camera needed
@@ -240,7 +249,7 @@
     error = '';
     try {
       contactInput = await decodeQrFile(f);
-      if (!parseContactInput(contactInput)) error = $t('chats.err.notEchoFog');
+      error = codeProblem(contactInput);
     } catch (_) {
       error = $t('lan.qr.notFound');
     }
@@ -295,7 +304,7 @@
               <QRScan on:scan={scanned} on:close={() => (scanning = false)} />
             {:else}
               <form class="stack tight" on:submit|preventDefault={submitContact}>
-                <textarea rows="3" placeholder={$t('chats.pasteContact')} bind:value={contactInput} spellcheck="false" />
+                <textarea rows="3" placeholder={$t($isV2 ? 'chats.pasteContactLink' : 'chats.pasteContact')} bind:value={contactInput} spellcheck="false" />
                 <input placeholder={parsed?.name ? $t('chats.nameWithHint', { name: parsed.name }) : $t('chats.name')} bind:value={name} />
                 <div class="row">
                   <button class="primary grow" type="submit" disabled={busy || !contactInput.trim()}>{$t('chats.addContact')}</button>

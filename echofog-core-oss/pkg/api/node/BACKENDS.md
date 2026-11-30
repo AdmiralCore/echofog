@@ -309,8 +309,10 @@ DHT/relay/выхода; нет — если работает только с л�
 политики маршрута, `connected` = сессии через relay), `ListPasses`, `CreatePass` (приглашение скрытого
 узла; ссылка отдаётся один раз), `ExtendPass`, `RevokePass`, `RemoveJoinedPeer`, `RotateAccessSecret`,
 `ConnectionReport`; контакты: `GetContacts`, `SetContactProfile` (аватар пока не хранится),
-`DeleteContact`, `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`. Не сделаны: `NewContact` (контакт
-добавляется по ссылке), `ConnectToPeer`, `AddRelay`, bootstrap-методы, запросы на переписку, `BanContact`.
+`DeleteContact`, `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `NewContact` (только по ссылке EchoFog в
+`PubKey`: `AddByLink`, непустой `Alias` — имя контакта; `PeerID` не читается, node ID берётся из ссылки; один ключ
+без ссылки — отказ «нужна ссылка»). Не сделаны: `ConnectToPeer`, `AddRelay`, bootstrap-методы, запросы на переписку,
+`BanContact`.
 
 ## T9.4: домен «звонки и стримы» при `protocol: 2`
 

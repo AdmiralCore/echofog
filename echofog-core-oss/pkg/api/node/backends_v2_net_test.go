@@ -166,7 +166,6 @@ func TestV2ContactsAndBlocklist(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, bl, 1)
 	require.Equal(t, "b", bl[0].PeerID)
-	require.ErrorIs(t, api.NewContact(dto.ContactDTO{PeerID: "c"}), ErrV2NotBuilt, "contacts come by links")
 }
 
 func TestV2NetworkStatusHasNoAddresses(t *testing.T) {

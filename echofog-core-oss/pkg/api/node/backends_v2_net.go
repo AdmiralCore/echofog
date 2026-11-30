@@ -2,11 +2,13 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/contacts"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/pkg/dto"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
@@ -284,6 +286,49 @@ func (b *v2ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 		out = append(out, dto.ContactDTO{PeerID: c.Node, PubKey: c.Node, Alias: c.Alias})
 	}
 	return out, nil
+}
+
+// v2NeedContactLink answers a key without a link: a key does not say where the node is, a card is
+// asked only of a saved contact, and a node does not answer that question to a stranger.
+const v2NeedContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
+
+// NewContact adds a contact by its EchoFog link, taken from contact.PubKey. The node ID comes from
+// the link (contact.PeerID is not read), and a non-empty alias names the contact.
+func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
+	text := strings.TrimSpace(contact.PubKey)
+	if _, ok := app.ExtractLink(text); !ok {
+		if isContactKey(text) {
+			return &v2UserError{msg: v2NeedContactLink}
+		}
+		return v2Err(links.ErrNotLink)
+	}
+	alias := strings.TrimSpace(contact.Alias)
+	if alias != "" {
+		// a refused name must not leave a saved contact behind
+		if err := app.CheckAlias(alias); err != nil {
+			return v2Err(err)
+		}
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	c, err := b.app.AddByLink(ctx, text)
+	if err != nil {
+		return v2Err(err)
+	}
+	if alias == "" {
+		return nil
+	}
+	return v2Err(b.app.SetAlias(c.Node, alias))
+}
+
+// isContactKey says whether the text is a bare 64-character key or the contact form of protocol 1,
+// which carries nothing but a name and such a key.
+func isContactKey(text string) bool {
+	if strings.HasPrefix(text, "fogcontact1:") {
+		return true
+	}
+	key, err := hex.DecodeString(text)
+	return err == nil && len(key) == 32
 }
 
 func (b *v2ContactBackend) SetContactProfile(peerID, alias, avatarBase64 string) error {
