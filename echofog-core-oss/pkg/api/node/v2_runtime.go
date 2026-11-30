@@ -513,6 +513,15 @@ func (l lazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// Status says where a message of ours is: the app does not queue a copy of one that still waits.
+func (l lazyChat) Status(id [16]byte) (chat.State, bool) {
+	rt := l.r.get()
+	if rt == nil || rt.Chat() == nil {
+		return 0, false
+	}
+	return rt.Chat().Status(id)
+}
+
 // lazyFiles adds shares to the files/2 server of the runtime once it runs.
 type lazyFiles struct{ r *rtRef }
 

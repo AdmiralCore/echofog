@@ -17,6 +17,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -1083,21 +1084,40 @@ type joinMsg struct {
 	Pub   string `json:"p"`
 }
 
-func (a *App) sendJoin(ctx context.Context, issuer [32]byte, m joinMsg) error {
+func (a *App) sendJoin(ctx context.Context, to [32]byte, m joinMsg) ([16]byte, error) {
 	if a.cfg.Chat == nil {
-		return errors.New("app: no chat service")
+		return [16]byte{}, errors.New("app: no chat service")
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return [16]byte{}, err
 	}
-	_, err = a.cfg.Chat.Send(ctx, convsync.NodeOf(issuer), &chatpb.PersonalMessageProto{Metadata: joinPrefix + string(raw)})
-	return err
+	return a.cfg.Chat.Send(ctx, convsync.NodeOf(to), &chatpb.PersonalMessageProto{Metadata: joinPrefix + string(raw)})
+}
+
+// chatOutbox says where a message of ours is (*chat.Service).
+type chatOutbox interface {
+	Status(id [16]byte) (chat.State, bool)
+}
+
+// stillQueued says whether the join message sent last to a key waits in the outbox. chat/2 repeats the
+// delivery of a queued message by itself, for a week: another copy would only fill its bounded queue.
+func (a *App) stillQueued(r groupRec, to string) bool {
+	out, ok := a.cfg.Chat.(chatOutbox)
+	if !ok {
+		return false
+	}
+	raw, err := hex.DecodeString(r.Asks[to])
+	if err != nil || len(raw) != 16 {
+		return false
+	}
+	st, known := out.Status([16]byte(raw))
+	return known && (st == chat.StateWaiting || st == chat.StateMailbox)
 }
 
 // askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and
-// the creator of the group, one message when they are the same. It reports whether a message was taken
-// for sending.
+// the creator of the group, one message when they are the same. A key whose last copy is still queued
+// gets no other. It reports whether a message was taken for sending.
 func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	self := a.cfg.Groups.cfg.Pub
 	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
@@ -1110,7 +1130,12 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	}
 	sent := false
 	for _, k := range to {
-		if a.sendJoin(ctx, k, m) == nil {
+		key := hex.EncodeToString(k[:])
+		if a.stillQueued(r, key) {
+			continue
+		}
+		if id, err := a.sendJoin(ctx, k, m); err == nil {
+			a.cfg.Groups.noteAsk(r.Genesis.GroupID, r.Via, key, hex.EncodeToString(id[:]))
 			sent = true
 		}
 	}
@@ -1136,6 +1161,9 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		return a.info(cv, c, old), nil
 	}
 	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp}
+	if old, ok := b.rec(id); ok && old.Via == p.Nonce {
+		rec.Asks = old.Asks // the same link again: its message may still wait to go
+	}
 	if err := b.put(rec); err != nil {
 		return GroupInfo{}, err
 	}
