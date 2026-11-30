@@ -188,6 +188,7 @@ func (m *CallManager) becomeCoordinatorLocked(room *ActiveRoomState, now time.Ti
 	room.candidate = types.PeerID{}
 	room.Epoch++
 	room.coordSince = now
+	newLeadLocked(room)
 	if old != m.selfID {
 		room.formerCoordinator = old
 	}
@@ -263,6 +264,7 @@ func (m *CallManager) setCoordinatorLocked(room *ActiveRoomState, leader types.P
 	if !changed {
 		return
 	}
+	newLeadLocked(room)
 	m.logger.Info("Call coordinator changed", "call_id", calllog.Call(room.CallID), "coordinator", calllog.Peer(leader), "epoch", epoch)
 	m.ensureConnectedLocked(leader)
 	room.lastMemberHB = time.Time{} // introduce ourselves to the new coordinator on the next tick

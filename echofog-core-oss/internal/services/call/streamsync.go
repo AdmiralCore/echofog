@@ -63,6 +63,11 @@ func (m *CallManager) confirmStreamLocked(room *ActiveRoomState, streamID string
 	delete(room.doubts.absent, streamID)
 }
 
+// newLeadLocked forgets what was counted and asked under the lead that just ended.
+func newLeadLocked(room *ActiveRoomState) {
+	room.doubts = streamDoubts{}
+}
+
 // heldStreamsLocked is every stream this node holds a tree or an announcement of.
 func heldStreamsLocked(room *ActiveRoomState) []string {
 	ids := room.StreamEngine.ActiveStreams()
