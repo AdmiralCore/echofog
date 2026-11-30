@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -208,5 +209,45 @@ func TestPanicWhileDecodingAnArgumentBecomesAnError(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("the error repeats the argument: %v", err)
+	}
+}
+
+type chain struct {
+	Next *chain `json:"next"`
+}
+
+type withSkipped struct {
+	Name string `json:"name"`
+	Hook func() `json:"-"`
+	hook func()
+}
+
+// A function or channel anywhere inside an argument cannot be given by the page either: "null" or
+// "{}" would hand the method a nil one.
+func TestNewLooksInsideArgumentTypes(t *testing.T) {
+	for what, fn := range map[string]any{
+		"pointer to func":       func(*func()) {},
+		"slice of channels":     func([]chan int) {},
+		"array of funcs":        func([2]func()) {},
+		"map of channels":       func(map[string]chan int) {},
+		"func field":            func(struct{ F func() }) {},
+		"nested channel field":  func([]struct{ In struct{ C chan int } }) {},
+		"slice of interfaces":   func([]error) {},
+		"field of an interface": func(struct{ E error }) {},
+	} {
+		if _, err := New(map[string]any{"X": fn}); err == nil {
+			t.Errorf("New accepted %s", what)
+		}
+	}
+	for what, fn := range map[string]any{
+		"recursive type": func(chain) {},
+		"time":           func(time.Time) {},
+		"any":            func(any, map[string]any, []any) {},
+		"skipped fields": func(withSkipped) {},
+		"raw message":    func(json.RawMessage) {},
+	} {
+		if _, err := New(map[string]any{"X": fn}); err != nil {
+			t.Errorf("New refused %s: %v", what, err)
+		}
 	}
 }
