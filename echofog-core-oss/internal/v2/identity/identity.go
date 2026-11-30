@@ -1,10 +1,12 @@
 // Package identity implements the key hierarchy of protocol v2 (README.md §5.1–5.2,
 // objects.md §1, §6).
 //
-// The account key is Ed25519 and is derived from the BIP-39 mnemonic exactly as v1's identity key:
-// SLIP-0010, path m/44'/999'/account'/0'. Its algorithm-tagged form (0x01 ‖ pub) hashed with
-// SHA-256 is the node ID, which contacts, links and chats use and which survives restoring the
-// phrase on another installation.
+// The account key is Ed25519 and is derived from the BIP-39 mnemonic along the hardened path
+// m/44'/999'/account'/0'. The root of the path differs by the kind of profile (README.md §5.1): a
+// client profile starts at the BIP-39 seed itself (FromClientMnemonic), a server profile at the
+// SLIP-0010 master of that seed (FromMnemonic). The algorithm-tagged form of the account key
+// (0x01 ‖ pub) hashed with SHA-256 is the node ID, which contacts, links and chats use and which
+// survives restoring the phrase on another installation of the same kind.
 //
 // Everything else is random and never derived from the account key or the node ID (K1): the device
 // key (Ed25519), the Noise static key hs and the masking keys (X25519). The device key is what the
@@ -79,7 +81,9 @@ func NewMnemonic(words int) (string, error) {
 	return bip39.NewMnemonic(entropy)
 }
 
-// FromMnemonic restores the main account from a recovery phrase and an optional BIP-39 passphrase.
+// FromMnemonic restores the main account of a server profile from a recovery phrase and an optional
+// BIP-39 passphrase; for a client profile see FromClientMnemonic. Existing servers derive their
+// identity with it at every start, so what it returns must not change.
 // The phrase is lowercased and its whitespace is normalised before use, so a phrase typed with
 // capitals or line breaks gives the same identity.
 func FromMnemonic(phrase, passphrase string) (*Account, error) {

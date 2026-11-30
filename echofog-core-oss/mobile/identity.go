@@ -53,7 +53,8 @@ func loadAccount(cfg config, ss SecretStore) (*identity.Account, error) {
 		}
 		phrase = p
 	}
-	acc, err := identity.FromMnemonic(phrase, "")
+	// a phone is a client profile: the same phrase gives the same account as on a computer
+	acc, err := identity.FromClientMnemonic(phrase, "")
 	if err != nil {
 		return nil, fmt.Errorf("mobile: identity: %w", err)
 	}

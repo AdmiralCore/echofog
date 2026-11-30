@@ -14,7 +14,7 @@ akey = alg(u8) ‖ key bytes             (length fixed by alg, registries.md §8
 - Text form: `<alg name>:<base64url-nopad(key bytes)>`, e.g. `ed25519:…`. Text forms are for humans and
   logs; the wire always uses `akey`.
 - **Two identity keys (Decision D35).** Every person has an **account key** (Ed25519, derived from the
-  mnemonic at `m/44'/999'/account'/0'`, as v1's identity) and every installation has a **device key**
+  mnemonic at `m/44'/999'/account'/0'`; the root of the path is in [README.md](README.md) §5.1) and every installation has a **device key**
   (Ed25519, random, generated on the device and never derived from the mnemonic). The account key signs
   the list of its devices (§6); the device key signs everything else the device publishes (cards,
   prekeys).
