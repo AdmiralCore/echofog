@@ -197,7 +197,7 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 		return err
 	}
 	doc := &snapshotDoc{V: snapVersion, Title: r.Genesis.Title, Invite: inv.Link, At: a.cfg.Clock.Now().Unix(),
-		Events: cv.Log().Export(c, snapEventBytes)}
+		Events: cv.Log().ExportFile(c, snapEventBytes)}
 	var groupKey []byte
 	if password == "" {
 		groupKey = r.Genesis.CanonicalHash()

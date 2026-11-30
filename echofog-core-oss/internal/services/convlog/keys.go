@@ -25,6 +25,7 @@ const (
 	pfxClose  = "cl/x/" // bc              -> closeRec: the accepted close of a group
 	pfxPixel  = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
 	pfxSound  = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
+	pfxReach  = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
 )
 
 func (l *Log) bc(c ConvID) string { return storage.BlindID(l.st, "conv:"+c.String()) }
@@ -86,6 +87,10 @@ func channelPrefix(bc string) []byte { return bs(pfxChan + bc + "/") }
 func channelKey(bc, id string) []byte { return bs(pfxChan + bc + "/" + id) }
 
 func profileKey(bc string) []byte { return bs(pfxProf + bc) }
+
+func reachPrefix(bc string) []byte { return bs(pfxReach + bc + "/") }
+
+func reachKey(bc, ba string) []byte { return bs(pfxReach + bc + "/" + ba) }
 
 func chanOrderPrefix(bc, channel string) []byte { return bs(pfxChanO + bc + "/" + channel + "/") }
 

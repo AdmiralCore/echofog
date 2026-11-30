@@ -518,6 +518,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyProfile(e, author, rights)
 		case KindSound:
 			err = t.applySound(e, author, rights)
+		case KindReach:
+			// infrastructure: every member writes it, whatever it may post
+			err = l.applyReach(t, e, author, own, mode, &store)
 		default:
 			// a kind this build cannot read is held to what a message is: it takes the right to
 			// write (and no timeout, see above), and an announcements channel is for managers
@@ -1352,7 +1355,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1422,6 +1425,9 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
 	n := 0
 	for _, raw := range raws {
+		if isReach(raw) {
+			continue // a record never comes from a file
+		}
 		if _, fresh, err := l.ingest(c, raw, false); err == nil && fresh {
 			n++
 		}

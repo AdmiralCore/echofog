@@ -1,6 +1,11 @@
 package convlog
 
-import "google.golang.org/protobuf/proto"
+import (
+	"encoding/json"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+)
 
 // KindReach says how a member without a listener is reached (docs/protocol/v2/drafts/reach-card.md
 // §7): infrastructure, not content, so every member may write it, also one who may not write
@@ -44,12 +49,144 @@ func EncodeReachBody(card, secret, relay []byte, notAfter uint64) []byte {
 
 // AppendReach writes this member's reach record into a group's log; an empty body withdraws it.
 func (l *Log) AppendReach(c Conv, body []byte) ([]byte, EventID, error) {
-	return nil, EventID{}, ErrForbidden
+	if c.Kind != KindGroup {
+		return nil, EventID{}, ErrForbidden
+	}
+	if len(body) == 0 {
+		body = nil
+	}
+	return l.Append(c, Draft{Kind: KindReach, Body: body})
+}
+
+// reachRecord is what is stored for one author: Pub names the author, an empty Card says the
+// record was withdrawn.
+type reachRecord struct {
+	Pub []byte `json:"a"`
+	Reach
+}
+
+// checkReachBody reads the body of a reach event. The rules are the same for everybody and do not
+// depend on the time: whether the card is good now is for the reader.
+func checkReachBody(body []byte) (*ReachBody, error) {
+	var b ReachBody
+	if len(body) > MaxReachBody || proto.Unmarshal(body, &b) != nil ||
+		len(b.Card) == 0 || len(b.Card) > MaxReachCard || len(b.Secret) != ReachSecretLen || len(b.Relay) != 32 || b.NotAfter == 0 {
+		return nil, ErrBadBody
+	}
+	return &b, nil
+}
+
+// applyReach keeps the latest record of an author. The body of every other one is stripped, so one
+// secret per author stays in the log.
+func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMode, store *[]byte) error {
+	if t.c.Kind != KindGroup {
+		return ErrForbidden
+	}
+	if e.Body == nil && len(e.BodyHash) != 0 {
+		return nil // an older record: its body went when a newer one came
+	}
+	next := Reach{Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	if len(e.Body) != 0 {
+		b, err := checkReachBody(e.Body)
+		if err != nil {
+			return err
+		}
+		next.Card, next.Secret, next.Relay, next.NotAfter = b.Card, b.Secret, b.Relay, b.NotAfter
+	}
+	if mode == modeNew && !own {
+		if t.meta.Reaches[author] >= MaxReachPerAuthor {
+			return ErrQuota
+		}
+		if t.meta.Reaches == nil {
+			t.meta.Reaches = map[string]uint32{}
+		}
+		t.meta.Reaches[author]++
+	}
+	ba := l.ba(author)
+	key := reachKey(t.bc, ba)
+	if cur, ok := t.reach(key); ok {
+		switch {
+		case cur.Reg.S == next.Reg.S && cur.Reg.A == next.Reg.A && cur.Reg.L == next.Reg.L:
+			return nil // the same event again (a rebuild)
+		case !next.Reg.after(cur.Reg):
+			if len(e.Body) != 0 {
+				if out, err := Encode(Strip(e)); err == nil {
+					*store = out
+				}
+			}
+			return nil
+		default:
+			if len(cur.Card) != 0 {
+				t.strip(eventKey(t.bc, ba, cur.Reg.S))
+			}
+		}
+	}
+	raw, err := json.Marshal(reachRecord{Pub: e.Author, Reach: next})
+	if err != nil {
+		return err
+	}
+	t.put(key, raw)
+	return nil
+}
+
+// reach is the stored record under key as this transaction sees it.
+func (t *txn) reach(key []byte) (reachRecord, bool) {
+	var cur reachRecord
+	known := false
+	if raw, err := t.l.st.Get(key); err == nil && json.Unmarshal(raw, &cur) == nil {
+		known = true
+	}
+	for _, s := range t.sets {
+		if strings.Compare(string(s.Key), string(key)) == 0 && json.Unmarshal(s.Value, &cur) == nil {
+			known = true
+		}
+	}
+	return cur, known
 }
 
 // Reaches is the record of every author who has one, by identity key. Whether the author is still a
 // member is for the caller.
-func (l *Log) Reaches(c Conv) map[[32]byte]Reach { return nil }
+func (l *Log) Reaches(c Conv) map[[32]byte]Reach {
+	if c.Kind != KindGroup {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entries, err := l.st.FindValues(reachPrefix(l.bc(c.ID)), 0)
+	if err != nil {
+		return nil
+	}
+	out := map[[32]byte]Reach{}
+	for _, en := range entries {
+		var r reachRecord
+		if json.Unmarshal(en.Value, &r) != nil || len(r.Pub) != authorLen || len(r.Card) == 0 {
+			continue
+		}
+		out[[32]byte(r.Pub)] = r.Reach
+	}
+	return out
+}
 
-// ExportFile is Export for a file that leaves the group (a .fogzip): the reach records stay in.
-func (l *Log) ExportFile(c Conv, maxBytes int) [][]byte { return l.Export(c, maxBytes) }
+// isReach says whether an encoded event is a reach record.
+func isReach(raw []byte) bool {
+	var e Event
+	return proto.Unmarshal(raw, &e) == nil && e.Kind == KindReach
+}
+
+// ExportFile is Export for a file that leaves the group (a .fogzip): the reach records stay in. They
+// hold the secrets by which the members are reached, and the file may have no password.
+func (l *Log) ExportFile(c Conv, maxBytes int) [][]byte {
+	var out [][]byte
+	size := 0
+	for _, raw := range l.Export(c, 1<<62) {
+		if isReach(raw) {
+			continue
+		}
+		if size+len(raw) > maxBytes {
+			break
+		}
+		size += len(raw)
+		out = append(out, raw)
+	}
+	return out
+}
