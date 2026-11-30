@@ -230,6 +230,16 @@ func (r *Runtime) ensureServing(est *session.Established) {
 			r.sendPassGrant(r.ctx, est)
 		}()
 		r.chatSessionUp([32]byte(peer.Device))
+		if r.track() {
+			go func() {
+				defer r.wg.Done()
+				select {
+				case <-est.Session.Done():
+					r.forgetRelayNode(est)
+				case <-r.ctx.Done():
+				}
+			}()
+		}
 		r.serveSession(est, peer)
 	}()
 }

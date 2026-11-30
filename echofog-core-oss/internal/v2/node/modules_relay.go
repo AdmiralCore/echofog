@@ -37,6 +37,10 @@ func (r *Runtime) registerRelay() {
 		Refuse: !serves, Incoming: r.relayc.onIncoming})
 	r.relaySrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
+		// A stream waits for a running forgetRelayNode: nothing a new session of the node
+		// registers falls to the clean-up of the old one.
+		r.relayForget.Lock()
+		r.relayForget.Unlock() //nolint:staticcheck // a barrier, not a critical section
 		srv.Handle(ctx, r.relayPeer(p, nil), st)
 	})
 	if !serves {
@@ -55,6 +59,28 @@ func (r *Runtime) registerRelay() {
 			srv.HandleDatagram(r.relayPeer(d.Peer, r.sendDatagramTo(d.Peer.SID)), d.Payload)
 		}
 	}()
+}
+
+// forgetRelayNode drops what this node's relay holds for the peer of an ended session, unless the
+// node has another live one: a node that left cannot be called, and its registrations must not
+// stay until the day ends.
+func (r *Runtime) forgetRelayNode(ended *session.Established) {
+	if r.relaySrv == nil || ended.Peer == nil || r.table == nil {
+		return
+	}
+	r.relayForget.Lock()
+	defer r.relayForget.Unlock()
+	for _, est := range r.table.Sessions() {
+		if est == nil || est == ended || est.Session == nil || est.Peer == nil || est.Peer.NodeID != ended.Peer.NodeID {
+			continue
+		}
+		select {
+		case <-est.Session.Done():
+		default:
+			return
+		}
+	}
+	r.relaySrv.ForgetNode(ended.Peer.NodeID)
 }
 
 // relayPeer describes the authenticated session of the sender; nothing in it comes from a frame.

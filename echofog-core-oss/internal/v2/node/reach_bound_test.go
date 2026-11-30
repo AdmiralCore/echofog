@@ -188,14 +188,17 @@ func TestReachRegistrationsEndWithTheSession(t *testing.T) {
 	if _, _, err := owner.rt.ReachLink(ctx); err != nil {
 		t.Fatalf("the link: %v", err)
 	}
-	node := owner.id.NodeID
-	if r.rt.RelayRegistrationsForTest(node) == 0 {
+	who := owner.id.NodeID
+	if r.rt.RelayRegistrationsForTest(who) == 0 {
 		t.Fatal("nothing is registered")
 	}
 	if err := owner.rt.Stop(ctx); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	waitFor(t, 25*time.Second, "the relay drops the registrations of a node that left", func() bool {
-		return r.rt.RelayRegistrationsForTest(node) == 0
+	// A relay that only lost the paths keeps the session for the grace of a repair (a minute), and
+	// the registrations with it: the node would not register again on a repaired session. They end
+	// when the session does.
+	waitFor(t, 100*time.Second, "the relay drops the registrations of a node that left", func() bool {
+		return r.rt.RelayRegistrationsForTest(who) == 0
 	})
 }

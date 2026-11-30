@@ -245,6 +245,7 @@ type Runtime struct {
 	relayc       *relayClient
 	reach        reachState
 	relaySrv     *relay.Server // the relay/2 server side, set when the modules are registered
+	relayForget  sync.Mutex    // orders forgetRelayNode against the streams of relay/2
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
 	rules     atomic.Pointer[routepolicy.Rules] // swapped whole by offerRouteRules (SURV-8)
@@ -1249,7 +1250,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	}
 	// Both directions list it: negotiated on a session with a relay, it tells the dialer that the
 	// relay honours CONNECT.expect. Every relay/2 server of this build does.
-	features = withFeature(features, uint32(frame.FeatureBoundRendezvous))
+	if !r.cfg.noBoundRendezvous {
+		features = withFeature(features, uint32(frame.FeatureBoundRendezvous))
+	}
 	return session.LocalIdentity{
 		Device:   r.cfg.Device,
 		Card:     peer.Envelope,

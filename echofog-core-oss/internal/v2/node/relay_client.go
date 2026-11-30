@@ -172,10 +172,19 @@ func hopOf(est *session.Established) relay.Hop {
 	}
 }
 
+// errUnboundRelay: a relay of an older build; it would ignore CONNECT.expect.
+var errUnboundRelay = errors.New("node: the relay does not bind a rendezvous to its node")
+
+// bindsRendezvous says whether the relay at the other end of the session offered bound-rendezvous.
+func bindsRendezvous(sess *mux.Session) bool {
+	return sess != nil && sess.HasFeature(frame.FeatureBoundRendezvous)
+}
+
 // hops returns the relays to try to reach target, best first (relay.Choose): relays that carried the
 // last session to the same peer first, then the other connected relays, then relay cards from PEX
-// that have no session yet (N2; their Open dials first).
-func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Card) bool) []relay.Hop {
+// that have no session yet (N2; their Open dials first). With bound, only relays that offer
+// bound-rendezvous.
+func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Card) bool, bound bool) []relay.Hop {
 	r := c.r
 	byNode := map[[32]byte]*session.Established{}
 	var cands []relay.Candidate
@@ -184,6 +193,9 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 			continue
 		}
 		if est.Peer.NodeID == target || est.Peer.DeviceID == targetDevice {
+			continue
+		}
+		if bound && !bindsRendezvous(est.Session) {
 			continue
 		}
 		if keep != nil {
@@ -230,6 +242,9 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 					if err != nil {
 						return nil, err
 					}
+					if bound && !bindsRendezvous(sess) {
+						return nil, errUnboundRelay
+					}
 					return sess.OpenStream(ctx, service.Relay, 2)
 				}})
 			added++
@@ -245,7 +260,11 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c := r.relayc
 	own, dest, dec := r.cardRoute(card)
 	keep := r.entryFilter(dec, own)
-	hops := c.hops(card.NodeID, card.DeviceID, keep)
+	// A secret that came with a link is held by everybody the link reached: any of them could
+	// register its ID. It is dialed with CONNECT.expect, and only through a relay that honours it
+	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
+	shared := len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
 	if len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()
@@ -258,6 +277,10 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).
 		target, co.TargetKind = punch.RendezvousID(local.AccessSecret, punch.Day(r.clock.Now())), relay.TargetRendezvous
+		if shared {
+			expect := relay.ExpectTag(target, card.NodeID)
+			co.Expect = expect[:]
+		}
 	}
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
@@ -621,7 +644,10 @@ func (c *relayClient) registerLoop(ctx context.Context) {
 // registerOnce registers the current IDs at every relay that does not hold them yet.
 func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]string) (all, failed bool) {
 	r := c.r
-	var secrets [][]byte
+	// secrets is what a relay that binds a rendezvous takes; unbound is what any relay takes: the
+	// secrets one other party holds. A shared one (an invitation, the standing link) is registered
+	// only where nobody else who holds it can take the calls (W3: fail closed).
+	var secrets, unbound [][]byte
 	now := r.clock.Now()
 	reachOnly := r.ReachOnly()
 	if reachOnly {
@@ -632,6 +658,9 @@ func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]st
 		}
 		for _, in := range r.accessMgr.Reachable() {
 			secrets = append(secrets, in.Secret)
+			if in.Kind == access.Personal {
+				unbound = append(unbound, in.Secret)
+			}
 		}
 		if over := len(secrets) - relay.MaxRegisterIDs/2; over > 0 {
 			r.log.Warn("node: the entry node holds no more IDs; some contacts cannot reach this node", "left out", over)
@@ -646,17 +675,22 @@ func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]st
 				secrets = append(secrets, in.Secret)
 			}
 		}
+		unbound = secrets
 	}
-	set := punch.IDs(secrets, now, relay.MaxRegisterIDs)
-	if reachOnly && now.UTC().Hour() < 22 {
-		// Each ID holds a slot until its day ends: tomorrow's are registered in the last two hours.
-		set.Tomorrow = nil
+	build := func(secrets [][]byte) (punch.IDSet, string) {
+		set := punch.IDs(secrets, now, relay.MaxRegisterIDs)
+		if reachOnly && now.UTC().Hour() < 22 {
+			// Each ID holds a slot until its day ends: tomorrow's are registered in the last two hours.
+			set.Tomorrow = nil
+		}
+		h := sha256.New()
+		for _, id := range append(append([][32]byte(nil), set.Today...), set.Tomorrow...) {
+			h.Write(id[:])
+		}
+		return set, fmt.Sprintf("%d/%d/%x", set.Day, len(set.Tomorrow), h.Sum(nil))
 	}
-	h := sha256.New()
-	for _, id := range append(append([][32]byte(nil), set.Today...), set.Tomorrow...) {
-		h.Write(id[:])
-	}
-	print := fmt.Sprintf("%d/%d/%x", set.Day, len(set.Tomorrow), h.Sum(nil))
+	boundSet, boundPrint := build(secrets)
+	anySet, anyPrint := build(unbound)
 	live := map[*mux.Session]bool{}
 	all = true
 	seen := 0
@@ -667,6 +701,10 @@ func (c *relayClient) registerOnce(ctx context.Context, done map[*mux.Session]st
 		}
 		live[est.Session] = true
 		seen++
+		set, print := anySet, anyPrint
+		if bindsRendezvous(est.Session) {
+			set, print = boundSet, boundPrint
+		}
 		if len(set.Today) == 0 || done[est.Session] == print {
 			continue
 		}
