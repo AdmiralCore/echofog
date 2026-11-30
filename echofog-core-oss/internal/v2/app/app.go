@@ -192,6 +192,7 @@ type App struct {
 	chats     chatState
 	hmu       sync.Mutex // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
+	handRate  map[string]*handBucket // per group, under hmu
 	fx        fileState
 	st        storageState
 	ph        phoneSeen // when this node first saw the entries of a telephone game (phone.go)

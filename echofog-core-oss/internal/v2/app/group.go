@@ -1252,8 +1252,38 @@ func (a *App) forgetHanded(group string, pub [32]byte) {
 	a.hmu.Unlock()
 }
 
+// handBucket counts the hand-overs of one group: handOversPerMinute at once, and as many again in a
+// minute.
+type handBucket struct {
+	left float64
+	at   time.Time
+}
+
+// takeHandOverLocked takes one hand-over from the group's bucket. a.hmu is held. There is one bucket per
+// group this node keeps.
+func (a *App) takeHandOverLocked(group string, now time.Time) bool {
+	if a.handRate == nil {
+		a.handRate = map[string]*handBucket{}
+	}
+	b := a.handRate[group]
+	if b == nil {
+		b = &handBucket{left: handOversPerMinute, at: now}
+		a.handRate[group] = b
+	}
+	if d := now.Sub(b.at); d > 0 {
+		b.left = min(handOversPerMinute, b.left+d.Minutes()*handOversPerMinute)
+		b.at = now
+	}
+	if b.left < 1 {
+		return false
+	}
+	b.left--
+	return true
+}
+
 // mayHandOver tells whether the history of a group may go to a key now: once per handOverEvery, so
-// that a repeated message costs nothing. The table is bounded.
+// that a repeated message costs nothing, and handOversPerMinute for the whole group, so that new keys,
+// which cost nothing to make, do not turn small messages into large answers. The table is bounded.
 func (a *App) mayHandOver(group string, pub [32]byte) bool {
 	now := a.cfg.Clock.Now()
 	k := group + "/" + hex.EncodeToString(pub[:])
@@ -1271,6 +1301,9 @@ func (a *App) mayHandOver(group string, pub [32]byte) bool {
 	}
 	if t, ok := a.handed[k]; ok && now.Sub(t) < handOverEvery {
 		return false
+	}
+	if !a.takeHandOverLocked(group, now) {
+		return false // not noted as served: it may ask again
 	}
 	a.handed[k] = now
 	return true
