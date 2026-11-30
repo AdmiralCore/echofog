@@ -71,7 +71,7 @@ exposes only gomobile types:
 |---|---|
 | `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests) |
 | `Stop() error` | stops the node and closes the store; safe when nothing runs |
-| `Call(command, argsJSON) (string, error)` | one domain command; the result is JSON (Go field names of the app layer's types); an unknown command or an unknown argument field is an error |
+| `Call(command, argsJSON) (string, error)` | `argsJSON` a JSON object or empty: one domain command, the result is JSON (Go field names of the app layer's types), an unknown command or an unknown argument field is an error; a JSON array: the generic call below. A panic inside the call is returned as an error |
 | `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network and moves live sessions (wire.md §8.2) |
 | `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`) |
 | `NewMnemonic() (string, error)` | a new 12-word recovery phrase, for the app to show and keep |
@@ -80,6 +80,15 @@ exposes only gomobile types:
 
 Commands today: `self`, `status`, `report`, `contacts`, `set_alias`, `delete_contact`, `block`,
 `unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`.
+
+**Generic call.** When `argsJSON` is a JSON array, `command` names a method the screens use and the array
+holds its arguments in order, as the desktop frontend calls its Wails binding, so that the same frontend
+runs in a web view. Only a name on the binding's allow list runs: the list maps names to functions, no
+method is looked up by name, and any other name is refused. The list is empty today. The number of
+arguments must match, an unknown field of an object is an error (stricter than Wails), and the array is at
+most 4 MiB. A listed method MUST NOT take or return a recovery phrase or a private key, and MUST NOT take
+a file path chosen by the page. The result is the method's result as JSON (`null` when it has none); the
+method's own error is returned unchanged.
 
 **Identity.** Without `mnemonic` the account phrase is made once and sealed by `SecretStore.Wrap`
 (entropy `echofog/mobile/identity/v1`) into `data_dir/identity.sealed`; the next start unwraps it. The phrase
