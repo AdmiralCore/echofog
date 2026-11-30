@@ -100,31 +100,31 @@ a resume the page reloads by revision.
 
 ## 3. Background and delivery without Google
 
-No FCM: a push service sees who gets messages and when, and is blocked or absent on some target phones.
-
-**Gap that comes first:** the binding has no bootstrap source and no connection keeper (on the desktop both are
-in `pkg/api/node`). A queue is made only on a connected relay; a queue that exists is dialed by the relay's
-card. Until E19-2a, the first extracted domain, nothing below delivers reliably.
+No FCM (a push service sees who gets messages and when, and is blocked or absent on some target phones). **Gap
+that comes first:** no bootstrap source and no connection keeper in the binding (both are in `pkg/api/node`): a
+queue is made only on a connected relay, an old one is dialed by the relay's card. Until E19-2a, unreliable.
 
 | App state | Process | Core state | Delivery |
 |---|---|---|---|
 | on screen | Activity | `foreground` | live sessions; mailbox long-poll 30 s [code] |
-| call, voice room, transfer | foreground service with a notification | `foreground` | live [plan] |
-| hidden, "stay connected" | foreground service | `limited`, 30 s after hiding | one session kept; queues every 5 min [code] |
-| hidden, connection given up | no service; a periodic job, 15 min, later in Doze **[check]** | `suspended`, lifted for one fetch | delayed [code] |
-| killed or force-stopped | none | none | at the next job or start, from the mailbox (items live 7 days) |
+| hidden, "stay connected" | foreground service | `limited`, 30 s after hiding | one session; polls every 5 min while awake, plus the job [code] |
+| hidden, connection given up | no service; a periodic job, 15 min, later in Doze **[check]** | `suspended`, lifted for a fetch | delayed [code] |
+| killed by the system | made anew by the job | starts `suspended` | at the next job [code] **[check]** |
+| force-stopped, or after a reboot | none | none | only when the app is opened (mailbox items live 7 days) |
 
-- "Stay connected" is on in the first apks, and a notification button gives it up until the window opens again
-  (open: opt-in was meant). A living process never stops the core, it suspends it (§4, memory lock) [code].
-- `limited` closes the other sessions once, even a call's, and allows new dials [code]: no host may set it
-  during a call, room or transfer (none works on the phone yet). `onTrimMemory` changes no state.
-- The job (`JobScheduler`, battery not low) calls `FetchOnce`, which lifts a suspended core to `limited` for
-  one fetch. The fetch loop wakes on a state change and after `NetworkChanged` instead of pausing on [code].
-- Another's new message that the chat does not silence (`App.ChatAlert`) emits the fixed event `message.new`,
-  holding nothing of it; with the window hidden the host shows "New message" [code].
-- Service types **[check]**: now `specialUse` (store policy); calls: `phoneCall` with `microphone`/`camera`;
-  long transfers: `dataSync` (time-limited). `low_power`, `metered` are read at `Start` only; setter [plan].
-- Battery gate on two phones: ≤ 2 % per idle day by the job, ≤ 1 % per idle hour on Wi-Fi when connected.
+- "Stay connected" is on for now (opt-in was meant); a notification button gives it up until the window opens
+  again. A living process never stops the core, it suspends it (§4, memory lock) [code].
+- The job (`JobScheduler`, battery not low) runs beside the service too, whose notification keeps no
+  processor awake. It tells the core of the network, then `FetchOnce` lifts a suspended core to `limited`
+  and leaves it so for 5 s more, for receipts and the outbox (best effort). A core starts in the state of `background` in its
+  config; the fetch loop wakes on a change of state and `NetworkChanged`, pausing long in background [code].
+- The event `message.new` holds nothing; a hidden window shows "New message". It means: another's message,
+  7 days old at most (by the sender's clock), not silenced (`App.ChatAlert`), unread or in a followed thread,
+  no stranger's request or blocked sender. Joining a group can ring once for its recent history [code].
+- `limited` closes the other sessions once, even a call's [code]: not to be set during a call, room or
+  transfer (none works on the phone yet). Service types **[check]**: now `specialUse`; calls `phoneCall` with
+  `microphone`/`camera`; transfers `dataSync`. `low_power`, `metered` are read at `Start` only [code]. Battery
+  gate on two phones: ≤ 2 % per idle day by the job, ≤ 1 % per idle hour on Wi-Fi when connected.
 
 ## 4. Keys
 
