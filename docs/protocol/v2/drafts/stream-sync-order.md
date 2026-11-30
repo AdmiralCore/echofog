@@ -1,0 +1,112 @@
+# Call streams: a `room_sync` older than a stream must not end it
+
+**Черновик до решения архитектора.** Draft; not part of the specification. Task STREAM-SYNC-SPEC-1.
+Extends [services.md](../services.md) §9.1 (call/2 signalling). Paths below are under `echofog-core-oss/`.
+
+## 1. The defect
+
+A member that receives a `room_sync` closes every stream it holds that the sync does not list
+(`internal/services/call/manager_signaling.go:582-586`). The close also drops the member's wish to watch
+(`manager_streams.go:365`). A `room_sync` built **before** a stream started does not list it either. If it
+arrives after the stream's tree, the member closes a live stream; the tree brings the stream back later, but
+not the watch.
+
+The rule exists for a real case: a `stream_close` that never reached the member.
+
+## 2. The two messages are not ordered
+
+| Message | Way from the coordinator C to a member V | Code |
+|---|---|---|
+| `stream_announce`, `stream_tree_update`, `stream_close`, heartbeat | flooded down the voice tree: C → R → V; R passes the signed bytes on | `manager_signaling.go:749`, `:73` |
+| `room_sync` | one signal from C to V, over C's own session with V | `manager_rooms.go:264` |
+
+Each hop is ordered: one outbox queue per peer, one worker (`media/outbox.go:188`), and on call/2 one signal
+stream per device (`internal/v2/call/service.go:429`), read by one goroutine. C → V and C → R → V share no
+queue, stream or connection, so nothing orders them. A loss or a stall on C → V alone delays the sync past
+the flood.
+
+- **Who is behind a relay.** The coordinator feeds as many members as it declares
+  (`tree/voice_tree.go:88`); a member declares 4 when reachable and 2 behind a cone NAT
+  (`pkg/node/nat.go:282`), and a coordinator declaring under 2 is raised to 8. Calls of four to six members can
+  already have a second level.
+- **A member directly under the coordinator** gets both kinds through one queue and one stream on call/2, so
+  they keep their order (apart from a re-opened stream, not examined).
+- **The 0.3.x v1 transport** opens a new QUIC stream for every message (`internal/network/peer_wrapper.go:93`):
+  there even a direct member has no order.
+
+**When a sync is in flight during a running call:** on admission (`manager_rooms.go:261`); as the answer to a
+`sync_request` (`manager_signaling.go:534`), which a member sends whenever a heartbeat's stream list or epochs
+differ from its own, at most once a second (`:262`, `manager_coordinator.go:845`); and from a new coordinator
+to every member at a takeover, right after it floods its stream trees (`manager_coordinator.go:234`).
+
+**Evidence.** By the code above, and by `TestRoom_AStaleRoomSyncKeepsTheWatchedStream`: a room of four, a viewer
+behind a relay, the coordinator's real answer to a `sync_request` held back on the direct link only, then
+delivered after the stream started and played. It fails today. This was **not** observed between two real
+machines.
+
+## 3. Nothing in a sync says how old it is
+
+- The voice epoch does not move when streams start or end.
+- A stream manifest's epoch counts changes of that one stream and starts at 1 on every registration
+  (`tree/stream_tree.go:84`). An absent stream has none.
+- The envelope timestamp is not a generation mark on call/2: `Service.Send` stamps it at transmission
+  (`internal/v2/call/service.go:356`), per neighbour.
+
+So "do not close a stream newer than the sync" cannot be written without a new wire field.
+
+## 4. Proposed rule (no wire change)
+
+**A `room_sync` adds and updates streams; it never closes one. A stream is closed by `stream_close`, or,
+when that was lost, by the heartbeats of the coordinator the member follows.**
+
+1. For every stream it holds, a member keeps `missing_since` and `missing_count`.
+2. On each **accepted** `coordinator_heartbeat` of the coordinator it follows: a stream listed in
+   `streams` is cleared; a stream not listed is counted, and `missing_since` is set if empty.
+3. Any other evidence that the stream exists (a tree update or a sync that lists it and is taken) clears it.
+4. The member closes the stream, as on `stream_close`, when it has been missing from at least **3**
+   heartbeats in a row spanning at least **2 s**. No heartbeats, no closing.
+
+Why heartbeats: they take the same way as the stream's tree and close, hop by hop, so on call/2 they arrive
+in order with them (the datagram copy of a heartbeat is not sent on call/2:
+`internal/v2/call/sigbridge/sigbridge.go:96`). Where order can still break (a member moved to another voice
+parent; the v1 transport), one old heartbeat cannot close a stream: the next heartbeat listing it clears the
+count. `streams` is already in the heartbeat (`signaling/signals.go`, `CoordinatorHeartbeat.streams`), so
+old and new members mix freely.
+
+**Costs.**
+
+- A lost close is noticed after about 2 s instead of after the next `sync_request` (up to about a second).
+- A broadcaster whose stream a new coordinator does not know closes it, and so re-registers it, about 2 s
+  later than today. Re-registering as soon as a heartbeat lacks its **own** stream would remove the delay.
+- A stale sync can still **bring back** a closed stream (as today: a manifest is taken for an unknown ID at any
+  epoch). The heartbeats end it again after the same 2 s.
+
+## 5. Rejected: a stream revision on the wire
+
+The coordinator numbers every change of its stream set; `RoomSync` carries the number, each `StreamManifest`
+the number it was born at; a sync closes a stream only if it was born at or before the sync's number.
+Exact and immediate, and it could also refuse a stale sync that brings a stream back. But the number has to
+survive a takeover, and a new coordinator may not have seen the last registration: marks would have to be
+`(voice epoch, number)`, with the heartbeat rule still needed for the case it cannot order. Cost: two protobuf
+fields, the v1 mapping, vectors, spec text and rules for mixed versions.
+
+## 6. Security
+
+- Closing evidence under §4 comes only from a heartbeat accepted from the followed coordinator: flooded,
+  signed by its originator, so a relay cannot make one. A forged `room_sync` can no longer close anything.
+- A relay can delay or drop the floods of its subtree. Replaying old heartbeats while dropping new ones could
+  close a stream there; a relay can already withhold that subtree's media. The replay window was not examined.
+- A stranger's `room_sync` and heartbeat, under its own name or under the coordinator's, are refused today
+  (`TestRoom_AStrangersSyncAndHeartbeatCloseNoStream`).
+- **Not covered, unchanged by this draft:** a member of the call that claims the lead with a higher epoch is
+  followed (the failover trust of SEC-CALL-2). Checked: such a member's `room_sync` at epoch + 1 made the
+  viewer follow it and closed the watched stream. Under §4 the sync alone would not close it, but the same
+  member's heartbeats would after 2 s.
+
+## 7. Tests
+
+`internal/services/call/stream_sync_order_test.go`: the stale sync keeps the watch (**red**); a real close
+ends it; a lost close is still noticed (waits up to 10 s, so it holds under either rule); a stranger closes
+nothing. The implementation must add: one old heartbeat does not close; three heartbeats within less than 2 s
+do not close; heartbeats that stop do not close. After it, the re-watch in
+`stream_book_race_test.go` (`publishUntil`) should go.
