@@ -59,7 +59,7 @@ const selfCard = readFileSync(new URL('../src/lib/features/chat/SelfCard.svelte'
 const LINK_TEXT = {
   en: {
     'shell.noEntry': 'No entry node. Add a node line in Settings → Network → Entry nodes',
-    'net.reason.backoff': 'The node did not answer recently, retrying in a minute',
+    'net.reason.backoff': 'The node did not answer recently, we will try again later',
     'net.reason.path-limit': 'Too many attempts, waiting',
     'net.reason.rejected': 'The node refused entry — check the link or the pass',
     'net.reason.need-relay': 'The direct path is closed by country rules, a relay node is needed',
@@ -67,7 +67,7 @@ const LINK_TEXT = {
   },
   ru: {
     'shell.noEntry': 'Нет узла для входа. Добавьте строку узла в Настройках → Сеть → Узлы входа',
-    'net.reason.backoff': 'Узел недавно не ответил, повторим через минуту',
+    'net.reason.backoff': 'Узел недавно не ответил, повторим позже',
     'net.reason.path-limit': 'Слишком много попыток, ждём',
     'net.reason.rejected': 'Узел отказал во входе — проверьте ссылку или пропуск',
     'net.reason.need-relay': 'Прямой путь закрыт правилами страны, нужен узел-посредник',
@@ -119,4 +119,11 @@ test('the you card offers a way from no-entry to the entry nodes in Settings', (
 
 test('the shell refreshes the status on a link-state event as well as on its poll', () => {
   assert.match(shellView, /on\('v2:link'/, 'the shell must listen to v2:link');
+});
+
+// LINK-DROP-UI-1 (accept note): the pauses run from 2 minutes to 30, so the text does not name a minute
+test('the backoff text does not promise a fixed minute', () => {
+  for (const lang of ['en', 'ru']) {
+    assert.doesNotMatch(shell[lang]['net.reason.backoff'], /minute|минут/i, lang);
+  }
 });
