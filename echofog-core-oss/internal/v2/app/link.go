@@ -176,6 +176,9 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
 func UserMessage(err error) string {
+	if se, ok := slowModeOf(err); ok {
+		return fmt.Sprintf("Медленный режим: писать в этом канале можно через %d с", se.Secs)
+	}
 	switch {
 	case errors.Is(err, ErrSelf):
 		return "Это ссылка на этот же узел"
