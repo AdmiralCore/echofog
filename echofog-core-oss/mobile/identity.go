@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -53,7 +54,8 @@ func loadAccount(cfg config, ss SecretStore) (*identity.Account, error) {
 		}
 		phrase = p
 	}
-	acc, err := identity.FromMnemonic(phrase, "")
+	// a phone is a client profile: the same phrase gives the same account as on a computer
+	acc, err := identity.FromClientMnemonic(phrase, "")
 	if err != nil {
 		return nil, fmt.Errorf("mobile: identity: %w", err)
 	}
@@ -142,12 +144,12 @@ func deviceKeys(kv store.KV, ephemeral bool) (*identity.Device, error) {
 	return dev, nil
 }
 
-// nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV) (uint64, error) {
-	var seq uint64
+// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
+func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
+	var last uint64
 	if raw, err := kv.Get([]byte(deviceSeqKey)); err == nil {
-		seq, _ = strconv.ParseUint(string(raw), 10, 64)
+		last, _ = strconv.ParseUint(string(raw), 10, 64)
 	}
-	seq++
+	seq := identity.NextDeviceListSeq(last, now)
 	return seq, kv.Put([]byte(deviceSeqKey), []byte(strconv.FormatUint(seq, 10)))
 }

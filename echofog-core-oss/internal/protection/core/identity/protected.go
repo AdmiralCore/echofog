@@ -210,7 +210,7 @@ func (p *ProtectedIdentity) GenerateEphemeralKey() (types.PeerPublicKey, error) 
 	panic("implement me")
 }
 
-// V2Master returns copies of the SLIP-0010 master key and chain code of the unlocked identity (T11.7:
+// V2Master returns copies of the root key and chain code of the unlocked identity (T11.7:
 // the v2 account is derived from them, AD7). The caller wipes both.
 func (p *ProtectedIdentity) V2Master() (key, chain []byte, err error) {
 	p.mu.RLock()

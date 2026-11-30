@@ -271,11 +271,12 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 			return nil, err
 		}
 	}
-	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS))
+	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
+	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS), issued)
 	if err != nil {
 		return nil, err
 	}
-	devices, err := inst.account.SealSingleDeviceList(inst.device, seq, time.Now())
+	devices, err := inst.account.SealSingleDeviceList(inst.device, seq, issued)
 	if err != nil {
 		return nil, fmt.Errorf("mobile: device list: %w", err)
 	}

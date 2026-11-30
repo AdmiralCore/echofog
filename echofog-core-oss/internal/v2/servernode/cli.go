@@ -33,6 +33,8 @@ usage:
                          [--domain NAME] [--site-dir DIR] [--cover-cert FILE] [--yes] [--lang ru|en]
   echofog-node v2 init   --data DIR --listen noise3=BIND:PORT --advertise IP [--invite-listen ...]
                          [--roles relay,mailbox,dht-server,exit] [--cover HOST:PORT --site-dir DIR]
+  echofog-node v2 restore --mnemonic-file FILE|- --data DIR --preset ... | --listen ... --advertise IP
+                         a lost server from its recovery phrase: same node ID; the other flags of init
   echofog-node v2 run    --data DIR [--log-level debug|info|warn|error]
   echofog-node v2 entry  --data DIR                                permanent entry line for your clients
   echofog-node v2 status --data DIR [--json] [--watch [--interval 2s]] [--check-update] [--lang ru|en]
@@ -126,6 +128,8 @@ func MainIO(args []string, env func(string) string, stdin io.Reader, stdout, std
 		return 0
 	case "init":
 		err = cmdInit(args[1:], env, stdin, stdout)
+	case "restore":
+		err = cmdRestore(args[1:], env, stdin, stdout)
 	case "setup":
 		err = cmdSetup(args[1:], env, stdin, stdout, stderr)
 	case "install":

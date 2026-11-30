@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -31,6 +32,14 @@ const (
 	v1NodeID      = "c554083453a87b0aa0f7eb40ea7fa6be8dc4d3c5752ace7daae74832fdcc32a9"
 	v1StorageKey  = "5cdbddc40a200d25c23e17cb288d46da838fa6ff3ed5c97bf3147164c8d8365d"
 )
+
+// slip10KeyManager is the v1 key tree rooted at the SLIP-0010 master of the BIP-39 seed: the root
+// FromMnemonic (server profiles) uses.
+func slip10KeyManager(phrase string) *keymanager.KeyManager {
+	h := hmac.New(sha512.New, []byte("ed25519 seed"))
+	h.Write(bip39.NewSeed(phrase, ""))
+	return keymanager.NewKeyManager(h.Sum(nil), nil)
+}
 
 func mustAccount(t *testing.T) *identity.Account {
 	t.Helper()
@@ -59,10 +68,7 @@ func hexOf(t *testing.T, b []byte) string {
 
 func TestAccountKeyEqualsV1(t *testing.T) {
 	// The reference is v1's own derivation, not a copy of it.
-	km, err := keymanager.NewKeyManagerWithMnemonic([]byte(phrase), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	km := slip10KeyManager(phrase)
 	acc, err := km.GetAccount(0)
 	if err != nil {
 		t.Fatal(err)
@@ -369,10 +375,7 @@ func TestThrowawayIdentity(t *testing.T) {
 }
 
 func TestStorageKeyEqualsV1(t *testing.T) {
-	km, err := keymanager.NewKeyManagerWithMnemonic([]byte(phrase), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	km := slip10KeyManager(phrase)
 	acc, err := km.GetAccountWithOptions(0, keymanager.Options{StorageKeyInfo: identity.StorageKeyLabel})
 	if err != nil {
 		t.Fatal(err)

@@ -115,19 +115,13 @@ func (m *identityManager) GenerateNewIdentity(passphrase []byte) (*ProtectedMnem
 		_ = pm.Close()
 	}(protectedM)
 
-	rootIEnclave, err := keymanager.SeedFromMnemonic(mnemonic.Bytes(), passphrase)
+	km, err := keymanager.KeyManagerFromPhrase(mnemonic.Bytes(), passphrase, m.storage)
 	if err != nil {
 		return nil, err
 	}
-
-	rootI, err := rootIEnclave.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rootI.Destroy()
 
 	m.mu.Lock()
-	m.KeyManager = keymanager.NewKeyManager(rootI.Bytes(), m.storage)
+	m.KeyManager = km
 	m.isUnlocked = true
 	_ = m.refreshCachedKeys()
 	m.mu.Unlock()
