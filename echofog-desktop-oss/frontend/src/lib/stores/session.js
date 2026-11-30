@@ -12,6 +12,8 @@ export const recoveryPhrase = writable('');
 export const me = writable({ id: '', pubKey: '' });
 // why the profile remembered on this computer asks the password after all: { reason, error } or null
 export const unlockNote = writable(null);
+// true after a restore by phrase, until closed: the app says what the phrase does not bring back
+export const restoredNote = writable(false);
 
 export async function boot() {
   await waitForBridge();
