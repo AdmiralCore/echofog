@@ -1,7 +1,7 @@
 # Group invitation links and the join message
 
 Status: describes what protocol 2 does today (application layer). It adds no frame, service or registry
-number. Both formats are compatibility surfaces between clients: a change needs a new link prefix or a
+number. All formats are compatibility surfaces between clients: a change needs a new link prefix or a
 new `v`.
 
 ## 1. The link `echofog-group:2:`
@@ -69,6 +69,33 @@ join message. In a private group the log counts a member's own join only with an
 not ask for approval. In an open room and in a channel a member's own join needs no invitation, so
 approval is no border there. The app makes an approval link only in a private group and only for a
 member who may manage roles; this is a rule of the app, the log lets anybody who may invite make one.
+
+### 1.3 The link `echofog-group:3:`
+
+A maker without a listener (and a maker who names deciders) writes `echofog-group:3:` followed by
+base64url-without-padding JSON of the same fields as `:2` plus:
+
+| field | meaning |
+|---|---|
+| `d` | at most 4 account keys (hex) of others who may let a newcomer in, chosen by the maker; omitted by default |
+| `c` | the way to the maker, `{ "card": …, "s": … }`: an invitation card of the maker's device (standard base64), without addresses, at most 1024 bytes, and the 16-byte access secret of it (standard base64); omitted by a maker with a listener |
+
+At least one of `d` and `c` is present. The maker signs
+
+```
+"echofog/v2/group-invite3\x00" || everything the :2 digest signs after its label
+  || count of d (1 byte) || d keys (64 characters each)
+  || 0, or 1 || length of card (uint32, big endian) || card || s (16)
+```
+
+A reader takes `d` and `c` from a `:3` link only; those of a `:2` link are ignored. An older reader
+refuses the new prefix. When the link does not fit 4096 bytes, `d` is dropped first; a link that still
+does not fit is not made. Before anything is sent, a reader that joins verifies `c`: the card is a valid
+invitation card of the maker's account (`i`), carries no address and names the pass of `s`. It then
+reaches the maker through an entry node by the rendezvous ID of `s`; `s` is held by everybody the link
+reached, so it is dialed with `CONNECT.expect` through a relay that offers `bound-rendezvous` only. In
+the web form the data of a `:3` link follows `#group/` with the mark `v3_` (the data of a `:2` link
+always begins with `eyJ`). Revoking the invitation also revokes the maker's access pass behind `s`.
 
 ## 2. The join message `fogjoin2:` (v1)
 

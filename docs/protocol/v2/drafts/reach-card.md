@@ -199,11 +199,25 @@ have to be updated first.
   that sends no `expect`, though without learning its node ID: the fail-closed rule above is the
   dialer's duty.
 
-**W4.** `Event.kind = 14`, body
-`message ReachBody { bytes card = 1; bytes secret = 2; }`: `card` is an invitation card of the
-author's device, scope `invite`, at most 1024 bytes, no addresses, `invite_id = pass_id(secret)`;
-`secret` is 16 bytes. An empty body withdraws the record. The event signature covers it as it covers
-every body. The card's account must be the event's author.
+**W4.** `Event.kind = 14`, body (architect, 2026-12-01 02:10; the earlier idea of a record without a
+card was withdrawn: it could not open a session)
+`message ReachBody { bytes card = 1; bytes secret = 2; bytes relay = 3; uint64 not_after = 4; }`:
+`card` is an invitation card of the author's device, scope `invite`, at most 1024 bytes, no
+addresses, `invite_id = pass_id(secret)`; `secret` (`S_g`) is 16 bytes, a group secret, never a
+personal one; `relay` is the node ID of the entry node the author registered at; `not_after` is the end
+of the card, unix seconds. An empty body withdraws the record. The event signature covers it as it
+covers every body. The card's account must be the event's author (the reader checks it; the log checks
+sizes only, so that its rules do not depend on the time). Conditions of the decision:
+1. The one exception to objects.md §3.2: an `invite` card may be carried in a kind 14 event of a group
+   log, inside the group's end-to-end encryption; it never leaves the group (no group file, no
+   forwarding outside it).
+2. When a member is removed or banned, every other member rotates its group pass (T11); the records of
+   a removed member are not used.
+3. A dial by `S_g` always carries `CONNECT.expect` for the node ID of the card, and goes only through a
+   relay that offers `bound-rendezvous` (W3, fail closed).
+4. One record per author counts: the latest one; the body of every other one is stripped from the log
+   (its signature still verifies over the body hash), the body is at most 1152 bytes, and at most 1000
+   record events per author are taken.
 
 Two rules of today's documents stand against W4 and have to be amended or avoided: invitation cards
 are "never forwarded", and `unlisted` cards MUST NOT be passed to third parties
