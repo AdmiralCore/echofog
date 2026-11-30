@@ -112,7 +112,9 @@ func TestDeletedGroupLeavesNoChat(t *testing.T) {
 // A new text channel of a space goes after the live ones of its kind, also after channels were
 // removed from the middle: its position is one past the highest live position, not their count.
 func TestNewChannelGoesLastAfterRemovalsV1(t *testing.T) {
-	alice, _ := startNode(t, "alice")
+	_, alice := startNode(t, "alice")
+	_, err := alice.Conversations()
+	require.NoError(t, err)
 	g, err := alice.CreateGroup("Space", "", "group")
 	require.NoError(t, err)
 	ref := groupRef(g.ID)
