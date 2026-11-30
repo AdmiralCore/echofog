@@ -4,6 +4,7 @@
   import { bytes, duration } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
+  import { failKey } from '../filefail.js';
   import { openLinkDialog } from '../links.js';
 
   export let file; // { fid, name, size, thumb, w, h } from the message
@@ -66,7 +67,7 @@
     </div>
     {#if xfer.stalled}<span class="note">{$t('files.stalled')}</span>{/if}
   {/if}
-  {#if xfer?.error && (state === 'failed')}<span class="note err">{xfer.error}</span>{/if}
+  {#if xfer?.error && (state === 'failed')}<span class="note err">{$t(failKey(xfer))}</span>{/if}
 
   <div class="acts">
     {#if state === 'offered' && !mine}

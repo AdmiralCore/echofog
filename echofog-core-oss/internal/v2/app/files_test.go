@@ -141,6 +141,7 @@ type fakeFiles struct {
 	block     chan struct{} // when set, Fetch waits for it (or for its context)
 	confirm   bool          // tell the sender that the file arrived, as files.Fetch does
 	err       error
+	cancelled func() // called when a held back fetch is cancelled, before it returns
 }
 
 func (f *fakeFiles) Fetch(ctx context.Context, from [32]byte, o files.Offer, st files.Store, opt files.FetchOptions) error {
@@ -174,6 +175,12 @@ func (f *fakeFiles) Fetch(ctx context.Context, from [32]byte, o files.Offer, st 
 	if block != nil {
 		select {
 		case <-ctx.Done():
+			f.mu.Lock()
+			hook := f.cancelled
+			f.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			return ctx.Err()
 		case <-block:
 		}
@@ -729,30 +736,16 @@ func TestDownloadSurvivesARestart(t *testing.T) {
 	if _, inflight, _ := b.net.stats(); inflight != 0 {
 		t.Fatalf("%d fetches outlived Stop", inflight)
 	}
-	got := b.state(tr.ID)
-	if got.State != app.FileActive || !got.Stalled || got.Dir != app.DirIn || got.Name != "big.bin" {
-		t.Fatalf("after the restart %+v", got)
-	}
-	if _, err := b.app.AcceptFile(tr.ID); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
+	// the download goes on by itself: nobody accepts it a second time
 	done := b.waitState(tr.ID, app.FileDone)
+	if done.Dir != app.DirIn || done.Name != "big.bin" {
+		t.Fatalf("after the restart %+v", done)
+	}
 	if disk, _ := os.ReadFile(done.Path); !bytes.Equal(disk, data) {
 		t.Fatal("the file differs after the resume")
 	}
 	if _, _, puts := b.net.stats(); puts != 6 {
 		t.Fatalf("%d chunks fetched across the restart, want 6", puts)
-	}
-}
-
-func TestOutgoingOffersDoNotSurviveARestart(t *testing.T) {
-	a, b := pair(t, app.FileLimits{})
-	path, _ := a.file("x.bin", 100)
-	tr, _ := a.app.SendFile(context.Background(), b.hex(), path)
-	_ = a.app.Start(context.Background())
-	a.restart()
-	if got := a.state(tr.ID); got.State != app.FileFailed || got.Error == "" {
-		t.Fatalf("an offer whose source went with the process: %+v", got)
 	}
 }
 

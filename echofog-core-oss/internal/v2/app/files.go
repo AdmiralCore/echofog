@@ -51,6 +51,16 @@ const (
 	DirOut = "out"
 )
 
+// Why a transfer failed, for the reasons a screen has words for (Transfer.Error). They are codes, not text to
+// show; FileErrRestart is also what the records of earlier builds hold.
+const (
+	FileErrRestart       = "interrupted by a restart"
+	FileErrSourceMissing = "source-missing" // the file to send is not there or cannot be read
+	FileErrSourceChanged = "source-changed" // it is not the file that was offered any more
+	FileErrShare         = "share-failed"   // it is there, but the node cannot serve it again
+	FileErrExpired       = "expired: nobody took the file"
+)
+
 // Transfer is a file sent to or received from a contact.
 type Transfer struct {
 	ID    string
@@ -103,7 +113,8 @@ type fetchOver struct {
 func (f fetchOver) Fetch(ctx context.Context, from [32]byte, o files.Offer, st files.Store, opt files.FetchOptions) error {
 	s, err := f.open(ctx, from)
 	if err != nil {
-		return err
+		// not reached now (offline, or just after a start): the download waits for the sender
+		return fmt.Errorf("%w: %w", files.ErrUnavailable, err)
 	}
 	return files.Fetch(ctx, s, o, st, opt)
 }
@@ -111,7 +122,7 @@ func (f fetchOver) Fetch(ctx context.Context, from [32]byte, o files.Offer, st f
 // FileLimits bound the file domain. Zero fields take the defaults.
 type FileLimits struct {
 	MaxFileSize  int64         // largest file sent or received
-	MaxActive    int           // fetches running at once
+	MaxActive    int           // fetches running at once; one that waits for its sender is not running
 	MaxOffers    int           // incoming offers waiting for an answer
 	MaxPerSender int           // of them, from one contact
 	MaxTransfers int           // records kept (finished ones go first)
@@ -190,6 +201,7 @@ type xfer struct {
 	src       io.Closer // the open source of an outgoing file
 	entry     *voice.Entry
 
+	resume   bool // left unfinished by the last process: Start goes on with it (files_resume.go)
 	running  bool
 	stalled  bool
 	cancel   context.CancelFunc
@@ -213,6 +225,8 @@ type fileState struct {
 	root   context.Context
 	stop   context.CancelFunc
 	wg     sync.WaitGroup
+	// stopping: Stop waits for the fetches, and no new one starts until they have ended
+	stopping bool
 
 	inbox   *voice.Inbox
 	voiceBy map[string]voiceRef
@@ -241,8 +255,8 @@ func nodeOfHex(s string) ([32]byte, bool) {
 	return n, true
 }
 
-// load reads the saved records once; the caller holds fx.mu. A file this process was sending, or a
-// voice clip it was fetching, cannot go on after a restart: the source or the message is gone.
+// load reads the saved records once; the caller holds fx.mu. Outgoing files and accepted downloads go on
+// after a restart (files_resume.go). A voice clip does not: it is held in memory, and that is gone.
 func (a *App) load() {
 	s := &a.fx
 	if s.loaded {
@@ -271,9 +285,13 @@ func (a *App) load() {
 			}
 			x := &xfer{rec: r, offer: o}
 			restoreSets(x)
-			if !final(r.State) && (r.Dir == DirOut || r.Voice) {
-				x.rec.State, x.rec.Error = FileFailed, "interrupted by a restart"
+			switch {
+			case final(r.State):
+			case r.Voice:
+				x.rec.State, x.rec.Error = FileFailed, FileErrRestart
 				a.save(x)
+			case r.Dir == DirOut || r.State == FileActive:
+				x.resume = true
 			}
 			s.m[r.ID] = x
 		}
@@ -376,11 +394,15 @@ func (a *App) ctx() context.Context {
 func (a *App) stopFiles() {
 	s := &a.fx
 	s.mu.Lock()
+	s.stopping = true
 	if s.stop != nil {
 		s.stop()
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
+	s.mu.Lock()
+	s.stopping = false
+	s.mu.Unlock()
 }
 
 // get finds a transfer; the caller holds fx.mu.
@@ -399,7 +421,7 @@ func (a *App) sweepLocked() (changed []Transfer, drop []*xfer) {
 	ttl, now := a.limits().OfferTTL, a.now()
 	for _, x := range a.fx.m {
 		if x.rec.Dir == DirOut && x.rec.State == FileOffered && now.Sub(time.UnixMilli(x.rec.Created)) > ttl {
-			x.rec.State, x.rec.Error = FileFailed, "expired: nobody took the file"
+			x.rec.State, x.rec.Error = FileFailed, FileErrExpired
 			a.save(x)
 			changed = append(changed, snap(x))
 			drop = append(drop, x)
@@ -697,7 +719,10 @@ func doneBytes(chunks int, o files.Offer) int64 {
 
 // AcceptFile starts (or, after a restart or a stall, resumes) the download of an offered file. The
 // chunks already verified are kept: the store is bound to the root of the offer.
-func (a *App) AcceptFile(id string) (Transfer, error) {
+func (a *App) AcceptFile(id string) (Transfer, error) { return a.accept(nil, id) }
+
+// accept is AcceptFile with the context the fetch lives under; nil means the one of the running fetches.
+func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 	if a.cfg.FileNet == nil {
 		return Transfer{}, ErrFilesOff
 	}
@@ -708,17 +733,11 @@ func (a *App) AcceptFile(id string) (Transfer, error) {
 		s.mu.Unlock()
 		return Transfer{}, err
 	}
-	if x.rec.Dir != DirIn || !(x.rec.State == FileOffered || (x.rec.State == FileActive && !x.running)) {
+	if s.stopping || x.rec.Dir != DirIn || !(x.rec.State == FileOffered || (x.rec.State == FileActive && !x.running)) {
 		s.mu.Unlock()
 		return Transfer{}, ErrBadState
 	}
-	running := 0
-	for _, y := range s.m {
-		if y.running {
-			running++
-		}
-	}
-	if running >= a.limits().MaxActive {
+	if a.busyLocked() >= a.limits().MaxActive {
 		s.mu.Unlock()
 		return Transfer{}, ErrTooManyTransfers
 	}
@@ -730,7 +749,7 @@ func (a *App) AcceptFile(id string) (Transfer, error) {
 
 	st, err := files.OpenFileStore(a.cfg.FileDir, offer, a.cfg.FileFree)
 	s.mu.Lock()
-	if err != nil || final(x.rec.State) {
+	if err != nil || s.stopping || final(x.rec.State) {
 		x.running = false
 		close(x.finished)
 		s.mu.Unlock()
@@ -743,9 +762,12 @@ func (a *App) AcceptFile(id string) (Transfer, error) {
 		}
 		return Transfer{}, err
 	}
-	ctx, cancel := context.WithCancel(a.ctx())
+	if parent == nil {
+		parent = a.ctx()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	x.cancel = cancel
-	x.stalled = false
+	x.stalled, x.resume = false, false
 	x.rec.State, x.rec.Error = FileActive, ""
 	x.rec.Done = doneBytes(st.Count(), offer)
 	x.rate, x.lastAt, x.lastDone = 0, a.now(), x.rec.Done
@@ -774,6 +796,7 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 		x.running, x.cancel = false, nil
 		close(x.finished)
 		s.mu.Unlock()
+		a.resumeQueued() // a slot is free
 	}()
 	wait := fetchRetryFirst
 	for {
@@ -787,12 +810,17 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 		case ctx.Err() != nil:
 			return
 		case files.Waiting(err):
-			a.stall(x, doneBytes(st.Count(), x.offer), true)
-			if !a.waitRetry(ctx, wait) {
-				return
+			a.stall(x, doneBytes(st.Count(), x.offer))
+			a.resumeQueued() // its slot is free while it waits
+			for {
+				if !a.waitRetry(ctx, wait) {
+					return
+				}
+				wait = min(wait*2, fetchRetryMax)
+				if a.unstall(x) {
+					break
+				}
 			}
-			wait = min(wait*2, fetchRetryMax)
-			a.stall(x, doneBytes(st.Count(), x.offer), false)
 		default:
 			a.fail(x, err)
 			return
@@ -833,20 +861,47 @@ func (a *App) progress(x *xfer, done int64) {
 	a.emit(t)
 }
 
-func (a *App) stall(x *xfer, done int64, stalled bool) {
+func (a *App) stall(x *xfer, done int64) {
 	s := &a.fx
 	s.mu.Lock()
 	if x.rec.State != FileActive {
 		s.mu.Unlock()
 		return
 	}
-	x.stalled, x.rec.Done = stalled, done
-	if stalled {
-		a.save(x)
-	}
+	x.stalled, x.rec.Done = true, done
+	a.save(x)
 	t := snap(x)
 	s.mu.Unlock()
 	a.emit(t)
+}
+
+// unstall takes a slot again for a download that waited for its sender; false: all are taken, it waits on.
+func (a *App) unstall(x *xfer) bool {
+	s := &a.fx
+	s.mu.Lock()
+	if x.rec.State != FileActive { // ended meanwhile: the fetch sees that
+		s.mu.Unlock()
+		return true
+	}
+	if a.busyLocked() >= a.limits().MaxActive {
+		s.mu.Unlock()
+		return false
+	}
+	x.stalled = false
+	t := snap(x)
+	s.mu.Unlock()
+	a.emit(t)
+	return true
+}
+
+// busyLocked counts the downloads that hold a slot: one that waits for its sender holds none.
+func (a *App) busyLocked() (n int) {
+	for _, y := range a.fx.m {
+		if y.running && !y.stalled {
+			n++
+		}
+	}
+	return n
 }
 
 func (a *App) fail(x *xfer, err error) {
