@@ -205,6 +205,10 @@ func UserMessage(err error) string {
 		return fmt.Sprintf("В группе уже %d действующих приглашений: отзовите лишние", MaxActiveInvites)
 	case errors.Is(err, ErrNoPass):
 		return "Такого пропуска нет"
+	case errors.Is(err, node.ErrLinkNotRegistered):
+		return "Ссылка появится после подключения к входному узлу"
+	case errors.Is(err, ErrLinkNotRevocable):
+		return "Эту постоянную ссылку отозвать нельзя"
 	case errors.Is(err, node.ErrNoDomesticEntry):
 		return "В вашей стране нет подходящего входного узла: подключение по этой сети невозможно"
 	case errors.Is(err, node.ErrRouteUnsupported):

@@ -280,6 +280,9 @@ type ControlConfig struct {
 	// OnPunch receives PUNCH_OFFER and PUNCH_SYNC with the session they arrived on (T6.2). Nil drops
 	// them.
 	OnPunch func(*mux.Session, frame.Frame)
+	// OnGrant receives PASS_GRANT with the session it arrived on (drafts/reach-card.md §4). Nil
+	// drops it.
+	OnGrant func(*mux.Session, frame.Frame)
 }
 
 // observed feeds one OBSERVED_ADDR payload or HsResp.observed value to the Observer.
@@ -328,6 +331,14 @@ func (c *Control) handle(src controlSource, f frame.Frame) {
 		if c.cfg.OnPunch != nil && src.sess != nil {
 			if s := src.sess.Load(); s != nil {
 				c.cfg.OnPunch(s, f)
+			}
+		}
+		return
+	}
+	if f.Type == frame.TypePassGrant {
+		if c.cfg.OnGrant != nil && src.sess != nil {
+			if s := src.sess.Load(); s != nil {
+				c.cfg.OnGrant(s, f)
 			}
 		}
 		return

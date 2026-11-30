@@ -181,6 +181,9 @@ type InviteOptions struct {
 	// invitation must carry only its own masking key and listener, never the contacts key or the
 	// contacts listener (objects.md §10.3).
 	OnlyThese bool
+	// Addressless lets OnlyThese name no listener at all: the invitation of a node without a
+	// listener, reached through its entry node only (drafts/reach-card.md §2).
+	Addressless bool
 }
 
 // Errors of the builder.
@@ -397,7 +400,7 @@ func (b *CardBuilder) IssueInvite(ctx context.Context, opt InviteOptions) (*Issu
 	if len(opt.InviteID) != inviteIDLen {
 		return nil, fmt.Errorf("%w: invite_id is %d bytes, want %d", ErrConfig, len(opt.InviteID), inviteIDLen)
 	}
-	if opt.OnlyThese && len(opt.Listeners) == 0 {
+	if opt.OnlyThese && len(opt.Listeners) == 0 && !opt.Addressless {
 		return nil, fmt.Errorf("%w: an invitation needs a listener", ErrConfig)
 	}
 	return b.issueLocked(ctx, objects.ScopeInvite, opt.InviteID, opt.Listeners, opt.OnlyThese)

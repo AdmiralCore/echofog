@@ -27,6 +27,15 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/secret"
 )
 
+// OldRelayForTest makes a node a relay that does not offer bound-rendezvous.
+func OldRelayForTest(c *Config) { c.noBoundRendezvous = true }
+
+// RelayRegistrationsForTest is how many rendezvous IDs this node's relay holds for a node.
+func (r *Runtime) RelayRegistrationsForTest(n NodeID) int { return r.relaySrv.Registrations(n) }
+
+// KickReachRegisterForTest asks the register loop to run now.
+func (r *Runtime) KickReachRegisterForTest() { r.relayc.kickRegister() }
+
 var (
 	// LANDirectory is what the nearby-contacts directory sees for the contacts.
 	LANDirectory = func(r *Runtime, ds ...DeviceID) []lan.Device {

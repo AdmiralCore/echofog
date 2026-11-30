@@ -135,6 +135,23 @@ func (n *NodeApi) RemovePassDevice(id, peerID string) error {
 	return n.netDomain().RemovePassDevice(id, peerID)
 }
 
+// GetContactLink returns the permanent contact link of the "Me" screen. Protocol 2 only.
+func (n *NodeApi) GetContactLink() (ContactLinkView, error) {
+	return n.netDomain().GetContactLink()
+}
+
+// RevokeContactLink revokes the permanent contact link; the next GetContactLink makes a new one.
+// Contacts stay. Protocol 2 only.
+func (n *NodeApi) RevokeContactLink() error {
+	return n.netDomain().RevokeContactLink()
+}
+
+func (n *v1NetBackend) GetContactLink() (ContactLinkView, error) {
+	return ContactLinkView{}, errContactLinkV2
+}
+
+func (n *v1NetBackend) RevokeContactLink() error { return errContactLinkV2 }
+
 func (n *NodeApi) RevokePass(id string) (PassView, error) {
 	return n.netDomain().RevokePass(id)
 }

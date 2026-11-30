@@ -73,11 +73,20 @@ func (r *Runtime) chatDirectory() chat.Directory {
 			return
 		}
 		r.known = kd
+		r.knownUp.Store(kd)
 	})
 	if r.known == nil {
 		return chatDir{r}
 	}
 	return r.known
+}
+
+// chatSessionUp tells the chat directory that a session with the device is up: a prekeys request
+// that found no way to the device may be tried again at once (drafts/reach-card.md §5.1).
+func (r *Runtime) chatSessionUp(device [32]byte) {
+	if kd := r.knownUp.Load(); kd != nil {
+		kd.SessionUp(device)
+	}
 }
 
 // KnownChatNamespace is the store namespace of the kept prekeys of chat/2 contacts (chat-addressing.md §3).
@@ -171,7 +180,7 @@ func (r *Runtime) registerChat() {
 	}
 	srv := chat.New(chat.Config{Bundles: cr, Receiver: svc, Now: r.clock.Now})
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
-		srv.Handle(ctx, chat.Peer{SID: p.SID, Path: p.Path, Remote: p.Remote}, st)
+		srv.Handle(ctx, chat.Peer{SID: p.SID, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
 	})
 	r.mu.Lock()
 	r.chat, r.chatKeys = svc, cr

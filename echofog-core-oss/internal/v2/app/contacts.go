@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -9,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -16,6 +19,8 @@ const (
 	contactPrefix = "c/"
 	maxAlias      = 64
 	maxContacts   = 10000
+	// forgetReachTimeout bounds the revocation of the passes of a deleted contact.
+	forgetReachTimeout = 10 * time.Second
 )
 
 // Contact is a person the user added.
@@ -104,6 +109,9 @@ func (a *App) saveContact(node string, r contactRec) error {
 	return a.cfg.Store.Put(ckey(node), v)
 }
 
+// IsBlocked says whether the account is a blocked contact.
+func (a *App) IsBlocked(account [32]byte) bool { return errors.Is(a.contactOK(account), ErrBlocked) }
+
 // Contacts lists contacts by alias.
 // IsContact says whether the account is one of the contacts and not blocked.
 func (a *App) IsContact(account [32]byte) bool { return a.contactOK(account) == nil }
@@ -172,17 +180,48 @@ func (a *App) SetAlias(node, alias string) error {
 
 // DeleteContact removes a contact.
 func (a *App) DeleteContact(node string) error {
-	a.cmu.Lock()
-	defer a.cmu.Unlock()
-	if _, err := a.loadContact(node); err != nil {
+	exists := func() error {
+		a.cmu.Lock()
+		defer a.cmu.Unlock()
+		_, err := a.loadContact(node)
 		return err
 	}
+	if err := exists(); err != nil {
+		return err
+	}
+	// The way to each other ends first: when that fails the contact stays, and deleting it again
+	// tries again.
+	if err := a.forgetReach(node); err != nil {
+		return err
+	}
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
 	return a.cfg.Store.Delete(ckey(node))
 }
 
 // Block marks a contact blocked: a link to it is not followed.
 func (a *App) Block(node string) error {
-	return a.update(node, func(r *contactRec) { r.Blocked = true })
+	if err := a.update(node, func(r *contactRec) { r.Blocked = true }); err != nil {
+		return err
+	}
+	return a.forgetReach(node)
+}
+
+// forgetReach ends what a deleted or blocked contact and this node can do to reach each other
+// (drafts/reach-card.md §4). It runs without cmu: the access manager asks the application about
+// contacts.
+func (a *App) forgetReach(id string) error {
+	rt, ok := a.cfg.Runtime.(reachRuntime)
+	if !ok {
+		return nil
+	}
+	b, err := hex.DecodeString(id)
+	if err != nil || len(b) != 32 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), forgetReachTimeout)
+	defer cancel()
+	return rt.ForgetReach(ctx, node.NodeID(b))
 }
 
 // Unblock lifts the mark.
