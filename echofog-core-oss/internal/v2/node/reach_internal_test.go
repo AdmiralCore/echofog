@@ -211,39 +211,91 @@ func TestReachIncomingTarget(t *testing.T) {
 func TestReachCircuitLimitsPerID(t *testing.T) {
 	c := newRelayClient(nil)
 	id := [32]byte{1}
-	_, first, _ := c.takeCircuit(id, false)
-	if ok, _, _ := c.takeCircuit(id, false); !ok {
+	_, first, _ := c.takeCircuit(id, nil, nil)
+	if ok, _, _ := c.takeCircuit(id, nil, nil); !ok {
 		t.Fatal("the second handshake on an ID")
 	}
-	if ok, _, _ := c.takeCircuit(id, false); ok {
+	if ok, _, _ := c.takeCircuit(id, nil, nil); ok {
 		t.Fatal("a third handshake on one ID at once")
 	}
 	first()
-	if ok, _, _ := c.takeCircuit(id, false); !ok {
+	if ok, _, _ := c.takeCircuit(id, nil, nil); !ok {
 		t.Fatal("a finished handshake frees the place")
 	}
+}
 
-	inv := [32]byte{2}
-	var closers []func()
-	for i := 0; i < maxCircuitsPerInvite; i++ {
-		ok, shaken, closed := c.takeCircuit(inv, true)
-		if !ok {
-			t.Fatalf("circuit %d of an invitation", i)
-		}
+// open takes a circuit of an invitation and ends its handshake at once.
+func openCircuit(c *relayClient, rid byte, pass access.PassID, source []byte) (bool, func()) {
+	ok, shaken, closed := c.takeCircuit([32]byte{rid}, &pass, source)
+	if ok {
 		shaken()
+	}
+	return ok, closed
+}
+
+// A link is shared: each who opens it holds at most two circuits on it, whichever day's rendezvous
+// ID they came by, and all of them together at most 64.
+func TestReachCircuitLimitsOfAnInvitation(t *testing.T) {
+	c := newRelayClient(nil)
+	pass, other := access.PassID{1}, access.PassID{2}
+	who := func(i int) []byte { return bytes.Repeat([]byte{byte(i + 1)}, 32) }
+
+	var closers []func()
+	for _, rid := range []byte{10, 11} {
+		ok, closed := openCircuit(c, rid, pass, who(0))
+		if !ok {
+			t.Fatalf("circuit by %d of the first caller", rid)
+		}
 		closers = append(closers, closed)
 	}
-	if ok, _, _ := c.takeCircuit(inv, true); ok {
-		t.Fatal("a fifth circuit on one invitation ID")
+	if ok, _ := openCircuit(c, 12, pass, who(0)); ok {
+		t.Fatal("a third circuit of one caller on one invitation")
+	}
+	if ok, _ := openCircuit(c, 13, other, who(0)); !ok {
+		t.Fatal("the same caller on another invitation")
 	}
 	closers[0]()
 	closers[0]()
-	if ok, shaken, _ := c.takeCircuit(inv, true); !ok {
+	if ok, _ := openCircuit(c, 10, pass, who(0)); !ok {
 		t.Fatal("a closed circuit frees one place")
-	} else {
-		shaken()
 	}
-	if ok, _, _ := c.takeCircuit(inv, true); ok {
+	if ok, _ := openCircuit(c, 10, pass, who(0)); ok {
 		t.Fatal("closing twice freed two places")
+	}
+	// 2 are held; 62 more callers make 64
+	for i := 1; i <= maxCircuitsPerInvite-2; i++ {
+		ok, closed := openCircuit(c, 10, pass, who(i))
+		if !ok {
+			t.Fatalf("caller %d: %d circuits are not the limit", i, i+1)
+		}
+		closers = append(closers, closed)
+	}
+	if maxCircuitsPerInvite != 64 {
+		t.Fatalf("an invitation holds %d circuits", maxCircuitsPerInvite)
+	}
+	if ok, _ := openCircuit(c, 10, pass, who(200)); ok {
+		t.Fatal("a circuit past the limit of the invitation")
+	}
+	closers[len(closers)-1]()
+	if ok, _ := openCircuit(c, 10, pass, who(200)); !ok {
+		t.Fatal("a closed circuit makes room for somebody else")
+	}
+}
+
+// A circuit whose caller the relay does not name (no CONNECT.expect) says nothing about who asks:
+// all of them together count as one caller.
+func TestReachCircuitsWithoutASource(t *testing.T) {
+	c := newRelayClient(nil)
+	pass := access.PassID{1}
+	for i := 0; i < maxCircuitsPerPair; i++ {
+		if ok, _ := openCircuit(c, 1, pass, nil); !ok {
+			t.Fatalf("circuit %d", i)
+		}
+	}
+	if ok, _ := openCircuit(c, 1, pass, nil); ok {
+		t.Fatal("callers the relay does not name are not counted")
+	}
+	if ok, _ := openCircuit(c, 1, pass, bytes.Repeat([]byte{7}, 32)); !ok {
+		t.Fatal("a named caller beside them")
 	}
 }

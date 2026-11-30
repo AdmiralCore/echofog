@@ -131,37 +131,44 @@ func TestReachStandingInvitationRenewAndRevoke(t *testing.T) {
 }
 
 func TestReachPendingContacts(t *testing.T) {
+	if access.MaxNewPendingPerHour != 30 || access.MaxPendingContacts != 100 {
+		t.Fatalf("%d new strangers an hour, %d at once", access.MaxNewPendingPerHour, access.MaxPendingContacts)
+	}
 	r := newListenerless(t)
-	in := r.standing(t)
+	// one standing invitation takes 64 people: the next one is asked for when it is used up
+	join := func(who int) (*access.Redeemed, error) { return r.redeem(t, r.standing(t).ID, who) }
 	var first *access.Redeemed
-	for i := 0; i < access.MaxNewPendingPerHour; i++ {
-		red, err := r.redeem(t, in.ID, i)
+	pending := 0
+	for ; pending < access.MaxNewPendingPerHour; pending++ {
+		red, err := join(pending)
 		if err != nil {
-			t.Fatalf("redeem %d: %v", i, err)
+			t.Fatalf("redeem %d: %v", pending, err)
 		}
 		if first == nil {
 			first = red
 		}
 	}
-	if _, err := r.redeem(t, in.ID, 100); !errors.Is(err, access.ErrLimit) {
-		t.Fatalf("the ninth new stranger in an hour: %v", err)
+	if _, err := join(1000); !errors.Is(err, access.ErrLimit) {
+		t.Fatalf("one more new stranger within the hour: %v", err)
 	}
 	// a contact the user accepted is not counted
-	r.accepted[contactID(101)] = true
-	if red, err := r.redeem(t, in.ID, 101); err != nil {
+	r.accepted[contactID(1001)] = true
+	if red, err := join(1001); err != nil {
 		t.Fatalf("an accepted contact: %v", err)
 	} else if p, _ := r.nl.Pass(red.PassID); p.Pending {
 		t.Fatal("an accepted contact is pending")
 	}
-	r.clock.Advance(time.Hour + time.Second)
-	for i := 0; i < access.MaxPendingContacts-access.MaxNewPendingPerHour; i++ {
-		if _, err := r.redeem(t, in.ID, 200+i); err != nil {
-			t.Fatalf("redeem after an hour %d: %v", i, err)
+	for pending < access.MaxPendingContacts {
+		r.clock.Advance(time.Hour + time.Second)
+		for n := 0; n < access.MaxNewPendingPerHour && pending < access.MaxPendingContacts; n, pending = n+1, pending+1 {
+			if _, err := join(pending + 100); err != nil {
+				t.Fatalf("pending stranger %d: %v", pending+1, err)
+			}
 		}
 	}
 	r.clock.Advance(time.Hour + time.Second)
-	if _, err := r.redeem(t, in.ID, 300); !errors.Is(err, access.ErrLimit) {
-		t.Fatalf("the seventeenth pending stranger: %v", err)
+	if _, err := join(2000); !errors.Is(err, access.ErrLimit) {
+		t.Fatalf("one more than %d pending strangers: %v", access.MaxPendingContacts, err)
 	}
 
 	// a pending pass lives 7 days, also when it is renewed
