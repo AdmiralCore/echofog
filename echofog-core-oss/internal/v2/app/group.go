@@ -1113,11 +1113,12 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if err := cv.Log().Open(c); err != nil {
 		return GroupInfo{}, err
 	}
-	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known {
-		// the history and the invitation are here already (we were in before): write the join now,
-		// the members weigh it
-		a.joinNow(ctx, b, cv, c)
+	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known && a.joinNow(ctx, b, cv, c) {
+		// the history and the invitation are here already (we were in before): the join is written
+		// now, the members weigh it
 	} else {
+		// not written here: our copy may still hold a ban whose lifting never reached us (the banned
+		// get no members' events), so the maker decides, and holds the lifted ban
 		issuer, _ := keyOfHex(p.Issuer)
 		_ = a.sendJoin(ctx, issuer, joinMsg{V: 1, Group: p.Genesis.GroupID, Nonce: p.Nonce, Pub: hex.EncodeToString(a.selfPubBytes())})
 	}
@@ -1125,25 +1126,28 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	return a.info(cv, c, rec), nil
 }
 
-// joinNow writes our own join event, once per invitation we took, and sends it to the members. A
-// refusal is silent.
-func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) {
+// joinNow writes our own join event, once per invitation we took, and sends it to the members. It
+// reports whether the join was written: a refusal (our copy holds a ban) is silent here and leaves
+// the join unclaimed, so that the maker can be asked instead.
+func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) bool {
 	if cv.Log().Closed(c) {
-		return
+		return false
 	}
 	r, ok := b.claimJoin(c.Group)
 	if !ok {
-		return
+		return false
 	}
 	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: convlog.MemberJoin, Member: a.selfPubBytes(), Via: r.Via})
 	if err != nil {
-		return
+		b.unclaimJoin(c.Group)
+		return false
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// our own list may not name the one who let us in (we were removed once): they get it directly
 	if p, ok := keyOfHex(r.Issuer); ok {
 		a.sendEvent(ctx, p, raw)
 	}
+	return true
 }
 
 // hello opens a sync with a peer when the engine can.
@@ -1401,8 +1405,8 @@ func (a *App) onGroupChange(ch convlog.Change) {
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}
-		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
-			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
+		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
+			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
 		}
 	}
 	r, ok := b.rec(ch.Conv.Group)

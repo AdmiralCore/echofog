@@ -169,6 +169,21 @@ func (b *GroupBook) claimJoin(id string) (groupRec, bool) {
 	return *r, true
 }
 
+// unclaimJoin lets the join be written again: its write was refused here, so it is not written yet.
+func (b *GroupBook) unclaimJoin(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || !r.JoinSent {
+		return
+	}
+	r.JoinSent = false
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+}
+
 // forget removes a record.
 func (b *GroupBook) forget(id string) {
 	b.mu.Lock()
