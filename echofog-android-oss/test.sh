@@ -11,6 +11,9 @@ cd "$here/app/src"
   main/java/org/echofog/android/Bridge.java \
   main/java/org/echofog/android/Assets.java \
   main/java/org/echofog/android/CoreLifecycle.java \
+  main/java/org/echofog/android/CoreState.java \
+  main/java/org/echofog/android/Alerts.java \
+  main/java/org/echofog/android/FetchRun.java \
   main/java/org/echofog/android/SealedBlob.java \
   test/java/org/echofog/android/HostTests.java
 "${bin}java" -cp "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" org.echofog.android.HostTests

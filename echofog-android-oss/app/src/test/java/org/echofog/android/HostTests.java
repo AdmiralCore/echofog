@@ -262,31 +262,6 @@ public final class HostTests {
         });
     }
 
-    /** A node whose stop can be held, and that records what was done to it, in order. */
-    private static final class SlowNode implements CoreLifecycle.Node {
-        final List<String> done = Collections.synchronizedList(new ArrayList<>());
-        final CountDownLatch stopHeld = new CountDownLatch(1);
-        volatile boolean holdStop;
-        volatile Exception startFails;
-
-        @Override
-        public void start() throws Exception {
-            if (startFails != null) {
-                done.add("start failed");
-                throw startFails;
-            }
-            done.add("start");
-        }
-
-        @Override
-        public void stop() throws Exception {
-            if (holdStop) {
-                stopHeld.await(10, TimeUnit.SECONDS);
-            }
-            done.add("stop");
-        }
-    }
-
     private static String awaitError(CoreLifecycle life) {
         try {
             life.await(5);
@@ -297,59 +272,57 @@ public final class HostTests {
     }
 
     private static void lifecycleTests() {
-        // the service is destroyed and created again at once: the node must end up running
-        test("a start that comes while a stop runs starts the node after it", () -> {
-            SlowNode node = new SlowNode();
-            CoreLifecycle life = new CoreLifecycle(node);
-            life.start();
-            same(awaitError(life), null, "first start");
-            node.holdStop = true;
-            life.stop();
+        test("steps queued after a start run after it, in order, and a failing one is passed over", () -> {
+            List<String> done = Collections.synchronizedList(new ArrayList<>());
+            CountDownLatch gate = new CountDownLatch(1);
+            CountDownLatch last = new CountDownLatch(1);
+            CoreLifecycle life = new CoreLifecycle(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                done.add("start");
+            });
             long before = System.nanoTime();
             life.start();
-            life.stop();
-            life.start();
-            check(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "start or stop waited on the caller");
-            node.stopHeld.countDown();
-            same(awaitError(life), null, "the last start");
-            same(node.done, Arrays.asList("start", "stop", "start", "stop", "start"), "order");
+            life.then(() -> {
+                done.add("one");
+                throw new Exception("this step fails");
+            });
+            life.then(() -> {
+                done.add("two");
+                last.countDown();
+            });
+            check(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "the caller waited");
+            gate.countDown();
+            check(last.await(5, TimeUnit.SECONDS), "the last step did not run");
+            same(done, Arrays.asList("start", "one", "two"), "order");
         });
 
-        test("a call without a running core says so", () -> {
-            SlowNode node = new SlowNode();
-            CoreLifecycle life = new CoreLifecycle(node);
-            same(awaitError(life), "the core did not start: it is not running", "before any start");
-            life.start();
-            life.stop();
-            same(awaitError(life), "the core did not start: it is not running", "after a stop");
-        });
+        test("a call before any start says so", () ->
+                same(awaitError(new CoreLifecycle(() -> {})), "the core did not start: it is not running", "error"));
 
         test("a failed start is reported to every call and can be tried again", () -> {
-            SlowNode node = new SlowNode();
-            node.startFails = new Exception("mobile: store: broken");
-            CoreLifecycle life = new CoreLifecycle(node);
+            List<String> done = new ArrayList<>();
+            boolean[] broken = {true};
+            CoreLifecycle life = new CoreLifecycle(() -> {
+                if (broken[0]) {
+                    done.add("start failed");
+                    throw new Exception("mobile: store: broken");
+                }
+                done.add("start");
+            });
             life.start();
             same(awaitError(life), "the core did not start: mobile: store: broken", "first call");
             same(awaitError(life), "the core did not start: mobile: store: broken", "second call");
-            node.startFails = null;
+            broken[0] = false;
             life.start();
             same(awaitError(life), null, "after another start");
             life.start();
-            same(awaitError(life), null, "a start of a running node");
-            same(node.done, Arrays.asList("start failed", "start"), "one start of a running node");
+            same(awaitError(life), null, "a start of a running core");
+            same(done, Arrays.asList("start failed", "start"), "one start of a running core");
         });
 
         test("a start that hangs does not hold the caller of a call for ever", () -> {
             CountDownLatch never = new CountDownLatch(1);
-            CoreLifecycle life = new CoreLifecycle(new CoreLifecycle.Node() {
-                @Override
-                public void start() throws Exception {
-                    never.await();
-                }
-
-                @Override
-                public void stop() {}
-            });
+            CoreLifecycle life = new CoreLifecycle(never::await);
             life.start();
             try {
                 life.await(1);
@@ -361,8 +334,184 @@ public final class HostTests {
         });
     }
 
+    /** Records the states given to the core and holds the delayed changes until the test lets time pass. */
+    private static final class Clockwork implements CoreState.Core, CoreState.Timer {
+        final List<String> applied = new ArrayList<>();
+        final List<Runnable> due = new ArrayList<>();
+        long lastDelay;
+
+        @Override
+        public void apply(String state) {
+            applied.add(state);
+        }
+
+        @Override
+        public Runnable after(long ms, Runnable task) {
+            lastDelay = ms;
+            due.add(task);
+            return () -> due.remove(task);
+        }
+
+        void pass() {
+            List<Runnable> now = new ArrayList<>(due);
+            due.clear();
+            now.forEach(Runnable::run);
+        }
+    }
+
+    private static void stateTests() {
+        test("the window in front is the foreground, at once", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.coreStarted(); // nothing is shown and no service: a scheduled job started the core
+            same(c.applied, Arrays.asList("suspended"), "a core nobody asked to stay connected");
+            state.window(true);
+            same(c.applied, Arrays.asList("suspended", "foreground"), "the window opened");
+        });
+
+        test("a hidden window with the service is limited, after a grace time", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted();
+            state.window(false);
+            same(c.applied, new ArrayList<String>(), "at once");
+            same(c.lastDelay, CoreState.GRACE_MS, "grace");
+            c.pass();
+            same(c.applied, Arrays.asList("limited"), "after the grace time");
+        });
+
+        test("a window that comes back within the grace time changes nothing", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted();
+            for (int i = 0; i < 3; i++) {
+                state.window(false);
+                state.window(true);
+            }
+            same(c.due.size(), 0, "changes still due");
+            c.pass();
+            same(c.applied, new ArrayList<String>(), "applied");
+        });
+
+        test("without the service a hidden window suspends the core; the service back lifts it", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted();
+            state.window(false);
+            state.service(false); // the user switched "stay connected" off before the grace time ended
+            c.pass();
+            same(c.applied, Arrays.asList("suspended"), "one change, to where things stand");
+            state.service(true);
+            c.pass();
+            same(c.applied, Arrays.asList("suspended", "limited"), "the service came back");
+        });
+
+        test("a core started again gets the state that holds now", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.service(true);
+            c.pass();
+            c.applied.clear();
+            state.coreStarted();
+            same(c.applied, Arrays.asList("limited"), "told again, at once");
+            same(c.due.size(), 0, "changes still due");
+        });
+
+        test("what is shown and what runs are told apart", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            check(!state.windowVisible() && !state.serviceAlive(), "at the start");
+            state.service(true);
+            check(state.serviceAlive() && !state.windowVisible(), "the service");
+            state.window(true);
+            check(state.windowVisible(), "the window");
+        });
+    }
+
+    private static void alertTests() {
+        test("only the signal of a new message makes a notification, and only while the window is hidden", () -> {
+            String signal = "{\"kind\":\"message.new\",\"source\":\"chat\"}"; // as mobile/delivery.go
+            check(Alerts.announce(signal, false), "hidden window");
+            check(!Alerts.announce(signal, true), "the window shows the message itself");
+            for (String other : new String[] {null, "", "{}", "{\"kind\":\"chat.changed\",\"source\":\"chat\"}",
+                    "{\"text\":\"message.new\"}", signal + " "}) {
+                check(!Alerts.announce(other, false), "announced " + other);
+            }
+        });
+    }
+
+    private static final class JobSteps implements FetchRun.Steps {
+        final List<String> done = new ArrayList<>();
+        boolean service;
+        Exception notStarted;
+        RuntimeException fetchCrash;
+
+        @Override
+        public boolean serviceAlive() {
+            return service;
+        }
+
+        @Override
+        public void startCore() {
+            done.add("start");
+        }
+
+        @Override
+        public void awaitCore() throws Exception {
+            done.add("await");
+            if (notStarted != null) {
+                throw notStarted;
+            }
+        }
+
+        @Override
+        public void fetch(int seconds) {
+            done.add("fetch " + seconds);
+            if (fetchCrash != null) {
+                throw fetchCrash;
+            }
+        }
+    }
+
+    private static void jobTests() {
+        test("a scheduled run starts the core, waits for it and fetches once", () -> {
+            JobSteps steps = new JobSteps();
+            same(FetchRun.run(steps), "fetched", "outcome");
+            same(steps.done, Arrays.asList("start", "await", "fetch " + FetchRun.FETCH_SECONDS), "steps");
+        });
+
+        test("while the service keeps the connection there is nothing to do", () -> {
+            JobSteps steps = new JobSteps();
+            steps.service = true;
+            same(FetchRun.run(steps), "skipped", "outcome");
+            same(steps.done, new ArrayList<String>(), "steps");
+        });
+
+        test("a core that does not start, or a crash of the fetch, ends the run and not the app", () -> {
+            JobSteps steps = new JobSteps();
+            steps.notStarted = new Exception("the core did not start in time");
+            same(FetchRun.run(steps), "failed: Exception", "outcome");
+            same(steps.done, Arrays.asList("start", "await"), "no fetch without a core");
+            JobSteps crash = new JobSteps();
+            crash.fetchCrash = new IllegalStateException("secret detail");
+            same(FetchRun.run(crash), "failed: IllegalStateException", "outcome without the text");
+        });
+
+        test("the period is within what the system allows", () ->
+                check(FetchRun.PERIOD_MS >= TimeUnit.MINUTES.toMillis(15), "less than 15 minutes"));
+    }
+
     public static void main(String[] args) {
         lifecycleTests();
+        stateTests();
+        alertTests();
+        jobTests();
         bridgeTests();
         assetTests();
         blobTests();
