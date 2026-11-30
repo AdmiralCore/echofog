@@ -265,3 +265,17 @@ func TestTooManyArgumentsAreNotUnpacked(t *testing.T) {
 		t.Fatalf("%.0f allocations to refuse a long array", allocs)
 	}
 }
+
+// The name comes from the page: a refusal does not copy a huge one back.
+func TestRefusalDoesNotRepeatAHugeName(t *testing.T) {
+	var none *Table
+	for _, tb := range []*Table{table(t, &target{}), none} {
+		_, err := tb.Call(context.Background(), strings.Repeat("n", 1<<20), []byte(`[]`))
+		if !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("not ErrNotAllowed: %.100v", err)
+		}
+		if n := len(err.Error()); n > 200 {
+			t.Fatalf("an error of %d bytes", n)
+		}
+	}
+}
