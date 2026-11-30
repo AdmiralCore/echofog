@@ -452,6 +452,24 @@ func (a *App) DeleteContact(peerID string) error {
 	return nodeAPI.DeleteContact(peerID)
 }
 
+// GetContactLink returns the permanent contact link of the "Me" screen (protocol 2).
+func (a *App) GetContactLink() (api.ContactLinkView, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return api.ContactLinkView{}, errors.New("node not started")
+	}
+	return nodeAPI.GetContactLink()
+}
+
+// RevokeContactLink revokes the permanent contact link; the next GetContactLink makes a new one.
+func (a *App) RevokeContactLink() error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errors.New("node not started")
+	}
+	return nodeAPI.RevokeContactLink()
+}
+
 func (a *App) GetNetworkStatus() map[string]interface{} {
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
