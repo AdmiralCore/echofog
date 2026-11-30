@@ -1,8 +1,7 @@
 # Android client (protocol v2): architecture
 
-Status: draft, 2026-11-30. Wire format: no change. Binding rules: `docs/protocol/v2/platforms.md`.
-**[code]** is in the tree, **[plan]** is not written, **[check]** must be verified on a device or an
-emulator. The `.aar` builds; nothing has run on a phone or an emulator.
+Draft, 2026-11-30; no wire change; binding rules: platforms.md. **[code]** is in the tree, **[plan]** is not
+written, **[check]** needs a device or an emulator (the `.aar` builds; nothing has run on either).
 
 ## 1. Layers
 
@@ -14,6 +13,7 @@ emulator. The `.aar` builds; nothing has run on a phone or an emulator.
 | UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK | [plan] |
 
 The binding imports no `pkg/node`, `pkg/api/node` or v1 network tree (AD1, AD8; a test and a CI step).
+
 ## 2. Bridge
 
 ### 2.1 Contract
@@ -30,18 +30,17 @@ replaces all three paths. The 298 names and what stands behind each:
 `Call(command, args)`: a JSON **array** is a generic call, arguments in order; an **object** (or empty) is a
 named command of platforms.md §1.3, unchanged.
 
-- **Allow list only** (the web view shows other people's text; an injected script must reach only what the
-  screens need): a map of names to function values. No method is looked up by name on an object, so
-  only what is written in the list is reachable, a missing function does not compile, and the linker can
-  drop unused methods (`reflect.MethodByName` with a run-time name would stop that). Adding a line is a
-  reviewed change. **Today the list is empty:** every generic call is refused.
-- Arguments: exact count, at most 4 MiB; unknown object fields are refused (stricter than Wails, which
-  ignores them: check what the screens send when a line is added); `null` becomes the zero value.
+- **Allow list only** (the page shows other people's text; an injected script must reach only what screens need):
+  a map of names to functions. No method is looked up by name on an object, so nothing unlisted is reachable, a
+  missing function does not compile and unused methods can be dropped by the linker. Adding a line is a reviewed
+  change. **Today the list is empty:** every generic call is refused.
+- Arguments: exact count, at most 4 MiB; `null` becomes the zero value. Unknown object fields are refused,
+  stricter than Wails (decided): what a screen sends is fixed when its name is listed, with a test per name.
   A function with a variadic parameter, or a callback, channel or non-empty interface anywhere in an
   argument type, cannot be listed.
-- A panic while arguments are decoded, in the method or while the result is encoded becomes an error (not
-  one in a goroutine the method starts). The bridge's errors repeat no argument and no panic value. A
-  method's error passes unchanged, so a listed function must keep secrets out of it.
+- A panic in `Call`, named commands included, becomes an error (not one in a goroutine it starts). While `Stop`
+  waits for calls in flight, new calls are refused at once. The bridge's errors repeat no argument or panic value;
+  a method's own error passes unchanged, so a listed function must keep secrets out of it.
 - A first `context.Context` gets the 30 s of the command; other functions are unbounded and `Stop` waits.
 - **A listed entry is an adapter with the signature of `App.X`, never a backend method as it is.**
   Backends take paths (`SendFile(peer, path)`, `GroupSnapshotImport`/`Export`, `FileTransferPath`):
@@ -73,8 +72,9 @@ package without `pkg/node`, used by both apps. Task E19-2, **after the reachabil
   which reaches `internal/proto`: first move what it needs to a leaf package (AD2), or keep these
   methods on a desktop type that embeds the moved one. `backends.go` keeps building the v1 backends.
 - **Order**, one branch each, green after each: (1) host interface and leaf types, in place; (2) interfaces,
-  DTOs, helpers, pending stub; (3) chats and files; (4) groups; (5) network, contacts, bootstrap, ring,
-  notices, egress; (6) calls, door, overlay, throws, stage, whisper; then each domain's group B methods.
+  DTOs, helpers, pending stub; (3) **first domain: bootstrap and connection keeper** (E19-2a, §3);
+  (4) chats and files; (5) groups; (6) network, contacts, ring, notices, egress; (7) calls, door, overlay,
+  throws, stage, whisper; then each domain's group B methods.
 - **Desktop stays whole:** a branch only moves and exports; tests move with their files; after
   `wails generate` `App` keeps its methods (namespaces in `models.ts` change); `go test`, `npm test`, build.
 - **Boundary test** from branch 2: `go list -deps ./pkg/api/v2api` has no `pkg/node`, `pkg/api/node`,
@@ -84,22 +84,20 @@ package without `pkg/node`, used by both apps. Task E19-2, **after the reachabil
 
 ### 2.4 Events
 
-`OnEvent(json)`: one goroutine, in order, queue of 64, the oldest is dropped, a panic is caught [code].
-Today: `{source, kind, …}`. platforms.md §1.3: events carry no address, key, link or message text. The
-desktop events `conv:change`, `new_message` and `link:open` carry messages or a link. So [plan]: an event is
-a signal (desktop name, reference, revision); the Android transport fetches the data with `Call` and builds
-the desktop payload for the page. Changing the rule instead is the architect's decision. A dropped event
-must be harmless: after a gap or a resume the page reloads by revision.
+`OnEvent(json)`: one goroutine, in order, queue of 64, the oldest is dropped, a panic is caught [code]. Today:
+`{source, kind, …}`. **Decided:** an event is a signal (desktop name, reference, revision) [plan]; no message text
+or link goes on the event bus (platforms.md §1.3), although the desktop `conv:change`, `new_message` and
+`link:open` carry them: the transport reads the data with `Call`. A dropped event must be harmless: after a gap or
+a resume the page reloads by revision.
 
 ### 2.5 Host hardening [plan]
 
 - Web view: assets only from the APK, no network loads; file and content access off; the bridge answers only
   the main frame of the app's origin (a message channel with an origin check **[check]**); external links
   open in the system browser after confirmation; no debugging in release.
-- Only the launcher and link activities are exported; `PendingIntent`s are immutable. A link from outside
-  opens a preview and acts only after a tap.
-- Calls that weaken protection (anonymity, proxy, access mode, bootstrap nodes) are listed only with a
-  native confirmation. No message text on the lock screen by default. No links or secrets in logcat.
+- Only the launcher and link activities are exported; `PendingIntent`s are immutable. A link from outside opens
+  a preview and acts only after a tap. Calls that weaken protection (anonymity, proxy, access mode, bootstrap
+  nodes) need a native confirmation. No message text on the lock screen by default, no links or secrets in logcat.
 
 ## 3. Background and delivery without Google
 
@@ -107,7 +105,7 @@ No FCM: a push service sees who gets messages and when, and is blocked or absent
 
 **Gap that comes first:** the binding sets up no bootstrap source and no connection keeper. On the desktop
 both live in `pkg/api/node` (`openV2Bootstrap`, `v2_keepalive.go`), and the mailbox uses only relays that
-are already connected. Until they are in the binding (E19-2a), nothing below delivers reliably.
+are already connected. Until E19-2a, the first extracted domain, nothing below delivers reliably.
 
 | App state | Process | Core state | Delivery |
 |---|---|---|---|
@@ -140,19 +138,18 @@ are already connected. Until they are in the binding (E19-2a), nothing below del
 - Lost key: `Start` fails; the host offers recovery by phrase and never wipes or renews an account silently.
 - **Gaps:** no call returns the sealed phrase (such an account cannot be backed up), and a phrase from the
   config is not sealed. Both need host-only functions and `FLAG_SECURE` native screens [plan], not the page.
-- **Memory locking, open risk.** `internal/v2/secret` probes once and falls back to ordinary memory below
-  256 KiB of `RLIMIT_MEMLOCK` (Android often has 64 KiB); the binding reports it as the event
-  `node.memory-protection` [code]. But other packages linked into `mobile` call memguard directly
-  (`v2/chat/crypto`, `internal/crypto/x3dh` and `keymanager`, `internal/storage`, `wallet/tonwallet`), and
-  memguard panics when a lock fails. On Linux with `ulimit -l 64`, not root, the tests of `mobile`,
-  `v2/secret` and `v2/chat` pass (2026-11-30); they do not hold many sessions at once, so the rule of
-  platforms.md §1.2 is not shown to hold. First step of E19-3: a run with many concurrent chat sessions.
+- **Memory locking, open risk.** `internal/v2/secret` probes once, falls back to ordinary memory below 256 KiB of
+  `RLIMIT_MEMLOCK` (Android often has 64 KiB) and reports `node.memory-protection` [code]. Other packages linked
+  into `mobile` call memguard directly (`v2/chat/crypto`, `internal/crypto/x3dh` and `keymanager`,
+  `internal/storage`, `wallet/tonwallet`). **A refused lock there can hang the process:** in memguard 0.23, if it
+  is refused while an enclave is being opened, the panic path purges and blocks on a mutex the same stack holds,
+  so no `recover` helps. Seen 2026-11-30 on Windows, on `pilot3-cand9` too: tests that start and stop many nodes
+  in one process hang in `Start`. The rule of platforms.md §1.2 does not hold yet (E19-3m).
 
 ## 5. Memory
 
-`mem_cap_mb` is 128 on Android by default [code] and sizes the store, caches, sessions and circuits
-(platforms.md §2); the web view is outside it. The host may pass 96 on low-RAM devices **[check]**.
-Release gate: process memory after 1 h in a group. Packages: `arm64-v8a`, `x86_64` for the emulator.
+`mem_cap_mb` (128 on Android by default [code]) sizes store, caches, sessions and circuits (platforms.md §2),
+not the web view; 96 on low-RAM devices **[check]**. Release gate: process memory after 1 h in a group.
 
 ## 6. Network
 
@@ -161,9 +158,9 @@ Release gate: process memory after 1 h in a group. Packages: `arm64-v8a`, `x86_6
   Android 11+, so the host builds the list from `LinkProperties`.
 - CGNAT is normal: port mapping and STUN stay off, `udp=restricted` by default [code]; paths come from hole
   punching and relays. UDP blocked → TCP suites and relays. Two phones on cellular will often be relayed.
-- A phone takes no roles and has no public listener; `metered` turns off prefetch and relaying.
 - No country data in the binding: every address counts as across a border, so noise3 is never chosen [code];
-  offline country data comes before the pilot. NAT64 and IPv6-only carriers **[check]**.
+  offline country data comes before the pilot. A phone takes no roles and has no public listener. `metered`
+  turns off prefetch and relaying. NAT64 and IPv6-only carriers **[check]**.
 
 ## 7. Media
 
@@ -172,26 +169,29 @@ loopback bridge (pion, behind a build tag on mobile, platforms.md §1.2) is open
 
 ## 8. Not in the MVP
 
-VPN (`VpnService`, `tun_fd`) and exit; wallet, payments, vouchers (wallet code is still linked through
-`exit_gateway/core`, unreachable from the page: E19-3 removes it); sending a stream or the screen from the
-phone; relay, mailbox or DHT-server roles; iOS; Google Play (first: an APK from the site); multi-device.
+VPN (`VpnService`, `tun_fd`) and exit; wallet, payments, vouchers (still linked until E19-3, unreachable from
+the page); sending a stream or the screen from the phone; relay, mailbox or DHT-server roles; iOS; Google Play
+(first: an APK from the site); multi-device.
 
 **Build, checked 2026-11-30** (Windows, Go 1.27.3 forced with `GOTOOLCHAIN`, `x/mobile` as pinned in `go.mod`,
 NDK r27d, JDK 17): `gomobile bind -target=android/arm64,android/amd64 -androidapi 26 ./mobile` works without
 `-checklinkname=0`, `.aar` 41.8 MB; arm64 alone with `-ldflags="-s -w"` 11.7 MB (`libgojni.so` 35.7 MB).
 
 ## 9. Tasks, E19 revision 2
-
 A: security or architecture; B: core and binding; C: screens. In dependency order.
 
 | ID | Task | Class | Model |
 |---|---|---|---|
-| E19-1 | generic call over `Call` with an empty allow list (this change) | B | sonnet |
-| E19-3 | memory lock under many sessions first, `.aar` in CI, size budget, drop wallet code | B | sonnet |
+| E19-1 | generic call with an empty allow list; panics in `Call`; `Stop` without the node lock (this branch) | B | sonnet |
+| E19-3m | memguard bypasses: every direct call goes through `internal/v2/secret`; run many sessions and start/stop cycles under 64 KiB | A | sonnet, architect review |
+| E19-3 | `.aar` in CI, size budget, **take the wallet code out of the `.aar`** (`exit_gateway/core` → `tonwallet`, AD16) | B | sonnet |
 | E19-2 | after cand11: extract `pkg/api/v2api` (§2.3); fill the list domain by domain; event signals (§2.4) | B | sonnet |
-| E19-2a | bootstrap and connection keeper in the binding (§3), after E19-2 or as its first domain | B | sonnet |
-| E19-4 | Keystore store, backup exclusion, show and restore the phrase, fsync, memory notice | A | sonnet, architect review |
-| E19-5 | services, "stay connected", `FetchOnce`, fetch wake-up, power flags, notifications, battery | A | sonnet, architect review |
+| E19-2a | first domain of E19-2: bootstrap and connection keeper in the binding (§3) | B | sonnet |
+| E19-4 | Keystore store, backup exclusion, recovery by phrase, memory notice | A | sonnet, architect review |
+| E19-4a | `identity.sealed`: fsync the file and its directory around the rename | B | sonnet |
+| E19-4b | show the sealed phrase: host-only call, `FLAG_SECURE` screen; seal a phrase given in the config | A | sonnet, architect review |
+| E19-5a | `limited` keeps the sessions of a call, room or transfer; the fetch loop wakes on a state change | B | sonnet |
+| E19-5 | services, "stay connected", `FetchOnce`, power flags, notifications, battery | A | sonnet, architect review |
 | E19-6 | web view host, file tickets, hardening (§2.5), links, network callback | A | sonnet, architect review |
 | E19-7 | spec: calls and voice rooms on Android | A | architect |
 | E19-8 | Android transport in place of all three Wails paths (§2.1); hide groups D and E without a host | C | haiku |
