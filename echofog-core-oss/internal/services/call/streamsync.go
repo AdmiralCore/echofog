@@ -36,6 +36,7 @@ type streamDoubts struct {
 	from   types.PeerID            // the coordinator whose heartbeats are counted
 	absent map[string]heartbeatRun // streams the heartbeats do not list
 	behind map[string]heartbeatRun // streams they list at an epoch below the one held here
+	back   map[string]heartbeatRun // streams that ended here and they go on listing
 }
 
 // addToRun counts one more heartbeat against a stream and reports whether the run is long enough to act
@@ -90,6 +91,8 @@ func (m *CallManager) judgeStreamsLocked(room *ActiveRoomState, from types.PeerI
 		room.doubts.from = from
 	}
 
+	m.takeBackListedLocked(room, from, hb, now)
+
 	// a stream of ours it lacks it is told of again, and ours is never ended over that
 	for id, ann := range room.localStreams {
 		if _, listed := hb.Streams[id]; !listed && now.Sub(room.registeredAt[id]) >= reregisterInterval {
@@ -126,6 +129,30 @@ func (m *CallManager) judgeStreamsLocked(room *ActiveRoomState, from types.PeerI
 			m.treeLog.Info("Our tree of a stream is not the coordinator's, taking its next one", "stream", id,
 				"our_epoch", sm.Epoch, "coordinator_epoch", epoch)
 			room.StreamEngine.Rewind(id)
+		}
+	}
+}
+
+// takeBackListedLocked lets a stream that ended here be learnt again when the coordinator goes on
+// listing it: this node closed it while the call had not (it led a half of its own for a moment), or it
+// lost both floods of a new registration of the ID, and a room_sync does not bring back an ended ID.
+// It takes as long a run of heartbeats as closing does, so heartbeats from before a close are not
+// enough, and one that does not list the stream starts it again.
+func (m *CallManager) takeBackListedLocked(room *ActiveRoomState, from types.PeerID, hb signaling.CoordinatorHeartbeatPayload, now time.Time) {
+	for id := range room.doubts.back {
+		if _, listed := hb.Streams[id]; !listed {
+			delete(room.doubts.back, id)
+		}
+	}
+	for id := range hb.Streams {
+		if !room.Dispatcher.StreamEnded(id) {
+			delete(room.doubts.back, id)
+			continue
+		}
+		if addToRun(&room.doubts.back, id, now) {
+			m.logger.Info("The coordinator goes on listing a stream that ended here, taking it again", "stream", id,
+				"coordinator", calllog.Peer(from))
+			room.Dispatcher.OpenStream(id) // the next room_sync brings its tree
 		}
 	}
 }
