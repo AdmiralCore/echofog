@@ -5,9 +5,12 @@ gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web vi
 [docs/design/android-client.md](../docs/design/android-client.md).
 
 **What works:** the core starts in a foreground service, its account sealed by a key of the Android Keystore;
-the interface loads from the package and talks to the core over a message port. **What does not yet:** the
+the interface loads from the package and talks to the core over a message port. The core follows the window
+and the service (foreground, limited, suspended). Without the service (the notification's button gives the
+connection up until the app is opened again) a scheduled job fetches the mailbox about every 15 minutes, with
+no push service. A new message shows a notification that says only "New message". **What does not yet:** the
 binding's list of methods for the screens is empty, so the login screen says "Not available on Android yet".
-There are no calls, notifications of messages, invite links or VPN.
+The binding has no bootstrap or connection keeper, and there are no calls, invite links or VPN.
 
 ## Build
 

@@ -102,29 +102,29 @@ a resume the page reloads by revision.
 
 No FCM: a push service sees who gets messages and when, and is blocked or absent on some target phones.
 
-**Gap that comes first:** the binding sets up no bootstrap source and no connection keeper. On the desktop
-both live in `pkg/api/node` (`openV2Bootstrap`, `v2_keepalive.go`), and the mailbox uses only relays that
-are already connected. Until E19-2a, the first extracted domain, nothing below delivers reliably.
+**Gap that comes first:** the binding has no bootstrap source and no connection keeper (on the desktop both are
+in `pkg/api/node`). A queue is made only on a connected relay; a queue that exists is dialed by the relay's
+card. Until E19-2a, the first extracted domain, nothing below delivers reliably.
 
 | App state | Process | Core state | Delivery |
 |---|---|---|---|
 | on screen | Activity | `foreground` | live sessions; mailbox long-poll 30 s [code] |
-| call, voice room, transfer | foreground service with a notification | `foreground` | live |
-| "stay connected" (opt-in) | foreground service | `limited` | one session is kept; queues every 5 min, no long-poll [code] |
-| default in background | periodic work, at least 15 min apart, later in Doze **[check]** | start, fetch, stop | delayed; the UI says so |
-| killed or force-stopped | none | none | on next start, from the mailbox (items live 7 days) |
+| call, voice room, transfer | foreground service with a notification | `foreground` | live [plan] |
+| hidden, "stay connected" | foreground service | `limited`, 30 s after hiding | one session kept; queues every 5 min [code] |
+| hidden, connection given up | no service; a periodic job, 15 min, later in Doze **[check]** | `suspended`, lifted for one fetch | delayed [code] |
+| killed or force-stopped | none | none | at the next job or start, from the mailbox (items live 7 days) |
 
-- `limited` closes the other sessions once, whatever they carry (a call too), and does not forbid new
-  dials [code]. The host never sets it during a call, room or transfer, and `onTrimMemory` (which also
-  arrives when the UI is merely hidden) only frees host caches.
-- The fetch loop sleeps without a wake-up: after `limited` → `foreground` the next fetch may take 5 min
-  [code]. Fix: wake it on a state change [plan].
-- Service types **[check on the target SDK]**: calls `phoneCall` with `microphone`/`camera`; transfers
-  `dataSync` (time-limited since Android 15, so transfers resume); "stay connected" needs `remoteMessaging`
-  or `specialUse` and a store policy check. Microphone and camera services start only while the app is
-  visible. A call rings only while the process lives. [plan] `FetchOnce(timeout)` for periodic work.
-- Battery gate on two phones: default ≤ 2 % per idle day, "stay connected" ≤ 1 % per idle hour on Wi-Fi.
-  `low_power` and `metered` are read at `Start` only [code]: following the system needs a setter [plan].
+- "Stay connected" is on in the first apks, and a notification button gives it up until the window opens again
+  (open: opt-in was meant). A living process never stops the core, it suspends it (§4, memory lock) [code].
+- `limited` closes the other sessions once, even a call's, and allows new dials [code]: no host may set it
+  during a call, room or transfer (none works on the phone yet). `onTrimMemory` changes no state.
+- The job (`JobScheduler`, battery not low) calls `FetchOnce`, which lifts a suspended core to `limited` for
+  one fetch. The fetch loop wakes on a state change and after `NetworkChanged` instead of pausing on [code].
+- Another's new message that the chat does not silence (`App.ChatAlert`) emits the fixed event `message.new`,
+  holding nothing of it; with the window hidden the host shows "New message" [code].
+- Service types **[check]**: now `specialUse` (store policy); calls: `phoneCall` with `microphone`/`camera`;
+  long transfers: `dataSync` (time-limited). `low_power`, `metered` are read at `Start` only; setter [plan].
+- Battery gate on two phones: ≤ 2 % per idle day by the job, ≤ 1 % per idle hour on Wi-Fi when connected.
 
 ## 4. Keys
 
@@ -190,8 +190,8 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | E19-4 | Keystore store, backup exclusion, recovery by phrase, memory notice | A | sonnet, architect review |
 | E19-4a | `identity.sealed`: fsync the file and its directory around the rename | B | sonnet |
 | E19-4b | show the sealed phrase: host-only call, `FLAG_SECURE` screen; seal a phrase given in the config | A | sonnet, architect review |
-| E19-5a | `limited` keeps the sessions of a call, room or transfer; the fetch loop wakes on a state change | B | sonnet |
-| E19-5 | services, "stay connected", `FetchOnce`, power flags, notifications, battery | A | sonnet, architect review |
+| E19-5a | `limited` keeps the sessions of a call, room or transfer | B | sonnet |
+| E19-5 | background left: choosing "stay connected", jobs after a reboot, power flags, battery measurement, device checks | A | sonnet, architect review |
 | E19-6 | web view host, file tickets, hardening (§2.5), links, network callback | A | sonnet, architect review |
 | E19-7 | spec: calls and voice rooms on Android | A | architect |
 | E19-8 | Android transport in place of all three Wails paths (§2.1); hide groups D and E without a host | C | haiku |
