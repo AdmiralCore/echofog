@@ -1550,6 +1550,11 @@ func (a *App) onGroupChange(ch convlog.Change) {
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}
+		if (m.Action == convlog.MemberJoin || m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
+			// whatever the log says of an account answers the request it waited with, here or at
+			// another who may let in: an old one must not bring a removed member back
+			_ = a.cfg.Store.Delete(requestKey(ch.Conv.Group, nodeHexOfPub([32]byte(m.Member))))
+		}
 		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
 			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
 		}
