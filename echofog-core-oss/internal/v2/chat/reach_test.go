@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -71,5 +72,23 @@ func TestReachBundleOverRelayedPassSession(t *testing.T) {
 	// a direct session needs no pass, as before
 	if !bundleOnce(t, s, Peer{SID: [16]byte{250}, Path: mux.PathDirect}) {
 		t.Fatal("a direct session is refused")
+	}
+}
+
+// A BUNDLE_GET that never reached the device (no stream to it) starts no pause: otherwise a device
+// whose way was not known yet would not be asked for five minutes, and without its prekeys no
+// session with it comes up to end the pause.
+func TestReachBundleNotSentStartsNoPause(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.dhtDown = true
+	link := &StreamLink{Open: func(context.Context, [32]byte) (Stream, error) { return nil, errors.New("no way yet") }}
+	e.bundle = func(dev [32]byte) ([]byte, error) { return link.Bundle(context.Background(), dev) }
+	d := e.dirFor(a.self.Node)
+	for i := 0; i < 3; i++ {
+		_, _ = d.Resolve(context.Background(), b.self.Node)
+	}
+	if _, bn := e.calls(); bn != 3 {
+		t.Fatalf("%d tries of a request that never left, want one for each lookup", bn)
 	}
 }
