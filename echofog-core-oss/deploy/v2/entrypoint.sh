@@ -3,12 +3,22 @@
 # phrase that "init" prints goes to a private file, never to the container log (logs are copied to
 # places the data volume is not). Any other command line is passed to echofog-node as it is:
 #   docker compose run --rm node v2 invite create --data /data --access 30d
+# One exception: "v2 restore" with no flags of its own rebuilds a lost server in an empty volume. The
+# recovery phrase comes on standard input and the flags are those of the first start:
+#   docker compose run --rm -T node v2 restore < recovery-phrase.txt
 set -eu
 umask 077
 
 DATA="${ECHOFOG_DATA_DIR:-/data}"
+VERB=init
 
-if [ "${1:-}" != "v2" ] || [ "${2:-}" != "run" ]; then
+if [ "${1:-}" = "v2" ] && [ "${2:-}" = "restore" ] && [ "$#" -eq 2 ]; then
+	VERB=restore
+	if [ -f "$DATA/server-identity.json" ]; then
+		echo "echofog-node: $DATA already holds a server profile; restore needs an empty data volume" >&2
+		exit 1
+	fi
+elif [ "${1:-}" != "v2" ] || [ "${2:-}" != "run" ]; then
 	exec echofog-node "$@"
 fi
 
@@ -32,7 +42,7 @@ if [ ! -f "$DATA/server-identity.json" ]; then
 			echo "ECHOFOG_SITE_DIR is required with ECHOFOG_COVER: the node serves the operator's own site, never a foreign one (T2.6e)" >&2
 			exit 1
 		fi
-		set -- init --data "$DATA" \
+		set -- "$VERB" --data "$DATA" \
 			--listen "reality2-quic=0.0.0.0:$PORT" \
 			--listen "reality2-tcp=0.0.0.0:$PORT" \
 			--listen "noise3=0.0.0.0:$NOISE_PORT" \
@@ -55,10 +65,13 @@ if [ ! -f "$DATA/server-identity.json" ]; then
 			set -- "$@" --invite-listen "noise3=0.0.0.0:$((NOISE_PORT + 1))"
 		fi
 	else
-		set -- init --data "$DATA" --listen "noise3=0.0.0.0:$PORT" --advertise "$ADDR" --roles "${ECHOFOG_ROLES-relay,mailbox,dht-server}"
+		set -- "$VERB" --data "$DATA" --listen "noise3=0.0.0.0:$PORT" --advertise "$ADDR" --roles "${ECHOFOG_ROLES-relay,mailbox,dht-server}"
 		if [ "${ECHOFOG_INVITES:-false}" = "true" ]; then
 			set -- "$@" --invite-listen "noise3=0.0.0.0:$((PORT + 1))"
 		fi
+	fi
+	if [ "$VERB" = "restore" ]; then
+		exec echofog-node v2 "$@" --mnemonic-file -
 	fi
 	echofog-node v2 "$@" > "$PHRASE_FILE"
 	echo "echofog-node: profile created. The recovery phrase is in $PHRASE_FILE inside the data volume: copy it somewhere safe, then delete the file." >&2

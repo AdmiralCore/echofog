@@ -388,8 +388,25 @@ $DC exec node cat /data/recovery-phrase.txt
 $DC exec node rm /data/recovery-phrase.txt
 ```
 
-The phrase restores the node's identity and its wallet. Anyone who has it controls the node; keep it
-off the server.
+The phrase restores the node ID. Anyone who has it controls the node; keep it off the server.
+
+To restore a lost node, prepare the new server as above (up to this section) with its own
+`deploy/v2/.env`, put the phrase into the file `recovery-phrase.txt` there and run this **instead of
+the first start**, while the data volume is still empty:
+
+```sh
+$DC run --rm -T node v2 restore < recovery-phrase.txt
+$DC up -d
+rm recovery-phrase.txt
+```
+
+The command takes the configuration from `.env`, as the first start does. It prints the node ID, which
+is the old one. The device keys are new, so hand out the entry line, links and invitations again;
+passes, invitations and stored messages of the lost node do not come back. A volume that already holds
+a profile is refused. Without Docker the command is
+`echofog-node v2 restore --mnemonic-file FILE --data DIR`, followed by the `--preset` or `--listen`
+flags of `v2 init`. Do not use `echofog-node restore` or the desktop app for a server phrase: they
+give another account.
 
 Look at the node:
 

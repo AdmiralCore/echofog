@@ -163,9 +163,10 @@ the phrase and its optional passphrase. The root the path starts at depends on t
 | server (`identity.json`) | the SLIP-0010 master of `S`: the two halves of `HMAC-SHA512("ed25519 seed", S)` |
 
 The same phrase therefore gives one account in a client profile and another in a server profile: a
-client restore of a server phrase does not give the server's account (and there is no command yet
-that restores a server profile from its phrase). This difference is to be unified later, together
-with a version in `identity.json`. A desktop or CLI node profile stores its root, not the phrase; a
+client restore of a server phrase does not give the server's account. A server profile is restored
+with `echofog-node v2 restore`: the same account on a new device, whose device list is numbered by the
+time of issue in seconds and so replaces the lost server's. This difference is to be unified later,
+together with a version in `identity.json`. A desktop or CLI node profile stores its root, not the phrase; a
 phone seals the phrase ([platforms.md](platforms.md)) and derives the root at every start.
 
 Vector of a client profile, phrase `abandon` eleven times followed by `about`, no passphrase, account

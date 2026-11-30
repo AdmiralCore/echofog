@@ -81,9 +81,48 @@ func defaultDataDir() string {
 	return "/var/lib/echofog"
 }
 
+// maxPhraseFile bounds what is read as a recovery phrase: 24 words are under 300 bytes.
+const maxPhraseFile = 4 << 10
+
+// readPhrase reads a recovery phrase from file, or from stdin for "-". It is never taken from the
+// command line, which other users of the machine can see.
+func readPhrase(file string, stdin io.Reader) (string, error) {
+	if file != "-" {
+		raw, err := readLimited(file, maxPhraseFile)
+		return string(raw), err
+	}
+	raw, err := io.ReadAll(io.LimitReader(stdin, maxPhraseFile+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxPhraseFile {
+		return "", fmt.Errorf("standard input is larger than %d bytes: it is not a recovery phrase", maxPhraseFile)
+	}
+	return string(raw), nil
+}
+
 func cmdInit(args []string, env func(string) string, stdin io.Reader, out io.Writer) error {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	return cmdCreate(false, args, env, stdin, out)
+}
+
+// cmdRestore is `v2 init` for the account of a lost server: the same configuration flags, the
+// recovery phrase instead of a new one.
+func cmdRestore(args []string, env func(string) string, stdin io.Reader, out io.Writer) error {
+	return cmdCreate(true, args, env, stdin, out)
+}
+
+// cmdCreate runs `v2 init` and, with restore, `v2 restore`.
+func cmdCreate(restore bool, args []string, env func(string) string, stdin io.Reader, out io.Writer) error {
+	name := "init"
+	if restore {
+		name = "restore"
+	}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	data := dataFlag(fs, env)
+	var mnemonicFile string
+	if restore {
+		fs.StringVar(&mnemonicFile, "mnemonic-file", "", "file with the recovery phrase of the lost server, - for standard input")
+	}
 	var listens listFlag
 	fs.Var(&listens, "listen", "suite=BIND:PORT, repeatable")
 	advertise := fs.String("advertise", "", "IP literal the card advertises")
@@ -111,6 +150,14 @@ func cmdInit(args []string, env func(string) string, stdin io.Reader, out io.Wri
 	lang := langOf(*langFlag, env)
 	rolesGiven := false
 	fs.Visit(func(f *flag.Flag) { rolesGiven = rolesGiven || f.Name == "roles" })
+	if restore {
+		if mnemonicFile == "" {
+			return usageError{errors.New("--mnemonic-file is required: a file with the recovery phrase, or - for standard input")}
+		}
+		if *presetName == "" && len(listens) == 0 {
+			return usageError{errors.New("restore asks no questions: give the configuration with --preset or --listen, as for init")}
+		}
+	}
 
 	var (
 		cfg     Config
@@ -184,11 +231,25 @@ func cmdInit(args []string, env func(string) string, stdin io.Reader, out io.Wri
 	if err := needData(dataDir); err != nil {
 		return err
 	}
-	phrase, err := InitLang(dataDir, cfg, lang)
-	if err != nil {
-		return err
+	if restore {
+		phrase, err := readPhrase(mnemonicFile, stdin)
+		if err != nil {
+			return err
+		}
+		nodeID, err := Restore(dataDir, cfg, lang, phrase)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "\n%s %s\n%s\n\n", tr(lang, "восстановлена нода:", "restored node:"), nodeID,
+			tr(lang, "ID ноды прежний, устройство новое: строку входа, ссылки и приглашения нужно раздать заново. Пропуска, приглашения и сохранённые сообщения прежнего сервера не восстанавливаются.",
+				"The node ID is the old one and the device is new: hand out the entry line, links and invitations again. The passes, invitations and stored messages of the lost server do not come back."))
+	} else {
+		phrase, err := InitLang(dataDir, cfg, lang)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "\n%s\n%s\n\n", tr(lang, "Фраза восстановления (показывается один раз; записать и хранить вне сервера):", "Recovery phrase (shown once; write it down and keep it offline):"), phrase)
 	}
-	fmt.Fprintf(out, "\n%s\n%s\n\n", tr(lang, "Фраза восстановления (показывается один раз; записать и хранить вне сервера):", "Recovery phrase (shown once; write it down and keep it offline):"), phrase)
 	fmt.Fprintf(out, "%s %s\n%s %s\n%s %s\n", tr(lang, "данные:   ", "data:     "), dataDir, tr(lang, "роли:     ", "roles:    "), strings.Join(cfg.Roles, ","),
 		tr(lang, "конфиг:   ", "config:   "), filepath.Join(dataDir, configFileName))
 	for _, n := range notes {
