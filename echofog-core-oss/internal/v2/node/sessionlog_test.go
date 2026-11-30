@@ -100,3 +100,13 @@ func TestJournalSaysAPathWasLost(t *testing.T) {
 		t.Fatalf("the journal names the device: %s", journal.String())
 	}
 }
+
+// A path that stops answering (keepalive) has a line too, and a session the repair gives up says
+// that the repair closed it: otherwise it reads as an unexplained local close.
+func TestJournalSaysTheRepairClosedASessionThatStoppedAnswering(t *testing.T) {
+	a, _, s, journal := journalPair(t)
+	node.TriggerPathFailing(a.rt, s)
+	wantAttrs(t, journalLine(t, journal, "node: session path failing"), "session=1 ")
+	line := journalLine(t, journal, "node: session closed")
+	wantAttrs(t, line, "session=1 ", "class=closed ", "by=local ", "closer=repair")
+}
