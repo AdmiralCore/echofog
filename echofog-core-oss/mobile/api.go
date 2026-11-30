@@ -21,6 +21,9 @@ const commandTimeout = 30 * time.Second
 
 var errNotStarted = errors.New("mobile: not started")
 
+// errCommandPanic stands for a command that panicked.
+var errCommandPanic = errors.New("mobile: the command failed")
+
 // callHook runs inside use, once the instance is held; a test puts a Stop there.
 var callHook func()
 
