@@ -558,18 +558,26 @@ func TestStreamSync_NobodyElsesHeartbeatsBringAStreamBack(t *testing.T) {
 	assert.True(t, known, "the coordinator's own heartbeats did not bring it back: the check above proves nothing")
 }
 
-// The link from the coordinator to a member goes quiet for a couple of seconds. The member takes the
-// lead and ends the streams of the coordinator it gave up on; then it hears the coordinator again and
-// follows it. The stream was never ended: the member has it again.
+// The link between two members of a call goes quiet for a couple of seconds. The member takes the
+// lead and ends the streams of the coordinator it lost; then it hears the coordinator again, which
+// still counts it in, and follows it. The stream was never ended: the member has it again.
 func TestStreamSync_AMemberThatLedForAMomentGetsTheStreamBack(t *testing.T) {
-	m := newMesh()
-	nodes, _ := newRoom(t, m, 2)
+	m, nodes, clocks := clockedRoom(t, 2)
 	coord, viewer := nodes[0], nodes[1]
 	var seq uint32
 	startAndWatch(t, coord, viewer, "screen_1", &seq)
 
+	// The coordinator keeps the member it does not hear, as it does for a little longer than the
+	// member waits for it: its clock ahead, so that the test does not race its member timeout.
+	clocks[0].advance(time.Hour)
+	require.Eventually(t, func() bool {
+		coord.cm.mu.RLock()
+		defer coord.cm.mu.RUnlock()
+		return coord.cm.activeRoom.memberSeen[viewer.id].After(time.Now().Add(30 * time.Minute))
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "no member heartbeat since the clock moved")
+
 	m.mu.Lock()
-	m.block = func(from, to types.PeerID, _ transport.Kind) bool { return from == coord.id && to == viewer.id }
+	m.block = func(_, _ types.PeerID, _ transport.Kind) bool { return true }
 	m.mu.Unlock()
 	require.Eventually(t, func() bool {
 		s, ok := viewer.cm.Snapshot()
