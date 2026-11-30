@@ -1777,3 +1777,35 @@ func TestRequestGoesWithTheMemberItAskedFor(t *testing.T) {
 		t.Errorf("the request of a member who was let in and removed: %+v, %v", reqs, err)
 	}
 }
+
+// A member whose copy of the log was lost takes a newer open link: the history brings their own old join
+// back, so they are in without writing a new one. When they are then removed (not banned) the link is
+// still open, and nothing but a person may take it again.
+func TestARemovedMemberDoesNotJoinAgainByItself(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	again, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.eng.Log().Drop(convlog.Group(id)); err != nil {
+		t.Fatal(err)
+	}
+	w.clk.off.Store(int64(11 * time.Minute)) // the history may be handed to bob again
+	if _, err := bob.app.JoinGroup(ctx, again.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if info, err := bob.app.GroupInfoOf(id); err != nil || info.Pending {
+		t.Fatalf("bob is not back from the history: %+v, %v", info, err)
+	}
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if roles := memberRoles(t, alice, id); len(roles) != 1 {
+		t.Errorf("the removed member came back by itself: %v", roles)
+	}
+}
