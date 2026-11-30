@@ -170,16 +170,23 @@ func TestAFailedResumeStaysFailed(t *testing.T) {
 }
 
 func TestACancelledOfferIsNotSharedAfterARestart(t *testing.T) {
-	a, _, _, _, tr := sending(t, 100)
+	a, b, _, _, tr := sending(t, 100)
+	a.clk.Advance(time.Second)
+	later := offered(t, a, b, "later.bin")
 	if err := a.app.CancelFile(tr.ID); err != nil {
 		t.Fatal(err)
 	}
 	a.reboot(nil)
-	if err := a.app.Stop(context.Background()); err != nil { // waits for what Start began
-		t.Fatal(err)
-	}
-	if got := a.state(tr.ID); got.State != app.FileCancelled || len(a.hold.added) != 0 {
-		t.Fatalf("%+v, %d shares", got, len(a.hold.added))
+	until(t, "the other offer to be shared again", func() bool {
+		a.hold.mu.Lock()
+		defer a.hold.mu.Unlock()
+		return len(a.hold.added) > 0
+	})
+	a.hold.mu.Lock()
+	shares, id := len(a.hold.added), idOf(a.hold.added[0].Offer)
+	a.hold.mu.Unlock()
+	if got := a.state(tr.ID); got.State != app.FileCancelled || shares != 1 || id != later {
+		t.Fatalf("%+v, %d shares, the first %s", got, shares, id)
 	}
 }
 
@@ -379,15 +386,22 @@ func TestAfterARestartNothingIsOfferedToABlockedContact(t *testing.T) {
 
 func TestAfterARestartNothingIsFetchedFromABlockedContact(t *testing.T) {
 	a, b, ids := receiving(t, app.FileLimits{}, 1)
+	c := a.w.node(t, 13, app.FileLimits{})
+	c.befriend(b)
+	b.befriend(c)
+	b.clk.Advance(time.Second) // taken up after the one from a: the oldest go first
+	other := offered(t, c, b, "other.bin")
+	if _, err := b.app.AcceptFile(other); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "both fetches", func() bool { _, in, _ := b.net.stats(); return in == 2 })
 	if err := b.app.Block(a.hex()); err != nil {
 		t.Fatal(err)
 	}
 	b.reboot(nil)
-	if err := b.app.Stop(context.Background()); err != nil { // waits for what Start began
-		t.Fatal(err)
-	}
-	if calls, _, _ := b.net.stats(); calls != 1 {
-		t.Fatalf("%d fetches: the node called a blocked contact", calls)
+	until(t, "the other download to go on", func() bool { calls, _, _ := b.net.stats(); return calls >= 3 })
+	if calls, in, _ := b.net.stats(); calls != 3 || in != 1 {
+		t.Fatalf("%d fetches, %d running: the node called a blocked contact", calls, in)
 	}
 	if got := b.state(ids[0]); got.State != app.FileActive || !got.Stalled {
 		t.Fatalf("%+v", got)
@@ -423,7 +437,13 @@ func TestStopEndsWhatIsAcceptedWhileItWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Stop does not return: a fetch started while it waited")
+		t.Error("Stop does not return: a fetch started while it waited")
+		list, _ := b.app.ListFileTransfers("")
+		for _, tr := range list {
+			_ = b.app.CancelFile(tr.ID)
+		}
+		<-stopped
+		return
 	}
 	if _, in, _ := b.net.stats(); in != 0 {
 		t.Fatalf("%d fetches outlived Stop", in)
