@@ -4,10 +4,12 @@
 package v2deploy
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -443,4 +445,85 @@ func TestWorkflowBuildsTheV2Tag(t *testing.T) {
 	if _, err := os.Stat("Dockerfile"); err != nil {
 		t.Error(err)
 	}
+}
+
+// "v2 restore" in the container rebuilds the profile with the flags the first start takes from the
+// environment, reads the phrase from standard input and writes it nowhere.
+func TestEntrypointRestoreTakesTheFlagsOfTheFirstStart(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX sh")
+	}
+	script, err := filepath.Abs(entrypoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// run starts the entrypoint with a stand-in for echofog-node that records its arguments and input.
+	run := func(t *testing.T, data string, env []string, stdin string, args ...string) (calls, input string, err error) {
+		t.Helper()
+		bin, rec := t.TempDir(), t.TempDir()
+		fake := "#!/bin/sh\necho \"$*\" >> \"" + rec + "/calls\"\ncase \"$2\" in restore) cat > \"" + rec + "/input\" ;; esac\n"
+		if err := os.WriteFile(filepath.Join(bin, "echofog-node"), []byte(fake), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(sh, append([]string{script}, args...)...)
+		cmd.Env = append([]string{"PATH=" + bin + ":" + os.Getenv("PATH"), "ECHOFOG_DATA_DIR=" + data}, env...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, out)
+		}
+		c, _ := os.ReadFile(filepath.Join(rec, "calls"))
+		in, _ := os.ReadFile(filepath.Join(rec, "input"))
+		return string(c), string(in), err
+	}
+	for name, env := range map[string][]string{
+		"no cover": {"ECHOFOG_ADVERTISE_ADDR=203.0.113.10"},
+		"cover": {"ECHOFOG_ADVERTISE_ADDR=203.0.113.10", "ECHOFOG_COVER=www.example.org:443", "ECHOFOG_SITE_DIR=/site",
+			"ECHOFOG_INVITES=true", "ECHOFOG_ACME_EMAIL=op@example.org"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := t.TempDir()
+			first, _, err := run(t, data, env, "", "v2", "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			initLine, _, _ := strings.Cut(first, "\n")
+			if !strings.HasPrefix(initLine, "v2 init --data "+data+" ") {
+				t.Fatalf("first start: %q", initLine)
+			}
+
+			empty := t.TempDir()
+			calls, input, err := run(t, empty, env, "twelve words\n", "v2", "restore")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.Replace(strings.Replace(initLine, "v2 init ", "v2 restore ", 1), data, empty, 1) + " --mnemonic-file -\n"
+			if calls != want {
+				t.Fatalf("calls %q, want %q", calls, want)
+			}
+			if input != "twelve words\n" {
+				t.Fatalf("the phrase did not reach the node: %q", input)
+			}
+			if _, err := os.Stat(filepath.Join(empty, "recovery-phrase.txt")); !os.IsNotExist(err) {
+				t.Fatalf("restore wrote a phrase file: %v", err)
+			}
+		})
+	}
+	t.Run("a profile is there", func(t *testing.T) {
+		data := t.TempDir()
+		if err := os.WriteFile(filepath.Join(data, "server-identity.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		calls, _, err := run(t, data, nil, "x", "v2", "restore")
+		if err == nil || !strings.Contains(err.Error(), "already holds a server profile") || calls != "" {
+			t.Fatalf("calls %q, err %v", calls, err)
+		}
+	})
+	t.Run("restore with its own flags is passed through", func(t *testing.T) {
+		calls, _, err := run(t, t.TempDir(), nil, "", "v2", "restore", "--data", "/d", "--preset", "relay")
+		if err != nil || calls != "v2 restore --data /d --preset relay\n" {
+			t.Fatalf("calls %q, err %v", calls, err)
+		}
+	})
 }
