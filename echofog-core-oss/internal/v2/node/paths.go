@@ -32,16 +32,21 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.liveMu.Lock()
 		r.live[s] = struct{}{}
 		r.liveMu.Unlock()
+		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
 		go func() {
 			<-s.Done()
+			r.traceEnd(s)
 			r.liveMu.Lock()
 			delete(r.live, s)
 			r.liveMu.Unlock()
 			r.releaseSessionPathPairs(s.SID())
 		}()
 	}
-	onPathFailed := func(f mux.PathFailure) { r.pathFailed(f) }
+	onPathFailed := func(f mux.PathFailure) {
+		r.tracePathLost(f)
+		r.pathFailed(f)
+	}
 	return onEstablished, onPathFailed
 }
 

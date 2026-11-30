@@ -667,7 +667,8 @@ func (s *Session) controlLoop(p *path) {
 			case err == frame.ErrNonMinimal:
 				s.goAwayClose(frame.CodeProtocolViolation, err)
 			default:
-				s.failPath(p, fmt.Errorf("%w: control stream: %v", ErrPathFailed, err))
+				// %w twice: the journal of a node classifies the carrier's error (reset, timeout).
+				s.failPath(p, fmt.Errorf("%w: control stream: %w", ErrPathFailed, err))
 			}
 			return
 		}
