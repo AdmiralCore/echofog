@@ -708,13 +708,13 @@ func (a *App) GroupChannelSave(ctx context.Context, id string, s convlog.Channel
 			return convlog.Channel{}, err
 		}
 		s.ID = "c" + hex.EncodeToString(b)
-		n := 0
+		next := int32(0) // one past the highest live position of its kind: after removals too
 		for _, ch := range cv.Log().Channels(c) {
-			if ch.ID != "" && !ch.Removed && sameKind(ch, convlog.Channel{Voice: s.Voice, Category: s.Category}) {
-				n++
+			if ch.ID != "" && !ch.Removed && sameKind(ch, convlog.Channel{Voice: s.Voice, Category: s.Category}) && ch.Position+1 > next {
+				next = ch.Position + 1
 			}
 		}
-		s.Position = int32(n) // a new one goes to the end of its kind
+		s.Position = next // a new one goes to the end of its kind
 	} else if cur, ok := cv.Log().ChannelOf(c, s.ID); ok && !cur.Removed {
 		s.Voice, s.Category = cur.Voice, cur.Category
 	}
