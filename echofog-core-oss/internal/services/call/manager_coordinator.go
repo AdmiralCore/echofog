@@ -865,7 +865,7 @@ func (m *CallManager) reconcileLocked(room *ActiveRoomState) {
 	for id, ann := range room.localStreams {
 		if _, ok := room.StreamEngine.GetStreamManifest(id); !ok {
 			ann.Profile = room.MyProfile
-			m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
+			m.registerOwnStreamLocked(room, ann, m.now())
 		}
 	}
 	for id := range room.watching {

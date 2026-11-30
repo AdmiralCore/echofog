@@ -1542,6 +1542,14 @@ func (d *MediaDispatcher) OpenStream(streamID string) {
 	d.unforgetLocked(streamID)
 }
 
+// StreamEnded reports whether the stream of this ID ended here and nothing that takes the ID back
+// into use came since (OpenStream, a new watch).
+func (d *MediaDispatcher) StreamEnded(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.forgotten[streamID]
+}
+
 // markForgottenLocked remembers that a stream ended. A unit in flight lives for moments, so only the
 // newest maxForgotten IDs are kept: other members name the IDs, and the list must not grow with what
 // they send. An ID longer than a unit on the wire can name has none in flight. d.mu must be held.

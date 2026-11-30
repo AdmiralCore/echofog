@@ -305,6 +305,16 @@ func (e *StreamTreeEngine) ApplyManifest(m *StreamManifest) bool {
 	return true
 }
 
+// Rewind lets the next manifest of a stream be taken whatever its epoch: the one held here is no
+// longer the coordinator's. The tree held stays in use until that manifest comes.
+func (e *StreamTreeEngine) Rewind(streamID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s, ok := e.streams[streamID]; ok {
+		s.Epoch = 0
+	}
+}
+
 // Snapshot returns copies of every stream manifest, used to resync joiners and new coordinators.
 func (e *StreamTreeEngine) Snapshot() []*StreamManifest {
 	e.mu.RLock()

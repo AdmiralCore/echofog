@@ -339,3 +339,25 @@ func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 	_, ok := broadcaster.cm.StreamTree("screen_1")
 	assert.True(t, ok, "the broadcaster ended its own stream because the coordinator lacks it")
 }
+
+// The count is the followed coordinator's: heartbeats of the one before add nothing to the next one's.
+func TestStreamSync_AnotherCoordinatorStartsTheCountAgain(t *testing.T) {
+	coord, viewer, clock := watched(t)
+	coord.cm.mu.Lock()
+	hb := coord.cm.coordinatorHeartbeatLocked(coord.cm.activeRoom)
+	coord.cm.mu.Unlock()
+	delete(hb.Streams, "screen_1")
+	judge := func(from types.PeerID) {
+		viewer.cm.mu.Lock()
+		viewer.cm.judgeStreamsLocked(viewer.cm.activeRoom, from, hb, viewer.cm.now())
+		viewer.cm.unlockAndFlush()
+	}
+
+	before := newTestSigner().id()
+	judge(before)
+	clock.advance(1500 * time.Millisecond)
+	judge(before)
+	clock.advance(1500 * time.Millisecond)
+	judge(coord.id)
+	assert.True(t, held(viewer, "screen_1"), "heartbeats of two coordinators were counted together")
+}

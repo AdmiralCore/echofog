@@ -54,7 +54,7 @@ func (m *CallManager) startStream(streamID string, mediaType string, q tree.Stre
 	room.Dispatcher.OpenStream(streamID)
 	room.localStreams[streamID] = ann
 	room.localByRole[captureRole(mediaType)] = streamID
-	m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
+	m.registerOwnStreamLocked(room, ann, m.now())
 	if !room.IsCoordinator {
 		m.notifyAnnounceLocked(ann) // the coordinator path already notified
 	}
@@ -92,7 +92,7 @@ func (m *CallManager) updateStreamQuality(streamID string, q tree.StreamQuality)
 	}
 	ann := m.announceFor(room, streamID, prev.MediaType, q)
 	room.localStreams[streamID] = ann
-	m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
+	m.registerOwnStreamLocked(room, ann, m.now())
 	if !room.IsCoordinator {
 		m.notifyAnnounceLocked(ann)
 	}
@@ -139,6 +139,7 @@ func (m *CallManager) StopScreenShare(streamID string) error {
 		m.logger.Debug("Stream stop for a stream we do not broadcast", "stream", streamID)
 	}
 	delete(room.localStreams, streamID)
+	delete(room.registeredAt, streamID)
 	if br := room.Bridge; br != nil {
 		m.later(func() { br.ReleasePreview(streamID) })
 	}
@@ -333,9 +334,11 @@ func (m *CallManager) unsubscribeLocked(room *ActiveRoomState, streamID string, 
 
 func (m *CallManager) applyStreamManifestLocked(room *ActiveRoomState, sm *tree.StreamManifest) {
 	prevParent, wasAttached := room.StreamEngine.GetUpstream(sm.StreamID, m.selfID)
+	m.confirmStreamLocked(room, sm.StreamID)
 	if !room.StreamEngine.ApplyManifest(sm) {
 		return
 	}
+	delete(room.doubts.behind, sm.StreamID)
 	room.Dispatcher.OpenStream(sm.StreamID)
 	parent, attached := sm.ParentMap[m.selfID]
 	switch {
@@ -368,6 +371,8 @@ func (m *CallManager) closeStreamLocalLocked(room *ActiveRoomState, streamID str
 		m.logger.Info("Stream closed", "stream", streamID, "was_watching", room.watching[streamID])
 	}
 	room.StreamEngine.UnregisterStream(streamID)
+	m.confirmStreamLocked(room, streamID) // a stream of this ID that comes later is counted afresh
+	delete(room.doubts.behind, streamID)
 	room.Dispatcher.SetStreamWatching(streamID, false)
 	room.Dispatcher.ForgetStream(streamID)
 	m.releaseVideoSlotLocked(room, streamID)
