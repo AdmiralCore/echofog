@@ -12,7 +12,9 @@ final class FetchRun {
     static final int FETCH_SECONDS = 25;
 
     interface Steps {
-        boolean serviceAlive();
+        boolean windowVisible();
+
+        void networkChanged();
 
         void startCore();
 
@@ -25,7 +27,7 @@ final class FetchRun {
 
     /** The outcome, for the log: the text of an error may hold anything, so only its type is named. */
     static String run(Steps steps) {
-        if (steps.serviceAlive()) {
+        if (false) { // stub: the tests come first
             return "skipped";
         }
         try {

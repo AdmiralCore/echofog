@@ -448,13 +448,18 @@ public final class HostTests {
 
     private static final class JobSteps implements FetchRun.Steps {
         final List<String> done = new ArrayList<>();
-        boolean service;
+        boolean window;
         Exception notStarted;
         RuntimeException fetchCrash;
 
         @Override
-        public boolean serviceAlive() {
-            return service;
+        public boolean windowVisible() {
+            return window;
+        }
+
+        @Override
+        public void networkChanged() {
+            done.add("network");
         }
 
         @Override
@@ -483,12 +488,14 @@ public final class HostTests {
         test("a scheduled run starts the core, waits for it and fetches once", () -> {
             JobSteps steps = new JobSteps();
             same(FetchRun.run(steps), "fetched", "outcome");
-            same(steps.done, Arrays.asList("start", "await", "fetch " + FetchRun.FETCH_SECONDS), "steps");
+            // without the service nobody told the core of a change of network: the job does
+            same(steps.done, Arrays.asList("start", "await", "network", "fetch " + FetchRun.FETCH_SECONDS), "steps");
         });
 
-        test("while the service keeps the connection there is nothing to do", () -> {
+        // a foreground service does not keep the processor awake: the job fetches beside it too
+        test("while the window is shown there is nothing to do", () -> {
             JobSteps steps = new JobSteps();
-            steps.service = true;
+            steps.window = true;
             same(FetchRun.run(steps), "skipped", "outcome");
             same(steps.done, new ArrayList<String>(), "steps");
         });
