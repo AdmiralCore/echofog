@@ -111,6 +111,8 @@ type Entry struct {
 	// A log may name the number, never the line.
 	Builtin bool
 	Index   int
+	// Listed is set by a caller of Check for a line of the user's own list.
+	Listed bool
 }
 
 // Host is what the service needs from the runtime. *node.Runtime satisfies it.

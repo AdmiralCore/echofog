@@ -163,6 +163,10 @@ func (n *NodeApi) SetBootstrapNodeEnabled(index int, on bool) error {
 	return bootstrapErr(m.SetBuiltinEnabled(index, on))
 }
 
+func (s *v2Stack) checkedEntry(line string) (bootstrap.Entry, error) {
+	return bootstrap.Entry{}, nil
+}
+
 // CheckBootstrapNode dials one entry and reports whether it answered. The entry line, the address
 // and the keys stay out of the log.
 func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {

@@ -48,3 +48,26 @@ func TestPenalizeAfterDropKeepsALongerWindow(t *testing.T) {
 		t.Fatalf("the open window became %v", until.Sub(clk.now))
 	}
 }
+
+// A penalty that waited for the end of a dial run: the slot was already returned, so a carrier of
+// the pair that is still open keeps its own.
+func TestPenalizeReleasedKeepsTheOpenSlots(t *testing.T) {
+	clk := &dropClock{now: time.Unix(1_800_000_000, 0)}
+	p := session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})
+	for _, c := range []struct {
+		host      string
+		afterDrop bool
+		want      time.Duration
+	}{{"192.0.2.3", false, 120 * time.Second}, {"192.0.2.4", true, 2 * time.Second}} {
+		pair := session.Pair{Host: c.host}
+		if err := p.Acquire(pair); err != nil {
+			t.Fatal(err)
+		}
+		if until := p.PenalizeReleased(pair, c.afterDrop); until.Sub(clk.now) != c.want {
+			t.Fatalf("pause %v, want %v", until.Sub(clk.now), c.want)
+		}
+		if n := p.Open(pair); n != 1 {
+			t.Fatalf("%d carriers counted, want the open one kept", n)
+		}
+	}
+}

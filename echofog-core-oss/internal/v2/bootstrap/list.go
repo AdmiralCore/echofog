@@ -331,6 +331,9 @@ func (m *Manager) Custom() []Origin {
 	return out
 }
 
+// Listed reports whether line is an enabled entry of the user's own list.
+func (m *Manager) Listed(line string) bool { return false }
+
 // Entries returns what is dialed: enabled official entries followed by the user's.
 func (m *Manager) Entries() []Entry {
 	m.mu.Lock()

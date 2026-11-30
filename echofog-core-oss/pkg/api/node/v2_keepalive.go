@@ -226,6 +226,7 @@ type v2KeeperConfig struct {
 	hasRoute func() bool
 	// onChange is told each change of the state or its class, in the order the journal gets it.
 	onChange func(v2LinkStatus)
+	beginRun func(context.Context) (context.Context, func())
 }
 
 func (c v2KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }

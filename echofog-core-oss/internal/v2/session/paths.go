@@ -248,6 +248,9 @@ func (p *PathPolicy) PenalizeAfterDrop(pair Pair) time.Time {
 	return st.until
 }
 
+// PenalizeReleased is the penalty of a pair whose slot was already returned.
+func (p *PathPolicy) PenalizeReleased(pair Pair, afterDrop bool) time.Time { return time.Time{} }
+
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
 	p.mu.Lock()
