@@ -189,3 +189,19 @@ test('the notice exists in English and in Russian', async () => {
   assert.ok(shell.en['shell.notOnAndroid']);
   assert.ok(shell.ru['shell.notOnAndroid']);
 });
+
+test('a core that did not start is reported, with its reason', async () => {
+  const down = [];
+  const refused = [];
+  const win = { __efbridge: fakeBridge(async () => { throw new Error('the core did not start: mobile: store: broken'); }) };
+  installShim(win, { ...opts, onRefused: (n) => refused.push(n), onCoreDown: (t) => down.push(t) });
+  await assert.rejects(win.go.main.App.GetProfiles(), (e) => e.message === 'the core did not start: mobile: store: broken');
+  assert.deepEqual(down, ['mobile: store: broken']);
+  assert.deepEqual(refused, []);
+  const late = { __efbridge: fakeBridge(async () => { throw new Error('the core did not start in time'); }) };
+  installShim(late, { ...opts, onCoreDown: (t) => down.push(t) });
+  await assert.rejects(late.go.main.App.GetProfiles());
+  assert.deepEqual(down, ['mobile: store: broken', 'in time']);
+  const shell = (await import('../src/lib/i18n/ns/shell.js')).default;
+  for (const l of ['en', 'ru']) assert.match(shell[l]['shell.androidCoreDown'] || '', /\{error\}/);
+});
