@@ -1,0 +1,106 @@
+package app_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/app"
+)
+
+// A newcomer with no copy of the log writes the join as soon as the invitation arrives. The history
+// handed over goes on after the invitation: an earlier leaving of the same account, or a ban lifted
+// since, comes later and is ordered after that join. One paste of the link must still be enough, and
+// whatever happens to the member afterwards stays final.
+func TestRejoinWithoutACopyByAnOlderLink(t *testing.T) {
+	for _, sc := range []string{"after leaving", "after a ban was lifted and the copy forgotten"} {
+		t.Run(sc, func(t *testing.T) {
+			w, ns := newGroupWorld(t, 2)
+			alice, bob := ns[0], ns[1]
+			ctx := context.Background()
+			now := time.Duration(0)
+			pass := func(d time.Duration) { now += d; w.clk.off.Store(int64(now)) }
+			g, _ := alice.app.CreateGroup(ctx, "Пространство", "", app.GroupPrivate)
+			inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := func() bool {
+				_, onAlice := memberRoles(t, alice, g.ID)[bob.nodeHex()]
+				info, err := bob.app.GroupInfoOf(g.ID)
+				return onAlice && err == nil && !info.Pending && len(memberRoles(t, bob, g.ID)) == 2
+			}
+			join := func() {
+				t.Helper()
+				pass(11 * time.Minute) // the history may be handed to bob again
+				if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+			}
+			join()
+			if !in() {
+				t.Fatal("not in at first")
+			}
+			pass(time.Minute)
+			if sc == "after leaving" {
+				if err := bob.app.LeaveGroup(ctx, g.ID); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+				if _, ok := memberRoles(t, alice, g.ID)[bob.nodeHex()]; ok {
+					t.Fatal("leaving did not take")
+				}
+			} else {
+				if err := alice.app.GroupRemove(ctx, g.ID, bob.nodeHex(), true); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+				if err := bob.app.ForgetGroup(g.ID); err != nil {
+					t.Fatal(err)
+				}
+				pass(time.Minute)
+				if err := alice.app.GroupUnban(ctx, g.ID, bob.nodeHex()); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+			}
+			join()
+			if !in() {
+				t.Fatalf("one paste of the link did not bring bob back: alice lists %v", memberRoles(t, alice, g.ID))
+			}
+			// removed now, with the old history long in the log: bob does not come back by himself
+			pass(time.Minute)
+			if err := alice.app.GroupRemove(ctx, g.ID, bob.nodeHex(), false); err != nil {
+				t.Fatal(err)
+			}
+			w.drain()
+			if _, ok := memberRoles(t, alice, g.ID)[bob.nodeHex()]; ok {
+				t.Error("a removed member came back by himself")
+			}
+		})
+	}
+}
+
+// A ban that comes and is lifted after the member is in is not old history: nobody comes back by it.
+func TestABanLiftedLaterBringsNobodyBack(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	w.clk.off.Store(int64(time.Minute))
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.GroupUnban(ctx, id, bob.nodeHex()); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.LeaveGroup(ctx, id); err != nil && err != app.ErrNoGroup {
+		t.Logf("leave: %v", err)
+	}
+	w.drain()
+	if got := len(memberRoles(t, alice, id)); got != 1 {
+		t.Errorf("alice lists %d members, want 1", got)
+	}
+}
