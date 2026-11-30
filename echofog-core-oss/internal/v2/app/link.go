@@ -192,7 +192,7 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrNotHidden):
 		return "Приглашения создаёт только скрытый узел"
 	case errors.Is(err, ErrChannelRequest):
-		return "Параметры канала указаны неверно: название — от 1 до 64 символов, тема — до 256, без служебных знаков"
+		return "Название канала — от 1 до 64 байт (около 32 букв кириллицей), тема — до 256 байт, без переводов строк и служебных знаков."
 	case errors.Is(err, ErrRequest):
 		return "Неверные параметры: проверьте сроки и число входов"
 	case errors.Is(err, ErrTooManyInvites):
