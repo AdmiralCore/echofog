@@ -215,3 +215,6 @@ func even(fps, hz int) bool {
 	k := math.Round(r)
 	return math.Abs(r-k) <= 0.03*k
 }
+
+// follow takes the frame rate the screens show best now.
+func (l *ladder) follow(top, sourceHz int, viewers []int) { l.fps = pickFPS(top, sourceHz, viewers) }
