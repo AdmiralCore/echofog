@@ -141,10 +141,10 @@ are already connected. Until E19-2a, the first extracted domain, nothing below d
 - **Memory locking, open risk.** `internal/v2/secret` probes once, falls back to ordinary memory below 256 KiB of
   `RLIMIT_MEMLOCK` (Android often has 64 KiB) and reports `node.memory-protection` [code]. Other packages linked
   into `mobile` call memguard directly (`v2/chat/crypto`, `internal/crypto/x3dh` and `keymanager`,
-  `internal/storage`, `wallet/tonwallet`). **A refused lock there can hang the process:** in memguard 0.23, if it
-  is refused while an enclave is being opened, the panic path purges and blocks on a mutex the same stack holds,
-  so no `recover` helps. Seen 2026-11-30 on Windows, on `pilot3-cand9` too: tests that start and stop many nodes
-  in one process hang in `Start`. The rule of platforms.md §1.2 does not hold yet (E19-3m).
+  `internal/storage`, `wallet/tonwallet`). **A refused lock there can hang the process:** in memguard 0.23,
+  refused while an enclave is being opened, the panic path blocks on a mutex the same stack holds; `recover` does
+  not help. Seen on Windows, on `pilot3-cand9` too (repeated start and stop tests). On Linux with `ulimit -l 64`
+  ten rounds of them pass. Not tried on Android: platforms.md §1.2 is not shown to hold (E19-3m).
 
 ## 5. Memory
 
