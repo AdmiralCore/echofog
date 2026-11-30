@@ -59,6 +59,8 @@ type DialOpt struct {
 	// space marks a dial by the group pass a member of a space published: a shared secret, dialed
 	// with CONNECT.expect through a bound relay only.
 	space bool
+	// sharedSecret marks a dial by a secret of the reach store that others hold too (a link's).
+	sharedSecret bool
 
 	// Card is the verified peer card to dial. When nil the runtime takes the newest card of the
 	// peer from its card book.

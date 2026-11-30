@@ -30,8 +30,8 @@ import (
 const ReachNamespace = "v2/reach"
 
 const (
-	reachVersion   = 1
-	reachRecordLen = 1 + frame.PassGrantSecretLen + 8 + 32 + 32
+	reachVersion   = 2
+	reachRecordLen = 1 + frame.PassGrantSecretLen + 8 + 32 + 32 + 1
 	// maxGrantTerm is the longest term a grant may name (one year, plus the clock tolerance of the
 	// handshake).
 	maxGrantTerm = access.MaxPersonalTTL + objects.ClockSkew*time.Second
@@ -63,6 +63,8 @@ type reachEntry struct {
 	secret       []byte
 	notAfter     time.Time
 	node, device [32]byte
+	// shared: the secret came with a link, so others hold it too.
+	shared bool
 }
 
 func (s *reachStore) key(device [32]byte) ([]byte, error) {
@@ -84,6 +86,11 @@ func (s *reachStore) put(e reachEntry) error {
 	v = binary.BigEndian.AppendUint64(v, uint64(e.notAfter.Unix()))
 	v = append(v, e.node[:]...)
 	v = append(v, e.device[:]...)
+	var flags byte
+	if e.shared {
+		flags = 1
+	}
+	v = append(v, flags)
 	return s.kv.Put(k, v)
 }
 
@@ -97,6 +104,7 @@ func decodeReach(v []byte) (reachEntry, bool) {
 	e.notAfter, b = time.Unix(int64(binary.BigEndian.Uint64(b)), 0), b[8:]
 	copy(e.node[:], b)
 	copy(e.device[:], b[32:])
+	e.shared = b[64]&1 != 0
 	return e, true
 }
 
@@ -430,14 +438,20 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 
 // reachSecret is the secret the device gave this node, or nil.
 func (r *Runtime) reachSecret(device [32]byte) []byte {
+	secret, _ := r.reachEntryOf(device)
+	return secret
+}
+
+// reachEntryOf is the secret of the reach store for a device and whether others hold it too.
+func (r *Runtime) reachEntryOf(device [32]byte) ([]byte, bool) {
 	if r.reach.store == nil {
-		return nil
+		return nil, false
 	}
 	e, ok := r.reach.store.get(device, r.clock.Now())
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return e.secret
+	return e.secret, e.shared
 }
 
 // cutSessions ends every session with the account that a pass admitted or opened, in both

@@ -107,6 +107,81 @@ func (r *Runtime) GroupWay(ctx context.Context, space string) (GroupWay, error) 
 	return GroupWay{Card: in.Card, Secret: in.Secret, Relay: relayNode, NotAfter: uint64(in.AccessExpires.Unix())}, nil
 }
 
+// LinkWay makes the way to this node that a space invitation link carries: an invitation of its own
+// access, with an address-less card, once an entry node holds its registration.
+func (r *Runtime) LinkWay(ctx context.Context, uses uint32, ttl time.Duration) ([]byte, []byte, error) {
+	if !r.ReachOnly() {
+		return nil, nil, ErrNotReachOnly
+	}
+	if ttl <= 0 || ttl > access.DefaultLinkTTL {
+		ttl = access.DefaultLinkTTL
+	}
+	minted, err := r.accessMgr.Mint(ctx, access.MintOptions{MaxEntries: uses, LinkTTL: ttl})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.waitRegistered(ctx, minted.Secret); err != nil {
+		_, _ = r.accessMgr.Revoke(ctx, minted.PassID)
+		return nil, nil, err
+	}
+	return minted.Card, minted.Secret, nil
+}
+
+// RevokeLinkWay ends the way a revoked link carried: nobody comes in to this node by it any more.
+func (r *Runtime) RevokeLinkWay(ctx context.Context, secret []byte) {
+	if !r.ReachOnly() || len(secret) != 16 {
+		return
+	}
+	var id access.PassID
+	copy(id[:], handshake.PassID(secret))
+	if _, err := r.accessMgr.Revoke(ctx, id); err != nil && !errors.Is(err, access.ErrNotFound) {
+		r.log.Debug("node: a link's way was not revoked", "err", err)
+	}
+	r.relayc.kickRegister()
+}
+
+// waitRegistered waits, at most linkRegisterWait, until an entry node holds the registration of a
+// secret: what is handed out before leads nowhere.
+func (r *Runtime) waitRegistered(ctx context.Context, secret []byte) error {
+	wait := time.NewTimer(linkRegisterWait)
+	defer wait.Stop()
+	for {
+		changed := r.relayc.registeredChanged()
+		if r.relayc.holds(punch.RendezvousID(secret, punch.Day(r.clock.Now()))) {
+			return nil
+		}
+		r.relayc.kickRegister()
+		select {
+		case <-changed:
+		case <-wait.C:
+			return ErrLinkNotRegistered
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// AddLinkWay keeps the way a link carries to its maker: the card goes into the card book, and a dial
+// to its device uses the secret of the link. Everybody the link reached holds that secret, so it is
+// dialed as a shared one (CONNECT.expect, a bound relay). A pass the maker gives this node later
+// replaces it.
+func (r *Runtime) AddLinkWay(envelope, secret []byte, notAfter time.Time, account NodeID) error {
+	if _, err := r.LearnReachCard(envelope, secret, account); err != nil {
+		return err
+	}
+	card, err := objects.VerifyCard(envelope, r.clock.Now())
+	if err != nil {
+		return fmt.Errorf("node: link card: %w", err)
+	}
+	if r.reach.store == nil {
+		return nil
+	}
+	if cur, ok := r.reach.store.get(card.DeviceID, r.clock.Now()); ok && !cur.shared {
+		return nil // the maker gave this node a pass of its own
+	}
+	return r.reach.store.put(reachEntry{secret: secret, notAfter: notAfter, node: account, device: card.DeviceID, shared: true})
+}
+
 // HasEntry says whether the node holds a session with an entry node that binds a rendezvous: only
 // through one can it be reached by a space.
 func (r *Runtime) HasEntry() bool {

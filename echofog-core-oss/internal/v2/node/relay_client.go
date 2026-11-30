@@ -282,7 +282,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// A secret that came with a link is held by everybody the link reached: any of them could
 	// register its ID. It is dialed with CONNECT.expect, and only through a relay that honours it
 	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
-	shared := opt.space || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+	shared := opt.space || opt.sharedSecret || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
 	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
 	if len(hops) == 0 {
 		if keep != nil {
@@ -291,7 +291,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		return nil, relay.ErrNoRelay
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	co := relay.ConnectOptions{WantAddr: punching && !opt.space && r.mayAskAddress(card, local.AccessSecret)}
+	co := relay.ConnectOptions{WantAddr: punching && !opt.space && !opt.sharedSecret && r.mayAskAddress(card, local.AccessSecret)}
 	target := card.NodeID
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).

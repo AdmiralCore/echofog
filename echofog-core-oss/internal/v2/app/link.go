@@ -181,6 +181,8 @@ func UserMessage(err error) string {
 		return "Это ссылка на этот же узел"
 	case errors.Is(err, ErrBlocked):
 		return "Контакт заблокирован"
+	case errors.Is(err, ErrInviteTooLong):
+		return "Приглашение не помещается в ссылку: название или описание группы слишком длинные"
 	case errors.Is(err, ErrNoWay):
 		return "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
 	case errors.Is(err, ErrAlias):

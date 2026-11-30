@@ -980,7 +980,11 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 			"group", id, "in_a_minute", made)
 	}
 	a.publishGroup(ctx, cv, c, raw)
-	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval)
+	way, err := a.inviteWayOf(ctx, id, nonce, s.Uses, exp, true)
+	if err != nil {
+		return GroupInvite{}, err
+	}
+	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
 	if err != nil {
 		return GroupInvite{}, err
 	}
@@ -1001,7 +1005,8 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 	for _, i := range cv.Log().Invites(c) {
 		gi := inviteInfo(i)
 		if i.Issuer == self && !i.Spent() {
-			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval)
+			way, _ := a.inviteWayOf(context.Background(), id, i.N, i.Uses, i.Exp, false)
+			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
 			gi.Web = a.webInvite(gi.Link)
 		}
 		out = append(out, gi)
@@ -1026,7 +1031,14 @@ func (a *App) GroupQuickLink(id string) (string, bool, error) {
 		if i.Exp-now < int64(QuickInviteRenew/time.Second) {
 			continue
 		}
-		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval)
+		way, err := a.inviteWayOf(context.Background(), id, i.N, i.Uses, i.Exp, false)
+		if err != nil {
+			return "", false, err
+		}
+		if way == nil && a.reachOnly() {
+			continue // made on a node that could not carry its way: a new one is made
+		}
+		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
 		if err != nil {
 			return "", false, err
 		}
@@ -1050,6 +1062,7 @@ func (a *App) GroupInviteRevoke(ctx context.Context, id, nonce string) error {
 		return rightErr(err)
 	}
 	a.publishGroup(ctx, cv, c, raw)
+	a.dropInviteWay(ctx, id, nonce)
 	return nil
 }
 
@@ -1190,6 +1203,10 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	p, err := b.parseInvite(link)
 	if err != nil || p.Exp <= a.cfg.Clock.Now().Unix() {
 		return GroupInfo{}, ErrInvite
+	}
+	// the way to the maker, before anything is sent to it
+	if err := a.useInviteWay(p); err != nil {
+		return GroupInfo{}, err
 	}
 	id := p.Genesis.GroupID
 	c := convlog.Group(id)

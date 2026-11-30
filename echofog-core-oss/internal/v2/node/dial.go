@@ -105,7 +105,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if opt.Local == nil && len(local.AccessSecret) == 0 {
 		// The secret the device gave this node wins over any address: through a relay it is reached
 		// by the rendezvous ID of it only (drafts/reach-card.md §5).
-		local.AccessSecret = r.reachSecret([32]byte(peer))
+		local.AccessSecret, opt.sharedSecret = r.reachEntryOf([32]byte(peer))
 		if w := r.spaceWays(); w != nil && local.AccessSecret == nil {
 			// A member of a shared space published how it is reached (drafts/reach-card.md §7). A
 			// pass the device gave this node alone wins.

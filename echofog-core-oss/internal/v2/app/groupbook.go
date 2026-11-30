@@ -1,7 +1,6 @@
 package app
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -346,6 +345,9 @@ type invitePayload struct {
 	Approval bool                         `json:"a,omitempty"`
 	Issuer   string                       `json:"i"` // hex key of the maker
 	Sig      []byte                       `json:"s"`
+	// D and C are signed only in a :3 link (grouplink.go).
+	D []string   `json:"d,omitempty"`
+	C *inviteWay `json:"c,omitempty"`
 }
 
 func (p *invitePayload) digest() []byte {
@@ -361,28 +363,20 @@ func (p *invitePayload) digest() []byte {
 	return append(b, p.Issuer...)
 }
 
-func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool) (string, error) {
-	p := &invitePayload{Genesis: g, Nonce: nonce, Exp: exp, Approval: approval, Issuer: hex.EncodeToString(b.cfg.Pub[:])}
-	sig, err := b.cfg.Sign(p.digest())
-	if err != nil {
-		return "", err
-	}
-	p.Sig = sig
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	return linkPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool, way *inviteWay) (string, error) {
+	return b.encodeInvite(&invitePayload{Genesis: g, Nonce: nonce, Exp: exp, Approval: approval,
+		Issuer: hex.EncodeToString(b.cfg.Pub[:]), C: way})
 }
 
 // parseInvite checks a link: its form, the group's genesis and the maker's signature. Whether it
 // has run out is for the caller; every failure is the same ErrInvite.
 func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
 	link = unwebInvite(strings.TrimSpace(link))
-	if len(link) > maxInviteLink || !strings.HasPrefix(link, linkPrefix) {
+	prefix := invitePrefix(link)
+	if len(link) > maxInviteLink || prefix == "" {
 		return nil, ErrInvite
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(link[len(linkPrefix):])
+	raw, err := base64.RawURLEncoding.DecodeString(link[len(prefix):])
 	if err != nil {
 		return nil, ErrInvite
 	}
@@ -391,7 +385,7 @@ func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
 		return nil, ErrInvite
 	}
 	key, ok := keyOfHex(p.Issuer)
-	if !ok || len(p.Nonce) != 32 || !ed25519.Verify(key[:], p.digest(), p.Sig) {
+	if !ok || len(p.Nonce) != 32 || !verifyInvite(prefix, &p, key) {
 		return nil, ErrInvite
 	}
 	return &p, nil
@@ -405,11 +399,20 @@ const groupWebMarker = "/join/#group/"
 // the node has no join page or the link is none.
 func (a *App) webInvite(link string) string {
 	host := a.cfg.JoinHost
-	if host == "" || strings.ContainsAny(host, "/?#@\\ ") || !strings.HasPrefix(link, linkPrefix) {
+	prefix := invitePrefix(link)
+	if host == "" || strings.ContainsAny(host, "/?#@\\ ") || prefix == "" {
 		return ""
 	}
-	return "https://" + host + groupWebMarker + link[len(linkPrefix):]
+	data := link[len(prefix):]
+	if prefix == linkPrefix3 {
+		data = groupWeb3 + data
+	}
+	return "https://" + host + groupWebMarker + data
 }
+
+// groupWeb3 marks the data of a :3 link in the web form. The join page takes the same characters
+// either way, and the data of a :2 link always begins with "eyJ" (a JSON object).
+const groupWeb3 = "v3_"
 
 // unwebInvite turns the web form back into the app's: anything else comes back as it is. The host is
 // any host without a path, query, user part or fragment; the data must be in the fragment alone.
@@ -422,7 +425,11 @@ func unwebInvite(s string) string {
 	if i <= 0 || strings.ContainsAny(rest[:i], "/?#@\\ ") {
 		return s
 	}
-	return linkPrefix + rest[i+len(groupWebMarker):]
+	data := rest[i+len(groupWebMarker):]
+	if strings.HasPrefix(data, groupWeb3) {
+		return linkPrefix3 + data[len(groupWeb3):]
+	}
+	return linkPrefix + data
 }
 
 func newNonce(rnd func([]byte) (int, error)) (string, error) {
