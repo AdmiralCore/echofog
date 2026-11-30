@@ -38,13 +38,19 @@ that rules 2–4 exclude, and no camouflaged one), the dial fails with `carrier.
 journal class is `border` (local, never with an address). The UI text says that the link works only
 inside one country and that a link with a masked address is needed (JOIN-ERR-1 writes it).
 `carrier.Refusal(card, info)` explains an empty plan: `nil`, `ErrBorderNoCamouflage` or
-`ErrNeedRelay`.
+`ErrNeedRelay`. A `domestic-only` card with no address in the initiator's country is a border refusal
+too (no relay can help); an address left out by `udp=blocked`, scope or a missing SNI/port gives
+plain `ErrNeedRelay`.
 
 ### 1.3 Repairs and redials of a user-named session
 
 A session opened by an explicit dial keeps the mark: its repairs and redials (`repair.go`, session
 redial) are explicit for T6.4. D21 still applies to them, and the card is the one the session was
-opened with. A session of an automatic dial stays automatic.
+opened with. A session of an automatic dial stays automatic. This covers both branches of a repair:
+the redial (`established` with `repairOptFor(sid)`) and the new path of path-migration
+(`addPathTo`, which today plans with `planInfo()` and applies the policy whatever `opt.Explicit`
+says; it must plan with `planInfoFor(opt.Explicit)` and skip the policy for an explicit path, as
+`node.dial` does).
 
 ### 1.4 Issuer side (not wire)
 
@@ -74,7 +80,9 @@ local address > platform hint) is the initiator's own country of D21 rule 3 as w
 `carrier.Plan` as `LocalInfo.OwnCountry`; when it is set it replaces the GeoIP of `Addrs` in the
 same-country test. The user's "do not specify" sets `LocalInfo.CountryUnknown`: every responder is
 across a border. The responder's country comes from the offline database only; a country unknown to
-it stays a border whatever the setting says.
+it stays a border whatever the setting says. Implementation note: `OwnCountry()` reads the local
+addresses through `planInfo()`; `planInfoFor` must not call `OwnCountry()` back (read
+`localAddrList()` in `OwnCountry` instead), or the two recurse.
 
 Strict reading (question to TEO, §6 Q2): the **platform hint** (Android `networkCountryIso`) decides
 the T6.4 row but is not positive knowledge for D21; with only a hint, `OwnCountry` is not passed to
@@ -94,7 +102,8 @@ the T6.4 row but is not positive knowledge for D21; with only a hint, `OwnCountr
 ### 2.3 One observer: a suggestion, not a source
 
 While the observer has reports from one network only, the GeoIP of the leading reported address is
-`Runtime.SuggestedCountry()`. It never becomes `OwnCountry` by itself: one peer must not move the
+`Runtime.SuggestedCountry()` (needs a new read-only `session.Observer` method that returns the leading
+reported address below the `MinPublicGroups` threshold). It never becomes `OwnCountry` by itself: one peer must not move the
 client to a looser row or open noise3 by lying in `OBSERVED_ADDR`. The UI offers it ("The country
 looks like RU, by the address one node reported. Confirm?"); confirming calls `SetCountry`. The
 same prompt is shown after a refusal of class `policy` or `border` (finding 3, JOIN-ERR-1).
@@ -122,14 +131,16 @@ session yields a suggestion. Whether `reality2-quic` may join the unknown row is
 | `TestPlanCountryUnknownIsABorderEverywhere` | carrier | "do not specify" → no noise3, camouflaged kept |
 | `TestPlanOwnCountryDoesNotGuessTheResponder` | carrier | guard: responder unknown to GeoIP stays a border |
 | `TestPlanServerAcrossBorderStaysCamouflagedWithSetting` | carrier | guard: server rule unchanged |
-| `TestRefusalNamesTheBorder` | carrier | `Refusal`: border / other / nil |
+| `TestRefusalNamesTheBorder` | carrier | `Refusal`: border (noise3, domestic-only) / plain relay (scope, udp=blocked) / nil |
 | `TestBorderRefusalIsItsOwnClass` | node | class `border` |
 | `TestExplicitNoise3AcrossBorderIsANamedLocalRefusal` | node | explicit link, noise3 only, no relay → no packet, named error, class `border` |
 | `TestOwnCountrySettingReachesTheCarrierPlan` | node | setting RU, no address → noise3 to an RU peer |
-| `TestCountryNoneKeepsNoise3OutOfThePlan` | node | "do not specify" → no noise3 |
-| `TestCountrySettingOutranksAddrGeoIPInThePlan` | node | setting DE, local RU → no noise3 to RU |
+| `TestCountryNoneKeepsNoise3OutOfThePlan` | node | "do not specify" → no noise3, camouflaged tried |
+| `TestCountrySettingOutranksAddrGeoIPInThePlan` | node | setting DE, local RU → no noise3 to RU, camouflaged tried |
 | `TestOneObserverSuggestsACountryButDoesNotDecideIt` | node | one observer: suggestion RU, `OwnCountry` unknown |
-| `TestRepairOfAnExplicitSessionStaysExplicit` | node | repair of an explicit session is explicit; automatic stays automatic |
+| `TestRepairOfAnExplicitSessionStaysExplicit` | node | `repairOptFor` (the repair loop already reads it) keeps `Explicit`; automatic stays automatic |
+| `TestExplicitNewPathIsNotCutByTheUnknownRow` | node | path-migration branch: an explicit new path tries the UDP camouflaged suite; no noise3 across the border |
+| `TestPlatformHintAloneDoesNotOpenNoise3` | node | guard for Q2 = strict: a hint alone does not open noise3 (flip if the TEO answers otherwise) |
 
 ## 4. Security review
 

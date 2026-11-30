@@ -119,6 +119,20 @@ func TestRefusalNamesTheBorder(t *testing.T) {
 		t.Fatalf("noise3 in a public card: %v, want ErrNeedRelay and not the border refusal", err)
 	}
 
+	domestic := planCard(objects.RoleUser, objects.FlagDomesticOnly, objects.ScopeInvite,
+		planAddr(t, objects.SuiteReality2TCP, ipBorder, 443, "cover.example"))
+	if err := Refusal(domestic, ruInfo()); !errors.Is(err, ErrBorderNoCamouflage) {
+		t.Fatalf("domestic-only card across a border: %v, want the border refusal", err)
+	}
+
+	udp := planCard(objects.RoleUser, 0, objects.ScopeInvite,
+		planAddr(t, objects.SuiteReality2QUIC, ipBorder, 443, "cover.example"))
+	blocked := ruInfo()
+	blocked.UDPBlocked = true
+	if err := Refusal(udp, blocked); !errors.Is(err, ErrNeedRelay) || errors.Is(err, ErrBorderNoCamouflage) {
+		t.Fatalf("UDP suite on a udp=blocked network: %v, want ErrNeedRelay and not the border refusal", err)
+	}
+
 	ok := planCard(objects.RoleUser, 0, objects.ScopeInvite,
 		planAddr(t, objects.SuiteReality2QUIC, ipBorder, 443, "cover.example"))
 	if err := Refusal(ok, ruInfo()); err != nil {

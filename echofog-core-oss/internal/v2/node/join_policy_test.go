@@ -25,6 +25,11 @@ import (
 // RU too unless noLocal).
 func homeNoise3(c *cards.Config) { c.Listeners[0].Host = "198.51.100.30" }
 
+// homeNoise3TLS adds B's camouflaged suites (across the border, 203.0.113.x) to the home noise3.
+func homeNoise3TLS(c *cards.Config) { homeNoise3(c); bTLS(c) }
+
+func camouflaged(c dialCall) bool { return c.suite != objects.SuiteNoise3 }
+
 func noise3To(host string) func(dialCall) bool {
 	return func(c dialCall) bool { return c.suite == objects.SuiteNoise3 && c.host == host }
 }
@@ -71,21 +76,41 @@ func TestOwnCountrySettingReachesTheCarrierPlan(t *testing.T) {
 // §2.1: "do not specify" is a border for D21 too, although the local address and the responder map
 // to one country.
 func TestCountryNoneKeepsNoise3OutOfThePlan(t *testing.T) {
-	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3})
+	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3TLS})
 	w.a.rt.SetCountry(node.CountryNone)
 	_, _ = w.open(t, node.DialOpt{Explicit: true})
 	if n := w.log.count(noise3To("198.51.100.30")); n != 0 {
 		t.Fatalf("%d noise3 dials with no country chosen, want none", n)
 	}
+	if w.log.count(camouflaged) == 0 {
+		t.Fatal("no camouflaged suite was tried: the plan must keep them")
+	}
 }
 
 // §2.1: the setting outranks the GeoIP of the local address in D21 as it does in T6.4.
 func TestCountrySettingOutranksAddrGeoIPInThePlan(t *testing.T) {
-	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3})
+	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3TLS})
 	w.a.rt.SetCountry("DE")
 	_, _ = w.open(t, node.DialOpt{Explicit: true})
 	if n := w.log.count(noise3To("198.51.100.30")); n != 0 {
 		t.Fatalf("%d noise3 dials from a DE client to an RU peer, want none", n)
+	}
+	if w.log.count(camouflaged) == 0 {
+		t.Fatal("no camouflaged suite was tried: the plan must keep them")
+	}
+}
+
+// §2.1, strict reading pending TEO Q2 (guard, green today): the platform hint alone decides the T6.4
+// row but is not positive knowledge for D21, so it does not open noise3.
+func TestPlatformHintAloneDoesNotOpenNoise3(t *testing.T) {
+	w := newRouteWorld(t, routeOpts{noLocal: true, noEntry: true, bMutate: homeNoise3})
+	w.a.rt.SetCountryHint("RU")
+	if cc, src := w.a.rt.OwnCountry(); cc != "RU" || src != node.CountryHint {
+		t.Fatalf("own country %q %s, want the hint", cc, src)
+	}
+	_, _ = w.open(t, node.DialOpt{Explicit: true})
+	if n := w.log.count(noise3To("198.51.100.30")); n != 0 {
+		t.Fatalf("%d noise3 dials on a platform hint alone, want none", n)
 	}
 }
 
@@ -144,5 +169,28 @@ func TestRepairOfAnExplicitSessionStaysExplicit(t *testing.T) {
 				t.Fatalf("repair Explicit = %v, want %v", got, explicit)
 			}
 		})
+	}
+}
+
+// §1.3: the path-migration branch of a repair adds a path with the options of the repair. An
+// explicit new path is not cut by the unknown row (the UDP camouflaged suite is tried); D21 still
+// applies to it.
+func TestExplicitNewPathIsNotCutByTheUnknownRow(t *testing.T) {
+	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: bTLS, features: true})
+	// the session goes through the relay, so no direct pair is dialed (and backed off, H15) before
+	if _, err := w.open(t, node.DialOpt{Explicit: true, ViaRelay: true}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if n := w.log.count(nil); n != 0 {
+		t.Fatalf("%d direct dials before the new path, want none", n)
+	}
+	before := w.log.count(isUDPSuite)
+	_, perr := w.a.rt.AddPath(w.ctx, w.b.id.DeviceID, node.DialOpt{Card: w.b.peerCard(t), Explicit: true}) // the fake suites fail
+	t.Logf("AddPath: %v", perr)
+	if w.log.count(isUDPSuite) == before {
+		t.Fatal("an explicit new path left the UDP carriers out: the unknown row cut it")
+	}
+	if n := w.log.count(noise3To("127.0.0.1")); n != 0 {
+		t.Fatalf("%d noise3 dials across the border on the new path, want none", n)
 	}
 }
