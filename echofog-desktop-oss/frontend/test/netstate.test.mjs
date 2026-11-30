@@ -58,7 +58,7 @@ test('the reasons and states are Russian and English, in a neutral form', () => 
 const selfCard = readFileSync(new URL('../src/lib/features/chat/SelfCard.svelte', import.meta.url), 'utf8');
 const LINK_TEXT = {
   en: {
-    'shell.noEntry': 'No entry node. Add a node line in Settings → Entry nodes',
+    'shell.noEntry': 'No entry node. Add a node line in Settings → Network → Entry nodes',
     'net.reason.backoff': 'The node did not answer recently, retrying in a minute',
     'net.reason.path-limit': 'Too many attempts, waiting',
     'net.reason.rejected': 'The node refused entry — check the link or the pass',
@@ -66,7 +66,7 @@ const LINK_TEXT = {
     'net.reason.no-carrier': 'No suitable way to connect — check the country in Settings',
   },
   ru: {
-    'shell.noEntry': 'Нет узла для входа. Добавьте строку узла в Настройках → Узлы входа',
+    'shell.noEntry': 'Нет узла для входа. Добавьте строку узла в Настройках → Сеть → Узлы входа',
     'net.reason.backoff': 'Узел недавно не ответил, повторим через минуту',
     'net.reason.path-limit': 'Слишком много попыток, ждём',
     'net.reason.rejected': 'Узел отказал во входе — проверьте ссылку или пропуск',
