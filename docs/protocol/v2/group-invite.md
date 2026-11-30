@@ -92,7 +92,8 @@ event directly. While the group waits, the message goes again at the start of th
 minutes ±20 %, until the earlier of seven days after joining and the end of the link's term. The person
 may ask again by hand, at most once a minute per group. While the last copy to an account still waits in
 the chat/2 outbox (which repeats its delivery by itself), no other copy is queued for that account.
-Past that deadline nothing is sent and the node shows the wait as expired. A node that was let in by an
+Past that deadline nothing is sent and the node shows the wait as expired; the group stays listed so for
+seven more days and is then removed, unless the person removes it sooner. A node that was let in by an
 invitation once, whether by its own join event or by another's, neither repeats the message nor writes a
 join by that invitation again, so a removed member does not come back by itself.
 
