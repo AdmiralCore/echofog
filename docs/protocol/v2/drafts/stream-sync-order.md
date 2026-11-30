@@ -1,7 +1,7 @@
 # Call streams: a `room_sync` older than a stream must not end it
 
-**Черновик до решения архитектора.** Draft; not part of the specification. Task STREAM-SYNC-SPEC-1.
-Extends [services.md](../services.md) §9.1 (call/2 signalling). Paths below are under `echofog-core-oss/`.
+**Черновик.** The rule of §4 was accepted by the architect and is implemented (STREAM-SYNC-1); this text is
+still a draft and not part of the specification. §1 describes the code **before** the change. Extends [services.md](../services.md) §9.1 (call/2 signalling). Paths below are under `echofog-core-oss/`.
 
 ## 1. The defect
 
@@ -54,7 +54,7 @@ machines.
 
 So "do not close a stream newer than the sync" cannot be written without a new wire field.
 
-## 4. Proposed rule (no wire change)
+## 4. The rule (no wire change)
 
 **A `room_sync` adds and updates streams; it never closes one. A stream is closed by `stream_close`, or,
 when that was lost, by the heartbeats of the coordinator the member follows.**
@@ -64,7 +64,19 @@ when that was lost, by the heartbeats of the coordinator the member follows.**
    `streams` is cleared; a stream not listed is counted, and `missing_since` is set if empty.
 3. Any other evidence that the stream exists (a tree update or a sync that lists it and is taken) clears it.
 4. The member closes the stream, as on `stream_close`, when it has been missing from at least **3**
-   heartbeats in a row spanning at least **2 s**. No heartbeats, no closing.
+   heartbeats in a row spanning at least **2 s**. No heartbeats, no closing. The count is of one
+   coordinator: another one starts it again.
+5. **A broadcaster** never closes a stream of its own this way. When a heartbeat lacks one, it registers it
+   again at once, at most once in **2 s** (counted from any registration it sent).
+6. **A tree further along than the coordinator's.** A new registration starts a stream's epoch at 1, and a
+   member takes a manifest only above the epoch it holds, so a member that kept the old tree would refuse
+   the new one for good (before this change the sync removed the old tree first). When **3** heartbeats in a
+   row over at least **2 s** list a held stream at a **lower** epoch, the member takes the coordinator's
+   next manifest whatever its epoch. The stream and the watch stay. A broadcaster does the same for its
+   own stream as soon as it registers it again.
+7. **A stream that ended.** A `room_sync` does not bring back a stream ID the member has seen end (the media
+   dispatcher's mark, kept for the newest 256 ended IDs). Only what the coordinator floods does: a
+   `stream_tree_update` or a `stream_announce`.
 
 Why heartbeats: they take the same way as the stream's tree and close, hop by hop, so on call/2 they arrive
 in order with them (the datagram copy of a heartbeat is not sent on call/2:
@@ -78,8 +90,13 @@ old and new members mix freely.
 - A lost close is noticed after about 2 s instead of after the next `sync_request` (up to about a second).
 - A broadcaster whose stream a new coordinator does not know closes it, and so re-registers it, about 2 s
   later than today. Re-registering as soon as a heartbeat lacks its **own** stream would remove the delay.
-- A stale sync can still **bring back** a closed stream (as today: a manifest is taken for an unknown ID at any
-  epoch). The heartbeats end it again after the same 2 s.
+- A stale sync can bring back a stream the member **never saw end** (it missed the close and the stream).
+  The heartbeats end it again after the same 2 s.
+- By item 7, a member that saw a stream end and then lost **both** floods of a new registration of the same
+  ID does not learn it from a sync, until the next flood of that stream (a subscriber joining or leaving,
+  a rebuild, a new announcement). **Open question for the architect.**
+- By item 6, when a coordinator starts a stream's tree anew, members keep the old tree for about 2 s,
+  during which the broadcaster already feeds by the new one: the picture can stop for that long.
 
 ## 5. Rejected: a stream revision on the wire
 
@@ -92,7 +109,7 @@ fields, the v1 mapping, vectors, spec text and rules for mixed versions.
 
 ## 6. Security
 
-- Closing evidence under §4 comes only from a heartbeat accepted from the followed coordinator: flooded,
+- Closing and rewinding evidence under §4 comes only from a heartbeat accepted from the followed coordinator: flooded,
   signed by its originator, so a relay cannot make one. A forged `room_sync` can no longer close anything.
 - A relay can delay or drop the floods of its subtree. Replaying old heartbeats while dropping new ones could
   close a stream there; a relay can already withhold that subtree's media. The replay window was not examined.
@@ -105,8 +122,9 @@ fields, the v1 mapping, vectors, spec text and rules for mixed versions.
 
 ## 7. Tests
 
-`internal/services/call/stream_sync_order_test.go`: the stale sync keeps the watch (**red**); a real close
-ends it; a lost close is still noticed (waits up to 10 s, so it holds under either rule); a stranger closes
-nothing. The implementation must add: one old heartbeat does not close; three heartbeats within less than 2 s
-do not close; heartbeats that stop do not close. After it, the re-watch in
-`stream_book_race_test.go` (`publishUntil`) should go.
+`internal/services/call/stream_sync_order_test.go`: the stale sync keeps the watch; a real close ends it; a
+lost close is still noticed; a stranger closes nothing. `stream_sync_rule_test.go`, with a clock the test
+moves: one old heartbeat, many within 2 s, and silence close nothing; each confirmation and a change of
+coordinator start the count again; an older sync revives nothing, a new registration does; a stream the
+coordinator lacks comes back with its viewer still watching; the broadcaster asks at most every 2 s and
+keeps its stream.
