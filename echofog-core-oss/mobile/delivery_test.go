@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,6 +140,13 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 	// The subscription is wired through onChat, and asking the app how loud a message is from inside it
 	// does not block: the user's own message in a real group makes no signal.
 	run("my own message in a real chat makes no signal", func(t *testing.T) {
+		var handled atomic.Int32
+		old := chatSubscriber
+		chatSubscriber = func(i *instance, c app.ConvChange, r newsRules) {
+			handled.Add(1)
+			old(i, c, r)
+		}
+		defer func() { chatSubscriber = old }()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		g, err := cur.app.CreateGroup(ctx, "room", "", app.GroupPrivate)
@@ -154,6 +162,9 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		defer cb.mu.Unlock()
 		if slices.Contains(cb.events, newMessageEvent) {
 			t.Fatalf("my own message is announced: %v", cb.events)
+		}
+		if got := handled.Load(); got == 0 {
+			t.Fatal("the subscription of the chats does not go through onChat: nothing would be announced")
 		}
 	})
 	// A scheduled job: a suspended node may dial for the fetch, and is suspended again afterwards.

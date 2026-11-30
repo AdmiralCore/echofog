@@ -118,3 +118,6 @@ type newsRules struct {
 func blockedAuthors(func() ([]app.Contact, error), func(string) (string, bool)) func(string) bool {
 	return func(string) bool { return false }
 }
+
+// chatSubscriber is a stub: the tests come first.
+var chatSubscriber = (*instance).onChat
