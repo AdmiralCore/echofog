@@ -1,0 +1,244 @@
+# Reaching a node without a listener (reach card)
+
+**Draft — awaiting the architect's decision (черновик до решения архитектора).** Nothing here is
+normative; [objects.md](../objects.md), [services.md](../services.md), [handshake.md](../handshake.md),
+[wire.md](../wire.md) and [registries.md](../registries.md) are unchanged. §6 lists every change of
+the wire this draft needs.
+
+## 1. Problem and scope
+
+A **reach-only node** has no listener of its own: no address it can put into a card. This is the
+default desktop behind NAT. Today it has no contact link, publishes nothing, and nobody who does not
+already hold a session with it can open one — not a contact, not a member of the same space.
+
+The relay already has the missing piece: rendezvous IDs ([services.md](../services.md) §6.3) let a
+node be reached through its entry node R by whoever holds a shared secret. This draft applies it to
+(a) the contact link, (b) the space invitation and (c) members of one space.
+
+Decisions taken before this draft: reach is carried by an invitation (objects.md §10.3) whose only
+way to the node is a circuit through its entry node; public cards of such clients are **not**
+published (D37 stays).
+
+## 2. Reach-only node
+
+- It is reach-only when it has no listener. This is a property of its configuration, not a user mode.
+- Its peer card and invitation cards carry **no addresses and no masking keys**. Such cards are
+  already valid ([objects.md](../objects.md) §3.2), and the carrier plan of such a card is "relay".
+- Its peer card has flag `unlisted`, so a relay never serves it by node ID.
+- As a responder it is a **hidden** node ([handshake.md](../handshake.md) §5): XK only, access proof
+  required, uniform silent failure. It never accepts a circuit as a listed node.
+- It keeps publishing nothing in the DHT ([dht.md](../dht.md) §7).
+- It has an access manager (invitations and personal passes) without invitation listeners and without
+  a contacts masking key.
+- When it books a pass it stores the initiator's card, so the account and the device list of the new
+  contact are known without a DHT lookup.
+
+## 3. The contact link
+
+- The link is an invitation link (objects.md §10.1) with `s`; the card has scope `invite`, flags
+  `unlisted | invite-scoped`, `invite_id = pass_id(S)` and no addresses. A card of 413 bytes gives a
+  link of 576 characters.
+- **One standing contact invitation per node**, multi-use (proposed: 64 entries), card lifetime 30
+  days (D12). A new one is made when less than 7 days remain; the old one stays valid to its own end.
+  Asking for the link again returns the same link.
+- **Revoking the link** revokes the standing invitation. Contacts keep their personal passes.
+- Each contact gets its **own** personal pass in the first session. The invitation secret is for the
+  first entry only.
+
+## 4. After the first session: passes in both directions
+
+[handshake.md](../handshake.md) §5 says the hidden node gives the contact a personal pass "over that
+session", but no frame carries it. Both directions are needed: when both ends are reach-only, either
+side may have to open the next session.
+
+- `PASS_GRANT` (§6, W1) gives the receiver a secret with which it can reach the **sender**, and only
+  the sender.
+- Who sends it: the responder after it booked a pass (invitation redeemed or personal pass renewed);
+  the initiator, if it is reach-only itself, on a session it opened with a pass. For the second case
+  the initiator makes a personal pass for the responder's node in its own access manager.
+- A receiver accepts a grant only on a session that was admitted by a pass or opened with one, stores
+  it under the authenticated device ID of that session, and never under any ID named in a payload. It
+  accepts at most one grant per session per minute. A grant on any other session is ignored.
+- The **reach store** of a node maps a device ID to `{secret, not_after, via}`. It is kept encrypted
+  like the pass records and never logged.
+- A dial to a device whose card has no usable direct address uses the secret from the reach store:
+  XK with the access proof, `CONNECT{target_kind = 1, target = rid(S, day), expect_node}`.
+- Deleting or blocking a contact deletes its reach entry and revokes the pass issued to it.
+
+## 5. Registration and answering at R
+
+- A reach-only node registers, at every relay it dialed, the rendezvous IDs of: its active
+  invitations that still have entries, its group passes (§7) and its active personal passes. This
+  includes unredeemed invitations, which are not registered today.
+- R holds at most 256 IDs per node and each secret takes two (today and tomorrow): **128 secrets**.
+  Order when there are more: invitations, then group passes, then personal passes by last use. The
+  node reports the number of contacts that did not fit. (A later change may register tomorrow's IDs
+  only near the end of the day.)
+- A new or revoked pass is registered or dropped at once, not at the next poll.
+- **INCOMING is checked before ACCEPT:** the node answers REFUSE unless `INCOMING.target` is a
+  rendezvous ID (today or tomorrow, and yesterday during the first 2 hours) of a pass that is active
+  now. R keeps registrations until their day ends, and there is no frame that removes one, so this
+  check is what makes a revocation take effect. R turns REFUSE into the uniform refusal.
+- **No address exchange** for circuits that arrive on an invitation or group rendezvous ID:
+  `ACCEPT{want_addr = false}`. Otherwise the holder of a posted link could learn the node's IP through
+  `PEER_ADDR`. Only a contact's personal rendezvous ID may agree.
+- At most 2 handshakes at once per rendezvous ID, inside the existing limit of 8 answered circuits.
+
+### 5.1 Entry nodes of the two ends
+
+If both ends hold a session with the same R, nothing more is needed: a dialer already tries every
+relay it is connected to. Otherwise the dialer has to know R of the target: field `via` (§6, W2).
+A dialer tries the `via` relays first, then its own. It gets R's card as usual (a session, PEX, or
+a DHT lookup of R, which is a public server).
+
+**Change of R.** A node whose entry nodes change issues a new peer card with the new `via` and pushes
+it with CARD_UPDATE to every live session, then dials contacts that have no live session. A pair heals
+as long as one side keeps its entry. If both ends move while they have no session, they need a new
+link or a mailbox.
+
+**Reconnecting.** A session that ends is opened again on demand (a message to send, a call, a sync),
+with the usual backoff. When a session to a device comes up, queued chat items for it are retried at
+once, and the "bundle already asked" mark of that device is cleared.
+
+**Route policy.** An address-less card is classed as foreign. Where the policy demands an entry in the
+client's own country, only such a relay is used; with only a foreign entry the dial fails with the
+existing "no domestic entry" answer.
+
+## 6. Changes of the wire
+
+None is needed for the link itself (§2, §3): the card, the link and the relay frames used for it exist.
+
+| # | Change | Needed for | Old peers |
+|---|---|---|---|
+| W1 | Frame `0x0e PASS_GRANT`, stream 0, IGNORABLE; feature `0x0014 reach` | every session after the first | skip the frame |
+| W2 | `NodeCard.via = 20` | ends with different entry nodes; change of R | keep the unknown field |
+| W3 | `Connect.expect_node = 7` | protection of any secret held by more than one other party | an old R ignores it (no protection) |
+| W4 | Group log event kind 14 `reach` | members of a space (§7) | keep and forward it as an unknown kind, under the limits of §7.3 |
+| W5 | Space invitation `echofog-group:3:` field `c` = card **and** secret | space link of a reach-only author | already refused (new prefix) |
+
+**W1.** `message PassGrant { bytes secret = 1; uint64 not_after = 2; }`, `secret` 16 bytes,
+`not_after` unix seconds, at most one year ahead; maximum payload 64 bytes. Sent only when feature
+`reach` was negotiated. No new HKDF label, signature label or digest.
+
+Alternative without a frame: both ends derive two secrets from `session_secret` of the redeeming
+session (new HKDF labels, one per direction). It still needs the feature bit, ties renewal and
+rotation to a handshake and changes what `session_secret` is used for. Not recommended.
+
+**W2.** `repeated Via via = 20; message Via { bytes node = 1; bytes device = 2; }` — 32 bytes each,
+at most 3, processed in `peer` and `invite` cards only, ignored in `public` cards. Signed with the
+card. It adds about 70 bytes per entry.
+
+**W3.** `bytes expect_node = 7;` in `Connect` (32 bytes; the frame stays within 256). With
+`target_kind = 1`, R connects only to a registrant whose node ID, as authenticated on its session
+with R, equals `expect_node`; any mismatch is the uniform refusal. See §8, T1. R needs no new state.
+The entry nodes in use have to be updated to enforce it.
+
+**W4.** `Event.kind = 14`, body
+`message ReachBody { bytes card = 1; bytes secret = 2; }`: `card` is an invitation card of the
+author's device, scope `invite`, at most 1024 bytes, no addresses, `invite_id = pass_id(secret)`;
+`secret` is 16 bytes. An empty body withdraws the record. The event signature covers it as it covers
+every body. The card's account must be the event's author.
+
+**W5.** The new space invitation format carries the author's invitation card in `c`. A card alone
+cannot be used: it holds `pass_id(S)`, not `S`. `c` therefore has to be `{card, s}` (or a whole
+`echofog://join` link), covered by the invitation's new digest label.
+
+## 7. Members of one space
+
+### 7.1 Record
+
+Each reach-only member publishes one `reach` event per space with a secret of its own for that space
+(`S_g`). The latest `reach` event of an author counts. It travels inside the end-to-end encrypted
+group log, so current members and later joiners get it. A member republishes before the card expires
+and after its entry nodes change.
+
+### 7.2 Group pass
+
+- A new pass kind: multi-use, never exchanged for a personal pass by itself, bound to one space.
+- Admission needs both the access proof **and** that the initiator's account is a current member of
+  that space (not removed, not banned). The check is local. A session admitted this way is closed when
+  the account stops being a member.
+- A session admitted by a group pass makes nobody a contact. A direct message over it is a message
+  request, as from any stranger.
+- **Rotation.** When a member is removed, banned or leaves, every other reach-only member makes a new
+  `S_g`, revokes the old one at once and publishes a new record. Rotations within 10 minutes are
+  merged.
+- **Adding a member by key.** If the key belongs to a member of a shared space with a live `reach`
+  record, "add contact" saves the contact with that record. The first session over it exchanges
+  `PASS_GRANT` in both directions, so the contact no longer depends on the space.
+
+### 7.3 Old builds
+
+An older build keeps an event of an unknown kind only if its author may send messages in the space,
+and keeps at most 1000 such events per author. A newer build must accept `reach` from every member,
+also from one who may not send (announcement spaces, timeouts). Older builds will refuse those, and
+their logs will differ for these events.
+
+### 7.4 Not a full mesh
+
+R allows 16 circuits per session, counted for both ends, and 200 in total. A member therefore cannot
+hold a session to every member. Sessions to members are opened on demand, closed when idle, and group
+sync keeps at most 8 member sessions at once (proposed).
+
+## 8. Security considerations
+
+### 8.1 What the operator of R learns
+
+R authenticates both ends, so it sees: the node ID, device and IP address of every registrant and
+requester; how many IDs a node registers (roughly contacts + spaces + invitations); and for every
+circuit **who called whom**, when, how long and how many bytes. Rendezvous IDs hide the target from
+strangers, not from R. Without hole punching (the desktop has none) all traffic between two reach-only
+nodes stays on R, so R sees the contact graph of its clients with volumes, and the clusters that
+spaces form. This is the residual risk of [security.md](../security.md) §4 item 8, made the normal
+case; SECURITY.md must say so. Contents stay end-to-end protected: R cannot read or take over a
+circuit (XK to the card's key).
+
+Mitigation without a wire change (proposed, optional): pad the registered set with random IDs up to
+16, 32, 64, 128 or 256, which hides the count at the price of slots.
+
+### 8.2 What the holder of a link learns
+
+The node ID, account key, device key, handshake key and (with W2) the entry nodes. **No IP address**,
+given §5 (no `want_addr`). While the link is valid the holder can test whether the node is online
+(CONNECTED or the uniform refusal). After revocation the INCOMING check of §5 gives the uniform
+refusal at once.
+
+### 8.3 Threats
+
+| ID | Severity | Threat | Answer |
+|---|---|---|---|
+| T1 | High | R keeps, for one rendezvous ID, every node that registered it and routes to the first. Anyone else who holds the secret (another holder of a multi-use link, another member who knows `S_g`) can register it under its own node: calls to the victim fail, and `INCOMING.source` tells the squatter **the node ID of whoever tries to reach the victim**. The handshake inside fails (XK), so nothing else leaks | W3. Until the entry nodes enforce it: do not publish group records, and treat a posted link as one whose holders can see and block each other's first entry. Personal passes are held by one party only and are not affected |
+| T2 | High | A holder of a link opens many circuits and fills the target's 16 slots at R, so nobody else reaches it | per rendezvous ID limit at the node (§5); at R, at most 2 circuits per (requester, target) — a relay-side limit, no wire change |
+| T3 | Medium | A revoked or removed holder keeps learning presence for up to 48 h, because R holds the registration | INCOMING check (§5) |
+| T4 | Medium | The IP address of a reach-only node reaches the holder of a posted link through PEER_ADDR | no `want_addr` on invitation and group IDs (§5) |
+| T5 | Medium | A removed member keeps `S_g` of the others | membership check at admission and immediate rotation (§7.2); the secret alone admits nobody |
+| T6 | Medium | A node anyone can call because it knows its node ID: presence oracle and a handshake with a stranger. Today's reach-only desktop is listed at R | flag `unlisted` and hidden responder (§2) |
+| T7 | Low | A peer plants a reach secret to redirect or break calls to another device | grants are bound to the authenticated device of the session (§4) |
+| T8 | Low | Registration or call flood on R | existing limits: 256 IDs per node, 16 circuits per session, 32 per source IP, 200 in total; uniform refusals. Sybil nodes each get 256 IDs: memory only, no new amplification |
+
+### 8.4 Linking contacts
+
+- One secret **per node** (rejected): every contact computes the same IDs, can follow the node for
+  every day to come, can squat them, and one contact cannot be removed alone.
+- One secret **per contact** (chosen): contacts cannot tie their IDs together and one can be revoked
+  alone. They all see the same node ID in the card, so this protects the revocation and R-side
+  separation, not the identity among contacts.
+- The standing link and `S_g` are shared by design; T1 and T5 apply to them.
+- Alternative for spaces without a shared secret: a pair key `X25519(hs_a, hs_b)`. No secret in the
+  log and no squatting by third members, but one registration per distinct co-member, which hits the
+  limit of 128 in the first large space.
+
+### 8.5 AD20 and hidden nodes
+
+For a stranger a reach-only node stays indistinguishable from an absent one: it is unlisted, R answers
+every failure with the uniform delayed refusal, and W3 adds a condition that only narrows who is
+connected. A prober needs a live rendezvous ID (and with W3 the node ID too).
+
+## 9. Limits that bound this design
+
+| Limit | Value | Consequence |
+|---|---|---|
+| Rendezvous IDs per node at R | 256 = 128 secrets | contacts + spaces + invitations per client |
+| Circuits per session at R (both ends count) | 16 | simultaneous reach-only peers of one client |
+| Circuits at R in total | 200 | about 200 live pairs per entry node |
+| Per peer at R | 50 Mbit/s, 16 GiB a day; 4 GiB per circuit | video and files between reach-only nodes |
