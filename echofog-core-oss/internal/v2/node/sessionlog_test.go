@@ -21,6 +21,12 @@ func journalPair(t *testing.T) (a, b *testNode, s *mux.Session, journal *lockedB
 	qb := newCarrierQueue()
 	b = newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qb}, nil, nil)
 	journal = &lockedBuffer{}
+	journalSoFar := journal
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("journal of a:\n%s", journalSoFar.String())
+		}
+	})
 	a = newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
 		c.Log = slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	})
@@ -67,7 +73,10 @@ func wantAttrs(t *testing.T, line string, attrs ...string) {
 func TestJournalSaysThePeerEndedTheSession(t *testing.T) {
 	_, b, s, journal := journalPair(t)
 	wantAttrs(t, journalLine(t, journal, "node: session open"), "session=1 ")
-	if err := node.TableSessions(b.rt)[0].Session.GoAway(frame.CodeGoingAway, "SECRET 203.0.113.7", 0); err != nil {
+	// The frame alone: Session.GoAway of a session without streams also closes the carrier at once,
+	// and over this carrier the close may be seen before the frame is read.
+	bye := frame.GoAway{Code: frame.CodeGoingAway, Reason: "SECRET 203.0.113.7"}
+	if err := node.TableSessions(b.rt)[0].Session.SendControl(frame.TypeGoAway, 0, bye.Append(nil)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 20*time.Second, "the session ends", func() bool {
