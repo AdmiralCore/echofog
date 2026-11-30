@@ -292,7 +292,7 @@ func TestStreamSync_AStreamTheCoordinatorLacksComesBackAndKeepsItsViewer(t *test
 }
 
 // A broadcaster asks to register a stream the heartbeat lacks at once, but not more often than once
-// in two seconds, and does not end its own stream over it.
+// in two seconds, and does not end its own stream over it, however long it is not listed.
 func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 	m, nodes, clocks := clockedRoom(t, 2)
 	coord, broadcaster, clock := nodes[0], nodes[1], clocks[1]
@@ -315,6 +315,11 @@ func TestStreamSync_TheBroadcasterAsksAgainAtMostEveryTwoSeconds(t *testing.T) {
 		if from == broadcaster.id && to == coord.id && signalIs(coord.cm.peekSignal(from, payload), signaling.ActionStreamRegister) {
 			asked.Add(1)
 		}
+	}
+	// the coordinator never takes it: its answer would say the stream is there and start counts again
+	muted := m.dropTo
+	m.dropTo = func(from, to types.PeerID, k transport.Kind, payload []byte) bool {
+		return from == broadcaster.id && to == coord.id && signalIs(payload, signaling.ActionStreamRegister) || muted(from, to, k, payload)
 	}
 	m.mu.Unlock()
 	sent := func(want int32, why string) {
