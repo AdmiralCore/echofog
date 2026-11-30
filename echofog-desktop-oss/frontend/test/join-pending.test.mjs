@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
 
 // JOIN-PENDING-UI-1: a member who is not let in yet has no history and no pins on the core, which answers
@@ -62,4 +63,13 @@ test('the member chat: opening it does ask for the history and the pins', async 
   await settle();
   assert.ok(calls.includes('ChatHistory'), 'a chat we are in loads its history');
   assert.ok(calls.includes('ChatPins'), 'a chat we are in loads its pins');
+});
+
+// the "you" card at the foot of the column: its connection line is cut with an ellipsis, so it is shown in full
+// on hover (title) and wraps onto a second line instead of being cut.
+test('the connection line at the foot of the profile is shown in full', () => {
+  const card = readFileSync(new URL('../src/lib/features/chat/SelfCard.svelte', import.meta.url), 'utf8');
+  assert.match(card, /<span class="sc-net" title=\{netText\(\$netStatus, \$t\)\}>\{netText\(\$netStatus, \$t\)\}<\/span>/,
+    'the line carries its full text as the hover title');
+  assert.match(card, /\.sc-who span\.sc-net\s*\{[^}]*white-space:\s*normal/, 'the line wraps instead of an ellipsis');
 });
