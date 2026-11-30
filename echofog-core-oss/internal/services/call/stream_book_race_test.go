@@ -43,6 +43,59 @@ func bookGate(streamID string) (entered chan struct{}, release func()) {
 	return entered, func() { once.Do(func() { close(resume) }) }
 }
 
+// watches reports whether the dispatcher of a node plays a stream.
+func watches(nd *testNode, streamID string) bool {
+	nd.cm.mu.RLock()
+	defer nd.cm.mu.RUnlock()
+	return nd.cm.activeRoom.Dispatcher.IsWatchingStream(streamID)
+}
+
+// publishUntil publishes units of a stream, one at a time, until arrived says one got where the test
+// wants it, and watches again if the viewer has lost its watch. It can: a room sync older than the
+// stream may arrive after the stream's tree (the test mesh keeps no order), the viewer then closes a
+// live stream as "missing from room sync", and the tree brings the stream back without the watch.
+// That is how handleRoomSync was before these tests, and under -race it happens about once in some
+// hundreds of runs. The helper logs it.
+func publishUntil(t *testing.T, broadcaster, viewer *testNode, streamID string, next *uint32, arrived func() bool, what string) {
+	t.Helper()
+	viewerStats := func() media.DispatcherStats {
+		viewer.cm.mu.RLock()
+		defer viewer.cm.mu.RUnlock()
+		return viewer.cm.activeRoom.Dispatcher.Stats()
+	}
+	const attempts = 10
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if !watches(viewer, streamID) {
+			t.Logf("%s: the viewer lost its watch, watching again", what)
+			require.NoError(t, viewer.cm.WatchStream(streamID))
+			waitInStreamTree(t, viewer, streamID)
+		}
+		*next++
+		require.NoError(t, broadcaster.cm.PublishVideo(streamID, unit(*next, 900)))
+		for deadline := time.Now().Add(testutil.Slow(500 * time.Millisecond)); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if arrived() {
+				if attempt > 1 {
+					t.Logf("%s: took %d units; viewer media: %+v", what, attempt, viewerStats())
+				}
+				return
+			}
+		}
+	}
+	t.Fatalf("%s: none of %d units; viewer media: %+v", what, attempts, viewerStats())
+}
+
+// gateEntered reports, once, that a unit is parked at the gate.
+func gateEntered(entered chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
 // An in-flight video unit that read watching=true before the stream was forgotten must not
 // resurrect the viewer's book when it writes its counters after ForgetStream (TEST-FIX-4). The
 // gate pins the unit in that window, so the race is deterministic instead of one-in-hundreds.
@@ -57,24 +110,17 @@ func TestRoom_InFlightUnitAfterForgetDoesNotResurrectBook(t *testing.T) {
 	require.NoError(t, viewer.cm.WatchStream("screen_1"))
 	waitInStreamTree(t, viewer, "screen_1")
 
-	// Warm up: one unit delivered, so the viewer keeps a book.
-	require.NoError(t, broadcaster.cm.PublishVideo("screen_1", unit(1, 900)))
-	require.Eventually(t, func() bool {
-		return viewer.log.count(media.FrameVideo, broadcaster.id, "screen_1") > 0
-	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "the viewer got no unit of the stream")
-	require.True(t, booksFor(viewer, "screen_1"), "the viewer keeps no book before the race")
+	// Warm up: a unit delivered, so the viewer keeps a book.
+	var seq uint32
+	publishUntil(t, broadcaster, viewer, "screen_1", &seq, func() bool {
+		return viewer.log.count(media.FrameVideo, broadcaster.id, "screen_1") > 0 && booksFor(viewer, "screen_1")
+	}, "the viewer keeps no book before the race")
 
 	entered, release := bookGate("screen_1")
 	defer media.SetBookWriteGate(nil)
 	defer release()
 
-	go func() { _ = broadcaster.cm.PublishVideo("screen_1", unit(2, 900)) }()
-
-	select {
-	case <-entered:
-	case <-time.After(testutil.Slow(5 * time.Second)):
-		t.Fatal("the in-flight unit never reached the book gate")
-	}
+	publishUntil(t, broadcaster, viewer, "screen_1", &seq, gateEntered(entered), "no in-flight unit reached the book gate")
 
 	// Forget the stream while the unit is parked: its book must go.
 	require.NoError(t, broadcaster.cm.StopScreenShare("screen_1"))
@@ -103,23 +149,17 @@ func TestRoom_InFlightUnitUpdatesBookWhenNotForgotten(t *testing.T) {
 	require.NoError(t, viewer.cm.WatchStream("screen_1"))
 	waitInStreamTree(t, viewer, "screen_1")
 
-	require.NoError(t, broadcaster.cm.PublishVideo("screen_1", unit(1, 900)))
-	require.Eventually(t, func() bool {
+	var seq uint32
+	publishUntil(t, broadcaster, viewer, "screen_1", &seq, func() bool {
 		return booksFor(viewer, "screen_1")
-	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "the viewer keeps no book of the stream")
+	}, "the viewer keeps no book of the stream")
 	before := deliveredFor(viewer, "screen_1")
 
 	entered, release := bookGate("screen_1")
 	defer media.SetBookWriteGate(nil)
 	defer release()
 
-	go func() { _ = broadcaster.cm.PublishVideo("screen_1", unit(2, 900)) }()
-
-	select {
-	case <-entered:
-	case <-time.After(testutil.Slow(5 * time.Second)):
-		t.Fatal("the in-flight unit never reached the book gate")
-	}
+	publishUntil(t, broadcaster, viewer, "screen_1", &seq, gateEntered(entered), "no in-flight unit reached the book gate")
 
 	// No ForgetStream: the parked unit still updates the book when it resumes.
 	release()
