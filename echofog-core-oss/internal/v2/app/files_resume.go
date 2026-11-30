@@ -50,6 +50,16 @@ func (a *App) interruptedLocked(dir string) (out []*xfer) {
 	return out
 }
 
+// resumeQueued is resumeDownloads for a run that gives its slot up.
+func (a *App) resumeQueued() {
+	a.fx.mu.Lock()
+	root := a.fx.root
+	a.fx.mu.Unlock()
+	if root != nil {
+		a.resumeDownloads(root)
+	}
+}
+
 // resumeDownloads starts the interrupted downloads as far as there are slots; run calls it again when
 // one frees. The fetches live under root, so a Stop that comes meanwhile ends them too.
 func (a *App) resumeDownloads(root context.Context) {

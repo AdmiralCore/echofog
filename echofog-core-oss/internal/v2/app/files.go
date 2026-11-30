@@ -122,7 +122,7 @@ func (f fetchOver) Fetch(ctx context.Context, from [32]byte, o files.Offer, st f
 // FileLimits bound the file domain. Zero fields take the defaults.
 type FileLimits struct {
 	MaxFileSize  int64         // largest file sent or received
-	MaxActive    int           // fetches running at once
+	MaxActive    int           // fetches running at once; one that waits for its sender is not running
 	MaxOffers    int           // incoming offers waiting for an answer
 	MaxPerSender int           // of them, from one contact
 	MaxTransfers int           // records kept (finished ones go first)
@@ -731,13 +731,7 @@ func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 		s.mu.Unlock()
 		return Transfer{}, ErrBadState
 	}
-	running := 0
-	for _, y := range s.m {
-		if y.running {
-			running++
-		}
-	}
-	if running >= a.limits().MaxActive {
+	if a.busyLocked() >= a.limits().MaxActive {
 		s.mu.Unlock()
 		return Transfer{}, ErrTooManyTransfers
 	}
@@ -795,11 +789,8 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 		s.mu.Lock()
 		x.running, x.cancel = false, nil
 		close(x.finished)
-		root := s.root
 		s.mu.Unlock()
-		if root != nil {
-			a.resumeDownloads(root) // a slot is free
-		}
+		a.resumeQueued() // a slot is free
 	}()
 	wait := fetchRetryFirst
 	for {
@@ -813,12 +804,17 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 		case ctx.Err() != nil:
 			return
 		case files.Waiting(err):
-			a.stall(x, doneBytes(st.Count(), x.offer), true)
-			if !a.waitRetry(ctx, wait) {
-				return
+			a.stall(x, doneBytes(st.Count(), x.offer))
+			a.resumeQueued() // its slot is free while it waits
+			for {
+				if !a.waitRetry(ctx, wait) {
+					return
+				}
+				wait = min(wait*2, fetchRetryMax)
+				if a.unstall(x) {
+					break
+				}
 			}
-			wait = min(wait*2, fetchRetryMax)
-			a.stall(x, doneBytes(st.Count(), x.offer), false)
 		default:
 			a.fail(x, err)
 			return
@@ -859,20 +855,47 @@ func (a *App) progress(x *xfer, done int64) {
 	a.emit(t)
 }
 
-func (a *App) stall(x *xfer, done int64, stalled bool) {
+func (a *App) stall(x *xfer, done int64) {
 	s := &a.fx
 	s.mu.Lock()
 	if x.rec.State != FileActive {
 		s.mu.Unlock()
 		return
 	}
-	x.stalled, x.rec.Done = stalled, done
-	if stalled {
-		a.save(x)
-	}
+	x.stalled, x.rec.Done = true, done
+	a.save(x)
 	t := snap(x)
 	s.mu.Unlock()
 	a.emit(t)
+}
+
+// unstall takes a slot again for a download that waited for its sender; false: all are taken, it waits on.
+func (a *App) unstall(x *xfer) bool {
+	s := &a.fx
+	s.mu.Lock()
+	if x.rec.State != FileActive { // ended meanwhile: the fetch sees that
+		s.mu.Unlock()
+		return true
+	}
+	if a.busyLocked() >= a.limits().MaxActive {
+		s.mu.Unlock()
+		return false
+	}
+	x.stalled = false
+	t := snap(x)
+	s.mu.Unlock()
+	a.emit(t)
+	return true
+}
+
+// busyLocked counts the downloads that hold a slot: one that waits for its sender holds none.
+func (a *App) busyLocked() (n int) {
+	for _, y := range a.fx.m {
+		if y.running && !y.stalled {
+			n++
+		}
+	}
+	return n
 }
 
 func (a *App) fail(x *xfer, err error) {
