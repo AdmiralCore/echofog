@@ -83,7 +83,7 @@ func (a *App) resumeDownloads(root context.Context) {
 		if errors.Is(err, ErrTooManyTransfers) {
 			return
 		}
-		if err != nil {
+		if err != nil && root.Err() == nil { // after a Stop the next Start tries again
 			a.fx.mu.Lock()
 			x.resume = false // it stays as it is: the user may accept it again or cancel it
 			a.fx.mu.Unlock()

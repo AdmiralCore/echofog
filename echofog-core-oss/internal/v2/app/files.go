@@ -225,6 +225,8 @@ type fileState struct {
 	root   context.Context
 	stop   context.CancelFunc
 	wg     sync.WaitGroup
+	// stopping: Stop waits for the fetches, and no new one starts until they have ended
+	stopping bool
 
 	inbox   *voice.Inbox
 	voiceBy map[string]voiceRef
@@ -392,11 +394,15 @@ func (a *App) ctx() context.Context {
 func (a *App) stopFiles() {
 	s := &a.fx
 	s.mu.Lock()
+	s.stopping = true
 	if s.stop != nil {
 		s.stop()
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
+	s.mu.Lock()
+	s.stopping = false
+	s.mu.Unlock()
 }
 
 // get finds a transfer; the caller holds fx.mu.
@@ -727,7 +733,7 @@ func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 		s.mu.Unlock()
 		return Transfer{}, err
 	}
-	if x.rec.Dir != DirIn || !(x.rec.State == FileOffered || (x.rec.State == FileActive && !x.running)) {
+	if s.stopping || x.rec.Dir != DirIn || !(x.rec.State == FileOffered || (x.rec.State == FileActive && !x.running)) {
 		s.mu.Unlock()
 		return Transfer{}, ErrBadState
 	}
@@ -743,7 +749,7 @@ func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 
 	st, err := files.OpenFileStore(a.cfg.FileDir, offer, a.cfg.FileFree)
 	s.mu.Lock()
-	if err != nil || final(x.rec.State) {
+	if err != nil || s.stopping || final(x.rec.State) {
 		x.running = false
 		close(x.finished)
 		s.mu.Unlock()
