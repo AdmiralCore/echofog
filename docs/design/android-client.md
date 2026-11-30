@@ -1,8 +1,8 @@
 # Android client (protocol v2): architecture
 
 Status: draft, 2026-11-30. Wire format: no change. Binding rules: `docs/protocol/v2/platforms.md`.
-**[code]** is in the tree, **[plan]** is not written, **[check]** must be verified on a device or an SDK
-(the build machines have no Android SDK; nothing has run on a phone).
+**[code]** is in the tree, **[plan]** is not written, **[check]** must be verified on a device or an
+emulator. The `.aar` builds; nothing has run on a phone or an emulator.
 
 ## 1. Layers
 
@@ -13,9 +13,7 @@ Status: draft, 2026-11-30. Wire format: no change. Binding rules: `docs/protocol
 | Host | Kotlin: one Activity, WebView, foreground service, notifications, Keystore, link intents | [plan] |
 | UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK | [plan] |
 
-Native code is only what the web view cannot do. The binding imports neither `pkg/node`, `pkg/api/node` nor
-the v1 network trees (AD1, AD8, platforms.md §1.3; a test and a CI step).
-
+The binding imports no `pkg/node`, `pkg/api/node` or v1 network tree (AD1, AD8; a test and a CI step).
 ## 2. Bridge
 
 ### 2.1 Contract
@@ -37,19 +35,20 @@ named command of platforms.md §1.3, unchanged.
   only what is written in the list is reachable, a missing function does not compile, and the linker can
   drop unused methods (`reflect.MethodByName` with a run-time name would stop that). Adding a line is a
   reviewed change. **Today the list is empty:** every generic call is refused.
-- Arguments: exact count, at most 4 MiB; unknown object fields are refused; a function with a callback,
-  channel or variadic parameter cannot be listed; `null` becomes the zero value, as in Wails.
-- A panic becomes an error. The bridge's own errors repeat no argument and no panic value. A method's error
-  passes unchanged, so a listed function must keep secrets out of it.
-- A function taking a `context.Context` first gets the 30 s of the command. Others are not bounded, and
-  `Stop` waits for them: check this when a line is added.
+- Arguments: exact count, at most 4 MiB; unknown object fields are refused (stricter than Wails, which
+  ignores them: check what the screens send when a line is added); `null` becomes the zero value.
+  A function with a variadic parameter, or a callback, channel or non-empty interface anywhere in an
+  argument type, cannot be listed.
+- A panic while arguments are decoded, in the method or while the result is encoded becomes an error (not
+  one in a goroutine the method starts). The bridge's errors repeat no argument and no panic value. A
+  method's error passes unchanged, so a listed function must keep secrets out of it.
+- A first `context.Context` gets the 30 s of the command; other functions are unbounded and `Stop` waits.
 - **A listed entry is an adapter with the signature of `App.X`, never a backend method as it is.**
   Backends take paths (`SendFile(peer, path)`, `GroupSnapshotImport`/`Export`, `FileTransferPath`):
   a page that passes paths could read and send any file of the app. As on the desktop
   (`app_filetickets.go`), the host picks files with the system picker and gives the page a one-use
   ticket; the risky-type check stays.
-- Never listed: anything that returns or takes a phrase or a private key; wallet, payments, vault; VPN and
-  exit (until their task); process control.
+- Never listed: a phrase or private key in or out; wallet, payments, vault; VPN and exit; process control.
 
 ### 2.3 What answers: extract the protocol 2 backends (decided 2026-11-30)
 
@@ -77,12 +76,11 @@ package without `pkg/node`, used by both apps. Task E19-2, **after the reachabil
   DTOs, helpers, pending stub; (3) chats and files; (4) groups; (5) network, contacts, bootstrap, ring,
   notices, egress; (6) calls, door, overlay, throws, stage, whisper; then each domain's group B methods.
 - **Desktop stays whole:** a branch only moves and exports; tests move with their files; after
-  `wails generate` the method set of `App` is unchanged (namespaces in `models.ts` do change); desktop
-  `go test`, `npm test`, `npm run build`.
+  `wails generate` `App` keeps its methods (namespaces in `models.ts` change); `go test`, `npm test`, build.
 - **Boundary test** from branch 2: `go list -deps ./pkg/api/v2api` has no `pkg/node`, `pkg/api/node`,
   `internal/p2p`, `internal/proto`; the test of `mobile` keeps covering the whole binding.
-- **Size:** 4 200 lines of backends and 3 800 of their tests, plus interfaces, DTOs and helpers: expect
-  5–6 thousand lines moved without tests, six branches or more (B, sonnet).
+- **Size:** backends 4 200 lines (tests 3 800) plus interfaces, DTOs, helpers: expect 5–6 thousand lines
+  moved without tests, six branches or more (B, sonnet).
 
 ### 2.4 Events
 
@@ -128,9 +126,8 @@ are already connected. Until they are in the binding (E19-2a), nothing below del
   `dataSync` (time-limited since Android 15, so transfers resume); "stay connected" needs `remoteMessaging`
   or `specialUse` and a store policy check. Microphone and camera services start only while the app is
   visible. A call rings only while the process lives. [plan] `FetchOnce(timeout)` for periodic work.
-- Battery budget, measured on two phones, blocking release: default ≤ 2 % per 24 h idle; "stay connected"
-  ≤ 1 % per idle hour on Wi-Fi; 10 min voice room and 1 h group chat reported. `low_power` and `metered`
-  are read at `Start` only [code]: following the system needs a setter or a restart [plan].
+- Battery gate on two phones: default ≤ 2 % per idle day, "stay connected" ≤ 1 % per idle hour on Wi-Fi.
+  `low_power` and `metered` are read at `Start` only [code]: following the system needs a setter [plan].
 
 ## 4. Keys
 
@@ -140,11 +137,9 @@ are already connected. Until they are in the binding (E19-2a), nothing below del
 - Host `SecretStore` [plan]: AES-256-GCM key in Android Keystore, not exportable, StrongBox when present,
   fresh IV, the entropy as additional data. No user authentication on this key (background fetch must open
   it); an app lock is a separate UI gate. `data_dir` is excluded from backup and device transfer.
-- Lost or invalidated key: `Start` fails. The host never deletes data or makes a new account silently; it
-  offers recovery by phrase.
-- **Gaps:** no binding call returns the sealed phrase, so today the user cannot back up an account made
-  this way; a phrase given in the config is not sealed. Both need new host-only binding functions [plan]
-  and native screens with `FLAG_SECURE`; the phrase never goes through the page or the generic call.
+- Lost key: `Start` fails; the host offers recovery by phrase and never wipes or renews an account silently.
+- **Gaps:** no call returns the sealed phrase (such an account cannot be backed up), and a phrase from the
+  config is not sealed. Both need host-only functions and `FLAG_SECURE` native screens [plan], not the page.
 - **Memory locking, blocking risk.** `internal/v2/secret` probes once and falls back to ordinary memory below
   256 KiB of `RLIMIT_MEMLOCK` (Android often has 64 KiB); the binding reports it as the event
   `node.memory-protection` [code]. But other packages linked into `mobile` call memguard directly
@@ -180,6 +175,10 @@ VPN (`VpnService`, `tun_fd`) and exit; wallet, payments, vouchers (wallet code i
 `exit_gateway/core`, unreachable from the page: E19-3 removes it); sending a stream or the screen from the
 phone; relay, mailbox or DHT-server roles; iOS; Google Play (first: an APK from the site); multi-device.
 
+**Build, checked 2026-11-30** (Windows, Go 1.27.3 forced with `GOTOOLCHAIN`, `x/mobile` as pinned in `go.mod`,
+NDK r27d, JDK 17): `gomobile bind -target=android/arm64,android/amd64 -androidapi 26 ./mobile` works without
+`-checklinkname=0`, `.aar` 41.8 MB; arm64 alone with `-ldflags="-s -w"` 11.7 MB (`libgojni.so` 35.7 MB).
+
 ## 9. Tasks, E19 revision 2
 
 A: security or architecture; B: core and binding; C: screens. In dependency order.
@@ -187,7 +186,7 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | ID | Task | Class | Model |
 |---|---|---|---|
 | E19-1 | generic call over `Call` with an empty allow list (this change) | B | sonnet |
-| E19-3 | `gomobile bind` (arm64, amd64), memory-lock run first, `.aar` in CI, size, drop wallet code | B | sonnet |
+| E19-3 | memory-lock run first, `.aar` in CI, size budget, drop wallet code | B | sonnet |
 | E19-2 | after cand11: extract `pkg/api/v2api` (§2.3); fill the list domain by domain; event signals (§2.4) | B | sonnet |
 | E19-2a | bootstrap and connection keeper in the binding (§3), after E19-2 or as its first domain | B | sonnet |
 | E19-4 | Keystore store, backup exclusion, show and restore the phrase, fsync, memory notice | A | sonnet, architect review |
