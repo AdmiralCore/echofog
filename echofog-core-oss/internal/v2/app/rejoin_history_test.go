@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // A newcomer with no copy of the log writes the join as soon as the invitation arrives. The history
@@ -82,7 +84,8 @@ func TestRejoinWithoutACopyByAnOlderLink(t *testing.T) {
 	}
 }
 
-// A ban that comes and is lifted after the member is in is not old history: nobody comes back by it.
+// A ban that comes and is lifted after the member is in is not old history: even when the word of the
+// lifting reaches them, nobody comes back by it.
 func TestABanLiftedLaterBringsNobodyBack(t *testing.T) {
 	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
@@ -96,11 +99,11 @@ func TestABanLiftedLaterBringsNobodyBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.drain()
-	if err := bob.app.LeaveGroup(ctx, id); err != nil && err != app.ErrNoGroup {
-		t.Logf("leave: %v", err)
+	for _, raw := range alice.eng.Log().Export(convlog.Group(id), 1<<20) {
+		bob.app.OnIncoming(ctx, alice.node, &chatpb.PersonalMessageProto{ConvEvent: raw})
 	}
 	w.drain()
-	if got := len(memberRoles(t, alice, id)); got != 1 {
-		t.Errorf("alice lists %d members, want 1", got)
+	if got := memberRoles(t, alice, id); len(got) != 1 {
+		t.Errorf("alice lists %v, want herself alone", got)
 	}
 }

@@ -3,7 +3,6 @@ package app_test
 import (
 	"context"
 	"testing"
-	"time"
 )
 
 // A change the log refuses is not written and not sent. It must not stay in the membership history held
