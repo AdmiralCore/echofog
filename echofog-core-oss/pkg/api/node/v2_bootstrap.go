@@ -163,8 +163,16 @@ func (n *NodeApi) SetBootstrapNodeEnabled(index int, on bool) error {
 	return bootstrapErr(m.SetBuiltinEnabled(index, on))
 }
 
+// checkedEntry parses the one line a check was asked for and says whether it is on the user's own
+// list: the button takes official lines and unsaved ones too.
 func (s *v2Stack) checkedEntry(line string) (bootstrap.Entry, error) {
-	return bootstrap.Entry{}, nil
+	es, err := bootstrap.Parse(strings.TrimSpace(line), s.rt.Clock().Now())
+	if err != nil || len(es) != 1 {
+		return bootstrap.Entry{}, bootstrapErr(fmt.Errorf("%w: entry", bootstrap.ErrList))
+	}
+	e := es[0]
+	e.Listed = s.boot != nil && s.boot.Listed(e.Line)
+	return e, nil
 }
 
 // CheckBootstrapNode dials one entry and reports whether it answered. The entry line, the address
@@ -176,14 +184,14 @@ func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
 	if s == nil || s.rt == nil {
 		return false, ErrV2NotBuilt
 	}
-	es, err := bootstrap.Parse(strings.TrimSpace(entry), s.rt.Clock().Now())
-	if err != nil || len(es) != 1 {
-		return false, bootstrapErr(fmt.Errorf("%w: entry", bootstrap.ErrList))
+	e, err := s.checkedEntry(entry)
+	if err != nil {
+		return false, err
 	}
-	svc := bootstrap.New(s.rt, es, s.rt.Clock().Now).Log(n.Logger)
+	svc := bootstrap.New(s.rt, []bootstrap.Entry{e}, s.rt.Clock().Now).Log(n.Logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
-	return svc.Check(ctx, es[0]), nil
+	return svc.Check(ctx, e), nil
 }
 
 // ApplyBootstrapList offers a signed official list that came with a release manifest (`update`,

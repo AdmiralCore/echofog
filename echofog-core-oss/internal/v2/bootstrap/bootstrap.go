@@ -111,7 +111,8 @@ type Entry struct {
 	// A log may name the number, never the line.
 	Builtin bool
 	Index   int
-	// Listed is set by a caller of Check for a line of the user's own list.
+	// Listed is set by a caller of Check for a line of the user's own list (Manager.Listed). Run
+	// does not need it: its entries are the list in force.
 	Listed bool
 }
 
@@ -334,21 +335,21 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 	defer cancel()
 	switch e.Kind {
 	case KindCard:
-		if err := s.join(ectx, e.Card, !e.Builtin); err != nil {
+		if err := s.join(ectx, e.Card, checkDial(e)); err != nil {
 			s.logRefusal(e, err)
 			return false
 		}
 		return true
 	case KindDevice:
 		dev := node.DeviceID(e.Device)
-		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, userDial(!e.Builtin))
+		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, checkDial(e))
 		if err != nil {
 			s.logRefusal(e, err)
 			return false
 		}
 		return res != nil && res.Verified && res.Card != nil && res.Card.DeviceID == e.Device
 	case KindAddr:
-		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, userDial(!e.Builtin))
+		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, checkDial(e))
 		if err != nil {
 			s.logRefusal(e, err)
 			return false
@@ -364,7 +365,7 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined bool) {
 	switch e.Kind {
 	case KindCard:
-		if err := s.join(ctx, e.Card, !e.Builtin); err != nil {
+		if err := s.join(ctx, e.Card, userDial(!e.Builtin)); err != nil {
 			s.logRefusal(e, err)
 			return nil, false
 		}
@@ -379,7 +380,7 @@ func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined 
 		if res == nil || !res.Verified || res.Card == nil || res.Card.DeviceID != e.Device {
 			return nil, false
 		}
-		if err := s.join(ctx, res.Card, !e.Builtin); err != nil {
+		if err := s.join(ctx, res.Card, userDial(!e.Builtin)); err != nil {
 			s.logRefusal(e, err)
 			return nil, false
 		}
@@ -413,11 +414,18 @@ func (s *Service) logRefusal(e Entry, err error) {
 // (Explicit), and its node is one of their entry nodes (EntryNode). The official list is neither.
 func userDial(user bool) node.DialOpt { return node.DialOpt{Explicit: user, EntryNode: user} }
 
-func (s *Service) join(ctx context.Context, card *objects.Card, user bool) error {
+// checkDial are the options of a check. The "check" button takes any line, an official or an
+// unsaved one too: only a line of the user's own list names an entry node.
+func checkDial(e Entry) node.DialOpt {
+	opt := userDial(!e.Builtin)
+	opt.EntryNode = opt.EntryNode && e.Listed
+	return opt
+}
+
+func (s *Service) join(ctx context.Context, card *objects.Card, opt node.DialOpt) error {
 	if card == nil {
 		return errors.New("bootstrap: no card")
 	}
-	opt := userDial(user)
 	opt.Card = card
 	_, _, err := s.host.Session(ctx, node.DeviceID(card.DeviceID), opt)
 	return err
