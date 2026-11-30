@@ -240,6 +240,9 @@ func TestGroupFileIsServedAgainAfterTheAuthorRestarts(t *testing.T) {
 // more downloads than may run at once: each goes on when a slot is free
 func TestDownloadsOverTheLimitGoOnOneByOneAfterARestart(t *testing.T) {
 	a, b := pair(t, app.FileLimits{})
+	if err := b.app.Start(context.Background()); err != nil { // an app that never ran has nothing to stop
+		t.Fatal(err)
+	}
 	b.net.block = make(chan struct{})
 	var ids []string
 	for _, name := range []string{"1.bin", "2.bin", "3.bin"} {
