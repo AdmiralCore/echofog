@@ -1684,3 +1684,40 @@ func TestAJoinMessageStillQueuedIsNotSentAgain(t *testing.T) {
 		t.Errorf("after the delivery: %d groups, %d messages, want 1 and 3", n, w.joinsSent(bob))
 	}
 }
+
+// slowScanKV widens the window between counting the requests and writing one.
+type slowScanKV struct{ store.KV }
+
+func (k slowScanKV) Scan(prefix []byte, limit int) ([]store.Entry, error) {
+	out, err := k.KV.Scan(prefix, limit)
+	time.Sleep(5 * time.Millisecond)
+	return out, err
+}
+
+// Join messages come in on many streams at once: the limit of one invitation holds then too.
+func TestRequestLimitHoldsForMessagesAtOnce(t *testing.T) {
+	groupWorldConfig = func(c *app.Config) { c.Store = slowScanKV{c.Store} }
+	t.Cleanup(func() { groupWorldConfig = nil })
+	_, ns := newGroupWorld(t, 1)
+	alice := ns[0]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		pub := strangerKey(t)
+		raw, err := json.Marshal(map[string]any{"v": 1, "g": g.ID, "n": inv.Nonce, "p": hex.EncodeToString(pub[:])})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			alice.app.OnGroupMessage(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: "fogjoin2:" + string(raw)})
+		}()
+	}
+	wg.Wait()
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 20 {
+		t.Errorf("%d requests wait on one invitation (%v), want 20", len(reqs), err)
+	}
+}
