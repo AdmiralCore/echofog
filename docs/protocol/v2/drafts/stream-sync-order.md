@@ -78,7 +78,8 @@ when that was lost, by the heartbeats of the coordinator the member follows.**
 7. **A stream that ended.** A `room_sync` does not bring back a stream ID the member has seen end (the media
    dispatcher's mark, kept for the newest 256 ended IDs). What the coordinator floods does: a
    `stream_tree_update` or a `stream_announce`.
-8. **An ended stream the coordinator still has** (amendment to item 7, architect, 2026-11-30). When at least
+8. **An ended stream the coordinator still has** (the architect's amendment, 2026-11-30, to point 4 of the decision of 19:30 that
+   became item 7). When at least
    **3** heartbeats in a row of the **current** coordinator, over at least **2 s**, list an ended ID, the mark
    is taken off. Only heartbeats of the epoch the member is at count; one that does not list the ID, another
    coordinator or another epoch starts the count again. The heartbeat opens nothing by itself: the stream
@@ -135,6 +136,8 @@ fields, the v1 mapping, vectors, spec text and rules for mixed versions.
 `internal/services/call/stream_sync_order_test.go`: the stale sync keeps the watch; a real close ends it; a
 lost close is still noticed; a stranger closes nothing. `stream_sync_rule_test.go`, with a clock the test
 moves: one old heartbeat, many within 2 s, and silence close nothing; each confirmation and a change of
-coordinator start the count again; an older sync revives nothing, a new registration does; a stream the
+coordinator start the count again; an older sync revives nothing, a new registration does; an ended stream the
+coordinator goes on listing comes back (also after a link that was silent long enough for the member to
+take the lead), and nobody else's heartbeats or those of another epoch bring it back; a stream the
 coordinator lacks comes back with its viewer still watching; the broadcaster asks at most every 2 s and
 keeps its stream.
