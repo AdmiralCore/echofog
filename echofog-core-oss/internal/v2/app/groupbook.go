@@ -72,6 +72,8 @@ type groupRec struct {
 	// Until is the end of the term of the link we joined by, unix seconds; 0: a record made before it
 	// was kept.
 	Until int64 `json:"until,omitempty"`
+	// Approval: the link we joined by asks for a decision.
+	Approval bool `json:"approval,omitempty"`
 	// Asks are the chat/2 message ids (hex) of the join messages of Via sent last, by the key (hex) they
 	// went to. The map is replaced, never changed: copies of a record share it.
 	Asks map[string]string `json:"asks,omitempty"`

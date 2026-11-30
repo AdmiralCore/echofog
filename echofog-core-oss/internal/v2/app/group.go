@@ -1121,9 +1121,11 @@ func (a *App) stillQueued(r groupRec, to string) bool {
 	return known && (st == chat.StateWaiting || st == chat.StateMailbox)
 }
 
-// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and
-// the creator of the group, one message when they are the same. A key whose last copy is still queued
-// gets no other. It reports whether a message was taken for sending.
+// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and,
+// for a link with approval, the creator of the group too (one message when they are the same). The
+// nonce of a link without approval lets in whoever holds it, so it goes to the maker alone: the creator
+// may have left or been removed. A key whose last copy is still queued gets no other. It reports whether
+// a message was taken for sending.
 func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	self := a.cfg.Groups.cfg.Pub
 	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
@@ -1131,7 +1133,7 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	if issuer, ok := keyOfHex(r.Issuer); ok && issuer != self {
 		to = append(to, issuer)
 	}
-	if creator := [32]byte(r.Genesis.CreatorPub); creator != self && (len(to) == 0 || to[0] != creator) {
+	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && creator != self && (len(to) == 0 || to[0] != creator) {
 		to = append(to, creator)
 	}
 	sent := false
@@ -1166,7 +1168,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
-	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp}
+	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval}
 	if old, ok := b.rec(id); ok && old.Via == p.Nonce {
 		rec.Asks = old.Asks // the same link again: its message may still wait to go
 	}
