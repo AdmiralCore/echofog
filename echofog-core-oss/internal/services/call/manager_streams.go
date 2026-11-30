@@ -272,6 +272,7 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 		m.logger.Warn("Stream registration failed", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster), "err", err)
 		return
 	} else {
+		room.StreamEngine.CountFrom(ann.StreamID, uint64(m.now().UnixMilli())) // above any earlier registration of the ID
 		m.treeLog.Info("Stream registered", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster),
 			"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)
 	}
