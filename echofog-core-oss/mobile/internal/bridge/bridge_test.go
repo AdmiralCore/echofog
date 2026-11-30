@@ -279,3 +279,34 @@ func TestRefusalDoesNotRepeatAHugeName(t *testing.T) {
 		}
 	}
 }
+
+type panicsOnEncode struct{}
+
+func (panicsOnEncode) MarshalJSON() ([]byte, error) { panic("boom on encode") }
+
+func TestPanicWhileEncodingTheResultBecomesAnError(t *testing.T) {
+	tb, err := New(map[string]any{"X": func() panicsOnEncode { return panicsOnEncode{} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := tb.Call(context.Background(), "X", []byte(`[]`)); !errors.Is(err, ErrPanic) || out != nil {
+		t.Fatalf("Call = %s, %v; want ErrPanic", out, err)
+	}
+}
+
+func TestTwoErrorsAreNotAResult(t *testing.T) {
+	if _, err := New(map[string]any{"X": func() (error, error) { return nil, nil }}); err == nil {
+		t.Fatal("New accepted two errors")
+	}
+}
+
+// "null" is no argument list, not even an empty one.
+func TestNullIsNotAnArgumentList(t *testing.T) {
+	g := &target{}
+	if _, err := table(t, g).Call(context.Background(), "Touch", []byte(`null`)); !errors.Is(err, ErrArguments) {
+		t.Fatalf("err = %v, want ErrArguments", err)
+	}
+	if g.calls != 0 {
+		t.Fatal("the method ran")
+	}
+}

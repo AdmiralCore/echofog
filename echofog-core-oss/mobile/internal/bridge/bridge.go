@@ -9,6 +9,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,8 +29,10 @@ var (
 )
 
 var (
-	ctxType   = reflect.TypeOf((*context.Context)(nil)).Elem()
-	errorType = reflect.TypeOf((*error)(nil)).Elem()
+	ctxType           = reflect.TypeOf((*context.Context)(nil)).Elem()
+	errorType         = reflect.TypeOf((*error)(nil)).Elem()
+	jsonDecodesItself = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+	textDecodesItself = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
 
 // Table is the allow list. It does not change after New, so calls may run at the same time.
@@ -74,7 +77,7 @@ func inspect(fn any) (method, error) {
 		switch {
 		case p == ctxType && i == 0:
 			m.takesCtx = true
-		case !plain(p) || (p.Kind() == reflect.Interface && p.NumMethod() > 0):
+		case !decodable(p, map[reflect.Type]bool{}):
 			return method{}, fmt.Errorf("the page cannot give an argument of type %s", p)
 		default:
 			m.args = append(m.args, p)
@@ -92,8 +95,41 @@ func inspect(fn any) (method, error) {
 	return m, nil
 }
 
-// plain reports whether JSON may hold a value of the type; a deeper function or channel fails when
-// the value is encoded or decoded.
+// decodable reports whether the page can give a value of the type: no function, channel or
+// interface with methods anywhere inside it. Decoding would not fail on one: "null" or "{}" hands
+// the method a nil one. seen ends the walk of a recursive type.
+func decodable(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return true
+	}
+	seen[t] = true
+	if pt := reflect.PointerTo(t); pt.Implements(jsonDecodesItself) || pt.Implements(textDecodesItself) {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return t.NumMethod() == 0
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return decodable(t.Elem(), seen)
+	case reflect.Map:
+		return decodable(t.Key(), seen) && decodable(t.Elem(), seen)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if (!f.IsExported() && !f.Anonymous) || f.Tag.Get("json") == "-" {
+				continue // JSON does not set it
+			}
+			if !decodable(f.Type, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return plain(t)
+}
+
+// plain reports whether JSON may hold a value of the type itself. For a result that is enough: a
+// function or channel deeper inside fails when the value is encoded.
 func plain(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
@@ -106,23 +142,25 @@ func plain(t reflect.Type) bool {
 // its result as JSON ("null" when it has none). A method's own error is returned unchanged and
 // without a result. ctx is given to a method that takes one. A nil table allows nothing.
 func (t *Table) Call(ctx context.Context, name string, args []byte) (out []byte, err error) {
-	if t == nil {
-		return nil, fmt.Errorf("%w: %q", ErrNotAllowed, name)
+	var m method
+	ok := false
+	if t != nil {
+		m, ok = t.methods[name]
 	}
-	m, ok := t.methods[name]
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrNotAllowed, name)
+		return nil, fmt.Errorf("%w: %.64q", ErrNotAllowed, name) // the page chose the name: cut it
 	}
-	in, err := m.arguments(ctx, args)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %s", ErrArguments, name, err)
-	}
-	// A panic value may hold what the page sent: it is not repeated.
+	// Decoding, the method and encoding the result all run code of the listed types. A panic value
+	// may hold what the page sent: it is not repeated.
 	defer func() {
 		if recover() != nil {
 			out, err = nil, fmt.Errorf("%w: %s", ErrPanic, name)
 		}
 	}()
+	in, err := m.arguments(ctx, args)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %s", ErrArguments, name, err)
+	}
 	res := m.fn.Call(in)
 	if m.err {
 		if e := res[len(res)-1]; !e.IsNil() {
@@ -145,12 +183,9 @@ func (m method) arguments(ctx context.Context, args []byte) ([]reflect.Value, er
 	if len(args) > MaxArgs {
 		return nil, errors.New("too large")
 	}
-	var raw []json.RawMessage
-	if trimmed := bytes.TrimSpace(args); len(trimmed) == 0 || trimmed[0] != '[' || json.Unmarshal(trimmed, &raw) != nil {
-		return nil, errors.New("not a JSON array")
-	}
-	if len(raw) != len(m.args) {
-		return nil, fmt.Errorf("%d given, %d are taken", len(raw), len(m.args))
+	raw, err := split(args, len(m.args))
+	if err != nil {
+		return nil, err
 	}
 	in := make([]reflect.Value, 0, len(raw)+1)
 	if m.takesCtx {
@@ -166,4 +201,32 @@ func (m method) arguments(ctx context.Context, args []byte) ([]reflect.Value, er
 		in = append(in, v.Elem())
 	}
 	return in, nil
+}
+
+// split cuts the JSON array into exactly n values. It stops at the first value too many, so a long
+// array costs no memory per element.
+func split(args []byte, n int) ([]json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
+		return nil, errors.New("not a JSON array")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if _, err := dec.Token(); err != nil { // the opening bracket
+		return nil, errors.New("not a JSON array")
+	}
+	raw := make([]json.RawMessage, 0, n)
+	for dec.More() {
+		if len(raw) == n {
+			return nil, fmt.Errorf("more than %d arguments are given", n)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, errors.New("not a JSON array")
+		}
+		raw = append(raw, v)
+	}
+	if len(raw) != n {
+		return nil, fmt.Errorf("%d given, %d are taken", len(raw), n)
+	}
+	return raw, nil
 }
