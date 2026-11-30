@@ -55,7 +55,7 @@ func TestSlowModeAcceptsAfterItsTerm(t *testing.T) {
 	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "раз"}); err != nil {
 		t.Fatalf("the first message: %v", err)
 	}
-	time.Sleep(1200 * time.Millisecond)
+	w.clk.off.Add(int64(1200 * time.Millisecond)) // the clock of the test moves past the term
 	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "два"}); err != nil {
 		t.Fatalf("the message after the term: %v", err)
 	}
