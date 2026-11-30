@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 final class Bridge {
     /** The binding takes 4 MiB of arguments; the rest is the number and the name. */
     static final int MAX_MESSAGE = (4 << 20) + 128;
+    /** A longer address cannot be read in the dialog that asks about it. */
+    static final int MAX_LINK = 2048;
 
     interface Core {
         String call(String method, String args) throws Exception;

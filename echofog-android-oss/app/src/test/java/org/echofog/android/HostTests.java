@@ -165,7 +165,8 @@ public final class HostTests {
             Bridge bridge = new Bridge(new FakeCore(), NOW, opened::add);
             for (String url : new String[] {"https://example.org/a?b=1", "http://example.org", "javascript:alert(1)",
                     "file:///data/data/x", "content://x", "intent://x#Intent;end", "echofog://join", "https://",
-                    "https://app.echofog.invalid/index.html", "https://exa mple.org/", ""}) {
+                    "https://app.echofog.invalid/index.html", "https://exa mple.org/", "",
+                    "https://example.org/" + String.join("", Collections.nCopies(Bridge.MAX_LINK, "a"))}) {
                 bridge.onMessage("open\n" + url, new Out());
             }
             same(opened, Arrays.asList("https://example.org/a?b=1", "http://example.org"), "opened");
