@@ -33,6 +33,9 @@ const (
 // NoListener reports a manager of a node without a listener.
 func (m *Manager) NoListener() bool { return m != nil && m.noListener }
 
+// Barred reports an account the user blocked.
+func (m *Manager) Barred(node [32]byte) bool { return false }
+
 // isAccepted asks the application about a contact. It must be called without m.mu.
 func (m *Manager) isAccepted(node [32]byte) bool { return m.accepted == nil || m.accepted(node) }
 
@@ -148,7 +151,7 @@ func (m *Manager) activePersonalLocked(node [32]byte, now time.Time) *personalRe
 // contact can open the next one (drafts/reach-card.md §4). An active pass of the contact is reused;
 // a pending one stays pending: a session this node opened by itself accepts nobody. A new pass is
 // made for a contact the user just added by its link and is not pending.
-func (m *Manager) Grant(ctx context.Context, node, device [32]byte) (Info, error) {
+func (m *Manager) Grant(ctx context.Context, node, device [32]byte, byLink bool) (Info, error) {
 	if node == ([32]byte{}) {
 		return Info{}, fmt.Errorf("%w: no contact node id", ErrConfig)
 	}

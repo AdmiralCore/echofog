@@ -11,6 +11,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/punch"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 	"github.com/echofog/echofog-core/internal/v2/session"
@@ -121,6 +122,55 @@ func TestReachStoreForgetsAnAccount(t *testing.T) {
 	}
 	if r.reachSecret([32]byte{6}) != nil || r.reachSecret([32]byte{7}) == nil {
 		t.Fatal("forgetting an account drops its devices and nothing else")
+	}
+}
+
+// reachOnly gives the runtime an access manager of a node without a listener.
+func reachOnly(t *testing.T, r *Runtime, barred map[[32]byte]bool) {
+	t.Helper()
+	m, err := access.New(access.Config{KV: r.cfg.Store.Store(access.Namespace), Cards: noCards{}, NoListener: true,
+		Barred: func(n [32]byte) bool { return barred[n] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	r.accessMgr = m
+}
+
+// noCards is a card issuer these tests never ask.
+type noCards struct{ access.CardIssuer }
+
+// A grant of a blocked account is not kept, whatever session it comes on (review H1).
+func TestReachGrantOfABarredAccountIsIgnored(t *testing.T) {
+	r := reachTestRuntime(t)
+	barred := map[[32]byte]bool{{8, 1}: true}
+	reachOnly(t, r, barred)
+	r.acceptGrant(dialedWithPass(r, 8), grantFrame(8, time.Now().Add(time.Hour)))
+	if r.reachSecret([32]byte{8}) != nil {
+		t.Fatal("a blocked account planted its pass again")
+	}
+}
+
+// A node without a listener asks for the address exchange only towards a contact the user keeps:
+// not towards a redeemer it answers (review M2).
+func TestReachNoAddressExchangeWithAStranger(t *testing.T) {
+	r := reachTestRuntime(t)
+	peerCard := &objects.Card{Scope: objects.ScopePeer, NodeID: [32]byte{3}}
+	secretOfPeer := bytes.Repeat([]byte{1}, 16)
+	if !r.mayAskAddress(peerCard, secretOfPeer) {
+		t.Fatal("a node with a listener asks as before")
+	}
+	reachOnly(t, r, nil)
+	if r.mayAskAddress(peerCard, secretOfPeer) {
+		t.Fatal("asked for the address of a stranger, giving it ours")
+	}
+	keeps := func(n [32]byte) bool { return n == [32]byte{3} }
+	r.protectFn.Store(&keeps)
+	if !r.mayAskAddress(peerCard, secretOfPeer) {
+		t.Fatal("an accepted contact")
+	}
+	if r.mayAskAddress(&objects.Card{Scope: objects.ScopeInvite, NodeID: [32]byte{3}}, secretOfPeer) {
+		t.Fatal("asked while dialing with a link")
 	}
 }
 

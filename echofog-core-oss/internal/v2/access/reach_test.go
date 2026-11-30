@@ -19,11 +19,12 @@ type listenerless struct {
 	nl       *access.Manager
 	cardsB   *cards.CardBuilder
 	accepted map[[32]byte]bool
+	barred   map[[32]byte]bool
 }
 
 func newListenerless(t *testing.T) *listenerless {
 	t.Helper()
-	r := &listenerless{rig: newRig(t), accepted: map[[32]byte]bool{}}
+	r := &listenerless{rig: newRig(t), accepted: map[[32]byte]bool{}, barred: map[[32]byte]bool{}}
 	b, err := cards.New(cards.Config{Account: r.account.Public(), Device: r.device, HsKey: r.device.Handshake().Public(),
 		Role: objects.RoleUser, Devices: r.devices, Release: "0.3.0", Visibility: cards.Hidden, Clock: r.clock})
 	if err != nil {
@@ -41,7 +42,8 @@ func (r *listenerless) openListenerless(t *testing.T) {
 		r.nl.Close()
 	}
 	m, err := access.New(access.Config{KV: r.st.Store(access.Namespace + "/nl"), Cards: r.cardsB, Clock: r.clock,
-		NoListener: true, Accepted: func(n [32]byte) bool { return r.accepted[n] }})
+		NoListener: true, Accepted: func(n [32]byte) bool { return r.accepted[n] },
+		Barred: func(n [32]byte) bool { return r.barred[n] }})
 	if err != nil {
 		t.Fatalf("access without a listener: %v", err)
 	}
@@ -194,16 +196,74 @@ func TestReachPendingContacts(t *testing.T) {
 	}
 }
 
+// One identity that comes in by the standing link again and again spends one entry (review H3).
+func TestReachRepeatDoesNotSpendTheStandingLink(t *testing.T) {
+	r := newListenerless(t)
+	in := r.standing(t)
+	for i := 0; i < access.StandingEntries+3; i++ {
+		if _, err := r.redeem(t, in.ID, 1); err != nil {
+			t.Fatalf("redeem %d of one identity: %v", i, err)
+		}
+	}
+	if p, _ := r.nl.Pass(in.ID); p.Entries != 1 {
+		t.Fatalf("one identity spent %d entries", p.Entries)
+	}
+	if again := r.standing(t); again.Link != in.Link {
+		t.Fatal("one identity used up the posted link")
+	}
+}
+
+// A blocked account gets no pass: not by the link it still holds, not by a session (review H2).
+func TestReachBarredAccountGetsNoPass(t *testing.T) {
+	r := newListenerless(t)
+	in := r.standing(t)
+	r.barred[contactID(1)] = true
+	if !r.nl.Barred(contactID(1)) || r.nl.Barred(contactID(2)) {
+		t.Fatal("Barred does not report the block")
+	}
+	if _, err := r.redeem(t, in.ID, 1); !errors.Is(err, access.ErrRevoked) {
+		t.Fatalf("a blocked account came in by the link: %v", err)
+	}
+	if _, err := r.nl.Grant(t.Context(), contactID(1), contactID(2), true); !errors.Is(err, access.ErrRevoked) {
+		t.Fatalf("a blocked account was granted a pass: %v", err)
+	}
+	if p, _ := r.nl.Pass(in.ID); p.Entries != 0 {
+		t.Fatal("a refused account spent an entry")
+	}
+}
+
+// A session this node opened with a stored secret accepts nobody: with no pass left, the stranger
+// gets a pending one under the same limits, not the pass of a contact (review M1).
+func TestReachGrantToAStrangerIsPending(t *testing.T) {
+	r := newListenerless(t)
+	g, err := r.nl.Grant(t.Context(), contactID(1), contactID(2), false)
+	if err != nil || !g.Pending || g.AccessExpires.After(g.Created.Add(access.PendingTTL)) {
+		t.Fatalf("a stranger's pass: pending %v, %v, %v", g.Pending, g.AccessExpires.Sub(g.Created), err)
+	}
+	for i := 1; i < access.MaxNewPendingPerHour; i++ {
+		if _, err := r.nl.Grant(t.Context(), contactID(10+i), contactID(2), false); err != nil {
+			t.Fatalf("grant %d: %v", i, err)
+		}
+	}
+	if _, err := r.nl.Grant(t.Context(), contactID(100), contactID(2), false); !errors.Is(err, access.ErrLimit) {
+		t.Fatalf("pending grants have no limit: %v", err)
+	}
+	r.accepted[contactID(101)] = true
+	if g, err := r.nl.Grant(t.Context(), contactID(101), contactID(2), false); err != nil || g.Pending {
+		t.Fatalf("an accepted contact: %v %v", g.Pending, err)
+	}
+}
+
 func TestReachGrant(t *testing.T) {
 	r := newListenerless(t)
-	g, err := r.nl.Grant(t.Context(), contactID(1), contactID(2))
+	g, err := r.nl.Grant(t.Context(), contactID(1), contactID(2), true)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	if g.Kind != access.Personal || g.Pending || len(g.Secret) != 16 {
 		t.Fatalf("grant %+v", g.Kind)
 	}
-	again, err := r.nl.Grant(t.Context(), contactID(1), contactID(2))
+	again, err := r.nl.Grant(t.Context(), contactID(1), contactID(2), false)
 	if err != nil || !bytes.Equal(again.Secret, g.Secret) {
 		t.Fatalf("a second session makes another pass: %v", err)
 	}

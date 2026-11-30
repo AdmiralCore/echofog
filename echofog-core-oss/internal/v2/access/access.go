@@ -134,6 +134,9 @@ type Config struct {
 	// a redeemer that is not accepted is pending (§4). Nil means everybody is accepted. It is never
 	// called with the manager's lock held.
 	Accepted func(node [32]byte) bool
+	// Barred reports an account the user blocked: it gets no pass, by an invitation or otherwise.
+	// Nil bars nobody. It is never called with the manager's lock held.
+	Barred func(node [32]byte) bool
 }
 
 // Kind is the kind of a pass.

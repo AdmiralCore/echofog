@@ -253,9 +253,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		return nil, relay.ErrNoRelay
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	// A link names an invitation card: whoever posted it must not learn this node's address, nor
-	// ours reach them, before the user keeps them as a contact (drafts/reach-card.md §5).
-	co := relay.ConnectOptions{WantAddr: punching && !(len(local.AccessSecret) > 0 && card.Scope == objects.ScopeInvite)}
+	co := relay.ConnectOptions{WantAddr: punching && r.mayAskAddress(card, local.AccessSecret)}
 	target := card.NodeID
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).

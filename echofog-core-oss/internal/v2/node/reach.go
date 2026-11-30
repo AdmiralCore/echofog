@@ -265,7 +265,7 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 			return
 		}
 		var err error
-		if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID); err != nil {
+		if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID, false); err != nil {
 			r.log.Warn("node: no pass for the peer", "err", err)
 			return
 		}
@@ -423,6 +423,14 @@ func (r *Runtime) RevokeReachLink(ctx context.Context) error {
 	err := r.accessMgr.RevokeStanding(ctx)
 	r.relayc.kickRegister()
 	return err
+}
+
+// mayAskAddress says whether a dial through a relay may ask for the address exchange
+// (CONNECT{want_addr}).
+func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte) bool {
+	// A link names an invitation card: whoever posted it must not learn this node's address, nor
+	// ours reach them, before the user keeps them as a contact (drafts/reach-card.md §5).
+	return !(len(secret) > 0 && card.Scope == objects.ScopeInvite)
 }
 
 // ownRendezvous finds the pass of this node that a circuit's rendezvous ID belongs to: today's or
