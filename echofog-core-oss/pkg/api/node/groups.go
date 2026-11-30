@@ -985,6 +985,11 @@ func (n *v1GroupBackend) SetGroupRole(groupID, memberID, role string) error {
 	return f.SetRole(groupID, memberID, role)
 }
 
+// RetryPendingJoins does nothing on protocol 1: a v1 join request is not repeated.
+func (n *v1GroupBackend) RetryPendingJoins() (int, error) {
+	return 0, nil
+}
+
 // RemoveGroupMember kicks a member out of the group, or bans them.
 func (n *v1GroupBackend) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	f, err := n.groupsFacade()

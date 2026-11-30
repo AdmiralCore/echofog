@@ -157,7 +157,7 @@ func (n *NodeApi) ListGroups() ([]GroupDTO, error) {
 // RetryPendingJoins asks again to be let into every group that still waits for it, at most once a
 // minute per group; it returns how many were asked.
 func (n *NodeApi) RetryPendingJoins() (int, error) {
-	return 0, nil
+	return n.groupDomain().RetryPendingJoins()
 }
 
 func (n *NodeApi) RemoveGroupMember(groupID, memberID string, ban bool) error {

@@ -447,6 +447,10 @@ func (v2PendingBackend) RemoveGroupMember(groupID, memberID string, ban bool) er
 	return ErrV2NotBuilt
 }
 
+func (v2PendingBackend) RetryPendingJoins() (int, error) {
+	return 0, ErrV2NotBuilt
+}
+
 func (v2PendingBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
 	return GroupMessageDTO{}, ErrV2NotBuilt
 }

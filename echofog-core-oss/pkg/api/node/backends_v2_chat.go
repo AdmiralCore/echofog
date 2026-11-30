@@ -204,7 +204,7 @@ func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) C
 	if info != nil {
 		out.Title, out.Role, out.Members = info.Title, info.Role, info.Members
 		if info.Pending {
-			out.Pending = "admission"
+			out.Pending, out.PendingUntil = "admission", info.PendingUntil
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {
 			rights, have = r, true
 			if reqs, err := b.app.GroupJoinRequests(e.Ref.ID); err == nil {

@@ -41,7 +41,7 @@ func appKind(k string) string {
 // not brought yet shows none.
 func (b *v2MsgBackend) groupDTO(g app.GroupInfo) GroupDTO {
 	out := GroupDTO{ID: g.ID, Title: g.Title, Description: g.Description, Kind: v1Kind(g.Kind), CreatedAt: g.Created,
-		Members: g.Members, MyRole: g.Role, Closed: g.Closed}
+		Members: g.Members, MyRole: g.Role, Closed: g.Closed, PendingUntil: g.PendingUntil}
 	if g.Closed {
 		out.ReadOnly = true // an archive: read, nothing else
 	}
@@ -100,6 +100,12 @@ func (b *v2MsgBackend) JoinGroup(invite string) (GroupDTO, error) {
 		return GroupDTO{}, v2Err(err)
 	}
 	return b.groupDTO(g), nil
+}
+
+func (b *v2MsgBackend) RetryPendingJoins() (int, error) {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return b.app.RetryPendingJoins(ctx), nil
 }
 
 func (b *v2MsgBackend) LeaveGroup(groupID string) error {
