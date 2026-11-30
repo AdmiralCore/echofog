@@ -1088,6 +1088,28 @@ func (a *App) sendJoin(ctx context.Context, issuer [32]byte, m joinMsg) error {
 	return err
 }
 
+// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and
+// the creator of the group, one message when they are the same. It reports whether a message was taken
+// for sending.
+func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
+	self := a.cfg.Groups.cfg.Pub
+	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
+	var to [][32]byte
+	if issuer, ok := keyOfHex(r.Issuer); ok && issuer != self {
+		to = append(to, issuer)
+	}
+	if creator := [32]byte(r.Genesis.CreatorPub); creator != self && (len(to) == 0 || to[0] != creator) {
+		to = append(to, creator)
+	}
+	sent := false
+	for _, k := range to {
+		if a.sendJoin(ctx, k, m) == nil {
+			sent = true
+		}
+	}
+	return sent
+}
+
 // JoinGroup joins a group by an invitation link. The link is checked here (form, signature, term:
 // ErrInvite, one error for all); the group's members decide the rest and say nothing back when they
 // refuse, so a revoked invitation, one used up and a ban look the same to the newcomer: the group
@@ -1118,8 +1140,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		// the members weigh it
 		a.joinNow(ctx, b, cv, c)
 	} else {
-		issuer, _ := keyOfHex(p.Issuer)
-		_ = a.sendJoin(ctx, issuer, joinMsg{V: 1, Group: p.Genesis.GroupID, Nonce: p.Nonce, Pub: hex.EncodeToString(a.selfPubBytes())})
+		a.askToJoin(ctx, rec)
 	}
 	rec, _ = b.rec(id)
 	return a.info(cv, c, rec), nil
@@ -1307,7 +1328,8 @@ func (a *App) dropRequests(group string) {
 
 // GroupJoinRequests lists the newcomers waiting for a decision, the oldest first.
 func (a *App) GroupJoinRequests(id string) ([]JoinRequest, error) {
-	if _, _, _, _, err := a.grp(id); err != nil {
+	_, cv, c, _, err := a.grp(id)
+	if err != nil {
 		return nil, err
 	}
 	es, err := a.cfg.Store.Scan([]byte(requestPrefix+id+"/"), maxJoinRequests)
@@ -1326,6 +1348,10 @@ func (a *App) GroupJoinRequests(id string) ([]JoinRequest, error) {
 		}
 		pub, ok := keyOfHex(r.Pub)
 		if !ok {
+			continue
+		}
+		if cv.Log().Participant(c, types.PeerPubKeyToID(pub)) {
+			_ = a.cfg.Store.Delete(e.Key) // somebody else who may let in did
 			continue
 		}
 		out = append(out, JoinRequest{Node: nodeHexOfPub(pub), TS: r.TS, Invite: r.Label})
@@ -1354,6 +1380,11 @@ func (a *App) GroupJoinDecide(ctx context.Context, id, node string, accept bool)
 	if !ok || a.expired(r.TS) {
 		_ = a.cfg.Store.Delete(key)
 		return ErrRequest
+	}
+	if cv.Log().Participant(c, types.PeerPubKeyToID(pub)) {
+		_ = a.cfg.Store.Delete(key) // let in already: nothing to decide
+		a.emitGroup(GroupEvent{Kind: "requests", Group: id})
+		return nil
 	}
 	if !accept {
 		err := a.cfg.Store.Delete(key)
