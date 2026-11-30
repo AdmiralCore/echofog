@@ -1488,33 +1488,64 @@ func adminTeam(t *testing.T, n int) (*gWorld, []*gNode, string) {
 	return w, ns, g.ID
 }
 
+// joinsSentTo counts the join messages from has sent to to.
+func (w *gWorld) joinsSentTo(from, to *gNode) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := 0
+	for _, l := range w.sentLog {
+		if l.from == from.node && l.to == to.node && strings.HasPrefix(l.pm.GetMetadata(), "fogjoin2:") {
+			c++
+		}
+	}
+	return c
+}
+
+// An approval link: its nonce lets nobody in by itself, so the creator, who may be the one to decide, is
+// asked too.
 func TestJoinAlsoAsksTheCreator(t *testing.T) {
-	w, ns, id := adminTeam(t, 4)
-	alice, bob, carol, dave := ns[0], ns[1], ns[2], ns[3]
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
 	ctx := context.Background()
 	ask, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
 	w.drain()
-	w.drop = joinLettersTo(bob) // the maker of the links does not hear
+	w.drop = joinLettersTo(bob) // the maker of the link does not hear
 	if _, err := carol.app.JoinGroup(ctx, ask.Link); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
+	if got := w.joinsSentTo(carol, alice); got != 1 {
+		t.Errorf("%d join messages to the creator, want 1", got)
+	}
 	if reqs, err := alice.app.GroupJoinRequests(id); err != nil || len(reqs) != 1 || reqs[0].Node != carol.nodeHex() {
 		t.Errorf("the creator has no request: %+v, %v", reqs, err)
 	}
+}
+
+// A link without approval lets in whoever holds its nonce. The creator, who may have been removed since,
+// is not told it: only the maker of the link is asked, at once and on every repeat.
+func TestAnOpenLinkAsksItsMakerOnly(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, dave := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	open, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.drop = joinLettersTo(bob)
 	if _, err := dave.app.JoinGroup(ctx, open.Link); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
-	if info, _ := dave.app.GroupInfoOf(id); info.Pending {
-		t.Errorf("the creator handed nothing over: %+v", info)
+	w.clk.off.Store(int64(31 * time.Minute))
+	dave.app.RetryPendingJoins(ctx)
+	w.drain()
+	if toMaker, toCreator := w.joinsSentTo(dave, bob), w.joinsSentTo(dave, alice); toMaker != 2 || toCreator != 0 {
+		t.Errorf("join messages: %d to the maker, %d to the creator, want 2 and 0", toMaker, toCreator)
 	}
 }
 
