@@ -1053,3 +1053,13 @@ func (n *v1CallBackend) EndGroupCall(groupID, callID string) error {
 	}
 	return f.EndCall(groupID, "", callID)
 }
+
+// UnbanGroupMember lifts a ban. Lifting a ban is not offered by the protocol-1 groups.
+func (n *v1GroupBackend) UnbanGroupMember(groupID, memberID string) error {
+	return errors.New("lifting a ban is not offered by the protocol-1 groups")
+}
+
+// GroupBans lists the banned members. The protocol-1 groups offer no such list.
+func (n *v1GroupBackend) GroupBans(groupID string) ([]string, error) {
+	return nil, errors.New("the ban list is not offered by the protocol-1 groups")
+}

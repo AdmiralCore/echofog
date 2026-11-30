@@ -158,6 +158,14 @@ func (n *NodeApi) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	return n.groupDomain().RemoveGroupMember(groupID, memberID, ban)
 }
 
+func (n *NodeApi) UnbanGroupMember(groupID, memberID string) error {
+	return n.groupDomain().UnbanGroupMember(groupID, memberID)
+}
+
+func (n *NodeApi) GroupBans(groupID string) ([]string, error) {
+	return n.groupDomain().GroupBans(groupID)
+}
+
 func (n *NodeApi) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
 	return n.groupDomain().SendGroupMessage(groupID, text)
 }
