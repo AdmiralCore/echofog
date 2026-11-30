@@ -856,6 +856,17 @@ func TestV2JoinByLinkToAHiddenOwner(t *testing.T) {
 	link, err := a.api.GetGroupInvite(g.ID)
 	require.NoError(t, err)
 
+	// why nobody reaches it: it has no public card, and the directory a stranger asks knows nothing
+	a.mu.Lock()
+	art := a.rt
+	a.mu.Unlock()
+	_, public := art.Cards().Own(objects.ScopePublic)
+	require.False(t, public, "a hidden node has no public card")
+	raw, err := hex.DecodeString(a.wantNode())
+	require.NoError(t, err)
+	_, err = v2TestDir{p: b}.Resolve(context.Background(), [32]byte(raw))
+	require.Error(t, err, "a stranger's lookup finds no records of a hidden node")
+
 	got, err := b.api.JoinGroup(link)
 	require.NoError(t, err)
 	require.Empty(t, got.MyRole)
