@@ -542,6 +542,11 @@ func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.M
 		return convlog.Message{}, err
 	}
 	cv, _ := a.convs()
+	if thread.IsZero() {
+		if err := a.slowWait(cv, c, ref.Channel); err != nil {
+			return convlog.Message{}, err
+		}
+	}
 	var raw []byte
 	var id convlog.EventID
 	if len(req.Mentions) > 0 || req.MentionAll {

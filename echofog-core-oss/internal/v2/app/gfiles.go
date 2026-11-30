@@ -42,6 +42,12 @@ func (a *App) SendGroupFile(ctx context.Context, group, channel, thread, path st
 	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
 		return Transfer{}, ErrNoRight
 	}
+	// a file is a message too: the channel's slow mode holds it back the way it holds a message back
+	if root.IsZero() {
+		if err := a.slowWait(cv, c, channel); err != nil {
+			return Transfer{}, err
+		}
+	}
 	a.sweep()
 	sh, src, err := a.prepare(path, nil)
 	if err != nil {
