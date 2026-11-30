@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -64,7 +65,43 @@ func (r *Runtime) pathFailed(f mux.PathFailure) {
 		r.policy.Release(pair)
 	default:
 		// A reset or a handshake timeout is the penalty signal of H15.
+		r.penalize(pair)
+	}
+}
+
+// maxEntryPairs bounds the pairs of the user's entry nodes: 32 entries with a few addresses each.
+const maxEntryPairs = 128
+
+// noteEntryPair remembers a pair that carried a session to a node of the user's entry list.
+func (r *Runtime) noteEntryPair(pair session.Pair) {
+	r.pathsMu.Lock()
+	defer r.pathsMu.Unlock()
+	if r.entryPairs == nil {
+		r.entryPairs = map[session.Pair]struct{}{}
+	}
+	if len(r.entryPairs) < maxEntryPairs {
+		r.entryPairs[pair] = struct{}{}
+	}
+}
+
+// penalize applies the H15 penalty to a pair and says in the journal until when it is closed; the
+// line names no address, SNI or device. A pair that served a node of the user's entry list gets
+// the brief pauses first (PenalizeAfterDrop).
+func (r *Runtime) penalize(pair session.Pair) {
+	r.pathsMu.Lock()
+	_, entry := r.entryPairs[pair]
+	r.pathsMu.Unlock()
+	var until time.Time
+	level := slog.LevelDebug
+	if entry {
+		until, level = r.policy.PenalizeAfterDrop(pair), slog.LevelInfo
+	} else {
 		r.policy.Penalize(pair)
+		until, _ = r.policy.Backoff(pair)
+	}
+	if r.log != nil {
+		r.log.Log(context.Background(), level, "node: a carrier pair is backed off until the given time",
+			"until", until.UTC().Format(time.RFC3339), "entry_node", entry)
 	}
 }
 
@@ -355,7 +392,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 				if opt.repair {
 					r.policy.Release(p)
 				} else {
-					r.policy.Penalize(p)
+					r.penalize(p)
 				}
 				last = err
 				continue
@@ -385,7 +422,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			if opt.repair || errors.Is(err, mux.ErrSessionClosed) || errors.Is(err, mux.ErrFeatureNotSelected) {
 				r.policy.Release(pair)
 			} else {
-				r.policy.Penalize(pair)
+				r.penalize(pair)
 			}
 		}
 		return 0, err
@@ -461,7 +498,7 @@ func (r *Runtime) failReservations(reserved []session.Pair) {
 	if len(reserved) == 0 {
 		return
 	}
-	r.policy.Penalize(reserved[0])
+	r.penalize(reserved[0])
 	for _, p := range reserved[1:] {
 		r.policy.Release(p)
 	}

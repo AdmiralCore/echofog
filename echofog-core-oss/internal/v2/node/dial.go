@@ -293,7 +293,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		r.maybeClockCheck()
 		if havePair {
 			if ctx.Err() == nil && !opt.repair && penalizeDial(err) {
-				r.policy.Penalize(chosenPair)
+				r.penalize(chosenPair)
 			} else {
 				r.policy.Release(chosenPair)
 			}
@@ -302,6 +302,9 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	}
 	if havePair {
 		r.policy.Succeeded(chosenPair)
+		if opt.EntryNode {
+			r.noteEntryPair(chosenPair)
+		}
 		if !r.recordPair(est.SID, 0, chosenPair, est.Session.Done()) {
 			r.policy.Release(chosenPair)
 		}

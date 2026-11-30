@@ -304,6 +304,9 @@ type Runtime struct {
 	live      map[*mux.Session]struct{}
 	pathPairs map[pathKey]session.Pair
 	deadPaths map[pathKey]struct{}
+	// entryPairs are the pairs that carried a session to a node of the user's entry list
+	// (DialOpt.EntryNode): their pauses after a drop are brief at first.
+	entryPairs map[session.Pair]struct{}
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
 	repairing    map[[16]byte]bool
 	sessionCards map[[16]byte]*objects.Card

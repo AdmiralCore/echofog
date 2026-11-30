@@ -339,14 +339,14 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 		return true
 	case KindDevice:
 		dev := node.DeviceID(e.Device)
-		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, node.DialOpt{Explicit: !e.Builtin})
+		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, userDial(!e.Builtin))
 		if err != nil {
 			s.logRefusal(e, err)
 			return false
 		}
 		return res != nil && res.Verified && res.Card != nil && res.Card.DeviceID == e.Device
 	case KindAddr:
-		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, node.DialOpt{Explicit: !e.Builtin})
+		res, err := s.host.DialBootstrap(ectx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, userDial(!e.Builtin))
 		if err != nil {
 			s.logRefusal(e, err)
 			return false
@@ -369,7 +369,7 @@ func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined 
 		return nil, true
 	case KindDevice:
 		dev := node.DeviceID(e.Device)
-		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, node.DialOpt{Explicit: !e.Builtin})
+		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, userDial(!e.Builtin))
 		if err != nil {
 			s.logRefusal(e, err)
 			return nil, false
@@ -383,7 +383,7 @@ func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined 
 		}
 		return nil, true
 	case KindAddr:
-		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, node.DialOpt{Explicit: !e.Builtin})
+		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, userDial(!e.Builtin))
 		if err != nil {
 			s.logRefusal(e, err)
 			return nil, false
@@ -407,10 +407,16 @@ func (s *Service) logRefusal(e Entry, err error) {
 	s.log.Debug("bootstrap: entry refused", attrs...)
 }
 
-func (s *Service) join(ctx context.Context, card *objects.Card, explicit bool) error {
+// userDial are the options of a dial of an entry: a line the user added is theirs to name
+// (Explicit), and its node is one of their entry nodes (EntryNode). The official list is neither.
+func userDial(user bool) node.DialOpt { return node.DialOpt{Explicit: user, EntryNode: user} }
+
+func (s *Service) join(ctx context.Context, card *objects.Card, user bool) error {
 	if card == nil {
 		return errors.New("bootstrap: no card")
 	}
-	_, _, err := s.host.Session(ctx, node.DeviceID(card.DeviceID), node.DialOpt{Card: card, Explicit: explicit})
+	opt := userDial(user)
+	opt.Card = card
+	_, _, err := s.host.Session(ctx, node.DeviceID(card.DeviceID), opt)
 	return err
 }

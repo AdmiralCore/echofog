@@ -202,25 +202,50 @@ func (p *PathPolicy) Penalize(pair Pair) {
 		st.open--
 	}
 	st.failures++
+	st.until = p.clock.Now().Add(p.delay(st.failures))
+}
+
+// delay is the ordinary H15 backoff after the n-th failure in a row.
+func (p *PathPolicy) delay(n int) time.Duration {
 	d := p.base
-	for i := 1; i < st.failures; i++ {
+	for i := 1; i < n; i++ {
 		if d >= p.maxDelay/2 {
-			d = p.maxDelay
-			break
+			return p.maxDelay
 		}
 		d *= 2
 	}
-	if d > p.maxDelay {
-		d = p.maxDelay
-	}
-	st.until = p.clock.Now().Add(d)
+	return min(d, p.maxDelay)
 }
 
-// PenalizeAfterDrop is the penalty of a pair that served a node the user named.
+// The first pauses of a pair that served a node the user named: dropPauses of them, from
+// dropPauseBase, doubling (2, 4 and 8 s).
+const (
+	dropPauses    = 3
+	dropPauseBase = 2 * time.Second
+)
+
+// PenalizeAfterDrop is Penalize for a pair that served a node the user named: the node was
+// reached there a moment ago, so the first dropPauses pauses are short. A pair that still fails
+// after them gets the ordinary backoff from its base. A window that is already open is never
+// shortened. It returns the end of the window.
 func (p *PathPolicy) PenalizeAfterDrop(pair Pair) time.Time {
-	p.Penalize(pair)
-	until, _ := p.Backoff(pair)
-	return until
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state(pair)
+	if st.open > 0 {
+		st.open--
+	}
+	st.failures++
+	var d time.Duration
+	if st.failures <= dropPauses {
+		d = dropPauseBase << (st.failures - 1)
+	} else {
+		d = p.delay(st.failures - dropPauses)
+	}
+	if until := p.clock.Now().Add(d); until.After(st.until) {
+		st.until = until
+	}
+	return st.until
 }
 
 // Succeeded clears the failure count after a carrier to the pair worked.

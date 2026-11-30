@@ -15,6 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // v2LinkState is what the status line says about the connection. It has exactly three values:
@@ -679,12 +680,11 @@ type LinkStateEvent struct {
 // OnLinkState calls cb on every change of the connection state. It returns the cancel.
 func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() { return func() {} }
 
-// dialCards dials the peers the node already knows: the card book and the DHT routing table first,
-// then the pex candidates, and stops at the first session. Those peers are already known, so this
-// is the cheapest way back.
-func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
+// knownCards are the peers the node already knows: the card book and the DHT routing table first,
+// then the pex candidates.
+func (s *v2Stack) knownCards() []*objects.Card {
 	if s.rt == nil {
-		return 0, ""
+		return nil
 	}
 	cands := s.rt.RedialCandidates(v2KeeperCandidates)
 	if peers := s.rt.Peers(); peers != nil {
@@ -700,6 +700,51 @@ func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
 			cands = append(cands, c)
 		}
 	}
+	return cands
+}
+
+// entryDevices are the devices the user's own entries name: a contact link or a device= line. A
+// bare address names none.
+func (s *v2Stack) entryDevices() map[[32]byte]bool {
+	out := map[[32]byte]bool{}
+	if s.boot == nil {
+		return out
+	}
+	for _, o := range s.boot.Custom() {
+		switch {
+		case !o.Enabled:
+		case o.Entry.Kind == bootstrap.KindCard && o.Entry.Card != nil:
+			out[o.Entry.Card.DeviceID] = true
+		case o.Entry.Kind == bootstrap.KindDevice:
+			out[o.Entry.Device] = true
+		}
+	}
+	return out
+}
+
+// splitCards separates the cards of the named devices from the others.
+func splitCards(cands []*objects.Card, devices map[[32]byte]bool) (others, named []*objects.Card) {
+	for _, c := range cands {
+		switch {
+		case c == nil:
+		case devices[c.DeviceID]:
+			named = append(named, c)
+		default:
+			others = append(others, c)
+		}
+	}
+	return others, named
+}
+
+// dialCards dials the known peers and stops at the first session. Those peers are already known,
+// so this is the cheapest way back. A node of the user's own entry list is left to dialEntries: it
+// is dialed again as on the first entry (Explicit), and a card dial under the country policy must
+// not put its carrier pair into a backoff first.
+func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
+	if s.rt == nil {
+		return 0, ""
+	}
+	cands, _ := splitCards(s.knownCards(), s.entryDevices())
 	class := ""
 	for _, c := range cands {
 		if c == nil {
@@ -812,5 +857,18 @@ func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
 	h.mu.Lock()
 	class = h.class
 	h.mu.Unlock()
+	if joined == 0 {
+		// An entry line may be older than the card the node has published since: the card is the
+		// last try, an ordinary dial under the policy. The class stays that of the entries.
+		_, named := splitCards(s.knownCards(), s.entryDevices())
+		leads := make([]bootstrap.Candidate, 0, len(named))
+		for _, c := range named {
+			leads = append(leads, bootstrap.Candidate{Card: c})
+		}
+		joined, _ = dialCandidateCards(ctx, s.rt, leads)
+		if joined > 0 {
+			class = ""
+		}
+	}
 	return joined, class
 }
