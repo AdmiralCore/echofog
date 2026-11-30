@@ -60,6 +60,19 @@ func (a *Account) SealDeviceList(seq, notAfter uint64, entries []DeviceEntry) ([
 	return out, nil
 }
 
+// NextDeviceListSeq numbers the device list a node is about to sign, after last, the number of the
+// one it signed before (0: none it knows of): at least the time of issue in unix seconds, and above
+// last (objects.md §6). A reader keeps the list with the highest number, so a profile restored on an
+// empty directory has to be above the lost one; a count from one is not. The list is to be sealed
+// with the same now: two lists of one second and one number are then the same bytes, not an
+// equivocation.
+func NextDeviceListSeq(last uint64, now time.Time) uint64 {
+	if s := unix(now); s > last {
+		return s
+	}
+	return last + 1
+}
+
 // SealSingleDeviceList signs the one-device list that v2.0 accounts have (objects.md §6), valid
 // for DeviceListLifetime from now.
 func (a *Account) SealSingleDeviceList(dev *Device, seq uint64, now time.Time) ([]byte, error) {

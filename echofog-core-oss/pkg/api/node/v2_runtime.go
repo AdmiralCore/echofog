@@ -482,13 +482,13 @@ func deviceKeys(kv store.KV) (*identity.Device, error) {
 	return dev, nil
 }
 
-// nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV, _ time.Time) (uint64, error) {
-	var seq uint64
+// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
+func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
+	var last uint64
 	if raw, err := kv.Get([]byte(v2DeviceListSeq)); err == nil {
-		seq, _ = strconv.ParseUint(string(raw), 10, 64)
+		last, _ = strconv.ParseUint(string(raw), 10, 64)
 	}
-	seq++
+	seq := identity.NextDeviceListSeq(last, now)
 	return seq, kv.Put([]byte(v2DeviceListSeq), []byte(strconv.FormatUint(seq, 10)))
 }
 
@@ -655,11 +655,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if s.device, err = deviceKeys(s.st.Store(v2DeviceNS)); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
-	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), time.Now())
+	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
+	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), issued)
 	if err != nil {
 		return nil, err
 	}
-	devices, err := account.SealSingleDeviceList(s.device, seq, time.Now())
+	devices, err := account.SealSingleDeviceList(s.device, seq, issued)
 	if err != nil {
 		return nil, fmt.Errorf("device list: %w", err)
 	}

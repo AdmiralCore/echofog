@@ -144,12 +144,12 @@ func deviceKeys(kv store.KV, ephemeral bool) (*identity.Device, error) {
 	return dev, nil
 }
 
-// nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV, _ time.Time) (uint64, error) {
-	var seq uint64
+// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
+func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
+	var last uint64
 	if raw, err := kv.Get([]byte(deviceSeqKey)); err == nil {
-		seq, _ = strconv.ParseUint(string(raw), 10, 64)
+		last, _ = strconv.ParseUint(string(raw), 10, 64)
 	}
-	seq++
+	seq := identity.NextDeviceListSeq(last, now)
 	return seq, kv.Put([]byte(deviceSeqKey), []byte(strconv.FormatUint(seq, 10)))
 }

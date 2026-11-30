@@ -323,6 +323,11 @@ Required
 from v2.0: every card embeds the current list, and the list is also stored in the DHT under the
 account's node ID. In v2.0 it lists exactly one device, flagged primary.
 
+`seq` is `max(previous seq + 1, issue time in unix seconds)`, the previous one being the last the
+signer knows it issued (none on a new or restored profile). Receivers keep the list with the highest
+`seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
+device's; a counter that starts again does not.
+
 ## 7. Mailbox hint (`echofog/mailbox-hint/2`)
 
 A person's public first-contact queues ([services.md](services.md) §5). Contacts get private queues
