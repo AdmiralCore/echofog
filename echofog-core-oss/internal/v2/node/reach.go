@@ -43,6 +43,7 @@ const (
 	// the live circuits on one invitation ID: the holders of a shared link must not take every slot.
 	maxShakingPerID      = 2
 	maxCircuitsPerInvite = 4
+	maxCircuitsPerPair   = 2
 	// linkRegisterWait is how long ReachLink waits for an entry node to take the registration.
 	linkRegisterWait = 2 * time.Second
 )

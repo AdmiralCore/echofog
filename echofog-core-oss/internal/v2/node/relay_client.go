@@ -148,7 +148,9 @@ func (c *relayClient) setHeld(sess *mux.Session, ids [][32]byte) {
 // takeCircuit counts a circuit this node is about to answer on one of its rendezvous IDs. It
 // refuses when two handshakes on the ID are already in flight, or when an invitation ID already
 // holds maxCircuitsPerInvite circuits. shaken ends the handshake part, closed the circuit.
-func (c *relayClient) takeCircuit(id [32]byte, invitation bool) (ok bool, shaken, closed func()) {
+func (c *relayClient) takeCircuit(id [32]byte, inv *access.PassID, source []byte) (ok bool, shaken, closed func()) {
+	_ = source
+	invitation := inv != nil
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.shaking[id] >= maxShakingPerID || (invitation && c.live[id] >= maxCircuitsPerInvite) {
@@ -375,7 +377,11 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 				return false
 			}
 			pass = found
-			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), found.Kind == access.Invitation)
+			var inv *access.PassID
+			if found.Kind == access.Invitation {
+				inv = &found.ID
+			}
+			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), inv, in.Source)
 			return ok
 		},
 		func(relay.Incoming) bool {
