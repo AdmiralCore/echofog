@@ -114,3 +114,80 @@ func TestPassKeepsItsDeadlineBehindAStuckOne(t *testing.T) {
 	defer cancel()
 	within(t, 3*time.Second, "a pass with a deadline", func() { _ = from.svc.Tick(ctx) })
 }
+
+// A stop pushes the words of leaving: the one they are for gets them even when a worker has that
+// account just then, and one who is away costs the stop no more than its budget.
+func TestFlushWaitsForTheOneTheWordIsForAndNoLongerThanItsBudget(t *testing.T) {
+	w, from, away, here, l := hangWorld(t)
+	gate := make(chan struct{})
+	l.held[away.self.Device] = make(chan struct{})
+	l.held[here.self.Device] = gate
+	w.send(from, away, "тому, кто ушёл")
+	w.send(from, here, "обычное")
+	ctx, cancel := context.WithCancel(context.Background())
+	from.svc.Dispatch(ctx)
+	defer from.svc.Wait()
+	defer cancel()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-l.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the workers did not call both")
+		}
+	}
+
+	word := w.send(from, here, "я ухожу")
+	go func() {
+		time.Sleep(200 * time.Millisecond) // the worker that has the account is still busy when the stop comes
+		close(gate)
+	}()
+	const budget = time.Second
+	exit, done := context.WithTimeout(context.Background(), budget)
+	defer done()
+	within(t, budget+2*time.Second, "the flush of a stop", func() {
+		from.svc.Flush(exit, [][32]byte{here.self.Node, away.self.Node})
+	})
+	if got := from.statusOf(word); got != StateDelivered {
+		t.Fatalf("the word of leaving: state %d, want delivered", got)
+	}
+}
+
+func TestFlushLeavesAnAccountNothingIsWaitedFor(t *testing.T) {
+	w, from, away, here, l := hangWorld(t)
+	l.held[away.self.Device] = make(chan struct{})
+	w.send(from, away, "тому, кто ушёл")
+	stop := startStuckPass(t, from, away, l)
+	defer stop()
+
+	id := w.send(from, here, "тому, кто здесь")
+	within(t, 3*time.Second, "a flush with no word to wait for", func() {
+		exit, done := context.WithTimeout(context.Background(), time.Minute)
+		defer done()
+		from.svc.Flush(exit, nil)
+	})
+	if got := from.statusOf(id); got != StateDelivered {
+		t.Fatalf("what was due for the one who is here: state %d, want delivered", got)
+	}
+}
+
+func TestDispatchDoesNotWaitForTheNetwork(t *testing.T) {
+	w, from, away, here, l := hangWorld(t)
+	l.held[away.self.Device] = make(chan struct{})
+	w.send(from, away, "тому, кто ушёл")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer from.svc.Wait()
+	defer cancel()
+	within(t, 3*time.Second, "the first dispatch", func() { from.svc.Dispatch(ctx) })
+	select {
+	case <-l.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no worker called the one who is away")
+	}
+	id := w.send(from, here, "тому, кто здесь")
+	within(t, 3*time.Second, "the next dispatch", func() { from.svc.Dispatch(ctx) })
+	for end := time.Now().Add(3 * time.Second); from.statusOf(id) != StateDelivered; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the message for the one who is here: state %d, want delivered", from.statusOf(id))
+		}
+	}
+}

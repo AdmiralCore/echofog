@@ -253,6 +253,9 @@ func (n *NodeApi) startV2Locked() error {
 	return nil
 }
 
+// exitBudget is how long a stop gives the words of leaving; the rest of the stop takes about a second.
+const exitBudget = 4 * time.Second
+
 // stopV2 stops the v2 runtime and releases everything it holds.
 func (n *NodeApi) stopV2() {
 	n.v2l.Lock()
@@ -269,13 +272,13 @@ func (n *NodeApi) stopV2Locked() {
 	// A call is part of the node, not a thing that outlives it: the calls of groups and rooms are
 	// closed and the room is left while the transport still carries the word (CALLS-STOP-1). The
 	// exit has a short budget of its own: a stop does not wait on a slow network.
-	exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	exitCtx, exitCancel := context.WithTimeout(context.Background(), exitBudget)
 	if s.ap != nil {
-		s.ap.EndCalls(exitCtx)
-		// The word is queued in the chat outbox, which goes twice a second: push it now, while the
-		// sessions still carry it.
+		told := s.ap.EndCalls(exitCtx)
+		// The word is queued in the chat outbox, which a timer works on: push it now, while the
+		// sessions still carry it. A pass that calls somebody else is not waited for.
 		if s.rt != nil && s.rt.Chat() != nil {
-			_ = s.rt.Chat().Tick(exitCtx)
+			s.rt.Chat().Flush(exitCtx, told)
 		}
 	}
 	if s.calls != nil {
