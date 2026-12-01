@@ -38,6 +38,8 @@
     let text = '';
     let tone = '';
     let penWidth = 2; // the stroke's thickness on the wire (the send's width): 1, 2 or 3
+    let toneOpen = false; // the tone's list is open (a button shows the current tone's glyph)
+    function pickTone(code) { tone = code; toneOpen = false; }
 
     $: still = overlayStill(reducedMotionPreferred(), $reduceMotionPref);
     $: rect = frameRect(boxW, boxH, streamW || vidW, streamH || vidH);
@@ -77,6 +79,8 @@
     }
 
     const SPARKS = 12; // at most this many sparks per stroke (STREAM-FX-1)
+    // the flames of shout: our own inline SVG drops, four of them, behind the letters (no outside reference)
+    const FLAMES = [0, 25, 50, 75].map((x, k) => `<svg class="flame" viewBox="0 0 10 20" style="left:${x}%;--i:${k}" aria-hidden="true"><path d="M5 0C8 6 10 11 10 14a5 5 0 0 1-10 0C0 11 2 6 5 0z" fill="#ff7a00"/><path d="M5 8c2 3 3 5 3 7a3 3 0 0 1-6 0c0-2 1-4 3-7z" fill="#ffe34d"/></svg>`).join('');
     const onScrawl = guard.wrap('scrawl', onScrawlRaw);
     const paint = guard.wrap('paint', paintRaw);
     function paintRaw(now) {
@@ -169,7 +173,9 @@
         // the tone's glyph (our own constant SVG), then the text as graphemes, each one animated on its own
         el.className = 'dm' + (still ? '' : ' ' + toneEffect(e.tone));
         const glyph = toneGlyph(e.tone);
-        if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl">${glyph}</span>`);
+        // shout: the flames stand behind the letters of their own line (4 tongues, each with its own phase)
+        if (e.tone === 'shout') el.insertAdjacentHTML('afterbegin', FLAMES);
+        if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl g" style="--i:-1">${glyph}</span>`);
         splitGraphemes(e.text).forEach((g, i) => {
             const s = document.createElement('span');
             s.className = 'g';
@@ -285,13 +291,22 @@
         {#if commenting}
             <form class="cform" on:submit|preventDefault={submit}>
                 <input class="cin" bind:value={text} maxlength="120" placeholder={$t('call.ov.commentPlaceholder')} aria-label={$t('call.ov.comment')} />
-                <div class="tonelist" role="radiogroup" aria-label={$t('call.ov.tone')}>
-                    <button type="button" class="tchip" class:on={tone === ''} role="radio" aria-checked={tone === ''} aria-label="—" on:click={() => (tone = '')}>—</button>
-                    {#each TONES as code}
-                        <button type="button" class="tchip" class:on={tone === code} role="radio" aria-checked={tone === code} title={$t('chats.tone.' + code)} aria-label={$t('chats.tone.' + code)} on:click={() => (tone = code)}>
-                            <span class="gl">{@html toneGlyph(code)}</span><span class={'pv ' + toneEffect(code)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
-                        </button>
-                    {/each}
+                <div class="tonepick">
+                    <button type="button" class="tchip tcur" aria-haspopup="listbox" aria-expanded={toneOpen} aria-label={tone ? $t('chats.tone.' + tone) : '—'} title={tone ? $t('chats.tone.' + tone) : '—'} on:click={() => (toneOpen = !toneOpen)}>
+                        {#if tone}<span class="gl g" style="--i:-1">{@html toneGlyph(tone)}</span>{:else}—{/if}
+                    </button>
+                    {#if toneOpen}
+                        <div class="tlist" role="listbox" aria-label={$t('call.ov.tone')}>
+                            <button type="button" class="trow" class:on={tone === ''} role="option" aria-selected={tone === ''} on:click={() => pickTone('')}><span class="tname">—</span></button>
+                            {#each TONES as code}
+                                <button type="button" class="trow" class:on={tone === code} role="option" aria-selected={tone === code} on:click={() => pickTone(code)}>
+                                    <span class="gl g" style="--i:-1">{@html toneGlyph(code)}</span>
+                                    <span class="tname">{$t('chats.tone.' + code)}</span>
+                                    <span class={'pv ' + toneEffect(code)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
+                                </button>
+                            {/each}
+                        </div>
+                    {/if}
                 </div>
                 <button class="csend" type="submit" aria-label={$t('call.ov.send')}><Icon name="send" size={16} /></button>
             </form>
@@ -328,13 +343,22 @@
     .still-lines { position: absolute; left: 0; right: 0; bottom: 8%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .still-lines :global(.dm.still) { position: static; white-space: normal; text-align: center; padding: 0 12px; }
     /* STREAM-FX-1: the tone's look. Only transform and opacity animate (the compositor); the glyph is our own SVG. */
-    :global(.ov-root .gl) { display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; margin-right: 0.25em; }
+    :global(.ov-root .gl) { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: -0.2em; margin-right: 0.25em; }
     :global(.ov-root .gl svg) { width: 100%; height: 100%; }
     :global(.ov-root .g) { display: inline-block; }
     :global(.ov-root .fx-joy .g) { animation: fx-wave 1.1s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
     /* shout is fire: a yellow-to-red gradient on the letters and flame tongues above them (transform and opacity) */
-    :global(.ov-root .fx-shout .g) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; animation: fx-flick 0.5s steps(2) infinite; }
-    :global(.ov-root .fx-shout::before) { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 1.1em; background: linear-gradient(to top, #ff3b00, #ffb300 55%, rgba(255, 220, 0, 0)); clip-path: polygon(0 100%, 8% 45%, 16% 88%, 26% 20%, 36% 100%, 46% 35%, 56% 90%, 68% 10%, 78% 100%, 88% 40%, 100% 100%); transform-origin: bottom center; animation: fx-flame 0.6s ease-in-out infinite alternate; }
+    :global(.ov-root .dm.fx-shout) { isolation: isolate; }
+    :global(.ov-root .fx-shout .g:not(.gl)) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    :global(.ov-root .flame) { position: absolute; bottom: 0; width: 0.3em; height: 0.6em; z-index: -1; transform-origin: bottom center; animation: fx-tongue 0.5s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -0.13s); pointer-events: none; }
+    :global(.ov-root .tonepick) { position: relative; display: inline-flex; }
+    :global(.ov-root .tcur) { min-width: 30px; justify-content: center; }
+    :global(.ov-root .tlist) { position: absolute; left: 0; bottom: 100%; margin-bottom: 6px; display: flex; flex-direction: column; gap: 2px; padding: 4px; min-width: 190px; border-radius: var(--r-md); background: rgba(12, 14, 18, 0.92); box-shadow: var(--shadow-lg); z-index: 3; }
+    :global(.ov-root .trow) { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border: none; border-radius: var(--r-sm); background: transparent; color: #fff; font-size: var(--fs-sm); cursor: pointer; text-align: left; }
+    :global(.ov-root .trow:hover), :global(.ov-root .trow.on) { background: rgba(255, 255, 255, 0.12); }
+    :global(.ov-root .trow .tname) { flex: 1; white-space: nowrap; }
+    :global(.ov-root .trow .gl) { width: 16px; height: 16px; margin-right: 0; }
+    :global(.ov-root .trow .pv) { font-size: var(--fs-2xs); opacity: 0.85; }
     :global(.ov-root .tonelist) { display: flex; flex-wrap: wrap; gap: 4px; max-width: 340px; }
     :global(.ov-root .tchip) { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; border-radius: var(--r-md); border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.4); color: #fff; font-size: var(--fs-xs); cursor: pointer; }
     :global(.ov-root .tchip.on) { border-color: var(--accent); background: rgba(255, 255, 255, 0.15); }
@@ -344,7 +368,7 @@
     :global(.ov-root .wchip) { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-md); border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.4); cursor: pointer; }
     :global(.ov-root .wchip.on) { border-color: var(--accent); }
     :global(.ov-root .wdot) { display: block; border-radius: 50%; background: #fff; }
-    @keyframes -global-fx-flame { 0% { transform: scaleY(0.85); opacity: 0.8; } 100% { transform: scaleY(1.15); opacity: 1; } }
+    @keyframes -global-fx-tongue { 0% { transform: scaleY(0.72); opacity: 0.75; } 100% { transform: scaleY(1.06); opacity: 1; } }
     :global(.ov-root .fx-cry .g) { animation: fx-drip 1.6s ease-in infinite; animation-delay: calc(var(--i) * 60ms); }
     :global(.ov-root .fx-sad .g) { animation: fx-sink 2.4s ease-in-out infinite alternate; }
     :global(.ov-root .fx-scared .g) { animation: fx-shake 0.18s linear infinite; }
