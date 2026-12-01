@@ -183,3 +183,35 @@ func TestPreviewBaseLayerIsNotLimited(t *testing.T) {
 		t.Fatalf("base frames kept: %d of 120, want all", kept)
 	}
 }
+
+// FREEZE-1d item 2: the preview takes only the base temporal layer (T0), never the upper ones: an upper frame
+// without its reference frames is a broken picture. At 60 and at 120 fps with three layers: T0 only, 0 broken.
+func TestPreviewTakesOnlyTheBaseLayerAtAnyRate(t *testing.T) {
+	for _, fps := range []int{60, 120} {
+		var g previewGate
+		start := time.Unix(100, 0)
+		base, upper := 0, 0
+		seq := uint16(0)
+		for i := 0; i < 450; i++ {
+			now := start.Add(time.Duration(i) * time.Second / time.Duration(fps))
+			tid := uint8(i % 3) // T0, T1, T2 in turn
+			m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
+			_, ok := g.forward(packet(t, seq, uint32(i*750), &m), now)
+			seq++
+			if !ok {
+				continue
+			}
+			if tid == 0 {
+				base++
+			} else {
+				upper++
+			}
+		}
+		if upper != 0 {
+			t.Fatalf("%d fps: %d upper-layer frames went to the preview, want 0 (their references are not there)", fps, upper)
+		}
+		if base != 150 {
+			t.Fatalf("%d fps: base frames kept %d of 150", fps, base)
+		}
+	}
+}
