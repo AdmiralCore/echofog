@@ -155,9 +155,10 @@ type Service struct {
 	work   sync.WaitGroup // the workers Dispatch left running
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
-	mu    sync.Mutex
-	items map[[16]byte]*item
-	busy  map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
+	mu     sync.Mutex
+	items  map[[16]byte]*item
+	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
+	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -209,8 +210,9 @@ type item struct {
 	ForceInit bool     `json:"force_init,omitempty"`
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
-	Created   int64    `json:"created"` // unix seconds
-	Seq       uint64   `json:"seq"`     // order of sending, so that messages made in one instant keep it
+	Wire      bool     `json:"wire,omitempty"` // the wire of another service, not a letter of a person
+	Created   int64    `json:"created"`        // unix seconds
+	Seq       uint64   `json:"seq"`            // order of sending, so that messages made in one instant keep it
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
 	Since     int64    `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 }
@@ -251,7 +253,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, busy: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -292,6 +294,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if err := s.loadSeen(); err != nil {
 		return nil, err
 	}
+	s.loadTalk()
 	return s, nil
 }
 
@@ -328,7 +331,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: msg.GetControl().GetDelivered() != nil, Created: now.Unix()}
+		Control: msg.GetControl() != nil, Receipt: msg.GetControl().GetDelivered() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix()}
 	s.mu.Lock()
 	if !s.admitLocked(it) {
 		s.mu.Unlock()
@@ -343,6 +346,9 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	s.items[id] = it
 	s.addLocked(it)
 	_ = s.persist(it)
+	if !it.Control && !it.Wire {
+		s.talkLocked(to)
+	}
 	s.mu.Unlock()
 	s.emitStatus(id, StateWaiting)
 	return id, nil
@@ -738,6 +744,11 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 			f(node, c)
 		}
 		return
+	}
+	if pm.GetMetadata() == "" {
+		s.mu.Lock()
+		s.talkLocked(node)
+		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
 		f(Incoming{ID: id, From: node, Device: device, Message: pm})

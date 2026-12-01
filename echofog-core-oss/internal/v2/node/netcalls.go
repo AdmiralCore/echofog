@@ -2,11 +2,13 @@ package node
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
@@ -14,24 +16,29 @@ import (
 // while it is away waits at the sender, who tries again after pauses of up to a minute; nothing
 // there ends them sooner than a session with this node. So the node that returns opens one to the
 // contacts whose session it lost, and each of them, seeing it up, sends at once. Nothing new goes
-// on the wire: it is the session the node would open to write to them itself.
+// on the wire: it is the session the node would open to write to them itself. Which of them, and
+// how often, netcalls_round.go says.
 const (
 	// lostMax peers are remembered, for lostKeep from the moment their session was last seen.
-	lostMax  = 16
-	lostKeep = time.Hour
-	// callBackMax of them are called after one change, the latest first.
-	callBackMax     = 8
+	lostMax         = 16
+	lostKeep        = time.Hour
 	callBackTimeout = 8 * time.Second
 )
 
 // callBackWaits are the pauses before each try of a round: the relay may take a few seconds to be
-// there again, and a peer that is away itself is given up on.
+// there again.
 var callBackWaits = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
 type lostPeers struct {
 	mu      sync.Mutex
-	seen    map[DeviceID]time.Time
-	calling bool // a round is out
+	seen    map[DeviceID]lostPeer
+	calls   map[DeviceID]*callState // the pauses of those called (netcalls_round.go)
+	calling bool                    // a round is out
+}
+
+type lostPeer struct {
+	at      time.Time
+	account [32]byte
 }
 
 // rememberLost notes the peer of a session the network is taking, or may be taking, away. Only a
@@ -42,25 +49,7 @@ func (r *Runtime) rememberLost(est *session.Established) {
 		DeviceID(est.Local.Device.ID()) != r.identity.DeviceID || !r.contactAccepted(est.Peer.NodeID) {
 		return
 	}
-	now := r.carrierClock.Now()
-	r.lost.mu.Lock()
-	defer r.lost.mu.Unlock()
-	if r.lost.seen == nil {
-		r.lost.seen = map[DeviceID]time.Time{}
-	}
-	device := DeviceID(est.Peer.DeviceID)
-	if _, known := r.lost.seen[device]; !known && len(r.lost.seen) >= lostMax {
-		var oldest DeviceID
-		var oldestAt time.Time
-		first := true
-		for d, at := range r.lost.seen {
-			if first || at.Before(oldestAt) {
-				oldest, oldestAt, first = d, at, false
-			}
-		}
-		delete(r.lost.seen, oldest)
-	}
-	r.lost.seen[device] = now
+	r.noteLost(DeviceID(est.Peer.DeviceID), est.Peer.NodeID)
 }
 
 // rememberPathLost is rememberLost for a path that failed: after a long outage the session is gone
@@ -81,29 +70,6 @@ func (r *Runtime) rememberPathLost(f mux.PathFailure) {
 			return
 		}
 	}
-}
-
-// toCall are the peers a try calls, the latest first; the expired ones are forgotten.
-func (r *Runtime) toCall() []DeviceID {
-	now := r.carrierClock.Now()
-	r.lost.mu.Lock()
-	defer r.lost.mu.Unlock()
-	var out []DeviceID
-	for d, at := range r.lost.seen {
-		if now.Sub(at) > lostKeep {
-			delete(r.lost.seen, d)
-			continue
-		}
-		out = append(out, d)
-	}
-	slices.SortFunc(out, func(a, b DeviceID) int { return r.lost.seen[b].Compare(r.lost.seen[a]) })
-	return out[:min(len(out), callBackMax)]
-}
-
-func (r *Runtime) forgetLost(d DeviceID) {
-	r.lost.mu.Lock()
-	defer r.lost.mu.Unlock()
-	delete(r.lost.seen, d)
 }
 
 // callBack runs one round of calls, unless one is out already. It is started only when a change of
@@ -129,34 +95,52 @@ func (r *Runtime) callBack() {
 		defer r.wg.Done()
 		defer done()
 		ctx := r.ctx
-		for _, wait := range callBackWaits {
-			if wait > 0 && !r.repairWait(ctx, jittered(wait)) {
-				return
-			}
-			var wg sync.WaitGroup
-			for _, d := range r.toCall() {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					r.callPeer(ctx, d)
-				}()
-			}
-			wg.Wait()
-		}
+		r.callRound(
+			func(d time.Duration) bool { return r.repairWait(ctx, jittered(d)) },
+			r.relayThere,
+			r.letters,
+			func(d DeviceID) callOutcome { return r.callPeer(ctx, d) })
 	}()
 }
 
-// callPeer makes sure there is a session with the peer that has a path.
-func (r *Runtime) callPeer(ctx context.Context, d DeviceID) {
+// relayThere says whether the node holds a session it opened to a relay.
+func (r *Runtime) relayThere() bool {
+	if r.table == nil {
+		return false
+	}
+	for _, est := range r.table.Sessions() {
+		if liveSession(est) && est.Role == session.RoleInitiator && est.Peer != nil && est.Peer.Flags&objects.FlagRelay != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// letters is what chat/2 knows of the letters: for whom they wait and with whom there were some.
+func (r *Runtime) letters() (map[[32]byte]bool, map[[32]byte]time.Time) {
+	svc := r.Chat()
+	if svc == nil {
+		return nil, nil
+	}
+	return svc.Waiting(), svc.Talked()
+}
+
+// callPeer makes sure there is a session with the peer that has a path. The dial goes through one
+// relay only, so that a call is one CONNECT.
+func (r *Runtime) callPeer(ctx context.Context, d DeviceID) callOutcome {
 	if est := r.liveMainSessionExcept(d, nil); est != nil {
 		if _, _, ok := est.Paths(); ok {
-			r.forgetLost(d)
-			return
+			return callThere
 		}
 	}
 	dctx, cancel := context.WithTimeout(ctx, callBackTimeout)
 	defer cancel()
-	if _, _, err := r.Session(dctx, d, DialOpt{}); err == nil {
-		r.forgetLost(d)
+	_, _, err := r.Session(dctx, d, DialOpt{oneRelay: true})
+	switch {
+	case err == nil:
+		return callAnswered
+	case errors.Is(err, relay.ErrNoRelay):
+		return callNotSent
 	}
+	return callSilent
 }

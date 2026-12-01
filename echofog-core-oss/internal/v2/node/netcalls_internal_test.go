@@ -25,7 +25,9 @@ func TestOnlyContactsOfTheOwnIdentityAreRemembered(t *testing.T) {
 
 	lost(own.Device, 0xff, 1) // not a contact
 	lost(other.Device, 1, 2)  // a throwaway identity of ours
-	if got := r.toCall(); len(got) != 0 {
+	talked := map[[32]byte]time.Time{{1}: clk.now, {0xff}: clk.now}
+	all := func() []DeviceID { return r.toCall(nil, talked, nil, lostMax) }
+	if got := all(); len(got) != 0 {
 		t.Fatalf("a stranger or a throwaway session is called back: %x", got)
 	}
 
@@ -36,9 +38,10 @@ func TestOnlyContactsOfTheOwnIdentityAreRemembered(t *testing.T) {
 	if n := len(r.lost.seen); n != lostMax {
 		t.Fatalf("%d peers remembered, want at most %d", n, lostMax)
 	}
-	got := r.toCall()
-	if len(got) != callBackMax {
-		t.Fatalf("%d peers to call, want %d", len(got), callBackMax)
+	talked[[32]byte{1}] = clk.now
+	got := r.toCall(nil, talked, nil, callBudget)
+	if len(got) != callBudget {
+		t.Fatalf("%d peers to call, want %d", len(got), callBudget)
 	}
 	for i, d := range got {
 		if want := byte(lostMax + 3 - i); d[0] != want {
@@ -47,7 +50,7 @@ func TestOnlyContactsOfTheOwnIdentityAreRemembered(t *testing.T) {
 	}
 
 	clk.now = clk.now.Add(lostKeep + time.Second)
-	if got := r.toCall(); len(got) != 0 || len(r.lost.seen) != 0 {
+	if got := all(); len(got) != 0 || len(r.lost.seen) != 0 {
 		t.Fatalf("%d peers still remembered after %s", len(r.lost.seen), lostKeep)
 	}
 }
