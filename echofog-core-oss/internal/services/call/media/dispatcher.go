@@ -1013,6 +1013,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		d.noteDeliveredLocked(k, lay)
 		if len(cands) > maxTrackedGap {
 			lostNow = true // too much at once to be reordering
+			d.streamLocked(p.StreamID).LostUnits += uint64(diff - 1)
 		} else if expect > 0 {
 			m := d.missing[k]
 			if m == nil {
@@ -1066,6 +1067,9 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 				if _, ok := m[s]; ok {
 					still = true
 					delete(m, s)
+					if !d.forgotten[p.StreamID] {
+						d.streamLocked(p.StreamID).LostUnits++
+					}
 				}
 			}
 			if len(m) == 0 {
@@ -1306,10 +1310,19 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 	}
 	raw := pkt.Encode()
 	class := parityClass(pkt)
+	sent := false
 	for _, sub := range subs {
 		if d.parityFor(sub, par.streamID, class) {
 			d.outbox.Send(sub, ClassVideo, transport.MediaVideo, raw)
+			sent = true
 		}
+	}
+	if sent {
+		d.mu.Lock()
+		if !d.forgotten[par.streamID] {
+			d.streamLocked(par.streamID).ParitySent++
+		}
+		d.mu.Unlock()
 	}
 }
 
