@@ -321,3 +321,9 @@ func (r *Runtime) AddRelayPathAsking(ctx context.Context, peer DeviceID) error {
 	}, relay.ConnectOptions{WantAddr: true})
 	return err
 }
+
+// DirectUp says whether the live session with a device has a direct path that carries now.
+func (r *Runtime) DirectUp(peer DeviceID) bool {
+	est := r.liveMainSession(peer)
+	return est != nil && est.Session.HealthyPath(mux.PathDirect)
+}
