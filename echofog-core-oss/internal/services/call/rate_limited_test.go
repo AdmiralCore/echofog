@@ -90,7 +90,9 @@ func TestSendRate_AStillScreenDoesNotDragTheRateToTheFloor(t *testing.T) {
 // A few late units of a still screen are no reason to lower a rate it does not use.
 func TestSendRate_LateUnitsOfAStillScreenDoNotCut(t *testing.T) {
 	rg := newRateRig(t)
-	rg.clean(400)
+	for range 6 { // the encoder's output is known after a few ticks
+		rg.clean(400)
+	}
 	rate := 0.0
 	for i := range 40 {
 		if i%2 == 1 {

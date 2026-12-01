@@ -231,7 +231,12 @@ func (room *ActiveRoomState) videoPressure() (dropped uint64, backlog int) {
 
 // offeredBytes is the video the node's own streams were given to send, bytes so far: the one set
 // on the room, else the dispatcher's count.
-func (room *ActiveRoomState) offeredBytes() uint64 { return 0 }
+func (room *ActiveRoomState) offeredBytes() uint64 {
+	if room.offered != nil {
+		return room.offered()
+	}
+	return room.Dispatcher.LocalVideoBytes()
+}
 
 // RoomSnapshot is a read-only view of the room, for UI and tests.
 type RoomSnapshot struct {

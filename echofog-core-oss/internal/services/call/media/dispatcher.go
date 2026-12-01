@@ -72,6 +72,8 @@ type StreamCounters struct {
 // to the local consumer. Every hop opens a unit before it relays it (see authenticate), so
 // nothing forged travels further than the first member it reaches.
 type MediaDispatcher struct {
+	localVideoBytes atomic.Uint64
+
 	selfID       types.PeerID
 	outbox       *Outbox
 	consumer     LocalMediaConsumer
@@ -1212,6 +1214,7 @@ func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte
 	}
 	d.mu.Unlock()
 
+	d.localVideoBytes.Add(uint64(len(videoBytes)))
 	seq := ctr.Add(1)
 	videoBytes, lay := d.countLayers(streamID, seq, videoBytes)
 	frags, err := d.seal(FrameVideo, streamID, seq, videoBytes, fecReserve)
@@ -1345,6 +1348,9 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 		}
 	}
 }
+
+// LocalVideoBytes is the video of this node's own streams it was given to send, bytes so far.
+func (d *MediaDispatcher) LocalVideoBytes() uint64 { return d.localVideoBytes.Load() }
 
 // BroadcastLocalStreamAudio sends a unit of a local stream's sound (a screen's audio) to the
 // first hop of that stream's tree. It is not kept for retransmission: by the time a NACK comes
