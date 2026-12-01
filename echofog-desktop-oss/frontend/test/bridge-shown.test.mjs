@@ -313,3 +313,27 @@ test('cancel drops the deferred rebuild (the call ended)', async () => {
   p.d.cancel();
   assert.equal(p.timers.length, 0, 'no timer after cancel');
 });
+
+// FREEZE-1e item 3: a window that is hidden (minimised, in the background) gives no rVFC callbacks though frames
+// decode, so the watch is paused while it is hidden; when it is shown again the count window starts over.
+test('a hidden window pauses the watch; when shown again the window starts over (no stall until 2 s of nothing)', async () => {
+  const c = clock();
+  let stalls = 0;
+  let hidden = true;
+  const w = createShowWatch({
+    readShown: async () => 0,
+    readState: () => 'connected',
+    paused: () => hidden,
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 10; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0, 'ten seconds hidden: no stall');
+  hidden = false;
+  c.add(1000); await w.tick();
+  c.add(1000); await w.tick();
+  assert.equal(stalls, 0, 'two seconds shown: still inside the window');
+  c.add(1000); await w.tick();
+  assert.equal(stalls, 1, 'nothing shown for the full window after it was shown again');
+});
