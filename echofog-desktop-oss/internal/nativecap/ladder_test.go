@@ -143,3 +143,112 @@ func TestPickFPS(t *testing.T) {
 		}
 	}
 }
+
+// With no viewer's screen known, the chosen rate goes out when the captured monitor makes at least
+// four fifths of its frames: the capture delivers what it delivers, and a monitor that does not
+// divide the rate evenly is no reason to send half of it (STREAM-120-1: a share from a 100 Hz
+// monitor, chosen at 120 fps, went out at 60 with nobody watching).
+func TestPickFPSWithNoViewerKeepsTheChosenRate(t *testing.T) {
+	for _, c := range []struct{ top, source, want int }{
+		{120, 0, 120},
+		{120, 100, 120}, // the second monitor of the report
+		{120, 144, 120},
+		{120, 165, 120},
+		{120, 180, 120}, // 60 divides 180, 120 does not: nobody is shown uneven steps
+		{144, 120, 144},
+		{144, 100, 120}, // 100 Hz feeds 120, not 144
+		{120, 96, 120},
+		{120, 90, 60}, // under four fifths of 120; never 30 for it
+		{120, 75, 60},
+		{120, 60, 60},
+		{60, 59, 60},
+		{60, 48, 60}, // four fifths of 60
+		{60, 40, 30},
+		{30, 144, 30},
+	} {
+		for _, viewers := range [][]int{nil, {0}, {0, 0}} {
+			if got := pickFPS(c.top, c.source, viewers); got != c.want {
+				t.Errorf("pickFPS(%d, %d, %v) = %d, want %d", c.top, c.source, viewers, got, c.want)
+			}
+		}
+	}
+}
+
+// A viewer's screen still decides when it is known, also on a source that does not divide the rate.
+func TestPickFPSWithViewersStillFollowsTheirScreens(t *testing.T) {
+	for _, c := range []struct {
+		top, source int
+		viewers     []int
+		want        int
+	}{
+		{120, 100, []int{60}, 60},
+		{120, 100, []int{120}, 120},
+		{120, 180, []int{60}, 60},
+	} {
+		if got := pickFPS(c.top, c.source, c.viewers); got != c.want {
+			t.Errorf("pickFPS(%d, %d, %v) = %d, want %d", c.top, c.source, c.viewers, got, c.want)
+		}
+	}
+}
+
+// The reason shown for a lower frame rate names what set it: the captured monitor, or the viewers'
+// screens. With nobody watching it is never the viewers'.
+func TestLadderNamesWhatSetTheFrameRate(t *testing.T) {
+	start := time.Unix(0, 0)
+	for _, c := range []struct {
+		what    string
+		source  int
+		viewers []int
+		want    string
+	}{
+		{"a 60 Hz source, nobody watching", 60, nil, "source"},
+		{"a 60 Hz source and a 144 Hz viewer", 60, []int{144}, "source"},
+		{"a 144 Hz source and a 60 Hz viewer", 144, []int{60}, "screens"},
+		{"a 100 Hz source, nobody watching", 100, nil, ""},
+	} {
+		l := newLadder(lv("1440p120"), testPresets)
+		l.follow(120, c.source, c.viewers)
+		l.start(38000, start)
+		if got := l.lowered(); got != c.want {
+			t.Errorf("%s: lowered %q at %d fps, want %q", c.what, got, l.at.FPS, c.want)
+		}
+	}
+	// the change says the same
+	l := newLadder(lv("1440p120"), testPresets)
+	l.follow(120, 144, nil)
+	l.start(38000, start)
+	l.follow(120, 60, nil) // the window moved to a 60 Hz monitor
+	if _, why, ok := l.next(38000, start.Add(3*time.Second)); !ok || why != "source" {
+		t.Fatalf("moving to a 60 Hz monitor: why %q, changed %v, want source", why, ok)
+	}
+}
+
+// The beat of a 120 fps stream lets through every picture of a capture that makes 100 a second, and
+// no more than 120 of one that makes 144: the encoder is not held to 60.
+func TestFrameClockAt120LetsTheCaptureThrough(t *testing.T) {
+	for _, c := range []struct{ captureHz, min, max int }{{100, 97, 101}, {144, 115, 121}, {60, 58, 61}} {
+		start := time.Unix(0, 0)
+		clock := newFrameClock(120, start)
+		sent := 0
+		every := time.Second / time.Duration(c.captureHz)
+		nextPicture := start.Add(every)
+		for now := start; now.Before(start.Add(time.Second)); {
+			if nextPicture.Before(clock.next) {
+				now, nextPicture = nextPicture, nextPicture.Add(every)
+				if clock.captured() {
+					sent++
+					clock.sent(now)
+				}
+				continue
+			}
+			now = clock.next
+			if clock.beat(now) {
+				sent++
+				clock.sent(now)
+			}
+		}
+		if sent < c.min || sent > c.max {
+			t.Errorf("a %d Hz capture at 120 fps sent %d frames in a second, want %d..%d", c.captureHz, sent, c.min, c.max)
+		}
+	}
+}

@@ -41,3 +41,9 @@ export function rates(a, b, own) {
     r.bad = own ? r.qDropped + r.qFailed + r.netOut > 0 : r.lostPkts + r.gaps + r.netIn > 0 || ((bb.freezes || 0) > (ab.freezes || 0) && !r.still);
     return r;
 }
+
+/** nativeLimit(lowered): why the app's own capture goes out under the chosen quality, as the key of
+ *  the line the window shows. */
+export function nativeLimit(lowered) {
+    return lowered === 'bitrate' ? 'bandwidth' : lowered === 'screens' || lowered === 'source' ? lowered : '';
+}

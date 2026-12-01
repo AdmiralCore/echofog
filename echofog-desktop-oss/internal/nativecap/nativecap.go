@@ -31,10 +31,11 @@ type Options struct {
 	// closed, the GPU was reset).
 	OnEnd func(err error)
 	// Levels are the call's presets under the chosen one, which the stream goes down to when the
-	// bitrate does not cover the chosen one or the viewers' screens show another frame rate better
+	// bitrate does not cover the chosen one, the viewers' screens show another frame rate better, or the
+	// captured monitor cannot nearly fill the chosen frame rate
 	// (see ladder); none keeps it at the chosen one.
 	Levels []Level
-	// OnLevel is told each change of level and why ("bitrate", "screens"), on the stream's goroutine.
+	// OnLevel is told each change of level and why ("bitrate", "screens", "source"), on the stream's goroutine.
 	OnLevel func(l Level, why string)
 	// OnMinimized is told when the shared window is minimized (true) or shown again (false), on the
 	// stream's goroutine, so it must not block. A minimized window shows no new picture; the stream
@@ -59,7 +60,7 @@ type Stats struct {
 	Width         int     `json:"width"`         // encoded size
 	Height        int     `json:"height"`
 	FPS           int     `json:"fps"`               // the frame rate it goes out at now
-	Lowered       string  `json:"lowered,omitempty"` // why that is under the chosen quality: "bitrate", "screens"
+	Lowered       string  `json:"lowered,omitempty"` // why that is under the chosen quality: "bitrate", "screens", "source"
 	SourceWidth   int     `json:"sourceWidth"`       // captured size
 	SourceHeight  int     `json:"sourceHeight"`
 	BitrateKbps   int     `json:"bitrateKbps"` // what the encoder is set to now
