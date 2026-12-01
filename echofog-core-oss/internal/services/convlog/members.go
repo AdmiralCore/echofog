@@ -624,7 +624,7 @@ func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, pub []by
 		return true
 	})
 	for _, k := range cuts {
-		if seq > k.upto && (!k.rejoined || p.less(k.at)) { // before the rejoin, not the join itself and what comes after
+		if seq > k.upto && (!k.rejoined || !k.at.less(p)) {
 			return true
 		}
 	}
