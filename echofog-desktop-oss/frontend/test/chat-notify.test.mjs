@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor } from '../src/lib/chatnotify.js';
+import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor } from '../src/lib/notifychoices.js';
 import ns from '../src/lib/i18n/ns/chatnotify.js';
 
 // WIRE-CHAT-NOTIFY-1: what the window can ask of a chat's notifications: the three modes the core names, the mute
