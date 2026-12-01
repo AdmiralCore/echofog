@@ -20,10 +20,15 @@ const entryKey = "entry"
 // The pauses between dials that bring nothing double from the first to the longest; with a session
 // the keeper only looks, every keeperWatch.
 const (
-	keeperFirst   = 2 * time.Second
 	keeperLongest = 5 * time.Minute
-	keeperWatch   = 15 * time.Second
 	redialTimeout = 30 * time.Second
+)
+
+// keeperFirst is the first pause, and keeperWatch how often the keeper looks when nothing woke it.
+// A test sets them far off.
+var (
+	keeperFirst = 2 * time.Second
+	keeperWatch = 15 * time.Second
 )
 
 // keptEntry returns the kept entry and the device it names.
