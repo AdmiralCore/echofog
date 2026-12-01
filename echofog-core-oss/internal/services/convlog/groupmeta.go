@@ -52,6 +52,31 @@ func bidiControl(r rune) bool {
 	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
 }
 
+// invisible are the code points a name cannot consist of alone: white space, joiners, direction
+// marks, variation selectors, fillers and tags (group-meta.md §2). The list is part of the protocol
+// and does not follow the Unicode tables of a build: every member must reach the same verdict.
+var invisible = [][2]rune{
+	{0x0020, 0x0020}, {0x00A0, 0x00A0}, {0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x115F, 0x1160},
+	{0x1680, 0x1680}, {0x17B4, 0x17B5}, {0x180B, 0x180F}, {0x2000, 0x200F}, {0x2028, 0x202F}, {0x205F, 0x206F},
+	{0x3000, 0x3000}, {0x3164, 0x3164}, {0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0x1D173, 0x1D17A},
+	{0xE0000, 0xE0FFF},
+}
+
+// shows reports whether s has a code point that puts something on the screen.
+func shows(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		for _, in := range invisible {
+			if r >= in[0] && r <= in[1] {
+				return false
+			}
+		}
+		return true
+	}) >= 0
+}
+
+// lineSeparator reports U+2028 and U+2029: they break a line without being control characters.
+func lineSeparator(r rune) bool { return r == 0x2028 || r == 0x2029 }
+
 func metaText(s string, max int, lineFeeds bool) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -59,7 +84,7 @@ func metaText(s string, max int, lineFeeds bool) bool {
 	n := 0
 	for _, r := range s {
 		n++
-		if n > max || bidiControl(r) || unicode.IsControl(r) && !(lineFeeds && r == '\n') {
+		if n > max || bidiControl(r) || lineSeparator(r) || unicode.IsControl(r) && !(lineFeeds && r == '\n') {
 			return false
 		}
 	}
@@ -69,7 +94,7 @@ func metaText(s string, max int, lineFeeds bool) bool {
 // ValidGroupMeta says whether a name and a description are within the limits of a record. It does not
 // depend on the time or on any setting: every member reaches the same verdict.
 func ValidGroupMeta(name, description string) bool {
-	return name != "" && strings.TrimSpace(name) == name &&
+	return shows(name) && strings.TrimSpace(name) == name &&
 		metaText(name, MaxGroupName, false) && metaText(description, MaxGroupDesc, true)
 }
 

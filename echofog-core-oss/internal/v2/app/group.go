@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
@@ -253,20 +252,6 @@ func (a *App) memberEvent(cv Convs, c convlog.Conv, b *convlog.MemberBody) ([]by
 	return raw, rightErr(err)
 }
 
-func validText(s string, max int, needed, nl bool) bool {
-	if needed && strings.TrimSpace(s) == "" {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		n++
-		if unicode.IsControl(r) && !(nl && r == '\n') {
-			return false
-		}
-	}
-	return n <= max
-}
-
 func groupKind(t groups.GroupType) string {
 	switch t {
 	case groups.GroupTypePublicChannel:
@@ -322,8 +307,11 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 	default:
 		return GroupInfo{}, ErrBadGroup
 	}
+	// one rule for a name and a description, made or changed (group-meta.md §2): what could not be
+	// written again by a rename is not taken here either
 	title = strings.TrimSpace(title)
-	if !validText(title, maxGroupTitle, true, false) || !validText(desc, maxGroupDesc, false, true) {
+	desc = strings.ReplaceAll(desc, "\r\n", "\n")
+	if !convlog.ValidGroupMeta(title, desc) {
 		return GroupInfo{}, ErrBadGroup
 	}
 	pub := b.cfg.Pub

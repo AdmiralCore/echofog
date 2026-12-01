@@ -32,8 +32,15 @@ Every receiver checks them again; a record that breaks one has no effect.
 | What | Limit |
 |---|---|
 | body | at most 2048 bytes |
-| `name` | 1 to 64 characters (Unicode code points); valid UTF-8; not only white space; no white space at either end; no control character; no bidirectional override, embedding or isolate (U+202A–U+202E, U+2066–U+2069) |
+| `name` | 1 to 64 characters (Unicode code points); valid UTF-8; at least one character that shows (below); no white space at either end; no control character; no line or paragraph separator (U+2028, U+2029); no bidirectional override, embedding or isolate (U+202A–U+202E, U+2066–U+2069) |
 | `description` | 0 to 256 characters; valid UTF-8; no control character except line feed; none of the bidirectional characters above |
+
+The same limits hold when a group is made and when it is renamed (a line break written as CRLF is
+stored as LF); U+2028 and U+2029 are in neither. **A character that shows** is any code point outside
+this list, which is part of the protocol and does not follow the Unicode tables of a build: U+0020,
+U+00A0, U+00AD, U+034F, U+061C, U+115F–U+1160, U+1680, U+17B4–U+17B5, U+180B–U+180F, U+2000–U+200F,
+U+2028–U+202F, U+205F–U+206F, U+3000, U+3164, U+FE00–U+FE0F, U+FEFF, U+FFA0, U+1D173–U+1D17A,
+U+E0000–U+E0FFF. Joiners and variation selectors inside a visible name stay.
 
 The rules do not depend on the receiver's time, settings or language, so every member reaches the same
 verdict.
@@ -58,7 +65,10 @@ could hide a rename from a member.
   author chooses the clock of what it signs. A changed build whose right was taken away by a change of
   role can still sign a record with an earlier clock, and members will take it, as with every other kind
   that takes a right. Whoever holds the right overrides it by renaming again: the later record wins. A
-  removal or a ban with a cut-off sequence number does stop what the removed one signs afterwards.
+  removal or a ban with a cut-off sequence number does not fully close this either: it stops a new
+  number from the removed one, but today's log does not stop a second record signed under a number
+  already used, and does not apply the cut-off to membership records at all. These are gaps of the
+  log itself, for every kind (a message too), not of this record; they are the task CONVLOG-CUTOFF-1.
 - The general rules of the log hold: nothing written after the author's removal or past the close of
   the group takes effect. A timeout does not take the right away, as with changes of channels.
 - A channel's permission overrides do not apply: the record is not in a channel.
