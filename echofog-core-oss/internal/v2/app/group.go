@@ -298,6 +298,10 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		// we were removed from it or banned: that is not a request waiting to be let in
 		out.Pending, out.Ended = false, r.Ended
 	}
+	if out.Pending && r.waitOver(a.cfg.Clock.Now()) && bannedHere(cv, c) {
+		// the request's term is over with no answer, and our own log still holds the ban: the line says so
+		out.Pending, out.Ended = false, "banned"
+	}
 	if !out.Pending {
 		out.Members = len(members)
 		if meta, ok := cv.Log().Meta(c); ok {
@@ -1257,10 +1261,6 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	}
 	id := p.Genesis.GroupID
 	c := convlog.Group(id)
-	if old, ok := b.rec(id); ok && old.Ended == "banned" && bannedHere(cv, c) {
-		// banned from it: a link does not bring the banned one in again, and says so (we heard of the ban)
-		return GroupInfo{}, ErrBanned
-	}
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
