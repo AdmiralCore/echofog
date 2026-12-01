@@ -746,10 +746,11 @@ func (b *LocalMediaBridge) CreateOffer() (string, error) {
 func (b *LocalMediaBridge) RestartOffer() (string, error) {
 	b.restart.Lock()
 	defer b.restart.Unlock()
-	// The page answers the whisper line with its own Opus of two channels (see the w0 track below).
-	// With the line limited to our one-channel form Pion leaves it out of every later offer and
-	// gives up ("excessive retries"). So Pion writes the offer without the limit, and the page gets
-	// the line as the first offer had it, with the new ICE credentials: the same line it answered.
+	// The page does not take our one-channel whisper form as it is: Chromium rejects the line,
+	// Pion's own peer answers it with two-channel Opus. With the line limited to that form Pion then
+	// leaves it out of every later offer and gives up ("excessive retries"). So Pion writes the
+	// offer without the limit, and the page gets the line as the first offer had it, with the new ICE
+	// credentials.
 	// (The limit cannot be put back: after the answer Pion no longer knows the one-channel form.)
 	again, err := b.pendingOffer()
 	if err != nil {
