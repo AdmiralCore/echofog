@@ -115,6 +115,13 @@ func newReturnPair(t *testing.T) *returnPair {
 		c.Chat = true
 		c.ChatEvents = chat.Events{Message: p.hear}
 		c.DialContext = p.network.dial
+		// like the callback of a phone: no address while the device has no network
+		c.Profile.LocalAddrs = func() []netip.Addr {
+			if p.network.down.Load() && !p.network.silent.Load() {
+				return nil
+			}
+			return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}
+		}
 		// noise3 goes directly only inside one country (wire.md section 1)
 		one := func(netip.Addr) (string, bool) { return "XX", true }
 		c.Country = one
@@ -300,6 +307,15 @@ func TestNetworkReturnsAfterTheDeviceHadNone(t *testing.T) {
 		t.Skip("an outage takes real time")
 	}
 	networkReturn(t, false, true, outageFor(t, 30*time.Second))
+}
+
+// A phone reports the loss and, a few seconds later, the return. The loss lifts nothing, so it does
+// not stand in the way of the return.
+func TestNetworkReturnsSoonAfterAShortOutage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an outage takes real time")
+	}
+	networkReturn(t, false, true, outageFor(t, 10*time.Second))
 }
 
 func TestNetworkReturnsToADesktopThatHadNone(t *testing.T) {
