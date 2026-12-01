@@ -21,7 +21,7 @@ func TestV2DesktopConfigWiresDirectPaths(t *testing.T) {
 	require.True(t, slices.Contains(got.Features, uint32(frame.FeatureObservedAddr)), "features %v", got.Features)
 	require.True(t, got.Profile.PathMigration, "path-migration comes from the profile")
 	require.NotNil(t, got.PunchNet, "no punch network")
-	require.True(t, got.Profile.PortMapping, "port mapping is off")
+	require.False(t, got.Profile.PortMapping, "a listener of node.json is mapped without anybody asking")
 	require.False(t, got.AllowBirthday, "birthday punching is the owner's switch")
 	require.NotNil(t, got.Direct.Peer, "who may learn the address is left to the default: contacts only")
 	require.False(t, got.Direct.Peer([32]byte{1}), "a stranger may learn the address")

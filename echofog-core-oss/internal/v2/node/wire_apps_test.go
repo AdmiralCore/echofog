@@ -45,13 +45,13 @@ func TestAppFeaturesGetTheObservedAddress(t *testing.T) {
 	}
 }
 
-// A desktop asks the router for its listener's port; a phone and a server do not unless told to.
-func TestDesktopProfileMapsPorts(t *testing.T) {
-	if !node.DefaultProfile(node.PlatformDesktop).PortMapping {
-		t.Error("the desktop profile has port mapping off")
-	}
-	if node.DefaultProfile(node.PlatformServer).PortMapping {
-		t.Error("the server profile maps ports")
+// No profile maps ports by default. Mapping by default is for the punch socket only, and there is none
+// yet: a listener the user set up in node.json stays as the user set it up.
+func TestNoProfileMapsListenerPortsByDefault(t *testing.T) {
+	for _, p := range []node.Platform{node.PlatformDesktop, node.PlatformServer} {
+		if node.DefaultProfile(p).PortMapping {
+			t.Errorf("the %v profile maps the ports of listeners", p)
+		}
 	}
 }
 
