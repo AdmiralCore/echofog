@@ -14,11 +14,16 @@ export function createLinkKeeper({ restart, alive, wait = (ms) => new Promise((r
   let down = false;
   let running = false;
   let run = 0;
+  let underWay = Promise.resolve(); // the restart that has not returned yet, of this run or an earlier one
 
   async function keep(mine) {
     for (let n = 1; down && mine === run && alive(); n++) {
+      // one restart at a time on the one connection: each makes an offer the other would undo
+      await underWay.catch(() => {});
+      if (!down || mine !== run || !alive()) break;
       try {
-        await restart();
+        underWay = restart();
+        await underWay;
         log?.info('call', 'the link to the core was restarted', { try: n });
       } catch (err) {
         log?.warn('call', 'restarting the link to the core failed', { try: n, error: String(err?.message || err) });
