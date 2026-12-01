@@ -1304,7 +1304,7 @@ numbers per author) keeps its older meaning; a node of this version sends `event
   nothing is put in a mailbox, for an announcement. Others learn of the event by sync.
 - **Receiving.** An `IHave` without `conv`, or with neither `event` nor `have`, is refused, and so is
   one with more than 8 heads or a hash that is not 32 bytes. A node that holds `event` and every head
-  does nothing. Otherwise it waits 300 ms, since the event may be on its way in full, and if it still
+  does nothing. Otherwise it waits 300 ms (`AnnounceWait`), since the event may be on its way in full, and if it still
   lacks one of them sends a `Want` (§10) to the announcer. It sends at most one such `Want` per
   conversation per second; an announcement that comes meanwhile is answered by the next one, to
   whoever announced last.
@@ -1317,9 +1317,11 @@ numbers per author) keeps its older meaning; a node of this version sends `event
 ### 11.2 The check of an active group
 
 While a group is **active** (the node wrote or took an event of it in the last 10 minutes) **and the
-application's window is open**, the node compares with one online member chosen at random every 30
-seconds, plus or minus 5: it sends its fingerprint (`hello`) and a `want`. Each side asks for what it
-lacks; two equal copies answer with nothing. This is a safeguard for what announcements and pushes
+application's window is open**, the node compares that group with one of its online members chosen at
+random every 30 seconds, plus or minus 5. This is at most once for a conversation, however many are
+shown. The window says when it is open (on a change of visibility and on focus); until it has said so
+it counts as closed, and while it is closed the timer stands still. At each check the node sends its
+fingerprint (`hello`) and a `want`. Each side asks for what it lacks; two equal copies answer with nothing. This is a safeguard for what announcements and pushes
 missed, not the way events travel. A node in the background, or with no online member, does not do
 it.
 
