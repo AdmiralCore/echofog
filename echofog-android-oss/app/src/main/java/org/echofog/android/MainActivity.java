@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private boolean askingAboutLink;
     private AlertDialog consent; // the question about staying connected, while it is shown
     private boolean askForSettings; // opened from the system's page of the app
+    private boolean askedToNotify;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -101,8 +102,7 @@ public final class MainActivity extends Activity {
         CoreHost.get().start(this, error -> {}); // the page says why a core did not start
         FetchJob.schedule(this);
         applyConnection();
-        if (askForSettings || CoreHost.choice(this).unanswered()) {
-            askForSettings = false;
+        if (CoreHost.choice(this).unanswered()) {
             askConsent(null);
         } else {
             askToNotify();
@@ -110,10 +110,20 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // here, not in onStart: a window that is already started gets the system's intent without it
+        if (askForSettings) {
+            askForSettings = false;
+            askConsent(null);
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (Intent.ACTION_APPLICATION_PREFERENCES.equals(intent.getAction())) {
-            askForSettings = true; // onStart follows
+            askForSettings = true; // onResume follows
         }
     }
 
@@ -160,8 +170,9 @@ public final class MainActivity extends Activity {
     }
 
     private void askToNotify() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (!askedToNotify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedToNotify = true; // once for a window, not at every return to it
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
     }
