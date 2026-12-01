@@ -11,8 +11,8 @@ function clock() {
 }
 
 test('judge: bytes keep coming, frames do not decode, on a connection that is up: stuck', () => {
-  const prev = { shown: 5, decoded: 10, bytes: 100, connected: true };
-  assert.equal(judgeBridge(prev, { shown: 5, decoded: 10, bytes: 300, connected: true }), 'stuck');
+  const prev = { shown: 5, decoded: 10, bytes: 100, vbytes: 50, connected: true };
+  assert.equal(judgeBridge(prev, { shown: 5, decoded: 10, bytes: 300, vbytes: 300, connected: true }), 'stuck');
 });
 
 test('watch: stuck for one window asks for a keyframe once; stuck for two windows restarts once', async () => {
@@ -22,7 +22,7 @@ test('watch: stuck for one window asks for a keyframe once; stuck for two window
   let bytes = 100;
   const w = createShowWatch({
     readShown: async () => 5,
-    readStats: async () => ({ decoded: 10, bytes: (bytes += 100) }),
+    readStats: async () => { bytes += 100; return { decoded: 10, bytes, vbytes: bytes }; },
     readState: () => 'connected',
     onStuck: () => keyframes++,
     onStall: () => stalls++,

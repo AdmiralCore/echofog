@@ -49,7 +49,7 @@ test('leaving stuck starts the window again: the stall comes a full window after
   let mode = 'moving';
   const w = createShowWatch({
     readShown: async () => shown,
-    readStats: async () => ({ decoded: 10, bytes: 100, vbytes: mode === 'stuck' ? 100 + Math.floor(c.now() / 1) : 50 }),
+    readStats: async () => ({ decoded: mode === 'frozen' ? 10 + Math.floor(c.now()) : 10, bytes: 100, vbytes: mode === 'stuck' ? 100 + Math.floor(c.now()) : 50 }),
     readState: () => 'connected',
     onStall: () => stalls++,
     now: c.now,
@@ -59,7 +59,7 @@ test('leaving stuck starts the window again: the stall comes a full window after
   for (let i = 1; i <= 2; i++) { c.add(1000); shown += 5; await w.tick(); }
   mode = 'stuck';
   for (let i = 3; i <= 4; i++) { c.add(1000); await w.tick(); }
-  mode = 'gone';
+  mode = 'frozen'; // the spell ends into a frozen picture: frames decode, none shown
   c.add(1000); await w.tick(); // 5 s: the stuck spell ends
   assert.equal(stalls, 0, 'at the exit: the window starts again');
   c.add(1000); await w.tick(); // 6 s

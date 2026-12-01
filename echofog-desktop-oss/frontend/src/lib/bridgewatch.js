@@ -119,8 +119,9 @@ export function createShowWatch({ readShown, readState = () => null, readStats, 
       if (readStats) {
         let stats = null;
         try { stats = await readStats(); } catch (_) { stats = null; }
-        const look = { shown: n, decoded: stats?.decoded ?? null, bytes: stats?.bytes ?? null, connected: st === 'connected' };
+        const look = { shown: n, decoded: stats?.decoded ?? null, bytes: stats?.bytes ?? null, vbytes: stats?.vbytes ?? null, connected: st === 'connected' };
         verdict = judgeBridge(prevLook || look, look);
+        if (n == null && verdict !== 'dead') verdict = 'unknown'; // no video to judge by (FREEZE-1g)
         prevLook = look;
       }
       if (n != null && n !== last) {
@@ -137,6 +138,7 @@ export function createShowWatch({ readShown, readState = () => null, readStats, 
         if (!keyframed && age >= limitMs) { keyframed = true; onStuck?.(); }
         if (age >= 2 * limitMs) stall();
       } else {
+        if (stuckSince != null) seenAt = t; // the stuck spell is over: the picture's window starts again (FREEZE-1g)
         stuckSince = null;
         keyframed = false;
         if (st === 'failed' || st === 'disconnected') stall();
@@ -147,6 +149,8 @@ export function createShowWatch({ readShown, readState = () => null, readStats, 
     reset() {
       seenAt = now();
       stalled = false;
+      stuckSince = null; // a new spell counts from its own start (FREEZE-1g)
+      keyframed = false;
     },
   };
 }
@@ -271,7 +275,7 @@ export function judgeBridge(prev, cur) {
   if (decodedKnown && cur.decoded > prev.decoded) return 'frozen';
   const bytesFlat = cur.bytes != null && prev.bytes != null && cur.bytes === prev.bytes;
   if (bytesFlat && !cur.connected) return 'dead';
-  const bytesMoved = cur.bytes != null && prev.bytes != null && cur.bytes > prev.bytes;
+  const bytesMoved = cur.vbytes != null && prev.vbytes != null && cur.vbytes > prev.vbytes; // the video's bytes (FREEZE-1g)
   if (decodedKnown && cur.decoded === prev.decoded && bytesMoved && cur.connected) return 'stuck';
   if (decodedKnown && cur.decoded === prev.decoded && cur.connected) return 'quiet';
   return 'unknown';
@@ -282,10 +286,14 @@ export async function readInbound(pc) {
   if (!pc || typeof pc.getStats !== 'function') return null;
   const report = await pc.getStats();
   let decoded = null;
-  let bytes = null;
+  let bytes = null; // the transport's: all of it, audio too (dead only)
+  let vbytes = null; // the video's own bytes received (the stuck verdict, FREEZE-1g)
   report.forEach((r) => {
-    if (r.type === 'inbound-rtp' && r.kind === 'video' && typeof r.framesDecoded === 'number') decoded = (decoded ?? 0) + r.framesDecoded;
+    if (r.type === 'inbound-rtp' && r.kind === 'video') {
+      if (typeof r.framesDecoded === 'number') decoded = (decoded ?? 0) + r.framesDecoded;
+      if (typeof r.bytesReceived === 'number') vbytes = (vbytes ?? 0) + r.bytesReceived;
+    }
     if (r.type === 'transport' && typeof r.bytesReceived === 'number') bytes = r.bytesReceived;
   });
-  return { decoded, bytes };
+  return { decoded, bytes, vbytes };
 }
