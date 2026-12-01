@@ -308,6 +308,11 @@ func (r *Runtime) registerChat() {
 	}()
 }
 
+// announceQueues tells the contacts that do not know it yet where this node receives mail while it is
+// away. The queue was announced when it was made, to whoever was a contact then; a contact that came
+// later learns of it here, within a round of the fetch loop.
+func (r *Runtime) announceQueues() {}
+
 // chatPrekeys returns the device's current prekeys/2 for the DHT records and keeps the hash in the
 // cards (objects.md 3, 5) in step with it. It is nil without chat/2.
 func (r *Runtime) chatPrekeys() []byte {

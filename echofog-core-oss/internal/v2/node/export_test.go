@@ -274,3 +274,6 @@ func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byte) (uint32, error) {
 	return r.chatLink().DeliverOpen(ctx, [32]byte(device), env)
 }
+
+// AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
+func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
