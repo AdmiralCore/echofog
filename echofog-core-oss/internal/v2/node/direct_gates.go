@@ -21,7 +21,8 @@ type DirectPolicy struct {
 	Enabled func() bool
 	// Peer says whether the account behind node may learn this node's address: a contact the user
 	// keeps or a member of a shared space. It is asked for a node without a listener, whose address
-	// is in no card. Nil: accepted contacts only.
+	// is in no card, and for every node when it is set. Nil: a node without a listener tells accepted
+	// contacts only; one with a listener tells whoever the other conditions let.
 	Peer func(node [32]byte) bool
 }
 
@@ -103,10 +104,12 @@ func (n *netOnUse) SetPeerMask(mask []byte) {
 	}
 }
 
-// hidesAddress says whether this node's address is in no card, so that only a peer that may learn it
-// is told: a node without a listener, and one that punches from a socket of its own.
+// hidesAddress says whether only a peer that may learn this node's address is told it: a node without
+// a listener, one that punches from a socket of its own, and any node whose application says by
+// Direct.Peer who may. The address a listener node offers is not always the one in its card (an
+// advertised host that is another machine), so the answer of the application counts there too.
 func (r *Runtime) hidesAddress() bool {
-	if _, ok := r.cfg.PunchNet.(*PunchSocket); ok {
+	if _, ok := r.cfg.PunchNet.(*PunchSocket); ok || r.cfg.Direct.Peer != nil {
 		return true
 	}
 	return r.ReachOnly()
