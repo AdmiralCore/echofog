@@ -51,7 +51,9 @@ type relayClient struct {
 	changed chan struct{}                      // closed and replaced when held changes
 	held    map[*mux.Session]map[[32]byte]bool // today's rendezvous IDs each relay session took
 	shaking map[[32]byte]int                   // handshakes in flight by rendezvous ID
-	live    map[[32]byte]int                   // answered circuits still open by invitation ID
+	// answered circuits still open on an invitation: in all, and of each caller
+	live       map[access.PassID]int
+	liveCaller map[circuitCaller]int
 }
 
 // punchState is what the node keeps for the punching of one relayed session.
@@ -74,7 +76,8 @@ func newRelayClient(r *Runtime) *relayClient {
 		changed:     make(chan struct{}),
 		held:        map[*mux.Session]map[[32]byte]bool{},
 		shaking:     map[[32]byte]int{},
-		live:        map[[32]byte]int{}}
+		live:        map[access.PassID]int{},
+		liveCaller:  map[circuitCaller]int{}}
 }
 
 // kickRegister asks the register loop to run now.
@@ -126,36 +129,63 @@ func (c *relayClient) setHeld(sess *mux.Session, ids [][32]byte) {
 	c.changed = make(chan struct{})
 }
 
-// takeCircuit counts a circuit this node is about to answer on one of its rendezvous IDs. It
-// refuses when two handshakes on the ID are already in flight, or when an invitation ID already
-// holds maxCircuitsPerInvite circuits. shaken ends the handshake part, closed the circuit.
-func (c *relayClient) takeCircuit(id [32]byte, invitation bool) (ok bool, shaken, closed func()) {
+// circuitCaller is who holds circuits on an invitation: the node the relay names as the source of
+// INCOMING. A relay names it only on a circuit whose CONNECT carries expect; the callers it does not
+// name are all one.
+type circuitCaller struct {
+	pass   access.PassID
+	source [32]byte
+}
+
+// takeCircuit counts a circuit this node is about to answer on one of its rendezvous IDs; inv is the
+// pass when the ID is one of an invitation. It refuses when two handshakes on the ID are already in
+// flight, when the caller holds maxCircuitsPerCaller circuits of the invitation, or when the
+// invitation holds maxCircuitsPerInvite of them. shaken ends the handshake part, closed the circuit:
+// it frees the place when the circuit's stream ends, with the session over it.
+func (c *relayClient) takeCircuit(id [32]byte, inv *access.PassID, source []byte) (ok bool, shaken, closed func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.shaking[id] >= maxShakingPerID || (invitation && c.live[id] >= maxCircuitsPerInvite) {
+	var who circuitCaller
+	if inv != nil {
+		who.pass = *inv
+		copy(who.source[:], source)
+	}
+	if c.shaking[id] >= maxShakingPerID ||
+		(inv != nil && (c.liveCaller[who] >= maxCircuitsPerCaller || c.live[who.pass] >= maxCircuitsPerInvite)) {
 		return false, nil, nil
 	}
 	c.shaking[id]++
-	if invitation {
-		c.live[id]++
+	if inv != nil {
+		c.live[who.pass]++
+		c.liveCaller[who]++
 	}
 	var once, onceClosed sync.Once
-	drop := func(m map[[32]byte]int) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if m[id]--; m[id] <= 0 {
-			delete(m, id)
-		}
+	shaken = func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			freeSlot(c.shaking, id)
+		})
 	}
-	shaken = func() { once.Do(func() { drop(c.shaking) }) }
 	closed = func() {
 		onceClosed.Do(func() {
-			if invitation {
-				drop(c.live)
+			if inv == nil {
+				return
 			}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			freeSlot(c.live, who.pass)
+			freeSlot(c.liveCaller, who)
 		})
 	}
 	return true, shaken, closed
+}
+
+// freeSlot takes one off a count and forgets a count that reaches zero.
+func freeSlot[K comparable](m map[K]int, k K) {
+	if m[k]--; m[k] <= 0 {
+		delete(m, k)
+	}
 }
 
 // punchEnabled: punching needs a datagram side and a profile that may send extra datagrams.
@@ -356,7 +386,11 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 				return false
 			}
 			pass = found
-			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), found.Kind == access.Invitation)
+			var inv *access.PassID
+			if found.Kind == access.Invitation {
+				inv = &found.ID
+			}
+			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), inv, in.Source)
 			return ok
 		},
 		func(relay.Incoming) bool {

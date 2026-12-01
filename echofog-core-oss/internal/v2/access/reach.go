@@ -18,14 +18,15 @@ import (
 
 // Limits of a node without a listener (drafts/reach-card.md §3, §4).
 const (
-	// StandingEntries is how many people can enter by one standing contact invitation.
+	// StandingEntries is the size of the standing contact invitation. It does not bound how many come
+	// by it over its life: its count of entries stops one short.
 	StandingEntries = 64
 	// StandingRenewBefore: a new standing invitation is made when the current one has less left.
 	StandingRenewBefore = 7 * 24 * time.Hour
 	// MaxPendingContacts is how many redeemers the user has not accepted may hold a pass at once.
-	MaxPendingContacts = 16
+	MaxPendingContacts = 100
 	// MaxNewPendingPerHour bounds the new passes of such redeemers.
-	MaxNewPendingPerHour = 8
+	MaxNewPendingPerHour = 30
 	// PendingTTL is how long such a pass lives unless the redeemer is accepted.
 	PendingTTL = 7 * 24 * time.Hour
 )
