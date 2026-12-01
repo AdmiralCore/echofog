@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -340,6 +341,12 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 			flags |= objects.FlagExit
 		}
 	}
+	// A node that listens for nobody (a phone) has no public card; people reach it through its entry
+	// node (drafts/reach-card.md), as the desktop does.
+	visibility := cards.Visible
+	if len(listeners) == 0 {
+		visibility = cards.Hidden
+	}
 	builder, err := cards.New(cards.Config{
 		Account:    inst.account.Public(),
 		Device:     inst.device,
@@ -349,7 +356,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		Listeners:  listeners,
 		Devices:    devices,
 		Release:    "mobile/" + version,
-		Visibility: cards.Visible,
+		Visibility: visibility,
 		Clock:      inst.clock,
 		KV:         cardsKV{inst.store.Store("v2/node/cards")},
 	})
@@ -390,7 +397,22 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	if ss != nil {
 		prof.SecretStore = protector{ss}
 	}
+	// Without a listener the access manager keeps the passes of the contacts who may come in through
+	// the entry node, and makes the contact link.
+	var passes *access.Manager
+	if i.cards.Visibility() == cards.Hidden {
+		var err error
+		passes, err = access.New(access.Config{
+			KV: i.store.Store(access.Namespace), Cards: i.cards, NoListener: true,
+			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) },
+			Barred:   func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) },
+		})
+		if err != nil {
+			return fmt.Errorf("mobile: access manager: %w", err)
+		}
+	}
 	rt, err := node.New(node.Config{
+		Access:          passes,
 		Account:         i.account,
 		Device:          i.device,
 		Cards:           i.cards,
