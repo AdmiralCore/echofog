@@ -64,10 +64,13 @@ type DatagramLoss struct {
 	TooLarge  uint64 // refused: larger than MaxDatagramSize (at the call or inside the transport)
 	Failed    uint64 // the transport returned another error
 	RecvFull  uint64 // a datagram arrived and the carrier's receive queue was full
+	Aged      uint64 // it waited too long for the carrier to take it (ConnConfig.DatagramMaxAge)
 }
 
 // Total is every datagram lost inside the carrier.
-func (l DatagramLoss) Total() uint64 { return l.QueueFull + l.TooLarge + l.Failed + l.RecvFull }
+func (l DatagramLoss) Total() uint64 {
+	return l.QueueFull + l.TooLarge + l.Failed + l.RecvFull + l.Aged
+}
 
 // LossOf is what c lost inside itself, 0 when it does not count. A carrier that wraps another
 // forwards it: DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }.

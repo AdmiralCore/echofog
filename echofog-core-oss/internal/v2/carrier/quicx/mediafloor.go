@@ -7,6 +7,8 @@ import (
 
 	qc "github.com/apernet/quic-go/congestion"
 	"github.com/apernet/quic-go/monotime"
+
+	"github.com/echofog/echofog-core/internal/v2/mux"
 )
 
 // Media rides DATAGRAM frames, which the transport sends under the connection's congestion window. A
@@ -103,6 +105,9 @@ type mediaFloor struct {
 }
 
 var _ qc.CongestionControlEx = (*mediaFloor)(nil)
+
+// snapshot is what the statistics of a call read of the connection.
+func (f *mediaFloor) snapshot() mux.CarrierStats { return mux.CarrierStats{} }
 
 func newMediaFloor(inner qc.CongestionControl, offer *offeredRate) *mediaFloor {
 	f := &mediaFloor{inner: inner, offer: offer, now: time.Now}
