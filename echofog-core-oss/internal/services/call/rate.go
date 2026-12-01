@@ -59,6 +59,14 @@ const (
 	rateFullMs     = 40  // a viewer's queue this long above its lowest delay: its path is full
 	heavyDrops     = 8   // new drops in one tick that make it heavy
 	floodDrops     = 100 // ... and that mean the queue overflowed
+	// rateFilled: an encoder that produced less than this share of the rate lately does not fill it
+	// (a still screen). What arrived then tells what was sent, not what the path carries.
+	rateFilled = 0.7
+	// Far below the rate the cuts began at, a clean path is climbed fast (rateRecover a tick, up
+	// to rateRecoverBelow of it): what is that far under is where cuts left the rate, not what the
+	// link was found to carry. Where no cut took the rate down, the climb is as ever.
+	rateRecover      = 1.25
+	rateRecoverBelow = 0.7
 )
 
 // sendRateState is the send rate control's memory, per room: the rate now, and what it needs to cut
@@ -71,6 +79,38 @@ type sendRateState struct {
 	clean       int     // clean ticks in a row
 	ceiling     float64 // the rate the last trouble began at; 0: none known
 	carried     float64 // the encoder rate a full path carried lately; 0: none known
+	from        float64 // the highest rate cuts began at lately, to be won back; 0: none
+	// what the encoder produced: its count at the tick before and kbit/s in the last ticks
+	// (outputs of them noted); limited: it does not fill the rate
+	offeredBytes uint64
+	offered      [rateCarriedOf + 1]float64
+	outputs      int
+	limited      bool
+	output       float64 // what the encoder produced in the last tick, kbit/s
+	fast         bool    // the last step climbed fast
+	// the last decision, for the statistics (streamdiag.go)
+	state, cutReason string
+	grade            congestion
+}
+
+// noteOffered takes the encoder's count at a tick, since after the one before, and returns the most
+// it produced in a tick lately, kbit/s; false while there is too little to go by (a count that
+// never moved is no count).
+func (r *sendRateState) noteOffered(bytes uint64, since time.Duration) (float64, bool) {
+	prev := r.offeredBytes
+	r.offeredBytes = bytes
+	if prev == 0 || bytes < prev || since <= 0 || since > 4*rateInterval {
+		r.outputs = 0
+		return 0, false
+	}
+	r.output = float64(bytes-prev) * 8 / 1000 / since.Seconds()
+	r.offered[r.outputs%len(r.offered)] = r.output
+	r.outputs++
+	most := 0.0
+	for _, v := range r.offered[:min(r.outputs, len(r.offered))] {
+		most = max(most, v)
+	}
+	return most, r.outputs >= rateCarriedOf
 }
 
 // congestion is how backed up the path is in one tick: the viewers' grades and the queue's are
@@ -93,10 +133,12 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	if now.Sub(r.at) < rateInterval {
 		return
 	}
+	since := now.Sub(r.at)
 	r.at = now
 	br := room.Bridge
 	if br == nil || room.Dispatcher == nil || len(room.localStreams) == 0 {
 		r.kbps = 0
+		r.offeredBytes, r.outputs = 0, 0
 		return
 	}
 	capKbps := 0
@@ -137,7 +179,19 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 		}
 		carried = share * float64(full.strong)
 	}
+	sent, known := r.noteOffered(room.offeredBytes(), since)
+	r.limited = known && r.kbps > 0 && sent < rateFilled*r.kbps
+	if r.limited && !(carried > 0 && carried < rateFilled*sent) {
+		// the path delivers what it is sent: the figure is the encoder's, not the path's; and with
+		// no queue anywhere, a little trouble is no reason to lower a rate that is not used
+		carried = 0
+		if queue == pathClean && level == pathMild && viewer.fb.DelayMs < rateFullMs {
+			level = pathHold
+		}
+	}
+	before := r.kbps
 	r.kbps = r.step(float64(capKbps), floor, level, carried)
+	m.noteDecisionLocked(r, rateDecision{from: before, to: r.kbps, carried: carried, own: queue, level: level, viewer: viewer})
 	if queue >= pathMild {
 		m.debugOnce("congested", "Upload path congested, lowering the send bitrate",
 			"kbps", int(r.kbps), "cap_kbps", capKbps, "new_drops", newDrops, "backlog", backlog)
@@ -194,13 +248,14 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 	kbps := r.kbps
 	calm := r.clean // clean ticks before this one
 	r.sinceCut++
+	r.fast = false
 	if level == pathClean { // a hold keeps the rate: no climb, no cut
 		r.clean++
 	} else {
 		r.clean = 0
 	}
 	if r.clean >= rateCeilingTTL { // as links get better too
-		r.ceiling, r.carried = 0, 0
+		r.ceiling, r.carried, r.from = 0, 0, 0
 	}
 	if carried > 0 {
 		r.carried = carried
@@ -211,9 +266,11 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 	case level >= pathMild && (r.sinceCut > rateCooldown || level == pathFlood):
 		// the first cut of a trouble marks the rate the link could not carry; the cuts that follow
 		// it within the same trouble do not lower that mark to wherever the trouble ended
-		if r.ceiling == 0 || calm >= rateCleanRun {
-			r.ceiling = kbps
+		// A rate the encoder did not fill was not tried: it marks nothing.
+		if !r.limited && (r.ceiling == 0 || calm >= rateCleanRun) {
+			r.ceiling, r.from = kbps, kbps
 		}
+		r.from = max(r.from, kbps)
 		cut := rateCutMild
 		switch level {
 		case pathHeavy:
@@ -228,8 +285,12 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 			r.ceiling = 0
 		}
 		climb := rateClimb
-		if r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil {
+		switch {
+		case r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil:
 			climb = rateProbe
+		case kbps < r.from*rateRecoverBelow:
+			climb = min(rateRecover, max(rateClimb, r.from*rateRecoverBelow/kbps))
+			r.fast = true
 		}
 		// below the figure of a full path the climb is as ever, up to nine tenths of it; there it
 		// waits, then probes two percent a tick until the figure is forgotten (rateCeilingTTL)

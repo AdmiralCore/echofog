@@ -92,6 +92,7 @@ func (b *LocalMediaBridge) SetSendBitrate(role string, bps uint64) error { retur
 func (b *LocalMediaBridge) CreateOffer() (string, error)                 { return "", ErrUnsupported }
 func (b *LocalMediaBridge) SetRemoteAnswer(sdpAnswer string) error       { return ErrUnsupported }
 func (b *LocalMediaBridge) RestartOffer() (string, error)                { return "", ErrUnsupported }
+func (b *LocalMediaBridge) Counters() Counters                           { return Counters{} }
 
 // WriteWhisper is not available on mobile.
 func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error { return ErrUnsupported }

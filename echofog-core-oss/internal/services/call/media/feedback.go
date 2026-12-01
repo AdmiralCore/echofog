@@ -72,6 +72,9 @@ const (
 	mildNoise = 1.4
 	holdMax   = 0.04 // the rate stays
 	mildMax   = 0.08 // the rate goes down a little
+	// heavyLost: a share grades a window heavy or worse only with this many units lost behind it:
+	// at a few hundred kbit/s two windows hold some tens, and three late ones are ten percent
+	heavyLost = 8
 )
 
 // band is the loss from which a window counts as `base` or worse, given the units it holds.
@@ -85,10 +88,11 @@ func band(base, noise, ceiling, units float64) float64 {
 // must last two windows, as one large frame (a keyframe) fills the path for a moment on its own.
 func congestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Congestion {
 	both := func(ms int) bool { return q >= ms && prevQ >= ms }
+	enough := lossKnown && math.Round(loss*units) >= heavyLost
 	switch {
-	case lossKnown && (loss >= 0.25 || burst >= 0.30), both(500):
+	case enough && (loss >= 0.25 || burst >= 0.30), both(500):
 		return PathFlood
-	case lossKnown && loss >= 0.10, both(200):
+	case enough && loss >= 0.10, both(200):
 		return PathHeavy
 	case lossKnown && loss >= band(mildLoss, mildNoise, mildMax, units), q >= 80 && prevQ >= 40 && q > prevQ, both(120):
 		return PathMild

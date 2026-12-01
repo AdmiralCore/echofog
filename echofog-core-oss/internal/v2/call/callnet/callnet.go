@@ -133,6 +133,11 @@ type Config struct {
 	// a burst of one second). Zero means DefaultMaxPerSecond. A peer cannot make this node spend
 	// unbounded CPU on call frames.
 	MaxPerSecond int
+	// Drops tells what the node lost before and after this transport (transport.LinkDrops). Nil
+	// means nothing is counted there.
+	Drops func() (port, session, carrier uint64)
+	// PortQueue tells how deep the node's queue of call media is (transport.PortGauge).
+	PortQueue func() (now, peak int)
 	// Now is the corrected clock (AD13). Nil means time.Now.
 	Now func() time.Time
 }
@@ -167,6 +172,7 @@ type Transport struct {
 	stats    Stats
 	rate     map[[32]byte]*bucket
 
+	burst      burstMeter
 	floorCache atomic.Pointer[floorSeen]
 	roomMu     sync.RWMutex
 	rooms      map[[32]byte]roomSeen
@@ -258,6 +264,7 @@ func (t *Transport) SendUnreliableFrame(peer types.PeerID, kind transport.Kind, 
 		}
 		return err
 	}
+	t.burst.add(t.now())
 	return nil
 }
 
@@ -489,4 +496,110 @@ func (t *Transport) Stats() Stats {
 		}
 	}
 	return s
+}
+
+// LinkDrops implements transport.DropCounter.
+func (t *Transport) LinkDrops() transport.LinkDrops {
+	d := transport.LinkDrops{Rate: t.Stats().DroppedRate}
+	if t.cfg.Drops != nil {
+		d.Port, d.Session, d.Carrier = t.cfg.Drops()
+	}
+	return d
+}
+
+// tellingPath is a link that tells of its path (*mux.Session does).
+type tellingPath interface {
+	LinkInfo() (mux.LinkInfo, bool)
+	ActivePath() (uint64, mux.PathKind, bool)
+}
+
+func (t *Transport) tellingLink(peer types.PeerID) (tellingPath, bool) {
+	if t.cfg.Links == nil {
+		return nil, false
+	}
+	l, ok := t.cfg.Links.Link(peer)
+	if !ok {
+		return nil, false
+	}
+	p, ok := l.(tellingPath)
+	return p, ok
+}
+
+func pathKindName(k mux.PathKind) string {
+	if k == mux.PathRelay {
+		return "relay"
+	}
+	return "direct"
+}
+
+// PathInfo implements transport.PathTeller.
+func (t *Transport) PathInfo(peer types.PeerID) (transport.PathInfo, bool) {
+	l, ok := t.tellingLink(peer)
+	if !ok {
+		return transport.PathInfo{}, false
+	}
+	i, ok := l.LinkInfo()
+	if !ok {
+		return transport.PathInfo{}, false
+	}
+	return transport.PathInfo{
+		ID: i.PathID, Kind: pathKindName(i.Kind), RTT: i.RTT, MinRTT: i.MinRTT,
+		HasCarrier: i.HasCarrier, CwndBytes: i.Carrier.CwndBytes, InflightBytes: i.Carrier.InflightBytes,
+		QuicLost: i.Carrier.LostPackets, CarrierRTT: i.Carrier.RTT,
+		Queue: i.Queue, QueuePeak: i.QueuePeak, DropFull: i.Loss.QueueFull, DropAged: i.Loss.Aged, DropRecv: i.Loss.RecvFull,
+		Carrier: i.CarrierName,
+	}, true
+}
+
+// ActivePath implements transport.PathTeller.
+func (t *Transport) ActivePath(peer types.PeerID) (uint64, string, bool) {
+	l, ok := t.tellingLink(peer)
+	if !ok {
+		return 0, "", false
+	}
+	id, kind, ok := l.ActivePath()
+	if !ok {
+		return 0, "", false
+	}
+	return id, pathKindName(kind), true
+}
+
+// burstWindow is what a burst is measured in.
+const burstWindow = 10 * time.Millisecond
+
+// burstMeter keeps the most media datagrams sent within one window. Atomics only, as it is asked
+// on every packet: two senders crossing a window's edge may miscount a datagram, which a gauge
+// can bear.
+type burstMeter struct {
+	slot, count, peak atomic.Int64
+}
+
+func (b *burstMeter) add(now time.Time) {
+	slot := now.UnixNano() / int64(burstWindow)
+	if b.slot.Swap(slot) != slot {
+		b.count.Store(0)
+	}
+	n := b.count.Add(1)
+	for {
+		was := b.peak.Load()
+		if n <= was || b.peak.CompareAndSwap(was, n) {
+			return
+		}
+	}
+}
+
+// TakeBurstPeak implements transport.BurstMeter.
+func (t *Transport) TakeBurstPeak() int { return int(t.burst.peak.Swap(0)) }
+
+// PortQueue implements transport.PortGauge.
+func (t *Transport) PortQueue() (now, peak int) {
+	if t.cfg.PortQueue == nil {
+		return 0, 0
+	}
+	return t.cfg.PortQueue()
+}
+
+// ClockCorrection implements transport.ClockCorrector.
+func (t *Transport) ClockCorrection() time.Duration {
+	return t.now().Sub(time.Now())
 }

@@ -124,7 +124,7 @@ func TestConnStaleDatagramsAreDroppedAndStreamsDoNotWaitBehindThem(t *testing.T)
 	if n := count('o'); n > 80 {
 		t.Fatalf("%d of %d stale datagrams were still sent", n, queued)
 	}
-	if lost := sender.DatagramLoss().QueueFull; lost < uint64(queued-80) {
+	if lost := sender.DatagramLoss().Aged; lost < uint64(queued-80) {
 		t.Fatalf("the dropped datagrams are not counted: %d", lost)
 	}
 }

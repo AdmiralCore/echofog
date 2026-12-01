@@ -171,6 +171,25 @@ func (l callLinks) Link(device [32]byte) (route.Link, bool) {
 	return est.Session, true
 }
 
+// callDrops is what this node lost of its calls' datagrams on its own side: at the media port, at
+// the sessions' receive queues and inside their carriers (transport.LinkDrops). A session that
+// closed takes its counts with it.
+func (r *Runtime) callDrops() (port, queued, carried uint64) {
+	if p := r.callMediaPort.Load(); p != nil {
+		port = p.droppedCount()
+	}
+	if r.table != nil {
+		for _, est := range r.table.Sessions() {
+			if est == nil || est.Session == nil {
+				continue
+			}
+			st := est.Session.Stats()
+			queued, carried = queued+st.DatagramsDropped, carried+st.CarrierDatagramsLost
+		}
+	}
+	return port, queued, carried
+}
+
 // startCallMedia builds the call transport and pumps CALL_AUDIO / CALL_VIDEO datagrams into it.
 func (r *Runtime) initCallTransport() {
 	r.callTr = callnet.New(callnet.Config{
@@ -178,12 +197,22 @@ func (r *Runtime) initCallTransport() {
 		Signals: callSignalPort{r},
 		Route:   r.CallRoute,
 		Admit:   r.admitCallMedia,
-		Now:     r.clock.Now,
+		Drops:   r.callDrops,
+		PortQueue: func() (int, int) {
+			if p := r.callMediaPort.Load(); p != nil {
+				return p.gauge()
+			}
+			return 0, 0
+		},
+		Now: r.clock.Now,
 	})
 }
 
 func (r *Runtime) startCallMedia() {
-	port := r.Datagrams(frame.DgramCallAudio, frame.DgramCallVideo, frame.DgramCallAuth, frame.DgramCallWhisper)
+	port := r.Datagrams(callMediaTypes...)
+	if p, ok := port.(*datagramPort); ok {
+		r.callMediaPort.Store(p)
+	}
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()

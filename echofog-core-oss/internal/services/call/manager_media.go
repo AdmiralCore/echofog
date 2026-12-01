@@ -3,6 +3,7 @@ package call
 import (
 	"errors"
 	"github.com/pion/rtp"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
@@ -308,27 +309,61 @@ type StreamDiag struct {
 	VideoDropped    uint64 // ... it dropped because a peer's queue was full
 	VideoFailed     uint64 // ... whose send failed
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
+	// Regulator is the rate control of an own stream (nil: not the node's own).
+	Regulator *RegulatorDiag
+	// Link is the way the stream takes; SentFeedback what the node last reported on a stream it
+	// watches (nil: nothing).
+	Link         *LinkDiag
+	SentFeedback *media.Feedback
+	// Rx is what came in of a watched stream (nil: an own one); KeyframesAsked the key pictures
+	// this node asked for on it.
+	Rx             *media.StreamRx
+	KeyframesAsked uint64
+	// the sound of the call, all of it: units sent, played here and dropped by a full queue
+	AudioSent, AudioDelivered, AudioDropped uint64
+	Incomplete                              uint64           // units that never had all their fragments
+	Bridge                                  *bridge.Counters // the link to the window (nil: none)
+	Usage                                   Usage
 }
 
 // StreamDiag returns the counters of a stream in the active call (false: no call).
 func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
-	m.mu.RLock()
+	m.mu.Lock() // reading takes the reason of the cuts since the last read
 	room := m.activeRoom
 	if room == nil || room.Dispatcher == nil {
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		return StreamDiag{}, false
 	}
 	d := room.Dispatcher
 	_, own := room.localStreams[streamID]
 	kbps, _ := m.sendRateLocked(room)
-	m.mu.RUnlock()
+	var reg *RegulatorDiag
+	if own {
+		reg = m.regulatorDiagLocked(room)
+	}
+	link, sent := m.linkDiagLocked(room, streamID), m.sentFeedbackLocked(room, streamID)
+	asked, br := room.keyframesAsked[streamID], room.Bridge
+	m.mu.Unlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
 		VideoSent: st.Outbox.Sent[media.ClassVideo], VideoDropped: st.Outbox.Dropped[media.ClassVideo],
 		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load()}
 	if own {
-		out.SendKbps = kbps
+		out.SendKbps, out.Regulator = kbps, reg
 	}
+	out.Link, out.SentFeedback = link, sent
+	if !own {
+		rx := d.StreamRx(streamID)
+		out.Rx = &rx
+	}
+	out.KeyframesAsked = asked
+	out.AudioSent, out.AudioDropped = st.Outbox.Sent[media.ClassAudio], st.Outbox.Dropped[media.ClassAudio]
+	out.AudioDelivered, out.Incomplete = st.AudioDelivered, st.IncompleteUnits
+	if br != nil {
+		c := br.Counters()
+		out.Bridge = &c
+	}
+	out.Usage = m.usage.sample(time.Now())
 	return out, true
 }
 

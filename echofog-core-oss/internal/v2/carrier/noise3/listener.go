@@ -1151,3 +1151,11 @@ func (f *flow) maySendLocked(size int) bool {
 func (c *acceptedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
 
 func (c *acceptedCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }
+
+// CarrierName forwards the wrapped carrier's name (mux.CarrierNamer).
+func (c *acceptedCarrier) CarrierName() string { return mux.CarrierNameOf(c.Carrier) }
+
+// CarrierStats forwards what the wrapped carrier knows (mux.CarrierStatser).
+func (c *acceptedCarrier) CarrierStats() (mux.CarrierStats, bool) {
+	return mux.CarrierStatsOf(c.Carrier)
+}

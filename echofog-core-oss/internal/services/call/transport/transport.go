@@ -6,6 +6,8 @@
 package transport
 
 import (
+	"time"
+
 	"errors"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -56,6 +58,62 @@ type RelayAware interface {
 // peer, so the call layer does not ask for a connection it has.
 type DirectLink interface {
 	DirectLink(peer types.PeerID) bool
+}
+
+// LinkDrops counts the call datagrams this node lost on its own side of its links since it started.
+type LinkDrops struct {
+	Port    uint64 // the node's port for call media was full
+	Session uint64 // a session's receive queue was full
+	Carrier uint64 // lost inside the sessions' carriers, the queues of a relay circuit among them
+	Rate    uint64 // over the rate admitted from one device
+}
+
+// DropCounter is implemented by a transport that counts what it lost.
+type DropCounter interface {
+	LinkDrops() LinkDrops
+}
+
+// PathInfo is what is known of the path a peer's media takes, for a stream's statistics.
+type PathInfo struct {
+	ID   uint64
+	Kind string // direct or relay
+	// RTT is the last measured round trip to the peer, MinRTT the lowest measured on the path.
+	RTT, MinRTT time.Duration
+	// The QUIC connection the path travels in (to the relay, on a relayed path), when HasCarrier.
+	HasCarrier                         bool
+	CwndBytes, InflightBytes, QuicLost uint64
+	CarrierRTT                         time.Duration
+	// Queue and QueuePeak are the path's datagram send queue, now and the most since the last read;
+	// DropFull and DropAged what it dropped for lack of room and for waiting too long.
+	Queue, QueuePeak   int
+	DropFull, DropAged uint64
+	DropRecv           uint64 // datagrams the path's own receive queue had no room for
+	Carrier            string // noise3, reality2-quic, reality2-tcp or ws2; "": not known
+}
+
+// PathTeller is implemented by a transport that knows its paths.
+type PathTeller interface {
+	PathInfo(peer types.PeerID) (PathInfo, bool)
+	// ActivePath is which path it is, without taking the queue's peak.
+	ActivePath(peer types.PeerID) (id uint64, kind string, ok bool)
+}
+
+// PortGauge is implemented by a transport that knows the queue the node's call media waits in
+// before it reaches the call: how many wait now, and the most since the last call.
+type PortGauge interface {
+	PortQueue() (now, peak int)
+}
+
+// ClockCorrector is implemented by a transport whose times are corrected: by how much the clock
+// it stamps with is ahead of the local one. Two logs of one call are laid over each other with it.
+type ClockCorrector interface {
+	ClockCorrection() time.Duration
+}
+
+// BurstMeter is implemented by a transport that measures how bursty the media it sends is: the
+// most datagrams within 10 ms since the last call.
+type BurstMeter interface {
+	TakeBurstPeak() int
 }
 
 // DatagramFloor is implemented by a transport whose datagrams carry fewer bytes than the call

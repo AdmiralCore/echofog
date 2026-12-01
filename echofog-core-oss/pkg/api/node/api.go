@@ -511,6 +511,8 @@ type StreamStatsDTO struct {
 	KeyframesServed uint64 `json:"keyframesServed"` // keyframe requests served as a broadcaster
 	NetDroppedOut   uint64 `json:"netDroppedOut"`   // media the transport could not send (full queue)
 	NetDroppedIn    uint64 `json:"netDroppedIn"`    // media the transport received but had no room for
+
+	StreamMetrics
 }
 
 // CallStreamStats returns the counters of one stream of the active call.
