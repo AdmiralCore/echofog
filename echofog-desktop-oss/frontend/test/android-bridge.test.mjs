@@ -205,3 +205,32 @@ test('a core that did not start is reported, with its reason', async () => {
   const shell = (await import('../src/lib/i18n/ns/shell.js')).default;
   for (const l of ['en', 'ru']) assert.match(shell[l]['shell.androidCoreDown'] || '', /\{error\}/);
 });
+
+test('the settings can ask the Android host about staying connected, and nothing else gets it', async () => {
+  const asked = [];
+  const b = { ...fakeBridge(async () => 'null'), host: async (name) => { asked.push(name); return name === 'connection.off' ? 'false' : 'true'; } };
+  const win = { __efbridge: b };
+  installShim(win, opts);
+  assert.equal(await win.__efandroid.connection(), true);
+  assert.equal(await win.__efandroid.setConnection(true), true);
+  assert.equal(await win.__efandroid.setConnection(false), false);
+  // switching on only asks: the host's own dialog gives the consent
+  assert.deepEqual(asked, ['connection', 'connection.ask', 'connection.off']);
+  const desktop = { go: { main: { App: {} } }, __efbridge: b };
+  installShim(desktop, opts);
+  assert.equal(desktop.__efandroid, undefined);
+});
+
+test('a host request goes over the port with its own first line', async () => {
+  const win = fakeWindow();
+  const bridge = createPortBridge(win);
+  const port = { sent: [], postMessage(m) { this.sent.push(m); }, onmessage: null };
+  win.post({ data: PORT_MESSAGE, ports: [port], source: null });
+  const call = bridge.call('A', '[]');
+  const ask = bridge.host('connection');
+  assert.deepEqual(port.sent, ['1\nA\n[]', 'host\n2\nconnection']);
+  port.onmessage({ data: 'ok\n2\ntrue' });
+  port.onmessage({ data: 'ok\n1\nnull' });
+  assert.equal(await ask, 'true');
+  assert.equal(await call, 'null');
+});
