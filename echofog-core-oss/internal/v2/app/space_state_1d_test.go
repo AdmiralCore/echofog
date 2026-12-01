@@ -49,7 +49,7 @@ func TestRetryAfterTheTermSendsTheRequestWhileTheLinkHolds(t *testing.T) {
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
 	g, _ := alice.app.CreateGroup(ctx, "Закрытая", "", app.GroupPrivate)
-	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 30 * 24 * time.Hour})
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 30 * 24 * time.Hour, Approval: true}) // a request waits for a decision
 	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
 		t.Fatal(err)
 	}

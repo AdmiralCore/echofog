@@ -1384,7 +1384,30 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	if l.st.Exists(metaKey(bc)) {
-		return l.st.Delete(metaKey(bc))
+		// our own counter goes on: a join after a forget numbers its events after the ones we wrote before,
+		// so no (author, number) is used twice; the others keep the numbers they know
+		var keep uint64
+		if raw, err := l.st.Get(metaKey(bc)); err == nil {
+			var m Meta
+			if json.Unmarshal(raw, &m) == nil {
+				m.init()
+				keep = m.Max[peerHex(l.self)]
+			}
+		}
+		if err := l.st.Delete(metaKey(bc)); err != nil {
+			return err
+		}
+		if keep > 0 {
+			nm := newMeta(c)
+			nm.init()
+			nm.Max[peerHex(l.self)] = keep
+			raw, err := json.Marshal(nm)
+			if err != nil {
+				return err
+			}
+			return l.st.Set(metaKey(bc), raw)
+		}
+		return nil
 	}
 	return nil
 }
