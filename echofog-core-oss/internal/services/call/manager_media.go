@@ -153,8 +153,12 @@ func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
 		br, streamID = room.Bridge, room.localByRole[role]
 	}
 	m.mu.RUnlock()
-	if br != nil && streamID != "" && m.preview.allow(packet, m.now()) {
-		_ = br.PushLocalPreview(streamID, packet) // the bridge logs failures, rate limited
+	if br == nil || streamID == "" {
+		return
+	}
+	// the preview's own copy, renumbered in a row (FREEZE-3c G1): the viewers got the original above
+	if out, ok := m.preview.forward(packet, m.now()); ok {
+		_ = br.PushLocalPreview(streamID, out) // the bridge logs failures, rate limited
 	}
 }
 

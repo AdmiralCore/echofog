@@ -83,10 +83,10 @@ func TestPreviewRateWithoutLayers(t *testing.T) {
 			took++
 		}
 	}
-	if took == 0 || took > 30 {
-		t.Fatalf("unmarked stream: preview took %d of 120, want 1..30", took)
+	// FREEZE-3c G1: an unmarked stream is not thinned (thinning would break its frames' references)
+	if took != 120 {
+		t.Fatalf("unmarked stream: preview took %d of 120, want all", took)
 	}
-	_ = binary.BigEndian
 }
 
 // FREEZE-3c G1: what the preview gets is a sequence with no holes, so a decoder never waits for a keyframe

@@ -21,30 +21,47 @@ type previewGate struct {
 	seen    bool      // a decision has been made
 	allowed bool      // that frame went to the preview
 	last    time.Time // when the last frame went to the preview
+	next    uint16    // the sequence number the preview's next packet carries (renumbered in a row)
 }
 
 // previewMinGap is the least time between two frames the preview takes.
 const previewMinGap = time.Second / PreviewMaxFPS
 
-// allow reports whether the RTP packet (plain) goes to the preview at now. All packets of a frame get
-// the same answer, so the preview never shows a frame with holes.
+// forward decides whether the RTP packet (plain) goes to the preview at now, and returns the copy the
+// preview gets: its sequence number renumbered in a row, so the decoder sees no hole (FREEZE-3c G1). The
+// viewers keep the original packet. A stream that marks no layers is not thinned at all.
+func (g *previewGate) forward(plain []byte, now time.Time) ([]byte, bool) {
+	if !g.decide(plain, now) {
+		return nil, false
+	}
+	out := append([]byte(nil), plain...)
+	binary.BigEndian.PutUint16(out[2:4], g.next)
+	g.next++
+	return out, true
+}
+
+// allow reports whether the packet goes to the preview (the decision of forward, without the copy).
 func (g *previewGate) allow(plain []byte, now time.Time) bool {
+	return g.decide(plain, now)
+}
+
+// decide is the frame decision: all packets of a frame get the same answer, so the preview never shows a
+// frame with holes; a stream without layers is never held back.
+func (g *previewGate) decide(plain []byte, now time.Time) bool {
 	if len(plain) < 12 {
 		return false
 	}
-	seq := uint32(binary.BigEndian.Uint16(plain[2:4]))
 	m, _, marked := videolayer.Find(plain)
-	var key uint32
-	if marked {
-		key = seq - uint32(m.Index) // the frame's first packet's sequence number
-	} else {
-		key = binary.BigEndian.Uint32(plain[4:8]) // the RTP timestamp names the frame
+	if !marked {
+		return true
 	}
+	// the frame's first packet's sequence number, in 16 bits so that a frame across the wrap keeps its name
+	key := uint32(binary.BigEndian.Uint16(plain[2:4]) - m.Index)
 	if g.seen && key == g.frame {
 		return g.allowed
 	}
 	ok := true
-	if marked && m.Class() != 0 {
+	if m.Class() != 0 {
 		ok = false // a layer above the base
 	}
 	if ok && !g.last.IsZero() && now.Sub(g.last) < previewMinGap {
