@@ -89,7 +89,7 @@ type Pair struct {
 //     and doubles, capped at BackoffMax. Inside the window no new carrier is opened to the pair
 //     and the uTLS profile is unchanged (the profile is not chosen here at all).
 //
-// A successful carrier resets the failure count.
+// A successful carrier resets the failure count, and Forgive, on a change of the network, all of them.
 type PathPolicy struct {
 	max      int
 	base     time.Duration
@@ -98,6 +98,7 @@ type PathPolicy struct {
 
 	mu    sync.Mutex
 	pairs map[Pair]*pairState
+	epoch uint64 // the network the pauses were earned on; Forgive begins the next one
 }
 
 type pairState struct {
@@ -197,6 +198,10 @@ func (p *PathPolicy) Release(pair Pair) {
 func (p *PathPolicy) Penalize(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.penalizeLocked(pair)
+}
+
+func (p *PathPolicy) penalizeLocked(pair Pair) {
 	st := p.state(pair)
 	if st.open > 0 {
 		st.open--
@@ -214,6 +219,40 @@ func (p *PathPolicy) Penalize(pair Pair) {
 		d = p.maxDelay
 	}
 	st.until = p.clock.Now().Add(d)
+}
+
+// Epoch names the network a dial that begins now goes out on, for PenalizeSince.
+func (p *PathPolicy) Epoch() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.epoch
+}
+
+// PenalizeSince is Penalize for a dial or a path of the network epoch names: when the network has
+// changed since, its failure says nothing about the pair here and the slot is only returned.
+func (p *PathPolicy) PenalizeSince(pair Pair, epoch uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if epoch != p.epoch {
+		if st := p.state(pair); st.open > 0 {
+			st.open--
+		}
+		return
+	}
+	p.penalizeLocked(pair)
+}
+
+// Forgive ends every pause and forgets the failures: the platform reported another network, or
+// the same one back, and what the pairs earned was earned on the one that was left. The carriers
+// that are open stay counted.
+func (p *PathPolicy) Forgive() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.epoch++
+	for _, st := range p.pairs {
+		st.failures = 0
+		st.until = time.Time{}
+	}
 }
 
 // Succeeded clears the failure count after a carrier to the pair worked.

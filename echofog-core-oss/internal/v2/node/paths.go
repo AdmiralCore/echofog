@@ -47,7 +47,8 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 func (r *Runtime) pathFailed(f mux.PathFailure) {
 	key := pathKey{sid: f.SID, id: f.PathID}
 	r.pathsMu.Lock()
-	pair, ok := r.pathPairs[key]
+	bound, ok := r.pathPairs[key]
+	pair := bound.pair
 	delete(r.pathPairs, key)
 	r.deadPaths[key] = struct{}{}
 	r.pathsMu.Unlock()
@@ -63,9 +64,16 @@ func (r *Runtime) pathFailed(f mux.PathFailure) {
 		// not close the pair for two minutes and double that for every failure inside it (T3.13).
 		r.policy.Release(pair)
 	default:
-		// A reset or a handshake timeout is the penalty signal of H15.
-		r.policy.Penalize(pair)
+		// A reset or a handshake timeout is the penalty signal of H15, of the network the path
+		// was opened on.
+		r.policy.PenalizeSince(pair, bound.epoch)
 	}
+}
+
+// boundPair is the carrier pair of a bound path and the network it was opened on.
+type boundPair struct {
+	pair  session.Pair
+	epoch uint64
 }
 
 // recordPair stores the carrier pair of a newly bound path. It refuses when the path or the
@@ -83,7 +91,7 @@ func (r *Runtime) recordPair(sid [16]byte, id uint64, pair session.Pair, done <-
 		return false
 	default:
 	}
-	r.pathPairs[key] = pair
+	r.pathPairs[key] = boundPair{pair: pair, epoch: r.policy.Epoch()}
 	return true
 }
 
@@ -91,10 +99,10 @@ func (r *Runtime) releaseSessionPathPairs(sid [16]byte) {
 	r.forgetCard(sid)
 	r.pathsMu.Lock()
 	var pairs []session.Pair
-	for k, pair := range r.pathPairs {
+	for k, bound := range r.pathPairs {
 		if k.sid == sid {
 			delete(r.pathPairs, k)
-			pairs = append(pairs, pair)
+			pairs = append(pairs, bound.pair)
 		}
 	}
 	for k := range r.deadPaths {
@@ -111,9 +119,9 @@ func (r *Runtime) releaseSessionPathPairs(sid [16]byte) {
 func (r *Runtime) sessionHosts(sid [16]byte) map[string]bool {
 	hosts := map[string]bool{}
 	r.pathsMu.Lock()
-	for k, pair := range r.pathPairs {
-		if k.sid == sid && pair.Host != "" {
-			hosts[pair.Host] = true
+	for k, bound := range r.pathPairs {
+		if k.sid == sid && bound.pair.Host != "" {
+			hosts[bound.pair.Host] = true
 		}
 	}
 	r.pathsMu.Unlock()
@@ -155,6 +163,10 @@ func (r *Runtime) AddPath(ctx context.Context, peer DeviceID, opt DialOpt) (uint
 // opt supplies the new carriers when the caller has them (tests, a platform callback that
 // rebuilds the sockets); with an empty opt the carrier plan is dialed again over the new
 // routing. An injected single Carrier serves one session only.
+//
+// The platform also reports the same network back after a while without one. What was earned
+// while it was away goes with the event: the pauses of the carrier pairs, the sessions that have
+// no path and got none here, the pauses of what waits to be sent (netreturn.go).
 func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if !r.running() {
 		return ErrClosed
@@ -162,6 +174,8 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	r.policy.Forgive()
+	defer r.afterNetworkChange()
 	// What peers saw before says nothing about the new uplink: the public IP and the NAT class
 	// are decided again from new reports.
 	r.observer.Reset()
@@ -192,9 +206,12 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	}
 	var errs []error
 	moved := 0
+	// a path that cannot be opened right at the change is not the penalty signal of H15 (T3.13)
+	migrate := opt
+	migrate.repair = true
 	for _, est := range eligible {
 		old, _, _ := est.Paths()
-		id, err := r.addPathTo(ctx, est, opt, true)
+		id, err := r.addPathTo(ctx, est, migrate, true)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("node: path for %x: %w", est.Peer.DeviceID, err))
 			continue
@@ -302,6 +319,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 	}
 
 	kind := opt.PathKind
+	epoch := r.policy.Epoch()
 	var c mux.Carrier
 	var pair session.Pair
 	counted := false
@@ -355,7 +373,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 				if opt.repair {
 					r.policy.Release(p)
 				} else {
-					r.policy.Penalize(p)
+					r.policy.PenalizeSince(p, epoch)
 				}
 				last = err
 				continue
@@ -385,7 +403,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			if opt.repair || errors.Is(err, mux.ErrSessionClosed) || errors.Is(err, mux.ErrFeatureNotSelected) {
 				r.policy.Release(pair)
 			} else {
-				r.policy.Penalize(pair)
+				r.policy.PenalizeSince(pair, epoch)
 			}
 		}
 		return 0, err
@@ -457,11 +475,11 @@ func (r *Runtime) settleReservations(reserved []session.Pair, chosen session.Pai
 
 // failReservations penalties the first attempt's pair and releases the rest. A carrier.Dial
 // failure is a reset/timeout (H15); the first attempt is the one the plan preferred.
-func (r *Runtime) failReservations(reserved []session.Pair) {
+func (r *Runtime) failReservations(reserved []session.Pair, epoch uint64) {
 	if len(reserved) == 0 {
 		return
 	}
-	r.policy.Penalize(reserved[0])
+	r.policy.PenalizeSince(reserved[0], epoch)
 	for _, p := range reserved[1:] {
 		r.policy.Release(p)
 	}

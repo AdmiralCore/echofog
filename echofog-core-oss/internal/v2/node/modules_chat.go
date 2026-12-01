@@ -259,6 +259,8 @@ func (r *Runtime) registerChat() {
 				case <-r.ctx.Done():
 					return
 				case <-time.After(pause):
+				case <-r.fetchWake:
+					pause = 0 // what the failures earned was earned on the network that was left
 				}
 			}
 		}()

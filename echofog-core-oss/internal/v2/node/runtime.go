@@ -311,7 +311,7 @@ type Runtime struct {
 	// live holds the established sessions until they end: Stop closes what a GOAWAY did not end.
 	liveMu    sync.Mutex
 	live      map[*mux.Session]struct{}
-	pathPairs map[pathKey]session.Pair
+	pathPairs map[pathKey]boundPair
 	deadPaths map[pathKey]struct{}
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
 	repairing    map[[16]byte]bool
@@ -359,6 +359,7 @@ type Runtime struct {
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
+	fetchWake         chan struct{} // the network changed: the mailbox fetch loop goes now (netreturn.go)
 	mailboxClientOpts func([32]byte) DialOpt
 	mailSrv           *mailbox.Server
 	// dhtDialHook lets a test choose the dial options of a DHT query (in-memory carriers).
@@ -471,7 +472,8 @@ func New(cfg Config) (*Runtime, error) {
 		handlers:     map[[2]uint64]Handler{},
 		binder:       mux.NewBinder(),
 		policy:       session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock}),
-		pathPairs:    map[pathKey]session.Pair{},
+		pathPairs:    map[pathKey]boundPair{},
+		fetchWake:    make(chan struct{}, 1),
 		deadPaths:    map[pathKey]struct{}{},
 		live:         map[*mux.Session]struct{}{},
 		repairing:    map[[16]byte]bool{},
