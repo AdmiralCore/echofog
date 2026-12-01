@@ -50,8 +50,8 @@ func TestPreviewLimitsOnlyTheUpperLayers(t *testing.T) {
 	if base != 60 { // half of the frames are base (layer index 0 for i%4 in {0,3})
 		t.Fatalf("base frames kept: %d of 60, want all", base)
 	}
-	if upper != 0 { // FREEZE-1d item 2: no upper layer reaches the preview
-		t.Fatalf("upper frames kept: %d, want none", upper)
+	if upper > 30 { // CAPTURE-FIX-1: upper frames are held to the gap (at most 30 a second)
+		t.Fatalf("upper frames kept: %d, want at most 30", upper)
 	}
 }
 
