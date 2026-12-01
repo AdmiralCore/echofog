@@ -18,7 +18,7 @@ type fakeProbe struct {
 	cpuOK, udp bool
 }
 
-func (p *fakeProbe) CPU() (time.Duration, bool)          { return p.cpu, p.cpuOK }
+func (p *fakeProbe) CPU() (time.Duration, bool)           { return p.cpu, p.cpuOK }
 func (p *fakeProbe) UDPBufErrors() (uint64, uint64, bool) { return p.rcv, p.snd, p.udp }
 
 func rowsOf(t *testing.T, w *world, clk *fakeClock) []CircuitRate {

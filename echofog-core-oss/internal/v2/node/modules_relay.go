@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -61,6 +62,32 @@ func (r *Runtime) registerRelay() {
 				return
 			}
 			srv.HandleDatagram(r.relayPeer(d.Peer, r.sendDatagramTo(d.Peer.SID)), d.Payload)
+		}
+	}()
+	r.logRelayMetrics(srv)
+}
+
+// relayMetricsEvery is how often a node that serves relays writes what its circuits carry.
+const relayMetricsEvery = 5 * time.Second
+
+// logRelayMetrics writes a line a circuit that carries enough, and one for the node, every
+// relayMetricsEvery (STREAM-METRICS-1c). A node with no log writes nothing.
+func (r *Runtime) logRelayMetrics(srv *relay.Server) {
+	if r.log == nil {
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		tick := time.NewTicker(relayMetricsEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case now := <-tick.C:
+				srv.LogMetrics(r.log, now)
+			}
 		}
 	}()
 }

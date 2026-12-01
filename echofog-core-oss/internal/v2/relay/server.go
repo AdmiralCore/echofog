@@ -145,6 +145,12 @@ type circuit struct {
 	last    atomic.Int64
 	done    chan struct{}
 	once    sync.Once
+
+	ab, ba dirMeter     // what the copying of each direction did (metrics.go)
+	hit    atomic.Int32 // the limit that was hit last (hitCircuit, hitDay)
+	// what the last metrics tick saw, under Server.mu
+	seen   [2]dirSeen
+	seenAt time.Time
 }
 
 func (c *circuit) other(sid [16]byte) (end, bool) {
@@ -161,6 +167,8 @@ func (c *circuit) other(sid [16]byte) (end, bool) {
 type Server struct {
 	cfg ServerConfig
 	clk carrier.Clock
+
+	metrics metricsState // MetricsTick
 
 	mu       sync.Mutex
 	circuits map[uint64]*circuit
@@ -896,8 +904,8 @@ func (s *Server) run(ctx context.Context, c *circuit) {
 	da, db := c.a.stream.Detach(), c.b.stream.Detach()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); s.splice(c, c.a.peer.Node, da, db) }()
-	go func() { defer wg.Done(); s.splice(c, c.b.peer.Node, db, da) }()
+	go func() { defer wg.Done(); s.splice(c, c.a.peer.Node, da, db, &c.ab) }()
+	go func() { defer wg.Done(); s.splice(c, c.b.peer.Node, db, da, &c.ba) }()
 	wg.Wait()
 	_ = da.Close()
 	_ = db.Close()
@@ -948,11 +956,12 @@ func (s *Server) kill(c *circuit) {
 
 // splice copies bytes from src to dst and nothing else, counting them against the circuit, the
 // sender's day and rate.
-func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
+func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached, m *dirMeter) {
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			m.in.Add(uint64(n))
 			c.last.Store(s.clk.Now().UnixNano())
 			if s.tap != nil {
 				s.tap(c.cid, sender, buf[:n])
@@ -960,12 +969,24 @@ func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
 			v, wait := s.account(c, sender, uint64(n), false)
 			if v == verdictKill {
 				s.stats.LimitKills.Add(1)
+				if c.hit.Load() == hitDay {
+					s.stats.KillsDay.Add(1)
+				} else {
+					s.stats.KillsCircuit.Add(1)
+				}
 			}
+			paceStart := s.clk.Now()
 			if v == verdictKill || (wait > 0 && !s.sleep(c, wait)) {
 				s.kill(c)
 				return
 			}
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+			if wait > 0 { // the time the pause took on the server's clock, not what was asked for
+				m.pacedNs.Add(int64(s.clk.Now().Sub(paceStart)))
+			}
+			started := m.writing(n)
+			_, werr := dst.Write(buf[:n])
+			m.written(started, n)
+			if werr != nil {
 				s.kill(c)
 				return
 			}
@@ -1005,6 +1026,7 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 		if datagram {
 			c.bytes.Add(^(n - 1))
 		}
+		c.hit.Store(hitCircuit)
 		return over()
 	}
 	now := s.clk.Now()
@@ -1017,6 +1039,7 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 		if datagram {
 			c.bytes.Add(^(n - 1))
 		}
+		c.hit.Store(hitDay)
 		return over()
 	}
 	if now.Sub(s.pruned) >= time.Second {
@@ -1090,6 +1113,7 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 	cid, n, err := frame.ParseVarint(payload)
 	if err != nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramBadFrame.Add(1)
 		return
 	}
 	s.mu.Lock()
@@ -1097,20 +1121,24 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 	s.mu.Unlock()
 	if c == nil || c.mode != ModeDatagram {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramNoCircuit.Add(1)
 		return
 	}
 	to, ok := c.other(from.SID)
 	if !ok || to.peer.SendDatagram == nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramNotEnd.Add(1)
 		return
 	}
 	if v, _ := s.account(c, from.Node, uint64(len(payload)-n), true); v != verdictOK {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramOverLimit.Add(1)
 		return
 	}
 	c.last.Store(s.clk.Now().UnixNano())
 	if err := to.peer.SendDatagram(frame.DgramRelay, payload); err != nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramSendFailed.Add(1)
 		return
 	}
 	s.stats.Forwarded.Add(1)
