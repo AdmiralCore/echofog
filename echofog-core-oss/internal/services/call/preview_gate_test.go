@@ -88,3 +88,67 @@ func TestPreviewRateWithoutLayers(t *testing.T) {
 	}
 	_ = binary.BigEndian
 }
+
+// FREEZE-3c G1: what the preview gets is a sequence with no holes, so a decoder never waits for a keyframe
+// because of the frames the gate kept out. Packets of a kept frame are renumbered in a row, across the wrap.
+func TestPreviewSequenceHasNoHoles(t *testing.T) {
+	var g previewGate
+	start := time.Unix(100, 0)
+	var last uint16
+	first := true
+	kept := 0
+	seq := uint16(65500) // near the wrap of the 16-bit sequence
+	for i := 0; i < 120; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 120)
+		tid := uint8(1)
+		if i%4 == 3 {
+			tid = 0
+		}
+		m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
+		out, ok := g.forward(packet(t, seq, uint32(i*750), &m), now)
+		seq++
+		if !ok {
+			continue
+		}
+		kept++
+		got := binary.BigEndian.Uint16(out[2:4])
+		if !first && got != last+1 {
+			t.Fatalf("hole in the preview sequence: %d after %d", got, last)
+		}
+		first, last = false, got
+	}
+	if kept == 0 {
+		t.Fatal("the preview kept no frame")
+	}
+}
+
+// FREEZE-3c G1: a stream that marks no layers is not thinned: each frame's packets all go, and in a row.
+func TestPreviewDoesNotThinUnmarkedStream(t *testing.T) {
+	var g previewGate
+	start := time.Unix(100, 0)
+	for i := 0; i < 120; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 120)
+		if _, ok := g.forward(packet(t, uint16(i), uint32(i*750), nil), now); !ok {
+			t.Fatalf("unmarked packet %d was held back", i)
+		}
+	}
+}
+
+// FREEZE-3c G2: the rate limit must not pick the base layer by accident. Here the frames the limit would
+// take first are upper-layer frames; a gate that forgets the layer rule lets one of them through.
+func TestPreviewTakesOnlyBaseWhenTheLimitWouldPickUpper(t *testing.T) {
+	var g previewGate
+	start := time.Unix(100, 0)
+	pattern := []uint8{1, 2, 1, 0} // the base frame comes every fourth frame
+	seq := uint16(0)
+	for i := 0; i < 120; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 120)
+		tid := pattern[i%4]
+		m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
+		p := packet(t, seq, uint32(i*750), &m)
+		seq++
+		if _, ok := g.forward(p, now); ok && tid != 0 {
+			t.Fatalf("frame %d (layer %d) went to the preview", i, tid)
+		}
+	}
+}
