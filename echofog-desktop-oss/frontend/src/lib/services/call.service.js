@@ -1324,7 +1324,7 @@ class CallService {
         // the app's own capture: its totals in the shape of the browser's
         const n = await app().NativeScreenStats?.();
         if (n?.active) {
-          out.browser = { captured: n.captured, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
+          out.browser = { captured: n.captured, repeats: n.repeats, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
             width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
         }
       } else if (own) {

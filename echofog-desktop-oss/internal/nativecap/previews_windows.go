@@ -216,7 +216,8 @@ func (s *previewSource) remake(d *device) error {
 // frame for the next beat. It returns a JPEG data URL when it read one.
 func (s *previewSource) grab(d *device) (string, bool) {
 	img := s.read(d)
-	got, resized, err := s.cap.next()
+	n, resized, err := s.cap.next()
+	got := n > 0
 	switch {
 	case err != nil:
 	case resized:

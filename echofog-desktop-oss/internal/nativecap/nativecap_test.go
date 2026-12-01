@@ -81,3 +81,27 @@ func TestStatsAfterKeepsTotalsGrowing(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// CAPTURE-FIX-2 (P2): a frame sent only because the picture stood still for minFrameGap is a
+// repeat; one sent for a new picture is not.
+func TestFrameClockMarksRepeatsOfAStillPicture(t *testing.T) {
+	t0 := time.Unix(0, 0)
+	c := newFrameClock(30, t0)
+	now := t0.Add(minFrameGap + time.Millisecond)
+	if !c.beat(now) || !c.repeat {
+		t.Fatalf("a beat after minFrameGap with nothing new: sent %v, repeat %v, want both", true, c.repeat)
+	}
+	c.sent(now)
+	c.captured()
+	now = now.Add(c.interval)
+	if !c.beat(now) || c.repeat {
+		t.Fatalf("a beat with a new picture is a repeat: %v", c.repeat)
+	}
+}
+
+func TestStatsAfterAddsRepeats(t *testing.T) {
+	got := Stats{Repeats: 4}.After(Stats{Repeats: 6})
+	if got.Repeats != 10 {
+		t.Fatalf("repeats %d, want 10", got.Repeats)
+	}
+}

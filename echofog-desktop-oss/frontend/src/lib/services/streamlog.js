@@ -17,7 +17,7 @@ const MAX_LOG_LINES = 4000;
 
 /** What each recorded second holds, in this order. */
 export const COLUMNS = [
-    't', 'fps', 'captureFps', 'encodedFps', 'receivedFps', 'droppedFps', 'width', 'height', 'mbps', 'codecMs', 'bufferMs',
+    't', 'fps', 'captureFps', 'repeatFps', 'encodedFps', 'receivedFps', 'droppedFps', 'width', 'height', 'mbps', 'codecMs', 'bufferMs',
     'packets', 'lostPkts', 'gaps', 'nacked', 'fec', 'retransmitted', 'netIn', 'netOut', 'qDropped', 'qFailed',
     'sendKbps', 'freezes', 'freezeSec', 'pli', 'nack', 'keyframes', 'limit',
 ];
