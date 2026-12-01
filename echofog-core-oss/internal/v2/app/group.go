@@ -294,6 +294,10 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Owner = m.Role.Rank >= 100
 		}
 	}
+	if out.Pending && r.Ended != "" {
+		// we were removed from it or banned: that is not a request waiting to be let in
+		out.Pending, out.Ended = false, r.Ended
+	}
 	if !out.Pending {
 		out.Members = len(members)
 		if meta, ok := cv.Log().Meta(c); ok {
@@ -1253,6 +1257,10 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	}
 	id := p.Genesis.GroupID
 	c := convlog.Group(id)
+	if old, ok := b.rec(id); ok && old.Ended == "banned" {
+		// banned from it: a link does not bring the banned one in again, and says so (we heard of the ban)
+		return GroupInfo{}, ErrBanned
+	}
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
@@ -1645,8 +1653,10 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		if len(m.Member) == 32 && types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) == l.Self() && m.Author != l.Self() {
 			switch m.Action {
 			case convlog.MemberRemove:
+				b.markEnded(ch.Conv.Group, "removed")
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
 			case convlog.MemberBan:
+				b.markEnded(ch.Conv.Group, "banned")
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}
