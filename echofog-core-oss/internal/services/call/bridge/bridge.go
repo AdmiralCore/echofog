@@ -746,6 +746,7 @@ func (b *LocalMediaBridge) CreateOffer() (string, error) {
 func (b *LocalMediaBridge) RestartOffer() (string, error) {
 	b.restart.Lock()
 	defer b.restart.Unlock()
+	b.log.Info("Stream event", "event", "bridge-restart")
 	// The page does not take our one-channel whisper form as it is: Chromium rejects the line,
 	// Pion's own peer answers it with two-channel Opus. With the line limited to that form Pion then
 	// leaves it out of every later offer and gives up ("excessive retries"). So Pion writes the

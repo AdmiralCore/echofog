@@ -170,6 +170,12 @@ func (m *CallManager) linkDiagLocked(room *ActiveRoomState, streamID string) *Li
 	if g, ok := m.sender.(transport.PortGauge); ok {
 		l.PortQueue, l.PortQueueMax = g.PortQueue()
 	}
+	if c, ok := m.sender.(transport.DropCounter); ok {
+		l.Drops, l.HasDrops = c.LinkDrops(), true
+	}
+	if c, ok := m.sender.(transport.ClockCorrector); ok {
+		l.ClockCorrection = c.ClockCorrection()
+	}
 	return l
 }
 

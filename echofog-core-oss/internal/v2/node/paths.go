@@ -234,6 +234,9 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if r.log != nil {
+		r.log.Info("Stream event", "component", "call", "event", "network-changed")
+	}
 	// What peers saw before says nothing about the new uplink: the public IP and the NAT class
 	// are decided again from new reports.
 	r.observer.Reset()

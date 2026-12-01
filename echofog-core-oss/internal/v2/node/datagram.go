@@ -179,7 +179,10 @@ var callMediaTypes = []uint64{frame.DgramCallAudio, frame.DgramCallVideo, frame.
 const portQueue = 64
 
 // gauge is how many datagrams wait in the port now, and the most since it was last asked.
-func (p *datagramPort) gauge() (now, peak int) { return 0, 0 }
+func (p *datagramPort) gauge() (now, peak int) {
+	now = len(p.ch)
+	return now, max(now, int(p.peak.Swap(int64(now))))
+}
 
 // droppedCount is how many datagrams did not fit the port.
 func (p *datagramPort) droppedCount() uint64 { return p.dropped.Load() }
@@ -195,6 +198,12 @@ func (p *datagramPort) offer(msg Datagram) {
 	}
 	select {
 	case p.ch <- msg:
+		for depth := int64(len(p.ch)); ; {
+			was := p.peak.Load()
+			if depth <= was || p.peak.CompareAndSwap(was, depth) {
+				break
+			}
+		}
 	default:
 		if p.maxBytes > 0 {
 			p.bytes.Add(-n)
@@ -216,6 +225,7 @@ type datagramPort struct {
 	maxBytes int64
 	bytes    atomic.Int64
 	dropped  atomic.Uint64
+	peak     atomic.Int64 // the most queued since gauge was last asked
 }
 
 func (p *datagramPort) Send(ctx context.Context, peer DeviceID, typ uint64, payload []byte) error {

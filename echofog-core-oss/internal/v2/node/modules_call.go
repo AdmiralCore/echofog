@@ -198,7 +198,13 @@ func (r *Runtime) initCallTransport() {
 		Route:   r.CallRoute,
 		Admit:   r.admitCallMedia,
 		Drops:   r.callDrops,
-		Now:     r.clock.Now,
+		PortQueue: func() (int, int) {
+			if p := r.callMediaPort.Load(); p != nil {
+				return p.gauge()
+			}
+			return 0, 0
+		},
+		Now: r.clock.Now,
 	})
 }
 

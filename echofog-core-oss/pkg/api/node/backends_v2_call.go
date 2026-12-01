@@ -117,10 +117,8 @@ func (b *v2CallBackend) CallStreamStats(streamID string) (StreamStatsDTO, error)
 	if !ok {
 		return StreamStatsDTO{}, errV2NoCall
 	}
-	out, in := b.calls.NetDrops()
-	return StreamStatsDTO{Own: d.Own, UnitsSent: d.UnitsSent, Delivered: d.Delivered, Lost: d.Lost, Nacked: d.Nacked,
-		Retransmitted: d.Retransmitted, Recovered: d.Recovered, SendKbps: d.SendKbps, VideoSent: d.VideoSent, VideoDropped: d.VideoDropped,
-		VideoFailed: d.VideoFailed, KeyframesServed: d.KeyframesServed, NetDroppedOut: out, NetDroppedIn: in}, nil
+	noPath, _ := b.calls.NetDrops()
+	return streamStatsDTO(d, noPath), nil
 }
 
 func (b *v2CallBackend) SetupCallCallbacks(
