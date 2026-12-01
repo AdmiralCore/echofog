@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createShowWatch, shownFrames, createNoFrameEscalation } from '../src/lib/bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate } from '../src/lib/bridgewatch.js';
 
 // FREEZE-1b F1: the watch counts what the window SHOWS (frames of the videos, their playing time) and the
 // bridge's state, not the transport's bytes: a frozen picture over a moving transport is a dead bridge.
@@ -194,4 +194,64 @@ test('restarts that come up with no frame escalate after three stalls, once; a f
   assert.equal(esc, 1, 'three in a row escalate');
   e.stalled(); e.stalled(); e.stalled();
   assert.equal(esc, 2, 'and the count starts again');
+});
+
+// FREEZE-1d: a reset after a restart is not a frame: the next look with the same count is no progress
+test('a reset of the watch is not progress: the count stays the same, no frame was shown', async () => {
+  const c = clock();
+  let progress = 0;
+  const shown = 5;
+  const w = createShowWatch({
+    readShown: async () => shown,
+    readState: () => 'connected',
+    onProgress: () => progress++,
+    onStall: () => {},
+    now: c.now,
+    limitMs: 2000,
+  });
+  await w.tick();
+  const before = progress;
+  w.reset();
+  c.add(100);
+  await w.tick();
+  assert.equal(progress, before, 'the look after a reset counts no frame');
+});
+
+// FREEZE-1d item 1: the watch re-arms after a restart; with the link up and no frame for 10 s the chain is
+// restart, restart, then one rebuild, and the rebuild gate lets only one rebuild through within the gap
+test('link up and no frame for 10 s: two restarts, then exactly one rebuild', async () => {
+  const c = clock();
+  let restarts = 0;
+  let rebuilds = 0;
+  const gate = createRebuildGate({ minGapMs: 10000, now: c.now });
+  const esc = createNoFrameEscalation({
+    max: 3,
+    onEscalate: () => { if (gate.tryStart()) { rebuilds++; gate.done(); } },
+  });
+  const watch = createShowWatch({
+    readShown: async () => 7,
+    readState: () => 'connected',
+    onProgress: () => esc.progressed(),
+    onStall: () => {
+      if (!esc.stalled()) { restarts++; watch.reset(); } // a restart; the link comes up, the watch re-arms
+    },
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 10; i++) { c.add(1000); await watch.tick(); }
+  assert.equal(restarts, 2, 'two restarts first');
+  assert.equal(rebuilds, 1, 'then one rebuild');
+});
+
+// FREEZE-1d: a rebuild is never two at once, and not again within the gap
+test('the rebuild gate: one at a time, and a pause before the next', () => {
+  let t = 0;
+  const g = createRebuildGate({ minGapMs: 10000, now: () => t });
+  assert.equal(g.tryStart(), true);
+  assert.equal(g.tryStart(), false, 'one at a time');
+  g.done();
+  t = 5000;
+  assert.equal(g.tryStart(), false, 'within the gap');
+  t = 10000;
+  assert.equal(g.tryStart(), true, 'after the gap');
 });
