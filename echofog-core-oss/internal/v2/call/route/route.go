@@ -95,7 +95,7 @@ func Choose(r Route, kinds map[mux.PathKind]int) (mux.PathKind, error) {
 // with mux.ErrNoPathKind, and the datagram is lost (datagrams are best effort), never sent on
 // another kind.
 func Send(r Route, l Link, typ uint64, payload []byte) (mux.PathKind, error) {
-	k, err := Choose(r, l.PathKinds())
+	k, err := Choose(r, Kinds(l))
 	if err != nil {
 		return 0, err
 	}
@@ -118,7 +118,7 @@ func Room(r Route, l Link, typ uint64) (room int, ok bool) {
 	if !can {
 		return 0, false
 	}
-	k, err := Choose(r, l.PathKinds())
+	k, err := Choose(r, Kinds(l))
 	if err != nil {
 		return 0, false
 	}
@@ -129,4 +129,19 @@ func Room(r Route, l Link, typ uint64) (room int, ok bool) {
 // relay and not directly. A session with no live path is not "relayed".
 func OnlyRelayed(kinds map[mux.PathKind]int) bool {
 	return kinds[mux.PathRelay] > 0 && kinds[mux.PathDirect] == 0
+}
+
+// MediaLink is a Link whose live paths are not all fit for datagrams: a path of the local network
+// that has not proven itself, or a failing one beside a healthy one (wire.md §8.6). *mux.Session
+// satisfies it.
+type MediaLink interface {
+	MediaKinds() map[mux.PathKind]int
+}
+
+// Kinds returns the paths media may go on, per kind.
+func Kinds(l Link) map[mux.PathKind]int {
+	if m, ok := l.(MediaLink); ok {
+		return m.MediaKinds()
+	}
+	return l.PathKinds()
 }

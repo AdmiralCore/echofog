@@ -245,6 +245,11 @@ type Pending struct {
 // returned as Pending with ErrNewSession. Anything else, and any PATH_BIND that does not verify,
 // closes the carrier without a word (a hidden node reveals nothing, wire.md §8.2).
 func (b *Binder) Accept(ctx context.Context, g *Guard, kind PathKind) (*Session, *Pending, error) {
+	return b.accept(ctx, g, kind, nil)
+}
+
+// accept is Accept; with only set the carrier may do nothing but add a path (AcceptPath).
+func (b *Binder) accept(ctx context.Context, g *Guard, kind PathKind, only *BindOptions) (*Session, *Pending, error) {
 	timeout := b.Timeout
 	if timeout == 0 {
 		timeout = 5 * time.Second
@@ -265,6 +270,10 @@ func (b *Binder) Accept(ctx context.Context, g *Guard, kind PathKind) (*Session,
 	raw.SetReadDeadline(time.Time{})
 	switch f.Type {
 	case frame.TypeHsHello:
+		if only != nil {
+			g.c.Close()
+			return nil, nil, ErrBindRefused
+		}
 		return nil, &Pending{Guard: g, Stream: raw, First: f}, ErrNewSession
 	case frame.TypePathBind:
 	default:
@@ -279,6 +288,10 @@ func (b *Binder) Accept(ctx context.Context, g *Guard, kind PathKind) (*Session,
 	b.mu.Lock()
 	s := b.sessions[pb.SID]
 	b.mu.Unlock()
+	if only != nil && (only.Allow == nil || !only.Allow(pb.SID)) {
+		g.c.Close()
+		return nil, nil, ErrBindRefused
+	}
 	if s == nil || !s.acceptBind(pb, g.c.ChannelBinding()) {
 		g.c.Close()
 		return nil, nil, ErrBindRefused
@@ -286,8 +299,11 @@ func (b *Binder) Accept(ctx context.Context, g *Guard, kind PathKind) (*Session,
 	// PATH_BIND_OK is the last plaintext frame of the new stream 0; in sealed mode the control
 	// stream continues as records.
 	ok := frame.AppendFrame(nil, frame.Frame{Type: frame.TypePathBindOK, Payload: frame.AppendVarint(nil, pb.PathID)})
-	if _, err := s.attachPath(pb.PathID, kind, g, raw, ok, false); err != nil {
+	if _, err := s.attachPath(pb.PathID, kind, g, raw, ok, false, only != nil && only.Unproven); err != nil {
 		return nil, nil, err
+	}
+	if only != nil && only.Bound != nil {
+		only.Bound(pb.PathID)
 	}
 	return s, nil, nil
 }

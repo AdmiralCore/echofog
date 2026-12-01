@@ -52,6 +52,13 @@ type Timers struct {
 	BindTimeout time.Duration // 5 s: wait for PATH_BIND_OK (the handshake per-message wait)
 	NoPathGrace time.Duration // 60 s: a session without any path is closed after this
 	Tick        time.Duration // timer resolution, 500 ms (±20 % jitter, wire.md §7.1)
+	// An unproven path is taken as proven after provePongs PONGs spread over ProveSpan (1 s) and
+	// abandoned when that has not happened within ProveTimeout (10 s). LocalProbe is the silence
+	// after which a proven local-network path with a relay path beside it is probed (1.5 s,
+	// wire.md §8.6).
+	ProveSpan    time.Duration
+	ProveTimeout time.Duration
+	LocalProbe   time.Duration
 }
 
 // Idle-padding quiet windows (wire.md §6.4, §9). A padding train every half a second for hours is
@@ -85,6 +92,9 @@ func (t *Timers) fill() {
 	def(&t.BindTimeout, 5*time.Second)
 	def(&t.NoPathGrace, 60*time.Second)
 	def(&t.Tick, 500*time.Millisecond)
+	def(&t.ProveSpan, time.Second)
+	def(&t.ProveTimeout, 10*time.Second)
+	def(&t.LocalProbe, 1500*time.Millisecond)
 }
 
 // Config configures a session.
@@ -210,6 +220,15 @@ type path struct {
 	// outstanding; it stays a standby path until it recovers or dies (wire.md §8.3).
 	failing      bool
 	failingSince time.Time
+	// local: a path over the local network (wire.md §8.6). unproven: it carries PING and PONG only;
+	// proofSince is when it began to wait for its proof, proofs the PONGs in a row since proofFirst,
+	// proving a PING of the proof in flight.
+	local      bool
+	unproven   bool
+	proving    bool
+	proofs     int
+	proofFirst time.Time
+	proofSince time.Time
 }
 
 func (p *path) isDead() bool { return p.dead.Load() }
@@ -332,7 +351,7 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	} else {
 		s.nextPathID = 1
 	}
-	s.attachPath(0, kind, g, control, nil, false)
+	s.attachPath(0, kind, g, control, nil, false, false)
 	go s.tickLoop()
 	return s, nil
 }
@@ -423,10 +442,12 @@ func (s *Session) Paths() (ids []uint64, active uint64, ok bool) {
 // on stream 0 before anything else (PATH_BIND_OK), after the guard hands streams to the session.
 // forceActive makes the new path active before the standby trim: a network change must keep the
 // freshly bound path even on a platform with no standby slots (low_power).
-func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStream, pre []byte, forceActive bool) (*path, error) {
+// unproven marks a path of the local network that is used only after its proof (wire.md §8.6).
+func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStream, pre []byte, forceActive, unproven bool) (*path, error) {
 	p := &path{
 		id: id, kind: kind, carrier: g.c, guard: g, sealed: g.c.Sealed() || kind == PathRelay,
 		streams: map[*Stream]struct{}{}, pings: map[[8]byte]*pingWait{},
+		local: unproven, unproven: unproven, proofSince: time.Now(),
 	}
 	// Sealed mode: a byte-stream carrier seals the whole connection as one pipe; a carrier with
 	// native streams (QUIC) seals each stream as its own pipe (wire.md §8.5).
@@ -446,7 +467,9 @@ func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStre
 		// wins over a relay one; otherwise the newest path is the new carrier/network.
 		activate = kind != PathRelay || s.active.kind != PathDirect
 	}
-	if s.active == nil || activate || better(p, s.active) {
+	// An unproven path takes the session only when there is nothing else; any other path takes it
+	// from an unproven one.
+	if s.active == nil || (!p.unproven && (activate || s.active.unproven || better(p, s.active))) {
 		s.active = p
 	}
 	s.noPathSince = time.Time{}
@@ -476,17 +499,27 @@ func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStre
 	return p, nil
 }
 
-// trimStandby abandons the oldest standby paths beyond MaxStandby (wire.md §8.3).
+// trimStandby abandons the oldest standby paths beyond MaxStandby (wire.md §8.3). The only relay
+// path is not one of them where standby paths are kept: it is the way back from any direct path, and
+// a peer without a listener cannot be dialed again (§8.6).
 func (s *Session) trimStandby() {
 	for {
 		s.mu.Lock()
 		var oldest *path
-		n := 0
+		n, relays := 0, 0
+		for _, q := range s.paths {
+			if q.kind == PathRelay && !q.isDead() {
+				relays++
+			}
+		}
 		for _, q := range s.paths {
 			if q == s.active || q.isDead() {
 				continue
 			}
 			n++
+			if q.kind == PathRelay && relays == 1 && s.cfg.MaxStandby > 0 {
+				continue
+			}
 			if oldest == nil || q.seq < oldest.seq {
 				oldest = q
 			}
@@ -906,17 +939,17 @@ func (s *Session) maybeDrained() {
 // §8.2). The carrier's stream 0 becomes a control stream of the session. It requires the
 // feature path-migration. The active path is chosen by the usual preference rules.
 func (s *Session) BindPath(ctx context.Context, g *Guard, kind PathKind) (uint64, error) {
-	return s.bindPath(ctx, g, kind, false)
+	return s.bindPath(ctx, g, kind, false, false)
 }
 
 // BindPathActive is BindPath and makes the new path active before the standby trim. A network
 // change uses it: with MaxStandby = 0 (low_power) the freshly bound path must not be the one
 // trimmed away (wire.md §8.3, platforms.md §2).
 func (s *Session) BindPathActive(ctx context.Context, g *Guard, kind PathKind) (uint64, error) {
-	return s.bindPath(ctx, g, kind, true)
+	return s.bindPath(ctx, g, kind, true, false)
 }
 
-func (s *Session) bindPath(ctx context.Context, g *Guard, kind PathKind, activate bool) (uint64, error) {
+func (s *Session) bindPath(ctx context.Context, g *Guard, kind PathKind, activate, unproven bool) (uint64, error) {
 	if !s.HasFeature(frame.FeaturePathMigration) {
 		return 0, ErrFeatureNotSelected
 	}
@@ -956,7 +989,7 @@ func (s *Session) bindPath(ctx context.Context, g *Guard, kind PathKind, activat
 		return 0, fmt.Errorf("mux: PATH_BIND: unexpected answer %s", frame.TypeName(f.Type))
 	}
 	raw.SetReadDeadline(time.Time{})
-	if _, err := s.attachPath(id, kind, g, raw, nil, activate); err != nil {
+	if _, err := s.attachPath(id, kind, g, raw, nil, activate, unproven); err != nil {
 		return 0, err
 	}
 	return id, nil
@@ -1004,9 +1037,8 @@ func (s *Session) AbandonPath(id, code uint64) error {
 	p := s.paths[id]
 	var other *path
 	for _, q := range s.paths {
-		if q != p && !q.isDead() {
+		if q != p && !q.isDead() && (other == nil || preferred(q, other)) {
 			other = q
-			break
 		}
 	}
 	s.mu.Unlock()
@@ -1028,11 +1060,23 @@ func (s *Session) pickActiveLocked() *path {
 		if p.isDead() {
 			continue
 		}
-		if best == nil || (best.failing && !p.failing) || (best.failing == p.failing && better(p, best)) {
+		if best == nil || preferred(p, best) {
 			best = p
 		}
 	}
 	return best
+}
+
+// preferred orders live paths for the session to send on: a proven one before an unproven one, a
+// healthy one before a failing one, then by better.
+func preferred(a, b *path) bool {
+	if a.unproven != b.unproven {
+		return b.unproven
+	}
+	if a.failing != b.failing {
+		return b.failing
+	}
+	return better(a, b)
 }
 
 func better(a, b *path) bool {
@@ -1283,8 +1327,17 @@ func (s *Session) tick(now time.Time) {
 			}
 			continue
 		}
+		if s.proofStep(p, now) {
+			continue // an unproven path does nothing but wait for its proof
+		}
 		lastSend := time.Unix(0, p.lastSend.Load())
 		s.mu.Lock()
+		// A local-network path with a relay path beside it is asked sooner: a call hears the
+		// difference, and falling back by mistake costs little (wire.md §8.6).
+		probeAfter := tm.FailSilence / 2
+		if p.local && s.healthyRelayLocked() {
+			probeAfter = min(probeAfter, tm.LocalProbe)
+		}
 		pongDeadline := max(tm.PongMin, 3*p.rtt)
 		overdue, pinging := false, len(p.pings) > 0
 		for _, w := range p.pings {
@@ -1301,13 +1354,18 @@ func (s *Session) tick(now time.Time) {
 			if next := s.pickActiveLocked(); next != nil {
 				s.active = next
 			}
+			if p.local && s.active != p && !s.active.failing && !s.active.unproven {
+				// It has to prove itself again before it is used: a path that answers now and then
+				// would otherwise take the media back and forth.
+				p.unproven, p.proofs, p.proofSince = true, 0, now
+			}
 			if !s.healthyPathLocked() {
 				report = &PathFailure{SID: s.sid, PathID: p.id, Kind: p.kind,
 					Cause: fmt.Errorf("%w: no authenticated traffic for %v with data outstanding", ErrPathFailed, silent.Round(time.Millisecond))}
 			}
 		case p.failing && last.After(p.failingSince):
 			p.failing = false // recovered; it stays a standby path
-		case p == active && lastSend.After(last) && !pinging && silent >= tm.FailSilence/2:
+		case p == active && lastSend.After(last) && !pinging && silent >= probeAfter:
 			// The mux has no acknowledgements: data outstanding is checked with a PING, whose
 			// PONG deadline then decides.
 			probe = true
@@ -1537,20 +1595,20 @@ func (s *Session) SendDatagramVia(kind PathKind, typ uint64, payload []byte) err
 func (s *Session) pickKindLocked(kind PathKind) *path {
 	var best *path
 	for _, p := range s.paths {
-		if p.isDead() || p.kind != kind {
+		if p.isDead() || p.unproven || p.kind != kind {
 			continue
 		}
-		if best == nil || (best.failing && !p.failing) || (best.failing == p.failing && better(p, best)) {
+		if best == nil || preferred(p, best) {
 			best = p
 		}
 	}
 	return best
 }
 
-// healthyPathLocked reports whether some path is neither dead nor failing.
+// healthyPathLocked reports whether some path is neither dead nor failing nor still unproven.
 func (s *Session) healthyPathLocked() bool {
 	for _, p := range s.paths {
-		if !p.isDead() && !p.failing {
+		if !p.isDead() && !p.failing && !p.unproven {
 			return true
 		}
 	}
