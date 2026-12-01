@@ -112,7 +112,7 @@ type pairState struct {
 
 	failed   bool // a dial failed since the last one that succeeded
 	single   bool // such a pair after a lifting: one attempt at a time until a dial succeeds
-	out      bool // that attempt is out
+	out      int  // attempts that are out: taken and not yet resolved
 	spent    bool // the attempt out took the pass of the last lifting
 	refunded bool // an abandoned attempt gave the pass of the last lifting back
 }
@@ -190,7 +190,7 @@ func (p *PathPolicy) Acquire(pair Pair) error {
 	if st.until.After(now) && !st.pass {
 		return &PathBackoffError{Pair: pair, Until: st.until}
 	}
-	if st.single && st.out {
+	if st.single && st.out > 0 {
 		return &PathLimitError{Pair: pair, Limit: 1}
 	}
 	if st.open >= p.max {
@@ -198,7 +198,7 @@ func (p *PathPolicy) Acquire(pair Pair) error {
 	}
 	st.open++
 	st.spent, st.pass = st.pass, false
-	st.out = st.single
+	st.out++
 	return nil
 }
 
@@ -207,6 +207,24 @@ func (p *PathPolicy) Release(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state(pair).release()
+}
+
+// ReleaseOwed returns the slot of a failed attempt whose penalty is to wait, and reports whether it
+// may wait. The pair counts as failed from this moment, so that a lifting that comes before the
+// penalty gives it one attempt and no more. The one attempt a lifting gave such a pair may not wait:
+// the freed slot would be a second attempt of the same window. Nothing is changed then, and the
+// caller penalizes at once.
+func (p *PathPolicy) ReleaseOwed(pair Pair) bool {
+	p.catchUp()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state(pair)
+	if st.single && st.spent {
+		return false
+	}
+	st.release()
+	st.failed = true
+	return true
 }
 
 // Abandon returns the slot of an attempt that was given up without a result: its caller was
@@ -272,7 +290,13 @@ func (st *pairState) release() {
 	if st.open > 0 {
 		st.open--
 	}
-	st.out = false
+	st.resolve()
+}
+
+func (st *pairState) resolve() {
+	if st.out > 0 {
+		st.out--
+	}
 }
 
 // delay is the ordinary H15 backoff after the n-th failure in a row.
@@ -302,7 +326,8 @@ func (p *PathPolicy) Succeeded(pair Pair) {
 	st.failures = 0
 	st.until = time.Time{}
 	st.pass = false
-	st.failed, st.single, st.out, st.spent = false, false, false, false
+	st.failed, st.single, st.spent = false, false, false
+	st.resolve()
 }
 
 // Backoff reports whether the pair is inside a penalty window and until when.

@@ -129,3 +129,32 @@ func TestTwoDialsOutBeforeTheFirstFailureLeaveOneAttemptAfterThem(t *testing.T) 
 		t.Fatalf("%d new attempts after both old ones, want 1", got)
 	}
 }
+
+// The penalty of a failure waits for the end of a long pass, and the network changes before that:
+// the pair has failed all the same, and two who dial it then get one attempt between them.
+func TestAPutOffFailureCountsForALiftingDuringThePass(t *testing.T) {
+	clk := &stepClock{t: time.Unix(1_800_000_000, 0)}
+	r := &Runtime{policy: session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})}
+	pair := session.Pair{Host: "203.0.113.10"}
+	r.policy.Forgive()
+	ctx, end := r.BeginDialRun(context.Background())
+	defer end()
+	epoch := r.policy.Epoch()
+	if err := r.policy.Acquire(pair); err != nil {
+		t.Fatal(err)
+	}
+	r.penalizeDialed(ctx, pair, epoch)
+	for i := 0; i < 31; i++ {
+		clk.step()
+	}
+	r.policy.Forgive() // the pass is still on its other candidates
+	got := 0
+	for i := 0; i < 2; i++ {
+		if r.policy.Acquire(pair) == nil {
+			got++
+		}
+	}
+	if got != 1 {
+		t.Fatalf("%d attempts after the change, want 1", got)
+	}
+}

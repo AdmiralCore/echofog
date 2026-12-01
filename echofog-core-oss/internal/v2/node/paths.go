@@ -116,12 +116,15 @@ func (r *Runtime) penalize(pair session.Pair, epoch uint64) {
 }
 
 // penalizeDialed is penalize for a pair a dial has just failed on. Inside a dial run the slot is
-// returned at once and the penalty waits for the end of the run. A dial the network changed under
-// does not wait: what a change leaves of it (session/forgive.go) holds from this moment, not from
-// the end of the run.
+// returned at once and the penalty waits for the end of the run. Two failures do not wait: of a dial
+// the network changed under, because what a change leaves of it (session/forgive.go) holds from
+// this moment, not from the end of the run; and of the one attempt a change gave a pair that had
+// failed before, because the next candidate of the run would be a second one.
 func (r *Runtime) penalizeDialed(ctx context.Context, pair session.Pair, epoch uint64) {
-	if epoch == r.policy.Epoch() && r.dialRunOf(ctx).owe(pair, epoch) {
-		r.policy.Release(pair)
+	if run := r.dialRunOf(ctx); run.open() && epoch == r.policy.Epoch() && r.policy.ReleaseOwed(pair) {
+		if !run.owe(pair, epoch) {
+			r.penalizeReleased(pair, epoch) // the run ended meanwhile
+		}
 		return
 	}
 	r.penalize(pair, epoch)
