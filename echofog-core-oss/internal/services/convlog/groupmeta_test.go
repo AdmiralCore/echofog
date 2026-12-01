@@ -257,3 +257,37 @@ func TestGroupMetaIsDroppedWithTheGroup(t *testing.T) {
 		t.Errorf("the name %q outlived the group", m.Name)
 	}
 }
+
+// The signature covers the hash of the body, so whoever passes events on can send a copy without it.
+// Such a copy, come first, must not hide the record: the full one counts when it comes, by the rights
+// of its place.
+func TestGroupMetaFullCopyAfterAStrippedOne(t *testing.T) {
+	g := newMetaGroup(t, "member", "member")
+	strip := func(raw []byte) []byte {
+		e, _, err := Decode(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := Encode(Strip(e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	raw, _, err := g.logs[0].AppendGroupMeta(g.c, "настоящее имя", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingestAll(g.logs[1], g.c, [][]byte{strip(raw)})
+	ingestAll(g.logs[1], g.c, [][]byte{raw})
+	ingestAll(g.logs[2], g.c, [][]byte{raw})
+	g.want("настоящее имя", "", "the stripped copy came first")
+	// the same trick gives no effect to a record without the right
+	forged, _, err := g.logs[2].AppendKept(g.c, Draft{Kind: KindGroupMeta, Body: encodeBody(&GroupMetaBody{Name: "подмена"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingestAll(g.logs[1], g.c, [][]byte{strip(forged), forged})
+	ingestAll(g.logs[0], g.c, [][]byte{strip(forged), forged})
+	g.want("настоящее имя", "", "a stripped and then full record without the right")
+}
