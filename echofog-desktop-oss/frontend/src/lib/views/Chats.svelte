@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
-  import { me, profile } from '../stores/session.js';
+  import { me, profile, restoredNote } from '../stores/session.js';
   import { openLinkDialog, readContactBox } from '../links.js';
   import { isV2 } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
@@ -430,6 +430,13 @@
       </div>
     {/if}
 
+    {#if $restoredNote}
+      <div class="restored" role="status">
+        <p class="small muted grow">{$t('auth.restoredNote')}</p>
+        <button class="icon tiny" aria-label={$t('common.close')} on:click={() => restoredNote.set(false)}><Icon name="close" size={13} stroke={2.2} /></button>
+      </div>
+    {/if}
+
     <div class="search">
       <Icon name="search" size={15} />
       <input placeholder={$t('common.search')} bind:value={query} spellcheck="false" />
@@ -610,6 +617,7 @@
   .empty { padding: 28px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
   .firstlink { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 12px; border-radius: var(--r-xl); background: var(--surface-2); }
   .fl-in { width: 100%; }
+  .restored { display: flex; align-items: flex-start; gap: 8px; margin: 0 10px 8px; padding: 10px 12px; border-radius: var(--r-xl); background: var(--surface-2); }
   .fl-act { gap: 8px; }
   .empty-ic { width: 44px; height: 44px; border-radius: var(--r-xl); display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
   .skel { display: flex; align-items: center; gap: 10px; padding: 8px 8px; }

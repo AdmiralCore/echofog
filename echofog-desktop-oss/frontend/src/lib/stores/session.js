@@ -12,6 +12,8 @@ export const recoveryPhrase = writable('');
 export const me = writable({ id: '', pubKey: '' });
 // why the profile remembered on this computer asks the password after all: { reason, error } or null
 export const unlockNote = writable(null);
+// true after a restore by phrase, until closed: the app says what the phrase does not bring back
+export const restoredNote = writable(false);
 
 export async function boot() {
   await waitForBridge();
@@ -89,6 +91,7 @@ export async function chooseAccess(mode) {
 export async function restore(phrase, password, passphrase = '') {
   await App.Recover(phrase.trim().split(/\s+/).join(' '), passphrase, password);
   await start();
+  restoredNote.set(true);
 }
 
 async function start() {
@@ -104,6 +107,7 @@ export async function logout() {
   try { await App.Logout(); } catch (_) { /* already stopped */ }
   me.set({ id: '', pubKey: '' });
   profile.set('');
+  restoredNote.set(false);
   await boot();
 }
 
