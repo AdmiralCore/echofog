@@ -38,7 +38,7 @@ func (s *Session) BindPathUnproven(ctx context.Context, g *Guard, kind PathKind)
 
 // MediaKinds counts, per kind, the paths datagrams may go on: the proven ones, and of those only
 // the healthy ones while there is one.
-func (s *Session) MediaKinds() map[PathKind]int {
+func (s *Session) MediaKinds(only ...PathKind) map[PathKind]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	healthy := s.healthyPathLocked()

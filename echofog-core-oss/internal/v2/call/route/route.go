@@ -135,7 +135,7 @@ func OnlyRelayed(kinds map[mux.PathKind]int) bool {
 // that has not proven itself, or a failing one beside a healthy one (wire.md §8.6). *mux.Session
 // satisfies it.
 type MediaLink interface {
-	MediaKinds() map[mux.PathKind]int
+	MediaKinds(only ...mux.PathKind) map[mux.PathKind]int
 }
 
 // Kinds returns the paths media may go on, per kind.

@@ -8,8 +8,8 @@ import (
 
 type mediaLink struct{ live, media map[mux.PathKind]int }
 
-func (l *mediaLink) PathKinds() map[mux.PathKind]int  { return l.live }
-func (l *mediaLink) MediaKinds() map[mux.PathKind]int { return l.media }
+func (l *mediaLink) PathKinds() map[mux.PathKind]int                 { return l.live }
+func (l *mediaLink) MediaKinds(...mux.PathKind) map[mux.PathKind]int { return l.media }
 func (l *mediaLink) SendDatagramVia(kind mux.PathKind, _ uint64, _ []byte) error {
 	if l.media[kind] == 0 {
 		return mux.ErrNoPathKind
