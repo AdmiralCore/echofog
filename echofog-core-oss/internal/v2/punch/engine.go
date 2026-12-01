@@ -23,6 +23,9 @@ const (
 	MaxAttempts = 2
 	// OfferInterval is the least time between two PUNCH_OFFERs of a session, in both directions.
 	OfferInterval = 30 * time.Second
+	// OfferSlack is what the initiator adds to it. The answering end counts from when it received
+	// the last offer: a next one with a quicker trip would come too early and get no answer.
+	OfferSlack = 2 * time.Second
 	// RetryMin and RetryMax bound the pause before the next round of a session that stays relayed.
 	RetryMin = 90 * time.Second
 	RetryMax = 150 * time.Second
@@ -202,7 +205,7 @@ func (e *Engine) Run(ctx context.Context) error {
 func (e *Engine) round(ctx context.Context) (bool, error) {
 	// PUNCH_OFFER at most once per OfferInterval per session.
 	e.mu.Lock()
-	wait := OfferInterval - e.now().Sub(e.lastOffer)
+	wait := OfferInterval + OfferSlack - e.now().Sub(e.lastOffer)
 	first := e.lastOffer.IsZero()
 	e.mu.Unlock()
 	if !first && wait > 0 {
