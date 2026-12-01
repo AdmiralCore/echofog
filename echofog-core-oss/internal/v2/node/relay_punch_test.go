@@ -209,6 +209,30 @@ func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
 	}
 }
 
+// A punched path has not answered yet when it is bound: the session stays on the relay path until
+// the new one has proven itself, which takes a second of PONGs (wire.md §8.6).
+func TestPunchedPathIsNotUsedBeforeItIsProven(t *testing.T) {
+	w := newRelayWorld(t, true)
+	w.openChat(t)
+	var activeAtFirst uint64
+	waitUntil(t, 15*time.Second, "A has a second path", func() bool {
+		ids, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		activeAtFirst = active
+		return ok && len(ids) >= 2
+	})
+	seen := time.Now()
+	if activeAtFirst != 0 {
+		t.Fatalf("the punched path %d took the session as soon as it was bound", activeAtFirst)
+	}
+	waitUntil(t, 15*time.Second, "the punched path takes the session", func() bool {
+		_, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		return ok && active != 0
+	})
+	if d := time.Since(seen); d < 700*time.Millisecond {
+		t.Fatalf("the punched path took the session after %s, before it could have been proven", d)
+	}
+}
+
 // Without a PunchNet (no datagram side) nothing is punched: the session stays relayed.
 func TestNoPunchWithoutNetwork(t *testing.T) {
 	w := newRelayWorld(t, false)
