@@ -25,7 +25,6 @@ test('the space settings show the description to everybody', () => {
 
 test('the form to rename is offered only with the right of the core', () => {
   assert.match(info, /\{#if group && conv\.can\.info\}/, 'conv.can.info, not the right to manage channels');
-  assert.match(info, /App\.SaveSpaceMeta\(conv\.groupId, d\.name, d\.description\)/);
   assert.match(info, /maxlength="64"/, 'the name limit of the core');
   assert.match(info, /maxlength="256"/, 'the description limit of the core');
 });
@@ -44,4 +43,13 @@ test('the texts exist in English and Russian', () => {
   for (const lang of ['en', 'ru']) {
     for (const k of keys) assert.ok(chats[lang][k], `${lang} ${k}`);
   }
+});
+
+// The record is the whole value: a field the person did not touch goes as it is now, so saving a
+// description does not undo a rename made meanwhile by somebody else.
+test('an untouched field keeps what it has now', () => {
+  assert.match(info, /was: \{ name: conv\.name, description: conv\.description \|\| '' \}/);
+  assert.match(info, /const name = d\.name === d\.was\.name \? conv\.name : d\.name;/);
+  assert.match(info, /const description = d\.description === d\.was\.description \? conv\.description \|\| '' : d\.description;/);
+  assert.match(info, /App\.SaveSpaceMeta\(conv\.groupId, name, description\)/);
 });

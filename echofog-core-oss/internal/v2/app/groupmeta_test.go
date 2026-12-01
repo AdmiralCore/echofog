@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -88,6 +89,27 @@ func TestGroupMetaOfBadValuesIsRefused(t *testing.T) {
 		if err := ns[0].app.UpdateGroup(context.Background(), id, bad[0], bad[1]); !errors.Is(err, app.ErrBadGroup) {
 			t.Errorf("%q: %v, want ErrBadGroup", bad[0], err)
 		}
+	}
+}
+
+// A member who opens an invitation of its own group sees the name the group has now.
+func TestGroupMetaInPreviewOfAnInvitationForAMember(t *testing.T) {
+	w, ns, id := team(t, 2)
+	ctx := context.Background()
+	inv, err := ns[0].app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ns[0].app.UpdateGroup(ctx, id, "Переименована", "иначе"); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	p, err := ns[1].app.InspectGroupInvite(inv.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Member || p.Title != "Переименована" || p.Description != "иначе" {
+		t.Errorf("the preview of a member: member=%v %q / %q", p.Member, p.Title, p.Description)
 	}
 }
 

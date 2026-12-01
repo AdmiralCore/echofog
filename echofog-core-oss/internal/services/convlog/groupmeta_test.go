@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -188,7 +189,14 @@ func TestGroupMetaLimitsAtTheReceiver(t *testing.T) {
 	g := newMetaGroup(t)
 	g.forge(0, "abc‮def", "")
 	g.forge(0, strings.Repeat("я", MaxGroupName+1), "")
-	raw, _, err := g.logs[0].AppendKept(g.c, Draft{Kind: KindGroupMeta, Body: make([]byte, MaxGroupMetaBody+1)})
+	// a good name in a body over the limit: only the size says no (the rest is a field nobody knows)
+	big, err := proto.Marshal(&GroupMetaBody{Name: "в большом теле"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	big = protowire.AppendTag(big, 15, protowire.BytesType)
+	big = protowire.AppendBytes(big, make([]byte, MaxGroupMetaBody))
+	raw, _, err := g.logs[0].AppendKept(g.c, Draft{Kind: KindGroupMeta, Body: big})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,4 +298,107 @@ func TestGroupMetaFullCopyAfterAStrippedOne(t *testing.T) {
 	ingestAll(g.logs[1], g.c, [][]byte{strip(forged), forged})
 	ingestAll(g.logs[0], g.c, [][]byte{strip(forged), forged})
 	g.want("настоящее имя", "", "a stripped and then full record without the right")
+}
+
+// strippedCopy is an event without its body, which anybody who has it can make: the signature
+// covers the hash of the body.
+func strippedCopy(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	e, _, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Encode(Strip(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A copy without a body must not take the place of the record: nothing of it is stored, so the sync
+// with an honest member still asks for the record and gets it.
+func TestGroupMetaAStrippedCopyDoesNotStopTheSync(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	owner, other := g.logs[0], g.logs[1]
+	raw, _, err := owner.AppendGroupMeta(g.c, "настоящее имя", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept, _ := other.Ingest(g.c, strippedCopy(t, raw)); kept {
+		t.Error("the copy without a body was taken")
+	}
+	// the member asks the owner for what it lacks
+	for _, reply := range owner.HandleSync(g.who[1].id, other.Want(g.c), nil) {
+		enc, err := EncodeSync(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := DecodeSync(enc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other.HandleSync(g.who[0].id, m, nil)
+	}
+	g.want("настоящее имя", "", "after the sync")
+}
+
+// One author signs two records in one place (a forked replica of the account): every member shows
+// the same one, whatever the order they came in, before and after a rebuild.
+func TestGroupMetaForksOfOneAuthorConverge(t *testing.T) {
+	g := newMetaGroup(t, "member", "member")
+	twin := groupReplica(t, g.who[0], g.rules)
+	if err := twin.Open(g.c); err != nil {
+		t.Fatal(err)
+	}
+	ingestAll(twin, g.c, g.history)
+	x, _, err := g.logs[0].AppendGroupMeta(g.c, "развилка А", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, _, err := twin.AppendGroupMeta(g.c, "развилка Б", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingestAll(g.logs[1], g.c, [][]byte{x, y})
+	ingestAll(g.logs[2], g.c, [][]byte{y, x})
+	name := func(l *Log) string {
+		m, _ := l.GroupMeta(g.c)
+		return m.Name
+	}
+	one, two := name(g.logs[1]), name(g.logs[2])
+	if one == "" || one != two {
+		t.Fatalf("the members show %q and %q", one, two)
+	}
+	for _, l := range g.logs[1:] {
+		l.mu.Lock()
+		_, err := l.rebuildLocked(g.c, l.bc(g.c.ID))
+		l.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := name(l); got != one {
+			t.Errorf("after a rebuild: %q, before: %q", got, one)
+		}
+	}
+}
+
+// A record that comes before the change of role that allows it counts once the change arrives.
+func TestGroupMetaBeforeTheGrantCountsAfterIt(t *testing.T) {
+	g := newMetaGroup(t, "member", "member")
+	def, _, err := g.logs[0].AppendRole(g.c, &RoleDef{Id: "editor", Rank: 20, Perms: PermSend | PermManageGroup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(def)
+	grant := member(t, g.logs[0], g.c, &MemberBody{Action: MemberRole, Member: g.who[1].pub, Role: "editor"})
+	ingestAll(g.logs[1], g.c, [][]byte{grant})
+	rename, _, err := g.logs[1].AppendGroupMeta(g.c, "от нового редактора", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the third member gets the rename first
+	ingestAll(g.logs[2], g.c, [][]byte{rename, grant})
+	if m, ok := g.logs[2].GroupMeta(g.c); !ok || m.Name != "от нового редактора" {
+		t.Errorf("a member that got the rename before the grant shows %v %q", ok, m.Name)
+	}
 }
