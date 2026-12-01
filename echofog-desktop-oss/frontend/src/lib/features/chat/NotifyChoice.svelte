@@ -13,6 +13,9 @@
   let mode = 'all';
   let mutedUntil = 0;
   let err = '';
+  // the silence runs until mutedUntil (unix seconds): shown only while it runs
+  $: silenced = mutedUntil > Math.floor(Date.now() / 1000);
+  $: untilText = new Date(mutedUntil * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   onMount(async () => {
     try {
@@ -56,6 +59,7 @@
       <button type="button" class="ghost small" on:click={() => mute(c)}>{$t('chatnotify.' + (c === 'on' ? 'muteOn' : 'mute' + c))}</button>
     {/each}
   </div>
+  {#if silenced}<p class="small faint">{$t('chatnotify.mutedUntil', { time: untilText })}</p>{/if}
   {#if err}<p class="small danger-text">{err}</p>{/if}
 </div>
 

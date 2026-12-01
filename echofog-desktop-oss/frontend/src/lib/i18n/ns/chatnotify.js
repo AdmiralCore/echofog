@@ -7,7 +7,8 @@ export default {
     'chatnotify.none': 'Nothing',
     'chatnotify.mute1h': 'Silence for 1 hour',
     'chatnotify.mute8h': 'Silence for 8 hours',
-    'chatnotify.muteOn': 'Sound on',
+    'chatnotify.muteOn': 'Turn the sound on',
+    'chatnotify.mutedUntil': 'Silenced until {time}',
     'chatnotify.follow': 'Follow this thread',
   },
   ru: {
@@ -17,7 +18,8 @@ export default {
     'chatnotify.none': 'Ничего',
     'chatnotify.mute1h': 'Выключить звук на 1 час',
     'chatnotify.mute8h': 'Выключить звук на 8 часов',
-    'chatnotify.muteOn': 'Звук включён',
+    'chatnotify.muteOn': 'Включить звук',
+    'chatnotify.mutedUntil': 'Без звука до {time}',
     'chatnotify.follow': 'Следить за веткой',
   },
 };

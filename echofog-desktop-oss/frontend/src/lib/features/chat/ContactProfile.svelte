@@ -12,6 +12,7 @@
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
   import { useChat } from './context.js';
+  import NotifyChoice from './NotifyChoice.svelte';
 
   /** A contact's profile: the name and picture I gave them (seen on this device only), quick
    *  actions, what our chat holds (media, files, links), and the rarer things under "More". */
@@ -135,6 +136,8 @@
     <button class="q" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', true)}><Icon name="video" size={18} /></button>
     <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => toggleMuted(conv.id)}><Icon name="bellOff" size={18} /></button>
   </div>
+
+  <NotifyChoice {conv} />
 
   <div class="tabs" role="tablist">
     <button role="tab" class:on={tab === 'media'} aria-selected={tab === 'media'} on:click={() => (tab = 'media')}>{$t('chats.tabMedia')}</button>

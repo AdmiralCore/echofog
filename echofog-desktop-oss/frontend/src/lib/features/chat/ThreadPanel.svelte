@@ -12,20 +12,37 @@
   import Composer from './Composer.svelte';
   import { useChat, stateOf } from './context.js';
   import { submitDetail } from '../../tones.js';
+  import { errText } from '../../api.js';
   import { followThread, followedRoots } from '../../chatnotify.js';
   import { threadFollowed } from '../../notifychoices.js';
 
   // the thread's follow switch (WIRE-CHAT-NOTIFY-1b): followed when its root is among the chat's followed roots
   let followed = false;
+  let followErr = '';
+  let followSeq = 0; // a reading that is overtaken by a newer one (or a toggle) does not show its stale state
   $: loadFollowed(conv, $thread && $thread.root);
   async function loadFollowed(c, r) {
+    const seq = ++followSeq;
+    followErr = '';
     if (!c || !r) { followed = false; return; }
-    try { followed = threadFollowed(await followedRoots(c.ref), r); } catch (_) { followed = false; }
+    try {
+      const list = await followedRoots(c.ref);
+      if (seq === followSeq) followed = threadFollowed(list, r);
+    } catch (e) {
+      if (seq === followSeq) { followed = false; followErr = errText(e); }
+    }
   }
   async function toggleFollow() {
     const r = $thread && $thread.root;
     if (!r) return;
-    try { await followThread(conv.ref, r, !followed); followed = !followed; } catch (_) { /* the node refused: the switch keeps its state */ }
+    const seq = ++followSeq;
+    followErr = '';
+    try {
+      await followThread(conv.ref, r, !followed);
+      if (seq === followSeq) followed = !followed;
+    } catch (e) {
+      if (seq === followSeq) followErr = errText(e); // the node refused: shown, the switch keeps its state
+    }
   }
 
   /** The comments under a message, and where to write one. */
@@ -112,7 +129,7 @@
       </form>
     {:else}
       <span class="eyebrow grow th-title">{root && root.threadTitle ? root.threadTitle : $t('chats.threadTitle')}</span>
-      <button class="ghost small" class:on={followed} aria-pressed={followed} on:click={toggleFollow}>{$t('chatnotify.follow')}</button>
+      <button class="ghost small" class:on={followed} aria-pressed={followed} on:click={toggleFollow}>{$t('chatnotify.follow')}</button>{#if followErr}<span class="small danger-text" role="alert">{followErr}</span>{/if}
       {#if canName}<button class="icon tiny" title={$t('chats.threadName')} aria-label={$t('chats.threadName')} on:click={startNaming}><Icon name="edit" size={14} /></button>{/if}
     {/if}
     <button class="icon" aria-label={$t('common.close')} on:click={closeThread}><Icon name="close" size={17} /></button>
