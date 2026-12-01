@@ -1,12 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// The member's own profile and its contact permit (member-profile.md). Stubs: the red commit; the rules
-// come with the fix.
+// The member's own profile in the spaces and its contact permit (docs/protocol/v2/member-profile.md).
 
 // ErrNoPermit reports a contact that the member did not allow to be added from the space: no permit,
 // an expired one, or one that is not the space's.
@@ -15,18 +20,170 @@ var ErrNoPermit = errors.New("app: no contact permit")
 // ErrBadProfile reports a name or a picture that the profile record does not take.
 var ErrBadProfile = errors.New("app: bad profile")
 
-// SetOwnProfile sets this account's name and picture in every space (stub).
+const (
+	keyOwnProfile  = "memprof/own"
+	keyAllowSpaces = "memprof/allow"
+	// permitFor is how long a permit runs from the moment it is published (member-profile.md §4).
+	permitFor = 7 * 24 * time.Hour
+)
+
+type ownProfile struct {
+	Name   string `json:"n"`
+	Avatar []byte `json:"a,omitempty"`
+}
+
+func (a *App) ownProfile() ownProfile {
+	var p ownProfile
+	if raw, err := a.cfg.Store.Get([]byte(keyOwnProfile)); err == nil {
+		_ = json.Unmarshal(raw, &p)
+	}
+	return p
+}
+
+// SetOwnProfile sets this account's name and picture in every space it is in. An empty name publishes
+// nothing; a name or a picture the record does not take is refused.
 func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) error {
-	return ErrRequest
+	if name != "" && !convlog.ValidMemberProfile(name, avatar, nil) {
+		return ErrBadProfile
+	}
+	raw, err := json.Marshal(ownProfile{Name: name, Avatar: avatar})
+	if err != nil {
+		return err
+	}
+	if err := a.cfg.Store.Put([]byte(keyOwnProfile), raw); err != nil {
+		return err
+	}
+	a.republishProfiles(ctx)
+	return nil
 }
 
-// SetAllowContactFromSpaces turns the setting on or off (stub).
+// AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact
+// (off by default).
+func (a *App) AllowContactFromSpaces() bool {
+	raw, err := a.cfg.Store.Get([]byte(keyAllowSpaces))
+	return err == nil && len(raw) == 1 && raw[0] == 1
+}
+
+// SetAllowContactFromSpaces turns the setting on or off; the profile is published again in every space.
 func (a *App) SetAllowContactFromSpaces(ctx context.Context, on bool) error {
-	return ErrRequest
+	v := []byte{0}
+	if on {
+		v = []byte{1}
+	}
+	if err := a.cfg.Store.Put([]byte(keyAllowSpaces), v); err != nil {
+		return err
+	}
+	a.republishProfiles(ctx)
+	return nil
 }
 
-// AllowContactFromSpaces reports the setting (stub).
-func (a *App) AllowContactFromSpaces() bool { return false }
+func (a *App) republishProfiles(ctx context.Context) {
+	b, _, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	for _, id := range b.ids() {
+		a.publishProfile(ctx, id)
+	}
+}
 
-// AddContactFromSpace adds a member of a space as a contact, when the member allowed it (stub).
-func (a *App) AddContactFromSpace(groupID, node string) error { return ErrRequest }
+// publishProfile writes this account's profile into one space it is in (nothing when it has no name).
+func (a *App) publishProfile(ctx context.Context, id string) {
+	p := a.ownProfile()
+	if p.Name == "" {
+		return
+	}
+	_, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	c := convlog.Group(id)
+	l := cv.Log()
+	if l.Closed(c) || !l.Participant(c, l.Self()) {
+		return
+	}
+	var permit *convlog.ContactPermit
+	if a.AllowContactFromSpaces() {
+		permit = &convlog.ContactPermit{Key: append([]byte(nil), a.selfPubBytes()...), Group: id,
+			Until: a.cfg.Clock.Now().Add(permitFor).Unix()}
+	}
+	raw, _, err := l.AppendMemberProfile(c, p.Name, p.Avatar, permit)
+	if err != nil {
+		return
+	}
+	a.publishGroup(ctx, cv, c, raw)
+}
+
+// permitLive: a permit that a contact request may use now: its end is ahead, and it is at most seven
+// days from now (member-profile.md §4). A revoked or expired one does not count.
+func permitLive(p *convlog.ContactPermit, now time.Time) bool {
+	return convlog.PermitValid(p, now.Unix()) && p.Until <= now.Add(permitFor).Unix()
+}
+
+// autoAcceptBySpace takes a message request from a node that has a live permit from a space both are
+// in: it becomes a contact without asking. Any other request waits for the person.
+func (a *App) autoAcceptBySpace(c convlog.Conv, e ConvEntry) {
+	if c.Kind != convlog.KindDM || !e.Request || e.Ref.ID == "" {
+		return
+	}
+	if _, err := a.loadContact(e.Ref.ID); err == nil || !errors.Is(err, ErrNoContact) {
+		return
+	}
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	l := cv.Log()
+	pub, ok := b.pubOfPeer(c.Peer)
+	if !ok {
+		return
+	}
+	now := a.cfg.Clock.Now()
+	for _, id := range b.ids() {
+		g := convlog.Group(id)
+		if !l.Participant(g, l.Self()) || !l.Participant(g, c.Peer) {
+			continue
+		}
+		p, ok := l.MemberProfile(g, c.Peer)
+		if ok && p.Permit != nil && p.Permit.Group == id && bytes.Equal(p.Permit.Key, pub[:]) && permitLive(p.Permit, now) {
+			_ = a.AcceptRequest(e.Ref.ID, "")
+			return
+		}
+	}
+}
+
+// AddContactFromSpace adds a member of a space as a contact, when the member allowed it.
+func (a *App) AddContactFromSpace(groupID, node string) error {
+	b, cv, c, _, err := a.grp(groupID)
+	if err != nil {
+		return err
+	}
+	_ = b
+	m, err := a.memberOf(cv, c, node)
+	if err != nil {
+		return err
+	}
+	p, ok := cv.Log().MemberProfile(c, types.PeerPubKeyToID(types.PeerPublicKey(m.Pub)))
+	if !ok || p.Permit == nil || p.Permit.Group != groupID || !bytes.Equal(p.Permit.Key, m.Pub[:]) || !permitLive(p.Permit, a.cfg.Clock.Now()) {
+		return ErrNoPermit
+	}
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {
+		return err // already a contact (nil), or the record cannot be read
+	}
+	if full, err := a.full(); err != nil {
+		return err
+	} else if full {
+		return ErrTooManyContacts
+	}
+	alias := p.Name
+	if alias == "" {
+		alias = defaultAlias(node)
+	}
+	alias, err = cleanAlias(alias)
+	if err != nil {
+		return err
+	}
+	return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+}

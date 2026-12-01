@@ -503,6 +503,10 @@ func (a *App) GroupMembers(id string) ([]GroupMember, error) {
 			if lerr == nil {
 				gm.Alias = rec.Alias
 			}
+			if p, ok := cv.Log().MemberProfile(c, m.Peer); ok {
+				gm.Name, gm.Avatar = p.Name, p.Avatar
+				gm.CanAddContact = p.Permit != nil && permitLive(p.Permit, a.cfg.Clock.Now()) && m.Peer != self
+			}
 			if n, ok := nodeBytes(gm.Node); ok {
 				gm.Online = a.Connected(types.PeerID(n))
 			}
@@ -1300,6 +1304,7 @@ func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Con
 		return false
 	}
 	a.publishGroup(ctx, cv, c, raw)
+	a.publishProfile(ctx, c.Group) // our own name, in the space we have just come into
 	// our own list may not name the one who let us in (we were removed once): they get it directly
 	if p, ok := keyOfHex(r.Issuer); ok {
 		a.sendEvent(ctx, p, raw)

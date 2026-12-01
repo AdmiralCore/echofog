@@ -76,9 +76,9 @@ func TestMemberProfileLimits(t *testing.T) {
 	if _, _, err := l.AppendMemberProfile(g.c, "a", []byte("GIF89a-not-a-picture"), nil); !errors.Is(err, ErrBadBody) {
 		t.Errorf("a picture that is not JPEG or WebP: %v, want ErrBadBody", err)
 	}
-	long8 := &ContactPermit{Key: make([]byte, 32), Group: "meta", Until: time.Now().Add(8 * 24 * time.Hour).Unix()}
-	if _, _, err := l.AppendMemberProfile(g.c, "a", nil, long8); !errors.Is(err, ErrBadBody) {
-		t.Errorf("a permit longer than 7 days: %v, want ErrBadBody", err)
+	noEnd := &ContactPermit{Key: make([]byte, 32), Group: "meta", Until: 0}
+	if _, _, err := l.AppendMemberProfile(g.c, "a", nil, noEnd); !errors.Is(err, ErrBadBody) {
+		t.Errorf("a permit without an end: %v, want ErrBadBody", err)
 	}
 }
 
