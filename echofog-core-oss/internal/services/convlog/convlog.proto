@@ -191,7 +191,7 @@ message Hello {
 
 message HelloItem {
   bytes conv   = 1;
-  bytes digest = 2;  // 8 bytes of SHA-256 over the sorted version vector
+  bytes digest = 2;  // 16 bytes over each author's highest contiguous number and state (services.md §10)
 }
 
 message Want {
@@ -202,6 +202,9 @@ message Want {
 message Have {
   bytes  author = 1;
   uint64 seq    = 2;  // the highest seq held with no gap below it
+  // Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
+  bytes          state   = 3;
+  repeated bytes missing = 4;  // full hashes, at most 32
 }
 
 message Events {

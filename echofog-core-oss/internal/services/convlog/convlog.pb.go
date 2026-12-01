@@ -1488,7 +1488,7 @@ func (x *Hello) GetItems() []*HelloItem {
 type HelloItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Digest        []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 8 bytes of SHA-256 over the sorted version vector
+	Digest        []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 16 bytes over each author's highest contiguous number and state (services.md §10)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1590,9 +1590,12 @@ func (x *Want) GetHave() []*Have {
 }
 
 type Have struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Author        []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
-	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"` // the highest seq held with no gap below it
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Author []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
+	Seq    uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"` // the highest seq held with no gap below it
+	// Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
+	State         []byte   `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Missing       [][]byte `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"` // full hashes, at most 32
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1639,6 +1642,20 @@ func (x *Have) GetSeq() uint64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *Have) GetState() []byte {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *Have) GetMissing() [][]byte {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
 }
 
 type Events struct {
@@ -2219,10 +2236,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\"=\n" +
 	"\x04Want\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12!\n" +
-	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"0\n" +
+	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"`\n" +
 	"\x04Have\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\fR\x06author\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"H\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\fR\x05state\x12\x18\n" +
+	"\amissing\x18\x04 \x03(\fR\amissing\"H\n" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +
