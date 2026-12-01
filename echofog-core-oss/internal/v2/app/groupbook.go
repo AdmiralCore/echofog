@@ -1,7 +1,6 @@
 package app
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -69,6 +68,14 @@ type groupRec struct {
 	Joined  int64                        `json:"joined"`
 	Via     string                       `json:"via,omitempty"`
 	Issuer  string                       `json:"issuer,omitempty"` // hex key of who let us in
+	// Until is the end of the term of the link we joined by, unix seconds; 0: a record made before it
+	// was kept.
+	Until int64 `json:"until,omitempty"`
+	// Approval: the link we joined by asks for a decision.
+	Approval bool `json:"approval,omitempty"`
+	// Asks are the chat/2 message ids (hex) of the join messages of Via sent last, by the key (hex) they
+	// went to. The map is replaced, never changed: copies of a record share it.
+	Asks map[string]string `json:"asks,omitempty"`
 	// JoinSent: our own join event was written for the invitation we hold; it is written once, so that a
 	// member who was removed does not come back by themselves.
 	JoinSent bool `json:"joinSent,omitempty"`
@@ -153,16 +160,71 @@ func (b *GroupBook) put(r groupRec) error {
 }
 
 // claimJoin marks the join of a group as written and returns its record; false when it was written
-// already or the group is not kept.
+// already, when we were let in by this invitation once (by whatever event: a removed member does not
+// come back by itself) or when the group is not kept.
 func (b *GroupBook) claimJoin(id string) (groupRec, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load()
 	r, ok := b.recs[id]
-	if !ok || r.JoinSent || r.Via == "" {
+	if !ok || r.JoinSent || r.Added || r.Via == "" {
 		return groupRec{}, false
 	}
 	r.JoinSent = true
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+	return *r, true
+}
+
+// noteAsk keeps the id of the join message that went to a key, for the invitation via.
+func (b *GroupBook) noteAsk(id, via, to, msg string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || r.Via != via {
+		return
+	}
+	asks := map[string]string{to: msg}
+	for k, v := range r.Asks {
+		if k != to {
+			asks[k] = v
+		}
+	}
+	r.Asks = asks
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+}
+
+// unclaimJoin lets the join be written again: its write was refused here, so it is not written yet.
+func (b *GroupBook) unclaimJoin(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || !r.JoinSent {
+		return
+	}
+	r.JoinSent = false
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
+}
+
+// reopenJoin takes back a join written on a part of the history and since undone by the rest of it: it
+// counts neither as written nor as having let us in, so it is written again and the wait goes on. It
+// returns the record as it is now.
+func (b *GroupBook) reopenJoin(id string) (groupRec, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok {
+		return groupRec{}, false
+	}
+	r.JoinSent, r.Added = false, false
 	if raw, err := json.Marshal(r); err == nil {
 		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
 	}
@@ -316,6 +378,9 @@ type invitePayload struct {
 	Approval bool                         `json:"a,omitempty"`
 	Issuer   string                       `json:"i"` // hex key of the maker
 	Sig      []byte                       `json:"s"`
+	// D and C are signed only in a :3 link (grouplink.go).
+	D []string   `json:"d,omitempty"`
+	C *inviteWay `json:"c,omitempty"`
 }
 
 func (p *invitePayload) digest() []byte {
@@ -331,28 +396,20 @@ func (p *invitePayload) digest() []byte {
 	return append(b, p.Issuer...)
 }
 
-func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool) (string, error) {
-	p := &invitePayload{Genesis: g, Nonce: nonce, Exp: exp, Approval: approval, Issuer: hex.EncodeToString(b.cfg.Pub[:])}
-	sig, err := b.cfg.Sign(p.digest())
-	if err != nil {
-		return "", err
-	}
-	p.Sig = sig
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	return linkPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool, way *inviteWay) (string, error) {
+	return b.encodeInvite(&invitePayload{Genesis: g, Nonce: nonce, Exp: exp, Approval: approval,
+		Issuer: hex.EncodeToString(b.cfg.Pub[:]), C: way})
 }
 
 // parseInvite checks a link: its form, the group's genesis and the maker's signature. Whether it
 // has run out is for the caller; every failure is the same ErrInvite.
 func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
 	link = unwebInvite(strings.TrimSpace(link))
-	if len(link) > maxInviteLink || !strings.HasPrefix(link, linkPrefix) {
+	prefix := invitePrefix(link)
+	if len(link) > maxInviteLink || prefix == "" {
 		return nil, ErrInvite
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(link[len(linkPrefix):])
+	raw, err := base64.RawURLEncoding.DecodeString(link[len(prefix):])
 	if err != nil {
 		return nil, ErrInvite
 	}
@@ -361,7 +418,7 @@ func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
 		return nil, ErrInvite
 	}
 	key, ok := keyOfHex(p.Issuer)
-	if !ok || len(p.Nonce) != 32 || !ed25519.Verify(key[:], p.digest(), p.Sig) {
+	if !ok || len(p.Nonce) != 32 || !verifyInvite(prefix, &p, key) {
 		return nil, ErrInvite
 	}
 	return &p, nil
@@ -375,11 +432,20 @@ const groupWebMarker = "/join/#group/"
 // the node has no join page or the link is none.
 func (a *App) webInvite(link string) string {
 	host := a.cfg.JoinHost
-	if host == "" || strings.ContainsAny(host, "/?#@\\ ") || !strings.HasPrefix(link, linkPrefix) {
+	prefix := invitePrefix(link)
+	if host == "" || strings.ContainsAny(host, "/?#@\\ ") || prefix == "" {
 		return ""
 	}
-	return "https://" + host + groupWebMarker + link[len(linkPrefix):]
+	data := link[len(prefix):]
+	if prefix == linkPrefix3 {
+		data = groupWeb3 + data
+	}
+	return "https://" + host + groupWebMarker + data
 }
+
+// groupWeb3 marks the data of a :3 link in the web form. The join page takes the same characters
+// either way, and the data of a :2 link always begins with "eyJ" (a JSON object).
+const groupWeb3 = "v3_"
 
 // unwebInvite turns the web form back into the app's: anything else comes back as it is. The host is
 // any host without a path, query, user part or fragment; the data must be in the fragment alone.
@@ -392,7 +458,11 @@ func unwebInvite(s string) string {
 	if i <= 0 || strings.ContainsAny(rest[:i], "/?#@\\ ") {
 		return s
 	}
-	return linkPrefix + rest[i+len(groupWebMarker):]
+	data := rest[i+len(groupWebMarker):]
+	if strings.HasPrefix(data, groupWeb3) {
+		return linkPrefix3 + data[len(groupWeb3):]
+	}
+	return linkPrefix + data
 }
 
 func newNonce(rnd func([]byte) (int, error)) (string, error) {

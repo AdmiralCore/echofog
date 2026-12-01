@@ -99,6 +99,17 @@
     if (!(await ask({ message: $t(ban ? 'chats.confirm.ban' : 'chats.confirm.remove', { name: $nameOf(m.peerId) }), confirm: $t('common.remove'), danger: true }))) return;
     memberAction(m.peerId, () => App.RemoveGroupMember(conv.groupId, m.peerId, ban));
   }
+  // the banned accounts: listed to those who may ban (the core answers no one else)
+  let bans = [];
+  $: if (group) { void $membersVersion; loadBans(conv.groupId); }
+  async function loadBans(id) {
+    try {
+      bans = (await App.GroupBans(id)) || [];
+    } catch (_) {
+      bans = [];
+    }
+  }
+  const unban = (node) => memberAction(node, async () => { await App.UnbanGroupMember(conv.groupId, node); await loadBans(conv.groupId); });
   async function addMember() {
     const key = newMemberKey.trim();
     if (!key) return;
@@ -294,6 +305,18 @@
         {/each}
       </div>
     </div>
+
+    {#if group && bans.length}
+      <div class="block">
+        <div class="eyebrow">{$t('chats.bansCount', { n: bans.length })}</div>
+        {#each bans as b (b)}
+          <div class="row ban-row">
+            <span class="grow small">{$nameOf(b)}</span>
+            <button class="ghost small" disabled={busy === b} on:click={() => unban(b)}>{$t('chats.unban')}</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     {#if conv.can.manage}
       <div class="block">

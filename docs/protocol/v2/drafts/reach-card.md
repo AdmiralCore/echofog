@@ -85,6 +85,12 @@ side may have to open the next session.
   address exchange (§5), come last for registration slots, are limited (100 at once, 30 new ones an
   hour; architect, 2026-12-01, Р-L3: one link is posted for many people) and expire in 7 days unless
   accepted.
+- **A newcomer by a space link is not one of the counted strangers** (architect, 2026-12-01, Р-L2).
+  The invitation that a space link carries is marked as such by its maker; whoever redeems it gets a
+  pass with the rights of a stranger (above) and the same 7 days, outside the two limits: the entries
+  of the invitation bound it. Once in, it is admitted by membership and `S_g` (§7). When the account
+  is removed from a space, every member revokes the passes it got that way and has not accepted since,
+  and closes the sessions they admitted.
 - The **reach store** of a node maps a device ID to `{secret, not_after, via}`. It is kept encrypted
   like the pass records and never logged.
 - A dial through a relay to a device with an entry in the reach store uses its secret:
@@ -208,11 +214,25 @@ have to be updated first.
   that sends no `expect`, though without learning its node ID: the fail-closed rule above is the
   dialer's duty.
 
-**W4.** `Event.kind = 14`, body
-`message ReachBody { bytes card = 1; bytes secret = 2; }`: `card` is an invitation card of the
-author's device, scope `invite`, at most 1024 bytes, no addresses, `invite_id = pass_id(secret)`;
-`secret` is 16 bytes. An empty body withdraws the record. The event signature covers it as it covers
-every body. The card's account must be the event's author.
+**W4.** `Event.kind = 14`, body (architect, 2026-12-01 02:10; the earlier idea of a record without a
+card was withdrawn: it could not open a session)
+`message ReachBody { bytes card = 1; bytes secret = 2; bytes relay = 3; uint64 not_after = 4; }`:
+`card` is an invitation card of the author's device, scope `invite`, at most 1024 bytes, no
+addresses, `invite_id = pass_id(secret)`; `secret` (`S_g`) is 16 bytes, a group secret, never a
+personal one; `relay` is the node ID of the entry node the author registered at; `not_after` is the end
+of the card, unix seconds. An empty body withdraws the record. The event signature covers it as it
+covers every body. The card's account must be the event's author (the reader checks it; the log checks
+sizes only, so that its rules do not depend on the time). Conditions of the decision:
+1. The one exception to objects.md §3.2: an `invite` card may be carried in a kind 14 event of a group
+   log, inside the group's end-to-end encryption; it never leaves the group (no group file, no
+   forwarding outside it).
+2. When a member is removed or banned, every other member rotates its group pass (T11); the records of
+   a removed member are not used.
+3. A dial by `S_g` always carries `CONNECT.expect` for the node ID of the card, and goes only through a
+   relay that offers `bound-rendezvous` (W3, fail closed).
+4. One record per author counts: the latest one; the body of every other one is stripped from the log
+   (its signature still verifies over the body hash), the body is at most 1152 bytes, and at most 1000
+   record events per author are taken.
 
 Two rules of today's documents stand against W4 and have to be amended or avoided: invitation cards
 are "never forwarded", and `unlisted` cards MUST NOT be passed to third parties
@@ -255,6 +275,22 @@ the others with what it knows. Two members whose records both went stale while t
 hear from each other again, even if both talk to a third. Two local changes close this (no wire
 change): start the anti-entropy exchange whenever a session between members comes up, and let every
 member pass on `reach` events in spaces of any size.
+
+**What REACH-2 does.** A member passes a fresh event (written within 5 minutes) on once, to at most
+3 members it holds a session with, never back to the sender or to the author. One case goes to all
+of them: a change of the members (kind `member`) received from its own author. A newcomer knows
+nobody but who let it in when it writes its join, so that one is the only one who can tell the
+others, and nothing compares the logs again while the sessions stay up. The receiver also starts
+the anti-entropy exchange of that space with the author: when several join at once, the joins of the
+others may reach a member before the newcomer's own does, and the newcomer, not a member there yet,
+is sent none of them. At most 20 such events of one author at once, and one more every 5 s; past
+that they go to 3, as any news, with no exchange.
+
+**A newcomer asks too.** It does not rely on what is sent to it. After its join it compares the logs
+of the space, both ways, with who let it in and with one more member picked at random: 1, 3, 7, 15,
+25, 55 and 115 s after the join, and then no more. A member that does not count it a participant yet
+answers nothing, and a later round asks again. These are the same sync messages as any other
+exchange.
 
 A receiver also has to learn a member's account without a DHT: a reach-only member publishes no
 device list. It comes from the record.

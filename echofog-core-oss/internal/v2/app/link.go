@@ -188,6 +188,10 @@ func UserMessage(err error) string {
 		return "Это ссылка на этот же узел"
 	case errors.Is(err, ErrBlocked):
 		return "Контакт заблокирован"
+	case errors.Is(err, ErrInviteTooLong):
+		return "Приглашение не помещается в ссылку: название или описание группы слишком длинные"
+	case errors.Is(err, ErrNoWay):
+		return "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
 	case errors.Is(err, ErrAlias):
 		return "Имя должно быть непустым, не длиннее 64 символов и без служебных знаков"
 	case errors.Is(err, ErrNoContact):
@@ -200,6 +204,12 @@ func UserMessage(err error) string {
 		return "Приглашения создаёт только скрытый узел"
 	case errors.Is(err, ErrChannelRequest):
 		return "Название канала — от 1 до 64 байт (около 32 букв кириллицей), тема — до 256 байт, без переводов строк и служебных знаков."
+	case errors.Is(err, ErrRoleRequest):
+		return "Роль не сохранена: название — до 32 байт, цвет и права — в допустимых пределах"
+	case errors.Is(err, ErrSoundRequest):
+		return "Звук не сохранён: файл или реакция не подходят, проверьте размер и формат"
+	case errors.Is(err, ErrBadState):
+		return "Действие с файлом сейчас недоступно: передача в другом состоянии, попробуйте позже"
 	case errors.Is(err, ErrRequest):
 		return "Неверные параметры: проверьте сроки и число входов"
 	case errors.Is(err, ErrTooManyInvites):
@@ -216,6 +226,10 @@ func UserMessage(err error) string {
 		return "Эта сеть пока не поддерживается без проверенного входного узла"
 	case errors.Is(err, ErrRunning):
 		return "Сеть уже запущена"
+	case errors.Is(err, ErrAdmissionExpired):
+		return "Ответа нет. Ссылка могла устареть — попросите новую"
+	case errors.Is(err, ErrPendingAdmission):
+		return "Ждём, пока впустят: история появится после этого"
 	case errors.Is(err, ErrNoChat), errors.Is(err, ErrNoGroup), errors.Is(err, convlog.ErrNotParticipant):
 		return "Такого чата нет" // a chat that is not there and one the user is not in read alike
 	case errors.Is(err, chatpb.ErrDoodleBase):
@@ -330,8 +344,6 @@ func UserMessage(err error) string {
 		return "Файл слишком большой"
 	case errors.Is(err, ErrTooManyTransfers):
 		return "Слишком много передач: дождитесь завершения текущих"
-	case errors.Is(err, ErrBadState):
-		return "Это действие сейчас недоступно для передачи"
 	case errors.Is(err, links.ErrNotLink), errors.Is(err, links.ErrOtherVersion), errors.Is(err, links.ErrMismatch),
 		errors.Is(err, links.ErrExpired), errors.Is(err, links.ErrRevoked), errors.Is(err, links.ErrUnreachable),
 		errors.Is(err, links.ErrClock), errors.Is(err, links.ErrNoContactLink), errors.Is(err, links.ErrNoInviter):

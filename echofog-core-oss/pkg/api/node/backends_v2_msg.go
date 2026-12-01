@@ -54,6 +54,8 @@ type v2Messenger interface {
 	GroupSetRole(ctx context.Context, id, node, role string) error
 	GroupTransfer(ctx context.Context, id, node string) error
 	GroupRemove(ctx context.Context, id, node string, ban bool) error
+	GroupUnban(ctx context.Context, id, node string) error
+	GroupBans(id string) ([]app.GroupBanned, error)
 	GroupTimeout(ctx context.Context, id, node string, minutes int) error
 	GroupRoles(id string) ([]app.GroupRole, error)
 	GroupRoleSave(ctx context.Context, id string, r app.GroupRole) (app.GroupRole, error)
@@ -80,6 +82,7 @@ type v2Messenger interface {
 	JoinGroup(ctx context.Context, link string) (app.GroupInfo, error)
 	GroupJoinRequests(id string) ([]app.JoinRequest, error)
 	GroupJoinDecide(ctx context.Context, id, node string, accept bool) error
+	RetryPendingJoins(ctx context.Context) int
 	GroupVoice(id, channel string) ([]app.VoiceMember, error)
 	GroupAddMember(ctx context.Context, id, node string) error
 	GroupChannelStats(id string) (map[string]app.ChannelStat, error)

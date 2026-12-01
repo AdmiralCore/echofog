@@ -43,8 +43,10 @@ is `Argon2id(group key, salt)` with the same parameters; the additional authenti
 `"FOGZIP3\n" ‖ group key`.
 
 An **empty password is the explicit flag of this version**: the file is sealed with the group's key,
-not with a password, and anybody who has the file opens it. The reader does not need a password for a
-`FOGZIP3` file and MUST ignore one if it is typed.
+not with a password, and anybody who has the file opens it. The group key is also no secret beyond the
+file: the genesis it is the digest of travels in every invitation link of the group
+([group-invite.md](group-invite.md)), so whoever has ever had any link of the group can open such a
+file. The reader does not need a password for a `FOGZIP3` file and MUST ignore one if it is typed.
 
 ### 2.3 The document
 

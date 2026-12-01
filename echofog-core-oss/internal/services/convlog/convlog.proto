@@ -241,3 +241,13 @@ message SoundBody {
   string emoji = 1;
   bytes  audio = 2;
 }
+
+// ReachBody (kind 14) says how a member without a listener is reached through its entry node
+// (docs/protocol/v2/drafts/reach-card.md §6 W4, §7). It travels only inside the group's end-to-end
+// encrypted log: a group file export leaves it out. An empty body withdraws the author's record.
+message ReachBody {
+  bytes  card      = 1; // an invitation card of the author's device: no addresses, at most 1024 bytes
+  bytes  secret    = 2; // S_g, the 16-byte secret of the author's group pass
+  bytes  relay     = 3; // node ID (32 bytes) of the entry node the author registered at
+  uint64 not_after = 4; // unix seconds
+}

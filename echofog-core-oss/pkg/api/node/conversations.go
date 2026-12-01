@@ -67,6 +67,11 @@ type ConversationDTO struct {
 	Can ConvCan `json:"can"`
 	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go)
 	Pending string `json:"pending,omitempty"`
+	// PendingUntil: for a group we wait to be let into, the time (unix seconds) up to which the request
+	// is repeated (protocol 2)
+	PendingUntil int64 `json:"pendingUntil,omitempty"`
+	// PendingExpired: that time has passed and nobody answered; the request is not repeated
+	PendingExpired bool `json:"pendingExpired,omitempty"`
 	// a group whose requests to join wait for me to decide (those who let members in)
 	Requests int `json:"requests,omitempty"`
 	// Closed: the owner deleted the space; it is an archive to read, and the window takes it off the list

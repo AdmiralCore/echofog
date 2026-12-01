@@ -147,6 +147,8 @@ const maxAdmitting = 64
 type admission struct {
 	pass access.PassID
 	node NodeID
+	// space is set for a session a group pass admitted: it lasts while the account is a member.
+	space string
 }
 
 // admit books a hidden-node session before it enters the session table: an invitation is
@@ -159,6 +161,11 @@ func (r *Runtime) admit(ctx context.Context, est *session.Established) (admissio
 		return admission{}, nil, fmt.Errorf("%w: no peer card for a pass", ErrConfig)
 	}
 	adm := admission{pass: id, node: NodeID(est.Peer.NodeID)}
+	if !est.Access.Personal {
+		if p, ok := r.accessMgr.Pass(id); ok && p.Kind == access.Group {
+			return r.admitSpace(id, p.Space, est)
+		}
+	}
 	if est.Access.Personal {
 		if _, err := r.accessMgr.Renew(ctx, id); err != nil {
 			return admission{}, nil, fmt.Errorf("node: renew personal pass: %w", err)

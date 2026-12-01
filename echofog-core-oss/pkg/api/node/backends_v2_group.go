@@ -41,7 +41,8 @@ func appKind(k string) string {
 // not brought yet shows none.
 func (b *v2MsgBackend) groupDTO(g app.GroupInfo) GroupDTO {
 	out := GroupDTO{ID: g.ID, Title: g.Title, Description: g.Description, Kind: v1Kind(g.Kind), CreatedAt: g.Created,
-		Members: g.Members, MyRole: g.Role, Closed: g.Closed}
+		Members: g.Members, MyRole: g.Role, Closed: g.Closed,
+		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired}
 	if g.Closed {
 		out.ReadOnly = true // an archive: read, nothing else
 	}
@@ -100,6 +101,12 @@ func (b *v2MsgBackend) JoinGroup(invite string) (GroupDTO, error) {
 		return GroupDTO{}, v2Err(err)
 	}
 	return b.groupDTO(g), nil
+}
+
+func (b *v2MsgBackend) RetryPendingJoins() (int, error) {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return b.app.RetryPendingJoins(ctx), nil
 }
 
 func (b *v2MsgBackend) LeaveGroup(groupID string) error {
@@ -187,6 +194,24 @@ func (b *v2MsgBackend) RemoveGroupMember(groupID, memberID string, ban bool) err
 	ctx, cancel := v2Ctx()
 	defer cancel()
 	return v2Err(b.app.GroupRemove(ctx, groupID, memberID, ban))
+}
+
+func (b *v2MsgBackend) UnbanGroupMember(groupID, memberID string) error {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(b.app.GroupUnban(ctx, groupID, memberID))
+}
+
+func (b *v2MsgBackend) GroupBans(groupID string) ([]string, error) {
+	bans, err := b.app.GroupBans(groupID)
+	if err != nil {
+		return nil, v2Err(err)
+	}
+	out := make([]string, 0, len(bans))
+	for _, x := range bans {
+		out = append(out, x.Node)
+	}
+	return out, nil
 }
 
 func (b *v2MsgBackend) GroupTimeout(groupID, memberID string, minutes int) error {

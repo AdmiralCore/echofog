@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/links"
@@ -64,6 +67,10 @@ type gWorld struct {
 	fw         *world           // the files of the nodes, for the fake files/2
 	fileOffers int              // personal file offers sent (a file in a group sends none)
 	sentLog    []gLetter        // every letter ever sent, in order (the tests of a stage read what a node answered)
+	// drop loses a letter on the way: it is sent (and logged), and does not arrive
+	drop func(gLetter) bool
+	// outbox says where a sent message is, as chat/2 does; nil: it knows of none
+	outbox func([16]byte) (chat.State, bool)
 }
 
 type gPort struct {
@@ -84,6 +91,16 @@ func (p *gPort) Send(_ context.Context, to [32]byte, m *chatpb.PersonalMessagePr
 	p.w.sentLog = append(p.w.sentLog, p.w.queue[len(p.w.queue)-1])
 	p.w.toNode[to]++
 	return id, nil
+}
+
+func (p *gPort) Status(id [16]byte) (chat.State, bool) {
+	p.w.mu.Lock()
+	f := p.w.outbox
+	p.w.mu.Unlock()
+	if f == nil {
+		return 0, false
+	}
+	return f(id)
 }
 
 type engNet struct{ p *gPort }
@@ -111,8 +128,9 @@ func (w *gWorld) drain() {
 		l := w.queue[0]
 		w.queue = w.queue[1:]
 		dst := w.nodes[l.to]
+		drop := w.drop
 		w.mu.Unlock()
-		if dst == nil {
+		if dst == nil || (drop != nil && drop(l)) {
 			continue
 		}
 		dst.app.OnIncoming(context.Background(), l.from, l.pm)
@@ -1148,6 +1166,11 @@ func TestWaitingEntriesExpire(t *testing.T) {
 	if err := alice.app.GroupJoinDecide(ctx, g.ID, bob.nodeHex(), true); !errors.Is(err, app.ErrRequest) {
 		t.Fatalf("deciding on an expired request: %v", err)
 	}
+	// the newcomer's own entry says the wait is over, and goes a week past the deadline
+	if list, _ := carol.app.Groups(); len(list) != 1 || !list[0].PendingExpired {
+		t.Fatalf("a day past the deadline: %+v, want the group, its wait over", list)
+	}
+	w.clk.off.Store(int64(14 * 24 * time.Hour))
 	if list, _ := carol.app.Groups(); len(list) != 0 {
 		t.Fatalf("a pending group that nobody answered is still listed: %+v", list)
 	}
@@ -1210,5 +1233,684 @@ func TestGroupEventsAndTransferEventsInOneApp(t *testing.T) {
 	mu.Unlock()
 	if n == 0 {
 		t.Fatal("no transfer event")
+	}
+}
+
+// ---- joining by link: who lets in, how long the newcomer waits ------------------------------------------------
+
+// joinLettersTo drops the join messages sent to n; everything else arrives.
+func joinLettersTo(n *gNode) func(gLetter) bool {
+	return func(l gLetter) bool { return l.to == n.node && strings.HasPrefix(l.pm.GetMetadata(), "fogjoin2:") }
+}
+
+// joinsSent counts the join messages n has sent.
+func (w *gWorld) joinsSent(n *gNode) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := 0
+	for _, l := range w.sentLog {
+		if l.from == n.node && strings.HasPrefix(l.pm.GetMetadata(), "fogjoin2:") {
+			c++
+		}
+	}
+	return c
+}
+
+func (w *gWorld) received(node [32]byte) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.toNode[node]
+}
+
+func strangerKey(t *testing.T) [32]byte {
+	t.Helper()
+	p, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pub [32]byte
+	copy(pub[:], p)
+	return pub
+}
+
+// askAs hands alice the join message of the account pub.
+func askAs(t *testing.T, alice *gNode, group, nonce string, pub [32]byte) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"v": 1, "g": group, "n": nonce, "p": hex.EncodeToString(pub[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alice.app.OnGroupMessage(context.Background(), convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: "fogjoin2:" + string(raw)}) {
+		t.Fatal("a join message must be taken")
+	}
+}
+
+func TestApprovalInviteNeedsTheRightToLetIn(t *testing.T) {
+	_, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true}); !errors.Is(err, app.ErrNoRight) {
+		t.Errorf("a member who cannot let in made an approval invite: %v", err)
+	}
+	if _, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour}); err != nil {
+		t.Errorf("a member still makes a plain invite: %v", err)
+	}
+	if _, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true}); err != nil {
+		t.Errorf("the owner makes an approval invite: %v", err)
+	}
+	// the log lets anybody join an open group or a channel by themselves: approval would be no border
+	for _, kind := range []string{app.GroupOpen, app.GroupChannel} {
+		g, err := alice.app.CreateGroup(ctx, "Открытая "+kind, "", kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true}); !errors.Is(err, app.ErrRequest) {
+			t.Errorf("%s: approval invite: %v, want ErrRequest", kind, err)
+		}
+	}
+}
+
+func TestPendingGroupShowsItsDeadline(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		ttl  time.Duration
+		want time.Time // the sooner of a week from now and the term of the link
+	}{
+		{"the week", 30 * 24 * time.Hour, testNow.Add(7 * 24 * time.Hour)},
+		{"the term of the link", time.Hour, testNow.Add(time.Hour)},
+	} {
+		g, _ := alice.app.CreateGroup(ctx, c.name, "", app.GroupPrivate)
+		inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: c.ttl, Approval: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := bob.app.JoinGroup(ctx, inv.Link)
+		if err != nil || !info.Pending || info.PendingUntil != c.want.Unix() {
+			t.Errorf("%s: %+v, %v; want PendingUntil %d", c.name, info, err, c.want.Unix())
+		}
+		if again, err := bob.app.GroupInfoOf(g.ID); err != nil || again.PendingUntil != c.want.Unix() {
+			t.Errorf("%s: GroupInfoOf %+v, %v", c.name, again, err)
+		}
+		if own, _ := alice.app.GroupInfoOf(g.ID); own.PendingUntil != 0 {
+			t.Errorf("a member waits for nothing: %+v", own)
+		}
+	}
+	// let in: nothing to wait for any more
+	g, _ := alice.app.CreateGroup(ctx, "Открытая ссылка", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if got, _ := bob.app.GroupInfoOf(g.ID); got.Pending || got.PendingUntil != 0 {
+		t.Errorf("after the admission: %+v", got)
+	}
+}
+
+func TestPendingGroupHistoryIsEmptyNotMissing(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	page, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20)
+	if !errors.Is(err, app.ErrPendingAdmission) || len(page.Messages) != 0 {
+		t.Errorf("history of a pending group: %+v, %v", page, err)
+	}
+	pins, err := bob.app.ChatPins(ctx, gref(g.ID, ""))
+	if !errors.Is(err, app.ErrPendingAdmission) || len(pins) != 0 {
+		t.Errorf("pins of a pending group: %+v, %v", pins, err)
+	}
+	if _, err := bob.app.ChatHistory(ctx, gref("fog_grp_000000000000_00000000", ""), "", 20); !errors.Is(err, app.ErrNoChat) {
+		t.Errorf("a group that is not kept: %v", err)
+	}
+	// a removed member waits for nothing: the chat is gone, as before
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, err := bob.app.ChatHistory(ctx, gref(id, ""), "", 20); !errors.Is(err, app.ErrNoChat) {
+		t.Errorf("the history of a group we were removed from: %v", err)
+	}
+}
+
+func TestJoinIsAskedAgainWhileWaiting(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if got := w.joinsSent(bob); got != 1 {
+		t.Fatalf("the creator is the maker of the link: %d join messages, want 1", got)
+	}
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
+		t.Errorf("asked again within a minute: %d groups, %d messages", n, w.joinsSent(bob))
+	}
+	w.clk.off.Store(int64(31 * time.Minute))
+	if n := bob.app.RetryPendingJoins(ctx); n != 1 || w.joinsSent(bob) != 2 {
+		t.Errorf("after half an hour: %d groups, %d messages, want 1 and 2", n, w.joinsSent(bob))
+	}
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 2 {
+		t.Errorf("a second press at once: %d groups, %d messages", n, w.joinsSent(bob))
+	}
+	// the request arrives once the way is open
+	w.drop = nil
+	w.clk.off.Store(int64(33 * time.Minute))
+	bob.app.RetryPendingJoins(ctx)
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 1 || reqs[0].Node != bob.nodeHex() {
+		t.Errorf("requests %+v, %v", reqs, err)
+	}
+	// past the term of the link: nothing is sent any more
+	sent := w.joinsSent(bob)
+	w.clk.off.Store(int64(25 * time.Hour))
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != sent {
+		t.Errorf("after the term: %d groups, %d messages, want none", n, w.joinsSent(bob)-sent)
+	}
+}
+
+func TestOnlyAPendingGroupIsAskedAgain(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По ссылке", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 48 * time.Hour})
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if info, _ := bob.app.GroupInfoOf(g.ID); info.Pending {
+		t.Fatalf("bob is not in: %+v", info)
+	}
+	sent := w.joinsSent(bob)
+	w.clk.off.Store(int64(31 * time.Minute))
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != sent {
+		t.Errorf("a member is not asking: %d groups, %d messages", n, w.joinsSent(bob)-sent)
+	}
+	// removed (not banned): the link is still good, and a repeat would let the member back in by itself
+	if err := alice.app.GroupRemove(ctx, g.ID, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.clk.off.Store(int64(62 * time.Minute))
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != sent {
+		t.Errorf("a removed member asks again: %d groups, %d messages", n, w.joinsSent(bob)-sent)
+	}
+}
+
+func TestStartAsksPendingGroupsAgain(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.clk.off.Store(int64(2 * time.Minute))
+	if err := bob.app.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bob.app.Stop(ctx) })
+	deadline := time.Now().Add(5 * time.Second)
+	for w.joinsSent(bob) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := w.joinsSent(bob); got != 2 {
+		t.Fatalf("after the start: %d join messages, want 2", got)
+	}
+}
+
+// adminTeam is alice's private group with bob in it as an admin.
+func adminTeam(t *testing.T, n int) (*gWorld, []*gNode, string) {
+	t.Helper()
+	w, ns := newGroupWorld(t, n)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "Закрытая", "", app.GroupPrivate)
+	first, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	if _, err := bob.app.JoinGroup(ctx, first.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.GroupSetRole(ctx, g.ID, bob.nodeHex(), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	return w, ns, g.ID
+}
+
+// joinsSentTo counts the join messages from has sent to to.
+func (w *gWorld) joinsSentTo(from, to *gNode) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := 0
+	for _, l := range w.sentLog {
+		if l.from == from.node && l.to == to.node && strings.HasPrefix(l.pm.GetMetadata(), "fogjoin2:") {
+			c++
+		}
+	}
+	return c
+}
+
+// An approval link: its nonce lets nobody in by itself, so the creator, who may be the one to decide, is
+// asked too.
+func TestJoinAlsoAsksTheCreator(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	ask, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.drop = joinLettersTo(bob) // the maker of the link does not hear
+	if _, err := carol.app.JoinGroup(ctx, ask.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if got := w.joinsSentTo(carol, alice); got != 1 {
+		t.Errorf("%d join messages to the creator, want 1", got)
+	}
+	if reqs, err := alice.app.GroupJoinRequests(id); err != nil || len(reqs) != 1 || reqs[0].Node != carol.nodeHex() {
+		t.Errorf("the creator has no request: %+v, %v", reqs, err)
+	}
+}
+
+// A link without approval lets in whoever holds its nonce. The creator, who may have been removed since,
+// is not told it: only the maker of the link is asked, at once and on every repeat.
+func TestAnOpenLinkAsksItsMakerOnly(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, dave := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	open, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.drop = joinLettersTo(bob)
+	if _, err := dave.app.JoinGroup(ctx, open.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.clk.off.Store(int64(31 * time.Minute))
+	dave.app.RetryPendingJoins(ctx)
+	w.drain()
+	if toMaker, toCreator := w.joinsSentTo(dave, bob), w.joinsSentTo(dave, alice); toMaker != 2 || toCreator != 0 {
+		t.Errorf("join messages: %d to the maker, %d to the creator, want 2 and 0", toMaker, toCreator)
+	}
+}
+
+func TestRequestGoesWhenSomebodyElseLetsIn(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	ask, _ := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drain()
+	if _, err := carol.app.JoinGroup(ctx, ask.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	for _, n := range []*gNode{alice, bob} {
+		if reqs, err := n.app.GroupJoinRequests(id); err != nil || len(reqs) != 1 {
+			t.Fatalf("both may let in, both have the request: %+v, %v", reqs, err)
+		}
+	}
+	if err := bob.app.GroupJoinDecide(ctx, id, carol.nodeHex(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(id); err != nil || len(reqs) != 0 {
+		t.Errorf("the request of a member stays on the other desk: %+v, %v", reqs, err)
+	}
+}
+
+func TestDeclinedRequestDoesNotComeBack(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.GroupJoinDecide(ctx, g.ID, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	// the newcomer is told nothing, so the request is repeated: it must not come back to the desk
+	w.clk.off.Store(int64(31 * time.Minute))
+	if n := bob.app.RetryPendingJoins(ctx); n != 1 {
+		t.Fatalf("the newcomer asks again: %d", n)
+	}
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 0 {
+		t.Errorf("a declined request is back: %+v, %v", reqs, err)
+	}
+	// another invitation is another request
+	inv2, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	w.drain()
+	if _, err := bob.app.JoinGroup(ctx, inv2.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 1 {
+		t.Errorf("a request by a new invitation: %+v, %v", reqs, err)
+	}
+}
+
+func TestHandOversAreBoundedPerGroup(t *testing.T) {
+	w, ns := newGroupWorld(t, 1)
+	alice := ns[0]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По ссылке", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	ask := func(pubs [][32]byte) (served int) {
+		for _, pub := range pubs {
+			askAs(t, alice, g.ID, inv.Nonce, pub)
+		}
+		for _, pub := range pubs {
+			if w.received(convsync.NodeOf(pub)) > 0 {
+				served++
+			}
+		}
+		return served
+	}
+	strangers := func(n int) (out [][32]byte) {
+		for i := 0; i < n; i++ {
+			out = append(out, strangerKey(t))
+		}
+		return out
+	}
+	first := strangers(30)
+	if got := ask(first); got != 10 {
+		t.Fatalf("%d of 30 newcomers were handed the history within a minute, want 10", got)
+	}
+	// a minute later there is room again, and a key that was refused is not counted as served
+	w.clk.off.Store(int64(time.Minute))
+	if got := ask(first[29:]); got != 1 {
+		t.Error("a refused newcomer cannot ask again")
+	}
+	if got := ask(strangers(20)); got != 9 {
+		t.Errorf("%d more were served, want 9", got)
+	}
+}
+
+func TestRequestsOfOneInviteCannotFillTheGroup(t *testing.T) {
+	_, ns := newGroupWorld(t, 1)
+	alice := ns[0]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	a, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true, Label: "a"})
+	b, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true, Label: "b"})
+	for i := 0; i < 200; i++ {
+		askAs(t, alice, g.ID, a.Nonce, strangerKey(t))
+	}
+	askAs(t, alice, g.ID, b.Nonce, strangerKey(t))
+	reqs, err := alice.app.GroupJoinRequests(g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, r := range reqs {
+		count[r.Invite]++
+	}
+	if count["a"] != 20 || count["b"] != 1 {
+		t.Errorf("requests by invitation: %v, want a=20 b=1", count)
+	}
+}
+
+// The outbox of chat/2 repeats the delivery of a message by itself and keeps it for a week: while the join
+// message waits there, another copy is only another letter in a bounded queue.
+func TestAJoinMessageStillQueuedIsNotSentAgain(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	at := func(st chat.State) {
+		w.mu.Lock()
+		w.outbox = func([16]byte) (chat.State, bool) { return st, true }
+		w.mu.Unlock()
+	}
+	at(chat.StateWaiting)
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox} {
+		at(st)
+		w.clk.off.Store(int64(time.Duration(i+1) * 31 * time.Minute))
+		if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
+			t.Errorf("state %d: %d groups asked, %d messages, want the one that waits", st, n, w.joinsSent(bob))
+		}
+	}
+	// the same link taken again is the same message
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.joinsSent(bob); got != 1 {
+		t.Errorf("the same link again: %d messages, want 1", got)
+	}
+	// another invitation is another message
+	inv2, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 24 * time.Hour, Approval: true})
+	if _, err := bob.app.JoinGroup(ctx, inv2.Link); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.joinsSent(bob); got != 2 {
+		t.Errorf("another link: %d messages, want 2", got)
+	}
+	// once it has arrived (and was not answered), it is asked again
+	at(chat.StateDelivered)
+	w.clk.off.Store(int64(3 * time.Hour))
+	if n := bob.app.RetryPendingJoins(ctx); n != 1 || w.joinsSent(bob) != 3 {
+		t.Errorf("after the delivery: %d groups, %d messages, want 1 and 3", n, w.joinsSent(bob))
+	}
+}
+
+// slowScanKV widens the window between counting the requests and writing one.
+type slowScanKV struct{ store.KV }
+
+func (k slowScanKV) Scan(prefix []byte, limit int) ([]store.Entry, error) {
+	out, err := k.KV.Scan(prefix, limit)
+	time.Sleep(5 * time.Millisecond)
+	return out, err
+}
+
+// Join messages come in on many streams at once: the limit of one invitation holds then too.
+func TestRequestLimitHoldsForMessagesAtOnce(t *testing.T) {
+	groupWorldConfig = func(c *app.Config) { c.Store = slowScanKV{c.Store} }
+	t.Cleanup(func() { groupWorldConfig = nil })
+	_, ns := newGroupWorld(t, 1)
+	alice := ns[0]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		pub := strangerKey(t)
+		raw, err := json.Marshal(map[string]any{"v": 1, "g": g.ID, "n": inv.Nonce, "p": hex.EncodeToString(pub[:])})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			alice.app.OnGroupMessage(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: "fogjoin2:" + string(raw)})
+		}()
+	}
+	wg.Wait()
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 20 {
+		t.Errorf("%d requests wait on one invitation (%v), want 20", len(reqs), err)
+	}
+}
+
+// Two who may let in hold the same request. One lets the newcomer in and later removes them, and the other
+// never looked in between: the old request must not be there to bring them back.
+func TestRequestGoesWithTheMemberItAskedFor(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	ask, _ := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drain()
+	if _, err := carol.app.JoinGroup(ctx, ask.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.GroupJoinDecide(ctx, id, carol.nodeHex(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.app.GroupRemove(ctx, id, carol.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if reqs, err := alice.app.GroupJoinRequests(id); err != nil || len(reqs) != 0 {
+		t.Errorf("the request of a member who was let in and removed: %+v, %v", reqs, err)
+	}
+}
+
+// A member whose copy of the log was lost takes a newer open link: the history brings their own old join
+// back, so they are in without writing a new one. When they are then removed (not banned) the link is
+// still open, and nothing but a person may take it again.
+func TestARemovedMemberDoesNotJoinAgainByItself(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	again, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := bob.eng.Log().Drop(convlog.Group(id)); err != nil {
+		t.Fatal(err)
+	}
+	w.clk.off.Store(int64(11 * time.Minute)) // the history may be handed to bob again
+	if _, err := bob.app.JoinGroup(ctx, again.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if info, err := bob.app.GroupInfoOf(id); err != nil || info.Pending {
+		t.Fatalf("bob is not back from the history: %+v, %v", info, err)
+	}
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if roles := memberRoles(t, alice, id); len(roles) != 1 {
+		t.Errorf("the removed member came back by itself: %v", roles)
+	}
+}
+
+// Past its deadline a wait is over: nothing is repeated, and the group says so instead of "waiting".
+func TestAnExpiredWaitReadsAsExpired(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	info, err := bob.app.JoinGroup(ctx, inv.Link)
+	if err != nil || !info.Pending || info.PendingExpired {
+		t.Fatalf("a fresh wait: %+v, %v", info, err)
+	}
+	w.clk.off.Store(int64(time.Hour)) // the deadline itself
+	got, err := bob.app.GroupInfoOf(g.ID)
+	if err != nil || !got.Pending || !got.PendingExpired || got.PendingUntil != info.PendingUntil {
+		t.Errorf("GroupInfoOf after the deadline: %+v, %v", got, err)
+	}
+	if list, err := bob.app.Groups(); err != nil || len(list) != 1 || !list[0].PendingExpired {
+		t.Errorf("Groups after the deadline: %+v, %v", list, err)
+	}
+	page, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20)
+	if !errors.Is(err, app.ErrAdmissionExpired) || errors.Is(err, app.ErrPendingAdmission) || len(page.Messages) != 0 {
+		t.Errorf("history after the deadline: %+v, %v", page, err)
+	}
+	if pins, err := bob.app.ChatPins(ctx, gref(g.ID, "")); !errors.Is(err, app.ErrAdmissionExpired) || len(pins) != 0 {
+		t.Errorf("pins after the deadline: %+v, %v", pins, err)
+	}
+	if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
+		t.Errorf("asked after the deadline: %d groups, %d messages", n, w.joinsSent(bob))
+	}
+	if own, _ := alice.app.GroupInfoOf(g.ID); own.PendingExpired {
+		t.Errorf("a member waits for nothing: %+v", own)
+	}
+}
+
+// A wait that is over stays in the list, saying so, for a week past its deadline: whatever the term of
+// the link, the person sees that nobody answered before the group goes. Only the person removes it sooner.
+func TestAnExpiredWaitStaysForAWeekPastItsDeadline(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		name     string
+		ttl      time.Duration
+		deadline time.Duration // after joining
+	}{
+		{"a link longer than the wait", 8 * day, 7 * day},
+		{"a link shorter than the wait", time.Hour, time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, ns := newGroupWorld(t, 2)
+			alice, bob := ns[0], ns[1]
+			ctx := context.Background()
+			g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+			inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: c.ttl, Approval: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.drop = joinLettersTo(alice)
+			if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range []time.Duration{c.deadline, c.deadline + 7*day - time.Second} {
+				w.clk.off.Store(int64(at))
+				list, err := bob.app.Groups()
+				if err != nil || len(list) != 1 || !list[0].Pending || !list[0].PendingExpired {
+					t.Fatalf("%v after joining: %+v, %v; want the group, its wait over", at, list, err)
+				}
+				if _, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20); !errors.Is(err, app.ErrAdmissionExpired) {
+					t.Errorf("%v after joining, history: %v, want ErrAdmissionExpired", at, err)
+				}
+			}
+			w.clk.off.Store(int64(c.deadline + 7*day))
+			if list, err := bob.app.Groups(); err != nil || len(list) != 0 {
+				t.Errorf("a week past the deadline: %+v, %v; want nothing", list, err)
+			}
+			if _, err := bob.app.ChatHistory(ctx, gref(g.ID, ""), "", 20); !errors.Is(err, app.ErrNoChat) {
+				t.Errorf("history of a group that went: %v", err)
+			}
+		})
+	}
+}
+
+func TestTheUserRemovesAnExpiredWaitSooner(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	w.drop = joinLettersTo(alice)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.clk.off.Store(int64(2 * time.Hour))
+	if err := bob.app.ForgetGroup(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := bob.app.Groups(); err != nil || len(list) != 0 {
+		t.Errorf("after the removal: %+v, %v", list, err)
 	}
 }
