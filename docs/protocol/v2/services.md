@@ -343,7 +343,9 @@ one that is on its interface or that two networks agree on (wire.md §7.2). **On
 decides it**; "do not specify a country" means there is none. A node without a listener gives its
 address to a contact the user keeps or a member of a shared space only, never to a blocked one, a
 redeemer not yet accepted, or on an invitation. A node whose application states who may learn the
-address holds to that with a listener too. Two conditions are about the peer: its country and
+address holds to that with a listener too, also when it agrees to an exchange of addresses at the
+relay: the caller is then the node the relay names in `INCOMING.source`, and a node it does not let
+learn the address is answered with no agreement. Two conditions are about the peer: its country and
 the route policy row for it, both by GeoIP of `PEER_ADDR`. They are decided when `PEER_ADDR` is
 known, never before: asking for and agreeing to addresses do not depend on them (before it there is
 no destination to ask the policy about). A side that may not punch answers a `PUNCH_OFFER` with an

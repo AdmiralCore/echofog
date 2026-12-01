@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net"
 	"net/netip"
@@ -15,8 +16,11 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 )
 
 // ---- a UDP network in memory
@@ -332,4 +336,43 @@ func TestPunchSocketPortIsForwardedAndOffered(t *testing.T) {
 	}
 	w.a.rt.SetCallRoute(route.Relay)
 	eventuallyIn(t, 10*time.Second, "the end of the forwarding", func() bool { return g.mapped(port, true) })
+}
+
+// The socket looks at an Init only from the IP of a target of the attempt that runs: a stranger who
+// knows the port and even the key gets no flow, and no carrier reaches the accept path. (The filter is
+// the main protection of the socket; noise3 has its own test of the mechanism, this one of its use.)
+func TestPunchSocketIgnoresInitsFromStrangers(t *testing.T) {
+	w := newSocketWorld(t, nil, nil)
+	w.openChat(t)
+	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
+	mask := w.pa.Net(w.b.id.DeviceID, 0).(interface{ Mask() []byte }).Mask()
+	var target netip.AddrPort
+	for _, a := range w.udp.open() {
+		if a.Addr() == w.aSeen.Addr() {
+			target = a
+		}
+	}
+	if !target.IsValid() || len(mask) != 33 {
+		t.Fatalf("the stand is wrong: socket %v, key %x", target, mask)
+	}
+	var key noise3.MaskKey
+	if _, err := rand.Read(key.Private[:]); err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := noise3.NewListener(noise3.ListenerConfig{
+		Conn: w.udp.listen(netip.MustParseAddrPort("7.7.7.7:5555")), Keys: []noise3.MaskKey{key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	var pub [32]byte
+	copy(pub[:], mask[1:])
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c, err := stranger.DialFrom(ctx, noise3.DialerConfig{MaskKey: &pub}, carrier.DialRequest{
+		Addr: &pb.Addr{Suite: objects.SuiteNoise3, Host: target.Addr().String(), Port: uint32(target.Port())}}, 24)
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("a stranger completed a handshake with the punch socket")
+	}
 }
