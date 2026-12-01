@@ -473,6 +473,7 @@
             <div class="row">
               <span class="grow last">{c.last || (c.kind === 'group' ? $t('chats.members', { n: c.members }) : $t('chats.noMessages'))}</span>
               {#if c.pending}<span class="tag wait" title={$t('chats.pending.' + c.pending)}><Icon name="clock" size={11} /></span>{/if}
+              {#if c.ended}<span class="tag ended" title={$t('chats.ended.' + c.ended)}><Icon name="lock" size={11} /></span>{/if}
               {#if c.requests}<span class="tag reqs" title={$t('chats.req.title', { n: c.requests })}><Icon name="userPlus" size={11} /> {c.requests}</span>{/if}
               {#if c.mentions}<span class="badge mention" title={$t('chats.mentionsTitle', { n: c.mentions })}>@</span>{/if}
               {#if c.unread}<span class="badge" title={$t('chats.unreadTitle', { n: c.unread })} in:badgeIn={{ on: armed }} out:badgeOut={{ on: armed }} use:bump={c.unread}>{c.unread}</span>{/if}

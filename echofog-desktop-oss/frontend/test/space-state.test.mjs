@@ -52,3 +52,15 @@ test('after the term with no answer the line is neutral and offers a resend', ()
   }
   assert.ok(chats.ru['chats.resend'] && chats.en['chats.resend']);
 });
+
+// SPACE-STATE-1d: the chat list marks an ended space, and the banned text says the block may be lifted.
+test('the chat list marks an ended space and the banned text leaves a way back', () => {
+  const list = readFileSync(new URL('../src/lib/views/Chats.svelte', import.meta.url), 'utf8');
+  assert.match(list, /\{#if c\.ended\}/, 'the row carries the ended mark');
+  assert.match(store, /ended: d\.ended \|\| ''/);
+  for (const lang of ['en', 'ru']) {
+    assert.ok(chats[lang]['chats.ended.banned'], `${lang} banned`);
+  }
+  assert.match(chats.ru['chats.ended.banned'], /Вас заблокировали\. Если блокировку снимут, можно войти по ссылке снова\./);
+  assert.match(chats.en['chats.ended.banned'], /If the block is lifted, you can join by the link again/);
+});
