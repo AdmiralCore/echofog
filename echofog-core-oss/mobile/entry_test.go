@@ -111,3 +111,25 @@ func TestAnEntryLineJoinsAndTheCountryIsKept(t *testing.T) {
 		t.Fatalf("a cleared country came back: %q", cc)
 	}
 }
+
+// A phone listens for nobody, so its contact link leads through the entry node it joined by
+// (drafts/reach-card.md): without it nobody can add the phone.
+func TestAPhoneBehindAnEntryNodeHasAContactLink(t *testing.T) {
+	_, line := entryHost(t)
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	call(t, "set_country", `{"country":"de"}`)
+	if joined := call(t, "entry_join", `{"entry":`+quote(line)+`}`)["joined"]; joined != true {
+		t.Fatalf("joined = %v", joined)
+	}
+	var st map[string]any
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		st = call(t, "access", "{}")
+		if link, _ := st["Link"].(string); strings.HasPrefix(link, "echofog://") {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no contact link: %v", st["LinkError"])
+		}
+	}
+}
