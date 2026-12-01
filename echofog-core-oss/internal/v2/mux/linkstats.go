@@ -19,7 +19,12 @@ type CarrierStatser interface {
 }
 
 // CarrierStatsOf is what c knows of its connection; false when it tells nothing.
-func CarrierStatsOf(c any) (CarrierStats, bool) { return CarrierStats{}, false }
+func CarrierStatsOf(c any) (CarrierStats, bool) {
+	if s, ok := c.(CarrierStatser); ok {
+		return s.CarrierStats()
+	}
+	return CarrierStats{}, false
+}
 
 // DatagramQueuer is implemented by a carrier with a send queue of its own for datagrams (optional):
 // how many wait now, and the most that did since the last call.
@@ -28,7 +33,13 @@ type DatagramQueuer interface {
 }
 
 // DatagramQueue is the connection's (DatagramQueuer).
-func (c *Conn) DatagramQueue() (now, peak int) { return 0, 0 }
+func (c *Conn) DatagramQueue() (now, peak int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now, peak = len(c.dgramQ), c.dgramPeak
+	c.dgramPeak = now
+	return now, peak
+}
 
 // LinkInfo is what a session knows of the path it sends on now.
 type LinkInfo struct {
@@ -48,4 +59,26 @@ type LinkInfo struct {
 }
 
 // LinkInfo tells of the active path; false without one. It starts the queue's next peak.
-func (s *Session) LinkInfo() (LinkInfo, bool) { return LinkInfo{}, false }
+func (s *Session) LinkInfo() (LinkInfo, bool) {
+	select {
+	case <-s.done:
+		return LinkInfo{}, false
+	default:
+	}
+	s.mu.Lock()
+	p := s.active
+	if p == nil {
+		s.mu.Unlock()
+		return LinkInfo{}, false
+	}
+	info := LinkInfo{PathID: p.id, Kind: p.kind, RTT: p.rtt, MinRTT: p.minRTT, ReceiveDropped: s.stats.DatagramsDropped}
+	c := p.carrier
+	s.mu.Unlock()
+	// the carrier takes its own locks: ask it outside the session's
+	info.Carrier, info.HasCarrier = CarrierStatsOf(c)
+	if q, ok := c.(DatagramQueuer); ok {
+		info.Queue, info.QueuePeak = q.DatagramQueue()
+	}
+	info.Loss = LossOf(c)
+	return info, true
+}

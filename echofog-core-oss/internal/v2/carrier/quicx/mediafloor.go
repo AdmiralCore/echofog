@@ -102,12 +102,23 @@ type mediaFloor struct {
 	tokens float64
 	last   monotime.Time
 	size   atomic.Int64 // the connection's datagram size, bytes
+
+	seenCwnd, seenInflight, seenLost atomic.Uint64 // snapshot
 }
 
 var _ qc.CongestionControlEx = (*mediaFloor)(nil)
 
-// snapshot is what the statistics of a call read of the connection.
-func (f *mediaFloor) snapshot() mux.CarrierStats { return mux.CarrierStats{} }
+// snapshot is what the statistics of a call read of the connection: kept from the controller's own
+// callbacks, as the controller under it is not safe to ask from another goroutine.
+func (f *mediaFloor) snapshot() mux.CarrierStats {
+	return mux.CarrierStats{CwndBytes: f.seenCwnd.Load(), InflightBytes: f.seenInflight.Load(), LostPackets: f.seenLost.Load()}
+}
+
+// note keeps what is in flight and the window as they are now.
+func (f *mediaFloor) note(inFlight qc.ByteCount) {
+	f.seenInflight.Store(uint64(max(0, inFlight)))
+	f.seenCwnd.Store(uint64(max(0, f.GetCongestionWindow())))
+}
 
 func newMediaFloor(inner qc.CongestionControl, offer *offeredRate) *mediaFloor {
 	f := &mediaFloor{inner: inner, offer: offer, now: time.Now}
@@ -192,6 +203,7 @@ func (f *mediaFloor) TimeUntilSend(inFlight qc.ByteCount) monotime.Time {
 
 func (f *mediaFloor) OnPacketSent(t monotime.Time, inFlight qc.ByteCount, pn qc.PacketNumber, n qc.ByteCount, retransmittable bool) {
 	f.inner.OnPacketSent(t, inFlight, pn, n, retransmittable)
+	defer f.note(inFlight)
 	if rate := f.floorRate(); rate > 0 {
 		f.mu.Lock()
 		f.refill(t, rate)
@@ -206,11 +218,23 @@ func (f *mediaFloor) OnPacketAcked(pn qc.PacketNumber, acked, prior qc.ByteCount
 }
 func (f *mediaFloor) OnCongestionEvent(pn qc.PacketNumber, lost, prior qc.ByteCount) {
 	f.inner.OnCongestionEvent(pn, lost, prior)
+	if f.ex == nil && lost > 0 {
+		f.seenLost.Add(1)
+	}
 }
 func (f *mediaFloor) OnCongestionEventEx(prior qc.ByteCount, t monotime.Time, acked []qc.AckedPacketInfo, lost []qc.LostPacketInfo) {
 	if f.ex != nil {
 		f.ex.OnCongestionEventEx(prior, t, acked, lost)
 	}
+	left := prior
+	for _, a := range acked {
+		left -= a.BytesAcked
+	}
+	for _, l := range lost {
+		left -= l.BytesLost
+	}
+	f.seenLost.Add(uint64(len(lost)))
+	f.note(left)
 }
 func (f *mediaFloor) OnRetransmissionTimeout(retransmitted bool) {
 	f.inner.OnRetransmissionTimeout(retransmitted)

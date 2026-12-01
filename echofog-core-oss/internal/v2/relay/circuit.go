@@ -237,6 +237,20 @@ func (c *Circuit) DatagramLoss() mux.DatagramLoss {
 	return conn.DatagramLoss()
 }
 
+// CarrierStats implements mux.CarrierStatser: the connection the circuit's stream travels in.
+func (c *Circuit) CarrierStats() (mux.CarrierStats, bool) { return mux.CarrierStatsOf(c.pipe) }
+
+// DatagramQueue implements mux.DatagramQueuer: the queue of the connection inside the circuit.
+func (c *Circuit) DatagramQueue() (now, peak int) {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return 0, 0
+	}
+	return conn.DatagramQueue()
+}
+
 // AttachDatagrams routes the session's datagrams over a datagram circuit to the same peer
 // instead of the mux inside the stream circuit (wire.md §8.4: datagram circuits).
 func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {

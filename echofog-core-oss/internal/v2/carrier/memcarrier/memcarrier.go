@@ -227,3 +227,6 @@ func (d *delayRW) Close() error {
 func (c lossyCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
 
 func (c lossyCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }
+
+// CarrierStats forwards what the wrapped carrier knows (mux.CarrierStatser).
+func (c lossyCarrier) CarrierStats() (mux.CarrierStats, bool) { return mux.CarrierStatsOf(c.Carrier) }

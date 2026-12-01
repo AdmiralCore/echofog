@@ -88,7 +88,8 @@ func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 	// stays bounded by what the call layer offers and by the peer's flow-control windows, not by this
 	// controller; the peer can only slow it (its acknowledgements cannot make us send what we do not have).
 	if cc := congestion.Build(conn, congestion.Config{Mode: congestion.BBR, BBRProfile: "conservative"}); cc != nil {
-		conn.SetCongestionControl(newMediaFloor(cc, &c.offered))
+		c.floor = newMediaFloor(cc, &c.offered)
+		conn.SetCongestionControl(c.floor)
 	}
 	c.out = make(chan []byte, datagramQueue)
 	go c.sendDatagrams()
@@ -117,6 +118,7 @@ type Carrier struct {
 
 	// offered is the datagram rate this side asks the carrier to send (see mediaFloor).
 	offered offeredRate
+	floor   *mediaFloor // nil: no controller of ours on the connection
 
 	// limit is the largest datagram the transport takes (MaxDatagramSize), read from the connection
 	// and refreshed at most once per limitTTL or when the transport refuses a datagram as too big.
@@ -138,6 +140,7 @@ var (
 	_ mux.Carrier             = (*Carrier)(nil)
 	_ mux.DatagramLossCounter = (*Carrier)(nil)
 	_ mux.MediaOfferer        = (*Carrier)(nil)
+	_ mux.CarrierStatser      = (*Carrier)(nil)
 )
 
 // limitTTL is how long a read of the transport's datagram limit stands: the path MTU can change.
@@ -182,6 +185,14 @@ func (c *Carrier) MaxDatagramSize() int {
 // DatagramLoss counts what was lost inside the carrier (mux.DatagramLossCounter).
 func (c *Carrier) DatagramLoss() mux.DatagramLoss {
 	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
+}
+
+// CarrierStats implements mux.CarrierStatser.
+func (c *Carrier) CarrierStats() (mux.CarrierStats, bool) {
+	if c.floor == nil {
+		return mux.CarrierStats{}, false
+	}
+	return c.floor.snapshot(), true
 }
 
 // OfferMedia records n bytes of local call media about to be sent (mux.MediaOfferer): the rate the media

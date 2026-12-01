@@ -109,6 +109,7 @@ func (c *ConnConfig) fill() {
 // ConnStats counts what the connection dropped or skipped.
 type ConnStats struct {
 	DatagramsDroppedOut   uint64 // send queue full
+	DatagramsAged         uint64 // waited longer than DatagramMaxAge for the writer
 	DatagramsDroppedIn    uint64 // receive queue full
 	DatagramsDroppedBytes uint64 // part of DatagramsDroppedIn cut by the byte ceiling
 	StreamsRefused        uint64 // peer exceeded MaxStreams
@@ -142,6 +143,7 @@ type Conn struct {
 	ctrlQ      [][]byte
 	dataQ      [][]byte
 	dgramQ     [][]byte
+	dgramPeak  int         // the most dgramQ held since DatagramQueue was asked
 	dgramAt    []time.Time // when each queued datagram came, kept only with a maximum age
 	writing    bool
 	// Sealed mode (wire.md §8.5): after StartSealing, the carrier is one pipe of records.
@@ -313,7 +315,7 @@ func (c *Conn) MaxDatagramSize() int { return MaxDatagram }
 func (c *Conn) DatagramLoss() DatagramLoss {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return DatagramLoss{QueueFull: c.stats.DatagramsDroppedOut, RecvFull: c.stats.DatagramsDroppedIn}
+	return DatagramLoss{QueueFull: c.stats.DatagramsDroppedOut, RecvFull: c.stats.DatagramsDroppedIn, Aged: c.stats.DatagramsAged}
 }
 
 // SendDatagram queues one datagram in a MUX_DATAGRAM frame. A full queue drops it (counted).
@@ -334,6 +336,7 @@ func (c *Conn) SendDatagram(d []byte) error {
 		return nil
 	}
 	c.dgramQ = append(c.dgramQ, b)
+	c.dgramPeak = max(c.dgramPeak, len(c.dgramQ))
 	if c.cfg.DatagramMaxAge > 0 {
 		c.dgramAt = append(c.dgramAt, time.Now())
 	}
@@ -364,7 +367,7 @@ const writeBatch = 64 << 10
 const agedDatagramBatch = writeBatch / 2
 
 // takeDatagramsLocked appends the queued datagrams to buf. Without a maximum age it takes them all.
-// With one it drops those that waited too long (counted like those a full queue drops) and takes
+// With one it drops those that waited too long (DatagramsAged) and takes
 // at most agedDatagramBatch bytes. Call with c.mu held.
 func (c *Conn) takeDatagramsLocked(buf *[]byte) {
 	if c.cfg.DatagramMaxAge <= 0 {
@@ -377,7 +380,7 @@ func (c *Conn) takeDatagramsLocked(buf *[]byte) {
 	now, size, n := time.Now(), 0, 0
 	for ; n < len(c.dgramQ) && size < agedDatagramBatch; n++ {
 		if now.Sub(c.dgramAt[n]) > c.cfg.DatagramMaxAge {
-			c.stats.DatagramsDroppedOut++
+			c.stats.DatagramsAged++
 			continue
 		}
 		*buf = append(*buf, c.dgramQ[n]...)

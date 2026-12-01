@@ -204,6 +204,7 @@ type path struct {
 	// guarded by Session.mu
 	streams   map[*Stream]struct{}
 	rtt       time.Duration
+	minRTT    time.Duration // the lowest rtt measured on the path
 	keepalive time.Duration
 	pings     map[[8]byte]*pingWait
 	// failing: the path was the active path and missed a PONG or went silent with traffic
@@ -846,9 +847,12 @@ func (s *Session) ping(ctx context.Context, p *path) (time.Duration, error) {
 	}
 	select {
 	case <-w.ch:
-		rtt := time.Since(start)
+		rtt := max(time.Since(start), 1) // a clock may be too coarse for a very short path
 		s.mu.Lock()
 		p.rtt = rtt
+		if p.minRTT == 0 || rtt < p.minRTT {
+			p.minRTT = rtt
+		}
 		s.mu.Unlock()
 		return rtt, nil
 	case <-ctx.Done():
