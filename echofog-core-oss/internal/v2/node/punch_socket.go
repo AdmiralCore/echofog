@@ -68,6 +68,7 @@ type punchSock struct {
 	mu    sync.Mutex
 	admit map[netip.Addr]map[DeviceID]time.Time // the attempts running against an address
 	paths map[mux.Carrier]DeviceID
+	told  map[DeviceID]bool // the peers that were told the port and the key
 }
 
 var _ PunchNetwork = (*PunchSocket)(nil)
@@ -157,7 +158,7 @@ func (p *PunchSocket) newSock(r *Runtime) (*punchSock, error) {
 		return nil, err
 	}
 	s := &punchSock{mask: keys.New(keys.X25519, pub), admit: map[netip.Addr]map[DeviceID]time.Time{},
-		paths: map[mux.Carrier]DeviceID{}}
+		paths: map[mux.Carrier]DeviceID{}, told: map[DeviceID]bool{}}
 	s.l, err = noise3.NewListener(noise3.ListenerConfig{Conn: conn, Keys: []noise3.MaskKey{key},
 		LowPower: r.cfg.Profile.LowPower, Admit: func(a netip.Addr) bool { return len(s.expected(a)) > 0 }})
 	if err != nil {
@@ -205,6 +206,13 @@ func (s *punchSock) close() {
 		_ = c.Close()
 	}
 	_ = s.l.Close()
+}
+
+// tell notes that a peer learns the port and the key of the socket.
+func (s *punchSock) tell(peer DeviceID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.told[peer] = true
 }
 
 // expect opens the socket to Inits from an address for one attempt with a peer.
@@ -349,13 +357,23 @@ func (p *PunchSocket) sweep(r *Runtime) {
 			for c, peer := range s.paths {
 				held[c] = peer
 			}
+			told := make([]DeviceID, 0, len(s.told))
+			for peer := range s.told {
+				told = append(told, peer)
+			}
 			s.mu.Unlock()
-			for c, peer := range held {
+			// who knows the port and the key decides, not what paths are left: the other end may
+			// have closed the path already
+			for _, peer := range told {
 				if r.mayKeepPunched(peer) {
 					continue
 				}
-				_ = c.Close()
 				p.retire(s)
+				for c, at := range held {
+					if at == peer {
+						_ = c.Close()
+					}
+				}
 			}
 		}
 		p.dropIdleRetired()
@@ -430,6 +448,7 @@ func (n *socketNet) OwnAddrs() []netip.AddrPort {
 	if s == nil {
 		return nil
 	}
+	s.tell(n.peer)
 	var mapped []netip.AddrPort
 	if s.pm != nil {
 		for _, m := range s.pm.Mappings() {
