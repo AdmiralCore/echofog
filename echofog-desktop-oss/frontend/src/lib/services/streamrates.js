@@ -61,7 +61,9 @@ export function rates(a, b, own) {
         sessionDroppedIn: perIf(an.sessionDroppedIn, bn.sessionDroppedIn), rateDroppedIn: perIf(an.rateDroppedIn, bn.rateDroppedIn),
         portQueue: bn.portQueue ?? null, portQueueMax: bn.portQueueMax ?? null,
         // the path and the receiver (the core's numbers; counters are made per second)
-        pathId: bn.pathId ?? null, carrier: bn.carrier ?? null, rttMinMs: bn.rttMinMs ?? null, rxKbps: bn.rxKbps ?? null,
+        // the core sends rxBytes (a total): the rate is the window's to work out; carrier is not in the core yet
+        pathId: bn.pathId ?? null, carrier: bn.carrier ?? null, rttMinMs: bn.rttMinMs ?? null,
+        rxKbps: bn.rxBytes != null ? Math.max(0, ((bn.rxBytes - (an.rxBytes || 0)) * 8) / dt / 1000) : null,
         rxPackets: perIf(an.rxPackets, bn.rxPackets), rxReordered: perIf(an.rxReordered, bn.rxReordered), rxDup: perIf(an.rxDup, bn.rxDup),
         rxJitterMs: bn.rxJitterMs ?? null, nackRepaired: perIf(an.nackRepaired, bn.nackRepaired),
         lateAfterGiveUp: perIf(an.lateAfterGiveUp, bn.lateAfterGiveUp), incomplete: perIf(an.incomplete, bn.incomplete),
@@ -69,7 +71,7 @@ export function rates(a, b, own) {
         assembleMsP50: bn.assembleMsP50 ?? null, assembleMsP95: bn.assembleMsP95 ?? null,
         // the feedback the sender got this second, and the sender's own counters
         fbKbps: bn.fbKbps ?? null, fbLoss: bn.fbLoss ?? null, fbDelayMs: bn.fbDelayMs ?? null, fbStep: bn.fbStep ?? null,
-        fecPackets: perIf(an.fecPackets, bn.fecPackets), packetsOut: perIf(an.packetsOut, bn.packetsOut),
+        fecPackets: perIf(an.fecPackets, bn.fecPackets), packetsOut: perIf(an.videoSent, bn.videoSent), // the core has no packetsOut: video fragments sent to peers
         audSent: perIf(an.audSent, bn.audSent), audDelivered: perIf(an.audDelivered, bn.audDelivered), audDropped: perIf(an.audDropped, bn.audDropped),
         bridgeRtp: perIf(an.bridgeRtp, bn.bridgeRtp), bridgeDropped: perIf(an.bridgeDropped, bn.bridgeDropped),
         bridgeRestarts: perIf(an.bridgeRestarts, bn.bridgeRestarts),
