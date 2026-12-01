@@ -13,7 +13,10 @@
   import Input from '../components/ui/Input.svelte';
   import { t, lang, locale, LANGUAGES } from '../i18n/index.js';
 
-  let st = { self: '', link: '', linkError: '', contacts: [], open: '', messages: [] };
+  let st = {
+    self: '', link: '', linkError: '', contacts: [], open: '', messages: [],
+    draft: '', sending: false, refreshError: '',
+  };
   let log;
   const phone = createPhone(App, async (next) => {
     const more = next.messages.length !== st.messages.length || next.open !== st.open;
@@ -25,7 +28,6 @@
   });
 
   let link = '';
-  let draft = '';
   let busy = false;
   let error = '';
   let copied = false;
@@ -48,10 +50,15 @@
     link = '';
   });
 
-  const send = () => run(async () => {
-    await phone.send(draft);
-    draft = '';
-  });
+  // not through run(): the send has its own state, which opening a chat does not clear
+  async function send() {
+    error = '';
+    try {
+      await phone.send();
+    } catch (err) {
+      error = errText(err);
+    }
+  }
 
   async function copyLink() {
     copied = await copy(st.link);
@@ -59,7 +66,7 @@
   }
 
   const refresh = () => {
-    if (!document.hidden) phone.refresh().catch((err) => (error = errText(err)));
+    if (!document.hidden) phone.refresh();
   };
 
   onMount(() => {
@@ -103,7 +110,7 @@
     {/if}
 
     <form class="stack" on:submit|preventDefault={add}>
-      <Input bind:value={link} spellcheck="false" autocomplete="off" placeholder={$t('android.addPlaceholder')} aria-label={$t('android.addContact')} />
+      <Input bind:value={link} spellcheck="false" autocomplete="off" label={$t('android.linkField')} placeholder={$t('android.addPlaceholder')} />
       <Button type="submit" variant="primary" disabled={busy || !link.trim()}>{$t('android.addContact')}</Button>
     </form>
 
@@ -114,6 +121,7 @@
     {:else}
       <p class="small faint">{$t('android.noContacts')}</p>
     {/each}
+    {#if st.refreshError}<p class="small error" role="status">{st.refreshError}</p>{/if}
     {#if error}<p class="small error" role="alert">{error}</p>{/if}
   </section>
 
@@ -131,8 +139,9 @@
         {/each}
       </div>
       <form class="stack" on:submit|preventDefault={send}>
-        <Input bind:value={draft} autocomplete="off" placeholder={$t('android.message')} aria-label={$t('android.message')} />
-        <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>{$t('android.send')}</Button>
+        <Input value={st.draft} on:input={(e) => phone.type(e.currentTarget.value)} autocomplete="off" label={$t('android.message')} />
+        {#if error}<p class="small error" role="alert">{error}</p>{/if}
+        <Button type="submit" variant="primary" disabled={st.sending || !st.draft.trim()}>{$t('android.send')}</Button>
       </form>
     </section>
   {/if}

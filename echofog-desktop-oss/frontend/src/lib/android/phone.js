@@ -4,11 +4,16 @@
 
 /**
  * The state of the screen. onChange gets a new copy after every change:
- * { self, link, linkError, contacts, open, messages }. open is the node of the chat shown, or ''.
+ * { self, link, linkError, contacts, open, messages, draft, sending, refreshError }. open is the
+ * node of the chat shown, or ''; draft is what is typed for that chat.
  */
 export function createPhone(App, onChange = () => {}) {
-  const state = { self: '', link: '', linkError: '', contacts: [], open: '', messages: [] };
-  const tell = () => onChange({ ...state });
+  const state = {
+    self: '', link: '', linkError: '', contacts: [], open: '', messages: [],
+    draft: '', sending: false, refreshError: '',
+  };
+  const drafts = new Map(); // node -> what is typed for its chat
+  const tell = () => onChange({ ...state, draft: drafts.get(state.open) || '' });
   const text = (err) => String(err?.message || err);
   let running = null;
 
@@ -37,9 +42,14 @@ export function createPhone(App, onChange = () => {}) {
     await messages();
   }
 
-  /** Reads everything again; a refresh that is still running is the answer of the next one too. */
+  /**
+   * Reads everything again; a refresh that is still running is the answer of the next one too. A
+   * failure is shown until a refresh works.
+   */
   function refresh() {
-    running ||= load().finally(() => { running = null; });
+    running ||= load()
+      .then(() => { state.refreshError = ''; }, (err) => { state.refreshError = text(err); })
+      .then(() => { running = null; tell(); });
     return running;
   }
 
@@ -62,11 +72,29 @@ export function createPhone(App, onChange = () => {}) {
     await openChat(contact.node);
   }
 
-  async function send(message) {
+  /** Takes what is typed for the open chat. */
+  function type(value) {
+    if (!state.open) return;
+    drafts.set(state.open, value);
+    tell();
+  }
+
+  /** Sends the open chat's draft; one send at a time. A draft is cleared only once it has gone. */
+  async function send() {
     const node = state.open;
-    await App.PhoneSend(node, message);
+    const message = drafts.get(node) || '';
+    if (!node || !message.trim() || state.sending) return;
+    state.sending = true;
+    tell();
+    try {
+      await App.PhoneSend(node, message);
+      if (drafts.get(node) === message) drafts.delete(node);
+    } finally {
+      state.sending = false;
+      tell();
+    }
     await messages();
   }
 
-  return { refresh, openChat, closeChat, add, send };
+  return { refresh, openChat, closeChat, add, type, send };
 }
