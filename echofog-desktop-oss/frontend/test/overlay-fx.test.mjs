@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toneEffect, splitGraphemes, smoothPath, taperWidth } from '../src/lib/overlay.js';
+import { readFileSync } from 'node:fs';
+import { toneEffect, splitGraphemes, smoothPath, taperWidth, commentLetters } from '../src/lib/overlay.js';
 import { TONES } from '../src/lib/tones.js';
 import { toneGlyph } from '../src/lib/toneglyphs.js';
 
@@ -48,3 +49,16 @@ test('every tone has a glyph: a valid inline svg with no outside reference', () 
   }
   assert.equal(toneGlyph('nope'), '', 'an unknown tone has no glyph');
 });
+
+// 1b: every letter is an inline-block of its own, where a plain space has no width
+test('a comment keeps its spaces: no letter box holds a collapsible space', () => {
+  const letters = commentLetters('это был  бой');
+  assert.equal(letters.length, 12);
+  for (const { ch } of letters) assert.doesNotMatch(ch, /^[ \t]+$/, 'a plain space would be drawn with no width');
+  assert.equal(letters.map((l) => l.ch).join('').replace(/\u00a0/g, ' '), 'это был  бой');
+  assert.match(overlaySource(), /commentLetters\(e\.text\)/, 'the running comment is built from these letters');
+});
+
+// the component's own source: what only CSS or its wiring can say is checked here (there is no DOM in these tests)
+const overlaySource = () => readFileSync(new URL('../src/lib/components/call/StageOverlay.svelte', import.meta.url), 'utf8');
+const cssRules = (selectorPart) => overlaySource().split('<style>')[1].split('\n').filter((l) => l.includes(selectorPart) && l.includes('{'));

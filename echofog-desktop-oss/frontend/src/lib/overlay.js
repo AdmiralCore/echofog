@@ -214,6 +214,11 @@ export function splitGraphemes(text) {
   return Array.from(text);
 }
 
+/** The letters of a running comment, each drawn in a box of its own. */
+export function commentLetters(text) {
+  return splitGraphemes(text).map((ch) => ({ ch, emoji: false }));
+}
+
 /** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */
 export function smoothPath(points) {
   if (points.length <= 2) return points.slice();
