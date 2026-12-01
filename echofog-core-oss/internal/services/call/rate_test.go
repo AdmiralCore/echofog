@@ -24,10 +24,10 @@ func TestSendRate_CutsGentlyThenWaitsAndClimbsBackToThePreset(t *testing.T) {
 	r.sinceCut = rateCooldown + 1
 	assert.Equal(t, 9000.0, step(r, 1, pathMild), "a few drops cut a little")
 	assert.Equal(t, 9000.0, step(r, rateCooldown, pathMild), "then it waits for the cut to show")
+	assert.Equal(t, 9000.0, step(r, rateCleanRun-1, pathClean), "no climbing right after a small cut")
 	assert.Equal(t, 6750.0, step(r, 1, pathHeavy), "a full queue cuts more")
 
-	assert.Equal(t, 6750.0, step(r, rateCleanRun-1, pathClean), "no climbing right after trouble")
-	assert.Greater(t, step(r, 1, pathClean), 6750.0, "climbs once the path stayed clean")
+	assert.Greater(t, step(r, 1, pathClean), 6750.0, "after a deep cut the climb starts at the first clean tick (REG-BURST-1)")
 
 	assert.Equal(t, 600.0, step(r, 200, pathHeavy), "never below the floor")
 	assert.Equal(t, 10000.0, step(r, 400, pathClean), "never above the preset")
@@ -42,7 +42,7 @@ func TestSendRate_ClimbsSlowlyBackToWhereTroubleBegan(t *testing.T) {
 	assert.Equal(t, 15000.0, stepCap(r, 1, 20000, pathHeavy))
 	assert.Equal(t, 20000.0, r.ceiling, "the rate the trouble began at")
 
-	stepCap(r, rateCleanRun+5, 20000, pathClean)
+	stepCap(r, rateCleanRun+2, 20000, pathClean) // the climb began three ticks sooner (REG-BURST-1)
 	assert.Less(t, r.kbps, 19400.0, "fast only up to near that rate")
 	assert.GreaterOrEqual(t, r.kbps, 20000*rateNearCeil)
 	at := r.kbps
