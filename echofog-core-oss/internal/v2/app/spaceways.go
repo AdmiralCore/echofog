@@ -49,6 +49,7 @@ type spaceRuntime interface {
 	GreetContact(account node.NodeID)
 	RetryChat(account *node.NodeID)
 	HasEntry() bool
+	ForgetNewcomer(account node.NodeID)
 }
 
 type spaceWay struct {
@@ -452,7 +453,9 @@ func (a *App) spaceMemberGone(group string, member [32]byte) {
 		_ = rt.RotateGroupPass(group) // we left: nobody reaches us by the space any more
 		return
 	}
-	rt.CloseSpaceSessions(group, node.NodeID(convsync.NodeOf(member)))
+	account := node.NodeID(convsync.NodeOf(member))
+	rt.CloseSpaceSessions(group, account)
+	rt.ForgetNewcomer(account)
 }
 
 // rotatePending makes the rotations that wait, within the budgets.
@@ -502,6 +505,9 @@ func (a *App) dropEndedLinkWays(ctx context.Context) {
 	}
 	l := a.cfg.Convs.Log()
 	now := a.cfg.Clock.Now().Unix()
+	// an invitation being made keeps its way before the log knows it: not in between
+	inviteMu.Lock()
+	defer inviteMu.Unlock()
 	for _, e := range ents {
 		group, nonce, ok := strings.Cut(strings.TrimPrefix(string(e.Key), linkCardPrefix), "/")
 		if !ok {

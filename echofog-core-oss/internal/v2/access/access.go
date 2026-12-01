@@ -237,6 +237,8 @@ type MintOptions struct {
 	AccessTTL  time.Duration
 	MaxEntries uint32
 	Share      bool
+	// Space marks the invitation a space link carries.
+	Space bool
 }
 
 // Minted is a freshly minted invitation. Secret is a credential: never log it.
@@ -618,6 +620,14 @@ func (m *Manager) Mint(ctx context.Context, opt MintOptions) (*Minted, error) {
 		if err != nil {
 			return nil, err
 		}
+		if opt.Space {
+			next := *rec
+			next.Space = true
+			if err := m.saveInvitation(&next); err != nil {
+				return nil, fmt.Errorf("%w: save invitation: %v", ErrState, err)
+			}
+			*rec = next
+		}
 		link, err := objects.EncodeLink(rec.Card, rec.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("%w: link: %v", ErrState, err)
@@ -808,7 +818,9 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 		}
 	} else {
 		pending := m.noListener && !accepted
-		if len(m.personal) >= MaxPasses || (pending && !m.pendingRoomLocked(now)) {
+		// Who comes by the link of a space is let in by that space, not counted among the strangers
+		// of the contact link; the entries of the invitation bound them (drafts/reach-card.md §4).
+		if len(m.personal) >= MaxPasses || (pending && !inv.Space && !m.pendingRoomLocked(now)) {
 			return nil, ErrLimit
 		}
 		secret, pid, err := m.newPassIDLocked()
@@ -820,15 +832,18 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 			LastSeen: unix(now), CardVersion: m.contactsVersion, Node: req.Node, Device: req.Device,
 		}
 		if pending {
-			pers.Pending = true
+			pers.Pending, pers.Newcomer = true, inv.Space
 			pers.Expires = minInt64(termEnd, unix(now)+int64(PendingTTL/time.Second))
 		}
 	}
 
 	next := *inv
-	// Coming in by the standing link again spends nothing: otherwise one identity would use up the
-	// link that was posted for everybody (drafts/reach-card.md §8, T12).
-	if !(inv.Standing && existing != nil && unix(now) < existing.Expires) {
+	// Coming in by the standing link again counts nothing (drafts/reach-card.md §8, T12). And that
+	// link is never spent: it is posted for as many as come, so its count stops one short of the
+	// bound. What bounds it is how many are held at once: live circuits at the node and strangers the
+	// user has not accepted (§3).
+	again := inv.Standing && existing != nil && unix(now) < existing.Expires
+	if !again && !(inv.Standing && inv.Entries+1 >= inv.MaxEntries) {
 		next.Entries++
 	}
 	if next.Entries == 1 && inv.Entries == 0 {

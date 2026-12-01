@@ -116,7 +116,7 @@ func (r *Runtime) LinkWay(ctx context.Context, uses uint32, ttl time.Duration) (
 	if ttl <= 0 || ttl > access.DefaultLinkTTL {
 		ttl = access.DefaultLinkTTL
 	}
-	minted, err := r.accessMgr.Mint(ctx, access.MintOptions{MaxEntries: uses, LinkTTL: ttl})
+	minted, err := r.accessMgr.Mint(ctx, access.MintOptions{MaxEntries: uses, LinkTTL: ttl, Space: true})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -335,3 +335,21 @@ func (r *Runtime) trimSpaceSessions() {
 
 // markSpace notes that this node opened the session by what a member of a space published.
 func (r *Runtime) markSpace(sess *mux.Session) { r.reach.mark(r.reach.space, sess) }
+
+// ForgetNewcomer ends the passes the account got by a space link of this node, and the sessions
+// they admitted: it was removed from a space (drafts/reach-card.md §7.2, T11). A contact the user
+// accepted keeps its pass.
+func (r *Runtime) ForgetNewcomer(account NodeID) {
+	if !r.ReachOnly() {
+		return
+	}
+	n, err := r.accessMgr.RevokeNewcomer([32]byte(account))
+	if err != nil {
+		r.log.Warn("node: the pass of a removed newcomer was not revoked", "err", err)
+	}
+	if n == 0 {
+		return
+	}
+	r.liveAdmitted()
+	r.relayc.kickRegister()
+}

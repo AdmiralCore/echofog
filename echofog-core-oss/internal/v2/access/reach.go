@@ -18,14 +18,15 @@ import (
 
 // Limits of a node without a listener (drafts/reach-card.md §3, §4).
 const (
-	// StandingEntries is how many people can enter by one standing contact invitation.
+	// StandingEntries is the size of the standing contact invitation. It does not bound how many come
+	// by it over its life: its count of entries stops one short.
 	StandingEntries = 64
 	// StandingRenewBefore: a new standing invitation is made when the current one has less left.
 	StandingRenewBefore = 7 * 24 * time.Hour
 	// MaxPendingContacts is how many redeemers the user has not accepted may hold a pass at once.
-	MaxPendingContacts = 16
+	MaxPendingContacts = 100
 	// MaxNewPendingPerHour bounds the new passes of such redeemers.
-	MaxNewPendingPerHour = 8
+	MaxNewPendingPerHour = 30
 	// PendingTTL is how long such a pass lives unless the redeemer is accepted.
 	PendingTTL = 7 * 24 * time.Hour
 )
@@ -333,7 +334,7 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 	active, recent := 0, 0
 	hourAgo := unix(now.Add(-time.Hour))
 	for _, r := range m.personal {
-		if !r.Pending {
+		if !r.Pending || r.Newcomer {
 			continue
 		}
 		if personalActive(r, now) {
@@ -344,4 +345,28 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 		}
 	}
 	return active < MaxPendingContacts && recent < MaxNewPendingPerHour
+}
+
+// RevokeNewcomer ends the passes an account got by a space link and was not accepted with: it is
+// removed from the space, and what let it in goes with it (T11). It tells how many ended.
+func (m *Manager) RevokeNewcomer(node [32]byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0, ErrClosed
+	}
+	now := m.clk.Now()
+	n := 0
+	var errs []error
+	for _, r := range m.personal {
+		if r.Node != node || !r.Newcomer || !r.Pending || r.Revoked {
+			continue
+		}
+		if _, err := m.revokePersonalLocked(r, now); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }

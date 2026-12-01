@@ -209,6 +209,7 @@ type App struct {
 	gc        callBook
 	jr        joinState                       // the repeats of the join messages (groupjoin.go)
 	spc       spaceState                      // the ways between members of spaces (spaceways.go)
+	jc        joinCompareState                // the comparisons after our joins (groupcompare.go)
 	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
 	sg        atomic.Pointer[signHolder]      // who says what signing key this node announces (signkeys.go)
 	stg       atomic.Pointer[stageGateHolder] // the call layer's side of a stage (stage.go)
@@ -272,6 +273,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startTroubleWatch()
 	a.resumeFiles()
 	a.startJoinRetry()
+	a.startJoinCompare()
 	a.startSpaces()
 	return nil
 }
@@ -286,6 +288,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.running.Store(false)
 	a.stopTroubleWatch()
 	a.stopJoinRetry()
+	a.stopJoinCompare()
 	a.stopSpaces()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)

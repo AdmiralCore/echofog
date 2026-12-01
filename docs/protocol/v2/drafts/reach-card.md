@@ -55,7 +55,9 @@ ask again for a fresh one); carry them in the link (too large for a link).
 - The link is an invitation link (objects.md §10.1) with `s`; the card has scope `invite`, flags
   `unlisted | invite-scoped`, `invite_id = pass_id(S)` and no addresses. A card of 413 bytes gives a
   link of 576 characters.
-- **One standing contact invitation per node**, multi-use (proposed: 64 entries), card lifetime 30
+- **One standing contact invitation per node**, multi-use with no bound on how many come by it over
+  its life (architect, 2026-12-01: a posted link must still work for whoever comes later; the bounds
+  are on those held at once: 64 live circuits on it, §5, and 100 strangers not accepted, §4), card lifetime 30
   days (D12). A new one is made when less than 7 days remain; the old one stays valid to its own end.
   Asking for the link again returns the same link.
 - **Revoking the link** revokes the standing invitation. Contacts keep their personal passes.
@@ -80,8 +82,15 @@ side may have to open the next session.
   as a contact. Otherwise a member would keep a personal way in after being removed from the space.
 - **Redeemed is not accepted.** Whoever redeems a posted link gets a pass, because the answer has to
   find them, but stays a stranger until the user accepts the request. Such passes have no right to
-  address exchange (§5), come last for registration slots, are limited (proposed: 16 at once,
-  8 new ones an hour) and expire in 7 days unless accepted.
+  address exchange (§5), come last for registration slots, are limited (100 at once, 30 new ones an
+  hour; architect, 2026-12-01, Р-L3: one link is posted for many people) and expire in 7 days unless
+  accepted.
+- **A newcomer by a space link is not one of the counted strangers** (architect, 2026-12-01, Р-L2).
+  The invitation that a space link carries is marked as such by its maker; whoever redeems it gets a
+  pass with the rights of a stranger (above) and the same 7 days, outside the two limits: the entries
+  of the invitation bound it. Once in, it is admitted by membership and `S_g` (§7). When the account
+  is removed from a space, every member revokes the passes it got that way and has not accepted since,
+  and closes the sessions they admitted.
 - The **reach store** of a node maps a device ID to `{secret, not_after, via}`. It is kept encrypted
   like the pass records and never logged.
 - A dial through a relay to a device with an entry in the reach store uses its secret:
@@ -115,6 +124,12 @@ side may have to open the next session.
   relay dial to it always uses the rendezvous ID, also if an older card of the device still has
   addresses (a node that used to listen). A dial by node ID would be refused.
 - At most 2 handshakes at once per rendezvous ID, inside the existing limit of 8 answered circuits.
+- On one invitation (its IDs of every day together) the node keeps at most **2 live circuits per
+  caller** and **64 in all** (architect, 2026-12-01, Р-L1). The caller is `INCOMING.source`; circuits
+  without it (no `CONNECT.expect`) count as one caller. A place is freed when the circuit ends: at
+  once when either side closes the session over it, within 60 s when the other side falls silent
+  (wire.md §8.3), and in any case when R closes a circuit idle for 5 minutes. R's own limit of 16
+  circuits per session (§7.4) stays.
 
 ### 5.1 Entry nodes of the two ends
 
@@ -261,6 +276,22 @@ hear from each other again, even if both talk to a third. Two local changes clos
 change): start the anti-entropy exchange whenever a session between members comes up, and let every
 member pass on `reach` events in spaces of any size.
 
+**What REACH-2 does.** A member passes a fresh event (written within 5 minutes) on once, to at most
+3 members it holds a session with, never back to the sender or to the author. One case goes to all
+of them: a change of the members (kind `member`) received from its own author. A newcomer knows
+nobody but who let it in when it writes its join, so that one is the only one who can tell the
+others, and nothing compares the logs again while the sessions stay up. The receiver also starts
+the anti-entropy exchange of that space with the author: when several join at once, the joins of the
+others may reach a member before the newcomer's own does, and the newcomer, not a member there yet,
+is sent none of them. At most 20 such events of one author at once, and one more every 5 s; past
+that they go to 3, as any news, with no exchange.
+
+**A newcomer asks too.** It does not rely on what is sent to it. After its join it compares the logs
+of the space, both ways, with who let it in and with one more member picked at random: 1, 3, 7, 15,
+25, 55 and 115 s after the join, and then no more. A member that does not count it a participant yet
+answers nothing, and a later round asks again. These are the same sync messages as any other
+exchange.
+
 A receiver also has to learn a member's account without a DHT: a reach-only member publishes no
 device list. It comes from the record.
 
@@ -325,7 +356,7 @@ refusal at once.
 | ID | Severity | Threat | Answer |
 |---|---|---|---|
 | T1 | High | R keeps, for one rendezvous ID, every node that registered it and routes to the first. Anyone else who holds the secret (another holder of a multi-use link, another member who knows `S_g`) can register it under its own node, today's or tomorrow's ahead of the owner: calls to the victim fail, and `INCOMING.source` tells the squatter **the node ID of whoever tries to reach the victim**. The handshake inside fails (XK), so nothing else leaks | W3, fail closed at relays without it. Personal passes are held by one party only and are not affected |
-| T2 | High | A holder of a link opens many circuits and fills the target's 16 slots at R, so nobody else reaches it | per rendezvous ID limit at the node (§5), which also closes extra circuits on one invitation ID (proposed: 4 kept); at R, 2 circuits per (requester, target). **Residual:** node IDs are free, so a limit per requester alone does not stop it; revoking the link does |
+| T2 | High | A holder of a link opens many circuits and fills the target's 16 slots at R, so nobody else reaches it | per rendezvous ID limit at the node (§5), which also keeps at most 2 live circuits per caller and 64 in all on one invitation; at R, 2 circuits per (requester, target). **Residual:** node IDs are free, so a limit per requester alone does not stop it; revoking the link does |
 | T3 | Medium | A revoked or removed holder keeps learning presence for up to 48 h, because R holds the registration | INCOMING check (§5) |
 | T4 | Medium | The IP address of a reach-only node reaches the holder of a posted link through PEER_ADDR | no `want_addr` on invitation and group IDs (§5) |
 | T5 | Medium | A removed member keeps `S_g` of the others | membership check at admission and immediate rotation (§7.2); the secret alone admits nobody |

@@ -85,6 +85,8 @@ type Engine struct {
 	self  types.PeerID
 	now   func() time.Time
 	limit *ratelimit.Keyed[[32]byte]
+	// wide bounds the changes of members carried to everybody, by author
+	wide *ratelimit.Keyed[[32]byte]
 
 	mu      sync.Mutex
 	byNode  map[[32]byte][32]byte     // node ID -> public key, as far as learned
@@ -103,6 +105,7 @@ func New(cfg Config) (*Engine, error) {
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
+		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -285,6 +288,13 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 	}
 }
 
+// wideBurst is how many changes of the members of one author are carried to everybody in an
+// instant, and wideRate how many more a second: enough for a space people join, not for a stream.
+const (
+	wideBurst = 20
+	wideRate  = 0.2
+)
+
 // passOnNews is how old, by its own clock, an event a small group passes on may be: a history
 // handed over or caught up with is not news.
 const passOnNews = 5 * time.Minute
@@ -292,15 +302,21 @@ const passOnNews = 5 * time.Minute
 // passOn gives a fresh event on, once, to a few other members, so that it reaches everybody in a
 // few hops instead of waiting for the sync. In a large group they are any of the members. In a small
 // group the author sends to everybody but may not reach everybody: a member who holds a session with
-// others carries news to a few of them (drafts/reach-card.md §7.1).
+// others carries news to a few of them (drafts/reach-card.md §7.1). A change of the members that
+// comes from its own author goes to all of them: who just joined knows nobody there but the one who
+// let it in, so that one is the only one who can tell the others. And it compares logs with that
+// author: what happened between the history the newcomer was handed and its join, other joins among
+// it, was sent to the members of that moment, and the newcomer was not one of them yet.
 func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw []byte) {
 	members := e.recipients(c)
 	if len(members) <= MeshLimit && e.cfg.Live == nil {
 		return
 	}
 	var author []byte
+	change := false
 	if ev, _, err := convlog.Decode(raw); err == nil {
 		author = ev.Author
+		change = ev.Kind == convlog.KindMember && len(ev.Author) == 32 && NodeOf([32]byte(ev.Author)) == from
 		if len(members) <= MeshLimit {
 			if age := e.now().Sub(time.UnixMilli(ev.TsMs)); age > passOnNews || age < -passOnNews {
 				return
@@ -328,11 +344,35 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		}
 		others = append(others, m)
 	}
-	others = pick(others, PassOn)
+	if small && change && e.wide.AllowAt(from, 1, e.now()) {
+		e.greet(ctx, c, from)
+	} else {
+		others = pick(others, PassOn)
+	}
 	if len(others) == 0 {
 		return
 	}
 	_ = e.sendAll(ctx, others, &chatpb.PersonalMessageProto{ConvEvent: raw})
+}
+
+// Compare brings the logs of one conversation of this node and of another member together, both
+// ways: it asks for what this node lacks, and tells its digest, so that the member asks for what it
+// lacks. A member that does not count this node a participant yet answers nothing.
+func (e *Engine) Compare(ctx context.Context, c convlog.Conv, pub [32]byte) error {
+	e.learn(pub)
+	node := NodeOf(pub)
+	e.askSync(ctx, node, c)
+	e.greet(ctx, c, node)
+	return nil
+}
+
+// greet tells the account behind node the digest of one conversation: it asks for what it lacks.
+func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
+	b, err := convlog.EncodeSync(e.log.Hello([]convlog.Conv{c}))
+	if err != nil {
+		return
+	}
+	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
 }
 
 // helloGap is the least time between two comparisons that sessions with one member start.

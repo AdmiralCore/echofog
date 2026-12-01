@@ -677,6 +677,12 @@ smaller device ID** (bytewise, 32 bytes) is kept, and the other one is closed wi
 device IDs, so the decision is symmetric and needs no extra message; the losing session drains
 under the rule above before it goes away.
 
+A session that has no path left does not take part in that choice. When a new session with the same
+authenticated peer device arrives (the peer dialed again: it restarted or lost its network), a node
+first drops every session with that device, for the same local identity, that has no path, and only
+then applies the rule to what is left. A session with a path is never dropped this way. Nothing on
+the wire changes (session-redial.md).
+
 ## 8. Paths
 
 A **session** ([handshake.md](handshake.md) §9) is identified by its 16-byte session ID `sid` and
