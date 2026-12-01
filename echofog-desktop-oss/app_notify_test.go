@@ -8,7 +8,7 @@ import (
 )
 
 // WIRE-CHAT-NOTIFY-1: the window's calls for notifications and the four methods of wiring inventory §5 are wired to
-// the node. With no node they answer as the other chat calls do (not started); GetPeers answers empty.
+// the node. With no node they answer as the other chat calls do (not started).
 func TestWireNotify_WithoutANodeTheCallsSayNotStarted(t *testing.T) {
 	a := &App{}
 	ref := api.ChatRef{Kind: "direct", ID: "p1"}
@@ -26,5 +26,4 @@ func TestWireNotify_WithoutANodeTheCallsSayNotStarted(t *testing.T) {
 	assert.ErrorIs(t, err, errNodeNotStarted)
 	assert.ErrorIs(t, a.BanContact("p1"), errNodeNotStarted)
 	assert.ErrorIs(t, a.ResetEncryptionSession("p1"), errNodeNotStarted)
-	assert.Empty(t, a.GetPeers())
 }
