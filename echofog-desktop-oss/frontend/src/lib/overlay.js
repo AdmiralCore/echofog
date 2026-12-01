@@ -246,21 +246,37 @@ export function taperWidth(i, n, w) {
   return w * (0.33 + 0.67 * Math.min(1, t));
 }
 
+// the calls whose overlay was switched off. Kept here and not in the component: the tile makes the overlay anew on
+// every focus. Only the latest are remembered; a call's ID is not used again.
+const offCalls = new Set();
+const OFF_CALLS_MAX = 32;
+
 /**
  * The guard of the overlay's handlers (STREAM-FX-1): a handler that throws switches the layer off until the call
  * ends. It is not retried, the layer is cleared once, and one line goes to the log. The video is not touched.
+ * `callKey` names the call; without it (or with no ID yet) the guard remembers only itself.
  */
-export function createOverlayGuard({ log = () => {}, clear = () => {} } = {}) {
-  let on = true;
+export function createOverlayGuard({ log = () => {}, clear = () => {}, callKey = () => '' } = {}) {
+  let off = false; // for a guard that has no call's ID
+  const enabled = () => {
+    const key = callKey();
+    return key ? !offCalls.has(key) : !off;
+  };
+  const switchOff = () => {
+    const key = callKey();
+    if (!key) { off = true; return; }
+    offCalls.add(key);
+    if (offCalls.size > OFF_CALLS_MAX) offCalls.delete(offCalls.values().next().value);
+  };
   return {
-    enabled: () => on,
+    enabled,
     wrap(name, fn) {
       return (...args) => {
-        if (!on) return undefined;
+        if (!enabled()) return undefined;
         try {
           return fn(...args);
         } catch (err) {
-          on = false;
+          switchOff();
           clear();
           log(`overlay ${name} off: ${err && err.message ? err.message : err}`);
           return undefined;

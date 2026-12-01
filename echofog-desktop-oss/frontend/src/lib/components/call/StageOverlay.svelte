@@ -5,6 +5,7 @@
     // picture without the black bars), never the window. What it draws at once is bounded; under reduced
     // motion (the system's, or the user's own .still) scrawls are drawn whole and comments stand still.
     import { onMount, onDestroy } from 'svelte';
+    import { get } from 'svelte/store';
     import { callBus, boundedPush } from '../../callevents.js';
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
@@ -16,7 +17,7 @@
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { overlayPrefs } from '../../stores/overlay.js';
     import { roomSwitches, sendScrawl, sendComment } from '../../stores/call.store.js';
-    import { callService } from '../../services/call.service.js';
+    import { callService, callState } from '../../services/call.service.js';
     import { t } from '../../i18n/index.js';
     import { log } from '../../uilog.js';
     import IconButton from '../ui/IconButton.svelte';
@@ -61,6 +62,7 @@
 
     // a handler that throws switches the layer off until the call ends (STREAM-FX-1): cleared, one log line
     const guard = createOverlayGuard({
+        callKey: () => get(callState).callId || '',
         log: (m) => log.warn('call', m),
         clear: () => clearAll(),
     });
