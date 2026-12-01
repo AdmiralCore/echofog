@@ -148,7 +148,7 @@ type circuit struct {
 
 	ab, ba dirMeter     // what the copying of each direction did (metrics.go)
 	hit    atomic.Int32 // the limit that was hit last (hitCircuit, hitDay)
-	// what the last metrics tick saw, under Server.mu
+	// what the last metrics tick saw, under metrics.mu
 	seen   [2]dirSeen
 	seenAt time.Time
 }

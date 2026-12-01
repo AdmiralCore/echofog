@@ -43,7 +43,9 @@ type MetricsReport struct {
 	SndbufErrors *uint64
 }
 
-// metricsMinKbps is what a circuit has to carry, either way, to be told.
+// metricsMinKbps is what a circuit has to carry, either way, to be told. One exception: a circuit
+// with a write stuck at the far end (bytes pending) is told at any rate; a circuit that hangs while
+// it carries next to nothing is what a reader of the log most wants to see.
 const metricsMinKbps = 100
 
 // The limits a circuit can hit (circuit.hit).
@@ -162,7 +164,8 @@ func (s *Server) MetricsTick(now time.Time) MetricsReport {
 			MaxWriteMsAB: int(ab.maxWriteNs / 1e6), MaxWriteMsBA: int(ba.maxWriteNs / 1e6),
 			PendingBytesAB: int(c.ab.pending.Load()), PendingBytesBA: int(c.ba.pending.Load()),
 			PacedMsAB: int((ab.pacedNs - was[0].pacedNs) / 1e6), PacedMsBA: int((ba.pacedNs - was[1].pacedNs) / 1e6)}
-		if max(row.InKbpsAB, row.InKbpsBA) > metricsMinKbps || row.PendingBytesAB > 0 || row.PendingBytesBA > 0 {
+		stuck := row.PendingBytesAB > 0 || row.PendingBytesBA > 0 // the exception to metricsMinKbps
+		if max(row.InKbpsAB, row.InKbpsBA) > metricsMinKbps || stuck {
 			rep.Rows = append(rep.Rows, row)
 		}
 	}

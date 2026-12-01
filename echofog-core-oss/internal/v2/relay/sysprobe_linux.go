@@ -14,8 +14,15 @@ func (systemProbe) UDPBufErrors() (rcv, snd uint64, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
+	return parseUDPBufErrors(string(b))
+}
+
+// parseUDPBufErrors reads the two counters of the Udp lines of /proc/net/snmp; ok only when both
+// are there: one the kernel does not tell is "no data", not 0.
+func parseUDPBufErrors(snmp string) (rcv, snd uint64, ok bool) {
 	var names []string
-	for _, line := range strings.Split(string(b), "\n") {
+	var gotRcv, gotSnd bool
+	for _, line := range strings.Split(snmp, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 || f[0] != "Udp:" {
 			continue
@@ -34,12 +41,15 @@ func (systemProbe) UDPBufErrors() (rcv, snd uint64, ok bool) {
 			}
 			switch n {
 			case "RcvbufErrors":
-				rcv, ok = v, true
+				rcv, gotRcv = v, true
 			case "SndbufErrors":
-				snd = v
+				snd, gotSnd = v, true
 			}
 		}
-		return rcv, snd, ok
+		if !gotRcv || !gotSnd {
+			return 0, 0, false
+		}
+		return rcv, snd, true
 	}
 	return 0, 0, false
 }

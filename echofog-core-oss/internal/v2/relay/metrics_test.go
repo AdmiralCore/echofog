@@ -181,3 +181,86 @@ func TestMetricsLineHasNoNumberOfTheCircuit(t *testing.T) {
 		t.Fatalf("the circuit's number is in %q", line)
 	}
 }
+
+// A circuit that carries next to nothing but hangs (a write stuck at the far end) is told: the
+// exception to the 100 kbit/s floor. One that is only quiet is not.
+func TestMetricsTellAHungCircuitThatCarriesNextToNothing(t *testing.T) {
+	clk := newFakeClock(time.Now())
+	w := newWorld(t, ServerConfig{Clock: clk, Limits: Limits{Idle: 24 * time.Hour}})
+	a, b := w.join(newTNode(t), "10.0.0.1", true), w.join(newTNode(t), "10.0.0.2", true)
+	hung, err := a.dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-b.in // nobody reads the far end
+	quiet, err := a.dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inQuiet := <-b.in
+	rowsOf(t, w, clk)
+	go func() { _, _ = hung.pipe.Write(make([]byte, 6_000_000)) }()
+	_, _ = quiet.pipe.Write(make([]byte, 100))
+	readN(t, inQuiet.Stream, 100)
+	waitFor(t, func() bool {
+		clk.Advance(1000 * time.Second) // what got in is a few kbit/s over such a window
+		rows := rowsOf(t, w, clk)
+		if len(rows) != 1 {
+			return false
+		}
+		r := rows[0]
+		if max(r.InKbpsAB, r.InKbpsBA) > metricsMinKbps {
+			t.Fatalf("the exception is for a circuit under the floor: %+v", r)
+		}
+		return r.PendingBytesAB > 0
+	})
+}
+
+// What a circuit is called in a log says nothing of its number: not its hex, not a half of it.
+func TestCircuitMarkIsNotTheNumberOrAPartOfIt(t *testing.T) {
+	seen := map[string]uint64{}
+	for _, cid := range []uint64{1, 2, 255, 0xdeadbeef, 1<<40 + 7, 0x0102030405060708} {
+		m := circuitMark(cid)
+		if len(m) != 8 {
+			t.Fatalf("mark %q", m)
+		}
+		for _, bad := range []string{
+			fmt.Sprintf("%016x", cid), fmt.Sprintf("%08x", uint32(cid)), fmt.Sprintf("%08x", uint32(cid>>32)),
+			fmt.Sprintf("%016x", cid)[:8], fmt.Sprintf("%016x", cid)[8:], fmt.Sprintf("%08x", uint32(cid>>16)),
+		} {
+			if m == bad {
+				t.Fatalf("the mark of %d is its own hex %s", cid, bad)
+			}
+		}
+		if other, dup := seen[m]; dup {
+			t.Fatalf("circuits %d and %d share the mark %s", cid, other, m)
+		}
+		seen[m] = cid
+		if circuitMark(cid) != m {
+			t.Fatal("a circuit's mark changes")
+		}
+	}
+}
+
+// The waiting of finished writes counts: a write that was stuck and then went through is blocked
+// time, not only one still stuck when the tick looks.
+func TestMetricsCountTheWaitOfAWriteThatFinished(t *testing.T) {
+	clk := newFakeClock(time.Now())
+	w := newWorld(t, ServerConfig{Clock: clk, Limits: Limits{Idle: 24 * time.Hour}})
+	a, b := w.join(newTNode(t), "10.0.0.1", true), w.join(newTNode(t), "10.0.0.2", true)
+	circ, err := a.dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := <-b.in
+	rowsOf(t, w, clk)
+	go func() { _, _ = circ.pipe.Write(make([]byte, 3_000_000)) }()
+	time.Sleep(300 * time.Millisecond) // the far end is not reading yet
+	readN(t, in.Stream, 3_000_000)
+	time.Sleep(100 * time.Millisecond) // the last write returns
+	clk.Advance(5 * time.Second)
+	rows := rowsOf(t, w, clk)
+	if len(rows) != 1 || rows[0].BlockedMsAB < 150 {
+		t.Fatalf("a write that waited 300 ms for the far end: %+v", rows)
+	}
+}
