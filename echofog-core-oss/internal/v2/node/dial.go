@@ -340,9 +340,12 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		r.maybeClockCheck()
 		if havePair {
 			tried = []session.Pair{chosenPair}
-			if ctx.Err() == nil && !opt.repair && penalizeDial(err) {
+			switch {
+			case ctx.Err() != nil || opt.repair:
+				r.policy.Abandon(chosenPair)
+			case penalizeDial(err):
 				r.penalizeDialed(ctx, chosenPair, epoch)
-			} else {
+			default:
 				r.policy.Release(chosenPair)
 			}
 		}
