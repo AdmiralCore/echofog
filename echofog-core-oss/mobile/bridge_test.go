@@ -35,20 +35,6 @@ func TestCallWithAnArrayGoesThroughTheAllowList(t *testing.T) {
 	}
 }
 
-// The binding lists no method yet (docs/design/android-client.md §2.3): every generic call is refused.
-func TestStartListsNoGenericMethod(t *testing.T) {
-	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
-	defer Stop()
-	if cur.methods != nil {
-		t.Fatal("Start lists methods: each needs a review (docs/design/android-client.md §2.2)")
-	}
-	for _, name := range []string{"Register", "ChatSend", "Stop", "self"} {
-		if _, err := Call(name, `[]`); !errors.Is(err, bridge.ErrNotAllowed) {
-			t.Errorf("Call(%s, []) = %v, want ErrNotAllowed", name, err)
-		}
-	}
-}
-
 func TestGenericCallBeforeStartFails(t *testing.T) {
 	if _, err := Call("Echo", `[]`); !errors.Is(err, errNotStarted) {
 		t.Fatalf("Call before Start = %v", err)

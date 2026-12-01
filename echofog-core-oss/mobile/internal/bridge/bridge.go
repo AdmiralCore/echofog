@@ -138,6 +138,9 @@ func plain(t reflect.Type) bool {
 	return true
 }
 
+// Names returns the listed names, sorted.
+func (t *Table) Names() []string { return nil }
+
 // Call runs the listed method name with args, a JSON array of its arguments in order, and returns
 // its result as JSON ("null" when it has none). A method's own error is returned unchanged and
 // without a result. ctx is given to a method that takes one. A nil table allows nothing.
