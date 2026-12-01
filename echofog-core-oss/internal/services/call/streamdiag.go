@@ -2,6 +2,7 @@ package call
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
@@ -202,6 +203,12 @@ func (m *CallManager) pathEventsLocked(room *ActiveRoomState, now time.Time) {
 		if id, kind, ok := t.ActivePath(peer); ok {
 			at = seenPath{id: id, kind: kind}
 		}
+		if at != (seenPath{}) {
+			if was, known := room.mediaPaths[peer]; known && was != at {
+				m.pathChangedLocked(room, peer, now)
+			}
+			room.mediaPaths[peer] = at
+		}
 		if at == room.seenPaths[peer] {
 			continue
 		}
@@ -212,6 +219,41 @@ func (m *CallManager) pathEventsLocked(room *ActiveRoomState, now time.Time) {
 		}
 		m.logger.Info("Stream event", "event", "path", "path", kind, "path_id", at.id, "peer", calllog.Peer(peer))
 	}
+}
+
+// pathSettle is how long after a change of path the viewers' reports are not taken to cut by:
+// what they measured then lay partly on the old path.
+const pathSettle = time.Second
+
+// pathChangedLocked takes in that the media to or from a member goes another way now. What was
+// measured on the old path is forgotten: by the meters of the streams that come from the member,
+// and by the rate control of the node's own streams that go to it. The rate stays, and is climbed
+// from there as after cuts, a short ramp on the new path.
+func (m *CallManager) pathChangedLocked(room *ActiveRoomState, peer types.PeerID, now time.Time) {
+	for id := range room.watching {
+		if up, ok := room.StreamEngine.GetUpstream(id, m.selfID); ok && up == peer && room.Dispatcher != nil {
+			room.Dispatcher.PathChanged(id)
+		}
+	}
+	feeds, preset := false, 0
+	for id, ann := range room.localStreams {
+		preset += ann.BitrateKbps
+		sm, _ := room.StreamEngine.GetStreamManifest(id)
+		for viewer, p := range room.paths[id] {
+			if viewer == peer || sm != nil && inSubtree(sm, peer, viewer) {
+				p.n, feeds = 0, true // its grades of the old path tell nothing
+				delete(room.feedback[id], viewer)
+			}
+		}
+		feeds = feeds || slices.Contains(room.StreamEngine.GetDownstream(id, m.selfID), peer)
+	}
+	if !feeds {
+		return
+	}
+	r := &room.sendRate
+	r.carried, r.ceiling, r.clean = 0, 0, 0
+	r.from = float64(preset)
+	r.settleUntil = now.Add(pathSettle)
 }
 
 // seenPath is a path as it was last told; the zero value is none.

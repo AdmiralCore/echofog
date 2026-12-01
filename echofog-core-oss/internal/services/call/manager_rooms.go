@@ -72,6 +72,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		ownLevel:       make(map[string]media.Congestion),
 		sentFeedback:   make(map[string]media.Feedback),
 		seenPaths:      make(map[types.PeerID]seenPath),
+		mediaPaths:     make(map[types.PeerID]seenPath),
 		keyframesAsked: make(map[string]uint64),
 		startedAt:      now,
 		waitingSince:   now,

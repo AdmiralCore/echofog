@@ -86,8 +86,9 @@ type sendRateState struct {
 	offered      [rateCarriedOf + 1]float64
 	outputs      int
 	limited      bool
-	output       float64 // what the encoder produced in the last tick, kbit/s
-	fast         bool    // the last step climbed fast
+	output       float64   // what the encoder produced in the last tick, kbit/s
+	settleUntil  time.Time // until then a changed path's reports cut nothing
+	fast         bool      // the last step climbed fast
 	// the last decision, for the statistics (streamdiag.go)
 	state, cutReason string
 	grade            congestion
@@ -187,6 +188,12 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 		carried = 0
 		if queue == pathClean && level == pathMild && viewer.fb.DelayMs < rateFullMs {
 			level = pathHold
+		}
+	}
+	if now.Before(r.settleUntil) { // a path just changed (pathChangedLocked)
+		carried = 0
+		if queue < pathMild {
+			level = min(level, pathHold)
 		}
 	}
 	before := r.kbps

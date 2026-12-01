@@ -48,8 +48,8 @@ func TestPathChange_TheRateForgetsTheOldPathAndClimbs(t *testing.T) {
 		rate = rg.clean(rate)
 	}
 	assert.GreaterOrEqual(t, rate, 8000.0, "a short ramp on the new path")
-	// a second later the reports count again
-	for range 3 {
+	// a second later the reports count again (what a full path carried is the most of four ticks)
+	for range rateCarriedOf {
 		rate = rg.tick(rate, media.Feedback{Level: media.PathHeavy, Kbps: rg.arrives(3000), DelayMs: 300})
 	}
 	assert.Less(t, rate, 5000.0)
