@@ -205,6 +205,7 @@ type Stats struct {
 	Violations       atomic.Uint64
 	Forwarded        atomic.Uint64 // RELAY_DGRAM forwarded
 	RegisterRejected atomic.Uint64 // REGISTER with a bad day or over the per-node limit
+	LimitKills       atomic.Uint64 // stream circuits ended because a cap was exceeded
 }
 
 // NewServer returns a relay server.
@@ -944,6 +945,9 @@ func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
 				s.tap(c.cid, sender, buf[:n])
 			}
 			v, wait := s.account(c, sender, uint64(n), false)
+			if v == verdictKill {
+				s.stats.LimitKills.Add(1)
+			}
 			if v == verdictKill || (wait > 0 && !s.sleep(c, wait)) {
 				s.kill(c)
 				return
