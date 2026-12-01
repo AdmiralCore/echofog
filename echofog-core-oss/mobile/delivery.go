@@ -173,7 +173,11 @@ func FetchOnce(timeoutSeconds int) error {
 	defer func() { _ = inst.countFetch(-1) }()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	inst.redial(ctx) // a process the job started has no session yet, and the mailbox is behind one
+	// A process the job started has no session yet, and the mailbox is behind one. The dial gets half
+	// the time at most: a silent entry node must not leave none for relays that do answer.
+	dialing, dialed := context.WithTimeout(ctx, limit/2)
+	inst.redial(dialing)
+	dialed()
 	err = mailboxOf(inst).FetchMailbox(ctx)
 	if inst.wantsSuspended() { // some of it may have come even when the fetch failed
 		select {

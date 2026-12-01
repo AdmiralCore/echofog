@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -139,6 +140,9 @@ func decode(raw []byte, into any) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
 		return fmt.Errorf("mobile: arguments: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("mobile: arguments: something follows the object")
 	}
 	return nil
 }
