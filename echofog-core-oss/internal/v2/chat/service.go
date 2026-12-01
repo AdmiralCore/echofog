@@ -159,6 +159,8 @@ type Service struct {
 	items  map[[16]byte]*item
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
+	// incoming holds the letters being taken in now; closed when the copy at work is done
+	incoming map[[32]byte]chan struct{}
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -253,7 +255,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -631,6 +633,13 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	var id [16]byte
 	copy(id[:], in.Id)
 
+	// The copies of one letter come in one after the other: the one that waited finds it seen. Two at
+	// once would both pass the check, and the ratchet opens only one of them.
+	done := s.arriving(ctx, seenHash(device, in.Id))
+	if done == nil {
+		return chatpb.StatusRefused, true
+	}
+	defer done()
 	if s.seenBefore(device, in.Id) {
 		return chatpb.StatusDuplicate, false
 	}
@@ -699,6 +708,33 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	s.rememberSeen(device, in.Id)
 	s.dispatch(node, device, id, pm)
 	return chatpb.StatusOK, false
+}
+
+// arriving gives the caller the one place at which a copy of the letter h is worked on, after
+// whoever has it lets go; done leaves it. Nil: ctx ended first. The ID is the sender's random one,
+// so nobody else can make a letter wait.
+func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
+	for {
+		s.mu.Lock()
+		held, taken := s.incoming[h]
+		if !taken {
+			ch := make(chan struct{})
+			s.incoming[h] = ch
+			s.mu.Unlock()
+			return func() {
+				s.mu.Lock()
+				delete(s.incoming, h)
+				s.mu.Unlock()
+				close(ch)
+			}
+		}
+		s.mu.Unlock()
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) {
