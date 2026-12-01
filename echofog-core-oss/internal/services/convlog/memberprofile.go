@@ -1,6 +1,6 @@
 package convlog
 
-import "github.com/echofog/echofog-core/internal/types"
+import "github.com/echofog/echofog-core/pkg/api/types"
 
 // KindMemberProfile is the kind of a member's own profile record (body MemberProfileBody; see
 // docs/protocol/v2/member-profile.md). Stub: the red commit; the rules come with the fix.
