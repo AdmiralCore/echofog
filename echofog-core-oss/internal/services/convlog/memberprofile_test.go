@@ -41,26 +41,18 @@ func TestMemberProfileReachesEveryReplicaAndOnlyTheAuthorWritesIt(t *testing.T) 
 	}
 }
 
-// The last record in the order of the log counts, at every replica, whatever order it came in.
-func TestMemberProfileLastInTheOrderOfTheLogWins(t *testing.T) {
+// A member's second record within ten minutes of its first is refused at every replica, and the first
+// stays; the replicas agree whatever order records come in (member-profile.md §2).
+func TestMemberProfileSecondWithinTenMinutesIsRefusedEverywhere(t *testing.T) {
 	g := newMetaGroup(t, "member")
 	first, _, _ := g.logs[1].AppendMemberProfile(g.c, "Первое", nil, nil)
 	g.spread(first)
 	second, _, _ := g.logs[1].AppendMemberProfile(g.c, "Второе", nil, nil)
 	g.spread(second)
 	for i, l := range g.logs {
-		if p, _ := l.MemberProfile(g.c, g.who[1].id); p.Name != "Второе" {
-			t.Errorf("replica %d shows %q, want the later one", i, p.Name)
+		if p, _ := l.MemberProfile(g.c, g.who[1].id); p.Name != "Первое" {
+			t.Errorf("replica %d shows %q, want the first one (the second is within ten minutes)", i, p.Name)
 		}
-	}
-	// a replica that gets the later record first and the earlier one after still shows the later one
-	fresh := groupReplica(t, g.who[0], g.rules)
-	if err := fresh.Open(g.c); err != nil {
-		t.Fatal(err)
-	}
-	ingestAll(fresh, g.c, [][]byte{second, first})
-	if p, _ := fresh.MemberProfile(g.c, g.who[1].id); p.Name != "Второе" {
-		t.Errorf("a replica in the other order shows %q, want the later one", p.Name)
 	}
 }
 
