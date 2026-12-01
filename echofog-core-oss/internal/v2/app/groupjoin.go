@@ -103,7 +103,7 @@ func (a *App) RetryPendingJoins(ctx context.Context) int {
 			break
 		}
 		r, ok := b.rec(id)
-		if !ok || r.pendingUntil() == 0 || r.waitOver(now) {
+		if !ok || r.pendingUntil() == 0 || r.Until > 0 && r.Until <= now.Unix() { // the link is over: nothing goes
 			continue
 		}
 		c := convlog.Group(id)

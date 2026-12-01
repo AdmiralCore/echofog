@@ -564,6 +564,7 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// the member list no longer holds them: they hear of it from us
+	a.forgetHanded(id, m.Pub) // the one removed may be given the history again when they come back by a link
 	a.sendEvent(ctx, m.Pub, raw)
 	return nil
 }
@@ -1653,10 +1654,14 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		if len(m.Member) == 32 && types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) == l.Self() && m.Author != l.Self() {
 			switch m.Action {
 			case convlog.MemberRemove:
-				b.markEnded(ch.Conv.Group, "removed")
+				if !l.Participant(ch.Conv, l.Self()) { // a removal we have been let back in after is stale
+					b.markEnded(ch.Conv.Group, "removed")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
 			case convlog.MemberBan:
-				b.markEnded(ch.Conv.Group, "banned")
+				if !l.Participant(ch.Conv, l.Self()) {
+					b.markEnded(ch.Conv.Group, "banned")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}

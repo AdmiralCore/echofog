@@ -95,21 +95,24 @@ func TestALocalBanStillSendsTheRequest(t *testing.T) {
 	}
 }
 
-// One space keeps at most 200 join requests: the 201st is not kept.
+// One space keeps at most 200 join requests: a link takes 20, so eleven links give 220 asks, and the
+// requests past 200 are not kept.
 func TestAJoinRequestsOfOneSpaceStopAt200(t *testing.T) {
 	w, ns := newGroupWorld(t, 2)
 	alice := ns[0]
 	ctx := context.Background()
 	g, _ := alice.app.CreateGroup(ctx, "Закрытая", "", app.GroupPrivate)
-	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
-	for i := 0; i < 201; i++ {
-		pub := make([]byte, 32)
-		_, _ = rand.Read(pub)
-		var key [32]byte
-		copy(key[:], pub)
-		from := convsync.NodeOf(key)
-		raw := `fogjoin2:{"v":1,"g":"` + g.ID + `","n":"` + inv.Nonce + `","p":"` + hex.EncodeToString(pub) + `"}`
-		alice.app.OnGroupMessage(ctx, from, &chatpb.PersonalMessageProto{Metadata: raw})
+	for k := 0; k < 11; k++ {
+		inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+		for i := 0; i < 20; i++ {
+			pub := make([]byte, 32)
+			_, _ = rand.Read(pub)
+			var key [32]byte
+			copy(key[:], pub)
+			from := convsync.NodeOf(key)
+			raw := `fogjoin2:{"v":1,"g":"` + g.ID + `","n":"` + inv.Nonce + `","p":"` + hex.EncodeToString(pub) + `"}`
+			alice.app.OnGroupMessage(ctx, from, &chatpb.PersonalMessageProto{Metadata: raw})
+		}
 	}
 	w.drain()
 	reqs, _ := alice.app.GroupJoinRequests(g.ID)
