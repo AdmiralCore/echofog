@@ -502,3 +502,14 @@ func (t *Transport) LinkDrops() transport.LinkDrops {
 	}
 	return d
 }
+
+// PathInfo implements transport.PathTeller.
+func (t *Transport) PathInfo(peer types.PeerID) (transport.PathInfo, bool) {
+	return transport.PathInfo{}, false
+}
+
+// ActivePath implements transport.PathTeller.
+func (t *Transport) ActivePath(peer types.PeerID) (uint64, string, bool) { return 0, "", false }
+
+// TakeBurstPeak implements transport.BurstMeter.
+func (t *Transport) TakeBurstPeak() int { return 0 }

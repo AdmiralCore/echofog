@@ -106,3 +106,15 @@ func TestSessionTellsOfItsActivePath(t *testing.T) {
 		t.Fatal("a closed session has no path")
 	}
 }
+
+// Which path is active is asked every tick: it must not take the queue's peak.
+func TestSessionNamesItsActivePath(t *testing.T) {
+	pr := sessionPair(t, false, nil)
+	if id, kind, ok := pr.a.ActivePath(); !ok || id != 0 || kind != PathDirect {
+		t.Fatalf("active path %d %v %v", id, kind, ok)
+	}
+	pr.a.Close()
+	if _, _, ok := pr.a.ActivePath(); ok {
+		t.Fatal("a closed session has no path")
+	}
+}

@@ -10,6 +10,7 @@ type CarrierStats struct {
 	CwndBytes     uint64
 	InflightBytes uint64
 	LostPackets   uint64
+	RTT           time.Duration // the connection's smoothed round trip (0: not known)
 }
 
 // CarrierStatser is implemented by a carrier that knows them (optional). A carrier that wraps
@@ -82,3 +83,6 @@ func (s *Session) LinkInfo() (LinkInfo, bool) {
 	info.Loss = LossOf(c)
 	return info, true
 }
+
+// ActivePath names the path the session sends on; false without one.
+func (s *Session) ActivePath() (id uint64, kind PathKind, ok bool) { return 0, 0, false }

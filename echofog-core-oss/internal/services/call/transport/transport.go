@@ -6,6 +6,8 @@
 package transport
 
 import (
+	"time"
+
 	"errors"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -69,6 +71,35 @@ type LinkDrops struct {
 // DropCounter is implemented by a transport that counts what it lost.
 type DropCounter interface {
 	LinkDrops() LinkDrops
+}
+
+// PathInfo is what is known of the path a peer's media takes, for a stream's statistics.
+type PathInfo struct {
+	ID   uint64
+	Kind string // direct or relay
+	// RTT is the last measured round trip to the peer, MinRTT the lowest measured on the path.
+	RTT, MinRTT time.Duration
+	// The QUIC connection the path travels in (to the relay, on a relayed path), when HasCarrier.
+	HasCarrier                         bool
+	CwndBytes, InflightBytes, QuicLost uint64
+	CarrierRTT                         time.Duration
+	// Queue and QueuePeak are the path's datagram send queue, now and the most since the last read;
+	// DropFull and DropAged what it dropped for lack of room and for waiting too long.
+	Queue, QueuePeak   int
+	DropFull, DropAged uint64
+}
+
+// PathTeller is implemented by a transport that knows its paths.
+type PathTeller interface {
+	PathInfo(peer types.PeerID) (PathInfo, bool)
+	// ActivePath is which path it is, without taking the queue's peak.
+	ActivePath(peer types.PeerID) (id uint64, kind string, ok bool)
+}
+
+// BurstMeter is implemented by a transport that measures how bursty the media it sends is: the
+// most datagrams within 10 ms since the last call.
+type BurstMeter interface {
+	TakeBurstPeak() int
 }
 
 // DatagramFloor is implemented by a transport whose datagrams carry fewer bytes than the call
