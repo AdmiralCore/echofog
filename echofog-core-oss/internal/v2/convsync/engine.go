@@ -9,6 +9,7 @@
 package convsync
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -71,7 +72,10 @@ type Config struct {
 	Members func(convlog.Conv) [][32]byte
 	// SharedGroups lists the groups we and a peer are both in.
 	SharedGroups func(peer [32]byte) []convlog.Conv
-	Now          func() time.Time
+	// Live says whether a session with the account behind node is up; nil: unknown, and a member of
+	// a small group passes nothing on.
+	Live func(node [32]byte) bool
+	Now  func() time.Time
 }
 
 // Engine moves the events of one account's conversation log.
@@ -81,11 +85,14 @@ type Engine struct {
 	self  types.PeerID
 	now   func() time.Time
 	limit *ratelimit.Keyed[[32]byte]
+	// wide bounds the changes of members carried to everybody, by author
+	wide *ratelimit.Keyed[[32]byte]
 
-	mu     sync.Mutex
-	byNode map[[32]byte][32]byte     // node ID -> public key, as far as learned
-	byID   map[types.PeerID][32]byte // peer id -> public key
-	passed map[string]bool           // events already passed on (large groups), bounded
+	mu      sync.Mutex
+	byNode  map[[32]byte][32]byte     // node ID -> public key, as far as learned
+	byID    map[types.PeerID][32]byte // peer id -> public key
+	passed  map[string]bool           // events already passed on, bounded
+	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 }
 
 // New opens the log.
@@ -96,7 +103,9 @@ func New(cfg Config) (*Engine, error) {
 	e := &Engine{
 		cfg: cfg, now: cfg.Now,
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
-		limit: ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
+		greeted: map[[32]byte]time.Time{},
+		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
+		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -279,12 +288,40 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 	}
 }
 
-// passOn gives a fresh event of a large group to a few other members, once, so that it reaches everybody
-// in a few hops instead of waiting for the sync.
+// wideBurst is how many changes of the members of one author are carried to everybody in an
+// instant, and wideRate how many more a second: enough for a space people join, not for a stream.
+const (
+	wideBurst = 20
+	wideRate  = 0.2
+)
+
+// passOnNews is how old, by its own clock, an event a small group passes on may be: a history
+// handed over or caught up with is not news.
+const passOnNews = 5 * time.Minute
+
+// passOn gives a fresh event on, once, to a few other members, so that it reaches everybody in a
+// few hops instead of waiting for the sync. In a large group they are any of the members. In a small
+// group the author sends to everybody but may not reach everybody: a member who holds a session with
+// others carries news to a few of them (drafts/reach-card.md §7.1). A change of the members that
+// comes from its own author goes to all of them: who just joined knows nobody there but the one who
+// let it in, so that one is the only one who can tell the others. And it compares logs with that
+// author: what happened between the history the newcomer was handed and its join, other joins among
+// it, was sent to the members of that moment, and the newcomer was not one of them yet.
 func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw []byte) {
 	members := e.recipients(c)
-	if len(members) <= MeshLimit {
-		return // the author sent it to everybody
+	if len(members) <= MeshLimit && e.cfg.Live == nil {
+		return
+	}
+	var author []byte
+	change := false
+	if ev, _, err := convlog.Decode(raw); err == nil {
+		author = ev.Author
+		change = ev.Kind == convlog.KindMember && len(ev.Author) == 32 && NodeOf([32]byte(ev.Author)) == from
+		if len(members) <= MeshLimit {
+			if age := e.now().Sub(time.UnixMilli(ev.TsMs)); age > passOnNews || age < -passOnNews {
+				return
+			}
+		}
 	}
 	sum := sha256.Sum256(raw)
 	key := string(sum[:])
@@ -298,13 +335,68 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 	}
 	e.passed[key] = true
 	e.mu.Unlock()
+	small := len(members) <= MeshLimit
 	var others [][32]byte
 	for _, m := range members {
-		if NodeOf(m) != from {
-			others = append(others, m)
+		node := NodeOf(m)
+		if node == from || bytes.Equal(m[:], author) || small && !e.cfg.Live(node) {
+			continue
 		}
+		others = append(others, m)
 	}
-	_ = e.sendAll(ctx, pick(others, PassOn), &chatpb.PersonalMessageProto{ConvEvent: raw})
+	if small && change && e.wide.AllowAt(from, 1, e.now()) {
+		e.greet(ctx, c, from)
+	} else {
+		others = pick(others, PassOn)
+	}
+	if len(others) == 0 {
+		return
+	}
+	_ = e.sendAll(ctx, others, &chatpb.PersonalMessageProto{ConvEvent: raw})
+}
+
+// Compare brings the logs of one conversation of this node and of another member together, both
+// ways: it asks for what this node lacks, and tells its digest, so that the member asks for what it
+// lacks. A member that does not count this node a participant yet answers nothing.
+func (e *Engine) Compare(ctx context.Context, c convlog.Conv, pub [32]byte) error {
+	e.learn(pub)
+	node := NodeOf(pub)
+	e.askSync(ctx, node, c)
+	e.greet(ctx, c, node)
+	return nil
+}
+
+// greet tells the account behind node the digest of one conversation: it asks for what it lacks.
+func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
+	b, err := convlog.EncodeSync(e.log.Hello([]convlog.Conv{c}))
+	if err != nil {
+		return
+	}
+	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
+}
+
+// helloGap is the least time between two comparisons that sessions with one member start.
+const helloGap = time.Minute
+
+// PeerUp tells the engine that a session with an account came up. With a member of a shared group
+// the two compare their logs, so that what one missed comes whoever wrote it; a session that comes
+// and goes starts it at most once a minute.
+func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
+	if e.cfg.SharedGroups == nil || len(e.cfg.SharedGroups(peer)) == 0 {
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	if last, ok := e.greeted[peer]; ok && now.Sub(last) < helloGap {
+		e.mu.Unlock()
+		return
+	}
+	if len(e.greeted) > 4096 {
+		e.greeted = map[[32]byte]time.Time{}
+	}
+	e.greeted[peer] = now
+	e.mu.Unlock()
+	_ = e.Hello(ctx, peer)
 }
 
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {

@@ -4,13 +4,29 @@ import (
 	"testing"
 	"time"
 
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/stretchr/testify/require"
 )
 
+// v2RuntimeIfUp is the runtime of a stack that is up, or nil.
+func v2RuntimeIfUp(p *v2Peer) *v2node.Runtime {
+	p.api.v2l.Lock()
+	defer p.api.v2l.Unlock()
+	if p.api.v2s == nil {
+		return nil
+	}
+	return p.api.v2s.rt
+}
+
 // v2HasSession says whether p holds a live session with the other stack.
 func v2HasSession(p, other *v2Peer) bool {
-	device := v2DeviceOf(other)
-	for _, s := range v2RuntimeOf(p).Status().Sessions {
+	// a check of require.Never may still run while the stacks stop
+	rt, odd := v2RuntimeIfUp(p), v2RuntimeIfUp(other)
+	if rt == nil || odd == nil {
+		return false
+	}
+	device := odd.Self().DeviceID
+	for _, s := range rt.Status().Sessions {
 		// the table keeps a closed session until its sweep, and one whose other end closed it stays
 		// without a path for the grace of a repair
 		if s.Device == device && !s.GoingAway && len(s.Paths) > 0 {

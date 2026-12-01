@@ -63,6 +63,8 @@ type invitationRecord struct {
 	Card []byte
 	// Standing marks the standing contact invitation of a node without a listener.
 	Standing bool
+	// Space marks the invitation a space link carries: who comes by it is no stranger to count.
+	Space bool
 }
 
 // personalRecord is one contact's personal pass (handshake.md §5).
@@ -78,6 +80,9 @@ type personalRecord struct {
 	Device      [32]byte
 	// Pending: the user has not accepted the redeemer yet (drafts/reach-card.md §4).
 	Pending bool
+	// Newcomer: the pass came by a space link. While pending it is outside the limits of strangers
+	// and goes when its holder is removed from the space.
+	Newcomer bool
 }
 
 // keyRecord is one masking key pair: an invitation's own key or a version of the contacts key.
@@ -133,6 +138,9 @@ func encodeInvitation(r *invitationRecord) []byte {
 	if r.Standing {
 		flags |= 2
 	}
+	if r.Space {
+		flags |= 4
+	}
 	out = append(out, flags)
 	out = append(out, r.Node[:]...)
 	out = append(out, r.Device[:]...)
@@ -161,7 +169,7 @@ func decodeInvitation(b []byte) (*invitationRecord, error) {
 	r.MaxEntries = d.u32()
 	r.Entries = d.u32()
 	flags := d.u8()
-	r.Revoked, r.Standing = flags&1 != 0, flags&2 != 0
+	r.Revoked, r.Standing, r.Space = flags&1 != 0, flags&2 != 0, flags&4 != 0
 	copy(r.Node[:], d.n(32))
 	copy(r.Device[:], d.n(32))
 	card, ok := d.bytes(maxInvitationCard)
@@ -195,6 +203,9 @@ func encodePersonal(r *personalRecord) []byte {
 	if r.Pending {
 		flags |= 2
 	}
+	if r.Newcomer {
+		flags |= 4
+	}
 	out = append(out, flags)
 	out = append(out, r.Node[:]...)
 	return append(out, r.Device[:]...)
@@ -217,7 +228,7 @@ func decodePersonal(b []byte) (*personalRecord, error) {
 	r.LastSeen = int64(d.u64())
 	r.CardVersion = d.u64()
 	flags := d.u8()
-	r.Revoked, r.Pending = flags&1 != 0, flags&2 != 0
+	r.Revoked, r.Pending, r.Newcomer = flags&1 != 0, flags&2 != 0, flags&4 != 0
 	copy(r.Node[:], d.n(32))
 	copy(r.Device[:], d.n(32))
 	if err := d.done(); err != nil {

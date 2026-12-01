@@ -100,6 +100,24 @@ func (a *App) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	return n.RemoveGroupMember(groupID, memberID, ban)
 }
 
+// UnbanGroupMember lifts a ban on an account of a group.
+func (a *App) UnbanGroupMember(groupID, memberID string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.UnbanGroupMember(groupID, memberID)
+}
+
+// GroupBans lists the banned accounts of a group, to those who may ban.
+func (a *App) GroupBans(groupID string) ([]string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.GroupBans(groupID)
+}
+
 // LeaveGroup leaves the group and forgets it on this computer.
 func (a *App) LeaveGroup(groupID string) error {
 	n := a.getAPI()

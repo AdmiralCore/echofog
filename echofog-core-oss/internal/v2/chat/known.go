@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -39,6 +40,9 @@ type Reporter interface {
 type BundleLink interface {
 	Bundle(ctx context.Context, device [32]byte) ([]byte, error)
 }
+
+// ErrNotAsked is a BUNDLE_GET that was never sent: no stream to the device could be opened.
+var ErrNotAsked = errors.New("chat: the device was not asked")
 
 // ErrKeyMismatch is a handshake with a device that failed because its key is not the one expected.
 var ErrKeyMismatch = errors.New("chat: device key mismatch")
@@ -471,6 +475,13 @@ func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects
 
 	raw, err := d.cfg.Link.Bundle(ctx, dev)
 	if err != nil {
+		if errors.Is(err, ErrNotAsked) {
+			// The request never reached the device: no pause. How often it is tried again is for
+			// the outbox and the dial backoff.
+			d.mu.Lock()
+			delete(a.asked, dev)
+			d.mu.Unlock()
+		}
 		return nil
 	}
 	pk, err := objects.VerifyPrekeys(raw, d.cfg.Now())
@@ -689,7 +700,7 @@ func (d *KnownDir) evictLocked(keep [32]byte) [][32]byte {
 func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error) {
 	st, err := l.Open(ctx, device)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
 	req := l.req.Add(1)
 	body, err := objects.Marshal(&chatpb.BundleGet{Req: req})

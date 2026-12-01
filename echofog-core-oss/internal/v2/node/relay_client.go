@@ -90,6 +90,25 @@ func (c *relayClient) kickRegister() {
 	}
 }
 
+// holder is the node ID of a connected relay that took the rendezvous ID.
+func (c *relayClient) holder(id [32]byte) (NodeID, bool) {
+	if c.r.table == nil {
+		return NodeID{}, false
+	}
+	for _, est := range c.r.table.Sessions() {
+		if est == nil || est.Peer == nil || !liveSession(est) {
+			continue
+		}
+		c.mu.Lock()
+		ok := c.held[est.Session][id]
+		c.mu.Unlock()
+		if ok {
+			return NodeID(est.Peer.NodeID), true
+		}
+	}
+	return NodeID{}, false
+}
+
 // holds says whether some connected relay took the rendezvous ID.
 func (c *relayClient) holds(id [32]byte) bool {
 	c.mu.Lock()
@@ -302,7 +321,10 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local session.LocalIdentity, opt DialOpt, extra []session.DialOption) (*session.Established, error) {
 	c := r.relayc
 	_, dest, dec := r.cardRoute(card)
-	route := r.relayRoute(card, local.AccessSecret, opt.AccessSecret)
+	// A secret others hold too (a link's, a space's) is dialed with CONNECT.expect through a bound
+	// relay only (relayRoute).
+	shared := opt.space || opt.sharedSecret || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+	route := r.relayRoute(card, local.AccessSecret, shared)
 	keep, hops, target := route.keep, route.hops, route.target
 	if len(hops) == 0 {
 		if keep != nil {
@@ -312,7 +334,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
 	co := route.opt
-	co.WantAddr = punching && r.mayAskAddress(card, local.AccessSecret)
+	co.WantAddr = punching && !opt.space && !opt.sharedSecret && r.mayAskAddress(card, local.AccessSecret)
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)

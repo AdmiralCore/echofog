@@ -30,8 +30,8 @@ import (
 const ReachNamespace = "v2/reach"
 
 const (
-	reachVersion   = 1
-	reachRecordLen = 1 + frame.PassGrantSecretLen + 8 + 32 + 32
+	reachVersion   = 2
+	reachRecordLen = 1 + frame.PassGrantSecretLen + 8 + 32 + 32 + 1
 	// maxGrantTerm is the longest term a grant may name (one year, plus the clock tolerance of the
 	// handshake).
 	maxGrantTerm = access.MaxPersonalTTL + objects.ClockSkew*time.Second
@@ -65,6 +65,8 @@ type reachEntry struct {
 	secret       []byte
 	notAfter     time.Time
 	node, device [32]byte
+	// shared: the secret came with a link, so others hold it too.
+	shared bool
 }
 
 func (s *reachStore) key(device [32]byte) ([]byte, error) {
@@ -86,11 +88,20 @@ func (s *reachStore) put(e reachEntry) error {
 	v = binary.BigEndian.AppendUint64(v, uint64(e.notAfter.Unix()))
 	v = append(v, e.node[:]...)
 	v = append(v, e.device[:]...)
+	var flags byte
+	if e.shared {
+		flags = 1
+	}
+	v = append(v, flags)
 	return s.kv.Put(k, v)
 }
 
 func decodeReach(v []byte) (reachEntry, bool) {
 	var e reachEntry
+	// version 1 had no flags: every secret of it was one a device gave this node
+	if len(v) == reachRecordLen-1 && v[0] == 1 {
+		v = append(append([]byte{reachVersion}, v[1:]...), 0)
+	}
 	if len(v) != reachRecordLen || v[0] != reachVersion {
 		return e, false
 	}
@@ -99,6 +110,7 @@ func decodeReach(v []byte) (reachEntry, bool) {
 	e.notAfter, b = time.Unix(int64(binary.BigEndian.Uint64(b)), 0), b[8:]
 	copy(e.node[:], b)
 	copy(e.device[:], b[32:])
+	e.shared = b[64]&1 != 0
 	return e, true
 }
 
@@ -161,6 +173,7 @@ type reachState struct {
 	early  map[*mux.Session]frame.Frame // a grant that came before its session entered the table
 	byLink map[*mux.Session]bool        // sessions the user opened by a contact's link
 	cut    map[*mux.Session]bool        // sessions of a forgotten contact, until they end
+	space  map[*mux.Session]bool        // sessions opened by what a member of a space published
 }
 
 // mark puts a session into one of the per-session sets until the session ends.
@@ -198,6 +211,7 @@ func (r *Runtime) openReachStore() error {
 	r.reach.early = map[*mux.Session]frame.Frame{}
 	r.reach.byLink = map[*mux.Session]bool{}
 	r.reach.cut = map[*mux.Session]bool{}
+	r.reach.space = map[*mux.Session]bool{}
 	return nil
 }
 
@@ -236,6 +250,10 @@ func (r *Runtime) passSession(est *session.Established) string {
 		}
 		if _, live := r.accessMgr.LookupPass(adm.pass[:], r.clock.Now()); !live {
 			return ""
+		}
+		if adm.space != "" {
+			// many members share a group pass: each has the quota of its own
+			return "g/" + adm.pass.String() + "/" + hex.EncodeToString(adm.node[:])
 		}
 		return "in/" + adm.pass.String()
 	case session.RoleInitiator:
@@ -296,6 +314,13 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 	if r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
 		return
 	}
+	// On a session of a space nothing is given until the user adds the other side as a contact:
+	// otherwise a member would keep a way in after being removed from the space
+	// (drafts/reach-card.md §4, T11).
+	space := r.spaceSession(est)
+	if space && !r.contactAccepted(est.Peer.NodeID) {
+		return
+	}
 	var in access.Info
 	switch est.Role {
 	case session.RoleResponder:
@@ -303,7 +328,13 @@ func (r *Runtime) sendPassGrant(ctx context.Context, est *session.Established) {
 		if !ok {
 			return
 		}
-		if in, ok = r.accessMgr.Pass(adm.pass); !ok {
+		if space {
+			var err error
+			if in, err = r.accessMgr.Grant(ctx, est.Peer.NodeID, est.Peer.DeviceID, false); err != nil {
+				r.log.Warn("node: no pass for the peer", "err", err)
+				return
+			}
+		} else if in, ok = r.accessMgr.Pass(adm.pass); !ok {
 			return
 		}
 	case session.RoleInitiator:
@@ -377,6 +408,9 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 	if r.reach.store == nil || r.passSession(est) == "" || r.barred(est.Peer.NodeID) {
 		return
 	}
+	if r.spaceSession(est) && !r.contactAccepted(est.Peer.NodeID) {
+		return
+	}
 	g, err := frame.ParsePassGrant(f.Payload)
 	if err != nil {
 		return
@@ -410,14 +444,37 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 
 // reachSecret is the secret the device gave this node, or nil.
 func (r *Runtime) reachSecret(device [32]byte) []byte {
+	secret, _ := r.reachEntryOf(device)
+	return secret
+}
+
+// dialSecret is the secret a dial to the device uses, and whether it came from the way of a space
+// or is one of a link that others hold too. A pass the device gave this node alone wins; then the
+// way a member of a shared space published, which is current while the account is a member; the
+// secret of a link, which may be spent or revoked, comes last.
+func (r *Runtime) dialSecret(device [32]byte) (secret []byte, space, shared bool) {
+	secret, shared = r.reachEntryOf(device)
+	if secret != nil && !shared {
+		return secret, false, false
+	}
+	if w := r.spaceWays(); w != nil {
+		if s, ok := w.Way(device); ok {
+			return s, true, false
+		}
+	}
+	return secret, false, shared
+}
+
+// reachEntryOf is the secret of the reach store for a device and whether others hold it too.
+func (r *Runtime) reachEntryOf(device [32]byte) ([]byte, bool) {
 	if r.reach.store == nil {
-		return nil
+		return nil, false
 	}
 	e, ok := r.reach.store.get(device, r.clock.Now())
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return e.secret
+	return e.secret, e.shared
 }
 
 // cutSessions ends every session with the account that a pass admitted or opened, in both

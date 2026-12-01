@@ -66,16 +66,16 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	if card == nil {
 		return fmt.Errorf("%w: %s", ErrNoPeerCard, DeviceID(est.Peer.DeviceID))
 	}
-	// The secret the peer gave this node wins; before it has one, the secret of the first dial.
-	secret := r.reachSecret(est.Peer.DeviceID)
-	var dialed []byte
+	// The secret a dial to the peer uses now (its own, or a space's while it is a member); before
+	// there is one, the secret of the first dial, which came with a link.
+	secret, space, shared := r.dialSecret(est.Peer.DeviceID)
 	if secret == nil {
 		r.relayc.mu.Lock()
-		dialed = r.relayc.dialSecrets[est.SID]
+		secret = r.relayc.dialSecrets[est.SID]
 		r.relayc.mu.Unlock()
-		secret = dialed
+		shared = len(secret) > 0 && card.Scope == objects.ScopeInvite
 	}
-	route := r.relayRoute(card, secret, dialed)
+	route := r.relayRoute(card, secret, space || shared)
 	if len(route.hops) == 0 {
 		if route.keep != nil {
 			return r.noEntry()
@@ -141,8 +141,9 @@ func (r *Runtime) redialRelayed(ctx context.Context, est *session.Established, o
 	if opt.Card == nil {
 		opt.Card = r.repairCard(est.SID)
 	}
-	if r.reachSecret(est.Peer.DeviceID) == nil {
-		// The peer gave no secret of its own yet: the one of the first dial names it.
+	if secret, _, _ := r.dialSecret(est.Peer.DeviceID); secret == nil {
+		// There is no secret of the peer yet: the one of the first dial names it. (With one, the
+		// dial takes it, and the rules that go with it, by itself.)
 		r.relayc.mu.Lock()
 		opt.AccessSecret = r.relayc.dialSecrets[est.SID]
 		r.relayc.mu.Unlock()
@@ -245,14 +246,13 @@ type relayRouteTo struct {
 }
 
 // relayRoute chooses the relays and names the target. secret is the access secret the session is
-// reached with; linked is the part of it that came with a link, which everybody the link reached
-// holds: any of them could register its ID, so it is used only with CONNECT.expect through a relay
-// that honours it (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one
-// alone is not shared.
-func (r *Runtime) relayRoute(card *objects.Card, secret, linked []byte) relayRouteTo {
+// reached with. shared says others hold it too (it came with a link, or a space published it): any
+// of them could register its ID, so it is used only with CONNECT.expect through a relay that
+// honours it (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is
+// not shared.
+func (r *Runtime) relayRoute(card *objects.Card, secret []byte, shared bool) relayRouteTo {
 	own, _, dec := r.cardRoute(card)
 	out := relayRouteTo{target: card.NodeID, keep: r.entryFilter(dec, own)}
-	shared := len(linked) > 0 && card.Scope == objects.ScopeInvite
 	out.hops = r.relayc.hops(card.NodeID, card.DeviceID, out.keep, shared)
 	if len(secret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).

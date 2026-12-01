@@ -155,6 +155,8 @@ func (k Kind) String() string {
 		return "invitation"
 	case Personal:
 		return "personal"
+	case Group:
+		return "group"
 	}
 	return "unknown"
 }
@@ -225,6 +227,8 @@ type Info struct {
 	// user has not accepted (drafts/reach-card.md §3, §4).
 	Standing bool
 	Pending  bool
+	// Space names the space of a group pass.
+	Space string
 }
 
 // MintOptions are the per-invitation settings.
@@ -233,6 +237,8 @@ type MintOptions struct {
 	AccessTTL  time.Duration
 	MaxEntries uint32
 	Share      bool
+	// Space marks the invitation a space link carries.
+	Space bool
 }
 
 // Minted is a freshly minted invitation. Secret is a credential: never log it.
@@ -345,6 +351,7 @@ type Manager struct {
 
 	contactsKeyID   [8]byte
 	contactsVersion uint64
+	groups          map[PassID]*groupRecord
 	invitations     map[PassID]*invitationRecord
 	personal        map[PassID]*personalRecord
 	keys            map[[8]byte]*keyRecord
@@ -378,6 +385,7 @@ func New(cfg Config) (*Manager, error) {
 		accessTTL:   cfg.AccessTTL,
 		personalTTL: cfg.PersonalTTL,
 		overlap:     cfg.ContactKeyOverlap,
+		groups:      make(map[PassID]*groupRecord),
 		invitations: make(map[PassID]*invitationRecord),
 		personal:    make(map[PassID]*personalRecord),
 		keys:        make(map[[8]byte]*keyRecord),
@@ -418,6 +426,10 @@ func New(cfg Config) (*Manager, error) {
 	}
 
 	if err := m.loadState(); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if err := m.loadGroups(); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -531,6 +543,10 @@ func (m *Manager) Close() {
 		wipe(r.Secret)
 		r.Secret = nil
 	}
+	for _, r := range m.groups {
+		wipe(r.Secret)
+		r.Secret = nil
+	}
 	for _, r := range m.keys {
 		wipe(r.Private)
 		r.Private = nil
@@ -556,6 +572,9 @@ func (m *Manager) LookupPass(id []byte, now time.Time) (handshake.Pass, bool) {
 	}
 	if r, ok := m.personal[pid]; ok && personalActive(r, now) {
 		return handshake.Pass{Secret: append([]byte(nil), r.Secret...), Personal: true}, true
+	}
+	if r, ok := m.groups[pid]; ok && groupActive(r, now) {
+		return handshake.Pass{Secret: append([]byte(nil), r.Secret...)}, true
 	}
 	return handshake.Pass{}, false
 }
@@ -600,6 +619,14 @@ func (m *Manager) Mint(ctx context.Context, opt MintOptions) (*Minted, error) {
 		rec, err := m.mintAddresslessLocked(ctx, linkTTL, accessTTL, maxEntries, false)
 		if err != nil {
 			return nil, err
+		}
+		if opt.Space {
+			next := *rec
+			next.Space = true
+			if err := m.saveInvitation(&next); err != nil {
+				return nil, fmt.Errorf("%w: save invitation: %v", ErrState, err)
+			}
+			*rec = next
 		}
 		link, err := objects.EncodeLink(rec.Card, rec.Secret)
 		if err != nil {
@@ -713,6 +740,9 @@ func (m *Manager) newPassIDLocked() ([]byte, PassID, error) {
 		if _, dup := m.personal[pid]; dup {
 			continue
 		}
+		if _, dup := m.groups[pid]; dup {
+			continue
+		}
 		return secret, pid, nil
 	}
 	return nil, PassID{}, fmt.Errorf("%w: pass id collision", ErrState)
@@ -737,6 +767,9 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	now := m.clk.Now()
 	inv := m.invitations[req.PassID]
 	if inv == nil {
+		if _, ok := m.groups[req.PassID]; ok {
+			return nil, ErrNotInvitation
+		}
 		if _, ok := m.personal[req.PassID]; ok {
 			return nil, ErrNotInvitation
 		}
@@ -785,7 +818,9 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 		}
 	} else {
 		pending := m.noListener && !accepted
-		if len(m.personal) >= MaxPasses || (pending && !m.pendingRoomLocked(now)) {
+		// Who comes by the link of a space is let in by that space, not counted among the strangers
+		// of the contact link; the entries of the invitation bound them (drafts/reach-card.md §4).
+		if len(m.personal) >= MaxPasses || (pending && !inv.Space && !m.pendingRoomLocked(now)) {
 			return nil, ErrLimit
 		}
 		secret, pid, err := m.newPassIDLocked()
@@ -797,7 +832,7 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 			LastSeen: unix(now), CardVersion: m.contactsVersion, Node: req.Node, Device: req.Device,
 		}
 		if pending {
-			pers.Pending = true
+			pers.Pending, pers.Newcomer = true, inv.Space
 			pers.Expires = minInt64(termEnd, unix(now)+int64(PendingTTL/time.Second))
 		}
 	}

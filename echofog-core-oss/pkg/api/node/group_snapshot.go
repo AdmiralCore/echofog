@@ -70,7 +70,7 @@ func (n *v1GroupBackend) GroupSnapshotExport(groupID, path, password string) err
 		return err
 	}
 	snap := groupSnapshot{V: 1, Title: gf.titleOf(groupID), Invite: invite, At: time.Now().Unix(),
-		Events: f.log.Export(c, snapshotMaxBytes)}
+		Events: f.log.ExportFile(c, snapshotMaxBytes)}
 	plain, err := json.Marshal(snap)
 	if err != nil {
 		return err

@@ -56,6 +56,11 @@ type DialOpt struct {
 	// repair marks a dial that replaces a path of a session that lost its working path: its
 	// failures inside the outage are not the H15 penalty signal and do not grow the backoff (T3.13).
 	repair bool
+	// space marks a dial by the group pass a member of a space published: a shared secret, dialed
+	// with CONNECT.expect through a bound relay only.
+	space bool
+	// sharedSecret marks a dial by a secret of the reach store that others hold too (a link's).
+	sharedSecret bool
 
 	// Card is the verified peer card to dial. When nil the runtime takes the newest card of the
 	// peer from its card book.

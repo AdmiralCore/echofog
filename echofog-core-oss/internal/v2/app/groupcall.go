@@ -515,7 +515,7 @@ func (a *App) ForgetGroupCalls() {
 // EndCalls leaves the calls of groups and rooms this node is in when the node stops, as the call
 // layer's own exit does: calls this node started are ended for everybody, the others get a leave
 // (CALLS-STOP-1). A node that stops is not a member that left quietly.
-func (a *App) EndCalls(ctx context.Context) {
+func (a *App) EndCalls(ctx context.Context) (told [][32]byte) {
 	self := a.selfNodeHex()
 	now := a.nowT()
 	type callExit struct {
@@ -564,8 +564,11 @@ func (a *App) EndCalls(ctx context.Context) {
 		if exit.end {
 			kind = "end"
 		}
-		a.callSend(ctx, a.others(c), callWire{V: 1, K: kind, G: exit.group, R: exit.room, C: exit.id})
+		to := a.others(c)
+		a.callSend(ctx, to, callWire{V: 1, K: kind, G: exit.group, R: exit.room, C: exit.id})
+		told = append(told, to...)
 	}
+	return told
 }
 
 func (a *App) isCallWire(pm *chatpb.PersonalMessageProto) bool {

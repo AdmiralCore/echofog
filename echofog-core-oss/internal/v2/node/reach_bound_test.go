@@ -47,11 +47,18 @@ type reachClient struct {
 // newReachClient is a node without a listener whose passes live in its own access manager.
 func newReachClient(t *testing.T) *reachClient {
 	t.Helper()
+	return newReachClientWith(t, nil)
+}
+
+// newReachClientWith is newReachClient with its access manager told what accepted says.
+func newReachClientWith(t *testing.T, accepted func([32]byte) bool) *reachClient {
+	t.Helper()
 	c := &reachClient{}
 	c.testNode = newTestNodeFull(t, cards.Hidden, false, nil, nil,
 		func(cc *cards.Config) { cc.Listeners = nil },
 		func(cfg *node.Config) {
-			m, err := access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true})
+			m, err := access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true,
+				Accepted: accepted})
 			if err != nil {
 				t.Fatalf("access without a listener: %v", err)
 			}
