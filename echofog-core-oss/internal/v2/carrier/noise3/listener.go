@@ -56,6 +56,8 @@ type ListenerConfig struct {
 	MaxPending      int
 	MaxPendingPerIP int
 	MaxFlows        int
+	// Admit, when set, says whether an Init from an address may be looked at. Nil: from any.
+	Admit func(netip.Addr) bool
 }
 
 // Listener is one noise3 UDP port. It authenticates Init datagrams, keeps pending flows, feeds

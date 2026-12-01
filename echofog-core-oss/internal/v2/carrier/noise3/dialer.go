@@ -36,6 +36,9 @@ type DialerConfig struct {
 	// Zero means packet.DefaultDatagramLen (1172, an IPv4 path of MTU 1200); values above 1452 are
 	// clamped to it. It must be at least 900 (the lower bound of init_len, see doc.go).
 	MaxDatagramLen int
+	// MaskKey, when set, is the masking key to dial with, given by the caller instead of by an
+	// address of the card. The card may then be nil.
+	MaskKey *[32]byte
 }
 
 // Dialer opens noise3 carriers. It satisfies carrier.Dialer and is registered under

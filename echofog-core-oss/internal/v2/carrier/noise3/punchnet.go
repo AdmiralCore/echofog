@@ -22,6 +22,9 @@ type PunchNet struct {
 	Own func() []netip.AddrPort
 	// Card is the verified card of the peer: its noise3 address supplies the masking key.
 	Card *objects.Card
+	// Mask, when set, is the key the peer offered for this attempt: it is dialed with it, and no
+	// card is needed.
+	Mask *[32]byte
 	// Dialer configures the inner QUIC client; the zero value is usable.
 	Dialer DialerConfig
 }
