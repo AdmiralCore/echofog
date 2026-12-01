@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"time"
@@ -21,6 +22,8 @@ const (
 	MaxMemberProfileBody = 20 << 10
 	MaxMemberAvatar      = 16 << 10
 	memberProfileEvery   = 10 * time.Minute
+	// MaxMemberProfilesPerAuthor bounds the profile records an author may have accepted in a group.
+	MaxMemberProfilesPerAuthor = 1000
 )
 
 // MemberProfile is a member's name, avatar and contact permit as the log has them.
@@ -72,6 +75,13 @@ func (t *txn) applyMemberProfile(e *Event, id, author string, rights Rights) err
 		return ErrBadBody
 	}
 	key := memberProfileKey(t.bc, author)
+	count := uint64(0)
+	if raw, ok := t.read(memberProfileCountKey(t.bc, author)); ok && len(raw) == 8 {
+		count = binary.BigEndian.Uint64(raw)
+	}
+	if count >= MaxMemberProfilesPerAuthor {
+		return ErrBadBody // a member writes at most a thousand profile records in a group
+	}
 	next := MemberProfile{Name: b.Name, Avatar: b.Avatar, Permit: b.Permit, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}, ID: id}
 	if raw, ok := t.read(key); ok {
 		var cur MemberProfile
@@ -88,6 +98,9 @@ func (t *txn) applyMemberProfile(e *Event, id, author string, rights Rights) err
 	if err != nil {
 		return err
 	}
+	var cb [8]byte
+	binary.BigEndian.PutUint64(cb[:], count+1)
+	t.put(memberProfileCountKey(t.bc, author), cb[:])
 	t.put(key, raw)
 	return nil
 }
@@ -122,3 +135,6 @@ func (l *Log) AppendMemberProfile(c Conv, name string, avatar []byte, permit *Co
 var errStrippedProfile = errors.New("convlog: a member profile record without its body")
 
 func memberProfileKey(bc, author string) []byte { return bs(pfxMemProf + bc + "/" + author) }
+
+// memberProfileCountKey counts the profile records an author has had accepted in a group.
+func memberProfileCountKey(bc, author string) []byte { return bs(pfxMemProf + bc + "/#" + author) }

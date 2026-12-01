@@ -51,6 +51,7 @@ type v2Messenger interface {
 	GroupInfoOf(id string) (app.GroupInfo, error)
 	LeaveGroup(ctx context.Context, id string) error
 	GroupMembers(id string) ([]app.GroupMember, error)
+	AddContactFromSpace(groupID, node string) error
 	GroupSetRole(ctx context.Context, id, node, role string) error
 	GroupTransfer(ctx context.Context, id, node string) error
 	GroupRemove(ctx context.Context, id, node string, ban bool) error

@@ -368,6 +368,7 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 		_ = cv.Log().Drop(c)
 		return GroupInfo{}, err
 	}
+	a.publishProfile(ctx, gen.GroupID) // our name in the space we have just made
 	return a.info(cv, c, rec), nil
 }
 

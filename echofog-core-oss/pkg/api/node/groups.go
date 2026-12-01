@@ -61,6 +61,11 @@ type GroupMemberDTO struct {
 	JoinedAt  int64  `json:"joinedAt"`
 	IsMe      bool   `json:"isMe"`
 	Online    bool   `json:"online"` // the node has a link to them now (oneself: always)
+	// Name and Avatar: the member's own profile in this space (member-profile.md); the avatar is a data URL
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+	// CanAddContact: the member allowed the others of the space to add them as a contact (AddContactFromSpace)
+	CanAddContact bool `json:"canAddContact,omitempty"`
 	// what I may do to this member: remove, ban, give one of Roles (its present role included),
 	// hand the group over to them
 	CanKick     bool     `json:"canKick"`
@@ -802,6 +807,11 @@ func (n *v1GroupBackend) AddGroupMember(groupID, pubKeyHex string) error {
 		return err
 	}
 	return f.AddMember(groupID, pubKeyHex)
+}
+
+// AddContactFromSpace is a v2 feature: the v1 groups have no profiles.
+func (n *v1GroupBackend) AddContactFromSpace(groupID, node string) error {
+	return ErrV2NotBuilt
 }
 
 func (n *v1GroupBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {

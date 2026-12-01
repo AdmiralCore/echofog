@@ -3,6 +3,7 @@ package convlog
 import (
 	"bytes"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +95,28 @@ func TestContactPermitEndsAtUntil(t *testing.T) {
 	}
 	if PermitValid(nil, now) {
 		t.Error("no permit is valid")
+	}
+}
+
+// An author's profile records stop at a thousand in a group: the one after them is refused everywhere, and the
+// last accepted one stays (member-profile.md §2).
+func TestMemberProfileRecordsStopAtAThousandPerAuthor(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	base := time.Unix(1_800_000_000, 0)
+	for i := 0; i < MaxMemberProfilesPerAuthor+1; i++ {
+		at := base.Add(time.Duration(i) * 11 * time.Minute)
+		g.logs[1].SetClock(func() time.Time { return at })
+		raw, _, err := g.logs[1].AppendMemberProfile(g.c, "n"+strconv.Itoa(i), nil, nil)
+		if err != nil && i < MaxMemberProfilesPerAuthor {
+			t.Fatalf("record %d: %v", i, err)
+		}
+		if raw != nil {
+			g.spread(raw)
+		}
+	}
+	for i, l := range g.logs {
+		if p, _ := l.MemberProfile(g.c, g.who[1].id); p.Name != "n"+strconv.Itoa(MaxMemberProfilesPerAuthor-1) {
+			t.Errorf("replica %d shows %q, want the thousandth record", i, p.Name)
+		}
 	}
 }

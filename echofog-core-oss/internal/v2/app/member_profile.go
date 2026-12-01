@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"time"
@@ -87,7 +88,9 @@ func (a *App) republishProfiles(ctx context.Context) {
 	}
 }
 
-// publishProfile writes this account's profile into one space it is in (nothing when it has no name).
+// publishProfile writes this account's profile into one space it is in (nothing when it has no name). A
+// change that comes within ten minutes of the last record is held: the last value is published once the
+// ten minutes are over (MaintainProfiles).
 func (a *App) publishProfile(ctx context.Context, id string) {
 	p := a.ownProfile()
 	if p.Name == "" {
@@ -102,15 +105,26 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	if l.Closed(c) || !l.Participant(c, l.Self()) {
 		return
 	}
+	now := a.cfg.Clock.Now()
 	var permit *convlog.ContactPermit
 	if a.AllowContactFromSpaces() {
 		permit = &convlog.ContactPermit{Key: append([]byte(nil), a.selfPubBytes()...), Group: id,
-			Until: a.cfg.Clock.Now().Add(permitFor).Unix()}
+			Until: now.Add(permitFor).Unix()}
+	}
+	// taking a permit back is never held: the ten minutes do not keep a withdrawn permit alive
+	withdrawal := permit == nil
+	if p, ok := l.MemberProfile(c, l.Self()); !withdrawal || !ok || p.Permit == nil {
+		if last, ok := a.lastPublished(id); ok && now.Sub(last) < profileEvery {
+			_ = a.cfg.Store.Put(dirtyKey(id), []byte{1})
+			return
+		}
 	}
 	raw, _, err := l.AppendMemberProfile(c, p.Name, p.Avatar, permit)
 	if err != nil {
 		return
 	}
+	_ = a.cfg.Store.Delete(dirtyKey(id))
+	a.noteLastPublished(id, now)
 	a.publishGroup(ctx, cv, c, raw)
 }
 
@@ -186,4 +200,52 @@ func (a *App) AddContactFromSpace(groupID, node string) error {
 		return err
 	}
 	return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+}
+
+// lastKey remembers when this account last published its profile in a space (the ten minutes).
+func lastKey(id string) []byte  { return []byte("memprof/last/" + id) }
+func dirtyKey(id string) []byte { return []byte("memprof/dirty/" + id) }
+
+// profileEvery is the least time between two profile records of an author in a space (member-profile.md §2).
+const profileEvery = 10 * time.Minute
+
+func (a *App) lastPublished(id string) (time.Time, bool) {
+	raw, err := a.cfg.Store.Get(lastKey(id))
+	if err != nil || len(raw) != 8 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(binary.BigEndian.Uint64(raw))), true
+}
+
+func (a *App) noteLastPublished(id string, at time.Time) {
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(at.UnixMilli()))
+	_ = a.cfg.Store.Put(lastKey(id), b[:])
+}
+
+// MaintainProfiles keeps the profile records fresh: a change held back by the ten-minute rule is published
+// once the ten minutes are over, and a permit that ends within two days is renewed (member-profile.md §4).
+// The background loop calls it.
+func (a *App) MaintainProfiles(ctx context.Context) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	now := a.cfg.Clock.Now()
+	for _, id := range b.ids() {
+		c := convlog.Group(id)
+		l := cv.Log()
+		if !l.Participant(c, l.Self()) {
+			continue
+		}
+		if _, err := a.cfg.Store.Get(dirtyKey(id)); err == nil {
+			if last, ok := a.lastPublished(id); !ok || now.Sub(last) >= profileEvery {
+				a.publishProfile(ctx, id)
+			}
+		}
+		if p, ok := l.MemberProfile(c, l.Self()); ok && p.Permit != nil && a.AllowContactFromSpaces() &&
+			p.Permit.Until-now.Unix() < int64((2*24*time.Hour)/time.Second) {
+			a.publishProfile(ctx, id)
+		}
+	}
 }
