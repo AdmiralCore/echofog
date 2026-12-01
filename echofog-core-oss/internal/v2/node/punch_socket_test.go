@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,10 +15,8 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
-	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
-	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
 // ---- a UDP network in memory
@@ -118,6 +117,12 @@ type socketWorld struct {
 
 func newSocketWorld(t *testing.T, mutA, mutB func(*node.Config)) *socketWorld {
 	t.Helper()
+	return newSocketWorldAs(t, cards.Visible, mutA, mutB)
+}
+
+// newSocketWorldAs is newSocketWorld with a visibility of A's own.
+func newSocketWorldAs(t *testing.T, visA cards.Visibility, mutA, mutB func(*node.Config)) *socketWorld {
+	t.Helper()
 	w := &socketWorld{udp: newMemNet(),
 		aSeen: netip.MustParseAddrPort("8.8.4.4:50000"), bSeen: netip.MustParseAddrPort("9.9.9.9:61000")}
 	w.mayLearn.Store(true)
@@ -146,7 +151,7 @@ func newSocketWorld(t *testing.T, mutA, mutB func(*node.Config)) *socketWorld {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 		c.Features = node.AppFeatures()
 	})
-	a := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener(w.aSeen.Addr().String(), 50000), side(0, w.aSeen, &w.pa, mutA))
+	a := newTestNodeFull(t, visA, false, nil, nil, publicListener(w.aSeen.Addr().String(), 50000), side(0, w.aSeen, &w.pa, mutA))
 	b := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener(w.bSeen.Addr().String(), 61000), side(1, w.bSeen, &w.pb, mutB))
 	mod := &fakeModule{got: make(chan node.Peer, 4), errs: make(chan error, 4)}
 	registerFakeModule(t, a.rt, mod)
@@ -258,5 +263,73 @@ func TestPunchSocketKeyIsFreshAndInNoCard(t *testing.T) {
 	}
 }
 
-var _ = mux.PathDirect
-var _ = service.Chat
+// Anonymous mode never punches: no socket is made.
+func TestNoPunchSocketInAnonymousMode(t *testing.T) {
+	w := newSocketWorldAs(t, cards.Anonymous, nil, nil)
+	w.openChat(t)
+	time.Sleep(3 * time.Second)
+	if n := w.opened[0].Load(); n != 0 || w.pa.Ready() || w.a.rt.DirectUp(w.b.id.DeviceID) {
+		t.Fatalf("anonymous A: %d sockets, ready %v", n, w.pa.Ready())
+	}
+}
+
+// A peer that may no longer learn this node's address loses the paths of the socket at once.
+func TestPunchSocketDropsThePathOfARemovedContact(t *testing.T) {
+	w := newSocketWorld(t, nil, nil)
+	w.openChat(t)
+	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
+	before := w.udp.open()
+	w.mayLearn.Store(false)
+	eventuallyIn(t, 10*time.Second, "end of the direct paths", func() bool {
+		return w.a.rt.DirectPaths(w.b.id.DeviceID) == 0 && w.b.rt.DirectPaths(w.a.id.DeviceID) == 0
+	})
+	// the sockets that carried them are gone with their ports
+	eventuallyIn(t, 10*time.Second, "closing of the old sockets", func() bool {
+		for _, a := range w.udp.open() {
+			if slices.Contains(before, a) {
+				return false
+			}
+		}
+		return true
+	})
+	_ = w.openChat(t)
+}
+
+// The router is asked to forward the socket's port, the forwarded address goes into the offer when
+// its external IP is the one the relay sees, and the forwarding ends with the socket. Private
+// addresses are offered only behind one NAT.
+func TestPunchSocketPortIsForwardedAndOffered(t *testing.T) {
+	g := &pcpRouter{} // external 8.8.4.4:41000, the IP the relay sees A at
+	lan := netip.MustParseAddr("192.168.7.7")
+	w := newSocketWorld(t, func(c *node.Config) {
+		c.PortMap = g.config()
+		ps := c.PunchNet.(*node.PunchSocket)
+		ps.MapPort = true
+		ps.LocalAddrs = func() []netip.Addr { return []netip.Addr{lan} }
+	}, nil)
+	w.openChat(t)
+	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
+	var port uint16
+	for _, a := range w.udp.open() {
+		if a.Addr() == w.aSeen.Addr() {
+			port = a.Port()
+		}
+	}
+	eventuallyIn(t, 10*time.Second, "the request to forward the port", func() bool { return g.mapped(port, false) })
+	offered := func() []netip.AddrPort {
+		return w.pa.Net(w.b.id.DeviceID, 0).OwnAddrs()
+	}
+	want := netip.AddrPortFrom(w.aSeen.Addr(), routerExtPort)
+	eventuallyIn(t, 10*time.Second, "the forwarded address in the offer", func() bool { return slices.Contains(offered(), want) })
+	got := offered()
+	if !slices.Contains(got, netip.AddrPortFrom(w.aSeen.Addr(), port)) {
+		t.Fatalf("the observed address with the socket's port is not offered: %v", got)
+	}
+	for _, a := range got {
+		if a.Addr().IsPrivate() {
+			t.Fatalf("a private address is offered to a peer behind another NAT: %v", got)
+		}
+	}
+	w.a.rt.SetCallRoute(route.Relay)
+	eventuallyIn(t, 10*time.Second, "the end of the forwarding", func() bool { return g.mapped(port, true) })
+}
