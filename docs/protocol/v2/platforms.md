@@ -71,7 +71,7 @@ exposes only gomobile types:
 |---|---|
 | `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests), `background` (the lifecycle state to start in: `foreground` when empty, `limited`, `suspended`; another value fails the start). A start that fails closes what it opened |
 | `Stop() error` | stops the node and closes the store; safe when nothing runs |
-| `Call(command, argsJSON) (string, error)` | `argsJSON` a JSON object or empty: one domain command, the result is JSON (Go field names of the app layer's types), an unknown command or an unknown argument field is an error; a JSON array: the generic call below. A panic inside the call is returned as an error |
+| `Call(command, argsJSON) (string, error)` | `argsJSON` a JSON object or empty: one domain command, the result is JSON (Go field names of the app layer's types), an unknown command, an unknown argument field or anything after the object is an error; a JSON array: the generic call below. A panic inside the call is returned as an error |
 | `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network, moves live sessions (wire.md §8.2) and looks at its mailbox queues at once |
 | `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`); a change ends the pause of the mailbox fetch loop |
 | `FetchOnce(timeoutSeconds) error` | one fetch of the mailbox queues that returns when it is over, for a job the system schedules while the app keeps no connection. The limit is 25 s when not positive and at most 120 s. A suspended node is `limited` for the fetch and a few seconds after it, within the limit, so that receipts and the outbox can leave (best effort); then the state of `Background` holds again |
@@ -93,9 +93,11 @@ link that leads through its entry node (drafts/reach-card.md).
 
 **Entry node** (a stand-in until the binding has the entry list and the connection keeper): one line is kept
 in the sealed store, the last that `entry_join` joined or `AddBootstrapNode` took (that one keeps its line
-at once, before it has joined). While there is no session with its node, it is dialed again after a start,
-after `NetworkChanged`, when `Background` allows dialing, before the fetch of `FetchOnce`, and otherwise
-with a pause that doubles from 2 s to 5 min. A suspended node dials only for a fetch.
+at once, before it has joined). The binding waits for the end of the live session with its node and dials
+as soon as it ends; a session that ends within 10 s waits for a pause first, which doubles from 2 s to
+5 min, as do dials that bring nothing. It also dials after a start, after `NetworkChanged`, when
+`Background` allows dialing and before the fetch of `FetchOnce` (with half of its time at most), and looks
+every 15 s as a fallback. A suspended node dials only for a fetch.
 
 **Generic call.** When `argsJSON` is a JSON array, `command` names a method the screens use and the array
 holds its arguments in order, as the desktop frontend calls its Wails binding, so that the same frontend
