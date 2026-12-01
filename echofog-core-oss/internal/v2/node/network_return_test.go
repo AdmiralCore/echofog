@@ -84,6 +84,14 @@ func (c *fakeConn) Read(b []byte) (int, error) {
 	}
 }
 
+// inOneCountry puts the node and whoever it dials on the loopback in one country: noise3 goes
+// directly only inside one (wire.md section 1).
+func inOneCountry(c *node.Config) {
+	one := func(netip.Addr) (string, bool) { return "XX", true }
+	c.Country = one
+	c.LocalInfo = carrier.LocalInfo{CountryOf: one, Addrs: []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}}
+}
+
 // returnPair is a node with a real noise3 listener and a client without one, both with chat.
 type returnPair struct {
 	network *fakeNetwork
@@ -122,10 +130,7 @@ func newReturnPair(t *testing.T) *returnPair {
 			}
 			return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}
 		}
-		// noise3 goes directly only inside one country (wire.md section 1)
-		one := func(netip.Addr) (string, bool) { return "XX", true }
-		c.Country = one
-		c.LocalInfo = carrier.LocalInfo{CountryOf: one, Addrs: []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}}
+		inOneCountry(c)
 	})
 	p.b.start(t)
 	p.a.start(t)

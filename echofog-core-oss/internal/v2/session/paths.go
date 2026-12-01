@@ -119,6 +119,8 @@ type PathPolicyConfig struct {
 	BackoffMax time.Duration
 	// Clock is the injectable time source (AD13); nil means the system clock.
 	Clock carrier.Clock
+	// Online says whether the device has a network now; nil means it always has.
+	Online func() bool
 }
 
 // PathLimitError: another carrier to this pair would exceed the limit; the caller must reuse
@@ -196,6 +198,9 @@ func (p *PathPolicy) Release(pair Pair) {
 		st.open--
 	}
 }
+
+// Abandon returns the slot of an attempt that was given up without a result.
+func (p *PathPolicy) Abandon(pair Pair) { p.Release(pair) }
 
 // Penalize returns the slot and starts (or extends) the exponential backoff of the pair. The
 // penalty signal is a reset or a handshake timeout (H15).
