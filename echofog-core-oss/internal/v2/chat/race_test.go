@@ -17,6 +17,7 @@ type ways struct {
 	mu     sync.Mutex
 	open   map[[32]byte]bool          // devices there is a session with
 	hang   map[[32]byte]chan struct{} // what a send over the session waits for
+	answer *uint32                    // what a send over the session is answered with, when set
 	broken bool                       // every send over a session ends in an error
 	gate   map[[32]byte]chan struct{} // what a call waits for
 	// opened and calls count the sends over an open session and the calls
@@ -50,6 +51,12 @@ func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (ui
 	}
 	if err := l.wait(ctx, hang); err != nil {
 		return 0, err
+	}
+	l.mu.Lock()
+	answer := l.answer
+	l.mu.Unlock()
+	if answer != nil {
+		return *answer, nil
 	}
 	return l.linkFake.Deliver(ctx, device, env)
 }
@@ -405,5 +412,34 @@ func TestAReceiptDoesNotWaitForACall(t *testing.T) {
 	}
 	if _, calls := l.counts(); calls != 0 {
 		t.Fatalf("%d calls before the receipt was in the box", calls)
+	}
+}
+
+// The mailbox has the letter, the receipt says it is delivered, and only then the session that hung
+// answers with a refusal: the letter stays delivered, and nothing counts it again.
+func TestALateRefusalDoesNotBringADeliveredLetterBack(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	hang := make(chan struct{})
+	refused := uint32(chatpb.StatusRefused)
+	l.mu.Lock()
+	l.hang[b.self.Device], l.answer = hang, &refused
+	l.mu.Unlock()
+	id := w.send(a, b, "answered late")
+	w.pass(a, 5*time.Second)
+	if st := status(a, id); st != StateMailbox {
+		t.Fatalf("status %v, want in the mailbox", st)
+	}
+	a.svc.mu.Lock()
+	it := a.svc.items[id]
+	a.svc.mu.Unlock()
+	a.svc.set(it, StateDelivered, time.Time{}) // the receipt
+	close(hang)
+	a.svc.Wait()
+	if st := status(a, id); st != StateDelivered {
+		t.Fatalf("status %v after the late refusal, want delivered", st)
+	}
+	if s, r := a.svc.Stats(), a.svc.Recount(); s.Outbox != 0 || r.Outbox != 0 {
+		t.Fatalf("counted %d items, %d in the store, want none", s.Outbox, r.Outbox)
 	}
 }
