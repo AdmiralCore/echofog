@@ -80,7 +80,17 @@ exposes only gomobile types:
 | `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
 
 Commands today: `self`, `status`, `report`, `contacts`, `set_alias`, `delete_contact`, `block`,
-`unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`.
+`unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`,
+`set_country` (`country`: two letters, `none`, or empty for automatic; kept and applied at every start),
+`entry_join` (`entry`: one line of an entry node; the result is `joined`).
+
+**A node without a listener** (a phone) is hidden: it has no public card, and `access` gives the contact
+link that leads through its entry node (drafts/reach-card.md).
+
+**Entry node** (a stand-in until the binding has the entry list and the connection keeper): the line that
+joined last is kept in the sealed store. While there is no session with its node, it is dialed again after
+a start, after `NetworkChanged`, when `Background` allows dialing, before the fetch of `FetchOnce`, and
+otherwise with a pause that doubles from 2 s to 5 min. A suspended node dials only for a fetch.
 
 **Generic call.** When `argsJSON` is a JSON array, `command` names a method the screens use and the array
 holds its arguments in order, as the desktop frontend calls its Wails binding, so that the same frontend

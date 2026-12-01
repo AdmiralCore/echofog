@@ -100,9 +100,9 @@ a resume the page reloads by revision.
 
 ## 3. Background and delivery without Google
 
-No FCM (a push service sees who gets messages and when, and is blocked or absent on some target phones). **Gap
-that comes first:** no bootstrap source and no connection keeper in the binding (both are in `pkg/api/node`): a
-queue is made only on a connected relay, an old one is dialed by the relay's card. Until E19-2a, unreliable.
+No FCM (a push service sees who gets messages and when, and is blocked or absent on some target phones). The
+binding has a stand-in for the entry list and keeper (`mobile/keeper.go`: one kept entry, platforms §1.3);
+without it nothing reached a new process on a device (ANDROID-RUN-1). E19-2a replaces it with the shared domain.
 
 | App state | Process | Core state | Delivery |
 |---|---|---|---|
