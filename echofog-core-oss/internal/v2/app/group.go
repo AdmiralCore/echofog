@@ -909,6 +909,12 @@ func (a *App) GroupMainChannelSave(ctx context.Context, id string, s convlog.Cha
 	return err
 }
 
+// UpdateGroup changes the name and the description of a group for everybody (manage group;
+// docs/protocol/v2/group-meta.md).
+func (a *App) UpdateGroup(ctx context.Context, id, name, desc string) error {
+	return errors.New("app: group meta is not built")
+}
+
 // GroupPhoto sets the group's picture.
 func (a *App) GroupPhoto(ctx context.Context, id string, photo []byte) error {
 	_, cv, c, _, err := a.grp(id)

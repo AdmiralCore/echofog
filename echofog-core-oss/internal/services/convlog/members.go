@@ -86,6 +86,8 @@ type Rights struct {
 	Roles    bool // may give roles and define them
 	// MentionAll: may write @all.
 	MentionAll bool
+	// Info: may change the group's name and description.
+	Info bool
 }
 
 // PermRights are the rights of a member whose role has the permission bits perms.

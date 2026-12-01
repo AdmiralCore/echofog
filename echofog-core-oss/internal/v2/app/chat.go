@@ -69,8 +69,11 @@ type ConvEntry struct {
 	Kind       string // "direct" or "group"
 	Name       string
 	PeerID     string
-	Online     bool
-	Blocked    bool
+	// Description and Photo are a group's: the current ones of its log.
+	Description string
+	Photo       []byte
+	Online      bool
+	Blocked     bool
 }
 
 // ChatPage is one page of a chat or a thread.

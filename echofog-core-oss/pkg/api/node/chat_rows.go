@@ -30,6 +30,8 @@ type ConvCan struct {
 	Stream   bool `json:"stream"`   // share a screen or a camera
 	// SlowFree: slow mode does not hold me back (who may moderate or manage channels)
 	SlowFree bool `json:"slowFree,omitempty"`
+	// Info: change the group's name and description (manage group).
+	Info bool `json:"info,omitempty"`
 	// MutedUntil: I am in a timeout until then (unix seconds; 0 none)
 	MutedUntil int64 `json:"mutedUntil,omitempty"`
 }

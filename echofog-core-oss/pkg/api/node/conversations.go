@@ -54,6 +54,8 @@ type ConversationDTO struct {
 	// the group's title).
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	// Description: a group's description (protocol 2).
+	Description string `json:"description,omitempty"`
 	// a direct chat: the other side, whether it is connected, whether I blocked it
 	PeerID  string `json:"peerId,omitempty"`
 	PubKey  string `json:"pubKey,omitempty"`

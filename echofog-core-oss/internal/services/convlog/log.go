@@ -48,6 +48,8 @@ type Change struct {
 	Pixels bool
 	// Avatars: a pose of a member's avatar set changed (the set has to be read again). It is not a message.
 	Avatars bool
+	// Info: the group's name, description or picture changed. It is not a message.
+	Info bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -82,8 +84,10 @@ type Log struct {
 	pixMu   sync.Mutex
 	pix     map[string]*pixelState // the computed pixel walls, by blinded conversation id
 	members map[string]*members    // by blinded conversation id; loaded on first use
-	rev     uint64
-	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// upgraded notes the conversations already checked for views of an older build
+	upgraded map[string]bool
+	rev      uint64
+	wants    *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -259,6 +263,14 @@ func (l *Log) notify(ch *Change) {
 	for _, f := range ls {
 		f(*ch)
 	}
+}
+
+func (l *Log) saveMeta(bc string, m *Meta) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return l.st.Set(metaKey(bc), raw)
 }
 
 func (l *Log) loadMeta(bc string, c Conv) *Meta {
