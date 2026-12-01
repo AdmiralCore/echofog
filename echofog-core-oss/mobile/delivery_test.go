@@ -422,3 +422,42 @@ func TestBlockedAuthorsAreFoundByTheirNode(t *testing.T) {
 		}
 	}
 }
+
+// A stranger's request has a signal of its own, which the app shows quietly. A chat the user has
+// answered is an ordinary one, contact or not.
+func TestAStrangersRequestHasItsOwnSignal(t *testing.T) {
+	if newRequestEvent != `{"kind":"message.request","source":"chat"}` {
+		t.Fatalf("the event is %q", newRequestEvent)
+	}
+	quiet := func(convlog.Message) string { return app.AlertQuiet }
+	one := func(edit func(*app.ConvChange)) app.ConvChange {
+		c := change([]string{"1"}, convlog.Message{ID: "1", Text: "hi", Kind: "text", Author: "them"})
+		c.Conversation.Request, c.Conversation.Asks = true, true
+		if edit != nil {
+			edit(&c)
+		}
+		return c
+	}
+	for what, tc := range map[string]struct {
+		c    app.ConvChange
+		want string
+	}{
+		"a request":                  {one(nil), newRequestEvent},
+		"answered, still no contact": {one(func(c *app.ConvChange) { c.Conversation.Asks = false }), newMessageEvent},
+		"a contact":                  {one(func(c *app.ConvChange) { c.Conversation.Request, c.Conversation.Asks = false, false }), newMessageEvent},
+		"a blocked stranger":         {one(func(c *app.ConvChange) { c.Conversation.Blocked = true }), ""},
+		"an old request":             {one(func(c *app.ConvChange) { c.Messages[0].TS = time.Now().Add(-30 * 24 * time.Hour).UnixMilli() }), ""},
+		"a request already read":     {one(func(c *app.ConvChange) { c.Conversation.Unread = 0 }), ""},
+		"my own line in such a chat": {one(func(c *app.ConvChange) { c.Messages[0].Mine = true }), ""},
+		"an edit of what was asked":  {one(func(c *app.ConvChange) { c.Fresh = nil }), ""},
+	} {
+		if got := signalOf(tc.c, rules(quiet)); got != tc.want {
+			t.Errorf("%s: signal %q, want %q", what, got, tc.want)
+		}
+	}
+	r := rules(quiet)
+	r.blocked = func(string) bool { return true }
+	if got := signalOf(one(nil), r); got != "" {
+		t.Errorf("a blocked author: %q", got)
+	}
+}

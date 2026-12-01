@@ -171,3 +171,8 @@ func FetchOnce(timeoutSeconds int) error {
 	}
 	return err
 }
+
+// newRequestEvent and signalOf are stubs: the tests come first.
+const newRequestEvent = ""
+
+func signalOf(app.ConvChange, newsRules) string { return "" }
