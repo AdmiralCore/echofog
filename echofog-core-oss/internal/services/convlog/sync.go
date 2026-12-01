@@ -337,3 +337,9 @@ func (l *Log) Behind(c Conv, have []*Have) bool {
 	}
 	return false
 }
+
+// MaxAnnouncedHeads bounds the heads an announcement names.
+const MaxAnnouncedHeads = 8
+
+// News announces the event raw of c: its full hash and the heads of its author.
+func (l *Log) News(c Conv, raw []byte) *Sync { return nil }

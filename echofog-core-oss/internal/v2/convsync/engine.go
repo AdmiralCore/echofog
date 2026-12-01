@@ -76,6 +76,8 @@ type Config struct {
 	// a small group passes nothing on.
 	Live func(node [32]byte) bool
 	Now  func() time.Time
+	// After runs f once d has passed (the announcements and the check wait); nil: the real clock.
+	After func(d time.Duration, f func())
 }
 
 // Engine moves the events of one account's conversation log.
