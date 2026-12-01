@@ -48,9 +48,6 @@ func TestKeyframe_AViewerAsksAtMostOncePerSecondPerStream(t *testing.T) {
 	w := nodes[0]
 	clk := &rwClock{t: time.Now()}
 	w.cm.now = clk.now
-	w.cm.mu.Lock()
-	w.cm.activeRoom = w.cm.activeRoom // the room exists from the join
-	w.cm.mu.Unlock()
 	assert.True(t, w.cm.RequestKeyframe("s"), "the first asks")
 	clk.advance(500 * time.Millisecond)
 	assert.False(t, w.cm.RequestKeyframe("s"), "inside the second: not again")
