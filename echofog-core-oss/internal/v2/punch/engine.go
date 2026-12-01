@@ -582,3 +582,6 @@ func (e *Engine) birthdayResponder(mode Mode, targets []netip.AddrPort, peerNAT 
 		}
 	}
 }
+
+// Maintain is Run for as long as ctx lasts.
+func (e *Engine) Maintain(ctx context.Context) error { return e.Run(ctx) }
