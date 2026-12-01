@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createShowWatch, shownFrames } from '../src/lib/bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation } from '../src/lib/bridgewatch.js';
 
 // FREEZE-1b F1: the watch counts what the window SHOWS (frames of the videos, their playing time) and the
 // bridge's state, not the transport's bytes: a frozen picture over a moving transport is a dead bridge.
@@ -181,4 +181,17 @@ test('presented frames are movement: the callback of each frame counts', async (
     await w.tick();
   }
   assert.equal(stalls, 0, 'a frame is presented every second: no stall');
+});
+
+// FREEZE-1c item 2: a restart that answers and brings the link up, with no frame after it, escalates. Each stall
+// with no frame since the last counts; three in a row escalate once (the bridge is rebuilt), a frame resets it.
+test('restarts that come up with no frame escalate after three stalls, once; a frame resets the count', () => {
+  let esc = 0;
+  const e = createNoFrameEscalation({ max: 3, onEscalate: () => esc++ });
+  e.stalled(); e.stalled(); e.progressed(); e.stalled(); e.stalled();
+  assert.equal(esc, 0, 'a frame in between resets the count');
+  e.stalled();
+  assert.equal(esc, 1, 'three in a row escalate');
+  e.stalled(); e.stalled(); e.stalled();
+  assert.equal(esc, 2, 'and the count starts again');
 });
