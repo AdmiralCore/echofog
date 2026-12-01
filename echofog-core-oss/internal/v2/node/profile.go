@@ -93,6 +93,8 @@ type Profile struct {
 	Birthday bool
 	// Guard is set by the application in guard mode: no birthday punching (services.md §6.4.1).
 	Guard bool
+	// PathMigration offers the path-migration feature in handshakes.
+	PathMigration bool
 	// STUN enables active STUN. v2 never uses STUN on carrier sockets (wire.md §7.2).
 	STUN bool
 	// MemCapMB caps the memory the node may use; a positive value also selects the mobile

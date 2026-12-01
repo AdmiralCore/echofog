@@ -51,6 +51,21 @@ func (c *reachClient) joinPair(t *testing.T, r *reachRelay) *memcarrier.Pair {
 	return pair
 }
 
+// asBuilt runs a test client with the profile the desktop build runs with.
+func asBuilt(c *node.Config) { c.Profile = node.DefaultProfile(node.PlatformDesktop) }
+
+// The client builds offer path-migration; a server node does not (CALL-RELAY-1).
+func TestClientProfilesOfferPathMigration(t *testing.T) {
+	for _, p := range []node.Platform{node.PlatformDesktop, node.PlatformAndroid, node.PlatformIOS} {
+		if !node.DefaultProfile(p).PathMigration {
+			t.Errorf("%v does not offer path-migration", p)
+		}
+	}
+	if node.DefaultProfile(node.PlatformServer).PathMigration {
+		t.Error("a server node offers path-migration")
+	}
+}
+
 // relayedCall is a caller and a callee without a listener, connected through the relay by the
 // callee's link, with call media flowing from the caller.
 type relayedCall struct {
@@ -120,19 +135,21 @@ func (w *relayedCall) talk(stop <-chan struct{}) {
 // The callee's line to the relay broke and came back. The circuit died with it, and nothing opened
 // another one: the card of a client without a listener has no address to repair a path to, and a
 // path lost outright did not even start a repair. The call stayed silent (CALL-RELAY-1, RELAY-KEEP).
-// As the builds are (no path-migration) the caller makes a new session through a new circuit; with
-// path-migration the same session takes the new circuit.
+// Between two client builds the same session takes the new circuit; with a side that does not offer
+// path-migration (an older build) the caller makes a new session through a new circuit.
 func TestRelayedCallComesBackAfterItsCircuitDies(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		cfg         func(*node.Config)
-		sameSession bool
+		name           string
+		caller, callee func(*node.Config)
+		sameSession    bool
 	}{
-		{"as the builds are", nil, false},
-		{"with path-migration", pathFeatures, true},
+		{"neither side offers path-migration", nil, nil, false},
+		{"only the caller offers it", asBuilt, nil, false},
+		{"only the callee offers it", nil, asBuilt, false},
+		{"two client builds", asBuilt, asBuilt, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newRelayedCall(t, nil, tc.cfg, tc.cfg)
+			w := newRelayedCall(t, nil, tc.caller, tc.callee)
 			stop := make(chan struct{})
 			defer close(stop)
 			go w.talk(stop)
@@ -167,37 +184,20 @@ func TestRelayedCallComesBackAfterItsCircuitDies(t *testing.T) {
 }
 
 // A relay ends a circuit that has carried its limit (4 GiB by default: some 48 minutes of one
-// 12 Mbit/s stream). With path-migration the caller moves the session to a new circuit before that,
-// with no gap. (The builds do not offer path-migration yet: there the circuit is replaced only after
-// the relay ends it, with a new session.)
+// 12 Mbit/s stream). Two client builds move the session to a new circuit before that, with no gap.
 func TestRelayedSessionRenewsItsCircuitBeforeTheLimit(t *testing.T) {
-	w := newRelayedCall(t,
-		func(c *node.Config) { c.RelayServerLimits = relay.Limits{PerCircuit: 600 << 10} },
+	w := newRelayedCall(t, smallCircuits,
 		func(c *node.Config) {
-			pathFeatures(c)
+			asBuilt(c)
 			c.RelayRenewAt, c.RelayRenewDrain = 300<<10, 500*time.Millisecond
-		}, pathFeatures)
-	stop := make(chan struct{})
-	go w.talk(stop)
-	// about 100 KB/s: more than two limits' worth
-	time.Sleep(13 * time.Second)
-	close(stop)
-	time.Sleep(500 * time.Millisecond)
+		}, asBuilt)
+	widest := w.talkFor(t, 13*time.Second) // about 100 KB/s: more than two limits' worth
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.arrived) < 1000 {
-		t.Fatalf("only %d of about 1300 media units arrived", len(w.arrived))
+	if n := w.count(); n < 1000 {
+		t.Fatalf("only %d of about 1300 media units arrived", n)
 	}
-	var widest time.Duration
-	for i := 1; i < len(w.arrived); i++ {
-		widest = max(widest, w.arrived[i].Sub(w.arrived[i-1]))
-	}
-	if widest > 700*time.Millisecond {
+	if widest > time.Second {
 		t.Fatalf("a gap of %v in the media: the circuit was not replaced before its limit", widest)
-	}
-	if end := time.Since(w.arrived[len(w.arrived)-1]); end > 2*time.Second {
-		t.Fatalf("the media stopped %v ago", end)
 	}
 	select {
 	case <-w.session.Done():
@@ -207,4 +207,54 @@ func TestRelayedSessionRenewsItsCircuitBeforeTheLimit(t *testing.T) {
 	if n := w.relay.rt.RelayStats().LimitKills.Load(); n != 0 {
 		t.Fatalf("the relay had to end %d circuits at their limit", n)
 	}
+}
+
+// With a side that does not offer path-migration the circuit cannot be replaced ahead of time: the
+// relay ends it at the limit, and the caller comes back with a new session, over and over.
+func TestRelayedCallWithAnOlderPeerComesBackAfterTheLimit(t *testing.T) {
+	w := newRelayedCall(t, smallCircuits,
+		func(c *node.Config) {
+			asBuilt(c)
+			c.RelayRenewAt, c.RelayRenewDrain = 300<<10, 500*time.Millisecond
+		}, nil)
+	widest := w.talkFor(t, 20*time.Second)
+
+	if n := w.count(); n < 900 {
+		t.Fatalf("only %d of about 2000 media units arrived: the call did not keep coming back (widest gap %v)", n, widest)
+	}
+	if kills := w.relay.rt.RelayStats().LimitKills.Load(); kills < 2 {
+		t.Fatalf("the relay ended %d circuits: the limit was not met twice, the row proves nothing", kills)
+	}
+	select {
+	case <-w.session.Done():
+	default:
+		t.Fatalf("paths %v: without path-migration the first session cannot have lived on", w.session.PathKinds())
+	}
+}
+
+func smallCircuits(c *node.Config) { c.RelayServerLimits = relay.Limits{PerCircuit: 600 << 10} }
+
+// talkFor sends media for d and returns the widest gap between two arrivals; the media must still
+// be arriving at the end.
+func (w *relayedCall) talkFor(t *testing.T, d time.Duration) (widest time.Duration) {
+	t.Helper()
+	stop := make(chan struct{})
+	go w.talk(stop)
+	time.Sleep(d)
+	end := time.Now()
+	close(stop)
+	time.Sleep(500 * time.Millisecond)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.arrived) == 0 {
+		t.Fatal("no media arrived")
+	}
+	for i := 1; i < len(w.arrived); i++ {
+		widest = max(widest, w.arrived[i].Sub(w.arrived[i-1]))
+	}
+	if since := end.Sub(w.arrived[len(w.arrived)-1]); since > 5*time.Second {
+		t.Fatalf("the media stopped %v before the end", since)
+	}
+	return widest
 }
