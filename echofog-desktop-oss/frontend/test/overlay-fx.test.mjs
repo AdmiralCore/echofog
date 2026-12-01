@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { toneEffect, splitGraphemes, smoothPath, taperWidth, commentLetters } from '../src/lib/overlay.js';
+import { toneEffect, splitGraphemes, smoothPath, taperWidth, commentLetters, previewEffect } from '../src/lib/overlay.js';
 import { TONES } from '../src/lib/tones.js';
 import { toneGlyph } from '../src/lib/toneglyphs.js';
 
@@ -76,4 +76,15 @@ test('shout is readable: emoji are not clipped into the gradient, the letters ha
   assert.match(edge, /text-shadow:[^;]*rgba\(0, 0, 0/, 'a dark shadow around it');
   assert.match(edge, /z-index:\s*-1/);
   assert.doesNotMatch(edge, /filter|animation/);
+});
+
+// 1b: under reduced motion nothing in the tone list moves (the app's global rule only shortens, it does not stop)
+test('under reduced motion the previews of the tones have no animation class', () => {
+  for (const t of TONES) {
+    assert.equal(previewEffect(t, true), '', t);
+    assert.equal(previewEffect(t, false), toneEffect(t), t);
+  }
+  const previews = overlaySource().split('\n').filter((l) => l.includes("'pv '"));
+  assert.equal(previews.length, 1);
+  assert.match(previews[0], /previewEffect\(code, still\)/, 'the list asks with the view\'s own still');
 });
