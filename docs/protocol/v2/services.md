@@ -1276,3 +1276,53 @@ the fingerprint while a gap is left.
 **Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
 old and new builds can differ until the old ones are updated. A kind a build does not know is refused
 without its body: a later kind that is to travel stripped needs a build that knows it.
+
+## 11. Conversation sync (`conv_sync`)
+
+`PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`
+(§10, "The fingerprint") or `ihave`. It travels inside the chat/2 plaintext (§4.3), so it is sealed to
+the one member it goes to, like an event. A node answers only a participant of the conversation named
+and says nothing to anybody else.
+
+### 11.1 IHAVE: an event is announced to those who were not sent it
+
+A group of more than 50 members does not get every event in full: its author sends it to 8 members
+chosen at random, and the others learn of it from an **announcement**. In a smaller group the author
+sends the event itself to every member, and nothing is announced.
+
+`IHave` is `conv` (1), `event` (3): the full hash of one event (32 bytes, §10), and `heads` (4): the
+heads of that event's author as the announcer holds them, at most 8 full hashes. Field 2 (`have`,
+numbers per author) keeps its older meaning; a node of this version sends `event`.
+
+- **Who announces, and what.** Only an event just written or just taken: never one that came by
+  `events`, and never one whose own time is more than 5 minutes from the announcer's clock.
+  **The author** announces to every member who is online and was not sent the event. **A first
+  receiver**, a member that took the event as new from a session with its author, announces it once to
+  the members who are online, except the author and whoever it passes the event on to in full.
+  **Nobody else announces: an `IHave` is never forwarded**, and an event fetched because of one is not
+  announced again. *Online* means a session with that member is up now: no session is opened, and
+  nothing is put in a mailbox, for an announcement. Others learn of the event by sync.
+- **Receiving.** An `IHave` without `conv`, or with neither `event` nor `have`, is refused, and so is
+  one with more than 8 heads or a hash that is not 32 bytes. A node that holds `event` and every head
+  does nothing. Otherwise it waits 300 ms, since the event may be on its way in full, and if it still
+  lacks one of them sends a `Want` (§10) to the announcer. It sends at most one such `Want` per
+  conversation per second; an announcement that comes meanwhile is answered by the next one, to
+  whoever announced last.
+- **Limits.** A node sends at most one `IHave` per member and conversation per second; of the events
+  of that second it announces the newest, and the `Want` that follows brings the rest by their numbers
+  and chains. A node takes at most one `IHave` per second from one member, with a burst of 5, and
+  drops the rest without an answer. What is dropped comes by sync.
+- A build that does not know fields 3 and 4 sees an `IHave` without numbers and does nothing.
+
+### 11.2 The check of an active group
+
+While a group is **active** (the node wrote or took an event of it in the last 10 minutes) **and the
+application's window is open**, the node compares with one online member chosen at random every 30
+seconds, plus or minus 5: it sends its fingerprint (`hello`) and a `want`. Each side asks for what it
+lacks; two equal copies answer with nothing. This is a safeguard for what announcements and pushes
+missed, not the way events travel. A node in the background, or with no online member, does not do
+it.
+
+**What this shows.** An announcement tells a member that the announcer holds an event, which the event
+itself would have told. The check tells one member at a time that the node is online and has the group
+open; it goes only over a session that is already up. No presence is published to anybody else.
