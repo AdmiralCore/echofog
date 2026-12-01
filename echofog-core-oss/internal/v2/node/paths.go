@@ -408,7 +408,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			return 0, fmt.Errorf("%w: %s", ErrNoRoute, est.Peer.DeviceID)
 		}
 		req := carrier.DialRequest{Card: card, DialContext: r.watchedDialContext(r.cfg.DialContext)}
-		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock,
+		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Life: r.ctx,
 			NetworkID: r.NetworkID, Memory: r.memory, UDP: r.udpBlock}
 		var last error
 		for _, a := range attempts {

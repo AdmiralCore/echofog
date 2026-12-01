@@ -51,7 +51,9 @@ type DialConfig struct {
 	// UDP (SURV-2), when set, learns from every attempt outcome: a UDP carrier that fails while
 	// a TCP carrier wins is evidence that the network drops UDP; a UDP success clears the mark.
 	UDP *UDPBlock
-	// Life is the life of whoever dials.
+	// Life, when set, is the life of whoever dials. A UDP attempt left to run on past its dial
+	// (see Dial) ends with it at the latest: nothing keeps dialing for a node that stopped, and
+	// such an end says nothing about the network.
 	Life context.Context
 }
 
@@ -160,7 +162,7 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 	// means the network does not cut UDP, a timeout is the evidence a fast TCP win used to hide
 	// (SURV-2 fix2, finding 1).
 	accountLate := func(o outcome) {
-		if cfg.UDP == nil || !isUDP(o.a.Suite) {
+		if cfg.UDP == nil || !isUDP(o.a.Suite) || lifeOver(cfg.Life) {
 			return
 		}
 		if o.e == nil {
@@ -245,6 +247,10 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 				return
 			}
 			dctx, dcancel := context.WithCancel(base)
+			defer dcancel()
+			if cfg.Life != nil {
+				defer context.AfterFunc(cfg.Life, dcancel)()
+			}
 			var timedOut atomic.Bool
 			r := req
 			r.Addr = a.Addr
@@ -376,6 +382,9 @@ func Dial(ctx context.Context, req DialRequest, attempts []Attempt, cfg DialConf
 		}
 	}
 }
+
+// lifeOver says the owner of a dial has ended (DialConfig.Life).
+func lifeOver(life context.Context) bool { return life != nil && life.Err() != nil }
 
 // dropNoise3OnNarrow removes the noise3 attempts on a network marked as a narrow path, as long as
 // another attempt remains (T3.12).
