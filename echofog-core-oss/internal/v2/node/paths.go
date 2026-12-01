@@ -45,6 +45,9 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 	}
 	onPathFailed := func(f mux.PathFailure) {
 		r.tracePathLost(f)
+		if !errors.Is(f.Cause, mux.ErrPathAbandoned) {
+			r.rememberPathLost(f)
+		}
 		r.pathFailed(f)
 	}
 	return onEstablished, onPathFailed
@@ -249,8 +252,11 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r.forgivePauses()
-	defer r.afterNetworkChange()
+	for _, est := range r.table.Sessions() {
+		r.rememberLost(est)
+	}
+	lifted := r.forgivePauses()
+	defer r.afterNetworkChange(lifted)
 	// What peers saw before says nothing about the new uplink: the public IP and the NAT class
 	// are decided again from new reports.
 	r.observer.Reset()

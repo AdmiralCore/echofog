@@ -311,6 +311,7 @@ type Runtime struct {
 	// netWake wakes what waits once the lifting a change of the network was put off is due.
 	netWakeMu sync.Mutex
 	netWake   carrier.Timer
+	lost      lostPeers // the contacts to call back after a change of the network (netcalls.go)
 	// live holds the established sessions until they end: Stop closes what a GOAWAY did not end.
 	liveMu    sync.Mutex
 	live      map[*mux.Session]struct{}

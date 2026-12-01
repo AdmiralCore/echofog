@@ -9,14 +9,16 @@ import "time"
 // limits of the policy (session/forgive.go). A device without a single address has no network to
 // lift them for: the report of the loss changes nothing here, so that it does not stand in the way
 // of the report of the return. When the policy puts the lifting off, whoever waits is woken again
-// at the time it is due.
-func (r *Runtime) forgivePauses() {
+// at the time it is due, and the contacts are called back then. lifted says the pauses were lifted
+// now.
+func (r *Runtime) forgivePauses() (lifted bool) {
 	if !r.hasNetwork() {
-		return
+		return false
 	}
+	before := r.policy.Epoch()
 	due := r.policy.Forgive()
 	if due.IsZero() {
-		return
+		return r.policy.Epoch() != before // an event beyond the limit begins nothing
 	}
 	r.netWakeMu.Lock()
 	defer r.netWakeMu.Unlock()
@@ -26,8 +28,10 @@ func (r *Runtime) forgivePauses() {
 	r.netWake = r.carrierClock.AfterFunc(due.Sub(r.carrierClock.Now())+time.Millisecond, func() {
 		if r.running() {
 			r.wakeWaiting()
+			r.callBack()
 		}
 	})
+	return false
 }
 
 // hasNetwork says whether the device has an address at all, asked now: the platform's callback
@@ -41,8 +45,9 @@ func (r *Runtime) hasNetwork() bool {
 
 // afterNetworkChange runs once the sessions that could move have moved. A session left without a
 // path is not what the node is connected by: it ends now, not when its grace is over, so that
-// whoever needs the peer, or counts the sessions, dials at once. Then whoever waits is woken.
-func (r *Runtime) afterNetworkChange() {
+// whoever needs the peer, or counts the sessions, dials at once. Then whoever waits is woken and,
+// when the pauses were lifted, the contacts whose session was lost are called back (netcalls.go).
+func (r *Runtime) afterNetworkChange(lifted bool) {
 	if table := r.table; table != nil {
 		for _, est := range table.Sessions() {
 			if est == nil || est.Session == nil {
@@ -57,6 +62,9 @@ func (r *Runtime) afterNetworkChange() {
 		}
 	}
 	r.wakeWaiting()
+	if lifted {
+		r.callBack()
+	}
 }
 
 // wakeWaiting ends the pauses of what waits for the network: the relays are asked to hold the
