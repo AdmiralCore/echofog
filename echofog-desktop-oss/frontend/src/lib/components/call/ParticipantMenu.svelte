@@ -7,6 +7,7 @@
     import Badge from '../ui/Badge.svelte';
     import BackdropPicker from './BackdropPicker.svelte';
     import { t } from '../../i18n/index.js';
+    import { placeAt } from '../../menupos.js';
 
     export let peer;
     export let x = 0;
@@ -24,10 +25,11 @@
     $: reported = !!$callState.reported[peer];
 
     onMount(() => {
-        // keep the popover inside the window
+        // the one placement of the window's context menus: from the click point, inside the window
         const r = menu.getBoundingClientRect();
-        if (r.right > window.innerWidth - 8) x = window.innerWidth - r.width - 8;
-        if (r.bottom > window.innerHeight - 8) y = window.innerHeight - r.height - 8;
+        const p = placeAt({ x, y }, { w: r.width, h: r.height }, { w: window.innerWidth, h: window.innerHeight });
+        x = p.left;
+        y = p.top;
     });
 
     function close() {

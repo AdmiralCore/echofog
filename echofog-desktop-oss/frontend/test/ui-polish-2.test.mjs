@@ -53,7 +53,7 @@ test('every context menu uses the one placement helper', () => {
   assert.match(popover, /import \{ placeAt \} from '\.\.\/\.\.\/menupos\.js'/, 'the popover uses the helper');
   assert.match(popover, /export let point/, 'the popover can open at a click point');
   assert.match(participantMenu, /placeAt\(/, 'the participant menu uses the helper');
-  assert.match(conversation, /point: \{ x: e\.clientX, y: e\.clientY \}/, 'a right click passes its point');
+  assert.match(conversation, /point: e\.type === 'contextmenu' \? \{ x: e\.clientX, y: e\.clientY \} : null/, 'a right click passes its point');
   assert.match(messageMenu, /<Popover \{anchor\} \{point\}/, 'the message menu passes the point on');
 });
 
