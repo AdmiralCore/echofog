@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -31,8 +30,10 @@ func TestARemovedMemberSeesTheSpaceAsEnded(t *testing.T) {
 	}
 }
 
-// A banned member is told the space ended by a ban, and a link does not bring them in again.
-func TestABannedMemberCannotJoinTheSpaceAgain(t *testing.T) {
+// A banned member who opens the link asks anyway: the request goes to the maker, who answers nothing (AD20)
+// and decides by its own log. Until the term is over the request is pending; after it, the banned line
+// says so, because this node's own log still holds the ban.
+func TestABannedMemberAsksByTheLinkAndIsToldOfTheBanAfterTheTerm(t *testing.T) {
 	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
@@ -47,11 +48,27 @@ func TestABannedMemberCannotJoinTheSpaceAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bob.app.JoinGroup(ctx, inv.Link); !errors.Is(err, app.ErrBanned) {
-		t.Fatalf("a banned member joined by a link: %v, want ErrBanned", err)
+	w.mu.Lock()
+	base := w.toNode[bob.node]
+	w.mu.Unlock()
+	info, err := bob.app.JoinGroup(ctx, inv.Link)
+	if err != nil {
+		t.Fatalf("a banned member's request did not go: %v", err)
 	}
-	if msg := app.UserMessage(app.ErrBanned); msg == "" {
-		t.Fatal("the ban refusal has no text")
+	w.drain()
+	w.mu.Lock()
+	replies := w.toNode[bob.node] - base
+	w.mu.Unlock()
+	if replies != 0 {
+		t.Fatalf("the maker answered a banned member's request with %d frames, want none", replies)
+	}
+	if !info.Pending {
+		t.Fatalf("the request is not pending: %+v", info)
+	}
+	// no answer for the whole term, and our own log still holds the ban: the line says so
+	w.clk.off.Add(int64(8 * 24 * time.Hour))
+	if line := groupLine(t, bob, id); line.Ended != "banned" || line.Pending {
+		t.Fatalf("bob's line after the term: %+v, want ended (banned)", line)
 	}
 }
 
