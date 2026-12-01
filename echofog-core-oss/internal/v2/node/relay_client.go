@@ -42,10 +42,10 @@ type relayClient struct {
 
 	mu          sync.Mutex
 	engines     map[*mux.Session]*punchState
-	pendingAddr map[*mux.Session]netip.AddrPort // PEER_ADDR of an answered circuit until its engine exists
-	early       map[*mux.Session][]frame.Frame  // F1: PUNCH frames that beat the session into the table
-	lastRelay   map[[32]byte][32]byte           // peer device → relay device that carried the last session
-	dialSecrets map[[16]byte][]byte             // session → the secret it was dialed with through a relay
+	pendingAddr map[*mux.Session]seenPeer      // PEER_ADDR of an answered circuit until its engine exists
+	early       map[*mux.Session][]frame.Frame // F1: PUNCH frames that beat the session into the table
+	lastRelay   map[[32]byte][32]byte          // peer device → relay device that carried the last session
+	dialSecrets map[[16]byte][]byte            // session → the secret it was dialed with through a relay
 
 	kick    chan struct{}                      // register now: a pass is new or gone
 	changed chan struct{}                      // closed and replaced when held changes
@@ -61,6 +61,7 @@ type punchState struct {
 	eng      *punch.Engine
 	est      *session.Established
 	peerAddr netip.AddrPort // the peer's address as its relay saw it (PEER_ADDR), maybe invalid
+	relay    [32]byte       // the device of that relay; zero when unknown
 	cardOnce sync.Once      // F2: the peer card is verified once per session, not per PUNCH frame
 	cardIPs  []netip.Addr
 }
@@ -68,7 +69,7 @@ type punchState struct {
 func newRelayClient(r *Runtime) *relayClient {
 	return &relayClient{r: r, sem: make(chan struct{}, maxIncomingCircuits),
 		engines:     map[*mux.Session]*punchState{},
-		pendingAddr: map[*mux.Session]netip.AddrPort{},
+		pendingAddr: map[*mux.Session]seenPeer{},
 		dialSecrets: map[[16]byte][]byte{},
 		early:       map[*mux.Session][]frame.Frame{},
 		lastRelay:   map[[32]byte][32]byte{},
@@ -361,7 +362,11 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		if circ != nil {
 			pa = circ.PeerAddr()
 		}
-		c.startPunch(est, punch.Initiator, pa)
+		var via [32]byte
+		if circ != nil {
+			via = circ.RelayDevice()
+		}
+		c.startPunch(est, punch.Initiator, pa, via)
 	}
 	return est, nil
 }
@@ -445,20 +450,21 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 			closed()
 		}()
 	}
+	in.Stream.SetRelayDevice(est.Peer.DeviceID)
 	r.serveCarrierAs(ctx, in.Stream, mux.PathRelay, in.PeerAddr)
 }
 
 // notePeerAddr remembers the PEER_ADDR of the newest circuit of a session, also of one that only
 // added a path, for the engine of the session (services.md §6.4).
-func (c *relayClient) notePeerAddr(sess *mux.Session, pa netip.AddrPort) {
+func (c *relayClient) notePeerAddr(sess *mux.Session, pa netip.AddrPort, relayDevice [32]byte) {
 	if !pa.IsValid() {
 		return
 	}
 	c.mu.Lock()
 	_, known := c.pendingAddr[sess]
-	c.pendingAddr[sess] = pa
+	c.pendingAddr[sess] = seenPeer{pa, relayDevice}
 	if ps := c.engines[sess]; ps != nil {
-		ps.peerAddr = pa
+		ps.peerAddr, ps.relay = pa, relayDevice
 	}
 	c.mu.Unlock()
 	if known {
@@ -472,8 +478,14 @@ func (c *relayClient) notePeerAddr(sess *mux.Session, pa netip.AddrPort) {
 	}()
 }
 
+// seenPeer is a PEER_ADDR with the relay that sent it.
+type seenPeer struct {
+	addr  netip.AddrPort
+	relay [32]byte
+}
+
 // startPunch registers the punch engine of a relayed session. The initiator also runs it.
-func (c *relayClient) startPunch(est *session.Established, role punch.Role, peerAddr netip.AddrPort) *punchState {
+func (c *relayClient) startPunch(est *session.Established, role punch.Role, peerAddr netip.AddrPort, relayDevice [32]byte) *punchState {
 	r := c.r
 	c.mu.Lock()
 	if ps, ok := c.engines[est.Session]; ok {
@@ -481,9 +493,10 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 		return ps
 	}
 	if !peerAddr.IsValid() {
-		peerAddr = c.pendingAddr[est.Session]
+		seen := c.pendingAddr[est.Session]
+		peerAddr, relayDevice = seen.addr, seen.relay
 	}
-	ps := &punchState{est: est, peerAddr: peerAddr}
+	ps := &punchState{est: est, peerAddr: peerAddr, relay: relayDevice}
 	ps.eng = punch.New(punch.Config{
 		Role: role, Link: est.Session, Net: &netOnUse{get: func() punch.Net {
 			return r.cfg.PunchNet.Net(DeviceID(est.Peer.DeviceID), role)
@@ -542,19 +555,23 @@ func (c *relayClient) peerAddrFor(sess *mux.Session) netip.AddrPort {
 	if ps := c.engines[sess]; ps != nil && ps.peerAddr.IsValid() {
 		return ps.peerAddr
 	}
-	return c.pendingAddr[sess]
+	return c.pendingAddr[sess].addr
 }
 
 // rules are the target rules of services.md §6.4 step 2 for this session.
 func (c *relayClient) rules(ps *punchState) punch.Rules {
 	var rl punch.Rules
 	c.mu.Lock()
-	pa := ps.peerAddr
+	pa, relayDevice := ps.peerAddr, ps.relay
 	c.mu.Unlock()
 	if pa.IsValid() {
 		rl.PeerIP = pa.Addr()
 	}
-	if own, ok := c.r.PublicAddr(); ok {
+	// whether both ends sit behind one NAT is what the relay that sent PEER_ADDR sees; without its
+	// report, the node's public address
+	if seen, ok := c.r.seenBy(relayDevice); ok {
+		rl.OwnIP = seen
+	} else if own, ok := c.r.PublicAddr(); ok {
 		rl.OwnIP = own
 	}
 	ps.cardOnce.Do(func() {
@@ -586,7 +603,7 @@ func (c *relayClient) allowed(ps *punchState) bool {
 		return false
 	}
 	// A node without a listener offers its addresses to contacts and members of shared spaces only.
-	if r.ReachOnly() && !r.directContact(ps.est.Peer.NodeID) {
+	if r.hidesAddress() && !r.directContact(ps.est.Peer.NodeID) {
 		return false
 	}
 	rl := c.rules(ps)
@@ -628,7 +645,7 @@ func (c *relayClient) onPunch(sess *mux.Session, f frame.Frame) {
 		if est.Role != session.RoleResponder || est.Kind != mux.PathRelay {
 			return
 		}
-		ps = c.startPunch(est, punch.Responder, netip.AddrPort{})
+		ps = c.startPunch(est, punch.Responder, netip.AddrPort{}, [32]byte{})
 	}
 	ps.eng.HandleControl(f)
 }

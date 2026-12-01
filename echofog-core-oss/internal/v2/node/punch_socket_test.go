@@ -133,7 +133,7 @@ func newSocketWorld(t *testing.T, mutA, mutB func(*node.Config)) *socketWorld {
 			}}
 			c.PunchNet = *ps
 			c.Features = node.AppFeatures()
-			c.Direct.Enabled = func() bool { return w.mayLearn.Load() }
+			c.Direct.Peer = func([32]byte) bool { return w.mayLearn.Load() }
 			c.Country = func(netip.Addr) (string, bool) { return "ZZ", true }
 			c.Profile.PathMigration = true
 			c.Profile.LocalAddrs = func() []netip.Addr { return []netip.Addr{seen.Addr()} }

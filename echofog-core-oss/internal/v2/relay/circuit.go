@@ -37,6 +37,7 @@ type Circuit struct {
 	cid     uint64
 
 	peerAddr netip.AddrPort // the peer's address R reported (PEER_ADDR), if both ends asked for it
+	relayDev [32]byte       // the device of R, when the opener of the circuit said it
 
 	mu      sync.Mutex
 	conn    *mux.Conn
@@ -85,6 +86,12 @@ func (c *Circuit) Carried() uint64 { return c.carried.Load() }
 // PeerAddr is the peer's public address as R observed it (PEER_ADDR, services.md §6.4 step 1). It is
 // invalid unless both ends agreed to it.
 func (c *Circuit) PeerAddr() netip.AddrPort { return c.peerAddr }
+
+// RelayDevice is the device of the relay the circuit goes through; zero when nobody said it.
+func (c *Circuit) RelayDevice() [32]byte { return c.relayDev }
+
+// SetRelayDevice records the relay of the circuit. It is called before the circuit is used.
+func (c *Circuit) SetRelayDevice(d [32]byte) { c.relayDev = d }
 
 // CID is the circuit ID R assigned (the same value at both ends).
 func (c *Circuit) CID() uint64 { return c.cid }

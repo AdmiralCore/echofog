@@ -525,6 +525,25 @@ func (o *Observer) PublicAddr() (netip.Addr, bool) {
 	return o.decided, o.decided.IsValid()
 }
 
+// ReportOf is the newest live report of one peer: the address it says it sees this node at. It is
+// one peer's word, whatever the decision says.
+func (o *Observer) ReportOf(peer [32]byte) (netip.AddrPort, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.expireLocked(o.cfg.Now())
+	var best obsRec
+	found := false
+	for k, r := range o.recs {
+		if k.peer == peer && (!found || r.at.After(best.at)) {
+			best, found = r, true
+		}
+	}
+	if !found {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(best.ip, best.port), true
+}
+
 // Len is the number of live reports.
 func (o *Observer) Len() int {
 	o.mu.Lock()

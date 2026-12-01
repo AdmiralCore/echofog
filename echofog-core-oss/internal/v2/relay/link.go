@@ -39,6 +39,7 @@ func Establish(ctx context.Context, hops []Hop, target [32]byte,
 			last = err
 			continue
 		}
+		circ.SetRelayDevice(h.Device)
 		est, err := dial(ctx, circ)
 		if err != nil {
 			_ = circ.Close()

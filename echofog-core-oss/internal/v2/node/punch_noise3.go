@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -95,8 +96,20 @@ func (p *Noise3Punch) Net(peer DeviceID, _ punch.Role) punch.Net {
 		// The session that starts the engine is not in the table yet: the card is looked up when used.
 		return &lazyNet{p: p, l: l, peer: peer, rt: rt}
 	}
-	return &noise3.PunchNet{Listener: l, Own: p.own, Card: card}
+	return &keyedPunchNet{PunchNet: &noise3.PunchNet{Listener: l, Own: p.own, Card: card}}
 }
+
+// keyedPunchNet is the listener's punch network with the key the peer offered: a peer that punches
+// from a socket of its own has no key in its card.
+type keyedPunchNet struct {
+	*noise3.PunchNet
+}
+
+// Mask implements punch.Keyed: the card of a node with a listener names its key.
+func (n *keyedPunchNet) Mask() []byte { return nil }
+
+// SetPeerMask implements punch.Keyed. The engine calls it before it dials.
+func (n *keyedPunchNet) SetPeerMask(mask []byte) { n.PunchNet.Mask = peerMask(mask) }
 
 // unavailableNet is the datagram side of a node without a noise3 listener: it offers nothing.
 type unavailableNet struct{}
@@ -160,12 +173,19 @@ type lazyNet struct {
 	l    *noise3.Listener
 	peer DeviceID
 	rt   *Runtime
+	mask atomic.Pointer[[32]byte] // the key the peer offered, if it did
 }
 
 func (n *lazyNet) OwnAddrs() []netip.AddrPort { return n.p.own() }
+
+// Mask implements punch.Keyed: the card of a node with a listener names its key.
+func (n *lazyNet) Mask() []byte { return nil }
+
+// SetPeerMask implements punch.Keyed.
+func (n *lazyNet) SetPeerMask(mask []byte) { n.mask.Store(peerMask(mask)) }
 func (n *lazyNet) SendJunk(to netip.AddrPort, b []byte) error {
 	return n.l.SendRaw(to, b)
 }
 func (n *lazyNet) Dial(ctx context.Context, targets []netip.AddrPort, budget int) (mux.Carrier, error) {
-	return (&noise3.PunchNet{Listener: n.l, Own: n.p.own, Card: n.rt.peerCard(n.peer)}).Dial(ctx, targets, budget)
+	return (&noise3.PunchNet{Listener: n.l, Own: n.p.own, Card: n.rt.peerCard(n.peer), Mask: n.mask.Load()}).Dial(ctx, targets, budget)
 }

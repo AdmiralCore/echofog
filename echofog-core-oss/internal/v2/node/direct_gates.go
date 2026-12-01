@@ -81,6 +81,49 @@ func peerAddrOf(c mux.Carrier) netip.AddrPort {
 	return netip.AddrPort{}
 }
 
+// relayOf is the device of the relay a carrier is a circuit through.
+func relayOf(c mux.Carrier) [32]byte {
+	if p, ok := c.(interface{ RelayDevice() [32]byte }); ok {
+		return p.RelayDevice()
+	}
+	return [32]byte{}
+}
+
+// Mask and SetPeerMask pass punch.Keyed on to a network that has a key of its own.
+func (n *netOnUse) Mask() []byte {
+	if k, ok := n.use().(punch.Keyed); ok {
+		return k.Mask()
+	}
+	return nil
+}
+
+func (n *netOnUse) SetPeerMask(mask []byte) {
+	if k, ok := n.use().(punch.Keyed); ok {
+		k.SetPeerMask(mask)
+	}
+}
+
+// hidesAddress says whether this node's address is in no card, so that only a peer that may learn it
+// is told: a node without a listener, and one that punches from a socket of its own.
+func (r *Runtime) hidesAddress() bool {
+	if _, ok := r.cfg.PunchNet.(*PunchSocket); ok {
+		return true
+	}
+	return r.ReachOnly()
+}
+
+// mayKeepPunched says whether the peer of a live session may still know this node's address.
+func (r *Runtime) mayKeepPunched(device DeviceID) bool {
+	est := r.liveMainSession(device)
+	if est == nil || est.Peer == nil {
+		return true // no session left: its paths end with it
+	}
+	if r.accessMgr != nil && r.barred(est.Peer.NodeID) {
+		return false
+	}
+	return !r.hidesAddress() || r.directContact(est.Peer.NodeID)
+}
+
 // netOnUse takes the punch network of a session when the engine first needs it, which is only when
 // punching is allowed: a node whose conditions fail has an engine, to answer an offer with an empty
 // one, and does not touch the network.

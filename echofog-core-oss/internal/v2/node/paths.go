@@ -465,7 +465,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		}
 		return 0, err
 	}
-	r.relayc.notePeerAddr(est.Session, peerAddrOf(c))
+	r.relayc.notePeerAddr(est.Session, peerAddrOf(c), relayOf(c))
 	if counted {
 		if r.recordPair(est.SID, id, pair, est.Session.Done()) {
 			r.policy.Succeeded(pair)
