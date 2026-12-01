@@ -62,6 +62,11 @@ const (
 	// rateFilled: an encoder that produced less than this share of the rate lately does not fill it
 	// (a still screen). What arrived then tells what was sent, not what the path carries.
 	rateFilled = 0.7
+	// Far below the rate the cuts began at, a clean path is climbed fast (rateRecover a tick, up
+	// to rateRecoverBelow of it): what is that far under is where cuts left the rate, not what the
+	// link was found to carry. Where no cut took the rate down, the climb is as ever.
+	rateRecover      = 1.25
+	rateRecoverBelow = 0.7
 )
 
 // sendRateState is the send rate control's memory, per room: the rate now, and what it needs to cut
@@ -74,6 +79,7 @@ type sendRateState struct {
 	clean       int     // clean ticks in a row
 	ceiling     float64 // the rate the last trouble began at; 0: none known
 	carried     float64 // the encoder rate a full path carried lately; 0: none known
+	from        float64 // the highest rate cuts began at lately, to be won back; 0: none
 	// what the encoder produced: its count at the tick before and kbit/s in the last ticks
 	// (outputs of them noted); limited: it does not fill the rate
 	offeredBytes uint64
@@ -240,7 +246,7 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 		r.clean = 0
 	}
 	if r.clean >= rateCeilingTTL { // as links get better too
-		r.ceiling, r.carried = 0, 0
+		r.ceiling, r.carried, r.from = 0, 0, 0
 	}
 	if carried > 0 {
 		r.carried = carried
@@ -253,8 +259,9 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 		// it within the same trouble do not lower that mark to wherever the trouble ended
 		// A rate the encoder did not fill was not tried: it marks nothing.
 		if !r.limited && (r.ceiling == 0 || calm >= rateCleanRun) {
-			r.ceiling = kbps
+			r.ceiling, r.from = kbps, kbps
 		}
+		r.from = max(r.from, kbps)
 		cut := rateCutMild
 		switch level {
 		case pathHeavy:
@@ -269,8 +276,11 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 			r.ceiling = 0
 		}
 		climb := rateClimb
-		if r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil {
+		switch {
+		case r.ceiling > 0 && kbps >= r.ceiling*rateNearCeil:
 			climb = rateProbe
+		case kbps < r.from*rateRecoverBelow:
+			climb = min(rateRecover, max(rateClimb, r.from*rateRecoverBelow/kbps))
 		}
 		// below the figure of a full path the climb is as ever, up to nine tenths of it; there it
 		// waits, then probes two percent a tick until the figure is forgotten (rateCeilingTTL)
