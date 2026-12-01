@@ -137,7 +137,10 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
-	Unread         int
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); it stays in
+	// the list until it is removed from there (stub: the red commit).
+	Ended  string
+	Unread int
 }
 
 // GroupMember is one member of a group.
