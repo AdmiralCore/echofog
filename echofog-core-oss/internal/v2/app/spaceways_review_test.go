@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,5 +165,68 @@ func TestReachGroupFileCarriesNoWay(t *testing.T) {
 	}
 	if way, d, err := ns[0].app.ParseInviteForTest(link); err != nil || way || d != 0 {
 		t.Fatalf("the link in a group file: way %v, d %d, %v", way, d, err)
+	}
+}
+
+// An invitation whose link cannot be made leaves nothing behind: without an entry node no
+// invitation piles up in the log until no more can be made (review B2).
+func TestReachInvitationWithoutAWayLeavesNothing(t *testing.T) {
+	w, ns, id, fakes := spaceTeam(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	spacePass(w, ns)
+	count := func(n *gNode) int {
+		list, err := n.app.GroupInvites(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	before, seen := count(alice), count(bob)
+
+	noEntry := errors.New("no entry node")
+	fakes[0].setLinkErr(noEntry)
+	for i := 0; i < app.MaxActiveInvites+5; i++ {
+		if _, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour}); !errors.Is(err, noEntry) {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+	}
+	w.drain()
+	if here, there := count(alice)-before, count(bob)-seen; here != 0 || there != 0 {
+		t.Fatalf("failed attempts left %d invitations here and %d at the other member", here, there)
+	}
+
+	fakes[0].setLinkErr(nil)
+	inv, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour})
+	if err != nil || !strings.HasPrefix(inv.Link, "echofog-group:3:") {
+		t.Fatalf("with an entry node again: %.20s %v", inv.Link, err)
+	}
+	// an invitation the log refuses takes its way back
+	revoked := fakes[0].linkRevoked()
+	if _, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour, Label: strings.Repeat("я", 5000)}); !errors.Is(err, app.ErrRequest) {
+		t.Fatalf("a note too long: %v", err)
+	}
+	if got := fakes[0].linkRevoked(); got != revoked+1 {
+		t.Fatalf("the way of a refused invitation stays: %d revoked, want %d", got, revoked+1)
+	}
+}
+
+// Who is removed from a space loses the pass its link gave as well (T11).
+func TestReachRemovedMemberLosesThePassOfTheLink(t *testing.T) {
+	w, ns, id, fakes := spaceTeam(t, 3)
+	alice, carol := ns[0], ns[2]
+	spacePass(w, ns)
+	if err := alice.app.GroupRemove(context.Background(), id, carol.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	spacePass(w, ns[:2])
+	for i := range ns[:2] {
+		fakes[i].mu.Lock()
+		forgot := append([][32]byte(nil), fakes[i].forgot...)
+		fakes[i].mu.Unlock()
+		if len(forgot) != 1 || forgot[0] != carol.node {
+			t.Fatalf("member %d forgot %d newcomers", i, len(forgot))
+		}
 	}
 }

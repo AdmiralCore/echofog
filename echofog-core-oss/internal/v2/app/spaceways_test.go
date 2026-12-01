@@ -22,6 +22,8 @@ type spaceFake struct {
 	rotated []string
 	closed  [][32]byte
 	links   int
+	linkErr error
+	forgot  [][32]byte
 	ways    node.SpaceWays
 }
 
@@ -62,7 +64,28 @@ func (f *spaceFake) CloseSpaceSessions(_ string, account node.NodeID) {
 	f.closed = append(f.closed, account)
 }
 
+func (f *spaceFake) ForgetNewcomer(account node.NodeID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, account)
+}
+
+func (f *spaceFake) setLinkErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.linkErr = err
+}
+
+func (f *spaceFake) failing() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.linkErr
+}
+
 func (f *spaceFake) LinkWay(context.Context, uint32, time.Duration) ([]byte, []byte, error) {
+	if err := f.failing(); err != nil {
+		return nil, nil, err
+	}
 	return append([]byte("card of "), f.self[:]...), bytes.Repeat([]byte{f.self[0]}, 16), nil
 }
 func (f *spaceFake) AddLinkWay([]byte, []byte, node.NodeID) error { return nil }

@@ -345,3 +345,6 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 	}
 	return active < MaxPendingContacts && recent < MaxNewPendingPerHour
 }
+
+// RevokeNewcomer is a stub.
+func (m *Manager) RevokeNewcomer(node [32]byte) (int, error) { return 0, nil }

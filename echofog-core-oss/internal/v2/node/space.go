@@ -335,3 +335,6 @@ func (r *Runtime) trimSpaceSessions() {
 
 // markSpace notes that this node opened the session by what a member of a space published.
 func (r *Runtime) markSpace(sess *mux.Session) { r.reach.mark(r.reach.space, sess) }
+
+// ForgetNewcomer is a stub.
+func (r *Runtime) ForgetNewcomer(account NodeID) {}

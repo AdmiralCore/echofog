@@ -49,6 +49,7 @@ type spaceRuntime interface {
 	GreetContact(account node.NodeID)
 	RetryChat(account *node.NodeID)
 	HasEntry() bool
+	ForgetNewcomer(account node.NodeID)
 }
 
 type spaceWay struct {

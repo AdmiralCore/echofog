@@ -243,3 +243,24 @@ func TestReachAsAnUnknownKindOfAnOlderBuild(t *testing.T) {
 		t.Fatal("it is not forwarded as it came")
 	}
 }
+
+// A reach record belongs to the log of a space: a direct conversation takes none, so nobody can
+// make a way known by writing to a person (review B3).
+func TestReachIsOfAGroupLogOnly(t *testing.T) {
+	a, b := newAccount(t), newAccount(t)
+	l := replica(t, a)
+	dm := DM(a.id, b.id)
+	if err := l.Open(dm); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.AppendReach(dm, reachBody(1)); err == nil {
+		t.Fatal("a direct conversation took a reach record")
+	}
+	// the same event written past AppendReach: what applies an event refuses it too
+	if _, _, err := l.Append(dm, Draft{Kind: KindReach, Body: reachBody(2)}); err == nil {
+		t.Fatal("a direct conversation applied a reach record")
+	}
+	if n := len(l.Reaches(dm)); n != 0 {
+		t.Fatalf("%d reach records in a direct conversation", n)
+	}
+}

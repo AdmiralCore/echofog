@@ -237,6 +237,8 @@ type MintOptions struct {
 	AccessTTL  time.Duration
 	MaxEntries uint32
 	Share      bool
+	// Space marks the invitation a space link carries.
+	Space bool
 }
 
 // Minted is a freshly minted invitation. Secret is a credential: never log it.
