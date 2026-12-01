@@ -2,7 +2,6 @@ package mobile
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,18 +16,23 @@ import (
 
 const entryKey = "entry"
 
-// The pauses between dials that bring nothing double from the first to the longest; with a session
-// the keeper only looks, every keeperWatch.
+// The pauses between dials that bring nothing double from the first to the longest. With a session
+// the keeper waits for its end. A session that ends sooner than keeperStable after the keeper saw it
+// did not last: the next dial waits for the pause, so that a node that drops every session is not
+// dialed without end.
 const (
 	keeperLongest = 5 * time.Minute
+	keeperStable  = 10 * time.Second
 	redialTimeout = 30 * time.Second
 )
 
-// keeperFirst is the first pause, and keeperWatch how often the keeper looks when nothing woke it.
-// A test sets them far off.
+// keeperFirst is the first pause. keeperWatch is how often the keeper looks when nothing woke it:
+// a fallback for what no event tells, such as a session told to go away. A test sets them far off.
+// keeperWatches is told when the keeper begins to wait for the end of a session (tests).
 var (
-	keeperFirst = 2 * time.Second
-	keeperWatch = 15 * time.Second
+	keeperFirst   = 2 * time.Second
+	keeperWatch   = 15 * time.Second
+	keeperWatches = func() {}
 )
 
 // keptEntry returns the kept entry and the device it names.
@@ -60,9 +64,11 @@ func (i *instance) keepEntry(line string) error {
 	return i.store.Store(mobileNS).Put([]byte(entryKey), []byte(strings.TrimSpace(line)))
 }
 
-// sessionWith reports whether a session with the device lives.
+// sessionWith reports whether a live session with the device exists. Status is no answer: the
+// runtime's table keeps an ended session until it sweeps or replaces it.
 func (i *instance) sessionWith(dev node.DeviceID) bool {
-	return slices.ContainsFunc(i.rt.Status().Sessions, func(s node.SessionStatus) bool { return s.Device == dev })
+	_, ok := i.rt.SessionEnd(dev)
+	return ok
 }
 
 // redial dials the kept entry unless a session with it lives, and reports whether nothing is left to
@@ -96,24 +102,72 @@ func (i *instance) startKeeper() {
 	})
 	go func() {
 		defer close(done)
-		pause := keeperFirst
-		for ctx.Err() == nil {
-			wait := keeperWatch
-			if i.rt.Background() != node.BackgroundSuspended {
-				if i.redial(ctx) {
-					pause = keeperFirst
-				} else {
-					wait, pause = pause, min(2*pause, keeperLongest)
+		i.keep(ctx)
+	}()
+}
+
+// keep looks at the session with the entry node when its end, a wake or the fallback poll says to,
+// and dials when there is none.
+func (i *instance) keep(ctx context.Context) {
+	pause := keeperFirst
+	var watched <-chan struct{} // the end of the session being waited for
+	var since time.Time         // when the keeper first saw that session
+	// grow gives the pause to wait now and doubles the next one
+	grow := func() time.Duration {
+		now := pause
+		pause = min(2*pause, keeperLongest)
+		return now
+	}
+	// sleep waits for d or a wake; false ends the keeper
+	sleep := func(d time.Duration, end <-chan struct{}) (ended, running bool) {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false, false
+		case <-i.keeperWake:
+			pause = keeperFirst
+		case <-end: // nil: no session to wait for
+			return true, true
+		case <-t.C:
+		}
+		return false, true
+	}
+	for ctx.Err() == nil {
+		wait := keeperWatch
+		var end <-chan struct{}
+		var dev node.DeviceID
+		if i.rt.Background() != node.BackgroundSuspended {
+			if !i.redial(ctx) {
+				wait = grow()
+			} else if _, d, kept := i.keptEntry(); kept {
+				ch, live := i.rt.SessionEnd(d)
+				switch {
+				case !live: // it joined and is gone already
+					wait = grow()
+				case ch != watched:
+					watched, since = ch, time.Now()
+					end, dev = ch, d
+					keeperWatches()
+				default:
+					if time.Since(since) >= keeperStable {
+						pause = keeperFirst
+					}
+					end, dev = ch, d
 				}
 			}
-			t := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-			case <-i.keeperWake:
-				pause = keeperFirst
-			case <-t.C:
-			}
-			t.Stop()
 		}
-	}()
+		ended, running := sleep(wait, end)
+		if !running {
+			return
+		}
+		if !ended || i.sessionWith(dev) {
+			continue // a wake, the poll, or another session took the ended one's place
+		}
+		if time.Since(since) >= keeperStable {
+			pause = keeperFirst // a session that lasted: dial at once
+		} else if _, running := sleep(grow(), nil); !running {
+			return
+		}
+	}
 }

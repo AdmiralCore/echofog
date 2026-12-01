@@ -18,8 +18,22 @@ func farOff(watch, first time.Duration) (restore func()) {
 	return func() { keeperWatch, keeperFirst = oldWatch, oldFirst }
 }
 
-// joinedPhone starts a node that joined the host by its line and holds a session with it.
-func joinedPhone(t *testing.T, host *instance, line string) (sid [16]byte) {
+// watching makes the keeper say when it begins to wait for the end of a session; restore after Stop.
+func watching() (began <-chan struct{}, restore func()) {
+	old := keeperWatches
+	ch := make(chan struct{}, 32)
+	keeperWatches = func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	return ch, func() { keeperWatches = old }
+}
+
+// joinedPhone starts a node that joined the host by its line, holds a session with it and has a
+// keeper that waits for that session's end.
+func joinedPhone(t *testing.T, host *instance, line string, began <-chan struct{}) (sid [16]byte) {
 	t.Helper()
 	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
 	call(t, "set_country", `{"country":"de"}`)
@@ -30,6 +44,11 @@ func joinedPhone(t *testing.T, host *instance, line string) (sid [16]byte) {
 	sid, ok := sessionWith(host, none, 20*time.Second)
 	if !ok {
 		t.Fatal("no session to lose")
+	}
+	select {
+	case <-began:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the keeper does not wait for the end of the session")
 	}
 	return sid
 }
@@ -56,8 +75,10 @@ func (quietMailbox) FetchMailbox(context.Context) error { return nil }
 func TestTheEndOfTheEntrySessionWakesTheKeeper(t *testing.T) {
 	restore := farOff(time.Hour, keeperFirst)
 	defer restore()
+	began, unwatch := watching()
+	defer unwatch()
 	host, line := entryHost(t)
-	lost := joinedPhone(t, host, line)
+	lost := joinedPhone(t, host, line, began)
 	defer func() { _ = Stop() }() // before restore
 
 	loseSession(t, host)
@@ -74,8 +95,10 @@ func TestAChangeOfTheNetworkWakesTheKeeper(t *testing.T) {
 	box := mailboxOf
 	mailboxOf = func(*instance) mailboxes { return quietMailbox{} }
 	defer func() { mailboxOf = box }()
+	began, unwatch := watching()
+	defer unwatch()
 	host, line := entryHost(t)
-	lost := joinedPhone(t, host, line)
+	lost := joinedPhone(t, host, line, began)
 	defer func() { _ = Stop() }()
 
 	loseSession(t, host)
@@ -98,8 +121,10 @@ func TestAnEndedSessionIsNoSession(t *testing.T) {
 	settle := fetchSettle
 	fetchSettle = 0
 	defer func() { fetchSettle = settle }()
+	began, unwatch := watching()
+	defer unwatch()
 	host, line := entryHost(t)
-	lost := joinedPhone(t, host, line)
+	lost := joinedPhone(t, host, line, began)
 	defer func() { _ = Stop() }()
 
 	loseSessionWhileSuspended(t, host)

@@ -70,6 +70,7 @@ func (i *instance) joinEntry(ctx context.Context, line string) (bool, error) {
 	if err := i.keepEntry(line); err != nil {
 		return true, fmt.Errorf("mobile: the entry was not kept: %w", err)
 	}
+	i.wakeKeeper() // it waits for the end of this session from now on
 	return true, nil
 }
 
