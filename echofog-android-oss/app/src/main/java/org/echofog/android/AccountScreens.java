@@ -167,7 +167,7 @@ final class AccountScreens {
         title(R.string.restore_title);
         text(activity.getString(R.string.restore_hint), 15);
         text(activity.getString(R.string.restore_note), 15);
-        EditText typed = new EditText(activity);
+        EditText typed = new PhraseField(activity);
         typed.setHint(R.string.restore_field);
         typed.setMinLines(3);
         typed.setGravity(Gravity.TOP | Gravity.START);
