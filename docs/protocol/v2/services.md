@@ -1190,10 +1190,17 @@ as if it had come first: rights to post, to comment, to attach files, to post li
 everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
 changes nothing: it neither empties nor replaces the text.
 
-**The founder's roster.** The history starts at the founder's first roster in log order **that no
-cut-off takes away**. A founder who handed the group over and was then cut off cannot start the history
-anew with a roster signed afterwards and placed earlier: the cut-off is found in the history that
-stands on the earlier roster, and the later one falls before one is chosen.
+**The start.** A group's membership history starts at one event, and the group's id names it. The
+**start commitment** is SHA-256("echofog-group-start-v1" ‖ author key ‖ `seq` ‖ `lamport` ‖ `ts_ms` ‖
+`kind` ‖ SHA-256(body)), numbers big-endian (`seq`, `lamport`, `ts_ms` in 8 bytes, `kind` in 4). It
+leaves out `conv`, which the id decides. The genesis record carries it (`start`), and the id is
+"fog_grp2_" followed by the hex of the first 16 bytes of SHA-256("echofog-group-id-v2" ‖ creator key ‖
+`salt` ‖ `start`). A genesis whose id does not follow from these is refused, so nobody, the creator
+included, can give a group another start under its id. The start is a roster by the creator with
+`seq` 1, `lamport` 1 and an empty `prev`; `ts_ms` is the genesis's creation time. **Only a roster whose
+commitment is the group's `start` counts**; every other roster is refused wherever its clock or id
+places it. A group has this form from its creation; a group without `start` takes the creator's first
+roster in log order that no cut-off takes away. The start is not cut off.
 
 **The chain.** Every event carries `prev` (field 13), in the signed part and outside the body, so a
 bodyless copy keeps it: the **full hash** of the event its author signed before it in this
@@ -1240,6 +1247,20 @@ a link, it does not count what lies behind it, so copies agree once they hold th
 A member let in again more than 16 times has more chains than `seen` holds, and a later removal
 keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
+
+**The fingerprint.** Two events can fill one number, so numbers alone do not tell what a copy holds.
+Per author a copy has **tips**: the full hashes of that author's events it holds that no held event
+names as `prev` (the heads, every branch of a fork included), and the `prev` values its events name
+whose event it does not hold (the gaps). The two together decide the set of events held. The author's
+**state** is SHA-256 over its heads in ascending order, then a zero byte, then its gaps in ascending
+order, first 16 bytes. The conversation's fingerprint (`HelloItem.digest`) is the first 16 bytes of
+SHA-256 over, for each author with an event held, in ascending order of the author's peer id: the id,
+the highest number held with no gap below it (8 bytes), the state. `Want` carries for each such
+author `seq`, `state` (field 3) and the gaps (`missing`, field 4, at most 32). Whoever answers sends,
+besides the events numbered above `seq`: for an author whose state differs from its own, the events
+at its own heads; and every event asked for in `missing` that it holds. A heads or a missing event may
+name another the asker lacks; it is asked for in the next `Want`, which follows a page that changed
+the fingerprint while a gap is left.
 
 **Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
 old and new builds can differ until the old ones are updated. A kind a build does not know is refused
