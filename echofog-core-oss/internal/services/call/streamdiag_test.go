@@ -72,8 +72,10 @@ func TestStreamDiagTellsTheRegulatorsDecision(t *testing.T) {
 func TestStreamDiagNamesWhyTheRateWasCut(t *testing.T) {
 	t.Run("delay", func(t *testing.T) {
 		rg, _ := loggedRig(t)
-		rg.clean(11000)
-		rg.tick(11000, media.Feedback{Level: media.PathMild, Kbps: rg.arrives(11000), DelayMs: 150})
+		for range 6 {
+			rg.clean(12000)
+		}
+		rg.tick(12000, media.Feedback{Level: media.PathMild, Kbps: rg.arrives(12000), DelayMs: 150})
 		assert.Equal(t, "delay", regulator(rg).CutReason)
 	})
 	t.Run("carried", func(t *testing.T) {
@@ -81,7 +83,9 @@ func TestStreamDiagNamesWhyTheRateWasCut(t *testing.T) {
 		for range 6 {
 			rg.clean(11000)
 		}
-		rg.tick(11000, media.Feedback{Level: media.PathHold, Kbps: rg.arrives(6000), DelayMs: 186})
+		for range rateCarriedOf {
+			rg.tick(11000, media.Feedback{Level: media.PathHold, Kbps: rg.arrives(6000), DelayMs: 186})
+		}
 		d := regulator(rg)
 		assert.Equal(t, "carried", d.CutReason)
 		assert.InDelta(t, 6000, d.CarriedKbps, 100)

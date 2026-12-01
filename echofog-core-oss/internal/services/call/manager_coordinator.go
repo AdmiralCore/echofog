@@ -556,6 +556,7 @@ func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role 
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
+	m.logger.Info("Stream event", "event", "keyframe", "reason", reason, "stream", streamID)
 	m.debugOnce("kf-serve:"+streamID, "Serving keyframe request for our stream", "stream", streamID, "role", role)
 	br, cb, enc := room.Bridge, m.OnKeyframeRequest, m.encoders[role]
 	m.later(func() {

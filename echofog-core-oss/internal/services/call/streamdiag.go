@@ -1,5 +1,11 @@
 package call
 
+import (
+	"math"
+
+	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
+)
+
 // What the regulator of a stream's rate does, for the stream's statistics and its log
 // (STREAM-METRICS-1a).
 
@@ -26,4 +32,87 @@ const (
 
 // regulatorDiagLocked is the rate control now (nil: the node streams nothing). It takes the reason
 // of the cuts told so far. m.mu must be held for writing.
-func (m *CallManager) regulatorDiagLocked(room *ActiveRoomState) *RegulatorDiag { return nil }
+func (m *CallManager) regulatorDiagLocked(room *ActiveRoomState) *RegulatorDiag {
+	if room == nil || len(room.localStreams) == 0 {
+		return nil
+	}
+	r := &room.sendRate
+	d := &RegulatorDiag{CarriedKbps: int(r.carried), Step: int(r.grade), State: r.state, CutReason: r.cutReason,
+		AppLimited: r.limited, EncOutKbps: int(r.output)}
+	d.TargetKbps, d.PresetKbps = m.sendRateLocked(room)
+	if d.State == "" {
+		d.State = stateHold
+	}
+	for id := range room.localStreams {
+		n := 0
+		for _, p := range room.paths[id] {
+			if r.at.Sub(p.lastSeen) <= feedbackTTL {
+				n++
+			}
+		}
+		d.Viewers = max(d.Viewers, n)
+	}
+	r.cutReason = ""
+	return d
+}
+
+// The states of the rate control.
+const (
+	stateProbe   = "probe"   // climbing toward what the link may carry
+	stateHold    = "hold"    // keeping the rate
+	stateBackoff = "backoff" // it just cut
+	stateRecover = "recover" // winning back what cuts took
+)
+
+// rateDecision is what one rate tick saw and did.
+type rateDecision struct {
+	from, to, carried float64
+	own, level        congestion // the grade of the node's own send queue, and the one acted on
+	viewer            viewerReport
+}
+
+// reason names why the tick cut the rate.
+func (d rateDecision) reason() string {
+	cut := 1.0
+	switch d.level {
+	case pathMild:
+		cut = rateCutMild
+	case pathHeavy:
+		cut = rateCutHeavy
+	case pathFlood:
+		cut = rateCutFlood
+	}
+	switch {
+	case d.carried > 0 && d.to <= rateObserved*d.carried+0.5 && rateObserved*d.carried < 0.98*cut*d.from:
+		return "carried"
+	case d.own >= pathMild && d.own >= d.viewer.fb.Level:
+		return "queue"
+	case d.viewer.fb.DelayMs >= rateFullMs:
+		return "delay"
+	}
+	return "loss"
+}
+
+// noteDecisionLocked keeps what a rate tick did for the statistics, and tells a cut and a change
+// of state in a line of its own.
+func (m *CallManager) noteDecisionLocked(r *sendRateState, d rateDecision) {
+	state, reason := stateHold, ""
+	switch {
+	case d.from > 0 && d.to < d.from-0.5:
+		state, reason = stateBackoff, d.reason()
+		r.cutReason = reason
+	case d.from > 0 && d.to > d.from+0.5 && r.fast:
+		state = stateRecover
+	case d.from > 0 && d.to > d.from+0.5:
+		state = stateProbe
+	}
+	changed := state != r.state
+	r.state, r.grade = state, d.level
+	if reason == "" && !changed {
+		return
+	}
+	m.logger.Info("Stream event", "event", "regulator", "state", state, "reason", reason, "from_kbps", int(d.from),
+		"kbps", int(d.to), "carried_kbps", int(d.carried), "step", int(d.level), "app_limited", r.limited,
+		"enc_kbps", int(r.output), "viewer", calllog.Peer(d.viewer.viewer), "viewer_step", int(d.viewer.fb.Level),
+		"viewer_kbps", d.viewer.fb.Kbps, "viewer_loss", int(math.Round(d.viewer.fb.Loss*100)), "viewer_delay_ms", d.viewer.fb.DelayMs)
+}

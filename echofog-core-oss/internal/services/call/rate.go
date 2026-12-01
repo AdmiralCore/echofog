@@ -86,6 +86,11 @@ type sendRateState struct {
 	offered      [rateCarriedOf + 1]float64
 	outputs      int
 	limited      bool
+	output       float64 // what the encoder produced in the last tick, kbit/s
+	fast         bool    // the last step climbed fast
+	// the last decision, for the statistics (streamdiag.go)
+	state, cutReason string
+	grade            congestion
 }
 
 // noteOffered takes the encoder's count at a tick, since after the one before, and returns the most
@@ -98,7 +103,8 @@ func (r *sendRateState) noteOffered(bytes uint64, since time.Duration) (float64,
 		r.outputs = 0
 		return 0, false
 	}
-	r.offered[r.outputs%len(r.offered)] = float64(bytes-prev) * 8 / 1000 / since.Seconds()
+	r.output = float64(bytes-prev) * 8 / 1000 / since.Seconds()
+	r.offered[r.outputs%len(r.offered)] = r.output
 	r.outputs++
 	most := 0.0
 	for _, v := range r.offered[:min(r.outputs, len(r.offered))] {
@@ -183,7 +189,9 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 			level = pathHold
 		}
 	}
+	before := r.kbps
 	r.kbps = r.step(float64(capKbps), floor, level, carried)
+	m.noteDecisionLocked(r, rateDecision{from: before, to: r.kbps, carried: carried, own: queue, level: level, viewer: viewer})
 	if queue >= pathMild {
 		m.debugOnce("congested", "Upload path congested, lowering the send bitrate",
 			"kbps", int(r.kbps), "cap_kbps", capKbps, "new_drops", newDrops, "backlog", backlog)
@@ -240,6 +248,7 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 	kbps := r.kbps
 	calm := r.clean // clean ticks before this one
 	r.sinceCut++
+	r.fast = false
 	if level == pathClean { // a hold keeps the rate: no climb, no cut
 		r.clean++
 	} else {
@@ -281,6 +290,7 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 			climb = rateProbe
 		case kbps < r.from*rateRecoverBelow:
 			climb = min(rateRecover, max(rateClimb, r.from*rateRecoverBelow/kbps))
+			r.fast = true
 		}
 		// below the figure of a full path the climb is as ever, up to nine tenths of it; there it
 		// waits, then probes two percent a tick until the figure is forgotten (rateCeilingTTL)

@@ -308,26 +308,32 @@ type StreamDiag struct {
 	VideoDropped    uint64 // ... it dropped because a peer's queue was full
 	VideoFailed     uint64 // ... whose send failed
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
+	// Regulator is the rate control of an own stream (nil: not the node's own).
+	Regulator *RegulatorDiag
 }
 
 // StreamDiag returns the counters of a stream in the active call (false: no call).
 func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
-	m.mu.RLock()
+	m.mu.Lock() // reading takes the reason of the cuts since the last read
 	room := m.activeRoom
 	if room == nil || room.Dispatcher == nil {
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		return StreamDiag{}, false
 	}
 	d := room.Dispatcher
 	_, own := room.localStreams[streamID]
 	kbps, _ := m.sendRateLocked(room)
-	m.mu.RUnlock()
+	var reg *RegulatorDiag
+	if own {
+		reg = m.regulatorDiagLocked(room)
+	}
+	m.mu.Unlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
 		VideoSent: st.Outbox.Sent[media.ClassVideo], VideoDropped: st.Outbox.Dropped[media.ClassVideo],
 		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load()}
 	if own {
-		out.SendKbps = kbps
+		out.SendKbps, out.Regulator = kbps, reg
 	}
 	return out, true
 }
