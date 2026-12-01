@@ -411,3 +411,27 @@ least 3 answers and a strict majority agreeing within 2 s.
 | `https://www.microsoft.com/` |
 | `https://www.apple.com/` |
 | `https://www.google.com/` |
+
+## 13. Event kinds of the conversation log
+
+`Event.kind` of a conversation log (the layout and the older kinds:
+`echofog-core-oss/docs/design/conversation-log.md`). A build that does not know a kind follows
+[versioning.md](versioning.md) §3.9.
+
+| Kind | Name | Section |
+|---|---|---|
+| 1 | MSG | conversation-log.md |
+| 2 | EDIT | conversation-log.md |
+| 3 | DELETE | conversation-log.md |
+| 4 | REACT | conversation-log.md |
+| 5 | PIN | conversation-log.md |
+| 6 | MEMBER | conversation-log.md |
+| 7 | CHANNEL | conversation-log.md |
+| 8 | THREAD | conversation-log.md |
+| 9 | PROFILE (the group's picture) | conversation-log.md; [group-meta.md](group-meta.md) §1 |
+| 10 | CLOSE (`group.close`) | versioning.md §3.9 |
+| 11 | PIXEL | [pixelwall.md](pixelwall.md) |
+| 12 | SOUND | [soundreact.md](soundreact.md) |
+| 13 | AVATAR (a member's pose) | [avatars-live.md](avatars-live.md) |
+| 14 | REACH | [drafts/reach-card.md](drafts/reach-card.md) §7 |
+| 15 | GROUP META (name and description) | [group-meta.md](group-meta.md) |
