@@ -597,6 +597,16 @@ func (a *App) RebuildCallBridge() (string, error) {
 	return nodeAPI.RebuildCallBridge()
 }
 
+// RequestCallKeyframe asks the publisher of a watched stream for a key picture, when the window's decoder is stuck
+// (FREEZE-PLI-1). At most one request a second per stream; false when none was asked.
+func (a *App) RequestCallKeyframe(streamID string) bool {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return false
+	}
+	return nodeAPI.RequestCallKeyframe(streamID)
+}
+
 // SubmitCallAnswer forwards the browser SDP Answer to the local Pion WebRTC loopback bridge.
 func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 	nodeAPI := a.getAPI()

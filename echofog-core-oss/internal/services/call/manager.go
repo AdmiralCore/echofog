@@ -297,6 +297,8 @@ type CallManager struct {
 	// preview decides which packets of our own screen the preview takes (preview_gate.go); only the
 	// capture's publish goroutine uses it
 	preview previewGate
+	// userKeyframeAt is when the window last asked for a key picture of a stream (RequestKeyframe, FREEZE-PLI-1)
+	userKeyframeAt map[string]time.Time
 
 	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
 	rewindCfg rewindConfig

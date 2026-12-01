@@ -239,6 +239,8 @@ type callBackend interface {
 	RestartCallBridge() (string, error)
 	// RebuildCallBridge makes a new media bridge for the call after the old one gave up (STREAM-FREEZE-3).
 	RebuildCallBridge() (string, error)
+	// RequestCallKeyframe asks the publisher of a watched stream for a key picture (FREEZE-PLI-1); false when not asked.
+	RequestCallKeyframe(streamID string) bool
 	SetupCallLinkCallback(onLink func(up bool))
 	SwitchCallRelay(via string) error
 	UnwatchStream(streamID string) error

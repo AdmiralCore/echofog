@@ -486,6 +486,30 @@ func (m *CallManager) requestKeyframe(streamID string) {
 	m.unlockAndFlush()
 }
 
+// userKeyframeInterval is the least time between two requests the window makes for one stream (FREEZE-PLI-1).
+const userKeyframeInterval = time.Second
+
+// RequestKeyframe asks the stream's publisher for a key picture, on the stream's own tree: the same request a
+// child sends up when its decoder needs one (FREEZE-PLI-1: the window's stuck decoder). At most one such request a
+// second per stream. It reports whether this call asked.
+func (m *CallManager) RequestKeyframe(streamID string) bool {
+	m.mu.Lock()
+	asked := false
+	if room := m.activeRoom; room != nil {
+		now := m.now()
+		if last, ok := m.userKeyframeAt[streamID]; !ok || now.Sub(last) >= userKeyframeInterval {
+			if m.userKeyframeAt == nil {
+				m.userKeyframeAt = map[string]time.Time{}
+			}
+			m.userKeyframeAt[streamID] = now
+			m.requestKeyframeLocked(room, streamID, now)
+			asked = true
+		}
+	}
+	m.unlockAndFlush()
+	return asked
+}
+
 func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID string, now time.Time) {
 	if now.Sub(room.keyframeSent[streamID]) < keyframeMinInterval {
 		return
