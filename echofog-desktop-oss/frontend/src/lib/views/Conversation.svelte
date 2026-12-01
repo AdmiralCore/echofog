@@ -180,7 +180,8 @@
     if (m.system) return;
     if (e.type === 'contextmenu' && e.target.closest('a')) return; // a link keeps its own menu
     e.preventDefault();
-    menu = { m, anchor: e.currentTarget.closest('.msg, .comment') || e.currentTarget };
+    // a right click opens the menu at its point (inside the window); the "more" button at its anchor
+    menu = { m, anchor: e.currentTarget.closest('.msg, .comment') || e.currentTarget, point: e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : null };
   }
 
   function toggleThreads() {
@@ -419,6 +420,6 @@
   {/if}
 
   {#if menu}
-    <MessageMenu {conv} m={menu.m} anchor={menu.anchor} on:close={() => (menu = null)} />
+    <MessageMenu {conv} m={menu.m} anchor={menu.anchor} point={menu.point} on:close={() => (menu = null)} />
   {/if}
 </div>

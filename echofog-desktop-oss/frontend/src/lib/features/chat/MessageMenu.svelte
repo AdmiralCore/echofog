@@ -14,6 +14,7 @@
   export let conv;
   export let m;
   export let anchor;
+  export let point = null; // a right click's point: the menu opens there, inside the window
 
   const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
   const chat = useChat();
@@ -64,7 +65,7 @@
   }
 </script>
 
-<Popover {anchor} width={270} label={$t('chats.msgActions')} on:close={close}>
+<Popover {anchor} {point} width={270} label={$t('chats.msgActions')} on:close={close}>
   <div class="menu">
     {#if details}
       <div class="details">

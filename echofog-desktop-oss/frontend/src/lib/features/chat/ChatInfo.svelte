@@ -19,6 +19,7 @@
   import SoundPack from './SoundPack.svelte';
   import PhoneStart from './PhoneStart.svelte';
   import { hexColor } from '../../perms.js';
+  import { mayOpenBans } from '../../rights.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
   import Wrapped from './Wrapped.svelte';
@@ -99,10 +100,15 @@
     if (!(await ask({ message: $t(ban ? 'chats.confirm.ban' : 'chats.confirm.remove', { name: $nameOf(m.peerId) }), confirm: $t('common.remove'), danger: true }))) return;
     memberAction(m.peerId, () => App.RemoveGroupMember(conv.groupId, m.peerId, ban));
   }
-  // the banned accounts: listed to those who may ban (the core answers no one else)
+  // the banned accounts: asked for only where the members list says this person may ban (the core
+  // refuses everyone else, and that refusal is not asked for at all)
   let bans = [];
-  $: if (group) { void $membersVersion; loadBans(conv.groupId); }
+  // the list is asked by the person's own right (the owner, a manager, or one the members list shows as
+  // able to ban): a flag of the others alone left a space of two with no list at all (UI-POLISH-2b)
+  $: canListBans = group && mayOpenBans(conv, members);
+  $: if (canListBans) { void $membersVersion; loadBans(conv.groupId); } else { bans = []; }
   async function loadBans(id) {
+    if (!mayOpenBans(conv, members)) return;
     try {
       bans = (await App.GroupBans(id)) || [];
     } catch (_) {

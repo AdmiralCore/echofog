@@ -5,10 +5,13 @@
      */
     import { onMount, onDestroy, createEventDispatcher, tick } from 'svelte';
     import { originOf } from '../../motion.js';
+    import { placeAt } from '../../menupos.js';
 
     export let anchor; // element the menu belongs to
     export let width = 300;
     export let label = '';
+    // a context menu opens at the click point ({x, y}) and stays inside the window (menupos.js)
+    export let point = null;
 
     const dispatch = createEventDispatcher();
     let el;
@@ -22,7 +25,16 @@
 
     async function place() {
         await tick();
-        if (!anchor || !el) return;
+        if (!el) return;
+        if (point) {
+            const w = Math.min(width, window.innerWidth - 16);
+            const p = placeAt(point, { w, h: el.offsetHeight }, { w: window.innerWidth, h: window.innerHeight });
+            const at = { left: point.x, top: point.y, right: point.x, bottom: point.y, width: 0, height: 0 };
+            style = `left:${p.left}px;top:${p.top}px;width:${p.width}px;max-height:${p.maxHeight}px;--origin:${originOf(at, { left: p.left, top: p.top })}`;
+            placed = true;
+            return;
+        }
+        if (!anchor) return;
         const a = anchor.getBoundingClientRect();
         const vw = window.innerWidth;
         const vh = window.innerHeight;
