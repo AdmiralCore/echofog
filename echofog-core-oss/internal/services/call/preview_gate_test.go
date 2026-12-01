@@ -26,11 +26,11 @@ func packet(t *testing.T, seq uint16, ts uint32, mark *videolayer.Mark) []byte {
 	return b
 }
 
-// base-layer frames only, at most 30 a second: the preview of a 120 fps stream with three layers
-func TestPreviewTakesOnlyTheBaseLayer(t *testing.T) {
+// FREEZE-1c item 3: every base frame goes (30 of 120 here); the upper layers are held to 30 a second
+func TestPreviewLimitsOnlyTheUpperLayers(t *testing.T) {
 	var g previewGate
 	start := time.Unix(100, 0)
-	took := 0
+	base, upper := 0, 0
 	seq := uint16(0)
 	// 120 frames a second, every frame one packet; layer = frame index % 4 (0 is the base)
 	for i := 0; i < 120; i++ {
@@ -40,14 +40,18 @@ func TestPreviewTakesOnlyTheBaseLayer(t *testing.T) {
 		p := packet(t, seq, uint32(i*750), &m)
 		seq++
 		if g.allow(p, now) {
-			took++
-			if tid != 0 {
-				t.Fatalf("frame %d (layer %d) went to the preview", i, tid)
+			if tid == 0 {
+				base++
+			} else {
+				upper++
 			}
 		}
 	}
-	if took == 0 || took > 30 {
-		t.Fatalf("preview took %d frames of 120 in a second, want 1..30", took)
+	if base != 60 { // half of the frames are base (layer index 0 for i%4 in {0,3})
+		t.Fatalf("base frames kept: %d of 60, want all", base)
+	}
+	if upper == 0 || upper > 30 {
+		t.Fatalf("upper frames kept: %d, want 1..30 a second", upper)
 	}
 }
 
@@ -67,8 +71,12 @@ func TestPreviewKeepsWholeFrames(t *testing.T) {
 	if got := frame(0, 0, 3); got != 3 {
 		t.Fatalf("base frame: %d of 3 packets went", got)
 	}
-	if got := frame(3, 1, 3); got != 0 {
-		t.Fatalf("layer-1 frame: %d packets went, want none", got)
+	// the first upper frame goes whole; the next one at the same moment is held by the upper limit, whole
+	if got := frame(3, 1, 3); got != 3 {
+		t.Fatalf("first layer-1 frame: %d of 3 packets went", got)
+	}
+	if got := frame(6, 1, 3); got != 0 {
+		t.Fatalf("layer-1 frame inside the limit: %d packets went, want none", got)
 	}
 }
 
@@ -140,6 +148,7 @@ func TestPreviewTakesOnlyBaseWhenTheLimitWouldPickUpper(t *testing.T) {
 	var g previewGate
 	start := time.Unix(100, 0)
 	pattern := []uint8{1, 2, 1, 0} // the base frame comes every fourth frame
+	base := 0
 	seq := uint16(0)
 	for i := 0; i < 120; i++ {
 		now := start.Add(time.Duration(i) * time.Second / 120)
@@ -147,9 +156,13 @@ func TestPreviewTakesOnlyBaseWhenTheLimitWouldPickUpper(t *testing.T) {
 		m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
 		p := packet(t, seq, uint32(i*750), &m)
 		seq++
-		if _, ok := g.forward(p, now); ok && tid != 0 {
-			t.Fatalf("frame %d (layer %d) went to the preview", i, tid)
+		if _, ok := g.forward(p, now); ok && tid == 0 {
+			base++
 		}
+	}
+	// the upper frames would take the limit's slot first; the base frames must still all go (60 of 120)
+	if base != 30 {
+		t.Fatalf("base frames kept: %d of 30, want all", base)
 	}
 }
 
