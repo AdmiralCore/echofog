@@ -55,7 +55,9 @@ ask again for a fresh one); carry them in the link (too large for a link).
 - The link is an invitation link (objects.md §10.1) with `s`; the card has scope `invite`, flags
   `unlisted | invite-scoped`, `invite_id = pass_id(S)` and no addresses. A card of 413 bytes gives a
   link of 576 characters.
-- **One standing contact invitation per node**, multi-use (proposed: 64 entries), card lifetime 30
+- **One standing contact invitation per node**, multi-use with no bound on how many come by it over
+  its life (architect, 2026-12-01: a posted link must still work for whoever comes later; the bounds
+  are on those held at once: 64 live circuits on it, §5, and 100 strangers not accepted, §4), card lifetime 30
   days (D12). A new one is made when less than 7 days remain; the old one stays valid to its own end.
   Asking for the link again returns the same link.
 - **Revoking the link** revokes the standing invitation. Contacts keep their personal passes.

@@ -135,7 +135,7 @@ func TestReachPendingContacts(t *testing.T) {
 		t.Fatalf("%d new strangers an hour, %d at once", access.MaxNewPendingPerHour, access.MaxPendingContacts)
 	}
 	r := newListenerless(t)
-	// one standing invitation takes 64 people: the next one is asked for when it is used up
+	// by the standing invitation, as the user's link hands it out
 	join := func(who int) (*access.Redeemed, error) { return r.redeem(t, r.standing(t).ID, who) }
 	var first *access.Redeemed
 	pending := 0
