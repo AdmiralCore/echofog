@@ -21,6 +21,8 @@ message Event {
   bytes  ext       = 11;
   bytes  body_hash = 12; // set instead of body once the body was stripped (a deleted message);
                          // the signature covers SHA-256(body), so a stripped event still verifies
+  bytes  prev      = 13; // signed, outside the body: the author's event before this one in this
+                         // conversation (32 bytes, the full hash); empty for the first
   bytes  sig       = 15;
 }
 
@@ -88,6 +90,8 @@ message MemberBody {
   // timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
   // upto_seq says their last event before it, as for a removal
   int64 until = 9;
+  // remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
+  repeated bytes seen = 10;
 }
 
 // InviteDef is an invitation to a group: who may invite makes one (with how long it lets people

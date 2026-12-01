@@ -40,6 +40,8 @@ type Event struct {
 	Ext      []byte                 `protobuf:"bytes,11,opt,name=ext,proto3" json:"ext,omitempty"`
 	BodyHash []byte                 `protobuf:"bytes,12,opt,name=body_hash,json=bodyHash,proto3" json:"body_hash,omitempty"` // set instead of body once the body was stripped (a deleted message);
 	// the signature covers SHA-256(body), so a stripped event still verifies
+	Prev []byte `protobuf:"bytes,13,opt,name=prev,proto3" json:"prev,omitempty"` // signed, outside the body: the author's event before this one in this
+	// conversation (32 bytes, the full hash); empty for the first
 	Sig           []byte `protobuf:"bytes,15,opt,name=sig,proto3" json:"sig,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -155,6 +157,13 @@ func (x *Event) GetExt() []byte {
 func (x *Event) GetBodyHash() []byte {
 	if x != nil {
 		return x.BodyHash
+	}
+	return nil
+}
+
+func (x *Event) GetPrev() []byte {
+	if x != nil {
+		return x.Prev
 	}
 	return nil
 }
@@ -587,7 +596,9 @@ type MemberBody struct {
 	Via string `protobuf:"bytes,8,opt,name=via,proto3" json:"via,omitempty"`
 	// timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
 	// upto_seq says their last event before it, as for a removal
-	Until         int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	// remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
+	Seen          [][]byte `protobuf:"bytes,10,rep,name=seen,proto3" json:"seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -683,6 +694,13 @@ func (x *MemberBody) GetUntil() int64 {
 		return x.Until
 	}
 	return 0
+}
+
+func (x *MemberBody) GetSeen() [][]byte {
+	if x != nil {
+		return x.Seen
+	}
+	return nil
 }
 
 // InviteDef is an invitation to a group: who may invite makes one (with how long it lets people
@@ -2086,7 +2104,7 @@ var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\n" +
-	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xa8\x02\n" +
+	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xbc\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\fR\x06author\x12\x10\n" +
@@ -2100,7 +2118,8 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x04body\x18\n" +
 	" \x01(\fR\x04body\x12\x10\n" +
 	"\x03ext\x18\v \x01(\fR\x03ext\x12\x1b\n" +
-	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x10\n" +
+	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x12\n" +
+	"\x04prev\x18\r \x01(\fR\x04prev\x12\x10\n" +
 	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xa2\x01\n" +
 	"\aMsgBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
@@ -2128,7 +2147,7 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\"\x19\n" +
 	"\aPinBody\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\"\x91\x02\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"\xa5\x02\n" +
 	"\n" +
 	"MemberBody\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x16\n" +
@@ -2139,7 +2158,9 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x03def\x18\x06 \x01(\v2\x10.convlog.RoleDefR\x03def\x12*\n" +
 	"\x06invite\x18\a \x01(\v2\x12.convlog.InviteDefR\x06invite\x12\x10\n" +
 	"\x03via\x18\b \x01(\tR\x03via\x12\x14\n" +
-	"\x05until\x18\t \x01(\x03R\x05until\"\x9f\x01\n" +
+	"\x05until\x18\t \x01(\x03R\x05until\x12\x12\n" +
+	"\x04seen\x18\n" +
+	" \x03(\fR\x04seen\"\x9f\x01\n" +
 	"\tInviteDef\x12\f\n" +
 	"\x01n\x18\x01 \x01(\tR\x01n\x12\x10\n" +
 	"\x03exp\x18\x02 \x01(\x03R\x03exp\x12\x12\n" +
