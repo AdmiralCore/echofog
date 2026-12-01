@@ -22,8 +22,8 @@ test('protocol 2 shows the join link the core gives, not a fogcontact1 link', ()
 
 test('protocol 2 with no link yet shows nothing; protocol 1 keeps its contact link', () => {
   assert.equal(meLinkOf({ v2: true, pubKey: KEY, name: 'Ann', v2Link: null }), '');
-  assert.equal(meLinkOf({ v2: false, pubKey: KEY, name: 'Ann' }), makeContactLink('Ann', KEY));
-  assert.equal(meLinkOf({ v2: false, pubKey: '', name: 'Ann' }), '');
+  assert.equal(meLinkOf({ known: true, v2: false, pubKey: KEY, name: 'Ann' }), makeContactLink('Ann', KEY));
+  assert.equal(meLinkOf({ known: true, v2: false, pubKey: '', name: 'Ann' }), '');
 });
 
 test('while the core has no link the screen asks again after a few seconds', () => {

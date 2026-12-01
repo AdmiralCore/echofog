@@ -77,6 +77,8 @@ type LinkInfo struct {
 	Kind    string // "contact" | "invitation"
 	Node    string
 	Expires time.Time
+	// Server says the card is of a server (a relay or exit), not of a person.
+	Server bool
 }
 
 func (a *App) open(text string) (info LinkInfo, link string, node, device [32]byte, err error) {

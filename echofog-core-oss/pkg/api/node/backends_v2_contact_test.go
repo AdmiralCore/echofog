@@ -73,7 +73,7 @@ func TestV2NewContactRefusesABareKeyAndAsksForALink(t *testing.T) {
 		err := newContactAPI(t, st).NewContact(dto.ContactDTO{PubKey: text, Alias: "Аня"})
 		require.Error(t, err, name)
 		require.NotErrorIs(t, err, ErrV2NotBuilt, name)
-		require.Contains(t, err.Error(), "нужна ссылка EchoFog", name)
+		require.Contains(t, err.Error(), "Попросите у контакта новую ссылку", name)
 		require.Empty(t, st.added, name+": nothing is dialed")
 	}
 }

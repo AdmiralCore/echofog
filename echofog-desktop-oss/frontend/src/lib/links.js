@@ -120,6 +120,11 @@ export function classifyLink(text) {
   return null;
 }
 
+/** Which card "Open a link" draws: '' until it is written. */
+export function linkCard() {
+  return '';
+}
+
 /**
  * What the "new contact" box holds: { key, name } to add, or { error } with the key of a text.
  * Protocol 1 takes a contact link or a 64-character key. Protocol 2 adds a contact by its EchoFog
