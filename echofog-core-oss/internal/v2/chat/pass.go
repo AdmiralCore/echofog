@@ -48,8 +48,12 @@ func (s *Service) Dispatch(ctx context.Context) {
 	}
 }
 
-// Wait waits for the workers of Dispatch. It is not called while Dispatch runs.
-func (s *Service) Wait() { s.work.Wait() }
+// Wait waits for the workers of Dispatch and for what the passes did not wait for. It is not called
+// while a pass runs.
+func (s *Service) Wait() {
+	s.work.Wait()
+	s.tails.Wait()
+}
 
 // start gives a free account to a worker; the caller has taken a place, which the worker returns.
 func (s *Service) start(ctx context.Context, to [32]byte, wg *sync.WaitGroup) {

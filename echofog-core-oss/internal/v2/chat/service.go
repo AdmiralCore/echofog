@@ -153,6 +153,8 @@ type Service struct {
 	pickMu sync.Mutex     // picking what is due: one at a time, never held over the network
 	places chan struct{}  // the accounts the passes work on at once (pass.go)
 	work   sync.WaitGroup // the workers Dispatch left running
+	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
+	calls  chan struct{}  // the accounts called for letters in the mailbox at once
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
@@ -161,6 +163,7 @@ type Service struct {
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 	// incoming holds the letters being taken in now; closed when the copy at work is done
 	incoming map[[32]byte]chan struct{}
+	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -212,9 +215,11 @@ type item struct {
 	ForceInit bool     `json:"force_init,omitempty"`
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
-	Wire      bool     `json:"wire,omitempty"` // the wire of another service, not a letter of a person
-	Created   int64    `json:"created"`        // unix seconds
-	Seq       uint64   `json:"seq"`            // order of sending, so that messages made in one instant keep it
+	Wire      bool     `json:"wire,omitempty"`  // the wire of another service, not a letter of a person
+	Created   int64    `json:"created"`         // unix seconds
+	Seq       uint64   `json:"seq"`             // order of sending, so that messages made in one instant keep it
+	Init      bool     `json:"init,omitempty"`  // its envelope starts the chat session with the device
+	Boxed     []byte   `json:"boxed,omitempty"` // the mark of the envelope that is in the mailbox
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
 	Since     int64    `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 }
@@ -255,7 +260,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, calls: make(chan struct{}, callLanes), places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -395,6 +400,10 @@ type lookup struct {
 // set moves an item to a state and stores it.
 func (s *Service) set(it *item, st State, next time.Time) {
 	s.mu.Lock()
+	if s.items[it.ID] != it || !it.active() {
+		s.mu.Unlock()
+		return // delivered, failed and removed are final: what comes later does not count
+	}
 	changed := it.State != st
 	it.State = st
 	if st == StateDelivered || st == StateFailed || (st == StateMailbox && changed) {
@@ -470,6 +479,10 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 			return
 		}
 		s.mu.Lock()
+		if !it.active() {
+			s.mu.Unlock()
+			return
+		}
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
 		s.resizeLocked(it)
 		_ = s.persist(it)
@@ -478,56 +491,52 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
 	s.mu.Lock()
-	device, env := it.Device, it.Env
-	s.mu.Unlock()
-	status, err := s.cfg.Link.Deliver(ctx, device, env)
-	if err != nil && errors.Is(err, ErrKeyMismatch) {
-		s.report(it.To, device, ReasonKeyMismatch)
+	to, device, env := it.To, it.Device, it.Env
+	boxed := s.boxedLocked(it)
+	first := s.startingLocked(it)
+	var firstBoxed bool
+	var firstNext int64
+	if first != nil {
+		firstBoxed, firstNext = first.State == StateMailbox, first.Next
 	}
-	if err == nil {
-		switch status {
-		case chatpb.StatusOK, chatpb.StatusDuplicate:
-			s.set(it, StateDelivered, time.Time{})
-		case chatpb.StatusNoSession:
-			// the recipient lost the session: start again with a fresh PQXDH
-			s.report(it.To, device, ReasonRefused)
-			s.mu.Lock()
-			it.Env, it.ForceInit = nil, true
-			s.resizeLocked(it)
-			s.mu.Unlock()
-			s.retry(it, StateWaiting)
-		case chatpb.StatusTooLarge:
-			s.set(it, StateFailed, time.Time{})
-		default:
-			if status == chatpb.StatusRefused {
-				s.report(it.To, device, ReasonRefused)
+	s.mu.Unlock()
+	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() {
+		switch {
+		case boxed:
+			// it waits in the mailbox: the call that may find the device is not waited for
+			s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
+			s.callBack(ctx, it, device, env)
+		case first != nil && firstBoxed:
+			// the letter that starts the session is in the mailbox: this one follows it there, the
+			// only way on which it cannot get there first
+			if !s.deposit(ctx, to, it, env, CallAfter) {
+				s.retry(it, s.keepState(it))
 			}
-			s.retry(it, s.keepState(it))
+		case first != nil:
+			// the first is nowhere yet: this one waits for it
+			s.set(it, s.keepState(it), time.Unix(0, max(firstNext, s.cfg.Now().Add(time.Second).UnixNano())))
+		default:
+			s.race(ctx, open, it, to, device, env)
 		}
+		return
+	}
+	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	if s.sent(it, device, env, status, err) {
 		return
 	}
 	// not reachable directly: a mailbox takes it once; the recipient's receipt confirms it
 	s.mu.Lock()
-	inMailbox := it.State == StateMailbox
-	expired := inMailbox && s.cfg.Now().Sub(time.Unix(it.Since, 0)) > mailboxFor
+	// The same writers (invalidate, forceFresh) may drop the envelope between the failed delivery
+	// and the mailbox hand-off: read what Mail gets under s.mu (ЧМ-6).
+	to, env = it.To, it.Env
+	inBox := s.boxedLocked(it)
 	s.mu.Unlock()
-	if inMailbox && !expired {
+	if inBox {
 		s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
 		return
 	}
-	if s.cfg.Mail != nil {
-		// The same writers (invalidate, forceFresh) may drop the envelope between the failed
-		// delivery and the mailbox hand-off: read what Mail gets under s.mu (ЧМ-6).
-		s.mu.Lock()
-		to, env := it.To, it.Env
-		s.mu.Unlock()
-		if err := s.cfg.Mail.Deposit(ctx, to, env); err == nil {
-			s.mu.Lock()
-			it.State = StateWaiting // so that set stamps the time of this deposit
-			s.mu.Unlock()
-			s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
-			return
-		}
+	if s.deposit(ctx, to, it, env, mailboxRetry) {
+		return
 	}
 	s.retry(it, StateWaiting)
 }
@@ -600,6 +609,9 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	if len(env) > chatpb.MaxEnvelope {
 		return nil, errTooLarge
 	}
+	s.mu.Lock()
+	it.Init = len(in.PqxdhInit) > 0
+	s.mu.Unlock()
 	return env, nil
 }
 

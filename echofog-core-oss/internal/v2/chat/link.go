@@ -15,6 +15,9 @@ import (
 type StreamLink struct {
 	// Open opens a chat/2 stream to a device (node.Host.Open with service.Chat).
 	Open func(ctx context.Context, device [32]byte) (Stream, error)
+	// OpenExisting opens one over a session there already is and calls nobody; ErrNotConnected when
+	// there is none. Nil: never one.
+	OpenExisting func(ctx context.Context, device [32]byte) (Stream, error)
 	// After is the timer (AD13); nil means time.After.
 	After func(d time.Duration) <-chan time.Time
 
@@ -26,7 +29,19 @@ var ErrNoAnswer = errors.New("chat: no DELIVERED")
 
 // Deliver sends one envelope and waits for DELIVERED for DeliverTimeout.
 func (l *StreamLink) Deliver(ctx context.Context, device [32]byte, envelope []byte) (uint32, error) {
-	st, err := l.Open(ctx, device)
+	return l.deliver(ctx, l.Open, device, envelope)
+}
+
+// DeliverOpen is Deliver over a session there already is (OpenLink).
+func (l *StreamLink) DeliverOpen(ctx context.Context, device [32]byte, envelope []byte) (uint32, error) {
+	if l.OpenExisting == nil {
+		return 0, ErrNotConnected
+	}
+	return l.deliver(ctx, l.OpenExisting, device, envelope)
+}
+
+func (l *StreamLink) deliver(ctx context.Context, open func(context.Context, [32]byte) (Stream, error), device [32]byte, envelope []byte) (uint32, error) {
+	st, err := open(ctx, device)
 	if err != nil {
 		return 0, err
 	}

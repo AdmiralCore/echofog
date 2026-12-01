@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -13,10 +14,11 @@ import (
 // them and calls nobody, Deliver calls first.
 type ways struct {
 	linkFake
-	mu   sync.Mutex
-	open map[[32]byte]bool          // devices there is a session with
-	hang map[[32]byte]chan struct{} // what a send over the session waits for
-	gate map[[32]byte]chan struct{} // what a call waits for
+	mu     sync.Mutex
+	open   map[[32]byte]bool          // devices there is a session with
+	hang   map[[32]byte]chan struct{} // what a send over the session waits for
+	broken bool                       // every send over a session ends in an error
+	gate   map[[32]byte]chan struct{} // what a call waits for
 	// opened and calls count the sends over an open session and the calls
 	opened, calls int
 }
@@ -35,13 +37,16 @@ func (l *ways) wait(ctx context.Context, ch chan struct{}) error {
 
 func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
 	l.mu.Lock()
-	open, hang := l.open[device], l.hang[device]
+	open, hang, broken := l.open[device], l.hang[device], l.broken
 	if open {
 		l.opened++
 	}
 	l.mu.Unlock()
 	if !open {
 		return 0, ErrNotConnected
+	}
+	if broken {
+		return 0, errors.New("the session has no path")
 	}
 	if err := l.wait(ctx, hang); err != nil {
 		return 0, err
@@ -271,6 +276,21 @@ func TestAMailboxThatRefusesLeavesTheCall(t *testing.T) {
 	}
 	if _, calls := l.counts(); calls != 1 {
 		t.Fatalf("%d calls, want 1", calls)
+	}
+}
+
+// A session that fails and a mailbox that refuses: the call that makes a new way is still made.
+func TestABrokenSessionAndNoMailboxLeaveTheCall(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	l.mu.Lock()
+	l.broken = true
+	l.mu.Unlock()
+	w.mailDown = true
+	id := w.send(a, b, "neither")
+	w.pass(a, 5*time.Second)
+	if st := status(a, id); st != StateDelivered {
+		t.Fatalf("status %v", st)
 	}
 }
 
