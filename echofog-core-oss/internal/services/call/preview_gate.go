@@ -60,14 +60,11 @@ func (g *previewGate) decide(plain []byte, now time.Time) bool {
 	if g.seen && key == g.frame {
 		return g.allowed
 	}
-	// FREEZE-1c item 3: the base layer goes whole; the frame-rate limit is for the upper layers only
-	ok := true
-	upper := m.Class() != 0
-	if upper && !g.last.IsZero() && now.Sub(g.last) < previewMinGap {
-		ok = false
-	}
+	// FREEZE-1d item 2: only the base temporal layer (T0) goes to the preview, whole and unlimited; an upper
+	// frame's reference frames are not in the preview, so it is never taken
+	ok := m.Class() == 0
 	g.frame, g.seen, g.allowed = key, true, ok
-	if ok && upper {
+	if ok {
 		g.last = now
 	}
 	return ok

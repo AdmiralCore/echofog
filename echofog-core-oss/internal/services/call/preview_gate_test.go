@@ -50,8 +50,8 @@ func TestPreviewLimitsOnlyTheUpperLayers(t *testing.T) {
 	if base != 60 { // half of the frames are base (layer index 0 for i%4 in {0,3})
 		t.Fatalf("base frames kept: %d of 60, want all", base)
 	}
-	if upper == 0 || upper > 30 {
-		t.Fatalf("upper frames kept: %d, want 1..30 a second", upper)
+	if upper != 0 { // FREEZE-1d item 2: no upper layer reaches the preview
+		t.Fatalf("upper frames kept: %d, want none", upper)
 	}
 }
 
@@ -72,8 +72,8 @@ func TestPreviewKeepsWholeFrames(t *testing.T) {
 		t.Fatalf("base frame: %d of 3 packets went", got)
 	}
 	// the first upper frame goes whole; the next one at the same moment is held by the upper limit, whole
-	if got := frame(3, 1, 3); got != 3 {
-		t.Fatalf("first layer-1 frame: %d of 3 packets went", got)
+	if got := frame(3, 1, 3); got != 0 {
+		t.Fatalf("layer-1 frame: %d of 3 packets went, want none", got)
 	}
 	if got := frame(6, 1, 3); got != 0 {
 		t.Fatalf("layer-1 frame inside the limit: %d packets went, want none", got)
