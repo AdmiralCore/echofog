@@ -1,6 +1,7 @@
 package call
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,4 +89,63 @@ func TestBurst_RecoverStartsAtTheFirstCleanTick(t *testing.T) {
 	require.Less(t, cut, float64(rigPreset))
 	after := rg.clean(cut)
 	assert.Greater(t, after, cut, "the first clean tick climbs")
+}
+
+// REG-BURST-1b. A viewer on a narrow line (the bottleneck is theirs, the sender's own queue is
+// clean): five ticks of Hold at the preset put seconds of queue on it. A viewer whose queue grows
+// ends the Hold early, and the usual cuts follow.
+
+// narrowViewer is a viewer's line of capKbps with a buffer of bufMs; what it reports is a tick old.
+type narrowViewer struct {
+	capKbps, bufMs float64
+	backlog        float64 // kbit
+	lastQ          int
+	previous       media.Feedback
+	maxQ           float64 // ms
+}
+
+func (v *narrowViewer) step(rg *rateRig, rate float64) media.Feedback {
+	const tick = 0.5
+	in := rate * tick
+	v.backlog += in
+	delivered := min(v.backlog, v.capKbps*tick)
+	v.backlog -= delivered
+	dropped := max(0, v.backlog-v.capKbps*v.bufMs/1000)
+	v.backlog -= dropped
+	q := v.backlog / v.capKbps * 1000
+	v.maxQ = max(v.maxQ, q)
+	loss := dropped / max(in, 1)
+	units := rate * 125 * tick / 1100
+	fb := media.Feedback{Kbps: rg.arrives(delivered / tick), DelayMs: int(q), Loss: loss}
+	fb.Level = media.CongestionOf(loss, loss, units, units >= 30, fb.DelayMs, v.lastQ)
+	v.lastQ = fb.DelayMs
+	out := v.previous
+	if out.Kbps == 0 {
+		out = media.Feedback{Kbps: fb.Kbps}
+	}
+	v.previous = fb
+	return out
+}
+
+func narrowRun(t *testing.T, capKbps float64, base bool) (maxQ float64) {
+	rg := newRateRig(t)
+	rg.room.sendRate.noBurst = base
+	stillThenBurst(rg)
+	v := &narrowViewer{capKbps: capKbps, bufMs: 20000}
+	rate := rigPreset + 0.0
+	for range 40 {
+		rate = rg.tick(rate, v.step(rg, rate))
+	}
+	return v.maxQ
+}
+
+func TestBurst_ANarrowViewerLineIsNotHeldAtThePreset(t *testing.T) {
+	for _, capKbps := range []float64{3000, 5000} {
+		t.Run(fmt.Sprint(capKbps), func(t *testing.T) {
+			base := narrowRun(t, capKbps, true)
+			got := narrowRun(t, capKbps, false)
+			t.Logf("queue at most %.0f ms (the rate control without the burst rule: %.0f ms)", got, base)
+			assert.LessOrEqual(t, got, base+500, "queue of the burst rule against the base, ms")
+		})
+	}
 }

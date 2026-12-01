@@ -90,6 +90,7 @@ type sendRateState struct {
 	outputs      int
 	limited      bool
 	burst        int       // ticks left in which a jump of the encoder's output hides the path
+	noBurst      bool      // a test's seam: the rate control as it was before the burst rule
 	output       float64   // what the encoder produced in the last tick, kbit/s
 	settleUntil  time.Time // until then a changed path's reports cut nothing
 	fast         bool      // the last step climbed fast
@@ -114,7 +115,7 @@ func (r *sendRateState) noteOffered(bytes uint64, since time.Duration) (float64,
 	jump := r.limited && r.outputs >= 1 && r.output >= rateBurstMin && r.output >= rateBurstTimes*minOf(r.offered[:min(r.outputs, len(r.offered))])
 	r.offered[r.outputs%len(r.offered)] = r.output
 	r.outputs++
-	if jump {
+	if jump && !r.noBurst {
 		r.burst = rateCarriedOf + 1
 	}
 	most := 0.0
