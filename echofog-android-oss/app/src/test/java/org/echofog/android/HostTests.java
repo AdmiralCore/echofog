@@ -212,6 +212,107 @@ public final class HostTests {
         });
     }
 
+    // a host that records what it is asked to confirm and answers when the test says so
+    private static final class AskingHost implements Bridge.Host {
+        final List<String> asked = new ArrayList<>();
+        Bridge.Confirmation last;
+
+        @Override
+        public void request(String name, Bridge.Reply reply) {}
+
+        @Override
+        public void confirm(String method, String args, Bridge.Confirmation answer) {
+            asked.add(method + " " + args);
+            last = answer;
+        }
+    }
+
+    // A script in the page could point the app at another entry node, or tell it another country:
+    // what changes how the app reaches the network is confirmed in the host's own dialog.
+    private static void confirmTests() {
+        test("a call that changes the way into the network waits for the host's yes", () -> {
+            for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode"}) {
+                FakeCore core = new FakeCore();
+                Out out = new Out();
+                AskingHost host = new AskingHost();
+                new Bridge(core, NOW, url -> {}, host).onMessage("8\n" + method + "\n[\"x\"]", out);
+                same(host.asked, Arrays.asList(method + " [\"x\"]"), "asked");
+                same(core.calls, new ArrayList<String>(), "calls before the answer");
+                same(out.sent, new ArrayList<String>(), "answers before the answer");
+                host.last.yes();
+                same(core.calls, Arrays.asList(method + " [\"x\"]"), "calls after yes");
+                same(out.sent, Arrays.asList("ok\n8\n\"done\""), "answer");
+            }
+        });
+
+        test("a refusal reaches the page and never the core", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            AskingHost host = new AskingHost();
+            new Bridge(core, NOW, url -> {}, host).onMessage("9\nAddBootstrapNode\n[\"x\"]", out);
+            host.last.no("Cancelled");
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent, Arrays.asList("err\n9\nCancelled"), "answer");
+        });
+
+        test("an answer counts once", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            AskingHost host = new AskingHost();
+            new Bridge(core, NOW, url -> {}, host).onMessage("10\nSetCountry\n[\"de\"]", out);
+            host.last.yes();
+            host.last.yes();
+            host.last.no("Cancelled");
+            same(core.calls.size(), 1, "calls");
+            same(out.sent.size(), 1, "answers");
+        });
+
+        test("a host with no dialog refuses", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("11\nAddBootstrapNode\n[\"x\"]", out);
+            same(core.calls, new ArrayList<String>(), "calls");
+            check(out.sent.size() == 1 && out.sent.get(0).startsWith("err\n11\n"), "answered " + out.sent);
+        });
+
+        test("every other call goes straight to the core", () -> {
+            FakeCore core = new FakeCore();
+            AskingHost host = new AskingHost();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            for (String method : new String[] {"GetCountry", "GetBootstrapNodes", "CheckBootstrapNode", "PhoneSend"}) {
+                bridge.onMessage("12\n" + method + "\n[]", new Out());
+            }
+            same(host.asked, new ArrayList<String>(), "asked");
+            same(core.calls.size(), 4, "calls");
+        });
+
+        test("the address shown is the one the app would dial", () -> {
+            same(EntryAddress.of("reality2-quic://203.0.113.5:443?mask=ab&sni=a.example&device=cd"), "203.0.113.5:443", "quic");
+            same(EntryAddress.of("  noise3://node.example:8443?mask=ab  "), "node.example:8443", "a name");
+            same(EntryAddress.of("reality2-tcp://[2001:db8::1]:443?mask=ab"), "[2001:db8::1]:443", "ipv6");
+            same(EntryAddress.of("reality2-quic://trusted.example@203.0.113.9:443?mask=ab"), null, "a name before an @");
+            for (String other : new String[] {null, "", "echofog://join?v=2&card=abc", "https://example.org", "nonsense",
+                    "reality2-quic://:443", "reality2-quic://host", "reality2-quic://a.example:443\nreality2-quic://b.example:443"}) {
+                same(EntryAddress.of(other), null, String.valueOf(other));
+            }
+        });
+    }
+
+    private static void phraseTests() {
+        test("the codes of the phrase check become what is wrong and where", () -> {
+            same(PhraseProblem.of("").kind, PhraseProblem.Kind.NONE, "fine");
+            same(PhraseProblem.of("count:7").kind, PhraseProblem.Kind.COUNT, "count");
+            same(PhraseProblem.of("count:7").number, 7, "how many");
+            same(PhraseProblem.of("word:12").kind, PhraseProblem.Kind.WORD, "word");
+            same(PhraseProblem.of("word:12").number, 12, "which");
+            same(PhraseProblem.of("checksum").kind, PhraseProblem.Kind.CHECKSUM, "checksum");
+            // anything the host does not know is a problem, never "fine"
+            for (String odd : new String[] {null, "word:", "count:x", "word:-1", "boom", "checksum:1"}) {
+                same(PhraseProblem.of(odd).kind, PhraseProblem.Kind.OTHER, String.valueOf(odd));
+            }
+        });
+    }
+
     private static void assetTests() {
         test("the app's own origin maps to its assets", () -> {
             same(Assets.pathFor("https", "app.echofog.invalid", "/"), "www/index.html", "root");
@@ -544,8 +645,14 @@ public final class HostTests {
     private static final class JobSteps implements FetchRun.Steps {
         final List<String> done = new ArrayList<>();
         boolean window;
+        boolean noAccount;
         Exception notStarted;
         RuntimeException fetchCrash;
+
+        @Override
+        public boolean accountExists() {
+            return !noAccount;
+        }
 
         @Override
         public boolean windowVisible() {
@@ -595,6 +702,14 @@ public final class HostTests {
             same(steps.done, new ArrayList<String>(), "steps");
         });
 
+        // the account is made on the app's own screens: a job must not make one, or start the core
+        test("before there is an account a run does nothing", () -> {
+            JobSteps steps = new JobSteps();
+            steps.noAccount = true;
+            same(FetchRun.run(steps), "no account", "outcome");
+            same(steps.done, new ArrayList<String>(), "steps");
+        });
+
         test("a core that does not start, or a crash of the fetch, ends the run and not the app", () -> {
             JobSteps steps = new JobSteps();
             steps.notStarted = new Exception("the core did not start in time");
@@ -617,6 +732,8 @@ public final class HostTests {
         hostRequestTests();
         jobTests();
         bridgeTests();
+        confirmTests();
+        phraseTests();
         assetTests();
         blobTests();
         System.out.println(failures == 0 ? "OK" : failures + " failure(s)");

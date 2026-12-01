@@ -12,6 +12,9 @@ final class FetchRun {
     static final int FETCH_SECONDS = 25;
 
     interface Steps {
+        /** Whether the account was made: without one there is nothing to start. */
+        boolean accountExists();
+
         boolean windowVisible();
 
         /** Tells the core to look at the network again: without the service nobody watched it. */

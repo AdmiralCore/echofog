@@ -38,9 +38,20 @@ final class Bridge {
         void ok(String json);
     }
 
-    /** What the page may ask of the host itself. */
+    /** The user's answer to a question of the host; it counts once. */
+    interface Confirmation {
+        void yes();
+
+        /** Refuses the call with a text for the page. */
+        void no(String text);
+    }
+
+    /** What the page may ask of the host itself, and what the host confirms for it. */
     interface Host {
         void request(String name, Reply reply);
+
+        /** Asks the user about a call before it reaches the core. */
+        default void confirm(String method, String args, Confirmation answer) {}
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
