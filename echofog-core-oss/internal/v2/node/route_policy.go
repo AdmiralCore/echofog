@@ -166,7 +166,7 @@ func (r *Runtime) applyRoutePolicy(card *objects.Card, attempts []carrier.Attemp
 // foreign one (the strictest reading). Hole punching is the one UDP use that begins in a relayed
 // session, so it asks here.
 func (r *Runtime) udpAllowedTo(ip netip.Addr) bool {
-	own := r.ownCountry()
+	own := r.directCountry()
 	dest := routepolicy.DestForeign
 	if ip.IsValid() {
 		if c, ok := r.Country(ip.Unmap()); ok {

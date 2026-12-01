@@ -88,8 +88,9 @@ type Profile struct {
 	LocalAddrs func() []netip.Addr
 	// PortMapping enables UPnP, NAT-PMP and PCP.
 	PortMapping bool
-	// Birthday enables birthday punching through symmetric NATs (flag birthday, platforms.md §2). It
-	// is off by default on mobile and always off under LowPower.
+	// Birthday is the flag birthday of platforms.md §2: birthday punching through symmetric NATs. It
+	// is off by default on every platform and always off under LowPower, and without
+	// Config.AllowBirthday it changes nothing.
 	Birthday bool
 	// Guard is set by the application in guard mode: no birthday punching (services.md §6.4.1).
 	Guard bool
@@ -134,11 +135,9 @@ func DefaultProfile(p Platform) Profile {
 	case PlatformServer:
 		prof.Roles = []Role{RoleDHTServer, RoleMailbox, RoleRelay}
 		prof.UDP = UDPFull
-		prof.Birthday = true
 	default:
 		prof.Platform = PlatformDesktop
 		prof.UDP = UDPFull
-		prof.Birthday = true
 	}
 	return prof
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"time"
@@ -279,5 +280,44 @@ func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 // AcceptPathForTest takes a carrier as the accepting side of a PATH_BIND would.
 func AcceptPathForTest(ctx context.Context, r *Runtime, g *mux.Guard) error {
 	_, _, err := r.binder.Accept(ctx, g, mux.PathDirect)
+	return err
+}
+
+// SessionHasFeature says whether the live session with a device negotiated a feature.
+func (r *Runtime) SessionHasFeature(peer DeviceID, id uint16) bool {
+	est := r.liveMainSession(peer)
+	return est != nil && est.HasFeature(id)
+}
+
+// PeerAddrOf is the PEER_ADDR this node holds for its session with a device.
+func (r *Runtime) PeerAddrOf(peer DeviceID) (netip.AddrPort, bool) {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return netip.AddrPort{}, false
+	}
+	pa := r.relayc.peerAddrFor(est.Session)
+	return pa, pa.IsValid()
+}
+
+// TakePunchAttempt counts an attempt against the node's budget of a target IP.
+func (r *Runtime) TakePunchAttempt(ip netip.Addr) bool { return r.punchBudget.Take(ip) }
+
+// AddRelayPathAsking opens one more circuit to the peer of a live session through a relay, asking
+// for addresses, and binds it to the session as a relay path.
+func (r *Runtime) AddRelayPathAsking(ctx context.Context, peer DeviceID) error {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return ErrNoSession
+	}
+	card := r.peerCard(peer)
+	if card == nil {
+		return ErrNoPeerCard
+	}
+	own, _, dec := r.cardRoute(card)
+	hops := r.relayc.hops(card.NodeID, card.DeviceID, r.entryFilter(dec, own), false)
+	_, _, err := relay.Establish(ctx, hops, card.NodeID, func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
+		_, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, PathKind: mux.PathRelay}, false)
+		return est, err
+	}, relay.ConnectOptions{WantAddr: true})
 	return err
 }
