@@ -562,7 +562,7 @@ func (r *Runtime) RevokeReachLink(ctx context.Context) error {
 func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte) bool {
 	// Asking gives ours too: a node without a listener asks accepted contacts only, not a redeemer
 	// it answers.
-	if r.ReachOnly() && !r.contactAccepted(card.NodeID) {
+	if r.ReachOnly() && !r.directContact(card.NodeID) {
 		return false
 	}
 	// A link names an invitation card: whoever posted it must not learn this node's address, nor

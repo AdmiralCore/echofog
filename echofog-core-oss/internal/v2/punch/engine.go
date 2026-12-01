@@ -72,6 +72,8 @@ type Config struct {
 	Rand func(n int64) int64
 	// Rules yields the target rules (PEER_ADDR IPs and the peer card's IPs) at the time of use.
 	Rules func() Rules
+	// Budget limits the attempts per target IP; the engines of a node share one. Nil: one of its own.
+	Budget *TargetBudget
 	// Allowed reports whether punching is allowed now: same country (D21), feature path-migration
 	// negotiated, profile and policy. A false answer makes the engine silent.
 	Allowed func() bool
@@ -131,6 +133,9 @@ func New(cfg Config) *Engine {
 	}
 	if cfg.HasDirect == nil {
 		cfg.HasDirect = func() bool { return false }
+	}
+	if cfg.Budget == nil {
+		cfg.Budget = NewTargetBudget(cfg.Clock)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{cfg: cfg, ctx: ctx, cancel: cancel}
@@ -252,6 +257,10 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 		}
 	}
 	for attempt := 0; attempt < MaxAttempts; attempt++ {
+		aim := e.cfg.Budget.affordable(targets)
+		if len(aim) == 0 {
+			return false, nil // every address has had its attempts of this hour
+		}
 		pctx, cancelPing := context.WithTimeout(ctx, AttemptTime)
 		rtt, err := e.cfg.Link.Ping(pctx)
 		cancelPing()
@@ -271,7 +280,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 			limit += PunchWindow
 		}
 		stop := e.cfg.Clock.AfterFunc(limit, cancel)
-		c, accepted, err := e.punchAttempt(actx, mode, targets, peer)
+		c, accepted, err := e.punchAttempt(actx, mode, aim, peer)
 		stop.Stop()
 		cancel()
 		if accepted {
@@ -343,7 +352,11 @@ func (e *Engine) onOffer(o frame.PunchOffer) {
 	e.mu.Lock()
 	limited := e.answered && now.Sub(e.lastPeer) < OfferInterval
 	e.mu.Unlock()
-	if limited || !e.cfg.Allowed() {
+	if limited {
+		return
+	}
+	if !e.cfg.Allowed() {
+		e.refuse(o.Nonce, now)
 		return
 	}
 	e.mu.Lock()
@@ -363,6 +376,20 @@ func (e *Engine) onOffer(o frame.PunchOffer) {
 		own = own[:frame.MaxPunchAddrs]
 	}
 	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(frame.PunchOffer{Addrs: own, Nonce: o.Nonce}, true, mode).Append(nil))
+}
+
+// refuse answers an offer with an empty one: no address, nothing about this node's NAT. The peer
+// does not wait for it, and does not learn which condition failed (services.md §6.4).
+func (e *Engine) refuse(nonce uint64, now time.Time) {
+	e.mu.Lock()
+	if e.answered && now.Sub(e.lastPeer) < OfferInterval {
+		e.mu.Unlock()
+		return
+	}
+	e.answered, e.lastPeer = true, now
+	e.pend = pending{}
+	e.mu.Unlock()
+	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, frame.PunchOffer{Nonce: nonce}.Append(nil))
 }
 
 func (e *Engine) onSync(nonce uint64) {
@@ -394,6 +421,12 @@ func (e *Engine) onSync(nonce uint64) {
 	e.junking = true
 	targets := append([]netip.AddrPort(nil), p.targets...)
 	e.mu.Unlock()
+	if targets = e.cfg.Budget.affordable(targets); len(targets) == 0 {
+		e.mu.Lock()
+		e.junking = false
+		e.mu.Unlock()
+		return
+	}
 	if mode == ModeOrdinary {
 		go e.junk(targets)
 		return

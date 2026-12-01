@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -75,6 +76,14 @@ func (n natNet) Dial(ctx context.Context, targets []netip.AddrPort, _ int) (mux.
 	return nil, ctx.Err()
 }
 
+// carrierFrom is an in-memory carrier that has a remote address, as one from the network does.
+type carrierFrom struct {
+	mux.Carrier
+	from netip.AddrPort
+}
+
+func (c carrierFrom) RemoteAddr() net.Addr { return net.UDPAddrFromAddrPort(c.from) }
+
 type natNetwork struct{ w *natWorld }
 
 func (n natNetwork) Net(_ node.DeviceID, role punch.Role) punch.Net { return natNet{n.w, role} }
@@ -105,12 +114,26 @@ type relayWorld struct {
 // bq for a punched carrier.
 func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	t.Helper()
+	return buildRelayWorld(t, punchNet, nil, nil)
+}
+
+// newRelayWorldWith is the punching stand with changes to A's and B's configuration.
+func newRelayWorldWith(t *testing.T, mutA, mutB func(*node.Config)) *relayWorld {
+	t.Helper()
+	return buildRelayWorld(t, true, mutA, mutB)
+}
+
+func buildRelayWorld(t *testing.T, punchNet bool, mutA, mutB func(*node.Config)) *relayWorld {
+	t.Helper()
 	nat := &natWorld{opened: map[[2]netip.AddrPort]bool{},
 		bAddr: netip.MustParseAddrPort("203.0.113.5:61000"), aAddr: netip.MustParseAddrPort("198.51.100.9:50000"),
 		bq: newCarrierQueue()}
 	rq := newCarrierQueue()
-	setNet := func(own string) func(c *node.Config) {
+	setNet := func(own string, mut func(*node.Config)) func(c *node.Config) {
 		return func(c *node.Config) {
+			if mut != nil {
+				defer mut(c)
+			}
 			if punchNet {
 				c.PunchNet = natNetwork{nat}
 				pathFeatures(c)
@@ -123,8 +146,8 @@ func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	r := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{rq}, nil, relayRoleCards, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 	})
-	a := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener("198.51.100.9", 50000), setNet("198.51.100.9"))
-	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{nat.bq}, nil, publicListener("203.0.113.5", 61000), setNet("203.0.113.5"))
+	a := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener("198.51.100.9", 50000), setNet("198.51.100.9", mutA))
+	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{nat.bq}, nil, publicListener("203.0.113.5", 61000), setNet("203.0.113.5", mutB))
 	mod := &fakeModule{got: make(chan node.Peer, 4), errs: make(chan error, 4)}
 	registerFakeModule(t, a.rt, mod)
 	registerFakeModule(t, b.rt, mod)
@@ -134,9 +157,10 @@ func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 
-	for _, n := range []*testNode{a, b} {
+	for i, n := range []*testNode{a, b} {
 		pair := memcarrier.NewQUIC()
-		rq.push(pair.Server)
+		// R sees each of them at its public address: without one it has no PEER_ADDR to send
+		rq.push(carrierFrom{Carrier: pair.Server, from: []netip.AddrPort{nat.aAddr, nat.bAddr}[i]})
 		if _, _, err := n.rt.Session(ctx, r.id.DeviceID, node.DialOpt{Card: r.peerCard(t), Carrier: pair.Client}); err != nil {
 			t.Fatalf("dial R: %v", err)
 		}

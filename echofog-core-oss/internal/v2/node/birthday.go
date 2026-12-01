@@ -2,6 +2,7 @@ package node
 
 import (
 	"net/netip"
+	"slices"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -49,12 +50,21 @@ func (r *Runtime) natInfo() punch.NATInfo {
 	return n
 }
 
-// birthdayFor returns the Birthday of one relayed session, or nil when the network supplies no
-// birthday sockets.
+// withoutBirthday takes birthday-punch out of an offer of features unless the owner's switch allows
+// it, wherever the feature came from. It leaves features itself alone.
+func (r *Runtime) withoutBirthday(features []uint32) []uint32 {
+	if r.cfg.AllowBirthday {
+		return features
+	}
+	return withoutFeature(slices.Clone(features), uint32(frame.FeatureBirthdayPunch))
+}
+
+// birthdayFor returns the Birthday of one relayed session, or nil when the owner's switch is off or
+// the network supplies no birthday sockets.
 func (c *relayClient) birthdayFor(ps *punchState) *punch.Birthday {
 	r := c.r
 	bn, ok := r.cfg.PunchNet.(BirthdayNetwork)
-	if !ok || ps.est == nil || ps.est.Peer == nil {
+	if !r.cfg.AllowBirthday || !ok || ps.est == nil || ps.est.Peer == nil {
 		return nil
 	}
 	socks := bn.Socks(DeviceID(ps.est.Peer.DeviceID), r.serveBirthdayCarrier)

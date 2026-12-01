@@ -199,20 +199,24 @@ type rig struct {
 	mu     sync.Mutex
 }
 
-func newRig(t *testing.T, role Role) *rig {
+func newRig(t *testing.T, role Role, mods ...func(*Config)) *rig {
 	t.Helper()
 	clk := newFakeClock()
 	r := &rig{clk: clk, link: &fakeLink{rtt: 200 * time.Millisecond, clk: clk},
 		net: &fakeNet{clk: clk, own: []netip.AddrPort{netip.MustParseAddrPort("198.51.100.9:50000")}}, bound: make(chan mux.Carrier, 4),
 		rules: Rules{PeerIP: netip.MustParseAddr("203.0.113.5"), OwnIP: netip.MustParseAddr("198.51.100.9")}, allow: true}
-	r.eng = New(Config{
+	cfg := Config{
 		Role: role, Link: r.link, Net: r.net, Clock: clk,
 		Rand:      func(n int64) int64 { return n / 2 },
 		Rules:     func() Rules { r.mu.Lock(); defer r.mu.Unlock(); return r.rules },
 		Allowed:   func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.allow },
 		HasDirect: func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.direct },
 		Bind:      func(_ context.Context, c mux.Carrier) error { r.bound <- c; return nil },
-	})
+	}
+	for _, mod := range mods {
+		mod(&cfg)
+	}
+	r.eng = New(cfg)
 	return r
 }
 
@@ -521,15 +525,21 @@ func TestResponderOfferAtMostOncePer30s(t *testing.T) {
 	}
 }
 
-func TestResponderNotAllowedIsSilent(t *testing.T) {
+// It sends no datagram and names no address; the empty answer is checked in limit_test.go.
+func TestResponderNotAllowedSendsNoDatagram(t *testing.T) {
 	r := newRig(t, Responder)
 	r.mu.Lock()
 	r.allow = false
 	r.mu.Unlock()
 	r.eng.HandleControl(offerFrame(1, "203.0.113.5:61000"))
 	r.eng.HandleControl(syncFrame(1))
-	if len(r.link.frames(frame.TypePunchOffer)) != 0 || len(r.net.junkSnapshot()) != 0 {
-		t.Fatal("responder acted while punching is not allowed")
+	if len(r.net.junkSnapshot()) != 0 {
+		t.Fatal("responder sent datagrams while punching is not allowed")
+	}
+	for _, f := range r.link.frames(frame.TypePunchOffer) {
+		if o, err := frame.ParsePunchOffer(f.payload); err != nil || len(o.Addrs) != 0 {
+			t.Fatalf("responder named addresses while punching is not allowed: %+v, %v", o, err)
+		}
 	}
 }
 

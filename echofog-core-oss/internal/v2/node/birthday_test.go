@@ -32,7 +32,7 @@ func TestBirthdayGatesEachCondition(t *testing.T) {
 }
 
 func TestDefaultProfileBirthday(t *testing.T) {
-	for p, want := range map[node.Platform]bool{node.PlatformDesktop: true, node.PlatformServer: true, node.PlatformAndroid: false, node.PlatformIOS: false} {
+	for p, want := range map[node.Platform]bool{node.PlatformDesktop: false, node.PlatformServer: false, node.PlatformAndroid: false, node.PlatformIOS: false} {
 		if got := node.DefaultProfile(p).Birthday; got != want {
 			t.Errorf("platform %v: Birthday = %v, want %v", p, got, want)
 		}
