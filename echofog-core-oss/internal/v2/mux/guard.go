@@ -299,7 +299,8 @@ func (b *Binder) accept(ctx context.Context, g *Guard, kind PathKind, only *Bind
 	// PATH_BIND_OK is the last plaintext frame of the new stream 0; in sealed mode the control
 	// stream continues as records.
 	ok := frame.AppendFrame(nil, frame.Frame{Type: frame.TypePathBindOK, Payload: frame.AppendVarint(nil, pb.PathID)})
-	if _, err := s.attachPath(pb.PathID, kind, g, raw, ok, false, only != nil && only.Unproven); err != nil {
+	unproven := only != nil && only.Unproven || s.proveAccepted(kind)
+	if _, err := s.attachPath(pb.PathID, kind, g, raw, ok, false, unproven); err != nil {
 		return nil, nil, err
 	}
 	if only != nil && only.Bound != nil {

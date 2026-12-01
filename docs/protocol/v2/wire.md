@@ -821,6 +821,27 @@ Both sides know the point because both know when the last handshake frame was se
 Both sides know the
 negotiated group, so no signalling is needed. Paths with `X25519MLKEM768` are never in sealed mode.
 
+### 8.6 A path that is proven before it is used
+
+A bound path says only that one frame went each way, or, for the end that accepted it, that one frame
+came in. A direct path that replaces nothing (the relay path still carries) is therefore taken as
+**unproven**: it carries PING and PONG only, it is never the active path and no datagram goes on it,
+not even when every other path is gone.
+
+- **Who.** Each end decides for itself; nothing is negotiated. The end that binds a punched path
+  ([services.md](services.md) §6.4) takes it as unproven. The end that **accepts** a direct path
+  takes it as unproven while the session has a live relay path, however the other end bound it. A
+  node that keeps no standby path (§8.3, `low_power`) cannot keep both and uses the new path at once.
+  With no relay path, an accepted path is used at once: a change of network needs it.
+- **Proof.** The end sends PING on the path, one at a time. A PONG is due within the larger of the
+  PONG deadline of §8.3 and 3 × RTT; a PONG that does not come starts the count again. The path is
+  proven after 3 PONGs spread over at least 1 s. A path not proven within 10 s is abandoned.
+- Frames and datagrams that **arrive** on an unproven path are handled as on any path: the two ends
+  finish their proofs at different times.
+- **Afterwards.** While a relay path stands beside it, such a path is asked after 1.5 s of silence
+  with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
+  path takes over, it has to be proven again.
+
 ## 9. Padding and shape profiles
 
 A **shape profile** is data, not code: it tells a sender how to size and time what it sends, and

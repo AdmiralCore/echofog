@@ -108,6 +108,24 @@ func (s *Session) healthyRelayLocked() bool {
 	return false
 }
 
+// proveAccepted says whether a path the peer bound has to be proven before this side uses it: a
+// direct path beside a live relay path. Nothing has come back on it yet as far as this side knows,
+// and the relay path carries meanwhile. A node with no standby paths cannot keep both, and uses the
+// new one at once (wire.md §8.6).
+func (s *Session) proveAccepted(kind PathKind) bool {
+	if kind != PathDirect || s.cfg.MaxStandby == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.paths {
+		if p.kind == PathRelay && !p.isDead() {
+			return true
+		}
+	}
+	return false
+}
+
 // proofStep is the tick of an unproven path: it PINGs, and gives the path up when the proof did not
 // come in time. It reports false for every other path.
 func (s *Session) proofStep(p *path, now time.Time) bool {
