@@ -1,11 +1,15 @@
 package node
 
-// When this node may try a direct path with a peer (services.md §6.4).
+// When this node may try a direct path with a peer (services.md §6.4). Each side decides for itself,
+// at the time of use; a side for which a condition fails asks for no address, gives none and sends
+// no datagram.
 
 import (
 	"net/netip"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
 )
 
 // DirectPolicy is what the application says about direct paths.
@@ -18,8 +22,58 @@ type DirectPolicy struct {
 	Peer func(node [32]byte) bool
 }
 
+// directOwn is every condition that does not depend on the peer. It also decides whether addresses
+// are asked for and given: whatever fails here fails closed.
+func (r *Runtime) directOwn() bool {
+	switch {
+	case !r.punchEnabled():
+		return false
+	case r.egress != nil, r.cfg.DialContext != nil:
+		// behind a proxy, or with sockets opened by somebody else: a datagram beside them would
+		// show the address
+		return false
+	case r.cfg.Cards.Visibility() == cards.Anonymous, r.cfg.Profile.Guard:
+		return false
+	case r.cfg.Profile.LowPower, r.Background() == BackgroundSuspended:
+		return false
+	case r.CallRoute() == route.Relay:
+		return false
+	case r.cfg.Direct.Enabled != nil && !r.cfg.Direct.Enabled():
+		return false
+	}
+	return r.directCountry() != ""
+}
+
+// directCountry is the own country by which a direct path is decided (wire.md §1, D21 rule 3): the
+// user's setting, else the platform's hint, else GeoIP of a public address of this node. An address
+// seen by others counts only when two networks agree on it (§7.2): one report never decides it.
+func (r *Runtime) directCountry() string {
+	r.countryMu.Lock()
+	user, hint, off := r.countryUser, r.countryHint, r.countryOff
+	r.countryMu.Unlock()
+	switch {
+	case off:
+		return ""
+	case user != "":
+		return user
+	case hint != "":
+		return hint
+	}
+	return r.ownCountry()
+}
+
 // directContact says whether a node without a listener may give its address to node.
-func (r *Runtime) directContact(node [32]byte) bool { return false }
+func (r *Runtime) directContact(node [32]byte) bool {
+	if f := r.cfg.Direct.Peer; f != nil {
+		return f(node)
+	}
+	return r.contactAccepted(node)
+}
 
 // peerAddrOf is the PEER_ADDR that came with a carrier: that of a relay circuit.
-func peerAddrOf(c mux.Carrier) netip.AddrPort { return netip.AddrPort{} }
+func peerAddrOf(c mux.Carrier) netip.AddrPort {
+	if p, ok := c.(interface{ PeerAddr() netip.AddrPort }); ok {
+		return p.PeerAddr()
+	}
+	return netip.AddrPort{}
+}

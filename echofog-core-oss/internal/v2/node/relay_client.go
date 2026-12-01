@@ -320,8 +320,11 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		}
 		return nil, relay.ErrNoRelay
 	}
-	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	co := relay.ConnectOptions{WantAddr: punching && !opt.space && !opt.sharedSecret && r.mayAskAddress(card, local.AccessSecret)}
+	// Whether UDP may go to this peer is decided when PEER_ADDR is known (allowed): before that
+	// there is no destination to ask the country policy about. Asking for addresses depends on the
+	// conditions that are this node's own (services.md §6.4).
+	punching := r.punchEnabled()
+	co := relay.ConnectOptions{WantAddr: !opt.space && !opt.sharedSecret && r.directOwn() && r.mayAskAddress(card, local.AccessSecret)}
 	target := card.NodeID
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).
@@ -414,10 +417,10 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		},
 		func(relay.Incoming) bool {
 			// No address exchange on an invitation ID, nor with a redeemer the user has not accepted.
-			if byPass && r.ReachOnly() && (pass.Kind != access.Personal || pass.Pending || !r.contactAccepted(pass.Contact)) {
+			if byPass && r.ReachOnly() && (pass.Kind != access.Personal || pass.Pending || !r.directContact(pass.Contact)) {
 				return false
 			}
-			return r.punchEnabled() && r.udpAllowedTo(netip.Addr{})
+			return r.directOwn()
 		})
 	if shaken != nil {
 		defer shaken()
@@ -438,14 +441,22 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 	r.serveCarrierAs(ctx, in.Stream, mux.PathRelay, in.PeerAddr)
 }
 
-// notePeerAddr remembers the PEER_ADDR of an answered circuit for the engine of its session.
+// notePeerAddr remembers the PEER_ADDR of the newest circuit of a session, also of one that only
+// added a path, for the engine of the session (services.md §6.4).
 func (c *relayClient) notePeerAddr(sess *mux.Session, pa netip.AddrPort) {
 	if !pa.IsValid() {
 		return
 	}
 	c.mu.Lock()
+	_, known := c.pendingAddr[sess]
 	c.pendingAddr[sess] = pa
+	if ps := c.engines[sess]; ps != nil {
+		ps.peerAddr = pa
+	}
 	c.mu.Unlock()
+	if known {
+		return
+	}
 	go func() {
 		<-sess.Done()
 		c.mu.Lock()
@@ -479,6 +490,7 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 			ps.direct.Store(true)
 			return nil
 		},
+		Budget:   r.punchBudget,
 		Birthday: c.birthdayFor(ps),
 		OwnNAT:   r.natInfo,
 		OwnID:    [32]byte(r.Self().NodeID),
@@ -512,11 +524,24 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 	return ps
 }
 
+// peerAddrFor is the PEER_ADDR held for a session.
+func (c *relayClient) peerAddrFor(sess *mux.Session) netip.AddrPort {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ps := c.engines[sess]; ps != nil && ps.peerAddr.IsValid() {
+		return ps.peerAddr
+	}
+	return c.pendingAddr[sess]
+}
+
 // rules are the target rules of services.md §6.4 step 2 for this session.
 func (c *relayClient) rules(ps *punchState) punch.Rules {
 	var rl punch.Rules
-	if ps.peerAddr.IsValid() {
-		rl.PeerIP = ps.peerAddr.Addr()
+	c.mu.Lock()
+	pa := ps.peerAddr
+	c.mu.Unlock()
+	if pa.IsValid() {
+		rl.PeerIP = pa.Addr()
 	}
 	if own, ok := c.r.PublicAddr(); ok {
 		rl.OwnIP = own
@@ -538,15 +563,19 @@ func (c *relayClient) rules(ps *punchState) punch.Rules {
 	return rl
 }
 
-// allowed: punching needs the feature, a datagram side, and the peer in the same country (noise3 is
-// confined to one country, D21 rule 2) unless both ends sit behind one NAT.
+// allowed: punching needs this node's own conditions (directOwn), the feature, a peer that may learn
+// the address, and the peer in the same country (noise3 is confined to one country, D21 rule 2)
+// unless both ends sit behind one NAT.
 func (c *relayClient) allowed(ps *punchState) bool {
 	r := c.r
-	if !r.punchEnabled() || ps.est.Session.GoingAway() || !ps.est.HasFeature(frame.FeaturePathMigration) {
+	if !r.directOwn() || ps.est.Session.GoingAway() || !ps.est.HasFeature(frame.FeaturePathMigration) {
 		return false
 	}
-	// A node without a listener offers its addresses to accepted contacts only.
-	if r.ReachOnly() && !r.contactAccepted(ps.est.Peer.NodeID) {
+	if r.accessMgr != nil && r.barred(ps.est.Peer.NodeID) {
+		return false
+	}
+	// A node without a listener offers its addresses to contacts and members of shared spaces only.
+	if r.ReachOnly() && !r.directContact(ps.est.Peer.NodeID) {
 		return false
 	}
 	rl := c.rules(ps)
@@ -564,20 +593,8 @@ func (c *relayClient) allowed(ps *punchState) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	info := r.planInfo()
-	if info.CountryOf == nil {
-		return false
-	}
-	pc, ok := info.CountryOf(ip.Unmap())
-	if !ok {
-		return false
-	}
-	for _, la := range info.Addrs {
-		if lc, ok := info.CountryOf(la.Unmap()); ok && lc == pc {
-			return true
-		}
-	}
-	return false
+	pc, ok := r.Country(ip.Unmap())
+	return ok && pc != "" && pc == r.directCountry()
 }
 
 // onPunch routes PUNCH_OFFER and PUNCH_SYNC to the engine of the session; the answering end creates
@@ -587,7 +604,9 @@ func (c *relayClient) onPunch(sess *mux.Session, f frame.Frame) {
 	ps := c.engines[sess]
 	c.mu.Unlock()
 	if ps == nil {
-		if !c.r.punchEnabled() || !c.r.udpAllowedTo(netip.Addr{}) {
+		// The engine is made whatever the conditions say: a side that may not punch answers the
+		// offer with an empty one.
+		if !c.r.punchEnabled() {
 			return
 		}
 		est := c.r.estOf(sess)

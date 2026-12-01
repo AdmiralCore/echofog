@@ -229,3 +229,29 @@ func TestBirthdayNeedsTheOwnersSwitch(t *testing.T) {
 		})
 	}
 }
+
+// A circuit that only adds a path brings PEER_ADDR too, and both ends keep it: a session whose first
+// circuit asked for no address learns the peer's from a later one.
+func TestPeerAddrOfAnAddedCircuitIsKept(t *testing.T) {
+	w := newRelayWorldWith(t, nil, nil)
+	for _, n := range []*testNode{w.a, w.b} {
+		n.rt.SetCallRoute(route.Relay) // the first circuit: no address asked, none given
+	}
+	w.openChat(t)
+	if a, b := w.addressesSeen(); a || b {
+		t.Fatalf("PEER_ADDR seen on the first circuit: a %v, b %v", a, b)
+	}
+	for _, n := range []*testNode{w.a, w.b} {
+		n.rt.SetCallRoute(route.Auto)
+	}
+	if err := w.a.rt.AddRelayPathAsking(w.ctx, w.b.id.DeviceID); err != nil {
+		t.Fatalf("a second circuit: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "both ends hold the other's PEER_ADDR", func() bool { a, b := w.addressesSeen(); return a && b })
+	if pa, _ := w.a.rt.PeerAddrOf(w.b.id.DeviceID); pa.Addr() != gateBIP {
+		t.Fatalf("a holds %v, want B's address", pa)
+	}
+	if pa, _ := w.b.rt.PeerAddrOf(w.a.id.DeviceID); pa.Addr() != gateAIP {
+		t.Fatalf("b holds %v, want A's address", pa)
+	}
+}

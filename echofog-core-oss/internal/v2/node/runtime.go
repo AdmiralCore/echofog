@@ -301,6 +301,8 @@ type Runtime struct {
 	control  *session.Control
 	observer *session.Observer
 	bd       *punch.BirthdayShared
+	// punchBudget counts the attempts at each target IP, for all sessions (services.md §6.4)
+	punchBudget *punch.TargetBudget
 	// pm forwards the listener ports at the home router (T6.5b); pmApply serializes the cards
 	// following it, pmPorts is what Start asked for.
 	pm      *portmap.Manager
@@ -548,6 +550,7 @@ func New(cfg Config) (*Runtime, error) {
 		OnChange: r.publicAddrChanged,
 	})
 	r.bd = &punch.BirthdayShared{}
+	r.punchBudget = punch.NewTargetBudget(r.carrierClock)
 	pmCfg := cfg.PortMap
 	pmCfg.Enabled = cfg.Profile.PortMapping
 	if pmCfg.Clock == nil {
@@ -1272,7 +1275,7 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 		Card:     peer.Envelope,
 		OwnCards: own,
 		Suites:   suites,
-		Features: features,
+		Features: r.withoutBirthday(features),
 		// The handshake adds its own GREASE service (D18), so the registry offer must not add a
 		// second one: two random GREASE IDs occasionally collide and break "strictly ascending".
 		Services: handshakeServices(r.services.Offer(false)),

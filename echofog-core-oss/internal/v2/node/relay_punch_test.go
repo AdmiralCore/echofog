@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -74,6 +75,14 @@ func (n natNet) Dial(ctx context.Context, targets []netip.AddrPort, _ int) (mux.
 	}
 	return nil, ctx.Err()
 }
+
+// carrierFrom is an in-memory carrier that has a remote address, as one from the network does.
+type carrierFrom struct {
+	mux.Carrier
+	from netip.AddrPort
+}
+
+func (c carrierFrom) RemoteAddr() net.Addr { return net.UDPAddrFromAddrPort(c.from) }
 
 type natNetwork struct{ w *natWorld }
 
@@ -148,9 +157,10 @@ func buildRelayWorld(t *testing.T, punchNet bool, mutA, mutB func(*node.Config))
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 
-	for _, n := range []*testNode{a, b} {
+	for i, n := range []*testNode{a, b} {
 		pair := memcarrier.NewQUIC()
-		rq.push(pair.Server)
+		// R sees each of them at its public address: without one it has no PEER_ADDR to send
+		rq.push(carrierFrom{Carrier: pair.Server, from: []netip.AddrPort{nat.aAddr, nat.bAddr}[i]})
 		if _, _, err := n.rt.Session(ctx, r.id.DeviceID, node.DialOpt{Card: r.peerCard(t), Carrier: pair.Client}); err != nil {
 			t.Fatalf("dial R: %v", err)
 		}

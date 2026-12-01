@@ -333,8 +333,26 @@ Timeouts: CONNECT 8 s, REGISTER 5 s.
 Hole punching turns a relayed session into one with a direct noise3 path. It is allowed only where
 noise3 is allowed (same country, Decision D21) and needs feature `path-migration`.
 
+**When.** Each side decides for itself, at the time of use. A side for which one of these fails asks
+for no address, agrees to none and sends no datagram: its profile may send extra datagrams (`udp` is
+not `blocked`, no `low_power`, not suspended); `call_route` is not `relay`; no proxy and no socket
+opener of the application between the node and the network; neither anonymous nor guard mode; the
+user's switch for direct connections is on; and the node has a country of its own. For D21 the own
+country is the user's setting, else the platform's hint, else GeoIP of a public address of the node:
+one that is on its interface or that two networks agree on (wire.md §7.2). **One report never
+decides it**; "do not specify a country" means there is none. A node without a listener gives its
+address to a contact the user keeps or a member of a shared space only, never to a blocked one, a
+redeemer not yet accepted, or on an invitation. Two conditions are about the peer: its country and
+the route policy row for it, both by GeoIP of `PEER_ADDR`. They are decided when `PEER_ADDR` is
+known, never before: asking for and agreeing to addresses do not depend on them (before it there is
+no destination to ask the policy about). A side that may not punch answers a `PUNCH_OFFER` with an
+empty one, `{nonce}` and nothing else, at most once per 30 s: the other side does not wait and does
+not learn which condition failed.
+
 1. A asks for addresses with `CONNECT{want_addr = true}`; B agrees with `ACCEPT{want_addr = true}`. Only
-   then does R send `PEER_ADDR` with each end's observed public address to the other.
+   then does R send `PEER_ADDR` with each end's observed public address to the other. A node keeps the
+   `PEER_ADDR` of the newest circuit of the session, also of a circuit that only added a path
+   (PATH_BIND).
 2. Inside the end-to-end session, A (the session initiator) sends `PUNCH_OFFER{addrs, nonce}`; B
    answers with its own `PUNCH_OFFER` with the same nonce. Each side accepts at most 4 targets from the
    other, and only addresses whose IP equals the IP in `PEER_ADDR` or appears in the peer's card;
@@ -351,6 +369,11 @@ noise3 is allowed (same country, Decision D21) and needs feature `path-migration
    `uniform(90, 150)` s. PUNCH_OFFER at most once per 30 s per session.
 7. Symmetric NATs (birthday-style punching with many ports) use the feature `birthday-punch`, §6.4.1.
    Without it, or when it is not chosen, the steps above are the whole algorithm.
+8. **A limit per target address.** A node makes at most 4 attempts at one target IP in any hour, for
+   all its sessions together; each Init attempt of step 6 and each answer to a PUNCH_SYNC is one,
+   whatever the number of ports. An address that has had its attempts gets no datagram; a node whose
+   table of such addresses is full refuses new ones. A relay that lies in `PEER_ADDR` cannot make a
+   node send to a victim more than this.
 
 #### 6.4.1 Birthday punching (feature `birthday-punch`)
 
@@ -437,8 +460,11 @@ retry delay and PUNCH_OFFER interval are those of step 6.
 **Where it is off.** Birthday punching sends no datagram, and the mode is not offered (`nat` and
 `mode` omitted), when any of these holds: noise3 is not allowed to this peer (not the same country,
 D21); the feature `birthday-punch` or `path-migration` was not negotiated; the node is in guard mode
-or anonymous mode; traffic goes through a proxy; the profile flag `birthday` is off (it is off on
-mobile under battery saver, [platforms.md](platforms.md) §2).
+or anonymous mode; traffic goes through a proxy; the profile flag `birthday` is off
+([platforms.md](platforms.md) §2); or the node was not allowed to birthday-punch by a switch of its
+own. **That switch is off by default and an application MUST NOT turn it on by wiring hole
+punching:** without it the node does not offer the feature, whatever its profile or its configured
+features say, and has no birthday machinery for any session.
 
 **Reports.** The node counts birthday attempts and successes in the connection report; the report
 carries counts only, never an address or port of a peer.

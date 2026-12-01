@@ -163,9 +163,12 @@ func AcceptCarrier(ctx context.Context, c mux.Carrier, cfg AcceptConfig) (*Estab
 
 	var pend *mux.Pending
 	if cfg.Binder != nil {
-		_, p, err := cfg.Binder.Accept(ctx, g, cfg.Kind)
+		s, p, err := cfg.Binder.Accept(ctx, g, cfg.Kind)
 		switch {
 		case err == nil:
+			if cfg.OnBound != nil {
+				cfg.OnBound(s)
+			}
 			return nil, ErrPathBound
 		case errors.Is(err, mux.ErrNewSession):
 			pend = p

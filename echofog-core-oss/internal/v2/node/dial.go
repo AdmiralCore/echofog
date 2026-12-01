@@ -170,6 +170,7 @@ func (r *Runtime) dialIdentity(ctx context.Context, opt DialOpt) (session.LocalI
 	local := session.LocalIdentity{}
 	if opt.Local != nil {
 		local = *opt.Local
+		local.Features = r.withoutBirthday(local.Features)
 	} else {
 		var err error
 		local, err = r.mainLocal(ctx)
