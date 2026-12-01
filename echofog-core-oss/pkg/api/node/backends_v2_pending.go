@@ -627,6 +627,8 @@ func (v2PendingBackend) RestartCallBridge() (string, error) { return "", ErrV2No
 
 func (v2PendingBackend) RebuildCallBridge() (string, error) { return "", ErrV2NotBuilt }
 
+func (v2PendingBackend) RequestCallKeyframe(string) bool { return false }
+
 func (v2PendingBackend) SetupCallLinkCallback(func(up bool)) {}
 
 func (v2PendingBackend) SetupCallCallbacks(

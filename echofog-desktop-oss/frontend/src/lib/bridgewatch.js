@@ -84,7 +84,9 @@ function presentedFrames(v) {
  * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
  * when the shown count moves again. Returns { tick(), reset() }.
  */
-export function createShowWatch({ readShown, readState = () => null, readStats, onStall, onProgress, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
+export function createShowWatch({ readShown, readState = () => null, readStats, onStall, onProgress, onStuck, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
+  let stuckSince = null; // when the decoder was first seen stuck (bytes come, frames do not decode)
+  let keyframed = false; // the keyframe request for this stuck spell is made
   let prevLook = null;
   let last = null;
   let seenAt = now();
@@ -128,8 +130,18 @@ export function createShowWatch({ readShown, readState = () => null, readStats, 
         onProgress?.();
       }
       if (verdict === 'quiet') seenAt = t; // nothing arrives on a connection that is up: a still screen, not a stall
-      if (st === 'failed' || st === 'disconnected') stall();
-      else if (t - seenAt >= limitMs) stall();
+      // a stuck decoder (FREEZE-1f): a keyframe request after one window, a restart after two; no plain time rule here
+      if (verdict === 'stuck') {
+        if (stuckSince == null) stuckSince = t;
+        const age = t - stuckSince;
+        if (!keyframed && age >= limitMs) { keyframed = true; onStuck?.(); }
+        if (age >= 2 * limitMs) stall();
+      } else {
+        stuckSince = null;
+        keyframed = false;
+        if (st === 'failed' || st === 'disconnected') stall();
+        else if (t - seenAt >= limitMs) stall();
+      }
       return stalled;
     },
     reset() {
@@ -259,6 +271,8 @@ export function judgeBridge(prev, cur) {
   if (decodedKnown && cur.decoded > prev.decoded) return 'frozen';
   const bytesFlat = cur.bytes != null && prev.bytes != null && cur.bytes === prev.bytes;
   if (bytesFlat && !cur.connected) return 'dead';
+  const bytesMoved = cur.bytes != null && prev.bytes != null && cur.bytes > prev.bytes;
+  if (decodedKnown && cur.decoded === prev.decoded && bytesMoved && cur.connected) return 'stuck';
   if (decodedKnown && cur.decoded === prev.decoded && cur.connected) return 'quiet';
   return 'unknown';
 }
