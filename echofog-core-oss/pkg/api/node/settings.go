@@ -79,8 +79,8 @@ type persistedSettings struct {
 	AnonWalletDirect bool   `json:"anonWalletDirect,omitempty"`
 	// Privacy is who may write and call; nil: the defaults.
 	Privacy *coreNode.Privacy `json:"privacy,omitempty"`
-	// Protocol is the node implementation for the next start: config.ProtocolV1 (default when
-	// empty) or config.ProtocolV2. It is kept out of SettingsDTO so a frontend that does not know
+	// Protocol is the node implementation the user chose for the next start: config.ProtocolV1 or
+	// config.ProtocolV2; empty: no choice (see appProtocol). It is kept out of SettingsDTO so a frontend that does not know
 	// the field cannot wipe it by saving the ordinary settings.
 	Protocol int `json:"protocol,omitempty"`
 	// LANDiscovery is the switch of nearby contacts: "auto" (empty), "on" or "off" (auto-lan.md section 8).
@@ -260,7 +260,8 @@ func ForceProtocol(protocol int) {
 	forcedProtocol.Store(int32(protocol))
 }
 
-// SavedProtocol is the implementation saved for the next start: config.ProtocolV1 when nothing was saved.
+// SavedProtocol is the implementation of the next start: the saved choice, or the app's default
+// when nothing was saved (this run may have been forced to another by the launch flag).
 func (n *NodeApi) SavedProtocol() int {
 	if n.node == nil || n.node.Cfg == nil {
 		return config.ProtocolV1
@@ -269,11 +270,11 @@ func (n *NodeApi) SavedProtocol() int {
 	defer settingsMu.Unlock()
 	raw, err := os.ReadFile(settingsPath(n.node.Cfg))
 	if err != nil {
-		return n.node.Cfg.ProtocolOrDefault()
+		return appProtocol()
 	}
 	var p persistedSettings
 	if json.Unmarshal(raw, &p) != nil || (p.Protocol != config.ProtocolV1 && p.Protocol != config.ProtocolV2) {
-		return n.node.Cfg.ProtocolOrDefault()
+		return appProtocol()
 	}
 	return p.Protocol
 }

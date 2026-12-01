@@ -8,7 +8,7 @@ import (
 	api "github.com/echofog/echofog-core/pkg/api/node"
 )
 
-// The protocol the node runs: 1 (the default until T15.5) or 2. The choice saved in the settings applies
+// The protocol the node runs: 2 (the default) or 1 (out of date, only when asked for). The choice saved in the settings applies
 // from the next start; the launch flag --protocol 2 (or --protocol=2) chooses the mode of one run and
 // saves nothing.
 const protocolFlag = "--protocol"
