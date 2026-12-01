@@ -193,6 +193,7 @@ function rowOf(d) {
     name: d.name || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
     online: !!d.online, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
+    description: group ? d.description || '' : '',
     can, readOnly: !can.send,
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
     upgraded: !!d.upgraded,

@@ -1008,6 +1008,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   TransferGroupOwnership: (_g, id) => { groupMembers.forEach((m) => { if (m.role === 'owner') m.role = 'admin'; }); const t = groupMembers.find((x) => x.peerId === id); t.role = 'owner'; groups[0].myRole = 'admin'; return null; },
   DeleteGroup: (_id, pass) => { if (pass !== 'demo1234') throw new Error('wrong app password'); groups.length = 0; return null; },
   ChatGroupPhoto: () => null,
+  SaveSpaceMeta: (id, title, description) => { const g = groups.find((x) => x.id === id); if (g) Object.assign(g, { title, description }); return null; },
   ChatSounds: () => [],
   ChatSoundSet: () => null,
   GroupInviteContacts: (_g, ids) => ids.length,

@@ -258,6 +258,10 @@ export function OfferDroppedFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
 
+export function SaveSpaceMeta(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveSpaceMeta'](arg1, arg2, arg3);
+}
+
 export function SendPickedFile(arg1, arg2) {
   return window['go']['main']['App']['SendPickedFile'](arg1, arg2);
 }
