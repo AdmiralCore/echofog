@@ -267,7 +267,7 @@ func (r *Runtime) registerChat() {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		defer func() { cr.Close(); ids.Close() }()
+		defer func() { svc.Wait(); cr.Close(); ids.Close() }()
 		t := time.NewTicker(chatTick)
 		defer t.Stop()
 		for {
@@ -275,7 +275,7 @@ func (r *Runtime) registerChat() {
 			case <-r.ctx.Done():
 				return
 			case <-t.C:
-				_ = svc.Tick(r.ctx)
+				svc.Dispatch(r.ctx) // the timer does not wait: nobody stands behind those who are away
 			}
 		}
 	}()

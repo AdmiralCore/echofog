@@ -357,3 +357,25 @@ func TestReachStandingLinkTakesSeventyInARow(t *testing.T) {
 		t.Fatal("the posted link gave way to another one: those who hold it are left out")
 	}
 }
+
+// The other way round: the strangers of the contact link have taken all their room, and the link of
+// a space still lets in.
+func TestReachSpaceLinkOpensWhenTheStrangerQuotaIsTaken(t *testing.T) {
+	r := newListenerless(t)
+	standing := r.standing(t)
+	for i := 0; i < access.MaxNewPendingPerHour; i++ {
+		if _, err := r.redeem(t, standing.ID, i); err != nil {
+			t.Fatalf("stranger %d of the contact link: %v", i+1, err)
+		}
+	}
+	if _, err := r.redeem(t, standing.ID, 999); !errors.Is(err, access.ErrLimit) {
+		t.Fatalf("the room of the strangers is not taken: %v", err)
+	}
+	space, err := r.nl.Mint(t.Context(), access.MintOptions{MaxEntries: 500, LinkTTL: 24 * time.Hour, Space: true})
+	if err != nil {
+		t.Fatalf("the invitation of a space link: %v", err)
+	}
+	if _, err := r.redeem(t, space.PassID, 1000); err != nil {
+		t.Fatalf("a newcomer of a space link while the room of the strangers is taken: %v", err)
+	}
+}

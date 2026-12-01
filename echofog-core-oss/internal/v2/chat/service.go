@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	mrand "math/rand/v2"
-	"sort"
 	"sync"
 	"time"
 
@@ -151,11 +150,14 @@ type Stats struct {
 type Service struct {
 	cfg ServiceConfig
 
-	tickMu sync.Mutex // one Tick at a time
-	dirMu  sync.Mutex // one directory lookup for a cache miss at a time
+	pickMu sync.Mutex     // picking what is due: one at a time, never held over the network
+	places chan struct{}  // the accounts the passes work on at once (pass.go)
+	work   sync.WaitGroup // the workers Dispatch left running
+	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu    sync.Mutex
 	items map[[16]byte]*item
+	busy  map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -249,7 +251,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{},
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, busy: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -375,53 +377,6 @@ func (s *Service) RetryNow(to *[32]byte) {
 			it.Next, it.Attempts = now, 0
 		}
 	}
-}
-
-// Tick works on the outbox items that are due. The runtime calls it on a timer.
-func (s *Service) Tick(ctx context.Context) error {
-	s.tickMu.Lock()
-	defer s.tickMu.Unlock()
-	now := s.cfg.Now()
-
-	s.expireSeen(now)
-	if p, ok := s.cfg.MailDir.(interface{ Prune(time.Time) }); ok {
-		p.Prune(now)
-	}
-
-	s.mu.Lock()
-	var due, failed []*item
-	for _, it := range s.items {
-		switch {
-		case !it.active():
-			if now.Sub(time.Unix(it.Since, 0)) > doneFor {
-				s.removeLocked(it)
-			}
-		case it.Receipt && now.Sub(time.Unix(it.Created, 0)) > receiptLife:
-			s.removeLocked(it) // a receipt that waited a day is not worth sending any more
-		case now.Sub(time.Unix(it.Created, 0)) > outboxLife:
-			failed = append(failed, it)
-		case it.Next <= now.UnixNano():
-			due = append(due, it)
-		}
-	}
-	s.mu.Unlock()
-	for _, it := range failed {
-		s.set(it, StateFailed, time.Time{})
-	}
-	sort.Slice(due, func(i, j int) bool {
-		if due[i].Next != due[j].Next {
-			return due[i].Next < due[j].Next
-		}
-		return due[i].Seq < due[j].Seq
-	})
-	lookups := map[[32]byte]lookup{} // one lookup per account and Tick, not one per item
-	for _, it := range due {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		s.attempt(ctx, it, lookups)
-	}
-	return nil
 }
 
 type lookup struct {
