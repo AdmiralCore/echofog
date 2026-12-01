@@ -53,10 +53,29 @@ export function shownFrames(doc = globalThis.document) {
     // our own camera preview is not the bridge's picture: it moves whether the bridge is alive or not (FREEZE-3c F1)
     if (typeof v.closest === 'function' && v.closest('[data-own-camera]')) continue;
     any = true;
-    const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
-    n += (q?.totalVideoFrames || 0) + Math.floor((v.currentTime || 0) * 1000);
+    n += presentedFrames(v);
   }
   return any ? n : null;
+}
+
+// the frames each video has presented, counted by requestVideoFrameCallback (FREEZE-1c item 1): the playing
+// time runs on while the bridge is dead, a presented frame does not. A video without the callback counts none.
+const presented = new WeakMap();
+
+function presentedFrames(v) {
+  let p = presented.get(v);
+  if (!p) {
+    p = { count: 0 };
+    presented.set(v, p);
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const step = () => {
+        p.count++;
+        v.requestVideoFrameCallback(step);
+      };
+      v.requestVideoFrameCallback(step);
+    }
+  }
+  return p.count;
 }
 
 /**

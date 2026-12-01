@@ -80,18 +80,17 @@ test('a connected bridge with frames that do not move after its restart is stall
   assert.equal(stalls, 1, 'the one stall already reported stays until the frames move');
 });
 
-test('shownFrames counts the frames and the playing time of the videos; null with no video', () => {
+test('shownFrames counts presented frames (not the playing time); null with no video', () => {
   const doc = (vids) => ({ querySelectorAll: () => vids });
   assert.equal(shownFrames(doc([])), null);
-  const v = (frames, time) => ({
-    videoWidth: 640,
-    currentTime: time,
-    getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }),
-  });
-  const a = shownFrames(doc([v(10, 1)]));
-  const b = shownFrames(doc([v(11, 1)]));
-  assert.ok(b > a, 'a frame more is a movement');
-  assert.ok(shownFrames(doc([v(10, 2)])) > a, 'the playing time moves too');
+  let cb = null;
+  const v = { videoWidth: 640, currentTime: 1, requestVideoFrameCallback: (f) => { cb = f; }, closest: () => null };
+  const d = doc([v]);
+  const a = shownFrames(d);
+  cb(0, {});
+  assert.equal(shownFrames(d), a + 1, 'a presented frame is one more');
+  v.currentTime = 99;
+  assert.equal(shownFrames(d), a + 1, 'the playing time alone is no movement (FREEZE-1c item 1)');
 });
 
 // FREEZE-1b F1 (a call with no video on the page, only sound): no shown frame to judge by is not a stall
