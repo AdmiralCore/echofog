@@ -62,3 +62,18 @@ test('a comment keeps its spaces: no letter box holds a collapsible space', () =
 // the component's own source: what only CSS or its wiring can say is checked here (there is no DOM in these tests)
 const overlaySource = () => readFileSync(new URL('../src/lib/components/call/StageOverlay.svelte', import.meta.url), 'utf8');
 const cssRules = (selectorPart) => overlaySource().split('<style>')[1].split('\n').filter((l) => l.includes(selectorPart) && l.includes('{'));
+
+// 1b: shout must be readable on a dark picture, and an emoji must keep its colours
+test('shout is readable: emoji are not clipped into the gradient, the letters have a light edge and a shadow', () => {
+  assert.deepEqual(commentLetters('да🙂!').map((l) => l.emoji), [false, false, true, false]);
+  const fill = cssRules('.fx-shout .g').find((l) => l.includes('color: transparent'));
+  assert.ok(fill, 'the gradient rule');
+  assert.match(fill, /:not\(\.em\)/, 'an emoji is not made transparent');
+  assert.match(fill, /text-shadow:\s*none/, 'the dark shadow of .dm is not painted over the gradient');
+  const edge = cssRules('.fx-shout .g').find((l) => l.includes('::before'));
+  assert.ok(edge, 'a layer behind each letter');
+  assert.match(edge, /-webkit-text-stroke:[^;]*#f/i, 'a light edge');
+  assert.match(edge, /text-shadow:[^;]*rgba\(0, 0, 0/, 'a dark shadow around it');
+  assert.match(edge, /z-index:\s*-1/);
+  assert.doesNotMatch(edge, /filter|animation/);
+});
