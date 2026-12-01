@@ -46,6 +46,7 @@ type relayClient struct {
 	pendingAddr map[*mux.Session]netip.AddrPort // PEER_ADDR of an answered circuit until its engine exists
 	early       map[*mux.Session][]frame.Frame  // F1: PUNCH frames that beat the session into the table
 	lastRelay   map[[32]byte][32]byte           // peer device → relay device that carried the last session
+	dialSecrets map[[16]byte][]byte             // session → the secret it was dialed with through a relay
 
 	kick    chan struct{}                      // register now: a pass is new or gone
 	changed chan struct{}                      // closed and replaced when held changes
@@ -70,6 +71,7 @@ func newRelayClient(r *Runtime) *relayClient {
 	return &relayClient{r: r, sem: make(chan struct{}, maxIncomingCircuits),
 		engines:     map[*mux.Session]*punchState{},
 		pendingAddr: map[*mux.Session]netip.AddrPort{},
+		dialSecrets: map[[16]byte][]byte{},
 		early:       map[*mux.Session][]frame.Frame{},
 		lastRelay:   map[[32]byte][32]byte{},
 		kick:        make(chan struct{}, 1),
@@ -299,13 +301,9 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 // records only.
 func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local session.LocalIdentity, opt DialOpt, extra []session.DialOption) (*session.Established, error) {
 	c := r.relayc
-	own, dest, dec := r.cardRoute(card)
-	keep := r.entryFilter(dec, own)
-	// A secret that came with a link is held by everybody the link reached: any of them could
-	// register its ID. It is dialed with CONNECT.expect, and only through a relay that honours it
-	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
-	shared := len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
-	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
+	_, dest, dec := r.cardRoute(card)
+	route := r.relayRoute(card, local.AccessSecret, opt.AccessSecret)
+	keep, hops, target := route.keep, route.hops, route.target
 	if len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()
@@ -313,16 +311,8 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		return nil, relay.ErrNoRelay
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	co := relay.ConnectOptions{WantAddr: punching && r.mayAskAddress(card, local.AccessSecret)}
-	target := card.NodeID
-	if len(local.AccessSecret) > 0 {
-		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).
-		target, co.TargetKind = punch.RendezvousID(local.AccessSecret, punch.Day(r.clock.Now())), relay.TargetRendezvous
-		if shared {
-			expect := relay.ExpectTag(target, card.NodeID)
-			co.Expect = expect[:]
-		}
-	}
+	co := route.opt
+	co.WantAddr = punching && r.mayAskAddress(card, local.AccessSecret)
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)
@@ -337,6 +327,8 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c.mu.Lock()
 	c.lastRelay[card.DeviceID] = hop.Device
 	c.mu.Unlock()
+	c.rememberRelayDial(est, opt.AccessSecret)
+	r.keepCircuit(est, circ)
 	r.noteRoute(card.DeviceID, dec, dest, keep != nil)
 	if punching && est.Session.HasFeature(frame.FeaturePathMigration) {
 		var pa netip.AddrPort

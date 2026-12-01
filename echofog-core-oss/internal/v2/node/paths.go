@@ -46,6 +46,7 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 	onPathFailed := func(f mux.PathFailure) {
 		r.tracePathLost(f)
 		r.pathFailed(f)
+		r.relayPathLost(f)
 	}
 	return onEstablished, onPathFailed
 }

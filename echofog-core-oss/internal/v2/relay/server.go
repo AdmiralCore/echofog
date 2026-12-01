@@ -21,6 +21,10 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
+// DefaultPerCircuit is the default limit of the bytes one circuit carries, both ways together
+// (services.md §6.5).
+const DefaultPerCircuit = 4 << 30
+
 // Limits are the relay side limits of services.md §6.5. Zero fields take the specification
 // values; tests lower them.
 type Limits struct {
@@ -57,7 +61,7 @@ func (l *Limits) fill() {
 		l.Idle = 5 * time.Minute
 	}
 	if l.PerCircuit == 0 {
-		l.PerCircuit = 4 << 30
+		l.PerCircuit = DefaultPerCircuit
 	}
 	if l.PerPeerDay == 0 {
 		l.PerPeerDay = 16 << 30

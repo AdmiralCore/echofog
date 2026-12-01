@@ -63,10 +63,10 @@ type relayedCall struct {
 	arrived []time.Time
 }
 
-func newRelayedCall(t *testing.T, relayCfg, callerCfg func(*node.Config)) *relayedCall {
+func newRelayedCall(t *testing.T, relayCfg, callerCfg, calleeCfg func(*node.Config)) *relayedCall {
 	t.Helper()
 	w := &relayedCall{relay: newReachRelay(t, relayCfg)}
-	w.callee, w.caller = reachClientWith(t, nil), reachClientWith(t, callerCfg)
+	w.callee, w.caller = reachClientWith(t, calleeCfg), reachClientWith(t, callerCfg)
 	w.calleeLine = w.callee.joinPair(t, w.relay)
 	w.caller.join(t, w.relay)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -120,42 +120,63 @@ func (w *relayedCall) talk(stop <-chan struct{}) {
 // The callee's line to the relay broke and came back. The circuit died with it, and nothing opened
 // another one: the card of a client without a listener has no address to repair a path to, and a
 // path lost outright did not even start a repair. The call stayed silent (CALL-RELAY-1, RELAY-KEEP).
-func TestRelayedSessionOpensANewCircuitAfterItsCircuitDies(t *testing.T) {
-	w := newRelayedCall(t, nil, nil)
-	stop := make(chan struct{})
-	defer close(stop)
-	go w.talk(stop)
-	waitFor(t, 10*time.Second, "media through the relay", func() bool { return w.count() > 20 })
+// As the builds are (no path-migration) the caller makes a new session through a new circuit; with
+// path-migration the same session takes the new circuit.
+func TestRelayedCallComesBackAfterItsCircuitDies(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cfg         func(*node.Config)
+		sameSession bool
+	}{
+		{"as the builds are", nil, false},
+		{"with path-migration", pathFeatures, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newRelayedCall(t, nil, tc.cfg, tc.cfg)
+			stop := make(chan struct{})
+			defer close(stop)
+			go w.talk(stop)
+			waitFor(t, 10*time.Second, "media through the relay", func() bool { return w.count() > 20 })
 
-	_ = w.calleeLine.Server.Close()
-	waitFor(t, 10*time.Second, "the circuit is gone", func() bool { return w.session.PathKinds()[mux.PathRelay] == 0 })
-	// The callee reconnects to the relay, as its link keeper does.
-	time.Sleep(1500 * time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, old, err := w.callee.rt.Session(ctx, w.relay.id.DeviceID, node.DialOpt{}); err == nil {
-		_ = old.Close()
-	}
-	w.callee.joinPair(t, w.relay)
+			_ = w.calleeLine.Server.Close()
+			waitFor(t, 10*time.Second, "the circuit is gone", func() bool { return w.session.PathKinds()[mux.PathRelay] == 0 })
+			// The callee reconnects to the relay, as its link keeper does, a few seconds later.
+			time.Sleep(2500 * time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, old, err := w.callee.rt.Session(ctx, w.relay.id.DeviceID, node.DialOpt{}); err == nil {
+				_ = old.Close()
+			}
+			w.callee.joinPair(t, w.relay)
 
-	before := w.count()
-	waitFor(t, 20*time.Second, "media again, with nobody opening anything", func() bool { return w.count() > before+20 })
-	select {
-	case <-w.session.Done():
-		t.Fatal("the session was thrown away: its keys and streams should outlive a circuit")
-	default:
-	}
-	if w.session.PathKinds()[mux.PathRelay] < 1 {
-		t.Fatalf("paths %v: media must be back on a relay path of the same session", w.session.PathKinds())
+			before := w.count()
+			waitFor(t, 20*time.Second, "media again, with nobody opening anything", func() bool { return w.count() > before+20 })
+			if !tc.sameSession {
+				return
+			}
+			select {
+			case <-w.session.Done():
+				t.Fatal("the session was thrown away: its keys and streams should outlive a circuit")
+			default:
+			}
+			if w.session.PathKinds()[mux.PathRelay] < 1 {
+				t.Fatalf("paths %v: media must be back on a relay path of the same session", w.session.PathKinds())
+			}
+		})
 	}
 }
 
 // A relay ends a circuit that has carried its limit (4 GiB by default: some 48 minutes of one
-// 12 Mbit/s stream). The caller moves the session to a new circuit before that, with no gap.
+// 12 Mbit/s stream). With path-migration the caller moves the session to a new circuit before that,
+// with no gap. (The builds do not offer path-migration yet: there the circuit is replaced only after
+// the relay ends it, with a new session.)
 func TestRelayedSessionRenewsItsCircuitBeforeTheLimit(t *testing.T) {
 	w := newRelayedCall(t,
 		func(c *node.Config) { c.RelayServerLimits = relay.Limits{PerCircuit: 600 << 10} },
-		func(c *node.Config) { c.RelayRenewAt, c.RelayRenewDrain = 300<<10, 500*time.Millisecond })
+		func(c *node.Config) {
+			pathFeatures(c)
+			c.RelayRenewAt, c.RelayRenewDrain = 300<<10, 500*time.Millisecond
+		}, pathFeatures)
 	stop := make(chan struct{})
 	go w.talk(stop)
 	// about 100 KB/s: more than two limits' worth

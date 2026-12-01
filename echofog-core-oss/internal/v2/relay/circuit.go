@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -28,11 +29,12 @@ var errNoStream = errors.New("relay: circuit carrier has no such stream")
 //
 // R never sees any of this: it copies bytes.
 type Circuit struct {
-	pipe   Pipe
-	rc     *mux.RecordConn
-	cb     [32]byte
-	client bool
-	cid    uint64
+	pipe    Pipe
+	carried atomic.Uint64
+	rc      *mux.RecordConn
+	cb      [32]byte
+	client  bool
+	cid     uint64
 
 	peerAddr netip.AddrPort // the peer's address R reported (PEER_ADDR), if both ends asked for it
 
@@ -52,9 +54,33 @@ type Circuit struct {
 // session initiator, as A opens the first path); cb is the circuit channel binding
 // (handshake.CircuitBinding).
 func NewCircuit(p Pipe, cb [32]byte, cid uint64, client bool) *Circuit {
-	return &Circuit{pipe: p, rc: mux.NewRecordConn(p), cb: cb, client: client, cid: cid,
+	c := &Circuit{pipe: p, cb: cb, client: client, cid: cid,
 		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now()}
+	c.rc = mux.NewRecordConn(countedPipe{p, &c.carried})
+	return c
 }
+
+// countedPipe counts the bytes of a circuit both ways: the sum the relay holds against the circuit's
+// limit.
+type countedPipe struct {
+	Pipe
+	n *atomic.Uint64
+}
+
+func (p countedPipe) Read(b []byte) (int, error) {
+	n, err := p.Pipe.Read(b)
+	p.n.Add(uint64(n))
+	return n, err
+}
+
+func (p countedPipe) Write(b []byte) (int, error) {
+	n, err := p.Pipe.Write(b)
+	p.n.Add(uint64(n))
+	return n, err
+}
+
+// Carried is how many bytes this end has sent and received on the circuit.
+func (c *Circuit) Carried() uint64 { return c.carried.Load() }
 
 // PeerAddr is the peer's public address as R observed it (PEER_ADDR, services.md §6.4 step 1). It is
 // invalid unless both ends agreed to it.
