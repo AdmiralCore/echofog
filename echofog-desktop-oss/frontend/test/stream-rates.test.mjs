@@ -27,8 +27,9 @@ test('a counter the core does send is a per-second number, 0 included', () => {
 
 test('the sender with a quiet encoder and an empty queue is app-limited', () => {
   const a = snap(0, { bytes: 0, captured: 0, encoded: 0 }, { sendKbps: 0, targetKbps: 4000, muxQueue: 0 });
-  const b = snap(1000, { bytes: 0, captured: 30, encoded: 30 }, { sendKbps: 300, targetKbps: 4000, muxQueue: 0 });
-  assert.equal(rates(a, b, true).appLimited, 1);
+  const b = snap(1000, { bytes: 0, captured: 30, encoded: 30 }, { sendKbps: 300, encOutKbps: 300, targetKbps: 4000, appLimited: true });
+  assert.equal(rates(a, b, true).appLimited, 1, 'the core says it');
+  assert.equal(rates(a, snap(1000, { bytes: 0 }, { targetKbps: 4000 }), true).appLimited, null, 'no core figure: empty');
 });
 
 test('the display interval and its jitter come from the inter-frame sums', () => {

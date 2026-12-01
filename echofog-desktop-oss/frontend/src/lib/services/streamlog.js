@@ -12,7 +12,7 @@ import { App } from '../api.js';
 import { callService, callState, videoStreams } from './call.service.js';
 import { activeGroupCalls, activeId } from '../stores/chats.js';
 import { rates } from './streamrates.js';
-import { FORMAT, COLUMNS, rowOf, toObjects, summarize, renderLog, anonymizer, logLine } from './streamlog2.js';
+import { FORMAT, COLUMNS, rowOf, toObjects, summarize, renderLog, anonymizer, logLine, coreEvents } from './streamlog2.js';
 
 const MAX_SECONDS = 3 * 3600;
 const MAX_LOG_LINES = 4000;
@@ -33,7 +33,7 @@ export function startRecording(streamId, own) {
     const groupCall = Object.entries(get(activeGroupCalls)).find(([, c]) => c.callId === s.callId);
     const rec = {
         own, started: Date.now(), prev: null, lastR: null, rows: [], events: [], busy: false, impl: '', hw: null, truncated: false,
-        clockOffsetMs: null,
+        clockCorrMs: null,
         chatId: groupCall ? groupCall[0] : get(activeId), // the call's group chat, or the chat on screen
         streamId,
         stream: {
@@ -74,6 +74,8 @@ function eventsOf(rec, r, prev) {
             out.push({ t, kind: 'regulator', reason: r.cutReason || 'none', target: r.targetKbps ?? null, carried: r.carriedKbps ?? null });
         }
         if (prev.sysVisible !== r.sysVisible && r.sysVisible != null) out.push({ t, kind: 'window', visible: !!r.sysVisible });
+        // the encoder changed (a restart, or the app switched to another one): the window sees it, the core does not write it
+        if (prev.impl && r.impl && prev.impl !== r.impl) out.push({ t, kind: 'encoder-restart', from: prev.impl, to: r.impl });
     }
     if ((r.freezeEvents || 0) > 0 && !(prev && (prev.freezeEvents || 0) > 0)) out.push({ t, kind: 'freeze.start' });
     if (prev && (prev.freezeEvents || 0) > 0 && !(r.freezeEvents > 0)) out.push({ t, kind: 'freeze.end' });
@@ -101,7 +103,8 @@ async function tick(streamId, rec) {
             r.sysVisible = typeof document !== 'undefined' ? (document.visibilityState === 'visible' ? 1 : 0) : null;
             r.sysFocus = typeof document !== 'undefined' && document.hasFocus ? (document.hasFocus() ? 1 : 0) : null;
             r.sysNet = (typeof navigator !== 'undefined' && navigator.connection?.effectiveType) || null;
-            if (typeof snap.node?.clockOffsetMs === 'number') rec.clockOffsetMs = snap.node.clockOffsetMs;
+            // the core's clock correction for this side (merge: sender.clockCorrMs − viewer.clockCorrMs)
+            if (typeof snap.node?.clockCorrMs === 'number') rec.clockCorrMs = snap.node.clockCorrMs;
             if (r.impl) rec.impl = r.impl;
             if (r.hw != null) rec.hw = r.hw;
             const t = sec(rec);
@@ -131,13 +134,16 @@ async function tick(streamId, rec) {
 async function buildLog(streamId, rec, why) {
     const anon = anonymizer();
     let lines = [];
+    let entries = [];
     try {
-        const entries = (await App.GetLogs(0)) || [];
+        entries = (await App.GetLogs(0)) || [];
         lines = entries
             .filter((e) => Date.parse(e.time) >= rec.started - 5000 && /^(ui-)?call/.test(e.attrs?.component || ''))
             .slice(-MAX_LOG_LINES)
             .map((e) => logLine(e, anon));
     } catch (_) { /* no logs: the numbers alone still help */ }
+    // the window's events and the core's "Stream event" lines, one list in time order
+    const events = [...rec.events, ...coreEvents(entries, rec.started, anon)].sort((x, y) => x.t - y.t).slice(0, MAX_EVENTS);
     let version = '';
     try { version = await App.AppVersion(); } catch (_) { /* an older app */ }
 
@@ -150,18 +156,18 @@ async function buildLog(streamId, rec, why) {
         started: started.toISOString(),
         ended: why,
         streamId,
-        clockOffsetMs: rec.clockOffsetMs,
+        clockCorrMs: rec.clockCorrMs,
         stream: rec.stream,
         members: rec.members,
         coder: { impl: rec.impl, hardware: rec.hw },
         truncated: rec.truncated,
         summary,
     };
-    const text = renderLog({ head, rows: rec.rows, events: rec.events, log: lines });
+    const text = renderLog({ head, rows: rec.rows, events, log: lines });
 
     const pad = (n) => String(n).padStart(2, '0');
     const name = `echofog-stream-${started.getFullYear()}-${pad(started.getMonth() + 1)}-${pad(started.getDate())}-${pad(started.getHours())}${pad(started.getMinutes())}${pad(started.getSeconds())}.json`;
-    return { streamId, own: rec.own, why, chatId: rec.chatId, summary, head, text, name, lines: lines.length, events: rec.events.length };
+    return { streamId, own: rec.own, why, chatId: rec.chatId, summary, head, text, name, lines: lines.length, events: events.length };
 }
 
 /** summaryText(log): a few lines to paste where a file does not fit. */

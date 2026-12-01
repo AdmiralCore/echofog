@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // streamlog-merge (STREAM-METRICS-1b): puts the sender's and the viewer's stream logs (format
 // echofog-stream-log/2) into one series on the sender's seconds. The viewer's clock is moved by the
-// clockOffsetMs its log carries (the call's RTT estimate), then the seconds are matched.
+// clockCorrMs its log carries: the sender's minus the viewer's correction, then the seconds are matched.
 //
 //   node tools/streamlog-merge.mjs sender.json viewer.json > merged.json
 //

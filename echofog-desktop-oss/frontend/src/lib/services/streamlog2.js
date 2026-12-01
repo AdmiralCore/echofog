@@ -31,7 +31,8 @@ export const COLS = [
     C('bridge.enc.fps', (r) => round(r.encodedFps)),
     C('bridge.enc.codecMs', (r) => round(r.codecMs)),
     C('bridge.enc.kbps', (r) => round(r.mbps * 1000, 0)),
-    C('enc.outKbps', (r) => round(r.sendKbps, 0)),
+    // what the encoder puts out (the core), against the target and the regulator's ceiling
+    C('enc.outKbps', (r) => round(r.encOutKbps, 0)),
     C('enc.targetKbps', (r) => round(r.targetKbps, 0)),
     C('enc.appLimited', (r) => bool(r.appLimited)),
     C('enc.keyframesTotal', (r) => num(r.keyframes)),
@@ -43,7 +44,9 @@ export const COLS = [
     C('fec.pct', (r) => round(r.fecPct)),
     // regulator (rate.go)
     C('rate.targetKbps', (r) => round(r.targetKbps, 0)),
+    C('rate.cap', (r) => round(r.sendKbps, 0)),
     C('rate.carriedKbps', (r) => round(r.carriedKbps, 0)),
+    // 0 clean, 1 hold, 2 mild, 3 heavy, 4 flood (the core's step)
     C('rate.step', (r) => num(r.step)),
     C('rate.state', (r) => txt(r.state)),
     C('rate.reason', (r) => txt(r.cutReason)),
@@ -54,14 +57,33 @@ export const COLS = [
     C('net.cwndKbps', (r) => round(r.cwndKbps, 0)),
     C('net.inflight', (r) => num(r.inflight)),
     C('net.quicLost', (r) => num(r.quicLost)),
-    // queues and drops of the core's transport
+    C('net.rttMinMs', (r) => round(r.rttMinMs)),
+    C('path.id', (r) => num(r.pathId)),
+    C('path.carrier', (r) => txt(r.carrier)),
+    // queues and drops of the core's transport, by reason (the sums are mux.dropOut / mux.dropIn)
     C('mux.queue', (r) => num(r.muxQueue)),
     C('mux.queueMax', (r) => num(r.muxQueueMax)),
     C('mux.dropOut', (r) => num(r.netOut)),
     C('mux.dropIn', (r) => num(r.netIn)),
+    C('mux.dropFull', (r) => num(r.muxDropFull)),
+    C('mux.dropAged', (r) => num(r.muxDropAged)),
+    C('mux.sessionDropIn', (r) => num(r.sessionDroppedIn)),
+    C('mux.rateDropIn', (r) => num(r.rateDroppedIn)),
     C('port.dropIn', (r) => num(r.portDropIn)),
-    // reception and repair (the viewer)
-    C('rx.packets', (r) => num(r.packets)),
+    C('port.queue', (r) => num(r.portQueue)),
+    C('port.queueMax', (r) => num(r.portQueueMax)),
+    // reception and repair (the viewer), from the core
+    C('rx.kbps', (r) => round(r.rxKbps, 0)),
+    C('rx.packets', (r) => num(r.rxPackets)),
+    C('rx.reordered', (r) => num(r.rxReordered)),
+    C('rx.dup', (r) => num(r.rxDup)),
+    C('rx.jitterMs', (r) => round(r.rxJitterMs)),
+    C('rx.assembleP50Ms', (r) => round(r.assembleMsP50)),
+    C('rx.assembleP95Ms', (r) => round(r.assembleMsP95)),
+    C('rx.incomplete', (r) => num(r.incomplete)),
+    C('rx.lateAfterGiveUp', (r) => num(r.lateAfterGiveUp)),
+    C('rx.keyframeRequests', (r) => num(r.keyframeRequests)),
+    C('rx.nackRepaired', (r) => num(r.nackRepaired)),
     C('rx.gaps', (r) => num(r.gaps)),
     C('rx.lostFinal', (r) => num(r.lostFinal)),
     C('rx.nacked', (r) => num(r.nacked)),
@@ -92,8 +114,22 @@ export const COLS = [
     // the system and the window (sender and viewer alike)
     C('sys.visible', (r) => bool(r.sysVisible)),
     C('sys.focus', (r) => bool(r.sysFocus)),
-    C('sys.cpu', (r) => round(r.sysCpu)),
+    C('sys.cpuPct', (r) => round(r.cpuPct)),
+    C('sys.memMB', (r) => round(r.memMB, 0)),
     C('sys.netType', (r) => txt(r.sysNet)),
+    // the path's feedback to the sender, the sender's own sound, the bridge's counters (the core)
+    C('fb.kbps', (r) => round(r.fbKbps, 0)),
+    C('fb.loss', (r) => round(r.fbLoss)),
+    C('fb.delayMs', (r) => round(r.fbDelayMs)),
+    C('fb.step', (r) => num(r.fbStep)),
+    C('fec.packets', (r) => num(r.fecPackets)),
+    C('tx.packetsOut', (r) => num(r.packetsOut)),
+    C('aud.sent', (r) => num(r.audSent)),
+    C('aud.delivered', (r) => num(r.audDelivered)),
+    C('aud.dropped', (r) => num(r.audDropped)),
+    C('bridge.rtp', (r) => num(r.bridgeRtp)),
+    C('bridge.dropped', (r) => num(r.bridgeDropped)),
+    C('bridge.restarts', (r) => num(r.bridgeRestarts)),
 ];
 
 /** The column names of stream-log/2, in the order of the samples. */
@@ -240,17 +276,37 @@ export function renderLog({ head, rows, events = [], log = [] }) {
     return text;
 }
 
+/**
+ * coreEvents(entries, startedAt, anon): the core's "Stream event" lines of the app's log as events. The core
+ * writes event=regulator|path|keyframe|overflow|network-changed|bridge-restart|viewer and its attributes; the
+ * call's ID is left out and the rest goes through the anonymizer.
+ */
+export function coreEvents(entries, startedAt, anon = anonymizer()) {
+  const out = [];
+  for (const e of entries || []) {
+    if (e.message !== 'Stream event') continue;
+    const at = Date.parse(e.time);
+    if (!(at >= startedAt - 5000)) continue;
+    const { event, component, call_id, callId, ...rest } = e.attrs || {};
+    const kind = String(event || 'core');
+    const attrs = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, anon(v)]));
+    out.push({ t: Math.round((at - startedAt) / 1000), kind, ...attrs });
+  }
+  return out;
+}
+
 // --- merging two logs (the sender's and the viewer's) ----------------------------------------
 
 /**
- * mergeLogs(a, b): one series on the sender's seconds. b is the viewer's log; its clock is moved by
- * b.head.clockOffsetMs (viewer minus sender, as the call measures it) before the seconds are matched.
- * Columns are prefixed s. (sender) and v. (viewer); a second one side lacks is empty on that side.
+ * mergeLogs(a, b): one series on the sender's seconds. b is the viewer's log. Each side writes its clock
+ * correction (head.clockCorrMs); the viewer's clock is moved onto the sender's by
+ * a.clockCorrMs − b.clockCorrMs before the seconds are matched. Columns are prefixed s. (sender) and v.
+ * (viewer); a second one side lacks is empty on that side.
  */
 export function mergeLogs(a, b) {
     const aStart = Date.parse(a.head.started);
-    const off = num(b.head.clockOffsetMs) || 0;
-    const bStart = Date.parse(b.head.started) - off;
+    const off = (num(a.head.clockCorrMs) || 0) - (num(b.head.clockCorrMs) || 0);
+    const bStart = Date.parse(b.head.started) + off;
     const cols = ['t', ...a.columns.map((c) => 's.' + c), ...b.columns.map((c) => 'v.' + c)];
     const first = Math.min(0, Math.floor((bStart - aStart) / 1000));
     const last = Math.max(a.rows.length, Math.ceil((bStart - aStart) / 1000) + b.rows.length);

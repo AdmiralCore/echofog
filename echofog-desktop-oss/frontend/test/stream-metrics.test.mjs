@@ -63,7 +63,7 @@ test('the /1 format is read back with its own columns and no events', () => {
 });
 
 test('a /2 file written by renderLog reads back to the same columns', () => {
-  const head = { format: FORMAT, app: 'x', started: '2026-12-01T10:00:00.000Z', streamId: 's1', clockOffsetMs: null };
+  const head = { format: FORMAT, app: 'x', started: '2026-12-01T10:00:00.000Z', streamId: 's1', clockCorrMs: 0 };
   const rs = [row({ captureFps: 30 }), row({ captureFps: 29 })];
   const text = renderLog({ head, rows: rs, events: [{ t: 1, kind: 'path', to: 'relay' }], log: ['l1'] });
   const back = parseLog(text);
@@ -122,7 +122,7 @@ test('a still picture the viewer watches is app-limited, not a network fault', (
 });
 
 test('the summary has p50, p95 and max of the key columns, and leaves out what is not there', () => {
-  const rs = seconds(40, (i) => ({ captureFps: 30, sendKbps: 1000 + i, targetKbps: 2000 }));
+  const rs = seconds(40, (i) => ({ captureFps: 30, encOutKbps: 1000 + i, targetKbps: 2000 }));
   const s = summarize(objs(rs), { own: true, nominalFps: 30 });
   assert.equal(s.seconds, 40);
   assert.ok(s.metrics['enc.outKbps'].p50 > 1000 && s.metrics['enc.outKbps'].max === 1039);
@@ -157,15 +157,15 @@ test('the stream log writer keeps the call ID and IPs out of the header', () => 
   assert.doesNotMatch(streamlogSrc, /callId\s*:/, 'the header has no call ID');
   assert.match(streamlogSrc, /format: FORMAT/, 'the header writes /2');
   assert.match(streamlogSrc, /streamId/, 'the header names the stream');
-  assert.match(streamlogSrc, /clockOffsetMs/, 'the header carries the clock offset');
+  assert.match(streamlogSrc, /clockCorrMs/, 'the header carries the clock correction'); assert.doesNotMatch(streamlogSrc, /clockOffsetMs/);
 });
 
 test('two logs merge into one series on the sender\'s seconds, with the viewer\'s clock moved by the offset', () => {
   const T0 = Date.parse('2026-12-01T10:00:00.000Z');
-  const a = parseLog(renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockOffsetMs: null },
+  const a = parseLog(renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockCorrMs: 0 },
     rows: seconds(5, (i) => row({ captureFps: 30 + i })) }));
   // the viewer started 3 s into the sender's time; its clock is 1000 ms ahead of the sender's
-  const b = parseLog(renderLog({ head: { format: FORMAT, started: new Date(T0 + 4000).toISOString(), clockOffsetMs: 1000 },
+  const b = parseLog(renderLog({ head: { format: FORMAT, started: new Date(T0 + 4000).toISOString(), clockCorrMs: 1000 },
     rows: seconds(2, (i) => row({ shownFps: 20 + i })) }));
   const m = mergeLogs(a, b);
   assert.equal(m.format, FORMAT);
@@ -182,8 +182,8 @@ test('tools/streamlog-merge reads two logs and prints the merged series', () => 
   const tool = fileURLToPath(new URL('../../tools/streamlog-merge.mjs', import.meta.url));
   const dir = fileURLToPath(new URL('.', import.meta.url));
   const T0 = Date.parse('2026-12-01T10:00:00.000Z');
-  const sender = renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockOffsetMs: null }, rows: seconds(3, () => row({ captureFps: 30 })) });
-  const viewer = renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockOffsetMs: 0 }, rows: seconds(3, () => row({ shownFps: 29 })) });
+  const sender = renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockCorrMs: 0 }, rows: seconds(3, () => row({ captureFps: 30 })) });
+  const viewer = renderLog({ head: { format: FORMAT, started: new Date(T0).toISOString(), clockCorrMs: 0 }, rows: seconds(3, () => row({ shownFps: 29 })) });
   const tmp = mkdtempSync(join(tmpdir(), 'streamlog-merge-'));
   try {
     writeFileSync(join(tmp, 'a.json'), sender);

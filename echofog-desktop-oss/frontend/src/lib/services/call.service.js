@@ -1167,6 +1167,8 @@ class CallService {
         if (n?.active) {
           out.browser = { captured: n.captured, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
             width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
+          // how long the last frame waited in the pacer (the desktop's capture, not the core's counters)
+          out.pacerMs = typeof n.pacerDelayMs === 'number' ? n.pacerDelayMs : null;
         }
       } else if (own) {
         const tx = streamId === get(callState).cameraStreamId ? this.tx?.camera : this.tx?.screen;

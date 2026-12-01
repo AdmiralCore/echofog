@@ -44,16 +44,36 @@ export function rates(a, b, own) {
         retransmitted: perIf(an.retransmitted, bn.retransmitted),
         qDropped: perIf(an.videoDropped, bn.videoDropped), qFailed: perIf(an.videoFailed, bn.videoFailed),
         netOut: perIf(an.netDroppedOut, bn.netDroppedOut), netIn: perIf(an.netDroppedIn, bn.netDroppedIn),
-        sendKbps: bn.sendKbps ?? null, keyframes: bn.keyframesServed ?? null,
+        // sendKbps is the regulator's ceiling (the log's rate.cap); encOutKbps is what the encoder puts out
+        sendKbps: bn.sendKbps ?? null, encOutKbps: bn.encOutKbps ?? null, keyframes: bn.keyframesServed ?? null,
         // the core's regulator, path, queues and repair (STREAM-METRICS-1a); until the core sends them, null
         targetKbps: bn.targetKbps ?? null, carriedKbps: bn.carriedKbps ?? null, step: bn.step ?? null,
         state: bn.state ?? null, cutReason: bn.cutReason ?? null, viewers: bn.viewers ?? null,
         path: bn.path ?? null, rttMs: bn.rttMs ?? null, cwndKbps: bn.cwndKbps ?? null, inflight: bn.inflight ?? null,
         quicLost: perIf(an.quicLost, bn.quicLost),
         muxQueue: bn.muxQueue ?? null, muxQueueMax: bn.muxQueueMax ?? null,
-        paceQueueMs: bn.paceQueueMs ?? null, maxBurst: bn.maxBurst ?? null, fecPct: bn.fecPct ?? null,
+        // the pacer's queue is the desktop's own capture (pacerDelayMs), the core's figure only if it has one
+        paceQueueMs: b.pacerMs ?? bn.paceQueueMs ?? null, maxBurst: bn.maxBurst ?? null, fecPct: bn.fecPct ?? null,
         lostFinal: perIf(an.lostFinal, bn.lostFinal),
         portDropIn: perIf(an.portDroppedIn, bn.portDroppedIn),
+        // the mux and the port by reason (sums of the core's counters), the port's queue
+        muxDropFull: perIf(an.muxDropFull, bn.muxDropFull), muxDropAged: perIf(an.muxDropAged, bn.muxDropAged),
+        sessionDroppedIn: perIf(an.sessionDroppedIn, bn.sessionDroppedIn), rateDroppedIn: perIf(an.rateDroppedIn, bn.rateDroppedIn),
+        portQueue: bn.portQueue ?? null, portQueueMax: bn.portQueueMax ?? null,
+        // the path and the receiver (the core's numbers; counters are made per second)
+        pathId: bn.pathId ?? null, carrier: bn.carrier ?? null, rttMinMs: bn.rttMinMs ?? null, rxKbps: bn.rxKbps ?? null,
+        rxPackets: perIf(an.rxPackets, bn.rxPackets), rxReordered: perIf(an.rxReordered, bn.rxReordered), rxDup: perIf(an.rxDup, bn.rxDup),
+        rxJitterMs: bn.rxJitterMs ?? null, nackRepaired: perIf(an.nackRepaired, bn.nackRepaired),
+        lateAfterGiveUp: perIf(an.lateAfterGiveUp, bn.lateAfterGiveUp), incomplete: perIf(an.incomplete, bn.incomplete),
+        keyframeRequests: perIf(an.keyframeRequests, bn.keyframeRequests),
+        assembleMsP50: bn.assembleMsP50 ?? null, assembleMsP95: bn.assembleMsP95 ?? null,
+        // the feedback the sender got this second, and the sender's own counters
+        fbKbps: bn.fbKbps ?? null, fbLoss: bn.fbLoss ?? null, fbDelayMs: bn.fbDelayMs ?? null, fbStep: bn.fbStep ?? null,
+        fecPackets: perIf(an.fecPackets, bn.fecPackets), packetsOut: perIf(an.packetsOut, bn.packetsOut),
+        audSent: perIf(an.audSent, bn.audSent), audDelivered: perIf(an.audDelivered, bn.audDelivered), audDropped: perIf(an.audDropped, bn.audDropped),
+        bridgeRtp: perIf(an.bridgeRtp, bn.bridgeRtp), bridgeDropped: perIf(an.bridgeDropped, bn.bridgeDropped),
+        bridgeRestarts: perIf(an.bridgeRestarts, bn.bridgeRestarts),
+        cpuPct: bn.cpuPct ?? null, memMB: bn.memMB ?? null,
         // the sound, from the bridge's audio counters
         audOutKbps: ba.sentBytes != null ? Math.max(0, ((ba.sentBytes - (aa.sentBytes || 0)) * 8) / dt / 1000) : null,
         audInKbps: ba.recvBytes != null ? Math.max(0, ((ba.recvBytes - (aa.recvBytes || 0)) * 8) / dt / 1000) : null,
@@ -74,9 +94,8 @@ export function rates(a, b, own) {
         r.dispJitterMs = Math.sqrt(Math.max(0, dSq / n - mean * mean)) * 1000;
     }
     r.fps = own ? r.encodedFps : r.shownFps;
-    // the sender's rate that the encoder output reaches: under 70% of the target with an empty queue, the
-    // encoder is not the limit (a still screen)
-    r.appLimited = own && r.targetKbps > 0 && r.sendKbps != null ? (r.sendKbps < 0.7 * r.targetKbps && !(r.muxQueue > 0) ? 1 : 0) : null;
+    // the core says whether the sender is app-limited (a still screen: the output does not reach the target)
+    r.appLimited = bn.appLimited == null ? null : bn.appLimited ? 1 : 0;
     r.still = !own && stillSecond(r) ? 1 : 0;
     r.bad = own ? (r.qDropped || 0) + (r.qFailed || 0) + (r.netOut || 0) > 0 : (r.lostPkts || 0) + (r.gaps || 0) + (r.netIn || 0) > 0 || ((bb.freezes || 0) > (ab.freezes || 0) && !r.still);
     return r;
