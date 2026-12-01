@@ -46,6 +46,16 @@ func (m *CallManager) SubmitBridgeAnswer(sdpAnswer string) error {
 	return br.SetRemoteAnswer(sdpAnswer)
 }
 
+// RestartBridgeOffer makes the offer that restarts a broken link to the UI's media, without leaving
+// the call; the UI answers it with SubmitBridgeAnswer.
+func (m *CallManager) RestartBridgeOffer() (string, error) {
+	br, _ := m.activeBridge()
+	if br == nil {
+		return "", errors.New("call room or media bridge not initialized")
+	}
+	return br.RestartOffer()
+}
+
 // SetVADState notifies peers whether the local microphone is active.
 func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 	if m.whispering.Load() || m.stageMuted.Load() {
@@ -250,6 +260,15 @@ func (m *CallManager) PublishStreamAudio(streamID string, payload []byte) error 
 		return ErrNoLocalStream
 	}
 	return room.Dispatcher.BroadcastLocalStreamAudio(streamID, payload)
+}
+
+func (m *CallManager) onBridgeLink(up bool) {
+	m.mu.RLock()
+	cb := m.OnMediaLink
+	m.mu.RUnlock()
+	if cb != nil {
+		cb(up)
+	}
 }
 
 func (m *CallManager) onBridgeSlot(ev bridge.SlotEvent) {

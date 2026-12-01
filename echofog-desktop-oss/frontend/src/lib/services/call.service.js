@@ -7,6 +7,7 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
+import { createLinkKeeper } from '../medialink.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -111,6 +112,7 @@ class CallService {
   constructor() {
     this.pc = null;
     this.tx = null;
+    this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
     this.mic = null;
     this.screen = null;
     this.camera = null;
@@ -180,6 +182,7 @@ class CallService {
       await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log });
 
       this.startLevelMonitor();
       this.startStatsLog();
@@ -199,7 +202,22 @@ class CallService {
     }
   }
 
+  /** Renews the broken loopback to the core: an ICE restart on the same connection, so the tracks and
+   *  the call stay. The answer lines are the ones of joinCall. */
+  async restartLink(pc) {
+    const offer = await app().RestartCallBridge();
+    await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+    const answer = await pc.createAnswer();
+    const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
+    const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
+    await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+    await waitIceGathering(pc, 1000);
+    await app().SubmitCallAnswer(pc.localDescription.sdp);
+  }
+
   async leaveCall() {
+    this.link?.up();
+    this.link = null;
     clearInterval(this.levelTimer);
     this.levelTimer = null;
     speakLevels.set({});
@@ -239,6 +257,8 @@ class CallService {
     if (this.eventsReady || !window.runtime) return;
     this.eventsReady = true;
     EventsOn('call:media_slot', (ev) => this.onSlot(ev));
+    // the core notices a broken loopback first, often long before the page does
+    EventsOn('call:media_link', ({ up } = {}) => (up ? this.link?.up() : this.link?.lost()));
     EventsOn('call:roster', (r) => this.applyRoster(r));
     EventsOn('call:stream_announced', (st) => this.onStreamAnnounced(st));
     EventsOn('call:stream_closed', ({ streamId }) => { log.info('call', 'stream closed', { streamId }); this.onStreamClosed(streamId); });
@@ -1280,8 +1300,10 @@ class CallService {
       if (st === 'failed' || st === 'disconnected') {
         log.error('call', 'connection to the local media bridge ' + st, { ice: pc.iceConnectionState });
         this.logStats('at bridge ' + st).catch(() => {});
+        if (this.pc === pc) this.link?.lost();
       } else {
         log.info('call', 'media bridge ' + st);
+        if (st === 'connected' && this.pc === pc) this.link?.up();
       }
     };
     pc.onicecandidateerror = (ev) => log.warn('call', 'ICE candidate error', { code: ev.errorCode, text: ev.errorText });

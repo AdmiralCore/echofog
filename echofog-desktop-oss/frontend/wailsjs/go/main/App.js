@@ -734,6 +734,10 @@ export function RollDice(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RollDice'](arg1, arg2, arg3, arg4);
 }
 
+export function RestartCallBridge() {
+  return window['go']['main']['App']['RestartCallBridge']();
+}
+
 export function SaveConnectionReport(arg1) {
   return window['go']['main']['App']['SaveConnectionReport'](arg1);
 }

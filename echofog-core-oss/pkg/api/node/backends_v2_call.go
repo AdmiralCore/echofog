@@ -156,6 +156,14 @@ func (b *v2CallBackend) SetupCallCallbacks(
 	}
 }
 
+func (b *v2CallBackend) RestartCallBridge() (string, error) { return b.cm().RestartBridgeOffer() }
+
+func (b *v2CallBackend) SetupCallLinkCallback(onLink func(up bool)) {
+	if onLink != nil {
+		b.cm().OnMediaLink = onLink
+	}
+}
+
 func (b *v2CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
 	cm := b.cm()
 	if onSlot != nil {

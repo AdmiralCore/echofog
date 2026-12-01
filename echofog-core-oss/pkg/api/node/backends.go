@@ -233,6 +233,8 @@ type callBackend interface {
 	StartStream(streamID, mediaType, qualityID string) error
 	StopScreenShare(streamID string) error
 	SubmitCallAnswer(sdpAnswer string) error
+	RestartCallBridge() (string, error)
+	SetupCallLinkCallback(onLink func(up bool))
 	SwitchCallRelay(via string) error
 	UnwatchStream(streamID string) error
 	UpdateStreamQuality(streamID, qualityID string) error

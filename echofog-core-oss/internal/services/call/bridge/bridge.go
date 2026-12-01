@@ -751,17 +751,40 @@ func (b *LocalMediaBridge) RestartOffer() (string, error) {
 	// gives up ("excessive retries"). So Pion writes the offer without the limit, and the page gets
 	// the line as the first offer had it, with the new ICE credentials: the same line it answered.
 	// (The limit cannot be put back: after the answer Pion no longer knows the one-channel form.)
-	if err := b.whisperRecv.SetCodecPreferences(nil); err != nil {
-		return "", err
-	}
-	again, err := b.offer(&webrtc.OfferOptions{ICERestart: true})
+	again, err := b.pendingOffer()
 	if err != nil {
 		return "", err
+	}
+	if again == "" {
+		if err := b.whisperRecv.SetCodecPreferences(nil); err != nil {
+			return "", err
+		}
+		if again, err = b.offer(&webrtc.OfferOptions{ICERestart: true}); err != nil {
+			return "", err
+		}
 	}
 	b.mu.Lock()
 	first := b.firstOffer
 	b.mu.Unlock()
 	return keepSection(again, first, b.whisperRecv.Mid())
+}
+
+// pendingOffer is the offer that still waits for its answer, "" when none does. The UI lost it, or
+// its answer: Pion makes no new offer over it, so the same one is given again.
+func (b *LocalMediaBridge) pendingOffer() (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ctx.Err() != nil {
+		return "", errors.New("the media bridge is closed")
+	}
+	if b.peerConnection.SignalingState() != webrtc.SignalingStateHaveLocalOffer {
+		return "", nil
+	}
+	d := b.peerConnection.LocalDescription()
+	if d == nil {
+		return "", nil
+	}
+	return d.SDP, nil
 }
 
 // keepSection returns offer with the media section of mid taken from first. The ICE credentials and

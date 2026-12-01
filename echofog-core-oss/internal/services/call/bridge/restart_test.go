@@ -151,7 +151,10 @@ func TestBridgeComesBackAfterTheLinkToThePageBreaks(t *testing.T) {
 				return len(ui.packets("efslot-a0")) > 0
 			}, 3*time.Second, 20*time.Millisecond, "the voices did not come back")
 
-			// A second loss is restarted the same way, and the whisper line still carries.
+			// A second loss is restarted the same way, even when an offer in between never got its
+			// answer, and the whisper line still carries.
+			_, err = b.RestartOffer()
+			require.NoError(t, err)
 			restart()
 			before = mics.Load()
 			var wseq uint16
