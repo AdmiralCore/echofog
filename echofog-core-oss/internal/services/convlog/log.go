@@ -55,6 +55,7 @@ type MemberChange struct {
 	Author types.PeerID
 	Member []byte // 32-byte identity public key (empty for a roster)
 	Action uint32
+	TS     int64 // the author's clock when the event was written, ms
 }
 
 // nextRev numbers a change. Call with l.mu held, so the numbers follow the order of the writes.
@@ -518,6 +519,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyProfile(e, author, rights)
 		case KindSound:
 			err = t.applySound(e, author, rights)
+		case KindReach:
+			// infrastructure: every member writes it, whatever it may post
+			err = l.applyReach(t, e, author, own, mode, &store)
 		default:
 			// a kind this build cannot read is held to what a message is: it takes the right to
 			// write (and no timeout, see above), and an announcements channel is for managers
@@ -612,7 +616,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 		return ErrForbidden
 	}
 	if mode == modeNew {
-		t.members = append(t.members, MemberChange{Author: AuthorID(e), Member: append([]byte(nil), b.Member...), Action: b.Action})
+		t.members = append(t.members, MemberChange{Author: AuthorID(e), Member: append([]byte(nil), b.Member...), Action: b.Action, TS: e.TsMs})
 	}
 	if mode == modeNew && (e.Lamport <= t.meta.MaxLamport || e.Lamport <= t.meta.HeldLamport) {
 		// it changes who could do what at points already applied or held
@@ -948,6 +952,9 @@ func (l *Log) marker(e *Event, rejected bool) []byte {
 // upgradeWithheld takes the full copy of a message that first arrived without its body, unless
 // it has been deleted since.
 func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byte) *Change {
+	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
+		return l.upgradeReach(c, bc, e, raw)
+	}
 	if e.Kind != KindMsg || Stripped(e) {
 		return nil
 	}
@@ -1099,6 +1106,11 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	t := l.newTxn(c, bc, meta)
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {
 		if !keepRefused || !rejectable(err) {
+			if e.Kind == KindMember {
+				// not kept: nor in the membership history held in memory (apply put it there), or a
+				// later change would give it effect here and nowhere else
+				l.membersOf(bc).remove(pos{e.Lamport, id.String()})
+			}
 			l.mu.Unlock()
 			return nil, id, err
 		}
@@ -1352,7 +1364,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1422,6 +1434,9 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
 	n := 0
 	for _, raw := range raws {
+		if isReach(raw) {
+			continue // a record never comes from a file
+		}
 		if _, fresh, err := l.ingest(c, raw, false); err == nil && fresh {
 			n++
 		}

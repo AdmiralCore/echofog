@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -34,24 +36,43 @@ var ErrTooManyInvites = errors.New("app: too many active invitations")
 // an invitation.
 var ErrChannelRequest = errors.New("app: bad channel")
 
+// ErrPendingAdmission reports the chat of a group this node asked to join and has not been let into.
+var ErrPendingAdmission = errors.New("app: waiting to be let in")
+
+// ErrAdmissionExpired reports the chat of a group whose wait for an admission is over: the request is
+// not repeated any more.
+var ErrAdmissionExpired = errors.New("app: nobody answered in time")
+
+const (
+	// joinRetry is the time between two repeats of a join message while a group waits for an answer.
+	joinRetry = 30 * time.Minute
+	// handOversPerMinute bounds the histories of one group handed over on the word of a join message.
+	handOversPerMinute = 10
+)
+
 const (
 	// inviteMin and inviteMax bound the term of an invitation.
 	inviteMin = time.Minute
 	inviteMax = 365 * 24 * time.Hour
 	// maxTimeoutMinutes is the longest timeout the log takes (28 days).
 	maxTimeoutMinutes = 28 * 24 * 60
-	// maxJoinRequests bounds the requests kept for one group.
-	maxJoinRequests = 200
+	// maxJoinRequests bounds the requests kept for one group, maxRequestsPerInvite those of one
+	// invitation in it: one link in many hands does not fill the group's list.
+	maxJoinRequests      = 200
+	maxRequestsPerInvite = 20
 	// handOverBytes bounds the history sent to a newcomer at once; the sync brings the rest.
 	handOverBytes = 1 << 20
 	// handOverEvery is the least time between two hand-overs of a group's history to one key.
 	handOverEvery = 10 * time.Minute
 	maxHanded     = 4096
-	// requestTTL is how long a join request and a pending group wait for an answer.
+	// requestTTL is how long a join request waits for a decision, the longest a newcomer's message is
+	// repeated, and how long a wait that is over stays in the list.
 	requestTTL    = 7 * 24 * time.Hour
 	joinPrefix    = "fogjoin2:"
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
+	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
+	declinedPrefix = "jd/"
 	// MaxActiveInvites bounds the invitations of one maker in a group that still let people in.
 	MaxActiveInvites = 20
 	// QuickInviteLabel marks the invitation shown as the quick link of a group.
@@ -111,7 +132,12 @@ type GroupInfo struct {
 	Created                      int64
 	Closed                       bool // the owner closed it: an archive to read
 	Pending                      bool // asked to join, waiting for a decision or for the group's history
-	Unread                       int
+	// PendingUntil is the time (unix seconds) up to which a newcomer's request is repeated; 0 when the
+	// group does not wait for an admission.
+	PendingUntil int64
+	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
+	PendingExpired bool
+	Unread         int
 }
 
 // GroupMember is one member of a group.
@@ -139,6 +165,8 @@ type InviteSpec struct {
 	Uses        uint32 // 0: no limit
 	Role, Label string
 	Approval    bool
+	// noWay makes the invitation of a group file, whose link carries no way to anybody.
+	noWay bool
 }
 
 // GroupInvite is an invitation of a group.
@@ -212,6 +240,7 @@ func (a *App) selfPubBytes() []byte { p := a.cfg.Groups.cfg.Pub; return p[:] }
 // publishGroup sends an event of ours to the group. An unreachable member is not a failure of the author:
 // the event is in the log and the sync brings it.
 func (a *App) publishGroup(ctx context.Context, cv Convs, c convlog.Conv, raw []byte) {
+	a.reachFirst(ctx, c, raw)
 	_ = cv.Publish(ctx, c, raw)
 }
 
@@ -267,6 +296,8 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		if meta, ok := cv.Log().Meta(c); ok {
 			out.Unread = meta.UnreadAll()
 		}
+	} else {
+		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
 	}
 	return out
 }
@@ -352,8 +383,9 @@ func (a *App) Groups() ([]GroupInfo, error) {
 			continue
 		}
 		gi := a.info(cv, c, r)
-		if gi.Pending && a.cfg.Clock.Now().Sub(time.UnixMilli(r.Joined)) >= requestTTL {
-			// nobody answered in a week: the entry goes (a refusal is never told)
+		if gi.Pending && a.cfg.Clock.Now().Unix() >= r.dropAt() {
+			// nobody answered, and the end of the wait was there to see: the entry goes (a refusal is
+			// never told)
 			b.forget(id)
 			a.dropRequests(id)
 			_ = cv.Log().Drop(c)
@@ -914,52 +946,89 @@ func inviteInfo(i convlog.Invite) GroupInvite {
 
 // GroupInviteCreate makes an invitation and its link. One maker keeps twenty active invitations in
 // a group at most: past it the request is refused here, which is the one place every panel, contact
-// invitation and quick link goes through.
+// invitation and quick link goes through. The link is made first, with the way to this node when it
+// has no listener, and the invitation is written only then: a failure leaves nothing behind.
 func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (GroupInvite, error) {
-	inviteMu.Lock()
 	b, cv, c, r, err := a.grp(id)
 	if err != nil {
-		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
 	if s.TTL < inviteMin || s.TTL > inviteMax {
-		inviteMu.Unlock()
 		return GroupInvite{}, ErrRequest
+	}
+	if s.Approval {
+		if r.Genesis.Type != groups.GroupTypePrivateGroup {
+			// the log lets anybody join an open group or a channel by themselves: no border there
+			return GroupInvite{}, ErrRequest
+		}
+		if !cv.Log().RightsOf(c, cv.Log().Self()).Roles {
+			// only who may let in keeps the requests: made by anybody else, they would be lost
+			return GroupInvite{}, ErrNoRight
+		}
 	}
 	nonce, err := newNonce(rand.Read)
 	if err != nil {
-		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
 	now := a.cfg.Clock.Now()
-	if activeInvites(cv, c, now.Unix()) >= MaxActiveInvites {
-		inviteMu.Unlock()
-		return GroupInvite{}, ErrTooManyInvites
+	inviteMu.Lock()
+	full := activeInvites(cv, c, now.Unix()) >= MaxActiveInvites
+	inviteMu.Unlock()
+	if full {
+		return GroupInvite{}, ErrTooManyInvites // asked before a way is made for nothing
 	}
 	exp := now.Add(s.TTL).Unix()
-	raw, _, err := cv.Log().AppendInvite(c, &convlog.InviteDef{N: nonce, Exp: exp, Uses: s.Uses, Role: s.Role, Label: s.Label, Approval: s.Approval})
-	if err != nil {
-		inviteMu.Unlock()
-		if errors.Is(err, convlog.ErrBadBody) {
-			return GroupInvite{}, ErrRequest
+	var way *inviteWay
+	if !s.noWay {
+		// it waits for the entry node: not under inviteMu
+		if way, err = a.newInviteWay(ctx, s.Uses, exp); err != nil {
+			return GroupInvite{}, err
 		}
-		return GroupInvite{}, rightErr(err)
 	}
-	made := countInviteLocked(id, now.Unix())
-	inviteMu.Unlock()
+	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
+	if err != nil {
+		a.endWay(ctx, way)
+		return GroupInvite{}, err
+	}
+	raw, made, err := a.writeInvite(cv, c, id, way, &convlog.InviteDef{N: nonce, Exp: exp, Uses: s.Uses, Role: s.Role,
+		Label: s.Label, Approval: s.Approval}, now.Unix())
+	if err != nil {
+		a.endWay(ctx, way)
+		return GroupInvite{}, err
+	}
 	if made > inviteWarnPerMinute {
 		slog.Warn("group: invitations are made too often; a panel may be asking for one on every event",
 			"group", id, "in_a_minute", made)
 	}
 	a.publishGroup(ctx, cv, c, raw)
-	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval)
-	if err != nil {
-		return GroupInvite{}, err
-	}
 	inv, _ := cv.Log().InviteOf(c, nonce)
 	out := inviteInfo(inv)
 	out.Link, out.Web = link, a.webInvite(link)
 	return out, nil
+}
+
+// writeInvite puts an invitation into the log and keeps the way of its link, in one step with the
+// count of the active ones. It tells how many invitations were made in the last minute.
+func (a *App) writeInvite(cv Convs, c convlog.Conv, id string, way *inviteWay, def *convlog.InviteDef, now int64) ([]byte, int, error) {
+	inviteMu.Lock()
+	defer inviteMu.Unlock()
+	if activeInvites(cv, c, now) >= MaxActiveInvites {
+		return nil, 0, ErrTooManyInvites
+	}
+	if err := a.keepInviteWay(id, def.N, way); err != nil {
+		return nil, 0, err
+	}
+	raw, _, err := cv.Log().AppendInvite(c, def)
+	if err != nil {
+		if way != nil {
+			_ = a.cfg.Store.Delete(a.linkCardKey(id, def.N))
+		}
+		if errors.Is(err, convlog.ErrBadBody) {
+			return nil, 0, ErrRequest
+		}
+		return nil, 0, rightErr(err)
+	}
+	return raw, countInviteLocked(id, now), nil
 }
 
 // GroupInvites lists the invitations of a group, the newest first.
@@ -973,7 +1042,7 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 	for _, i := range cv.Log().Invites(c) {
 		gi := inviteInfo(i)
 		if i.Issuer == self && !i.Spent() {
-			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval)
+			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N))
 			gi.Web = a.webInvite(gi.Link)
 		}
 		out = append(out, gi)
@@ -998,7 +1067,11 @@ func (a *App) GroupQuickLink(id string) (string, bool, error) {
 		if i.Exp-now < int64(QuickInviteRenew/time.Second) {
 			continue
 		}
-		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval)
+		way := a.inviteWayOf(id, i.N)
+		if way == nil && a.reachOnly() {
+			continue // made on a node that could not carry its way: a new one is made
+		}
+		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
 		if err != nil {
 			return "", false, err
 		}
@@ -1022,6 +1095,7 @@ func (a *App) GroupInviteRevoke(ctx context.Context, id, nonce string) error {
 		return rightErr(err)
 	}
 	a.publishGroup(ctx, cv, c, raw)
+	a.dropInviteWay(ctx, id, nonce)
 	return nil
 }
 
@@ -1090,16 +1164,64 @@ type joinMsg struct {
 	Pub   string `json:"p"`
 }
 
-func (a *App) sendJoin(ctx context.Context, issuer [32]byte, m joinMsg) error {
+func (a *App) sendJoin(ctx context.Context, to [32]byte, m joinMsg) ([16]byte, error) {
 	if a.cfg.Chat == nil {
-		return errors.New("app: no chat service")
+		return [16]byte{}, errors.New("app: no chat service")
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return [16]byte{}, err
 	}
-	_, err = a.cfg.Chat.Send(ctx, convsync.NodeOf(issuer), &chatpb.PersonalMessageProto{Metadata: joinPrefix + string(raw)})
-	return err
+	return a.cfg.Chat.Send(ctx, convsync.NodeOf(to), &chatpb.PersonalMessageProto{Metadata: joinPrefix + string(raw)})
+}
+
+// chatOutbox says where a message of ours is (*chat.Service).
+type chatOutbox interface {
+	Status(id [16]byte) (chat.State, bool)
+}
+
+// stillQueued says whether the join message sent last to a key waits in the outbox. chat/2 repeats the
+// delivery of a queued message by itself, for a week: another copy would only fill its bounded queue.
+func (a *App) stillQueued(r groupRec, to string) bool {
+	out, ok := a.cfg.Chat.(chatOutbox)
+	if !ok {
+		return false
+	}
+	raw, err := hex.DecodeString(r.Asks[to])
+	if err != nil || len(raw) != 16 {
+		return false
+	}
+	st, known := out.Status([16]byte(raw))
+	return known && (st == chat.StateWaiting || st == chat.StateMailbox)
+}
+
+// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and,
+// for a link with approval, the creator of the group too (one message when they are the same). The
+// nonce of a link without approval lets in whoever holds it, so it goes to the maker alone: the creator
+// may have left or been removed. A key whose last copy is still queued gets no other. It reports whether
+// a message was taken for sending.
+func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
+	self := a.cfg.Groups.cfg.Pub
+	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
+	var to [][32]byte
+	if issuer, ok := keyOfHex(r.Issuer); ok && issuer != self {
+		to = append(to, issuer)
+	}
+	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && creator != self && (len(to) == 0 || to[0] != creator) {
+		to = append(to, creator)
+	}
+	sent := false
+	for _, k := range to {
+		key := hex.EncodeToString(k[:])
+		if a.stillQueued(r, key) {
+			continue
+		}
+		if id, err := a.sendJoin(ctx, k, m); err == nil {
+			a.cfg.Groups.noteAsk(r.Genesis.GroupID, r.Via, key, hex.EncodeToString(id[:]))
+			sent = true
+		}
+	}
+	return sent
 }
 
 // JoinGroup joins a group by an invitation link. The link is checked here (form, signature, term:
@@ -1115,49 +1237,60 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if err != nil || p.Exp <= a.cfg.Clock.Now().Unix() {
 		return GroupInfo{}, ErrInvite
 	}
+	// the way to the maker, before anything is sent to it
+	if err := a.useInviteWay(p); err != nil {
+		return GroupInfo{}, err
+	}
 	id := p.Genesis.GroupID
 	c := convlog.Group(id)
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
-	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer}
+	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval}
+	if old, ok := b.rec(id); ok && old.Via == p.Nonce {
+		rec.Asks = old.Asks // the same link again: its message may still wait to go
+	}
 	if err := b.put(rec); err != nil {
 		return GroupInfo{}, err
 	}
 	if err := cv.Log().Open(c); err != nil {
 		return GroupInfo{}, err
 	}
-	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known {
-		// the history and the invitation are here already (we were in before): write the join now,
-		// the members weigh it
-		a.joinNow(ctx, b, cv, c)
+	if _, known := cv.Log().InviteOf(c, p.Nonce); !p.Approval && cv.Log().HasRoster(c) && known && a.joinNow(ctx, b, cv, c) {
+		// the history and the invitation are here already (we were in before): the join is written
+		// now, the members weigh it
 	} else {
-		issuer, _ := keyOfHex(p.Issuer)
-		_ = a.sendJoin(ctx, issuer, joinMsg{V: 1, Group: p.Genesis.GroupID, Nonce: p.Nonce, Pub: hex.EncodeToString(a.selfPubBytes())})
+		// not written here: our copy may still hold a ban whose lifting never reached us (the banned
+		// get no members' events), so the maker decides, and holds the lifted ban
+		a.noteJoinAsked(id)
+		a.askToJoin(ctx, rec)
 	}
 	rec, _ = b.rec(id)
 	return a.info(cv, c, rec), nil
 }
 
-// joinNow writes our own join event, once per invitation we took, and sends it to the members. A
-// refusal is silent.
-func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) {
+// joinNow writes our own join event, once per invitation we took, and sends it to the members. It
+// reports whether the join was written: a refusal (our copy holds a ban) is silent here and leaves
+// the join unclaimed, so that the maker can be asked instead.
+func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Conv) bool {
 	if cv.Log().Closed(c) {
-		return
+		return false
 	}
 	r, ok := b.claimJoin(c.Group)
 	if !ok {
-		return
+		return false
 	}
 	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: convlog.MemberJoin, Member: a.selfPubBytes(), Via: r.Via})
 	if err != nil {
-		return
+		b.unclaimJoin(c.Group)
+		return false
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// our own list may not name the one who let us in (we were removed once): they get it directly
 	if p, ok := keyOfHex(r.Issuer); ok {
 		a.sendEvent(ctx, p, raw)
 	}
+	return true
 }
 
 // hello opens a sync with a peer when the engine can.
@@ -1239,8 +1372,38 @@ func (a *App) forgetHanded(group string, pub [32]byte) {
 	a.hmu.Unlock()
 }
 
+// handBucket counts the hand-overs of one group: handOversPerMinute at once, and as many again in a
+// minute.
+type handBucket struct {
+	left float64
+	at   time.Time
+}
+
+// takeHandOverLocked takes one hand-over from the group's bucket. a.hmu is held. There is one bucket per
+// group this node keeps.
+func (a *App) takeHandOverLocked(group string, now time.Time) bool {
+	if a.handRate == nil {
+		a.handRate = map[string]*handBucket{}
+	}
+	b := a.handRate[group]
+	if b == nil {
+		b = &handBucket{left: handOversPerMinute, at: now}
+		a.handRate[group] = b
+	}
+	if d := now.Sub(b.at); d > 0 {
+		b.left = min(handOversPerMinute, b.left+d.Minutes()*handOversPerMinute)
+		b.at = now
+	}
+	if b.left < 1 {
+		return false
+	}
+	b.left--
+	return true
+}
+
 // mayHandOver tells whether the history of a group may go to a key now: once per handOverEvery, so
-// that a repeated message costs nothing. The table is bounded.
+// that a repeated message costs nothing, and handOversPerMinute for the whole group, so that new keys,
+// which cost nothing to make, do not turn small messages into large answers. The table is bounded.
 func (a *App) mayHandOver(group string, pub [32]byte) bool {
 	now := a.cfg.Clock.Now()
 	k := group + "/" + hex.EncodeToString(pub[:])
@@ -1259,6 +1422,9 @@ func (a *App) mayHandOver(group string, pub [32]byte) bool {
 	if t, ok := a.handed[k]; ok && now.Sub(t) < handOverEvery {
 		return false
 	}
+	if !a.takeHandOverLocked(group, now) {
+		return false // not noted as served: it may ask again
+	}
 	a.handed[k] = now
 	return true
 }
@@ -1274,27 +1440,74 @@ type requestRec struct {
 
 func requestKey(group, node string) []byte { return []byte(requestPrefix + group + "/" + node) }
 
+func declinedKey(group, node, nonce string) []byte {
+	return []byte(declinedPrefix + group + "/" + node + "/" + nonce)
+}
+
+// declined says whether the request of node by this invitation was declined within requestTTL.
+func (a *App) declined(group, node, nonce string) bool {
+	raw, err := a.cfg.Store.Get(declinedKey(group, node, nonce))
+	if err != nil {
+		return false
+	}
+	ts, err := strconv.ParseInt(string(raw), 10, 64)
+	return err == nil && !a.expired(ts)
+}
+
 // noteRequest keeps a newcomer's request when we may decide on it.
 func (a *App) noteRequest(c convlog.Conv, pub [32]byte, inv convlog.Invite) {
 	l := a.cfg.Convs.Log()
 	if !l.RightsOf(c, l.Self()).Roles {
 		return
 	}
-	prefix := []byte(requestPrefix + c.Group + "/")
-	key := requestKey(c.Group, nodeHexOfPub(pub))
-	if es, err := a.cfg.Store.Scan(prefix, maxJoinRequests); err != nil || len(es) >= maxJoinRequests {
-		return
+	if a.keepRequest(c.Group, pub, inv) {
+		a.emitGroup(GroupEvent{Kind: "requests", Group: c.Group, From: nodeHexOfPub(pub)})
+	}
+}
+
+// keepRequest writes a request within the limits and reports whether it is a new one. The limits are
+// counted and the request written in one step: join messages come in on many streams at once.
+func (a *App) keepRequest(group string, pub [32]byte, inv convlog.Invite) bool {
+	a.reqMu.Lock()
+	defer a.reqMu.Unlock()
+	if a.declined(group, nodeHexOfPub(pub), inv.N) {
+		return false
+	}
+	prefix := []byte(requestPrefix + group + "/")
+	key := requestKey(group, nodeHexOfPub(pub))
+	es, err := a.cfg.Store.Scan(prefix, maxJoinRequests)
+	if err != nil || len(es) >= maxJoinRequests {
+		return false
+	}
+	ofInvite := 0
+	for _, e := range es {
+		var r requestRec
+		if json.Unmarshal(e.Value, &r) == nil && r.Via == inv.N && !a.expired(r.TS) {
+			ofInvite++
+		}
+	}
+	if ofInvite >= maxRequestsPerInvite {
+		return false
 	}
 	if old, err := a.cfg.Store.Get(key); err == nil {
 		var r requestRec
 		if json.Unmarshal(old, &r) == nil && !a.expired(r.TS) {
-			return
+			return false
 		}
 	}
 	raw, err := json.Marshal(requestRec{Pub: hex.EncodeToString(pub[:]), TS: a.cfg.Clock.Now().Unix(), Via: inv.N, Label: inv.Label})
-	if err == nil && a.cfg.Store.PutTTL(key, raw, requestTTL) == nil {
-		a.emitGroup(GroupEvent{Kind: "requests", Group: c.Group, From: nodeHexOfPub(pub)})
+	return err == nil && a.cfg.Store.PutTTL(key, raw, requestTTL) == nil
+}
+
+// declineRequest keeps the word that the request was declined and drops it.
+func (a *App) declineRequest(group, node, via string) error {
+	a.reqMu.Lock()
+	defer a.reqMu.Unlock()
+	ts := []byte(strconv.FormatInt(a.cfg.Clock.Now().Unix(), 10))
+	if err := a.cfg.Store.PutTTL(declinedKey(group, node, via), ts, requestTTL); err != nil {
+		return err
 	}
+	return a.cfg.Store.Delete(requestKey(group, node))
 }
 
 // expired tells whether a request made at ts (unix seconds) has waited too long.
@@ -1303,18 +1516,21 @@ func (a *App) expired(ts int64) bool {
 }
 
 func (a *App) dropRequests(group string) {
-	es, err := a.cfg.Store.Scan([]byte(requestPrefix+group+"/"), maxJoinRequests)
-	if err != nil {
-		return
-	}
-	for _, e := range es {
-		_ = a.cfg.Store.Delete(e.Key)
+	for _, prefix := range []string{requestPrefix, declinedPrefix} {
+		es, err := a.cfg.Store.Scan([]byte(prefix+group+"/"), maxJoinRequests)
+		if err != nil {
+			continue
+		}
+		for _, e := range es {
+			_ = a.cfg.Store.Delete(e.Key)
+		}
 	}
 }
 
 // GroupJoinRequests lists the newcomers waiting for a decision, the oldest first.
 func (a *App) GroupJoinRequests(id string) ([]JoinRequest, error) {
-	if _, _, _, _, err := a.grp(id); err != nil {
+	_, cv, c, _, err := a.grp(id)
+	if err != nil {
 		return nil, err
 	}
 	es, err := a.cfg.Store.Scan([]byte(requestPrefix+id+"/"), maxJoinRequests)
@@ -1333,6 +1549,10 @@ func (a *App) GroupJoinRequests(id string) ([]JoinRequest, error) {
 		}
 		pub, ok := keyOfHex(r.Pub)
 		if !ok {
+			continue
+		}
+		if cv.Log().Participant(c, types.PeerPubKeyToID(pub)) {
+			_ = a.cfg.Store.Delete(e.Key) // somebody else who may let in did
 			continue
 		}
 		out = append(out, JoinRequest{Node: nodeHexOfPub(pub), TS: r.TS, Invite: r.Label})
@@ -1362,8 +1582,13 @@ func (a *App) GroupJoinDecide(ctx context.Context, id, node string, accept bool)
 		_ = a.cfg.Store.Delete(key)
 		return ErrRequest
 	}
+	if cv.Log().Participant(c, types.PeerPubKeyToID(pub)) {
+		_ = a.cfg.Store.Delete(key) // let in already: nothing to decide
+		a.emitGroup(GroupEvent{Kind: "requests", Group: id})
+		return nil
+	}
 	if !accept {
-		err := a.cfg.Store.Delete(key)
+		err := a.declineRequest(id, node, r.Via)
 		a.emitGroup(GroupEvent{Kind: "requests", Group: id})
 		return err
 	}
@@ -1415,14 +1640,23 @@ func (a *App) onGroupChange(ch convlog.Change) {
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}
-		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
-			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left may come back and be given the history again
+		if (m.Action == convlog.MemberJoin || m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
+			// whatever the log says of an account answers the request it waited with, here or at
+			// another who may let in: an old one must not bring a removed member back
+			_ = a.cfg.Store.Delete(requestKey(ch.Conv.Group, nodeHexOfPub([32]byte(m.Member))))
+		}
+		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
+			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
 		}
 	}
+	// the member list itself says who left: a change that rebuilt the views names no members
+	a.checkSpaceMembers(ch.Conv.Group)
+	a.kickSpaces() // members and their records may have changed
 	r, ok := b.rec(ch.Conv.Group)
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
 		r.Added = true
 		if b.put(r) == nil {
+			a.noteJoined(ch.Conv.Group, r.Issuer)
 			a.gev.mu.Lock()
 			if a.gev.addedAt == nil {
 				a.gev.addedAt = map[string]time.Time{}
@@ -1440,6 +1674,11 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			}
 		}
 	}
+	if ok && r.JoinSent && !l.Participant(ch.Conv, l.Self()) && endedBefore(ch.Members, l.Self(), r.Joined) {
+		// our join was written on a part of the history that was still coming: what undoes it here was
+		// written before we took the link, so the join is written again, after it
+		r, ok = b.reopenJoin(ch.Conv.Group)
+	}
 	if !ok || r.JoinSent || l.Participant(ch.Conv, l.Self()) || !l.HasRoster(ch.Conv) {
 		return
 	}
@@ -1448,6 +1687,22 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		return
 	}
 	a.joinNow(context.Background(), b, cv, ch.Conv)
+}
+
+// endedBefore reports whether these events hold the end of an earlier stay of ours, written before we
+// took the link at joined (ms): our own leaving, or the lifting of a ban. It is asked of the events that
+// have just arrived, never of what the log has held for long: a removal made after we are in, and our
+// own leaving now, stay final.
+func endedBefore(changes []convlog.MemberChange, self types.PeerID, joined int64) bool {
+	for _, m := range changes {
+		if len(m.Member) != 32 || m.TS >= joined || types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) != self {
+			continue
+		}
+		if m.Action == convlog.MemberUnban || m.Action == convlog.MemberRemove && m.Author == self {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrAlreadyMember reports an invitation to somebody who is in the group.

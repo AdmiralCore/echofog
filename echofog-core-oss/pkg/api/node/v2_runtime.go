@@ -253,6 +253,9 @@ func (n *NodeApi) startV2Locked() error {
 	return nil
 }
 
+// exitBudget is how long a stop gives the words of leaving; the rest of the stop takes about a second.
+const exitBudget = 4 * time.Second
+
 // stopV2 stops the v2 runtime and releases everything it holds.
 func (n *NodeApi) stopV2() {
 	n.v2l.Lock()
@@ -269,13 +272,14 @@ func (n *NodeApi) stopV2Locked() {
 	// A call is part of the node, not a thing that outlives it: the calls of groups and rooms are
 	// closed and the room is left while the transport still carries the word (CALLS-STOP-1). The
 	// exit has a short budget of its own: a stop does not wait on a slow network.
-	exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	exitCtx, exitCancel := context.WithTimeout(context.Background(), exitBudget)
 	if s.ap != nil {
-		s.ap.EndCalls(exitCtx)
-		// The word is queued in the chat outbox, which goes twice a second: push it now, while the
-		// sessions still carry it.
+		told := s.ap.EndCalls(exitCtx)
+		// The word is queued in the chat outbox, which a timer works on: push it now, while the
+		// sessions still carry it, to those it is for. What else waits in the outbox stays there: a stop
+		// calls nobody for it.
 		if s.rt != nil && s.rt.Chat() != nil {
-			_ = s.rt.Chat().Tick(exitCtx)
+			s.rt.Chat().Flush(exitCtx, told)
 		}
 	}
 	if s.calls != nil {
@@ -513,6 +517,15 @@ func (l lazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// Status says where a message of ours is: the app does not queue a copy of one that still waits.
+func (l lazyChat) Status(id [16]byte) (chat.State, bool) {
+	rt := l.r.get()
+	if rt == nil || rt.Chat() == nil {
+		return 0, false
+	}
+	return rt.Chat().Status(id)
+}
+
 // lazyFiles adds shares to the files/2 server of the runtime once it runs.
 type lazyFiles struct{ r *rtRef }
 
@@ -537,6 +550,9 @@ type v2Directory struct {
 	r    *rtRef
 	self [32]byte
 	pub  [32]byte
+	// lookup stands for the DHT when the chat directory is replaced (v2Hooks.ChatDir, tests only): the
+	// real one learns an account into the card book on the way, so it needs no second look.
+	lookup chat.Directory
 }
 
 func accountPub(a []byte) ([32]byte, bool) {
@@ -561,8 +577,14 @@ func (d v2Directory) Pub(ctx context.Context, nd [32]byte) ([32]byte, error) {
 			return pub, nil
 		}
 	}
-	if cl := rt.DHT(); cl != nil {
-		res, err := cl.Resolve(ctx, nd)
+	var dir chat.Directory = d.lookup
+	if dir == nil {
+		if cl := rt.DHT(); cl != nil {
+			dir = cl
+		}
+	}
+	if dir != nil {
+		res, err := dir.Resolve(ctx, nd)
 		if err != nil {
 			return [32]byte{}, err
 		}
@@ -874,11 +896,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("groups: %w", err)
 	}
-	directory := v2Directory{r: ref, self: account.NodeID(), pub: pub}
+	directory := v2Directory{r: ref, self: account.NodeID(), pub: pub, lookup: n.v2h.ChatDir}
 	eng, err := convsync.New(convsync.Config{
 		Pub: pub, Sign: sign, Store: s.st.Store("v2/app/convs"), IDs: s.ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 		Net: chatStates.Wrap(lazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Live: func(account [32]byte) bool { r := ref.get(); return r != nil && r.HasSession(node.NodeID(account)) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)

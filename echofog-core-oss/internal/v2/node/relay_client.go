@@ -88,6 +88,25 @@ func (c *relayClient) kickRegister() {
 	}
 }
 
+// holder is the node ID of a connected relay that took the rendezvous ID.
+func (c *relayClient) holder(id [32]byte) (NodeID, bool) {
+	if c.r.table == nil {
+		return NodeID{}, false
+	}
+	for _, est := range c.r.table.Sessions() {
+		if est == nil || est.Peer == nil || !liveSession(est) {
+			continue
+		}
+		c.mu.Lock()
+		ok := c.held[est.Session][id]
+		c.mu.Unlock()
+		if ok {
+			return NodeID(est.Peer.NodeID), true
+		}
+	}
+	return NodeID{}, false
+}
+
 // holds says whether some connected relay took the rendezvous ID.
 func (c *relayClient) holds(id [32]byte) bool {
 	c.mu.Lock()
@@ -293,7 +312,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// A secret that came with a link is held by everybody the link reached: any of them could
 	// register its ID. It is dialed with CONNECT.expect, and only through a relay that honours it
 	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
-	shared := len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+	shared := opt.space || opt.sharedSecret || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
 	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
 	if len(hops) == 0 {
 		if keep != nil {
@@ -302,7 +321,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		return nil, relay.ErrNoRelay
 	}
 	punching := r.punchEnabled() && dec.UDP // the row of this peer may forbid UDP altogether (T6.4)
-	co := relay.ConnectOptions{WantAddr: punching && r.mayAskAddress(card, local.AccessSecret)}
+	co := relay.ConnectOptions{WantAddr: punching && !opt.space && !opt.sharedSecret && r.mayAskAddress(card, local.AccessSecret)}
 	target := card.NodeID
 	if len(local.AccessSecret) > 0 {
 		// A hidden or unlisted peer is registered under rendezvous IDs only (services.md §6.3).

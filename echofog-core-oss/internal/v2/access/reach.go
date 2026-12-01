@@ -220,12 +220,16 @@ func (m *Manager) Pass(id PassID) (Info, bool) {
 	if r := m.invitations[id]; r != nil {
 		return m.infoInvitationLocked(r, now), true
 	}
+	if r := m.groups[id]; r != nil {
+		return m.infoGroupLocked(r, now), true
+	}
 	return Info{}, false
 }
 
 // Reachable lists the passes that must be reachable through the entry node now, the most important
-// first (drafts/reach-card.md §5): invitations with entries left, personal passes by last use, and
-// the pending passes last. The entry node holds a bounded number of IDs, so the order matters.
+// first (drafts/reach-card.md §5): invitations with entries left, personal passes by last use,
+// group passes, and the pending passes last. The entry node holds a bounded number of IDs, so the
+// order matters.
 func (m *Manager) Reachable() []Info {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -261,12 +265,22 @@ func (m *Manager) Reachable() []Info {
 		}
 		return bytesCompare(a.PassID[:], b.PassID[:]) < 0
 	})
-	out := make([]Info, 0, len(invites)+len(personal))
+	out := make([]Info, 0, len(invites)+len(personal)+len(m.groups))
 	for _, r := range invites {
 		out = append(out, m.infoInvitationLocked(r, now))
 	}
+	groups := m.activeGroupsLocked(now)
 	for _, r := range personal {
+		if r.Pending && groups != nil {
+			for _, g := range groups {
+				out = append(out, m.infoGroupLocked(g, now))
+			}
+			groups = nil
+		}
 		out = append(out, m.infoPersonalLocked(r, now))
+	}
+	for _, g := range groups {
+		out = append(out, m.infoGroupLocked(g, now))
 	}
 	return out
 }
@@ -320,7 +334,7 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 	active, recent := 0, 0
 	hourAgo := unix(now.Add(-time.Hour))
 	for _, r := range m.personal {
-		if !r.Pending {
+		if !r.Pending || r.Newcomer {
 			continue
 		}
 		if personalActive(r, now) {
@@ -331,4 +345,28 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 		}
 	}
 	return active < MaxPendingContacts && recent < MaxNewPendingPerHour
+}
+
+// RevokeNewcomer ends the passes an account got by a space link and was not accepted with: it is
+// removed from the space, and what let it in goes with it (T11). It tells how many ended.
+func (m *Manager) RevokeNewcomer(node [32]byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0, ErrClosed
+	}
+	now := m.clk.Now()
+	n := 0
+	var errs []error
+	for _, r := range m.personal {
+		if r.Node != node || !r.Newcomer || !r.Pending || r.Revoked {
+			continue
+		}
+		if _, err := m.revokePersonalLocked(r, now); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }

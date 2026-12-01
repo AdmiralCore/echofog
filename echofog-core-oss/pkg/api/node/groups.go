@@ -46,6 +46,11 @@ type GroupDTO struct {
 	MyRole      string `json:"myRole"`
 	// Closed: the owner closed the group; it is an archive to read
 	Closed bool `json:"closed,omitempty"`
+	// PendingUntil: while we wait to be let in, the time (unix seconds) up to which the request is
+	// repeated (protocol 2)
+	PendingUntil int64 `json:"pendingUntil,omitempty"`
+	// PendingExpired: that time has passed and nobody answered; the request is not repeated
+	PendingExpired bool `json:"pendingExpired,omitempty"`
 }
 
 type GroupMemberDTO struct {
@@ -982,6 +987,11 @@ func (n *v1GroupBackend) SetGroupRole(groupID, memberID, role string) error {
 	return f.SetRole(groupID, memberID, role)
 }
 
+// RetryPendingJoins does nothing on protocol 1: a v1 join request is not repeated.
+func (n *v1GroupBackend) RetryPendingJoins() (int, error) {
+	return 0, nil
+}
+
 // RemoveGroupMember kicks a member out of the group, or bans them.
 func (n *v1GroupBackend) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	f, err := n.groupsFacade()
@@ -1052,4 +1062,14 @@ func (n *v1CallBackend) EndGroupCall(groupID, callID string) error {
 		return err
 	}
 	return f.EndCall(groupID, "", callID)
+}
+
+// UnbanGroupMember lifts a ban. Lifting a ban is not offered by the protocol-1 groups.
+func (n *v1GroupBackend) UnbanGroupMember(groupID, memberID string) error {
+	return errors.New("lifting a ban is not offered by the protocol-1 groups")
+}
+
+// GroupBans lists the banned members. The protocol-1 groups offer no such list.
+func (n *v1GroupBackend) GroupBans(groupID string) ([]string, error) {
+	return nil, errors.New("the ban list is not offered by the protocol-1 groups")
 }
