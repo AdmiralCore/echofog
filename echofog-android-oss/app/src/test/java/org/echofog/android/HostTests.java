@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -230,8 +231,10 @@ public final class HostTests {
     // A script in the page could point the app at another entry node, or tell it another country:
     // what changes how the app reaches the network is confirmed in the host's own dialog.
     private static void confirmTests() {
+        // adding a contact dials the node the link names, and lets that node in
         test("a call that changes the way into the network waits for the host's yes", () -> {
-            for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode"}) {
+            for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
+                    "PhoneAddContact"}) {
                 FakeCore core = new FakeCore();
                 Out out = new Out();
                 AskingHost host = new AskingHost();
@@ -295,6 +298,46 @@ public final class HostTests {
                     "reality2-quic://:443", "reality2-quic://host", "reality2-quic://a.example:443\nreality2-quic://b.example:443"}) {
                 same(EntryAddress.of(other), null, String.valueOf(other));
             }
+        });
+    }
+
+    // A window made again while the keystore works must find the same sealing going on, not offer
+    // to make another account.
+    private static void sealingTests() {
+        test("while an account is being sealed there is that one and no other", () -> {
+            Sealing sealing = new Sealing();
+            List<Runnable> queued = new ArrayList<>();
+            List<String> ran = new ArrayList<>();
+            check(sealing.running() == null, "at first");
+            CompletableFuture<String> first = sealing.start(queued::add, () -> {
+                ran.add("first");
+                return null;
+            });
+            CompletableFuture<String> second = sealing.start(queued::add, () -> {
+                ran.add("second");
+                return null;
+            });
+            check(first == second, "a second start did not join the first");
+            check(sealing.running() == first, "running");
+            same(queued.size(), 1, "jobs");
+            queued.get(0).run();
+            same(ran, Arrays.asList("first"), "ran");
+            check(first.isDone() && first.get() == null, "ended well");
+            check(sealing.running() == null, "after the end");
+        });
+
+        test("a failed or crashed sealing ends with a text, and another can start", () -> {
+            Sealing sealing = new Sealing();
+            same(sealing.start(NOW, () -> "mobile: broken").get(5, TimeUnit.SECONDS), "mobile: broken", "failure");
+            String crash = sealing.start(NOW, () -> {
+                throw new IllegalStateException("secret detail");
+            }).get(5, TimeUnit.SECONDS);
+            same(crash, "IllegalStateException", "a crash is named by its type only");
+            check(sealing.running() == null, "after a crash");
+            Executor full = r -> {
+                throw new RejectedExecutionException();
+            };
+            check(sealing.start(full, () -> null).get(5, TimeUnit.SECONDS) != null, "a job that never ran is no success");
         });
     }
 
@@ -734,6 +777,7 @@ public final class HostTests {
         bridgeTests();
         confirmTests();
         phraseTests();
+        sealingTests();
         assetTests();
         blobTests();
         System.out.println(failures == 0 ? "OK" : failures + " failure(s)");

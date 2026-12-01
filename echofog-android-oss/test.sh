@@ -11,6 +11,7 @@ cd "$here/app/src"
   main/java/org/echofog/android/Bridge.java \
   main/java/org/echofog/android/EntryAddress.java \
   main/java/org/echofog/android/PhraseProblem.java \
+  main/java/org/echofog/android/Sealing.java \
   main/java/org/echofog/android/Assets.java \
   main/java/org/echofog/android/CoreLifecycle.java \
   main/java/org/echofog/android/CoreState.java \
