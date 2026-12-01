@@ -4,7 +4,7 @@
   import QRCode from 'qrcode';
   import { me, profile, restoredNote } from '../stores/session.js';
   import { openLinkDialog, readContactBox } from '../links.js';
-  import { isV2 } from '../stores/protocol.js';
+  import { isV2, protocolKnown, v2Blocked } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
   import { chats, listedChats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
@@ -169,7 +169,7 @@
   let newAsk = false;
   let qrFor = '';
   let preparing = false; // a new link was asked for and the core has not given it yet
-  $: myLink = meLinkOf({ v2: $isV2, pubKey: $me.pubKey, name: currentDisplayName($profile), v2Link });
+  $: myLink = meLinkOf({ known: $protocolKnown, v2: $isV2, pubKey: $me.pubKey, name: currentDisplayName($profile), v2Link });
   $: if (panel === 'me' && myLink && myLink !== qrFor) { qrFor = myLink; makeQR(myLink); }
   async function makeQR(text) {
     const img = await QRCode.toDataURL(text, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
@@ -185,6 +185,7 @@
   async function loadMyLink() {
     clearTimeout(linkTimer);
     if (!$isV2 || panel !== 'me') return;
+    if ($v2Blocked) { v2Link = null; linkNote = $t('protocol.blocked'); return; }
     try {
       v2Link = await App.GetContactLink();
       linkNote = '';
@@ -405,13 +406,17 @@
             </form>
           {:else if panel === 'me'}
             <div class="stack tight">
-              <p class="small muted">{$t('chats.meHint', { name: currentDisplayName($profile) })}</p>
+              <p class="small muted">{$t($protocolKnown && !$isV2 ? 'chats.meHint' : 'chats.meHintV2', { name: currentDisplayName($profile) })}</p>
               {#if qr && myLink}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
               <div class="row">
                 <button class="grow with-icon center" disabled={!myLink} on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
-                <button class="grow with-icon center" on:click={() => copyText('key', $me.pubKey)}><Icon name={copied === 'key' ? 'check' : 'key'} size={15} />{copied === 'key' ? $t('common.copied') : $t('chats.copyKey')}</button>
+                {#if $protocolKnown && !$isV2}
+                  <button class="grow with-icon center" on:click={() => copyText('key', $me.pubKey)}><Icon name={copied === 'key' ? 'check' : 'key'} size={15} />{copied === 'key' ? $t('common.copied') : $t('chats.copyKey')}</button>
+                {/if}
               </div>
-              {#if linkNote}<p class="small muted">{linkNote}</p>{/if}
+              {#if linkNote}<p class="small muted">{linkNote}</p>
+              {:else if !myLink}<p class="small muted">{$t('chats.linkWaiting')}</p>{/if}
+              {#if $protocolKnown && !$isV2}<p class="small muted">{$t('chats.meOldProtocol')}</p>{/if}
               {#if $isV2 && v2Link}
                 {#if newAsk}
                   <p class="small muted">{$t('chats.linkNewAsk')}</p>
@@ -492,6 +497,7 @@
           {:else}
             <span class="empty-ic"><Icon name="message" size={22} /></span>
             <p class="small muted">{$t('chats.empty')}</p>
+            {#if $isV2}<p class="small faint">{$t('chats.emptyMoved')}</p>{/if}
             {#if needsFirstLink($chats, $netStatus, firstSkipped)}
               <div class="firstlink">
                 <b class="small">{$t('links.first.title')}</b>

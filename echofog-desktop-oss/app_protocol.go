@@ -8,7 +8,7 @@ import (
 	api "github.com/echofog/echofog-core/pkg/api/node"
 )
 
-// The protocol the node runs: 1 (the default until T15.5) or 2. The choice saved in the settings applies
+// The protocol the node runs: 2 (the default) or 1 (out of date, only when asked for). The choice saved in the settings applies
 // from the next start; the launch flag --protocol 2 (or --protocol=2) chooses the mode of one run and
 // saves nothing.
 const protocolFlag = "--protocol"
@@ -54,6 +54,9 @@ func applyProtocolFlag() {
 type ProtocolDTO struct {
 	Running int `json:"running"`
 	Next    int `json:"next"`
+	// Blocked: protocol 2 did not start its network, because the profile asks for a proxy, Tor,
+	// anonymous mode or an own relay, which it does not support yet.
+	Blocked bool `json:"blocked"`
 }
 
 // GetProtocol returns the protocol of this run and the one saved for the next start.
@@ -62,7 +65,7 @@ func (a *App) GetProtocol() (ProtocolDTO, error) {
 	if n == nil {
 		return ProtocolDTO{}, errNodeNotStarted
 	}
-	return ProtocolDTO{Running: n.GetProtocol(), Next: n.SavedProtocol()}, nil
+	return ProtocolDTO{Running: n.GetProtocol(), Next: n.SavedProtocol(), Blocked: n.V2Blocked()}, nil
 }
 
 // SetProtocol saves the protocol for the next start; the running node is not touched.

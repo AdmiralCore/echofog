@@ -5,9 +5,10 @@
   import { tick } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../motion.js';
   import { App, errText } from '../api.js';
-  import { openLink, classifyLink, linkProblem } from '../links.js';
+  import { openLink, classifyLink, linkCard, linkProblem } from '../links.js';
   import { addContact, joinGroup, loadChats, openChat } from '../stores/chats.js';
   import { showPaid } from '../stores/protocol.js';
+  import { isV2 } from '../stores/protocol.js';
   import { view } from '../stores/nav.js';
   import { features } from '../features.js'; // the "use as exit" actions are the VPN's: hidden with it (UI-HIDE-1)
   import { t } from '../i18n/index.js';
@@ -60,9 +61,8 @@
       if (link && s === link.text) group = p;
     } catch (_) { /* an older core: the plain note */ }
   }
-  $: hidden = link?.kind === 'join' && invite?.private;
-  // a public node: by address, or the link of one
-  $: node = link?.kind === 'node' || (link?.kind === 'join' && invite && !invite.private);
+  // what the link is: a person's, a node's, an old one (see linkCard)
+  $: card = linkCard(link, invite, $isV2);
   $: peerId = link?.peerId || invite?.peerId || '';
 
   async function act(id, fn, then) {
@@ -85,7 +85,8 @@
   // adding a relay is a v1 action: on protocol 2 the button is absent and a stale click does nothing
   const addRelay = () => ($showPaid ? act('relay', () => App.AddRelay(link.text), () => (done = $t('links.relayAdded'))) : undefined);
   const addBootstrap = () => act('boot', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')));
-  const addPerson = () => act('contact', () => addContact(link.key, name.trim()), () => { view.set('chats'); close(); });
+  // protocol 2 adds a person by the link itself, protocol 1 by the key
+  const addPerson = () => act('contact', () => addContact(card === 'person' ? link.text : link.key, name.trim()), () => { view.set('chats'); close(); });
   const joinTheGroup = () => act('group', () => joinGroup(link.text), () => { view.set('chats'); close(); });
 
   // a group's file (.fogzip): its invitation and history, sealed with a password told apart
@@ -133,13 +134,15 @@
         <p class="small error">{$t(problem === 'damaged' ? 'links.damaged' : problem === 'long' ? 'links.tooLong' : problem === 'foreign' ? 'links.foreign' : 'links.unknown')}</p>
       {:else if link}
         <div class="what">
-          {#if link.kind === 'join' && !invite && !error}
+          {#if card === 'reading' && !error}
             <span class="small faint">{$t('links.reading')}</span>
-          {:else if hidden}
+          {:else if card === 'old'}
+            <span class="small">{$t('chats.err.keyNeedsLink')}</span>
+          {:else if card === 'hidden'}
             <b>{$t('links.kind.hidden')}</b>
             <span class="small faint">{$t('links.hiddenNote')} · <span class="mono">{short(peerId)}</span></span>
-          {:else if node}
-            <b>{invite?.server || link.kind === 'node' ? $t('links.kind.server') : $t('links.kind.node')}</b>
+          {:else if card === 'server' || card === 'node'}
+            <b>{card === 'server' ? $t('links.kind.server') : $t('links.kind.node')}</b>
             <span class="small faint">
               <span class="mono">{short(peerId)}</span>
               {#if invite?.sni}{' · '}{$t('links.cover', { sni: invite.sni })}{/if}
@@ -148,20 +151,20 @@
           {:else if link.kind === 'entry'}
             <b>{$t('links.entryAsk')}</b>
             <span class="small faint">{$t('links.kind.entry')} · <span class="mono">{entryHost(link.text)}</span></span>
-          {:else if link.kind === 'contact'}
+          {:else if card === 'contact' || card === 'person'}
             <b>{$t('links.kind.contact')}</b>
-            <span class="small faint mono">{short(link.key)}</span>
-          {:else if link.kind === 'group'}
+            <span class="small faint mono">{short(card === 'person' ? peerId : link.key)}</span>
+          {:else if card === 'group'}
             <b>{group ? group.title : $t('links.kind.group')}</b>
             <span class="small faint">{#if group}{$t('chats.invCard.' + group.kind)}{#if group.members}{' · '}{$t('chats.members', { n: group.members })}{/if}{#if group.approval}{' · '}{$t('chats.inv.withApproval')}{/if}{#if group.expired}{' · '}{$t('chats.invCard.expired')}{/if}{:else}{$t('links.groupNote')}{/if}</span>
           {/if}
         </div>
 
         <div class="actions">
-          {#if hidden}
+          {#if card === 'hidden'}
             <button class="primary" disabled={!!busy} on:click={joinHidden}>{#if busy === 'join'}<span class="spinner light"></span>{/if}{$t('links.join')}</button>
             {#if $features.vpn}<button disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner"></span>{/if}{$t('links.joinAndVpn')}</button>{/if}
-          {:else if node}
+          {:else if card === 'server' || card === 'node'}
             {#if $features.vpn}<button class="primary" disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner light"></span>{/if}<Icon name="shield" size={16} /> {$t('links.useAsExit')}</button>{/if}
             {#if $showPaid}
               <button disabled={!!busy} on:click={addRelay}>{#if busy === 'relay'}<span class="spinner"></span>{/if}<Icon name="relay" size={16} /> {$t('links.addRelay')}</button>
@@ -171,10 +174,11 @@
             <button disabled={!!busy} on:click={addBootstrap}>{#if busy === 'boot'}<span class="spinner"></span>{/if}<Icon name="globe" size={16} /> {$t('links.addBootstrap')}</button>
           {:else if link.kind === 'entry'}
             <button class="primary" disabled={!!busy} on:click={() => act('entry', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')))}>{#if busy === 'entry'}<span class="spinner light"></span>{/if}<Icon name="globe" size={16} /> {$t('links.addEntry')}</button>
-          {:else if link.kind === 'contact'}
+          {:else if card === 'contact' || card === 'person'}
             <input bind:value={name} maxlength="64" placeholder={$t('links.contactName')} on:keydown={(e) => e.key === 'Enter' && name.trim() && addPerson()} />
             <button class="primary" disabled={!!busy || !name.trim()} on:click={addPerson}>{#if busy === 'contact'}<span class="spinner light"></span>{/if}<Icon name="userPlus" size={16} /> {$t('links.addContact')}</button>
-          {:else if link.kind === 'group'}
+            {#if card === 'person' && $features.vpn}<button disabled={!!busy} on:click={useAsExit}>{#if busy === 'exit'}<span class="spinner"></span>{/if}<Icon name="shield" size={16} /> {$t(invite?.private ? 'links.joinAndVpn' : 'links.useAsExit')}</button>{/if}
+          {:else if card === 'group'}
             <button class="primary" disabled={!!busy || group?.expired || group?.joined} on:click={joinTheGroup}>{#if busy === 'group'}<span class="spinner light"></span>{/if}<Icon name="users" size={16} /> {$t('links.joinGroup')}</button>
           {/if}
         </div>
