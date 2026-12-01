@@ -310,6 +310,10 @@ type StreamDiag struct {
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
 	// Regulator is the rate control of an own stream (nil: not the node's own).
 	Regulator *RegulatorDiag
+	// Link is the way the stream takes; SentFeedback what the node last reported on a stream it
+	// watches (nil: nothing).
+	Link         *LinkDiag
+	SentFeedback *media.Feedback
 }
 
 // StreamDiag returns the counters of a stream in the active call (false: no call).
@@ -327,6 +331,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 	if own {
 		reg = m.regulatorDiagLocked(room)
 	}
+	link, sent := m.linkDiagLocked(room, streamID), m.sentFeedbackLocked(room, streamID)
 	m.mu.Unlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
@@ -335,6 +340,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 	if own {
 		out.SendKbps, out.Regulator = kbps, reg
 	}
+	out.Link, out.SentFeedback = link, sent
 	return out, true
 }
 

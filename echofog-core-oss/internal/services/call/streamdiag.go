@@ -7,6 +7,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // What the regulator of a stream's rate does, for the stream's statistics and its log
@@ -135,16 +136,100 @@ type LinkDiag struct {
 }
 
 // linkDiagLocked is the way of a stream (nil: a stream the node neither sends nor watches).
-func (m *CallManager) linkDiagLocked(room *ActiveRoomState, streamID string) *LinkDiag { return nil }
+func (m *CallManager) linkDiagLocked(room *ActiveRoomState, streamID string) *LinkDiag {
+	var other types.PeerID
+	if _, own := room.localStreams[streamID]; own {
+		if kids := room.StreamEngine.GetDownstream(streamID, m.selfID); len(kids) > 0 {
+			other = kids[0]
+		} else {
+			for v := range room.paths[streamID] {
+				other = v
+				break
+			}
+		}
+	} else if room.watching[streamID] {
+		other, _ = room.StreamEngine.GetUpstream(streamID, m.selfID)
+	} else {
+		return nil
+	}
+	l := &LinkDiag{}
+	if t, ok := m.sender.(transport.PathTeller); ok && other != (types.PeerID{}) {
+		l.Path, l.HasPath = t.PathInfo(other)
+	}
+	if rtt := l.Path.CarrierRTT; l.Path.HasCarrier && rtt > 0 {
+		l.CwndKbps = int(float64(l.Path.CwndBytes) * 8 / 1000 / rtt.Seconds())
+	}
+	if b, ok := m.sender.(transport.BurstMeter); ok {
+		l.MaxBurst = b.TakeBurstPeak()
+	}
+	if g, ok := m.sender.(transport.PortGauge); ok {
+		l.PortQueue, l.PortQueueMax = g.PortQueue()
+	}
+	return l
+}
 
 // sentFeedbackLocked is what the node last reported on a stream it watches (nil: nothing).
 func (m *CallManager) sentFeedbackLocked(room *ActiveRoomState, streamID string) *media.Feedback {
-	return nil
+	fb, ok := room.sentFeedback[streamID]
+	if !ok {
+		return nil
+	}
+	return &fb
 }
 
 // pathEventsLocked tells every change of the path to a member of the call, at once.
-func (m *CallManager) pathEventsLocked(room *ActiveRoomState, now time.Time) {}
+func (m *CallManager) pathEventsLocked(room *ActiveRoomState, now time.Time) {
+	t, ok := m.sender.(transport.PathTeller)
+	if !ok {
+		return
+	}
+	for peer := range room.ConnectedPeers {
+		if peer == m.selfID {
+			continue
+		}
+		var at seenPath
+		if id, kind, ok := t.ActivePath(peer); ok {
+			at = seenPath{id: id, kind: kind}
+		}
+		if at == room.seenPaths[peer] {
+			continue
+		}
+		room.seenPaths[peer] = at
+		kind := at.kind
+		if kind == "" {
+			kind = "none"
+		}
+		m.logger.Info("Stream event", "event", "path", "path", kind, "path_id", at.id, "peer", calllog.Peer(peer))
+	}
+}
+
+// seenPath is a path as it was last told; the zero value is none.
+type seenPath struct {
+	id   uint64
+	kind string
+}
 
 // overflowEventLocked tells that a queue overflowed, at most once a second, with what was dropped
 // since it was told last.
-func (m *CallManager) overflowEventLocked(room *ActiveRoomState, now time.Time) {}
+func (m *CallManager) overflowEventLocked(room *ActiveRoomState, now time.Time) {
+	if now.Sub(room.overflowAt) < time.Second {
+		return
+	}
+	var drops transport.LinkDrops
+	if c, ok := m.sender.(transport.DropCounter); ok {
+		drops = c.LinkDrops()
+	}
+	queued, _ := room.videoPressure()
+	args := linkDropArgs(drops, room.overflowDrops)
+	video := queued - min(queued, room.overflowVideo)
+	newDrops := drops.Port > room.overflowDrops.Port || drops.Session > room.overflowDrops.Session ||
+		drops.Carrier > room.overflowDrops.Carrier || drops.Rate > room.overflowDrops.Rate
+	if !newDrops && video == 0 {
+		// a session that closed took its counts: start from what there is now
+		room.overflowDrops, room.overflowVideo = drops, queued
+		return
+	}
+	room.overflowAt, room.overflowDrops, room.overflowVideo = now, drops, queued
+	m.logger.Info("Stream event", "event", "overflow", "port", args[1], "session", args[3], "carrier", args[5], "rate", args[7],
+		"send_queue", video)
+}

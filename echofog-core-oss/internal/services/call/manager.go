@@ -170,6 +170,11 @@ type ActiveRoomState struct {
 	ownLevel map[string]media.Congestion
 	// sentFeedback is the report last sent up on each watched stream
 	sentFeedback map[string]media.Feedback
+	// what the stream events told last: the path to each member, the drops and when
+	seenPaths     map[types.PeerID]seenPath
+	overflowAt    time.Time
+	overflowDrops transport.LinkDrops
+	overflowVideo uint64
 
 	lastJoin, lastMemberHB, lastCoordHB, lastPing, lastReconcile, lastSeenGC, lastSyncReq, lastParentLost time.Time
 

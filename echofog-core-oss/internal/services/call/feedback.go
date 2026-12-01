@@ -374,6 +374,12 @@ func (m *CallManager) feedbackTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 	for id, fb := range own {
 		room.ownLevel[id] = fb.Level
+		room.sentFeedback[id] = fb
+	}
+	for id := range room.sentFeedback {
+		if !room.watching[id] {
+			delete(room.sentFeedback, id)
+		}
 	}
 	ob := room.Dispatcher.Outbox()
 	for id := range room.watching {
