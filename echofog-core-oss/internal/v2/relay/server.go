@@ -956,12 +956,6 @@ func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
 				s.kill(c)
 				return
 			}
-			if c.mode == ModeStream {
-				// A relayed call's media is in these bytes: the carrier toward the other end keeps
-				// its media floor at the rate they are forwarded (see mux.MediaOfferer). They
-				// passed the sender's rate limit above.
-				dst.OfferMedia(n)
-			}
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				s.kill(c)
 				return
