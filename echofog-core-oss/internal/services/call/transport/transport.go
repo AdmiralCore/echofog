@@ -87,6 +87,7 @@ type PathInfo struct {
 	// DropFull and DropAged what it dropped for lack of room and for waiting too long.
 	Queue, QueuePeak   int
 	DropFull, DropAged uint64
+	DropRecv           uint64 // datagrams the path's own receive queue had no room for
 }
 
 // PathTeller is implemented by a transport that knows its paths.
@@ -100,6 +101,12 @@ type PathTeller interface {
 // before it reaches the call: how many wait now, and the most since the last call.
 type PortGauge interface {
 	PortQueue() (now, peak int)
+}
+
+// ClockCorrector is implemented by a transport whose times are corrected: by how much the clock
+// it stamps with is ahead of the local one. Two logs of one call are laid over each other with it.
+type ClockCorrector interface {
+	ClockCorrection() time.Duration
 }
 
 // BurstMeter is implemented by a transport that measures how bursty the media it sends is: the

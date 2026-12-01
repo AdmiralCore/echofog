@@ -133,6 +133,11 @@ type LinkDiag struct {
 	MaxBurst int
 	// PortQueue and PortQueueMax are the node's queue of call media waiting for the call.
 	PortQueue, PortQueueMax int
+	// Drops is what the node lost on its own side of its links since it started, when HasDrops.
+	Drops    transport.LinkDrops
+	HasDrops bool
+	// ClockCorrection is how far the transport's clock is ahead of the local one.
+	ClockCorrection time.Duration
 }
 
 // linkDiagLocked is the way of a stream (nil: a stream the node neither sends nor watches).

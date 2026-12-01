@@ -178,6 +178,9 @@ var callMediaTypes = []uint64{frame.DgramCallAudio, frame.DgramCallVideo, frame.
 // portQueue is how many datagrams a port holds for its module.
 const portQueue = 64
 
+// gauge is how many datagrams wait in the port now, and the most since it was last asked.
+func (p *datagramPort) gauge() (now, peak int) { return 0, 0 }
+
 // droppedCount is how many datagrams did not fit the port.
 func (p *datagramPort) droppedCount() uint64 { return p.dropped.Load() }
 

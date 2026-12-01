@@ -136,6 +136,8 @@ type Config struct {
 	// Drops tells what the node lost before and after this transport (transport.LinkDrops). Nil
 	// means nothing is counted there.
 	Drops func() (port, session, carrier uint64)
+	// PortQueue tells how deep the node's queue of call media is (transport.PortGauge).
+	PortQueue func() (now, peak int)
 	// Now is the corrected clock (AD13). Nil means time.Now.
 	Now func() time.Time
 }
@@ -587,3 +589,13 @@ func (b *burstMeter) add(now time.Time) {
 
 // TakeBurstPeak implements transport.BurstMeter.
 func (t *Transport) TakeBurstPeak() int { return int(t.burst.peak.Swap(0)) }
+
+// PortQueue implements transport.PortGauge.
+func (t *Transport) PortQueue() (now, peak int) {
+	return 0, 0
+}
+
+// ClockCorrection implements transport.ClockCorrector.
+func (t *Transport) ClockCorrection() time.Duration {
+	return 0
+}

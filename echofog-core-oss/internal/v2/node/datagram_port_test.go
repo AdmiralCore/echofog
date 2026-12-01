@@ -89,3 +89,19 @@ func TestOtherPortsKeepASmallQueue(t *testing.T) {
 		t.Fatalf("a port that is not the call media holds %d datagrams, want %d", n, portQueue)
 	}
 }
+
+// The port tells how deep its queue is and was since it was last asked (STREAM-METRICS-1a).
+func TestMediaPortTellsItsDepth(t *testing.T) {
+	b, p := mediaPort(t)
+	flood(b, frame.DgramCallVideo, 100, 100)
+	if now, peak := p.gauge(); now != 100 || peak != 100 {
+		t.Fatalf("100 waiting: now %d, peak %d", now, peak)
+	}
+	drainPort(t, p)
+	if now, peak := p.gauge(); now != 0 || peak != 100 {
+		t.Fatalf("drained: now %d, peak since the last read %d", now, peak)
+	}
+	if now, peak := p.gauge(); now != 0 || peak != 0 {
+		t.Fatalf("asked again: now %d, peak %d", now, peak)
+	}
+}
