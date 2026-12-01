@@ -109,14 +109,11 @@ func newReturnPair(t *testing.T) *returnPair {
 		c.ListenerSources = []node.ListenerSource{node.Noise3Listener{
 			Addr: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port).String(), Masks: []noise3.MaskKey{mk}}}
 		c.Chat = true
-		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) {
-			p.mu.Lock()
-			p.got[in.Message.Text] = time.Now()
-			p.mu.Unlock()
-		}}
+		c.ChatEvents = chat.Events{Message: p.hear}
 	})
 	p.a = newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 		c.Chat = true
+		c.ChatEvents = chat.Events{Message: p.hear}
 		c.DialContext = p.network.dial
 		// noise3 goes directly only inside one country (wire.md section 1)
 		one := func(netip.Addr) (string, bool) { return "XX", true }
@@ -127,6 +124,12 @@ func newReturnPair(t *testing.T) *returnPair {
 	p.a.start(t)
 	p.card = p.b.peerCard(t)
 	return p
+}
+
+func (p *returnPair) hear(in chat.Incoming) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got[in.Message.Text] = time.Now()
 }
 
 // session dials the node unless a session that carries a stream is there, as the keeper of the
@@ -144,9 +147,11 @@ func (p *returnPair) session(within time.Duration) error {
 	return err
 }
 
-func (p *returnPair) say(t *testing.T, text string) {
+func (p *returnPair) say(t *testing.T, text string) { t.Helper(); sayTo(t, p.a, p.b, text) }
+
+func sayTo(t *testing.T, from, to *testNode, text string) {
 	t.Helper()
-	if _, err := p.a.rt.Chat().Send(context.Background(), [32]byte(p.b.id.NodeID),
+	if _, err := from.rt.Chat().Send(context.Background(), [32]byte(to.id.NodeID),
 		&chatpb.PersonalMessageProto{Text: text, Timestamp: time.Now().Unix()}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -186,8 +191,9 @@ func (p *returnPair) liveSessions() (ids [][16]byte) {
 	return ids
 }
 
-// networkReturn runs one outage and measures the way back.
-func networkReturn(t *testing.T, silent bool, outage time.Duration) {
+// networkReturn runs one outage and measures the way back. atLoss says the platform also reports
+// the moment the network goes away (Android does); the keeper of the desktop reports the return.
+func networkReturn(t *testing.T, silent, atLoss bool, outage time.Duration) {
 	p := newReturnPair(t)
 	if err := p.session(20 * time.Second); err != nil {
 		t.Fatalf("the first session: %v", err)
@@ -212,8 +218,11 @@ func networkReturn(t *testing.T, silent bool, outage time.Duration) {
 		defer cancel()
 		_ = p.a.rt.NetworkChanged(ctx, node.DialOpt{})
 	}
-	changed()
+	if atLoss {
+		changed()
+	}
 	p.say(t, "во время обрыва")
+	sayTo(t, p.b, p.a, "к вернувшемуся")
 	// during the outage the client keeps trying, as the keeper does
 	for end := time.Now().Add(outage); time.Now().Before(end); {
 		_ = p.session(2 * time.Second)
@@ -247,13 +256,19 @@ func networkReturn(t *testing.T, silent bool, outage time.Duration) {
 		t.Fatal("the message of the outage did not arrive within 4 minutes of the return")
 	}
 	mailIn := at.Sub(back)
-	t.Logf("outage %s (silent=%v): a session %s after the return, the message %s after it", outage, silent,
-		sessionIn.Round(100*time.Millisecond), mailIn.Round(100*time.Millisecond))
+	toA, ok := p.waitHeard(t, "к вернувшемуся", 4*time.Minute)
+	if !ok {
+		t.Fatal("the message to the client did not arrive within 4 minutes of the return")
+	}
+	inIn := toA.Sub(back)
+	t.Logf("outage %s (silent=%v, reported at the loss=%v): a session %s after the return, what the client wrote %s, what was written to it %s",
+		outage, silent, atLoss, sessionIn.Round(100*time.Millisecond), mailIn.Round(100*time.Millisecond), inIn.Round(100*time.Millisecond))
 	if sessionIn > sessionAfterReturn {
 		t.Errorf("a session %s after the return, want at most %s", sessionIn.Round(100*time.Millisecond), sessionAfterReturn)
 	}
-	if mailIn > mailAfterReturn {
-		t.Errorf("the message %s after the return, want at most %s", mailIn.Round(100*time.Millisecond), mailAfterReturn)
+	if mailIn > mailAfterReturn || inIn > mailAfterReturn {
+		t.Errorf("the messages %s and %s after the return, want at most %s", mailIn.Round(100*time.Millisecond),
+			inIn.Round(100*time.Millisecond), mailAfterReturn)
 	}
 }
 
@@ -284,14 +299,21 @@ func TestNetworkReturnsAfterTheDeviceHadNone(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
-	networkReturn(t, false, outageFor(t, 30*time.Second))
+	networkReturn(t, false, true, outageFor(t, 30*time.Second))
+}
+
+func TestNetworkReturnsToADesktopThatHadNone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an outage takes real time")
+	}
+	networkReturn(t, false, false, outageFor(t, 30*time.Second))
 }
 
 func TestNetworkReturnsAfterABlackHole(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
-	networkReturn(t, true, outageFor(t, 30*time.Second))
+	networkReturn(t, true, true, outageFor(t, 30*time.Second))
 }
 
 // A session that lost every path is not what the node is connected by. After the platform said the
@@ -350,5 +372,45 @@ func TestNetworkChangeIsNotUndoneByADialItOvertook(t *testing.T) {
 	p.network.down.Store(false)
 	if err := p.session(8 * time.Second); err != nil {
 		t.Fatalf("the dial after the one the change overtook: %v", err)
+	}
+}
+
+// The loop that fetches from the mailbox doubles its pause with every round that fails, up to
+// minutes. The return of the network ends that pause as well: what waits on the relay is not left
+// there until the pause runs out.
+func TestNetworkChangeWakesTheMailboxFetch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the pause of the fetch loop takes real time to grow")
+	}
+	w := newMailboxWorld(t)
+	var down atomic.Bool
+	down.Store(true)
+	rcpt := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
+		c.Chat = true
+		c.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} }
+		c.ChatContacts = func() [][32]byte { return nil }
+		c.MailboxWait = time.Second
+	})
+	rcpt.start(t)
+	dial := w.dialOpts(t)
+	node.SetMailboxClientOpts(rcpt.rt, func(device [32]byte) node.DialOpt {
+		if down.Load() {
+			return node.DialOpt{} // no way to the relay
+		}
+		return dial(device)
+	})
+	// rounds fail at about 0, 2, 6 and 14 s: the next one is due at about 30 s
+	time.Sleep(16 * time.Second)
+	if q := node.MailboxQueues(rcpt.rt); len(q) != 0 {
+		t.Fatalf("a queue appeared without a way to the relay: %v", q)
+	}
+	down.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = rcpt.rt.NetworkChanged(ctx, node.DialOpt{})
+	for end := time.Now().Add(6 * time.Second); len(node.MailboxQueues(rcpt.rt)) == 0; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the fetch loop did not come back to the relay within 6 s of the change")
+		}
 	}
 }
