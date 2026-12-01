@@ -42,6 +42,23 @@ func (c *Conn) DatagramQueue() (now, peak int) {
 	return now, peak
 }
 
+// CarrierNamer is implemented by a carrier that knows what carries it (optional): "noise3",
+// "reality2-quic", "reality2-tcp" or "ws2". A relayed path's is that of the connection to the
+// relay. A carrier that wraps another forwards it.
+type CarrierNamer interface {
+	CarrierName() string
+}
+
+// CarrierNameOf is the name of c's carrier, "" when it tells none.
+func CarrierNameOf(c any) string { return "" }
+
+// CarrierName is the carrier the connection travels in (CarrierNamer).
+func (c *Conn) CarrierName() string { return "" }
+
+// SetCarrierName names the carrier the connection travels in; call it before the connection is
+// handed on.
+func (c *Conn) SetCarrierName(name string) {}
+
 // LinkInfo is what a session knows of the path it sends on now.
 type LinkInfo struct {
 	PathID uint64
@@ -49,8 +66,9 @@ type LinkInfo struct {
 	// RTT is the path's last measured round trip, MinRTT the lowest measured on it (0: none yet).
 	RTT, MinRTT time.Duration
 	// Carrier is what the path's carrier knows of its connection, when HasCarrier.
-	Carrier    CarrierStats
-	HasCarrier bool
+	Carrier     CarrierStats
+	CarrierName string
+	HasCarrier  bool
 	// Queue and QueuePeak are the carrier's datagram send queue (DatagramQueuer).
 	Queue, QueuePeak int
 	// Loss is what the path's carrier lost inside itself, ReceiveDropped what the session's

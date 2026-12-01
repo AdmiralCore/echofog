@@ -88,6 +88,7 @@ type PathInfo struct {
 	Queue, QueuePeak   int
 	DropFull, DropAged uint64
 	DropRecv           uint64 // datagrams the path's own receive queue had no room for
+	Carrier            string // noise3, reality2-quic, reality2-tcp or ws2; "": not known
 }
 
 // PathTeller is implemented by a transport that knows its paths.

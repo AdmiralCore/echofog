@@ -28,7 +28,7 @@ func TestStreamStatsDTOCarriesTheCoresFigures(t *testing.T) {
 			CutReason: "carried", AppLimited: false, EncOutKbps: 4800, Viewers: 1},
 		Link: &call.LinkDiag{HasPath: true, Path: transport.PathInfo{ID: 2, Kind: "relay", RTT: 90 * time.Millisecond,
 			MinRTT: 60 * time.Millisecond, HasCarrier: true, CwndBytes: 125000, InflightBytes: 700, QuicLost: 9,
-			Queue: 4, QueuePeak: 80, DropFull: 5, DropAged: 6, DropRecv: 1},
+			Queue: 4, QueuePeak: 80, DropFull: 5, DropAged: 6, DropRecv: 1, Carrier: "reality2-quic"},
 			CwndKbps: 20000, MaxBurst: 42, PortQueue: 3, PortQueueMax: 900,
 			HasDrops: true, Drops: transport.LinkDrops{Port: 11, Session: 12, Carrier: 13, Rate: 14},
 			ClockCorrection: -250 * time.Millisecond},
@@ -37,7 +37,7 @@ func TestStreamStatsDTOCarriesTheCoresFigures(t *testing.T) {
 	want := map[string]any{
 		"targetKbps": 5000.0, "presetKbps": 12000.0, "carriedKbps": 6000.0, "step": 2.0, "state": "backoff", "cutReason": "carried",
 		"appLimited": false, "encOutKbps": 4800.0, "viewers": 1.0, "sendKbps": 5000.0,
-		"path": "relay", "pathId": 2.0, "rttMs": 90.0, "rttMinMs": 60.0, "cwndKbps": 20000.0, "inflight": 700.0, "quicLost": 9.0,
+		"path": "relay", "carrier": "reality2-quic", "pathId": 2.0, "rttMs": 90.0, "rttMinMs": 60.0, "cwndKbps": 20000.0, "inflight": 700.0, "quicLost": 9.0,
 		"muxQueue": 4.0, "muxQueueMax": 80.0, "muxDropFull": 5.0, "muxDropAged": 6.0, "maxBurst": 42.0,
 		"portQueue": 3.0, "portQueueMax": 900.0, "portDroppedIn": 11.0, "sessionDroppedIn": 12.0, "rateDroppedIn": 14.0,
 		// what could not go: no path, and the path's queue; what had no room coming in
@@ -60,7 +60,7 @@ func TestStreamStatsDTOLeavesOutWhatTheCoreDoesNotHave(t *testing.T) {
 	d := call.StreamDiag{SentFeedback: &media.Feedback{Level: media.PathHeavy, Kbps: 700, Loss: 0.11, DelayMs: 120},
 		Link: &call.LinkDiag{}}
 	got := fields(t, streamStatsDTO(d, 0))
-	for _, k := range []string{"targetKbps", "state", "cutReason", "viewers", "appLimited", "path", "rttMs", "cwndKbps", "muxQueue",
+	for _, k := range []string{"targetKbps", "state", "cutReason", "viewers", "appLimited", "path", "carrier", "rttMs", "cwndKbps", "muxQueue",
 		"portDroppedIn", "fecPct", "clockCorrMs", "encOutKbps", "rxPackets", "assembleMsP50", "bridgeRtp", "cpuPct", "memMB"} {
 		assert.NotContains(t, got, k)
 	}

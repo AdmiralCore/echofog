@@ -118,3 +118,18 @@ func TestSessionNamesItsActivePath(t *testing.T) {
 		t.Fatal("a closed session has no path")
 	}
 }
+
+// What carries a path is part of what it tells (STREAM-METRICS-1a).
+func TestSessionTellsItsPathsCarrier(t *testing.T) {
+	pr := sessionPair(t, false, nil)
+	if got := CarrierNameOf(struct{}{}); got != "" {
+		t.Fatalf("a carrier that tells nothing is named %q", got)
+	}
+	pr.path0.ca.SetCarrierName("reality2-tcp")
+	if got := CarrierNameOf(pr.path0.ca); got != "reality2-tcp" {
+		t.Fatalf("the connection is named %q", got)
+	}
+	if info, ok := pr.a.LinkInfo(); !ok || info.CarrierName != "reality2-tcp" {
+		t.Fatalf("the path's carrier %q %v", info.CarrierName, ok)
+	}
+}

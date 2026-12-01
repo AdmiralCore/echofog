@@ -25,6 +25,7 @@ type StreamMetrics struct {
 	// the path to the other end, and the connection it travels in
 	Path        *string  `json:"path,omitempty"` // direct or relay
 	PathID      *uint64  `json:"pathId,omitempty"`
+	Carrier     *string  `json:"carrier,omitempty"` // noise3, reality2-quic, reality2-tcp, ws2
 	RTTMs       *float64 `json:"rttMs,omitempty"`
 	RTTMinMs    *float64 `json:"rttMinMs,omitempty"`
 	CwndKbps    *int     `json:"cwndKbps,omitempty"`

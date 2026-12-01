@@ -39,6 +39,8 @@ func TestCircuitTellsWhatItsQueuesDropped(t *testing.T) {
 
 type statsPipe struct{ net.Conn }
 
+func (statsPipe) CarrierName() string { return "ws2" }
+
 func (statsPipe) CarrierStats() (mux.CarrierStats, bool) {
 	return mux.CarrierStats{CwndBytes: 7, InflightBytes: 5, LostPackets: 2}, true
 }
@@ -52,6 +54,9 @@ func TestCircuitTellsOfTheConnectionUnderItAndItsQueue(t *testing.T) {
 	defer c.Close()
 	if s, ok := mux.CarrierStatsOf(c); !ok || s.CwndBytes != 7 || s.LostPackets != 2 {
 		t.Fatalf("carrier stats %+v %v", s, ok)
+	}
+	if got := mux.CarrierNameOf(c); got != "ws2" {
+		t.Fatalf("a circuit is carried by what carries its stream, told %q", got)
 	}
 	sealer, err := mux.NewSealer(testKeys{})
 	if err != nil {

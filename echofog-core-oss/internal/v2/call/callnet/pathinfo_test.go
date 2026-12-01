@@ -29,14 +29,14 @@ func TestPathInfoIsTheLinks(t *testing.T) {
 	link := tellingLink{mux.LinkInfo{
 		PathID: 3, Kind: mux.PathRelay, RTT: 80 * time.Millisecond, MinRTT: 50 * time.Millisecond,
 		Carrier: mux.CarrierStats{CwndBytes: 100000, InflightBytes: 4000, LostPackets: 9, RTT: 40 * time.Millisecond}, HasCarrier: true,
-		Queue: 2, QueuePeak: 70, Loss: mux.DatagramLoss{QueueFull: 5, Aged: 6},
+		CarrierName: "reality2-quic", Queue: 2, QueuePeak: 70, Loss: mux.DatagramLoss{QueueFull: 5, Aged: 6},
 	}}
 	tr := New(Config{Links: oneLink{link}})
 	var teller transport.PathTeller = tr
 	want := transport.PathInfo{
 		ID: 3, Kind: "relay", RTT: 80 * time.Millisecond, MinRTT: 50 * time.Millisecond,
 		HasCarrier: true, CwndBytes: 100000, InflightBytes: 4000, QuicLost: 9, CarrierRTT: 40 * time.Millisecond,
-		Queue: 2, QueuePeak: 70, DropFull: 5, DropAged: 6,
+		Queue: 2, QueuePeak: 70, DropFull: 5, DropAged: 6, Carrier: "reality2-quic",
 	}
 	if got, ok := teller.PathInfo(types.PeerID{1}); !ok || got != want {
 		t.Fatalf("PathInfo = %+v %v, want %+v", got, ok, want)
