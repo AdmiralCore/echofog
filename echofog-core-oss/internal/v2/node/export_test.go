@@ -14,6 +14,7 @@ import (
 	"net/netip"
 
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
@@ -326,4 +327,22 @@ func (r *Runtime) AddRelayPathAsking(ctx context.Context, peer DeviceID) error {
 func (r *Runtime) DirectUp(peer DeviceID) bool {
 	est := r.liveMainSession(peer)
 	return est != nil && est.Session.HealthyPath(mux.PathDirect)
+}
+
+// DirectPaths counts the direct paths the live session with a device still has, in any state.
+func (r *Runtime) DirectPaths(peer DeviceID) int {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return 0
+	}
+	return len(est.Session.PathsOfKind(mux.PathDirect))
+}
+
+// AbandonDirect ends every direct path of the live session with a device, the network staying whole.
+func (r *Runtime) AbandonDirect(peer DeviceID) {
+	if est := r.liveMainSession(peer); est != nil {
+		for _, id := range est.Session.PathsOfKind(mux.PathDirect) {
+			_ = est.Session.AbandonPath(id, frame.CodeNoError)
+		}
+	}
 }

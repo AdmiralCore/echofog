@@ -25,7 +25,6 @@ import (
 type memNet struct {
 	mu    sync.Mutex
 	socks map[netip.AddrPort]*memSock
-	cut   atomic.Bool // every datagram is lost
 }
 
 type memDgram struct {
@@ -82,7 +81,7 @@ func (s *memSock) WriteTo(p []byte, to net.Addr) (int, error) {
 	s.n.mu.Lock()
 	dst := s.n.socks[netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())]
 	s.n.mu.Unlock()
-	if dst != nil && !s.n.cut.Load() {
+	if dst != nil {
 		select {
 		case dst.in <- memDgram{append([]byte(nil), p...), s.addr}:
 		default:
@@ -192,12 +191,13 @@ func TestPunchSocketsGiveADirectPathAndGiveItBack(t *testing.T) {
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path through the punch sockets", w.bothDirect)
 
-	w.udp.cut.Store(true)
-	eventuallyIn(t, 40*time.Second, "loss of the direct path", func() bool {
-		return !w.a.rt.DirectUp(w.b.id.DeviceID) && !w.b.rt.DirectUp(w.a.id.DeviceID)
+	// The paths end, the network stays whole: only a new round of the engine brings a direct path
+	// back (a path that merely stopped answering would come back by itself and prove nothing).
+	w.a.rt.AbandonDirect(w.b.id.DeviceID)
+	eventuallyIn(t, 10*time.Second, "end of the direct paths", func() bool {
+		return w.a.rt.DirectPaths(w.b.id.DeviceID) == 0 && w.b.rt.DirectPaths(w.a.id.DeviceID) == 0
 	})
-	w.udp.cut.Store(false)
-	eventuallyIn(t, 80*time.Second, "direct path again", w.bothDirect)
+	eventuallyIn(t, 60*time.Second, "direct path again", w.bothDirect)
 }
 
 // Switching direct connections off closes the sockets: no port is left open, and the session stays on
