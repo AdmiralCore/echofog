@@ -415,19 +415,28 @@ func TestRemoteInviteFailuresLookTheSameToTheJoiner(t *testing.T) {
 	o1 := try(bob, revoked.Link)
 	o2 := try(carol, once.Link)
 	o3 := try(erin, open.Link) // banned
-	for i, o := range []outcome{o1, o2, o3} {
+	for i, o := range []outcome{o1, o2} {
 		if o.err != nil || !o.pending || o.replies != 0 {
 			t.Errorf("case %d: %+v, want no error, pending, nothing sent back", i, o)
 		}
 	}
+	// a banned ex-member is refused with the ban's text: the log told them of the ban, so the refusal says
+	// what happened (the architect's requirement for SPACE-STATE-1); nothing is sent back
+	if !errors.Is(o3.err, app.ErrBanned) || o3.replies != 0 {
+		t.Errorf("a banned member's join: %+v, want ErrBanned and nothing sent back", o3)
+	}
 	if got := len(memberRoles(t, alice, g.ID)); got != before {
 		t.Errorf("the group grew from %d to %d", before, got)
 	}
-	for _, n := range []*gNode{bob, carol, erin} {
+	for _, n := range []*gNode{bob, carol} {
 		list, _ := n.app.Groups()
 		if len(list) != 1 || !list[0].Pending {
 			t.Errorf("a refused newcomer's group list: %+v", list)
 		}
+	}
+	// the banned one's line says so, and is not a request waiting to be let in
+	if list, _ := erin.app.Groups(); len(list) != 1 || list[0].Ended != "banned" || list[0].Pending {
+		t.Errorf("the banned member's line: %+v, want ended (banned)", list)
 	}
 	_ = dave
 }
