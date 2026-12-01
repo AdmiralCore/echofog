@@ -26,7 +26,7 @@ func (r *Runtime) forgivePauses() (lifted bool) {
 		r.netWake.Stop()
 	}
 	r.netWake = r.carrierClock.AfterFunc(due.Sub(r.carrierClock.Now())+time.Millisecond, func() {
-		if r.running() {
+		if r.running() && r.hasNetwork() { // without one the lifting waits, and so do the calls
 			r.wakeWaiting()
 			r.callBack()
 		}
