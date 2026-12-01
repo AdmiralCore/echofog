@@ -85,12 +85,3 @@ func (n *NodeApi) ChatMutedUntil(ref ChatRef) (int64, error) {
 	}
 	return b.ChatMutedUntil(ref)
 }
-
-// ChatFollowing is the roots of the threads this chat follows (WIRE-CHAT-NOTIFY-1b).
-func (n *NodeApi) ChatFollowing(ref ChatRef) ([]string, error) {
-	b, err := n.v2msg()
-	if err != nil {
-		return nil, err
-	}
-	return b.ChatFollowing(ref)
-}
