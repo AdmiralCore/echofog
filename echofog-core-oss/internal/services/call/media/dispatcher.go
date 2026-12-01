@@ -66,6 +66,8 @@ type StreamCounters struct {
 	Recovered      uint64 // lost fragments rebuilt here from FEC parity, without asking anybody
 	SoundSent      uint64 // units of the stream's sound this node broadcast (a shared screen's audio)
 	SoundDelivered uint64 // units of the stream's sound decrypted and played here
+	LostUnits      uint64 // video units given up for good: no resend and no parity brought them
+	ParitySent     uint64 // parity units this node sent for its own stream
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
