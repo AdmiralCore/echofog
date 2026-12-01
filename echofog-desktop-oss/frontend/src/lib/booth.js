@@ -48,7 +48,8 @@ export function visibleTiles(root, max = MAX_TILES) {
     return !!r && r.width > 0 && r.height > 0;
   });
   const outer = seen.filter((el) => !seen.some((o) => o !== el && typeof o.contains === 'function' && o.contains(el)));
-  return outer.slice(0, Math.min(max, MAX_TILES)).map((el) => ({ el, video: el.querySelector?.('video') || null }));
+  // the tile's key is its stream ID: the picture comes from the snapshot service, never from the video element
+  return outer.slice(0, Math.min(max, MAX_TILES)).map((el) => ({ el, key: el.dataset?.stream || '' }));
 }
 
 /** The part of a source that fills the tile without stretching it (cover). */
@@ -66,7 +67,7 @@ function cover(sw, sh) {
  * Draws the snapshot on a canvas and returns the PNG as base64 without the prefix. Only the frame's own texts are drawn:
  * no name, no ID, no label of a tile. A tile whose picture is not ready is left as a plain tinted tile.
  */
-export async function renderFrame(tiles, frame, { canvas } = {}) {
+export async function renderFrame(tiles, frame, { canvas, snaps } = {}) {
   const f = frameFrom(frame);
   const g = gridFor(tiles.length);
   const cv = canvas || document.createElement('canvas');
@@ -89,17 +90,20 @@ export async function renderFrame(tiles, frame, { canvas } = {}) {
     ctx.textAlign = 'right';
     ctx.fillText(f.date, g.width - PAD, PAD + 12);
   }
-  tiles.slice(0, g.count).forEach((tile, i) => {
+  // each tile's picture is one frame from the snapshot service (STREAM-FREEZE-3); a frame that is not there
+  // leaves the tile a plain one
+  for (let i = 0; i < Math.min(tiles.length, g.count); i++) {
+    const tile = tiles[i];
     const x = PAD + (i % g.cols) * (TILE_W + GAP);
     const y = PAD + HEAD + Math.floor(i / g.cols) * (TILE_H + GAP);
     ctx.fillStyle = '#1b1f27';
     ctx.fillRect(x, y, TILE_W, TILE_H);
-    const v = tile.video;
-    if (v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
-      const c = cover(v.videoWidth, v.videoHeight);
-      try { ctx.drawImage(v, c.sx, c.sy, c.sw, c.sh, x, y, TILE_W, TILE_H); } catch (_) { /* a frame that cannot be read stays a plain tile */ }
+    const pic = snaps && tile.key ? await snaps.get(tile.key).catch(() => null) : null;
+    if (pic && pic.width > 0 && pic.height > 0) {
+      const c = cover(pic.width, pic.height);
+      try { ctx.drawImage(pic, c.sx, c.sy, c.sw, c.sh, x, y, TILE_W, TILE_H); } catch (_) { /* a frame that cannot be read stays a plain tile */ }
     }
-  });
+  }
   return cv.toDataURL('image/png').split(',')[1] || '';
 }
 

@@ -135,6 +135,9 @@ func (n *NodeApi) SetupCallCallbacks(
 // RestartCallBridge makes the offer that restarts the broken link between the UI and the core.
 func (n *NodeApi) RestartCallBridge() (string, error) { return n.callDomain().RestartCallBridge() }
 
+// RebuildCallBridge makes a new media bridge for the call; the page answers its offer with SubmitCallAnswer.
+func (n *NodeApi) RebuildCallBridge() (string, error) { return n.callDomain().RebuildCallBridge() }
+
 // SetupCallLinkCallback tells the UI when the link between it and the core is lost or up.
 func (n *NodeApi) SetupCallLinkCallback(onLink func(up bool)) {
 	n.callDomain().SetupCallLinkCallback(onLink)
@@ -145,6 +148,13 @@ func (n *v1CallBackend) RestartCallBridge() (string, error) {
 		return "", errCallsUnavailable
 	}
 	return n.node.CallManager.RestartBridgeOffer()
+}
+
+func (n *v1CallBackend) RebuildCallBridge() (string, error) {
+	if n.node == nil || n.node.CallManager == nil {
+		return "", errCallsUnavailable
+	}
+	return n.node.CallManager.RebuildBridgeOffer()
 }
 
 func (n *v1CallBackend) SetupCallLinkCallback(onLink func(up bool)) {

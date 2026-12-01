@@ -185,7 +185,8 @@ class CallService {
       await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
-      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.bridgeFailed(pc) });
+      // three failed restarts: the core rebuilds the bridge and the window moves onto it (rebuildBridge)
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
       // a transport that stops receiving is a dead bridge, even over a still picture (bridgewatch.js)
       this.stall = createStallWatch({ readBytes: () => transportBytesReceived(pc), onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge stopped receiving: restarting the link'); this.link?.lost(); } } });
       clearInterval(this.stallTimer);
@@ -226,6 +227,58 @@ class CallService {
   bridgeFailed(pc) {
     if (this.pc !== pc) return;
     callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: true }));
+  }
+
+  /**
+   * The link to the core did not come back after three tries (STREAM-FREEZE-3): the core makes a new media
+   * bridge for the call, and the window answers its offer on a new connection. The call, our sending and
+   * the tracks stay: the tracks are moved onto the new connection's senders, and the core asks the keyframes
+   * again. If that fails too, the tiles say so and the person may retry.
+   */
+  async rebuildBridge(oldPc) {
+    if (this.pc !== oldPc) return;
+    log.warn('call', 'the link to the core did not come back: rebuilding the media bridge, the call stays');
+    callState.update((s) => ({ ...s, bridgeRecovering: true }));
+    const tracks = {
+      mic: this.tx?.mic?.sender?.track ?? null,
+      camera: this.tx?.camera?.sender?.track ?? null,
+      screen: this.tx?.screen?.sender?.track ?? null,
+      screenAudio: this.tx?.screenAudio?.sender?.track ?? null,
+    };
+    let pc = null;
+    try {
+      const offer = await app().RebuildCallBridge();
+      pc = new RTCPeerConnection({ iceServers: [] });
+      this.pc = pc;
+      pc.ontrack = (ev) => this.onTrack(ev);
+      this.watchConnection(pc);
+      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      const t = pc.getTransceivers();
+      if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
+      this.tx = { mic: t[LOCAL.mic], camera: t[LOCAL.camera], screen: t[LOCAL.screen], screenAudio: t[LOCAL.screenAudio] };
+      for (const role of ['mic', 'camera', 'screen', 'screenAudio']) {
+        this.tx[role].direction = 'sendonly';
+        if (tracks[role]) await this.tx[role].sender.replaceTrack(tracks[role]);
+      }
+      this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
+      if (this.whisperTx) this.whisperTx.direction = 'sendonly';
+      const answer = await pc.createAnswer();
+      const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
+      const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
+      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await waitIceGathering(pc, 1500);
+      await app().SubmitCallAnswer(pc.localDescription.sdp);
+      oldPc.close();
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
+      this.stall = createStallWatch({ readBytes: () => transportBytesReceived(pc), onStall: () => { if (this.pc === pc) this.link?.lost(); } });
+      log.info('call', 'the media bridge was rebuilt', { ice: pc.iceConnectionState });
+      callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
+    } catch (err) {
+      log.error('call', 'rebuilding the media bridge failed', errAttrs(err));
+      try { pc?.close(); } catch (_) { /* closed already */ }
+      this.pc = oldPc;
+      this.bridgeFailed(oldPc);
+    }
   }
 
   /** The person pressed retry on a failed link. */

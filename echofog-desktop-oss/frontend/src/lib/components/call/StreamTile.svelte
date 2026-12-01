@@ -58,7 +58,7 @@
     }
 </script>
 
-<div bind:this={box} class="vframe speak-ring group" class:speaking class:idle-cursor={focused} use:autohide data-main-frame={focused ? '' : undefined}>
+<div bind:this={box} class="vframe speak-ring group" class:speaking class:idle-cursor={focused} use:autohide data-main-frame={focused ? '' : undefined} data-stream={stream.streamId}>
     <!-- the link to the core is being restored: say so, not a frozen picture (STREAM-FREEZE-1) -->
     {#if $callState.bridgeFailed}
         <div class="ph">
