@@ -108,3 +108,26 @@ test('a page with no video is not judged by the frames: no restart for a sound-o
   for (let i = 0; i < 6; i++) { c.add(1000); await w.tick(); }
   assert.equal(stalls, 0);
 });
+
+// FREEZE-3c F1 (acceptance of 792): our own camera preview is not judged. Its moving frames must not keep a dead
+// bridge alive, and a frozen remote picture is still a stall while our camera moves.
+test('the own camera preview does not count: a frozen remote picture is a stall while our camera moves', async () => {
+  const c = clock();
+  let stalls = 0;
+  let own = 0;
+  const remote = { videoWidth: 640, currentTime: 1, getVideoPlaybackQuality: () => ({ totalVideoFrames: 10 }), closest: () => null };
+  const camera = { videoWidth: 640, get currentTime() { return ++own; }, getVideoPlaybackQuality: () => ({ totalVideoFrames: own }), closest: () => ({}) };
+  const doc = { querySelectorAll: () => [remote, camera] };
+  const a = shownFrames(doc);
+  own += 500;
+  assert.equal(shownFrames(doc), a, 'the camera moved, the remote did not: the count is the remote one');
+  const w = createShowWatch({
+    readShown: async () => shownFrames(doc),
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 4; i++) { own += 50; c.add(1000); await w.tick(); }
+  assert.equal(stalls, 1, 'the frozen remote picture is a stall though our camera is alive');
+});
