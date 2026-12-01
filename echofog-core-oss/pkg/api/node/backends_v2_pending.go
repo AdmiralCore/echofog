@@ -427,6 +427,10 @@ func (v2PendingBackend) GroupSnapshotImport(path, password string) (GroupSnapsho
 	return GroupSnapshotInfo{}, ErrV2NotBuilt
 }
 
+func (v2PendingBackend) SaveSpaceMeta(groupID, title, description string) error {
+	return ErrV2NotBuilt
+}
+
 func (v2PendingBackend) GroupTimeout(groupID, memberID string, minutes int) error {
 	return ErrV2NotBuilt
 }

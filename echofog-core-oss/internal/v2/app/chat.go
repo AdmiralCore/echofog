@@ -69,8 +69,11 @@ type ConvEntry struct {
 	Kind       string // "direct" or "group"
 	Name       string
 	PeerID     string
-	Online     bool
-	Blocked    bool
+	// Description and Photo are a group's: the current ones of its log.
+	Description string
+	Photo       []byte
+	Online      bool
+	Blocked     bool
 }
 
 // ChatPage is one page of a chat or a thread.
@@ -408,7 +411,8 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 		if !ok {
 			return ConvEntry{}, false
 		}
-		e.Name = r.Genesis.Title
+		e.Name, e.Description = groupAbout(cv, c, r)
+		e.Photo = cv.Log().GroupPhoto(c)
 	}
 	return e, true
 }
@@ -689,7 +693,7 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 		subs = append(subs, f)
 	}
 	a.chats.mu.Unlock()
-	out := ConvChange{Ref: e.Ref, Conversation: e, Messages: a.dress(ch.Messages), Reload: ch.Rebuilt || len(ch.Members) > 0, Rev: ch.Rev, Fresh: fresh}
+	out := ConvChange{Ref: e.Ref, Conversation: e, Messages: a.dress(ch.Messages), Reload: ch.Rebuilt || ch.Info || len(ch.Members) > 0, Rev: ch.Rev, Fresh: fresh}
 	for _, f := range subs {
 		f(out)
 	}

@@ -447,3 +447,12 @@ func safeFileName(s string) string {
 	}
 	return s
 }
+
+// SaveSpaceMeta changes the name and the description of a space for everybody in it (manage group).
+func (a *App) SaveSpaceMeta(groupID, title, description string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SaveSpaceMeta(groupID, title, description)
+}

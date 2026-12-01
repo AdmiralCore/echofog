@@ -86,6 +86,8 @@ type Rights struct {
 	Roles    bool // may give roles and define them
 	// MentionAll: may write @all.
 	MentionAll bool
+	// Info: may change the group's name and description.
+	Info bool
 }
 
 // PermRights are the rights of a member whose role has the permission bits perms.
@@ -94,7 +96,7 @@ func PermRights(perms uint32) Rights {
 	return Rights{Member: true, Send: has(PermSend), Media: has(PermMedia), Links: has(PermLinks),
 		Threads: has(PermThreads), React: has(PermReact), Pin: has(PermPin), Moderate: has(PermDelete),
 		Manage: has(PermManageChannels), Invite: has(PermInvite), Voice: has(PermVoice), Stream: has(PermStream),
-		Roles: has(PermManageRoles), MentionAll: has(PermMentionAll)}
+		Roles: has(PermManageRoles), MentionAll: has(PermMentionAll), Info: has(PermManageGroup)}
 }
 
 func rightsOf(r Role) Rights { return PermRights(r.Perms) }

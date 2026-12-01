@@ -150,6 +150,7 @@ type groupBackend interface {
 	ChatThreadTitle(ref ChatRef, root, title string) error
 	ChatThreads(ref ChatRef) ([]ChatMessage, error)
 	CreateGroup(title, description, kind string) (GroupDTO, error)
+	SaveSpaceMeta(groupID, title, description string) error
 	DeleteGroup(groupID string) error
 	GetGroupInvite(groupID string) (string, error)
 	GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error)

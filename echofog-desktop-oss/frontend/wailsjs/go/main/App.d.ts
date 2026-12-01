@@ -136,6 +136,8 @@ export function GetLANDiscovery():Promise<node.LANStatus>;
 
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
+export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
 
 export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;

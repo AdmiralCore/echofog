@@ -1581,6 +1581,7 @@ export namespace node {
 	    call: boolean;
 	    stream: boolean;
 	    slowFree?: boolean;
+	    info?: boolean;
 	    mutedUntil?: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1602,6 +1603,7 @@ export namespace node {
 	        this.call = source["call"];
 	        this.stream = source["stream"];
 	        this.slowFree = source["slowFree"];
+	        this.info = source["info"];
 	        this.mutedUntil = source["mutedUntil"];
 	    }
 	}
@@ -1617,6 +1619,7 @@ export namespace node {
 	    upgraded: boolean;
 	    kind: string;
 	    name: string;
+	    description?: string;
 	    peerId?: string;
 	    pubKey?: string;
 	    avatar?: string;
@@ -1645,6 +1648,7 @@ export namespace node {
 	        this.upgraded = source["upgraded"];
 	        this.kind = source["kind"];
 	        this.name = source["name"];
+	        this.description = source["description"];
 	        this.peerId = source["peerId"];
 	        this.pubKey = source["pubKey"];
 	        this.avatar = source["avatar"];

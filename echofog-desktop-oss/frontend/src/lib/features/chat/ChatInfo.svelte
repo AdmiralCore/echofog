@@ -145,6 +145,28 @@
   }
 
 
+  // the name and the description of the space: whoever may manage the group changes them for everybody.
+  // The draft belongs to the chat it was opened in: another chat does not show it.
+  let editing = null; // { id, name, description, busy, error }
+  const startEdit = () =>
+    (editing = { id: conv.id, name: conv.name, description: conv.description || '', was: { name: conv.name, description: conv.description || '' }, busy: false, error: '' });
+  async function saveMeta() {
+    const d = editing;
+    if (!d || d.id !== conv.id || d.busy || !d.name.trim()) return;
+    editing = { ...d, busy: true, error: '' };
+    try {
+      // the record is the whole value: a field the person did not touch goes as it is now, so that
+      // somebody else's change made meanwhile is not undone
+      const name = d.name === d.was.name ? conv.name : d.name;
+      const description = d.description === d.was.description ? conv.description || '' : d.description;
+      await App.SaveSpaceMeta(conv.groupId, name, description);
+      editing = null;
+      await loadChats();
+    } catch (err) {
+      editing = { ...d, busy: false, error: errText(err) };
+    }
+  }
+
   // the group's picture: one for every member, set by who sets up the space
   let picker;
   let picBusy = false;
@@ -219,6 +241,25 @@
       <Avatar id={conv.peerId || conv.id} name={conv.name} src={conv.avatar || ''} size={76} />
     {/if}
     <h2>{conv.name}</h2>
+    {#if group && conv.description}<p class="desc small">{conv.description}</p>{/if}
+    {#if group && conv.can.info}
+      {#if editing && editing.id === conv.id}
+        <form class="meta-edit" on:submit|preventDefault={saveMeta}>
+          <label class="small" for="meta-name">{$t('chats.meta.name')}</label>
+          <input id="meta-name" bind:value={editing.name} maxlength="64" autocomplete="off" />
+          <label class="small" for="meta-desc">{$t('chats.meta.description')}</label>
+          <textarea id="meta-desc" bind:value={editing.description} maxlength="256" rows="3"></textarea>
+          <p class="small faint">{$t('chats.meta.note')}</p>
+          {#if editing.error}<p class="error small">{editing.error}</p>{/if}
+          <div class="meta-actions">
+            <button type="button" on:click={() => (editing = null)}>{$t('common.cancel')}</button>
+            <button type="submit" class="primary" disabled={editing.busy || !editing.name.trim()}>{$t('chats.meta.save')}</button>
+          </div>
+        </form>
+      {:else}
+        <button class="with-icon small" on:click={startEdit}><Icon name="edit" size={14} /> {$t('chats.meta.edit')}</button>
+      {/if}
+    {/if}
     <p class="small muted">{#if conv.kind === 'direct'}{conv.online ? $t('common.online') : $t('common.offline')}{:else}{$t('chats.members', { n: conv.members })}{#if conv.myRole}{' · '}{$t('chats.youAre', { role: roleLabel(conv.myRole) })}{/if}{/if}</p>
   </div>
 
@@ -399,6 +440,10 @@
   .del-head h3 { margin: 0 0 4px; font-size: var(--fs-lg); }
   .del-ico { width: 36px; height: 36px; flex: none; border-radius: var(--r-lg); display: grid; place-items: center; background: var(--danger-soft); color: var(--danger); }
   .del-name { user-select: all; word-break: break-word; }
+  .desc { white-space: pre-wrap; word-break: break-word; text-align: center; margin: 0; }
+  .meta-edit { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; }
+  .meta-edit textarea { resize: vertical; }
+  .meta-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .del-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .del-actions button { min-width: 96px; height: var(--ctl-lg); }
   .del .ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }

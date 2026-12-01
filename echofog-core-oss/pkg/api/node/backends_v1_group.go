@@ -66,6 +66,12 @@ func (n *NodeApi) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
 	return n.groupDomain().ChatThreads(ref)
 }
 
+// SaveSpaceMeta changes the name and the description of a space for everybody in it; it takes the
+// right to manage the group (protocol 2).
+func (n *NodeApi) SaveSpaceMeta(groupID, title, description string) error {
+	return n.groupDomain().SaveSpaceMeta(groupID, title, description)
+}
+
 func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error) {
 	return n.groupDomain().CreateGroup(title, description, kind)
 }

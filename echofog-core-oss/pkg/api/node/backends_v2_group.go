@@ -81,6 +81,12 @@ func (b *v2MsgBackend) DeleteGroup(groupID string) error {
 	return v2Err(b.app.GroupClose(ctx, groupID))
 }
 
+func (b *v2MsgBackend) SaveSpaceMeta(groupID, title, description string) error {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(b.app.UpdateGroup(ctx, groupID, title, description))
+}
+
 func (b *v2MsgBackend) ListGroups() ([]GroupDTO, error) {
 	gs, err := b.app.Groups()
 	if err != nil {

@@ -62,6 +62,8 @@ type Meta struct {
 	// of its own); they are part of Mentions and drop out once the reader passes them.
 	ThreadMentions []uint64 `json:"thread_mentions,omitempty"`
 
+	// Gen is the generation of the apply rules the stored views were computed by (groupmeta.go).
+	Gen uint32 `json:"gen,omitempty"`
 	// Rebuild: a membership change arrived that sits before events already applied; the views are
 	// computed again from the stored events (see Log.rebuild).
 	Rebuild bool `json:"rebuild,omitempty"`
@@ -84,7 +86,7 @@ type Meta struct {
 }
 
 func newMeta(c Conv) *Meta {
-	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}}
+	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen}
 	switch c.Kind {
 	case KindDM:
 		m.Peer = peerHex(c.Peer)

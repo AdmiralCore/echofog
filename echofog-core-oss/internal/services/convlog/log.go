@@ -48,6 +48,8 @@ type Change struct {
 	Pixels bool
 	// Avatars: a pose of a member's avatar set changed (the set has to be read again). It is not a message.
 	Avatars bool
+	// Info: the group's name, description or picture changed. It is not a message.
+	Info bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -82,8 +84,10 @@ type Log struct {
 	pixMu   sync.Mutex
 	pix     map[string]*pixelState // the computed pixel walls, by blinded conversation id
 	members map[string]*members    // by blinded conversation id; loaded on first use
-	rev     uint64
-	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// upgraded notes the conversations already checked for views of an older build
+	upgraded map[string]bool
+	rev      uint64
+	wants    *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -261,6 +265,14 @@ func (l *Log) notify(ch *Change) {
 	}
 }
 
+func (l *Log) saveMeta(bc string, m *Meta) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return l.st.Set(metaKey(bc), raw)
+}
+
 func (l *Log) loadMeta(bc string, c Conv) *Meta {
 	k := metaKey(bc)
 	if l.st.Exists(k) {
@@ -306,6 +318,7 @@ type txn struct {
 	members []MemberChange
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
+	info    bool // the name, the description or the picture of the group changed
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -355,7 +368,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -423,6 +436,9 @@ const (
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
 // vector. raw is its encoding (what is stored for it unless the event's content has to go).
 func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode applyMode) error {
+	if e.Kind == KindGroupMeta && Stripped(e) && mode == modeNew {
+		return errStrippedMeta // not kept: the version vector does not move, and the sync asks again
+	}
 	authorID := AuthorID(e)
 	author := peerHex(authorID)
 	idHex := id.String()
@@ -456,12 +472,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
 					in := PermRights(ch.PermsIn(role))
-					in.Manage, in.Invite, in.Roles, in.MentionAll = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll
+					in.Manage, in.Invite, in.Roles, in.MentionAll, in.Info = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll, rights.Info
 					rights = in
 				}
 			}
@@ -519,6 +535,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyProfile(e, author, rights)
 		case KindSound:
 			err = t.applySound(e, author, rights)
+		case KindGroupMeta:
+			err = t.applyGroupMeta(e, idHex, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -1376,6 +1394,8 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(groupMetaKey(bc))
+	delete(l.upgraded, bc)
 	delete(l.members, bc)
 	l.pixelDrop(bc)
 	if l.st.Exists(closeKey(bc)) {

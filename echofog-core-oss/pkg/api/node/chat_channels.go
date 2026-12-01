@@ -338,6 +338,13 @@ func (n *v1GroupBackend) ChatThreadTitle(ref ChatRef, root, title string) error 
 	})
 }
 
+var errNoSpaceMeta = errors.New("the name of a space cannot be changed on protocol 1")
+
+// SaveSpaceMeta: the log of protocol 1 has no record of a new name.
+func (n *v1GroupBackend) SaveSpaceMeta(groupID, title, description string) error {
+	return errNoSpaceMeta
+}
+
 // ChatGroupPhoto sets a group's picture for every member (photoBase64 "": takes it away): a small
 // JPEG, PNG or WebP (convlog.MaxPhotoBytes), from who manages the group's channels.
 func (n *v1GroupBackend) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {

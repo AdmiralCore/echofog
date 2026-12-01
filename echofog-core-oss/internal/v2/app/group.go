@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
@@ -253,20 +252,6 @@ func (a *App) memberEvent(cv Convs, c convlog.Conv, b *convlog.MemberBody) ([]by
 	return raw, rightErr(err)
 }
 
-func validText(s string, max int, needed, nl bool) bool {
-	if needed && strings.TrimSpace(s) == "" {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		n++
-		if unicode.IsControl(r) && !(nl && r == '\n') {
-			return false
-		}
-	}
-	return n <= max
-}
-
 func groupKind(t groups.GroupType) string {
 	switch t {
 	case groups.GroupTypePublicChannel:
@@ -299,6 +284,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 	} else {
 		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
 	}
+	out.Title, out.Description = groupAbout(cv, c, r)
 	return out
 }
 
@@ -321,8 +307,11 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 	default:
 		return GroupInfo{}, ErrBadGroup
 	}
+	// one rule for a name and a description, made or changed (group-meta.md §2): what could not be
+	// written again by a rename is not taken here either
 	title = strings.TrimSpace(title)
-	if !validText(title, maxGroupTitle, true, false) || !validText(desc, maxGroupDesc, false, true) {
+	desc = strings.ReplaceAll(desc, "\r\n", "\n")
+	if !convlog.ValidGroupMeta(title, desc) {
 		return GroupInfo{}, ErrBadGroup
 	}
 	pub := b.cfg.Pub
@@ -1156,9 +1145,11 @@ func (a *App) InspectGroupInvite(link string) (InvitePreview, error) {
 	}
 	g := p.Genesis
 	out := InvitePreview{GroupID: g.GroupID, Title: g.Title, Description: g.Description, Kind: groupKind(g.Type), Expires: p.Exp, Approval: p.Approval}
-	if _, ok := b.rec(g.GroupID); ok {
+	if r, ok := b.rec(g.GroupID); ok {
 		c := convlog.Group(g.GroupID)
-		out.Member = cv.Log().Participant(c, cv.Log().Self())
+		if out.Member = cv.Log().Participant(c, cv.Log().Self()); out.Member {
+			out.Title, out.Description = groupAbout(cv, c, r) // the link carries the name the group was born with
+		}
 	}
 	return out, nil
 }
