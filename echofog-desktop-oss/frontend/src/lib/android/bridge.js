@@ -3,19 +3,9 @@
 // screens, lib/api.js and the direct imports of the wails bindings work unchanged.
 //
 // The Android host sends the page one end of a message port, to its own origin only. The messages
-// are lines: "<id>
-<method>
-<arguments as a JSON array>", "open
-<url>" and
-// "host
-<id>
-<request>" to the host; "ok
-<id>
-<result JSON>", "err
-<id>
-<text>" and
-// "event
-<JSON>" from it.
+// are lines: "<id>\n<method>\n<arguments as a JSON array>", "open\n<url>" and
+// "host\n<id>\n<request>" to the host; "ok\n<id>\n<result JSON>", "err\n<id>\n<text>" and
+// "event\n<JSON>" from it.
 
 export const ANDROID_HOST = 'app.echofog.invalid'; // the origin of the app's assets in the web view
 export const PORT_MESSAGE = 'efbridge-port';
