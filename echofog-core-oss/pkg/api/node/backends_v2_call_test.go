@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -201,6 +202,22 @@ func TestV2CallPathAndRelaysAreLive(t *testing.T) {
 
 	require.NoError(t, api.LeaveCall())
 	require.False(t, api.GetCallPath().InCall)
+}
+
+// A broken link between the window and the core is restarted inside the running call: the core
+// gives an offer with every line, also while the one before waits for its answer (CALL-RELAY-1; the
+// new ICE credentials and the media coming back are the bridge's test).
+func TestV2CallBridgeRestartsInsideTheCall(t *testing.T) {
+	api, _ := newV2CallApi(t)
+	_, err := api.RestartCallBridge()
+	require.Error(t, err, "outside a call there is no link to restart")
+	first, err := api.JoinCall("invite-secret", "")
+	require.NoError(t, err)
+
+	again, err := api.RestartCallBridge()
+	require.NoError(t, err)
+	require.Equal(t, strings.Count(first, "a=mid:"), strings.Count(again, "a=mid:"))
+	require.True(t, api.GetCallPath().InCall, "the call stays")
 }
 
 func TestV2OwnStreamDrivesTheNativeEncoder(t *testing.T) {

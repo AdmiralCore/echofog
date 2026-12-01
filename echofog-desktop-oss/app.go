@@ -530,8 +530,12 @@ func (a *App) JoinRoom(callID string, coordPeerID string) (string, error) {
 	return nodeAPI.JoinCall(callID, coordPeerID)
 }
 
-// wireCallMediaEvents tells the UI which person or stream each loopback track carries.
+// wireCallMediaEvents tells the UI which person or stream each loopback track carries, and when the
+// loopback itself is lost or up.
 func (a *App) wireCallMediaEvents(nodeAPI *api.NodeApi, ctx context.Context) {
+	nodeAPI.SetupCallLinkCallback(func(up bool) {
+		safeEventsEmit(ctx, "call:media_link", map[string]interface{}{"up": up})
+	})
 	nodeAPI.SetupCallMediaCallbacks(
 		func(slot dto.CallMediaSlotDTO) { safeEventsEmit(ctx, "call:media_slot", slot) },
 		func(reason string) { safeEventsEmit(ctx, "call:kicked", map[string]interface{}{"reason": reason}) },
@@ -572,6 +576,16 @@ func (a *App) RequestRelayChange(streamID string) error {
 		return errors.New("node API not initialized")
 	}
 	return nodeAPI.RequestRelayChange(streamID)
+}
+
+// RestartCallBridge returns the offer that restarts a broken loopback without leaving the call; the
+// page answers it with SubmitCallAnswer.
+func (a *App) RestartCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RestartCallBridge()
 }
 
 // SubmitCallAnswer forwards the browser SDP Answer to the local Pion WebRTC loopback bridge.

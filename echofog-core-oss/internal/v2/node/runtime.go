@@ -215,6 +215,13 @@ type Config struct {
 	// records of every exit tunnel with (services.md §7). Nil takes the profile of the node's
 	// listeners; padding is never silently off.
 	ExitShapeProfile *shape.Profile
+	// RelayServerLimits overrides the limit per circuit of this node's relay (tests); zero keeps the
+	// limits of the profile.
+	RelayServerLimits relay.Limits
+	// RelayRenewAt and RelayRenewDrain tune the replacement of a relay circuit before the relay's
+	// limit (tests); zero selects the defaults.
+	RelayRenewAt    uint64
+	RelayRenewDrain time.Duration
 	// PunchNet supplies the datagram side of hole punching (T6.2). Nil disables punching: sessions
 	// through a relay stay relayed.
 	PunchNet PunchNetwork
@@ -1249,6 +1256,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 	if r.cfg.Profile.LowPower {
 		// A low_power node does not offer idle padding (platforms.md §2).
 		features = withoutFeature(features, idlePaddingFeature)
+	}
+	if r.cfg.Profile.PathMigration {
+		features = withFeature(features, uint32(frame.FeaturePathMigration))
 	}
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))

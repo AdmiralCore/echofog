@@ -139,6 +139,8 @@ type world struct {
 	nodes  map[[32]byte]*side
 	silent map[[32]byte]bool // nodes that never answer INCOMING
 	raw    map[[32]byte]func(st *mux.Stream)
+	// wrapNode and wrapR wrap the carrier of the node's end and of R's end of its session with R.
+	wrapNode, wrapR func(ip string, c mux.Carrier) mux.Carrier
 }
 
 type rTarget struct {
@@ -185,6 +187,13 @@ func (w *world) join(n *tnode, ip string, listed bool) *side {
 	t := w.t
 	t.Helper()
 	pair := memcarrier.NewBytes()
+	var nodeEnd, rEnd mux.Carrier = pair.Client, pair.Server
+	if w.wrapNode != nil {
+		nodeEnd = w.wrapNode(ip, nodeEnd)
+	}
+	if w.wrapR != nil {
+		rEnd = w.wrapR(ip, rEnd)
+	}
 	s := &side{w: w, n: n, hub: NewHub(), in: make(chan Inbound, 8), listed: listed,
 		addr: netip.MustParseAddrPort(ip + ":4000"), pol: func(Incoming) bool { return true }}
 	_, rCardEnv := w.r.own()
@@ -195,13 +204,13 @@ func (w *world) join(n *tnode, ip string, listed bool) *side {
 	dialed := make(chan *session.Established, 1)
 	go func() {
 		est, err := session.Dial(w.ctx, rCard, carrier.Attempt{Kind: carrier.AttemptCarrier}, n.local(false),
-			session.WithCarrier(pair.Client))
+			session.WithCarrier(nodeEnd))
 		if err != nil {
 			t.Errorf("dial R: %v", err)
 		}
 		dialed <- est
 	}()
-	rEst, err := session.Accept(w.ctx, &oneListener{c: pair.Server}, session.AcceptConfig{Local: w.r.local(true)})
+	rEst, err := session.Accept(w.ctx, &oneListener{c: rEnd}, session.AcceptConfig{Local: w.r.local(true)})
 	if err != nil {
 		t.Fatalf("R accept: %v", err)
 	}

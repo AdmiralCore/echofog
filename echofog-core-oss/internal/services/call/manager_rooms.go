@@ -105,6 +105,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	if b, err := bridge.NewLocalMediaBridge(bridge.Options{
 		OnLocalRTP:       m.onWebviewRTP,
 		OnSlot:           m.onBridgeSlot,
+		OnState:          m.onBridgeLink,
 		OnKeyframeNeeded: m.requestKeyframe,
 		// our own preview's decoder: served like a viewer's request, by our encoder
 		OnPreviewKeyframeNeeded: m.previewKeyframe,
