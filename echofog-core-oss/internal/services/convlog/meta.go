@@ -81,6 +81,10 @@ type Meta struct {
 
 	// Chans: a group's channels other than the main one, where each ends and where its reader is.
 	Chans map[string]*ChanStat `json:"chans,omitempty"`
+
+	// Clean is metaClean once the stored events hold no bodyless copy that an older build kept (see
+	// Log.heal).
+	Clean int `json:"clean,omitempty"`
 }
 
 func newMeta(c Conv) *Meta {
