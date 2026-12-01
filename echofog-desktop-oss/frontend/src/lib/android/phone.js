@@ -2,12 +2,16 @@
 // the desktop's chats work on Android (E19-2) and goes then. It calls only the Phone methods of the
 // bridge's allow list.
 
+// How often a contact link that is shown is read again. It changes with the entry node and expires;
+// reading the standing one costs the core nothing new, but it waits while there is no way in.
+const LINK_AGE_MS = 30_000;
+
 /**
  * The state of the screen. onChange gets a new copy after every change:
  * { self, link, linkError, contacts, open, messages, draft, sending, refreshError }. open is the
  * node of the chat shown, or ''; draft is what is typed for that chat.
  */
-export function createPhone(App, onChange = () => {}) {
+export function createPhone(App, onChange = () => {}, { now = Date.now } = {}) {
   const state = {
     self: '', link: '', linkError: '', contacts: [], open: '', messages: [],
     draft: '', sending: false, refreshError: '',
@@ -16,6 +20,7 @@ export function createPhone(App, onChange = () => {}) {
   const tell = () => onChange({ ...state, draft: drafts.get(state.open) || '' });
   const text = (err) => String(err?.message || err);
   let running = null;
+  let linkReadAt = 0;
 
   // the messages of the chat that is open when the answer comes, and of no other
   async function messages() {
@@ -27,19 +32,26 @@ export function createPhone(App, onChange = () => {}) {
     tell();
   }
 
+  // while there is no link it is asked at every refresh; a failure takes the old one off the screen
+  async function contactLink() {
+    if (state.link && now() - linkReadAt < LINK_AGE_MS) return;
+    try {
+      state.link = await App.PhoneContactLink();
+      state.linkError = '';
+      linkReadAt = now();
+    } catch (err) {
+      state.link = '';
+      state.linkError = text(err);
+    }
+    tell();
+  }
+
   async function load() {
     if (!state.self) state.self = await App.PhoneSelf();
-    if (!state.link) {
-      try {
-        state.link = await App.PhoneContactLink();
-        state.linkError = '';
-      } catch (err) {
-        state.linkError = text(err);
-      }
-    }
     state.contacts = (await App.PhoneContacts()) || [];
     tell();
     await messages();
+    await contactLink(); // last: it may take long, and nothing else waits for it
   }
 
   /**
