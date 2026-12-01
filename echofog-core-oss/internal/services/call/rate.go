@@ -58,6 +58,9 @@ const (
 	rateCarriedTTL = 20   // clean ticks the climb waits below that before it probes past it
 	rateCarriedOf  = 4    // rate ticks over which the most that arrived is what the path carries
 	rateBurstTimes = 3    // an encoder output this many times the least of the ticks before is a burst
+	rateStarvedBy  = 3    // a viewer getting less than this share of what is sent, two ticks running, is starved
+	rateSteady     = 0.8  // two ticks' arrivals this close are a line's rate, not a backlog
+	rateQueueSlow  = 1000 // ms: a delay over it and growing is a narrow line
 	rateBurstMin   = 1500 // kbit/s: below it a jump is not one
 	rateFullMs     = 40   // a viewer's queue this long above its lowest delay: its path is full
 	heavyDrops     = 8    // new drops in one tick that make it heavy
@@ -90,6 +93,9 @@ type sendRateState struct {
 	outputs      int
 	limited      bool
 	burst        int       // ticks left in which a jump of the encoder's output hides the path
+	starved      int       // ticks running a viewer got under a third of what was sent
+	viewerKbps   int       // what the viewer counted arriving, a tick ago
+	viewerDelay  int       // the viewer's delay, ms, a tick ago
 	noBurst      bool      // a test's seam: the rate control as it was before the burst rule
 	output       float64   // what the encoder produced in the last tick, kbit/s
 	settleUntil  time.Time // until then a changed path's reports cut nothing
@@ -201,12 +207,36 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 			level = pathHold
 		}
 	}
+	// A viewer that gets under a third of what is sent is on a narrow line, or the burst is
+	// still arriving: a burst is no excuse to hold the rate when it is that, so the usual cut
+	// applies at that tick; when what arrives is also steady it is the line, and what arrived is
+	// what it carries (REG-BURST-1b)
+	starved, slow, steady := false, false, false
+	if r.output > 0 && viewer.viewer != (types.PeerID{}) {
+		share := 1.0
+		for id := range room.localStreams {
+			share = min(share, room.Dispatcher.VideoShare(id))
+		}
+		starved = share*float64(viewer.fb.Kbps) < r.output/rateStarvedBy
+		if starved {
+			r.starved++
+		} else {
+			r.starved = 0
+		}
+		slow = viewer.fb.DelayMs > rateQueueSlow && viewer.fb.DelayMs > r.viewerDelay
+		// a bottleneck delivers about the same each tick; the backlog of a burst does not
+		cur, was := float64(viewer.fb.Kbps), float64(r.viewerKbps)
+		steady = was > 0 && min(cur, was) >= rateSteady*max(cur, was)
+		r.viewerDelay, r.viewerKbps = viewer.fb.DelayMs, viewer.fb.Kbps
+	}
 	if r.burst > 0 {
 		// the encoder jumped lately: what the viewer reports is the burst's own backlog, not what
 		// the path carries; only the own queue cuts until it has cleared
 		r.burst--
-		carried = 0
-		if queue < pathMild {
+		if !(starved || slow) || !steady {
+			carried = 0
+		}
+		if queue < pathMild && !starved && !slow {
 			level = min(level, pathHold)
 		}
 	}
