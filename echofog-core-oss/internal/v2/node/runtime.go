@@ -481,7 +481,6 @@ func New(cfg Config) (*Runtime, error) {
 		services:     service.NewRegistry(),
 		handlers:     map[[2]uint64]Handler{},
 		binder:       mux.NewBinder(),
-		policy:       session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock}),
 		pathPairs:    map[pathKey]boundPair{},
 		mailWake:     make(chan struct{}, 1),
 		deadPaths:    map[pathKey]struct{}{},
@@ -489,6 +488,7 @@ func New(cfg Config) (*Runtime, error) {
 		repairing:    map[[16]byte]bool{},
 		background:   cfg.Profile.Background,
 	}
+	r.policy = session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock, Online: r.hasNetwork})
 	r.freeze = routepolicy.NewFreezeTracker(carrierClock.Now)
 	r.narrow = carrier.NewNarrowPath(carrierClock, r.narrowMarked)
 	if cfg.RoutePolicy != nil {
@@ -668,25 +668,7 @@ func interfaceAddrs() []netip.Addr {
 		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, err := ifi.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip, ok := netip.AddrFromSlice(ipn.IP)
-			if !ok {
-				continue
-			}
-			ip = ip.Unmap()
-			if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			out = append(out, ip)
-		}
+		out = append(out, usableAddrs(ifi)...)
 	}
 	return out
 }

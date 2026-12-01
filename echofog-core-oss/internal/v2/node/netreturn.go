@@ -34,13 +34,14 @@ func (r *Runtime) forgivePauses() (lifted bool) {
 	return false
 }
 
-// hasNetwork says whether the device has an address at all, asked now: the platform's callback
-// when the build has one (mobile), otherwise the interfaces.
+// hasNetwork says whether the device has a network at all, asked now: the platform's callback when
+// the build has one (mobile), otherwise the interfaces, without those software makes
+// (netadapters.go).
 func (r *Runtime) hasNetwork() bool {
 	if f := r.cfg.Profile.LocalAddrs; f != nil {
 		return len(f()) > 0
 	}
-	return len(interfaceAddrs()) > 0
+	return networkAmong(systemAdapters())
 }
 
 // afterNetworkChange runs once the sessions that could move have moved. A session left without a

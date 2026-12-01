@@ -26,24 +26,25 @@ type forgiveState struct {
 
 // Epoch names the network a dial that begins now goes out on, for PenalizeSince.
 func (p *PathPolicy) Epoch() uint64 {
+	p.catchUp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.catchUpLocked()
 	return p.net.epoch
 }
 
-// Forgive is a change of the network: the platform reported another one, or the same one back. It
-// gives every paused pair one attempt at once; when that fails, the ladder of H15 goes on from
-// where it was. After ten minutes without a lifting it lifts the pauses completely. The carriers
-// that are open stay counted.
+// Forgive is a change of the network: the platform reported another one, or the same one back. The
+// caller says so only while there is a network. It gives every paused pair one attempt at once;
+// when that fails, the ladder of H15 goes on from where it was. After ten minutes without a lifting
+// it lifts the pauses completely. A pair with a failed dial since its last success has one attempt
+// at a time from then until a dial succeeds. The carriers that are open stay counted.
 //
 // Liftings are at least thirty seconds apart: for an event that comes sooner, Forgive returns the
 // time its lifting is due (it happens by itself from then on). With six of them in the last ten
 // minutes an event changes nothing here.
 func (p *PathPolicy) Forgive() (due time.Time) {
+	// a lifting that waits and is due is done by this very report, which is one of a network
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.catchUpLocked()
 	now := p.clock.Now()
 	if !p.roomLocked(now) {
 		p.net.waits = false
@@ -70,17 +71,28 @@ func (p *PathPolicy) roomLocked(now time.Time) bool {
 	return len(kept) < forgiveMax
 }
 
-// catchUpLocked does the lifting an event inside the gap left waiting, once the gap is over.
-func (p *PathPolicy) catchUpLocked() {
-	if !p.net.waits {
+// catchUp does the lifting an event inside the gap left waiting, once the gap is over and while
+// there is a network: on a device that is offline it keeps waiting, and spends neither the window
+// nor one of the liftings. The network is asked without the lock, and only when a lifting is due.
+func (p *PathPolicy) catchUp() {
+	p.mu.Lock()
+	due := p.dueLocked()
+	p.mu.Unlock()
+	if !due || p.online != nil && !p.online() {
 		return
 	}
-	if now := p.clock.Now(); now.Sub(p.net.last) >= forgiveGap {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.dueLocked() {
 		p.net.waits = false
-		if p.roomLocked(now) {
+		if now := p.clock.Now(); p.roomLocked(now) {
 			p.liftLocked(now)
 		}
 	}
+}
+
+func (p *PathPolicy) dueLocked() bool {
+	return p.net.waits && p.clock.Now().Sub(p.net.last) >= forgiveGap
 }
 
 func (p *PathPolicy) liftLocked(now time.Time) {
@@ -93,6 +105,9 @@ func (p *PathPolicy) liftLocked(now time.Time) {
 		} else {
 			st.pass = true // one attempt through whatever pause there is
 		}
+		st.refunded, st.spent = false, false
+		// the carrier limit lets two dials go at once, and two would take both after every lifting
+		st.single = st.failed
 	}
 }
 
@@ -101,9 +116,9 @@ func (p *PathPolicy) liftLocked(now time.Time) {
 // slot is only returned, without a step of the ladder. A dial that began after the last lifting had
 // the attempt that lifting gave: the pair then waits for the gap to end.
 func (p *PathPolicy) PenalizeSince(pair Pair, epoch uint64) {
+	p.catchUp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.catchUpLocked()
 	st := p.state(pair)
 	st.release()
 	if !p.overtakenLocked(st, epoch) {
@@ -115,9 +130,9 @@ func (p *PathPolicy) PenalizeSince(pair Pair, epoch uint64) {
 // end of a dial run. counted says whether it took a step of the ladder; until is the end of the
 // window then.
 func (p *PathPolicy) PenalizeReleasedSince(pair Pair, afterDrop bool, epoch uint64) (until time.Time, counted bool) {
+	p.catchUp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.catchUpLocked()
 	st := p.state(pair)
 	if p.overtakenLocked(st, epoch) {
 		return time.Time{}, false
@@ -131,6 +146,7 @@ func (p *PathPolicy) overtakenLocked(st *pairState, epoch uint64) bool {
 	if epoch == p.net.epoch {
 		return false
 	}
+	st.failed, st.single = true, true
 	if epoch >= p.net.lifted {
 		if end := p.net.last.Add(forgiveGap); end.After(st.until) && end.After(p.clock.Now()) {
 			st.until, st.pass = end, false

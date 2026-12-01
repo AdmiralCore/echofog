@@ -449,7 +449,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			dc, _, err := carrier.Dial(ctx, req, []carrier.Attempt{a}, dialCfg)
 			if err != nil {
 				if opt.repair {
-					r.policy.Release(p)
+					r.policy.Abandon(p)
 				} else {
 					r.penalize(p, epoch)
 				}
@@ -479,7 +479,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 	if err != nil {
 		if counted {
 			if opt.repair || errors.Is(err, mux.ErrSessionClosed) || errors.Is(err, mux.ErrFeatureNotSelected) {
-				r.policy.Release(pair)
+				r.policy.Abandon(pair)
 			} else {
 				r.penalize(pair, epoch)
 			}
@@ -563,10 +563,11 @@ func (r *Runtime) failReservations(ctx context.Context, reserved []session.Pair,
 	}
 }
 
-// releaseReservations returns every reserved slot without a penalty (a caller cancellation).
+// releaseReservations gives every reserved slot up without a result (a caller cancellation, a
+// repair): no penalty, and what a change of the network gave the attempt goes back.
 func (r *Runtime) releaseReservations(reserved []session.Pair) {
 	for _, p := range reserved {
-		r.policy.Release(p)
+		r.policy.Abandon(p)
 	}
 }
 
