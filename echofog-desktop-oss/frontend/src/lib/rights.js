@@ -12,3 +12,8 @@ export function isNoRightError(err) {
 export function mayListBans(members) {
   return Array.isArray(members) && members.some((m) => m && m.canBan);
 }
+
+/** Whether the person may open a space's banned list (UI-POLISH-2b): stub for the red tests. */
+export function mayOpenBans() {
+  return false;
+}
