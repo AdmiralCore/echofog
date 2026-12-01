@@ -33,6 +33,9 @@ func change(fresh []string, msgs ...convlog.Message) app.ConvChange {
 		Messages: msgs, Fresh: fresh, Rev: 1}
 }
 
+// announces says whether a change rings as a new message.
+func announces(c app.ConvChange, r newsRules) bool { return signalOf(c, r) == newMessageEvent }
+
 // rules are the news rules with a given alert and nobody blocked.
 func rules(alert func(convlog.Message) string) newsRules {
 	return newsRules{now: time.Now, alert: alert, blocked: func(string) bool { return false }}
@@ -393,7 +396,7 @@ func TestOnlyNewsIsAnnounced(t *testing.T) {
 		"read, and loud outside a thread":  {one(read), loud, false},
 		"a reply in a followed thread":     {one(thread), loud, true},
 		"a reply in a thread not followed": {one(thread), quiet, false},
-		"a message request of a stranger":  {one(func(c *app.ConvChange) { c.Conversation.Request = true }), loud, false},
+		"a message request of a stranger":  {one(func(c *app.ConvChange) { c.Conversation.Request, c.Conversation.Asks = true, true }), loud, false},
 		"the chat of a blocked contact":    {one(func(c *app.ConvChange) { c.Conversation.Blocked = true }), loud, false},
 		"a message without a time":         {one(func(c *app.ConvChange) { c.Messages[0].TS = 0 }), quiet, false},
 	} {

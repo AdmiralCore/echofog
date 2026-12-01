@@ -8,6 +8,8 @@ package org.echofog.android;
 final class Alerts {
     /** newMessageEvent of mobile/delivery.go, byte for byte. */
     static final String NEW_MESSAGE = "{\"kind\":\"message.new\",\"source\":\"chat\"}";
+    /** newRequestEvent of the same file. */
+    static final String NEW_REQUEST = "{\"kind\":\"message.request\",\"source\":\"chat\"}";
 
     private Alerts() {}
 
@@ -18,10 +20,12 @@ final class Alerts {
     }
 
     static Notice of(String event, boolean windowVisible) {
-        return Notice.NONE; // stub: the tests come first
-    }
-
-    static boolean announce(String event, boolean windowVisible) {
-        return !windowVisible && NEW_MESSAGE.equals(event);
+        if (windowVisible) {
+            return Notice.NONE;
+        }
+        if (NEW_MESSAGE.equals(event)) {
+            return Notice.MESSAGE;
+        }
+        return NEW_REQUEST.equals(event) ? Notice.REQUEST : Notice.NONE;
     }
 }

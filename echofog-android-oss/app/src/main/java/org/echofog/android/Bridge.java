@@ -2,14 +2,16 @@ package org.echofog.android;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.regex.Pattern;
 
 /**
  * The host's end of the page's message port. The format is the one of
- * frontend/src/lib/android/bridge.js: lines "id, method, JSON array of arguments" and "open, url"
- * from the page; "ok, id, result", "err, id, text" and "event, JSON" to it.
+ * frontend/src/lib/android/bridge.js: lines "id, method, JSON array of arguments", "open, url" and
+ * "host, id, request" from the page; "ok, id, result", "err, id, text" and "event, JSON" to it.
  *
  * <p>Only a JSON array is passed to the core. The binding takes an array as a call of its allow
  * list and an object as one of its named commands, which are not for the page.
@@ -44,15 +46,35 @@ final class Bridge {
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     private static final String OPEN = "open\n";
+    private static final String HOST = "host\n";
+    // there is no request that grants anything: consent is given in the host's own dialog
+    private static final List<String> HOST_REQUESTS =
+            Arrays.asList("connection", "connection.ask", "connection.off");
 
     private final Core core;
     private final Executor executor;
     private final Links links;
+    private final Host host;
 
     Bridge(Core core, Executor executor, Links links, Host host) {
         this.core = core;
         this.executor = executor;
         this.links = links;
+        this.host = host;
+    }
+
+    private void onHostRequest(String rest, Page page) {
+        int end = rest.indexOf('\n');
+        if (end < 0 || end > 32 || !ID.matcher(rest.substring(0, end)).matches()) {
+            return;
+        }
+        String id = rest.substring(0, end);
+        String name = rest.substring(end + 1);
+        if (!HOST_REQUESTS.contains(name)) {
+            err(page, id, "unknown request");
+            return;
+        }
+        host.request(name, json -> ok(page, id, json));
     }
 
     static String event(String json) {
@@ -76,6 +98,10 @@ final class Bridge {
             if (url.length() <= MAX_LINK && isWebLink(url)) {
                 links.open(url);
             }
+            return;
+        }
+        if (message.startsWith(HOST)) {
+            onHostRequest(message.substring(HOST.length()), page);
             return;
         }
         int first = message.indexOf('\n');

@@ -1,6 +1,7 @@
 package org.echofog.android;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -22,6 +23,7 @@ import org.json.JSONObject;
 final class CoreHost implements Bridge.Core {
     private static final String TAG = "EchoFog";
     private static final long START_WAIT_SECONDS = 35; // the binding gives its start 30 s
+    private static final long NETWORK_SETTLE_MS = 1500;
 
     private static final CoreHost INSTANCE = new CoreHost();
 
@@ -45,13 +47,57 @@ final class CoreHost implements Bridge.Core {
             });
     private volatile Context context; // the application's, set before the first start
     private volatile Bridge.Page page;
+    private boolean watching; // guarded by this
+    private final Runnable networkSettled =
+            () -> new Thread(this::networkChanged, "echofog-network").start();
 
     private CoreHost() {}
+
+    /** The user's answer about staying connected, kept in the app's private preferences. */
+    static ConnectionChoice choice(Context context) {
+        SharedPreferences kept = context.getApplicationContext().getSharedPreferences("host", Context.MODE_PRIVATE);
+        return new ConnectionChoice(key -> kept.getString(key, null),
+                (key, value) -> kept.edit().putString(key, value).apply());
+    }
+
+    /**
+     * Tells the core of changes of the network, for as long as the process lives: with the service or
+     * without it. A change is passed on once it has settled.
+     */
+    private synchronized void watchNetwork() {
+        if (watching) {
+            return;
+        }
+        watching = true;
+        context.getSystemService(ConnectivityManager.class)
+                .registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                    private void settle() {
+                        main.removeCallbacks(networkSettled);
+                        main.postDelayed(networkSettled, NETWORK_SETTLE_MS);
+                    }
+
+                    @Override
+                    public void onAvailable(Network network) {
+                        settle();
+                    }
+
+                    @Override
+                    public void onLost(Network network) {
+                        settle();
+                    }
+
+                    @Override
+                    public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+                        settle();
+                    }
+                });
+    }
 
     private void startCore() throws Exception {
         String as = state.current();
         Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
         state.coreStarted(as); // once for each start that succeeded
+        watchNetwork();
     }
 
     /** The window is in front of the user, or not. */
@@ -172,8 +218,15 @@ final class CoreHost implements Bridge.Core {
 
             @Override
             public void onEvent(String json) {
-                if (Alerts.announce(json, state.windowVisible())) {
-                    MessageNotice.show(context);
+                switch (Alerts.of(json, state.windowVisible())) {
+                    case MESSAGE:
+                        MessageNotice.message(context);
+                        break;
+                    case REQUEST:
+                        MessageNotice.request(context);
+                        break;
+                    default:
+                        break;
                 }
                 Bridge.Page to = page;
                 if (to != null) {

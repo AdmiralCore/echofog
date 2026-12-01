@@ -9,4 +9,9 @@
     <string name="channel_messages">Messages</string>
     <string name="new_message">New message</string>
     <string name="release_connection">Stop staying connected</string>
+    <string name="consent_question">Stay connected so that messages arrive at once? There will be a permanent notification and more battery use.</string>
+    <string name="consent_yes">Yes</string>
+    <string name="consent_no">Not now</string>
+    <string name="channel_requests">Message requests</string>
+    <string name="new_request">New message request</string>
 </resources>

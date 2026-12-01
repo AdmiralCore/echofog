@@ -16,6 +16,9 @@ import (
 // compares the text.
 const newMessageEvent = `{"kind":"message.new","source":"chat"}`
 
+// newRequestEvent is the same for the message request of a stranger, which the app shows quietly.
+const newRequestEvent = `{"kind":"message.request","source":"chat"}`
+
 const (
 	fetchDefault = 25 * time.Second
 	fetchMax     = 120 * time.Second
@@ -44,14 +47,15 @@ type newsRules struct {
 	blocked func(author string) bool
 }
 
-// announces says whether a change brings a message to tell the user about. The log calls a message
+// signalOf is the signal a change of a chat gives: newMessageEvent, newRequestEvent for a stranger's
+// message request (the stranger wrote and the user has not answered), or "". The log calls a message
 // new when it first sees it in this run, so that alone is not news: history that comes by sync, or
 // an old message whose last reaction is taken back, would be. News is of somebody else, recent, not
 // silenced, and unread (a reply in a followed thread is not counted as unread, and is loud). A
-// stranger's request and a blocked sender never ring the phone.
-func announces(c app.ConvChange, r newsRules) bool {
-	if c.Conversation.Request || c.Conversation.Blocked {
-		return false
+// blocked sender gives no signal.
+func signalOf(c app.ConvChange, r newsRules) string {
+	if c.Conversation.Blocked {
+		return ""
 	}
 	unread := c.Conversation.Unread > 0 || c.Conversation.Mentions > 0
 	oldest := r.now().Add(-maxNewsAge).UnixMilli()
@@ -67,11 +71,15 @@ func announces(c app.ConvChange, r newsRules) bool {
 		if alert == app.AlertNone || !unread && (m.Thread == "" || alert != app.AlertLoud) {
 			continue
 		}
-		if !r.blocked(m.Author) {
-			return true
+		if r.blocked(m.Author) {
+			continue
 		}
+		if c.Conversation.Asks {
+			return newRequestEvent
+		}
+		return newMessageEvent
 	}
-	return false
+	return ""
 }
 
 // blockedAuthors answers whether the author of a message, named by peer id, is a blocked contact.
@@ -98,8 +106,8 @@ func blockedAuthors(contacts func() ([]app.Contact, error), nodeOf func(string) 
 // onChat passes a change of a chat to the app, followed by the signal of a new message.
 func (i *instance) onChat(c app.ConvChange, r newsRules) {
 	i.ev.emit(chatEvent(c))
-	if announces(c, r) {
-		i.ev.emit(newMessageEvent)
+	if signal := signalOf(c, r); signal != "" {
+		i.ev.emit(signal)
 	}
 }
 
@@ -171,8 +179,3 @@ func FetchOnce(timeoutSeconds int) error {
 	}
 	return err
 }
-
-// newRequestEvent and signalOf are stubs: the tests come first.
-const newRequestEvent = ""
-
-func signalOf(app.ConvChange, newsRules) string { return "" }

@@ -3,7 +3,8 @@
 // screens, lib/api.js and the direct imports of the wails bindings work unchanged.
 //
 // The Android host sends the page one end of a message port, to its own origin only. The messages
-// are lines: "<id>\n<method>\n<arguments as a JSON array>" and "open\n<url>" to the host;
+// are lines: "<id>\n<method>\n<arguments as a JSON array>", "open\n<url>" and "host\n<id>\n<request>"
+// to the host;
 // "ok\n<id>\n<result JSON>", "err\n<id>\n<text>" and "event\n<JSON>" from it.
 
 export const ANDROID_HOST = 'app.echofog.invalid'; // the origin of the app's assets in the web view
@@ -22,6 +23,14 @@ export function createPortBridge(win) {
   let last = 0;
 
   const send = (line) => (port ? port.postMessage(line) : waiting.push(line));
+  // sends line(id) and answers with what the host says about that id
+  const request = (line) => {
+    const id = ++last;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send(line(id));
+    });
+  };
 
   function receive(text) {
     const cut = text.indexOf('\n');
@@ -54,11 +63,11 @@ export function createPortBridge(win) {
   return {
     call(name, argsJSON) {
       if (String(name).includes('\n')) return Promise.reject(new Error('a method name is one line'));
-      const id = ++last;
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        send(`${id}\n${name}\n${argsJSON}`);
-      });
+      return request((id) => `${id}\n${name}\n${argsJSON}`);
+    },
+    host(what) {
+      if (String(what).includes('\n')) return Promise.reject(new Error('a request is one line'));
+      return request((id) => `host\n${id}\n${what}`);
     },
     onEvent(fn) { listener = fn; },
     openURL(url) { send(`open\n${url}`); },
@@ -95,6 +104,15 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     },
   });
   win.go = { main: { App } };
+  if (bridge.host) {
+    // what only the Android app has: staying connected. Switching it on asks in the host's own
+    // dialog, so a script of the page cannot give the consent.
+    const ask = async (what) => JSON.parse(await bridge.host(what));
+    win.__efandroid = {
+      connection: () => ask('connection'),
+      setConnection: (on) => ask(on ? 'connection.ask' : 'connection.off'),
+    };
+  }
 
   const listeners = new Map(); // event name -> set of { callback, left }
   const dispatch = (name, data) => {

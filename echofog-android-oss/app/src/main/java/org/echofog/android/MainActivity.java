@@ -50,15 +50,14 @@ public final class MainActivity extends Activity {
     private PortPage page;
     private boolean portSent;
     private boolean askingAboutLink;
+    private AlertDialog consent; // the question about staying connected, while it is shown
+    private boolean askForSettings; // opened from the system's page of the app
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         calls.allowCoreThreadTimeOut(true);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-        }
+        askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
 
         WebView.setWebContentsDebuggingEnabled(
                 (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -98,14 +97,90 @@ public final class MainActivity extends Activity {
         super.onStart();
         CoreHost.get().window(true);
         MessageNotice.cancel(this);
-        // also when the window comes back after the service was stopped, by the system or the user
+        // the window's own start of the core: without the consent there is no service that would
+        CoreHost.get().start(this, error -> {}); // the page says why a core did not start
+        FetchJob.schedule(this);
+        applyConnection();
+        if (askForSettings || CoreHost.choice(this).unanswered()) {
+            askForSettings = false;
+            askConsent(null);
+        } else {
+            askToNotify();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (Intent.ACTION_APPLICATION_PREFERENCES.equals(intent.getAction())) {
+            askForSettings = true; // onStart follows
+        }
+    }
+
+    /** The service runs exactly while the user agrees to stay connected. */
+    private void applyConnection() {
+        Intent service = new Intent(this, CoreService.class);
+        if (!CoreHost.choice(this).granted()) {
+            stopService(service);
+            return;
+        }
+        // also when the window comes back after the service was stopped by the system
         try {
-            startForegroundService(new Intent(this, CoreService.class));
+            startForegroundService(service);
         } catch (IllegalStateException e) {
             // Android 12+ refuses when the system does not count the window as in front (a window
             // made again after its web view died): the next time it is shown asks again
         }
-        FetchJob.schedule(this);
+    }
+
+    /** The question about staying connected; reply, if any, gets the answer. */
+    private void askConsent(Bridge.Reply reply) {
+        if (consent != null || isFinishing()) {
+            if (reply != null) {
+                reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
+            }
+            return;
+        }
+        consent = new AlertDialog.Builder(this)
+                .setMessage(R.string.consent_question)
+                .setPositiveButton(R.string.consent_yes, (dialog, which) -> choose(true, reply))
+                .setNegativeButton(R.string.consent_no, (dialog, which) -> choose(false, reply))
+                .setCancelable(false)
+                .setOnDismissListener(dialog -> consent = null)
+                .show();
+    }
+
+    private void choose(boolean yes, Bridge.Reply reply) {
+        CoreHost.choice(this).answer(yes);
+        applyConnection();
+        askToNotify(); // after the question of the app, not on top of it
+        if (reply != null) {
+            reply.ok(Boolean.toString(yes));
+        }
+    }
+
+    private void askToNotify() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    /** What the page may ask of the host (Bridge); called on the main thread. */
+    private void hostRequest(String name, Bridge.Reply reply) {
+        switch (name) {
+            case "connection":
+                reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
+                break;
+            case "connection.ask":
+                askConsent(reply);
+                break;
+            case "connection.off":
+                choose(false, reply);
+                break;
+            default:
+                break;
+        }
     }
 
     @Override
@@ -116,6 +191,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (consent != null) {
+            consent.dismiss();
+        }
         closePort();
         if (web != null) {
             web.destroy();
@@ -136,7 +214,7 @@ public final class MainActivity extends Activity {
     private void openPort() {
         WebMessagePort[] ends = web.createWebMessageChannel();
         PortPage mine = new PortPage(ends[0]);
-        Bridge bridge = new Bridge(CoreHost.get(), calls, this::confirmLink);
+        Bridge bridge = new Bridge(CoreHost.get(), calls, this::confirmLink, this::hostRequest);
         ends[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override
             public void onMessage(WebMessagePort port, WebMessage message) {

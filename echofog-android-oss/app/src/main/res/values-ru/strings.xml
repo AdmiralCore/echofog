@@ -9,4 +9,9 @@
     <string name="channel_messages">Сообщения</string>
     <string name="new_message">Новое сообщение</string>
     <string name="release_connection">Не держать связь</string>
+    <string name="consent_question">Держать связь, чтобы сообщения приходили сразу? Будет постоянное уведомление и больше расход батареи.</string>
+    <string name="consent_yes">Да</string>
+    <string name="consent_no">Не сейчас</string>
+    <string name="channel_requests">Запросы на переписку</string>
+    <string name="new_request">Новый запрос на переписку</string>
 </resources>
