@@ -1171,3 +1171,35 @@ as in §9.4.5–9.4.6, and a node that cannot do any part of it **neither relays
   group. A coordinator without the hooks refuses every ticket.
 - **Cost.** The v1 manifest grows by at most 64 seats × 40 bytes plus the journals; it stays within the
   frame the flood already carries (to be confirmed in the code task).
+
+## 10. Conversation log: removals and copies
+
+The events of a conversation log are signed by their authors and travel in chat/2 and in log sync;
+every copy applies the same rules to the same set of events, whatever order they came in.
+
+**Bodyless copies.** The signature covers the hash of the body, so anybody who holds an event can
+cut the body off without breaking it. Only a message, an edit and a reach record may be stored or
+passed on that way (a deleted message and its edits; a reach record a newer one replaced). A copy
+without a body of any other kind, unknown kinds included, MUST NOT be stored, accepted or refused:
+it takes no place under its author's number, and sync goes on asking for the event. A copy such as
+this that an earlier build stored is dropped, and its number is asked for again.
+
+**Cut-offs.** A removal or a ban names the last number of its target that counts
+(`MemberBody.upto_seq`); of a member who left, it is the number of the leaving. Events of that member
+numbered above it do nothing, wherever their clock places them, unless they sit after a later join of
+that member. This holds for every kind, membership events and role definitions included. The member's
+own join is not cut off: whether they may come back is decided by the ban and the invitation they
+meet. Where one cut takes away another, the cut made by the higher rank is applied first.
+
+**One number, two events.** An author MUST NOT sign two events under one number. After a cut, two
+different events held under one number of the cut member, at or below it, both do nothing (the
+member's own leaving still counts; the founder's roster is not taken away this way). Which of the two
+the remover saw cannot be told from `upto_seq`. Of a member who was let in again this takes away only
+what is not their own content (messages, edits, reactions stay), because one who comes back without
+their old copy numbers from one again. While nothing cuts the author, both events count and the pair
+is only marked.
+
+**Limits.** `upto_seq = 0` cuts nothing: a member who had signed nothing when removed is not held by
+this rule. Signing a second event under an old number still lets a removed member take away what that
+number did before (for example lift their own earlier ban of somebody); it gives them no new effect.
+Naming the events a removal saw would close both, and takes a new field.
