@@ -216,6 +216,24 @@ async function chatNotifyState(ref) {
   return { mode: mode || 'all', mutedUntil: mutedUntil || 0 };
 }
 
+/** A new message's sound, by the user's choice for the chat (WIRE-CHAT-NOTIFY-1c/1d); a node that does not answer keeps the sound. */
+async function playIfAllowed(ref, mention) {
+  try {
+    const st = await chatNotifyState(ref);
+    if (soundFor({ ...st, nowSec: Math.floor(Date.now() / 1000), mention })) play('receive', { quiet: inCall() });
+  } catch (_) {
+    play('receive', { quiet: inCall() });
+  }
+}
+
+/** A reply in a thread the user follows: its sound follows the choice, as a mention would (WIRE-CHAT-NOTIFY-1d). */
+async function followedReplySound(ref, replies) {
+  try {
+    const following = (await App.ChatFollowing(ref)) || [];
+    if (replies.some((m) => following.includes(m.thread))) await playIfAllowed(ref, true);
+  } catch (_) { /* the follow list does not answer: no sound from it */ }
+}
+
 async function changed(ev) {
   const id = chatIdOf(ev.ref);
   const d = ev.conversation;
@@ -235,11 +253,12 @@ async function changed(ev) {
   const couldSend = row.can?.send;
   const arrived = d.last && !d.last.mine && (fresh || d.last.id !== row.lastId);
   if (arrived && !get(muted).has(id) && msgs.some((m) => m.id === d.last.id && !m.system)) {
-    // the choice the user made for this chat (WIRE-CHAT-NOTIFY-1c): silenced for a while, nothing, or mentions only
-    chatNotifyState(ev.ref)
-      .then((st) => { if (soundFor({ ...st, nowSec: Math.floor(Date.now() / 1000), mention: (d.mentions || 0) > 0 })) play('receive', { quiet: inCall() }); })
-      .catch(() => play('receive', { quiet: inCall() })); // a node that does not answer does not silence the chat
+    // the message's own flag says it names the user (WIRE-CHAT-NOTIFY-1d: there is no count on the conversation)
+    playIfAllowed(ev.ref, !!d.last.mentioned);
   }
+  // a reply in a thread the user follows sounds too (WIRE-CHAT-NOTIFY-1d): follow is what the user asked for
+  const replies = msgs.filter((m) => m.thread && !m.mine && !m.system && !(arrived && m.id === d.last.id));
+  if (replies.length && !get(muted).has(id)) followedReplySound(ev.ref, replies);
   patch(id, (c) => ({ ...c, ...rowOf(d), unread: open && get(focused) ? 0 : d.unread || 0 }));
   if (!open) return;
   if (ev.reload) {
@@ -308,7 +327,8 @@ function listen() {
         await loadChats();
         if (ev.from) {
           // a new request: whoever may let members in hears of it, not only when the panel is open
-          if (!get(muted).has(id)) play('receive', { quiet: inCall() });
+          // a request to join needs a moderator: it counts as a mention, and the user's choice for the group decides (1d)
+          if (!get(muted).has(id)) playIfAllowed({ kind: 'group', id: ev.groupId }, true);
           chatNote.set(tr('chats.note.request', { name: nameOfPeer(ev.from), title: ev.title || '' }));
         }
         break;
