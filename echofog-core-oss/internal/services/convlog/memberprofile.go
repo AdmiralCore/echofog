@@ -76,8 +76,8 @@ func (t *txn) applyMemberProfile(e *Event, id, author string, rights Rights) err
 	if raw, ok := t.read(key); ok {
 		var cur MemberProfile
 		if json.Unmarshal(raw, &cur) == nil {
-			if d := next.Reg.TS - cur.Reg.TS; cur.ID != id && b.Permit != nil && d > -int64(memberProfileEvery/time.Millisecond) && d < int64(memberProfileEvery/time.Millisecond) {
-				return ErrBadBody // a second record with a permit within ten minutes: the first one stays (a withdrawal always counts)
+			if d := next.Reg.TS - cur.Reg.TS; cur.ID != id && !(cur.Permit != nil && b.Permit == nil) && d > -int64(memberProfileEvery/time.Millisecond) && d < int64(memberProfileEvery/time.Millisecond) {
+				return ErrBadBody // a second record within ten minutes: the first one stays (a withdrawal of a permit always counts)
 			}
 			if !(next.Reg.after(cur.Reg) || !cur.Reg.after(next.Reg) && id < cur.ID) {
 				return nil // an older record: the newer one stays
