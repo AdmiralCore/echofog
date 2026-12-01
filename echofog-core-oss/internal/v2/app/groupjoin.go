@@ -154,3 +154,6 @@ func (a *App) stopJoinRetry() {
 		<-done
 	}
 }
+
+// CompareJoinedLogs is a stub.
+func (a *App) CompareJoinedLogs(context.Context) {}
