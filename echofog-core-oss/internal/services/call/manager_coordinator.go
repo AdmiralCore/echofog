@@ -548,11 +548,11 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 		}
 		return
 	}
-	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now)
+	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now, keyframeForViewer)
 }
 
 // serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
-func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time) {
+func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time, reason string) {
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
@@ -588,7 +588,7 @@ func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
 			continue
 		}
 		if now.Sub(room.keyframeServed[id]) >= keyframeServeInterval {
-			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now)
+			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now, keyframeForViewer)
 		}
 	}
 	m.clipKeyframesLocked(room, now)
