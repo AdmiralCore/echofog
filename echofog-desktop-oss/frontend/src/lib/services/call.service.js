@@ -262,6 +262,12 @@ class CallService {
       }
       this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
       if (this.whisperTx) this.whisperTx.direction = 'sendonly';
+      // the whisper line is the new connection's too: the clone of the microphone goes onto it again, and a
+      // whisper that was on stays on (STREAM-FREEZE-3b)
+      const wasOn = !!this.whisperTrack?.enabled;
+      await this.openWhisperBranch();
+      if (this.whisperTrack) this.whisperTrack.enabled = wasOn;
+      try { app().SetWhisperLine?.(!!this.whisperTrack); } catch (_) { /* no core */ }
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
