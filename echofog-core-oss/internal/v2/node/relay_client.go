@@ -427,9 +427,15 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), inv, in.Source)
 			return ok
 		},
-		func(relay.Incoming) bool {
+		func(in relay.Incoming) bool {
 			// No address exchange on an invitation ID, nor with a redeemer the user has not accepted.
 			if byPass && r.ReachOnly() && (pass.Kind != access.Personal || pass.Pending || !r.directContact(pass.Contact)) {
+				return false
+			}
+			// Whoever the relay names as the caller (the node it authenticated on its session) has to be
+			// one that may learn the address, where the application says who may: the other end is told
+			// it by the relay as soon as this end agrees, whatever happens to the datagrams after.
+			if !byPass && r.hidesAddress() && !(len(in.Source) == 32 && r.directContact([32]byte(in.Source))) {
 				return false
 			}
 			return r.directOwn()
