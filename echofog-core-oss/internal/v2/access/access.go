@@ -838,9 +838,12 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 	}
 
 	next := *inv
-	// Coming in by the standing link again spends nothing: otherwise one identity would use up the
-	// link that was posted for everybody (drafts/reach-card.md §8, T12).
-	if !(inv.Standing && existing != nil && unix(now) < existing.Expires) {
+	// Coming in by the standing link again counts nothing (drafts/reach-card.md §8, T12). And that
+	// link is never spent: it is posted for as many as come, so its count stops one short of the
+	// bound. What bounds it is how many are held at once: live circuits at the node and strangers the
+	// user has not accepted (§3).
+	again := inv.Standing && existing != nil && unix(now) < existing.Expires
+	if !again && !(inv.Standing && inv.Entries+1 >= inv.MaxEntries) {
 		next.Entries++
 	}
 	if next.Entries == 1 && inv.Entries == 0 {
