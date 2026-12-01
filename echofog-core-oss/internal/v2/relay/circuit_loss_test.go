@@ -36,3 +36,41 @@ func TestCircuitTellsWhatItsQueuesDropped(t *testing.T) {
 		t.Fatalf("the circuit tells of %+v, its queue took at most %d of %d", lost, 2*mux.DefaultDatagramQueue, sent)
 	}
 }
+
+type statsPipe struct{ net.Conn }
+
+func (statsPipe) CarrierStats() (mux.CarrierStats, bool) {
+	return mux.CarrierStats{CwndBytes: 7, InflightBytes: 5, LostPackets: 2}, true
+}
+
+// A circuit's congestion window is that of the connection it travels in, its datagram queue the one
+// inside it (STREAM-METRICS-1a).
+func TestCircuitTellsOfTheConnectionUnderItAndItsQueue(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	c := NewCircuit(statsPipe{a}, [32]byte{}, 1, false)
+	defer c.Close()
+	if s, ok := mux.CarrierStatsOf(c); !ok || s.CwndBytes != 7 || s.LostPackets != 2 {
+		t.Fatalf("carrier stats %+v %v", s, ok)
+	}
+	sealer, err := mux.NewSealer(testKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.StartSealing(sealer, 0)
+	for range 30 {
+		if err := c.SendDatagram([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var q mux.DatagramQueuer = nil
+	if v, ok := any(c).(mux.DatagramQueuer); ok {
+		q = v
+	}
+	if q == nil {
+		t.Fatal("a circuit tells nothing of its datagram queue")
+	}
+	if _, peak := q.DatagramQueue(); peak < 10 {
+		t.Fatalf("peak %d of 30 datagrams into a stream nothing reads", peak)
+	}
+}
