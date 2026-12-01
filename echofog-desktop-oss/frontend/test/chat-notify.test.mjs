@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor, threadFollowed } from '../src/lib/notifychoices.js';
+import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor, threadFollowed, soundFor } from '../src/lib/notifychoices.js';
 import ns from '../src/lib/i18n/ns/chatnotify.js';
 
 // WIRE-CHAT-NOTIFY-1: what the window can ask of a chat's notifications: the three modes the core names, the mute
@@ -39,4 +39,22 @@ test('the thread panel has the follow switch, wired to the choices module', () =
   const src = readFileSync(new URL('../src/lib/features/chat/ThreadPanel.svelte', import.meta.url), 'utf8');
   assert.match(src, /followThread\(/, 'the switch follows or stops');
   assert.match(src, /chatnotify\.follow/, 'its text');
+});
+
+// WIRE-CHAT-NOTIFY-1c: the choice reaches the sound. A chat silenced for a while, or set to nothing, makes no sound;
+// set to mentions only, it makes one only when a mention waits. The sound is decided by one rule, soundFor.
+test('soundFor: silenced until a time, nothing, mentions only, or all', () => {
+  assert.equal(soundFor({ mode: 'all', mutedUntil: 0, nowSec: 1000, mention: false }), true);
+  assert.equal(soundFor({ mode: 'all', mutedUntil: 2000, nowSec: 1000, mention: true }), false, 'silenced for a while');
+  assert.equal(soundFor({ mode: 'all', mutedUntil: 500, nowSec: 1000, mention: false }), true, 'the silence has run out');
+  assert.equal(soundFor({ mode: 'none', mutedUntil: 0, nowSec: 1000, mention: true }), false);
+  assert.equal(soundFor({ mode: 'mentions', mutedUntil: 0, nowSec: 1000, mention: false }), false);
+  assert.equal(soundFor({ mode: 'mentions', mutedUntil: 0, nowSec: 1000, mention: true }), true);
+});
+
+test('the chat store decides the sound with soundFor, from the node\'s choice', () => {
+  const src = readFileSync(new URL('../src/lib/stores/chats.js', import.meta.url), 'utf8');
+  assert.match(src, /soundFor\(/, 'the sound is decided by the choice');
+  assert.match(src, /App\.ChatNotify\(/, 'the mode is read from the node');
+  assert.match(src, /App\.ChatMutedUntil\(/, 'the silence is read from the node');
 });
