@@ -1,0 +1,537 @@
+package org.echofog.android;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import mobile.Mobile;
+import java.util.Locale;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The window: the desktop's interface in a web view, served from the package only, and the message
+ * port that is its way to the core (docs/design/android-client.md §2).
+ */
+public final class MainActivity extends Activity {
+    private static final String PORT_MESSAGE = "efbridge-port"; // as in bridge.js
+
+    // a call may take 30 s; a page that floods the bridge is refused, not queued without end
+    private final ThreadPoolExecutor calls = new ThreadPoolExecutor(
+            4, 4, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
+    private static final long CRASH_LOOP_MS = 10_000;
+    private static long rendererLostAt; // outlives the activity that is made again
+
+    private FrameLayout root;
+    private WebView web;
+    private PortPage page;
+    private boolean portSent;
+    private boolean askingAboutLink;
+    private AlertDialog consent; // the question about staying connected, while it is shown
+    private boolean askForSettings; // opened from the system's page of the app
+    private boolean askedToNotify;
+    private AccountScreens accounts; // shown instead of the page until there is an account
+    private AlertDialog confirming; // the question about a call of the page, while it is shown
+    private boolean confirmPending; // a question is being prepared or shown
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        calls.allowCoreThreadTimeOut(true);
+        askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
+
+        WebView.setWebContentsDebuggingEnabled(
+                (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true); // the interface keeps its theme and language there
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setGeolocationEnabled(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                request.deny(); // calls are not in this build
+            }
+        });
+
+        root = new FrameLayout(this);
+        root.addView(web);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // from Android 15 a window draws under the system bars: keep the page clear of them
+            root.setOnApplyWindowInsetsListener((View v, WindowInsets insets) -> {
+                Insets in = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(in.left, in.top, in.right, in.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
+        if (CoreHost.accountExists(this)) {
+            web.loadUrl(Assets.ORIGIN + "/");
+        } else {
+            // the page is loaded only once there is an account: until then it has nothing to ask
+            web.setVisibility(View.GONE);
+            accounts = new AccountScreens(this, root, this::onAccountMade);
+        }
+    }
+
+    /** The account was just made on the app's own screens: now the app starts. */
+    private void onAccountMade() {
+        accounts = null;
+        web.setVisibility(View.VISIBLE);
+        web.loadUrl(Assets.ORIGIN + "/");
+        connect();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (accounts != null && accounts.back()) {
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        CoreHost.get().window(true);
+        MessageNotice.cancel(this);
+        if (accounts != null) {
+            accounts.leaveIfMade(); // another window of this process may have made the account
+            return;
+        }
+        connect();
+    }
+
+    private void connect() {
+        // the window's own start of the core: without the consent there is no service that would
+        CoreHost.get().start(this, error -> {}); // the page says why a core did not start
+        FetchJob.schedule(this);
+        applyConnection();
+        if (CoreHost.choice(this).unanswered()) {
+            askConsent(null);
+        } else {
+            askToNotify();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // here, not in onStart: a window that is already started gets the system's intent without it
+        if (askForSettings && accounts == null) {
+            askForSettings = false;
+            askConsent(null);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (Intent.ACTION_APPLICATION_PREFERENCES.equals(intent.getAction())) {
+            askForSettings = true; // onResume follows
+        }
+    }
+
+    /** The service runs exactly while the user agrees to stay connected. */
+    private void applyConnection() {
+        Intent service = new Intent(this, CoreService.class);
+        if (!CoreHost.choice(this).granted()) {
+            stopService(service);
+            return;
+        }
+        // also when the window comes back after the service was stopped by the system
+        try {
+            startForegroundService(service);
+        } catch (IllegalStateException e) {
+            // Android 12+ refuses when the system does not count the window as in front (a window
+            // made again after its web view died): the next time it is shown asks again
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        // the system dropped the service's notification, posted while notifying was not allowed:
+        // starting the running service again shows it
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            applyConnection();
+        }
+    }
+
+    /** The question about staying connected; reply, if any, gets the answer. */
+    private void askConsent(Bridge.Reply reply) {
+        if (consent != null || isFinishing()) {
+            if (reply != null) {
+                reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
+            }
+            return;
+        }
+        consent = new AlertDialog.Builder(this)
+                .setMessage(R.string.consent_question)
+                .setPositiveButton(R.string.consent_yes, (dialog, which) -> choose(true, reply))
+                .setNegativeButton(R.string.consent_no, (dialog, which) -> choose(false, reply))
+                .setCancelable(false)
+                .setOnDismissListener(dialog -> consent = null)
+                .show();
+    }
+
+    private void choose(boolean yes, Bridge.Reply reply) {
+        CoreHost.choice(this).answer(yes);
+        applyConnection();
+        askToNotify(); // after the question of the app, not on top of it
+        if (reply != null) {
+            reply.ok(Boolean.toString(yes));
+        }
+    }
+
+    private void askToNotify() {
+        if (!askedToNotify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedToNotify = true; // once for a window, not at every return to it
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    /** What the page may ask of the host (Bridge); called on the main thread. */
+    private void hostRequest(String name, Bridge.Reply reply) {
+        switch (name) {
+            case "connection":
+                reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
+                break;
+            case "connection.ask":
+                askConsent(reply);
+                break;
+            case "connection.off":
+                choose(false, reply);
+                break;
+            default:
+                break;
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        CoreHost.get().window(false);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (consent != null) {
+            consent.dismiss();
+        }
+        if (confirming != null) {
+            confirming.dismiss(); // its listener refuses the call
+        }
+        if (accounts != null) {
+            accounts.close();
+        }
+        closePort();
+        if (web != null) {
+            web.destroy();
+        }
+        calls.shutdown();
+        super.onDestroy();
+    }
+
+    private void closePort() {
+        if (page != null) {
+            CoreHost.get().detach(page);
+            page.close();
+            page = null;
+        }
+        portSent = false;
+    }
+
+    private void openPort() {
+        WebMessagePort[] ends = web.createWebMessageChannel();
+        PortPage mine = new PortPage(ends[0]);
+        Bridge bridge = new Bridge(CoreHost.get(), calls, this::confirmLink, new Bridge.Host() {
+            @Override
+            public void request(String name, Bridge.Reply reply) {
+                hostRequest(name, reply);
+            }
+
+            @Override
+            public void confirm(String method, String args, Bridge.Confirmation answer) {
+                confirmCall(method, args, answer);
+            }
+        });
+        ends[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(WebMessagePort port, WebMessage message) {
+                bridge.onMessage(message.getData(), mine);
+            }
+        });
+        // delivered to the main frame only, and only while it is on the app's origin
+        web.postWebMessage(new WebMessage(PORT_MESSAGE, new WebMessagePort[] {ends[1]}), Uri.parse(Assets.ORIGIN));
+        page = mine;
+        CoreHost.get().attach(mine);
+    }
+
+    /** The page's end of the port. Answers and events come from other threads. */
+    private final class PortPage implements Bridge.Page {
+        private final WebMessagePort port;
+        private boolean closed; // touched on the main thread only
+
+        PortPage(WebMessagePort port) {
+            this.port = port;
+        }
+
+        @Override
+        public void post(String message) {
+            runOnUiThread(() -> {
+                if (!closed) {
+                    port.postMessage(new WebMessage(message));
+                }
+            });
+        }
+
+        void close() {
+            closed = true;
+            port.close();
+        }
+    }
+
+    /**
+     * Asks about a call of the page that changes how the app reaches the network; called on the
+     * main thread. The words are the host's, and what they name is what the core reads in the
+     * call's string: the page cannot choose what the user agrees to.
+     */
+    private void confirmCall(String method, String args, Bridge.Confirmation answer) {
+        String value = oneString(args);
+        // one question at a time: a script cannot pile dialogs up
+        if (value == null || confirmPending || isFinishing()) {
+            answer.no(getString(R.string.confirm_cancelled));
+            return;
+        }
+        confirmPending = true;
+        if (!"AddBootstrapNode".equals(method) && !"PhoneAddContact".equals(method)) {
+            ask(question(method, value), answer);
+            return;
+        }
+        try {
+            calls.execute(() -> {
+                String described = null;
+                String refused = null;
+                try {
+                    described = Mobile.describeCall(method, value);
+                } catch (Exception e) {
+                    refused = String.valueOf(e.getMessage()); // the core's text for a bad line or link
+                }
+                final String told = described;
+                final String why = refused;
+                runOnUiThread(() -> {
+                    if (why != null) {
+                        confirmPending = false;
+                        answer.no(why);
+                    } else {
+                        ask(question(method, value, told), answer);
+                    }
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            confirmPending = false;
+            answer.no(getString(R.string.confirm_cancelled));
+        }
+    }
+
+    /** Shows the question; null refuses the call. */
+    private void ask(String question, Bridge.Confirmation answer) {
+        if (question == null || isFinishing() || isDestroyed()) {
+            confirmPending = false;
+            answer.no(getString(R.string.confirm_cancelled));
+            return;
+        }
+        AlertDialog asked = new AlertDialog.Builder(this)
+                .setMessage(question)
+                .setPositiveButton(R.string.confirm_yes, (dialog, which) -> answer.yes())
+                .setNegativeButton(R.string.confirm_no, null)
+                .setOnDismissListener(dialog -> {
+                    confirming = null;
+                    confirmPending = false;
+                    answer.no(getString(R.string.confirm_cancelled)); // a yes came first and counts
+                })
+                .create();
+        confirming = asked;
+        asked.show();
+        // a window drawn over the dialog must not get the user's yes
+        asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
+    /** The one string a confirmed call takes, or null. */
+    private static String oneString(String args) {
+        try {
+            JSONArray list = new JSONArray(args);
+            return list.length() == 1 && list.get(0) instanceof String ? list.getString(0) : null;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** The question about a call that needs no look at the core, or null for what says nothing. */
+    private String question(String method, String value) {
+        if ("RemoveBootstrapNode".equals(method)) {
+            return getString(R.string.confirm_entry_remove);
+        }
+        if (!"SetCountry".equals(method)) {
+            return null;
+        }
+        String country = value.trim();
+        if (country.isEmpty()) {
+            return getString(R.string.confirm_country_auto);
+        }
+        if ("none".equalsIgnoreCase(country)) {
+            return getString(R.string.confirm_country_none);
+        }
+        return country.matches("[A-Za-z]{2}")
+                ? getString(R.string.confirm_country, country.toUpperCase(Locale.ROOT)) : null;
+    }
+
+    /** The question about an entry node or a contact, from the core's description of the string. */
+    private String question(String method, String value, String described) {
+        try {
+            JSONObject d = new JSONObject(described);
+            String node = d.getString("node");
+            if ("PhoneAddContact".equals(method)) {
+                // the link of a node without a listener is an invitation by its form: to the user
+                // both kinds add a contact
+                return getString(R.string.confirm_contact, node);
+            }
+            String address = d.optString("address");
+            String text = address.isEmpty()
+                    ? getString(R.string.confirm_entry_no_address, node)
+                    : getString(R.string.confirm_entry, node, address);
+            return d.optBoolean("replaces") ? text + "\n\n" + getString(R.string.confirm_replaces) : text;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    private void confirmLink(String url) {
+        runOnUiThread(() -> {
+            // one question at a time: a script cannot pile dialogs up
+            if (askingAboutLink || isFinishing()) {
+                return;
+            }
+            askingAboutLink = true;
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.open_link)
+                .setMessage(url)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.open, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException ignored) {
+                        // no browser on the device
+                    }
+                })
+                .setOnDismissListener(dialog -> askingAboutLink = false)
+                .show();
+        });
+    }
+
+    private final class Client extends WebViewClient {
+        /**
+         * Every load of the page is answered from the package or refused. This and the page's
+         * content policy do not cover WebRTC.
+         */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            String asset = Assets.pathFor(u.getScheme(), u.getHost(), u.getPath());
+            if (asset != null && "GET".equals(request.getMethod())) {
+                try {
+                    return new WebResourceResponse(Assets.mimeFor(asset), "utf-8", getAssets().open(asset));
+                } catch (IOException ignored) {
+                    // not in the package
+                }
+            }
+            WebResourceResponse refused = new WebResourceResponse("text/plain", "utf-8",
+                    new ByteArrayInputStream(new byte[0]));
+            refused.setStatusCodeAndReasonPhrase(404, "Not Found");
+            return refused;
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if ("https".equals(u.getScheme()) && Assets.HOST.equals(u.getHost())) {
+                return false;
+            }
+            if (request.isForMainFrame() && request.hasGesture() && Bridge.isWebLink(u.toString())) {
+                confirmLink(u.toString());
+            }
+            return true;
+        }
+
+        /**
+         * The page's process is gone (the system took its memory, or it crashed). Unanswered, this
+         * ends the whole app and the core with it: the window is made again instead.
+         */
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            closePort();
+            root.removeView(view);
+            view.destroy();
+            web = null;
+            long now = SystemClock.elapsedRealtime();
+            boolean loop = rendererLostAt != 0 && now - rendererLostAt < CRASH_LOOP_MS;
+            rendererLostAt = now;
+            if (loop) {
+                finish(); // the core stays in its service
+            } else {
+                recreate();
+            }
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            closePort(); // a new document has no port yet
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (!portSent && url != null && url.startsWith(Assets.ORIGIN + "/")) {
+                portSent = true;
+                openPort();
+            }
+        }
+    }
+}

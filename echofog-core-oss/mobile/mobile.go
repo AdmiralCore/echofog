@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -36,6 +37,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/mobile/internal/bridge"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -81,6 +83,9 @@ type config struct {
 	// Ephemeral makes a throwaway account that is kept nowhere (tests, hosts); without it and without a
 	// Mnemonic the account is kept sealed by the SecretStore.
 	Ephemeral bool `json:"ephemeral"`
+	// Background is the lifecycle state to start in (Background's values); empty is foreground. A
+	// scheduled job starts a node nobody looks at: it must not open sessions before it is told so.
+	Background string `json:"background"`
 }
 
 // instance is one running node.
@@ -96,6 +101,15 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
+	// run (screens.go). A nil table refuses every name.
+	methods *bridge.Table
+	// wanted is the state Background asked for, fetching the fetches in flight (delivery.go).
+	stateMu  sync.Mutex
+	wanted   node.Background
+	fetching int
+	// keeperWake makes the keeper of the entry node look at once (keeper.go).
+	keeperWake chan struct{}
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -110,11 +124,26 @@ var countryOf = func(netip.Addr) (string, bool) { return "", false }
 var (
 	mu  sync.Mutex
 	cur *instance
+	// stopping is open while a Stop closes a node, and nil otherwise. mu is not held meanwhile, so
+	// a call that comes then is refused at once instead of waiting for the calls in flight.
+	stopping chan struct{}
 )
 
-// Start parses configJSON and starts the node. Only one node runs at a time.
-func Start(configJSON string, cb Callbacks, ss SecretStore) error {
+// lockIdle takes mu once no Stop is closing a node.
+func lockIdle() {
 	mu.Lock()
+	for stopping != nil {
+		done := stopping
+		mu.Unlock()
+		<-done
+		mu.Lock()
+	}
+}
+
+// Start parses configJSON and starts the node. Only one node runs at a time; a node that is being
+// stopped is closed first.
+func Start(configJSON string, cb Callbacks, ss SecretStore) error {
+	lockIdle()
 	defer mu.Unlock()
 	if cur != nil {
 		return errors.New("mobile: already started")
@@ -137,18 +166,34 @@ func Start(configJSON string, cb Callbacks, ss SecretStore) error {
 	return nil
 }
 
-// start starts the runtime through the app layer.
-func (i *instance) start(ctx context.Context) error { return i.app.Start(ctx) }
+// start starts the runtime through the app layer, and the keeper of the entry node.
+func (i *instance) start(ctx context.Context) error {
+	if err := i.app.Start(ctx); err != nil {
+		return err
+	}
+	i.startKeeper()
+	return nil
+}
 
-// Stop stops the node and closes the store. It is safe to call when nothing runs.
+// Stop stops the node and closes the store. It is safe to call when nothing runs. When it returns,
+// also after waiting for another Stop, the node is closed.
 func Stop() error {
-	mu.Lock()
-	defer mu.Unlock()
-	if cur == nil {
+	lockIdle()
+	inst := cur
+	if inst == nil {
+		mu.Unlock()
 		return nil
 	}
-	inst := cur
 	cur = nil
+	done := make(chan struct{})
+	stopping = done
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		stopping = nil
+		mu.Unlock()
+		close(done)
+	}()
 	return inst.stop()
 }
 
@@ -243,10 +288,13 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		local = prof.LocalAddrs()
 	}
 
-	inst = &instance{cb: cb}
+	// built, not the result: "return nil, err" clears the result before the deferred call runs, and
+	// the store would stay open, so that no Start of this process could open it again
+	built := &instance{cb: cb, keeperWake: make(chan struct{}, 1)}
+	inst = built
 	defer func() {
 		if err != nil {
-			inst.close()
+			built.close()
 			inst = nil
 		}
 	}()
@@ -300,6 +348,12 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 			flags |= objects.FlagExit
 		}
 	}
+	// A node that listens for nobody (a phone) has no public card; people reach it through its entry
+	// node (drafts/reach-card.md), as the desktop does.
+	visibility := cards.Visible
+	if len(listeners) == 0 {
+		visibility = cards.Hidden
+	}
 	builder, err := cards.New(cards.Config{
 		Account:    inst.account.Public(),
 		Device:     inst.device,
@@ -309,7 +363,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		Listeners:  listeners,
 		Devices:    devices,
 		Release:    "mobile/" + version,
-		Visibility: cards.Visible,
+		Visibility: visibility,
 		Clock:      inst.clock,
 		KV:         cardsKV{inst.store.Store("v2/node/cards")},
 	})
@@ -319,6 +373,17 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	inst.cards = builder
 	if err := inst.compose(cfg, prof, local, sources, ss); err != nil {
 		return nil, err
+	}
+	if err := inst.restoreCountry(); err != nil {
+		return nil, err
+	}
+	if inst.methods, err = inst.screenMethods(); err != nil {
+		return nil, err
+	}
+	if cfg.Background != "" {
+		if err := inst.setState(node.Background(cfg.Background)); err != nil {
+			return nil, fmt.Errorf("mobile: config: %w", err)
+		}
 	}
 	return inst, nil
 }
@@ -342,7 +407,22 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	if ss != nil {
 		prof.SecretStore = protector{ss}
 	}
+	// Without a listener the access manager keeps the passes of the contacts who may come in through
+	// the entry node, and makes the contact link.
+	var passes *access.Manager
+	if i.cards.Visibility() == cards.Hidden {
+		var err error
+		passes, err = access.New(access.Config{
+			KV: i.store.Store(access.Namespace), Cards: i.cards, NoListener: true,
+			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) },
+			Barred:   func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) },
+		})
+		if err != nil {
+			return fmt.Errorf("mobile: access manager: %w", err)
+		}
+	}
 	rt, err := node.New(node.Config{
+		Access:          passes,
 		Account:         i.account,
 		Device:          i.device,
 		Cards:           i.cards,
@@ -424,7 +504,9 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	rt.ProtectCards(a.IsContact) // a contact's card is the last the book drops (STORE-1)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
-		a.SubscribeChats(func(c app.ConvChange) { i.ev.emit(chatEvent(c)) }),
+		a.SubscribeChats(func(c app.ConvChange) {
+			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
+		}),
 	)
 	return nil
 }

@@ -365,6 +365,7 @@ type Runtime struct {
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
+	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
 	mailSrv           *mailbox.Server
 	// dhtDialHook lets a test choose the dial options of a DHT query (in-memory carriers).
@@ -467,6 +468,7 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	r := &Runtime{
+		mailWake:     make(chan struct{}, 1),
 		egress:       egress,
 		cfg:          cfg,
 		log:          log,
@@ -1077,6 +1079,8 @@ func (r *Runtime) SetBackground(bg Background) error {
 	r.cfg.Profile.Background = bg
 	table := r.table
 	r.mu.Unlock()
+	// the fetch loop may be in a long pause of the state that is left
+	defer r.WakeMailbox()
 
 	var keep *session.Established
 	switch bg {

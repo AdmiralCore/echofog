@@ -40,6 +40,7 @@
   import RememberCard from '../components/RememberCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
+  import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
   import Logs from './Logs.svelte';
@@ -85,17 +86,20 @@
     { id: 'boot', g: 'network', kw: ['boot.title'] },
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
+    { id: 'connection', g: 'app', kw: ['android.connTitle', 'android.connHint'], android: true },
     { id: 'links', g: 'app', kw: ['links.title', 'links.hint'] },
     { id: 'advanced', g: 'app', kw: ['advanced.title', 'advanced.hint', 'advanced.experimental', 'advanced.walletFunds'] },
     { id: 'storage', g: 'app', kw: ['storage.title', 'storage.hint', 'storage.cache', 'storage.clear', 'storage.limit', 'storage.auto'] },
   ];
+
+  const onAndroid = typeof window !== 'undefined' && !!window.__efandroid;
 
   // the offline banner sends people to the node-address card: open its group
   let active = $focus === 'bootstrap' ? 'network' : $focus === 'diagnostics' ? 'diag' : 'profile';
   let query = '';
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
-  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
+  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
   $: shown = (id) => (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
   $: anyShown = hits.size > 0;
   function pick(id) { query = ''; active = id; }
@@ -353,6 +357,7 @@
       {#if shown('password')}<div id="s-password"><PasswordCard /></div>{/if}
       {#if shown('remember')}<div id="s-remember"><RememberCard on:state={(e) => (remembered = e.detail.enabled)} /></div>{/if}
       {#if shown('autostart')}<div id="s-autostart"><AutostartCard {remembered} /></div>{/if}
+      {#if shown('connection')}<div id="s-connection"><AndroidConnectionCard /></div>{/if}
 
       {#if shown('network') && settings}
         <section class="card stack" id="s-network">

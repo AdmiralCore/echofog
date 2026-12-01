@@ -69,17 +69,56 @@ exposes only gomobile types:
 
 | Call | Meaning |
 |---|---|
-| `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests) |
+| `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests), `background` (the lifecycle state to start in: `foreground` when empty, `limited`, `suspended`; another value fails the start). A start that fails closes what it opened |
 | `Stop() error` | stops the node and closes the store; safe when nothing runs |
-| `Call(command, argsJSON) (string, error)` | one domain command; the result is JSON (Go field names of the app layer's types); an unknown command or an unknown argument field is an error |
-| `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network and moves live sessions (wire.md §8.2) |
-| `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`) |
+| `Call(command, argsJSON) (string, error)` | `argsJSON` a JSON object or empty: one domain command, the result is JSON (Go field names of the app layer's types), an unknown command, an unknown argument field or anything after the object is an error; a JSON array: the generic call below. A panic inside the call is returned as an error |
+| `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network, moves live sessions (wire.md §8.2) and looks at its mailbox queues at once |
+| `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`); a change ends the pause of the mailbox fetch loop |
+| `FetchOnce(timeoutSeconds) error` | one fetch of the mailbox queues that returns when it is over, for a job the system schedules while the app keeps no connection. The limit is 25 s when not positive and at most 120 s. A suspended node is `limited` for the fetch and a few seconds after it, within the limit, so that receipts and the outbox can leave (best effort); then the state of `Background` holds again |
 | `NewMnemonic() (string, error)` | a new 12-word recovery phrase, for the app to show and keep |
+| `HasAccount(dataDir) (bool, error)` | whether `dataDir` holds a sealed account; an error means it cannot be told, and no account may be made then |
+| `CheckPhrase(phrase) string` | what is wrong with a typed phrase: empty, `count:N` (N words, not 12 or 24), `word:I` (the I-th word is not in the list) or `checksum` |
+| `CreateAccount(dataDir, phrase, SecretStore) error` | seals the phrase (normalized) as the account. Refused while a node runs, without a `SecretStore`, where an account is, or for a phrase `CheckPhrase` refuses; an account is never replaced. A phrase with an extra BIP-39 passphrase is not supported |
+| `DescribeCall(method, value) (string, error)` | for the host's question before `AddBootstrapNode` or `PhoneAddContact` (below): JSON `kind`, `address`, `node` (8 hex digits), `replaces`, read by the parser that will act on `value`; nothing is dialed, and what the call would refuse is refused here |
 | `Callbacks.Protect(fd)`, `Callbacks.LocalAddrs()`, `Callbacks.OnEvent(json)` | the `protect`, `local_addrs` flags of §2, and the events |
 | `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
 
 Commands today: `self`, `status`, `report`, `contacts`, `set_alias`, `delete_contact`, `block`,
-`unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`.
+`unblock`, `link_preview`, `add_by_link`, `access`, `conversations`, `chat_history`, `chat_send`,
+`set_country` (`country`: two letters, `none`, or empty for automatic; kept and applied at every start),
+`entry_join` (`entry`: one line of an entry node; the result is `joined`).
+
+**A node without a listener** (a phone) is hidden: it has no public card, and `access` gives the contact
+link that leads through its entry node (drafts/reach-card.md).
+
+**Entry node** (a stand-in until the binding has the entry list and the connection keeper): one line is kept
+in the sealed store, the last that `entry_join` joined or `AddBootstrapNode` took (that one keeps its line
+at once, before it has joined). The binding waits for the end of the live session with its node and dials
+as soon as it ends; a session that ends within 10 s waits for a pause first, which doubles from 2 s to
+5 min, as do dials that bring nothing. It also dials after a start, after `NetworkChanged`, when
+`Background` allows dialing and before the fetch of `FetchOnce` (with half of its time at most), and looks
+every 15 s as a fallback. A suspended node dials only for a fetch.
+
+**Generic call.** When `argsJSON` is a JSON array, `command` names a method the screens use and the array
+holds its arguments in order, as the desktop frontend calls its Wails binding, so that the same frontend
+runs in a web view. Only a name on the binding's allow list runs: the list maps names to functions, no
+method is looked up by name, and any other name is refused. The number of
+arguments must match, an unknown field of an object is an error (stricter than Wails), and the array is at
+most 4 MiB. A listed method MUST NOT take or return a recovery phrase or a private key, and MUST NOT take
+a file path chosen by the page. The result is the method's result as JSON (`null` when it has none); the
+method's own error is returned unchanged.
+
+**The list today** is what the screens of a first run call. With the names and shapes of the desktop's
+`App`: `GetCountry`, `SetCountry`, `GetBootstrapNodes`, `AddBootstrapNode`, `RemoveBootstrapNode`,
+`CheckBootstrapNode` (the kept line only: it dials, and the line chooses the address). For a short screen of
+contacts and messages, which goes when the desktop's chat screens work there: `PhoneSelf`,
+`PhoneContactLink`, `PhoneContacts`, `PhoneAddContact`, `PhoneHistory`, `PhoneSend`. Before `SetCountry`,
+`AddBootstrapNode`, `RemoveBootstrapNode` and `PhoneAddContact` reach the core the host MUST ask the user in
+a dialog of its own, whose words the page cannot choose.
+
+**Making the account.** The host shows and takes a recovery phrase on its own secure native screens, with
+the functions above; a phrase never passes the page or the generic call. Until there is an account the host
+MUST NOT start the node (`Start` would make one by itself).
 
 **Identity.** Without `mnemonic` the account phrase is made once and sealed by `SecretStore.Wrap`
 (entropy `echofog/mobile/identity/v1`) into `data_dir/identity.sealed`; the next start unwraps it. The phrase
@@ -91,6 +130,16 @@ fields of the source (`message`, `at`, `notice`, `text`, `ref`, `rev`, `fresh`).
 key, link or message text. They are delivered from one goroutine, in order, through a queue of 64: a slow
 or stuck callback loses the oldest events and never blocks the core or `Stop`; a panic in the callback is
 caught.
+
+**Message signals.** Two events are fixed texts with nothing in them but these two fields:
+`{"kind":"message.new","source":"chat"}` and `{"kind":"message.request","source":"chat"}`. They tell the app
+that there is something to notify the user of, without saying what. A signal follows the `chat.changed` event
+of a change that brings a message of somebody else which is new to the reader, at most 7 days old by its
+sender's clock (the time a mailbox keeps an item), not silenced by the chat's local settings, in a chat that
+has unread messages (or a reply in a followed thread). It is `message.request` when the chat is a stranger's
+request the user has not answered, and the app SHOULD show that without sound or vibration; otherwise it is
+`message.new`. A blocked sender gives no signal. Recent history that arrives after joining a group can give
+one signal. The queue of events may drop a signal like any other event.
 
 **Not in this task:** `tun_fd`, calls, files/2, exit, the memory-lock fallback of §1.2 (all later tasks).
 No wire format changes.
