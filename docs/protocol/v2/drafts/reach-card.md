@@ -83,6 +83,12 @@ side may have to open the next session.
   address exchange (§5), come last for registration slots, are limited (100 at once, 30 new ones an
   hour; architect, 2026-12-01, Р-L3: one link is posted for many people) and expire in 7 days unless
   accepted.
+- **A newcomer by a space link is not one of the counted strangers** (architect, 2026-12-01, Р-L2).
+  The invitation that a space link carries is marked as such by its maker; whoever redeems it gets a
+  pass with the rights of a stranger (above) and the same 7 days, outside the two limits: the entries
+  of the invitation bound it. Once in, it is admitted by membership and `S_g` (§7). When the account
+  is removed from a space, every member revokes the passes it got that way and has not accepted since,
+  and closes the sessions they admitted.
 - The **reach store** of a node maps a device ID to `{secret, not_after, via}`. It is kept encrypted
   like the pass records and never logged.
 - A dial through a relay to a device with an entry in the reach store uses its secret:

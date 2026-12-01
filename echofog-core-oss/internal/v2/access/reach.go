@@ -333,7 +333,7 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 	active, recent := 0, 0
 	hourAgo := unix(now.Add(-time.Hour))
 	for _, r := range m.personal {
-		if !r.Pending {
+		if !r.Pending || r.Newcomer {
 			continue
 		}
 		if personalActive(r, now) {
@@ -346,5 +346,26 @@ func (m *Manager) pendingRoomLocked(now time.Time) bool {
 	return active < MaxPendingContacts && recent < MaxNewPendingPerHour
 }
 
-// RevokeNewcomer is a stub.
-func (m *Manager) RevokeNewcomer(node [32]byte) (int, error) { return 0, nil }
+// RevokeNewcomer ends the passes an account got by a space link and was not accepted with: it is
+// removed from the space, and what let it in goes with it (T11). It tells how many ended.
+func (m *Manager) RevokeNewcomer(node [32]byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0, ErrClosed
+	}
+	now := m.clk.Now()
+	n := 0
+	var errs []error
+	for _, r := range m.personal {
+		if r.Node != node || !r.Newcomer || !r.Pending || r.Revoked {
+			continue
+		}
+		if _, err := m.revokePersonalLocked(r, now); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
+}

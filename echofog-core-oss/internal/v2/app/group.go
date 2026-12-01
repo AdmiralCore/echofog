@@ -932,68 +932,89 @@ func inviteInfo(i convlog.Invite) GroupInvite {
 
 // GroupInviteCreate makes an invitation and its link. One maker keeps twenty active invitations in
 // a group at most: past it the request is refused here, which is the one place every panel, contact
-// invitation and quick link goes through.
+// invitation and quick link goes through. The link is made first, with the way to this node when it
+// has no listener, and the invitation is written only then: a failure leaves nothing behind.
 func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (GroupInvite, error) {
-	inviteMu.Lock()
 	b, cv, c, r, err := a.grp(id)
 	if err != nil {
-		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
 	if s.TTL < inviteMin || s.TTL > inviteMax {
-		inviteMu.Unlock()
 		return GroupInvite{}, ErrRequest
 	}
 	if s.Approval {
 		if r.Genesis.Type != groups.GroupTypePrivateGroup {
 			// the log lets anybody join an open group or a channel by themselves: no border there
-			inviteMu.Unlock()
 			return GroupInvite{}, ErrRequest
 		}
 		if !cv.Log().RightsOf(c, cv.Log().Self()).Roles {
 			// only who may let in keeps the requests: made by anybody else, they would be lost
-			inviteMu.Unlock()
 			return GroupInvite{}, ErrNoRight
 		}
 	}
 	nonce, err := newNonce(rand.Read)
 	if err != nil {
-		inviteMu.Unlock()
 		return GroupInvite{}, err
 	}
 	now := a.cfg.Clock.Now()
-	if activeInvites(cv, c, now.Unix()) >= MaxActiveInvites {
-		inviteMu.Unlock()
-		return GroupInvite{}, ErrTooManyInvites
+	inviteMu.Lock()
+	full := activeInvites(cv, c, now.Unix()) >= MaxActiveInvites
+	inviteMu.Unlock()
+	if full {
+		return GroupInvite{}, ErrTooManyInvites // asked before a way is made for nothing
 	}
 	exp := now.Add(s.TTL).Unix()
-	raw, _, err := cv.Log().AppendInvite(c, &convlog.InviteDef{N: nonce, Exp: exp, Uses: s.Uses, Role: s.Role, Label: s.Label, Approval: s.Approval})
-	if err != nil {
-		inviteMu.Unlock()
-		if errors.Is(err, convlog.ErrBadBody) {
-			return GroupInvite{}, ErrRequest
+	var way *inviteWay
+	if !s.noWay {
+		// it waits for the entry node: not under inviteMu
+		if way, err = a.newInviteWay(ctx, s.Uses, exp); err != nil {
+			return GroupInvite{}, err
 		}
-		return GroupInvite{}, rightErr(err)
 	}
-	made := countInviteLocked(id, now.Unix())
-	inviteMu.Unlock()
+	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
+	if err != nil {
+		a.endWay(ctx, way)
+		return GroupInvite{}, err
+	}
+	raw, made, err := a.writeInvite(cv, c, id, way, &convlog.InviteDef{N: nonce, Exp: exp, Uses: s.Uses, Role: s.Role,
+		Label: s.Label, Approval: s.Approval}, now.Unix())
+	if err != nil {
+		a.endWay(ctx, way)
+		return GroupInvite{}, err
+	}
 	if made > inviteWarnPerMinute {
 		slog.Warn("group: invitations are made too often; a panel may be asking for one on every event",
 			"group", id, "in_a_minute", made)
 	}
 	a.publishGroup(ctx, cv, c, raw)
-	way, err := a.inviteWayOf(ctx, id, nonce, s.Uses, exp, !s.noWay)
-	if err != nil {
-		return GroupInvite{}, err
-	}
-	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
-	if err != nil {
-		return GroupInvite{}, err
-	}
 	inv, _ := cv.Log().InviteOf(c, nonce)
 	out := inviteInfo(inv)
 	out.Link, out.Web = link, a.webInvite(link)
 	return out, nil
+}
+
+// writeInvite puts an invitation into the log and keeps the way of its link, in one step with the
+// count of the active ones. It tells how many invitations were made in the last minute.
+func (a *App) writeInvite(cv Convs, c convlog.Conv, id string, way *inviteWay, def *convlog.InviteDef, now int64) ([]byte, int, error) {
+	inviteMu.Lock()
+	defer inviteMu.Unlock()
+	if activeInvites(cv, c, now) >= MaxActiveInvites {
+		return nil, 0, ErrTooManyInvites
+	}
+	if err := a.keepInviteWay(id, def.N, way); err != nil {
+		return nil, 0, err
+	}
+	raw, _, err := cv.Log().AppendInvite(c, def)
+	if err != nil {
+		if way != nil {
+			_ = a.cfg.Store.Delete(a.linkCardKey(id, def.N))
+		}
+		if errors.Is(err, convlog.ErrBadBody) {
+			return nil, 0, ErrRequest
+		}
+		return nil, 0, rightErr(err)
+	}
+	return raw, countInviteLocked(id, now), nil
 }
 
 // GroupInvites lists the invitations of a group, the newest first.
@@ -1007,8 +1028,7 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 	for _, i := range cv.Log().Invites(c) {
 		gi := inviteInfo(i)
 		if i.Issuer == self && !i.Spent() {
-			way, _ := a.inviteWayOf(context.Background(), id, i.N, i.Uses, i.Exp, false)
-			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
+			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N))
 			gi.Web = a.webInvite(gi.Link)
 		}
 		out = append(out, gi)
@@ -1033,10 +1053,7 @@ func (a *App) GroupQuickLink(id string) (string, bool, error) {
 		if i.Exp-now < int64(QuickInviteRenew/time.Second) {
 			continue
 		}
-		way, err := a.inviteWayOf(context.Background(), id, i.N, i.Uses, i.Exp, false)
-		if err != nil {
-			return "", false, err
-		}
+		way := a.inviteWayOf(id, i.N)
 		if way == nil && a.reachOnly() {
 			continue // made on a node that could not carry its way: a new one is made
 		}

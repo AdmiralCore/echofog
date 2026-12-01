@@ -620,6 +620,14 @@ func (m *Manager) Mint(ctx context.Context, opt MintOptions) (*Minted, error) {
 		if err != nil {
 			return nil, err
 		}
+		if opt.Space {
+			next := *rec
+			next.Space = true
+			if err := m.saveInvitation(&next); err != nil {
+				return nil, fmt.Errorf("%w: save invitation: %v", ErrState, err)
+			}
+			*rec = next
+		}
 		link, err := objects.EncodeLink(rec.Card, rec.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("%w: link: %v", ErrState, err)
@@ -810,7 +818,9 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 		}
 	} else {
 		pending := m.noListener && !accepted
-		if len(m.personal) >= MaxPasses || (pending && !m.pendingRoomLocked(now)) {
+		// Who comes by the link of a space is let in by that space, not counted among the strangers
+		// of the contact link; the entries of the invitation bound them (drafts/reach-card.md §4).
+		if len(m.personal) >= MaxPasses || (pending && !inv.Space && !m.pendingRoomLocked(now)) {
 			return nil, ErrLimit
 		}
 		secret, pid, err := m.newPassIDLocked()
@@ -822,7 +832,7 @@ func (m *Manager) Redeem(ctx context.Context, req RedeemRequest) (*Redeemed, err
 			LastSeen: unix(now), CardVersion: m.contactsVersion, Node: req.Node, Device: req.Device,
 		}
 		if pending {
-			pers.Pending = true
+			pers.Pending, pers.Newcomer = true, inv.Space
 			pers.Expires = minInt64(termEnd, unix(now)+int64(PendingTTL/time.Second))
 		}
 	}

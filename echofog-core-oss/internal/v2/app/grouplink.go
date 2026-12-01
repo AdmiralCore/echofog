@@ -148,20 +148,28 @@ func (a *App) linkCardKey(group, nonce string) []byte {
 	return []byte(linkCardPrefix + group + "/" + nonce)
 }
 
-// inviteWayOf is the way to this node that the link of one invitation carries: the one kept for it,
-// or a new one. Nil without an error: this node has a listener and writes :2.
-func (a *App) inviteWayOf(ctx context.Context, group, nonce string, uses uint32, exp int64, make bool) (*inviteWay, error) {
+// inviteWayOf is the way to this node kept for the link of one invitation, or nil: none was made, or
+// this node has a listener and writes :2.
+func (a *App) inviteWayOf(group, nonce string) *inviteWay {
+	if !a.reachOnly() {
+		return nil
+	}
+	v, err := a.cfg.Store.Get(a.linkCardKey(group, nonce))
+	if err != nil {
+		return nil
+	}
+	var w inviteWay
+	if json.Unmarshal(v, &w) != nil || len(w.S) != 16 {
+		return nil
+	}
+	return &w
+}
+
+// newInviteWay makes the way a new link carries. It is kept only once its invitation is written
+// (keepInviteWay). Nil without an error: this node has a listener.
+func (a *App) newInviteWay(ctx context.Context, uses uint32, exp int64) (*inviteWay, error) {
 	rt, ok := a.cfg.Runtime.(linkRuntime)
 	if !ok || !rt.ReachOnly() {
-		return nil, nil
-	}
-	if v, err := a.cfg.Store.Get(a.linkCardKey(group, nonce)); err == nil {
-		var w inviteWay
-		if json.Unmarshal(v, &w) == nil && len(w.S) == 16 {
-			return &w, nil
-		}
-	}
-	if !make {
 		return nil, nil
 	}
 	if uses == 0 || uses > linkCardUses {
@@ -171,15 +179,25 @@ func (a *App) inviteWayOf(ctx context.Context, group, nonce string, uses uint32,
 	if err != nil {
 		return nil, err
 	}
-	w := &inviteWay{Card: card, S: secret}
+	return &inviteWay{Card: card, S: secret}, nil
+}
+
+func (a *App) keepInviteWay(group, nonce string, w *inviteWay) error {
+	if w == nil {
+		return nil
+	}
 	v, err := json.Marshal(w)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := a.cfg.Store.Put(a.linkCardKey(group, nonce), v); err != nil {
-		return nil, err
+	return a.cfg.Store.Put(a.linkCardKey(group, nonce), v)
+}
+
+// endWay revokes what a way leads through.
+func (a *App) endWay(ctx context.Context, w *inviteWay) {
+	if rt, ok := a.cfg.Runtime.(linkRuntime); ok && w != nil {
+		rt.RevokeLinkWay(ctx, w.S)
 	}
-	return w, nil
 }
 
 // reachOnly says whether this node has no listener.
@@ -190,13 +208,11 @@ func (a *App) reachOnly() bool {
 
 // dropInviteWay ends the way the link of a revoked invitation carried.
 func (a *App) dropInviteWay(ctx context.Context, group, nonce string) {
-	w, err := a.inviteWayOf(ctx, group, nonce, 0, 0, false)
-	if err != nil || w == nil {
+	w := a.inviteWayOf(group, nonce)
+	if w == nil {
 		return
 	}
-	if rt, ok := a.cfg.Runtime.(linkRuntime); ok {
-		rt.RevokeLinkWay(ctx, w.S)
-	}
+	a.endWay(ctx, w)
 	_ = a.cfg.Store.Delete(a.linkCardKey(group, nonce))
 }
 
