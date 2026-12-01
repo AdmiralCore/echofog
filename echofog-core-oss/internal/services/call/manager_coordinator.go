@@ -499,6 +499,8 @@ func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID stri
 	delete(room.keyframeUpOwed, streamID)
 	m.debugOnce("kf:"+streamID, "Asking for a keyframe", "stream", streamID, "parent", calllog.Peer(up))
 	m.sendLocked(room, up, signaling.ActionKeyframeRequest, streamID)
+	room.keyframesAsked[streamID]++
+	m.logger.Info("Stream event", "event", "keyframe-request", "stream", streamID, "parent", calllog.Peer(up))
 }
 
 // handleKeyframeRequestLocked serves the request if we broadcast the stream, otherwise passes

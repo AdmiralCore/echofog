@@ -49,6 +49,29 @@ type StreamMetrics struct {
 	FECPackets *uint64  `json:"fecPackets,omitempty"` // parity units sent
 	LostFinal  *uint64  `json:"lostFinal,omitempty"`  // units no resend and no parity brought
 
+	// what came in of a watched stream, and its repair
+	RxPackets        *uint64  `json:"rxPackets,omitempty"`
+	RxBytes          *uint64  `json:"rxBytes,omitempty"`
+	RxDup            *uint64  `json:"rxDup,omitempty"`
+	RxReordered      *uint64  `json:"rxReordered,omitempty"`
+	RxJitterMs       *float64 `json:"rxJitterMs,omitempty"`
+	AssembleMsP50    *int     `json:"assembleMsP50,omitempty"` // since the last read
+	AssembleMsP95    *int     `json:"assembleMsP95,omitempty"`
+	NackRepaired     *uint64  `json:"nackRepaired,omitempty"`
+	LateAfterGiveUp  *uint64  `json:"lateAfterGiveUp,omitempty"`
+	Incomplete       *uint64  `json:"incomplete,omitempty"` // units that never had all fragments, all streams
+	KeyframeRequests *uint64  `json:"keyframeRequests,omitempty"`
+
+	// the sound of the call, the bridge to the window, the process
+	AudSent        *uint64  `json:"audSent,omitempty"`
+	AudDelivered   *uint64  `json:"audDelivered,omitempty"`
+	AudDropped     *uint64  `json:"audDropped,omitempty"`
+	BridgeRTP      *uint64  `json:"bridgeRtp,omitempty"`
+	BridgeDropped  *uint64  `json:"bridgeDropped,omitempty"`
+	BridgeRestarts *uint64  `json:"bridgeRestarts,omitempty"`
+	CPUPct         *float64 `json:"cpuPct,omitempty"` // of one core
+	MemMB          *float64 `json:"memMB,omitempty"`
+
 	// what this node last reported on a stream it watches
 	FbKbps    *int     `json:"fbKbps,omitempty"`
 	FbLoss    *float64 `json:"fbLoss,omitempty"` // percent
@@ -68,6 +91,23 @@ func streamStatsDTO(d call.StreamDiag, noPath uint64) StreamStatsDTO {
 		VideoDropped: d.VideoDropped, VideoFailed: d.VideoFailed, KeyframesServed: d.KeyframesServed, NetDroppedOut: noPath}
 	x := &out.StreamMetrics
 	x.LostFinal = ptr(d.LostUnits)
+	x.NackRepaired, x.LateAfterGiveUp = ptr(d.NackRepaired), ptr(d.Late)
+	x.Incomplete, x.KeyframeRequests = ptr(d.Incomplete), ptr(d.KeyframesAsked)
+	x.AudSent, x.AudDelivered, x.AudDropped = ptr(d.AudioSent), ptr(d.AudioDelivered), ptr(d.AudioDropped)
+	if rx := d.Rx; rx != nil {
+		x.RxPackets, x.RxBytes, x.RxDup, x.RxReordered = ptr(rx.Packets), ptr(rx.Bytes), ptr(rx.Duplicates), ptr(rx.Reordered)
+		x.RxJitterMs = ptr(float64(int(rx.JitterMs*100+0.5)) / 100)
+		x.AssembleMsP50, x.AssembleMsP95 = ptr(rx.AssembleP50Ms), ptr(rx.AssembleP95Ms)
+	}
+	if b := d.Bridge; b != nil {
+		x.BridgeRTP, x.BridgeDropped, x.BridgeRestarts = ptr(b.Units), ptr(b.Dropped), ptr(b.Restarts)
+	}
+	if d.Usage.HasCPU {
+		x.CPUPct = ptr(float64(int(d.Usage.CPUPct*10+0.5)) / 10)
+	}
+	if d.Usage.MemBytes > 0 {
+		x.MemMB = ptr(float64(d.Usage.MemBytes >> 20))
+	}
 	if d.Own && d.UnitsSent > 0 {
 		x.FECPackets = ptr(d.ParitySent)
 		x.FECPct = ptr(float64(d.ParitySent) * 100 / float64(d.UnitsSent))

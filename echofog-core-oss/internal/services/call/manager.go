@@ -262,6 +262,8 @@ type RoomSnapshot struct {
 
 // CallManager orchestrates Voice Backbone Trees and On-Demand Multi-Stream Video Trees.
 type CallManager struct {
+	usage usageMeter // what the process takes, for the stream statistics
+
 	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.
 	whispering atomic.Bool
 	mu         sync.RWMutex

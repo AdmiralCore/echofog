@@ -3,6 +3,7 @@ package call
 import (
 	"errors"
 	"github.com/pion/rtp"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
@@ -341,6 +342,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 		reg = m.regulatorDiagLocked(room)
 	}
 	link, sent := m.linkDiagLocked(room, streamID), m.sentFeedbackLocked(room, streamID)
+	asked, br := room.keyframesAsked[streamID], room.Bridge
 	m.mu.Unlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
@@ -350,6 +352,18 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 		out.SendKbps, out.Regulator = kbps, reg
 	}
 	out.Link, out.SentFeedback = link, sent
+	if !own {
+		rx := d.StreamRx(streamID)
+		out.Rx = &rx
+	}
+	out.KeyframesAsked = asked
+	out.AudioSent, out.AudioDropped = st.Outbox.Sent[media.ClassAudio], st.Outbox.Dropped[media.ClassAudio]
+	out.AudioDelivered, out.Incomplete = st.AudioDelivered, st.IncompleteUnits
+	if br != nil {
+		c := br.Counters()
+		out.Bridge = &c
+	}
+	out.Usage = m.usage.sample(time.Now())
 	return out, true
 }
 

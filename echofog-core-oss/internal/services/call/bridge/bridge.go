@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
@@ -138,6 +139,8 @@ type LocalMediaBridge struct {
 	whisperRecv    *webrtc.RTPTransceiver
 	firstOffer     string     // the offer the page was set up with
 	restart        sync.Mutex // one restart of the link at a time
+
+	units, droppedUnits, restarts atomic.Uint64 // Counters
 
 	onLocalRTP        RTPPacketHandlerCompat
 	onSlot            func(SlotEvent)
@@ -527,7 +530,13 @@ func (b *LocalMediaBridge) PushRemoteVideo(pkt *media.MediaPacket) error {
 	return b.push(b.video, pkt.StreamID, pkt.Broadcaster.String(), pkt.StreamID, pkt.Payload)
 }
 
-func (b *LocalMediaBridge) push(pool []*slot, owner, peer, streamID string, unit []byte) error {
+func (b *LocalMediaBridge) push(pool []*slot, owner, peer, streamID string, unit []byte) (err error) {
+	b.units.Add(1)
+	defer func() {
+		if err != nil {
+			b.droppedUnits.Add(1)
+		}
+	}()
 	var p rtp.Packet
 	if err := p.Unmarshal(unit); err != nil {
 		err = fmt.Errorf("remote unit is not an RTP packet: %w", err)
@@ -746,6 +755,7 @@ func (b *LocalMediaBridge) CreateOffer() (string, error) {
 func (b *LocalMediaBridge) RestartOffer() (string, error) {
 	b.restart.Lock()
 	defer b.restart.Unlock()
+	b.restarts.Add(1)
 	b.log.Info("Stream event", "event", "bridge-restart")
 	// The page does not take our one-channel whisper form as it is: Chromium rejects the line,
 	// Pion's own peer answers it with two-channel Opus. With the line limited to that form Pion then
@@ -922,4 +932,6 @@ func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error {
 }
 
 // Counters is what went into the bridge.
-func (b *LocalMediaBridge) Counters() Counters { return Counters{} }
+func (b *LocalMediaBridge) Counters() Counters {
+	return Counters{Units: b.units.Load(), Dropped: b.droppedUnits.Load(), Restarts: b.restarts.Load()}
+}
