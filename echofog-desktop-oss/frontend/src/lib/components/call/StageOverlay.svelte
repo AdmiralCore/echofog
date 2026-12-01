@@ -9,7 +9,7 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, splitGraphemes, createOverlayGuard,
+        smoothPath, taperWidth, toneEffect, splitGraphemes, createOverlayGuard, SCRAWL_LIFE_MS,
     } from '../../overlay.js';
     import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
