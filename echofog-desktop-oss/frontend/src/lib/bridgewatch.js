@@ -84,10 +84,11 @@ function presentedFrames(v) {
  * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
  * when the shown count moves again. Returns { tick(), reset() }.
  */
-export function createShowWatch({ readShown, readState = () => null, onStall, onProgress, now = () => Date.now(), limitMs = STALL_MS }) {
+export function createShowWatch({ readShown, readState = () => null, onStall, onProgress, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
   let last = null;
   let seenAt = now();
   let stalled = false;
+  let wasPaused = false;
   const stall = () => {
     if (stalled) return;
     stalled = true;
@@ -100,6 +101,16 @@ export function createShowWatch({ readShown, readState = () => null, onStall, on
       try { n = await readShown(); } catch (_) { n = null; }
       const t = now();
       const st = readState();
+      // a hidden window gives no presented frames (FREEZE-1e item 3): the watch waits; shown again, the window starts over
+      if (paused()) {
+        seenAt = t;
+        wasPaused = true;
+        return stalled;
+      }
+      if (wasPaused) {
+        seenAt = t;
+        wasPaused = false;
+      }
       if (n == null) seenAt = t; // no video on the page: nothing shown to judge by (a sound-only call)
       if (n != null && n !== last) {
         last = n;

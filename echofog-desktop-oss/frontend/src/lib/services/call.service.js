@@ -198,7 +198,7 @@ class CallService {
       // a picture that stops moving on the window, or a bridge that failed, is a dead bridge (bridgewatch.js, FREEZE-1b F1)
       // restarts that come up with no frame after them escalate to a rebuilt bridge (FREEZE-1c item 2)
       this.noFrame = createNoFrameEscalation({ onEscalate: () => { if (this.pc === pc) { log.warn('call', 'the link is up but no picture comes: rebuilding the media bridge'); this.rebuildBridge(pc); } } });
-      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onProgress: () => this.noFrame?.progressed(), onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); if (!this.noFrame?.stalled()) this.link?.lost(); } } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onProgress: () => this.noFrame?.progressed(), paused: () => typeof document !== "undefined" && document.hidden === true, onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); if (!this.noFrame?.stalled()) this.link?.lost(); } } });
       clearInterval(this.stallTimer);
       this.stallTimer = setInterval(() => this.stall?.tick(), 1000);
 
@@ -311,7 +311,7 @@ class CallService {
       oldPc.close();
       this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
       this.noFrame = createNoFrameEscalation({ onEscalate: () => { if (this.pc === pc) this.rebuildBridge(pc); } });
-      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onProgress: () => this.noFrame?.progressed(), onStall: () => { if (this.pc === pc && !this.noFrame?.stalled()) this.link?.lost(); } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onProgress: () => this.noFrame?.progressed(), paused: () => typeof document !== "undefined" && document.hidden === true, onStall: () => { if (this.pc === pc && !this.noFrame?.stalled()) this.link?.lost(); } });
       log.info('call', 'the media bridge was rebuilt', { ice: pc.iceConnectionState });
       callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
     } catch (err) {
