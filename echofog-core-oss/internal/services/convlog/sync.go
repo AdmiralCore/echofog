@@ -341,5 +341,37 @@ func (l *Log) Behind(c Conv, have []*Have) bool {
 // MaxAnnouncedHeads bounds the heads an announcement names.
 const MaxAnnouncedHeads = 8
 
-// News announces the event raw of c: its full hash and the heads of its author.
-func (l *Log) News(c Conv, raw []byte) *Sync { return nil }
+// News announces the event raw of c: its full hash and the heads of its author (services.md
+// §11.1). It is nil for what does not decode.
+func (l *Log) News(c Conv, raw []byte) *Sync {
+	e, _, err := Decode(raw)
+	if err != nil {
+		return nil
+	}
+	h := hashOf(e)
+	ih := &IHave{Conv: append([]byte(nil), c.ID[:]...), Event: h[:]}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t := l.tips(l.bc(c.ID))[peerHex(AuthorID(e))]; t != nil {
+		for _, x := range t.heads {
+			if len(ih.Heads) == MaxAnnouncedHeads {
+				break
+			}
+			ih.Heads = append(ih.Heads, append([]byte(nil), x[:]...))
+		}
+	}
+	return &Sync{M: &Sync_Ihave{Ihave: ih}}
+}
+
+// Lacks reports whether some event named by its full hash is not held in c.
+func (l *Log) Lacks(c Conv, hashes [][]byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	bc := l.bc(c.ID)
+	for _, h := range hashes {
+		if len(h) == hashLen && !l.holds(bc, chainHash(h)) {
+			return true
+		}
+	}
+	return false
+}
