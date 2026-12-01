@@ -902,6 +902,10 @@ export function SetWholeComputer(arg1) {
   return window['go']['main']['App']['SetWholeComputer'](arg1);
 }
 
+export function SetWindowOpen(arg1) {
+  return window['go']['main']['App']['SetWindowOpen'](arg1);
+}
+
 export function SharingApprove(arg1, arg2) {
   return window['go']['main']['App']['SharingApprove'](arg1, arg2);
 }

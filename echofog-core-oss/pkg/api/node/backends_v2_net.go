@@ -94,6 +94,9 @@ func (n *NodeApi) AttachV2(a v2App) {
 	n.lan.net.Store(nb)
 	n.backends.contact = &v2ContactBackend{app: a}
 	n.v2n.attach(a)
+	if w, ok := a.(windowAware); ok {
+		n.window.Store(&windowTarget{w})
+	}
 }
 
 func v2Ctx() (context.Context, context.CancelFunc) {

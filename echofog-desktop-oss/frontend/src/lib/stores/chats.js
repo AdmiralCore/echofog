@@ -263,7 +263,16 @@ async function changed(ev) {
 
 /** Whether the window is in front: messages read in a background window do not count as read. */
 const focused = writable(typeof document === 'undefined' || document.hasFocus());
+/** Tells the node whether the window is shown: it checks active groups only while it is. */
+function tellWindow() {
+  try {
+    App.SetWindowOpen?.(document.visibilityState !== 'hidden')?.catch?.(() => {});
+  } catch { /* no node yet: the next focus or change of visibility tells it */ }
+}
+
 if (typeof window !== 'undefined') {
+  document.addEventListener('visibilitychange', tellWindow);
+  window.addEventListener('focus', tellWindow);
   window.addEventListener('focus', () => focused.set(true));
   window.addEventListener('blur', () => focused.set(false));
 }
@@ -271,6 +280,7 @@ if (typeof window !== 'undefined') {
 function listen() {
   if (listening) return;
   listening = true;
+  tellWindow(); // the node is up by now
 
   on('conv:change', (ev) => { if (ev && ev.ref) changed(ev); });
 
