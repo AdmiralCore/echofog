@@ -50,6 +50,8 @@ export function shownFrames(doc = globalThis.document) {
   let n = 0;
   for (const v of videos) {
     if (!v || !v.videoWidth) continue;
+    // our own camera preview is not the bridge's picture: it moves whether the bridge is alive or not (FREEZE-3c F1)
+    if (typeof v.closest === 'function' && v.closest('[data-own-camera]')) continue;
     any = true;
     const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
     n += (q?.totalVideoFrames || 0) + Math.floor((v.currentTime || 0) * 1000);
