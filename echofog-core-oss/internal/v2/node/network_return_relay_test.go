@@ -92,7 +92,8 @@ func (s *relayTrio) keep(n *testNode, within time.Duration) error {
 	return err
 }
 
-func newRelayTrio(t *testing.T) *relayTrio {
+// senderOpens says who opened the session of the two: the one that returns, or the other.
+func newRelayTrio(t *testing.T, senderOpens bool) *relayTrio {
 	t.Helper()
 	s := &relayTrio{network: &fakeNetwork{}, got: map[string]time.Time{}}
 	port := uint16(freeUDPPort(t))
@@ -119,16 +120,20 @@ func newRelayTrio(t *testing.T) *relayTrio {
 		}
 	}
 
-	// they become contacts by the sender's link, and the passes they give each other let either
-	// reach the other through the relay
+	// they become contacts by the link of one of them, and the passes they give each other let
+	// either reach the other through the relay
+	owner, opener := s.sender, s.back
+	if senderOpens {
+		owner, opener = s.back, s.sender
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	link, _, err := s.sender.rt.ReachLink(ctx)
+	link, _, err := owner.rt.ReachLink(ctx)
 	if err != nil {
-		t.Fatalf("the sender's link: %v", err)
+		t.Fatalf("the link: %v", err)
 	}
 	card, secret := openLink(t, link)
-	if _, _, err := s.back.rt.Session(ctx, s.sender.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true}); err != nil {
+	if _, _, err := opener.rt.Session(ctx, owner.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true}); err != nil {
 		t.Fatalf("open the link: %v", err)
 	}
 	for _, pair := range [][2]*testNode{{s.back, s.sender}, {s.sender, s.back}} {
@@ -136,11 +141,11 @@ func newRelayTrio(t *testing.T) *relayTrio {
 			t.Fatal(err)
 		}
 	}
-	sayTo(t, s.back, s.sender, "привет")
+	sayTo(t, opener, owner, "привет")
 	if _, ok := s.waitHeard("привет", 20*time.Second); !ok {
-		t.Fatal("the first message to the sender did not arrive")
+		t.Fatal("the first message did not arrive")
 	}
-	sayTo(t, s.sender, s.back, "и тебе")
+	sayTo(t, owner, opener, "и тебе")
 	if _, ok := s.waitHeard("и тебе", 20*time.Second); !ok {
 		t.Fatal("the first message back did not arrive")
 	}
@@ -152,8 +157,8 @@ func newRelayTrio(t *testing.T) *relayTrio {
 	return s
 }
 
-func relayReturn(t *testing.T, atLoss bool, outage time.Duration) {
-	s := newRelayTrio(t)
+func relayReturn(t *testing.T, senderOpens, atLoss bool, outage time.Duration) {
+	s := newRelayTrio(t, senderOpens)
 	changed := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -197,8 +202,8 @@ func relayReturn(t *testing.T, atLoss bool, outage time.Duration) {
 		t.Fatal("the message written during the outage did not arrive within 3 minutes of the return")
 	}
 	in := at.Sub(back)
-	t.Logf("outage %s (reported at the loss=%v): the message of the other side through the relay %s after the return",
-		outage, atLoss, in.Round(100*time.Millisecond))
+	t.Logf("outage %s (the sender opened=%v, reported at the loss=%v): the message of the other side through the relay %s after the return",
+		outage, senderOpens, atLoss, in.Round(100*time.Millisecond))
 	if in > mailAfterReturn {
 		t.Errorf("the message %s after the return, want at most %s", in.Round(100*time.Millisecond), mailAfterReturn)
 	}
@@ -208,12 +213,21 @@ func TestNetworkReturnHearsTheOtherSideThroughARelay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
-	relayReturn(t, true, outageFor(t, 30*time.Second))
+	relayReturn(t, false, true, outageFor(t, 30*time.Second))
 }
 
 func TestNetworkReturnOfADesktopHearsTheOtherSideThroughARelay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
-	relayReturn(t, false, outageFor(t, 30*time.Second))
+	relayReturn(t, false, false, outageFor(t, 30*time.Second))
+}
+
+// The other side opened the session of the two, and the outage is too short for it to have given
+// that session up.
+func TestNetworkReturnAfterAShortOutageHearsTheSideThatCalled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an outage takes real time")
+	}
+	relayReturn(t, true, true, outageFor(t, 10*time.Second))
 }

@@ -64,14 +64,20 @@ func (r *Runtime) rememberLost(est *session.Established) {
 }
 
 // rememberPathLost is rememberLost for a path that failed: after a long outage the session is gone
-// by the time the platform reports the return.
+// by the time the platform reports the return. It runs inside the call that ends the path, so the
+// application is asked about the contact on a goroutine of its own.
 func (r *Runtime) rememberPathLost(f mux.PathFailure) {
 	if r.table == nil {
 		return
 	}
 	for _, est := range r.table.Sessions() {
 		if est != nil && est.SID == f.SID {
-			r.rememberLost(est)
+			if r.track() {
+				go func() {
+					defer r.wg.Done()
+					r.rememberLost(est)
+				}()
+			}
 			return
 		}
 	}
