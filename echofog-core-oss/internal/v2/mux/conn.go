@@ -303,6 +303,9 @@ func (c *Conn) AcceptStream(ctx context.Context) (RawStream, error) {
 	}
 }
 
+// DatagramMaxAge is ConnConfig.DatagramMaxAge of the connection.
+func (c *Conn) DatagramMaxAge() time.Duration { return c.cfg.DatagramMaxAge }
+
 // MaxDatagramSize is the largest datagram SendDatagram takes (Carrier).
 func (c *Conn) MaxDatagramSize() int { return MaxDatagram }
 

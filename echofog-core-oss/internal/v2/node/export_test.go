@@ -27,6 +27,12 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/secret"
 )
 
+// ForgetReachEntryForTest drops what the reach store holds for a node, and nothing else: the state
+// before the node gave this one a secret of its own.
+func (r *Runtime) ForgetReachEntryForTest(n NodeID) error {
+	return r.reach.store.forgetNode([32]byte(n))
+}
+
 // OldRelayForTest makes a node a relay that does not offer bound-rendezvous.
 func OldRelayForTest(c *Config) { c.noBoundRendezvous = true }
 

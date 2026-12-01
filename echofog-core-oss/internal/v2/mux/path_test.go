@@ -181,6 +181,19 @@ func TestPathBindChecks(t *testing.T) {
 	if err := try("valid", ik.sid, 4, 0, nil); err != nil {
 		t.Fatalf("valid PATH_BIND refused: %v", err)
 	}
+	// A session without the feature accepts no PATH_BIND, however well made: a server node offers
+	// no path-migration, and this is what keeps a client from binding paths to its session.
+	bare := sessionPair(t, false, func(a, b *Config) { a.Features = nil; b.Features = nil })
+	{
+		c := newCarrier(t, false)
+		mac := PathMAC(kp, c.binding, ik.sid, 4, 0)
+		raw, _ := c.ca.OpenStream(ctxT(t))
+		raw.Write(frame.AppendFrame(nil, frame.Frame{Type: frame.TypePathBind,
+			Payload: frame.PathBind{SID: ik.sid, PathID: 4, MAC: mac}.Append(nil)}))
+		if _, _, err := bare.binder.Accept(ctxT(t), c.gb, PathDirect); !errors.Is(err, ErrBindRefused) {
+			t.Fatalf("a session without path-migration took a valid PATH_BIND: %v", err)
+		}
+	}
 	// Without the feature path-migration, PATH_BIND is never accepted.
 	pr2 := sessionPair(t, false, func(a, b *Config) { a.Features = nil; b.Features = nil })
 	e := newCarrier(t, false)

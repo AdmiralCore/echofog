@@ -73,6 +73,7 @@ type relayedCall struct {
 	caller, callee *reachClient
 	calleeLine     *memcarrier.Pair
 	session        *mux.Session // the caller's session with the callee
+	linkSecret     []byte       // the secret of the callee's link the call was made by
 
 	mu      sync.Mutex
 	arrived []time.Time
@@ -91,6 +92,7 @@ func newRelayedCall(t *testing.T, relayCfg, callerCfg, calleeCfg func(*node.Conf
 		t.Fatalf("the callee's link: %v", err)
 	}
 	card, secret := openLink(t, link)
+	w.linkSecret = secret
 	_, sess, err := w.caller.rt.Session(ctx, w.callee.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true})
 	if err != nil {
 		t.Fatalf("dial the callee through the relay: %v", err)
