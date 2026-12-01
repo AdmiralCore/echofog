@@ -65,6 +65,8 @@ type v2Hooks struct {
 	// HTTP replaces the node's own lookup client (tests of the release mirrors). Nil uses
 	// NodeApi.OwnHTTPClient, through the proxy or the VPN exit, or no client in anonymous mode.
 	HTTP func() *http.Client
+	// OnConfig sees the configuration the runtime is made from (tests).
+	OnConfig func(*node.Config)
 }
 
 // v2Settings is <profile>/v2/node.json: where this desktop listens, which address it advertises and
@@ -857,6 +859,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 					ReplayKV: s.st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
 			}
 		}
+	}
+	if n.v2h.OnConfig != nil {
+		n.v2h.OnConfig(&ncfg)
 	}
 	rt, err := node.New(ncfg)
 	if err != nil {
