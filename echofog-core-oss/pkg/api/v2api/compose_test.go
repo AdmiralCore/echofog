@@ -178,7 +178,7 @@ func TestComposeJoinsTheRuntimeAndTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	self := h.account.NodeID()
-	if got, err := (Directory{Ref: c.Ref, Self: self, Pub: [32]byte{1}}).PubOf(context.Background(), self); err != nil || got != [32]byte{1} {
+	if got, err := (Directory{Ref: c.Ref, Self: self, Own: [32]byte{1}}).Pub(context.Background(), self); err != nil || got != [32]byte{1} {
 		t.Fatalf("the node's own key: %v %v", got, err)
 	}
 }

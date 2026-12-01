@@ -24,21 +24,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
-	"github.com/echofog/echofog-core/internal/v2/chat"
-	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
-	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/identity"
-	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/mobile/internal/bridge"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // version is the binding version.
@@ -309,7 +305,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	}); err != nil {
 		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
-	if inst.device, err = deviceKeys(inst.store.Store(deviceNS), cfg.Ephemeral); err != nil {
+	if inst.device, err = v2api.DeviceKeys(inst.store.Store(deviceNS), deviceKey, cfg.Ephemeral); err != nil {
 		return nil, fmt.Errorf("mobile: device: %w", err)
 	}
 	var listeners []cards.Listener
@@ -320,7 +316,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		}
 	}
 	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
-	seq, err := nextDeviceListSeq(inst.store.Store(deviceNS), issued)
+	seq, err := v2api.NextDeviceListSeq(inst.store.Store(deviceNS), deviceSeqKey, issued)
 	if err != nil {
 		return nil, err
 	}
@@ -335,25 +331,10 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	if platform == node.PlatformServer {
 		role = objects.RoleServer
 	}
-	var flags uint32
-	for _, r := range prof.Roles {
-		switch r {
-		case node.RoleRelay:
-			flags |= objects.FlagRelay
-		case node.RoleDHTServer:
-			flags |= objects.FlagDHTServer
-		case node.RoleMailbox:
-			flags |= objects.FlagMailbox
-		case node.RoleExit:
-			flags |= objects.FlagExit
-		}
-	}
+	flags := v2api.CardFlags(prof.Roles)
 	// A node that listens for nobody (a phone) has no public card; people reach it through its entry
 	// node (drafts/reach-card.md), as the desktop does.
-	visibility := cards.Visible
-	if len(listeners) == 0 {
-		visibility = cards.Hidden
-	}
+	visibility := v2api.Visibility(false, listeners)
 	builder, err := cards.New(cards.Config{
 		Account:    inst.account.Public(),
 		Device:     inst.device,
@@ -365,16 +346,13 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		Release:    "mobile/" + version,
 		Visibility: visibility,
 		Clock:      inst.clock,
-		KV:         cardsKV{inst.store.Store("v2/node/cards")},
+		KV:         v2api.CardsKV{KV: inst.store.Store("v2/node/cards")},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("mobile: card builder: %w", err)
 	}
 	inst.cards = builder
 	if err := inst.compose(cfg, prof, local, sources, ss); err != nil {
-		return nil, err
-	}
-	if err := inst.restoreCountry(); err != nil {
 		return nil, err
 	}
 	if inst.methods, err = inst.screenMethods(); err != nil {
@@ -388,16 +366,15 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	return inst, nil
 }
 
-// compose builds the runtime and the app layer over it, as the desktop does (pkg/api/node, buildV2)
-// without pkg/node: links, the group book, the conversation engine, the chat events. The mobile
-// node runs no public listener and no files/2 server (a later task), so the app gets neither.
+// compose builds the runtime and the app layer over it with the wiring the desktop uses (pkg/api/v2api):
+// the chat events, the access manager of a node without a listener, the country the user chose, links,
+// the group book, the conversation engine. The mobile node runs no files/2 server (a later task), so
+// the app gets none.
 func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, sources []node.ListenerSource, ss SecretStore) error {
 	i.ev = newPump(i.cb)
-	ref := &rtRef{}
 	var amu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { amu.RLock(); defer amu.RUnlock(); return ap }
-	states := app.NewChatStatesKV(i.store.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
 	sink := node.EventFunc(func(e node.Event) {
 		i.ev.emit(nodeEvent(e))
 		if a := getApp(); a != nil {
@@ -407,101 +384,39 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	if ss != nil {
 		prof.SecretStore = protector{ss}
 	}
-	// Without a listener the access manager keeps the passes of the contacts who may come in through
-	// the entry node, and makes the contact link.
-	var passes *access.Manager
-	if i.cards.Visibility() == cards.Hidden {
-		var err error
-		passes, err = access.New(access.Config{
-			KV: i.store.Store(access.Namespace), Cards: i.cards, NoListener: true,
-			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) },
-			Barred:   func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) },
-		})
-		if err != nil {
-			return fmt.Errorf("mobile: access manager: %w", err)
-		}
-	}
-	rt, err := node.New(node.Config{
-		Access:          passes,
-		Account:         i.account,
-		Device:          i.device,
-		Cards:           i.cards,
-		Store:           i.store,
-		Clock:           i.clock,
-		Profile:         prof,
-		ListenerSources: sources,
-		LocalInfo:       carrier.LocalInfo{Addrs: local},
-		Country:         countryOf,
-		Events:          sink,
-		Chat:            true,
-		ChatEvents: chat.Events{
-			Message: func(in chat.Incoming) {
-				if a := getApp(); a != nil {
-					a.OnIncoming(context.Background(), in.From, in.Message)
-				}
-			},
-			Status: func(id [16]byte, st chat.State) { states.OnStatus(id, st) },
-			Control: func(from [32]byte, c *chatpb.Control) {
-				if a := getApp(); a != nil {
-					a.OnControl(from, c)
-				}
-			},
-		},
-		MailboxRelays: func() [][32]byte { return mailboxRelays(ref.get()) },
-		ChatContacts:  func() [][32]byte { return contactNodes(getApp()) },
-	})
+	country, err := i.chosenCountry()
 	if err != nil {
-		return fmt.Errorf("mobile: node: %w", err)
-	}
-	ref.set(rt)
-	i.rt = rt
-
-	svc, err := links.New(links.Config{Cards: i.cards, Dialer: rt, Clock: rt.Clock()})
-	if err != nil {
-		return fmt.Errorf("mobile: links: %w", err)
-	}
-	pub, _ := accountPub(i.account.Public())
-	sign := i.account.Sign
-	if i.ids, err = store.NewIDs(i.account.StorageKey()); err != nil {
 		return err
 	}
-	book, err := app.NewGroupBook(app.BookConfig{Pub: pub, Sign: sign, Store: i.store.Store("v2/app/groups"), Clock: rt.Clock()})
-	if err != nil {
-		return fmt.Errorf("mobile: groups: %w", err)
-	}
-	dir := directory{r: ref, self: i.account.NodeID(), pub: pub}
-	eng, err := convsync.New(convsync.Config{
-		Pub: pub, Sign: sign, Store: i.store.Store("v2/app/convs"), IDs: i.ids,
-		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-		Net: states.Wrap(lazyChat{ref}), Dir: dir, Now: rt.Clock().Now,
-	})
-	if err != nil {
-		return fmt.Errorf("mobile: conversations: %w", err)
-	}
-	a, err := app.New(app.Config{
-		Runtime: rt, Links: mobileLinks{Service: svc, r: ref}, Store: i.store.Store("v2/app"), Clock: rt.Clock(),
-		Self: i.account.NodeID(), CallPeer: types.PeerID(i.device.ID()), Mode: app.ModePublic, Version: version,
-		Chat: lazyChat{ref}, DoorSign: sign, DoorPub: pub,
-		OwnCard: func() ([]byte, bool) {
-			ic, err := i.cards.Current(context.Background(), objects.ScopePeer)
-			if err != nil {
-				return nil, false
-			}
-			return ic.Envelope, true
+	c, err := v2api.Compose(v2api.ComposeConfig{
+		Node: node.Config{
+			Account:         i.account,
+			Device:          i.device,
+			Cards:           i.cards,
+			Store:           i.store,
+			Clock:           i.clock,
+			Profile:         prof,
+			ListenerSources: sources,
+			LocalInfo:       carrier.LocalInfo{Addrs: local},
+			Country:         countryOf,
+			Events:          sink,
 		},
-		IngestCard: func(_ [32]byte, envelope []byte) { _ = rt.IngestPeerCard(envelope) },
-		Convs:      eng, Groups: book, States: states, Prefs: convsync.NewPrefs(i.store.Store("v2/app/prefs")),
-		PubOf:   dir.Pub,
-		FileDir: filepath.Join(cfg.DataDir, "files"),
+		// without a listener people come in through the entry node, and the contact link is made from it
+		ReachOnly: i.cards.Visibility() == cards.Hidden,
+		Country:   country,
+		App: app.Config{
+			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
+			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),
+		},
 	})
 	if err != nil {
-		return fmt.Errorf("mobile: app: %w", err)
+		return fmt.Errorf("mobile: %w", err)
 	}
+	a := c.App
 	amu.Lock()
 	ap = a
 	amu.Unlock()
-	i.app = a
-	rt.ProtectCards(a.IsContact) // a contact's card is the last the book drops (STORE-1)
+	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
@@ -545,19 +460,3 @@ func parseAddrs(text string) []netip.Addr {
 	}
 	return out
 }
-
-// cardsKV adapts a store namespace to the card builder's context-aware KV.
-type cardsKV struct{ kv store.KV }
-
-func (k cardsKV) Get(_ context.Context, key []byte) ([]byte, bool, error) {
-	v, err := k.kv.Get(key)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return v, true, nil
-}
-
-func (k cardsKV) Put(_ context.Context, key, value []byte) error { return k.kv.Put(key, value) }

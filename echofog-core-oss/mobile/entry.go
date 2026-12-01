@@ -20,15 +20,6 @@ const (
 	countryKey = "country"
 )
 
-// restoreCountry applies the country the user chose in an earlier run.
-func (i *instance) restoreCountry() error {
-	choice, err := i.chosenCountry()
-	if err == nil && choice != "" {
-		i.rt.SetCountry(choice)
-	}
-	return err
-}
-
 var errCountry = errors.New("mobile: a country is two Latin letters, none or empty")
 
 // chosenCountry is the kept choice: "" (automatic), "none" or two lower-case letters.

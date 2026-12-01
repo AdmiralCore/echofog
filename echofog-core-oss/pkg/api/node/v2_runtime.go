@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,14 +25,10 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/chat"
-	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
-	"github.com/echofog/echofog-core/internal/v2/convsync"
-	"github.com/echofog/echofog-core/internal/v2/files"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/links"
-	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -42,6 +37,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/shape"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // v2Hooks replace the network edges of the v2 stack. Production leaves them nil; tests put two
@@ -435,168 +431,6 @@ func releaseConfig(set releaseSetting, hook []keys.AKey) ([]keys.AKey, []string,
 	return ks, sites, nil
 }
 
-// cardsKV adapts a store namespace to the card builder's context-aware KV.
-type cardsKV struct{ kv store.KV }
-
-func (k cardsKV) Get(_ context.Context, key []byte) ([]byte, bool, error) {
-	v, err := k.kv.Get(key)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return v, true, nil
-}
-
-func (k cardsKV) Put(_ context.Context, key, value []byte) error { return k.kv.Put(key, value) }
-
-// deviceKeys loads the device secrets from the sealed store, or makes and keeps them: they are
-// random, never derived from the account (K1), and a new install is a new device.
-func deviceKeys(kv store.KV) (*identity.Device, error) {
-	raw, err := kv.Get([]byte(v2DeviceKey))
-	if err == nil && len(raw) == 96 {
-		return identity.DeviceFromKeys(raw[:32], raw[32:64], raw[64:])
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	dev, err := identity.NewDevice()
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 0, 96)
-	err = dev.WithSeed(func(b []byte) error { buf = append(buf, b...); return nil })
-	if err == nil {
-		err = dev.Handshake().WithPrivate(func(b []byte) error { buf = append(buf, b...); return nil })
-	}
-	if err == nil {
-		err = dev.Masking().WithPrivate(func(b []byte) error { buf = append(buf, b...); return nil })
-	}
-	if err == nil && len(buf) == 96 {
-		err = kv.Put([]byte(v2DeviceKey), buf)
-	}
-	for i := range buf {
-		buf[i] = 0
-	}
-	if err != nil {
-		dev.Destroy()
-		return nil, err
-	}
-	return dev, nil
-}
-
-// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
-func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
-	var last uint64
-	if raw, err := kv.Get([]byte(v2DeviceListSeq)); err == nil {
-		last, _ = strconv.ParseUint(string(raw), 10, 64)
-	}
-	seq := identity.NextDeviceListSeq(last, now)
-	return seq, kv.Put([]byte(v2DeviceListSeq), []byte(strconv.FormatUint(seq, 10)))
-}
-
-// rtRef is the runtime, set once node.New returns: the services below are built before it exists and
-// reach it through this reference.
-type rtRef struct {
-	mu sync.RWMutex
-	rt *node.Runtime
-}
-
-func (r *rtRef) get() *node.Runtime   { r.mu.RLock(); defer r.mu.RUnlock(); return r.rt }
-func (r *rtRef) set(rt *node.Runtime) { r.mu.Lock(); r.rt = rt; r.mu.Unlock() }
-
-// lazyChat sends through the chat service of the runtime once it runs (the service exists after Start).
-type lazyChat struct{ r *rtRef }
-
-func (l lazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) ([16]byte, error) {
-	rt := l.r.get()
-	if rt == nil || rt.Chat() == nil {
-		return [16]byte{}, errors.New("chat is not running")
-	}
-	return rt.Chat().Send(ctx, to, m)
-}
-
-// Status says where a message of ours is: the app does not queue a copy of one that still waits.
-func (l lazyChat) Status(id [16]byte) (chat.State, bool) {
-	rt := l.r.get()
-	if rt == nil || rt.Chat() == nil {
-		return 0, false
-	}
-	return rt.Chat().Status(id)
-}
-
-// lazyFiles adds shares to the files/2 server of the runtime once it runs.
-type lazyFiles struct{ r *rtRef }
-
-var errNoFiles = errors.New("files are not running")
-
-func (l lazyFiles) Add(s files.Share) error {
-	if rt := l.r.get(); rt != nil && rt.Files() != nil {
-		return rt.Files().Add(s)
-	}
-	return errNoFiles
-}
-
-func (l lazyFiles) Remove(fid [16]byte) {
-	if rt := l.r.get(); rt != nil && rt.Files() != nil {
-		rt.Files().Remove(fid)
-	}
-}
-
-// v2Directory finds the account key behind a node ID: the card book first (every session and every
-// knock answer puts the device list there), then the DHT.
-type v2Directory struct {
-	r    *rtRef
-	self [32]byte
-	pub  [32]byte
-	// lookup stands for the DHT when the chat directory is replaced (v2Hooks.ChatDir, tests only): the
-	// real one learns an account into the card book on the way, so it needs no second look.
-	lookup chat.Directory
-}
-
-func accountPub(a []byte) ([32]byte, bool) {
-	var pub [32]byte
-	if len(a) != 1+len(pub) {
-		return pub, false
-	}
-	copy(pub[:], a[1:])
-	return pub, true
-}
-
-func (d v2Directory) Pub(ctx context.Context, nd [32]byte) ([32]byte, error) {
-	if nd == d.self {
-		return d.pub, nil
-	}
-	rt := d.r.get()
-	if rt == nil {
-		return [32]byte{}, errors.New("runtime is not running")
-	}
-	if dl := rt.Cards().Devices(node.NodeID(nd)); dl != nil {
-		if pub, ok := accountPub(dl.Account); ok {
-			return pub, nil
-		}
-	}
-	var dir chat.Directory = d.lookup
-	if dir == nil {
-		if cl := rt.DHT(); cl != nil {
-			dir = cl
-		}
-	}
-	if dir != nil {
-		res, err := dir.Resolve(ctx, nd)
-		if err != nil {
-			return [32]byte{}, err
-		}
-		if res.Devices != nil {
-			if pub, ok := accountPub(res.Devices.Account); ok {
-				return pub, nil
-			}
-		}
-	}
-	return [32]byte{}, errors.New("account key is unknown")
-}
-
 // v2CallSigner signs call signals with the device key.
 type v2CallSigner struct{ dev *identity.Device }
 
@@ -659,26 +493,16 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 
 	prof := node.DefaultProfile(node.PlatformDesktop)
 	prof.Roles = n.v2h.Roles
-	var cardFlags uint32
-	for _, r := range prof.Roles {
-		switch r {
-		case node.RoleRelay:
-			cardFlags |= objects.FlagRelay
-		case node.RoleDHTServer:
-			cardFlags |= objects.FlagDHTServer
-		case node.RoleMailbox:
-			cardFlags |= objects.FlagMailbox
-		}
-	}
+	cardFlags := v2api.CardFlags(prof.Roles)
 	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
 	}
-	if s.device, err = deviceKeys(s.st.Store(v2DeviceNS)); err != nil {
+	if s.device, err = v2api.DeviceKeys(s.st.Store(v2DeviceNS), v2DeviceKey, false); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
 	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
-	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), issued)
+	seq, err := v2api.NextDeviceListSeq(s.st.Store(v2DeviceNS), v2DeviceListSeq, issued)
 	if err != nil {
 		return nil, err
 	}
@@ -750,24 +574,20 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	// a property of the configuration, not a mode. Its cards are unlisted and name no address, so
 	// the entry node never serves it by node ID, and it answers as a hidden node.
 	reachOnly := len(cardLs) == 0
-	visibility := cards.Visible
-	if s.mode == app.ModeHidden || reachOnly {
-		visibility = cards.Hidden
-	}
+	visibility := v2api.Visibility(s.mode == app.ModeHidden, cardLs)
 	builder, err := cards.New(cards.Config{
 		Account: account.Public(), Device: s.device, HsKey: s.device.Handshake().Public(),
 		Role: uint32(objects.RoleUser), Flags: cardFlags, Listeners: cardLs, Devices: devices,
-		Release: "desktop/" + v2Version, Visibility: visibility, Clock: clk, KV: cardsKV{s.st.Store("v2/node/cards")},
+		Release: "desktop/" + v2Version, Visibility: visibility, Clock: clk, KV: v2api.CardsKV{KV: s.st.Store("v2/node/cards")},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("card builder: %w", err)
 	}
 
-	ref := &rtRef{}
+	// the manager of the invitations asks for the app by a function: it is built before Compose returns it
 	var appMu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
-	chatStates := app.NewChatStatesKV(s.st.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
 
 	// the app's own lookups (the release mirrors, the clock): through the proxy or the VPN exit, or
 	// none in anonymous mode with no route out (the DHT and pex/2 stay as sources)
@@ -780,7 +600,6 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Account: account, Device: s.device, Cards: builder, Store: s.st, Clock: clk, Log: n.Logger,
 		Profile: prof, Listeners: carriers, ListenerSources: sources, ExitShapeProfile: shapeProfile,
 		LocalInfo: carrier.LocalInfo{Addrs: local},
-		Chat:      true,
 		ChatDir:   n.v2h.ChatDir,
 		// the release manifest carries the signed entry list (T5.6); the keys and the mirrors of
 		// the release page come from the profile settings, else the build's keys (SURV-4)
@@ -790,31 +609,11 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		NetClass:         userNet,
 		HTTP:             httpClient,
 		ReleaseBootstrap: s.applyBootstrapList,
-		ChatEvents: chat.Events{
-			Message: func(in chat.Incoming) {
-				if a := getApp(); a != nil {
-					a.OnIncoming(context.Background(), in.From, in.Message)
-				}
-			},
-			Status: func(id [16]byte, st chat.State) { chatStates.OnStatus(id, st) },
-			Control: func(from [32]byte, c *chatpb.Control) {
-				if a := getApp(); a != nil {
-					a.OnControl(from, c)
-				}
-			},
-		},
-		Files: true,
-		FilesOnDone: func(fid [16]byte, nd [32]byte) {
-			if a := getApp(); a != nil {
-				a.FileServed(fid, nd)
-			}
-		},
-		MailboxRelays: func() [][32]byte { return mailboxRelays(ref.get()) },
-		ChatContacts:  func() [][32]byte { return contactNodes(getApp()) },
+		Files:            true,
 	}
 	// the access manager keeps the passes of the people who came in by an invitation; it needs the
 	// listener the invitations are answered on (the first noise3 one). A hidden node cannot work without it.
-	var mgr *access.Manager
+	var mgr *access.Manager // the invitations of a node with a listener
 	var invite *cards.Listener
 	for i := range cardLs {
 		if cardLs[i].Suite == objects.SuiteNoise3 {
@@ -826,21 +625,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		return nil, errV2NoListen
 	}
 	barred := func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
-	if reachOnly {
-		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder, NoListener: true,
-			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }, Barred: barred})
-		if err != nil {
-			return nil, fmt.Errorf("access manager: %w", err)
-		}
-		ncfg.Access = mgr
-	}
 	if invite != nil {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder,
 			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}, Barred: barred})
 		if err != nil {
 			return nil, fmt.Errorf("access manager: %w", err)
 		}
-		ncfg.Access = mgr
 		if n.v2h.AccessListener != nil {
 			ncfg.AccessListener = n.v2h.AccessListener
 		} else {
@@ -858,94 +648,44 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			}
 		}
 	}
-	rt, err := node.New(ncfg)
-	if err != nil {
-		return nil, fmt.Errorf("node: %w", err)
+	downloads := n.node.DownloadDir()
+	if downloads == "" {
+		downloads = filepath.Join(dir, "files")
 	}
-	// The user's country choice outranks GeoIP. "none" leaves the policy on the unknown row.
-	rt.SetCountry(set.Country)
+	c, err := v2api.Compose(v2api.ComposeConfig{
+		Node:      ncfg,
+		Access:    mgr,
+		ReachOnly: reachOnly,
+		// the user's country choice outranks GeoIP
+		Country: set.Country,
+		Dialer:  n.v2h.Dialer,
+		Kick:    s.kickPublish,
+		ChatDir: n.v2h.ChatDir,
+		Log:     n.Logger,
+		App: app.Config{
+			Store: appKV, Mode: s.mode, Version: v2Version, CallPeer: types.PeerID(s.device.ID()),
+			FileDir: downloads,
+			// the Storage screen: the conversation log lives inside the database folder
+			StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
+			HistoryKV:   s.st.Store("v2/app/convs"),
+		},
+		FetchFiles: true,
+		OnIngest:   func() { s.ingested.Add(1) },
+		VoiceRooms: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rt, a := c.Runtime, c.App
+	s.rt, s.ids, s.ap = rt, c.IDs, a
+	appMu.Lock()
+	ap = a
+	appMu.Unlock()
 	// network.call_route applies to v2 sessions too: media goes direct, through a relay, or as
 	// the setting says (a proxy still forces a relay when the runtime starts).
 	if r, err := route.Parse(n.node.Cfg.Network.CallRoute); err == nil {
 		rt.SetCallRoute(r)
 	}
-	ref.set(rt)
-	s.rt = rt
-
-	var dialer links.Dialer = rt
-	if n.v2h.Dialer != nil {
-		dialer = n.v2h.Dialer(rt)
-	}
-	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: n.Logger}
-	if mgr != nil {
-		lcfg.Inviter = mgr
-	}
-	svc, err := links.New(lcfg)
-	if err != nil {
-		return nil, fmt.Errorf("links: %w", err)
-	}
-	ln := v2Links{Service: svc, r: ref, kick: s.kickPublish}
-
-	// the conversation engine, the groups and the app layer over them
-	pub, _ := accountPub(account.Public())
-	sign := account.Sign
-	if s.ids, err = store.NewIDs(account.StorageKey()); err != nil {
-		return nil, err
-	}
-	book, err := app.NewGroupBook(app.BookConfig{Pub: pub, Sign: sign, Store: s.st.Store("v2/app/groups"), Clock: rt.Clock()})
-	if err != nil {
-		return nil, fmt.Errorf("groups: %w", err)
-	}
-	directory := v2Directory{r: ref, self: account.NodeID(), pub: pub, lookup: n.v2h.ChatDir}
-	eng, err := convsync.New(convsync.Config{
-		Pub: pub, Sign: sign, Store: s.st.Store("v2/app/convs"), IDs: s.ids,
-		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-		Net: chatStates.Wrap(lazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
-		Live: func(account [32]byte) bool { r := ref.get(); return r != nil && r.HasSession(node.NodeID(account)) },
-	})
-	if err != nil {
-		return nil, fmt.Errorf("conversations: %w", err)
-	}
-	downloads := n.node.DownloadDir()
-	if downloads == "" {
-		downloads = filepath.Join(dir, "files")
-	}
-	a, err := app.New(app.Config{
-		Runtime: rt, Links: ln, Store: appKV, Clock: rt.Clock(), Self: account.NodeID(), CallPeer: types.PeerID(s.device.ID()), Mode: s.mode, Version: v2Version,
-		Chat: lazyChat{ref}, DoorSign: sign, DoorPub: pub,
-		OwnCard: func() ([]byte, bool) {
-			ic, err := builder.Current(context.Background(), objects.ScopePeer)
-			if err != nil {
-				return nil, false
-			}
-			return ic.Envelope, true
-		},
-		IngestCard: func(_ [32]byte, envelope []byte) {
-			if rt.IngestPeerCard(envelope) == nil {
-				s.ingested.Add(1)
-			}
-		},
-		Convs: eng, Groups: book, States: chatStates, Prefs: convsync.NewPrefs(s.st.Store("v2/app/prefs")),
-		PubOf: directory.Pub,
-		Files: lazyFiles{ref},
-		FileNet: app.FetchOver(func(ctx context.Context, nd [32]byte) (*mux.Stream, error) {
-			return rt.OpenFiles(ctx, nd)
-		}),
-		FileDir: downloads,
-		// the Storage screen: the conversation log lives inside the database folder
-		StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
-		HistoryKV:   s.st.Store("v2/app/convs"),
-		// who is in a space's voice room, from the announcements of the room's call
-		Voice: app.NewCallVoiceRooms(getApp),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("app: %w", err)
-	}
-	appMu.Lock()
-	ap = a
-	appMu.Unlock()
-	s.ap = a
-	rt.ProtectCards(a.IsContact) // the card book gives up the cards of contacts last (STORE-1)
 
 	ok = true
 	return s, nil
@@ -970,38 +710,6 @@ func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 	c.EnableStage(s.ap)   // MSG-STAGE-1: the app tells the call layer who may speak in a stage
 	c.EnableWhisper(s.ap) // whisper of a voice room: off when the host or the build cannot do it
 	s.calls = c
-}
-
-// mailboxRelays lists the connected relays that keep queues (the mailbox role).
-func mailboxRelays(rt *node.Runtime) [][32]byte {
-	if rt == nil {
-		return nil
-	}
-	var out [][32]byte
-	for _, c := range rt.RelayCandidates() {
-		if c.Connected && c.Flags&objects.FlagMailbox != 0 {
-			out = append(out, [32]byte(c.Device))
-		}
-	}
-	return out
-}
-
-// contactNodes lists the contacts' node IDs (the accounts told about a new queue).
-func contactNodes(a *app.App) [][32]byte {
-	if a == nil {
-		return nil
-	}
-	cs, err := a.Contacts()
-	if err != nil {
-		return nil
-	}
-	var out [][32]byte
-	for _, c := range cs {
-		if b, err := hex.DecodeString(c.Node); err == nil && len(b) == 32 {
-			out = append(out, [32]byte(b))
-		}
-	}
-	return out
 }
 
 // runBootstrap applies a signed list update that came with the release manifest. Dialing is the
@@ -1046,32 +754,6 @@ func (n *NodeApi) v2CheckMode(m app.Mode) error {
 		return &v2UserError{msg: "Скрытый режим требует адреса для приглашений в настройках сети"}
 	}
 	return nil
-}
-
-// v2Links keeps the card of a link in the card book once the session with its owner is up: the
-// account key behind a contact (and the device list it needs) is known from then on, without a
-// lookup in the DHT.
-type v2Links struct {
-	*links.Service
-	r    *rtRef
-	kick func()
-}
-
-func (l v2Links) Redeem(ctx context.Context, link string) (node.Peer, error) {
-	peer, err := l.Service.Redeem(ctx, link)
-	if err != nil {
-		return peer, err
-	}
-	if rt := l.r.get(); rt != nil {
-		if pv, e := l.Service.Open(link); e == nil && pv.Card != nil && pv.Card.Env != nil {
-			_ = rt.IngestPeerCard(pv.Card.Env.Raw)
-		}
-	}
-	// the routing table has a peer now: the own records can be stored without waiting for the next minute
-	if l.kick != nil {
-		l.kick()
-	}
-	return peer, nil
 }
 
 // kickPublish stores the own DHT records now (a new peer is in the routing table).

@@ -5,11 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
-	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 const (
@@ -109,53 +106,4 @@ func sealPhrase(dir, phrase string, ss SecretStore) error {
 		return err
 	}
 	return os.Rename(tmp, path)
-}
-
-// deviceKeys loads the device secrets from the sealed store, or makes and keeps them: they are
-// random, never derived from the account (K1), and a new install is a new device. An ephemeral
-// node keeps nothing.
-func deviceKeys(kv store.KV, ephemeral bool) (*identity.Device, error) {
-	if ephemeral {
-		return identity.NewDevice()
-	}
-	raw, err := kv.Get([]byte(deviceKey))
-	if err == nil && len(raw) == 96 {
-		return identity.DeviceFromKeys(raw[:32], raw[32:64], raw[64:])
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	dev, err := identity.NewDevice()
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 0, 96)
-	err = dev.WithSeed(func(b []byte) error { buf = append(buf, b...); return nil })
-	if err == nil {
-		err = dev.Handshake().WithPrivate(func(b []byte) error { buf = append(buf, b...); return nil })
-	}
-	if err == nil {
-		err = dev.Masking().WithPrivate(func(b []byte) error { buf = append(buf, b...); return nil })
-	}
-	if err == nil && len(buf) == 96 {
-		err = kv.Put([]byte(deviceKey), buf)
-	}
-	for i := range buf {
-		buf[i] = 0
-	}
-	if err != nil {
-		dev.Destroy()
-		return nil, err
-	}
-	return dev, nil
-}
-
-// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
-func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
-	var last uint64
-	if raw, err := kv.Get([]byte(deviceSeqKey)); err == nil {
-		last, _ = strconv.ParseUint(string(raw), 10, 64)
-	}
-	seq := identity.NextDeviceListSeq(last, now)
-	return seq, kv.Put([]byte(deviceSeqKey), []byte(strconv.FormatUint(seq, 10)))
 }
