@@ -58,6 +58,19 @@ type DirectLink interface {
 	DirectLink(peer types.PeerID) bool
 }
 
+// LinkDrops counts the call datagrams this node lost on its own side of its links since it started.
+type LinkDrops struct {
+	Port    uint64 // the node's port for call media was full
+	Session uint64 // a session's receive queue was full
+	Carrier uint64 // lost inside the sessions' carriers, the queues of a relay circuit among them
+	Rate    uint64 // over the rate admitted from one device
+}
+
+// DropCounter is implemented by a transport that counts what it lost.
+type DropCounter interface {
+	LinkDrops() LinkDrops
+}
+
 // DatagramFloor is implemented by a transport whose datagrams carry fewer bytes than the call
 // layer's v1 budget (media.DatagramBudget, 1242). The v2 sessions work on the 1232-byte floor of
 // every path (wire.md 2.4, callnet.MaxDatagram); media seals fragments to fit it, or the transport

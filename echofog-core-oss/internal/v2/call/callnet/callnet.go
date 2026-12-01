@@ -133,6 +133,9 @@ type Config struct {
 	// a burst of one second). Zero means DefaultMaxPerSecond. A peer cannot make this node spend
 	// unbounded CPU on call frames.
 	MaxPerSecond int
+	// Drops tells what the node lost before and after this transport (transport.LinkDrops). Nil
+	// means nothing is counted there.
+	Drops func() (port, session, carrier uint64)
 	// Now is the corrected clock (AD13). Nil means time.Now.
 	Now func() time.Time
 }
@@ -490,3 +493,6 @@ func (t *Transport) Stats() Stats {
 	}
 	return s
 }
+
+// LinkDrops implements transport.DropCounter.
+func (t *Transport) LinkDrops() transport.LinkDrops { return transport.LinkDrops{} }

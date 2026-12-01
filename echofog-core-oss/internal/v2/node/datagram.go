@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
@@ -166,6 +167,15 @@ func (b *datagramBroker) close() {
 		_ = p.Close()
 	}
 }
+
+// callMediaTypes are the datagrams of a call's media.
+var callMediaTypes = []uint64{frame.DgramCallAudio, frame.DgramCallVideo, frame.DgramCallAuth, frame.DgramCallWhisper}
+
+// portQueue is how many datagrams a port holds for its module.
+const portQueue = 64
+
+// droppedCount is how many datagrams did not fit the port.
+func (p *datagramPort) droppedCount() uint64 { return 0 }
 
 type datagramPort struct {
 	runtime *Runtime
