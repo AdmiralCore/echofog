@@ -299,6 +299,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 	} else {
 		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
 	}
+	out.Title, out.Description = groupAbout(cv, c, r)
 	return out
 }
 
@@ -907,12 +908,6 @@ func (a *App) GroupMainChannelSave(ctx context.Context, id string, s convlog.Cha
 	s.ID, s.Voice, s.Remove, s.Category = "", false, false, false
 	_, err = a.saveChannel(ctx, cv, c, s)
 	return err
-}
-
-// UpdateGroup changes the name and the description of a group for everybody (manage group;
-// docs/protocol/v2/group-meta.md).
-func (a *App) UpdateGroup(ctx context.Context, id, name, desc string) error {
-	return errors.New("app: group meta is not built")
 }
 
 // GroupPhoto sets the group's picture.

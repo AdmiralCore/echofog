@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -178,7 +179,7 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
 		}
 		return ConvCan{Send: rights.Send, Files: rights.Media, Links: rights.Links, Threads: rights.Threads, React: rights.React,
 			Pin: rights.Pin, Manage: rights.Manage, Channels: rights.Manage, Roles: rights.Roles, Invite: rights.Invite,
-			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage}
+			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info}
 	}
 	if e.Request || e.Blocked {
 		return ConvCan{}
@@ -201,6 +202,10 @@ func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) C
 	out.PeerID, out.PubKey = "", ""
 	var rights convlog.Rights
 	var have bool
+	out.Description = e.Description
+	if len(e.Photo) > 0 {
+		out.Avatar = base64.StdEncoding.EncodeToString(e.Photo) // the group's picture, the same for all
+	}
 	if info != nil {
 		out.Title, out.Role, out.Members = info.Title, info.Role, info.Members
 		out.Closed = info.Closed
