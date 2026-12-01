@@ -142,6 +142,7 @@ func TestRejoinAfterRemovingTheLineIsSeenByTheOthers(t *testing.T) {
 				}
 				return out
 			}
+			say("earlier")
 			say("before the removal")
 			w.clk.off.Add(int64(time.Minute))
 			if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), ban); err != nil {

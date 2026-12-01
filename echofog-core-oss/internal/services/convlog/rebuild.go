@@ -133,7 +133,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 
 	meta := newMeta(c)
 	meta.ReadLamport, meta.Clean = old.ReadLamport, old.Clean
-	meta.OwnSeq, meta.OwnHead = old.OwnSeq, old.OwnHead
+	meta.OwnSeq, meta.OwnHead, meta.OwnLocal = old.OwnSeq, old.OwnHead, old.OwnLocal
 	for id, st := range old.Chans {
 		meta.chan_(id).ReadLamport = st.ReadLamport
 	}

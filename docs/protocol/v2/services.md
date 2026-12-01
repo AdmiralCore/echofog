@@ -1210,7 +1210,9 @@ after `ext`, length-prefixed like the other byte fields; an empty one adds nothi
 than 0 or 32 is refused. The **first event an author signs after being let in** by a join somebody else
 wrote carries the hash of that join instead (after a join of their own, their previous event is the
 join itself). An author with an existing chain does the same, and one who comes back without it starts
-there. `prev` costs 34 bytes on every event. `seq` still orders an author's events for sync and shows
+there. A copy that has written an event since it was made goes on with its own chain: older events of
+the same author that come back from the others afterwards do not become its head. `prev` costs 34 bytes
+on every event. `seq` still orders an author's events for sync and shows
 gaps.
 
 **Forks.** Two events of one author with one `prev`, or two events under one number, are marked, and a

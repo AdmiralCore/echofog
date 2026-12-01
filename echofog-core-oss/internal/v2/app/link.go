@@ -329,7 +329,7 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrNotSupported):
 		return "Передать владение пока нельзя: эта возможность появится в одной из следующих версий"
 	case errors.Is(err, ErrOwnerStays):
-		return "Сначала нужно передать группу другому участнику"
+		return "Владелец не может выйти, пока в группе есть другие участники: закройте группу"
 	case errors.Is(err, ErrStillIn):
 		return "Сначала нужно выйти из группы"
 	case errors.Is(err, ErrNoMember):

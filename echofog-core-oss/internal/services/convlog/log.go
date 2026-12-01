@@ -321,6 +321,7 @@ type txn struct {
 	changed map[string]bool
 	synced  bool // the event came by sync: history, not news
 	members []MemberChange
+	writing bool // the event is one this account writes, not one that came from the others
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
 }
@@ -615,9 +616,17 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 		}
 	}
 	if author == l.selfHex && e.Seq > t.meta.OwnSeq {
-		// ours, possibly handed back by a peer after a restore
+		// ours: written here, or handed back by a peer after a restore. A copy that has written
+		// since it was made goes on with its own chain: the older events the others hand back do not
+		// take its head (they would cut the new chain off the admission).
 		h := hashOf(e)
-		t.meta.OwnSeq, t.meta.OwnHead = e.Seq, hex.EncodeToString(h[:])
+		t.meta.OwnSeq = e.Seq
+		if t.writing || !t.meta.OwnLocal || hex.EncodeToString(e.Prev) == t.meta.OwnHead {
+			t.meta.OwnHead = hex.EncodeToString(h[:])
+		}
+		if t.writing {
+			t.meta.OwnLocal = true
+		}
 	}
 	switch mode {
 	case modeReplay:
@@ -1247,6 +1256,7 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	}
 	id := idOf(e)
 	t := l.newTxn(c, bc, meta)
+	t.writing = true
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {
 		if !keepRefused || !rejectable(err) {
 			// not kept: nor in the membership history held in memory (apply may have put it
@@ -1257,6 +1267,7 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 			return nil, id, err
 		}
 		t = l.newTxn(c, bc, l.loadMeta(bc, c))
+		t.writing = true
 		l.keepRejected(t, e, id, raw)
 		if e.Lamport > t.meta.MaxLamport {
 			t.meta.MaxLamport = e.Lamport // our clock moves on, so our next event comes after it

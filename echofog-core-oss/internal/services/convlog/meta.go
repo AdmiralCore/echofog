@@ -49,7 +49,11 @@ type Meta struct {
 
 	OwnSeq uint64 `json:"own_seq,omitempty"`
 	// OwnHead is the full hash (hex) of the event OwnSeq numbers: what my next one names.
-	OwnHead    string `json:"own_head,omitempty"`
+	OwnHead string `json:"own_head,omitempty"`
+	// OwnLocal: this copy has written an event of mine since it was made. From then on only what it
+	// writes, or what continues the head, moves OwnHead: older events of mine that come from the
+	// others afterwards belong to a chain this copy does not go on with.
+	OwnLocal   bool   `json:"own_local,omitempty"`
 	MaxLamport uint64 `json:"max_lamport,omitempty"`
 
 	LastID      string `json:"last_id,omitempty"` // the newest top-level message
