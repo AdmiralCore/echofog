@@ -354,9 +354,10 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		Country:         countryOf,
 		Events:          sink,
 		Chat:            true,
-		// direct paths (WIRE-1). A phone has no listener yet, so no socket to punch from.
+		// direct paths: a phone has no listener and punches from a socket of its own; it asks no
+		// router to forward its port (platforms.md §2).
 		Features: node.AppFeatures(),
-		PunchNet: &node.Noise3Punch{},
+		PunchNet: &node.PunchSocket{},
 		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
 			a := getApp()
 			return a != nil && a.MayLearnAddress(nd)
