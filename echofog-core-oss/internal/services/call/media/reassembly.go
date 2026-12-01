@@ -36,6 +36,8 @@ type reassembler struct {
 	mu      sync.Mutex
 	pending map[unitKey]*pendingUnit
 	held    atomic.Int32 // units waiting for settle: none, nearly always
+	// onWhole, when set, is told how long a video unit took to come together.
+	onWhole func(streamID string, took time.Duration)
 }
 
 func newReassembler() *reassembler {
@@ -80,6 +82,9 @@ func (r *reassembler) add(p *MediaPacket, raw []byte, now time.Time, rebuilt boo
 	}
 	if u.have != (uint16(1)<<p.FragCount)-1 {
 		return nil, nil, false
+	}
+	if r.onWhole != nil && p.Kind == FrameVideo && !u.held {
+		r.onWhole(p.StreamID, now.Sub(u.created))
 	}
 	if u.rebuilt == 0 {
 		r.dropLocked(k, u)

@@ -77,6 +77,9 @@ type StreamCounters struct {
 // nothing forged travels further than the first member it reaches.
 type MediaDispatcher struct {
 	localVideoBytes atomic.Uint64
+	arrival         rxStats
+	// givenUp are the units given up lately: one that still comes is counted as late (under mu)
+	givenUp map[ringKey]struct{}
 
 	selfID       types.PeerID
 	outbox       *Outbox
@@ -203,6 +206,7 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 			d.floorSrc = f
 		}
 	}
+	d.reasm.onWhole = d.arrival.whole
 	go d.housekeeping()
 	return d
 }
@@ -529,6 +533,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 	} else {
 		delete(d.watchingStreams, streamID)
 		d.rx.drop(streamID)
+		d.arrival.drop(streamID)
 	}
 }
 
@@ -652,7 +657,11 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 		}
 		return d.processParity(p, rawBytes, fromPeer, now)
 	}
-	if d.dedup.seen(p) {
+	dup := d.dedup.seen(p)
+	if p.Kind == FrameVideo && !rebuilt && d.IsWatchingStream(p.StreamID) {
+		d.arrival.arrived(p, len(rawBytes), dup, now)
+	}
+	if dup {
 		d.duplicates.Add(1)
 		return nil
 	}
@@ -1041,9 +1050,17 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 			}
 		}
 		rk := ringKey{p.StreamID, p.Seq}
+		_, late := d.givenUp[rk]
+		if late {
+			delete(d.givenUp, rk)
+			d.streamLocked(p.StreamID).Late++
+		}
 		if a, ok := d.nackAsked[rk]; ok {
 			d.sampleRTTLocked(p.StreamID, time.Since(a.first))
 			delete(d.nackAsked, rk)
+			if !late {
+				d.streamLocked(p.StreamID).NackRepaired++
+			}
 		}
 	}
 	wait, retry := d.lossTimingLocked(p.StreamID)
@@ -1071,6 +1088,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 					delete(m, s)
 					if !d.forgotten[p.StreamID] {
 						d.streamLocked(p.StreamID).LostUnits++
+						d.giveUpLocked(ringKey{p.StreamID, s})
 					}
 				}
 			}
@@ -1663,6 +1681,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 		}
 	}
 	d.rx.drop(streamID)
+	d.arrival.drop(streamID)
 }
 
 // fromCall reports whether media relayed by from, from broadcaster, may be taken: both are in the
@@ -1720,4 +1739,15 @@ func (d *MediaDispatcher) fromFeeder(streamID string, from types.PeerID, now tim
 		d.feeders[streamID] = f
 	}
 	return from == up || (from == f.prev && now.Before(f.prevUntil))
+}
+
+// maxGivenUp bounds the units remembered as given up.
+const maxGivenUp = 4096
+
+// giveUpLocked remembers a unit given up; d.mu must be held.
+func (d *MediaDispatcher) giveUpLocked(k ringKey) {
+	if d.givenUp == nil || len(d.givenUp) >= maxGivenUp {
+		d.givenUp = make(map[ringKey]struct{})
+	}
+	d.givenUp[k] = struct{}{}
 }
