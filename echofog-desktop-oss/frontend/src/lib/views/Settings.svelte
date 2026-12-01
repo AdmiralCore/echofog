@@ -193,6 +193,7 @@
               <span class="mono grow">{$me.pubKey}</span>
               <IconButton icon={copied ? 'check' : 'copy'} label={$t('settings.copyKey')} size="sm" on:click={copyKey} />
             </div>
+            {#if $isV2}<p class="small muted">{$t('settings.keyNotLink')}</p>{/if}
           </div>
         </section>
       {/if}

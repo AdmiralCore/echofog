@@ -21,7 +21,8 @@ export async function loadProtocol() {
   try {
     v2 = (await App.GetProtocol())?.running === 2;
   } catch (_) {
-    v2 = false; // a core without protocol 2 is version 1
+    protocolKnown.set(false); // no answer: unknown, not version 1 (no v1 link, no v1 money)
+    return;
   }
   isV2.set(v2);
   protocolKnown.set(true);

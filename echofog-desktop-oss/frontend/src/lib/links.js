@@ -120,9 +120,28 @@ export function classifyLink(text) {
   return null;
 }
 
-/** Which card "Open a link" draws: '' until it is written. */
-export function linkCard() {
-  return '';
+/**
+ * Which card "Open a link" draws for a classified link, given what the core read from a join link
+ * (null until it answers) and whether it runs protocol 2:
+ *   'reading'  a join link not read yet
+ *   'person'   protocol 2: somebody's contact link, added by the link itself
+ *   'old'      protocol 2: a v1 contact link or a bare key, which cannot be added
+ *   'contact'  protocol 1: a person, added by the key
+ *   'hidden'   an invitation to a hidden node (protocol 2: of a server)
+ *   'server' | 'node'  a node to enter through or to use
+ *   'entry' | 'group'  as classified; '' for no link
+ * On protocol 2 whose link it is follows the role in its card, not whether it carries a secret: the
+ * standing contact link of a node behind NAT carries one too.
+ */
+export function linkCard(link, invite, v2) {
+  if (!link) return '';
+  if (link.kind === 'contact') return v2 ? 'old' : 'contact';
+  if (link.kind === 'node') return 'server';
+  if (link.kind !== 'join') return link.kind;
+  if (!invite) return 'reading';
+  if (v2 && !invite.server) return 'person';
+  if (invite.private) return 'hidden';
+  return invite.server ? 'server' : 'node';
 }
 
 /**
@@ -134,7 +153,8 @@ export function readContactBox(text, v2) {
   if (!v2) return parseContactInput(text) || { error: 'chats.err.notContact' };
   const link = classifyLink(text);
   if (link?.kind === 'join') return { key: link.text, name: '' };
-  return { error: parseContactInput(text) ? 'chats.err.keyNeedsLink' : 'chats.err.needLink' };
+  // a v1 contact link in any of its shapes, or a bare key
+  return { error: link?.kind === 'contact' ? 'chats.err.keyNeedsLink' : 'chats.err.needLink' };
 }
 
 /** Whether the text looks like a link worth offering to open; a bare 64-hex key counts too (the dialog

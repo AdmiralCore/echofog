@@ -15,6 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/exit"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/tun"
 )
 
@@ -106,7 +107,8 @@ func (a *App) open(text string) (info LinkInfo, link string, node, device [32]by
 	if err != nil {
 		return info, "", node, device, err
 	}
-	info = LinkInfo{Kind: pv.Kind.String(), Node: hex.EncodeToString(pv.Node[:]), Expires: pv.NotAfter}
+	info = LinkInfo{Kind: pv.Kind.String(), Node: hex.EncodeToString(pv.Node[:]), Expires: pv.NotAfter,
+		Server: pv.Card != nil && pv.Card.Role() == objects.RoleServer}
 	return info, link, pv.Node, pv.Device, nil
 }
 

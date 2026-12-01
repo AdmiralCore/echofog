@@ -177,7 +177,7 @@ func (b *v2NetBackend) ParseInvite(link string) (InviteInfo, error) {
 	if err != nil {
 		return InviteInfo{}, v2Err(err)
 	}
-	return InviteInfo{PeerID: info.Node, Private: info.Kind == "invitation", Protocol: 2}, nil
+	return InviteInfo{PeerID: info.Node, Private: info.Kind == "invitation", Protocol: 2, Server: info.Server}, nil
 }
 
 // JoinInvite joins by a link of either kind and returns the contact's node ID.
@@ -321,9 +321,10 @@ func (b *v2ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	return out, nil
 }
 
-// v2NeedContactLink answers a key without a link: a key does not say where the node is, a card is
-// asked only of a saved contact, and a node does not answer that question to a stranger.
-const v2NeedContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
+// v2NeedContactLink answers a key without a link, and the contact link of protocol 1 that carries no
+// more than a key: a key does not say where the node is, a card is asked only of a saved contact,
+// and a node does not answer that question to a stranger. The names are the ones the window shows.
+const v2NeedContactLink = "Это ссылка старой версии. Попросите у контакта новую ссылку: «Мой контакт» → «Скопировать ссылку»"
 
 // NewContact adds a contact by its EchoFog link, taken from contact.PubKey. The node ID comes from
 // the link (contact.PeerID is not read), and a non-empty alias names the contact.
