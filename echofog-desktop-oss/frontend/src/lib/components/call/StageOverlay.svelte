@@ -387,7 +387,6 @@
     :global(.ov-root .fx-mystic .g) { animation: fx-glow 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
     /* global names: the rules above reference them from :global selectors, so Svelte must not rename them */
     @keyframes -global-fx-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-    @keyframes -global-fx-flick { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
     @keyframes -global-fx-drip { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(6px); opacity: 0.45; } }
     @keyframes -global-fx-sink { 0% { transform: translateY(0); } 100% { transform: translateY(3px); } }
     @keyframes -global-fx-shake { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1px); } }
