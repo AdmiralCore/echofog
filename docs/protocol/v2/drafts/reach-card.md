@@ -274,6 +274,13 @@ hear from each other again, even if both talk to a third. Two local changes clos
 change): start the anti-entropy exchange whenever a session between members comes up, and let every
 member pass on `reach` events in spaces of any size.
 
+**What REACH-2 does.** A member passes a fresh event (written within 5 minutes) on once, to at most
+3 members it holds a session with, never back to the sender or to the author. One case goes to all
+of them: a change of the members (kind `member`) received from its own author. A newcomer knows
+nobody but who let it in when it writes its join, so that one is the only one who can tell the
+others, and nothing compares the logs again while the sessions stay up. At most 20 such events of
+one author at once, and one more every 5 s; past that they go to 3, as any news.
+
 A receiver also has to learn a member's account without a DHT: a reach-only member publishes no
 device list. It comes from the record.
 
