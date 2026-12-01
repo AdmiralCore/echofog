@@ -82,6 +82,8 @@ type ConnConfig struct {
 	DatagramQueue  int
 	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
 	DatagramQueueBytes int
+	// DatagramMaxAge, when set, drops a datagram that waited longer than this to be written.
+	DatagramMaxAge time.Duration
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
 	OnViolation func(*ViolationError)
 }
