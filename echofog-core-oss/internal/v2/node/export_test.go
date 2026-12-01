@@ -277,3 +277,6 @@ func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byt
 
 // AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
 func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
+
+// RelayConnectsForTest is how many CONNECT the node's relay has taken.
+func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }

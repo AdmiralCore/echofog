@@ -117,6 +117,16 @@ func (d *dialRun) settle(taken, failed []session.Pair) {
 	}
 }
 
+// open says whether there is a run that has not ended.
+func (d *dialRun) open() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.ended
+}
+
 // owe takes over the penalty of a pair; false: there is no run to wait for.
 func (d *dialRun) owe(p session.Pair, epoch uint64) bool {
 	if d == nil {
