@@ -196,7 +196,7 @@ function rowOf(d) {
     can, readOnly: !can.send,
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
     upgraded: !!d.upgraded,
-    pending: d.pending || '', requests: d.requests || 0, ended: d.ended || '',
+    pending: d.pending || '', pendingExpired: !!d.pendingExpired, requests: d.requests || 0, ended: d.ended || '',
     closed: !!d.closed,
   };
 }

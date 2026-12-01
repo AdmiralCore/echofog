@@ -317,6 +317,15 @@
   });
   onDestroy(() => window.runtime?.OnFileDropOff?.());
   // an ended line (removed, banned): it leaves the list, by the person's word only
+  // the request is sent again: the maker decides, we say nothing of the reason
+  async function resendJoin() {
+    try {
+      await App.RetryPendingJoins();
+      await loadChats();
+    } catch (err) {
+      chatError.set(errText(err));
+    }
+  }
   async function forgetEnded() {
     try {
       await App.ForgetGroup(conv.groupId);
@@ -360,6 +369,9 @@
 
     {#if conv.kind === 'group' && conv.ended}
       <div class="small upg ended"><span>{$t('chats.ended.' + conv.ended)}</span> <button class="ghost small" on:click={forgetEnded}>{$t('chats.forget')}</button></div>
+    {:else if conv.kind === 'group' && conv.pending && conv.pendingExpired}
+      <!-- the term is over and nobody answered: neutral, the reason is not told -->
+      <div class="small upg pending"><Icon name="clock" size={14} /> <span>{$t('chats.pending.expired')}</span> <button class="ghost small" on:click={resendJoin}>{$t('chats.resend')}</button></div>
     {:else if conv.kind === 'group' && conv.pending}
       <div class="small upg pending"><Icon name="clock" size={14} /> <span>{$t('chats.pending.' + conv.pending)}</span></div>
     {:else if conv.kind === 'group' && !conv.upgraded}

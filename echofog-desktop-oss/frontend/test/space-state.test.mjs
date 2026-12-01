@@ -37,3 +37,18 @@ test('the ended texts and the forget button exist in English and Russian', () =>
     assert.ok(chats[lang]['chats.forget'], `${lang} forget`);
   }
 });
+
+// SPACE-STATE-1c: silence after the request's term is a neutral line with a resend, never "declined".
+test('after the term with no answer the line is neutral and offers a resend', () => {
+  assert.match(store, /pendingExpired: !!d\.pendingExpired/);
+  assert.match(conv, /conv\.pending && conv\.pendingExpired/);
+  assert.match(conv, /\$t\('chats\.pending\.expired'\)/);
+  assert.match(conv, /await App\.RetryPendingJoins\(\)/);
+  assert.match(bindings, /export function RetryPendingJoins\(\)/);
+  for (const lang of ['en', 'ru']) {
+    const text = chats[lang]['chats.pending.expired'];
+    assert.ok(text, `${lang} expired`);
+    assert.doesNotMatch(text, /declin|reject|отклон/i, `${lang}: the reason is not told`);
+  }
+  assert.ok(chats.ru['chats.resend'] && chats.en['chats.resend']);
+});

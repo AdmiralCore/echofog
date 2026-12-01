@@ -456,3 +456,12 @@ func (a *App) ForgetGroup(groupID string) error {
 	}
 	return n.ForgetGroup(groupID)
 }
+
+// RetryPendingJoins asks again, from here, to be let into the spaces whose request is still waiting.
+func (a *App) RetryPendingJoins() (int, error) {
+	n := a.getAPI()
+	if n == nil {
+		return 0, errNodeNotStarted
+	}
+	return n.RetryPendingJoins()
+}
