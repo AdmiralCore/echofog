@@ -17,7 +17,7 @@ func (c *cluster) roleEvent(i int) []byte {
 	if i%2 == 0 {
 		role = "member"
 	}
-	body, err := proto.Marshal(&convlog.MemberBody{Action: convlog.MemberRole, Member: c.members[7].a.pub[:], Role: role})
+	body, err := proto.Marshal(&convlog.MemberBody{Action: convlog.MemberRole, Member: c.members[len(c.members)-1].a.pub[:], Role: role})
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestSmallGroupCarriesAChangeOfMembersToEverybody(t *testing.T) {
 
 	before := c.n.sentBy[b.a.node]
 	c.roleChange(0)
-	if got := c.n.sentBy[b.a.node] - before; got != 6 {
-		t.Fatalf("b carried a change from its author to %d members, want all 6 others", got)
+	if got := c.n.sentBy[b.a.node] - before; got != 7 {
+		t.Fatalf("b sent %d messages: want the change to all 6 others and one comparison with its author", got)
 	}
 }
 
@@ -84,7 +84,25 @@ func TestSmallGroupCarriesOnlySoManyChangesWide(t *testing.T) {
 	for i := 0; i < changes; i++ {
 		c.roleChange(i)
 	}
-	if got, most := c.n.sentBy[b.a.node]-before, wideBurst*6+10*PassOn; got > most {
+	if got, most := c.n.sentBy[b.a.node]-before, wideBurst*(6+1)+10*PassOn; got > most {
 		t.Fatalf("%d changes in an instant made b send %d messages, more than %d", changes, got, most)
+	}
+}
+
+// The author of a change of the members may lack what happened while it was not one yet: who gets
+// the change from it compares logs with it. Here the author lacks a message the receiver holds.
+func TestSmallGroupComparesLogsWithTheAuthorOfAChange(t *testing.T) {
+	c := newCluster(t, 4, 4)
+	c.rosterOf(4, nil)
+	a, d := c.members[0], c.members[2]
+	c.n.cut = func(from, to [32]byte) bool { return from == d.a.node && to == a.a.node }
+	c.say(2, "пока автор не видел")
+	c.n.drain(t)
+	if c.texts(0)["пока автор не видел"] || !c.texts(1)["пока автор не видел"] {
+		t.Fatal("the stand is wrong")
+	}
+	c.roleChange(1)
+	if !c.texts(0)["пока автор не видел"] {
+		t.Fatal("nobody compared logs with the author of the change: it still lacks what it missed")
 	}
 }
