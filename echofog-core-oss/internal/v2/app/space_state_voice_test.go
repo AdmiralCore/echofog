@@ -22,11 +22,13 @@ func TestASilentMemberIsNotCountedInACallAfterItsTerm(t *testing.T) {
 	if got, _ := carol.app.ActiveGroupCall(id, ""); len(got.Members) != 2 {
 		t.Fatalf("before the silence: %v, want alice and bob", got.Members)
 	}
-	// bob goes silent with no leave; alice keeps the call alive past the term
-	w.clk.off.Add(int64(160 * time.Second))
+	// bob goes silent with no leave; alice keeps the call alive while bob's term runs out
+	w.clk.off.Add(int64(100 * time.Second))
 	if err := alice.app.KeepGroupCallAlive(ctx, id, "", c.CallID, c.Coordinator); err != nil {
 		t.Fatal(err)
 	}
+	w.drain()
+	w.clk.off.Add(int64(60 * time.Second)) // bob has been silent for 160 s; the call was kept 60 s ago
 	w.drain()
 	got, ok := carol.app.ActiveGroupCall(id, "")
 	if !ok {
