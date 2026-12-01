@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createOverlayGuard } from '../src/lib/overlay.js';
 
 // STREAM-FX-1 contract: a handler on the call bus that throws switches the overlay layer off until the call ends;
@@ -33,4 +34,28 @@ test('after the layer is off, the other handlers do not run either', () => {
   g.wrap('danmaku', () => { throw new Error('x'); })();
   g.wrap('paint', () => { other++; })();
   assert.equal(other, 0);
+});
+
+// 1b: the tile makes the overlay anew on every focus; what a throw switched off stays off until the call ends
+test('a new overlay of the same call stays off; another call starts on', () => {
+  let call = 'call-A-1b';
+  const make = (hits) => {
+    const g = createOverlayGuard({ callKey: () => call });
+    return { g, run: g.wrap('danmaku', (bad) => { hits.push(call); if (bad) throw new Error('x'); }) };
+  };
+  const hits = [];
+  make(hits).run(true);
+  const again = make(hits);
+  again.run(false);
+  assert.equal(again.g.enabled(), false, 'the new instance is off');
+  assert.deepEqual(hits, ['call-A-1b'], 'its handler did not run');
+  call = 'call-B-1b';
+  assert.equal(again.g.enabled(), true, 'the next call is not affected');
+  again.run(false);
+  assert.deepEqual(hits, ['call-A-1b', 'call-B-1b']);
+});
+
+test('the overlay gives its guard the ID of the call', () => {
+  const src = readFileSync(new URL('../src/lib/components/call/StageOverlay.svelte', import.meta.url), 'utf8');
+  assert.match(src, /createOverlayGuard\(\{\s*callKey: \(\) => get\(callState\)\.callId/);
 });
