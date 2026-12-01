@@ -436,7 +436,7 @@ func localSocketOf(c mux.Carrier) string {
 // remoteOf reads a carrier's peer address when the carrier exposes one.
 func remoteOf(c mux.Carrier) netip.AddrPort {
 	r, ok := c.(interface{ RemoteAddr() net.Addr })
-	if !ok {
+	if !ok || r.RemoteAddr() == nil {
 		return netip.AddrPort{}
 	}
 	ap, err := netip.ParseAddrPort(r.RemoteAddr().String())

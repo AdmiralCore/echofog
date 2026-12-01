@@ -376,6 +376,16 @@ func (s *Server) resolve(a Peer, c Connect) (Target, bool) {
 
 // ipKey is the unit the per-IP limit counts: an IPv4 address, or the /64 of an IPv6 one (a host
 // owns a whole /64, so counting single addresses would give it no limit; T2.4-fix1 A-4).
+// sourceOf is the source a peer counts under for the per-IP limit. A peer whose address is not known
+// has none: counting them together would give all of them one budget, which the first circuits would
+// use up for the whole relay.
+func sourceOf(p Peer) (netip.Addr, bool) {
+	if !p.Remote.IsValid() {
+		return netip.Addr{}, false
+	}
+	return ipKey(p.Remote.Addr()), true
+}
+
 func ipKey(a netip.Addr) netip.Addr {
 	a = a.Unmap()
 	if a.Is6() {
@@ -388,15 +398,17 @@ func ipKey(a netip.Addr) netip.Addr {
 // total, before the target is looked up and whatever the target is. The limit is therefore
 // answered the same way for present and absent targets (§6.3: a prober learns nothing).
 func (s *Server) reserveRequester(a Peer) bool {
-	ip := ipKey(a.Remote.Addr())
+	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lim := s.cfg.Limits
-	if s.perSess[a.SID] >= lim.PerSession || s.perIP[ip] >= lim.PerIP || s.active >= lim.Total {
+	if s.perSess[a.SID] >= lim.PerSession || (known && s.perIP[ip] >= lim.PerIP) || s.active >= lim.Total {
 		return false
 	}
 	s.perSess[a.SID]++
-	s.perIP[ip]++
+	if known {
+		s.perIP[ip]++
+	}
 	s.active++
 	return true
 }
@@ -414,7 +426,7 @@ func (s *Server) reserveTarget(b Peer) bool {
 }
 
 func (s *Server) release(c *circuit) {
-	ip := ipKey(c.a.peer.Remote.Addr())
+	ip, known := sourceOf(c.a.peer)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.circuits, c.cid)
@@ -426,6 +438,9 @@ func (s *Server) release(c *circuit) {
 	}
 	dec(c.a.peer.SID)
 	dec(c.b.peer.SID)
+	if !known {
+		return
+	}
 	if s.perIP[ip]--; s.perIP[ip] <= 0 {
 		delete(s.perIP, ip)
 	}
@@ -549,12 +564,15 @@ func (s *Server) unreserve(a, b Peer) {
 
 // unreserveRequester returns the slot taken by reserveRequester when no circuit follows.
 func (s *Server) unreserveRequester(a Peer) {
-	ip := ipKey(a.Remote.Addr())
+	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active--
 	if s.perSess[a.SID]--; s.perSess[a.SID] <= 0 {
 		delete(s.perSess, a.SID)
+	}
+	if !known {
+		return
 	}
 	if s.perIP[ip]--; s.perIP[ip] <= 0 {
 		delete(s.perIP, ip)
