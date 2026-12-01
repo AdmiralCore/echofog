@@ -112,7 +112,6 @@ export function createShowWatch({ readShown, readState = () => null, onStall, on
       return stalled;
     },
     reset() {
-      last = null;
       seenAt = now();
       stalled = false;
     },
@@ -147,6 +146,24 @@ export function createNoFrameEscalation({ max = NO_FRAME_MAX, onEscalate } = {})
     },
     progressed() {
       count = 0;
+    },
+  };
+}
+
+/** The rebuild of the media bridge is never two at once, and not again within minGapMs (FREEZE-1d). */
+export function createRebuildGate({ minGapMs = 10000, now = () => Date.now() } = {}) {
+  let busy = false;
+  let doneAt = null;
+  return {
+    tryStart() {
+      if (busy) return false;
+      if (doneAt != null && now() - doneAt < minGapMs) return false;
+      busy = true;
+      return true;
+    },
+    done() {
+      busy = false;
+      doneAt = now();
     },
   };
 }

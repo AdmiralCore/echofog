@@ -8,7 +8,7 @@ import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { createLinkKeeper } from '../medialink.js';
-import { createShowWatch, shownFrames, createNoFrameEscalation } from '../bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate } from '../bridgewatch.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -118,6 +118,7 @@ class CallService {
   constructor() {
     this.pc = null;
     this.callGen = 0; // the number of the call: a rebuild that began in an earlier call checks it (FREEZE-3c G4)
+    this.rebuildGate = createRebuildGate(); // one bridge rebuild at a time, with a pause (FREEZE-1d)
     this.cameraQ = null; // the camera's quality, set again on a rebuilt bridge (G5)
     this.tx = null;
     this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
@@ -239,6 +240,7 @@ class CallService {
   /** The link is up again (the core said so, or the bridge connected): the tiles stop saying it is broken. */
   linkUp() {
     this.link?.up();
+    this.stall?.reset(); // the watch re-arms: a link that is up but shows nothing is judged again (FREEZE-1d)
     callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
   }
 
@@ -250,6 +252,8 @@ class CallService {
    */
   async rebuildBridge(oldPc) {
     if (this.pc !== oldPc) return;
+    // one rebuild at a time, and a pause before the next (FREEZE-1d): a refused rebuild is not a failure
+    if (!this.rebuildGate.tryStart()) return;
     const gen = this.callGen;
     log.warn('call', 'the link to the core did not come back: rebuilding the media bridge, the call stays');
     callState.update((s) => ({ ...s, bridgeRecovering: true }));
@@ -314,6 +318,8 @@ class CallService {
       try { pc?.close(); } catch (_) { /* closed already */ }
       this.pc = oldPc;
       this.bridgeFailed(oldPc);
+    } finally {
+      this.rebuildGate.done(); // the next rebuild waits its pause (FREEZE-1d)
     }
   }
 
