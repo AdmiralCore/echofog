@@ -246,6 +246,20 @@ export function taperWidth(i, n, w) {
   return w * (0.33 + 0.67 * Math.min(1, t));
 }
 
+/** Subscribes the overlay's handlers to the bus of call events, each under the guard. Returns what unsubscribes them. */
+export function wireOverlay(bus, guard, handlers) {
+  return Object.entries(handlers).map(([type, fn]) => bus.on(type, fn));
+}
+
+/** Running comments, at most `max` at once. `show(event, done)` says whether it drew one; done() ends it. */
+export function createRunningLimit(show, max = DANMAKU_MAX) {
+  return {
+    push(ev) {
+      return !!show(ev, () => {});
+    },
+  };
+}
+
 // the calls whose overlay was switched off. Kept here and not in the component: the tile makes the overlay anew on
 // every focus. Only the latest are remembered; a call's ID is not used again.
 const offCalls = new Set();

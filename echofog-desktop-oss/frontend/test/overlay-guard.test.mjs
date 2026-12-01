@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createOverlayGuard } from '../src/lib/overlay.js';
+import { createOverlayGuard, wireOverlay, createRunningLimit, DANMAKU_MAX } from '../src/lib/overlay.js';
+import { createBus } from '../src/lib/callevents.js';
 
 // STREAM-FX-1 contract: a handler on the call bus that throws switches the overlay layer off until the call ends;
 // it is not retried, the layer is cleared, one line goes to the log. The video is not touched (no code here).
@@ -58,4 +59,46 @@ test('a new overlay of the same call stays off; another call starts on', () => {
 test('the overlay gives its guard the ID of the call', () => {
   const src = readFileSync(new URL('../src/lib/components/call/StageOverlay.svelte', import.meta.url), 'utf8');
   assert.match(src, /createOverlayGuard\(\{\s*callKey: \(\) => get\(callState\)\.callId/);
+});
+
+// 1b: these two go red when the guard is taken off the subscription, or the limit off the running comments
+test('what the overlay hears from the bus runs under its guard: one throw and the bus no longer reaches it', () => {
+  const bus = createBus();
+  const logs = [];
+  let calls = 0;
+  const offs = wireOverlay(bus, createOverlayGuard({ log: (m) => logs.push(m) }), {
+    danmaku: () => { calls++; throw new Error('bad event'); },
+    scrawl: () => { calls++; },
+  });
+  const warn = console.warn;
+  console.warn = () => {}; // the bus itself reports an effect that throws
+  try { bus.emit('danmaku', {}); bus.emit('danmaku', {}); bus.emit('scrawl', {}); } finally { console.warn = warn; }
+  assert.equal(calls, 1);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /overlay danmaku off/);
+  offs.forEach((f) => f());
+});
+
+test('no more than DANMAKU_MAX comments run at once; a finished one frees its place, a dropped one takes none', () => {
+  const ends = [];
+  const running = createRunningLimit((ev, done) => {
+    if (ev.noTrack) return false;
+    ends.push(done);
+    return true;
+  });
+  assert.equal(running.push({ noTrack: true }), false);
+  let shown = 0;
+  for (let i = 0; i < 30; i++) if (running.push({})) shown++;
+  assert.equal(shown, DANMAKU_MAX);
+  assert.equal(ends.length, DANMAKU_MAX);
+  ends[0](); ends[0]();
+  assert.equal(running.push({}), true, 'one place is free');
+  assert.equal(running.push({}), false, 'only one, although done was called twice');
+});
+
+test('the overlay subscribes and limits through these two', () => {
+  const src = readFileSync(new URL('../src/lib/components/call/StageOverlay.svelte', import.meta.url), 'utf8');
+  assert.match(src, /wireOverlay\(callBus, guard, \{ scrawl: onScrawl, danmaku: onDanmaku \}\)/);
+  assert.match(src, /createRunningLimit\(showRunning\)/);
+  assert.doesNotMatch(src, /callBus\.on\(/, 'no subscription beside the guarded one');
 });
