@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor } from '../src/lib/notifychoices.js';
+import { readFileSync } from 'node:fs';
+import { NOTIFY_MODES, MUTE_CHOICES, muteUntilFor, threadFollowed } from '../src/lib/notifychoices.js';
 import ns from '../src/lib/i18n/ns/chatnotify.js';
 
 // WIRE-CHAT-NOTIFY-1: what the window can ask of a chat's notifications: the three modes the core names, the mute
@@ -24,4 +25,18 @@ test('every text is in Russian and English, in a neutral form', () => {
     assert.ok(typeof ns.ru[k] === 'string' && ns.ru[k].length > 0, `ru: ${k}`);
     assert.ok(typeof ns.en[k] === 'string' && ns.en[k].length > 0, `en: ${k}`);
   }
+});
+
+// WIRE-CHAT-NOTIFY-1b: the thread's follow switch reads the chat's followed roots
+test('a thread is followed when its root is in the list the node gives', () => {
+  assert.equal(threadFollowed(['m1', 'm2'], 'm2'), true);
+  assert.equal(threadFollowed(['m1'], 'm2'), false);
+  assert.equal(threadFollowed(null, 'm2'), false, 'no list: not followed');
+  assert.equal(threadFollowed(['m1'], ''), false, 'no root: not followed');
+});
+
+test('the thread panel has the follow switch, wired to the choices module', () => {
+  const src = readFileSync(new URL('../src/lib/features/chat/ThreadPanel.svelte', import.meta.url), 'utf8');
+  assert.match(src, /followThread\(/, 'the switch follows or stops');
+  assert.match(src, /chatnotify\.follow/, 'its text');
 });
