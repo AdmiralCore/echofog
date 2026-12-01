@@ -79,10 +79,12 @@ test('a message is sent to the open chat and shown; one that fails is reported',
   const core = fakeCore();
   const { phone, state } = watched(core);
   await phone.openChat('peer');
-  await phone.send('hello');
+  phone.type('hello');
+  await phone.send();
   assert.deepEqual(state().messages.map((m) => [m.mine, m.text]), [[true, 'hello']]);
   core.sendFails = true;
-  await assert.rejects(phone.send('lost'), /не отправлено/);
+  phone.type('lost');
+  await assert.rejects(phone.send(), /не отправлено/);
   assert.equal(state().messages.length, 1);
 });
 
@@ -137,4 +139,75 @@ test('the texts of the phone screen exist in English and in Russian', async () =
   let n = 0;
   for (const [, k] of used) { n++; assert.ok(ns.en[k], k); }
   assert.ok(n >= 8, 'the screen names its texts');
+});
+
+test('what is typed for one chat is never sent to another', async () => {
+  const core = fakeCore();
+  const sent = [];
+  core.App.PhoneSend = async (node, text) => { sent.push([node, text]); };
+  const { phone, state } = watched(core);
+  await phone.openChat('a');
+  phone.type('for a');
+  assert.equal(state().draft, 'for a');
+  await phone.openChat('b');
+  assert.equal(state().draft, '', 'another chat starts with its own draft');
+  await phone.send();
+  assert.deepEqual(sent, [], 'there was nothing typed for b');
+  await phone.openChat('a');
+  assert.equal(state().draft, 'for a', 'the draft waits for its chat');
+  await phone.send();
+  assert.deepEqual(sent, [['a', 'for a']]);
+  assert.equal(state().draft, '');
+});
+
+test('a message is not sent twice while it is on its way, and what is typed meanwhile stays', async () => {
+  const core = fakeCore();
+  const sent = [];
+  let arrive;
+  core.App.PhoneSend = (node, text) => new Promise((resolve) => { sent.push([node, text]); arrive = resolve; });
+  const { phone, state } = watched(core);
+  await phone.openChat('a');
+  phone.type('once');
+  const first = phone.send();
+  assert.equal(state().sending, true);
+  await phone.send();
+  await phone.openChat('b');
+  phone.type('for b');
+  assert.equal(state().sending, true, 'opening a chat does not free the send');
+  arrive();
+  await first;
+  assert.deepEqual(sent, [['a', 'once']]);
+  assert.equal(state().sending, false);
+  assert.equal(state().draft, 'for b');
+});
+
+test('a failed send keeps what was typed', async () => {
+  const core = fakeCore();
+  core.sendFails = true;
+  const { phone, state } = watched(core);
+  await phone.openChat('a');
+  phone.type('kept');
+  await assert.rejects(phone.send(), /не отправлено/);
+  assert.equal(state().draft, 'kept');
+  assert.equal(state().sending, false);
+});
+
+test('the error of a refresh goes away with the next refresh that works', async () => {
+  const core = fakeCore();
+  const contacts = core.App.PhoneContacts;
+  core.App.PhoneContacts = async () => { throw new Error('the core did not start in time'); };
+  const { phone, state } = watched(core);
+  await phone.refresh();
+  assert.match(state().refreshError, /did not start/);
+  core.App.PhoneContacts = contacts;
+  await phone.refresh();
+  assert.equal(state().refreshError, '');
+});
+
+test('the screen takes the draft and the send of the open chat from the module', () => {
+  const home = readFileSync(new URL('../src/lib/views/PhoneHome.svelte', import.meta.url), 'utf8');
+  assert.match(home, /value=\{st\.draft\}/);
+  assert.match(home, /phone\.type\(/);
+  assert.match(home, /disabled=\{st\.sending \|\| !st\.draft\.trim\(\)\}/);
+  assert.match(home, /st\.refreshError/);
 });
