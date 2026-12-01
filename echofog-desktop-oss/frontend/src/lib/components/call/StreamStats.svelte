@@ -5,6 +5,7 @@
      *  shown. Enough to tell a slow computer from a lossy path. */
     import { onDestroy } from 'svelte';
     import { callService } from '../../services/call.service.js';
+    import { COLUMNS, rowOf, toObjects, verdict } from '../../services/streamlog2.js';
     import { rates } from '../../services/streamrates.js';
     import { t } from '../../i18n/index.js';
 
@@ -18,9 +19,17 @@
     let hist = []; // [{ fps, bad }]
     let peakFps = 30;
 
+    // the last seconds as the log reads them, for the one-line verdict (streamlog2.js)
+    let ring = [];
+    let vd = 'none';
+
     async function tick() {
         const snap = await callService.tileStats(streamId, media, own);
         if (prev && snap.at > prev.at) now = rates(prev, snap, own);
+        if (now) {
+            ring = [...ring.slice(-11), toObjects(COLUMNS, [rowOf(now)])[0]];
+            vd = verdict(ring, { own, nominalFps: 30 });
+        }
         prev = snap;
         if (now) {
             hist = [...hist.slice(-(POINTS - 1)), { fps: now.fps, bad: now.bad }];
@@ -42,6 +51,7 @@
         <span>{$t('call.st.title')}</span>
         {#if now}<b>{own ? now.encodedFps : now.shownFps} {$t('call.fps')}</b>{/if}
     </div>
+    {#if now}<p class="verdict">{$t('call.st.verdict.' + vd)}</p>{/if}
     <svg viewBox="0 0 {W} {H}" width={W} height={H} aria-hidden="true">
         <line x1="0" x2={W} y1={H - (60 / peakFps) * (H - 4) - 2} y2={H - (60 / peakFps) * (H - 4) - 2} class="ref" />
         {#each hist as h, i}
@@ -73,6 +83,7 @@
         border-radius: 10px; background: rgba(8, 10, 13, 0.82);
         color: #e8eaf0; font-size: 11px; line-height: 1.45; font-variant-numeric: tabular-nums; pointer-events: none;
     }
+    .verdict { margin: 0 0 4px; color: #cdd3e0; }
     .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; font-weight: 650; }
     .head b { font-size: 13px; color: #7ee2a8; }
     svg { display: block; margin-bottom: 4px; }

@@ -1177,7 +1177,21 @@ class CallService {
         report = rx ? await rx.getStats() : null;
       }
       const b = out.browser || {};
+      // the sound's counters (the bridge's audio, STREAM-METRICS-1b): sent and received bytes, the
+      // concealed samples, the jitter buffer, the samples the buffer inserted or removed, the level
+      const au = {};
+      out.audio = au;
       report?.forEach((r) => {
+        if (r.kind === 'audio') {
+          if (r.type === 'media-source') au.level = r.audioLevel ?? null;
+          if (r.type === 'outbound-rtp') au.sentBytes = r.bytesSent ?? 0;
+          if (r.type === 'inbound-rtp') Object.assign(au, {
+            recvBytes: r.bytesReceived ?? 0, concealed: r.concealedSamples || 0, totalSamples: r.totalSamplesReceived || 0,
+            jbDelay: r.jitterBufferDelay || 0, jbCount: r.jitterBufferEmittedCount || 0,
+            insDecel: r.insertedSamplesForDeceleration || 0, remAccel: r.removedSamplesForAcceleration || 0,
+          });
+          return;
+        }
         if (r.kind && r.kind !== 'video') return;
         if (r.type === 'media-source') b.captureFps = r.framesPerSecond || 0;
         if (r.type === 'outbound-rtp' || r.type === 'inbound-rtp') Object.assign(b, {
@@ -1188,6 +1202,8 @@ class CallService {
           freezes: r.freezeCount || 0, freezeSec: r.totalFreezesDuration || 0, pli: r.pliCount || 0, nack: r.nackCount || 0,
           codecTime: r.totalEncodeTime ?? r.totalDecodeTime ?? 0,
           jbDelay: r.jitterBufferDelay || 0, jbCount: r.jitterBufferEmittedCount || 0,
+          // the frame intervals: the sums of the time between frames and of its squares (the display's jitter)
+          interTotal: r.totalInterFrameDelay || 0, interSq: r.totalSquaredInterFrameDelay || 0,
           impl: r.encoderImplementation || r.decoderImplementation || '',
           hw: r.powerEfficientEncoder ?? r.powerEfficientDecoder ?? null,
           limit: r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '',
