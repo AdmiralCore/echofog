@@ -431,3 +431,6 @@ func (e *Engine) Stubs(c convlog.Conv) []Stub {
 	})
 	return out
 }
+
+// wideBurst is a stub.
+const wideBurst = 20
