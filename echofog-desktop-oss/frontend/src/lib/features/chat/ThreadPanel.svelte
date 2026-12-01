@@ -12,6 +12,21 @@
   import Composer from './Composer.svelte';
   import { useChat, stateOf } from './context.js';
   import { submitDetail } from '../../tones.js';
+  import { followThread, followedRoots } from '../../chatnotify.js';
+  import { threadFollowed } from '../../notifychoices.js';
+
+  // the thread's follow switch (WIRE-CHAT-NOTIFY-1b): followed when its root is among the chat's followed roots
+  let followed = false;
+  $: loadFollowed(conv, $thread && $thread.root);
+  async function loadFollowed(c, r) {
+    if (!c || !r) { followed = false; return; }
+    try { followed = threadFollowed(await followedRoots(c.ref), r); } catch (_) { followed = false; }
+  }
+  async function toggleFollow() {
+    const r = $thread && $thread.root;
+    if (!r) return;
+    try { await followThread(conv.ref, r, !followed); followed = !followed; } catch (_) { /* the node refused: the switch keeps its state */ }
+  }
 
   /** The comments under a message, and where to write one. */
   export let conv;
@@ -97,6 +112,7 @@
       </form>
     {:else}
       <span class="eyebrow grow th-title">{root && root.threadTitle ? root.threadTitle : $t('chats.threadTitle')}</span>
+      <button class="ghost small" class:on={followed} aria-pressed={followed} on:click={toggleFollow}>{$t('chatnotify.follow')}</button>
       {#if canName}<button class="icon tiny" title={$t('chats.threadName')} aria-label={$t('chats.threadName')} on:click={startNaming}><Icon name="edit" size={14} /></button>{/if}
     {/if}
     <button class="icon" aria-label={$t('common.close')} on:click={closeThread}><Icon name="close" size={17} /></button>

@@ -20,3 +20,8 @@ export async function muteChat(ref, choice) {
 export async function followThread(ref, root, on) {
   return App.ChatFollow(ref, root, !!on);
 }
+
+/** The roots of the threads a chat follows (the node's list). */
+export async function followedRoots(ref) {
+  return App.ChatFollowing(ref);
+}

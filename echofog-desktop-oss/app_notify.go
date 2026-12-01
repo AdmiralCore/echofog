@@ -1,8 +1,8 @@
 package main
 
 import (
-	dto "github.com/echofog/echofog-core/pkg/dto"
 	api "github.com/echofog/echofog-core/pkg/api/node"
+	dto "github.com/echofog/echofog-core/pkg/dto"
 )
 
 // The window's notification calls (WIRE-CHAT-NOTIFY-1, wiring inventory §4): what a chat's channel tells the user
@@ -87,4 +87,13 @@ func (a *App) GetPeers() []dto.PeerDTO {
 		return nil
 	}
 	return n.GetPeers()
+}
+
+// ChatFollowing is the roots of the threads the chat follows (WIRE-CHAT-NOTIFY-1b).
+func (a *App) ChatFollowing(ref api.ChatRef) ([]string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.ChatFollowing(ref)
 }

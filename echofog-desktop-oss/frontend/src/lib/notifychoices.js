@@ -14,3 +14,8 @@ export function muteUntilFor(choice, nowSec) {
   if (choice === '8h') return nowSec + 8 * HOUR;
   return 0;
 }
+
+/** Whether a thread (by its root message) is among the roots a chat follows (the node's list); false without one. */
+export function threadFollowed(list, root) {
+  return Array.isArray(list) && !!root && list.includes(root);
+}
