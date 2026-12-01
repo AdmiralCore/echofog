@@ -111,9 +111,14 @@ export const callState = writable(freshState());
 /** slot -> MediaStream for remote video, plus 'local:screen' / 'local:camera' previews. */
 export const videoStreams = writable({});
 
+/** The call ended while a rebuild of the bridge was under way (FREEZE-3c G4). */
+class CallEnded extends Error {}
+
 class CallService {
   constructor() {
     this.pc = null;
+    this.callGen = 0; // the number of the call: a rebuild that began in an earlier call checks it (FREEZE-3c G4)
+    this.cameraQ = null; // the camera's quality, set again on a rebuilt bridge (G5)
     this.tx = null;
     this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
     this.mic = null;
@@ -237,6 +242,7 @@ class CallService {
    */
   async rebuildBridge(oldPc) {
     if (this.pc !== oldPc) return;
+    const gen = this.callGen;
     log.warn('call', 'the link to the core did not come back: rebuilding the media bridge, the call stays');
     callState.update((s) => ({ ...s, bridgeRecovering: true }));
     const tracks = {
@@ -248,17 +254,26 @@ class CallService {
     let pc = null;
     try {
       const offer = await app().RebuildCallBridge();
+      if (this.callGen !== gen) throw new CallEnded();
       pc = new RTCPeerConnection({ iceServers: [] });
       this.pc = pc;
       pc.ontrack = (ev) => this.onTrack(ev);
       this.watchConnection(pc);
       await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      if (this.callGen !== gen) throw new CallEnded();
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
       this.tx = { mic: t[LOCAL.mic], camera: t[LOCAL.camera], screen: t[LOCAL.screen], screenAudio: t[LOCAL.screenAudio] };
       for (const role of ['mic', 'camera', 'screen', 'screenAudio']) {
         this.tx[role].direction = 'sendonly';
         if (tracks[role]) await this.tx[role].sender.replaceTrack(tracks[role]);
+        if (this.callGen !== gen) throw new CallEnded();
+      }
+      // the new senders get the settings the old ones had: the camera's quality and the shared screen's (G5)
+      if (tracks.camera && this.cameraQ) await applySenderQuality(this.tx.camera.sender, this.cameraQ);
+      if (tracks.screen) {
+        const s = get(callState);
+        await applySenderQuality(this.tx.screen.sender, this.quality(s.streamQualityId), s.screenMode || '');
       }
       this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
       if (this.whisperTx) this.whisperTx.direction = 'sendonly';
@@ -274,12 +289,18 @@ class CallService {
       await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
+      if (this.callGen !== gen) throw new CallEnded();
       oldPc.close();
       this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
       this.stall = createStallWatch({ readBytes: () => transportBytesReceived(pc), onStall: () => { if (this.pc === pc) this.link?.lost(); } });
       log.info('call', 'the media bridge was rebuilt', { ice: pc.iceConnectionState });
       callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
     } catch (err) {
+      // the call ended while the bridge was being rebuilt: the new connection is closed, nothing is put back
+      if (err instanceof CallEnded || this.callGen !== gen) {
+        try { pc?.close(); } catch (_) { /* closed already */ }
+        return;
+      }
       log.error('call', 'rebuilding the media bridge failed', errAttrs(err));
       try { pc?.close(); } catch (_) { /* closed already */ }
       this.pc = oldPc;
@@ -294,6 +315,7 @@ class CallService {
   }
 
   async leaveCall() {
+    this.callGen = (this.callGen || 0) + 1; // a rebuild that is still under way belongs to the call that ended
     this.link?.up();
     this.link = null;
     clearInterval(this.stallTimer);
@@ -1148,6 +1170,7 @@ class CallService {
     if (!this.pc) return;
     const s = get(callState);
     const q = this.quality(s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId);
+    this.cameraQ = q;
     const streamId = 'camera_' + Date.now();
     try {
       await app().StartStream(streamId, 'camera', q.id);

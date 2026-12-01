@@ -121,6 +121,7 @@
     class:whisper-to={marker === 'to'}
     class:can-whisper={canPress}
     data-peer={peer}
+    data-stream={camera?.streamId}
     style="background:var(--tile);--ring-px:{ring.px}px;--ring-a:{ring.alpha}"
     title={strip ? name : canPress ? $t('call.whisper.hold', { name }) : undefined}
     bind:clientHeight={boxH}

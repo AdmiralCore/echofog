@@ -18,7 +18,8 @@ test('after each await the rebuild checks that it is still the same call; a late
   const r = rebuild();
   assert.match(r, /const gen = this\.callGen/, 'the call is named before the first await');
   assert.match(r, /if \(this\.callGen !== gen\)/, 'checked after the awaits');
-  assert.doesNotMatch(r, /catch \(err\) \{[\s\S]*this\.pc = oldPc;\s*this\.bridgeFailed\(oldPc\);\s*\}\s*\}/, 'the catch does not put the old connection back into a call that ended');
+  assert.match(r, /if \(err instanceof CallEnded \|\| this\.callGen !== gen\)/, 'the catch leaves a call that ended alone');
+  assert.ok(r.indexOf('if (err instanceof CallEnded') < r.indexOf('this.pc = oldPc;'), 'before the old connection is put back');
   assert.match(service, /this\.callGen = \(this\.callGen \|\| 0\) \+ 1;/, 'leaving a call moves the call number on');
 });
 
