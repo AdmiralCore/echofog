@@ -152,3 +152,21 @@ func TestPreviewTakesOnlyBaseWhenTheLimitWouldPickUpper(t *testing.T) {
 		}
 	}
 }
+
+// FREEZE-1c item 3: the base layer goes whole, without the 30 fps limit; the limit is for the upper layers only.
+// A 120 fps stream of base frames loses none of its 120 frames a second.
+func TestPreviewBaseLayerIsNotLimited(t *testing.T) {
+	var g previewGate
+	start := time.Unix(100, 0)
+	kept := 0
+	for i := 0; i < 120; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 120)
+		m := videolayer.Mark{TID: 0, Start: true, End: true, Count: 1}
+		if _, ok := g.forward(packet(t, uint16(i), uint32(i*750), &m), now); ok {
+			kept++
+		}
+	}
+	if kept != 120 {
+		t.Fatalf("base frames kept: %d of 120, want all", kept)
+	}
+}
