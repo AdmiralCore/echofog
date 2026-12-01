@@ -314,6 +314,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// (drafts/reach-card.md §6, W3: fail closed). A secret a node gave to this one alone is not.
 	shared := opt.space || opt.sharedSecret || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
 	hops := c.hops(card.NodeID, card.DeviceID, keep, shared)
+	if opt.oneRelay && len(hops) > 1 {
+		hops = hops[:1]
+	}
 	if len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()

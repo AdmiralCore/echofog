@@ -187,6 +187,8 @@ func (r *Runtime) dialIdentity(ctx context.Context, opt DialOpt) (session.LocalI
 // plan is raced with happy eyeballs (carrier.Dial); the first carrier is handed to session.Dial,
 // and a suite retry after REJECT{suite} dials the plan again on a fresh carrier.
 func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.LocalIdentity, opt DialOpt, extra []session.DialOption) (*session.Established, error) {
+	// a failure counts against a pair only while the network the dial began on is still there
+	epoch := r.policy.Epoch()
 	attempts := opt.Attempts
 	// A bootstrap dial has no card: the carrier gets a shell that holds only the masking key of
 	// the list, and the handshake runs XX (T5.5).
@@ -244,7 +246,13 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	// handshake failed on.
 	run := r.dialRunOf(ctx)
 	var taken, tried []session.Pair
-	defer func() { run.settle(taken, tried) }()
+	defer func() {
+		// a dial the network changed under spends nothing of the run's share
+		if r.policy.Epoch() != epoch {
+			tried = nil
+		}
+		run.settle(taken, tried)
+	}()
 
 	attempt := firstAttempt(attempts)
 	var first mux.Carrier
@@ -270,7 +278,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 			if ctx.Err() != nil || opt.repair {
 				r.releaseReservations(reserved)
 			} else {
-				r.failReservations(ctx, reserved)
+				r.failReservations(ctx, reserved, epoch)
 			}
 			r.maybeClockCheck()
 			return nil, fmt.Errorf("%w: %w", errCarrierDial, err)
@@ -332,9 +340,12 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		r.maybeClockCheck()
 		if havePair {
 			tried = []session.Pair{chosenPair}
-			if ctx.Err() == nil && !opt.repair && penalizeDial(err) {
-				r.penalizeDialed(ctx, chosenPair)
-			} else {
+			switch {
+			case ctx.Err() != nil || opt.repair:
+				r.policy.Abandon(chosenPair)
+			case penalizeDial(err):
+				r.penalizeDialed(ctx, chosenPair, epoch)
+			default:
 				r.policy.Release(chosenPair)
 			}
 		}

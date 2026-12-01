@@ -269,3 +269,6 @@ var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
 func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
 }
+
+// RelayConnectsForTest is how many CONNECT the node's relay has taken.
+func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }

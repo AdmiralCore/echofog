@@ -6,8 +6,9 @@ import (
 )
 
 // WakeMailbox ends the pause of the mailbox fetch loop, so that it looks at the queues now. A phone
-// calls for it when something the pause did not foresee changed: the network came back, the app came
-// to the foreground (SetBackground does it itself). A suspended node still fetches nothing.
+// calls for it when something the pause did not foresee changed: the network came back
+// (NetworkChanged does it itself, through wakeWaiting), the app came to the foreground
+// (SetBackground does it itself). A suspended node still fetches nothing.
 func (r *Runtime) WakeMailbox() {
 	select {
 	case r.mailWake <- struct{}{}:
