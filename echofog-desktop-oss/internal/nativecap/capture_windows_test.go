@@ -163,7 +163,7 @@ func TestCaptureBench(t *testing.T) {
 					view = view2
 				}
 			}
-			if got {
+			if got > 0 {
 				captured++
 				secCap++
 				arrivals = append(arrivals, time.Now())

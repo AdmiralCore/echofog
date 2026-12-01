@@ -356,7 +356,7 @@ func (s *Stream) run(ready chan<- error) {
 				s.st.SourceWidth, s.st.SourceHeight = int(c.contentW), int(c.contentH)
 				s.mu.Unlock()
 			}
-			if got {
+			if got > 0 {
 				s.mu.Lock()
 				s.st.Captured++
 				s.mu.Unlock()

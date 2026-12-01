@@ -52,6 +52,7 @@ type Stats struct {
 	Captured      uint64  `json:"captured"`      // frames the capture delivered
 	Encoded       uint64  `json:"encoded"`       // frames the encoder produced
 	Sent          uint64  `json:"sent"`          // frames whose packets all went out
+	Repeats       uint64  `json:"repeats"`       // frames sent again because the picture stood still for minFrameGap
 	Skipped       uint64  `json:"skipped"`       // times a frame found the encoder busy and waited for it
 	Keyframes     uint64  `json:"keyframes"`     // IDR frames made
 	Bytes         uint64  `json:"bytes"`         // RTP bytes sent
@@ -107,6 +108,7 @@ type frameClock struct {
 	last     time.Time // when the last frame went out
 	fresh    bool      // a picture came since the last frame
 	owed     bool      // a beat passed with nothing new
+	repeat   bool      // the frame the last beat released is a repeat of the one before (nothing new)
 }
 
 // newFrameClock makes a clock for a stream of fps frames a second whose first beat is one interval
