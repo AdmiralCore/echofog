@@ -174,9 +174,11 @@ func (b *v2CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
 	return out
 }
 
-func (b *v2CallBackend) GetCallPath() CallPath {
+func (b *v2CallBackend) GetCallPath() CallPath { return v2CallPath(b.calls.Path()) }
+
+// v2CallPath is what the window is told about the path of a protocol 2 call.
+func v2CallPath(f app.CallPath) CallPath {
 	p := CallPath{Members: []CallPathMember{}}
-	f := b.calls.Path()
 	p.InCall, p.Route, p.SendKbps, p.PresetKbps = f.InCall, f.Route, f.SendKbps, f.PresetKbps
 	if !f.InCall {
 		return p

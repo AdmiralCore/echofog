@@ -234,6 +234,9 @@ func (c *Calls) Leave() error {
 type CallPathMember struct {
 	Peer types.PeerID
 	Link string // "direct", "relay" or "none"
+	// DirectTried says a direct path to the member is something this node attempts. False: a relayed
+	// link is not a failed direct one, nobody tried.
+	DirectTried bool
 }
 
 // CallPath is how a v2 call reaches its members and the route in effect, for the path badge and

@@ -34,6 +34,7 @@ const (
 	pathRemote    = "remote"    // this side is reachable: the other side's network is in the way
 	pathTrying    = "trying"    // relayed a moment ago: a direct link is still being looked for
 	pathRelay     = "relay"     // v2: no direct path to the member, the call goes through a relay
+	pathNoDirect  = "nodirect"  // v2: no direct connection is attempted at all in this version
 )
 
 // pathOrder ranks the reasons for a call's summary, the one that matters most first: what the
