@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
+	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/videolayer"
-	"github.com/echofog/echofog-core/pkg/types"
 )
 
 // FREEZE-1c item 4: the call of the preview gate from PublishLocalRTP. A screen's packet is decided by the gate
