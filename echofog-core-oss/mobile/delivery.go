@@ -124,6 +124,9 @@ func (i *instance) setState(wanted node.Background) error {
 		i.wanted = before
 		return err
 	}
+	if wanted != node.BackgroundSuspended {
+		i.wakeKeeper() // the app may dial again: the entry first
+	}
 	return nil
 }
 
@@ -170,6 +173,7 @@ func FetchOnce(timeoutSeconds int) error {
 	defer func() { _ = inst.countFetch(-1) }()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
+	inst.redial(ctx) // a process the job started has no session yet, and the mailbox is behind one
 	err = mailboxOf(inst).FetchMailbox(ctx)
 	if inst.wantsSuspended() { // some of it may have come even when the fetch failed
 		select {

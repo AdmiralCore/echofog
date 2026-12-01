@@ -49,14 +49,20 @@ func (i *instance) setCountry(choice string) error {
 	return nil
 }
 
-// joinEntry dials one entry line once, as a line the user names. It is not kept: there is no entry
-// list and no connection keeper in the binding yet. No error repeats the line.
+// joinEntry dials one entry line, as a line the user names, and keeps it once it has joined
+// (keeper.go). No error repeats the line.
 func (i *instance) joinEntry(ctx context.Context, line string) (bool, error) {
 	entries, err := bootstrap.Parse(strings.TrimSpace(line), i.rt.Clock().Now())
 	if err != nil || len(entries) != 1 {
 		return false, errors.New("mobile: this is not one entry line")
 	}
-	return bootstrap.New(i.rt, entries, i.rt.Clock().Now).Run(ctx).Joined == 1, nil
+	if bootstrap.New(i.rt, entries, i.rt.Clock().Now).Run(ctx).Joined != 1 {
+		return false, nil
+	}
+	if err := i.keepEntry(line); err != nil {
+		return true, fmt.Errorf("mobile: the entry was not kept: %w", err)
+	}
+	return true, nil
 }
 
 func init() {

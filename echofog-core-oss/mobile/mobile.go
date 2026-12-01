@@ -109,6 +109,8 @@ type instance struct {
 	stateMu  sync.Mutex
 	wanted   node.Background
 	fetching int
+	// keeperWake makes the keeper of the entry node look at once (keeper.go).
+	keeperWake chan struct{}
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -165,8 +167,14 @@ func Start(configJSON string, cb Callbacks, ss SecretStore) error {
 	return nil
 }
 
-// start starts the runtime through the app layer.
-func (i *instance) start(ctx context.Context) error { return i.app.Start(ctx) }
+// start starts the runtime through the app layer, and the keeper of the entry node.
+func (i *instance) start(ctx context.Context) error {
+	if err := i.app.Start(ctx); err != nil {
+		return err
+	}
+	i.startKeeper()
+	return nil
+}
 
 // Stop stops the node and closes the store. It is safe to call when nothing runs. When it returns,
 // also after waiting for another Stop, the node is closed.
@@ -283,7 +291,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 
 	// built, not the result: "return nil, err" clears the result before the deferred call runs, and
 	// the store would stay open, so that no Start of this process could open it again
-	built := &instance{cb: cb}
+	built := &instance{cb: cb, keeperWake: make(chan struct{}, 1)}
 	inst = built
 	defer func() {
 		if err != nil {

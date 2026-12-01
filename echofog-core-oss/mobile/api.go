@@ -116,6 +116,7 @@ func NetworkChanged() error {
 	// Sessions that did not survive are not rebuilt here. The mailbox dials the relays of its
 	// queues again now, not after the pause its failures on the old network led to.
 	mailboxOf(inst).WakeMailbox()
+	inst.wakeKeeper()
 	return err
 }
 
