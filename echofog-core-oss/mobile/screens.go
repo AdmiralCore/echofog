@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"net"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -118,20 +116,34 @@ func (i *instance) oneEntry(line string) (bootstrap.Entry, node.DeviceID, error)
 	return es[0], dev, nil
 }
 
+// keptLine is the line kept as the entry node, whether it still reads or not; "" when there is none.
+func (i *instance) keptLine() string {
+	raw, err := i.store.Store(mobileNS).Get([]byte(entryKey))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func (i *instance) getBootstrapNodes() (bootstrapStatus, error) {
 	st := bootstrapStatus{BuiltIn: []entryNode{}, Custom: []entryNode{}, Protocol: 2, Peers: len(i.app.NetStatus().Peers)}
-	e, dev, ok := i.keptEntry()
-	if !ok {
+	line := i.keptLine()
+	if line == "" {
 		return st, nil
 	}
-	n := entryNode{Link: e.Line, PeerID: hex.EncodeToString(dev[:]), Enabled: true, Kind: "card"}
-	if e.Kind == bootstrap.KindDevice {
-		n.Kind = "device"
-		if e.Addr != nil {
-			n.Addr = net.JoinHostPort(e.Addr.GetHost(), strconv.Itoa(int(e.Addr.GetPort())))
+	// A line that no longer reads (the card of a link expires) names nothing the keeper can dial. It
+	// is shown as not connected, so that the user sees it and can replace or remove it.
+	n := entryNode{Link: line, Enabled: true, Kind: "card"}
+	if e, dev, ok := i.keptEntry(); ok {
+		n.PeerID = hex.EncodeToString(dev[:])
+		if e.Kind == bootstrap.KindDevice {
+			n.Kind = "device"
+			if e.Addr != nil {
+				n.Addr = hostPort(e.Addr.GetHost(), e.Addr.GetPort())
+			}
 		}
+		n.Connected = i.sessionWith(dev)
 	}
-	n.Connected = i.sessionWith(dev)
 	st.Custom = append(st.Custom, n)
 	return st, nil
 }
@@ -151,7 +163,7 @@ func (i *instance) addBootstrapNode(line string) error {
 
 // removeBootstrapNode forgets the entry node if it is this line; a live session stays.
 func (i *instance) removeBootstrapNode(line string) error {
-	if e, _, ok := i.keptEntry(); !ok || e.Line != strings.TrimSpace(line) {
+	if kept := i.keptLine(); kept == "" || kept != strings.TrimSpace(line) {
 		return nil
 	}
 	return i.store.Store(mobileNS).Delete([]byte(entryKey))

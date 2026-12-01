@@ -69,8 +69,8 @@ func (i *instance) describeEntry(line string) (callDescription, error) {
 	} else if addrs := e.Card.Body.GetAddrs(); len(addrs) > 0 {
 		d.Address = hostPort(addrs[0].GetHost(), addrs[0].GetPort())
 	}
-	raw, err := i.store.Store(mobileNS).Get([]byte(entryKey))
-	d.Replaces = err == nil && string(raw) != strings.TrimSpace(line)
+	kept := i.keptLine()
+	d.Replaces = kept != "" && kept != strings.TrimSpace(line)
 	return d, nil
 }
 
