@@ -82,10 +82,10 @@ func TestAContactRequestWithAPermitFromASharedSpaceIsAcceptedWithoutAsking(t *te
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
 	carol.befriend(t, bob)
-	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
@@ -110,10 +110,10 @@ func TestAnExpiredPermitGivesNoAutoAccept(t *testing.T) {
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
 	carol.befriend(t, bob)
-	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
@@ -138,10 +138,10 @@ func TestTurningTheSettingOffStopsTheAutoAccept(t *testing.T) {
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
 	carol.befriend(t, bob)
-	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := carol.app.SetAllowContactFromSpaces(ctx, false); err != nil {
@@ -167,10 +167,10 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 	w, ns, id := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
-	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
