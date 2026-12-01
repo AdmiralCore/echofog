@@ -151,6 +151,11 @@ type Options struct {
 	OnKeyframeNeeded func(streamID string)
 	// OnPreviewKeyframeNeeded fires when the UI decoder of our own preview does.
 	OnPreviewKeyframeNeeded func(streamID string)
+	// OnState reports that the link to the UI was lost (false) or is up (true).
+	OnState func(up bool)
+
+	// settings lets a test put the bridge on a network of its own.
+	settings func(*webrtc.SettingEngine)
 }
 
 // NewLocalMediaBridge creates and configures the local WebRTC bridge instance.
@@ -187,7 +192,12 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		return nil, err
 	}
 
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(mediaEngine), webrtc.WithInterceptorRegistry(registry))
+	settings := webrtc.SettingEngine{}
+	if opts.settings != nil {
+		opts.settings(&settings)
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(mediaEngine), webrtc.WithInterceptorRegistry(registry),
+		webrtc.WithSettingEngine(settings))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: []webrtc.ICEServer{}})
 	if err != nil {
 		cancel()
@@ -685,6 +695,11 @@ func (b *LocalMediaBridge) CreateOffer() (string, error) {
 	}
 	b.log.Info("Media bridge offer created")
 	return b.peerConnection.LocalDescription().SDP, nil
+}
+
+// RestartOffer makes a new offer that restarts the link to the UI on the same connection.
+func (b *LocalMediaBridge) RestartOffer() (string, error) {
+	return "", errors.New("not implemented")
 }
 
 // SetRemoteAnswer sets the WebRTC SDP Answer received from Wails frontend.
