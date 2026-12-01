@@ -47,7 +47,7 @@ func TestPunchFindsCardOfLiveSessionLazily(t *testing.T) {
 	before, stopBefore := context.WithTimeout(ctx, 200*time.Millisecond)
 	_, err := n.Dial(before, target, 24)
 	stopBefore()
-	if err == nil || !strings.Contains(err.Error(), "without targets or card") {
+	if err == nil || !strings.Contains(err.Error(), "without a key or a card") {
 		t.Fatalf("before the session: %v, want the missing-card error", err)
 	}
 
@@ -66,7 +66,7 @@ func TestPunchFindsCardOfLiveSessionLazily(t *testing.T) {
 	after, stopAfter := context.WithTimeout(ctx, 200*time.Millisecond)
 	_, err = n.Dial(after, target, 24)
 	stopAfter()
-	if err != nil && strings.Contains(err.Error(), "without targets or card") {
+	if err != nil && strings.Contains(err.Error(), "without a key or a card") {
 		t.Fatalf("after the session the card is still missing: %v", err)
 	}
 }
