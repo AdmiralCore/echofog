@@ -1195,30 +1195,34 @@ cut-off takes away**. A founder who handed the group over and was then cut off c
 anew with a roster signed afterwards and placed earlier: the cut-off is found in the history that
 stands on the earlier roster, and the later one falls before one is chosen.
 
-**The chain.** Every event carries `prev`, in the signed part and outside the body, so a bodyless copy
-keeps it: the 32-byte id of the event its author signed before it in this conversation, empty for the
-first. The **first event an author signs after being let in** by a join somebody else wrote carries the
-id of that join instead (after a join of their own, their previous event is the join itself). An
-author with an existing chain does the same, and one who comes back without it starts there.
-`prev` costs 34 bytes on every event. `seq` still orders an author's events for sync and shows gaps.
+**The chain.** Every event carries `prev` (field 13), in the signed part and outside the body, so a
+bodyless copy keeps it: the **full hash** of the event its author signed before it in this
+conversation, empty for the first. The full hash is the 32 bytes of SHA-256("echofog-ev-v1" ‖ signed
+bytes ‖ signature); the event's id is its first 16. A non-empty `prev` is appended to the signed bytes
+after `ext`, length-prefixed like the other byte fields; an empty one adds nothing; any other length
+than 0 or 32 is refused. The **first event an author signs after being let in** by a join somebody else
+wrote carries the hash of that join instead (after a join of their own, their previous event is the
+join itself). An author with an existing chain does the same, and one who comes back without it starts
+there. `prev` costs 34 bytes on every event. `seq` still orders an author's events for sync and shows
+gaps.
 
 **Forks.** Two events of one author with one `prev`, or two events under one number, are marked, and a
 node writes the first kind to its journal. While nothing cuts the author, both count.
 
 **What a removal saw.** A removal, a ban and a role change carry `MemberBody.seen`: the **heads of the
-target's chains** the actor holds (events of the target no held event of theirs names as `prev`), at
+target's chains** the actor holds as full hashes (events of the target no held event of theirs names as `prev`), at
 most 16, the highest numbers first when there are more. An empty `seen` means the actor held nothing
 of the target. A body with more than 16 is refused. (`upto_seq` is no longer used by removals and
 bans; a timeout still uses it.)
 
-**The causal past** of `seen` is every event reached from its ids by following `prev` through events of
+**The causal past** of `seen` is every event reached from its hashes by following `prev` through events of
 the target. Where a link is not held, what lies behind it is not known to be in the past until the
 event arrives; the conversation is then computed again. Nothing else waits for a missing link: events
 of a member nobody cuts apply as they come.
 
 **Cut-offs (removal and ban).** After a removal or a ban, an event of its target counts only if it is in
 the causal past of `seen`. A leaving is a cut whose `seen` also holds the leaving itself. A member let
-in again is cut no further for a **new chain**: an event whose chain reaches the id of an allowed join
+in again is cut no further for a **new chain**: an event whose chain reaches the hash of an allowed join
 of theirs that comes after the cut, and that stands after that join in the log's order. This holds for
 every kind, membership events and role definitions included. The member's own join is not cut off:
 whether they may come back is decided by the ban and the invitation they meet. Where one cut takes
