@@ -77,6 +77,7 @@ type Stats struct {
 // encoder), so counters only grow and rates over the restart stay right.
 func (s Stats) After(earlier Stats) Stats {
 	s.Captured += earlier.Captured
+	s.Repeats += earlier.Repeats
 	s.Encoded += earlier.Encoded
 	s.Sent += earlier.Sent
 	s.Skipped += earlier.Skipped
@@ -131,6 +132,7 @@ func (c *frameClock) beat(now time.Time) bool {
 		c.next = c.next.Add((behind/c.interval + 1) * c.interval) // late by beats: skip them
 	}
 	if c.fresh || now.Sub(c.last) >= minFrameGap {
+		c.repeat = !c.fresh
 		return true
 	}
 	c.owed = true

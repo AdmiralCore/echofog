@@ -358,14 +358,19 @@ func (s *Stream) run(ready chan<- error) {
 			}
 			if got > 0 {
 				s.mu.Lock()
-				s.st.Captured++
+				s.st.Captured += uint64(got)
 				s.mu.Unlock()
 				if clock.captured() {
 					send(time.Now())
 				}
 			}
 		case now := <-beat.C:
-			if clock.beat(now) || s.wantKey.Load() {
+			if beat := clock.beat(now); beat || s.wantKey.Load() {
+				if beat && clock.repeat {
+					s.mu.Lock()
+					s.st.Repeats++
+					s.mu.Unlock()
+				}
 				send(now)
 			}
 			beat.Reset(time.Until(clock.next))

@@ -275,30 +275,21 @@ func (c *wgcCapture) next() (n int, resized bool, err error) {
 
 // drainPool pulls frames until pull returns nil, takes each, and counts the ones that were copied.
 func drainPool(pull func() (unsafe.Pointer, error), take func(unsafe.Pointer) (bool, bool, error), done func(unsafe.Pointer)) (n int, resized bool, err error) {
-	got := false
 	for {
 		frame, err := pull()
-		if err != nil {
-			return b2i(got), resized, err
-		}
-		if frame == nil {
-			return b2i(got), resized, nil
+		if err != nil || frame == nil {
+			return n, resized, err
 		}
 		copied, r, err := take(frame)
 		done(frame)
-		if err != nil {
-			return b2i(got), resized, err
+		if copied {
+			n++
 		}
-		got = got || copied
 		resized = resized || r
+		if err != nil {
+			return n, resized, err
+		}
 	}
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // take copies one frame into c.latest, unless the picture changed size: then the pool and

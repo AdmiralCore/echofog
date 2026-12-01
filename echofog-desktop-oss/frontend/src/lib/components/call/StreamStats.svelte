@@ -53,6 +53,7 @@
         {#if own}
             <p>{$t('call.st.ownFrames', { cap: now.captureFps, enc: now.encodedFps, sent: now.sentFps })}</p>
             <p>{now.width}×{now.height} · {n1(now.mbps)} {$t('unit.mbps')}{#if now.sendKbps}{' '}({$t('call.st.cap', { v: n1(now.sendKbps / 1000) })}){/if} · {coder(now)} · {n1(now.codecMs)} {$t('call.st.ms')}</p>
+            {#if now.idle}<p>{$t('call.st.still')}</p>{/if}
             {#if now.limit}<p class="warn">{$t('call.enc.limit.' + now.limit)}</p>{/if}
             <p class:warn={now.qDropped + now.qFailed + now.netOut > 0}>{$t('call.st.ownNet', { units: now.units, dropped: now.qDropped + now.netOut, failed: now.qFailed })}</p>
             <p>{$t('call.st.keyframes', { n: now.keyframes })}</p>
