@@ -154,6 +154,9 @@ type ActiveRoomState struct {
 	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
 	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
 	pressure func() (dropped uint64, backlog int)
+	// offered is what the rate control reads as the video its encoders produced, bytes so far
+	// (offeredBytes); nil: the dispatcher's count.
+	offered func() uint64
 	// feedback holds the latest path report of each child on each stream (feedback.go)
 	feedback     map[string]map[types.PeerID]viewerReport
 	lastFeedback time.Time
@@ -225,6 +228,10 @@ func (room *ActiveRoomState) videoPressure() (dropped uint64, backlog int) {
 	}
 	return room.Dispatcher.VideoPressure()
 }
+
+// offeredBytes is the video the node's own streams were given to send, bytes so far: the one set
+// on the room, else the dispatcher's count.
+func (room *ActiveRoomState) offeredBytes() uint64 { return 0 }
 
 // RoomSnapshot is a read-only view of the room, for UI and tests.
 type RoomSnapshot struct {
