@@ -84,7 +84,7 @@ function presentedFrames(v) {
  * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
  * when the shown count moves again. Returns { tick(), reset() }.
  */
-export function createShowWatch({ readShown, readState = () => null, onStall, now = () => Date.now(), limitMs = STALL_MS }) {
+export function createShowWatch({ readShown, readState = () => null, onStall, onProgress, now = () => Date.now(), limitMs = STALL_MS }) {
   let last = null;
   let seenAt = now();
   let stalled = false;
@@ -105,6 +105,7 @@ export function createShowWatch({ readShown, readState = () => null, onStall, no
         last = n;
         seenAt = t;
         stalled = false;
+        onProgress?.();
       }
       if (st === 'failed' || st === 'disconnected') stall();
       else if (t - seenAt >= limitMs) stall();
@@ -127,4 +128,25 @@ export async function transportBytesReceived(pc) {
     if (r.type === 'transport' && typeof r.bytesReceived === 'number') n = r.bytesReceived;
   });
   return n;
+}
+
+/** Restarts of the link that came up with no frame after them (FREEZE-1c item 2): each stall with no frame
+ *  since the last one counts; `max` in a row escalate once (onEscalate: the bridge is rebuilt), and a frame
+ *  (progressed) starts the count again. */
+export const NO_FRAME_MAX = 3;
+
+export function createNoFrameEscalation({ max = NO_FRAME_MAX, onEscalate } = {}) {
+  let count = 0;
+  return {
+    stalled() {
+      count++;
+      if (count < max) return false;
+      count = 0;
+      onEscalate?.();
+      return true;
+    },
+    progressed() {
+      count = 0;
+    },
+  };
 }
