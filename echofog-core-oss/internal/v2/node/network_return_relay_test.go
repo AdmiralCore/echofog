@@ -92,12 +92,11 @@ func (s *relayTrio) keep(n *testNode, within time.Duration) error {
 	return err
 }
 
-// senderOpens says who opened the session of the two: the one that returns, or the other.
-func newRelayTrio(t *testing.T, senderOpens bool) *relayTrio {
+// realRelay is a relay node that listens for noise3 on this machine.
+func realRelay(t *testing.T) *testNode {
 	t.Helper()
-	s := &relayTrio{network: &fakeNetwork{}, got: map[string]time.Time{}}
 	port := uint16(freeUDPPort(t))
-	s.relay = newTestNodeFull(t, cards.Visible, false, nil, nil, func(c *cards.Config) {
+	relay := newTestNodeFull(t, cards.Visible, false, nil, nil, func(c *cards.Config) {
 		c.Flags |= objects.FlagRelay
 		c.Listeners = []cards.Listener{{Suite: objects.SuiteNoise3, Host: "127.0.0.1", Port: uint32(port),
 			Mask: c.Listeners[0].Mask, Shape: &pb.ShapeProfile{Id: shape.IDDefaultUDP}}}
@@ -110,7 +109,15 @@ func newRelayTrio(t *testing.T, senderOpens bool) *relayTrio {
 			Addr: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port).String(), Masks: []noise3.MaskKey{mk}}}
 		c.Profile.Roles = []node.Role{node.RoleRelay}
 	})
-	s.relay.start(t)
+	relay.start(t)
+	return relay
+}
+
+// senderOpens says who opened the session of the two: the one that returns, or the other.
+func newRelayTrio(t *testing.T, senderOpens bool) *relayTrio {
+	t.Helper()
+	s := &relayTrio{network: &fakeNetwork{}, got: map[string]time.Time{}}
+	s.relay = realRelay(t)
 	s.relayAt = s.relay.peerCard(t)
 	s.back = listenerlessClient(t, s, s.network)
 	s.sender = listenerlessClient(t, s, nil)
