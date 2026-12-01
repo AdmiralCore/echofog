@@ -238,6 +238,8 @@ type callBackend interface {
 	StopScreenShare(streamID string) error
 	SubmitCallAnswer(sdpAnswer string) error
 	RestartCallBridge() (string, error)
+	// RebuildCallBridge makes a new media bridge for the call after the old one gave up (STREAM-FREEZE-3).
+	RebuildCallBridge() (string, error)
 	SetupCallLinkCallback(onLink func(up bool))
 	SwitchCallRelay(via string) error
 	UnwatchStream(streamID string) error

@@ -588,6 +588,15 @@ func (a *App) RestartCallBridge() (string, error) {
 	return nodeAPI.RestartCallBridge()
 }
 
+// RebuildCallBridge makes a new media bridge after the old one gave up; the call stays (STREAM-FREEZE-3).
+func (a *App) RebuildCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RebuildCallBridge()
+}
+
 // SubmitCallAnswer forwards the browser SDP Answer to the local Pion WebRTC loopback bridge.
 func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 	nodeAPI := a.getAPI()

@@ -8,7 +8,7 @@ import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { createLinkKeeper } from '../medialink.js';
-import { createShowWatch, shownFrames } from '../bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -111,9 +111,15 @@ export const callState = writable(freshState());
 /** slot -> MediaStream for remote video, plus 'local:screen' / 'local:camera' previews. */
 export const videoStreams = writable({});
 
+/** The call ended while a rebuild of the bridge was under way (FREEZE-3c G4). */
+class CallEnded extends Error {}
+
 class CallService {
   constructor() {
     this.pc = null;
+    this.callGen = 0; // the number of the call: a rebuild that began in an earlier call checks it (FREEZE-3c G4)
+    this.rebuild = null; // this call's rebuild pacer (one at a time, with a pause): made when the call joins (FREEZE-1e)
+    this.cameraQ = null; // the camera's quality, set again on a rebuilt bridge (G5)
     this.tx = null;
     this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
     this.mic = null;
@@ -185,9 +191,14 @@ class CallService {
       await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
-      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.bridgeFailed(pc) });
+      // this call's rebuild pacer: one rebuild at a time, a pause between, a refused one deferred (FREEZE-1e)
+      this.rebuild = createDeferredRetry({ gate: createRebuildGate(), run: (pc) => this.rebuildNow(pc) });
+      // three failed restarts: the core rebuilds the bridge and the window moves onto it (rebuildBridge)
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
       // a picture that stops moving on the window, or a bridge that failed, is a dead bridge (bridgewatch.js, FREEZE-1b F1)
-      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); this.link?.lost(); } } });
+      // restarts that come up with no frame after them escalate to a rebuilt bridge (FREEZE-1c item 2)
+      this.noFrame = createNoFrameEscalation({ onEscalate: () => { if (this.pc === pc) { log.warn('call', 'the link is up but no picture comes: rebuilding the media bridge'); this.rebuildBridge(pc); } } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, readStats: () => readInbound(pc), onProgress: () => this.noFrame?.progressed(), paused: () => typeof document !== "undefined" && document.hidden === true, onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); if (!this.noFrame?.stalled()) this.link?.lost(); } } });
       clearInterval(this.stallTimer);
       this.stallTimer = setInterval(() => this.stall?.tick(), 1000);
 
@@ -231,7 +242,89 @@ class CallService {
   /** The link is up again (the core said so, or the bridge connected): the tiles stop saying it is broken. */
   linkUp() {
     this.link?.up();
+    this.stall?.reset(); // the watch re-arms: a link that is up but shows nothing is judged again (FREEZE-1d)
     callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
+  }
+
+  /**
+   * The link to the core did not come back after three tries (STREAM-FREEZE-3): the core makes a new media
+   * bridge for the call, and the window answers its offer on a new connection. The call, our sending and
+   * the tracks stay: the tracks are moved onto the new connection's senders, and the core asks the keyframes
+   * again. If that fails too, the tiles say so and the person may retry.
+   */
+  rebuildBridge(oldPc) {
+    // the rebuild goes through this call's gate: one at a time, a pause before the next, a refused one deferred
+    // to the end of the pause, a busy one silent (FREEZE-1d, FREEZE-1e item 1)
+    if (this.rebuild) this.rebuild.request(oldPc);
+  }
+
+  async rebuildNow(oldPc) {
+    if (this.pc !== oldPc) return;
+    const gen = this.callGen;
+    log.warn('call', 'the link to the core did not come back: rebuilding the media bridge, the call stays');
+    callState.update((s) => ({ ...s, bridgeRecovering: true }));
+    const tracks = {
+      mic: this.tx?.mic?.sender?.track ?? null,
+      camera: this.tx?.camera?.sender?.track ?? null,
+      screen: this.tx?.screen?.sender?.track ?? null,
+      screenAudio: this.tx?.screenAudio?.sender?.track ?? null,
+    };
+    let pc = null;
+    try {
+      const offer = await app().RebuildCallBridge();
+      if (this.callGen !== gen) throw new CallEnded();
+      pc = new RTCPeerConnection({ iceServers: [] });
+      this.pc = pc;
+      pc.ontrack = (ev) => this.onTrack(ev);
+      this.watchConnection(pc);
+      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      if (this.callGen !== gen) throw new CallEnded();
+      const t = pc.getTransceivers();
+      if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
+      this.tx = { mic: t[LOCAL.mic], camera: t[LOCAL.camera], screen: t[LOCAL.screen], screenAudio: t[LOCAL.screenAudio] };
+      for (const role of ['mic', 'camera', 'screen', 'screenAudio']) {
+        this.tx[role].direction = 'sendonly';
+        if (tracks[role]) await this.tx[role].sender.replaceTrack(tracks[role]);
+        if (this.callGen !== gen) throw new CallEnded();
+      }
+      // the new senders get the settings the old ones had: the camera's quality and the shared screen's (G5)
+      if (tracks.camera && this.cameraQ) await applySenderQuality(this.tx.camera.sender, this.cameraQ);
+      if (tracks.screen) {
+        const s = get(callState);
+        await applySenderQuality(this.tx.screen.sender, this.quality(s.streamQualityId), s.screenMode || '');
+      }
+      this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
+      if (this.whisperTx) this.whisperTx.direction = 'sendonly';
+      // the whisper line is the new connection's too: the clone of the microphone goes onto it again, and a
+      // whisper that was on stays on (STREAM-FREEZE-3b)
+      const wasOn = !!this.whisperTrack?.enabled;
+      await this.openWhisperBranch();
+      if (this.whisperTrack) this.whisperTrack.enabled = wasOn;
+      try { app().SetWhisperLine?.(!!this.whisperTrack); } catch (_) { /* no core */ }
+      const answer = await pc.createAnswer();
+      const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
+      const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
+      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await waitIceGathering(pc, 1500);
+      await app().SubmitCallAnswer(pc.localDescription.sdp);
+      if (this.callGen !== gen) throw new CallEnded();
+      oldPc.close();
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
+      this.noFrame = createNoFrameEscalation({ onEscalate: () => { if (this.pc === pc) this.rebuildBridge(pc); } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, readStats: () => readInbound(pc), onProgress: () => this.noFrame?.progressed(), paused: () => typeof document !== "undefined" && document.hidden === true, onStall: () => { if (this.pc === pc && !this.noFrame?.stalled()) this.link?.lost(); } });
+      log.info('call', 'the media bridge was rebuilt', { ice: pc.iceConnectionState });
+      callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
+    } catch (err) {
+      // the call ended while the bridge was being rebuilt: the new connection is closed, nothing is put back
+      if (err instanceof CallEnded || this.callGen !== gen) {
+        try { pc?.close(); } catch (_) { /* closed already */ }
+        return;
+      }
+      log.error('call', 'rebuilding the media bridge failed', errAttrs(err));
+      try { pc?.close(); } catch (_) { /* closed already */ }
+      this.pc = oldPc;
+      this.bridgeFailed(oldPc);
+    }
   }
 
   /** The person pressed retry on a failed link. Recovering is shown only while tries really run: a retry that
@@ -242,6 +335,9 @@ class CallService {
   }
 
   async leaveCall() {
+    this.callGen = (this.callGen || 0) + 1; // a rebuild that is still under way belongs to the call that ended
+    this.rebuild?.cancel(); // a deferred rebuild of the call that ended is dropped (FREEZE-1e)
+    this.rebuild = null;
     this.link?.up();
     this.link = null;
     clearInterval(this.stallTimer);
@@ -1096,6 +1192,7 @@ class CallService {
     if (!this.pc) return;
     const s = get(callState);
     const q = this.quality(s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId);
+    this.cameraQ = q;
     const streamId = 'camera_' + Date.now();
     try {
       await app().StartStream(streamId, 'camera', q.id);

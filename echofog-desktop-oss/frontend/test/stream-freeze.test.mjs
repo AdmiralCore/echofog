@@ -189,7 +189,7 @@ test('the call service watches the bridge, restarts it, and tells the tiles', ()
   assert.match(service, /createShowWatch\(/, 'the stall watch is built for the call');
   assert.match(service, /shownFrames\(\)/, 'it reads what the window shows');
   assert.match(service, /readState: \(\) => pc\.connectionState/, 'and the bridge state');
-  assert.match(service, /onFailed: \(\) => this\.bridgeFailed\(pc\)/, 'three failures are reported');
+  assert.match(service, /onFailed: \(\) => this\.rebuildBridge\(pc\)/, 'three failures rebuild the bridge (STREAM-FREEZE-3)');
   assert.match(service, /bridgeRecovering: !s\.bridgeFailed/, 'a loss says the picture is being restored');
   assert.match(service, /retryBridge\(\)/, 'the person can retry');
   assert.match(service, /clearInterval\(this\.stallTimer\)/, 'leaving the call stops the watch');

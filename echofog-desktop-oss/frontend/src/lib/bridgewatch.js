@@ -50,11 +50,32 @@ export function shownFrames(doc = globalThis.document) {
   let n = 0;
   for (const v of videos) {
     if (!v || !v.videoWidth) continue;
+    // our own camera preview is not the bridge's picture: it moves whether the bridge is alive or not (FREEZE-3c F1)
+    if (typeof v.closest === 'function' && v.closest('[data-own-camera]')) continue;
     any = true;
-    const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
-    n += (q?.totalVideoFrames || 0) + Math.floor((v.currentTime || 0) * 1000);
+    n += presentedFrames(v);
   }
   return any ? n : null;
+}
+
+// the frames each video has presented, counted by requestVideoFrameCallback (FREEZE-1c item 1): the playing
+// time runs on while the bridge is dead, a presented frame does not. A video without the callback counts none.
+const presented = new WeakMap();
+
+function presentedFrames(v) {
+  let p = presented.get(v);
+  if (!p) {
+    p = { count: 0 };
+    presented.set(v, p);
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const step = () => {
+        p.count++;
+        v.requestVideoFrameCallback(step);
+      };
+      v.requestVideoFrameCallback(step);
+    }
+  }
+  return p.count;
 }
 
 /**
@@ -63,10 +84,12 @@ export function shownFrames(doc = globalThis.document) {
  * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
  * when the shown count moves again. Returns { tick(), reset() }.
  */
-export function createShowWatch({ readShown, readState = () => null, onStall, now = () => Date.now(), limitMs = STALL_MS }) {
+export function createShowWatch({ readShown, readState = () => null, readStats, onStall, onProgress, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
+  let prevLook = null;
   let last = null;
   let seenAt = now();
   let stalled = false;
+  let wasPaused = false;
   const stall = () => {
     if (stalled) return;
     stalled = true;
@@ -79,18 +102,37 @@ export function createShowWatch({ readShown, readState = () => null, onStall, no
       try { n = await readShown(); } catch (_) { n = null; }
       const t = now();
       const st = readState();
+      // a hidden window gives no presented frames (FREEZE-1e item 3): the watch waits; shown again, the window starts over
+      if (paused()) {
+        seenAt = t;
+        wasPaused = true;
+        return stalled;
+      }
+      if (wasPaused) {
+        seenAt = t;
+        wasPaused = false;
+      }
       if (n == null) seenAt = t; // no video on the page: nothing shown to judge by (a sound-only call)
+      let verdict = 'unknown';
+      if (readStats) {
+        let stats = null;
+        try { stats = await readStats(); } catch (_) { stats = null; }
+        const look = { shown: n, decoded: stats?.decoded ?? null, bytes: stats?.bytes ?? null, connected: st === 'connected' };
+        verdict = judgeBridge(prevLook || look, look);
+        prevLook = look;
+      }
       if (n != null && n !== last) {
         last = n;
         seenAt = t;
         stalled = false;
+        onProgress?.();
       }
+      if (verdict === 'quiet') seenAt = t; // nothing arrives on a connection that is up: a still screen, not a stall
       if (st === 'failed' || st === 'disconnected') stall();
       else if (t - seenAt >= limitMs) stall();
       return stalled;
     },
     reset() {
-      last = null;
       seenAt = now();
       stalled = false;
     },
@@ -106,4 +148,130 @@ export async function transportBytesReceived(pc) {
     if (r.type === 'transport' && typeof r.bytesReceived === 'number') n = r.bytesReceived;
   });
   return n;
+}
+
+/** Restarts of the link that came up with no frame after them (FREEZE-1c item 2): each stall with no frame
+ *  since the last one counts; `max` in a row escalate once (onEscalate: the bridge is rebuilt), and a frame
+ *  (progressed) starts the count again. */
+export const NO_FRAME_MAX = 3;
+
+export function createNoFrameEscalation({ max = NO_FRAME_MAX, onEscalate } = {}) {
+  let count = 0;
+  return {
+    stalled() {
+      count++;
+      if (count < max) return false;
+      count = 0;
+      onEscalate?.();
+      return true;
+    },
+    progressed() {
+      count = 0;
+    },
+  };
+}
+
+/** The rebuild of the media bridge is never two at once, and not again within minGapMs (FREEZE-1d). */
+export function createRebuildGate({ minGapMs = 10000, now = () => Date.now() } = {}) {
+  let busy = false;
+  let doneAt = null;
+  return {
+    tryStart() {
+      if (busy) return false;
+      if (doneAt != null && now() - doneAt < minGapMs) return false;
+      busy = true;
+      return true;
+    },
+    done() {
+      busy = false;
+      doneAt = now();
+    },
+    /** the pause still to wait (ms); 0 when none, or while a rebuild is under way */
+    pauseLeft() {
+      if (busy || doneAt == null) return 0;
+      return Math.max(0, minGapMs - (now() - doneAt));
+    },
+  };
+}
+
+/**
+ * createDeferredRetry({ gate, run, setTimer, clearTimer }): a rebuild request that the gate refuses for the pause
+ * is not lost (FREEZE-1e case C): one timer for the rest of the pause runs it again; a request while a rebuild is
+ * under way is silent (busy) and is run after it if one was deferred (wanted). A run that fails still frees the
+ * gate (case D). cancel() drops a deferred request when the call ends. request() returns started|deferred|busy.
+ */
+export function createDeferredRetry({ gate, run, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let timer = null;
+  let wanted = false;
+  let lastArg;
+  const start = (arg) => {
+    Promise.resolve()
+      .then(() => run(arg))
+      .catch(() => {})
+      .finally(() => {
+        gate.done();
+        if (wanted) {
+          wanted = false;
+          retry.request(lastArg);
+        }
+      });
+    return 'started';
+  };
+  const retry = {
+    request(arg) {
+      lastArg = arg;
+      if (gate.tryStart()) return start(arg);
+      const left = gate.pauseLeft();
+      if (left <= 0) {
+        return 'busy';
+      }
+      wanted = true;
+      if (timer == null) {
+        timer = setTimer(() => {
+          timer = null;
+          wanted = false;
+          retry.request(lastArg);
+        }, left);
+      }
+      return 'deferred';
+    },
+    cancel() {
+      if (timer != null) clearTimer(timer);
+      timer = null;
+      wanted = false;
+    },
+  };
+  return retry;
+}
+
+/**
+ * judgeBridge(prev, cur): what the window's last look says (FREEZE-1e item 4). Each look has shown (the presented
+ * frames), decoded (the inbound video's frames decoded), bytes (the transport's bytes received) and connected.
+ *   alive   - the shown frames moved
+ *   frozen  - frames arrive and decode, none shown: the freeze
+ *   dead    - the transport does not move and the connection is not up
+ *   quiet   - nothing arrives over a connection that is up: a still screen, not a freeze (no restart)
+ *   unknown - not enough to say (the caller keeps the plain rule)
+ */
+export function judgeBridge(prev, cur) {
+  if (cur.shown != null && prev.shown != null && cur.shown !== prev.shown) return 'alive';
+  const decodedKnown = cur.decoded != null && prev.decoded != null;
+  if (decodedKnown && cur.decoded > prev.decoded) return 'frozen';
+  const bytesFlat = cur.bytes != null && prev.bytes != null && cur.bytes === prev.bytes;
+  if (bytesFlat && !cur.connected) return 'dead';
+  if (decodedKnown && cur.decoded === prev.decoded && cur.connected) return 'quiet';
+  return 'unknown';
+}
+
+/** The inbound video frames decoded and the transport's bytes received, from the peer connection's stats (null when unknown). */
+export async function readInbound(pc) {
+  if (!pc || typeof pc.getStats !== 'function') return null;
+  const report = await pc.getStats();
+  let decoded = null;
+  let bytes = null;
+  report.forEach((r) => {
+    if (r.type === 'inbound-rtp' && r.kind === 'video' && typeof r.framesDecoded === 'number') decoded = (decoded ?? 0) + r.framesDecoded;
+    if (r.type === 'transport' && typeof r.bytesReceived === 'number') bytes = r.bytesReceived;
+  });
+  return { decoded, bytes };
 }

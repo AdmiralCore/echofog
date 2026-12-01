@@ -140,7 +140,8 @@ func (m *CallManager) SetLocalEncoder(role string, enc LocalEncoder) {
 
 // PublishLocalRTP sends one RTP packet of a capture encoded outside the webview, the way the
 // bridge sends the webview's. A screen also plays on the preview track: the webview has no capture
-// of its own to show the broadcaster then.
+// of its own to show the broadcaster then. The preview takes only the base layer at PreviewMaxFPS
+// (preview_gate.go); the viewers get the packet as before, before the preview's decision is made.
 func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
 	m.onBridgeRTP(role, packet)
 	if role != bridge.RoleScreen {
@@ -153,8 +154,12 @@ func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
 		br, streamID = room.Bridge, room.localByRole[role]
 	}
 	m.mu.RUnlock()
-	if br != nil && streamID != "" {
-		_ = br.PushLocalPreview(streamID, packet) // the bridge logs failures, rate limited
+	if br == nil || streamID == "" {
+		return
+	}
+	// the preview's own copy, renumbered in a row (FREEZE-3c G1): the viewers got the original above
+	if out, ok := m.preview.forward(packet, m.now()); ok {
+		_ = br.PushLocalPreview(streamID, out) // the bridge logs failures, rate limited
 	}
 }
 
