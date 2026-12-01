@@ -1232,7 +1232,7 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	sent := false
 	for _, k := range to {
 		key := hex.EncodeToString(k[:])
-		if a.stillQueued(r, key) {
+		if !r.waitOver(a.cfg.Clock.Now()) && a.stillQueued(r, key) { // after the term the earlier ask is no reason to keep quiet
 			continue
 		}
 		if id, err := a.sendJoin(ctx, k, m); err == nil {
