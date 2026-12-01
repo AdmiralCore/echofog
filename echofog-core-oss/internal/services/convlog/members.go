@@ -139,9 +139,8 @@ type members struct {
 	// dups are the numbers under which two different events are held, of any kind (see cut.covers).
 	dups map[dupKey]bool
 	// excl are the events that count for nothing (see excluded); computed when first asked.
-	excl        map[pos]bool
-	exclKnown   bool
-	exclFounder types.PeerID
+	excl      map[pos]bool
+	exclKnown bool
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.
@@ -564,6 +563,15 @@ func (m *members) hasInvite(n string, may func(types.PeerID) bool) bool {
 		}
 	}
 	return false
+}
+
+// remove takes the event at p out of the history (one that was not kept after all).
+func (m *members) remove(p pos) {
+	i := sort.Search(len(m.evs), func(i int) bool { return !m.evs[i].at.less(p) })
+	if i < len(m.evs) && m.evs[i].at == p {
+		m.evs = append(m.evs[:i], m.evs[i+1:]...)
+		m.exclKnown = false
+	}
 }
 
 func (m *members) add(ev memberEv) {

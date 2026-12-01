@@ -127,6 +127,21 @@ func (m *members) markDup(author types.PeerID, seq uint64) {
 	m.exclKnown = false
 }
 
+// forget takes back what weighing an event that was not kept did to the history held in memory.
+func (l *Log) forget(t *txn, e *Event, at pos) {
+	if e.Kind != KindMember && t.marked == nil {
+		return
+	}
+	m := l.membersOf(t.bc)
+	if e.Kind == KindMember {
+		m.remove(at)
+	}
+	if t.marked != nil {
+		delete(m.dups, *t.marked)
+		m.exclKnown = false
+	}
+}
+
 // cut is an allowed removal, ban or leaving: what the member signs beyond it does not count.
 type cut struct {
 	target   types.PeerID
@@ -212,9 +227,8 @@ func selfLeave(ev memberEv) bool {
 // to cut others falls before it is looked at. The founder's roster is never taken away by a second
 // event under its number: the whole history stands on it.
 func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
-	founder, _ := rules.Founder(c)
-	if m.exclKnown && m.exclFounder == founder {
-		return m.excl
+	if m.exclKnown {
+		return m.excl // asked at every walk of the history, so without asking for the founder again
 	}
 	excl := map[pos]bool{}
 	for {
@@ -244,7 +258,9 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 			break
 		}
 	}
-	m.excl, m.exclKnown, m.exclFounder = excl, true, founder
+	// kept once the founder is known (it does not change): until then there is no history to weigh
+	_, known := rules.Founder(c)
+	m.excl, m.exclKnown = excl, known
 	return excl
 }
 

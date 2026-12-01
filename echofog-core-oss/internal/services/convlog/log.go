@@ -314,8 +314,9 @@ type txn struct {
 	changed map[string]bool
 	synced  bool // the event came by sync: history, not news
 	members []MemberChange
-	pixel   bool // a pixel wall record was applied
-	avatar  bool // a pose record was applied
+	marked  *dupKey // the number this event was the first to reuse
+	pixel   bool    // a pixel wall record was applied
+	avatar  bool    // a pose record was applied
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -449,7 +450,11 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	}
 
 	if mode == modeNew && t.c.Kind == KindGroup && l.taken(t.bc, e) {
-		l.membersOf(t.bc).markDup(authorID, e.Seq) // before it is weighed: its number is in use
+		// before it is weighed: its number is in use
+		if m, k := l.membersOf(t.bc), (dupKey{authorID, e.Seq}); !m.dups[k] {
+			m.markDup(authorID, e.Seq)
+			t.marked = &k
+		}
 	}
 
 	var err error
@@ -923,7 +928,7 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		if !rejectable(aerr) || !l.known(c, bc, e) {
 			// not kept: nor in the membership history held in memory (apply may have put it
 			// there, or marked its number)
-			delete(l.members, bc)
+			l.forget(t, e, pos{e.Lamport, id.String()})
 			l.mu.Unlock()
 			return id, false, aerr
 		}
@@ -1147,7 +1152,7 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 		if !keepRefused || !rejectable(err) {
 			// not kept: nor in the membership history held in memory (apply may have put it
 			// there), or a later change would give it effect here and nowhere else
-			delete(l.members, bc)
+			l.forget(t, e, pos{e.Lamport, id.String()})
 			l.mu.Unlock()
 			return nil, id, err
 		}
