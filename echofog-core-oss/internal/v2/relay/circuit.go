@@ -107,7 +107,8 @@ func (c *Circuit) StartSealing(s *mux.Sealer, pathID uint64) {
 		return
 	}
 	c.rc.StartSealing(s, pathID, 0)
-	c.conn = mux.NewConn(c.rc, mux.ConnConfig{Client: c.client, ChannelBinding: c.cb})
+	c.conn = mux.NewConn(c.rc, mux.ConnConfig{Client: c.client, ChannelBinding: c.cb,
+		DatagramMaxAge: datagramMaxAge})
 	close(c.ready)
 	go func() {
 		select {
@@ -182,6 +183,19 @@ func (c *Circuit) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 			continue
 		}
 		return st, nil
+	}
+}
+
+// datagramMaxAge is how long a datagram of a relayed path may wait for the circuit's stream to take
+// it. The stream is reliable: what it cannot carry in time would arrive late and delay all that
+// follows, so it is dropped, and the call layer sees a loss it knows how to answer.
+const datagramMaxAge = 200 * time.Millisecond
+
+// OfferMedia implements mux.MediaOfferer: the media of the relayed path travels in the circuit's
+// stream, so it is offered to the carrier that carries that stream.
+func (c *Circuit) OfferMedia(n int) {
+	if o, ok := c.pipe.(interface{ OfferMedia(int) }); ok {
+		o.OfferMedia(n)
 	}
 }
 
