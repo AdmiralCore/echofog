@@ -40,7 +40,6 @@
     <string name="confirm_entry_no_address">Подключаться к сети через узел входа %1$s? Этот узел может увидеть адрес устройства.</string>
     <string name="confirm_replaces">Он заменит нынешний узел входа.</string>
     <string name="confirm_contact">Добавить контакт %1$s? Приложение свяжется с этим узлом, и он может увидеть адрес устройства.</string>
-    <string name="confirm_invitation">Принять приглашение узла %1$s? Приложение подключится к нему, и он может увидеть адрес устройства.</string>
     <string name="confirm_entry_remove">Удалить узел входа? После перезапуска приложение к нему не подключится.</string>
     <string name="confirm_country">Указать страну %1$s? От неё зависит, какие способы связи используются.</string>
     <string name="confirm_country_none">Не указывать страну? Способов связи будет меньше.</string>

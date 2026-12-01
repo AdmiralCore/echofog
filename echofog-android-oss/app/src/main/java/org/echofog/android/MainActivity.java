@@ -428,9 +428,9 @@ public final class MainActivity extends Activity {
             JSONObject d = new JSONObject(described);
             String node = d.getString("node");
             if ("PhoneAddContact".equals(method)) {
-                int id = "invitation".equals(d.getString("kind"))
-                        ? R.string.confirm_invitation : R.string.confirm_contact;
-                return getString(id, node);
+                // the link of a node without a listener is an invitation by its form: to the user
+                // both kinds add a contact
+                return getString(R.string.confirm_contact, node);
             }
             String address = d.optString("address");
             String text = address.isEmpty()
