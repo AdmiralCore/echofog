@@ -594,7 +594,8 @@ const impl = {
   ChangePassword: (old) => new Promise((r, j) => setTimeout(() => (old === 'demo' ? r(null) : j(new Error('wrong app password'))), 700)),
   GetAutostart: () => ({ supported: true, enabled: autostartMock.on, blocked: autostartMock.blocked,
     program: autostartMock.on && autostartMock.other ? 'C:\\Users\\demo\\Downloads\\EchoFog-old.exe' : '' }),
-  GetProtocol: () => ({ running: protocolMock.running, next: protocolMock.next }),
+  // ?v2&blocked: protocol 2 started no network because of the profile's proxy
+  GetProtocol: () => ({ running: protocolMock.running, next: protocolMock.next, blocked: new URLSearchParams(location.search).has('blocked') }),
   GetContactLink: () => ({ link: 'echofog://join?v=2&card=Zm9yIHRoZSBwcmV2aWV3IG9ubHk', webLink: '', expiresAt: 0 }),
   SetProtocol: (n) => { protocolMock.next = n; return null; },
   SetAutostart: (on) => { Object.assign(autostartMock, { on, other: false, blocked: false }); return null; },
