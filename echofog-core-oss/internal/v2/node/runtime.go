@@ -359,7 +359,7 @@ type Runtime struct {
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
-	fetchWake         chan struct{} // the network changed: the mailbox fetch loop goes now (netreturn.go)
+	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
 	mailSrv           *mailbox.Server
 	// dhtDialHook lets a test choose the dial options of a DHT query (in-memory carriers).
@@ -473,7 +473,7 @@ func New(cfg Config) (*Runtime, error) {
 		binder:       mux.NewBinder(),
 		policy:       session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock}),
 		pathPairs:    map[pathKey]boundPair{},
-		fetchWake:    make(chan struct{}, 1),
+		mailWake:     make(chan struct{}, 1),
 		deadPaths:    map[pathKey]struct{}{},
 		live:         map[*mux.Session]struct{}{},
 		repairing:    map[[16]byte]bool{},

@@ -25,8 +25,5 @@ func (r *Runtime) afterNetworkChange() {
 		r.relayc.kickRegister()
 	}
 	r.RetryChat(nil)
-	select {
-	case r.fetchWake <- struct{}{}:
-	default:
-	}
+	r.WakeMailbox()
 }
