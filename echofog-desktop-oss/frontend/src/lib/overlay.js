@@ -224,7 +224,7 @@ export function commentLetters(text) {
 
 /** The animation class of a tone's preview in the tone list. */
 export function previewEffect(tone, still) {
-  return toneEffect(tone);
+  return still ? '' : toneEffect(tone);
 }
 
 /** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */

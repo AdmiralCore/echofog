@@ -9,7 +9,7 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, commentLetters, createOverlayGuard, SCRAWL_LIFE_MS,
+        smoothPath, taperWidth, toneEffect, previewEffect, commentLetters, createOverlayGuard, SCRAWL_LIFE_MS,
     } from '../../overlay.js';
     import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
@@ -303,7 +303,7 @@
                                 <button type="button" class="trow" class:on={tone === code} role="option" aria-selected={tone === code} on:click={() => pickTone(code)}>
                                     <span class="gl g" style="--i:-1">{@html toneGlyph(code)}</span>
                                     <span class="tname">{$t('chats.tone.' + code)}</span>
-                                    <span class={'pv ' + toneEffect(code)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
+                                    <span class={'pv ' + previewEffect(code, still)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
                                 </button>
                             {/each}
                         </div>
