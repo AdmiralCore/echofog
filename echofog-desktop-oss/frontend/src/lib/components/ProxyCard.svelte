@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import { App, errText } from '../api.js';
   import { t } from '../i18n/index.js';
+  import { isV2 } from '../stores/protocol.js';
   import Icon from './ui/Icon.svelte';
 
   const PRESETS = { torBrowser: '127.0.0.1:9150', tor: '127.0.0.1:9050' };
@@ -81,6 +82,7 @@
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
+  {#if $isV2}<p class="small warn">{$t('protocol.egressNote')}</p>{/if}
 
   <div class="opts" role="radiogroup" aria-label={$t('netproxy.title')}>
     {#each ['none', 'torBrowser', 'tor', 'custom'] as k}

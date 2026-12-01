@@ -11,6 +11,8 @@ export default {
     'protocol.warn1': 'Version 1 is out of date: contacts on version 2 cannot see it. Contacts and chats are not moved between the versions.',
     'protocol.oldNote': 'Protocol 1 is out of date: contacts on protocol 2 cannot see this profile. The protocol is changed in Settings and applies after a restart.',
     'protocol.saved': 'Saved. Restart EchoFog to switch.',
+    'protocol.blocked': 'Protocol 2 does not support a proxy or Tor yet: the network is not started, so that the address is not shown. Turn the proxy off or choose protocol 1. The change applies after EchoFog is restarted.',
+    'protocol.egressNote': 'Protocol 2 does not support a proxy or Tor yet: with them its network is not started. A profile that chose no protocol version opens in protocol 1 after a restart.',
   },
   ru: {
     'protocol.title': 'Версия протокола',
@@ -23,5 +25,7 @@ export default {
     'protocol.warn1': 'Версия 1 устарела: контакты версии 2 её не видят. Контакты и чаты между версиями не переносятся.',
     'protocol.oldNote': 'Протокол 1 устарел: контакты протокола 2 этот профиль не видят. Протокол меняется в настройках и применяется после перезапуска.',
     'protocol.saved': 'Сохранено. Для переключения перезапустите EchoFog.',
+    'protocol.blocked': 'В протоколе 2 прокси и Tor пока не поддерживаются: сеть не запущена, чтобы не раскрыть адрес. Отключите прокси или выберите протокол 1. Изменение применяется после перезапуска EchoFog.',
+    'protocol.egressNote': 'В протоколе 2 прокси и Tor пока не поддерживаются: с ними его сеть не запускается. Профиль без выбранной версии протокола после перезапуска откроется в протоколе 1.',
   },
 };

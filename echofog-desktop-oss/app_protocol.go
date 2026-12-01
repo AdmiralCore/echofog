@@ -54,6 +54,9 @@ func applyProtocolFlag() {
 type ProtocolDTO struct {
 	Running int `json:"running"`
 	Next    int `json:"next"`
+	// Blocked: protocol 2 did not start its network, because the profile asks for a proxy, Tor,
+	// anonymous mode or an own relay, which it does not support yet.
+	Blocked bool `json:"blocked"`
 }
 
 // GetProtocol returns the protocol of this run and the one saved for the next start.
@@ -62,7 +65,7 @@ func (a *App) GetProtocol() (ProtocolDTO, error) {
 	if n == nil {
 		return ProtocolDTO{}, errNodeNotStarted
 	}
-	return ProtocolDTO{Running: n.GetProtocol(), Next: n.SavedProtocol()}, nil
+	return ProtocolDTO{Running: n.GetProtocol(), Next: n.SavedProtocol(), Blocked: n.V2Blocked()}, nil
 }
 
 // SetProtocol saves the protocol for the next start; the running node is not touched.

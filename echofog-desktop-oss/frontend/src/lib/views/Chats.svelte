@@ -4,7 +4,7 @@
   import QRCode from 'qrcode';
   import { me, profile, restoredNote } from '../stores/session.js';
   import { openLinkDialog, readContactBox } from '../links.js';
-  import { isV2, protocolKnown } from '../stores/protocol.js';
+  import { isV2, protocolKnown, v2Blocked } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
   import { chats, listedChats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
@@ -185,6 +185,7 @@
   async function loadMyLink() {
     clearTimeout(linkTimer);
     if (!$isV2 || panel !== 'me') return;
+    if ($v2Blocked) { v2Link = null; linkNote = $t('protocol.blocked'); return; }
     try {
       v2Link = await App.GetContactLink();
       linkNote = '';

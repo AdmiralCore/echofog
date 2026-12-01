@@ -12,6 +12,7 @@
   import { loadPeerDirectory } from '../stores/peers.store.js';
   import { view, focus } from '../stores/nav.js';
   import { isV2, protocolKnown } from '../stores/protocol.js';
+  import { v2Blocked } from '../stores/protocol.js';
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { lan, startLan, lanBanner } from '../stores/lan.js';
@@ -289,6 +290,13 @@
 
   <main>
     <div class="banners">
+    {#if $v2Blocked}
+      <div class="banner crash" role="alert" transition:slide={{ duration: 200 }}>
+        <span class="off-ic crash-ic"><Icon name="info" size={17} /></span>
+        <div class="grow off-text"><span>{$t('protocol.blocked')}</span></div>
+        <button class="primary small" on:click={() => view.set('settings')}>{$t('shell.settings')}</button>
+      </div>
+    {/if}
     {#if $protocolKnown && !$isV2 && !oldProtocolHidden}
       <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
         <span class="off-ic"><Icon name="info" size={17} /></span>

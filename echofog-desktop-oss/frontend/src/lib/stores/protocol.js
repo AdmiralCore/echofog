@@ -16,10 +16,15 @@ export const protocolKnown = writable(false);
  */
 export const showPaid = derived([isV2, protocolKnown], ([v2, known]) => known && !v2);
 
+/** True while protocol 2 runs without a network: the profile asks for a proxy or Tor it cannot take. */
+export const v2Blocked = writable(false);
+
 export async function loadProtocol() {
   let v2 = false;
   try {
-    v2 = (await App.GetProtocol())?.running === 2;
+    const st = await App.GetProtocol();
+    v2 = st?.running === 2;
+    v2Blocked.set(!!st?.blocked);
   } catch (_) {
     protocolKnown.set(false); // no answer: unknown, not version 1 (no v1 link, no v1 money)
     return;

@@ -223,6 +223,12 @@ func (n *NodeApi) startV2Locked() error {
 	if n.v2s != nil {
 		return nil
 	}
+	// a proxy, Tor, anonymous mode or an own relay that protocol 2 cannot take: no network at all
+	if usesOwnRoute(n.node.Cfg, savedSettings(n.node.Cfg)) {
+		n.blockV2()
+		return nil
+	}
+	n.unblockV2()
 	s, err := n.buildV2()
 	if err != nil {
 		return err

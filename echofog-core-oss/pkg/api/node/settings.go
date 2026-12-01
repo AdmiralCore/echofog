@@ -268,13 +268,9 @@ func (n *NodeApi) SavedProtocol() int {
 	}
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
-	raw, err := os.ReadFile(settingsPath(n.node.Cfg))
-	if err != nil {
-		return appProtocol()
-	}
-	var p persistedSettings
-	if json.Unmarshal(raw, &p) != nil || (p.Protocol != config.ProtocolV1 && p.Protocol != config.ProtocolV2) {
-		return appProtocol()
+	p := savedSettings(n.node.Cfg)
+	if p.Protocol != config.ProtocolV1 && p.Protocol != config.ProtocolV2 {
+		return appProtocol(n.node.Cfg, p)
 	}
 	return p.Protocol
 }
