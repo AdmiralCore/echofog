@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/echofog/echofog-core/internal/services/call"
+	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
 )
@@ -19,6 +20,10 @@ func TestStreamStatsDTOCarriesTheCoresFigures(t *testing.T) {
 	d := call.StreamDiag{
 		StreamCounters: media.StreamCounters{UnitsSent: 200, ParitySent: 30, LostUnits: 4},
 		Own:            true, SendKbps: 5000,
+		KeyframesAsked: 3, AudioSent: 50, AudioDelivered: 40, AudioDropped: 2, Incomplete: 5,
+		Rx:     &media.StreamRx{Packets: 900, Bytes: 990000, Duplicates: 3, Reordered: 7, JitterMs: 4.25, AssembleP50Ms: 10, AssembleP95Ms: 100},
+		Bridge: &bridge.Counters{Units: 600, Dropped: 1, Restarts: 2},
+		Usage:  call.Usage{CPUPct: 37.5, HasCPU: true, MemBytes: 200 << 20},
 		Regulator: &call.RegulatorDiag{TargetKbps: 5000, PresetKbps: 12000, CarriedKbps: 6000, Step: 2, State: "backoff",
 			CutReason: "carried", AppLimited: false, EncOutKbps: 4800, Viewers: 1},
 		Link: &call.LinkDiag{HasPath: true, Path: transport.PathInfo{ID: 2, Kind: "relay", RTT: 90 * time.Millisecond,
@@ -38,6 +43,10 @@ func TestStreamStatsDTOCarriesTheCoresFigures(t *testing.T) {
 		// what could not go: no path, and the path's queue; what had no room coming in
 		"netDroppedOut": 14.0, "netDroppedIn": 27.0,
 		"fecPct": 15.0, "fecPackets": 30.0, "lostFinal": 4.0, "clockCorrMs": -250.0,
+		"keyframeRequests": 3.0, "audSent": 50.0, "audDelivered": 40.0, "audDropped": 2.0, "incomplete": 5.0,
+		"rxPackets": 900.0, "rxBytes": 990000.0, "rxDup": 3.0, "rxReordered": 7.0, "rxJitterMs": 4.25,
+		"assembleMsP50": 10.0, "assembleMsP95": 100.0, "bridgeRtp": 600.0, "bridgeDropped": 1.0, "bridgeRestarts": 2.0,
+		"cpuPct": 37.5, "memMB": 200.0, "nackRepaired": 0.0, "lateAfterGiveUp": 0.0,
 	}
 	for k, v := range want {
 		assert.Equal(t, v, got[k], k)
@@ -52,7 +61,7 @@ func TestStreamStatsDTOLeavesOutWhatTheCoreDoesNotHave(t *testing.T) {
 		Link: &call.LinkDiag{}}
 	got := fields(t, streamStatsDTO(d, 0))
 	for _, k := range []string{"targetKbps", "state", "cutReason", "viewers", "appLimited", "path", "rttMs", "cwndKbps", "muxQueue",
-		"portDroppedIn", "fecPct", "clockCorrMs", "encOutKbps"} {
+		"portDroppedIn", "fecPct", "clockCorrMs", "encOutKbps", "rxPackets", "assembleMsP50", "bridgeRtp", "cpuPct", "memMB"} {
 		assert.NotContains(t, got, k)
 	}
 	assert.Equal(t, 700.0, got["fbKbps"])

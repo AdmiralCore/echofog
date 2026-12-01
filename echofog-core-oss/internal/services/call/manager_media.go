@@ -314,6 +314,15 @@ type StreamDiag struct {
 	// watches (nil: nothing).
 	Link         *LinkDiag
 	SentFeedback *media.Feedback
+	// Rx is what came in of a watched stream (nil: an own one); KeyframesAsked the key pictures
+	// this node asked for on it.
+	Rx             *media.StreamRx
+	KeyframesAsked uint64
+	// the sound of the call, all of it: units sent, played here and dropped by a full queue
+	AudioSent, AudioDelivered, AudioDropped uint64
+	Incomplete                              uint64           // units that never had all their fragments
+	Bridge                                  *bridge.Counters // the link to the window (nil: none)
+	Usage                                   Usage
 }
 
 // StreamDiag returns the counters of a stream in the active call (false: no call).

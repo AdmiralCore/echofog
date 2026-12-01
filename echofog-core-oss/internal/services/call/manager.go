@@ -175,6 +175,8 @@ type ActiveRoomState struct {
 	overflowAt    time.Time
 	overflowDrops transport.LinkDrops
 	overflowVideo uint64
+	// keyframesAsked counts the key pictures this node asked for on each stream it watches
+	keyframesAsked map[string]uint64
 
 	lastJoin, lastMemberHB, lastCoordHB, lastPing, lastReconcile, lastSeenGC, lastSyncReq, lastParentLost time.Time
 

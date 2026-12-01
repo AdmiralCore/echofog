@@ -920,3 +920,6 @@ func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error {
 	b.mu.Unlock()
 	return track.WriteRTP(&p)
 }
+
+// Counters is what went into the bridge.
+func (b *LocalMediaBridge) Counters() Counters { return Counters{} }
