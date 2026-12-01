@@ -84,7 +84,8 @@ function presentedFrames(v) {
  * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
  * when the shown count moves again. Returns { tick(), reset() }.
  */
-export function createShowWatch({ readShown, readState = () => null, onStall, onProgress, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
+export function createShowWatch({ readShown, readState = () => null, readStats, onStall, onProgress, paused = () => false, now = () => Date.now(), limitMs = STALL_MS }) {
+  let prevLook = null;
   let last = null;
   let seenAt = now();
   let stalled = false;
@@ -112,12 +113,21 @@ export function createShowWatch({ readShown, readState = () => null, onStall, on
         wasPaused = false;
       }
       if (n == null) seenAt = t; // no video on the page: nothing shown to judge by (a sound-only call)
+      let verdict = 'unknown';
+      if (readStats) {
+        let stats = null;
+        try { stats = await readStats(); } catch (_) { stats = null; }
+        const look = { shown: n, decoded: stats?.decoded ?? null, bytes: stats?.bytes ?? null, connected: st === 'connected' };
+        verdict = judgeBridge(prevLook || look, look);
+        prevLook = look;
+      }
       if (n != null && n !== last) {
         last = n;
         seenAt = t;
         stalled = false;
         onProgress?.();
       }
+      if (verdict === 'quiet') seenAt = t; // nothing arrives on a connection that is up: a still screen, not a stall
       if (st === 'failed' || st === 'disconnected') stall();
       else if (t - seenAt >= limitMs) stall();
       return stalled;
@@ -232,4 +242,36 @@ export function createDeferredRetry({ gate, run, setTimer = setTimeout, clearTim
     },
   };
   return retry;
+}
+
+/**
+ * judgeBridge(prev, cur): what the window's last look says (FREEZE-1e item 4). Each look has shown (the presented
+ * frames), decoded (the inbound video's frames decoded), bytes (the transport's bytes received) and connected.
+ *   alive   - the shown frames moved
+ *   frozen  - frames arrive and decode, none shown: the freeze
+ *   dead    - the transport does not move and the connection is not up
+ *   quiet   - nothing arrives over a connection that is up: a still screen, not a freeze (no restart)
+ *   unknown - not enough to say (the caller keeps the plain rule)
+ */
+export function judgeBridge(prev, cur) {
+  if (cur.shown != null && prev.shown != null && cur.shown !== prev.shown) return 'alive';
+  const decodedKnown = cur.decoded != null && prev.decoded != null;
+  if (decodedKnown && cur.decoded > prev.decoded) return 'frozen';
+  const bytesFlat = cur.bytes != null && prev.bytes != null && cur.bytes === prev.bytes;
+  if (bytesFlat && !cur.connected) return 'dead';
+  if (decodedKnown && cur.decoded === prev.decoded && cur.connected) return 'quiet';
+  return 'unknown';
+}
+
+/** The inbound video frames decoded and the transport's bytes received, from the peer connection's stats (null when unknown). */
+export async function readInbound(pc) {
+  if (!pc || typeof pc.getStats !== 'function') return null;
+  const report = await pc.getStats();
+  let decoded = null;
+  let bytes = null;
+  report.forEach((r) => {
+    if (r.type === 'inbound-rtp' && r.kind === 'video' && typeof r.framesDecoded === 'number') decoded = (decoded ?? 0) + r.framesDecoded;
+    if (r.type === 'transport' && typeof r.bytesReceived === 'number') bytes = r.bytesReceived;
+  });
+  return { decoded, bytes };
 }
