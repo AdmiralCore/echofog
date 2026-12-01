@@ -15,7 +15,7 @@ func TestCongestion_AHeavyShareNeedsEnoughLostUnits(t *testing.T) {
 	}
 	assert.Less(t, grade(3, 30, 0), PathHeavy, "3 of 30")
 	assert.Less(t, grade(6, 55, 0), PathHeavy, "6 of 55: the live case at about 1 Mbit/s")
-	assert.Less(t, CongestionOf(7.0/28, 0, 30, true, 0, 0), PathHeavy, "7 of 28, a quarter")
+	assert.Less(t, grade(7, 28, 0), PathHeavy, "7 of 28, a quarter")
 	assert.Equal(t, PathMild, grade(6, 55, 0), "it is still some trouble")
 
 	assert.Equal(t, PathHeavy, grade(8, 60, 0), "8 of 60")
