@@ -10,7 +10,7 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, previewEffect, commentLetters, createOverlayGuard, SCRAWL_LIFE_MS,
+        smoothPath, taperWidth, toneEffect, previewEffect, commentLetters, createOverlayGuard, wireOverlay, createRunningLimit, SCRAWL_LIFE_MS,
     } from '../../overlay.js';
     import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
@@ -74,7 +74,7 @@
         if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
     }
 
-    function onScrawlRaw(e) {
+    function onScrawl(e) {
         if (!scrawlsOn) return;
         segs = boundedPush(segs, { id: ++seq, at: performance.now(), color: e.color, width: e.width, points: e.points }, SCRAWL_MAX);
         if (!raf) raf = requestAnimationFrame(paint);
@@ -83,7 +83,6 @@
     const SPARKS = 12; // at most this many sparks per stroke (STREAM-FX-1)
     // the flames of shout: our own inline SVG drops, four of them, behind the letters (no outside reference)
     const FLAMES = [0, 25, 50, 75].map((x, k) => `<svg class="flame" viewBox="0 0 10 20" style="left:${x}%;--i:${k}" aria-hidden="true"><path d="M5 0C8 6 10 11 10 14a5 5 0 0 1-10 0C0 11 2 6 5 0z" fill="#ff7a00"/><path d="M5 8c2 3 3 5 3 7a3 3 0 0 1-6 0c0-2 1-4 3-7z" fill="#ffe34d"/></svg>`).join('');
-    const onScrawl = guard.wrap('scrawl', onScrawlRaw);
     const paint = guard.wrap('paint', paintRaw);
     function paintRaw(now) {
         raf = 0;
@@ -156,21 +155,25 @@
     // ---- running comments: tracks of the frame, one animation each, never two on top of each other ----
     let lanes = createLanes(1, 1);
     $: lanes = createLanes(rect.w || 1, rect.h || 1, 28, { top: HUD_TOP }); // below the player's HUD
-    let active = 0;
     let stillList = [];
     let stillShown = [];
-    const onDanmaku = guard.wrap('danmaku', onDanmakuRaw);
     let stillTimer;
     let cseq = 0;
 
-    function onDanmakuRaw(e) {
+    function onDanmaku(e) {
         if (!commentsOn) return;
         if (still) {
             stillList = boundedPush(stillList, { id: ++cseq, text: e.text, tone: e.tone, at: Date.now() }, DANMAKU_MAX);
             refreshStill();
             return;
         }
-        if (!layer || active >= DANMAKU_MAX || !rect.w) return;
+        running.push(e);
+    }
+    const running = createRunningLimit(showRunning);
+
+    // one comment onto a free track; says whether it is on the screen, and calls done when it has left it
+    function showRunning(e, done) {
+        if (!layer || !rect.w) return false;
         const el = document.createElement('span');
         // the tone's glyph (our own constant SVG), then the text as graphemes, each one animated on its own
         el.className = 'dm' + (still ? '' : ' ' + toneEffect(e.tone));
@@ -190,12 +193,12 @@
         layer.appendChild(el);
         const width = el.offsetWidth;
         const placed = lanes.place({ width, length: Array.from(e.text).length, now: performance.now() });
-        if (!placed) { el.remove(); return; } // no free track: dropped on this screen, not queued
-        active++;
+        if (!placed) { el.remove(); return false; } // no free track: dropped on this screen, not queued
         el.style.top = placed.y + 'px';
         el.style.visibility = 'visible';
         const run = el.animate([{ transform: `translateX(${rect.w}px)` }, { transform: `translateX(${-width}px)` }], { duration: placed.duration * 1000, easing: 'linear', fill: 'forwards' });
-        run.onfinish = () => { el.remove(); active--; };
+        run.onfinish = () => { el.remove(); done(); };
+        return true;
     }
 
     function refreshStill() {
@@ -258,7 +261,7 @@
 
     const offs = [];
     onMount(() => {
-        offs.push(callBus.on('scrawl', onScrawl), callBus.on('danmaku', onDanmaku));
+        offs.push(...wireOverlay(callBus, guard, { scrawl: onScrawl, danmaku: onDanmaku }));
         readVideo();
         const v = host?.parentElement?.querySelector('video');
         v?.addEventListener('loadedmetadata', readVideo);

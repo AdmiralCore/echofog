@@ -248,14 +248,19 @@ export function taperWidth(i, n, w) {
 
 /** Subscribes the overlay's handlers to the bus of call events, each under the guard. Returns what unsubscribes them. */
 export function wireOverlay(bus, guard, handlers) {
-  return Object.entries(handlers).map(([type, fn]) => bus.on(type, fn));
+  return Object.entries(handlers).map(([type, fn]) => bus.on(type, guard.wrap(type, fn)));
 }
 
 /** Running comments, at most `max` at once. `show(event, done)` says whether it drew one; done() ends it. */
 export function createRunningLimit(show, max = DANMAKU_MAX) {
+  let active = 0;
   return {
     push(ev) {
-      return !!show(ev, () => {});
+      if (active >= max) return false;
+      let ended = false;
+      if (!show(ev, () => { if (!ended) { ended = true; active--; } })) return false;
+      active++;
+      return true;
     },
   };
 }
