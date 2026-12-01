@@ -406,7 +406,7 @@
             </form>
           {:else if panel === 'me'}
             <div class="stack tight">
-              <p class="small muted">{$t($isV2 ? 'chats.meHintV2' : 'chats.meHint', { name: currentDisplayName($profile) })}</p>
+              <p class="small muted">{$t($protocolKnown && !$isV2 ? 'chats.meHint' : 'chats.meHintV2', { name: currentDisplayName($profile) })}</p>
               {#if qr && myLink}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
               <div class="row">
                 <button class="grow with-icon center" disabled={!myLink} on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
@@ -497,6 +497,7 @@
           {:else}
             <span class="empty-ic"><Icon name="message" size={22} /></span>
             <p class="small muted">{$t('chats.empty')}</p>
+            {#if $isV2}<p class="small faint">{$t('chats.emptyMoved')}</p>{/if}
             {#if needsFirstLink($chats, $netStatus, firstSkipped)}
               <div class="firstlink">
                 <b class="small">{$t('links.first.title')}</b>

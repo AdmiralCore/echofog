@@ -28,6 +28,7 @@
   import { wrappedHidden, loadWrappedHidden, setWrappedHidden } from '../stores/wrapped.js';
   import { focus } from '../stores/nav.js';
   import { isV2 } from '../stores/protocol.js';
+  import { protocolKnown } from '../stores/protocol.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
   import GuardCard from '../components/GuardCard.svelte';
@@ -188,12 +189,11 @@
           </div>
           <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" />
           <div>
-            <div class="lbl">{$t('settings.yourKey')}</div>
+            <div class="lbl">{$t($protocolKnown && !$isV2 ? 'settings.yourKey' : 'settings.yourKeyV2')}</div>
             <div class="copybox">
               <span class="mono grow">{$me.pubKey}</span>
               <IconButton icon={copied ? 'check' : 'copy'} label={$t('settings.copyKey')} size="sm" on:click={copyKey} />
             </div>
-            {#if $isV2}<p class="small muted">{$t('settings.keyNotLink')}</p>{/if}
           </div>
         </section>
       {/if}
