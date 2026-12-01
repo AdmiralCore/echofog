@@ -138,5 +138,8 @@ func (c *routedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Ca
 
 func (c *routedCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }
 
+// CarrierName forwards the wrapped carrier's name (mux.CarrierNamer).
+func (c *routedCarrier) CarrierName() string { return mux.CarrierNameOf(c.Carrier) }
+
 // CarrierStats forwards what the wrapped carrier knows (mux.CarrierStatser).
 func (c *routedCarrier) CarrierStats() (mux.CarrierStats, bool) { return mux.CarrierStatsOf(c.Carrier) }

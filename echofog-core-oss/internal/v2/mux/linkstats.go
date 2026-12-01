@@ -50,14 +50,24 @@ type CarrierNamer interface {
 }
 
 // CarrierNameOf is the name of c's carrier, "" when it tells none.
-func CarrierNameOf(c any) string { return "" }
+func CarrierNameOf(c any) string {
+	if n, ok := c.(CarrierNamer); ok {
+		return n.CarrierName()
+	}
+	return ""
+}
 
 // CarrierName is the carrier the connection travels in (CarrierNamer).
-func (c *Conn) CarrierName() string { return "" }
+func (c *Conn) CarrierName() string {
+	if n := c.carrierName.Load(); n != nil {
+		return *n
+	}
+	return ""
+}
 
 // SetCarrierName names the carrier the connection travels in; call it before the connection is
 // handed on.
-func (c *Conn) SetCarrierName(name string) {}
+func (c *Conn) SetCarrierName(name string) { c.carrierName.Store(&name) }
 
 // LinkInfo is what a session knows of the path it sends on now.
 type LinkInfo struct {
@@ -99,6 +109,7 @@ func (s *Session) LinkInfo() (LinkInfo, bool) {
 		info.Queue, info.QueuePeak = q.DatagramQueue()
 	}
 	info.Loss = LossOf(c)
+	info.CarrierName = CarrierNameOf(c)
 	return info, true
 }
 

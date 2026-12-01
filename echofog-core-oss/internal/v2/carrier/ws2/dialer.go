@@ -98,7 +98,11 @@ func (d *Dialer) dialOnce(ctx context.Context, req carrier.DialRequest, a *pb.Ad
 	}
 	wc := newConn(ws, nil, nil)
 	wc.client = true
-	return d.inner.DialOver(ctx, wc, req.Card, a, hostPort)
+	c, err := d.inner.DialOver(ctx, wc, req.Card, a, hostPort)
+	if err != nil {
+		return nil, err
+	}
+	return named(c), nil
 }
 
 func (d *Dialer) dialTCP(req carrier.DialRequest) func(ctx context.Context, network, addr string) (net.Conn, error) {

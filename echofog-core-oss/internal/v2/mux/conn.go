@@ -143,9 +143,11 @@ type Conn struct {
 	ctrlQ      [][]byte
 	dataQ      [][]byte
 	dgramQ     [][]byte
-	dgramPeak  int         // the most dgramQ held since DatagramQueue was asked
-	dgramAt    []time.Time // when each queued datagram came, kept only with a maximum age
-	writing    bool
+	dgramPeak  int // the most dgramQ held since DatagramQueue was asked
+	// carrierName is what the connection travels in (SetCarrierName)
+	carrierName atomic.Pointer[string]
+	dgramAt     []time.Time // when each queued datagram came, kept only with a maximum age
+	writing     bool
 	// Sealed mode (wire.md §8.5): after StartSealing, the carrier is one pipe of records.
 	// plainBacklog holds what was queued before the switch; it leaves in plaintext first.
 	rec          *RecordConn

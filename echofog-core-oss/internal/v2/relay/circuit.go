@@ -237,6 +237,9 @@ func (c *Circuit) DatagramLoss() mux.DatagramLoss {
 	return conn.DatagramLoss()
 }
 
+// CarrierName implements mux.CarrierNamer: what carries the connection to the relay.
+func (c *Circuit) CarrierName() string { return mux.CarrierNameOf(c.pipe) }
+
 // CarrierStats implements mux.CarrierStatser: the connection the circuit's stream travels in.
 func (c *Circuit) CarrierStats() (mux.CarrierStats, bool) { return mux.CarrierStatsOf(c.pipe) }
 

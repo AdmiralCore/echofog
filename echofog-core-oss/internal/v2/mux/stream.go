@@ -127,6 +127,9 @@ func (d *Detached) Close() error { return d.st.Close() }
 // (see MediaOfferer): a relayed call's media travels in the stream of its circuit.
 func (d *Detached) OfferMedia(n int) { OfferMedia(d.st.path.carrier, n) }
 
+// CarrierName is the name of the carrier under the stream (CarrierNamer).
+func (d *Detached) CarrierName() string { return CarrierNameOf(d.st.path.carrier) }
+
 // CarrierStats is what the carrier under the stream knows of its connection (CarrierStatser).
 func (d *Detached) CarrierStats() (CarrierStats, bool) { return CarrierStatsOf(d.st.path.carrier) }
 

@@ -133,6 +133,9 @@ func streamStatsDTO(d call.StreamDiag, noPath uint64) StreamStatsDTO {
 		p := l.Path
 		x.Path, x.PathID, x.RTTMs, x.RTTMinMs = ptr(p.Kind), ptr(p.ID), millis(p.RTT), millis(p.MinRTT)
 		x.MuxQueue, x.MuxQueueMax = ptr(p.Queue), ptr(p.QueuePeak)
+		if p.Carrier != "" {
+			x.Carrier = ptr(p.Carrier)
+		}
 		x.MuxDropFull, x.MuxDropAged = ptr(p.DropFull), ptr(p.DropAged)
 		out.NetDroppedOut += p.DropFull + p.DropAged
 		out.NetDroppedIn += p.DropRecv

@@ -61,7 +61,7 @@ func WrapNoise3(conn *quic.Conn, client bool) mux.Carrier {
 }
 
 func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
-	c := &Carrier{conn: conn, client: client}
+	c := &Carrier{conn: conn, client: client, postQuantum: requirePostQuantum}
 	c.lastReceive.Store(time.Now().UnixNano())
 
 	group := conn.ConnectionState().TLS.CurveID
@@ -110,6 +110,8 @@ type Carrier struct {
 	client  bool
 	binding [32]byte
 	sealed  bool
+
+	postQuantum bool // made by WrapNoise3
 
 	// fail is set once, before Wrap returns, when the connection cannot be used.
 	fail error
@@ -185,6 +187,15 @@ func (c *Carrier) MaxDatagramSize() int {
 // DatagramLoss counts what was lost inside the carrier (mux.DatagramLossCounter).
 func (c *Carrier) DatagramLoss() mux.DatagramLoss {
 	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
+}
+
+// CarrierName implements mux.CarrierNamer: this package carries two suites, told apart by whether
+// the group must be post-quantum (noise3 does).
+func (c *Carrier) CarrierName() string {
+	if c.postQuantum {
+		return "noise3"
+	}
+	return "reality2-quic"
 }
 
 // CarrierStats implements mux.CarrierStatser.

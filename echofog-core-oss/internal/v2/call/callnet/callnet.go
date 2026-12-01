@@ -547,6 +547,7 @@ func (t *Transport) PathInfo(peer types.PeerID) (transport.PathInfo, bool) {
 		HasCarrier: i.HasCarrier, CwndBytes: i.Carrier.CwndBytes, InflightBytes: i.Carrier.InflightBytes,
 		QuicLost: i.Carrier.LostPackets, CarrierRTT: i.Carrier.RTT,
 		Queue: i.Queue, QueuePeak: i.QueuePeak, DropFull: i.Loss.QueueFull, DropAged: i.Loss.Aged, DropRecv: i.Loss.RecvFull,
+		Carrier: i.CarrierName,
 	}, true
 }
 
