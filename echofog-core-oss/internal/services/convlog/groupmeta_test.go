@@ -328,7 +328,12 @@ func TestGroupMetaAStrippedCopyDoesNotStopTheSync(t *testing.T) {
 		t.Error("the copy without a body was taken")
 	}
 	// the member asks the owner for what it lacks
-	for _, reply := range owner.HandleSync(g.who[1].id, other.Want(g.c), nil) {
+	groups := Resolver(func(id ConvID) (Conv, bool) { return g.c, id == g.c.ID })
+	replies := owner.HandleSync(g.who[1].id, other.Want(g.c), groups)
+	if len(replies) == 0 {
+		t.Fatal("the stand is wrong or the member claims to have the record: the owner sends nothing")
+	}
+	for _, reply := range replies {
 		enc, err := EncodeSync(reply)
 		if err != nil {
 			t.Fatal(err)
@@ -337,7 +342,7 @@ func TestGroupMetaAStrippedCopyDoesNotStopTheSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		other.HandleSync(g.who[0].id, m, nil)
+		other.HandleSync(g.who[0].id, m, groups)
 	}
 	g.want("настоящее имя", "", "after the sync")
 }
