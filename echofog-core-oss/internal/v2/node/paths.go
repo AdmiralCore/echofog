@@ -165,8 +165,9 @@ func (r *Runtime) AddPath(ctx context.Context, peer DeviceID, opt DialOpt) (uint
 // routing. An injected single Carrier serves one session only.
 //
 // The platform also reports the same network back after a while without one. What was earned
-// while it was away goes with the event: the pauses of the carrier pairs, the sessions that have
-// no path and got none here, the pauses of what waits to be sent (netreturn.go).
+// while it was away goes with the event: the pauses of the carrier pairs, within limits, the
+// sessions that have no path and got none here, the pauses of what waits to be sent
+// (netreturn.go).
 func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if !r.running() {
 		return ErrClosed
@@ -174,7 +175,7 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r.policy.Forgive()
+	r.forgivePauses()
 	defer r.afterNetworkChange()
 	// What peers saw before says nothing about the new uplink: the public IP and the NAT class
 	// are decided again from new reports.
@@ -206,12 +207,9 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	}
 	var errs []error
 	moved := 0
-	// a path that cannot be opened right at the change is not the penalty signal of H15 (T3.13)
-	migrate := opt
-	migrate.repair = true
 	for _, est := range eligible {
 		old, _, _ := est.Paths()
-		id, err := r.addPathTo(ctx, est, migrate, true)
+		id, err := r.addPathTo(ctx, est, opt, true)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("node: path for %x: %w", est.Peer.DeviceID, err))
 			continue

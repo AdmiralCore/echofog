@@ -308,6 +308,9 @@ type Runtime struct {
 	// this node opened as a carrier client are counted. deadPaths remembers failures that
 	// arrived before the pair was recorded, so a late record cannot resurrect a slot.
 	pathsMu sync.Mutex
+	// netWake wakes what waits once the lifting a change of the network was put off is due.
+	netWakeMu sync.Mutex
+	netWake   carrier.Timer
 	// live holds the established sessions until they end: Stop closes what a GOAWAY did not end.
 	liveMu    sync.Mutex
 	live      map[*mux.Session]struct{}

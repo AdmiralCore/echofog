@@ -89,7 +89,8 @@ type Pair struct {
 //     and doubles, capped at BackoffMax. Inside the window no new carrier is opened to the pair
 //     and the uTLS profile is unchanged (the profile is not chosen here at all).
 //
-// A successful carrier resets the failure count, and Forgive, on a change of the network, all of them.
+// A successful carrier resets the failure count. A change of the network ends pauses early, within
+// limits (forgive.go).
 type PathPolicy struct {
 	max      int
 	base     time.Duration
@@ -98,13 +99,14 @@ type PathPolicy struct {
 
 	mu    sync.Mutex
 	pairs map[Pair]*pairState
-	epoch uint64 // the network the pauses were earned on; Forgive begins the next one
+	net   forgiveState // the changes of the network (forgive.go)
 }
 
 type pairState struct {
 	open     int
 	failures int
 	until    time.Time
+	pass     bool // one attempt through the pause, given by Forgive
 }
 
 // PathPolicyConfig configures a PathPolicy. Zero values select the policy defaults.
@@ -171,15 +173,17 @@ func NewPathPolicy(cfg PathPolicyConfig) *PathPolicy {
 func (p *PathPolicy) Acquire(pair Pair) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.catchUpLocked()
 	st := p.state(pair)
 	now := p.clock.Now()
-	if st.until.After(now) {
+	if st.until.After(now) && !st.pass {
 		return &PathBackoffError{Pair: pair, Until: st.until}
 	}
 	if st.open >= p.max {
 		return &PathLimitError{Pair: pair, Limit: p.max}
 	}
 	st.open++
+	st.pass = false
 	return nil
 }
 
@@ -221,40 +225,6 @@ func (p *PathPolicy) penalizeLocked(pair Pair) {
 	st.until = p.clock.Now().Add(d)
 }
 
-// Epoch names the network a dial that begins now goes out on, for PenalizeSince.
-func (p *PathPolicy) Epoch() uint64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.epoch
-}
-
-// PenalizeSince is Penalize for a dial or a path of the network epoch names: when the network has
-// changed since, its failure says nothing about the pair here and the slot is only returned.
-func (p *PathPolicy) PenalizeSince(pair Pair, epoch uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if epoch != p.epoch {
-		if st := p.state(pair); st.open > 0 {
-			st.open--
-		}
-		return
-	}
-	p.penalizeLocked(pair)
-}
-
-// Forgive ends every pause and forgets the failures: the platform reported another network, or
-// the same one back, and what the pairs earned was earned on the one that was left. The carriers
-// that are open stay counted.
-func (p *PathPolicy) Forgive() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.epoch++
-	for _, st := range p.pairs {
-		st.failures = 0
-		st.until = time.Time{}
-	}
-}
-
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
 	p.mu.Lock()
@@ -262,12 +232,14 @@ func (p *PathPolicy) Succeeded(pair Pair) {
 	st := p.state(pair)
 	st.failures = 0
 	st.until = time.Time{}
+	st.pass = false
 }
 
 // Backoff reports whether the pair is inside a penalty window and until when.
 func (p *PathPolicy) Backoff(pair Pair) (time.Time, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.catchUpLocked()
 	st := p.state(pair)
 	return st.until, st.until.After(p.clock.Now())
 }
