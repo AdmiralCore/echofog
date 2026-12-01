@@ -9,7 +9,9 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
+        smoothPath, taperWidth, toneEffect, splitGraphemes,
     } from '../../overlay.js';
+    import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { overlayPrefs } from '../../stores/overlay.js';
@@ -76,17 +78,37 @@
             if (!pts.length) continue;
             ctx.globalAlpha = segmentAlpha(age, still);
             ctx.strokeStyle = colorCss(s.color);
-            ctx.lineWidth = s.width * unit;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            ctx.beginPath();
-            pts.forEach((p, i) => {
-                const x = (p.x / 4095) * w;
-                const y = (p.y / 4095) * h;
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            if (pts.length === 1) ctx.lineTo((pts[0].x / 4095) * w + 0.1, (pts[0].y / 4095) * h);
-            ctx.stroke();
+            // the neon glow: the shadow is set on this stroke only, never on the whole canvas (STREAM-FX-1)
+            ctx.shadowColor = colorCss(s.color);
+            ctx.shadowBlur = still ? 0 : 6 * dpr;
+            const pen = s.width * unit;
+            const sm = smoothPath(pts.map((p) => ({ x: (p.x / 4095) * w, y: (p.y / 4095) * h })));
+            if (sm.length === 1) sm.push({ x: sm[0].x + 0.1, y: sm[0].y });
+            const last = sm.length - 1;
+            if (sm.length <= 60) {
+                // a curve per piece, each at its own width: the ends taper
+                for (let i = 1; i <= last; i++) {
+                    ctx.lineWidth = pen * taperWidth(i - 1, last, 1);
+                    ctx.beginPath();
+                    ctx.moveTo(sm[i - 1].x, sm[i - 1].y);
+                    if (sm[i].ctrl) ctx.quadraticCurveTo(sm[i].ctrl.x, sm[i].ctrl.y, sm[i].x, sm[i].y);
+                    else ctx.lineTo(sm[i].x, sm[i].y);
+                    ctx.stroke();
+                }
+            } else {
+                // a long stroke: one curve at the full pen (no per-piece cost)
+                ctx.lineWidth = pen;
+                ctx.beginPath();
+                ctx.moveTo(sm[0].x, sm[0].y);
+                for (let i = 1; i <= last; i++) {
+                    if (sm[i].ctrl) ctx.quadraticCurveTo(sm[i].ctrl.x, sm[i].ctrl.y, sm[i].x, sm[i].y);
+                    else ctx.lineTo(sm[i].x, sm[i].y);
+                }
+                ctx.stroke();
+            }
+            ctx.shadowBlur = 0;
         }
         if (segs.length) raf = requestAnimationFrame(paint);
         else ctx.clearRect(0, 0, w, h);
@@ -110,8 +132,17 @@
         }
         if (!layer || active >= DANMAKU_MAX || !rect.w) return;
         const el = document.createElement('span');
-        el.className = 'dm';
-        el.textContent = e.text;
+        // the tone's glyph (our own constant SVG), then the text as graphemes, each one animated on its own
+        el.className = 'dm' + (still ? '' : ' ' + toneEffect(e.tone));
+        const glyph = toneGlyph(e.tone);
+        if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl">${glyph}</span>`);
+        splitGraphemes(e.text).forEach((g, i) => {
+            const s = document.createElement('span');
+            s.className = 'g';
+            s.style.setProperty('--i', String(i));
+            s.textContent = g;
+            el.appendChild(s);
+        });
         Object.assign(el.style, toneStyle(e.tone), { visibility: 'hidden' });
         layer.appendChild(el);
         const width = el.offsetWidth;
@@ -205,7 +236,7 @@
         {#if still && commentsOn && stillShown.length}
             <div class="still-lines">
                 {#each stillShown as c (c.id)}
-                    <span class="dm still" style={Object.entries(toneStyle(c.tone)).map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}:${v}`).join(';')}>{c.text}</span>
+                    <span class="dm still" style={Object.entries(toneStyle(c.tone)).map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}:${v}`).join(';')}><span class="gl">{@html toneGlyph(c.tone)}</span>{c.text}</span>
                 {/each}
             </div>
         {/if}
@@ -249,6 +280,28 @@
     }
     .still-lines { position: absolute; left: 0; right: 0; bottom: 8%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .still-lines :global(.dm.still) { position: static; white-space: normal; text-align: center; padding: 0 12px; }
+    /* STREAM-FX-1: the tone's look. Only transform and opacity animate (the compositor); the glyph is our own SVG. */
+    :global(.ov-root .gl) { display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; margin-right: 0.25em; }
+    :global(.ov-root .gl svg) { width: 100%; height: 100%; }
+    :global(.ov-root .g) { display: inline-block; }
+    :global(.ov-root .fx-joy .g) { animation: fx-wave 1.1s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
+    :global(.ov-root .fx-shout .g) { animation: fx-flick 0.5s steps(2) infinite; }
+    :global(.ov-root .fx-cry .g) { animation: fx-drip 1.6s ease-in infinite; animation-delay: calc(var(--i) * 60ms); }
+    :global(.ov-root .fx-sad .g) { animation: fx-sink 2.4s ease-in-out infinite alternate; }
+    :global(.ov-root .fx-scared .g) { animation: fx-shake 0.18s linear infinite; }
+    :global(.ov-root .fx-whisper .g) { animation: fx-glow 2.2s ease-in-out infinite; }
+    :global(.ov-root .fx-sarcasm .g) { animation: fx-skew 2s ease-in-out infinite; }
+    :global(.ov-root .fx-love .g) { animation: fx-pulse 1s ease-in-out infinite; animation-delay: calc(var(--i) * 70ms); }
+    :global(.ov-root .fx-mystic .g) { animation: fx-glow 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
+    /* global names: the rules above reference them from :global selectors, so Svelte must not rename them */
+    @keyframes -global-fx-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+    @keyframes -global-fx-flick { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
+    @keyframes -global-fx-drip { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(6px); opacity: 0.45; } }
+    @keyframes -global-fx-sink { 0% { transform: translateY(0); } 100% { transform: translateY(3px); } }
+    @keyframes -global-fx-shake { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1px); } }
+    @keyframes -global-fx-glow { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+    @keyframes -global-fx-skew { 0%, 100% { transform: skewX(-8deg); } 50% { transform: skewX(-4deg); } }
+    @keyframes -global-fx-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
     .capture { position: absolute; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
     .tools {
         position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; pointer-events: auto;

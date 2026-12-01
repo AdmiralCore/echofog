@@ -191,3 +191,44 @@ function showsSomething(t) {
   }
   return visible;
 }
+
+// ---- the look of tones and strokes (STREAM-FX-1): what the client draws; the wire is unchanged --------------
+
+/** The animation class of a tone's comment (its keyframes are in StageOverlay.svelte, transform and opacity only). */
+const TONE_FX = {
+  joy: 'fx-joy', shout: 'fx-shout', cry: 'fx-cry', sad: 'fx-sad', scared: 'fx-scared',
+  whisper: 'fx-whisper', sarcasm: 'fx-sarcasm', love: 'fx-love', mystic: 'fx-mystic',
+};
+
+/** The effect class of a tone; an unknown tone has none. */
+export function toneEffect(tone) {
+  return Object.prototype.hasOwnProperty.call(TONE_FX, tone) ? TONE_FX[tone] : '';
+}
+
+const graphemer = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** The text as graphemes (an emoji or a letter with its mark is one piece), so the letters can be animated apart. */
+export function splitGraphemes(text) {
+  if (typeof text !== 'string' || !text) return [];
+  if (graphemer) return Array.from(graphemer.segment(text), (s) => s.segment);
+  return Array.from(text);
+}
+
+/** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */
+export function smoothPath(points) {
+  if (points.length <= 2) return points.slice();
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, ctrl: a });
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+/** The width of point i of n: the ends taper to a third of the pen, the middle is the full pen. */
+export function taperWidth(i, n, w) {
+  if (n <= 1) return w * 0.6;
+  const t = Math.min(i, n - 1 - i) / Math.max(1, Math.floor((n - 1) / 2));
+  return w * (0.33 + 0.67 * Math.min(1, t));
+}
