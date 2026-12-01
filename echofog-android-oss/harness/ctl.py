@@ -77,6 +77,8 @@ def up():
 
 
 def main(argv):
+    # the core's texts are Russian; a Windows console is not UTF-8 by itself
+    sys.stdout.reconfigure(encoding="utf-8")
     if not argv:
         raise SystemExit(__doc__)
     op, rest = argv[0], argv[1:]

@@ -8,9 +8,23 @@ gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web vi
 the interface loads from the package and talks to the core over a message port. The core follows the window
 and the service (foreground, limited, suspended). Staying connected is opt-in: the app asks once; without a
 yes there is no service, and a scheduled job fetches the mailbox about every 15 minutes, with no push
-service. A new message shows a notification that says only "New message"; a stranger's request is quiet. **What does not yet:** the
-binding's list of methods for the screens is empty, so the login screen says "Not available on Android yet".
-The binding has no bootstrap or connection keeper, and there are no calls, invite links or VPN.
+service. A new message shows a notification that says only "New message"; a stranger's request is quiet.
+**What does not yet:** the binding's list of methods for the screens is empty, so the login screen says "Not
+available on Android yet": joining, contacts, messages and the recovery phrase have no screen. The binding
+keeps only one entry node (no entry list), and there are no calls or VPN.
+
+## Test harness
+
+`harness/` is test tooling, not a part of the app: an instrumentation package that gives the running debug build
+the binding's named commands (join, contacts, messages), which no screen reaches yet. The system runs it only
+over a package signed with the same key.
+
+```bash
+./harness/build.sh                         # after ./build.sh, with the same debug key
+adb install -r harness/build/harness.apk
+python harness/ctl.py up                   # see the head of ctl.py for the commands
+python harness/ctl.py down                 # ends the app's process too
+```
 
 ## Build
 
