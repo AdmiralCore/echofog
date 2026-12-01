@@ -780,19 +780,19 @@ func TestLeaveAndHandOver(t *testing.T) {
 	if got := len(memberRoles(t, alice, id)); got != 2 {
 		t.Fatalf("members after the leave: %d", got)
 	}
-	if err := alice.app.GroupTransfer(ctx, id, bob.nodeHex()); err != nil {
+	// ownership does not move: the owner stays and cannot leave while others are in
+	if err := alice.app.GroupTransfer(ctx, id, bob.nodeHex()); !errors.Is(err, app.ErrNotSupported) {
 		t.Fatalf("transfer: %v", err)
 	}
-	w.drain()
-	if roles := memberRoles(t, bob, id); roles[bob.nodeHex()] != "owner" || roles[alice.nodeHex()] != "admin" {
-		t.Fatalf("after the transfer: %v", roles)
-	}
-	if err := alice.app.LeaveGroup(ctx, id); err != nil {
-		t.Fatalf("the former owner leaves: %v", err)
+	if err := alice.app.GroupSetRole(ctx, id, bob.nodeHex(), "owner"); err == nil {
+		t.Fatal("the owner role was given")
 	}
 	w.drain()
-	if got := len(memberRoles(t, bob, id)); got != 1 {
-		t.Fatalf("members: %d", got)
+	if roles := memberRoles(t, bob, id); roles[bob.nodeHex()] == "owner" || roles[alice.nodeHex()] != "owner" {
+		t.Fatalf("after the refused transfer: %v", roles)
+	}
+	if err := alice.app.LeaveGroup(ctx, id); !errors.Is(err, app.ErrOwnerStays) {
+		t.Fatalf("the owner leaves: %v", err)
 	}
 }
 
@@ -1044,37 +1044,6 @@ func letters(w *gWorld, n *gNode) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.toNode[n.node]
-}
-
-func TestBannedFounderGetsNothingMore(t *testing.T) {
-	w, ns, id := team(t, 3)
-	alice, bob, carol := ns[0], ns[1], ns[2]
-	ctx := context.Background()
-	if err := alice.app.GroupTransfer(ctx, id, bob.nodeHex()); err != nil {
-		t.Fatal(err)
-	}
-	w.drain()
-	if err := bob.app.GroupRemove(ctx, id, alice.nodeHex(), true); err != nil {
-		t.Fatalf("ban the founder: %v", err)
-	}
-	w.drain()
-	before := letters(w, alice)
-	for _, text := range []string{"раз", "два", "три"} {
-		if _, err := carol.app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: text}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w.drain()
-	if got := letters(w, alice); got != before {
-		t.Fatalf("the banned founder got %d letters after the ban", got-before)
-	}
-	for _, n := range []*gNode{bob, carol} {
-		for _, m := range n.book.Members(convlog.Group(id)) {
-			if m == alice.pub {
-				t.Fatal("the member list still names the banned founder")
-			}
-		}
-	}
 }
 
 func TestRemovedIssuerIsNotAMemberAnyMore(t *testing.T) {

@@ -67,6 +67,8 @@ type GroupMemberDTO struct {
 	CanBan      bool     `json:"canBan"`
 	Roles       []string `json:"roles,omitempty"`
 	CanTransfer bool     `json:"canTransfer"`
+	// Forked: the owner was seen signing two events after one (protocol 2)
+	Forked bool `json:"forked,omitempty"`
 	// Timeout: until when they may not write (unix seconds, 0 none); CanTimeout: I may give or
 	// lift one (a member below my rank, and I may remove members)
 	Timeout    int64 `json:"timeout,omitempty"`

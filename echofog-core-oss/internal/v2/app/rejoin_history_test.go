@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -105,5 +106,75 @@ func TestABanLiftedLaterBringsNobodyBack(t *testing.T) {
 	w.drain()
 	if got := memberRoles(t, alice, id); len(got) != 1 {
 		t.Errorf("alice lists %v, want herself alone", got)
+	}
+}
+
+// Removed or banned from a space, the person removes its line from the list: the copy is gone, and
+// with it the head of their chain. A fresh link brings them back, and what they write from then on is
+// shown to the others: it starts a chain at the join that let them in.
+func TestRejoinAfterRemovingTheLineIsSeenByTheOthers(t *testing.T) {
+	for _, ban := range []bool{false, true} {
+		t.Run(fmt.Sprintf("banned %v", ban), func(t *testing.T) {
+			w, ns, id := team(t, 2)
+			alice, bob := ns[0], ns[1]
+			ctx := context.Background()
+			c := convlog.Group(id)
+			say := func(text string) {
+				t.Helper()
+				raw, _, err := bob.eng.Log().AppendMessageIn(c, "", text, 0, "", convlog.EventID{}, convlog.EventID{})
+				if err != nil {
+					t.Fatalf("bob writes %q: %v", text, err)
+				}
+				if err := bob.eng.Publish(ctx, c, raw); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+			}
+			shown := func() map[string]bool {
+				t.Helper()
+				msgs, _, err := alice.eng.Log().History(c, "", 100)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := map[string]bool{}
+				for _, m := range msgs {
+					out[m.Text] = true
+				}
+				return out
+			}
+			say("before the removal")
+			w.clk.off.Add(int64(time.Minute))
+			if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), ban); err != nil {
+				t.Fatal(err)
+			}
+			w.drain()
+			if err := bob.app.ForgetGroup(id); err != nil {
+				t.Fatalf("remove the line: %v", err)
+			}
+			w.drain()
+			if ban {
+				w.clk.off.Add(int64(time.Minute))
+				if err := alice.app.GroupUnban(ctx, id, bob.nodeHex()); err != nil {
+					t.Fatal(err)
+				}
+				w.drain()
+			}
+			w.clk.off.Add(int64(11 * time.Minute)) // the history may be handed to bob again
+			inv, err := alice.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+				t.Fatalf("join by a fresh link: %v", err)
+			}
+			w.drain()
+			if got := memberRoles(t, alice, id); len(got) != 2 {
+				t.Fatalf("after the fresh link alice lists %v, want bob back", got)
+			}
+			say("back again")
+			if got := shown(); !got["back again"] || !got["before the removal"] {
+				t.Fatalf("alice sees %v", got)
+			}
+		})
 	}
 }

@@ -160,12 +160,11 @@ func (b *v2MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error
 	out := make([]GroupMemberDTO, 0, len(ms))
 	for _, m := range ms {
 		d := GroupMemberDTO{PeerID: m.Node, Role: m.Role, RoleTitle: m.Title, RoleColor: color[m.Role], IsMe: m.Self, Online: m.Online || m.Self,
-			Timeout: m.Timeout}
+			Timeout: m.Timeout, Forked: m.Forked}
 		below := !m.Self && !m.Owner && m.Rank < st.rank
 		d.CanKick = below && st.perms&convlog.PermKick != 0
 		d.CanBan = below && st.perms&convlog.PermBan != 0
 		d.CanTimeout = d.CanKick
-		d.CanTransfer = st.owner && !m.Self
 		if below && st.perms&convlog.PermManageRoles != 0 {
 			for _, r := range st.roles {
 				if r.Rank < st.rank && r.ID != "owner" {

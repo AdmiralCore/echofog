@@ -326,6 +326,8 @@ func UserMessage(err error) string {
 		return "Название или вид группы указаны неверно"
 	case errors.Is(err, ErrNoRight), errors.Is(err, convlog.ErrForbidden):
 		return "Для этого действия не хватает прав"
+	case errors.Is(err, ErrNotSupported):
+		return "Передать владение пока нельзя: эта возможность появится в одной из следующих версий"
 	case errors.Is(err, ErrOwnerStays):
 		return "Сначала нужно передать группу другому участнику"
 	case errors.Is(err, ErrStillIn):
