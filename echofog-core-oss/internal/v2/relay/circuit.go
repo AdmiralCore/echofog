@@ -225,6 +225,18 @@ func (c *Circuit) OfferMedia(n int) {
 	}
 }
 
+// DatagramLoss implements mux.DatagramLossCounter: what the connection inside the circuit dropped
+// at its datagram queues, those that waited too long for the stream among them.
+func (c *Circuit) DatagramLoss() mux.DatagramLoss {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return mux.DatagramLoss{}
+	}
+	return conn.DatagramLoss()
+}
+
 // AttachDatagrams routes the session's datagrams over a datagram circuit to the same peer
 // instead of the mux inside the stream circuit (wire.md §8.4: datagram circuits).
 func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {

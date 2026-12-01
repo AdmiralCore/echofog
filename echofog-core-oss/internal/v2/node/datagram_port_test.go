@@ -53,7 +53,7 @@ func TestMediaPortHoldsAKeyFrameBurst(t *testing.T) {
 
 func TestMediaPortIsBoundedInBytesAndCountsWhatItDrops(t *testing.T) {
 	b, p := mediaPort(t)
-	const sent, size = 3000, 1400
+	const sent, size = 3000, 2000 // larger than a datagram, so that the bytes bind before the count
 	flood(b, frame.DgramCallVideo, sent, size)
 	n, bytes := drainPort(t, p)
 	if bytes > mux.DefaultDatagramQueueBytes || bytes < mux.DefaultDatagramQueueBytes-size {

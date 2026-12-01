@@ -495,4 +495,10 @@ func (t *Transport) Stats() Stats {
 }
 
 // LinkDrops implements transport.DropCounter.
-func (t *Transport) LinkDrops() transport.LinkDrops { return transport.LinkDrops{} }
+func (t *Transport) LinkDrops() transport.LinkDrops {
+	d := transport.LinkDrops{Rate: t.Stats().DroppedRate}
+	if t.cfg.Drops != nil {
+		d.Port, d.Session, d.Carrier = t.cfg.Drops()
+	}
+	return d
+}
