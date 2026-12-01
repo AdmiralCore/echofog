@@ -1,10 +1,7 @@
 package convlog
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
-	"sort"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -44,10 +41,6 @@ type Meta struct {
 	VV map[string]uint64 `json:"vv,omitempty"`
 	// Max is the highest seq held per author, gaps or not.
 	Max map[string]uint64 `json:"max,omitempty"`
-	// Tips are, per author, the heads of the chains held ("h" and the hash in hex: no held event of
-	// theirs names it as prev) and the gaps ("g" and a hash named as prev whose event is not held),
-	// sorted. Together they tell which events are held (services.md §10).
-	Tips map[string][]string `json:"tips,omitempty"`
 	// ChainForks: authors seen signing two events after one, and the number of the later one taken.
 	// No client that keeps to the protocol does that.
 	ChainForks map[string]uint64 `json:"chain_forks,omitempty"`
@@ -114,113 +107,6 @@ func (m *Meta) init() {
 	if m.Max == nil {
 		m.Max = map[string]uint64{}
 	}
-}
-
-const (
-	tipHead = "h"
-	tipGap  = "g"
-	// maxMissing bounds the gaps of one author a Want asks to be filled.
-	maxMissing = 32
-	stateLen   = 16
-)
-
-func (m *Meta) addTip(author, tip string) {
-	if m.Tips == nil {
-		m.Tips = map[string][]string{}
-	}
-	tips := m.Tips[author]
-	i := sort.SearchStrings(tips, tip)
-	if i < len(tips) && tips[i] == tip {
-		return
-	}
-	// copied: a Change holds the meta as it was
-	out := make([]string, 0, len(tips)+1)
-	out = append(append(append(out, tips[:i]...), tip), tips[i:]...)
-	m.Tips[author] = out
-}
-
-func (m *Meta) dropTip(author, tip string) {
-	tips := m.Tips[author]
-	i := sort.SearchStrings(tips, tip)
-	if i == len(tips) || tips[i] != tip {
-		return
-	}
-	m.Tips[author] = append(append([]string(nil), tips[:i]...), tips[i+1:]...)
-}
-
-// state is the fingerprint of an author's tips.
-func (m *Meta) state(author string) []byte {
-	tips := m.Tips[author]
-	if len(tips) == 0 {
-		return nil
-	}
-	h := sha256.New()
-	for _, kind := range []string{tipHead, tipGap} {
-		for _, t := range tips {
-			if t[:1] == kind {
-				b, _ := hex.DecodeString(t[1:])
-				h.Write(b)
-			}
-		}
-		h.Write([]byte{0})
-	}
-	return h.Sum(nil)[:stateLen]
-}
-
-// tipsOf are the hashes of author's tips of one kind.
-func (m *Meta) tipsOf(author, kind string) []chainHash {
-	var out []chainHash
-	for _, t := range m.Tips[author] {
-		if t[:1] != kind {
-			continue
-		}
-		var h chainHash
-		if b, err := hex.DecodeString(t[1:]); err == nil && len(b) == hashLen {
-			copy(h[:], b)
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-func (m *Meta) hasGaps() bool {
-	for _, tips := range m.Tips {
-		for _, t := range tips {
-			if t[:1] == tipGap {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// authors are those of whom an event is held.
-func (m *Meta) authors() []string {
-	var out []string
-	for a, tips := range m.Tips {
-		if len(tips) > 0 {
-			out = append(out, a)
-		}
-	}
-	for a, n := range m.VV {
-		if n > 0 && len(m.Tips[a]) == 0 {
-			out = append(out, a)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// Digest is a short fingerprint of what the log holds: two replicas with the same one hold the same
-// events.
-func (m *Meta) Digest() []byte {
-	h := sha256.New()
-	for _, a := range m.authors() {
-		h.Write([]byte(a))
-		h.Write(binary.BigEndian.AppendUint64(nil, m.VV[a]))
-		h.Write(m.state(a))
-	}
-	return h.Sum(nil)[:stateLen]
 }
 
 func peerHex(id types.PeerID) string { return hex.EncodeToString(id[:]) }

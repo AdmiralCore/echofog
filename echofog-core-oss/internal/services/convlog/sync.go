@@ -47,10 +47,8 @@ func (l *Log) Hello(convs []Conv) *Sync {
 	defer l.mu.Unlock()
 	h := &Hello{}
 	for _, c := range convs {
-		bc := l.bc(c.ID)
-		meta := l.loadMeta(bc, c)
 		id := c.ID
-		h.Items = append(h.Items, &HelloItem{Conv: id[:], Digest: meta.Digest()})
+		h.Items = append(h.Items, &HelloItem{Conv: id[:], Digest: l.digestLocked(c, l.bc(c.ID))})
 	}
 	return &Sync{M: &Sync_Hello{Hello: h}}
 }
@@ -85,9 +83,10 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 				continue
 			}
 			l.mu.Lock()
-			meta := l.loadMeta(l.bc(c.ID), c)
-			same := bytes.Equal(meta.Digest(), it.Digest)
-			want := l.wantLocked(c, meta)
+			bc := l.bc(c.ID)
+			meta, tips := l.loadMeta(bc, c), l.tips(bc)
+			same := bytes.Equal(digestOf(meta, tips), it.Digest)
+			want := wantOf(c, meta, tips)
 			l.mu.Unlock()
 			if !same {
 				out = append(out, want)
@@ -118,20 +117,21 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			return nil
 		}
 		l.mu.Lock()
-		before := l.loadMeta(l.bc(c.ID), c).Digest()
+		before := l.digestLocked(c, l.bc(c.ID))
 		l.mu.Unlock()
 		for _, raw := range x.Events.GetEvents() {
 			_, _, _ = l.ingest(c, raw, false) // a bad event does not stop the others
 		}
 		l.RebuildIfNeeded(c)
 		l.mu.Lock()
-		meta := l.loadMeta(l.bc(c.ID), c)
-		progressed := !bytes.Equal(meta.Digest(), before)
+		bc := l.bc(c.ID)
+		meta, tips := l.loadMeta(bc, c), l.tips(bc)
+		progressed := !bytes.Equal(digestOf(meta, tips), before)
 		var want *Sync
 		// more pages, or an event just taken names one we lack. A page that held nothing we could
 		// take would only come again.
-		if progressed && (x.Events.GetMore() || meta.hasGaps()) {
-			want = l.wantLocked(c, meta)
+		if progressed && (x.Events.GetMore() || hasGaps(tips)) {
+			want = wantOf(c, meta, tips)
 		}
 		l.mu.Unlock()
 		if want != nil {
@@ -146,18 +146,23 @@ func (l *Log) Want(c Conv) *Sync {
 	l.heal(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.wantLocked(c, l.loadMeta(l.bc(c.ID), c))
+	bc := l.bc(c.ID)
+	return wantOf(c, l.loadMeta(bc, c), l.tips(bc))
 }
 
-func (l *Log) wantLocked(c Conv, meta *Meta) *Sync {
+func wantOf(c Conv, meta *Meta, tips map[string]*authorTips) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
-	for _, author := range meta.authors() {
+	for _, author := range authorsOf(meta, tips) {
 		b, err := hex.DecodeString(author)
 		if err != nil {
 			continue
 		}
-		have := &Have{Author: b, Seq: meta.VV[author], State: meta.state(author)}
-		for _, h := range meta.tipsOf(author, tipGap) {
+		have := &Have{Author: b, Seq: meta.VV[author], State: tips[author].state()}
+		var gaps []chainHash
+		if t := tips[author]; t != nil {
+			gaps = t.gaps
+		}
+		for _, h := range gaps {
 			if len(have.Missing) == maxMissing {
 				break
 			}
@@ -184,7 +189,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	}
 	l.mu.Lock()
 	bc := l.bc(c.ID)
-	meta := l.loadMeta(bc, c)
+	meta, tips := l.loadMeta(bc, c), l.tips(bc)
 	l.mu.Unlock()
 
 	var out []*Sync
@@ -256,7 +261,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		}
 	}
 	if !full {
-		full = !l.answerTips(bc, meta, theirs, states, missing, sent, add)
+		full = !l.answerTips(bc, tips, theirs, states, missing, sent, add)
 	}
 	flush()
 	if full && len(out) > 0 {
@@ -269,7 +274,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 // author whose tips differ from the asker's, those at our heads. It reports false when the answer
 // is full. The order is not fixed, so that a flood of branches does not hold the same ones back
 // every time.
-func (l *Log) answerTips(bc string, meta *Meta, theirs map[string]uint64, states map[string][]byte, missing []chainHash,
+func (l *Log) answerTips(bc string, tips map[string]*authorTips, theirs map[string]uint64, states map[string][]byte, missing []chainHash,
 	sent map[string]bool, add func([]byte) bool) bool {
 	give := func(h chainHash) bool {
 		l.mu.Lock()
@@ -287,11 +292,11 @@ func (l *Log) answerTips(bc string, meta *Meta, theirs map[string]uint64, states
 			return false
 		}
 	}
-	for author := range meta.Tips {
-		if bytes.Equal(meta.state(author), states[author]) {
+	for author, t := range tips {
+		if bytes.Equal(t.state(), states[author]) {
 			continue
 		}
-		heads := meta.tipsOf(author, tipHead)
+		heads := append([]chainHash(nil), t.heads...)
 		rand.Shuffle(len(heads), func(i, j int) { heads[i], heads[j] = heads[j], heads[i] })
 		for _, h := range heads {
 			if !give(h) {

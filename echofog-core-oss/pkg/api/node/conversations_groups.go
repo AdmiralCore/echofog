@@ -287,8 +287,7 @@ func (f *convsFacade) syncTarget(m *convlog.Sync) (string, []byte) {
 	if !ok {
 		return "", nil
 	}
-	meta, _ := f.log.Meta(c)
-	return c.Group, meta.Digest()
+	return c.Group, f.log.Digest(c)
 }
 
 // groupHistoryArrived tells the group's listeners that earlier messages came in.

@@ -28,6 +28,7 @@ const (
 	pfxSound  = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
 	pfxReach  = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
 	pfxLink   = "cl/l/" // bc/id           -> the event's link in its author's chain (chain.go)
+	pfxTip    = "cl/h/" // bc/h|g/hash/ba  -> author: a head or a gap of their chains (tips.go)
 	pfxNext   = "cl/n/" // bc/ba/hash      -> the full hash of the event that names hash as the one before it
 )
 

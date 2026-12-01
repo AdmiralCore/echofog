@@ -54,26 +54,6 @@ func (l *Log) storeLink(bc string, e *Event) (sets []storage.Entry, forked bool)
 	return append(sets, storage.Entry{Key: k, Value: h[:]}), false
 }
 
-// noteTips takes the event into its author's tips. Call before its link is stored with the writes.
-func (l *Log) noteTips(t *txn, e *Event, author string) {
-	h, prev := hashOf(e), prevOfEvent(e)
-	x := hex.EncodeToString(h[:])
-	for a := range t.meta.Tips {
-		t.meta.dropTip(a, tipGap+x) // whoever named it before it came
-	}
-	if !l.followed(t.bc, AuthorID(e), h) {
-		t.meta.addTip(author, tipHead+x)
-	}
-	if prev == (chainHash{}) {
-		return
-	}
-	p := hex.EncodeToString(prev[:])
-	t.meta.dropTip(author, tipHead+p)
-	if !l.holds(t.bc, prev) {
-		t.meta.addTip(author, tipGap+p)
-	}
-}
-
 // holds reports whether the event with full hash h is stored.
 func (l *Log) holds(bc string, h chainHash) bool {
 	k := linkKey(bc, h.id())

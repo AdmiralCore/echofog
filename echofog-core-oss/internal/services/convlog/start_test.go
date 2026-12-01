@@ -177,9 +177,7 @@ func TestSyncBringsCopiesToOneStateWhateverWasGivenToOne(t *testing.T) {
 				if p1, p2 := picture(t, ly, c, who), picture(t, lz, c, who); p1 != p2 {
 					t.Fatalf("the copies differ:\n%s\n--- other:\n%s", p1, p2)
 				}
-				my, _ := ly.Meta(c)
-				mz, _ := lz.Meta(c)
-				if !bytes.Equal(my.Digest(), mz.Digest()) {
+				if !bytes.Equal(ly.Digest(c), lz.Digest(c)) {
 					t.Fatal("one set of events, two fingerprints")
 				}
 			})
