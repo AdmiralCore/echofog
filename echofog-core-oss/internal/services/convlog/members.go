@@ -2,6 +2,8 @@ package convlog
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"sort"
 	"strings"
 
@@ -111,6 +113,27 @@ type GroupRules interface {
 	DefaultRole(c Conv) string
 }
 
+// StartRules is what GroupRules also say of a group whose genesis commits to the event its history
+// starts at: the commitment (StartCommit).
+type StartRules interface {
+	Start(c Conv) ([]byte, bool)
+}
+
+// StartCommit commits to a roster that is to start a group's history, all it signs but the
+// conversation, which the group's id decides (services.md §10).
+func StartCommit(author []byte, seq, lamport uint64, tsMs int64, body []byte) []byte {
+	bh := sha256.Sum256(body)
+	h := sha256.New()
+	h.Write([]byte("echofog-group-start-v1"))
+	h.Write(author)
+	h.Write(binary.BigEndian.AppendUint64(nil, seq))
+	h.Write(binary.BigEndian.AppendUint64(nil, lamport))
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(tsMs)))
+	h.Write(binary.BigEndian.AppendUint32(nil, KindMember))
+	h.Write(bh[:])
+	return h.Sum(nil)
+}
+
 // pos is a point of a conversation's order.
 type pos struct {
 	L  uint64
@@ -133,13 +156,26 @@ type memberEv struct {
 	body   *MemberBody
 	hash   chainHash // its full hash, and the one it names as before it
 	prev   chainHash
+	origin []byte // of a roster: its start commitment (StartCommit)
 }
 
 func (ev memberEv) signed() signedAt { return signedAt{ev.hash, ev.prev} }
 
 func newMemberEv(e *Event, id EventID, b *MemberBody) memberEv {
-	return memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b,
+	ev := memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b,
 		hash: hashOf(e), prev: prevOfEvent(e)}
+	if b.Action == MemberRoster {
+		ev.origin = StartCommit(e.Author, e.Seq, e.Lamport, e.TsMs, e.Body)
+	}
+	return ev
+}
+
+// startOf is the commitment the group's id makes to its start, when it makes one.
+func startOf(rules GroupRules, c Conv) ([]byte, bool) {
+	if sr, ok := rules.(StartRules); ok {
+		return sr.Start(c)
+	}
+	return nil, false
 }
 
 // members is the membership history of one group, in log order.
@@ -288,9 +324,16 @@ func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos
 	cur, targetIn := s.roles[target]
 	// nobody acts on the owner; anyone else only on a lower rank
 	outranks := func() bool { return cur.Rank < ownerRank && actor.Rank > cur.Rank }
+	// Ownership does not move: two hand-overs one owner signs on two branches cannot be told apart
+	// without witnesses, so none is taken (services.md §10)
+	_, pinned := startOf(rules, c)
+	givesOwnership := func(name string) bool {
+		r, ok := s.role(rules, name)
+		return pinned && ok && r.Rank >= ownerRank
+	}
 	switch b.Action {
 	case MemberJoin:
-		if s.banned[target] {
+		if s.banned[target] || givesOwnership(b.Role) {
 			return false
 		}
 		if targetIn {
@@ -324,7 +367,7 @@ func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos
 		return true
 	case MemberRole:
 		r, ok := s.role(rules, b.Role)
-		if !ok || !isMember || !targetIn || actor.Perms&PermManageRoles == 0 {
+		if !ok || givesOwnership(b.Role) || !isMember || !targetIn || actor.Perms&PermManageRoles == 0 {
 			return false
 		}
 		if r.Rank >= ownerRank {
@@ -495,14 +538,19 @@ func (m *members) walk(rules GroupRules, c Conv, visit func(ev memberEv, before 
 	return s, m.evs[ri].at, true
 }
 
-// rosterIndex is the place of the founder's first roster in log order, -1 when there is none.
+// rosterIndex is the place of the roster the history starts at, -1 when there is none: the one the
+// group's id names, and for a group whose id names none, the founder's first one in log order.
 func (m *members) rosterIndex(rules GroupRules, c Conv, excl map[pos]bool) int {
 	founder, ok := rules.Founder(c)
 	if !ok {
 		return -1
 	}
+	want, pinned := startOf(rules, c)
 	for i, ev := range m.evs {
-		if ev.body.Action == MemberRoster && ev.author == founder && !excl[ev.at] {
+		if ev.body.Action != MemberRoster || ev.author != founder || excl[ev.at] {
+			continue
+		}
+		if !pinned || ev.prev == (chainHash{}) && bytes.Equal(ev.origin, want) {
 			return i
 		}
 	}

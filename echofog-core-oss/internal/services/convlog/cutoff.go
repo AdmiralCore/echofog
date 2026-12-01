@@ -61,7 +61,10 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			}
 			id := idOf(e)
 			gone[string(en.Key)] = true
-			dels = append(dels, en.Key, indexKey(bc, id.String()))
+			dels = append(dels, en.Key, indexKey(bc, id.String()), linkKey(bc, id))
+			if p := prevOfEvent(e); p != (chainHash{}) {
+				dels = append(dels, nextKey(bc, l.ba(peerHex(AuthorID(e))), p))
+			}
 			if e.Kind == KindMember {
 				dels = append(dels, memberKey(bc, e.Lamport, id.String()))
 			}
@@ -246,8 +249,8 @@ func selfJoin(ev memberEv) bool {
 // and the cuts found there that speak of the founder are held against the other rosters.
 func (m *members) dropRosters(rules GroupRules, c Conv, excl map[pos]bool) {
 	founder, ok := rules.Founder(c)
-	if !ok {
-		return
+	if _, pinned := startOf(rules, c); !ok || pinned {
+		return // the group's id names its start: no other roster is ever weighed as one
 	}
 	for fell := true; fell; {
 		fell = false

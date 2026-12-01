@@ -1248,6 +1248,15 @@ A member let in again more than 16 times has more chains than `seen` holds, and 
 keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 
+**Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role
+change, a join with that role) is refused. **Handing a group over is put off until epochs with
+witnesses:** the owner signs the hand-over alone, and an owner who contradicts themselves, signing two
+hand-overs on two branches of their chain, cannot be settled without somebody else's word on which
+came first. The clock and the id are the signer's to choose, and freezing the group instead would give
+a former key holder a button that freezes it. So the owner is the creator, and cannot leave while
+others are in; they can close the group. Raising to admin and demoting stay. A node marks a fork of
+any author's chain; one of the owner's is shown as a warning, and nothing is frozen.
+
 **The fingerprint.** Two events can fill one number, so numbers alone do not tell what a copy holds.
 Per author a copy has **tips**: the full hashes of that author's events it holds that no held event
 names as `prev` (the heads, every branch of a fork included), and the `prev` values its events name

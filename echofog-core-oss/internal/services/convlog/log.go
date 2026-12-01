@@ -584,15 +584,32 @@ func (m *Meta) markFork(author string, seq uint64) {
 	m.Forks[author] = seq
 }
 
+// markChainFork notes that author signed two events after one, the later one numbered seq.
+func (m *Meta) markChainFork(author string, seq uint64) {
+	if m.ChainForks == nil {
+		m.ChainForks = map[string]uint64{}
+	}
+	m.ChainForks[author] = seq
+}
+
+// ChainForked reports whether peer was seen signing two events after one in c.
+func (l *Log) ChainForked(c Conv, peer types.PeerID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.loadMeta(l.bc(c.ID), c).ChainForks[peerHex(peer)] != 0
+}
+
 // keep stores an event (new) or its rewritten form (replay) and advances the version vector.
 func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode applyMode) {
 	author := peerHex(AuthorID(e))
 	ba := l.ba(author)
 	ekey := eventKey(t.bc, ba, e.Seq)
+	l.noteTips(t, e, author)
 	links, forked := l.storeLink(t.bc, e)
 	t.head = append(t.head, links...)
 	if forked {
 		t.meta.markFork(author, e.Seq)
+		t.meta.markChainFork(author, e.Seq)
 		if mode == modeNew {
 			warnFork(t.meta.Conv, author, e.Seq)
 		}
@@ -1100,6 +1117,8 @@ type Draft struct {
 	Thread  EventID
 	Body    []byte
 	Ext     []byte
+	// TsMs is the event's time when the writer has committed to it already (a group's start); 0: now.
+	TsMs int64
 }
 
 // Append writes an event of this account and returns its encoded form, to send to the others.
@@ -1196,6 +1215,9 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	}
 	e := &Event{Conv: c.ID[:], Author: l.selfPub, Seq: seq, Lamport: meta.MaxLamport + 1,
 		TsMs: l.now().UnixMilli(), Kind: d.Kind, Body: d.Body, Ext: d.Ext}
+	if d.TsMs != 0 {
+		e.TsMs = d.TsMs
+	}
 	if c.Kind == KindGroup && d.Kind == KindMember {
 		body, err := l.withSeen(c, bc, d.Body)
 		if err != nil {

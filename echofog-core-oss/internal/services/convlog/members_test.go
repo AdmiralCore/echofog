@@ -14,8 +14,11 @@ import (
 type testRules struct {
 	founder types.PeerID
 	channel bool
-	private bool // joining takes an invitation (InviteRules)
+	private bool   // joining takes an invitation (InviteRules)
+	start   []byte // the commitment to the group's start (StartRules)
 }
+
+func (r testRules) Start(Conv) ([]byte, bool) { return r.start, len(r.start) > 0 }
 
 func (r testRules) NeedsInvite(Conv) bool { return r.private }
 

@@ -3,6 +3,7 @@ package convlog
 import (
 	"bytes"
 	"encoding/hex"
+	"math/rand/v2"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
@@ -123,16 +124,17 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			_, _, _ = l.ingest(c, raw, false) // a bad event does not stop the others
 		}
 		l.RebuildIfNeeded(c)
-		if x.Events.GetMore() {
-			l.mu.Lock()
-			meta := l.loadMeta(l.bc(c.ID), c)
-			progressed := !bytes.Equal(meta.Digest(), before)
-			want := l.wantLocked(c, meta)
-			l.mu.Unlock()
-			if !progressed {
-				// the page held nothing we could take: asking again would bring the same page
-				return nil
-			}
+		l.mu.Lock()
+		meta := l.loadMeta(l.bc(c.ID), c)
+		progressed := !bytes.Equal(meta.Digest(), before)
+		var want *Sync
+		// more pages, or an event just taken names one we lack. A page that held nothing we could
+		// take would only come again.
+		if progressed && (x.Events.GetMore() || meta.hasGaps()) {
+			want = l.wantLocked(c, meta)
+		}
+		l.mu.Unlock()
+		if want != nil {
 			return []*Sync{want}
 		}
 	}
@@ -149,12 +151,19 @@ func (l *Log) Want(c Conv) *Sync {
 
 func (l *Log) wantLocked(c Conv, meta *Meta) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
-	for author, seq := range meta.VV {
+	for _, author := range meta.authors() {
 		b, err := hex.DecodeString(author)
-		if err != nil || seq == 0 {
+		if err != nil {
 			continue
 		}
-		w.Have = append(w.Have, &Have{Author: b, Seq: seq})
+		have := &Have{Author: b, Seq: meta.VV[author], State: meta.state(author)}
+		for _, h := range meta.tipsOf(author, tipGap) {
+			if len(have.Missing) == maxMissing {
+				break
+			}
+			have.Missing = append(have.Missing, append([]byte(nil), h[:]...))
+		}
+		w.Have = append(w.Have, have)
 	}
 	return &Sync{M: &Sync_Want{Want: w}}
 }
@@ -162,8 +171,16 @@ func (l *Log) wantLocked(c Conv, meta *Meta) *Sync {
 // answer sends the asker every event we hold above what it has, author by author.
 func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	theirs := map[string]uint64{}
+	states := map[string][]byte{}
+	var missing []chainHash
 	for _, h := range have {
-		theirs[hex.EncodeToString(h.GetAuthor())] = h.GetSeq()
+		a := hex.EncodeToString(h.GetAuthor())
+		theirs[a], states[a] = h.GetSeq(), h.GetState()
+		for i, m := range h.GetMissing() {
+			if i < maxMissing && len(m) == hashLen {
+				missing = append(missing, chainHash(m))
+			}
+		}
 	}
 	l.mu.Lock()
 	bc := l.bc(c.ID)
@@ -238,21 +255,51 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 			break
 		}
 	}
-	if !full && len(meta.Forks) > 0 {
-		if forks, err := l.st.FindValues(forkPrefix(bc), 0); err == nil {
-			for _, e := range forks {
-				if !add(e.Value) {
-					full = true
-					break
-				}
-			}
-		}
+	if !full {
+		full = !l.answerTips(bc, meta, theirs, states, missing, sent, add)
 	}
 	flush()
 	if full && len(out) > 0 {
 		out[len(out)-1].GetEvents().More = true
 	}
 	return out
+}
+
+// answerTips sends what the numbers above do not reach: the events asked for by hash, and for an
+// author whose tips differ from the asker's, those at our heads. It reports false when the answer
+// is full. The order is not fixed, so that a flood of branches does not hold the same ones back
+// every time.
+func (l *Log) answerTips(bc string, meta *Meta, theirs map[string]uint64, states map[string][]byte, missing []chainHash,
+	sent map[string]bool, add func([]byte) bool) bool {
+	give := func(h chainHash) bool {
+		l.mu.Lock()
+		raw, e, fork := l.eventByHash(bc, h)
+		l.mu.Unlock()
+		// one above the asker's number, in its own place, goes with its number
+		if raw == nil || sent[string(raw)] || (!fork && e.Seq > theirs[peerHex(AuthorID(e))]) {
+			return true
+		}
+		sent[string(raw)] = true
+		return add(raw)
+	}
+	for _, h := range missing {
+		if !give(h) {
+			return false
+		}
+	}
+	for author := range meta.Tips {
+		if bytes.Equal(meta.state(author), states[author]) {
+			continue
+		}
+		heads := meta.tipsOf(author, tipHead)
+		rand.Shuffle(len(heads), func(i, j int) { heads[i], heads[j] = heads[j], heads[i] })
+		for _, h := range heads {
+			if !give(h) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Announce is an IHave of c: the newest seq held of each of authors (peer ids).

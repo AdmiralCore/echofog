@@ -54,6 +54,64 @@ func (l *Log) storeLink(bc string, e *Event) (sets []storage.Entry, forked bool)
 	return append(sets, storage.Entry{Key: k, Value: h[:]}), false
 }
 
+// noteTips takes the event into its author's tips. Call before its link is stored with the writes.
+func (l *Log) noteTips(t *txn, e *Event, author string) {
+	h, prev := hashOf(e), prevOfEvent(e)
+	x := hex.EncodeToString(h[:])
+	for a := range t.meta.Tips {
+		t.meta.dropTip(a, tipGap+x) // whoever named it before it came
+	}
+	if !l.followed(t.bc, AuthorID(e), h) {
+		t.meta.addTip(author, tipHead+x)
+	}
+	if prev == (chainHash{}) {
+		return
+	}
+	p := hex.EncodeToString(prev[:])
+	t.meta.dropTip(author, tipHead+p)
+	if !l.holds(t.bc, prev) {
+		t.meta.addTip(author, tipGap+p)
+	}
+}
+
+// holds reports whether the event with full hash h is stored.
+func (l *Log) holds(bc string, h chainHash) bool {
+	k := linkKey(bc, h.id())
+	if !l.st.Exists(k) {
+		return false
+	}
+	raw, err := l.st.Get(k)
+	return err == nil && len(raw) >= hashLen && bytes.Equal(raw[:hashLen], h[:])
+}
+
+// eventByHash is the stored event with full hash h, and whether it sits beside another one under
+// its number.
+func (l *Log) eventByHash(bc string, h chainHash) (raw []byte, e *Event, fork bool) {
+	if !l.holds(bc, h) {
+		return nil, nil, false
+	}
+	k := indexKey(bc, h.id().String())
+	marker, err := l.st.Get(k)
+	var ie indexEntry
+	if err != nil || json.Unmarshal(marker, &ie) != nil {
+		return nil, nil, false
+	}
+	for i, key := range [][]byte{eventKey(bc, l.ba(ie.A), ie.S), forkKey(bc, h.id().String())} {
+		if !l.st.Exists(key) {
+			continue
+		}
+		got, err := l.st.Get(key)
+		if err != nil {
+			continue
+		}
+		x := &Event{}
+		if proto.Unmarshal(got, x) == nil && hashOf(x) == h {
+			return got, x, i == 1
+		}
+	}
+	return nil, nil, false
+}
+
 // followed reports whether some stored event of author names h as the one before it.
 func (l *Log) followed(bc string, author types.PeerID, h chainHash) bool {
 	return l.st.Exists(nextKey(bc, l.ba(peerHex(author)), h))

@@ -140,6 +140,32 @@ func (l *Log) InviteOf(c Conv, n string) (Invite, bool) {
 	return Invite{}, false
 }
 
+// RemovedBeforeInvite reports whether peer was removed from c and every removal of them stands
+// before invitation n in the log's order: n was made for somebody already out. It does not depend
+// on anybody's clock.
+func (l *Log) RemovedBeforeInvite(c Conv, peer types.PeerID, n string) bool {
+	rules := l.groupRules()
+	if c.Kind != KindGroup || rules == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	made, before, after := false, false, false
+	l.membersOf(l.bc(c.ID)).walk(rules, c, func(ev memberEv, _ *memberState, allowed bool) bool {
+		switch {
+		case !allowed:
+		case ev.body.Action == MemberInvite && ev.body.Invite.N == n && !ev.body.Invite.Revoked:
+			made = true
+		case ev.body.Action == MemberRemove || ev.body.Action == MemberBan:
+			if target, ok := pubToID(ev.body.Member); ok && target == peer {
+				before, after = before || !made, after || made
+			}
+		}
+		return true
+	})
+	return made && before && !after
+}
+
 // AppendInvite makes an invitation of a group, or revokes one (d.Revoked).
 func (l *Log) AppendInvite(c Conv, d *InviteDef) ([]byte, EventID, error) {
 	if c.Kind != KindGroup {
