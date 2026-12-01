@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
+import { soundFor } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
@@ -209,6 +210,12 @@ export async function loadChats() {
 }
 
 // a change of one chat: its row in the list and, when it is open, its messages
+/** The node's choice for a chat: its mode and the unix time it is silenced until (WIRE-CHAT-NOTIFY-1c). */
+async function chatNotifyState(ref) {
+  const [mode, mutedUntil] = await Promise.all([App.ChatNotify(ref), App.ChatMutedUntil(ref)]);
+  return { mode: mode || 'all', mutedUntil: mutedUntil || 0 };
+}
+
 async function changed(ev) {
   const id = chatIdOf(ev.ref);
   const d = ev.conversation;
@@ -227,7 +234,12 @@ async function changed(ev) {
   const open = get(activeId) === id;
   const couldSend = row.can?.send;
   const arrived = d.last && !d.last.mine && (fresh || d.last.id !== row.lastId);
-  if (arrived && !get(muted).has(id) && msgs.some((m) => m.id === d.last.id && !m.system)) play('receive', { quiet: inCall() });
+  if (arrived && !get(muted).has(id) && msgs.some((m) => m.id === d.last.id && !m.system)) {
+    // the choice the user made for this chat (WIRE-CHAT-NOTIFY-1c): silenced for a while, nothing, or mentions only
+    chatNotifyState(ev.ref)
+      .then((st) => { if (soundFor({ ...st, nowSec: Math.floor(Date.now() / 1000), mention: (d.mentions || 0) > 0 })) play('receive', { quiet: inCall() }); })
+      .catch(() => play('receive', { quiet: inCall() })); // a node that does not answer does not silence the chat
+  }
   patch(id, (c) => ({ ...c, ...rowOf(d), unread: open && get(focused) ? 0 : d.unread || 0 }));
   if (!open) return;
   if (ev.reload) {

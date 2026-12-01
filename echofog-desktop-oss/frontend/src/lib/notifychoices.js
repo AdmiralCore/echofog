@@ -19,3 +19,14 @@ export function muteUntilFor(choice, nowSec) {
 export function threadFollowed(list, root) {
   return Array.isArray(list) && !!root && list.includes(root);
 }
+
+/**
+ * Whether a new message makes a sound (WIRE-CHAT-NOTIFY-1c): not while the chat is silenced until a unix time, not
+ * when its choice is nothing, and with mentions only only when a mention waits. One rule for every arrival.
+ */
+export function soundFor({ mode, mutedUntil, nowSec, mention }) {
+  if (mutedUntil && mutedUntil > nowSec) return false;
+  if (mode === 'none') return false;
+  if (mode === 'mentions') return !!mention;
+  return true;
+}
