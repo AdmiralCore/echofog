@@ -20,6 +20,8 @@ func TestWireNotify_WithoutANodeTheCallsSayNotStarted(t *testing.T) {
 	assert.ErrorIs(t, err, errNodeNotStarted)
 	assert.ErrorIs(t, a.SetChatMutedUntil(ref, 0), errNodeNotStarted)
 	assert.ErrorIs(t, a.ChatFollow(ref, "m1", true), errNodeNotStarted)
+	_, err = a.ChatFollowing(ref)
+	assert.ErrorIs(t, err, errNodeNotStarted)
 	_, err = a.GroupVoice("g1", "")
 	assert.ErrorIs(t, err, errNodeNotStarted)
 	assert.ErrorIs(t, a.BanContact("p1"), errNodeNotStarted)
