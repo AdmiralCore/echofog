@@ -4,14 +4,17 @@ A thin Java host around two things that already exist: the v2 core (`echofog-cor
 gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web view. Design:
 [docs/design/android-client.md](../docs/design/android-client.md).
 
-**What works:** the core starts with its account sealed by a key of the Android Keystore;
-the interface loads from the package and talks to the core over a message port. The core follows the window
-and the service (foreground, limited, suspended). Staying connected is opt-in: the app asks once; without a
-yes there is no service, and a scheduled job fetches the mailbox about every 15 minutes, with no push
-service. A new message shows a notification that says only "New message"; a stranger's request is quiet.
-**What does not yet:** the binding's list of methods for the screens is empty, so the login screen says "Not
-available on Android yet": joining, contacts, messages and the recovery phrase have no screen. The binding
-keeps only one entry node (no entry list), and there are no calls or VPN.
+**What works:** a clean install makes a new account (the phrase is shown once, on a native screen that cannot be
+captured) or restores one from its phrase; the account is sealed by a key of the Android Keystore. The
+interface loads from the package and talks to the core over a message port: the desktop's country and entry
+node cards, and a short screen of contacts and messages. The host asks before the country, the entry node or a
+contact changes. The core follows the window and the service (foreground, limited, suspended). Staying
+connected is opt-in: the app asks once; without a yes there is no service, and a scheduled job fetches the
+mailbox about every 15 minutes, with no push service. A new message shows a notification that says only "New
+message"; a stranger's request is quiet.
+**What does not yet:** the desktop's chats, spaces, files, calls and settings; showing the phrase again; a
+phrase with an extra passphrase; an entry list (one entry node is kept, and one given as a link stops working
+when the link's card expires); VPN. The core's own texts are Russian in both languages.
 
 ## Test harness
 

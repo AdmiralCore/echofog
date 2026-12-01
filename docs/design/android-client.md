@@ -1,7 +1,7 @@
 # Android client (protocol v2): architecture
 
 Draft, 2026-11-30; no wire change; binding rules: platforms.md. **[code]** is in the tree, **[plan]** is not
-written, **[check]** needs a device or an emulator (the `.aar` builds; nothing has run on either).
+written, **[check]** needs a device or an emulator (first runs on an emulator: ANDROID-RUN-1, ANDROID-UI-1).
 
 ## 1. Layers
 
@@ -9,7 +9,7 @@ written, **[check]** needs a device or an emulator (the `.aar` builds; nothing h
 |---|---|---|
 | Core | Go, `echofog-core-oss/internal/v2/…`, the same code as the desktop | [code] |
 | Binding | `echofog-core-oss/mobile` (gomobile bind): `Start`, `Stop`, `Call`, `NetworkChanged`, `Background`, `Callbacks`, `SecretStore`. One facade; no second one | [code] |
-| Host | `echofog-android-oss`: Activity with WebView, foreground service, Keystore; Java, built without Gradle (first apk); link intents and message notifications to come | [code], not run on a device |
+| Host | `echofog-android-oss`: Activity with WebView, native account screens, foreground service, Keystore, message notifications; Java, built without Gradle; link intents to come | [code], run on an emulator |
 | UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK; `src/lib/android` stands in for the Wails runtime | [code] |
 
 The binding imports no `pkg/node`, `pkg/api/node` or v1 network tree (AD1, AD8; a test and a CI step).
@@ -33,7 +33,7 @@ named command of platforms.md §1.3, unchanged.
 - **Allow list only** (the page shows other people's text; an injected script must reach only what screens need):
   a map of names to functions. No method is looked up by name on an object, so nothing unlisted is reachable, a
   missing function does not compile and unused methods can be dropped by the linker. Adding a line is a reviewed
-  change. **Today the list is empty:** every generic call is refused.
+  change. **Today:** the methods of the first screens (platforms.md §1.3), four of them confirmed by the host.
 - Arguments: exact count, at most 4 MiB; `null` becomes the zero value. Unknown object fields are refused,
   stricter than Wails (decided): what a screen sends is fixed when its name is listed, with a test per name.
   A function with a variadic parameter, or a callback, channel or non-empty interface anywhere in an
@@ -96,7 +96,7 @@ a resume the page reloads by revision.
   origin (**[check]**), only arrays reach `Call`, links open after confirmation, no backup, no release debugging.
 - [plan] Only the launcher and link activities are exported; `PendingIntent`s are immutable. A link from outside
   opens a preview and acts only after a tap. Calls that weaken protection (anonymity, proxy, access mode, bootstrap
-  nodes) need a native confirmation. No message text on the lock screen by default, no links or secrets in logcat.
+  nodes) need a native confirmation ([code]: country, entry node, new contact). No message text on the lock screen by default, no links or secrets in logcat.
 
 ## 3. Background and delivery without Google
 
@@ -135,8 +135,8 @@ without it nothing reached a new process on a device (ANDROID-RUN-1). E19-2a rep
   fresh IV, the entropy as additional data. No user authentication on this key (background fetch must open
   it); an app lock is a separate UI gate. `data_dir` is excluded from backup and device transfer.
 - Lost key: `Start` fails; the host offers recovery by phrase and never wipes or renews an account silently.
-- **Gaps:** no call returns the sealed phrase (such an account cannot be backed up), and a phrase from the
-  config is not sealed. Both need host-only functions and `FLAG_SECURE` native screens [plan], not the page.
+- An account is made or restored on native `FLAG_SECURE` screens [code]. **Gaps:** no call returns the sealed
+  phrase, and a phrase from the config is not sealed: both need such screens and functions [plan], not the page.
 - **Memory locking, open risk.** `internal/v2/secret` probes once, falls back to ordinary memory below 256 KiB of
   `RLIMIT_MEMLOCK` (Android often has 64 KiB) and reports `node.memory-protection` [code]. Other packages linked
   into `mobile` call memguard directly (`v2/chat/crypto`, `internal/crypto/x3dh` and `keymanager`,
@@ -182,14 +182,14 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | ID | Task | Class | Model |
 |---|---|---|---|
 | E19-1 | generic call with an empty allow list; panics in `Call`; `Stop` without the node lock (this branch) | B | sonnet |
-| E19-3h | **memguard hang** (seen on Windows): on the Android emulator, start/stop rounds and many chat sessions; does `Start` hang? | A | sonnet |
+| E19-3h | **memguard hang** (Windows: `go test ./mobile/` hangs since pilot3-cand10-2, run it on Linux): on Android, start/stop rounds, many chat sessions; does `Start` hang? | A | sonnet |
 | E19-3m | memguard bypasses: every direct call goes through `internal/v2/secret`; run many sessions and start/stop cycles under 64 KiB | A | sonnet, architect review |
 | E19-3 | `.aar` in CI, size budget, **take the wallet code out of the `.aar`** (`exit_gateway/core` → `tonwallet`, AD16) | B | sonnet |
 | E19-2 | after cand11: extract `pkg/api/v2api` (§2.3); fill the list domain by domain; event signals (§2.4) | B | sonnet |
 | E19-2a | first domain of E19-2: bootstrap and connection keeper in the binding (§3) | B | sonnet |
 | E19-4 | Keystore store, backup exclusion, recovery by phrase, memory notice | A | sonnet, architect review |
 | E19-4a | `identity.sealed`: fsync the file and its directory around the rename | B | sonnet |
-| E19-4b | show the sealed phrase: host-only call, `FLAG_SECURE` screen; seal a phrase given in the config | A | sonnet, architect review |
+| E19-4b | show the sealed phrase again: host-only call, `FLAG_SECURE` screen; seal a phrase given in the config | A | sonnet, architect review |
 | E19-5a | `limited` keeps the sessions of a call, room or transfer | B | sonnet |
 | E19-5 | background left: jobs after a reboot, power flags, battery measurement, device checks | A | sonnet, architect review |
 | E19-6 | web view host, file tickets, hardening (§2.5), links, network callback | A | sonnet, architect review |

@@ -76,6 +76,10 @@ exposes only gomobile types:
 | `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`); a change ends the pause of the mailbox fetch loop |
 | `FetchOnce(timeoutSeconds) error` | one fetch of the mailbox queues that returns when it is over, for a job the system schedules while the app keeps no connection. The limit is 25 s when not positive and at most 120 s. A suspended node is `limited` for the fetch and a few seconds after it, within the limit, so that receipts and the outbox can leave (best effort); then the state of `Background` holds again |
 | `NewMnemonic() (string, error)` | a new 12-word recovery phrase, for the app to show and keep |
+| `HasAccount(dataDir) (bool, error)` | whether `dataDir` holds a sealed account; an error means it cannot be told, and no account may be made then |
+| `CheckPhrase(phrase) string` | what is wrong with a typed phrase: empty, `count:N` (N words, not 12 or 24), `word:I` (the I-th word is not in the list) or `checksum` |
+| `CreateAccount(dataDir, phrase, SecretStore) error` | seals the phrase (normalized) as the account. Refused while a node runs, without a `SecretStore`, where an account is, or for a phrase `CheckPhrase` refuses; an account is never replaced. A phrase with an extra BIP-39 passphrase is not supported |
+| `DescribeCall(method, value) (string, error)` | for the host's question before `AddBootstrapNode` or `PhoneAddContact` (below): JSON `kind`, `address`, `node` (8 hex digits), `replaces`, read by the parser that will act on `value`; nothing is dialed, and what the call would refuse is refused here |
 | `Callbacks.Protect(fd)`, `Callbacks.LocalAddrs()`, `Callbacks.OnEvent(json)` | the `protect`, `local_addrs` flags of §2, and the events |
 | `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
 
@@ -87,19 +91,32 @@ Commands today: `self`, `status`, `report`, `contacts`, `set_alias`, `delete_con
 **A node without a listener** (a phone) is hidden: it has no public card, and `access` gives the contact
 link that leads through its entry node (drafts/reach-card.md).
 
-**Entry node** (a stand-in until the binding has the entry list and the connection keeper): the line that
-joined last is kept in the sealed store. While there is no session with its node, it is dialed again after
-a start, after `NetworkChanged`, when `Background` allows dialing, before the fetch of `FetchOnce`, and
-otherwise with a pause that doubles from 2 s to 5 min. A suspended node dials only for a fetch.
+**Entry node** (a stand-in until the binding has the entry list and the connection keeper): one line is kept
+in the sealed store, the last that `entry_join` joined or `AddBootstrapNode` took (that one keeps its line
+at once, before it has joined). While there is no session with its node, it is dialed again after a start,
+after `NetworkChanged`, when `Background` allows dialing, before the fetch of `FetchOnce`, and otherwise
+with a pause that doubles from 2 s to 5 min. A suspended node dials only for a fetch.
 
 **Generic call.** When `argsJSON` is a JSON array, `command` names a method the screens use and the array
 holds its arguments in order, as the desktop frontend calls its Wails binding, so that the same frontend
 runs in a web view. Only a name on the binding's allow list runs: the list maps names to functions, no
-method is looked up by name, and any other name is refused. The list is empty today. The number of
+method is looked up by name, and any other name is refused. The number of
 arguments must match, an unknown field of an object is an error (stricter than Wails), and the array is at
 most 4 MiB. A listed method MUST NOT take or return a recovery phrase or a private key, and MUST NOT take
 a file path chosen by the page. The result is the method's result as JSON (`null` when it has none); the
 method's own error is returned unchanged.
+
+**The list today** is what the screens of a first run call. With the names and shapes of the desktop's
+`App`: `GetCountry`, `SetCountry`, `GetBootstrapNodes`, `AddBootstrapNode`, `RemoveBootstrapNode`,
+`CheckBootstrapNode` (the kept line only: it dials, and the line chooses the address). For a short screen of
+contacts and messages, which goes when the desktop's chat screens work there: `PhoneSelf`,
+`PhoneContactLink`, `PhoneContacts`, `PhoneAddContact`, `PhoneHistory`, `PhoneSend`. Before `SetCountry`,
+`AddBootstrapNode`, `RemoveBootstrapNode` and `PhoneAddContact` reach the core the host MUST ask the user in
+a dialog of its own, whose words the page cannot choose.
+
+**Making the account.** The host shows and takes a recovery phrase on its own secure native screens, with
+the functions above; a phrase never passes the page or the generic call. Until there is an account the host
+MUST NOT start the node (`Start` would make one by itself).
 
 **Identity.** Without `mnemonic` the account phrase is made once and sealed by `SecretStore.Wrap`
 (entropy `echofog/mobile/identity/v1`) into `data_dir/identity.sealed`; the next start unwraps it. The phrase
