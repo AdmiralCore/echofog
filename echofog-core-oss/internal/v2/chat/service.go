@@ -165,6 +165,8 @@ type Service struct {
 	// incoming holds the letters being taken in now; closed when the copy at work is done
 	incoming map[[32]byte]chan struct{}
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
+	// announced is the queue each contact was told of (AnnounceQueueTo)
+	announced map[[32]byte][16]byte
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -261,7 +263,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -303,6 +305,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		return nil, err
 	}
 	s.loadTalk()
+	s.loadAnnounced()
 	return s, nil
 }
 
@@ -970,6 +973,69 @@ func (s *Service) invalidate(node [32]byte) {
 			s.resizeLocked(it)
 			_ = s.persist(it)
 		}
+	}
+}
+
+// announcedKey is the one record of the queues the contacts were told of, as talkKey is of the talk.
+const announcedKey = "announced"
+
+// maxAnnounced bounds the contacts whose queue is remembered.
+const maxAnnounced = 4096
+
+// AnnounceQueueTo tells each of the contacts that was not told of the queue yet; one that was is left
+// alone. A contact that came after the queue was made is told by the next call.
+func (s *Service) AnnounceQueueTo(contacts [][32]byte, q mailbox.QueueRef, card []byte) {
+	changed := false
+	for _, c := range contacts {
+		s.mu.Lock()
+		told := s.announced[c] == q.Queue
+		full := len(s.announced) >= maxAnnounced
+		_, known := s.announced[c]
+		s.mu.Unlock()
+		if told || (full && !known) {
+			continue
+		}
+		if s.AnnounceQueue(c, q, card) != nil {
+			continue // the outbox is full: the next call tries again
+		}
+		s.mu.Lock()
+		s.announced[c] = q.Queue
+		s.mu.Unlock()
+		changed = true
+	}
+	if changed {
+		s.saveAnnounced()
+	}
+}
+
+func (s *Service) saveAnnounced() {
+	s.mu.Lock()
+	kept := make(map[string]string, len(s.announced))
+	for c, q := range s.announced {
+		kept[hex.EncodeToString(c[:])] = hex.EncodeToString(q[:])
+	}
+	s.mu.Unlock()
+	if raw, err := json.Marshal(kept); err == nil {
+		_ = s.cfg.Store.Put([]byte(announcedKey), raw) // lost, it costs one more announcement
+	}
+}
+
+func (s *Service) loadAnnounced() {
+	raw, err := s.cfg.Store.Get([]byte(announcedKey))
+	if err != nil {
+		return
+	}
+	var kept map[string]string
+	if json.Unmarshal(raw, &kept) != nil {
+		return
+	}
+	for c, q := range kept {
+		cb, err1 := hex.DecodeString(c)
+		qb, err2 := hex.DecodeString(q)
+		if err1 != nil || err2 != nil || len(cb) != 32 || len(qb) != 16 || len(s.announced) >= maxAnnounced {
+			continue
+		}
+		s.announced[[32]byte(cb)] = [16]byte(qb)
 	}
 }
 

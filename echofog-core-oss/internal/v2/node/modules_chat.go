@@ -232,28 +232,14 @@ func (r *Runtime) registerChat() {
 	var recv *mailbox.Receiver
 	if r.cfg.MailboxRelays != nil {
 		recv, err = mailbox.NewReceiver(mailbox.ReceiverConfig{
-			Store:  r.cfg.Store.Store("v2/mailbox/client"),
-			Dial:   mailboxDialer{r: r, opts: r.clientDialOpt},
-			Relays: r.cfg.MailboxRelays,
-			Now:    r.clock.Now,
-			Handle: svc.ReceiveItem,
-			Announce: func(q mailbox.QueueRef) {
-				var contacts [][32]byte
-				if r.cfg.ChatContacts != nil {
-					contacts = r.cfg.ChatContacts()
-				}
-				for _, c := range contacts {
-					var card []byte
-					if rc := r.cardBook.Latest(q.Relay); rc != nil {
-						card = rc.Env.Raw // a contact whose book lacks the relay can still deposit
-					}
-					if err := svc.AnnounceQueue(c, q, card); err != nil {
-						r.log.Warn("node: announcing a mailbox queue", "err", err)
-					}
-				}
-			},
-			Limited: func() bool { return r.Background() == BackgroundLimited },
-			Wait:    r.cfg.MailboxWait,
+			Store:    r.cfg.Store.Store("v2/mailbox/client"),
+			Dial:     mailboxDialer{r: r, opts: r.clientDialOpt},
+			Relays:   r.cfg.MailboxRelays,
+			Now:      r.clock.Now,
+			Handle:   svc.ReceiveItem,
+			Announce: func(q mailbox.QueueRef) { r.announceTo(svc, q) },
+			Limited:  func() bool { return r.Background() == BackgroundLimited },
+			Wait:     r.cfg.MailboxWait,
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)
@@ -278,6 +264,7 @@ func (r *Runtime) registerChat() {
 						failed = true
 						r.log.Debug("node: mailbox fetch", "err", err)
 					}
+					r.announceQueues() // a contact that came after the queue was made
 				}
 				pause = nextFetchPause(pause, failed, r.Background() == BackgroundLimited)
 				select {
@@ -311,7 +298,35 @@ func (r *Runtime) registerChat() {
 // announceQueues tells the contacts that do not know it yet where this node receives mail while it is
 // away. The queue was announced when it was made, to whoever was a contact then; a contact that came
 // later learns of it here, within a round of the fetch loop.
-func (r *Runtime) announceQueues() {}
+func (r *Runtime) announceQueues() {
+	svc, recv := r.Chat(), r.mailReceiver()
+	if svc == nil || recv == nil {
+		return
+	}
+	for _, q := range recv.Queues() {
+		r.announceTo(svc, q)
+	}
+}
+
+// announceTo tells the contacts of q, with the card of its relay so that a contact whose book lacks
+// the relay can still deposit.
+func (r *Runtime) announceTo(svc *chat.Service, q mailbox.QueueRef) {
+	var contacts [][32]byte
+	if r.cfg.ChatContacts != nil {
+		contacts = r.cfg.ChatContacts()
+	}
+	var card []byte
+	if rc := r.cardBook.Latest(q.Relay); rc != nil {
+		card = rc.Env.Raw
+	}
+	svc.AnnounceQueueTo(contacts, q, card)
+}
+
+func (r *Runtime) mailReceiver() *mailbox.Receiver {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mailRecv
+}
 
 // chatPrekeys returns the device's current prekeys/2 for the DHT records and keeps the hash in the
 // cards (objects.md 3, 5) in step with it. It is nil without chat/2.
