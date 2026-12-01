@@ -119,6 +119,8 @@ type ServerConfig struct {
 	// Incoming, when set, takes the streams whose first frame is INCOMING (R → B); the first frame is
 	// passed on because it was already read.
 	Incoming func(ctx context.Context, p Peer, st *mux.Stream, first frame.Frame)
+	// Probe is what the relay asks of the machine for its metrics (nil: the system's own).
+	Probe SysProbe
 }
 
 type sysClock struct{}
@@ -210,6 +212,13 @@ type Stats struct {
 	Forwarded        atomic.Uint64 // RELAY_DGRAM forwarded
 	RegisterRejected atomic.Uint64 // REGISTER with a bad day or over the per-node limit
 	LimitKills       atomic.Uint64 // stream circuits ended because a cap was exceeded
+	KillsCircuit     atomic.Uint64 // ... of them, the circuit's own 4 GiB (or a signal circuit's)
+	KillsDay         atomic.Uint64 // ... of them, the sender's budget for the day
+	DgramBadFrame    atomic.Uint64 // datagrams dropped: not a frame
+	DgramNoCircuit   atomic.Uint64 // ... no such datagram circuit
+	DgramNotEnd      atomic.Uint64 // ... the sender is not an end of it, or the far end takes no datagrams
+	DgramOverLimit   atomic.Uint64 // ... over a cap or the rate
+	DgramSendFailed  atomic.Uint64 // ... the far end's session refused it
 }
 
 // NewServer returns a relay server.
