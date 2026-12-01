@@ -32,7 +32,8 @@ type dialRun struct {
 
 type runPair struct {
 	pending, failed int
-	owed            bool // a failure whose penalty waits for the end of the run
+	owed            bool   // a failure whose penalty waits for the end of the run
+	epoch           uint64 // the network the latest of those failures was on
 }
 
 // BeginDialRun starts one dial run. Dials under the returned context belong to it; the returned
@@ -117,7 +118,7 @@ func (d *dialRun) settle(taken, failed []session.Pair) {
 }
 
 // owe takes over the penalty of a pair; false: there is no run to wait for.
-func (d *dialRun) owe(p session.Pair) bool {
+func (d *dialRun) owe(p session.Pair, epoch uint64) bool {
 	if d == nil {
 		return false
 	}
@@ -126,7 +127,8 @@ func (d *dialRun) owe(p session.Pair) bool {
 	if d.ended {
 		return false
 	}
-	d.pair(p).owed = true
+	st := d.pair(p)
+	st.owed, st.epoch = true, max(st.epoch, epoch)
 	return true
 }
 
@@ -142,17 +144,18 @@ func (d *dialRun) worked(p session.Pair) {
 
 func (d *dialRun) end() {
 	d.mu.Lock()
-	var owed []session.Pair
+	owed := map[session.Pair]uint64{}
 	if !d.ended {
 		d.ended = true
 		for p, st := range d.pairs {
 			if st.owed {
-				owed = append(owed, p)
+				owed[p] = st.epoch
 			}
 		}
 	}
 	d.mu.Unlock()
-	for _, p := range owed {
-		d.r.penalizeReleased(p)
+	for p, epoch := range owed {
+		// a change of the network since the failure lets the debt go (session/forgive.go)
+		d.r.penalizeReleased(p, epoch)
 	}
 }

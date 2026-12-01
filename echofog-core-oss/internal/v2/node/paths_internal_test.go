@@ -74,7 +74,7 @@ func TestReserveAttemptsRespectsBackoff(t *testing.T) {
 func TestRecordPairRejectsDeadPath(t *testing.T) {
 	r := &Runtime{
 		policy:    session.NewPathPolicy(session.PathPolicyConfig{}),
-		pathPairs: map[pathKey]session.Pair{},
+		pathPairs: map[pathKey]boundPair{},
 		deadPaths: map[pathKey]struct{}{},
 	}
 	var sid [16]byte
@@ -99,8 +99,8 @@ func TestRecordPairRejectsDeadPath(t *testing.T) {
 func TestPathAttemptsPrefersAnotherFamily(t *testing.T) {
 	var sid [16]byte
 	sid[0] = 9
-	r := &Runtime{pathPairs: map[pathKey]session.Pair{
-		{sid: sid, id: 0}: {Host: "192.0.2.1"},
+	r := &Runtime{pathPairs: map[pathKey]boundPair{
+		{sid: sid, id: 0}: {pair: session.Pair{Host: "192.0.2.1"}},
 	}}
 	est := &session.Established{SID: sid, Remote: netip.MustParseAddrPort("192.0.2.1:443")}
 	attempts := []carrier.Attempt{
@@ -130,7 +130,7 @@ func runtimeWithPair(clk carrier.Clock, sid [16]byte) (*Runtime, session.Pair) {
 	pair := session.Pair{Host: "192.0.2.1", SNI: "cover.example"}
 	r := &Runtime{
 		policy:    session.NewPathPolicy(session.PathPolicyConfig{Clock: clk}),
-		pathPairs: map[pathKey]session.Pair{{sid: sid, id: 0}: pair},
+		pathPairs: map[pathKey]boundPair{{sid: sid, id: 0}: {pair: pair}},
 		deadPaths: map[pathKey]struct{}{},
 	}
 	_ = r.policy.Acquire(pair)

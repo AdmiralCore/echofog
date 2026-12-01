@@ -89,7 +89,8 @@ type Pair struct {
 //     and doubles, capped at BackoffMax. Inside the window no new carrier is opened to the pair
 //     and the uTLS profile is unchanged (the profile is not chosen here at all).
 //
-// A successful carrier resets the failure count.
+// A successful carrier resets the failure count. A change of the network ends pauses early, within
+// limits (forgive.go).
 type PathPolicy struct {
 	max      int
 	base     time.Duration
@@ -98,12 +99,14 @@ type PathPolicy struct {
 
 	mu    sync.Mutex
 	pairs map[Pair]*pairState
+	net   forgiveState // the changes of the network (forgive.go)
 }
 
 type pairState struct {
 	open     int
 	failures int
 	until    time.Time
+	pass     bool // one attempt through the pause, given by Forgive
 }
 
 // PathPolicyConfig configures a PathPolicy. Zero values select the policy defaults.
@@ -170,15 +173,17 @@ func NewPathPolicy(cfg PathPolicyConfig) *PathPolicy {
 func (p *PathPolicy) Acquire(pair Pair) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.catchUpLocked()
 	st := p.state(pair)
 	now := p.clock.Now()
-	if st.until.After(now) {
+	if st.until.After(now) && !st.pass {
 		return &PathBackoffError{Pair: pair, Until: st.until}
 	}
 	if st.open >= p.max {
 		return &PathLimitError{Pair: pair, Limit: p.max}
 	}
 	st.open++
+	st.pass = false
 	return nil
 }
 
@@ -197,6 +202,10 @@ func (p *PathPolicy) Release(pair Pair) {
 func (p *PathPolicy) Penalize(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.penalizeLocked(pair)
+}
+
+func (p *PathPolicy) penalizeLocked(pair Pair) {
 	st := p.state(pair)
 	st.release()
 	p.punish(st, false)
@@ -265,12 +274,14 @@ func (p *PathPolicy) Succeeded(pair Pair) {
 	st := p.state(pair)
 	st.failures = 0
 	st.until = time.Time{}
+	st.pass = false
 }
 
 // Backoff reports whether the pair is inside a penalty window and until when.
 func (p *PathPolicy) Backoff(pair Pair) (time.Time, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.catchUpLocked()
 	st := p.state(pair)
 	return st.until, st.until.After(p.clock.Now())
 }
