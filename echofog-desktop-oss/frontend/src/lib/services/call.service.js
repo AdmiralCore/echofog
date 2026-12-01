@@ -8,7 +8,7 @@ import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { createLinkKeeper } from '../medialink.js';
-import { createStallWatch, transportBytesReceived } from '../bridgewatch.js';
+import { createShowWatch, shownFrames } from '../bridgewatch.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -192,8 +192,8 @@ class CallService {
       await app().SubmitCallAnswer(pc.localDescription.sdp);
       // three failed restarts: the core rebuilds the bridge and the window moves onto it (rebuildBridge)
       this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
-      // a transport that stops receiving is a dead bridge, even over a still picture (bridgewatch.js)
-      this.stall = createStallWatch({ readBytes: () => transportBytesReceived(pc), onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge stopped receiving: restarting the link'); this.link?.lost(); } } });
+      // a picture that stops moving on the window, or a bridge that failed, is a dead bridge (bridgewatch.js, FREEZE-1b F1)
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); this.link?.lost(); } } });
       clearInterval(this.stallTimer);
       this.stallTimer = setInterval(() => this.stall?.tick(), 1000);
 
@@ -232,6 +232,12 @@ class CallService {
   bridgeFailed(pc) {
     if (this.pc !== pc) return;
     callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: true }));
+  }
+
+  /** The link is up again (the core said so, or the bridge connected): the tiles stop saying it is broken. */
+  linkUp() {
+    this.link?.up();
+    callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
   }
 
   /**
@@ -292,7 +298,7 @@ class CallService {
       if (this.callGen !== gen) throw new CallEnded();
       oldPc.close();
       this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
-      this.stall = createStallWatch({ readBytes: () => transportBytesReceived(pc), onStall: () => { if (this.pc === pc) this.link?.lost(); } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, onStall: () => { if (this.pc === pc) this.link?.lost(); } });
       log.info('call', 'the media bridge was rebuilt', { ice: pc.iceConnectionState });
       callState.update((s) => ({ ...s, bridgeRecovering: false, bridgeFailed: false }));
     } catch (err) {
@@ -308,10 +314,11 @@ class CallService {
     }
   }
 
-  /** The person pressed retry on a failed link. */
+  /** The person pressed retry on a failed link. Recovering is shown only while tries really run: a retry that
+   *  starts none must not leave a spinner for ever (FREEZE-1b F3). */
   retryBridge() {
-    callState.update((s) => ({ ...s, bridgeFailed: false, bridgeRecovering: true }));
-    this.link?.retry();
+    const started = this.link ? this.link.retry() : false;
+    callState.update((s) => ({ ...s, bridgeFailed: false, bridgeRecovering: started }));
   }
 
   async leaveCall() {
@@ -361,7 +368,7 @@ class CallService {
     this.eventsReady = true;
     EventsOn('call:media_slot', (ev) => this.onSlot(ev));
     // the core notices a broken loopback first, often long before the page does
-    EventsOn('call:media_link', ({ up } = {}) => (up ? this.link?.up() : this.link?.lost()));
+    EventsOn('call:media_link', ({ up } = {}) => (up ? this.linkUp() : this.link?.lost()));
     EventsOn('call:roster', (r) => this.applyRoster(r));
     EventsOn('call:stream_announced', (st) => this.onStreamAnnounced(st));
     EventsOn('call:stream_closed', ({ streamId }) => { log.info('call', 'stream closed', { streamId }); this.onStreamClosed(streamId); });
@@ -1410,10 +1417,7 @@ class CallService {
         }
       } else {
         log.info('call', 'media bridge ' + st);
-        if (st === 'connected' && this.pc === pc) {
-          callState.update((s) => ({ ...s, bridgeRecovering: false }));
-          this.link?.up();
-        }
+        if (st === 'connected' && this.pc === pc) this.linkUp();
       }
     };
     pc.onicecandidateerror = (ev) => log.warn('call', 'ICE candidate error', { code: ev.errorCode, text: ev.errorText });

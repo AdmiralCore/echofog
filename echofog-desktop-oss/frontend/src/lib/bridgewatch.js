@@ -39,6 +39,64 @@ export function createStallWatch({ readBytes, onStall, now = () => Date.now(), l
   };
 }
 
+/**
+ * What the window shows (FREEZE-1b F1): the frames the videos have shown and how far they have played, summed
+ * over the page's videos. null when the page has no video yet. A still picture of a shared screen shows no new
+ * frame and so counts as no movement only where the stall rule allows it (see createShowWatch).
+ */
+export function shownFrames(doc = globalThis.document) {
+  const videos = doc?.querySelectorAll?.('video') || [];
+  let any = false;
+  let n = 0;
+  for (const v of videos) {
+    if (!v || !v.videoWidth) continue;
+    any = true;
+    const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+    n += (q?.totalVideoFrames || 0) + Math.floor((v.currentTime || 0) * 1000);
+  }
+  return any ? n : null;
+}
+
+/**
+ * createShowWatch({ readShown, readState, onStall, now, limitMs }): the liveness of the bridge by what the
+ * window shows and by the bridge's state (FREEZE-1b F1). A state of failed or disconnected is a stall at once;
+ * otherwise the shown count must move within limitMs. onStall() is called once per stall; the stall ends only
+ * when the shown count moves again. Returns { tick(), reset() }.
+ */
+export function createShowWatch({ readShown, readState = () => null, onStall, now = () => Date.now(), limitMs = STALL_MS }) {
+  let last = null;
+  let seenAt = now();
+  let stalled = false;
+  const stall = () => {
+    if (stalled) return;
+    stalled = true;
+    onStall?.();
+  };
+
+  return {
+    async tick() {
+      let n = null;
+      try { n = await readShown(); } catch (_) { n = null; }
+      const t = now();
+      const st = readState();
+      if (n == null) seenAt = t; // no video on the page: nothing shown to judge by (a sound-only call)
+      if (n != null && n !== last) {
+        last = n;
+        seenAt = t;
+        stalled = false;
+      }
+      if (st === 'failed' || st === 'disconnected') stall();
+      else if (t - seenAt >= limitMs) stall();
+      return stalled;
+    },
+    reset() {
+      last = null;
+      seenAt = now();
+      stalled = false;
+    },
+  };
+}
+
 /** The received bytes of the window's transport, from a peer connection's stats (null when unknown). */
 export async function transportBytesReceived(pc) {
   if (!pc || typeof pc.getStats !== 'function') return null;

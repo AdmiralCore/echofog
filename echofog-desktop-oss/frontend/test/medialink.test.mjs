@@ -30,7 +30,7 @@ function keeperWith(restart = async () => {}) {
     restart: async () => { calls++; await restart(calls); },
     alive: () => alive,
     wait: time.wait,
-    log: { info() {}, warn() {} },
+    log: { info() {}, warn() {}, error() {} },
   });
   return { keeper, time, calls: () => calls, end: () => { alive = false; } };
 }
@@ -43,18 +43,25 @@ test('a lost link is restarted at once', async () => {
   assert.equal(k.calls(), 1);
 });
 
-test('it is tried again until the link is back, soon at first and then at a slower pace', async () => {
+// FREEZE-1b F2: an answered restart does not count as a repaired link; the tries run soon, then the person decides
+test('it is tried again soon while the link stays down, then the person decides', async () => {
   const k = keeperWith();
   k.keeper.lost();
   await settle();
   const pauses = [];
-  for (let i = 0; i < 6; i++) pauses.push(await k.time.pass());
-  assert.equal(k.calls(), 7);
+  for (let i = 0; i < 2; i++) pauses.push(await k.time.pass());
+  assert.equal(k.calls(), 3, 'three restarts that answered, no link up');
   assert.ok(pauses[0] <= 3000, 'the second try comes within three seconds');
-  assert.ok(pauses[5] > pauses[0], 'a link that stays down is not hammered');
+  assert.equal(k.keeper.failed, true, 'escalated to the person');
+});
+
+test('a link that is up again stops the tries at once', async () => {
+  const k = keeperWith(async (n) => { if (n === 1) throw new Error('no answer'); });
+  k.keeper.lost();
+  await settle();
   k.keeper.up();
   await k.time.pass();
-  assert.equal(k.calls(), 7, 'nothing more once the link is back');
+  assert.equal(k.calls(), 1, 'nothing more once the link is back');
 });
 
 test('a second report of the same loss does not start a second run', async () => {

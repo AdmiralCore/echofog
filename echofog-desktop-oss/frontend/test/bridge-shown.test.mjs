@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createShowWatch, shownFrames } from '../src/lib/bridgewatch.js';
+
+// FREEZE-1b F1: the watch counts what the window SHOWS (frames of the videos, their playing time) and the
+// bridge's state, not the transport's bytes: a frozen picture over a moving transport is a dead bridge.
+function clock() {
+  let t = 0;
+  return { now: () => t, add: (ms) => { t += ms; } };
+}
+
+test('a frozen picture is a stall, even while the transport keeps receiving bytes', async () => {
+  const c = clock();
+  let stalls = 0;
+  let shown = 5;
+  const w = createShowWatch({
+    readShown: async () => shown,
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 4; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 1, 'stalled once after 2 s without a new frame');
+});
+
+test('frames that move are no stall', async () => {
+  const c = clock();
+  let stalls = 0;
+  let shown = 0;
+  const w = createShowWatch({
+    readShown: async () => ++shown,
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 6; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0);
+});
+
+test('a bridge that is failed or disconnected is a stall at once, and only once', async () => {
+  const c = clock();
+  let stalls = 0;
+  let state = 'failed';
+  const w = createShowWatch({
+    readShown: async () => 1,
+    readState: () => state,
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  await w.tick();
+  await w.tick();
+  assert.equal(stalls, 1);
+  state = 'disconnected';
+  c.add(100);
+  await w.tick();
+  assert.equal(stalls, 1, 'still the one stall until the frames move');
+});
+
+test('a connected bridge with frames that do not move after its restart is stalled again', async () => {
+  const c = clock();
+  let stalls = 0;
+  let state = 'failed';
+  const w = createShowWatch({
+    readShown: async () => 7,
+    readState: () => state,
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  await w.tick();
+  state = 'connected';
+  c.add(100);
+  await w.tick();
+  assert.equal(stalls, 1, 'connected again, but no frame has moved: no new call yet');
+  c.add(2000);
+  await w.tick();
+  assert.equal(stalls, 1, 'the one stall already reported stays until the frames move');
+});
+
+test('shownFrames counts the frames and the playing time of the videos; null with no video', () => {
+  const doc = (vids) => ({ querySelectorAll: () => vids });
+  assert.equal(shownFrames(doc([])), null);
+  const v = (frames, time) => ({
+    videoWidth: 640,
+    currentTime: time,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }),
+  });
+  const a = shownFrames(doc([v(10, 1)]));
+  const b = shownFrames(doc([v(11, 1)]));
+  assert.ok(b > a, 'a frame more is a movement');
+  assert.ok(shownFrames(doc([v(10, 2)])) > a, 'the playing time moves too');
+});
+
+// FREEZE-1b F1 (a call with no video on the page, only sound): no shown frame to judge by is not a stall
+test('a page with no video is not judged by the frames: no restart for a sound-only call', async () => {
+  const c = clock();
+  let stalls = 0;
+  const w = createShowWatch({
+    readShown: async () => null,
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 6; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0);
+});
