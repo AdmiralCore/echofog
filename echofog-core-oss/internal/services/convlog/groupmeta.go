@@ -1,8 +1,18 @@
 package convlog
 
-import "errors"
+import (
+	"encoding/json"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
-// The name and the description of a group (docs/protocol/v2/group-meta.md).
+	"github.com/echofog/echofog-core/internal/storage"
+	"google.golang.org/protobuf/proto"
+)
+
+// The name and the description of a group (docs/protocol/v2/group-meta.md): a record of the group log,
+// the last one in the order of the log counts, and only who may manage the group at its place writes
+// it. Every receiver judges the limits and the right again.
 
 // KindGroupMeta is the kind of a group meta record (body GroupMetaBody).
 const KindGroupMeta uint32 = 15
@@ -16,6 +26,11 @@ const (
 	MaxGroupMetaBody = 2048
 )
 
+// applyGen is the generation of the apply rules. A conversation whose views were computed by an older
+// one is looked at again: an event of a kind that build did not know may be stored there.
+// 1: group meta (kind 15).
+const applyGen uint32 = 1
+
 // GroupMeta is the name and the description of a group as its log has them.
 type GroupMeta struct {
 	Name        string `json:"n"`
@@ -23,16 +38,148 @@ type GroupMeta struct {
 	Reg         Reg    `json:"r"`
 }
 
-var errNoGroupMeta = errors.New("convlog: group meta is not built")
+// bidiControl reports the characters that reorder the text around them on screen: embeddings,
+// overrides and isolates.
+func bidiControl(r rune) bool {
+	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
+}
 
-// ValidGroupMeta says whether a name and a description are within the limits of a record.
-func ValidGroupMeta(name, description string) bool { return false }
+func metaText(s string, max int, lineFeeds bool) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	n := 0
+	for _, r := range s {
+		n++
+		if n > max || bidiControl(r) || unicode.IsControl(r) && !(lineFeeds && r == '\n') {
+			return false
+		}
+	}
+	return true
+}
 
-// GroupMeta is the name and description the log of a group gives it; false: the log has none, and the
-// ones of the genesis count.
-func (l *Log) GroupMeta(c Conv) (GroupMeta, bool) { return GroupMeta{}, false }
+// ValidGroupMeta says whether a name and a description are within the limits of a record. It does not
+// depend on the time or on any setting: every member reaches the same verdict.
+func ValidGroupMeta(name, description string) bool {
+	return name != "" && strings.TrimSpace(name) == name &&
+		metaText(name, MaxGroupName, false) && metaText(description, MaxGroupDesc, true)
+}
+
+func (t *txn) applyGroupMeta(e *Event, author string, rights Rights) error {
+	if t.c.Kind != KindGroup || !rights.Info {
+		return ErrForbidden
+	}
+	var b GroupMetaBody
+	if len(e.Body) > MaxGroupMetaBody || proto.Unmarshal(e.Body, &b) != nil || !ValidGroupMeta(b.Name, b.Description) {
+		return ErrBadBody // also a copy without its body: see upgradeGroupMeta
+	}
+	next := GroupMeta{Name: b.Name, Description: b.Description, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	if raw, ok := t.read(groupMetaKey(t.bc)); ok {
+		var cur GroupMeta
+		if json.Unmarshal(raw, &cur) == nil && !next.Reg.after(cur.Reg) {
+			return nil // an older record: the newer one stays
+		}
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	t.put(groupMetaKey(t.bc), raw)
+	t.info = true
+	return nil
+}
+
+// upgradeGroupMeta takes the full copy of a record whose copy without a body came first: whoever
+// passes events on could otherwise hide a rename from a member for good. The full copy takes the
+// place of the stored one and the views are computed again, so the record is weighed by the rights
+// of its place. Call with l.mu held.
+func (l *Log) upgradeGroupMeta(c Conv, bc string, e *Event, raw []byte) *Change {
+	if c.Kind != KindGroup {
+		return nil
+	}
+	ekey := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
+	kept, err := l.st.Get(ekey)
+	if err != nil {
+		return nil
+	}
+	var old Event
+	if proto.Unmarshal(kept, &old) != nil || !Stripped(&old) || idOf(&old) != idOf(e) {
+		return nil
+	}
+	if err := storage.WriteBatch(l.st, []storage.Entry{{Key: ekey, Value: raw}}, nil); err != nil {
+		return nil
+	}
+	ch, err := l.rebuildLocked(c, bc)
+	if err != nil {
+		return nil
+	}
+	return ch
+}
+
+// upgrade computes the views of a group again, once, when they were written by a build that did not
+// know a kind the log holds (group-meta.md §5).
+func (l *Log) upgrade(c Conv) {
+	l.mu.Lock()
+	bc := l.bc(c.ID)
+	if l.upgraded[bc] || !l.st.Exists(metaKey(bc)) {
+		l.mu.Unlock()
+		return
+	}
+	if l.upgraded == nil {
+		l.upgraded = map[string]bool{}
+	}
+	l.upgraded[bc] = true
+	var ch *Change
+	if m := l.loadMeta(bc, c); m.Gen < applyGen {
+		if l.holdsKind(bc, KindGroupMeta) {
+			ch, _ = l.rebuildLocked(c, bc)
+		} else {
+			m.Gen = applyGen
+			_ = l.saveMeta(bc, m)
+		}
+	}
+	l.mu.Unlock()
+	if ch != nil {
+		l.notify(ch)
+	}
+}
+
+// holdsKind reports whether the log of a conversation stores an event of a kind.
+func (l *Log) holdsKind(bc string, kind uint32) bool {
+	entries, err := l.st.FindValues(bs(pfxEvent+bc+"/"), 0)
+	if err != nil {
+		return false
+	}
+	for _, en := range entries {
+		var e Event
+		if proto.Unmarshal(en.Value, &e) == nil && e.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupMeta is the name and the description the log of a group gives it; false: the log has none, and
+// the ones of the genesis count.
+func (l *Log) GroupMeta(c Conv) (GroupMeta, bool) {
+	if c.Kind != KindGroup {
+		return GroupMeta{}, false
+	}
+	l.upgrade(c)
+	l.views.RLock()
+	defer l.views.RUnlock()
+	raw, err := l.st.Get(groupMetaKey(l.bc(c.ID)))
+	var m GroupMeta
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.Name == "" {
+		return GroupMeta{}, false
+	}
+	return m, true
+}
 
 // AppendGroupMeta writes a new name and description of a group.
 func (l *Log) AppendGroupMeta(c Conv, name, description string) ([]byte, EventID, error) {
-	return nil, EventID{}, errNoGroupMeta
+	if c.Kind != KindGroup || !ValidGroupMeta(name, description) {
+		return nil, EventID{}, ErrBadBody
+	}
+	return l.Append(c, Draft{Kind: KindGroupMeta, Body: encodeBody(&GroupMetaBody{Name: name, Description: description})})
 }

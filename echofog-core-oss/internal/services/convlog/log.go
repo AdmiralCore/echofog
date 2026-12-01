@@ -318,6 +318,7 @@ type txn struct {
 	members []MemberChange
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
+	info    bool // the name, the description or the picture of the group changed
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -367,7 +368,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -468,12 +469,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
 					in := PermRights(ch.PermsIn(role))
-					in.Manage, in.Invite, in.Roles, in.MentionAll = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll
+					in.Manage, in.Invite, in.Roles, in.MentionAll, in.Info = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll, rights.Info
 					rights = in
 				}
 			}
@@ -531,6 +532,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyProfile(e, author, rights)
 		case KindSound:
 			err = t.applySound(e, author, rights)
+		case KindGroupMeta:
+			err = t.applyGroupMeta(e, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -967,6 +970,9 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeReach(c, bc, e, raw)
 	}
+	if e.Kind == KindGroupMeta && !Stripped(e) {
+		return l.upgradeGroupMeta(c, bc, e, raw)
+	}
 	if e.Kind != KindMsg || Stripped(e) {
 		return nil
 	}
@@ -1388,6 +1394,8 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(groupMetaKey(bc))
+	delete(l.upgraded, bc)
 	delete(l.members, bc)
 	l.pixelDrop(bc)
 	if l.st.Exists(closeKey(bc)) {

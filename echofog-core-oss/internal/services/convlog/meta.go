@@ -86,7 +86,7 @@ type Meta struct {
 }
 
 func newMeta(c Conv) *Meta {
-	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}}
+	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen}
 	switch c.Kind {
 	case KindDM:
 		m.Peer = peerHex(c.Peer)
