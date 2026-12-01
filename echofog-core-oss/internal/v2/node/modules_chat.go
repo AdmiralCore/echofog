@@ -290,6 +290,8 @@ func (r *Runtime) registerChat() {
 				return
 			case <-t.C:
 				svc.Dispatch(r.ctx) // the timer does not wait: nobody stands behind those who are away
+			case <-svc.Woken():
+				svc.Dispatch(r.ctx) // a letter was queued or a way came: now, not at the next tick
 			}
 		}
 	}()

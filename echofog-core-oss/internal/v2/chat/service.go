@@ -156,6 +156,7 @@ type Service struct {
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
 	calls  chan struct{}  // the accounts called for letters in the mailbox at once
 	hedge  time.Duration  // DirectHedge, but for a test
+	wake   chan struct{}  // Woken
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
@@ -167,6 +168,8 @@ type Service struct {
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
+	// again marks the accounts something became due for while a worker had them (pass.go)
+	again map[[32]byte]bool
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -263,7 +266,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -362,6 +365,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	}
 	s.mu.Unlock()
 	s.emitStatus(id, StateWaiting)
+	s.notifyAccount(to) // due now: not at the next tick
 	return id, nil
 }
 
@@ -388,11 +392,16 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 func (s *Service) RetryNow(to *[32]byte) {
 	now := s.cfg.Now().UnixNano()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var due [][32]byte
 	for _, it := range s.items {
 		if it.State == StateWaiting && (to == nil || it.To == *to) {
 			it.Next, it.Attempts = now, 0
+			due = append(due, it.To)
 		}
+	}
+	s.mu.Unlock()
+	for _, acct := range due {
+		s.notifyAccount(acct)
 	}
 }
 
