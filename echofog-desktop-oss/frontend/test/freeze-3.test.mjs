@@ -65,7 +65,7 @@ test('the frame reader gives nothing for a video without a frame, and reads only
 });
 
 test('the window rebuilds the link the core could not restore, and moves the tracks onto the new bridge', () => {
-  assert.match(service, /async rebuildBridge\(oldPc\)/);
+  assert.match(service, /async rebuildNow\(oldPc\)/);
   assert.match(service, /app\(\)\.RebuildCallBridge\(\)/, 'the core makes the new bridge');
   assert.match(service, /replaceTrack\(tracks\[role\]\)/, 'the tracks are moved');
   assert.match(service, /onFailed: \(\) => this\.rebuildBridge\(pc\)/, 'three failed tries rebuild it');

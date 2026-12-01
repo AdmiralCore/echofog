@@ -165,5 +165,60 @@ export function createRebuildGate({ minGapMs = 10000, now = () => Date.now() } =
       busy = false;
       doneAt = now();
     },
+    /** the pause still to wait (ms); 0 when none, or while a rebuild is under way */
+    pauseLeft() {
+      if (busy || doneAt == null) return 0;
+      return Math.max(0, minGapMs - (now() - doneAt));
+    },
   };
+}
+
+/**
+ * createDeferredRetry({ gate, run, setTimer, clearTimer }): a rebuild request that the gate refuses for the pause
+ * is not lost (FREEZE-1e case C): one timer for the rest of the pause runs it again; a request while a rebuild is
+ * under way is silent (busy) and is run after it if one was deferred (wanted). A run that fails still frees the
+ * gate (case D). cancel() drops a deferred request when the call ends. request() returns started|deferred|busy.
+ */
+export function createDeferredRetry({ gate, run, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let timer = null;
+  let wanted = false;
+  let lastArg;
+  const start = (arg) => {
+    Promise.resolve()
+      .then(() => run(arg))
+      .catch(() => {})
+      .finally(() => {
+        gate.done();
+        if (wanted) {
+          wanted = false;
+          retry.request(lastArg);
+        }
+      });
+    return 'started';
+  };
+  const retry = {
+    request(arg) {
+      lastArg = arg;
+      if (gate.tryStart()) return start(arg);
+      const left = gate.pauseLeft();
+      if (left <= 0) {
+        return 'busy';
+      }
+      wanted = true;
+      if (timer == null) {
+        timer = setTimer(() => {
+          timer = null;
+          wanted = false;
+          retry.request(lastArg);
+        }, left);
+      }
+      return 'deferred';
+    },
+    cancel() {
+      if (timer != null) clearTimer(timer);
+      timer = null;
+      wanted = false;
+    },
+  };
+  return retry;
 }

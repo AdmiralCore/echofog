@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const service = read('../src/lib/services/call.service.js');
 const tile = read('../src/lib/components/call/ParticipantTile.svelte');
-const rebuild = () => service.slice(service.indexOf('async rebuildBridge('), service.indexOf('/** The person pressed retry on a failed link. */'));
+const rebuild = () => service.slice(service.indexOf('async rebuildNow('), service.indexOf('/** The person pressed retry on a failed link. */'));
 
 // G3: the booth finds a participant's camera by its stream ID, so the participant's tile carries it
 test('a participant tile carries its camera key (the MediaStream id) for the photo booth', () => {

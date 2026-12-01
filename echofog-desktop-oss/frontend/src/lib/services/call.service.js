@@ -8,7 +8,7 @@ import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { createLinkKeeper } from '../medialink.js';
-import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate } from '../bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry } from '../bridgewatch.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -118,7 +118,7 @@ class CallService {
   constructor() {
     this.pc = null;
     this.callGen = 0; // the number of the call: a rebuild that began in an earlier call checks it (FREEZE-3c G4)
-    this.rebuildGate = createRebuildGate(); // one bridge rebuild at a time, with a pause (FREEZE-1d)
+    this.rebuild = null; // this call's rebuild pacer (one at a time, with a pause): made when the call joins (FREEZE-1e)
     this.cameraQ = null; // the camera's quality, set again on a rebuilt bridge (G5)
     this.tx = null;
     this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
@@ -191,6 +191,8 @@ class CallService {
       await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
+      // this call's rebuild pacer: one rebuild at a time, a pause between, a refused one deferred (FREEZE-1e)
+      this.rebuild = createDeferredRetry({ gate: createRebuildGate(), run: (pc) => this.rebuildNow(pc) });
       // three failed restarts: the core rebuilds the bridge and the window moves onto it (rebuildBridge)
       this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
       // a picture that stops moving on the window, or a bridge that failed, is a dead bridge (bridgewatch.js, FREEZE-1b F1)
@@ -250,10 +252,14 @@ class CallService {
    * the tracks stay: the tracks are moved onto the new connection's senders, and the core asks the keyframes
    * again. If that fails too, the tiles say so and the person may retry.
    */
-  async rebuildBridge(oldPc) {
+  rebuildBridge(oldPc) {
+    // the rebuild goes through this call's gate: one at a time, a pause before the next, a refused one deferred
+    // to the end of the pause, a busy one silent (FREEZE-1d, FREEZE-1e item 1)
+    if (this.rebuild) this.rebuild.request(oldPc);
+  }
+
+  async rebuildNow(oldPc) {
     if (this.pc !== oldPc) return;
-    // one rebuild at a time, and a pause before the next (FREEZE-1d): a refused rebuild is not a failure
-    if (!this.rebuildGate.tryStart()) return;
     const gen = this.callGen;
     log.warn('call', 'the link to the core did not come back: rebuilding the media bridge, the call stays');
     callState.update((s) => ({ ...s, bridgeRecovering: true }));
@@ -318,8 +324,6 @@ class CallService {
       try { pc?.close(); } catch (_) { /* closed already */ }
       this.pc = oldPc;
       this.bridgeFailed(oldPc);
-    } finally {
-      this.rebuildGate.done(); // the next rebuild waits its pause (FREEZE-1d)
     }
   }
 
@@ -332,6 +336,8 @@ class CallService {
 
   async leaveCall() {
     this.callGen = (this.callGen || 0) + 1; // a rebuild that is still under way belongs to the call that ended
+    this.rebuild?.cancel(); // a deferred rebuild of the call that ended is dropped (FREEZE-1e)
+    this.rebuild = null;
     this.link?.up();
     this.link = null;
     clearInterval(this.stallTimer);
