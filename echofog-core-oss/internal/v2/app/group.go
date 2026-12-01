@@ -143,11 +143,15 @@ type GroupInfo struct {
 // GroupMember is one member of a group.
 type GroupMember struct {
 	Node, Role, Title string
-	Rank              int
-	Owner, Self       bool
-	Alias             string
-	Online            bool
-	Timeout           int64 // unix seconds; 0: none
+	// Name and Avatar are the member's own profile in this space (member-profile.md); CanAddContact: the member allowed it.
+	Name          string
+	CanAddContact bool
+	Avatar        []byte
+	Rank          int
+	Owner, Self   bool
+	Alias         string
+	Online        bool
+	Timeout       int64 // unix seconds; 0: none
 }
 
 // GroupRole is a role of a group.
