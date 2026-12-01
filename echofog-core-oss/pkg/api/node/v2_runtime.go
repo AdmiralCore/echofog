@@ -276,7 +276,8 @@ func (n *NodeApi) stopV2Locked() {
 	if s.ap != nil {
 		told := s.ap.EndCalls(exitCtx)
 		// The word is queued in the chat outbox, which a timer works on: push it now, while the
-		// sessions still carry it. A pass that calls somebody else is not waited for.
+		// sessions still carry it, to those it is for. What else waits in the outbox stays there: a stop
+		// calls nobody for it.
 		if s.rt != nil && s.rt.Chat() != nil {
 			s.rt.Chat().Flush(exitCtx, told)
 		}

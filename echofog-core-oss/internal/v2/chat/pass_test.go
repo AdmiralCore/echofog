@@ -152,21 +152,27 @@ func TestFlushWaitsForTheOneTheWordIsForAndNoLongerThanItsBudget(t *testing.T) {
 	}
 }
 
-func TestFlushLeavesAnAccountNothingIsWaitedFor(t *testing.T) {
+// A stop calls only those it has a word for: what else is due stays in the outbox.
+func TestFlushCallsOnlyThoseItIsFor(t *testing.T) {
 	w, from, away, here, l := hangWorld(t)
 	l.held[away.self.Device] = make(chan struct{})
-	w.send(from, away, "тому, кто ушёл")
-	stop := startStuckPass(t, from, away, l)
-	defer stop()
-
-	id := w.send(from, here, "тому, кто здесь")
-	within(t, 3*time.Second, "a flush with no word to wait for", func() {
+	other := w.send(from, away, "тому, кто ушёл")
+	word := w.send(from, here, "я ухожу")
+	within(t, 3*time.Second, "a flush of one account", func() {
 		exit, done := context.WithTimeout(context.Background(), time.Minute)
 		defer done()
-		from.svc.Flush(exit, nil)
+		from.svc.Flush(exit, [][32]byte{here.self.Node})
 	})
-	if got := from.statusOf(id); got != StateDelivered {
-		t.Fatalf("what was due for the one who is here: state %d, want delivered", got)
+	if got := from.statusOf(word); got != StateDelivered {
+		t.Fatalf("the word: state %d, want delivered", got)
+	}
+	select {
+	case <-l.entered:
+		t.Fatal("the flush called one it has no word for")
+	default:
+	}
+	if got := from.statusOf(other); got != StateWaiting {
+		t.Fatalf("what else was due: state %d, want waiting", got)
 	}
 }
 

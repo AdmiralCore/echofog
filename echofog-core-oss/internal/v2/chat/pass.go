@@ -66,26 +66,17 @@ func (s *Service) start(ctx context.Context, to [32]byte, wg *sync.WaitGroup) {
 	}()
 }
 
-// Flush pushes what is due now, for the words a stop cannot leave to the timer. The accounts in wait
-// are the ones those words are for: one that another worker has is waited for, as long as ctx lasts.
-// Any other account that a worker has is left to it.
-func (s *Service) Flush(ctx context.Context, wait [][32]byte) {
-	must := make(map[[32]byte]bool, len(wait))
-	var order [][32]byte
-	for _, to := range wait {
-		if !must[to] {
-			must[to] = true
-			order = append(order, to)
-		}
-	}
-	for _, to := range s.pick() {
-		if !must[to] {
-			order = append(order, to)
-		}
-	}
+// Flush pushes what is due now for these accounts and for no other: the words a stop cannot leave
+// to the timer. An account a worker has is waited for. Nothing is waited for longer than ctx lasts.
+func (s *Service) Flush(ctx context.Context, accounts [][32]byte) {
 	places := make(chan struct{}, flushWorkers)
+	seen := make(map[[32]byte]bool, len(accounts))
 	var wg sync.WaitGroup
-	for _, to := range order {
+	for _, to := range accounts {
+		if seen[to] {
+			continue
+		}
+		seen[to] = true
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -94,9 +85,6 @@ func (s *Service) Flush(ctx context.Context, wait [][32]byte) {
 				var held <-chan struct{}
 				if release, held = s.claim(to); release != nil {
 					break
-				}
-				if !must[to] {
-					return
 				}
 				select {
 				case <-held:
