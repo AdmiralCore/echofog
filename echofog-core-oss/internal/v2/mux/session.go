@@ -59,6 +59,13 @@ type Timers struct {
 	ProveSpan    time.Duration
 	ProveTimeout time.Duration
 	LocalProbe   time.Duration
+	// While datagrams go on a direct path that has a healthy relay path beside it, as the media of
+	// a call does, the path is asked after CallProbe of silence (500 ms) and the timers are looked
+	// at every CallTick (200 ms): the call is back on the relay within two seconds of the death of
+	// the direct path, and falling back by mistake costs little (wire.md §8.6). The deadline of the
+	// PONG stays max(PongMin, 3 × RTT).
+	CallProbe time.Duration
+	CallTick  time.Duration
 }
 
 // Idle-padding quiet windows (wire.md §6.4, §9). A padding train every half a second for hours is
@@ -95,6 +102,8 @@ func (t *Timers) fill() {
 	def(&t.ProveSpan, time.Second)
 	def(&t.ProveTimeout, 10*time.Second)
 	def(&t.LocalProbe, 1500*time.Millisecond)
+	def(&t.CallProbe, 500*time.Millisecond)
+	def(&t.CallTick, 200*time.Millisecond)
 }
 
 // Config configures a session.
@@ -229,6 +238,8 @@ type path struct {
 	proofs     int
 	proofFirst time.Time
 	proofSince time.Time
+	// lastDgram is when a datagram last went on the path, in unix nanoseconds.
+	lastDgram atomic.Int64
 }
 
 func (p *path) isDead() bool { return p.dead.Load() }
@@ -1132,6 +1143,7 @@ func (s *Session) SendDatagram(typ uint64, payload []byte) error {
 	if p == nil {
 		return ErrNoPath
 	}
+	p.lastDgram.Store(time.Now().UnixNano())
 	return s.sendDatagramOn(p, typ, payload)
 }
 
@@ -1274,6 +1286,26 @@ func (s *Session) datagramLoop(p *path) {
 
 // ---- timers
 
+// callMedia is how recent a datagram has to be for the path to count as carrying a call.
+const callMedia = 2 * time.Second
+
+// callOnDirectLocked says whether p is a direct path datagrams go on now, with a healthy relay path
+// to fall back to. s.mu is held.
+func (s *Session) callOnDirectLocked(p *path, now time.Time) bool {
+	return p.kind == PathDirect && !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia && s.healthyRelayLocked()
+}
+
+func (s *Session) callOnDirect(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.paths {
+		if s.callOnDirectLocked(p, now) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Session) tickLoop() {
 	t := time.NewTimer(jitterTick(s.cfg.Timers.Tick))
 	defer t.Stop()
@@ -1284,7 +1316,11 @@ func (s *Session) tickLoop() {
 		case <-t.C:
 		}
 		s.tick(time.Now())
-		t.Reset(jitterTick(s.cfg.Timers.Tick))
+		every := s.cfg.Timers.Tick
+		if s.callOnDirect(time.Now()) {
+			every = min(every, s.cfg.Timers.CallTick)
+		}
+		t.Reset(jitterTick(every))
 	}
 }
 
@@ -1338,6 +1374,10 @@ func (s *Session) tick(now time.Time) {
 		if p.local && s.healthyRelayLocked() {
 			probeAfter = min(probeAfter, tm.LocalProbe)
 		}
+		calling := s.callOnDirectLocked(p, now)
+		if calling {
+			probeAfter = min(probeAfter, tm.CallProbe)
+		}
 		pongDeadline := max(tm.PongMin, 3*p.rtt)
 		overdue, pinging := false, len(p.pings) > 0
 		for _, w := range p.pings {
@@ -1349,7 +1389,7 @@ func (s *Session) tick(now time.Time) {
 		probe := false
 		var report *PathFailure
 		switch {
-		case p == active && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
+		case (p == active || calling) && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
 			p.failing, p.failingSince = true, now
 			if next := s.pickActiveLocked(); next != nil {
 				s.active = next
@@ -1365,7 +1405,7 @@ func (s *Session) tick(now time.Time) {
 			}
 		case p.failing && last.After(p.failingSince):
 			p.failing = false // recovered; it stays a standby path
-		case p == active && lastSend.After(last) && !pinging && silent >= probeAfter:
+		case (p == active || calling) && lastSend.After(last) && !pinging && silent >= probeAfter:
 			// The mux has no acknowledgements: data outstanding is checked with a PING, whose
 			// PONG deadline then decides.
 			probe = true
@@ -1587,6 +1627,7 @@ func (s *Session) SendDatagramVia(kind PathKind, typ uint64, payload []byte) err
 	if p == nil {
 		return ErrNoPathKind
 	}
+	p.lastDgram.Store(time.Now().UnixNano())
 	return s.sendDatagramOn(p, typ, payload)
 }
 
