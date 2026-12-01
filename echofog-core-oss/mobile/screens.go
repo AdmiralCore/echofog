@@ -157,13 +157,14 @@ func (i *instance) removeBootstrapNode(line string) error {
 	return i.store.Store(mobileNS).Delete([]byte(entryKey))
 }
 
+// checkBootstrapNode dials the kept entry node, and no other line: the call is not confirmed, a dial
+// of a named line passes the country policy, and the line chooses the address and the name asked for.
 func (i *instance) checkBootstrapNode(ctx context.Context, line string) (bool, error) {
-	e, _, err := i.oneEntry(line)
-	if err != nil {
-		return false, err
+	e, _, ok := i.keptEntry()
+	if !ok || e.Line != strings.TrimSpace(line) {
+		return false, errors.New("Проверить можно только добавленный узел входа")
 	}
-	kept, _, ok := i.keptEntry()
-	e.Listed = ok && kept.Line == e.Line // only a kept line names an entry node
+	e.Listed = true // the user's own line names an entry node
 	return bootstrap.New(i.rt, []bootstrap.Entry{e}, i.rt.Clock().Now).Check(ctx, e), nil
 }
 
