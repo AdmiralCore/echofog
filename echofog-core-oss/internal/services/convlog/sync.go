@@ -39,6 +39,9 @@ func DecodeSync(raw []byte) (*Sync, error) {
 
 // Hello is the opening of a sync with a peer: one fingerprint per conversation we share.
 func (l *Log) Hello(convs []Conv) *Sync {
+	for _, c := range convs {
+		l.heal(c)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	h := &Hello{}
@@ -58,10 +61,12 @@ func (l *Log) resolve(from types.PeerID, id []byte, groups Resolver) (Conv, bool
 	}
 	copy(cid[:], id)
 	if dm := DMConv(l.self, from); dm == cid {
+		l.heal(DM(l.self, from))
 		return DM(l.self, from), true
 	}
 	if groups != nil {
 		if c, ok := groups(cid); ok && c.Kind == KindGroup {
+			l.heal(c)
 			return c, true
 		}
 	}
@@ -136,6 +141,7 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 
 // Want asks a peer for what we lack in c.
 func (l *Log) Want(c Conv) *Sync {
+	l.heal(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.wantLocked(c, l.loadMeta(l.bc(c.ID), c))
@@ -265,6 +271,7 @@ func (l *Log) Announce(c Conv, authors []types.PeerID) *Sync {
 
 // Behind reports whether a peer holds events of c we lack, by what it announced.
 func (l *Log) Behind(c Conv, have []*Have) bool {
+	l.heal(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	meta := l.loadMeta(l.bc(c.ID), c)

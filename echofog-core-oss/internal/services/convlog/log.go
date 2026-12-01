@@ -23,7 +23,9 @@ var (
 	ErrConvMismatch   = errors.New("the event belongs to another conversation")
 	ErrClock          = errors.New("the event's clock jumps too far")
 	ErrBadBody        = errors.New("bad event body")
-	ErrNotFound       = errors.New("not found")
+	// ErrStripped: a copy without a body of an event whose body decides what it does. Not kept.
+	ErrStripped = errors.New("a copy of the event without its body")
+	ErrNotFound = errors.New("not found")
 	// ErrQuota: the author has as many events of unknown kinds in the conversation as they may.
 	ErrQuota = errors.New("quota of events of unknown kinds reached")
 )
@@ -82,6 +84,7 @@ type Log struct {
 	pixMu   sync.Mutex
 	pix     map[string]*pixelState // the computed pixel walls, by blinded conversation id
 	members map[string]*members    // by blinded conversation id; loaded on first use
+	healed  map[string]bool        // conversations looked at for copies an older build kept (heal)
 	rev     uint64
 	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
@@ -94,7 +97,7 @@ func New(st storage.Storage, selfPub []byte, sign func([]byte) ([]byte, error)) 
 	copy(pub[:], selfPub)
 	self := types.PeerPubKeyToID(pub)
 	return &Log{st: st, self: self, selfHex: peerHex(self), selfPub: append([]byte(nil), selfPub...),
-		sign: sign, now: time.Now, members: map[string]*members{},
+		sign: sign, now: time.Now, members: map[string]*members{}, healed: map[string]bool{},
 		wants: ratelimit.NewKeyed[types.PeerID](wantRate, wantBurst, 4096)}
 }
 
@@ -132,6 +135,13 @@ func (l *Log) membersOf(bc string) *members {
 			}
 			if b, ok := decodeMember(e); ok {
 				m.add(memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b})
+			}
+		}
+	}
+	if forks, err := l.st.FindValues(forkPrefix(bc), 0); err == nil {
+		for _, en := range forks {
+			if e, _, err := Decode(en.Value); err == nil {
+				m.markDup(AuthorID(e), e.Seq)
 			}
 		}
 	}
@@ -438,6 +448,10 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 		}
 	}
 
+	if mode == modeNew && t.c.Kind == KindGroup && l.taken(t.bc, e) {
+		l.membersOf(t.bc).markDup(authorID, e.Seq) // before it is weighed: its number is in use
+	}
+
 	var err error
 	if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
@@ -447,7 +461,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			return ErrNotParticipant
 		}
 		if t.c.Kind == KindGroup && !own {
-			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, e.Author, e.Seq, at) {
+			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, e.Seq, at, e.Kind) {
 				return ErrNotParticipant // written after their removal, placed before it
 			}
 		}
@@ -554,6 +568,14 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	return nil
 }
 
+// markFork notes that author signed two different events under seq.
+func (m *Meta) markFork(author string, seq uint64) {
+	if m.Forks == nil {
+		m.Forks = map[string]uint64{}
+	}
+	m.Forks[author] = seq
+}
+
 // keep stores an event (new) or its rewritten form (replay) and advances the version vector.
 func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode applyMode) {
 	author := peerHex(AuthorID(e))
@@ -568,15 +590,13 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 		if !bytes.Equal(store, raw) {
 			t.put(forkKey(t.bc, idHex), store)
 		}
+		t.meta.markFork(author, e.Seq) // the meta of a rebuild starts empty
 		return
 	default:
 		if l.st.Exists(ekey) {
 			// a second event under one (author, seq): an equivocating author
 			t.head = append(t.head, storage.Entry{Key: forkKey(t.bc, idHex), Value: store})
-			if t.meta.Forks == nil {
-				t.meta.Forks = map[string]uint64{}
-			}
-			t.meta.Forks[author] = e.Seq
+			t.meta.markFork(author, e.Seq)
 			return
 		}
 		t.head = append(t.head, storage.Entry{Key: ekey, Value: store})
@@ -622,6 +642,9 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 		// it changes who could do what at points already applied or held
 		t.meta.Rebuild = true
 	}
+	if target, ok := pubToID(b.Member); ok && mode == modeNew && b.Action == MemberJoin && t.meta.Forks[peerHex(target)] != 0 {
+		t.meta.Rebuild = true // let in again: what a number used twice takes away changes (cut.covers)
+	}
 	if mode == modeNew && (b.Action == MemberRemove || b.Action == MemberBan || b.Action == MemberTimeout) && len(b.Member) == authorLen {
 		// a removal cuts off the member's later events wherever they sit: if some are applied
 		// already, placed before it, weigh them again
@@ -630,7 +653,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 			if target == AuthorID(e) {
 				upto = e.Seq
 			}
-			if upto > 0 && t.meta.Max[peerHex(target)] > upto {
+			if upto > 0 && (t.meta.Max[peerHex(target)] > upto || t.meta.Forks[peerHex(target)] != 0) {
 				t.meta.Rebuild = true
 			}
 		}
@@ -882,6 +905,10 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 	if !bytes.Equal(e.Conv, c.ID[:]) {
 		return id, false, ErrConvMismatch
 	}
+	if Stripped(e) && !strippable(e.Kind) {
+		return id, false, ErrStripped
+	}
+	l.heal(c)
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	if l.st.Exists(indexKey(bc, id.String())) {
@@ -894,10 +921,9 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 	t.synced = !live
 	if aerr := l.apply(t, e, id, raw, false, modeNew); aerr != nil {
 		if !rejectable(aerr) || !l.known(c, bc, e) {
-			if e.Kind == KindMember {
-				// not kept: nor in the membership history held in memory (apply put it there)
-				l.membersOf(bc).remove(pos{e.Lamport, id.String()})
-			}
+			// not kept: nor in the membership history held in memory (apply may have put it
+			// there, or marked its number)
+			delete(l.members, bc)
 			l.mu.Unlock()
 			return id, false, aerr
 		}
@@ -906,12 +932,24 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		if aerr != ErrClock && e.Lamport > t.meta.HeldLamport {
 			t.meta.HeldLamport = e.Lamport
 		}
+		again := l.reused(c, bc, e)
+		if again {
+			t.meta.Rebuild = true
+		}
 		err = t.commit(l.marker(e, true), id.String())
+		var rch *Change
+		if err == nil && again && live {
+			rch, _ = l.rebuildLocked(c, bc)
+		}
 		l.mu.Unlock()
+		l.notify(rch)
 		if err != nil {
 			return id, false, err
 		}
 		return id, false, aerr
+	}
+	if l.reused(c, bc, e) {
+		t.meta.Rebuild = true
 	}
 	err = t.commit(l.marker(e, false), id.String())
 	var ch *Change
@@ -919,6 +957,7 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		ch = t.change()
 		if live && t.meta.Rebuild {
 			if rc, rerr := l.rebuildLocked(c, bc); rerr == nil {
+				rc.Members = ch.Members // what this event did to the members is still news
 				ch = rc
 			}
 		}
@@ -1106,11 +1145,9 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	t := l.newTxn(c, bc, meta)
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {
 		if !keepRefused || !rejectable(err) {
-			if e.Kind == KindMember {
-				// not kept: nor in the membership history held in memory (apply put it there), or a
-				// later change would give it effect here and nowhere else
-				l.membersOf(bc).remove(pos{e.Lamport, id.String()})
-			}
+			// not kept: nor in the membership history held in memory (apply may have put it
+			// there), or a later change would give it effect here and nowhere else
+			delete(l.members, bc)
 			l.mu.Unlock()
 			return nil, id, err
 		}
@@ -1132,6 +1169,7 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 		ch = t.change()
 		if t.meta.Rebuild {
 			if rc, rerr := l.rebuildLocked(c, bc); rerr == nil {
+				rc.Members = ch.Members // what this event did to the members is still news
 				ch = rc
 			}
 		}

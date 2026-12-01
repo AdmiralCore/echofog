@@ -26,6 +26,7 @@ type storedEvent struct {
 
 // RebuildIfNeeded runs a pending rebuild of c (one that sync deferred to the end of its page).
 func (l *Log) RebuildIfNeeded(c Conv) {
+	l.heal(c)
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	var ch *Change
@@ -131,7 +132,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	}
 
 	meta := newMeta(c)
-	meta.ReadLamport, meta.OwnSeq = old.ReadLamport, old.OwnSeq
+	meta.ReadLamport, meta.OwnSeq, meta.Clean = old.ReadLamport, old.OwnSeq, old.Clean
 	for id, st := range old.Chans {
 		meta.chan_(id).ReadLamport = st.ReadLamport
 	}

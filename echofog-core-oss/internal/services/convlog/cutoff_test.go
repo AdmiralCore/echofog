@@ -341,3 +341,40 @@ func TestTwoEventsUnderOneNumberOfAMemberWhoStaysBothCount(t *testing.T) {
 		t.Fatalf("a member's messages are gone:\n%s", got)
 	}
 }
+
+// Whoever left or was removed without a ban comes back by their own join, numbered after the cut.
+// Someone who comes back without their old copy numbers from one again: the messages they wrote
+// before stay.
+func TestARemovedMemberComesBackByTheirOwnJoinAndKeepsTheirMessages(t *testing.T) {
+	f, x := newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("g-rejoin-own")
+	lf, lx := groupReplica(t, f, rules), groupReplica(t, x, rules)
+	r := member(t, lf, c, roster(f, "owner", x, "member"))
+	ingest(t, lx, c, r)
+	old, _ := say(t, lx, c, "written before the removal")
+	ingest(t, lf, c, old)
+	rm := member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub, UptoSeq: lf.AuthorSeq(c, x.id)})
+	back := forgeAny(t, x, c, KindMember, 2, 10, &MemberBody{Action: MemberJoin, Member: x.pub})
+	again := forgeAny(t, x, c, KindMsg, 1, 11, &MsgBody{Text: "numbered from one again"})
+	l, got := converge(t, rules, c, newAccount(t), []account{f, x}, [][]byte{r, old, rm, back, again})
+	if !l.Participant(c, x.id) || !texts(t, l, c)["written before the removal"] || !texts(t, l, c)["numbered from one again"] {
+		t.Fatalf("after coming back:\n%s", got)
+	}
+}
+
+// Being let in again does not bring to life what was placed before it under a number used twice and
+// decides rights.
+func TestARejoinDoesNotReviveAForgedBan(t *testing.T) {
+	rules, c, f, a, x, y, all, _, early := bannedAdmin(t, "g-rejoin-forged")
+	lf := groupReplica(t, f, rules)
+	ingestAll(lf, c, all)
+	all = append(all,
+		forgeAny(t, a, c, KindMember, 1, early, &MemberBody{Action: MemberBan, Member: x.pub}),
+		member(t, lf, c, &MemberBody{Action: MemberUnban, Member: a.pub}),
+		member(t, lf, c, &MemberBody{Action: MemberJoin, Member: a.pub, Role: "member"}))
+	l, got := converge(t, rules, c, newAccount(t), []account{f, a, x, y}, all)
+	if !l.Participant(c, x.id) {
+		t.Fatalf("the forged ban counts after the rejoin:\n%s", got)
+	}
+}
