@@ -21,7 +21,13 @@ type PunchOffer struct {
 	PortHi  uint32
 	Samples uint32
 	Mode    uint32
+	// Mask is the masking key of the sender's punch socket (field 8): an x25519 key in its
+	// 33-byte form, or nothing.
+	Mask []byte
 }
+
+// PunchMaskLen is the length of PunchOffer.Mask.
+const PunchMaskLen = 33
 
 // Append encodes the offer canonically: addresses in order, then the nonce (omitted when zero).
 // At most MaxPunchAddrs addresses are written.
