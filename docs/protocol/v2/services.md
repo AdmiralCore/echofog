@@ -1234,7 +1234,10 @@ reaction), is not in the causal past of `seen` and stands before the change in t
 not count. It cannot be placed back where the lost right was still held.
 
 **Limits.** An actor who holds only part of the target's history cuts the rest: `seen` says what they
-saw. A member let in again more than 16 times has more chains than `seen` holds, and a later removal
+saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
+falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
+a link, it does not count what lies behind it, so copies agree once they hold the same events.
+A member let in again more than 16 times has more chains than `seen` holds, and a later removal
 keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 

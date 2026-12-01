@@ -13,7 +13,7 @@ func TestAFormerFounderCannotStartTheHistoryAnew(t *testing.T) {
 	ingest(t, lo, c, first)
 	hand := member(t, lf, c, &MemberBody{Action: MemberRole, Member: o.pub, Role: "owner"})
 	ingest(t, lo, c, hand)
-	ban := member(t, lo, c, &MemberBody{Action: MemberBan, Member: f.pub, UptoSeq: lo.AuthorSeq(c, f.id)})
+	ban := member(t, lo, c, &MemberBody{Action: MemberBan, Member: f.pub})
 	// a second roster, numbered after the ban's last one, placed with the first
 	anew := forgeAny(t, f, c, KindMember, 3, lamportOf(t, first), &MemberBody{Action: MemberRoster,
 		Roster: []*RosterEntry{{Member: f.pub, Role: "owner"}}})

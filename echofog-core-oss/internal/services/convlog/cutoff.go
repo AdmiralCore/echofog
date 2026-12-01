@@ -1,7 +1,6 @@
 package convlog
 
 import (
-	"bytes"
 	"encoding/json"
 	"sort"
 
@@ -112,76 +111,70 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 	return ch
 }
 
-// dupKey is one number of one author.
-type dupKey struct {
-	author types.PeerID
-	seq    uint64
-}
-
-// markDup records that two different events are held under one number of an author.
-func (m *members) markDup(author types.PeerID, seq uint64) {
-	if m.dups == nil {
-		m.dups = map[dupKey]bool{}
-	}
-	m.dups[dupKey{author, seq}] = true
-	m.exclKnown = false
-}
-
-// forget takes back what weighing an event that was not kept did to the history held in memory.
-func (l *Log) forget(t *txn, e *Event, at pos) {
-	if e.Kind != KindMember && t.marked == nil {
-		return
-	}
-	m := l.membersOf(t.bc)
-	if e.Kind == KindMember {
-		m.remove(at)
-	}
-	if t.marked != nil {
-		delete(m.dups, *t.marked)
-		m.exclKnown = false
-	}
-}
-
-// cut is an allowed removal, ban or leaving: what the member signs beyond it does not count.
+// cut is an allowed removal, ban, leaving or demotion: what its target signed that the actor had
+// not seen does not count.
 type cut struct {
-	target   types.PeerID
-	upto     uint64 // the last number that counts
-	at       pos
-	rank     int // the rank of who made it, at that point
-	rejoined bool
-	back     pos // where the member was let in again
+	target types.PeerID
+	at     pos
+	rank   int // the rank of who made it, at that point
+	// demotion: a role change that takes rights away. It leaves the target's own content, and what
+	// stands after it in the log's order, where the rights of that point decide.
+	demotion bool
+	past     map[chainHash]bool // the causal past of what the actor saw (members.pastOf)
+	joins    []memberRef        // the allowed joins of the target after the cut
+	reach    map[chainHash]map[chainHash]bool
 }
+
+// memberRef is a membership event as a chain names it and as the log orders it.
+type memberRef struct {
+	hash chainHash
+	at   pos
+}
+
+// signedAt is an event as its author's chain holds it.
+type signedAt struct{ hash, prev chainHash }
 
 // ownContent are the kinds that change nothing but what their author shows.
 func ownContent(kind uint32) bool { return kind == KindMsg || kind == KindEdit || kind == KindReact }
 
-// covers reports whether the cut takes away an event of its target numbered seq at p. dup: two
-// different events are held under that number. An author picks the clock of their events, so a
-// removed one could place new ones before the removal; their numbers only grow, so a number above
-// the cut's is refused. Signing a second event under a number already used would pass that, and
-// which of the two the remover saw cannot be told: neither counts. A leaving (selfLeave) is not
-// undone this way: whoever wrote it, it takes away only its author's own place. Of a member who was
-// let in again, a number used twice takes away only what decides rights: one who comes back without
-// their old copy numbers from one again, and what they wrote before stays.
-func (k cut) covers(seq uint64, p pos, dup, selfLeave, content bool) bool {
-	if k.rejoined && k.back.less(p) {
+// covers reports whether k takes away an event of its target at p. An author picks the clock and
+// the number of what they sign, so neither tells whether the remover saw it: its place in the chain
+// does. An event counts if it is in the causal past of what the cut names. A member let in again
+// starts a chain at the admission, or goes on with theirs through it: what reaches an admission
+// that came after the cut, and stands after it, is theirs to sign again.
+func (m *members) covers(k *cut, s signedAt, p pos, content bool) bool {
+	if k.past[s.hash] {
 		return false
 	}
-	return seq > k.upto || (dup && !selfLeave && !(content && k.rejoined))
+	if k.demotion {
+		return !content && p.less(k.at)
+	}
+	for _, j := range k.joins {
+		if j.at.less(p) && m.reaches(k, s.prev, j.hash) {
+			return false
+		}
+	}
+	return true
 }
 
 // cuts are the allowed cuts of the history when the events in excl count for nothing.
-func (m *members) cuts(rules GroupRules, c Conv, excl map[pos]bool) []cut {
+func (m *members) cuts(rules GroupRules, c Conv, excl map[pos]bool) []*cut {
 	return m.cutsFrom(rules, c, excl, m.rosterIndex(rules, c, excl))
 }
 
 // cutsFrom is cuts of the history that starts at the roster at ri.
-func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) []cut {
-	var out []cut
+func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) []*cut {
+	var out []*cut
+	var state *memberState
+	var had Role
+	var in bool
 	rank := 0
 	m.replay(rules, c, excl, ri, func(ev memberEv, before *memberState) {
-		if before != nil {
-			rank = before.roles[ev.author].Rank
+		state = before
+		rank = before.roles[ev.author].Rank
+		had, in = Role{}, false
+		if target, ok := pubToID(ev.body.Member); ok {
+			had, in = before.roles[target]
 		}
 	}, func(ev memberEv, allowed bool) {
 		if !allowed {
@@ -193,21 +186,50 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 		}
 		switch ev.body.Action {
 		case MemberRemove, MemberBan:
-			upto := ev.body.UptoSeq
+			seen := seenHashes(ev.body)
 			if ev.author == target {
-				upto = ev.seq // they left: nothing of theirs after the leaving counts
+				seen = append(seen, ev.hash) // a leaving has seen itself and what it follows
 			}
-			if upto > 0 {
-				out = append(out, cut{target: target, upto: upto, at: ev.at, rank: rank})
+			out = append(out, &cut{target: target, at: ev.at, rank: rank, past: m.pastOf(target, seen)})
+		case MemberRole:
+			if now, still := state.roles[target]; in && still && (had.Perms&^now.Perms != 0 || now.Rank < had.Rank) {
+				out = append(out, &cut{target: target, at: ev.at, rank: rank, demotion: true,
+					past: m.pastOf(target, seenHashes(ev.body))})
 			}
 		case MemberJoin:
-			for i := range out {
-				if out[i].target == target && !out[i].rejoined {
-					out[i].rejoined, out[i].back = true, ev.at
+			for _, k := range out {
+				if k.target == target {
+					k.joins = append(k.joins, memberRef{ev.hash, ev.at})
 				}
 			}
 		}
 	})
+	return out
+}
+
+func seenHashes(b *MemberBody) []chainHash {
+	out := make([]chainHash, 0, len(b.Seen)+1)
+	for _, s := range b.Seen {
+		var h chainHash
+		copy(h[:], s)
+		out = append(out, h)
+	}
+	return out
+}
+
+// cutsNow are the cuts of the history as it counts.
+func (m *members) cutsNow(rules GroupRules, c Conv) []*cut {
+	excl := m.excluded(rules, c)
+	if m.exclKnown && m.cutList != nil {
+		return m.cutList
+	}
+	out := m.cuts(rules, c, excl)
+	if m.exclKnown {
+		m.cutList = out
+		if m.cutList == nil {
+			m.cutList = []*cut{}
+		}
+	}
 	return out
 }
 
@@ -216,11 +238,6 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 func selfJoin(ev memberEv) bool {
 	target, ok := pubToID(ev.body.Member)
 	return ok && ev.body.Action == MemberJoin && target == ev.author
-}
-
-func selfLeave(ev memberEv) bool {
-	target, ok := pubToID(ev.body.Member)
-	return ok && ev.body.Action == MemberRemove && target == ev.author
 }
 
 // dropRosters takes away the founder's rosters that a cut of the founder covers. The history starts
@@ -249,7 +266,7 @@ func (m *members) dropRosters(rules GroupRules, c Conv, excl map[pos]bool) {
 					continue
 				}
 				for _, j := range starts {
-					if j != i && k.covers(m.evs[j].seq, m.evs[j].at, false, false, false) {
+					if j != i && m.covers(k, m.evs[j].signed(), m.evs[j].at, false) {
 						excl[m.evs[j].at], fell = true, true
 					}
 				}
@@ -267,8 +284,9 @@ func (m *members) dropRosters(rules GroupRules, c Conv, excl map[pos]bool) {
 // The cut that takes them away may sit after them in the log's order, so the history is read until
 // nothing more falls. One cut is applied at a time, the one made by the highest rank first (a cut
 // takes a higher rank than its target's, the member's own leaving apart): what a cut member forges
-// to cut others falls before it is looked at. The founder's roster is never taken away by a second
-// event under its number: the whole history stands on it.
+// to cut others falls before it is looked at. The roster the history stands on is not taken away:
+// a cut of the founder drops other rosters (dropRosters), and a copy that lacks a link of the
+// founder's chain keeps its history.
 func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 	if m.exclKnown {
 		return m.excl // asked at every walk of the history, so without asking for the founder again
@@ -276,7 +294,8 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 	excl := map[pos]bool{}
 	m.dropRosters(rules, c, excl)
 	for {
-		cuts := m.cuts(rules, c, excl)
+		ri := m.rosterIndex(rules, c, excl)
+		cuts := m.cutsFrom(rules, c, excl, ri)
 		sort.SliceStable(cuts, func(i, j int) bool {
 			if cuts[i].rank != cuts[j].rank {
 				return cuts[i].rank > cuts[j].rank
@@ -285,12 +304,11 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 		})
 		fell := false
 		for _, k := range cuts {
-			for _, ev := range m.evs {
-				if excl[ev.at] || ev.at == k.at || ev.author != k.target || selfJoin(ev) {
+			for i, ev := range m.evs {
+				if i == ri || excl[ev.at] || ev.at == k.at || ev.author != k.target || selfJoin(ev) {
 					continue
 				}
-				dup := m.dups[dupKey{ev.author, ev.seq}] && ev.body.Action != MemberRoster
-				if k.covers(ev.seq, ev.at, dup, selfLeave(ev), false) {
+				if m.covers(k, ev.signed(), ev.at, false) {
 					excl[ev.at], fell = true, true
 				}
 			}
@@ -304,53 +322,24 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 	}
 	// kept once the founder is known (it does not change): until then there is no history to weigh
 	_, known := rules.Founder(c)
-	m.excl, m.exclKnown = excl, known
+	m.excl, m.exclKnown, m.cutList = excl, known, nil
 	return excl
 }
 
-// cutOff reports whether an event of that kind numbered seq by author, at p, is taken away by a removal,
-// a ban or their leaving (see cut.covers). Membership events are weighed in excluded.
-func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, seq uint64, p pos, kind uint32) bool {
-	dup := m.dups[dupKey{author, seq}]
-	for _, k := range m.cuts(rules, c, m.excluded(rules, c)) {
-		if k.target == author && k.covers(seq, p, dup, false, ownContent(kind)) {
+// cutOff reports whether an event of that kind by author, at p, is taken away by a removal, a ban,
+// a demotion or their leaving (see covers). Membership events are weighed in excluded.
+func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, s signedAt, p pos, kind uint32) bool {
+	for _, k := range m.cutsNow(rules, c) {
+		if k.target == author && m.covers(k, s, p, ownContent(kind)) {
 			return true
 		}
 	}
 	return false
 }
 
-// reused reports whether e came under a number another stored event of its author has, from an
-// author some cut speaks of: what the first one did has to be weighed again.
-func (l *Log) reused(c Conv, bc string, e *Event) bool {
-	rules := l.groupRules()
-	if c.Kind != KindGroup || rules == nil {
-		return false
+// forget takes back what weighing an event that was not kept did to the history held in memory.
+func (l *Log) forget(t *txn, e *Event, at pos) {
+	if e.Kind == KindMember {
+		l.membersOf(t.bc).remove(at)
 	}
-	m := l.membersOf(bc)
-	author := AuthorID(e)
-	if !m.dups[dupKey{author, e.Seq}] {
-		return false
-	}
-	for _, k := range m.cuts(rules, c, m.excluded(rules, c)) {
-		if k.target == author {
-			return true
-		}
-	}
-	return false
-}
-
-// taken reports whether another event is stored under the number of e (the caller has checked that
-// e itself is not held).
-func (l *Log) taken(bc string, e *Event) bool {
-	k := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
-	if !l.st.Exists(k) {
-		return false
-	}
-	raw, err := l.st.Get(k)
-	if err != nil {
-		return false
-	}
-	other, id, err := Decode(raw)
-	return err == nil && (id != idOf(e) || !bytes.Equal(other.Sig, e.Sig))
 }

@@ -9,8 +9,8 @@ import (
 // membership event (MemberTimeout) with an end. The member stays in, reads, keeps the keys; what
 // they write or react with in the meantime is refused everywhere. The log has no clock everybody
 // trusts, so the time that counts is the event's own (Event.ts_ms, the author's clock) together
-// with their sequence number: a timeout says the member's last event before it (upto_seq, as a
-// removal does), and any later one stamped before the end is refused, wherever its author placed
+// with their sequence number: a timeout says the member's last event before it (upto_seq),
+// and any later one stamped before the end is refused, wherever its author placed
 // it in the log's order. A member who stamps their messages with a time after the end gets them
 // in, shown at that time. Lifting a timeout early is a timeout that ends now: what was refused
 // meanwhile stays refused.

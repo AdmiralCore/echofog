@@ -79,16 +79,15 @@ message MemberBody {
   bytes  member = 2;            // the member's 32-byte identity public key (not for a roster)
   string role   = 3;            // role: the new role; join: the role given (empty: the default)
   repeated RosterEntry roster = 4;
-  // remove, ban, timeout: the member's last sequence number the author had seen. Everyone refuses their
-  // events numbered after it unless they are let in again later: an author picks the Lamport of
-  // their events, so without this a removed member could write "before" the removal. 0: not said.
+  // timeout: the member's last sequence number the author had seen; the timeout holds for their
+  // events numbered after it. A removal and a ban say what they saw in seen.
   uint64 upto_seq = 5;
   RoleDef def = 6;              // define: the role as it is to be
   InviteDef invite = 7;         // invite: an invitation made or revoked
   // join: the invitation (InviteDef.n) the member came in with; it counts as one of its uses
   string via = 8;
   // timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
-  // upto_seq says their last event before it, as for a removal
+  // upto_seq says their last event before it
   int64 until = 9;
   // remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
   repeated bytes seen = 10;

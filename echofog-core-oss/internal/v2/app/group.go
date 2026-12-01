@@ -547,7 +547,7 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 	if ban {
 		act = convlog.MemberBan
 	}
-	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: act, Member: m.Pub[:], UptoSeq: cv.Log().AuthorSeq(c, m.Peer)})
+	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: act, Member: m.Pub[:]})
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 
 	"github.com/echofog/echofog-core/internal/storage"
 )
@@ -26,6 +27,8 @@ const (
 	pfxPixel  = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
 	pfxSound  = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
 	pfxReach  = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
+	pfxLink   = "cl/l/" // bc/id           -> the event's link in its author's chain (chain.go)
+	pfxNext   = "cl/n/" // bc/ba/hash      -> the full hash of the event that names hash as the one before it
 )
 
 func (l *Log) bc(c ConvID) string { return storage.BlindID(l.st, "conv:"+c.String()) }
@@ -100,4 +103,10 @@ func chanOrderKey(bc, channel string, lamport uint64, id string) []byte {
 
 func memberKey(bc string, lamport uint64, id string) []byte {
 	return key(memberPrefix(bc), be64(lamport), bs("/"+id))
+}
+
+func linkKey(bc string, id EventID) []byte { return bs(pfxLink + bc + "/" + id.String()) }
+
+func nextKey(bc, ba string, prev chainHash) []byte {
+	return bs(pfxNext + bc + "/" + ba + "/" + hex.EncodeToString(prev[:]))
 }

@@ -389,9 +389,10 @@ func groupDTOOf(groupID string, m convlog.Message) GroupMessageDTO {
 // all the same: it takes effect once what allows it is in the log.
 func (f *convsFacade) postMember(groupID string, b *convlog.MemberBody) {
 	c := convlog.Group(groupID)
-	if (b.Action == convlog.MemberRemove || b.Action == convlog.MemberBan || b.Action == convlog.MemberTimeout) && len(b.Member) == 32 && b.UptoSeq == 0 {
-		// the last of their events that counts: nothing they write after this is let in, wherever
-		// they place it in the log's order
+	if b.Action == convlog.MemberTimeout && len(b.Member) == 32 && b.UptoSeq == 0 {
+		// the last of their events before the timeout: it holds for what they write after it,
+		// wherever they place it in the log's order. A removal and a ban say what they saw by
+		// themselves (MemberBody.seen)
 		var pub types.PeerPublicKey
 		copy(pub[:], b.Member)
 		if id := types.PeerPubKeyToID(pub); id != f.n.node.ID {

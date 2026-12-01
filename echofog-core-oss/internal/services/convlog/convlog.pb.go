@@ -586,16 +586,15 @@ type MemberBody struct {
 	Member []byte                 `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`  // the member's 32-byte identity public key (not for a roster)
 	Role   string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`      // role: the new role; join: the role given (empty: the default)
 	Roster []*RosterEntry         `protobuf:"bytes,4,rep,name=roster,proto3" json:"roster,omitempty"`
-	// remove, ban, timeout: the member's last sequence number the author had seen. Everyone refuses their
-	// events numbered after it unless they are let in again later: an author picks the Lamport of
-	// their events, so without this a removed member could write "before" the removal. 0: not said.
+	// timeout: the member's last sequence number the author had seen; the timeout holds for their
+	// events numbered after it. A removal and a ban say what they saw in seen.
 	UptoSeq uint64     `protobuf:"varint,5,opt,name=upto_seq,json=uptoSeq,proto3" json:"upto_seq,omitempty"`
 	Def     *RoleDef   `protobuf:"bytes,6,opt,name=def,proto3" json:"def,omitempty"`       // define: the role as it is to be
 	Invite  *InviteDef `protobuf:"bytes,7,opt,name=invite,proto3" json:"invite,omitempty"` // invite: an invitation made or revoked
 	// join: the invitation (InviteDef.n) the member came in with; it counts as one of its uses
 	Via string `protobuf:"bytes,8,opt,name=via,proto3" json:"via,omitempty"`
 	// timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
-	// upto_seq says their last event before it, as for a removal
+	// upto_seq says their last event before it
 	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
 	// remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
 	Seen          [][]byte `protobuf:"bytes,10,rep,name=seen,proto3" json:"seen,omitempty"`

@@ -131,16 +131,30 @@ type memberEv struct {
 	ts     int64  // the author's clock, ms (display)
 	author types.PeerID
 	body   *MemberBody
+	hash   chainHash // its full hash, and the one it names as before it
+	prev   chainHash
+}
+
+func (ev memberEv) signed() signedAt { return signedAt{ev.hash, ev.prev} }
+
+func newMemberEv(e *Event, id EventID, b *MemberBody) memberEv {
+	return memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b,
+		hash: hashOf(e), prev: prevOfEvent(e)}
 }
 
 // members is the membership history of one group, in log order.
 type members struct {
 	evs []memberEv
-	// dups are the numbers under which two different events are held, of any kind (see cut.covers).
-	dups map[dupKey]bool
-	// excl are the events that count for nothing (see excluded); computed when first asked.
+	// excl are the events that count for nothing (see excluded) and cutList the cuts of what is
+	// left; computed when first asked.
 	excl      map[pos]bool
 	exclKnown bool
+	cutList   []*cut
+	// the chains of every kind of event, read as asked for (see prevOf); cur is the event being
+	// applied
+	links map[chainHash]link
+	load  func(types.PeerID, chainHash) (link, bool)
+	cur   *link
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.
@@ -216,7 +230,7 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 			}
 		}
 	case MemberJoin, MemberRole, MemberRemove, MemberBan, MemberUnban:
-		if len(b.Member) != authorLen {
+		if len(b.Member) != authorLen || !validSeen(b.Seen) {
 			return nil, false
 		}
 	case MemberInvite:
@@ -242,6 +256,18 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 		return nil, false
 	}
 	return &b, true
+}
+
+func validSeen(seen [][]byte) bool {
+	if len(seen) > maxSeen {
+		return false
+	}
+	for _, s := range seen {
+		if len(s) != hashLen {
+			return false
+		}
+	}
+	return true
 }
 
 // step applies one membership event (not a roster) to s and reports whether it was allowed.
@@ -569,7 +595,7 @@ func (m *members) remove(p pos) {
 	i := sort.Search(len(m.evs), func(i int) bool { return !m.evs[i].at.less(p) })
 	if i < len(m.evs) && m.evs[i].at == p {
 		m.evs = append(m.evs[:i], m.evs[i+1:]...)
-		m.exclKnown = false
+		m.invalidate()
 	}
 }
 
@@ -578,7 +604,7 @@ func (m *members) add(ev memberEv) {
 	if i < len(m.evs) && m.evs[i].at == ev.at {
 		return
 	}
-	m.exclKnown = false
+	m.invalidate()
 	m.evs = append(m.evs, memberEv{})
 	copy(m.evs[i+1:], m.evs[i:])
 	m.evs[i] = ev

@@ -232,7 +232,7 @@ func bannedAdmin(t *testing.T, conv string) (rules testRules, c Conv, f, a, x, y
 	ingest(t, la, c, r)
 	hi, _ := say(t, la, c, "a before the ban")
 	ingest(t, lf, c, hi)
-	ban = member(t, lf, c, &MemberBody{Action: MemberBan, Member: a.pub, UptoSeq: lf.AuthorSeq(c, a.id)})
+	ban = member(t, lf, c, &MemberBody{Action: MemberBan, Member: a.pub})
 	return rules, c, f, a, x, y, [][]byte{r, hi, ban}, ban, lamportOf(t, hi)
 }
 
@@ -266,9 +266,9 @@ func TestARefusedCutCutsNothing(t *testing.T) {
 	ingest(t, lx, c, mHi)
 	xTwo, _ := say(t, lx, c, "x two")
 	ingest(t, lf, c, xTwo)
-	ban := member(t, lf, c, &MemberBody{Action: MemberBan, Member: m.pub, UptoSeq: lf.AuthorSeq(c, m.id)})
+	ban := member(t, lf, c, &MemberBody{Action: MemberBan, Member: m.pub})
 	// m, banned, places a removal of x before the ban, saying only x's first message counts
-	kick := forgeAny(t, m, c, KindMember, 2, lamportOf(t, mHi), &MemberBody{Action: MemberRemove, Member: x.pub, UptoSeq: 1})
+	kick := forgeAny(t, m, c, KindMember, 2, lamportOf(t, mHi), &MemberBody{Action: MemberRemove, Member: x.pub})
 	l, got := converge(t, rules, c, newAccount(t), []account{f, m, x}, [][]byte{r, mHi, xOne, xTwo, ban, kick})
 	if !l.Participant(c, x.id) || !texts(t, l, c)["x two"] || !texts(t, l, c)["x one"] {
 		t.Fatalf("a refused removal took effect:\n%s", got)
@@ -354,9 +354,9 @@ func TestARemovedMemberComesBackByTheirOwnJoinAndKeepsTheirMessages(t *testing.T
 	ingest(t, lx, c, r)
 	old, _ := say(t, lx, c, "written before the removal")
 	ingest(t, lf, c, old)
-	rm := member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub, UptoSeq: lf.AuthorSeq(c, x.id)})
+	rm := member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub})
 	back := forgeAny(t, x, c, KindMember, 2, 10, &MemberBody{Action: MemberJoin, Member: x.pub})
-	again := forgeAny(t, x, c, KindMsg, 1, 11, &MsgBody{Text: "numbered from one again"})
+	again := forgeOn(t, x, c, KindMsg, 1, 11, back, &MsgBody{Text: "numbered from one again"})
 	l, got := converge(t, rules, c, newAccount(t), []account{f, x}, [][]byte{r, old, rm, back, again})
 	if !l.Participant(c, x.id) || !texts(t, l, c)["written before the removal"] || !texts(t, l, c)["numbered from one again"] {
 		t.Fatalf("after coming back:\n%s", got)
