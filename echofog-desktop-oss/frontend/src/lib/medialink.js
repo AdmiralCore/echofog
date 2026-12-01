@@ -62,9 +62,9 @@ export function createLinkKeeper({
         log?.warn('call', 'restarting the link to the core failed', { try: n, error: String(err?.message || err) });
       }
       if (!down || mine !== run || !alive()) break;
-      if (outcome === 'done') {
-        failures = 0;
-      } else if (++failures >= maxAuto) {
+      // an answer is not a repaired link: only up() clears the count (FREEZE-1b F2), so restarts that answer
+      // while no link comes up escalate like the failed ones
+      if (++failures >= maxAuto) {
         failed = true;
         running = false;
         log?.error('call', 'the link to the core could not be restored; the person decides', { tries: failures });
@@ -93,15 +93,20 @@ export function createLinkKeeper({
       running = false;
       run++; // a run that still waits ends when it wakes
     },
-    /** Starts the tries again after a failure (the person pressed retry). */
+    /** Starts the tries again after a failure (the person pressed retry). Returns whether it started any. */
     retry() {
-      if (!failed) return;
+      if (!failed) return false;
       failed = false;
       down = true;
       start();
+      return true;
     },
     get failed() {
       return failed;
+    },
+    /** True while a run of tries is under way (a retry that started none leaves this false). */
+    get running() {
+      return running;
     },
   };
 }

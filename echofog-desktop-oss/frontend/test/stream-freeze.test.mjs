@@ -186,8 +186,9 @@ test('every function has its own switch', () => {
 // --- the wiring and the texts --------------------------------------------------------------------
 
 test('the call service watches the bridge, restarts it, and tells the tiles', () => {
-  assert.match(service, /createStallWatch\(/, 'the stall watch is built for the call');
-  assert.match(service, /transportBytesReceived\(pc\)/, 'it reads the transport');
+  assert.match(service, /createShowWatch\(/, 'the stall watch is built for the call');
+  assert.match(service, /shownFrames\(\)/, 'it reads what the window shows');
+  assert.match(service, /readState: \(\) => pc\.connectionState/, 'and the bridge state');
   assert.match(service, /onFailed: \(\) => this\.bridgeFailed\(pc\)/, 'three failures are reported');
   assert.match(service, /bridgeRecovering: !s\.bridgeFailed/, 'a loss says the picture is being restored');
   assert.match(service, /retryBridge\(\)/, 'the person can retry');
