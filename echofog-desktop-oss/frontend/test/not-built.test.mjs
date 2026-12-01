@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import shell from '../src/lib/i18n/ns/shell.js';
+import * as rights from '../src/lib/rights.js';
 
 // V2-STUBS-REST-1: whatever still reaches the core's "not built" answer on protocol 2 is shown to the
 // person in plain neutral words, and the log keeps the method. The real api.js runs here; the language
@@ -11,7 +12,8 @@ const logged = [];
 let lang = 'ru';
 const stubs = {
   './i18n/index.js': { tr: (k) => shell[lang][k] || k },
-  './uilog.js': { log: { warn: (component, msg, attrs) => logged.push({ component, msg, attrs }) } },
+  './uilog.js': { log: { warn: (component, msg, attrs) => logged.push({ component, msg, attrs }), debug: () => {} } },
+  './rights.js': rights,
 };
 globalThis.__stub = (spec) => stubs[spec] || {};
 
@@ -64,4 +66,11 @@ test('any other refusal reaches the caller unchanged', async () => {
 test('the neutral text is in both languages and has no past-tense form about the person', () => {
   for (const l of ['en', 'ru']) assert.ok(shell[l]['shell.notInVersion'], l);
   assert.doesNotMatch(shell.ru['shell.notInVersion'], /сделал|выбрал/i);
+});
+
+// UI-POLISH-2: a "no right" answer is an expected refusal: it is not logged as a warning
+test('a no-right answer goes to the debug log, not the warning log', async () => {
+  const err = await failure('GroupBans', 'Для этого действия не хватает прав');
+  assert.equal(err, 'Для этого действия не хватает прав');
+  assert.equal(logged.length, 0, 'no warning for a refusal of rights');
 });

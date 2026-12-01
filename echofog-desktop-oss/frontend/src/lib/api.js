@@ -1,5 +1,6 @@
 import { tr } from './i18n/index.js';
 import { log } from './uilog.js';
+import { isNoRightError } from './rights.js';
 
 // The core's "not built" answer (ErrV2NotBuilt). Screens hide what is not there yet; whatever still
 // gets through is said in plain words, with a code for the screens that have a line of their own.
@@ -20,7 +21,10 @@ export const App = new Proxy({}, {
           log.warn('api', 'method not available in this version', { method: String(name) });
           throw Object.assign(new Error(tr('shell.notInVersion')), { code: NOT_BUILT_CODE });
         }
-        log.warn('api', 'call to the core failed', { method: String(name), err });
+        // "no right" is an answer, not a fault: the window asks only where the person may, and a
+        // refusal that still comes goes to the debug log
+        if (isNoRightError(err)) log.debug('api', 'the core refused: no right', { method: String(name) });
+        else log.warn('api', 'call to the core failed', { method: String(name), err });
         throw err;
       });
     };
