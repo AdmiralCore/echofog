@@ -95,6 +95,30 @@ test('leaving the call stops the tries', async () => {
   assert.equal(k.time.waiting.length, 0);
 });
 
+// The link came back and was lost again while the restart before was still under way: two restarts
+// at once on one connection would each undo the other's offer (CALL-RELAY-1 acceptance).
+test('a new loss waits for the restart that is still under way', async () => {
+  let finish;
+  let active = 0;
+  let most = 0;
+  const k = keeperWith(async (n) => {
+    active++;
+    most = Math.max(most, active);
+    if (n === 1) await new Promise((resolve) => { finish = resolve; });
+    active--;
+  });
+  k.keeper.lost();
+  await settle();
+  k.keeper.up();
+  k.keeper.lost();
+  await settle();
+  assert.equal(most, 1, 'two restarts ran at once');
+  finish();
+  await settle();
+  assert.equal(k.calls(), 2, 'the new loss is restarted once the old restart is over');
+  assert.equal(most, 1);
+});
+
 // The page learns of a loss from the core (it notices first: 31 s earlier in the field) and from its
 // own connection; the call stays.
 test('the call service restarts the link on both reports and does not leave the call', () => {
