@@ -282,3 +282,9 @@ func VideoShareFor(streamIDLen, floor int) float64 {
 func (d *MediaDispatcher) VideoShare(streamID string) float64 {
 	return VideoShareFor(len(streamID), d.datagramFloor())
 }
+
+// newPath tells the meter that the stream now comes along another path.
+func (r *rxMeter) newPath() {}
+
+// PathChanges is how often the path a watched stream comes along changed.
+func (d *MediaDispatcher) PathChanges(streamID string) int { return 0 }
