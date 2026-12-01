@@ -1155,8 +1155,6 @@ func (x *ThreadBody) GetTitle() string {
 	return ""
 }
 
-// ProfileBody is a group's picture (kind PROFILE; last writer wins): a small JPEG, PNG or WebP,
-// empty to take it away.
 // GroupMetaBody is the whole name and description of a group (kind 15, docs/protocol/v2/group-meta.md).
 type GroupMetaBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1210,6 +1208,8 @@ func (x *GroupMetaBody) GetDescription() string {
 	return ""
 }
 
+// ProfileBody is a group's picture (kind PROFILE; last writer wins): a small JPEG, PNG or WebP,
+// empty to take it away.
 type ProfileBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Photo         []byte                 `protobuf:"bytes,1,opt,name=photo,proto3" json:"photo,omitempty"`

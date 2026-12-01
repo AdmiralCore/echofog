@@ -1157,9 +1157,11 @@ func (a *App) InspectGroupInvite(link string) (InvitePreview, error) {
 	}
 	g := p.Genesis
 	out := InvitePreview{GroupID: g.GroupID, Title: g.Title, Description: g.Description, Kind: groupKind(g.Type), Expires: p.Exp, Approval: p.Approval}
-	if _, ok := b.rec(g.GroupID); ok {
+	if r, ok := b.rec(g.GroupID); ok {
 		c := convlog.Group(g.GroupID)
-		out.Member = cv.Log().Participant(c, cv.Log().Self())
+		if out.Member = cv.Log().Participant(c, cv.Log().Self()); out.Member {
+			out.Title, out.Description = groupAbout(cv, c, r) // the link carries the name the group was born with
+		}
 	}
 	return out, nil
 }

@@ -142,13 +142,18 @@
   // the name and the description of the space: whoever may manage the group changes them for everybody.
   // The draft belongs to the chat it was opened in: another chat does not show it.
   let editing = null; // { id, name, description, busy, error }
-  const startEdit = () => (editing = { id: conv.id, name: conv.name, description: conv.description || '', busy: false, error: '' });
+  const startEdit = () =>
+    (editing = { id: conv.id, name: conv.name, description: conv.description || '', was: { name: conv.name, description: conv.description || '' }, busy: false, error: '' });
   async function saveMeta() {
     const d = editing;
     if (!d || d.id !== conv.id || d.busy || !d.name.trim()) return;
     editing = { ...d, busy: true, error: '' };
     try {
-      await App.SaveSpaceMeta(conv.groupId, d.name, d.description);
+      // the record is the whole value: a field the person did not touch goes as it is now, so that
+      // somebody else's change made meanwhile is not undone
+      const name = d.name === d.was.name ? conv.name : d.name;
+      const description = d.description === d.was.description ? conv.description || '' : d.description;
+      await App.SaveSpaceMeta(conv.groupId, name, description);
       editing = null;
       await loadChats();
     } catch (err) {

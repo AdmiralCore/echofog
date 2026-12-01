@@ -436,6 +436,9 @@ const (
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
 // vector. raw is its encoding (what is stored for it unless the event's content has to go).
 func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode applyMode) error {
+	if e.Kind == KindGroupMeta && Stripped(e) && mode == modeNew {
+		return errStrippedMeta // not kept: the version vector does not move, and the sync asks again
+	}
 	authorID := AuthorID(e)
 	author := peerHex(authorID)
 	idHex := id.String()
@@ -533,7 +536,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 		case KindSound:
 			err = t.applySound(e, author, rights)
 		case KindGroupMeta:
-			err = t.applyGroupMeta(e, author, rights)
+			err = t.applyGroupMeta(e, idHex, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -969,9 +972,6 @@ func (l *Log) marker(e *Event, rejected bool) []byte {
 func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byte) *Change {
 	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeReach(c, bc, e, raw)
-	}
-	if e.Kind == KindGroupMeta && !Stripped(e) {
-		return l.upgradeGroupMeta(c, bc, e, raw)
 	}
 	if e.Kind != KindMsg || Stripped(e) {
 		return nil

@@ -38,6 +38,12 @@ Every receiver checks them again; a record that breaks one has no effect.
 The rules do not depend on the receiver's time, settings or language, so every member reaches the same
 verdict.
 
+**A copy without a body is never taken.** The log keeps some events without their body (deleted
+messages): the signature covers the hash of the body, so anybody who has an event can make such a copy.
+For kind 15 a receiver MUST NOT store it at all: it does not count in the version vector, and the sync
+asks for the record again. Stored, it would stand for the record for good, and whoever passes events on
+could hide a rename from a member.
+
 ## 3. Who may write it
 
 - Only in a group (never in a direct chat).
@@ -48,6 +54,11 @@ verdict.
   of somebody without the right has no effect anywhere, whatever the author's own build did. It is kept
   as a refused event (it still counts in the version vector), and is weighed again when a membership
   change that sits earlier in the log arrives.
+- **A demotion is not a cut-off.** Rights are judged at the place of the record in the log, and an
+  author chooses the clock of what it signs. A changed build whose right was taken away by a change of
+  role can still sign a record with an earlier clock, and members will take it, as with every other kind
+  that takes a right. Whoever holds the right overrides it by renaming again: the later record wins. A
+  removal or a ban with a cut-off sequence number does stop what the removed one signs afterwards.
 - The general rules of the log hold: nothing written after the author's removal or past the close of
   the group takes effect. A timeout does not take the right away, as with changes of channels.
 - A channel's permission overrides do not apply: the record is not in a channel.
@@ -57,11 +68,13 @@ verdict.
 Among the records that have effect, the last one **in the order of the log** counts (lamport, then
 author, then sequence number: the rule of the other last-writer records). The order of arrival does not
 matter. With no record in effect, the name and the description of the genesis count. A later demotion
-does not undo a record that was allowed where it stands.
+does not undo a record that was allowed where it stands. An author who signs two records in one place
+(the same lamport and sequence number) is shown by the one with the smaller event id.
 
 Every place that shows the group to a member shows the current value: the list of chats, the group's
 settings, notices and the title written into a group file. An **invitation link** still carries the
-signed genesis, so a person who has not joined yet sees the name the group was born with.
+signed genesis, so a person who has not joined yet sees the name the group was born with; a member who
+opens a link of the group sees the current one.
 
 ## 5. Older builds
 

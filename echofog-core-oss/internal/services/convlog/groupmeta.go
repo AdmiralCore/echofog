@@ -2,11 +2,11 @@ package convlog
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/echofog/echofog-core/internal/storage"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -31,11 +31,19 @@ const (
 // 1: group meta (kind 15).
 const applyGen uint32 = 1
 
+// errStrippedMeta refuses a copy of a record without its body. The log has such copies for deleted
+// messages only; anybody who has a record can make one (the signature covers the hash of the body), so
+// it is not kept at all: kept, it would fill the author's sequence and the sync would not ask for the
+// record again.
+var errStrippedMeta = errors.New("convlog: a group meta record without its body")
+
 // GroupMeta is the name and the description of a group as its log has them.
 type GroupMeta struct {
 	Name        string `json:"n"`
 	Description string `json:"d,omitempty"`
 	Reg         Reg    `json:"r"`
+	// ID is the event of the record, hex: it decides between two records of one place.
+	ID string `json:"i"`
 }
 
 // bidiControl reports the characters that reorder the text around them on screen: embeddings,
@@ -65,18 +73,28 @@ func ValidGroupMeta(name, description string) bool {
 		metaText(name, MaxGroupName, false) && metaText(description, MaxGroupDesc, true)
 }
 
-func (t *txn) applyGroupMeta(e *Event, author string, rights Rights) error {
+// supersedes says whether the record m counts rather than cur: the later one in the order of the log.
+// An author who signs two events in one place (the same clock and number) gets the one with the smaller
+// id, which is also the order a rebuild applies them in, so members agree whatever came first.
+func (m GroupMeta) supersedes(cur GroupMeta) bool {
+	if m.Reg.after(cur.Reg) {
+		return true
+	}
+	return !cur.Reg.after(m.Reg) && m.ID < cur.ID
+}
+
+func (t *txn) applyGroupMeta(e *Event, id, author string, rights Rights) error {
 	if t.c.Kind != KindGroup || !rights.Info {
 		return ErrForbidden
 	}
 	var b GroupMetaBody
 	if len(e.Body) > MaxGroupMetaBody || proto.Unmarshal(e.Body, &b) != nil || !ValidGroupMeta(b.Name, b.Description) {
-		return ErrBadBody // also a copy without its body: see upgradeGroupMeta
+		return ErrBadBody
 	}
-	next := GroupMeta{Name: b.Name, Description: b.Description, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := GroupMeta{Name: b.Name, Description: b.Description, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}, ID: id}
 	if raw, ok := t.read(groupMetaKey(t.bc)); ok {
 		var cur GroupMeta
-		if json.Unmarshal(raw, &cur) == nil && !next.Reg.after(cur.Reg) {
+		if json.Unmarshal(raw, &cur) == nil && !next.supersedes(cur) {
 			return nil // an older record: the newer one stays
 		}
 	}
@@ -87,33 +105,6 @@ func (t *txn) applyGroupMeta(e *Event, author string, rights Rights) error {
 	t.put(groupMetaKey(t.bc), raw)
 	t.info = true
 	return nil
-}
-
-// upgradeGroupMeta takes the full copy of a record whose copy without a body came first: whoever
-// passes events on could otherwise hide a rename from a member for good. The full copy takes the
-// place of the stored one and the views are computed again, so the record is weighed by the rights
-// of its place. Call with l.mu held.
-func (l *Log) upgradeGroupMeta(c Conv, bc string, e *Event, raw []byte) *Change {
-	if c.Kind != KindGroup {
-		return nil
-	}
-	ekey := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
-	kept, err := l.st.Get(ekey)
-	if err != nil {
-		return nil
-	}
-	var old Event
-	if proto.Unmarshal(kept, &old) != nil || !Stripped(&old) || idOf(&old) != idOf(e) {
-		return nil
-	}
-	if err := storage.WriteBatch(l.st, []storage.Entry{{Key: ekey, Value: raw}}, nil); err != nil {
-		return nil
-	}
-	ch, err := l.rebuildLocked(c, bc)
-	if err != nil {
-		return nil
-	}
-	return ch
 }
 
 // upgrade computes the views of a group again, once, when they were written by a build that did not
