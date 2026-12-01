@@ -66,7 +66,7 @@ func TestAnEmptyNameIsNotPublishedAndABadNameIsRefused(t *testing.T) {
 
 // Anybody of a space may write to a member who has allowed it: the request goes through, without asking.
 func TestAContactRequestWithAPermitFromASharedSpaceIsAcceptedWithoutAsking(t *testing.T) {
-	w, ns, id := team(t, 3)
+	w, ns, _ := team(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]
 	ctx := context.Background()
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
@@ -96,7 +96,6 @@ func TestAnExpiredPermitGivesNoAutoAccept(t *testing.T) {
 	w, ns, id := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
-	_ = id
 	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +154,6 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 		t.Fatalf("with a valid permit: %v", err)
 	}
 	w.clk.off.Add(int64(8 * 24 * time.Hour))
-
 
 	if err := bob.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrNoPermit) {
 		t.Fatalf("with an expired permit: %v, want ErrNoPermit", err)
