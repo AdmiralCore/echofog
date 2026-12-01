@@ -85,4 +85,16 @@ func (s *Session) LinkInfo() (LinkInfo, bool) {
 }
 
 // ActivePath names the path the session sends on; false without one.
-func (s *Session) ActivePath() (id uint64, kind PathKind, ok bool) { return 0, 0, false }
+func (s *Session) ActivePath() (id uint64, kind PathKind, ok bool) {
+	select {
+	case <-s.done:
+		return 0, 0, false
+	default:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return 0, 0, false
+	}
+	return s.active.id, s.active.kind, true
+}

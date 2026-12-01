@@ -104,6 +104,7 @@ type mediaFloor struct {
 	size   atomic.Int64 // the connection's datagram size, bytes
 
 	seenCwnd, seenInflight, seenLost atomic.Uint64 // snapshot
+	seenRTT                          atomic.Int64
 }
 
 var _ qc.CongestionControlEx = (*mediaFloor)(nil)
@@ -111,13 +112,17 @@ var _ qc.CongestionControlEx = (*mediaFloor)(nil)
 // snapshot is what the statistics of a call read of the connection: kept from the controller's own
 // callbacks, as the controller under it is not safe to ask from another goroutine.
 func (f *mediaFloor) snapshot() mux.CarrierStats {
-	return mux.CarrierStats{CwndBytes: f.seenCwnd.Load(), InflightBytes: f.seenInflight.Load(), LostPackets: f.seenLost.Load()}
+	return mux.CarrierStats{CwndBytes: f.seenCwnd.Load(), InflightBytes: f.seenInflight.Load(), LostPackets: f.seenLost.Load(),
+		RTT: time.Duration(f.seenRTT.Load())}
 }
 
 // note keeps what is in flight and the window as they are now.
 func (f *mediaFloor) note(inFlight qc.ByteCount) {
 	f.seenInflight.Store(uint64(max(0, inFlight)))
 	f.seenCwnd.Store(uint64(max(0, f.GetCongestionWindow())))
+	if f.rtt != nil {
+		f.seenRTT.Store(int64(f.rtt.SmoothedRTT()))
+	}
 }
 
 func newMediaFloor(inner qc.CongestionControl, offer *offeredRate) *mediaFloor {
