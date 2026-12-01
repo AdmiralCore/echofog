@@ -18,6 +18,19 @@ func TestConnCountsStaleDatagramsApartFromAFullQueue(t *testing.T) {
 	t.Cleanup(func() { sender.Close(); receiver.Close() })
 
 	gate.shut()
+	// the writer must already be stuck in a write: taking the queue after it was filled, it would
+	// carry all of it off at once and nothing would be left to grow old
+	if err := sender.SendDatagram([]byte("held")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if now, _ := sender.DatagramQueue(); now == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the writer took nothing")
+		}
+	}
 	for range 200 {
 		if err := sender.SendDatagram([]byte("old")); err != nil {
 			t.Fatal(err)
