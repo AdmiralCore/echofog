@@ -10,7 +10,8 @@ import (
 const MaxPunchAddrs = 4
 
 // PunchOffer is the payload of PUNCH_OFFER (registries.md §5):
-// PunchOffer { repeated bytes addrs = 1; uint64 nonce = 2; }, each addr family(1) ‖ ip ‖ port(2).
+// PunchOffer { repeated bytes addrs = 1; uint64 nonce = 2; bytes mask = 8; }, each addr
+// family(1) ‖ ip ‖ port(2).
 type PunchOffer struct {
 	Addrs []netip.AddrPort
 	Nonce uint64
@@ -44,7 +45,12 @@ func (o PunchOffer) Append(b []byte) []byte {
 	b = pbUint(b, 4, uint64(o.PortLo))
 	b = pbUint(b, 5, uint64(o.PortHi))
 	b = pbUint(b, 6, uint64(o.Samples))
-	return pbUint(b, 7, uint64(o.Mode))
+	b = pbUint(b, 7, uint64(o.Mode))
+	if len(o.Mask) > 0 {
+		b = protowire.AppendTag(b, 8, protowire.BytesType)
+		b = protowire.AppendBytes(b, o.Mask)
+	}
+	return b
 }
 
 // ParsePunchOffer decodes PUNCH_OFFER. Field numbers must not decrease (the only repeated field
@@ -106,6 +112,16 @@ func ParsePunchOffer(p []byte) (PunchOffer, error) {
 			case 7:
 				o.Mode = uint32(v)
 			}
+		case 8:
+			if typ != protowire.BytesType {
+				return PunchOffer{}, malformed("punch_offer.mask")
+			}
+			s, n := protowire.ConsumeBytes(p)
+			if n < 0 || len(s) != PunchMaskLen {
+				return PunchOffer{}, malformed("punch_offer.mask")
+			}
+			p = p[n:]
+			o.Mask = append([]byte(nil), s...)
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, p)
 			if n < 0 {

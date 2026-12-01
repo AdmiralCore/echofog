@@ -226,7 +226,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 	if len(own) > frame.MaxPunchAddrs {
 		own = own[:frame.MaxPunchAddrs]
 	}
-	if err := e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(frame.PunchOffer{Addrs: own, Nonce: nonce}, false, ModeOrdinary).Append(nil)); err != nil {
+	if err := e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(e.offer(own, nonce), false, ModeOrdinary).Append(nil)); err != nil {
 		return false, nil // the session cannot carry it now; the next round retries
 	}
 	// The peer's answer: the same nonce, within one attempt time.
@@ -245,6 +245,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 	if peer.Nonce != nonce {
 		return false, nil
 	}
+	e.takeMask(peer.Mask)
 	targets := FilterTargets(peer.Addrs, e.cfg.Rules())
 	if len(targets) == 0 {
 		return false, nil
@@ -375,7 +376,24 @@ func (e *Engine) onOffer(o frame.PunchOffer) {
 	if len(own) > frame.MaxPunchAddrs {
 		own = own[:frame.MaxPunchAddrs]
 	}
-	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(frame.PunchOffer{Addrs: own, Nonce: o.Nonce}, true, mode).Append(nil))
+	e.takeMask(o.Mask)
+	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(e.offer(own, o.Nonce), true, mode).Append(nil))
+}
+
+// offer is a PUNCH_OFFER with our addresses and, beside them only, the key of the socket they lead to.
+func (e *Engine) offer(own []netip.AddrPort, nonce uint64) frame.PunchOffer {
+	o := frame.PunchOffer{Addrs: own, Nonce: nonce}
+	if k, ok := e.cfg.Net.(Keyed); ok && len(own) > 0 {
+		o.Mask = k.Mask()
+	}
+	return o
+}
+
+// takeMask gives the key of the peer's offer to a network that dials by one.
+func (e *Engine) takeMask(mask []byte) {
+	if k, ok := e.cfg.Net.(Keyed); ok {
+		k.SetPeerMask(mask)
+	}
 }
 
 // refuse answers an offer with an empty one: no address, nothing about this node's NAT. The peer
