@@ -131,3 +131,55 @@ test('the own camera preview does not count: a frozen remote picture is a stall 
   for (let i = 0; i < 4; i++) { own += 50; c.add(1000); await w.tick(); }
   assert.equal(stalls, 1, 'the frozen remote picture is a stall though our camera is alive');
 });
+
+// FREEZE-1c item 1 (acceptance of 792): the playing time keeps running while the bridge is dead, so only the frames
+// that the video presents count, from requestVideoFrameCallback on every bridge video.
+test('a frozen picture is a stall though the playing time runs: only presented frames count', async () => {
+  const c = clock();
+  let stalls = 0;
+  let time = 0;
+  const callbacks = [];
+  const video = {
+    videoWidth: 640,
+    get currentTime() { return time; },
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: 0 }),
+    requestVideoFrameCallback: (cb) => { callbacks.push(cb); },
+    closest: () => null,
+  };
+  const doc = { querySelectorAll: () => [video] };
+  const w = createShowWatch({
+    readShown: async () => shownFrames(doc),
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 4; i++) { time += 1; c.add(1000); await w.tick(); }
+  assert.equal(stalls, 1, 'the time ran, no frame was presented: a stall');
+});
+
+test('presented frames are movement: the callback of each frame counts', async () => {
+  const c = clock();
+  let stalls = 0;
+  const callbacks = [];
+  const video = {
+    videoWidth: 640,
+    currentTime: 0,
+    requestVideoFrameCallback: (cb) => { callbacks.push(cb); },
+    closest: () => null,
+  };
+  const doc = { querySelectorAll: () => [video] };
+  const w = createShowWatch({
+    readShown: async () => shownFrames(doc),
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 4; i++) {
+    for (const cb of callbacks.splice(0)) cb(0, {});
+    c.add(1000);
+    await w.tick();
+  }
+  assert.equal(stalls, 0, 'a frame is presented every second: no stall');
+});
