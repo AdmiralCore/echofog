@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -141,5 +143,39 @@ func TestChatDeliverOverASessionIsRefusedForGarbage(t *testing.T) {
 	}
 	if a.rt.Chat() == nil || b.rt.Chat() == nil {
 		t.Fatal("Runtime.Chat is nil with Config.Chat")
+	}
+}
+
+// The way a letter races the mailbox on is a session there already is: it calls nobody, and without
+// a session it says so at once.
+func TestChatWritesOnlyToASessionItHas(t *testing.T) {
+	queue := newCarrierQueue()
+	a := chatNode(t, cards.Hidden, nil)
+	b := chatNode(t, cards.Visible, []carrier.Listener{queue})
+	b.start(t)
+	a.start(t)
+	env := bytes.Repeat([]byte{1}, 200)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	began := time.Now()
+	if _, err := node.ChatDeliverOpen(ctx, a.rt, b.id.DeviceID, env); !errors.Is(err, chat.ErrNotConnected) {
+		t.Fatalf("without a session: %v, want ErrNotConnected", err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("it took %v to say there is no session", took)
+	}
+	if _, _, ok := a.rt.Paths(b.id.DeviceID); ok {
+		t.Fatal("a session appeared: somebody was called")
+	}
+
+	st, err := openChat(t, a, b, queue)
+	if err != nil {
+		t.Fatalf("Open chat: %v", err)
+	}
+	defer st.Close()
+	status, err := node.ChatDeliverOpen(ctx, a.rt, b.id.DeviceID, env)
+	if err != nil || status != chatpb.StatusRefused {
+		t.Fatalf("over the session: %d %v, want the answer of the device", status, err)
 	}
 }

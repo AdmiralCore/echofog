@@ -119,6 +119,31 @@ func (r *Runtime) openChatStream(ctx context.Context, device [32]byte) (chat.Str
 	return st, nil
 }
 
+func (r *Runtime) chatLink() *chat.StreamLink {
+	return &chat.StreamLink{Open: r.openChatStream, OpenExisting: r.openChatStreamOfASession}
+}
+
+// openChatStreamOfASession opens a chat/2 stream over a session there is, with a path that carries,
+// and calls nobody: chat.ErrNotConnected without one. The call is Open's business.
+func (r *Runtime) openChatStreamOfASession(ctx context.Context, device [32]byte) (chat.Stream, error) {
+	est, err := r.existingSession(ctx, DeviceID(device), DialOpt{})
+	if err != nil {
+		return nil, chat.ErrNotConnected
+	}
+	if _, _, active := est.Paths(); !active || est.Session.GoingAway() {
+		return nil, chat.ErrNotConnected
+	}
+	openSvc := r.openSvc
+	if openSvc == nil {
+		openSvc = service.Open
+	}
+	st, err := openSvc(ctx, est.Session, r.services.Policy(toChoices(est.Services)), service.Chat)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", chat.ErrNotConnected, err)
+	}
+	return st, nil
+}
+
 // chatDir looks up contacts through the DHT client, which exists only after Start.
 type chatDir struct{ r *Runtime }
 
@@ -161,7 +186,7 @@ func (r *Runtime) registerChat() {
 		},
 		Crypto: cr,
 		Dir:    r.chatDirectory(),
-		Link:   &chat.StreamLink{Open: r.openChatStream},
+		Link:   r.chatLink(),
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,

@@ -269,3 +269,8 @@ var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
 func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
 }
+
+// ChatDeliverOpen sends env as chat/2 does over a session there already is.
+func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byte) (uint32, error) {
+	return r.chatLink().DeliverOpen(ctx, [32]byte(device), env)
+}
