@@ -37,13 +37,24 @@ func TestTheProfileOfAMemberReachesTheListOfTheSpace(t *testing.T) {
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Аня" {
 		t.Fatalf("bob's list names alice %q, want Аня", m.Name)
 	}
-	// a changed name is published again
+}
+
+// A second change of the name within ten minutes is not taken by the others (member-profile.md §2): they
+// keep the first one until the ten minutes pass.
+func TestASecondNameWithinTenMinutesWaits(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if err := alice.app.SetOwnProfile(ctx, "Аня", nil); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
 	if err := alice.app.SetOwnProfile(ctx, "Анна", nil); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
-	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Анна" {
-		t.Fatalf("bob's list names alice %q after the change, want Анна", m.Name)
+	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Аня" {
+		t.Fatalf("bob's list names alice %q within ten minutes of the first record, want Аня", m.Name)
 	}
 }
 
@@ -59,16 +70,18 @@ func TestAnEmptyNameIsNotPublishedAndABadNameIsRefused(t *testing.T) {
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "" {
 		t.Fatalf("an empty name was published as %q", m.Name)
 	}
-	if err := alice.app.SetOwnProfile(ctx, string(make([]byte, 0))+"очень длинное имя, которое не влезает в шестьдесят четыре знака вовсе точно", nil); !errors.Is(err, app.ErrBadProfile) {
+	long := "очень длинное имя, которое не влезает в шестьдесят четыре знака вовсе точно"
+	if err := alice.app.SetOwnProfile(ctx, long, nil); !errors.Is(err, app.ErrBadProfile) {
 		t.Fatalf("a bad name: %v, want ErrBadProfile", err)
 	}
 }
 
-// Anybody of a space may write to a member who has allowed it: the request goes through, without asking.
+// A member who allowed it lets anybody of a shared space write to them: the request is accepted without asking.
 func TestAContactRequestWithAPermitFromASharedSpaceIsAcceptedWithoutAsking(t *testing.T) {
 	w, ns, _ := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
+	carol.befriend(t, bob)
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +109,10 @@ func TestAnExpiredPermitGivesNoAutoAccept(t *testing.T) {
 	w, ns, _ := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
+	carol.befriend(t, bob)
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +137,10 @@ func TestTurningTheSettingOffStopsTheAutoAccept(t *testing.T) {
 	w, ns, _ := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
+	carol.befriend(t, bob)
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +167,9 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 	w, ns, id := team(t, 3)
 	bob, carol := ns[1], ns[2]
 	ctx := context.Background()
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +178,6 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 		t.Fatalf("with a valid permit: %v", err)
 	}
 	w.clk.off.Add(int64(8 * 24 * time.Hour))
-
 	if err := bob.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrNoPermit) {
 		t.Fatalf("with an expired permit: %v, want ErrNoPermit", err)
 	}
