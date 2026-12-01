@@ -216,7 +216,7 @@ export function splitGraphemes(text) {
 
 /** The letters of a running comment, each drawn in a box of its own. */
 export function commentLetters(text) {
-  return splitGraphemes(text).map((ch) => ({ ch, emoji: false }));
+  return splitGraphemes(text).map((ch) => ({ ch: /^\s+$/u.test(ch) ? '\u00a0' : ch, emoji: false }));
 }
 
 /** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */

@@ -9,7 +9,7 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, splitGraphemes, createOverlayGuard, SCRAWL_LIFE_MS,
+        smoothPath, taperWidth, toneEffect, commentLetters, createOverlayGuard, SCRAWL_LIFE_MS,
     } from '../../overlay.js';
     import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
@@ -176,11 +176,11 @@
         // shout: the flames stand behind the letters of their own line (4 tongues, each with its own phase)
         if (e.tone === 'shout') el.insertAdjacentHTML('afterbegin', FLAMES);
         if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl g" style="--i:-1">${glyph}</span>`);
-        splitGraphemes(e.text).forEach((g, i) => {
+        commentLetters(e.text).forEach(({ ch }, i) => {
             const s = document.createElement('span');
             s.className = 'g';
             s.style.setProperty('--i', String(i));
-            s.textContent = g;
+            s.textContent = ch;
             el.appendChild(s);
         });
         Object.assign(el.style, toneStyle(e.tone), { visibility: 'hidden' });
