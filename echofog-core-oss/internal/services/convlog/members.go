@@ -483,10 +483,9 @@ func (m *members) rosterIndex(rules GroupRules, c Conv, excl map[pos]bool) int {
 	return -1
 }
 
-// replay is walk without the events in excl and without a copy of the state per event: before sees
+// replay is walk from the roster at ri, without the events in excl and without a copy of the state per event: before sees
 // the state each event meets, after whether it was allowed.
-func (m *members) replay(rules GroupRules, c Conv, excl map[pos]bool, before func(ev memberEv, s *memberState), after func(ev memberEv, allowed bool)) {
-	ri := m.rosterIndex(rules, c, excl)
+func (m *members) replay(rules GroupRules, c Conv, excl map[pos]bool, ri int, before func(ev memberEv, s *memberState), after func(ev memberEv, allowed bool)) {
 	if ri < 0 {
 		return
 	}

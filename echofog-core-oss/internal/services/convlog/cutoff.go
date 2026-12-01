@@ -172,9 +172,14 @@ func (k cut) covers(seq uint64, p pos, dup, selfLeave, content bool) bool {
 
 // cuts are the allowed cuts of the history when the events in excl count for nothing.
 func (m *members) cuts(rules GroupRules, c Conv, excl map[pos]bool) []cut {
+	return m.cutsFrom(rules, c, excl, m.rosterIndex(rules, c, excl))
+}
+
+// cutsFrom is cuts of the history that starts at the roster at ri.
+func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) []cut {
 	var out []cut
 	rank := 0
-	m.replay(rules, c, excl, func(ev memberEv, before *memberState) {
+	m.replay(rules, c, excl, ri, func(ev memberEv, before *memberState) {
 		if before != nil {
 			rank = before.roles[ev.author].Rank
 		}
@@ -218,6 +223,44 @@ func selfLeave(ev memberEv) bool {
 	return ok && ev.body.Action == MemberRemove && target == ev.author
 }
 
+// dropRosters takes away the founder's rosters that a cut of the founder covers. The history starts
+// at the first one left, so this comes first: in a history started by a roster signed afterwards and
+// placed earlier, the cut would not even be allowed. Each roster is tried as the start in log order,
+// and the cuts found there that speak of the founder are held against the other rosters.
+func (m *members) dropRosters(rules GroupRules, c Conv, excl map[pos]bool) {
+	founder, ok := rules.Founder(c)
+	if !ok {
+		return
+	}
+	for fell := true; fell; {
+		fell = false
+		var starts []int
+		for i, ev := range m.evs {
+			if ev.body.Action == MemberRoster && ev.author == founder && !excl[ev.at] {
+				starts = append(starts, i)
+			}
+		}
+		if len(starts) < 2 {
+			return
+		}
+		for _, i := range starts {
+			for _, k := range m.cutsFrom(rules, c, excl, i) {
+				if k.target != founder {
+					continue
+				}
+				for _, j := range starts {
+					if j != i && k.covers(m.evs[j].seq, m.evs[j].at, false, false, false) {
+						excl[m.evs[j].at], fell = true, true
+					}
+				}
+			}
+			if fell {
+				break
+			}
+		}
+	}
+}
+
 // excluded are the membership events that count for nothing because their author was cut off. It
 // depends on the set of events alone, so every copy finds the same.
 //
@@ -231,6 +274,7 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 		return m.excl // asked at every walk of the history, so without asking for the founder again
 	}
 	excl := map[pos]bool{}
+	m.dropRosters(rules, c, excl)
 	for {
 		cuts := m.cuts(rules, c, excl)
 		sort.SliceStable(cuts, func(i, j int) bool {

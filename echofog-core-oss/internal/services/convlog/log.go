@@ -815,6 +815,9 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 	if v.Present && v.Author != author {
 		return ErrForbidden
 	}
+	if Stripped(e) {
+		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
+	}
 	v.applyEdit(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}, evRef{A: author, S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) {
@@ -993,35 +996,58 @@ func (l *Log) marker(e *Event, rejected bool) []byte {
 	return raw
 }
 
-// upgradeWithheld takes the full copy of a message that first arrived without its body, unless
-// it has been deleted since.
+// upgradeWithheld takes the full copy of a message or an edit whose bodyless copy is stored, unless
+// the message has been deleted since: it takes the stored one's place and the conversation is
+// computed again, so it is weighed exactly as if it had come first.
 func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byte) *Change {
 	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeReach(c, bc, e, raw)
 	}
-	if e.Kind != KindMsg || Stripped(e) {
+	if (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(e) {
 		return nil
+	}
+	key, ok := l.strippedAt(bc, e, id)
+	if !ok {
+		return nil
+	}
+	target := id.String()
+	if e.Kind == KindEdit {
+		target = hexRef(e.Target)
 	}
 	meta := l.loadMeta(bc, c)
-	t := l.newTxn(c, bc, meta)
-	v := t.view(id.String())
-	if !v.Withheld {
+	if del, _ := l.newTxn(c, bc, meta).view(target).deleted(); del {
 		return nil
 	}
-	if del, _ := v.deleted(); del {
+	// set before the copy is replaced: a stop in between computes the conversation again later
+	meta.Rebuild = true
+	state, err := json.Marshal(meta)
+	if err != nil || l.st.Set(metaKey(bc), state) != nil || l.st.Set(key, raw) != nil {
 		return nil
 	}
-	var body MsgBody
-	if proto.Unmarshal(e.Body, &body) != nil || !validText(body.Text) {
+	ch, err := l.rebuildLocked(c, bc)
+	if err != nil {
 		return nil
 	}
-	v.Text, v.Type, v.Metadata, v.Withheld, v.Stripped = body.Text, body.Type, body.Metadata, false, false
-	t.head = append(t.head, storage.Entry{Key: eventKey(bc, l.ba(v.Author), v.Seq), Value: raw})
-	t.touch(v.ID)
-	if t.commit(nil, "") != nil {
-		return nil
+	return ch
+}
+
+// strippedAt is where the bodyless copy of the event id is stored: under its author's number, or
+// beside it as the second event under that number.
+func (l *Log) strippedAt(bc string, e *Event, id EventID) ([]byte, bool) {
+	for _, key := range [][]byte{eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq), forkKey(bc, id.String())} {
+		if !l.st.Exists(key) {
+			continue
+		}
+		raw, err := l.st.Get(key)
+		if err != nil {
+			continue
+		}
+		var old Event
+		if proto.Unmarshal(raw, &old) == nil && Stripped(&old) && idOf(&old) == id {
+			return key, true
+		}
 	}
-	return t.change()
+	return nil, false
 }
 
 // Draft is an event this account is about to write.
