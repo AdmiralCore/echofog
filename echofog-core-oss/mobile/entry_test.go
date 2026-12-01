@@ -133,3 +133,78 @@ func TestAPhoneBehindAnEntryNodeHasAContactLink(t *testing.T) {
 		}
 	}
 }
+
+// sessionWith waits until the running node holds a session with the host other than not, and
+// returns its id; false says it never did.
+func sessionWith(host *instance, not [16]byte, within time.Duration) ([16]byte, bool) {
+	want := host.device.ID()
+	for end := time.Now().Add(within); ; time.Sleep(100 * time.Millisecond) {
+		for _, s := range cur.rt.Status().Sessions {
+			if [32]byte(s.Device) == [32]byte(want) && s.SID != not {
+				return s.SID, true
+			}
+		}
+		if time.Now().After(end) {
+			return [16]byte{}, false
+		}
+	}
+}
+
+// Android ends the process whenever it likes. A new one goes back to the entry node by itself, or no
+// message reaches the phone again; one a scheduled job started in suspended dials only for its fetch.
+func TestANewProcessGoesBackToItsEntryNode(t *testing.T) {
+	settle := fetchSettle
+	fetchSettle = 0
+	defer func() { fetchSettle = settle }()
+	host, line := entryHost(t)
+	dir, ss := t.TempDir(), &xorStore{}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	defer func() { _ = Stop() }()
+	call(t, "set_country", `{"country":"de"}`)
+	if joined := call(t, "entry_join", `{"entry":`+quote(line)+`}`)["joined"]; joined != true {
+		t.Fatalf("joined = %v", joined)
+	}
+
+	var none [16]byte
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	if _, ok := sessionWith(host, none, 20*time.Second); !ok {
+		t.Fatal("a new process did not go back to its entry node")
+	}
+
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	startApp(t, dir, &fakeCallbacks{}, ss, `,"background":"suspended"`)
+	if _, ok := sessionWith(host, none, 3*time.Second); ok {
+		t.Fatal("a suspended node dialed by itself")
+	}
+	if err := FetchOnce(20); err != nil {
+		t.Fatalf("FetchOnce: %v", err)
+	}
+	if _, ok := sessionWith(host, none, time.Second); !ok {
+		t.Fatal("the fetch of a new process did not reach the entry node")
+	}
+
+	// a session that is lost comes back while the app may run
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	lost, ok := sessionWith(host, none, 20*time.Second)
+	if !ok {
+		t.Fatal("no session to lose")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, sess, err := cur.rt.Session(ctx, node.DeviceID(host.device.ID()), node.DialOpt{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sess.Close()
+	if _, ok := sessionWith(host, lost, 30*time.Second); !ok {
+		t.Fatal("a lost session did not come back")
+	}
+}
