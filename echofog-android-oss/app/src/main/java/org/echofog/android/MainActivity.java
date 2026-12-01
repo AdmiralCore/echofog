@@ -143,6 +143,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        // the system dropped the service's notification, posted while notifying was not allowed:
+        // starting the running service again shows it
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            applyConnection();
+        }
+    }
+
     /** The question about staying connected; reply, if any, gets the answer. */
     private void askConsent(Bridge.Reply reply) {
         if (consent != null || isFinishing()) {
