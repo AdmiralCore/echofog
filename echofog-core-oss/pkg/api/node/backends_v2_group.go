@@ -42,7 +42,7 @@ func appKind(k string) string {
 func (b *v2MsgBackend) groupDTO(g app.GroupInfo) GroupDTO {
 	out := GroupDTO{ID: g.ID, Title: g.Title, Description: g.Description, Kind: v1Kind(g.Kind), CreatedAt: g.Created,
 		Members: g.Members, MyRole: g.Role, Closed: g.Closed,
-		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired}
+		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired, Ended: g.Ended}
 	if g.Closed {
 		out.ReadOnly = true // an archive: read, nothing else
 	}
@@ -666,4 +666,9 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 		}
 	})
 	b.cancelGroup = func() { cancelEv(); cancelChats() }
+}
+
+// ForgetGroup removes a space this node is not in (ended by a removal or a ban, or a request it gave up) from the list.
+func (b *v2MsgBackend) ForgetGroup(groupID string) error {
+	return v2Err(b.app.ForgetGroup(groupID))
 }

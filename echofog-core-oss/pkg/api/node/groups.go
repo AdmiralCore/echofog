@@ -51,6 +51,9 @@ type GroupDTO struct {
 	PendingUntil int64 `json:"pendingUntil,omitempty"`
 	// PendingExpired: that time has passed and nobody answered; the request is not repeated
 	PendingExpired bool `json:"pendingExpired,omitempty"`
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); the line stays
+	// until it is removed from the list (ForgetGroup).
+	Ended string `json:"ended,omitempty"`
 }
 
 type GroupMemberDTO struct {
@@ -1072,4 +1075,9 @@ func (n *v1GroupBackend) UnbanGroupMember(groupID, memberID string) error {
 // GroupBans lists the banned members. The protocol-1 groups offer no such list.
 func (n *v1GroupBackend) GroupBans(groupID string) ([]string, error) {
 	return nil, errors.New("the ban list is not offered by the protocol-1 groups")
+}
+
+// ForgetGroup removes a space from the list. The protocol-1 groups do not keep an ended line to remove.
+func (n *v1GroupBackend) ForgetGroup(groupID string) error {
+	return errors.New("forgetting a space is not offered by the protocol-1 groups")
 }

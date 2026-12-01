@@ -824,3 +824,7 @@ func (v2PendingBackend) StopVPNForSwitch() error {
 func (v2PendingBackend) WholeComputerSupported() bool {
 	return false
 }
+
+func (v2PendingBackend) ForgetGroup(groupID string) error {
+	return ErrV2NotBuilt
+}
