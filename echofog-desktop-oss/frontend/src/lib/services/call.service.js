@@ -242,7 +242,14 @@ class CallService {
   /** Asks the core for a keyframe of the call's streams when a decoder is stuck (FREEZE-1f). The binding is the
    *  core's: where it does not exist yet this does nothing, and the restart after the second window still comes. */
   requestKeyframe() {
-    try { app().RequestCallKeyframe?.(); } catch (_) { /* no binding in this build */ }
+    // each stream this window shows (a tile's data-stream; our own camera is not a stream we decode)
+    const ids = new Set();
+    for (const el of document.querySelectorAll('[data-stream]')) {
+      if (el.dataset.stream && !el.hasAttribute('data-own-camera')) ids.add(el.dataset.stream);
+    }
+    for (const id of ids) {
+      try { app().RequestCallKeyframe?.(id); } catch (_) { /* the core answers no: the restart still comes */ }
+    }
   }
 
   /** The link is up again (the core said so, or the bridge connected): the tiles stop saying it is broken. */

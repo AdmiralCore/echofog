@@ -10,7 +10,7 @@ test('requestKeyframe asks the core for each stream on the window, not an unname
   const s = service.indexOf('  requestKeyframe() {');
   assert.ok(s >= 0, 'the method exists');
   const body = service.slice(s, service.indexOf('\n  }\n', s) + 4);
-  assert.match(body, /RequestCallKeyframe\(/, 'the core is asked');
+  assert.match(body, /RequestCallKeyframe\??\.?\(/, 'the core is asked');
   assert.match(body, /\[data-stream\]/, 'for the streams this window shows');
   assert.doesNotMatch(body, /RequestCallKeyframe\(\)/, 'never an unnamed request');
 });
