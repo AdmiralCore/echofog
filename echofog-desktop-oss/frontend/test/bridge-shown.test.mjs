@@ -93,3 +93,18 @@ test('shownFrames counts the frames and the playing time of the videos; null wit
   assert.ok(b > a, 'a frame more is a movement');
   assert.ok(shownFrames(doc([v(10, 2)])) > a, 'the playing time moves too');
 });
+
+// FREEZE-1b F1 (a call with no video on the page, only sound): no shown frame to judge by is not a stall
+test('a page with no video is not judged by the frames: no restart for a sound-only call', async () => {
+  const c = clock();
+  let stalls = 0;
+  const w = createShowWatch({
+    readShown: async () => null,
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 6; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0);
+});
