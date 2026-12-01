@@ -69,3 +69,26 @@ test('the notification control shows the silence until when, and the thread swit
   assert.match(panel, /followThread\(conv\.ref, r, !followed\)/, 'sends the state it is turned to');
   assert.match(panel, /followErr/, 'a refused change is shown, not swallowed');
 });
+
+// WIRE-CHAT-NOTIFY-1d: the sound's inputs are real. A mention is the message's own `mentioned` flag (the conversation has
+// no `mentions` count); a join request sounds through the same rule as a message; a reply in a followed thread sounds.
+test('a mention is the message\'s own flag, not a count the conversation does not have', () => {
+  const src = readFileSync(new URL('../src/lib/stores/chats.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /d\.mentions/, 'the conversation DTO has no mentions count');
+  assert.match(src, /mentioned/, 'the message says it names the user');
+});
+
+test('a join request sounds through the same rule as a message (a mention: it needs a moderator)', () => {
+  const src = readFileSync(new URL('../src/lib/stores/chats.js', import.meta.url), 'utf8');
+  const i = src.indexOf("case 'requests'");
+  assert.ok(i >= 0, 'the request case exists');
+  const body = src.slice(i, src.indexOf('break;', i));
+  assert.doesNotMatch(body, /play\('receive'/, 'no direct sound for a request');
+  assert.match(body, /playIfAllowed\(/, 'through the rule');
+});
+
+test('a reply in a followed thread sounds: follow is read from the node and reaches the sound', () => {
+  const src = readFileSync(new URL('../src/lib/stores/chats.js', import.meta.url), 'utf8');
+  assert.match(src, /App\.ChatFollowing\(/, 'the followed threads are read from the node');
+  assert.match(src, /playIfAllowed\(ev\.ref/, 'the followed reply goes through the same rule');
+});
