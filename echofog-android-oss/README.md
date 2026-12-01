@@ -4,11 +4,11 @@ A thin Java host around two things that already exist: the v2 core (`echofog-cor
 gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web view. Design:
 [docs/design/android-client.md](../docs/design/android-client.md).
 
-**What works:** the core starts in a foreground service, its account sealed by a key of the Android Keystore;
+**What works:** the core starts with its account sealed by a key of the Android Keystore;
 the interface loads from the package and talks to the core over a message port. The core follows the window
-and the service (foreground, limited, suspended). Without the service (the notification's button gives the
-connection up until the app is opened again) a scheduled job fetches the mailbox about every 15 minutes, with
-no push service. A new message shows a notification that says only "New message". **What does not yet:** the
+and the service (foreground, limited, suspended). Staying connected is opt-in: the app asks once; without a
+yes there is no service, and a scheduled job fetches the mailbox about every 15 minutes, with no push
+service. A new message shows a notification that says only "New message"; a stranger's request is quiet. **What does not yet:** the
 binding's list of methods for the screens is empty, so the login screen says "Not available on Android yet".
 The binding has no bootstrap or connection keeper, and there are no calls, invite links or VPN.
 

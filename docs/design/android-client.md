@@ -107,20 +107,20 @@ queue is made only on a connected relay, an old one is dialed by the relay's car
 | App state | Process | Core state | Delivery |
 |---|---|---|---|
 | on screen | Activity | `foreground` | live sessions; mailbox long-poll 30 s [code] |
-| hidden, "stay connected" | foreground service | `limited`, 30 s after hiding | one session; polls every 5 min while awake, plus the job [code] |
-| hidden, connection given up | no service; a periodic job, 15 min, later in Doze **[check]** | `suspended`, lifted for a fetch | delayed [code] |
+| hidden, "stay connected" (opt-in) | foreground service | `limited`, 30 s after hiding | one session; polls every 5 min while awake, plus the job [code] |
+| hidden, without consent (default) | no service; a periodic job, 15 min, later in Doze **[check]** | `suspended`, lifted for a fetch | delayed [code] |
 | killed by the system | made anew by the job | starts `suspended` | at the next job [code] **[check]** |
 | force-stopped, or after a reboot | none | none | only when the app is opened (mailbox items live 7 days) |
 
-- "Stay connected" is on for now (opt-in was meant); a notification button gives it up until the window opens
-  again. A living process never stops the core, it suspends it (§4, memory lock) [code].
-- The job (`JobScheduler`, battery not low) runs beside the service too, whose notification keeps no
-  processor awake. It tells the core of the network, then `FetchOnce` lifts a suspended core to `limited`
-  and leaves it so for 5 s more, for receipts and the outbox (best effort). A core starts in the state of `background` in its
-  config; the fetch loop wakes on a change of state and `NetworkChanged`, pausing long in background [code].
+- "Stay connected" is opt-in: asked once in a native dialog; changed by a switch in the settings (it only opens
+  that dialog), the system's "settings in the app" or the notification's button. The core is never stopped
+  while the process lives, only suspended (§4, memory lock) [code].
+- The job (`JobScheduler`, battery not low) runs beside the service too (a service keeps no processor awake):
+  network, then `FetchOnce`, which keeps a suspended core `limited` for 5 s more, for receipts and the outbox
+  (best effort). A core starts in the state its config names; the fetch loop wakes on state and network changes.
 - The event `message.new` holds nothing; a hidden window shows "New message". It means: another's message,
   7 days old at most (by the sender's clock), not silenced (`App.ChatAlert`), unread or in a followed thread,
-  no stranger's request or blocked sender. Joining a group can ring once for its recent history [code].
+  no blocked sender. A stranger's unanswered request is `message.request`: no sound or vibration [code].
 - `limited` closes the other sessions once, even a call's [code]: not to be set during a call, room or
   transfer (none works on the phone yet). Service types **[check]**: now `specialUse`; calls `phoneCall` with
   `microphone`/`camera`; transfers `dataSync`. `low_power`, `metered` are read at `Start` only [code]. Battery
@@ -191,7 +191,7 @@ A: security or architecture; B: core and binding; C: screens. In dependency orde
 | E19-4a | `identity.sealed`: fsync the file and its directory around the rename | B | sonnet |
 | E19-4b | show the sealed phrase: host-only call, `FLAG_SECURE` screen; seal a phrase given in the config | A | sonnet, architect review |
 | E19-5a | `limited` keeps the sessions of a call, room or transfer | B | sonnet |
-| E19-5 | background left: choosing "stay connected", jobs after a reboot, power flags, battery measurement, device checks | A | sonnet, architect review |
+| E19-5 | background left: jobs after a reboot, power flags, battery measurement, device checks | A | sonnet, architect review |
 | E19-6 | web view host, file tickets, hardening (§2.5), links, network callback | A | sonnet, architect review |
 | E19-7 | spec: calls and voice rooms on Android | A | architect |
 | E19-8 | Android transport in place of all three Wails paths (§2.1); hide groups D and E without a host | C | haiku |
