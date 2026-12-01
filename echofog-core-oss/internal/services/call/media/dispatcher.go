@@ -68,6 +68,8 @@ type StreamCounters struct {
 	SoundDelivered uint64 // units of the stream's sound decrypted and played here
 	LostUnits      uint64 // video units given up for good: no resend and no parity brought them
 	ParitySent     uint64 // parity units this node sent for its own stream
+	NackRepaired   uint64 // units that came after this node asked for them
+	Late           uint64 // units that came after they were given up
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
