@@ -70,6 +70,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		weakKeyframe:   make(map[string]time.Time),
 		layers:         make(map[string]map[types.PeerID]*childLayers),
 		ownLevel:       make(map[string]media.Congestion),
+		sentFeedback:   make(map[string]media.Feedback),
 		startedAt:      now,
 		waitingSince:   now,
 		lastStatsLog:   now,

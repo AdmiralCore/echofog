@@ -2,8 +2,11 @@ package call
 
 import (
 	"math"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
+	"github.com/echofog/echofog-core/internal/services/call/media"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 )
 
 // What the regulator of a stream's rate does, for the stream's statistics and its log
@@ -116,3 +119,32 @@ func (m *CallManager) noteDecisionLocked(r *sendRateState, d rateDecision) {
 		"enc_kbps", int(r.output), "viewer", calllog.Peer(d.viewer.viewer), "viewer_step", int(d.viewer.fb.Level),
 		"viewer_kbps", d.viewer.fb.Kbps, "viewer_loss", int(math.Round(d.viewer.fb.Loss*100)), "viewer_delay_ms", d.viewer.fb.DelayMs)
 }
+
+// LinkDiag is the way a stream's media takes from or to this node.
+type LinkDiag struct {
+	// Path is the path to the other end of the stream, when HasPath: the first viewer fed by an own
+	// stream, the parent of a watched one.
+	Path    transport.PathInfo
+	HasPath bool
+	// CwndKbps is the rate the carrier's congestion window allows over its round trip.
+	CwndKbps int
+	// MaxBurst is the most media datagrams sent within 10 ms since the last read.
+	MaxBurst int
+	// PortQueue and PortQueueMax are the node's queue of call media waiting for the call.
+	PortQueue, PortQueueMax int
+}
+
+// linkDiagLocked is the way of a stream (nil: a stream the node neither sends nor watches).
+func (m *CallManager) linkDiagLocked(room *ActiveRoomState, streamID string) *LinkDiag { return nil }
+
+// sentFeedbackLocked is what the node last reported on a stream it watches (nil: nothing).
+func (m *CallManager) sentFeedbackLocked(room *ActiveRoomState, streamID string) *media.Feedback {
+	return nil
+}
+
+// pathEventsLocked tells every change of the path to a member of the call, at once.
+func (m *CallManager) pathEventsLocked(room *ActiveRoomState, now time.Time) {}
+
+// overflowEventLocked tells that a queue overflowed, at most once a second, with what was dropped
+// since it was told last.
+func (m *CallManager) overflowEventLocked(room *ActiveRoomState, now time.Time) {}

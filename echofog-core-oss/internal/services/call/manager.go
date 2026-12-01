@@ -168,6 +168,8 @@ type ActiveRoomState struct {
 	// ownLevel our own path on each stream we watch, from our last report
 	layers   map[string]map[types.PeerID]*childLayers
 	ownLevel map[string]media.Congestion
+	// sentFeedback is the report last sent up on each watched stream
+	sentFeedback map[string]media.Feedback
 
 	lastJoin, lastMemberHB, lastCoordHB, lastPing, lastReconcile, lastSeenGC, lastSyncReq, lastParentLost time.Time
 

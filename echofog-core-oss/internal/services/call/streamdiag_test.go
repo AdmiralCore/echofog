@@ -16,6 +16,13 @@ import (
 // regulator's decision is in the stream's statistics every second, and each cut and change of state
 // is a line of its own at once.
 
+// logsOf takes the rig's log lines from here on.
+func logsOf(rg *rateRig) *bytes.Buffer {
+	out := &bytes.Buffer{}
+	rg.cm.logger = slog.New(slog.NewTextHandler(out, nil))
+	return out
+}
+
 func loggedRig(t *testing.T) (*rateRig, *bytes.Buffer) {
 	rg := newRateRig(t)
 	out := &bytes.Buffer{}

@@ -96,6 +96,12 @@ type PathTeller interface {
 	ActivePath(peer types.PeerID) (id uint64, kind string, ok bool)
 }
 
+// PortGauge is implemented by a transport that knows the queue the node's call media waits in
+// before it reaches the call: how many wait now, and the most since the last call.
+type PortGauge interface {
+	PortQueue() (now, peak int)
+}
+
 // BurstMeter is implemented by a transport that measures how bursty the media it sends is: the
 // most datagrams within 10 ms since the last call.
 type BurstMeter interface {
