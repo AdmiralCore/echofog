@@ -42,11 +42,22 @@ test('watch: stuck for one window asks for a keyframe once; stuck for two window
 test('a stuck decoder that starts to decode again is no stall', async () => {
   const c = clock();
   let stalls = 0;
+  // stuck from 3 s to 6 s (bytes come, no decode); then the decoder runs again and the pictures are shown (shown
+  // moves with the decode: a decode that shows nothing is a freeze, not a recovery)
   let decoded = 10;
   let bytes = 100;
+  let shown = 5;
   const w = createShowWatch({
-    readShown: async () => 5,
-    readStats: async () => { bytes += 100; if (c.now() >= 3000 && c.now() < 6000) decoded += 0; else decoded += 5; return { decoded, bytes }; },
+    // the shown count and the decode count are sampled in the same look (the look's time decides both)
+    readShown: async () => {
+      if (c.now() < 3000 || c.now() >= 6000) shown += 5;
+      return shown;
+    },
+    readStats: async () => {
+      bytes += 100;
+      if (c.now() < 3000 || c.now() >= 6000) decoded += 5;
+      return { decoded, bytes };
+    },
     readState: () => 'connected',
     onStall: () => stalls++,
     now: c.now,
