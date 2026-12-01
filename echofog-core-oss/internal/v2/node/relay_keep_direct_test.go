@@ -95,3 +95,47 @@ func TestNewCircuitTakesOverFromAFailingDirectPath(t *testing.T) {
 	}
 	_ = st.Close()
 }
+
+// longestGap is the longest stretch without media between from and to.
+func (w *relayedCall) longestGap(from, to time.Time) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	last, longest := from, time.Duration(0)
+	for _, at := range w.arrived {
+		if at.Before(from) || at.After(to) {
+			continue
+		}
+		longest, last = max(longest, at.Sub(last)), at
+	}
+	return max(longest, to.Sub(last))
+}
+
+// A call is on a direct path and the path dies without a word. The call goes on over the relay
+// within two seconds, in the same session (DIR-4).
+func TestCallFallsBackToTheRelayWhenTheDirectPathDies(t *testing.T) {
+	w := newRelayedCall(t, nil, asBuilt, asBuilt)
+	stop := make(chan struct{})
+	defer close(stop)
+	go w.talk(stop)
+	waitFor(t, 10*time.Second, "media through the relay", func() bool { return w.count() > 20 })
+	direct, silent := w.addDirectPath(t)
+	waitFor(t, 10*time.Second, "the media is on the direct path", func() bool {
+		_, active, ok := w.session.Paths()
+		return ok && active == direct
+	})
+	time.Sleep(3 * time.Second)
+
+	died := time.Now()
+	silent.Store(true)
+	time.Sleep(8 * time.Second)
+	gap := w.longestGap(died.Add(-500*time.Millisecond), time.Now())
+	t.Logf("the longest gap in the media after the direct path died: %s", gap.Round(10*time.Millisecond))
+	if gap > 2*time.Second {
+		t.Errorf("the call was silent for %s, want at most 2s", gap.Round(10*time.Millisecond))
+	}
+	select {
+	case <-w.session.Done():
+		t.Fatal("the session of the call ended")
+	default:
+	}
+}
