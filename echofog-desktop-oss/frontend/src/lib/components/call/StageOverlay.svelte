@@ -176,9 +176,10 @@
         // shout: the flames stand behind the letters of their own line (4 tongues, each with its own phase)
         if (e.tone === 'shout') el.insertAdjacentHTML('afterbegin', FLAMES);
         if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl g" style="--i:-1">${glyph}</span>`);
-        commentLetters(e.text).forEach(({ ch }, i) => {
+        commentLetters(e.text).forEach(({ ch, emoji }, i) => {
             const s = document.createElement('span');
-            s.className = 'g';
+            s.className = emoji ? 'g em' : 'g';
+            s.dataset.ch = ch;
             s.style.setProperty('--i', String(i));
             s.textContent = ch;
             el.appendChild(s);
@@ -349,7 +350,10 @@
     :global(.ov-root .fx-joy .g) { animation: fx-wave 1.1s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
     /* shout is fire: a yellow-to-red gradient on the letters and flame tongues above them (transform and opacity) */
     :global(.ov-root .dm.fx-shout) { isolation: isolate; }
-    :global(.ov-root .fx-shout .g:not(.gl)) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    :global(.ov-root .fx-shout .g:not(.gl):not(.em)) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+    /* the edge is a still copy of the letter behind its gradient: a light outline with a dark shadow around, no filter */
+    :global(.ov-root .fx-shout .g:not(.gl):not(.em)) { position: relative; }
+    :global(.ov-root .fx-shout .g:not(.gl):not(.em)::before) { content: attr(data-ch); position: absolute; left: 0; top: 0; z-index: -1; color: #fff3c4; -webkit-text-stroke: 3px #fff3c4; text-shadow: 0 0 4px rgba(0, 0, 0, 0.95), 0 2px 6px rgba(0, 0, 0, 0.9); }
     :global(.ov-root .flame) { position: absolute; bottom: 0; width: 0.3em; height: 0.6em; z-index: -1; transform-origin: bottom center; animation: fx-tongue 0.5s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -0.13s); pointer-events: none; }
     :global(.ov-root .tonepick) { position: relative; display: inline-flex; }
     :global(.ov-root .tcur) { min-width: 30px; justify-content: center; }
