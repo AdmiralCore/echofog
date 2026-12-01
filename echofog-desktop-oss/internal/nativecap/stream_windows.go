@@ -356,21 +356,11 @@ func (s *Stream) run(ready chan<- error) {
 				s.st.SourceWidth, s.st.SourceHeight = int(c.contentW), int(c.contentH)
 				s.mu.Unlock()
 			}
-			if got > 0 {
-				s.mu.Lock()
-				s.st.Captured += uint64(got)
-				s.mu.Unlock()
-				if clock.captured() {
-					send(time.Now())
-				}
+			if s.arrived(got, clock) {
+				send(time.Now())
 			}
 		case now := <-beat.C:
-			if beat := clock.beat(now); beat || s.wantKey.Load() {
-				if beat && clock.repeat {
-					s.mu.Lock()
-					s.st.Repeats++
-					s.mu.Unlock()
-				}
+			if s.beaten(now, clock) {
 				send(now)
 			}
 			beat.Reset(time.Until(clock.next))
@@ -411,6 +401,30 @@ func (s *Stream) run(ready chan<- error) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// arrived counts the frames a FrameArrived event brought (got of them) and says whether a frame
+// goes out now, for a beat that was owed.
+func (s *Stream) arrived(got int, clock *frameClock) bool {
+	if got <= 0 {
+		return false
+	}
+	s.mu.Lock()
+	s.st.Captured += uint64(got)
+	s.mu.Unlock()
+	return clock.captured()
+}
+
+// beaten counts a beat that sends only a repeat of a still picture and says whether a frame goes
+// out now: for the beat, or because a keyframe was asked for.
+func (s *Stream) beaten(now time.Time, clock *frameClock) bool {
+	beat := clock.beat(now)
+	if beat && clock.repeat {
+		s.mu.Lock()
+		s.st.Repeats++
+		s.mu.Unlock()
+	}
+	return beat || s.wantKey.Load()
 }
 
 // makeSlots creates the nv12Slots NV12 frames of w x h and their render target views on conv. The

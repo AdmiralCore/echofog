@@ -37,3 +37,9 @@ test('the log has a repeatFps column next to captureFps, and the window has its 
   assert.match(view, /now\.idle/);
   assert.match(view, /call\.st\.still/);
 });
+
+// CAPTURE-FIX-2b: the edge of "still": 2 captured frames a second is still, 3 is a picture that moves.
+test('the still caption stops at 3 captured frames a second', () => {
+  assert.equal(rates(snap(0, 0, 0, 0), snap(1000, 2, 11, 9), true).idle, true);
+  assert.equal(rates(snap(0, 0, 0, 0), snap(1000, 3, 12, 9), true).idle, false);
+});
