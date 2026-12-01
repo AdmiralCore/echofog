@@ -97,11 +97,18 @@ func TestALocalBanStillSendsTheRequest(t *testing.T) {
 }
 
 // One space keeps at most 200 join requests: a link takes 20, so eleven links give 220 asks, and the
-// requests past 200 are not kept.
+// requests past 200 are not kept. Counted by the requests kept as they come (the listing caps too).
 func TestAJoinRequestsOfOneSpaceStopAt200(t *testing.T) {
 	w, ns := newGroupWorld(t, 2)
 	alice := ns[0]
 	ctx := context.Background()
+	kept := 0
+	cancel := alice.app.SubscribeGroupEvents(func(ev app.GroupEvent) {
+		if ev.Kind == "requests" {
+			kept++
+		}
+	})
+	defer cancel()
 	g, _ := alice.app.CreateGroup(ctx, "Закрытая", "", app.GroupPrivate)
 	for k := 0; k < 11; k++ {
 		inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
@@ -116,8 +123,35 @@ func TestAJoinRequestsOfOneSpaceStopAt200(t *testing.T) {
 		}
 	}
 	w.drain()
-	reqs, _ := alice.app.GroupJoinRequests(g.ID)
-	if len(reqs) != 200 {
-		t.Fatalf("the space keeps %d join requests, want 200", len(reqs))
+	if kept != 200 {
+		t.Fatalf("the space kept %d join requests, want 200", kept)
+	}
+}
+
+// The background repeat of a waiting join stops at the term of its request: after it, only "send again"
+// by the person asks the maker again (SPACE-STATE-1e).
+func TestTheBackgroundRepeatStopsAtTheTerm(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, _ := alice.app.CreateGroup(ctx, "Закрытая", "", app.GroupPrivate)
+	inv, _ := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: 30 * 24 * time.Hour, Approval: true})
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.clk.off.Add(int64(8 * 24 * time.Hour))
+	w.mu.Lock()
+	before := w.toNode[alice.node]
+	w.mu.Unlock()
+	if n := bob.app.RetryDueJoins(ctx); n != 0 {
+		t.Fatalf("the background repeat asked %d spaces after the term, want 0", n)
+	}
+	w.drain()
+	w.mu.Lock()
+	frames := w.toNode[alice.node] - before
+	w.mu.Unlock()
+	if frames != 0 {
+		t.Fatalf("the background repeat sent %d frames after the term, want none", frames)
 	}
 }
