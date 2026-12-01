@@ -162,8 +162,8 @@ func TestGroupMetaLimits(t *testing.T) {
 		{long + "я", "", "a long name"},
 		{"две\nстроки", "", "a line feed in the name"},
 		{"колокол\a", "", "a control character"},
-		{"abc‮gpj.exe", "", "a bidirectional override in the name"},
-		{"имя", "⁧текст", "a bidirectional isolate in the description"},
+		{"abc\u202egpj.exe", "", "a bidirectional override in the name"},
+		{"имя", "\u2067текст", "a bidirectional isolate in the description"},
 		{"имя", "таб\t", "a control character in the description"},
 		{"имя", strings.Repeat("я", MaxGroupDesc+1), "a long description"},
 		{string([]byte{0xff, 0xfe}), "", "a name that is not UTF-8"},
@@ -187,7 +187,7 @@ func TestGroupMetaLimits(t *testing.T) {
 // The receiver judges the limits again: a record that breaks one has no effect, whoever wrote it.
 func TestGroupMetaLimitsAtTheReceiver(t *testing.T) {
 	g := newMetaGroup(t)
-	g.forge(0, "abc‮def", "")
+	g.forge(0, "abc\u202edef", "")
 	g.forge(0, strings.Repeat("я", MaxGroupName+1), "")
 	// a good name in a body over the limit: only the size says no (the rest is a field nobody knows)
 	big, err := proto.Marshal(&GroupMetaBody{Name: "в большом теле"})
@@ -405,5 +405,79 @@ func TestGroupMetaBeforeTheGrantCountsAfterIt(t *testing.T) {
 	ingestAll(g.logs[2], g.c, [][]byte{rename, grant})
 	if m, ok := g.logs[2].GroupMeta(g.c); !ok || m.Name != "от нового редактора" {
 		t.Errorf("a member that got the rename before the grant shows %v %q", ok, m.Name)
+	}
+}
+
+// A demotion that stands before a rename in the log and comes after it takes the rename back: the
+// rebuild leaves nothing of what the demoted one wrote, whether or not there was a name before.
+func TestGroupMetaOfOneDemotedEarlierIsTakenBack(t *testing.T) {
+	for _, before := range []string{"", "прежнее"} {
+		t.Run("before "+before, func(t *testing.T) {
+			g := newMetaGroup(t, "member", "member")
+			def, _, err := g.logs[0].AppendRole(g.c, &RoleDef{Id: "editor", Rank: 20, Perms: PermSend | PermManageGroup})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.spread(def)
+			g.spread(member(t, g.logs[0], g.c, &MemberBody{Action: MemberRole, Member: g.who[1].pub, Role: "editor"}))
+			if before != "" {
+				g.rename(0, before, "")
+			}
+			// the editor writes several records first, so that the last one stands later than a
+			// demotion the owner signs without having seen any of them
+			var own [][]byte
+			for range 3 {
+				raw, _, err := g.logs[1].AppendGroupMeta(g.c, "черновик редактора", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				own = append(own, raw)
+			}
+			last, _, err := g.logs[1].AppendGroupMeta(g.c, "имя редактора", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			own = append(own, last)
+			third := g.logs[2]
+			ingestAll(third, g.c, own)
+			if m, ok := third.GroupMeta(g.c); !ok || m.Name != "имя редактора" {
+				t.Fatalf("the stand: the third member shows %v %q before the demotion", ok, m.Name)
+			}
+			demotion := member(t, g.logs[0], g.c, &MemberBody{Action: MemberRole, Member: g.who[1].pub, Role: "member"})
+			ingestAll(third, g.c, [][]byte{demotion})
+			m, ok := third.GroupMeta(g.c)
+			// the records of the editor that stand before the demotion keep their effect; the last
+			// one stands after it
+			if ok && m.Name == "имя редактора" {
+				t.Fatalf("the name of one demoted earlier stays: %q", m.Name)
+			}
+			ingestAll(g.logs[0], g.c, own)
+			want, wantOK := g.logs[0].GroupMeta(g.c)
+			if ok != wantOK || m.Name != want.Name {
+				t.Fatalf("the third member shows %v %q, the owner %v %q", ok, m.Name, wantOK, want.Name)
+			}
+		})
+	}
+}
+
+// A name that shows nothing is no name, and no line or paragraph separator is part of a name or of a
+// description. The list is fixed by the specification, so every build gives the same verdict.
+func TestGroupMetaInvisibleNamesAndSeparators(t *testing.T) {
+	for _, name := range []string{"\u200b", "\u200d\u200b", "\u200e\u200f", "\u2060", "\ufeff", "\u3164", "\u115f\u1160", "\u00ad", "\U000e0041", "\u200b \u200b",
+		"две\u2028строки", "два\u2029абзаца"} {
+		if ValidGroupMeta(name, "") {
+			t.Errorf("name %+q taken", name)
+		}
+	}
+	for _, desc := range []string{"a\u2028b", "a\u2029b"} {
+		if ValidGroupMeta("имя", desc) {
+			t.Errorf("description %+q taken", desc)
+		}
+	}
+	// joiners inside a visible name stay: emoji sequences are written with them
+	for _, name := range []string{"👩\u200d💻 команда", "a\u200bb", "❤\ufe0f", "—"} {
+		if !ValidGroupMeta(name, "") {
+			t.Errorf("name %+q refused", name)
+		}
 	}
 }
