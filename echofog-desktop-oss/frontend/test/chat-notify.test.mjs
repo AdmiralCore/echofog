@@ -58,3 +58,14 @@ test('the chat store decides the sound with soundFor, from the node\'s choice', 
   assert.match(src, /App\.ChatNotify\(/, 'the mode is read from the node');
   assert.match(src, /App\.ChatMutedUntil\(/, 'the silence is read from the node');
 });
+
+// WIRE-CHAT-NOTIFY-1c: the silence is shown (until when), and the thread switch shows a node's refusal and sends the
+// direction it means (the state it is turned to, not the one it had)
+test('the notification control shows the silence until when, and the thread switch says when the node refuses', () => {
+  const notify = readFileSync(new URL('../src/lib/features/chat/NotifyChoice.svelte', import.meta.url), 'utf8');
+  assert.match(notify, /chatnotify\.mutedUntil/, 'a silenced chat says until when');
+  assert.ok(ns.en['chatnotify.mutedUntil'] && ns.ru['chatnotify.mutedUntil'], 'its text in both languages');
+  const panel = readFileSync(new URL('../src/lib/features/chat/ThreadPanel.svelte', import.meta.url), 'utf8');
+  assert.match(panel, /followThread\(conv\.ref, r, !followed\)/, 'sends the state it is turned to');
+  assert.match(panel, /followErr/, 'a refused change is shown, not swallowed');
+});
