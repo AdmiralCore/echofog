@@ -18,11 +18,11 @@ type offerCounter struct {
 
 func (c offerCounter) OfferMedia(n int) { c.n.Add(int64(n)) }
 
-// The media of a relayed call travels in the circuit's stream on both legs. Neither carrier heard of
-// it, so neither held its media floor, and 12 Mbit/s over legs of 50 ms came through at 1.4
-// (CALL-RELAY-1). The caller's circuit passes what it offers to the carrier of its stream, and R
-// passes what it forwards to the carrier toward the other end.
-func TestCircuitMediaReachesTheCarriersOfBothLegs(t *testing.T) {
+// The media of a relayed call travels in the circuit's stream, so the caller's circuit passes what
+// it offers itself to the carrier of that stream (CALL-RELAY-1). R passes nothing on: a floor fed by
+// what R forwards grows with what the floor itself lets through, and it took a neighbour's share of
+// the line (CALL-RELAY-1 acceptance, F1). The floor stays what this side itself offers.
+func TestCircuitPassesItsOwnMediaAndTheRelayPassesNone(t *testing.T) {
 	var fromA, towardB, towardA atomic.Int64
 	w := newWorld(t, ServerConfig{})
 	w.wrapNode = func(ip string, c mux.Carrier) mux.Carrier {
@@ -76,10 +76,10 @@ func TestCircuitMediaReachesTheCarriersOfBothLegs(t *testing.T) {
 	if _, err := io.ReadFull(other, payload); err != nil {
 		t.Fatalf("B reads what A sent: %v", err)
 	}
-	if got := towardB.Load() - before; got < int64(len(payload)) {
-		t.Fatalf("the carrier toward B heard of %d bytes forwarded, want at least %d", got, len(payload))
+	if got := towardB.Load() - before; got != 0 {
+		t.Fatalf("R told the carrier toward B of %d bytes it forwarded: it must feed no floor with them", got)
 	}
-	if got := towardA.Load(); got >= int64(len(payload)) {
-		t.Fatalf("nothing of this went toward A, yet its carrier heard of %d bytes", got)
+	if got := towardA.Load(); got != 0 {
+		t.Fatalf("R told the carrier toward A of %d bytes of media", got)
 	}
 }
