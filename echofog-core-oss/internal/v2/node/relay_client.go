@@ -484,7 +484,9 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 	}
 	ps := &punchState{est: est, peerAddr: peerAddr}
 	ps.eng = punch.New(punch.Config{
-		Role: role, Link: est.Session, Net: r.cfg.PunchNet.Net(DeviceID(est.Peer.DeviceID), role),
+		Role: role, Link: est.Session, Net: &netOnUse{get: func() punch.Net {
+			return r.cfg.PunchNet.Net(DeviceID(est.Peer.DeviceID), role)
+		}},
 		Clock:     r.carrierClock,
 		Rules:     func() punch.Rules { return c.rules(ps) },
 		Allowed:   func() bool { return c.allowed(ps) },

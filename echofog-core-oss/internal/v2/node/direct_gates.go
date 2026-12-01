@@ -5,11 +5,14 @@ package node
 // no datagram.
 
 import (
+	"context"
 	"net/netip"
+	"sync"
 
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/punch"
 )
 
 // DirectPolicy is what the application says about direct paths.
@@ -76,4 +79,26 @@ func peerAddrOf(c mux.Carrier) netip.AddrPort {
 		return p.PeerAddr()
 	}
 	return netip.AddrPort{}
+}
+
+// netOnUse takes the punch network of a session when the engine first needs it, which is only when
+// punching is allowed: a node whose conditions fail has an engine, to answer an offer with an empty
+// one, and does not touch the network.
+type netOnUse struct {
+	get  func() punch.Net
+	once sync.Once
+	net  punch.Net
+}
+
+func (n *netOnUse) use() punch.Net {
+	n.once.Do(func() { n.net = n.get() })
+	return n.net
+}
+
+func (n *netOnUse) OwnAddrs() []netip.AddrPort { return n.use().OwnAddrs() }
+
+func (n *netOnUse) SendJunk(to netip.AddrPort, b []byte) error { return n.use().SendJunk(to, b) }
+
+func (n *netOnUse) Dial(ctx context.Context, targets []netip.AddrPort, budget int) (mux.Carrier, error) {
+	return n.use().Dial(ctx, targets, budget)
 }
