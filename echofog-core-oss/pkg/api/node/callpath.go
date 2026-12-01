@@ -39,7 +39,7 @@ const (
 
 // pathOrder ranks the reasons for a call's summary, the one that matters most first: what the
 // user chose explains every link, then what the user can act on, then what passes by itself.
-var pathOrder = []string{pathAnonymous, pathProxy, pathSettings, pathCarrier, pathRouter, pathChecking, pathRemote, pathTrying, pathRelay, pathGuard}
+var pathOrder = []string{pathAnonymous, pathProxy, pathSettings, pathCarrier, pathRouter, pathChecking, pathRemote, pathTrying, pathRelay, pathNoDirect, pathGuard}
 
 // pathTryingFor is how long a link counts as new after it was first seen going through a relay: a
 // direct attempt runs for up to 40 s (see tryDirectLater).

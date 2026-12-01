@@ -193,6 +193,17 @@ func (r *Runtime) punchEnabled() bool {
 	return r.cfg.PunchNet != nil && r.cfg.Profile.UDP != UDPBlocked
 }
 
+// DirectTried says whether this node attempts a direct path to the device: hole punching is on, or
+// the device's card names an address to dial. Without either, a relayed link is not a failed direct
+// one.
+func (r *Runtime) DirectTried(peer DeviceID) bool {
+	if r.punchEnabled() {
+		return true
+	}
+	card := r.peerCard(peer)
+	return card != nil && len(card.Addrs()) > 0
+}
+
 func hopOf(est *session.Established) relay.Hop {
 	return relay.Hop{
 		Node: est.Peer.NodeID, Device: est.Peer.DeviceID,

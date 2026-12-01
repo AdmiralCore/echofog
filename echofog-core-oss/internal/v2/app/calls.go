@@ -293,7 +293,11 @@ func (c *Calls) Path() CallPath {
 				link = "direct"
 			}
 		}
-		p.Members = append(p.Members, CallPathMember{Peer: id, Link: link})
+		m := CallPathMember{Peer: id, Link: link}
+		if dr, ok := c.host.(interface{ DirectTried(node.DeviceID) bool }); ok {
+			m.DirectTried = dr.DirectTried(node.DeviceID(id))
+		}
+		p.Members = append(p.Members, m)
 	}
 	return p
 }

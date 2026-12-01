@@ -190,16 +190,21 @@ func v2CallPath(f app.CallPath) CallPath {
 	case f.Route == "relay":
 		reason = pathSettings
 	}
+	var reasons []string
 	for _, m := range f.Members {
 		cm := CallPathMember{Peer: m.Peer.String(), Link: m.Link}
 		if m.Link == "relay" {
 			cm.Reason = reason
+			if reason == pathRelay && !m.DirectTried {
+				cm.Reason = pathNoDirect
+			}
+			reasons = append(reasons, cm.Reason)
 			p.Relayed++
 		}
 		p.Members = append(p.Members, cm)
 	}
 	if p.Relayed > 0 {
-		p.Reason = reason
+		p.Reason = pathSummary(reasons)
 		p.Hurts = pathHurts(0, p.SendKbps, p.PresetKbps)
 	}
 	return p
