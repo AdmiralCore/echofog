@@ -61,9 +61,9 @@ test('the banned list is asked for only where the core says the person may ban',
   assert.equal(mayListBans([]), false);
   assert.equal(mayListBans([{ canBan: false }, { canKick: true }]), false);
   assert.equal(mayListBans([{ canBan: false }, { canBan: true }]), true);
-  assert.match(chatInfo, /\$: canListBans = group && mayListBans\(members\)/, 'the panel decides from the members');
+  assert.match(chatInfo, /\$: canListBans = group && mayOpenBans\(conv, members\)/, 'the panel decides by the person\'s own right (UI-POLISH-2b)');
   assert.match(chatInfo, /App\.GroupBans\(id\)/, 'the call is still the one the panel uses');
-  assert.match(chatInfo, /if \(!mayListBans\(members\)\) return/, 'no call without the right');
+  assert.match(chatInfo, /if \(!mayOpenBans\(conv, members\)\) return/, 'no call without the right');
 });
 
 test('a "no right" answer from the core is not logged as an error', () => {

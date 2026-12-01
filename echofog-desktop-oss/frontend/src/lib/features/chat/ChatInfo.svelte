@@ -19,7 +19,7 @@
   import SoundPack from './SoundPack.svelte';
   import PhoneStart from './PhoneStart.svelte';
   import { hexColor } from '../../perms.js';
-  import { mayListBans } from '../../rights.js';
+  import { mayOpenBans } from '../../rights.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
   import Wrapped from './Wrapped.svelte';
@@ -103,10 +103,12 @@
   // the banned accounts: asked for only where the members list says this person may ban (the core
   // refuses everyone else, and that refusal is not asked for at all)
   let bans = [];
-  $: canListBans = group && mayListBans(members);
+  // the list is asked by the person's own right (the owner, a manager, or one the members list shows as
+  // able to ban): a flag of the others alone left a space of two with no list at all (UI-POLISH-2b)
+  $: canListBans = group && mayOpenBans(conv, members);
   $: if (canListBans) { void $membersVersion; loadBans(conv.groupId); } else { bans = []; }
   async function loadBans(id) {
-    if (!mayListBans(members)) return;
+    if (!mayOpenBans(conv, members)) return;
     try {
       bans = (await App.GroupBans(id)) || [];
     } catch (_) {

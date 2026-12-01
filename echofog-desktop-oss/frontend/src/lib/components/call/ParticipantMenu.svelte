@@ -24,12 +24,14 @@
     $: muted = !!$callState.localMuted[peer];
     $: reported = !!$callState.reported[peer];
 
+    // measured at its layout size (the open animation scales the box), placed by the one helper, and limited
+    // to the window's height so it scrolls there instead of running off the bottom (UI-POLISH-2b)
+    let maxH = 0;
     onMount(() => {
-        // the one placement of the window's context menus: from the click point, inside the window
-        const r = menu.getBoundingClientRect();
-        const p = placeAt({ x, y }, { w: r.width, h: r.height }, { w: window.innerWidth, h: window.innerHeight });
+        const p = placeAt({ x, y }, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: window.innerWidth, h: window.innerHeight });
         x = p.left;
         y = p.top;
+        maxH = p.maxHeight;
     });
 
     function close() {
@@ -62,7 +64,7 @@
     bind:this={menu}
     class="pmenu"
     class:self={isSelf}
-    style="left:{x}px;top:{y}px"
+    style="left:{x}px;top:{y}px;max-height:{maxH || 100000}px"
     role="menu"
     aria-label={$peerName(peer)}
 >
@@ -124,7 +126,7 @@
 <style>
     .scrim { position: fixed; inset: 0; z-index: var(--z-menu, 800); }
     .pmenu {
-        position: fixed; box-sizing: border-box; z-index: calc(var(--z-menu, 800) + 1); width: 264px; padding: 6px; border-radius: var(--r-menu, 10px);
+        position: fixed; box-sizing: border-box; overflow-y: auto; z-index: calc(var(--z-menu, 800) + 1); width: 264px; padding: 6px; border-radius: var(--r-menu, 10px);
         background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
         font-size: var(--fs-md); animation: pm-in var(--dur) var(--ease); transform-origin: top left;
     }

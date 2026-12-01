@@ -13,7 +13,12 @@ export function mayListBans(members) {
   return Array.isArray(members) && members.some((m) => m && m.canBan);
 }
 
-/** Whether the person may open a space's banned list (UI-POLISH-2b): stub for the red tests. */
-export function mayOpenBans() {
-  return false;
+/**
+ * Whether the person may open a space's banned list (UI-POLISH-2b): the owner, a manager, or anyone the
+ * members list shows as able to ban. The core answers "no right" to the rest (debug, not an error).
+ */
+export function mayOpenBans(conv = {}, members = []) {
+  if (conv.myRole === 'owner') return true;
+  if (conv.can && conv.can.manage) return true;
+  return mayListBans(members);
 }
