@@ -294,7 +294,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Owner = m.Role.Rank >= 100
 		}
 	}
-	if out.Pending && r.Ended != "" {
+	if out.Pending && r.Ended != "" && (r.Ended != "banned" || bannedHere(cv, c)) {
 		// we were removed from it or banned: that is not a request waiting to be let in
 		out.Pending, out.Ended = false, r.Ended
 	}
@@ -1257,7 +1257,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	}
 	id := p.Genesis.GroupID
 	c := convlog.Group(id)
-	if old, ok := b.rec(id); ok && old.Ended == "banned" {
+	if old, ok := b.rec(id); ok && old.Ended == "banned" && bannedHere(cv, c) {
 		// banned from it: a link does not bring the banned one in again, and says so (we heard of the ban)
 		return GroupInfo{}, ErrBanned
 	}
