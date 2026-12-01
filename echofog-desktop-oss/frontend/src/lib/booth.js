@@ -20,6 +20,12 @@ const HEAD = 56;
 /** What counts as a tile of the stage: a participant's tile or a stream's frame. */
 const TILE_SELECTOR = '.tile, .vframe';
 
+/** The key of a participant's camera on its tile (data-stream): the MediaStream's id. A camera is a
+ *  MediaStream, which has an id and no streamId (FREEZE-3c G3). '' when there is no camera. */
+export function cameraKey(camera) {
+  return camera && typeof camera.id === 'string' ? camera.id : '';
+}
+
 const cleanText = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX) : '');
 
 /** The frame of the picture, from the whitelist only: title, subtitle, accent (#rrggbb) and date. */

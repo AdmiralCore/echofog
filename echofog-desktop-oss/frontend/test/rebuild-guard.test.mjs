@@ -9,8 +9,8 @@ const tile = read('../src/lib/components/call/ParticipantTile.svelte');
 const rebuild = () => service.slice(service.indexOf('async rebuildBridge('), service.indexOf('/** The person pressed retry on a failed link. */'));
 
 // G3: the booth finds a participant's camera by its stream ID, so the participant's tile carries it
-test('a participant tile carries its camera stream ID for the photo booth', () => {
-  assert.match(tile, /data-stream=\{camera\?\.streamId\}/);
+test('a participant tile carries its camera key (the MediaStream id) for the photo booth', () => {
+  assert.match(tile, /data-stream=\{cameraKey\(camera\)\}/);
 });
 
 // G4: a call that ends while the bridge is being rebuilt is not joined again by the rebuild

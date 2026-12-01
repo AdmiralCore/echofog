@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { callState, speakLevels } from '../../services/call.service.js';
+    import { cameraKey } from '../../booth.js';
     import { smoothLevel, ringOf, gateRing, RING_HOLD } from '../../motion.js';
     import { callBus } from '../../callevents.js';
     import { callService } from '../../services/call.service.js';
@@ -122,7 +123,7 @@
     class:can-whisper={canPress}
     data-peer={peer}
     data-own-camera={isSelf && camera ? '' : undefined}
-    data-stream={camera?.streamId}
+    data-stream={cameraKey(camera)}
     style="background:var(--tile);--ring-px:{ring.px}px;--ring-a:{ring.alpha}"
     title={strip ? name : canPress ? $t('call.whisper.hold', { name }) : undefined}
     bind:clientHeight={boxH}
