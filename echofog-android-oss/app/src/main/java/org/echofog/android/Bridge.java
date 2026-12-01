@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 /**
@@ -50,14 +51,20 @@ final class Bridge {
     interface Host {
         void request(String name, Reply reply);
 
-        /** Asks the user about a call before it reaches the core. */
-        default void confirm(String method, String args, Confirmation answer) {}
+        /** Asks the user about a call before it reaches the core. A host with no dialog refuses. */
+        default void confirm(String method, String args, Confirmation answer) {
+            answer.no("this needs the user's yes");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     private static final String OPEN = "open\n";
     private static final String HOST = "host\n";
+    // what changes how the app reaches the network: a script in the page must not do it by itself
+    // (docs/design/android-client.md §2.5)
+    private static final List<String> CONFIRMED =
+            Arrays.asList("SetCountry", "AddBootstrapNode", "RemoveBootstrapNode");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
             Arrays.asList("connection", "connection.ask", "connection.off");
@@ -138,6 +145,29 @@ final class Bridge {
             err(page, id, "the arguments are not a list");
             return;
         }
+        if (!CONFIRMED.contains(method)) {
+            submit(page, id, method, args);
+            return;
+        }
+        AtomicBoolean answered = new AtomicBoolean();
+        host.confirm(method, args, new Confirmation() {
+            @Override
+            public void yes() {
+                if (answered.compareAndSet(false, true)) {
+                    submit(page, id, method, args);
+                }
+            }
+
+            @Override
+            public void no(String text) {
+                if (answered.compareAndSet(false, true)) {
+                    err(page, id, text);
+                }
+            }
+        });
+    }
+
+    private void submit(Page page, String id, String method, String args) {
         try {
             executor.execute(() -> {
                 String result;

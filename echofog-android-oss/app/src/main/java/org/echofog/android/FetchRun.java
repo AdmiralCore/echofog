@@ -31,6 +31,9 @@ final class FetchRun {
 
     /** The outcome, for the log: the text of an error may hold anything, so only its type is named. */
     static String run(Steps steps) {
+        if (!steps.accountExists()) {
+            return "no account";
+        }
         if (steps.windowVisible()) {
             return "skipped";
         }

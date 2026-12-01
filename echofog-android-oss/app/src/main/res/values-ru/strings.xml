@@ -14,4 +14,35 @@
     <string name="consent_no">Не сейчас</string>
     <string name="channel_requests">Запросы на переписку</string>
     <string name="new_request">Новый запрос на переписку</string>
+
+    <string name="account_tagline">Сообщения без центрального сервера.</string>
+    <string name="account_new">Новый аккаунт</string>
+    <string name="account_restore">Восстановить по фразе</string>
+    <string name="account_making">Создание аккаунта…</string>
+    <string name="account_failed">Аккаунт не создан: %1$s</string>
+    <string name="back">Назад</string>
+    <string name="phrase_title">Ваша фраза восстановления</string>
+    <string name="phrase_hint">Запишите слова по порядку и храните вне сети. Тот, кто знает фразу, получает доступ к аккаунту. Она показывается только один раз.</string>
+    <string name="phrase_saved">Фраза записана</string>
+    <string name="account_continue">Продолжить</string>
+    <string name="restore_title">Восстановление по фразе</string>
+    <string name="restore_hint">Введите или вставьте 12 или 24 слова по порядку. Та же фраза восстановит тот же аккаунт, что и на компьютере. Фраза с дополнительным паролем и фраза серверного узла здесь не подходят: получится другой аккаунт.</string>
+    <string name="restore_note">Контакты и пространства не хранятся во фразе. Попросите контакты прислать ссылку заново или отправьте им свою.</string>
+    <string name="restore_field">Фраза восстановления</string>
+    <string name="restore_button">Восстановить</string>
+    <string name="words_count">Слов: %1$d из 12 или 24</string>
+    <string name="word_unknown">Слова № %1$d нет в списке: проверьте написание.</string>
+    <string name="phrase_checksum">Слова верны, а контрольная сумма нет: слово пропущено, переставлено или написано с ошибкой.</string>
+    <string name="phrase_other">Фразу прочитать не получается.</string>
+    <string name="phrase_valid">✓ Фраза верна.</string>
+
+    <string name="confirm_entry">Подключаться к сети через узел входа %1$s? Этот узел увидит адрес устройства.</string>
+    <string name="confirm_entry_link">Подключаться к сети через узел входа из этой ссылки? Этот узел увидит адрес устройства.</string>
+    <string name="confirm_entry_remove">Удалить узел входа? После перезапуска приложение к нему не подключится.</string>
+    <string name="confirm_country">Указать страну %1$s? От неё зависит, какие способы связи используются.</string>
+    <string name="confirm_country_none">Не указывать страну? Способов связи будет меньше.</string>
+    <string name="confirm_country_auto">Определять страну автоматически?</string>
+    <string name="confirm_yes">Да</string>
+    <string name="confirm_no">Отмена</string>
+    <string name="confirm_cancelled">Отменено</string>
 </resources>

@@ -53,6 +53,23 @@ final class CoreHost implements Bridge.Core {
 
     private CoreHost() {}
 
+    static String dataDir(Context context) {
+        return new File(context.getApplicationContext().getFilesDir(), "core").getAbsolutePath();
+    }
+
+    /**
+     * Whether the account was made. When that cannot be told it counts as made: then nothing offers
+     * to make one, and the start of the core says what is wrong.
+     */
+    static boolean accountExists(Context context) {
+        try {
+            return Mobile.hasAccount(dataDir(context));
+        } catch (Exception e) {
+            Log.w(TAG, "the account cannot be looked up: " + e.getClass().getSimpleName());
+            return true;
+        }
+    }
+
     /** The user's answer about staying connected, kept in the app's private preferences. */
     static ConnectionChoice choice(Context context) {
         SharedPreferences kept = context.getApplicationContext().getSharedPreferences("host", Context.MODE_PRIVATE);
@@ -94,6 +111,10 @@ final class CoreHost implements Bridge.Core {
     }
 
     private void startCore() throws Exception {
+        // an account is made on the app's own screens only: the binding would make one by itself
+        if (!accountExists(context)) {
+            throw new Exception("there is no account yet");
+        }
         String as = state.current();
         Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
         state.coreStarted(as); // once for each start that succeeded
@@ -113,6 +134,11 @@ final class CoreHost implements Bridge.Core {
     /** What the scheduled job does with the core. */
     FetchRun.Steps fetchSteps(Context from) {
         return new FetchRun.Steps() {
+            @Override
+            public boolean accountExists() {
+                return CoreHost.accountExists(from);
+            }
+
             @Override
             public boolean windowVisible() {
                 return state.windowVisible();
@@ -179,7 +205,7 @@ final class CoreHost implements Bridge.Core {
         PowerManager power = context.getSystemService(PowerManager.class);
         ConnectivityManager net = context.getSystemService(ConnectivityManager.class);
         return new JSONObject()
-                .put("data_dir", new File(context.getFilesDir(), "core").getAbsolutePath())
+                .put("data_dir", dataDir(context))
                 .put("platform", "android")
                 .put("background", background)
                 .put("low_power", power.isPowerSaveMode())

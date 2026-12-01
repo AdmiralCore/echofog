@@ -28,6 +28,9 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import org.json.JSONArray;
+import org.json.JSONException;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -53,6 +56,8 @@ public final class MainActivity extends Activity {
     private AlertDialog consent; // the question about staying connected, while it is shown
     private boolean askForSettings; // opened from the system's page of the app
     private boolean askedToNotify;
+    private AccountScreens accounts; // shown instead of the page until there is an account
+    private AlertDialog confirming; // the question about a call of the page, while it is shown
 
     @Override
     protected void onCreate(Bundle state) {
@@ -90,7 +95,29 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        if (CoreHost.accountExists(this)) {
+            web.loadUrl(Assets.ORIGIN + "/");
+        } else {
+            // the page is loaded only once there is an account: until then it has nothing to ask
+            web.setVisibility(View.GONE);
+            accounts = new AccountScreens(this, root, this::onAccountMade);
+        }
+    }
+
+    /** The account was just made on the app's own screens: now the app starts. */
+    private void onAccountMade() {
+        accounts = null;
+        web.setVisibility(View.VISIBLE);
         web.loadUrl(Assets.ORIGIN + "/");
+        connect();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (accounts != null && accounts.back()) {
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -98,6 +125,12 @@ public final class MainActivity extends Activity {
         super.onStart();
         CoreHost.get().window(true);
         MessageNotice.cancel(this);
+        if (accounts == null) {
+            connect();
+        }
+    }
+
+    private void connect() {
         // the window's own start of the core: without the consent there is no service that would
         CoreHost.get().start(this, error -> {}); // the page says why a core did not start
         FetchJob.schedule(this);
@@ -113,7 +146,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         // here, not in onStart: a window that is already started gets the system's intent without it
-        if (askForSettings) {
+        if (askForSettings && accounts == null) {
             askForSettings = false;
             askConsent(null);
         }
@@ -215,6 +248,12 @@ public final class MainActivity extends Activity {
         if (consent != null) {
             consent.dismiss();
         }
+        if (confirming != null) {
+            confirming.dismiss(); // its listener refuses the call
+        }
+        if (accounts != null) {
+            accounts.close();
+        }
         closePort();
         if (web != null) {
             web.destroy();
@@ -235,7 +274,17 @@ public final class MainActivity extends Activity {
     private void openPort() {
         WebMessagePort[] ends = web.createWebMessageChannel();
         PortPage mine = new PortPage(ends[0]);
-        Bridge bridge = new Bridge(CoreHost.get(), calls, this::confirmLink, this::hostRequest);
+        Bridge bridge = new Bridge(CoreHost.get(), calls, this::confirmLink, new Bridge.Host() {
+            @Override
+            public void request(String name, Bridge.Reply reply) {
+                hostRequest(name, reply);
+            }
+
+            @Override
+            public void confirm(String method, String args, Bridge.Confirmation answer) {
+                confirmCall(method, args, answer);
+            }
+        });
         ends[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override
             public void onMessage(WebMessagePort port, WebMessage message) {
@@ -269,6 +318,68 @@ public final class MainActivity extends Activity {
         void close() {
             closed = true;
             port.close();
+        }
+    }
+
+    /**
+     * Asks about a call of the page that changes how the app reaches the network; called on the
+     * main thread. The words are the host's: the page cannot choose what the user agrees to.
+     */
+    private void confirmCall(String method, String args, Bridge.Confirmation answer) {
+        String question = question(method, args);
+        // one question at a time: a script cannot pile dialogs up
+        if (question == null || confirming != null || isFinishing()) {
+            answer.no(getString(R.string.confirm_cancelled));
+            return;
+        }
+        AlertDialog asked = new AlertDialog.Builder(this)
+                .setMessage(question)
+                .setPositiveButton(R.string.confirm_yes, (dialog, which) -> answer.yes())
+                .setNegativeButton(R.string.confirm_no, null)
+                .setOnDismissListener(dialog -> {
+                    confirming = null;
+                    answer.no(getString(R.string.confirm_cancelled)); // a yes came first and counts
+                })
+                .create();
+        confirming = asked;
+        asked.show();
+        // a window drawn over the dialog must not get the user's yes
+        asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
+    /** The question for a call, or null for arguments that say nothing a user could agree to. */
+    private String question(String method, String args) {
+        String value;
+        try {
+            JSONArray list = new JSONArray(args);
+            if (list.length() != 1 || !(list.get(0) instanceof String)) {
+                return null;
+            }
+            value = list.getString(0).trim();
+        } catch (JSONException e) {
+            return null;
+        }
+        switch (method) {
+            case "RemoveBootstrapNode":
+                return getString(R.string.confirm_entry_remove);
+            case "AddBootstrapNode": {
+                String address = EntryAddress.of(value);
+                if (address != null) {
+                    return getString(R.string.confirm_entry, address);
+                }
+                return value.startsWith("echofog:") ? getString(R.string.confirm_entry_link) : null;
+            }
+            case "SetCountry":
+                if (value.isEmpty()) {
+                    return getString(R.string.confirm_country_auto);
+                }
+                if ("none".equalsIgnoreCase(value)) {
+                    return getString(R.string.confirm_country_none);
+                }
+                return value.matches("[A-Za-z]{2}")
+                        ? getString(R.string.confirm_country, value.toUpperCase(Locale.ROOT)) : null;
+            default:
+                return null;
         }
     }
 
