@@ -467,9 +467,9 @@ func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStre
 		// wins over a relay one; otherwise the newest path is the new carrier/network.
 		activate = kind != PathRelay || s.active.kind != PathDirect
 	}
-	// An unproven path takes the session only when there is nothing else; any other path takes it
-	// from an unproven one.
-	if s.active == nil || (!p.unproven && (activate || s.active.unproven || better(p, s.active))) {
+	// An unproven path never takes the session, not even when there is nothing else: what would go
+	// on it waits for its proof or for another path.
+	if !p.unproven && (s.active == nil || activate || better(p, s.active)) {
 		s.active = p
 	}
 	s.noPathSince = time.Time{}
@@ -1057,7 +1057,7 @@ func (s *Session) AbandonPath(id, code uint64) error {
 func (s *Session) pickActiveLocked() *path {
 	var best *path
 	for _, p := range s.paths {
-		if p.isDead() {
+		if p.isDead() || p.unproven {
 			continue
 		}
 		if best == nil || preferred(p, best) {

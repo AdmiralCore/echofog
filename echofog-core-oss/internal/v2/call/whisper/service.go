@@ -326,7 +326,7 @@ func Usable(r route.Route, l route.Link) bool {
 	if l == nil {
 		return false
 	}
-	_, err := route.Choose(r, route.Kinds(l))
+	_, err := route.Choose(r, route.Kinds(l, r))
 	return err == nil
 }
 

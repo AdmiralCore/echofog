@@ -6,6 +6,7 @@ package mux
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
@@ -37,11 +38,16 @@ func (s *Session) BindPathUnproven(ctx context.Context, g *Guard, kind PathKind)
 }
 
 // MediaKinds counts, per kind, the paths datagrams may go on: the proven ones, and of those only
-// the healthy ones while there is one.
+// the healthy ones while there is a healthy one of a kind the caller may use. only names those
+// kinds; none means every kind. A healthy path of a kind the caller may not use says nothing about
+// the ones it may: the late one of those is still all there is (wire.md §8.6).
 func (s *Session) MediaKinds(only ...PathKind) map[PathKind]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	healthy := s.healthyPathLocked()
+	healthy := false
+	for _, p := range s.paths {
+		healthy = healthy || (len(only) == 0 || slices.Contains(only, p.kind)) && p.healthyLocked()
+	}
 	out := map[PathKind]int{}
 	for _, p := range s.paths {
 		if !p.isDead() && !p.unproven && !(healthy && p.failing) {
@@ -49,6 +55,21 @@ func (s *Session) MediaKinds(only ...PathKind) map[PathKind]int {
 		}
 	}
 	return out
+}
+
+// healthyLocked says a path is live, proven and not failing. The session's lock is held.
+func (p *path) healthyLocked() bool { return !p.isDead() && !p.unproven && !p.failing }
+
+// HealthyPath reports whether a proven path of the kind carries now: live and not failing.
+func (s *Session) HealthyPath(kind PathKind) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.paths {
+		if p.kind == kind && p.healthyLocked() {
+			return true
+		}
+	}
+	return false
 }
 
 // PathsOfKind returns the IDs of the live paths of a kind.

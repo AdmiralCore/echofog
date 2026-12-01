@@ -452,7 +452,7 @@ func (t *Transport) Relayed(peer types.PeerID) bool {
 	if !ok {
 		return false
 	}
-	kinds := route.Kinds(l)
+	kinds := route.Kinds(l, t.route())
 	switch t.route() {
 	case route.Direct:
 		return false
@@ -470,7 +470,7 @@ func (t *Transport) DirectLink(peer types.PeerID) bool {
 	if !ok {
 		return false
 	}
-	kinds := route.Kinds(l)
+	kinds := route.Kinds(l, t.route())
 	if t.route() == route.Relay {
 		return kinds[mux.PathDirect]+kinds[mux.PathRelay] > 0
 	}

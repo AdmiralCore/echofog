@@ -26,7 +26,7 @@ func TestSendFollowsThePathsMediaMayGoOn(t *testing.T) {
 	if err != nil || k != mux.PathRelay {
 		t.Fatalf("sent on %v, %v; want the relay path", k, err)
 	}
-	if got := Kinds(l); got[mux.PathDirect] != 0 || !OnlyRelayed(got) {
+	if got := Kinds(l, Auto); got[mux.PathDirect] != 0 || !OnlyRelayed(got) {
 		t.Fatalf("kinds %v", got)
 	}
 }

@@ -95,7 +95,7 @@ func Choose(r Route, kinds map[mux.PathKind]int) (mux.PathKind, error) {
 // with mux.ErrNoPathKind, and the datagram is lost (datagrams are best effort), never sent on
 // another kind.
 func Send(r Route, l Link, typ uint64, payload []byte) (mux.PathKind, error) {
-	k, err := Choose(r, Kinds(l))
+	k, err := Choose(r, Kinds(l, r))
 	if err != nil {
 		return 0, err
 	}
@@ -118,7 +118,7 @@ func Room(r Route, l Link, typ uint64) (room int, ok bool) {
 	if !can {
 		return 0, false
 	}
-	k, err := Choose(r, Kinds(l))
+	k, err := Choose(r, Kinds(l, r))
 	if err != nil {
 		return 0, false
 	}
@@ -138,10 +138,21 @@ type MediaLink interface {
 	MediaKinds(only ...mux.PathKind) map[mux.PathKind]int
 }
 
-// Kinds returns the paths media may go on, per kind.
-func Kinds(l Link) map[mux.PathKind]int {
+// Kinds returns the paths media may go on, per kind, for a caller that follows the route r.
+func Kinds(l Link, r Route) map[mux.PathKind]int {
 	if m, ok := l.(MediaLink); ok {
-		return m.MediaKinds()
+		return m.MediaKinds(Allowed(r)...)
 	}
 	return l.PathKinds()
+}
+
+// Allowed are the kinds of path the route lets media go on.
+func Allowed(r Route) []mux.PathKind {
+	switch r {
+	case Direct:
+		return []mux.PathKind{mux.PathDirect}
+	case Relay:
+		return []mux.PathKind{mux.PathRelay}
+	}
+	return []mux.PathKind{mux.PathDirect, mux.PathRelay}
 }

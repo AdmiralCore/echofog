@@ -89,7 +89,9 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	)
 	_, hop, err := relay.Establish(ctx, route.hops, route.target, func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)
-		replace := est.Session.MediaKinds()[mux.PathDirect] == 0
+		// only a direct path that carries now keeps the circuit a standby one: a failing one is no
+		// path to leave the streams and the signals of a call on
+		replace := !est.Session.HealthyPath(mux.PathDirect)
 		if _, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, PathKind: mux.PathRelay}, replace); err != nil {
 			bindErr = err
 			return nil, err
