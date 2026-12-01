@@ -120,7 +120,7 @@ negotiated set is the intersection ([handshake.md](handshake.md) §7).
 | ID | Name | Meaning |
 |---|---|---|
 | 0x0000 | — | reserved |
-| 0x0001 | `path-migration` | PATH_BIND on further carrier connections and on relay circuits (wire.md §8) |
+| 0x0001 | `path-migration` | PATH_BIND on further carrier connections and on relay circuits (wire.md §8). The client builds (desktop and mobile) offer it from cand11.1; a server node does not |
 | 0x0002 | `multipath` | reserved: several active paths at once (later) |
 | 0x0003 | `idle-padding` | the peer sends PADDING frames when idle, following its shape profile |
 | 0x0004 | `observed-addr` | the responder reports the initiator's observed address (OBSERVED_ADDR, HsResp.observed) |

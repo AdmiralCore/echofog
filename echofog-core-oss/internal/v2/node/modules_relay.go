@@ -33,7 +33,11 @@ func (r *Runtime) registerRelay() {
 	// node that may relay for others serves CONNECT and REGISTER; the others end such streams with
 	// CodeServiceUnsupported.
 	serves := relaysForOthers(r.cfg.Profile)
-	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: relayLimits(r.cfg.Profile),
+	limits := relayLimits(r.cfg.Profile)
+	if v := r.cfg.RelayServerLimits.PerCircuit; v != 0 {
+		limits.PerCircuit = v
+	}
+	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: limits,
 		Refuse: !serves, Incoming: r.relayc.onIncoming})
 	r.relaySrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
@@ -59,6 +63,14 @@ func (r *Runtime) registerRelay() {
 			srv.HandleDatagram(r.relayPeer(d.Peer, r.sendDatagramTo(d.Peer.SID)), d.Payload)
 		}
 	}()
+}
+
+// RelayStats are the counters of this node's relay side; nil before the modules are registered.
+func (r *Runtime) RelayStats() *relay.Stats {
+	if r.relaySrv == nil {
+		return nil
+	}
+	return r.relaySrv.Stats()
 }
 
 // forgetRelayNode drops what this node's relay holds for the peer of an ended session, unless the

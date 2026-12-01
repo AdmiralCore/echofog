@@ -94,6 +94,10 @@ type Profile struct {
 	Birthday bool
 	// Guard is set by the application in guard mode: no birthday punching (services.md §6.4.1).
 	Guard bool
+	// PathMigration offers feature path-migration in handshakes (registries.md §5, wire.md §8): a
+	// session whose other end offers it too takes further paths, which is how a relayed call
+	// replaces its circuit. The client builds (desktop and mobile) offer it; a server node does not.
+	PathMigration bool
 	// STUN enables active STUN. v2 never uses STUN on carrier sockets (wire.md §7.2).
 	STUN bool
 	// MemCapMB caps the memory the node may use; a positive value also selects the mobile
@@ -122,6 +126,7 @@ func DefaultProfile(p Platform) Profile {
 		Background: BackgroundForeground,
 		TunFD:      -1,
 	}
+	prof.PathMigration = p != PlatformServer
 	switch p {
 	case PlatformAndroid:
 		prof.MemCapMB, prof.UDP = 128, UDPRestricted

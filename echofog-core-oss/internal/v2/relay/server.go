@@ -21,6 +21,10 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
+// DefaultPerCircuit is the default limit of the bytes one circuit carries, both ways together
+// (services.md §6.5).
+const DefaultPerCircuit = 4 << 30
+
 // Limits are the relay side limits of services.md §6.5. Zero fields take the specification
 // values; tests lower them.
 type Limits struct {
@@ -57,7 +61,7 @@ func (l *Limits) fill() {
 		l.Idle = 5 * time.Minute
 	}
 	if l.PerCircuit == 0 {
-		l.PerCircuit = 4 << 30
+		l.PerCircuit = DefaultPerCircuit
 	}
 	if l.PerPeerDay == 0 {
 		l.PerPeerDay = 16 << 30
@@ -205,6 +209,7 @@ type Stats struct {
 	Violations       atomic.Uint64
 	Forwarded        atomic.Uint64 // RELAY_DGRAM forwarded
 	RegisterRejected atomic.Uint64 // REGISTER with a bad day or over the per-node limit
+	LimitKills       atomic.Uint64 // stream circuits ended because a cap was exceeded
 }
 
 // NewServer returns a relay server.
@@ -944,6 +949,9 @@ func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
 				s.tap(c.cid, sender, buf[:n])
 			}
 			v, wait := s.account(c, sender, uint64(n), false)
+			if v == verdictKill {
+				s.stats.LimitKills.Add(1)
+			}
 			if v == verdictKill || (wait > 0 && !s.sleep(c, wait)) {
 				s.kill(c)
 				return

@@ -706,6 +706,12 @@ its stream 0.
 
 ### 8.2 PATH_BIND (feature `path-migration`)
 
+The client builds (desktop and mobile) offer 0x0001 from cand11.1; a server node does not
+([registries.md](registries.md) §5). It is in force only when both ends offer it. With it the end
+that dialed a relayed session moves it to a new relay circuit after the old one is lost, and before
+the relay's limit per circuit ends it (services.md §6.5). Without it (an older peer) that end
+replaces the whole session with a new one through a new circuit.
+
 A new carrier connection to the same peer is bound to an existing session instead of running a new
 handshake. Stream 0 of the new carrier starts with:
 

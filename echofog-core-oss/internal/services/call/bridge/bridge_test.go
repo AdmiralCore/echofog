@@ -33,7 +33,7 @@ type fakeUI struct {
 	screenPLIs int
 }
 
-func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
+func newFakeUI(t *testing.T, offer string, settings ...func(*webrtc.SettingEngine)) (*fakeUI, string) {
 	t.Helper()
 	me := &webrtc.MediaEngine{}
 	require.NoError(t, me.RegisterDefaultCodecs())
@@ -42,7 +42,11 @@ func newFakeUI(t *testing.T, offer string) (*fakeUI, string) {
 	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
 		require.NoError(t, me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: sdp.SDESMidURI}, k))
 	}
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(me))
+	se := webrtc.SettingEngine{}
+	for _, f := range settings {
+		f(&se)
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	require.NoError(t, err)
 	ui := &fakeUI{pc: pc, got: map[string][]*rtp.Packet{}, receivers: map[string]*webrtc.RTPReceiver{}, tracks: map[string]*webrtc.TrackRemote{}}

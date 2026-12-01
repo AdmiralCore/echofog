@@ -82,6 +82,8 @@ type ConnConfig struct {
 	DatagramQueue  int
 	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
 	DatagramQueueBytes int
+	// DatagramMaxAge, when set, drops a datagram that waited longer than this to be written.
+	DatagramMaxAge time.Duration
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
 	OnViolation func(*ViolationError)
 }
@@ -140,6 +142,7 @@ type Conn struct {
 	ctrlQ      [][]byte
 	dataQ      [][]byte
 	dgramQ     [][]byte
+	dgramAt    []time.Time // when each queued datagram came, kept only with a maximum age
 	writing    bool
 	// Sealed mode (wire.md §8.5): after StartSealing, the carrier is one pipe of records.
 	// plainBacklog holds what was queued before the switch; it leaves in plaintext first.
@@ -300,6 +303,9 @@ func (c *Conn) AcceptStream(ctx context.Context) (RawStream, error) {
 	}
 }
 
+// DatagramMaxAge is ConnConfig.DatagramMaxAge of the connection.
+func (c *Conn) DatagramMaxAge() time.Duration { return c.cfg.DatagramMaxAge }
+
 // MaxDatagramSize is the largest datagram SendDatagram takes (Carrier).
 func (c *Conn) MaxDatagramSize() int { return MaxDatagram }
 
@@ -328,6 +334,9 @@ func (c *Conn) SendDatagram(d []byte) error {
 		return nil
 	}
 	c.dgramQ = append(c.dgramQ, b)
+	if c.cfg.DatagramMaxAge > 0 {
+		c.dgramAt = append(c.dgramAt, time.Now())
+	}
 	c.mu.Unlock()
 	c.signal()
 	return nil
@@ -349,6 +358,36 @@ func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 // ---- writer
 
 const writeBatch = 64 << 10
+
+// agedDatagramBatch bounds the datagrams of one write of a queue with a maximum age: the rest stays
+// in the queue, where it can still be dropped, and stream data takes the other half of the write.
+const agedDatagramBatch = writeBatch / 2
+
+// takeDatagramsLocked appends the queued datagrams to buf. Without a maximum age it takes them all.
+// With one it drops those that waited too long (counted like those a full queue drops) and takes
+// at most agedDatagramBatch bytes. Call with c.mu held.
+func (c *Conn) takeDatagramsLocked(buf *[]byte) {
+	if c.cfg.DatagramMaxAge <= 0 {
+		for _, b := range c.dgramQ {
+			*buf = append(*buf, b...)
+		}
+		c.dgramQ = c.dgramQ[:0]
+		return
+	}
+	now, size, n := time.Now(), 0, 0
+	for ; n < len(c.dgramQ) && size < agedDatagramBatch; n++ {
+		if now.Sub(c.dgramAt[n]) > c.cfg.DatagramMaxAge {
+			c.stats.DatagramsDroppedOut++
+			continue
+		}
+		*buf = append(*buf, c.dgramQ[n]...)
+		size += len(c.dgramQ[n])
+	}
+	left := copy(c.dgramQ, c.dgramQ[n:])
+	clear(c.dgramQ[left:])
+	c.dgramQ = c.dgramQ[:left]
+	c.dgramAt = c.dgramAt[:copy(c.dgramAt, c.dgramAt[n:])]
+}
 
 func (c *Conn) writeLoop() {
 	var buf []byte
@@ -389,10 +428,7 @@ func (c *Conn) writeLoop() {
 			buf = append(buf, b...)
 		}
 		c.ctrlQ = c.ctrlQ[:0]
-		for _, b := range c.dgramQ {
-			buf = append(buf, b...)
-		}
-		c.dgramQ = c.dgramQ[:0]
+		c.takeDatagramsLocked(&buf)
 		n := 0
 		for n < len(c.dataQ) && len(buf) < writeBatch {
 			buf = append(buf, c.dataQ[n]...)
@@ -440,6 +476,7 @@ func (c *Conn) StartSealing(s *Sealer, pathID uint64) {
 		}
 	}
 	c.ctrlQ, c.dgramQ, c.dataQ = c.ctrlQ[:0], c.dgramQ[:0], nil
+	c.dgramAt = c.dgramAt[:0]
 	c.rec = &RecordConn{rw: c.rw, sealOut: s, sealIn: s, pathID: pathID}
 	c.cond.Broadcast()
 	c.signal()

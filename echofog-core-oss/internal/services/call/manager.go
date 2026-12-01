@@ -316,6 +316,9 @@ type CallManager struct {
 	OnKeyframeRequest func(streamID string)
 	// OnMedia receives every decrypted unit delivered to this node (recording, tests, SDK).
 	OnMedia func(packet *media.MediaPacket)
+	// OnMediaLink reports that the link to the UI's media was lost (false) or is up (true).
+	OnMediaLink func(up bool)
+
 	// OnMediaSlot reports which remote speaker/stream plays on which UI track.
 	OnMediaSlot func(ev bridge.SlotEvent)
 	// OnKicked fires when the room voted this node out.

@@ -619,6 +619,10 @@ func (v2PendingBackend) SetUploadCapacity(kbps int) error {
 func (v2PendingBackend) SetVADState(speaking bool, audioDb float64) {
 }
 
+func (v2PendingBackend) RestartCallBridge() (string, error) { return "", ErrV2NotBuilt }
+
+func (v2PendingBackend) SetupCallLinkCallback(func(up bool)) {}
+
 func (v2PendingBackend) SetupCallCallbacks(
 	onActiveSpeaker func(speaker string, speaking bool, db float32),
 	onStreamAnnounced func(streamID string, broadcaster string, mediaType string, bitrate int),

@@ -156,6 +156,14 @@ func (b *v2CallBackend) SetupCallCallbacks(
 	}
 }
 
+func (b *v2CallBackend) RestartCallBridge() (string, error) { return b.cm().RestartBridgeOffer() }
+
+func (b *v2CallBackend) SetupCallLinkCallback(onLink func(up bool)) {
+	if onLink != nil {
+		b.cm().OnMediaLink = onLink
+	}
+}
+
 func (b *v2CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
 	cm := b.cm()
 	if onSlot != nil {
@@ -174,9 +182,11 @@ func (b *v2CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
 	return out
 }
 
-func (b *v2CallBackend) GetCallPath() CallPath {
+func (b *v2CallBackend) GetCallPath() CallPath { return v2CallPath(b.calls.Path()) }
+
+// v2CallPath is what the window is told about the path of a protocol 2 call.
+func v2CallPath(f app.CallPath) CallPath {
 	p := CallPath{Members: []CallPathMember{}}
-	f := b.calls.Path()
 	p.InCall, p.Route, p.SendKbps, p.PresetKbps = f.InCall, f.Route, f.SendKbps, f.PresetKbps
 	if !f.InCall {
 		return p
@@ -188,16 +198,21 @@ func (b *v2CallBackend) GetCallPath() CallPath {
 	case f.Route == "relay":
 		reason = pathSettings
 	}
+	var reasons []string
 	for _, m := range f.Members {
 		cm := CallPathMember{Peer: m.Peer.String(), Link: m.Link}
 		if m.Link == "relay" {
 			cm.Reason = reason
+			if reason == pathRelay && !m.DirectTried {
+				cm.Reason = pathNoDirect
+			}
+			reasons = append(reasons, cm.Reason)
 			p.Relayed++
 		}
 		p.Members = append(p.Members, cm)
 	}
 	if p.Relayed > 0 {
-		p.Reason = reason
+		p.Reason = pathSummary(reasons)
 		p.Hurts = pathHurts(0, p.SendKbps, p.PresetKbps)
 	}
 	return p

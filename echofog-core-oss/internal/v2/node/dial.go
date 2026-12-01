@@ -230,7 +230,8 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		req.DialContext = r.probeDialContext(probeBudget)
 		req.DialMSS = nil
 	}
-	dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Narrow: r.narrow, NetworkID: r.NetworkID, UDP: r.udpBlock}
+	dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Narrow: r.narrow, NetworkID: r.NetworkID, UDP: r.udpBlock,
+		Life: r.ctx}
 	// The working-suite memory is a heuristic of automatic dials: a record the user named keeps
 	// the order it was given (SURV-2).
 	if !opt.Explicit {

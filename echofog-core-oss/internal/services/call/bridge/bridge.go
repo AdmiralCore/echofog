@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +82,15 @@ const (
 
 var ErrNoSlot = errors.New("all media slots are busy")
 
+// The ICE timers of the link to the UI. It never leaves the computer, so a few seconds of silence
+// already mean it is broken (a change of the computer's networks does that), and the sooner this is
+// known the sooner it is restarted. A failed link can be restarted too (RestartOffer).
+const (
+	linkSilence   = 3 * time.Second
+	linkGiveUp    = 25 * time.Second
+	linkKeepalive = time.Second
+)
+
 // SlotEvent tells the UI which remote source a playback track carries.
 type SlotEvent struct {
 	Slot     string `json:"slot"`     // "a0".."a15" / "v0".."v3" / "s0".."s3" / "p0", also the MediaStream id suffix
@@ -125,6 +136,8 @@ type LocalMediaBridge struct {
 	preview        []*slot
 	whisper        *slot
 	whisperRecv    *webrtc.RTPTransceiver
+	firstOffer     string     // the offer the page was set up with
+	restart        sync.Mutex // one restart of the link at a time
 
 	onLocalRTP        RTPPacketHandlerCompat
 	onSlot            func(SlotEvent)
@@ -151,6 +164,11 @@ type Options struct {
 	OnKeyframeNeeded func(streamID string)
 	// OnPreviewKeyframeNeeded fires when the UI decoder of our own preview does.
 	OnPreviewKeyframeNeeded func(streamID string)
+	// OnState reports that the link to the UI was lost (false) or is up (true).
+	OnState func(up bool)
+
+	// settings lets a test put the bridge on a network of its own.
+	settings func(*webrtc.SettingEngine)
 }
 
 // NewLocalMediaBridge creates and configures the local WebRTC bridge instance.
@@ -187,7 +205,13 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		return nil, err
 	}
 
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(mediaEngine), webrtc.WithInterceptorRegistry(registry))
+	settings := webrtc.SettingEngine{}
+	settings.SetICETimeouts(linkSilence, linkGiveUp, linkKeepalive)
+	if opts.settings != nil {
+		opts.settings(&settings)
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(mediaEngine), webrtc.WithInterceptorRegistry(registry),
+		webrtc.WithSettingEngine(settings))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: []webrtc.ICEServer{}})
 	if err != nil {
 		cancel()
@@ -290,8 +314,14 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		switch st {
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateDisconnected:
 			b.log.Warn("Media bridge to the UI lost", "state", st.String())
+			if opts.OnState != nil && b.ctx.Err() == nil {
+				opts.OnState(false)
+			}
 		case webrtc.PeerConnectionStateConnected:
-			b.log.Info("Media bridge to the UI connected")
+			b.log.Info("Media bridge to the UI connected", b.linkAttrs()...)
+			if opts.OnState != nil && b.ctx.Err() == nil {
+				opts.OnState(true)
+			}
 		default:
 			b.log.Debug("Media bridge state changed", "state", st.String())
 		}
@@ -321,6 +351,43 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 	})
 
 	return b, nil
+}
+
+// linkAttrs says what the link to the UI runs over, for the log: the kinds of the two addresses and
+// the name of this side's network interface, never an address. A change of that interface is what
+// breaks the link, so a report should name it.
+func (b *LocalMediaBridge) linkAttrs() []any {
+	receivers := b.peerConnection.GetReceivers()
+	if len(receivers) == 0 || receivers[0].Transport() == nil {
+		return nil
+	}
+	pair, err := receivers[0].Transport().ICETransport().GetSelectedCandidatePair()
+	if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
+		return nil
+	}
+	return []any{"local", pair.Local.Typ.String(), "remote", pair.Remote.Typ.String(),
+		"interface", interfaceName(pair.Local.Address)}
+}
+
+// interfaceName is the name of the interface that holds the address, "" when none does.
+func interfaceName(address string) string {
+	want := net.ParseIP(address)
+	ifaces, err := net.Interfaces()
+	if want == nil || err != nil {
+		return ""
+	}
+	for _, i := range ifaces {
+		addrs, err := i.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(want) {
+				return i.Name
+			}
+		}
+	}
+	return ""
 }
 
 // h264Codecs mirrors the packetization-mode=1 H264 entries of Pion's RegisterDefaultCodecs
@@ -664,10 +731,128 @@ func (b *LocalMediaBridge) SetSendBitrate(role string, bps uint64) error {
 
 // CreateOffer generates a WebRTC SDP Offer for Wails frontend.
 func (b *LocalMediaBridge) CreateOffer() (string, error) {
+	sdp, err := b.offer(nil)
+	if err == nil {
+		b.mu.Lock()
+		b.firstOffer = sdp
+		b.mu.Unlock()
+	}
+	return sdp, err
+}
+
+// RestartOffer makes a new offer that restarts the link to the UI on the same connection (an ICE
+// restart): the tracks, the lines and the encryption stay, new addresses and a new path are chosen.
+// It works on a link that is disconnected or failed; the UI answers it like the first offer.
+func (b *LocalMediaBridge) RestartOffer() (string, error) {
+	b.restart.Lock()
+	defer b.restart.Unlock()
+	// The page does not take our one-channel whisper form as it is: Chromium rejects the line,
+	// Pion's own peer answers it with two-channel Opus. With the line limited to that form Pion then
+	// leaves it out of every later offer and gives up ("excessive retries"). So Pion writes the
+	// offer without the limit, and the page gets the line as the first offer had it, with the new ICE
+	// credentials.
+	// (The limit cannot be put back: after the answer Pion no longer knows the one-channel form.)
+	again, err := b.pendingOffer()
+	if err != nil {
+		return "", err
+	}
+	if again == "" {
+		if err := b.whisperRecv.SetCodecPreferences(nil); err != nil {
+			return "", err
+		}
+		if again, err = b.offer(&webrtc.OfferOptions{ICERestart: true}); err != nil {
+			return "", err
+		}
+	}
+	b.mu.Lock()
+	first := b.firstOffer
+	b.mu.Unlock()
+	return keepSection(again, first, b.whisperRecv.Mid())
+}
+
+// pendingOffer is the offer that still waits for its answer, "" when none does. The UI lost it, or
+// its answer: Pion makes no new offer over it, so the same one is given again.
+func (b *LocalMediaBridge) pendingOffer() (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.ctx.Err() != nil {
+		return "", errors.New("the media bridge is closed")
+	}
+	if b.peerConnection.SignalingState() != webrtc.SignalingStateHaveLocalOffer {
+		return "", nil
+	}
+	d := b.peerConnection.LocalDescription()
+	if d == nil {
+		return "", nil
+	}
+	return d.SDP, nil
+}
 
-	offer, err := b.peerConnection.CreateOffer(nil)
+// keepSection returns offer with the media section of mid taken from first. The ICE credentials and
+// candidates of that section stay those of offer.
+func keepSection(offer, first, mid string) (string, error) {
+	newHead, newSections := splitSDP(offer)
+	_, oldSections := splitSDP(first)
+	want := "a=mid:" + mid + "\r\n"
+	old := ""
+	for _, s := range oldSections {
+		if strings.Contains(s, want) {
+			old = s
+		}
+	}
+	if old == "" {
+		return "", errors.New("the first offer has no line with mid " + mid)
+	}
+	for i, s := range newSections {
+		if !strings.Contains(s, want) {
+			continue
+		}
+		var kept []string
+		for _, line := range strings.SplitAfter(old, "\r\n") {
+			if !isICELine(line) {
+				kept = append(kept, line)
+			}
+		}
+		for _, line := range strings.SplitAfter(s, "\r\n") {
+			if isICELine(line) {
+				kept = append(kept, line)
+			}
+		}
+		newSections[i] = strings.Join(kept, "")
+		return newHead + strings.Join(newSections, ""), nil
+	}
+	return "", errors.New("the new offer has no line with mid " + mid)
+}
+
+// splitSDP cuts an SDP into the session part and its media sections.
+func splitSDP(s string) (head string, sections []string) {
+	for i, part := range strings.Split(s, "\r\nm=") {
+		if i == 0 {
+			head = part + "\r\n"
+			continue
+		}
+		part = "m=" + part
+		if !strings.HasSuffix(part, "\r\n") {
+			part += "\r\n"
+		}
+		sections = append(sections, part)
+	}
+	return head, sections
+}
+
+func isICELine(line string) bool {
+	return strings.HasPrefix(line, "a=ice-") || strings.HasPrefix(line, "a=candidate:") ||
+		strings.HasPrefix(line, "a=end-of-candidates")
+}
+
+func (b *LocalMediaBridge) offer(options *webrtc.OfferOptions) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ctx.Err() != nil {
+		return "", errors.New("the media bridge is closed")
+	}
+
+	offer, err := b.peerConnection.CreateOffer(options)
 	if err != nil {
 		b.log.Warn("Failed to create media bridge offer", "err", err)
 		return "", err

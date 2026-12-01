@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { badgeOf, leadOf, pathKind, titleOf } from '../src/lib/callpath.js';
+import { badgeOf, fixesFor, leadOf, pathKind, titleOf } from '../src/lib/callpath.js';
+import callpath from '../src/lib/i18n/ns/callpath.js';
 
 const panel = readFileSync(new URL('../src/lib/components/call/CallPathPanel.svelte', import.meta.url), 'utf8');
 
@@ -40,6 +41,21 @@ test('a path with a relay stays a relay path', () => {
   assert.equal(pathKind(relayed), 'relay');
   assert.equal(leadOf(relayed).key, 'callpath.lead.failed');
   assert.equal(titleOf(relayed).key, 'callpath.title');
+});
+
+// Protocol 2 does not try a direct connection yet: the panel says so and does not claim that one
+// failed (CALL-RELAY-1). A tried and failed one keeps the old words.
+test('a direct connection that was never tried is not called failed', () => {
+  const never = { ...path(1, ['relay']), reason: 'nodirect' };
+  assert.equal(leadOf(never).key, 'callpath.lead.nodirect');
+  assert.deepEqual(fixesFor('nodirect'), [], 'no setting of the user helps');
+  for (const lang of ['ru', 'en']) {
+    for (const key of ['callpath.lead.nodirect', 'callpath.reason.nodirect']) {
+      assert.ok(callpath[lang][key], `${lang} ${key}`);
+    }
+  }
+  assert.equal(callpath.ru['callpath.lead.nodirect'],
+    'Звонок идёт через узел: прямое соединение в этой версии ещё не включено.');
 });
 
 // The panel takes its title from the path kind: "not relayed" is not the same as "direct".
