@@ -583,5 +583,25 @@ func (e *Engine) birthdayResponder(mode Mode, targets []netip.AddrPort, peerNAT 
 	}
 }
 
-// Maintain is Run for as long as ctx lasts.
-func (e *Engine) Maintain(ctx context.Context) error { return e.Run(ctx) }
+// directCheck is how often Maintain looks whether the direct path is still there.
+const directCheck = time.Second
+
+// Maintain keeps the session on a direct path for as long as ctx lasts: it runs Run, waits while
+// there is a direct path and punches again once there is none, so that a success is not remembered
+// after the path has died. The offers keep their ordinary spacing (OfferInterval).
+func (e *Engine) Maintain(ctx context.Context) error {
+	for {
+		if err := e.Run(ctx); err != nil {
+			return err
+		}
+		for e.cfg.HasDirect() {
+			if err := e.sleep(ctx, directCheck); err != nil {
+				return err
+			}
+		}
+		// a bind whose path HasDirect does not report yet, or no longer: no tighter loop than this
+		if err := e.sleep(ctx, directCheck); err != nil {
+			return err
+		}
+	}
+}

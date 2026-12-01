@@ -72,6 +72,19 @@ func (s *Session) HealthyPath(kind PathKind) bool {
 	return false
 }
 
+// Usable reports whether the session has a path of the kind that may yet carry: live and not
+// failing, proven or waiting for its proof.
+func (s *Session) Usable(kind PathKind) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.paths {
+		if p.kind == kind && !p.isDead() && !p.failing {
+			return true
+		}
+	}
+	return false
+}
+
 // PathsOfKind returns the IDs of the live paths of a kind.
 func (s *Session) PathsOfKind(kind PathKind) []uint64 {
 	s.mu.Lock()

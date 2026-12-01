@@ -56,9 +56,11 @@ func watchVideoKinds(ctx context.Context, w *relayWorld, n *testNode) *kindLog {
 func TestCallMediaFollowsCallRouteOnARelayedAndPunchedSession(t *testing.T) {
 	w := newRelayWorld(t, true)
 	w.openChat(t)
+	// the punched path carries media once it has proven itself (wire.md §8.6): it is then the
+	// active one of A
 	waitUntil(t, 15*time.Second, "a direct path next to the relay path", func() bool {
-		ids, _, ok := w.a.rt.Paths(w.b.id.DeviceID)
-		return ok && len(ids) >= 2
+		ids, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		return ok && len(ids) >= 2 && active != 0
 	})
 	ctx, cancel := context.WithCancel(w.ctx)
 	defer cancel()

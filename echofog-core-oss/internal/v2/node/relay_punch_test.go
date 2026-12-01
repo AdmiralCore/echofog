@@ -186,14 +186,12 @@ func TestSessionThroughRelay(t *testing.T) {
 func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
 	w := newRelayWorld(t, true)
 	w.openChat(t)
-	waitUntil(t, 15*time.Second, "a second path on A", func() bool {
-		ids, _, ok := w.a.rt.Paths(w.b.id.DeviceID)
-		return ok && len(ids) >= 2
+	// the punched path takes the session once it has proven itself (wire.md §8.6); path 0 is the
+	// relay path of the first handshake
+	waitUntil(t, 15*time.Second, "the session moves to a second path on A", func() bool {
+		ids, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		return ok && len(ids) >= 2 && active != 0
 	})
-	ids, active, _ := w.a.rt.Paths(w.b.id.DeviceID)
-	if len(ids) < 2 || active == 0 { // path 0 is the relay path of the first handshake
-		t.Fatalf("paths %v active %d: the session did not move to the direct path", ids, active)
-	}
 	w.nat.mu.Lock()
 	defer w.nat.mu.Unlock()
 	if len(w.nat.dials) == 0 {
