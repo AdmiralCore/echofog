@@ -27,7 +27,15 @@ type bdSpy struct {
 	sent     int
 	dialFrom int
 	acceptOn int
+	socks    int
 	recv     chan punch.Datagram
+}
+
+// asked is how often the runtime asked the punch network for birthday sockets.
+func (s *bdSpy) asked() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.socks
 }
 
 func newBdSpy() *bdSpy { return &bdSpy{recv: make(chan punch.Datagram)} }
@@ -86,12 +94,17 @@ type bdSpyPunch struct {
 
 func (n bdSpyPunch) Net(_ node.DeviceID, role punch.Role) punch.Net { return natNet{n.w, role} }
 
-func (n bdSpyPunch) Socks(node.DeviceID, func(mux.Carrier)) punch.SockNet { return bdSpyNet{n.spy} }
+func (n bdSpyPunch) Socks(node.DeviceID, func(mux.Carrier)) punch.SockNet {
+	n.spy.mu.Lock()
+	n.spy.socks++
+	n.spy.mu.Unlock()
+	return bdSpyNet{n.spy}
+}
 
 // newBirthdayRelayWorld is newRelayWorld with a birthday-capable punch network on both ends. Both
 // ends report a narrow symmetric NAT, so with the gates open the first offer is answered with
 // `mode = mutual` and both sides open birthday sockets (services.md §6.4.1).
-func newBirthdayRelayWorld(t *testing.T, vis cards.Visibility, proxy bool) (*relayWorld, *bdSpy) {
+func newBirthdayRelayWorld(t *testing.T, vis cards.Visibility, proxy, allow bool) (*relayWorld, *bdSpy) {
 	t.Helper()
 	nat := &natWorld{opened: map[[2]netip.AddrPort]bool{},
 		bAddr: netip.MustParseAddrPort("203.0.113.5:61000"), aAddr: netip.MustParseAddrPort("198.51.100.9:50000"),
@@ -109,6 +122,7 @@ func newBirthdayRelayWorld(t *testing.T, vis cards.Visibility, proxy bool) (*rel
 			}
 			c.Profile.Platform = node.PlatformServer
 			c.Profile.Birthday = true
+			c.AllowBirthday = allow
 			c.Profile.LocalAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr(own)} }
 		}
 	}
@@ -150,8 +164,8 @@ func newBirthdayRelayWorld(t *testing.T, vis cards.Visibility, proxy bool) (*rel
 }
 
 // With the gates open the engine really does reach the birthday sockets, so the test below would
-// notice a silent wiring mistake; in anonymous mode and behind a proxy the same attempt must open
-// no birthday socket and send no birthday datagram.
+// notice a silent wiring mistake; in anonymous mode and behind a proxy nothing is punched at all,
+// birthday or not.
 func TestBirthdayOffInAnonymousModeAndProxy(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -166,7 +180,7 @@ func TestBirthdayOffInAnonymousModeAndProxy(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			w, spy := newBirthdayRelayWorld(t, tc.vis, tc.proxy)
+			w, spy := newBirthdayRelayWorld(t, tc.vis, tc.proxy, true)
 			w.openChat(t)
 			if tc.open {
 				waitUntil(t, 15*time.Second, "a birthday socket opened", func() bool {
@@ -175,13 +189,11 @@ func TestBirthdayOffInAnonymousModeAndProxy(t *testing.T) {
 				})
 				return
 			}
-			// Wait until the ordinary attempt has run (the engine has answered the offer and sent
-			// its Init): birthday would have had the same chance.
-			waitUntil(t, 15*time.Second, "the ordinary punch attempt", func() bool {
-				w.nat.mu.Lock()
-				defer w.nat.mu.Unlock()
-				return len(w.nat.dials) > 0
-			})
+			// the time in which the open case punches
+			time.Sleep(2500 * time.Millisecond)
+			if dials, junk := w.datagrams(); dials != 0 || junk != 0 {
+				t.Fatalf("%d Init dials, %d junk datagrams: nothing is punched here", dials, junk)
+			}
 			opened, sent, dialFrom, acceptOn := spy.snapshot()
 			if opened != 0 || sent != 0 || dialFrom != 0 || acceptOn != 0 {
 				t.Fatalf("birthday sockets opened=%d sent=%d dialFrom=%d acceptOn=%d, want none",

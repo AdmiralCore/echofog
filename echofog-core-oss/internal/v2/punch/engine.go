@@ -72,6 +72,8 @@ type Config struct {
 	Rand func(n int64) int64
 	// Rules yields the target rules (PEER_ADDR IPs and the peer card's IPs) at the time of use.
 	Rules func() Rules
+	// Budget limits the attempts per target IP; the engines of a node share one. Nil: one of its own.
+	Budget *TargetBudget
 	// Allowed reports whether punching is allowed now: same country (D21), feature path-migration
 	// negotiated, profile and policy. A false answer makes the engine silent.
 	Allowed func() bool

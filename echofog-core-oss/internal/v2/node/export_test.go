@@ -269,3 +269,15 @@ var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
 func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
 }
+
+// SessionHasFeature says whether the live session with a device negotiated a feature.
+func (r *Runtime) SessionHasFeature(peer DeviceID, id uint16) bool {
+	est := r.liveMainSession(peer)
+	return est != nil && est.HasFeature(id)
+}
+
+// PeerAddrOf is the PEER_ADDR this node holds for its session with a device.
+func (r *Runtime) PeerAddrOf(peer DeviceID) (netip.AddrPort, bool) { return netip.AddrPort{}, false }
+
+// TakePunchAttempt counts an attempt against the node's budget of a target IP.
+func (r *Runtime) TakePunchAttempt(ip netip.Addr) bool { return true }

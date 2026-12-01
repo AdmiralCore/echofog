@@ -53,6 +53,8 @@ type AcceptConfig struct {
 	// Binder receives a stream 0 that starts with PATH_BIND (wire.md §8.2). When nil, a
 	// PATH_BIND is an unexpected first frame and the carrier is closed silently.
 	Binder *mux.Binder
+	// OnBound, when set, is told the session a PATH_BIND of the carrier went to.
+	OnBound func(*mux.Session)
 	// Kind is the path kind of the accepted carrier (direct here; relay is T6.1).
 	Kind mux.PathKind
 	// Clock is the injectable time source (AD13); nil means the system clock.
