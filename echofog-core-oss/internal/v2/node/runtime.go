@@ -1257,6 +1257,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 		// A low_power node does not offer idle padding (platforms.md §2).
 		features = withoutFeature(features, idlePaddingFeature)
 	}
+	if r.cfg.Profile.PathMigration {
+		features = withFeature(features, uint32(frame.FeaturePathMigration))
+	}
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))
 	}
