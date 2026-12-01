@@ -105,14 +105,34 @@ test('the "Me" panel: the key and the v1 link are of protocol 1 only', () => {
   assert.match(chatsView, /\{#if \$protocolKnown && !\$isV2\}\s*<button[^\n]*copyText\('key', \$me\.pubKey\)/, 'the key button is of protocol 1');
   assert.equal(chatsView.match(/\$me\.pubKey/g).length, 2, 'the link maker and the protocol 1 button, nothing else');
   assert.match(chatsView, /\{:else if !myLink\}\s*<p class="small muted">\{\$t\('chats\.linkWaiting'\)\}/, 'no link yet is said in words');
-  assert.match(chatsView, /\$isV2 \? 'chats\.meHintV2' : 'chats\.meHint'/);
   assert.match(chatsView, /\$t\('chats\.meOldProtocol'\)/, 'protocol 1 says its link does not open on protocol 2');
 });
 
-test('settings say that on protocol 2 the key is not the way to be added', () => {
-  assert.match(src('views/Settings.svelte'), /\{#if \$isV2\}<p [^>]*>\{\$t\('settings\.keyNotLink'\)\}<\/p>\{\/if\}/);
-  assert.match(settings.ru['settings.keyNotLink'], /«Мой контакт» → «Скопировать ссылку»/);
-  assert.ok(settings.en['settings.keyNotLink']);
+test('settings: on protocol 2 the caption of the key does not call it the way to be added', () => {
+  const view = src('views/Settings.svelte');
+  assert.match(view, /<div class="lbl">\{\$t\(\$protocolKnown && !\$isV2 \? 'settings\.yourKey' : 'settings\.yourKeyV2'\)\}<\/div>/);
+  assert.doesNotMatch(view, /\$t\('settings\.yourKey'\)/, 'the v1 caption is of protocol 1 only');
+  assert.equal(settings.ru['settings.yourKeyV2'], 'Ключ для сверки. Чтобы вас добавили: «Мой контакт» → «Скопировать ссылку»');
+  assert.equal(settings.en['settings.yourKeyV2'], 'Key for checking who is who. To be added: “My contact” → “Copy link”');
+  // protocol 1 as before
+  assert.equal(settings.ru['settings.yourKey'], 'Ваш ключ (по нему вас добавляют)');
+  assert.equal(settings.en['settings.yourKey'], 'Your key (others add you with it)');
+  // said once, in the caption
+  assert.equal(settings.ru['settings.keyNotLink'], undefined);
+  assert.doesNotMatch(view, /settings\.keyNotLink/);
+});
+
+test('the hint of protocol 1, which speaks of the key, shows only when protocol 1 is known', () => {
+  assert.match(src('views/Chats.svelte'), /\$t\(\$protocolKnown && !\$isV2 \? 'chats\.meHint' : 'chats\.meHintV2'/);
+});
+
+test('an empty list on protocol 2 says that protocol 1 chats are not moved, and the way back', () => {
+  assert.match(src('views/Chats.svelte'),
+    /\$t\('chats\.empty'\)\}<\/p>\s*\{#if \$isV2\}<p [^>]*>\{\$t\('chats\.emptyMoved'\)\}<\/p>\{\/if\}/);
+  assert.equal(chats.ru['chats.emptyMoved'],
+    'Контакты, чаты и пространства протокола 1 сюда не переносятся. Они на месте: чтобы вернуться к ним, выберите в настройках версию протокола 1 и перезапустите EchoFog.');
+  assert.equal(chats.en['chats.emptyMoved'],
+    'Contacts, chats and spaces of protocol 1 are not moved here. They are kept: to go back to them, choose protocol version 1 in Settings and restart EchoFog.');
 });
 
 test('the new texts of the "Me" panel are in both languages and do not speak of a key on protocol 2', () => {
