@@ -51,6 +51,8 @@ type DialConfig struct {
 	// UDP (SURV-2), when set, learns from every attempt outcome: a UDP carrier that fails while
 	// a TCP carrier wins is evidence that the network drops UDP; a UDP success clears the mark.
 	UDP *UDPBlock
+	// Life is the life of whoever dials.
+	Life context.Context
 }
 
 // DialTimeout is the carrier dial timeout of wire.md §10 (QUIC 4 s, TCP 6 s, ws2 8 s). Unknown
