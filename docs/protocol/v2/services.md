@@ -1184,6 +1184,17 @@ without a body of any other kind, unknown kinds included, MUST NOT be stored, ac
 it takes no place under its author's number, and sync goes on asking for the event. A copy such as
 this that an earlier build stored is dropped, and its number is asked for again.
 
+**The full copy of a stored bodyless one.** When the full copy of a message or an edit comes after its
+bodyless copy, and the message is not deleted, it takes the stored one's place and is weighed exactly
+as if it had come first: rights to post, to comment, to attach files, to post links and to name
+everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
+changes nothing: it neither empties nor replaces the text.
+
+**The founder's roster.** The history starts at the founder's first roster in log order **that no
+cut-off takes away**. A founder who handed the group over and was then cut off cannot start the history
+anew with a roster signed afterwards and placed earlier: the cut-off is found in the history that
+stands on the earlier roster, and the later one falls before one is chosen.
+
 **Cut-offs.** A removal or a ban names the last number of its target that counts
 (`MemberBody.upto_seq`); of a member who left, it is the number of the leaving. Events of that member
 numbered above it do nothing, wherever their clock places them, unless they sit after a later join of
@@ -1203,3 +1214,7 @@ is only marked.
 this rule. Signing a second event under an old number still lets a removed member take away what that
 number did before (for example lift their own earlier ban of somebody); it gives them no new effect.
 Naming the events a removal saw would close both, and takes a new field.
+
+**Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
+old and new builds can differ until the old ones are updated. A kind a build does not know is refused
+without its body: a later kind that is to travel stripped needs a build that knows it.
