@@ -36,8 +36,11 @@
     <string name="phrase_other">The phrase cannot be read.</string>
     <string name="phrase_valid">✓ The phrase is valid.</string>
 
-    <string name="confirm_entry">Connect to the network through the entry node at %1$s? That node will see the address of this device.</string>
-    <string name="confirm_entry_link">Connect to the network through the entry node of this link? That node will see the address of this device.</string>
+    <string name="confirm_entry">Connect to the network through the entry node %1$s at %2$s? That node can see the address of this device.</string>
+    <string name="confirm_entry_no_address">Connect to the network through the entry node %1$s? That node can see the address of this device.</string>
+    <string name="confirm_replaces">It replaces the current entry node.</string>
+    <string name="confirm_contact">Add the contact %1$s? The app will get in touch with that node, which may see the address of this device.</string>
+    <string name="confirm_invitation">Accept the invitation of the node %1$s? The app will connect to it, and it may see the address of this device.</string>
     <string name="confirm_entry_remove">Remove the entry node? After a restart the app will not connect to it.</string>
     <string name="confirm_country">Use the country %1$s? It decides which ways of connecting are used.</string>
     <string name="confirm_country_none">Do not specify a country? Fewer ways of connecting will be used.</string>

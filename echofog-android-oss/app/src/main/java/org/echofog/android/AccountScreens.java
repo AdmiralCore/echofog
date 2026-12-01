@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
+import java.util.concurrent.CompletableFuture;
 import mobile.Mobile;
 
 /**
@@ -32,6 +33,9 @@ import mobile.Mobile;
  * by the last button, so a screen that is lost before it leaves nothing behind.
  */
 final class AccountScreens {
+    // of the process, not of one window: a window made again joins what goes on
+    private static final Sealing SEALING = new Sealing();
+
     private final Activity activity;
     private final ViewGroup root;
     private final Runnable made;
@@ -40,6 +44,7 @@ final class AccountScreens {
     private boolean onWelcome;
     private boolean busy; // the account is being sealed
     private boolean closed;
+    private boolean left;
 
     AccountScreens(Activity activity, ViewGroup root, Runnable made) {
         this.activity = activity;
@@ -56,7 +61,37 @@ final class AccountScreens {
         screen.addView(column, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(screen);
-        welcome();
+        CompletableFuture<String> going = SEALING.running();
+        if (going == null) {
+            welcome();
+        } else {
+            clear(false);
+            title(R.string.account_making);
+            onWelcome = false;
+            attach(going, null, null);
+        }
+    }
+
+    /** Leaves these screens if there is an account by now. */
+    boolean leaveIfMade() {
+        if (left) {
+            return true;
+        }
+        if (busy || !CoreHost.accountExists(activity)) {
+            return false;
+        }
+        leave();
+        return true;
+    }
+
+    private void leave() {
+        if (left) {
+            return;
+        }
+        left = true;
+        clear(false);
+        root.removeView(screen);
+        made.run();
     }
 
     /** The system's back: from a step to the first screen. False when there is nothing to go back to. */
@@ -97,6 +132,9 @@ final class AccountScreens {
     }
 
     private void create() {
+        if (leaveIfMade()) {
+            return;
+        }
         final String phrase;
         try {
             phrase = Mobile.newMnemonic();
@@ -122,6 +160,9 @@ final class AccountScreens {
     }
 
     private void restore() {
+        if (leaveIfMade()) {
+            return;
+        }
         clear(true);
         title(R.string.restore_title);
         text(activity.getString(R.string.restore_hint), 15);
@@ -133,7 +174,9 @@ final class AccountScreens {
         // the keyboard must learn and suggest nothing, and nothing else keep what is typed
         typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        typed.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        // no full-screen editor: it is the keyboard's own window, which is not secure like this one
+        typed.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         typed.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         typed.setSaveEnabled(false);
         sensitive(typed);
@@ -176,36 +219,39 @@ final class AccountScreens {
 
     /** Seals the phrase as the account, off the main thread: the keystore may take its time. */
     private void seal(String phrase, Button go, TextView status) {
-        if (busy) {
+        if (busy || leaveIfMade()) {
             return;
         }
-        busy = true;
         go.setEnabled(false);
         status.setText(R.string.account_making);
         String dir = CoreHost.dataDir(activity);
-        new Thread(() -> {
-            String failed = null;
+        attach(SEALING.start(command -> new Thread(command, "echofog-account").start(), () -> {
             try {
                 Mobile.createAccount(dir, phrase, new KeystoreSecretStore());
+                return null;
             } catch (Exception e) {
-                failed = String.valueOf(e.getMessage()); // the binding's errors hold no phrase
+                return String.valueOf(e.getMessage()); // the binding's errors hold no phrase
             }
-            final String error = failed;
-            activity.runOnUiThread(() -> {
-                busy = false;
-                if (closed) {
-                    return; // a window made again finds the account, or does not
-                }
-                if (error != null) {
-                    status.setText(activity.getString(R.string.account_failed, error));
-                    go.setEnabled(true);
-                    return;
-                }
-                clear(false);
-                root.removeView(screen);
-                made.run();
-            });
-        }, "echofog-account").start();
+        }), go, status);
+    }
+
+    /** Waits for a sealing; go and status are of the screen that asked, or null. */
+    private void attach(CompletableFuture<String> sealing, Button go, TextView status) {
+        busy = true;
+        sealing.thenAccept(error -> activity.runOnUiThread(() -> {
+            busy = false;
+            if (closed || leaveIfMade()) {
+                return; // a window made again attaches to the sealing or finds the account
+            }
+            String text = activity.getString(R.string.account_failed, error);
+            if (status == null) {
+                welcome();
+                text(text, 15);
+            } else {
+                status.setText(text);
+                go.setEnabled(true);
+            }
+        }));
     }
 
     /** The words, numbered, in two columns. */

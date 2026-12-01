@@ -289,16 +289,6 @@ public final class HostTests {
             same(core.calls.size(), 4, "calls");
         });
 
-        test("the address shown is the one the app would dial", () -> {
-            same(EntryAddress.of("reality2-quic://203.0.113.5:443?mask=ab&sni=a.example&device=cd"), "203.0.113.5:443", "quic");
-            same(EntryAddress.of("  noise3://node.example:8443?mask=ab  "), "node.example:8443", "a name");
-            same(EntryAddress.of("reality2-tcp://[2001:db8::1]:443?mask=ab"), "[2001:db8::1]:443", "ipv6");
-            same(EntryAddress.of("reality2-quic://trusted.example@203.0.113.9:443?mask=ab"), null, "a name before an @");
-            for (String other : new String[] {null, "", "echofog://join?v=2&card=abc", "https://example.org", "nonsense",
-                    "reality2-quic://:443", "reality2-quic://host", "reality2-quic://a.example:443\nreality2-quic://b.example:443"}) {
-                same(EntryAddress.of(other), null, String.valueOf(other));
-            }
-        });
     }
 
     // A window made again while the keystore works must find the same sealing going on, not offer

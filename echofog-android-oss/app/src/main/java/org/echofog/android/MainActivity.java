@@ -30,8 +30,11 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
+import mobile.Mobile;
 import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -58,6 +61,7 @@ public final class MainActivity extends Activity {
     private boolean askedToNotify;
     private AccountScreens accounts; // shown instead of the page until there is an account
     private AlertDialog confirming; // the question about a call of the page, while it is shown
+    private boolean confirmPending; // a question is being prepared or shown
 
     @Override
     protected void onCreate(Bundle state) {
@@ -125,9 +129,11 @@ public final class MainActivity extends Activity {
         super.onStart();
         CoreHost.get().window(true);
         MessageNotice.cancel(this);
-        if (accounts == null) {
-            connect();
+        if (accounts != null) {
+            accounts.leaveIfMade(); // another window of this process may have made the account
+            return;
         }
+        connect();
     }
 
     private void connect() {
@@ -323,12 +329,51 @@ public final class MainActivity extends Activity {
 
     /**
      * Asks about a call of the page that changes how the app reaches the network; called on the
-     * main thread. The words are the host's: the page cannot choose what the user agrees to.
+     * main thread. The words are the host's, and what they name is what the core reads in the
+     * call's string: the page cannot choose what the user agrees to.
      */
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
-        String question = question(method, args);
+        String value = oneString(args);
         // one question at a time: a script cannot pile dialogs up
-        if (question == null || confirming != null || isFinishing()) {
+        if (value == null || confirmPending || isFinishing()) {
+            answer.no(getString(R.string.confirm_cancelled));
+            return;
+        }
+        confirmPending = true;
+        if (!"AddBootstrapNode".equals(method) && !"PhoneAddContact".equals(method)) {
+            ask(question(method, value), answer);
+            return;
+        }
+        try {
+            calls.execute(() -> {
+                String described = null;
+                String refused = null;
+                try {
+                    described = Mobile.describeCall(method, value);
+                } catch (Exception e) {
+                    refused = String.valueOf(e.getMessage()); // the core's text for a bad line or link
+                }
+                final String told = described;
+                final String why = refused;
+                runOnUiThread(() -> {
+                    if (why != null) {
+                        confirmPending = false;
+                        answer.no(why);
+                    } else {
+                        ask(question(method, value, told), answer);
+                    }
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            confirmPending = false;
+            answer.no(getString(R.string.confirm_cancelled));
+        }
+    }
+
+    /** Shows the question; null refuses the call. */
+    private void ask(String question, Bridge.Confirmation answer) {
+        if (question == null || isFinishing() || isDestroyed()) {
+            confirmPending = false;
             answer.no(getString(R.string.confirm_cancelled));
             return;
         }
@@ -338,6 +383,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(R.string.confirm_no, null)
                 .setOnDismissListener(dialog -> {
                     confirming = null;
+                    confirmPending = false;
                     answer.no(getString(R.string.confirm_cancelled)); // a yes came first and counts
                 })
                 .create();
@@ -347,39 +393,52 @@ public final class MainActivity extends Activity {
         asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    /** The question for a call, or null for arguments that say nothing a user could agree to. */
-    private String question(String method, String args) {
-        String value;
+    /** The one string a confirmed call takes, or null. */
+    private static String oneString(String args) {
         try {
             JSONArray list = new JSONArray(args);
-            if (list.length() != 1 || !(list.get(0) instanceof String)) {
-                return null;
-            }
-            value = list.getString(0).trim();
+            return list.length() == 1 && list.get(0) instanceof String ? list.getString(0) : null;
         } catch (JSONException e) {
             return null;
         }
-        switch (method) {
-            case "RemoveBootstrapNode":
-                return getString(R.string.confirm_entry_remove);
-            case "AddBootstrapNode": {
-                String address = EntryAddress.of(value);
-                if (address != null) {
-                    return getString(R.string.confirm_entry, address);
-                }
-                return value.startsWith("echofog:") ? getString(R.string.confirm_entry_link) : null;
+    }
+
+    /** The question about a call that needs no look at the core, or null for what says nothing. */
+    private String question(String method, String value) {
+        if ("RemoveBootstrapNode".equals(method)) {
+            return getString(R.string.confirm_entry_remove);
+        }
+        if (!"SetCountry".equals(method)) {
+            return null;
+        }
+        String country = value.trim();
+        if (country.isEmpty()) {
+            return getString(R.string.confirm_country_auto);
+        }
+        if ("none".equalsIgnoreCase(country)) {
+            return getString(R.string.confirm_country_none);
+        }
+        return country.matches("[A-Za-z]{2}")
+                ? getString(R.string.confirm_country, country.toUpperCase(Locale.ROOT)) : null;
+    }
+
+    /** The question about an entry node or a contact, from the core's description of the string. */
+    private String question(String method, String value, String described) {
+        try {
+            JSONObject d = new JSONObject(described);
+            String node = d.getString("node");
+            if ("PhoneAddContact".equals(method)) {
+                int id = "invitation".equals(d.getString("kind"))
+                        ? R.string.confirm_invitation : R.string.confirm_contact;
+                return getString(id, node);
             }
-            case "SetCountry":
-                if (value.isEmpty()) {
-                    return getString(R.string.confirm_country_auto);
-                }
-                if ("none".equalsIgnoreCase(value)) {
-                    return getString(R.string.confirm_country_none);
-                }
-                return value.matches("[A-Za-z]{2}")
-                        ? getString(R.string.confirm_country, value.toUpperCase(Locale.ROOT)) : null;
-            default:
-                return null;
+            String address = d.optString("address");
+            String text = address.isEmpty()
+                    ? getString(R.string.confirm_entry_no_address, node)
+                    : getString(R.string.confirm_entry, node, address);
+            return d.optBoolean("replaces") ? text + "\n\n" + getString(R.string.confirm_replaces) : text;
+        } catch (JSONException e) {
+            return null;
         }
     }
 
