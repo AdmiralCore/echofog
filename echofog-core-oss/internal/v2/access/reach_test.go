@@ -285,3 +285,24 @@ func TestReachGrant(t *testing.T) {
 		t.Fatal("a revoked pass admits")
 	}
 }
+
+// The contact link is posted for many people: how many came by it over its life spends nothing. Only
+// who is held at once is bounded (circuits at the node, strangers not yet accepted).
+func TestReachStandingLinkTakesSeventyInARow(t *testing.T) {
+	r := newListenerless(t)
+	in := r.standing(t)
+	for i := 0; i < 70; i++ {
+		if i > 0 && i%access.MaxNewPendingPerHour == 0 {
+			r.clock.Advance(time.Hour + time.Second)
+		}
+		if _, err := r.redeem(t, in.ID, i); err != nil {
+			t.Fatalf("person %d of 70 by the posted link: %v", i+1, err)
+		}
+	}
+	if _, ok := r.nl.LookupPass(in.ID.Bytes(), r.clock.Now()); !ok {
+		t.Fatal("the posted link no longer admits")
+	}
+	if again := r.standing(t); again.Link != in.Link {
+		t.Fatal("the posted link gave way to another one: those who hold it are left out")
+	}
+}
