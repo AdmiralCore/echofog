@@ -5,7 +5,9 @@ import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -75,12 +77,13 @@ public final class HostTests {
     }
 
     private static final Executor NOW = Runnable::run;
+    private static final Bridge.Host NO_HOST = (name, reply) -> {};
 
     private static void bridgeTests() {
         test("a call reaches the core and its result comes back with the id", () -> {
             FakeCore core = new FakeCore();
             Out out = new Out();
-            new Bridge(core, NOW, url -> {}).onMessage("7\nChatSend\n[{\"a\":\"x\\ny\"},\"z\"]", out);
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("7\nChatSend\n[{\"a\":\"x\\ny\"},\"z\"]", out);
             same(core.calls, Arrays.asList("ChatSend [{\"a\":\"x\\ny\"},\"z\"]"), "calls");
             same(out.sent, Arrays.asList("ok\n7\n\"done\""), "answer");
         });
@@ -89,7 +92,7 @@ public final class HostTests {
             FakeCore core = new FakeCore();
             core.fail = new Exception("bridge: the method is not allowed: \"GetProfiles\"");
             Out out = new Out();
-            new Bridge(core, NOW, url -> {}).onMessage("1\nGetProfiles\n[]", out);
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("1\nGetProfiles\n[]", out);
             same(out.sent, Arrays.asList("err\n1\nbridge: the method is not allowed: \"GetProfiles\""), "answer");
         });
 
@@ -97,7 +100,7 @@ public final class HostTests {
             FakeCore core = new FakeCore();
             core.crash = new IllegalStateException("secret detail");
             Out out = new Out();
-            new Bridge(core, NOW, url -> {}).onMessage("2\nX\n[]", out);
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("2\nX\n[]", out);
             same(out.sent, Arrays.asList("err\n2\nthe call failed"), "answer");
         });
 
@@ -106,7 +109,7 @@ public final class HostTests {
         test("only an argument array reaches the core", () -> {
             FakeCore core = new FakeCore();
             Out out = new Out();
-            Bridge bridge = new Bridge(core, NOW, url -> {});
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
             for (String args : new String[] {"{}", "", "  ", "{\"text\":\"x\"}", " {\"a\":[1]}", "null", "\"[\""}) {
                 bridge.onMessage("3\nchat_send\n" + args, out);
             }
@@ -120,7 +123,7 @@ public final class HostTests {
         test("a method name is a plain identifier", () -> {
             FakeCore core = new FakeCore();
             Out out = new Out();
-            Bridge bridge = new Bridge(core, NOW, url -> {});
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
             char[] longName = new char[65];
             Arrays.fill(longName, 'a');
             for (String name : new String[] {"", "a b", "a.b", "a\"", "метод", new String(longName)}) {
@@ -133,7 +136,7 @@ public final class HostTests {
         test("a message without a call number is dropped", () -> {
             FakeCore core = new FakeCore();
             Out out = new Out();
-            Bridge bridge = new Bridge(core, NOW, url -> {});
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
             for (String m : new String[] {null, "", "x", "x\nA\n[]", "-1\nA\n[]", "0\nA\n[]", "1\nA", "99999999999999999999\nA\n[]"}) {
                 bridge.onMessage(m, out);
             }
@@ -146,7 +149,7 @@ public final class HostTests {
             Out out = new Out();
             char[] big = new char[Bridge.MAX_MESSAGE];
             Arrays.fill(big, 'a');
-            new Bridge(core, NOW, url -> {}).onMessage("5\nA\n[\"" + new String(big) + "\"]", out);
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("5\nA\n[\"" + new String(big) + "\"]", out);
             same(core.calls, new ArrayList<String>(), "calls");
             same(out.sent, Arrays.asList("err\n5\nthe call is too large"), "answer");
         });
@@ -156,13 +159,13 @@ public final class HostTests {
             Executor full = r -> {
                 throw new RejectedExecutionException();
             };
-            new Bridge(new FakeCore(), full, url -> {}).onMessage("6\nA\n[]", out);
+            new Bridge(new FakeCore(), full, url -> {}, NO_HOST).onMessage("6\nA\n[]", out);
             same(out.sent, Arrays.asList("err\n6\nthe app is busy"), "answer");
         });
 
         test("only web links of other sites are opened", () -> {
             List<String> opened = new ArrayList<>();
-            Bridge bridge = new Bridge(new FakeCore(), NOW, opened::add);
+            Bridge bridge = new Bridge(new FakeCore(), NOW, opened::add, NO_HOST);
             for (String url : new String[] {"https://example.org/a?b=1", "http://example.org", "javascript:alert(1)",
                     "file:///data/data/x", "content://x", "intent://x#Intent;end", "echofog://join", "https://",
                     "https://app.echofog.invalid/index.html", "https://exa mple.org/", "",
@@ -174,6 +177,39 @@ public final class HostTests {
 
         test("an event is framed for the page", () ->
                 same(Bridge.event("{\"kind\":\"x\"}"), "event\n{\"kind\":\"x\"}", "frame"));
+    }
+
+    private static void hostRequestTests() {
+        test("the page asks the host about staying connected; the core never sees it", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<String> asked = new ArrayList<>();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, (name, reply) -> {
+                asked.add(name);
+                reply.ok(name.equals("connection.off") ? "false" : "true");
+            });
+            bridge.onMessage("host\n3\nconnection", out);
+            bridge.onMessage("host\n4\nconnection.ask", out);
+            bridge.onMessage("host\n5\nconnection.off", out);
+            same(asked, Arrays.asList("connection", "connection.ask", "connection.off"), "asked");
+            same(out.sent, Arrays.asList("ok\n3\ntrue", "ok\n4\ntrue", "ok\n5\nfalse"), "answers");
+            same(core.calls, new ArrayList<String>(), "calls of the core");
+        });
+
+        // consent is given in the host's own dialog only: there is no request that grants it
+        test("the page has no request that grants anything, and unknown ones are refused", () -> {
+            Out out = new Out();
+            List<String> asked = new ArrayList<>();
+            Bridge bridge = new Bridge(new FakeCore(), NOW, url -> {}, (name, reply) -> asked.add(name));
+            for (String m : new String[] {"host\n1\nconnection.on", "host\n2\nconnection.grant", "host\n3\n",
+                    "host\n4\nconnection\ntrue", "host\nx\nconnection", "host\n", "host\n0\nconnection"}) {
+                bridge.onMessage(m, out);
+            }
+            same(asked, new ArrayList<String>(), "reached the host");
+            for (String answer : out.sent) {
+                check(answer.startsWith("err\n"), "answered " + answer);
+            }
+        });
     }
 
     private static void assetTests() {
@@ -461,13 +497,46 @@ public final class HostTests {
     }
 
     private static void alertTests() {
-        test("only the signal of a new message makes a notification, and only while the window is hidden", () -> {
-            String signal = "{\"kind\":\"message.new\",\"source\":\"chat\"}"; // as mobile/delivery.go
-            check(Alerts.announce(signal, false), "hidden window");
-            check(!Alerts.announce(signal, true), "the window shows the message itself");
+        test("the two signals make their own notices, and only while the window is hidden", () -> {
+            String message = "{\"kind\":\"message.new\",\"source\":\"chat\"}"; // as mobile/delivery.go
+            String request = "{\"kind\":\"message.request\",\"source\":\"chat\"}";
+            same(Alerts.of(message, false), Alerts.Notice.MESSAGE, "a message");
+            same(Alerts.of(request, false), Alerts.Notice.REQUEST, "a stranger's request");
+            same(Alerts.of(message, true), Alerts.Notice.NONE, "the window shows the message itself");
+            same(Alerts.of(request, true), Alerts.Notice.NONE, "and the request");
             for (String other : new String[] {null, "", "{}", "{\"kind\":\"chat.changed\",\"source\":\"chat\"}",
-                    "{\"text\":\"message.new\"}", signal + " "}) {
-                check(!Alerts.announce(other, false), "announced " + other);
+                    "{\"text\":\"message.new\"}", message + " "}) {
+                same(Alerts.of(other, false), Alerts.Notice.NONE, "announced " + other);
+            }
+        });
+    }
+
+    private static void choiceTests() {
+        // staying connected is opt-in: no service and no permanent notification before a yes
+        test("until the user answers there is no consent, and the question is due", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice choice = new ConnectionChoice(kept::get, kept::put);
+            check(choice.unanswered() && !choice.granted(), "at first");
+        });
+
+        test("an answer is kept, asked once and can be changed", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice choice = new ConnectionChoice(kept::get, kept::put);
+            choice.answer(false);
+            check(!choice.unanswered() && !choice.granted(), "not now");
+            ConnectionChoice later = new ConnectionChoice(kept::get, kept::put);
+            check(!later.unanswered() && !later.granted(), "not now, after a restart");
+            later.answer(true);
+            check(new ConnectionChoice(kept::get, kept::put).granted(), "yes, kept");
+            later.answer(false);
+            check(!new ConnectionChoice(kept::get, kept::put).granted(), "withdrawn, kept");
+        });
+
+        test("anything else in the store is no consent", () -> {
+            for (String odd : new String[] {"", "true", "YES", "1"}) {
+                Map<String, String> kept = new HashMap<>();
+                kept.put(ConnectionChoice.KEY, odd);
+                check(!new ConnectionChoice(kept::get, kept::put).granted(), "granted by " + odd);
             }
         });
     }
@@ -544,6 +613,8 @@ public final class HostTests {
         lifecycleTests();
         stateTests();
         alertTests();
+        choiceTests();
+        hostRequestTests();
         jobTests();
         bridgeTests();
         assetTests();

@@ -11,6 +11,16 @@ final class Alerts {
 
     private Alerts() {}
 
+    enum Notice {
+        NONE,
+        MESSAGE,
+        REQUEST
+    }
+
+    static Notice of(String event, boolean windowVisible) {
+        return Notice.NONE; // stub: the tests come first
+    }
+
     static boolean announce(String event, boolean windowVisible) {
         return !windowVisible && NEW_MESSAGE.equals(event);
     }

@@ -32,6 +32,15 @@ final class Bridge {
         void open(String url);
     }
 
+    interface Reply {
+        void ok(String json);
+    }
+
+    /** What the page may ask of the host itself. */
+    interface Host {
+        void request(String name, Reply reply);
+    }
+
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     private static final String OPEN = "open\n";
@@ -40,7 +49,7 @@ final class Bridge {
     private final Executor executor;
     private final Links links;
 
-    Bridge(Core core, Executor executor, Links links) {
+    Bridge(Core core, Executor executor, Links links, Host host) {
         this.core = core;
         this.executor = executor;
         this.links = links;
