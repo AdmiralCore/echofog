@@ -68,3 +68,20 @@ func TestAcceptedDirectPathWithoutARelayIsUsedAtOnce(t *testing.T) {
 		t.Fatalf("media kinds %v, want both direct paths", k)
 	}
 }
+
+// A node that keeps no standby path cannot keep the relay path beside a new one: it uses the accepted
+// path at once, or it would drop it before it was proven.
+func TestAcceptedDirectPathWithoutStandbySlotsIsUsedAtOnce(t *testing.T) {
+	pr, _ := relayedPair(t, provingTimers)
+	// set afterwards: such a node would have dropped the relay path while the pair was made
+	pr.b.mu.Lock()
+	pr.b.cfg.MaxStandby = 0
+	pr.b.mu.Unlock()
+	id, _ := bindNewPath(t, pr, false)
+	if got := activeOf(pr.b); got != id {
+		t.Fatalf("active path %d right after the bind, want the new one %d", got, id)
+	}
+	if err := pr.b.SendDatagramVia(PathDirect, frame.DgramCallAudio, []byte("now")); err != nil {
+		t.Fatal(err)
+	}
+}
