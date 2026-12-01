@@ -60,9 +60,6 @@ test('a refresh shows the account and its contacts, and why there is no link yet
   await phone.refresh();
   assert.equal(state().link, 'echofog://mine');
   assert.equal(state().linkError, '');
-  // a link once made is not asked for again: making one costs the core work
-  await phone.refresh();
-  assert.equal(core.calls.filter((c) => c === 'link').length, 2);
 });
 
 test('a contact is added by a link and its chat opens; a bad link changes nothing', async () => {
@@ -210,4 +207,46 @@ test('the screen takes the draft and the send of the open chat from the module',
   assert.match(home, /phone\.type\(/);
   assert.match(home, /disabled=\{st\.sending \|\| !st\.draft\.trim\(\)\}/);
   assert.match(home, /st\.refreshError/);
+});
+
+test('the contact link is read again from time to time: it changes with the entry node and expires', async () => {
+  const core = fakeCore();
+  let clock = 1000;
+  let state;
+  const phone = createPhone(core.App, (s) => { state = s; }, { now: () => clock });
+  const asked = () => core.calls.filter((c) => c === 'link').length;
+  core.link = 'echofog://first';
+  await phone.refresh();
+  await phone.refresh();
+  assert.equal(asked(), 1, 'not at every refresh');
+  core.link = 'echofog://second';
+  clock += 30_000;
+  await phone.refresh();
+  assert.equal(state.link, 'echofog://second');
+  // the entry node is gone: the old link leads nowhere and must not stay to be copied
+  core.link = null;
+  clock += 30_000;
+  await phone.refresh();
+  assert.equal(state.link, '');
+  assert.match(state.linkError, /после подключения/);
+  core.link = 'echofog://third';
+  await phone.refresh();
+  assert.equal(state.link, 'echofog://third', 'while there is none it is asked every time');
+});
+
+test('a link that takes long to read holds back neither the contacts nor the messages', async () => {
+  const core = fakeCore();
+  core.contacts = [{ node: 'peer', alias: '' }];
+  core.history = { peer: [{ id: '1', mine: false, text: 'hello', ts: 1 }] };
+  let answer;
+  core.App.PhoneContactLink = () => new Promise((resolve) => { answer = resolve; });
+  const { phone, state } = watched(core);
+  await phone.openChat('peer');
+  const refresh = phone.refresh();
+  while (!answer) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(state().contacts, [{ node: 'peer', alias: '' }]);
+  assert.equal(state().messages.length, 1);
+  answer('echofog://late');
+  await refresh;
+  assert.equal(state().link, 'echofog://late');
 });
