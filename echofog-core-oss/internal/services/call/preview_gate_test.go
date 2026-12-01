@@ -184,34 +184,98 @@ func TestPreviewBaseLayerIsNotLimited(t *testing.T) {
 	}
 }
 
-// FREEZE-1d item 2: the preview takes only the base temporal layer (T0), never the upper ones: an upper frame
-// without its reference frames is a broken picture. At 60 and at 120 fps with three layers: T0 only, 0 broken.
-func TestPreviewTakesOnlyTheBaseLayerAtAnyRate(t *testing.T) {
+// CAPTURE-FIX-1: the preview takes frames by time (at least previewMinGap since the last one it took); the base layer
+// T0 always goes, an upper frame only with its reference (the last T0/T1 of its cycle) and the gap. The three layers
+// of the encoder: T0, T2, T1, T2 in turn (each T2 refers to the last T0 or T1, the T1 to the T0).
+var captureLayers = []uint8{0, 2, 1, 2}
+
+type layerFrame struct {
+	tid uint8
+	ok  bool
+}
+
+// runPreview feeds n frames, one every "every", with the layer pattern, through the gate; it returns each answer.
+func runPreview(t *testing.T, g *previewGate, n int, every time.Duration) []layerFrame {
+	t.Helper()
+	start := time.Unix(100, 0)
+	out := make([]layerFrame, 0, n)
+	seq := uint16(0)
+	for i := 0; i < n; i++ {
+		now := start.Add(time.Duration(i) * every)
+		tid := captureLayers[i%len(captureLayers)]
+		m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
+		_, ok := g.forward(packet(t, seq, uint32(i*750), &m), now)
+		seq++
+		out = append(out, layerFrame{tid: tid, ok: ok})
+	}
+	return out
+}
+
+// requireReferences fails when an upper frame went to the preview without its reference (the last T0/T1 before it).
+func requireReferences(t *testing.T, frames []layerFrame) {
+	t.Helper()
+	lowTaken := false
+	for i, f := range frames {
+		if f.tid < 2 {
+			lowTaken = f.ok
+			continue
+		}
+		if f.ok && !lowTaken {
+			t.Fatalf("frame %d (layer T%d) went to the preview without its reference", i, f.tid)
+		}
+	}
+}
+
+// (a) frames a human pace apart (a still screen repeats every 100 ms): every frame goes, of every layer
+func TestPreviewTakesEveryFrameAtAHumanPace(t *testing.T) {
+	var g previewGate
+	for i, f := range runPreview(t, &g, 40, 100*time.Millisecond) {
+		if !f.ok {
+			t.Fatalf("frame %d (T%d) at 10 fps was not taken", i, f.tid)
+		}
+	}
+}
+
+// (b) 144 fps with three layers: no more than about 36 frames a second, and no upper frame without its reference
+func TestPreviewAt144FPSTakesAboutAQuarterAndNoOrphanUpperFrame(t *testing.T) {
+	var g previewGate
+	frames := runPreview(t, &g, 144, time.Second/144)
+	taken := 0
+	for _, f := range frames {
+		if f.ok {
+			taken++
+		}
+	}
+	if taken > 36 {
+		t.Fatalf("preview took %d frames in a second at 144 fps, want at most about 36", taken)
+	}
+	requireReferences(t, frames)
+}
+
+// (c) 20 fps with three layers: every frame goes (the gap holds, the references are there)
+func TestPreviewAt20FPSTakesEveryFrame(t *testing.T) {
+	var g previewGate
+	for i, f := range runPreview(t, &g, 20, 50*time.Millisecond) {
+		if !f.ok {
+			t.Fatalf("frame %d (T%d) at 20 fps was not taken", i, f.tid)
+		}
+	}
+}
+
+// (g) the rule of the references holds at 60 and 120 fps over 450 frames, and every base frame goes
+func TestPreviewNeverTakesAFrameWithoutItsReference(t *testing.T) {
 	for _, fps := range []int{60, 120} {
 		var g previewGate
-		start := time.Unix(100, 0)
-		base, upper := 0, 0
-		seq := uint16(0)
-		for i := 0; i < 450; i++ {
-			now := start.Add(time.Duration(i) * time.Second / time.Duration(fps))
-			tid := uint8(i % 3) // T0, T1, T2 in turn
-			m := videolayer.Mark{TID: tid, Start: true, End: true, Count: 1}
-			_, ok := g.forward(packet(t, seq, uint32(i*750), &m), now)
-			seq++
-			if !ok {
-				continue
-			}
-			if tid == 0 {
+		frames := runPreview(t, &g, 450, time.Second/time.Duration(fps))
+		requireReferences(t, frames)
+		base := 0
+		for _, f := range frames {
+			if f.tid == 0 && f.ok {
 				base++
-			} else {
-				upper++
 			}
 		}
-		if upper != 0 {
-			t.Fatalf("%d fps: %d upper-layer frames went to the preview, want 0 (their references are not there)", fps, upper)
-		}
-		if base != 150 {
-			t.Fatalf("%d fps: base frames kept %d of 150", fps, base)
+		if base != 113 { // every fourth of 450 frames is T0 (positions 0, 4, ..., 448)
+			t.Fatalf("%d fps: base frames taken %d of 113", fps, base)
 		}
 	}
 }
