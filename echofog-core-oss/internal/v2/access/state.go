@@ -61,6 +61,8 @@ type invitationRecord struct {
 	Device [32]byte
 	// Card is the invitation envelope as delivered in the link.
 	Card []byte
+	// Standing marks the standing contact invitation of a node without a listener.
+	Standing bool
 }
 
 // personalRecord is one contact's personal pass (handshake.md §5).
@@ -74,6 +76,8 @@ type personalRecord struct {
 	Revoked     bool
 	Node        [32]byte
 	Device      [32]byte
+	// Pending: the user has not accepted the redeemer yet (drafts/reach-card.md §4).
+	Pending bool
 }
 
 // keyRecord is one masking key pair: an invitation's own key or a version of the contacts key.
@@ -126,6 +130,9 @@ func encodeInvitation(r *invitationRecord) []byte {
 	if r.Revoked {
 		flags = 1
 	}
+	if r.Standing {
+		flags |= 2
+	}
 	out = append(out, flags)
 	out = append(out, r.Node[:]...)
 	out = append(out, r.Device[:]...)
@@ -153,7 +160,8 @@ func decodeInvitation(b []byte) (*invitationRecord, error) {
 	r.CardNotAfter = int64(d.u64())
 	r.MaxEntries = d.u32()
 	r.Entries = d.u32()
-	r.Revoked = d.u8()&1 != 0
+	flags := d.u8()
+	r.Revoked, r.Standing = flags&1 != 0, flags&2 != 0
 	copy(r.Node[:], d.n(32))
 	copy(r.Device[:], d.n(32))
 	card, ok := d.bytes(maxInvitationCard)
@@ -184,6 +192,9 @@ func encodePersonal(r *personalRecord) []byte {
 	if r.Revoked {
 		flags = 1
 	}
+	if r.Pending {
+		flags |= 2
+	}
 	out = append(out, flags)
 	out = append(out, r.Node[:]...)
 	return append(out, r.Device[:]...)
@@ -205,7 +216,8 @@ func decodePersonal(b []byte) (*personalRecord, error) {
 	r.Expires = int64(d.u64())
 	r.LastSeen = int64(d.u64())
 	r.CardVersion = d.u64()
-	r.Revoked = d.u8()&1 != 0
+	flags := d.u8()
+	r.Revoked, r.Pending = flags&1 != 0, flags&2 != 0
 	copy(r.Node[:], d.n(32))
 	copy(r.Device[:], d.n(32))
 	if err := d.done(); err != nil {
@@ -411,7 +423,10 @@ func (m *Manager) loadState() error {
 		if _, dup := m.invitations[rec.PassID]; dup {
 			continue
 		}
-		if _, ok := m.keys[rec.KeyID]; !ok {
+		// An invitation of a node without a listener names no masking key. After a change of the
+		// configuration either way the old invitations fail closed.
+		addressless := rec.KeyID == [8]byte{}
+		if _, ok := m.keys[rec.KeyID]; (m.noListener && !addressless) || (!m.noListener && !ok) {
 			// The invitation's masking key is gone: it cannot be reached any more. Fail closed
 			// and keep the record visible as revoked.
 			rec.Revoked = true

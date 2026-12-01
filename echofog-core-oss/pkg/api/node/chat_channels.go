@@ -134,13 +134,13 @@ func (n *v1GroupBackend) ChatChannelSave(ref ChatRef, spec ChannelSpec) (Channel
 		b := make([]byte, 6)
 		_, _ = rand.Read(b)
 		spec.ID = hex.EncodeToString(b)
-		n := 0
+		next := int32(0) // one past the highest live position of its kind: after removals too
 		for _, ch := range f.log.Channels(c) {
-			if kindOf(ch) == kindOf(convlog.Channel{Voice: spec.Voice, Category: spec.Category}) {
-				n++
+			if ch.ID != "" && !ch.Removed && kindOf(ch) == kindOf(convlog.Channel{Voice: spec.Voice, Category: spec.Category}) && ch.Position+1 > next {
+				next = ch.Position + 1
 			}
 		}
-		spec.Position = int32(n) // a new one goes to the end of its kind
+		spec.Position = next // a new one goes to the end of its kind
 	} else if cur, ok := f.log.ChannelOf(c, spec.ID); ok {
 		// a text channel stays text, a room a room, a category a category
 		spec.Voice, spec.Category = cur.Voice, cur.Category

@@ -90,6 +90,10 @@ export function ChatChannels(arg1) {
   return window['go']['main']['App']['ChatChannels'](arg1);
 }
 
+export function ChatVoiceRoster(arg1, arg2) {
+  return window['go']['main']['App']['ChatVoiceRoster'](arg1, arg2);
+}
+
 export function ChatDelete(arg1, arg2) {
   return window['go']['main']['App']['ChatDelete'](arg1, arg2);
 }

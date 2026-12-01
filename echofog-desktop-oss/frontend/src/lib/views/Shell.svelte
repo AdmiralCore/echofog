@@ -7,7 +7,7 @@
   import { errorScreen, notice, noticeKey } from '../errscreen.js';
   import CrashDialog from '../components/CrashDialog.svelte';
   import { profile } from '../stores/session.js';
-  import { chats, activeId } from '../stores/chats.js';
+  import { chats, activeId, listedChats } from '../stores/chats.js';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
   import { view, focus } from '../stores/nav.js';
@@ -120,7 +120,7 @@
   $: rail = !bottom && !(wideNav && width >= 980);
   $: showSpaces = !bottom;
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
-  $: unread = $chats.reduce((n, c) => n + (c.unread || 0), 0);
+  $: unread = $listedChats.reduce((n, c) => n + (c.unread || 0), 0);
   $: online = netState(net) === 'connected' && net.peerCount > 0;
   // a column on screen carries its own "you" card (the personal list, a space's channels), so the rail
   // does not repeat it
@@ -152,6 +152,7 @@
   let offLink = () => {};
   let offNotice = () => {};
   let offScreen = () => {};
+  let offLinkState = () => {};
 
   // EchoFog links: Ctrl+L opens the dialog; a link pasted outside a text field, a link clicked in a
   // browser while the app runs, and the link that started the app all open it with the link in it
@@ -180,6 +181,9 @@
     offLink = on('link:open', (link) => openLinkDialog(link || ''));
     offNotice = on('app:notice', onNotice);
     offScreen = on('app:error-screen', (s) => errorScreen.set(s));
+    // the connection state changes at once (no entry node, a new dial result); the event carries no
+    // detail, so it is the signal to read the status again — the poll below stays as the fallback
+    offLinkState = on('v2:link', () => refresh());
     App.TakeStartLink().then((link) => { if (link) openLinkDialog(link); }).catch(() => {});
     checkUpdate();
     checkCrash();
@@ -193,7 +197,7 @@
     refresh();
     poll = setInterval(() => { now = Date.now(); refresh(); }, 5000);
   });
-  onDestroy(() => { clearInterval(poll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); });
+  onDestroy(() => { clearInterval(poll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
 </script>
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />

@@ -176,6 +176,9 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
 func UserMessage(err error) string {
+	if se, ok := slowModeOf(err); ok {
+		return fmt.Sprintf("Медленный режим: писать в этом канале можно через %d с", se.Secs)
+	}
 	switch {
 	case errors.Is(err, ErrSelf):
 		return "Это ссылка на этот же узел"
@@ -192,13 +195,17 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrNotHidden):
 		return "Приглашения создаёт только скрытый узел"
 	case errors.Is(err, ErrChannelRequest):
-		return "Параметры канала указаны неверно: название — от 1 до 64 символов, тема — до 256, без служебных знаков"
+		return "Название канала — от 1 до 64 байт (около 32 букв кириллицей), тема — до 256 байт, без переводов строк и служебных знаков."
 	case errors.Is(err, ErrRequest):
 		return "Неверные параметры: проверьте сроки и число входов"
 	case errors.Is(err, ErrTooManyInvites):
 		return fmt.Sprintf("В группе уже %d действующих приглашений: отзовите лишние", MaxActiveInvites)
 	case errors.Is(err, ErrNoPass):
 		return "Такого пропуска нет"
+	case errors.Is(err, node.ErrLinkNotRegistered):
+		return "Ссылка появится после подключения к входному узлу"
+	case errors.Is(err, ErrLinkNotRevocable):
+		return "Эту постоянную ссылку отозвать нельзя"
 	case errors.Is(err, node.ErrNoDomesticEntry):
 		return "В вашей стране нет подходящего входного узла: подключение по этой сети невозможно"
 	case errors.Is(err, node.ErrRouteUnsupported):

@@ -667,7 +667,8 @@ func (s *Session) controlLoop(p *path) {
 			case err == frame.ErrNonMinimal:
 				s.goAwayClose(frame.CodeProtocolViolation, err)
 			default:
-				s.failPath(p, fmt.Errorf("%w: control stream: %v", ErrPathFailed, err))
+				// %w twice: the journal of a node classifies the carrier's error (reset, timeout).
+				s.failPath(p, fmt.Errorf("%w: control stream: %w", ErrPathFailed, err))
 			}
 			return
 		}
@@ -746,7 +747,7 @@ func (s *Session) handleControl(p *path, f frame.Frame) bool {
 		c, _ := frame.ParseClose(f.Payload)
 		s.failPath(p, &CloseError{Code: c.Code, Reason: c.Reason, Remote: true})
 		return false
-	case frame.TypeObservedAddr, frame.TypeCardUpdate, frame.TypePunchOffer, frame.TypePunchSync:
+	case frame.TypeObservedAddr, frame.TypeCardUpdate, frame.TypePassGrant, frame.TypePunchOffer, frame.TypePunchSync:
 		info, _ := frame.SessionType(f.Type)
 		if !s.HasFeature(info.Feature) {
 			// A frame of a feature that was not negotiated is an unknown frame here.

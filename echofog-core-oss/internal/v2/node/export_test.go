@@ -27,6 +27,15 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/secret"
 )
 
+// OldRelayForTest makes a node a relay that does not offer bound-rendezvous.
+func OldRelayForTest(c *Config) { c.noBoundRendezvous = true }
+
+// RelayRegistrationsForTest is how many rendezvous IDs this node's relay holds for a node.
+func (r *Runtime) RelayRegistrationsForTest(n NodeID) int { return r.relaySrv.Registrations(n) }
+
+// KickReachRegisterForTest asks the register loop to run now.
+func (r *Runtime) KickReachRegisterForTest() { r.relayc.kickRegister() }
+
 var (
 	// LANDirectory is what the nearby-contacts directory sees for the contacts.
 	LANDirectory = func(r *Runtime, ds ...DeviceID) []lan.Device {
@@ -255,3 +264,8 @@ var SetOpenService = func(r *Runtime, f func(context.Context, *mux.Session, *ser
 var KeyMismatch = keyMismatch
 
 var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
+
+// PairBackoff reports the penalty window of a carrier pair.
+func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
+	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
+}

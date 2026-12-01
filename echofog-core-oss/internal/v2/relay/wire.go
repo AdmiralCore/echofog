@@ -77,6 +77,8 @@ type Connect struct {
 	Token      []byte
 	TargetKind uint32
 	WantAddr   bool
+	// Expect, when set, binds a rendezvous CONNECT to one registrant (ExpectTag).
+	Expect []byte
 }
 
 // Incoming is INCOMING (R → B).
@@ -228,7 +230,8 @@ func (c Connect) Append(b []byte) []byte {
 	b = putUint(b, 3, uint64(c.Mode))
 	b = putBytes(b, 4, c.Token)
 	b = putUint(b, 5, uint64(c.TargetKind))
-	return putBool(b, 6, c.WantAddr)
+	b = putBool(b, 6, c.WantAddr)
+	return putBytes(b, 7, c.Expect)
 }
 
 func ParseConnect(p []byte) (c Connect, err error) {
@@ -250,6 +253,8 @@ func ParseConnect(p []byte) (c Connect, err error) {
 			c.TargetKind, e = u32(typ, v, "connect.target_kind")
 		case 6:
 			c.WantAddr, e = flag(typ, v, "connect.want_addr")
+		case 7:
+			c.Expect, e = id32(typ, s, "connect.expect")
 		}
 		return e
 	})

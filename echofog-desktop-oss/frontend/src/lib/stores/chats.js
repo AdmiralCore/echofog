@@ -1,4 +1,4 @@
-import { writable, get } from 'svelte/store';
+import { writable, get, derived } from 'svelte/store';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
 import { callState } from '../services/call.service.js';
@@ -20,6 +20,9 @@ const inCall = () => get(callState).inCall;
  *  send, files, react, pin, manage, invite, call), readOnly (= !can.send) }. The core decides every right. */
 export const chats = writable([]);
 export const activeId = writable('');
+// the chats the windows show (the chat list, the rail of spaces, the unread count): a space its owner
+// deleted is an archive and leaves them, unless it is the one open
+export const listedChats = derived([chats, activeId], ([$chats, $activeId]) => $chats.filter((c) => !c.closed || c.id === $activeId));
 /** Group calls going on right now, by chat id ('g:<group>'): { callId, coordinator, from } */
 export const activeGroupCalls = writable({});
 
@@ -60,6 +63,9 @@ export const channels = writable([]);
 export const activeChannel = writable('');
 /** The open group's main channel settings (ChatMainChannel): { name, topic, readOnly, slowSecs, open, canSend }. */
 export const mainChannel = writable({});
+/** Who is in each voice room of the open group now (ChatVoiceRoster): { [channelId]: [peerId] }. A room
+ *  whose read failed has no entry: its row keeps the list's own members. */
+export const voiceRoster = writable({});
 /** Messages of the open conversation, oldest first (see norm). Comments in threads are not here. */
 export const messages = writable([]);
 /** Whether the open conversation has older messages than those loaded. */
@@ -191,6 +197,7 @@ function rowOf(d) {
     last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
     upgraded: !!d.upgraded,
     pending: d.pending || '', requests: d.requests || 0,
+    closed: !!d.closed,
   };
 }
 
@@ -348,6 +355,7 @@ function listen() {
 
   refreshGroupCalls();
   setInterval(refreshGroupCalls, 20_000);
+  setInterval(loadVoiceRoster, 20_000); // who came into or left a voice room of the open group
 }
 
 function nameOfPeer(peerId) {
@@ -366,6 +374,7 @@ function closeOpen() {
   pins.set([]);
   thread.set(null);
   quotes.set({});
+  voiceRoster.set({});
 }
 
 export async function openChat(id) {
@@ -407,6 +416,20 @@ export async function loadChannels() {
     const main = (await App.ChatMainChannel(conv.ref)) || {};
     if (get(activeId) === conv.id) mainChannel.set(main);
   } catch (_) { /* an older core: no settings of the main channel */ }
+  await loadVoiceRoster();
+}
+
+/** Reads who is in each voice room of the open group (the core's call book, never the log). */
+export async function loadVoiceRoster() {
+  const conv = openConv();
+  if (!conv || conv.kind !== 'group') return;
+  const next = {};
+  await Promise.all(get(channels).filter((c) => c.voice && !c.category).map(async (ch) => {
+    try {
+      next[ch.id] = ((await App.ChatVoiceRoster(conv.ref, ch.id)) || []).map((m) => m.peerId);
+    } catch (_) { /* an older core, or the room is gone: the list's own members stand */ }
+  }));
+  if (get(activeId) === conv.id) voiceRoster.set(next);
 }
 
 /** Changes the open group's main channel: { name, topic, readOnly, slowSecs, open }. */

@@ -305,6 +305,27 @@ func (e *StreamTreeEngine) ApplyManifest(m *StreamManifest) bool {
 	return true
 }
 
+// CountFrom moves a stream's epoch up to at least this. A coordinator counts a new registration from its
+// clock: members take a manifest only above the epoch they hold, and one may still hold the tree of an
+// earlier registration of the ID.
+func (e *StreamTreeEngine) CountFrom(streamID string, epoch uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s, ok := e.streams[streamID]; ok && s.Epoch < epoch {
+		s.Epoch = epoch
+	}
+}
+
+// Rewind lets the next manifest of a stream be taken whatever its epoch: the one held here is no
+// longer the coordinator's. The tree held stays in use until that manifest comes.
+func (e *StreamTreeEngine) Rewind(streamID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s, ok := e.streams[streamID]; ok {
+		s.Epoch = 0
+	}
+}
+
 // Snapshot returns copies of every stream manifest, used to resync joiners and new coordinators.
 func (e *StreamTreeEngine) Snapshot() []*StreamManifest {
 	e.mu.RLock()

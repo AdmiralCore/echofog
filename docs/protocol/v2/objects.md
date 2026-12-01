@@ -14,7 +14,7 @@ akey = alg(u8) ‖ key bytes             (length fixed by alg, registries.md §8
 - Text form: `<alg name>:<base64url-nopad(key bytes)>`, e.g. `ed25519:…`. Text forms are for humans and
   logs; the wire always uses `akey`.
 - **Two identity keys (Decision D35).** Every person has an **account key** (Ed25519, derived from the
-  mnemonic at `m/44'/999'/account'/0'`, as v1's identity) and every installation has a **device key**
+  mnemonic at `m/44'/999'/account'/0'`; the root of the path is in [README.md](README.md) §5.1) and every installation has a **device key**
   (Ed25519, random, generated on the device and never derived from the mnemonic). The account key signs
   the list of its devices (§6); the device key signs everything else the device publishes (cards,
   prekeys).
@@ -322,6 +322,11 @@ list is a valid object, but no card can be valid with it; entries with unknown k
 Required
 from v2.0: every card embeds the current list, and the list is also stored in the DHT under the
 account's node ID. In v2.0 it lists exactly one device, flagged primary.
+
+`seq` is `max(previous seq + 1, issue time in unix seconds)`, the previous one being the last the
+signer knows it issued (none on a new or restored profile). Receivers keep the list with the highest
+`seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
+device's; a counter that starts again does not.
 
 ## 7. Mailbox hint (`echofog/mailbox-hint/2`)
 

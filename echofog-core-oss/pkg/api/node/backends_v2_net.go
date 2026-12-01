@@ -115,6 +115,36 @@ func (b *v2NetBackend) GetAccessStatus() (AccessStatus, error) {
 	return out, nil
 }
 
+// contactLinkApp is the part of the app behind the permanent contact link.
+type contactLinkApp interface {
+	ContactLink(ctx context.Context) (*links.Link, error)
+	RevokeContactLink(ctx context.Context) error
+}
+
+func (b *v2NetBackend) GetContactLink() (ContactLinkView, error) {
+	a, ok := b.app.(contactLinkApp)
+	if !ok {
+		return ContactLinkView{}, ErrV2NotBuilt
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	l, err := a.ContactLink(ctx)
+	if err != nil {
+		return ContactLinkView{}, v2Err(err)
+	}
+	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix()}, nil
+}
+
+func (b *v2NetBackend) RevokeContactLink() error {
+	a, ok := b.app.(contactLinkApp)
+	if !ok {
+		return ErrV2NotBuilt
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(a.RevokeContactLink(ctx))
+}
+
 // SetAccessMode saves the mode for the next start. The desktop offers public and hidden.
 func (b *v2NetBackend) SetAccessMode(mode string) error {
 	switch m := app.Mode(strings.TrimSpace(mode)); m {

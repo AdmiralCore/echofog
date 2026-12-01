@@ -48,3 +48,19 @@ func TestV2RemovedByTheOwnersCloseKeepsItsReason(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, GroupEvent{Kind: "removed", GroupID: groupID, Title: "Команда", Reason: "deleted"}, got[0])
 }
+
+// a space its owner deleted stays in the chat list as an archive, and the list says so (SPACE-DELETED-1)
+func TestV2ConversationsTellADeletedSpace(t *testing.T) {
+	api, f := newMsgApi(t)
+	f.entries = []app.ConvEntry{{Ref: app.ChatRef{Kind: "group", ID: groupID}, Kind: "group", Name: "Команда"}}
+	f.groups = []app.GroupInfo{{ID: groupID, Title: "Команда", Role: "member", Members: 2, Closed: true}}
+	rows, err := api.Conversations()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.True(t, rows[0].Closed, "a space deleted by its owner says so")
+
+	f.groups[0].Closed = false
+	rows, err = api.ChatRows()
+	require.NoError(t, err)
+	require.False(t, rows[0].Closed, "a space that is alive is not marked")
+}

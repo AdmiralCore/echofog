@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,9 @@ type DispatcherStats struct {
 	Recovered        uint64 // fragments rebuilt from FEC parity
 	Outbox           OutboxStats
 }
+
+// maxForgotten bounds how many ended streams a dispatcher remembers.
+const maxForgotten = 256
 
 // StreamCounters is what one stream did on this node, for the summary logged when a call ends.
 type StreamCounters struct {
@@ -103,8 +107,14 @@ type MediaDispatcher struct {
 	rtt              map[string]time.Duration           // stream -> smoothed time a NACK takes to be answered
 	keyWanted        map[string]time.Time               // stream -> when we asked for a keyframe that has not come yet
 	streamStats      map[string]*StreamCounters
-	feeders          map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
-	resend           map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
+	// forgotten marks a stream ForgetStream dropped: its book must not come back when an in-flight
+	// unit (which read watching before the drop) writes its counters after. sink absorbs such writes.
+	forgotten map[string]bool
+	// forgottenOrder is what forgotten holds, oldest first: it is kept to the newest maxForgotten.
+	forgottenOrder []string
+	sink           StreamCounters
+	feeders        map[string]feederState         // stream -> the peer the tree feeds us from, see fromFeeder
+	resend         map[types.PeerID]*resendBudget // child -> what it may still pull from the ring
 
 	// temporal layers, see layers.go
 	filters    map[linkKey]*childFilter // (stream, child) -> the layers it gets
@@ -126,6 +136,9 @@ type MediaDispatcher struct {
 	// fragments to fit it: a v2 path carries at most 1232 bytes, a noise3 one less, not the 1242 of
 	// the v1 QUIC budget.
 	floorSrc transport.DatagramFloor
+	// beforeRx, when set, runs just before a watched video unit is metered: the window an in-flight
+	// unit races an unwatch or ForgetStream with. Tests set it to pin that window; nil in production.
+	beforeRx func(streamID string)
 
 	// OnVideoNack fires shortly after a watched stream has a gap; the call layer sends the NACK
 	// to the stream's parent, which resends from its ring.
@@ -168,6 +181,7 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 		rtt:             make(map[string]time.Duration),
 		keyWanted:       make(map[string]time.Time),
 		streamStats:     make(map[string]*StreamCounters),
+		forgotten:       make(map[string]bool),
 		log:             slog.Default().With("component", "call-media"),
 		lim:             calllog.New(calllog.Every),
 		dedup:           newDedupTable(),
@@ -505,6 +519,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 	defer d.mu.Unlock()
 	if watching {
 		d.watchingStreams[streamID] = true
+		d.unforgetLocked(streamID) // a stream watched again is live again
 	} else {
 		delete(d.watchingStreams, streamID)
 		d.rx.drop(streamID)
@@ -607,7 +622,9 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	}
 	now := time.Now()
 	d.mu.Lock()
-	d.lastFromFeeder[linkKey{p.StreamID, fromPeer}] = now
+	if !d.forgotten[p.StreamID] {
+		d.lastFromFeeder[linkKey{p.StreamID, fromPeer}] = now
+	}
 	d.mu.Unlock()
 	if p.Kind == FramePulse || p.Broadcaster == d.selfID {
 		return nil
@@ -679,9 +696,18 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	if watching {
 		if p.Kind == FrameVideo {
 			space, pos := lay.space(p.Seq, plain)
-			for _, raw := range raws {
-				d.rx.add(p, len(raw), now, space, pos)
+			if d.beforeRx != nil {
+				d.beforeRx(p.StreamID)
 			}
+			// "watching" was read a while ago. The meter is dropped under d.mu, so holding it for
+			// reading while the unit is counted means a dropped meter stays dropped.
+			d.mu.RLock()
+			if d.watchingStreams[p.StreamID] {
+				for _, raw := range raws {
+					d.rx.add(p, len(raw), now, space, pos)
+				}
+			}
+			d.mu.RUnlock()
 		}
 		// a unit of a layer this node does not get (rebuilt from a parity that covered it as
 		// the cap changed) would have no place in the numbering its webview sees
@@ -914,6 +940,9 @@ func (d *MediaDispatcher) WantKeyframe(streamID string) bool {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.forgotten[streamID] {
+		return false // nothing is left to send one
+	}
 	if at, ok := d.keyWanted[streamID]; ok && now.Sub(at) < KeyframePending {
 		return false
 	}
@@ -955,10 +984,17 @@ func (d *MediaDispatcher) sampleRTTLocked(streamID string, sample time.Duration)
 }
 
 func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
+	if bookWriteGate != nil {
+		bookWriteGate(p.StreamID)
+	}
 	k := sourceKey{p.Kind, p.Broadcaster, p.StreamID}
 	var gap []uint32
 	lostNow := false
 	d.mu.Lock()
+	if d.forgotten[p.StreamID] {
+		d.mu.Unlock()
+		return
+	}
 	d.streamLocked(p.StreamID).Delivered++
 	last, seen := d.lastDelivered[k]
 	diff := int32(p.Seq - last)
@@ -1067,8 +1103,21 @@ func (d *MediaDispatcher) noteDeliveredLocked(k sourceKey, lay unitLayer) {
 	d.lastLayer[k] = lay
 }
 
-// streamLocked returns the counters of a stream, creating them; d.mu must be held.
+// bookWriteGate, when set, runs just before a delivered video unit writes the book of its stream:
+// the window an in-flight unit races ForgetStream with. Tests set it to pin that window; it is nil
+// in production.
+var bookWriteGate func(streamID string)
+
+// SetBookWriteGate installs the hook above (nil clears it). Tests only.
+func SetBookWriteGate(g func(streamID string)) { bookWriteGate = g }
+
+// streamLocked returns the counters of a stream, creating them; d.mu must be held. A stream that
+// was forgotten keeps no book: writes go to a sink and are dropped, so an in-flight unit cannot
+// resurrect the book of a stream that ended (ForgetStream).
 func (d *MediaDispatcher) streamLocked(streamID string) *StreamCounters {
+	if d.forgotten[streamID] {
+		return &d.sink
+	}
 	c := d.streamStats[streamID]
 	if c == nil {
 		c = &StreamCounters{}
@@ -1152,6 +1201,10 @@ func (d *MediaDispatcher) BroadcastLocalAudio(opusBytes []byte) error {
 // BroadcastLocalVideo sends a screen/webcam unit to the first hop of the stream tree.
 func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte) error {
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return nil // a frame that was on its way when the stream stopped
+	}
 	ctr := d.videoSeq[streamID]
 	if ctr == nil {
 		ctr = &atomic.Uint32{}
@@ -1200,6 +1253,10 @@ func (d *MediaDispatcher) countLayers(streamID string, seq uint32, pkt []byte) (
 		return pkt, unitLayer{cap: capAll}
 	}
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return pkt, unitLayer{cap: capAll} // the stream stopped while this frame was on its way
+	}
 	if d.layerCount == nil {
 		d.layerCount = make(map[string]*[2]uint16)
 	}
@@ -1294,6 +1351,10 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 // back, the sound would be too late to play.
 func (d *MediaDispatcher) BroadcastLocalStreamAudio(streamID string, opusBytes []byte) error {
 	d.mu.Lock()
+	if d.forgotten[streamID] {
+		d.mu.Unlock()
+		return nil // sound that was on its way when the stream stopped
+	}
 	ctr := d.streamAudioSeq[streamID]
 	if ctr == nil {
 		ctr = &atomic.Uint32{}
@@ -1321,7 +1382,9 @@ func (d *MediaDispatcher) BroadcastLocalStreamAudio(streamID string, opusBytes [
 
 func (d *MediaDispatcher) markForwarded(streamID string, now time.Time) {
 	d.mu.Lock()
-	d.lastForward[streamID] = now
+	if !d.forgotten[streamID] {
+		d.lastForward[streamID] = now
+	}
 	d.mu.Unlock()
 }
 
@@ -1351,7 +1414,8 @@ func (d *MediaDispatcher) sendPulses(now time.Time) {
 	}
 	for streamID, children := range d.streamEngine.RelayDuties(d.selfID) {
 		d.mu.Lock()
-		idle := now.Sub(d.lastForward[streamID]) >= PulseInterval
+		// the duties were read before the lock: a stream may have stopped since
+		idle := !d.forgotten[streamID] && now.Sub(d.lastForward[streamID]) >= PulseInterval
 		if idle {
 			d.lastForward[streamID] = now
 		}
@@ -1470,14 +1534,56 @@ func (d *MediaDispatcher) housekeeping() {
 	}
 }
 
+// OpenStream says a stream ID is in use (again): the room registered it. It ends what ForgetStream
+// set up for that ID; nothing a late unit or frame does can end it.
+func (d *MediaDispatcher) OpenStream(streamID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.unforgetLocked(streamID)
+}
+
+// StreamEnded reports whether the stream of this ID ended here and nothing that takes the ID back
+// into use came since (OpenStream, a new watch).
+func (d *MediaDispatcher) StreamEnded(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.forgotten[streamID]
+}
+
+// markForgottenLocked remembers that a stream ended. A unit in flight lives for moments, so only the
+// newest maxForgotten IDs are kept: other members name the IDs, and the list must not grow with what
+// they send. An ID longer than a unit on the wire can name has none in flight. d.mu must be held.
+func (d *MediaDispatcher) markForgottenLocked(streamID string) {
+	if len(streamID) > MaxStreamIDLen || d.forgotten[streamID] {
+		return
+	}
+	if len(d.forgottenOrder) >= maxForgotten {
+		delete(d.forgotten, d.forgottenOrder[0])
+		d.forgottenOrder = slices.Delete(d.forgottenOrder, 0, 1)
+	}
+	d.forgotten[streamID] = true
+	d.forgottenOrder = append(d.forgottenOrder, streamID)
+}
+
+// unforgetLocked takes a stream ID back into use; d.mu must be held.
+func (d *MediaDispatcher) unforgetLocked(streamID string) {
+	if !d.forgotten[streamID] {
+		return
+	}
+	delete(d.forgotten, streamID)
+	i := slices.Index(d.forgottenOrder, streamID)
+	d.forgottenOrder = slices.Delete(d.forgottenOrder, i, i+1)
+}
+
 // ForgetStream drops what this node kept of a stream that is over: its counters, sequence numbers
 // and per-stream rate and layer state. A desktop starts a new stream for every share, so books kept
 // after the stream ends would grow for as long as the call runs. Aggregate counters (what the
-// transport and the outbox did) stay: they are not per stream. What is still arriving for the ID
-// after this call (a late unit on the wire) is dropped as a stream the room does not know.
+// transport and the outbox did) stay: they are not per stream. The ID is remembered as ended until
+// OpenStream or a new watch takes it back, so what is still in flight for it writes nothing here.
 func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.markForgottenLocked(streamID)
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
 	delete(d.streamAudioSeq, streamID)
@@ -1575,6 +1681,9 @@ func (d *MediaDispatcher) fromFeeder(streamID string, from types.PeerID, now tim
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.forgotten[streamID] {
+		return from == up // the tree was read before the stream stopped
+	}
 	if d.feeders == nil {
 		d.feeders = make(map[string]feederState)
 	}

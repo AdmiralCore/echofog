@@ -102,17 +102,35 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if err != nil {
 		return nil, Peer{}, err
 	}
+	if opt.Local == nil && len(local.AccessSecret) == 0 {
+		// The secret the device gave this node wins over any address: through a relay it is reached
+		// by the rendezvous ID of it only (drafts/reach-card.md §5).
+		local.AccessSecret = r.reachSecret([32]byte(peer))
+	}
 	table := r.table
 	if table == nil {
 		return nil, Peer{}, ErrClosed
 	}
 	est, err := table.GetReplacing(ctx, local, [32]byte(peer), stale, func(ctx context.Context, extra ...session.DialOption) (*session.Established, error) {
 		if opt.ViaRelay && opt.Carrier == nil && opt.CarrierFunc == nil {
-			return r.dialViaRelay(ctx, card, local, opt, extra)
+			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
+			if len(opt.AccessSecret) > 0 && opt.Explicit && card.Scope == objects.ScopeInvite && err == nil {
+				r.reach.mark(r.reach.byLink, est.Session)
+			}
+			return est, err
+		}
+		// The user opened the link of this node: the grant given on this session accepts it. It is
+		// noted before the session enters the table.
+		byLink := opt.Explicit && opt.Local == nil && len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
+		note := func(est *session.Established, err error) {
+			if byLink && err == nil && est != nil && est.Session != nil {
+				r.reach.mark(r.reach.byLink, est.Session)
+			}
 		}
 		est, err := r.dial(ctx, card, local, opt, extra)
 		if err != nil && ctx.Err() == nil && relayFallback(err, opt) {
 			viaRelay, rerr := r.dialViaRelay(ctx, card, local, opt, extra)
+			note(viaRelay, rerr)
 			if rerr == nil {
 				return viaRelay, nil
 			}
@@ -124,10 +142,14 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 			_, dest, dec := r.cardRoute(card)
 			r.noteRoute(card.DeviceID, dec, dest, false)
 		}
+		note(est, err)
 		return est, err
 	})
 	if err != nil {
 		return nil, Peer{}, err
+	}
+	if opt.EntryNode {
+		r.noteEntrySession(est.SID)
 	}
 	r.rememberCard(est, card)
 	r.bindInitiatorKey(est, card)
@@ -211,6 +233,12 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	var chosenPair session.Pair
 	havePair := false
 
+	// A dial of a dial run (the keeper's pass) takes its share of each pair; tried are the pairs a
+	// handshake failed on.
+	run := r.dialRunOf(ctx)
+	var taken, tried []session.Pair
+	defer func() { run.settle(taken, tried) }()
+
 	attempt := firstAttempt(attempts)
 	var first mux.Carrier
 	switch {
@@ -221,6 +249,9 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		// the H11 policy: it is not a TLS dial to the card's address.
 	default:
 		var rerr error
+		if attempts, taken, rerr = run.admit(attempts); rerr != nil {
+			return nil, rerr
+		}
 		attempts, reserved, rerr = r.reserveAttempts(attempts)
 		if rerr != nil {
 			return nil, rerr
@@ -228,10 +259,11 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		attempt = firstAttempt(attempts)
 		c, chosen, err := carrier.Dial(ctx, req, attempts, dialCfg)
 		if err != nil {
+			tried = reserved
 			if ctx.Err() != nil || opt.repair {
 				r.releaseReservations(reserved)
 			} else {
-				r.failReservations(reserved)
+				r.failReservations(ctx, reserved)
 			}
 			r.maybeClockCheck()
 			return nil, fmt.Errorf("%w: %w", errCarrierDial, err)
@@ -292,8 +324,9 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		r.noteClockSkew(err)
 		r.maybeClockCheck()
 		if havePair {
+			tried = []session.Pair{chosenPair}
 			if ctx.Err() == nil && !opt.repair && penalizeDial(err) {
-				r.policy.Penalize(chosenPair)
+				r.penalizeDialed(ctx, chosenPair)
 			} else {
 				r.policy.Release(chosenPair)
 			}
@@ -302,6 +335,10 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	}
 	if havePair {
 		r.policy.Succeeded(chosenPair)
+		run.worked(chosenPair)
+		if opt.EntryNode {
+			r.noteEntryPair(chosenPair)
+		}
 		if !r.recordPair(est.SID, 0, chosenPair, est.Session.Done()) {
 			r.policy.Release(chosenPair)
 		}

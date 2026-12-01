@@ -51,9 +51,10 @@ func (m *CallManager) startStream(streamID string, mediaType string, q tree.Stre
 	m.logger.Info("Stream started", "call_id", calllog.Call(room.CallID), "stream", streamID, "media", mediaType,
 		"quality", q.ID, "kbps", q.BitrateKbps, "width", q.Width, "height", q.Height, "fps", q.FPS, "upload_kbps", room.MyProfile.UploadKbps)
 	ann := m.announceFor(room, streamID, mediaType, q)
+	room.Dispatcher.OpenStream(streamID)
 	room.localStreams[streamID] = ann
 	room.localByRole[captureRole(mediaType)] = streamID
-	m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
+	m.registerOwnStreamLocked(room, ann, m.now())
 	if !room.IsCoordinator {
 		m.notifyAnnounceLocked(ann) // the coordinator path already notified
 	}
@@ -91,7 +92,7 @@ func (m *CallManager) updateStreamQuality(streamID string, q tree.StreamQuality)
 	}
 	ann := m.announceFor(room, streamID, prev.MediaType, q)
 	room.localStreams[streamID] = ann
-	m.toCoordinatorLocked(room, signaling.ActionStreamRegister, ann)
+	m.registerOwnStreamLocked(room, ann, m.now())
 	if !room.IsCoordinator {
 		m.notifyAnnounceLocked(ann)
 	}
@@ -138,6 +139,7 @@ func (m *CallManager) StopScreenShare(streamID string) error {
 		m.logger.Debug("Stream stop for a stream we do not broadcast", "stream", streamID)
 	}
 	delete(room.localStreams, streamID)
+	delete(room.registeredAt, streamID)
 	if br := room.Bridge; br != nil {
 		m.later(func() { br.ReleasePreview(streamID) })
 	}
@@ -270,10 +272,12 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 		m.logger.Warn("Stream registration failed", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster), "err", err)
 		return
 	} else {
+		room.StreamEngine.CountFrom(ann.StreamID, uint64(m.now().UnixMilli())) // above any earlier registration of the ID
 		m.treeLog.Info("Stream registered", "stream", ann.StreamID, "broadcaster", calllog.Peer(ann.Broadcaster),
 			"media", ann.MediaType, "quality", ann.QualityID, "kbps", ann.BitrateKbps)
 	}
 	_ = room.StreamEngine.SetStreamQuality(ann.StreamID, q) // the stream was found or created just above
+	room.Dispatcher.OpenStream(ann.StreamID)
 	room.announces[ann.StreamID] = ann
 	m.floodLocked(room, signaling.ActionStreamAnnounce, ann)
 	if sm, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
@@ -331,9 +335,12 @@ func (m *CallManager) unsubscribeLocked(room *ActiveRoomState, streamID string, 
 
 func (m *CallManager) applyStreamManifestLocked(room *ActiveRoomState, sm *tree.StreamManifest) {
 	prevParent, wasAttached := room.StreamEngine.GetUpstream(sm.StreamID, m.selfID)
+	m.confirmStreamLocked(room, sm.StreamID)
 	if !room.StreamEngine.ApplyManifest(sm) {
 		return
 	}
+	delete(room.doubts.behind, sm.StreamID)
+	room.Dispatcher.OpenStream(sm.StreamID)
 	parent, attached := sm.ParentMap[m.selfID]
 	switch {
 	case attached && (!wasAttached || parent != prevParent):
@@ -365,6 +372,8 @@ func (m *CallManager) closeStreamLocalLocked(room *ActiveRoomState, streamID str
 		m.logger.Info("Stream closed", "stream", streamID, "was_watching", room.watching[streamID])
 	}
 	room.StreamEngine.UnregisterStream(streamID)
+	m.confirmStreamLocked(room, streamID) // a stream of this ID that comes later is counted afresh
+	delete(room.doubts.behind, streamID)
 	room.Dispatcher.SetStreamWatching(streamID, false)
 	room.Dispatcher.ForgetStream(streamID)
 	m.releaseVideoSlotLocked(room, streamID)

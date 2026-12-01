@@ -32,6 +32,19 @@ type AccessStatus struct {
 	Network          string       `json:"network"`
 }
 
+// ContactLinkView is the permanent contact link of the "Me" screen. Link is a bearer secret for a
+// node without a listener: it is never logged.
+type ContactLinkView struct {
+	// Link is echofog://join?v=2&card=…[&s=…].
+	Link string `json:"link"`
+	// WebLink is the same link as an https page ("" when there is none).
+	WebLink string `json:"webLink"`
+	// ExpiresAt is the unix time the link stops opening; asking again later gives a fresh one.
+	ExpiresAt int64 `json:"expiresAt"`
+}
+
+var errContactLinkV2 = errors.New("постоянная ссылка контакта доступна только в протоколе 2")
+
 // JoinedPeer is somebody who came in with the link.
 type JoinedPeer struct {
 	PeerID    string `json:"peerId"`

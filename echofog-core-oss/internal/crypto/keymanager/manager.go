@@ -73,6 +73,14 @@ func NewKeyManagerWithMnemonic(mnemonic []byte, passphrase []byte, storage stora
 	defer memguard.WipeBytes(mnemonic)
 	defer memguard.WipeBytes(passphrase)
 
+	return KeyManagerFromPhrase(mnemonic, passphrase, storage)
+}
+
+// KeyManagerFromPhrase is the one way from a recovery phrase to the key tree of a profile, at
+// registration and at restore: the root is the 64-byte BIP-39 seed itself, its first half as the key
+// and its second as the chain code, with no SLIP-0010 master step (docs/protocol/v2/README.md §5.1).
+// Every account made by registration depends on it. The caller's slices are left as they are.
+func KeyManagerFromPhrase(mnemonic []byte, passphrase []byte, storage storage.Storage) (*KeyManager, error) {
 	seedEnclave, err := SeedFromMnemonic(mnemonic, passphrase)
 	if err != nil {
 		return nil, fmt.Errorf("seed generation error: %w", err)
@@ -84,16 +92,7 @@ func NewKeyManagerWithMnemonic(mnemonic []byte, passphrase []byte, storage stora
 	}
 	defer lockedSeed.Destroy()
 
-	hmacRoot := hmac.New(sha512.New, []byte("ed25519 seed"))
-	hmacRoot.Write(lockedSeed.Bytes())
-	rootI := hmacRoot.Sum(nil)
-	defer memguard.WipeBytes(rootI)
-
-	return &KeyManager{
-		masterKey: memguard.NewEnclave(rootI[:32]),
-		masterCC:  memguard.NewEnclave(rootI[32:]),
-		storage:   storage,
-	}, nil
+	return NewKeyManager(lockedSeed.Bytes(), storage), nil
 }
 
 // GetAccount returns the v1 account: secrets are sealed with the v1 label and the X3DH identity DH

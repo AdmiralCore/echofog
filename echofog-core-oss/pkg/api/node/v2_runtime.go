@@ -249,7 +249,7 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	s.runBootstrap(n.v2Dir(), n.Logger)
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.
-	s.startKeeper(ctx, n.Logger)
+	s.startKeeper(ctx, n.Logger, n.emitLinkState)
 	return nil
 }
 
@@ -482,13 +482,13 @@ func deviceKeys(kv store.KV) (*identity.Device, error) {
 	return dev, nil
 }
 
-// nextDeviceListSeq returns the sequence of the next sealed device list and keeps it.
-func nextDeviceListSeq(kv store.KV) (uint64, error) {
-	var seq uint64
+// nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
+func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
+	var last uint64
 	if raw, err := kv.Get([]byte(v2DeviceListSeq)); err == nil {
-		seq, _ = strconv.ParseUint(string(raw), 10, 64)
+		last, _ = strconv.ParseUint(string(raw), 10, 64)
 	}
-	seq++
+	seq := identity.NextDeviceListSeq(last, now)
 	return seq, kv.Put([]byte(v2DeviceListSeq), []byte(strconv.FormatUint(seq, 10)))
 }
 
@@ -655,11 +655,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if s.device, err = deviceKeys(s.st.Store(v2DeviceNS)); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
-	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS))
+	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
+	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), issued)
 	if err != nil {
 		return nil, err
 	}
-	devices, err := account.SealSingleDeviceList(s.device, seq, time.Now())
+	devices, err := account.SealSingleDeviceList(s.device, seq, issued)
 	if err != nil {
 		return nil, fmt.Errorf("device list: %w", err)
 	}
@@ -723,8 +724,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			local = append(local, a.Unmap())
 		}
 	}
+	// A node without a listener is reached through its entry node only (drafts/reach-card.md §2):
+	// a property of the configuration, not a mode. Its cards are unlisted and name no address, so
+	// the entry node never serves it by node ID, and it answers as a hidden node.
+	reachOnly := len(cardLs) == 0
 	visibility := cards.Visible
-	if s.mode == app.ModeHidden {
+	if s.mode == app.ModeHidden || reachOnly {
 		visibility = cards.Hidden
 	}
 	builder, err := cards.New(cards.Config{
@@ -798,9 +803,18 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if invite == nil && s.mode == app.ModeHidden {
 		return nil, errV2NoListen
 	}
+	barred := func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
+	if reachOnly {
+		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder, NoListener: true,
+			Accepted: func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }, Barred: barred})
+		if err != nil {
+			return nil, fmt.Errorf("access manager: %w", err)
+		}
+		ncfg.Access = mgr
+	}
 	if invite != nil {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder,
-			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}})
+			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}, Barred: barred})
 		if err != nil {
 			return nil, fmt.Errorf("access manager: %w", err)
 		}
@@ -898,6 +912,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		// the Storage screen: the conversation log lives inside the database folder
 		StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 		HistoryKV:   s.st.Store("v2/app/convs"),
+		// who is in a space's voice room, from the announcements of the room's call
+		Voice: app.NewCallVoiceRooms(getApp),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)

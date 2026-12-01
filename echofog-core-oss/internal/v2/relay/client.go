@@ -2,7 +2,9 @@ package relay
 
 import (
 	"context"
+	"crypto/hmac"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -33,6 +35,21 @@ func (e *RefusedError) Error() string {
 // ErrProtocol: R or B broke the relay/2 framing.
 var ErrProtocol = errors.New("relay: protocol violation")
 
+const labelExpect = "echofog/relay2/expect"
+
+// ExpectTag is CONNECT.expect for the registrant node of the rendezvous ID rid:
+// HMAC-SHA256(rid, "echofog/relay2/expect" ‖ node). R connects a CONNECT that carries it to that node
+// and to no other. A secret that more than one other party holds MUST be dialed with it, and only
+// through an R that offered frame.FeatureBoundRendezvous: an older R ignores the field.
+func ExpectTag(rid, node [32]byte) [32]byte {
+	m := hmac.New(sha256.New, rid[:])
+	m.Write([]byte(labelExpect))
+	m.Write(node[:])
+	var out [32]byte
+	copy(out[:], m.Sum(nil))
+	return out
+}
+
 // Opener opens a relay/2 stream on the session with R (service.Open on that session).
 type Opener func(ctx context.Context) (*mux.Stream, error)
 
@@ -41,6 +58,8 @@ type ConnectOptions struct {
 	Mode       uint32 // default ModeStream
 	TargetKind uint32
 	WantAddr   bool
+	// Expect is CONNECT.expect of a rendezvous target, built with ExpectTag.
+	Expect []byte
 	// Timeout overrides ConnectTimeout (tests).
 	Timeout time.Duration
 }
@@ -72,7 +91,8 @@ func connect(ctx context.Context, open Opener, relayNode, target [32]byte, opt C
 	}
 	st.SetLimiter(limiter())
 	req := randU64()
-	c := Connect{Req: req, Target: target[:], Mode: opt.Mode, TargetKind: opt.TargetKind, WantAddr: opt.WantAddr}
+	c := Connect{Req: req, Target: target[:], Mode: opt.Mode, TargetKind: opt.TargetKind, WantAddr: opt.WantAddr,
+		Expect: opt.Expect}
 	if err := st.WriteFrame(TypeConnect, 0, c.Append(nil)); err != nil {
 		return nil, 0, cb, netip.AddrPort{}, err
 	}

@@ -257,9 +257,14 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			room.LastTreePulse = now
 		}
 		var hb signaling.CoordinatorHeartbeatPayload
-		if decodePayload(env.Payload, &hb) == nil && m.replicaStaleLocked(room, hb) && now.Sub(room.lastSyncReq) >= syncRequestInterval {
-			room.lastSyncReq = now
-			m.sendLocked(room, room.Coordinator, signaling.ActionSyncRequest, nil)
+		if decodePayload(env.Payload, &hb) == nil {
+			if env.Sender == room.Coordinator && !room.IsCoordinator {
+				m.judgeStreamsLocked(room, env.Sender, hb, now)
+			}
+			if m.replicaStaleLocked(room, hb) && now.Sub(room.lastSyncReq) >= syncRequestInterval {
+				room.lastSyncReq = now
+				m.sendLocked(room, room.Coordinator, signaling.ActionSyncRequest, nil)
+			}
 		}
 		return true
 
@@ -298,6 +303,8 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if !m.keepAnnounceLocked(room, ann) {
 			return false // past the bound: neither kept nor passed on
 		}
+		m.confirmStreamLocked(room, ann.StreamID)
+		room.Dispatcher.OpenStream(ann.StreamID) // flooded by the coordinator: the ID is in use again
 		m.notifyAnnounceLocked(ann)
 		return true
 
@@ -574,18 +581,18 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 		if rs.Voice.Epoch > room.Epoch || rs.Voice.Coordinator != room.Coordinator || room.VoiceManifest == nil || !room.joined {
 			m.applyVoiceManifestLocked(room, rs.Voice, now)
 		}
-		live := make(map[string]bool, len(rs.Streams))
+		// A sync adds and moves streams on; it ends none: it may be older than a stream (streamsync.go).
+		// Nor does it bring back one that ended here: only what the coordinator floods does that, as
+		// the floods and the close of a stream keep their order and a sync does not.
 		for _, sm := range rs.Streams {
-			live[sm.StreamID] = true
-			m.applyStreamManifestLocked(room, sm)
-		}
-		for _, id := range room.StreamEngine.ActiveStreams() {
-			if !live[id] {
-				m.logger.Info("Stream missing from room sync, closing it", "stream", id)
-				m.closeStreamLocalLocked(room, id) // its close flood never reached us
+			if sm != nil && !room.Dispatcher.StreamEnded(sm.StreamID) {
+				m.applyStreamManifestLocked(room, sm)
 			}
 		}
 		for _, ann := range rs.Announces {
+			if room.Dispatcher.StreamEnded(ann.StreamID) {
+				continue
+			}
 			if _, known := room.announces[ann.StreamID]; !known && m.keepAnnounceLocked(room, ann) {
 				m.notifyAnnounceLocked(ann)
 			}

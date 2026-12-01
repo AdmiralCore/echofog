@@ -315,6 +315,11 @@ func (a *App) startEventListeners(nodeAPI *api.NodeApi, ctx context.Context) {
 	nodeAPI.OnPeerState(func(ev api.PeerStateDTO) {
 		safeEventsEmit(ctx, "peer:state", ev)
 	})
+	// the connection state of the link changed (no entry node, a dial failed or came up): the
+	// window reads the status again; the event carries no address
+	nodeAPI.OnLinkState(func(ev api.LinkStateEvent) {
+		safeEventsEmit(ctx, "v2:link", ev)
+	})
 
 	// a contact appeared on or left this local network (auto-lan.md): the "nearby" mark
 	nodeAPI.OnLANNearby(func(device string, on bool) {
@@ -445,6 +450,24 @@ func (a *App) DeleteContact(peerID string) error {
 		return errors.New("node not started")
 	}
 	return nodeAPI.DeleteContact(peerID)
+}
+
+// GetContactLink returns the permanent contact link of the "Me" screen (protocol 2).
+func (a *App) GetContactLink() (api.ContactLinkView, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return api.ContactLinkView{}, errors.New("node not started")
+	}
+	return nodeAPI.GetContactLink()
+}
+
+// RevokeContactLink revokes the permanent contact link; the next GetContactLink makes a new one.
+func (a *App) RevokeContactLink() error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errors.New("node not started")
+	}
+	return nodeAPI.RevokeContactLink()
 }
 
 func (a *App) GetNetworkStatus() map[string]interface{} {

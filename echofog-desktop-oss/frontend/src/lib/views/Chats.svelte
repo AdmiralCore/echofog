@@ -2,19 +2,20 @@
   import { onMount, tick } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
-  import { me, profile } from '../stores/session.js';
+  import { me, profile, restoredNote } from '../stores/session.js';
   import { openLinkDialog, readContactBox } from '../links.js';
   import { isV2 } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
-  import { chats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
+  import { chats, listedChats, activeId, activeChannel, messages, activeGroupCalls, loadChats, openChat, addContact, joinGroup } from '../stores/chats.js';
   import { canCreate, createSpace as makeSpace, DEFAULT_TEMPLATE } from '../features/chat/spaceCreate.js';
   import { isCallActive, peerInfo, stageExpanded } from '../stores/call.store.js';
   import CallStage from '../components/call/CallStage.svelte';
   import { errText, copy, App } from '../api.js';
   import { when } from '../format.js';
   import { t, lang } from '../i18n/index.js';
-  import { makeContactLink, displayName, currentDisplayName } from '../contact.js';
+  import { displayName, currentDisplayName } from '../contact.js';
+  import { meLinkOf, linkErrorKey, LINK_RETRY_MS } from '../mecontact.js';
   import Conversation from './Conversation.svelte';
   import Saved from './Saved.svelte';
   import { saved, loadSaved, SAVED_ID } from '../stores/saved.js';
@@ -90,7 +91,7 @@
 
   let query = '';
   $: q = query.trim().toLowerCase();
-  $: sorted = [...$chats]
+  $: sorted = [...$listedChats]
     .filter((c) => !q || (c.name || '').toLowerCase().includes(q) || (c.last || '').toLowerCase().includes(q))
     .sort((a, b) => (b.ts || 0) - (a.ts || 0));
   // the rail of spaces shows the spaces, so the list holds the people only; a search looks through
@@ -160,7 +161,69 @@
   const stageTitle = (c) => ($peerInfo.room ? String($peerInfo.alias || '').split(' \u00b7 ').pop() : c.name);
   $: box = readContactBox(contactInput, $isV2);
   $: parsed = box.error ? null : box;
-  $: myLink = $me.pubKey ? makeContactLink(currentDisplayName($profile), $me.pubKey) : '';
+  // the "Me" link: protocol 2 asks the core for the permanent join link when the screen opens (and asks
+  // again while there is none yet); protocol 1 keeps the contact link made from the key
+  let v2Link = null;
+  let linkNote = '';
+  let linkTimer;
+  let newAsk = false;
+  let qrFor = '';
+  let preparing = false; // a new link was asked for and the core has not given it yet
+  $: myLink = meLinkOf({ v2: $isV2, pubKey: $me.pubKey, name: currentDisplayName($profile), v2Link });
+  $: if (panel === 'me' && myLink && myLink !== qrFor) { qrFor = myLink; makeQR(myLink); }
+  async function makeQR(text) {
+    const img = await QRCode.toDataURL(text, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
+    if (qrFor === text) qr = img; // a QR of a link that is gone is not shown
+  }
+  // a core error as the person reads it: the waiting note, a plain failure, or the core's own text
+  function linkFail(err) {
+    const msg = errText(err);
+    const key = linkErrorKey(msg);
+    linkNote = key ? $t(key) : msg;
+    return key;
+  }
+  async function loadMyLink() {
+    clearTimeout(linkTimer);
+    if (!$isV2 || panel !== 'me') return;
+    try {
+      v2Link = await App.GetContactLink();
+      linkNote = '';
+      preparing = false;
+    } catch (err) {
+      // the link appears once the node has joined an entry node (or once a new one is made): ask again, quietly
+      const key = linkErrorKey(errText(err));
+      // no link now: the old text and its QR do not stay on the screen
+      v2Link = null;
+      qr = '';
+      qrFor = '';
+      if (key === 'chats.linkWaiting') {
+        if (preparing) linkNote = $t('chats.linkPreparing');
+        else linkFail(err);
+        linkTimer = setTimeout(loadMyLink, LINK_RETRY_MS);
+      } else {
+        linkFail(err);
+      }
+    }
+  }
+  async function makeNewLink() {
+    newAsk = false;
+    const old = v2Link;
+    // the old link stops here: its text and its QR go at once, and the screen says a new one is coming
+    v2Link = null;
+    qr = '';
+    qrFor = '';
+    preparing = true;
+    linkNote = $t('chats.linkPreparing');
+    try {
+      await App.RevokeContactLink();
+      await loadMyLink();
+    } catch (err) {
+      // the revoke did not happen: the old link still works, so it comes back
+      preparing = false;
+      v2Link = old;
+      linkFail(err);
+    }
+  }
 
   // the list is a skeleton until the first load answers
   let listLoaded = false;
@@ -174,6 +237,9 @@
     panel = panel === p ? '' : p;
     contactInput = name = invite = error = '';
     scanning = false;
+    clearTimeout(linkTimer);
+    newAsk = false;
+    linkNote = '';
     if (panel === 'group') {
       // a fresh window every time: the community card, an empty description, the caret in the name
       about = '';
@@ -181,9 +247,7 @@
       await tick();
       nameInput?.focus();
     }
-    if (panel === 'me' && myLink) {
-      qr = await QRCode.toDataURL(myLink, { margin: 1, width: 200, color: { dark: '#000000', light: '#ffffff' } });
-    }
+    if (panel === 'me') loadMyLink();
   }
 
   // "+" on the spaces rail: the list shows with the form of what was asked for
@@ -342,15 +406,34 @@
           {:else if panel === 'me'}
             <div class="stack tight">
               <p class="small muted">{$t('chats.meHint', { name: currentDisplayName($profile) })}</p>
-              {#if qr}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
+              {#if qr && myLink}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
               <div class="row">
-                <button class="grow with-icon center" on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
+                <button class="grow with-icon center" disabled={!myLink} on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
                 <button class="grow with-icon center" on:click={() => copyText('key', $me.pubKey)}><Icon name={copied === 'key' ? 'check' : 'key'} size={15} />{copied === 'key' ? $t('common.copied') : $t('chats.copyKey')}</button>
               </div>
+              {#if linkNote}<p class="small muted">{linkNote}</p>{/if}
+              {#if $isV2 && v2Link}
+                {#if newAsk}
+                  <p class="small muted">{$t('chats.linkNewAsk')}</p>
+                  <div class="row">
+                    <button class="grow center" on:click={makeNewLink}>{$t('chats.linkNewYes')}</button>
+                    <button class="grow center" on:click={() => (newAsk = false)}>{$t('chats.linkNewNo')}</button>
+                  </div>
+                {:else}
+                  <button class="ghost small" on:click={() => (newAsk = true)}>{$t('chats.linkNew')}</button>
+                {/if}
+              {/if}
             </div>
           {/if}
           {#if error}<p class="error small">{error}</p>{/if}
         </div>
+      </div>
+    {/if}
+
+    {#if $restoredNote}
+      <div class="restored" role="status">
+        <p class="small muted grow">{$t('auth.restoredNote')}</p>
+        <button class="icon tiny" aria-label={$t('common.close')} on:click={() => restoredNote.set(false)}><Icon name="close" size={13} stroke={2.2} /></button>
       </div>
     {/if}
 
@@ -534,6 +617,7 @@
   .empty { padding: 28px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
   .firstlink { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 12px; border-radius: var(--r-xl); background: var(--surface-2); }
   .fl-in { width: 100%; }
+  .restored { display: flex; align-items: flex-start; gap: 8px; margin: 0 10px 8px; padding: 10px 12px; border-radius: var(--r-xl); background: var(--surface-2); }
   .fl-act { gap: 8px; }
   .empty-ic { width: 44px; height: 44px; border-radius: var(--r-xl); display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
   .skel { display: flex; align-items: center; gap: 10px; padding: 8px 8px; }

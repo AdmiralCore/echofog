@@ -134,6 +134,10 @@ type ActiveRoomState struct {
 	localByRole  map[string]string // bridge capture role ("camera"/"screen") -> local stream ID
 	watching     map[string]bool
 	announces    map[string]signaling.StreamAnnouncePayload
+	// registeredAt is when we last asked to register each stream of ours, and doubts what the
+	// coordinator's heartbeats say against the streams we hold (streamsync.go)
+	registeredAt map[string]time.Time
+	doubts       streamDoubts
 
 	seen           map[floodKey]time.Time
 	keyframeSent   map[string]time.Time

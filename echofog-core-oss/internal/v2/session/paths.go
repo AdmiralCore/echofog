@@ -198,23 +198,65 @@ func (p *PathPolicy) Penalize(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.state(pair)
+	st.release()
+	p.punish(st, false)
+}
+
+// PenalizeReleased is the penalty of a pair whose slot was already returned (a penalty may wait
+// for the end of a dial run). It returns the end of the window.
+//
+// afterDrop is for a pair that served a node the user named: the node was reached there a moment
+// ago, so the first dropPauses pauses are short, and a pair that still fails after them gets the
+// ordinary backoff from its base. Such a pause never shortens a window that is already open.
+func (p *PathPolicy) PenalizeReleased(pair Pair, afterDrop bool) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.punish(p.state(pair), afterDrop)
+}
+
+// punish counts one failure and opens its window. The caller holds p.mu.
+func (p *PathPolicy) punish(st *pairState, afterDrop bool) time.Time {
+	st.failures++
+	if !afterDrop {
+		st.until = p.clock.Now().Add(p.delay(st.failures))
+		return st.until
+	}
+	var d time.Duration
+	if st.failures <= dropPauses {
+		d = dropPauseBase << (st.failures - 1)
+	} else {
+		d = p.delay(st.failures - dropPauses)
+	}
+	if until := p.clock.Now().Add(d); until.After(st.until) {
+		st.until = until
+	}
+	return st.until
+}
+
+func (st *pairState) release() {
 	if st.open > 0 {
 		st.open--
 	}
-	st.failures++
+}
+
+// delay is the ordinary H15 backoff after the n-th failure in a row.
+func (p *PathPolicy) delay(n int) time.Duration {
 	d := p.base
-	for i := 1; i < st.failures; i++ {
+	for i := 1; i < n; i++ {
 		if d >= p.maxDelay/2 {
-			d = p.maxDelay
-			break
+			return p.maxDelay
 		}
 		d *= 2
 	}
-	if d > p.maxDelay {
-		d = p.maxDelay
-	}
-	st.until = p.clock.Now().Add(d)
+	return min(d, p.maxDelay)
 }
+
+// The first pauses of a pair that served a node the user named: dropPauses of them, from
+// dropPauseBase, doubling (2, 4 and 8 s).
+const (
+	dropPauses    = 3
+	dropPauseBase = 2 * time.Second
+)
 
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {

@@ -23,9 +23,10 @@ type Level struct {
 // change restarts the encoder and costs a keyframe. A climb that runs back into trouble doubles the
 // wait before the next one.
 //
-// The frame rate follows the screens: a frame rate a screen does not divide evenly is shown in
-// uneven steps (144 fps on 60 Hz: 2 or 3 frames apart), which looks rougher than a lower even
-// rate. The ladder keeps to the frame rate pickFPS chose, and 60 and 30 below it.
+// The frame rate follows the viewers' screens: a frame rate a screen does not divide evenly is shown
+// in uneven steps (144 fps on 60 Hz: 2 or 3 frames apart), which looks rougher than a lower even
+// rate. The captured monitor only holds back a rate it cannot nearly fill (sourceFeeds). The ladder
+// keeps to the frame rate pickFPS chose, and 60 and 30 below it.
 const (
 	ladderLeave    = 0.6              // under this share of its level's bitrate, the stream leaves the level
 	ladderFit      = 0.8              // a level fits from this share of its bitrate on
@@ -43,7 +44,8 @@ var presetRates = []int{144, 120, 60, 30}
 // ladder decides the level a stream goes out at.
 type ladder struct {
 	all     []Level // the chosen preset first, then the lighter ones, heaviest first
-	fps     int     // the frame rate the screens show best, from pickFPS
+	fps     int     // the frame rate to send, from pickFPS (see follow)
+	source  bool    // fps is under the chosen rate because of the captured monitor, not the viewers
 	at      Level   // the level sent now
 	changed time.Time
 	climbed time.Time     // when the stream last climbed
@@ -101,8 +103,8 @@ func (l *ladder) start(kbps int, now time.Time) Level {
 	return l.at
 }
 
-// next reports the level the stream should change to, and why ("bitrate" or "screens"); ok is
-// false while it stays.
+// next reports the level the stream should change to, and why ("bitrate", "screens" or "source");
+// ok is false while it stays.
 func (l *ladder) next(kbps int, now time.Time) (lv Level, why string, ok bool) {
 	if now.Sub(l.changed) >= ladderSettled {
 		l.wait = ladderClimb
@@ -116,7 +118,7 @@ func (l *ladder) next(kbps int, now time.Time) (lv Level, why string, ok bool) {
 	case now.Sub(l.changed) < ladderMinGap:
 		return Level{}, "", false
 	case !usable:
-		why = "screens"
+		why = l.rateWhy()
 	case best.Kbps < l.at.Kbps && float64(kbps) < ladderLeave*float64(l.at.Kbps):
 		if now.Sub(l.climbed) < ladderBounce {
 			l.wait = min(2*l.wait, ladderMaxClimb)
@@ -140,25 +142,42 @@ func (l *ladder) next(kbps int, now time.Time) (lv Level, why string, ok bool) {
 }
 
 // lowered says why the level sent now is not the chosen one: "screens" when the viewers' screens
-// asked for another frame rate, "bitrate" when the rate does not cover it; "" when it is.
+// asked for another frame rate, "source" when the captured monitor makes too few pictures for the
+// chosen one, "bitrate" when the rate does not cover it; "" when it is.
 func (l *ladder) lowered() string {
 	switch {
 	case l.at == l.all[0]:
 		return ""
 	case l.fps != l.all[0].FPS && l.at == l.fitting(math.MaxInt32):
-		return "screens"
+		return l.rateWhy()
 	}
 	return "bitrate"
 }
 
-// pickFPS chooses the frame rate a stream goes out at, among the presets' rates up to top: not
-// above the source's refresh rate (it makes no more pictures) nor above the fastest viewer's
-// screen (it shows no more), the one the most screens show evenly, ties going to the faster one.
-// A screen shows a rate evenly when it shows each frame for the same number of refreshes, or
-// every n-th frame of n per refresh. A rate of 0 is not known: such a viewer counts for nothing and
-// does not cap the rate (it may be an older version, with any screen). A rate under 50 Hz is a
-// laptop saving power on battery (40 or 48 Hz while the picture stands still), which goes back
-// to 60 when it moves: it counts as 60, where it held a stream at 30 fps.
+// rateWhy names what holds the frame rate under the chosen one.
+func (l *ladder) rateWhy() string {
+	if l.source {
+		return "source"
+	}
+	return "screens"
+}
+
+// sourceFeeds reports whether a monitor refreshing hz times a second makes at least four fifths of
+// the pictures of a stream of fps frames a second (59 Hz is 59.94); an unknown rate (0) does. The
+// capture need not follow the monitor's mode: with two monitors the desktop is composed at the
+// faster one's rate, and a window on the slower one can be captured faster than that one refreshes.
+func sourceFeeds(hz, fps int) bool { return hz <= 0 || 4*fps <= 5*(hz+1) }
+
+// pickFPS chooses the frame rate a stream goes out at, among the presets' rates up to top, none the
+// captured monitor cannot nearly fill (sourceFeeds). With no viewer's screen known it is the fastest
+// of those: the chosen rate, whenever the monitor allows it. Else it is not above the fastest
+// viewer's screen (it shows no more, while all of them are known), and the one the most screens, the
+// source's among them, show evenly, ties going to the faster one. A screen shows a rate evenly when
+// it shows each frame for the same number of refreshes, or every n-th frame of n per refresh. A
+// viewer's rate of 0 is not known: such a viewer counts for nothing and does not cap the rate (it may
+// be an older version, with any screen). A rate under 50 Hz is a laptop saving power on battery (40
+// or 48 Hz while the picture stands still), which goes back to 60 when it moves: it counts as 60,
+// where it held a stream at 30 fps.
 func pickFPS(top, sourceHz int, viewers []int) int {
 	viewers = slices.Clone(viewers)
 	for i, v := range viewers {
@@ -166,30 +185,29 @@ func pickFPS(top, sourceHz int, viewers []int) int {
 			viewers[i] = 60
 		}
 	}
-	limit := top
-	if sourceHz > 0 {
-		limit = min(limit, sourceHz+1) // 59 Hz is 59.94: it shows 60 fps
-	}
 	fastest, unknown := 0, len(viewers) == 0
 	for _, v := range viewers {
 		fastest = max(fastest, v)
 		unknown = unknown || v <= 0
 	}
+	limit := top
 	if !unknown {
 		limit = min(limit, fastest+1)
 	}
 	best, score := 0, -1
 	for _, c := range append([]int{top}, presetRates...) {
-		if c > limit || c > top || c == best {
+		if c > limit || c > top || c == best || !sourceFeeds(sourceHz, c) {
 			continue
 		}
 		n := 0
-		if even(c, sourceHz) {
-			n++
-		}
-		for _, v := range viewers {
-			if even(c, v) {
+		if fastest > 0 { // evenness is counted only when there is a viewer's screen to be even on
+			if even(c, sourceHz) {
 				n++
+			}
+			for _, v := range viewers {
+				if even(c, v) {
+					n++
+				}
 			}
 		}
 		if n > score || n == score && c > best {
@@ -214,4 +232,11 @@ func even(fps, hz int) bool {
 	}
 	k := math.Round(r)
 	return math.Abs(r-k) <= 0.03*k
+}
+
+// follow takes the frame rate to send now, for the chosen rate top, the captured monitor's refresh
+// rate and the viewers' screens (see pickFPS), and notes whether the monitor alone holds it back.
+func (l *ladder) follow(top, sourceHz int, viewers []int) {
+	l.fps = pickFPS(top, sourceHz, viewers)
+	l.source = l.fps != top && l.fps == pickFPS(top, sourceHz, nil)
 }

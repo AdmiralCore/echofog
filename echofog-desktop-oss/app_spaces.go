@@ -16,6 +16,15 @@ func (a *App) ChatChannels(ref api.ChatRef) ([]api.ChannelDTO, error) {
 	return n.ChatChannels(ref)
 }
 
+// ChatVoiceRoster lists who is in a voice room of a group now (the live call book, never the log).
+func (a *App) ChatVoiceRoster(ref api.ChatRef, channel string) ([]api.VoiceMemberDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.GroupVoice(ref.ID, channel)
+}
+
 // ChatChannelSave creates a channel (spec.ID "") or changes one: name, topic, read-only.
 func (a *App) ChatChannelSave(ref api.ChatRef, spec api.ChannelSpec) (api.ChannelDTO, error) {
 	n := a.getAPI()

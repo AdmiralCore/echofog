@@ -225,6 +225,9 @@ type layerTop struct {
 
 // noteLayerLocked keeps the highest step seen of a stream; d.mu must be held.
 func (d *MediaDispatcher) noteLayerLocked(streamID string, b types.PeerID, u unitLayer, now time.Time) {
+	if d.forgotten[streamID] {
+		return
+	}
 	if !u.marked {
 		return
 	}
@@ -282,6 +285,9 @@ func (c *capTrack) note(seq uint32, cp uint8) {
 // arrivedCapLocked is the cap a unit came with: what its hop said, or for a unit rebuilt here,
 // what the units around it came with. d.mu must be held.
 func (d *MediaDispatcher) arrivedCapLocked(p *MediaPacket, u unitLayer, rebuilt bool) uint8 {
+	if d.forgotten[p.StreamID] {
+		return capAll
+	}
 	if !u.marked {
 		return capAll
 	}
@@ -315,6 +321,9 @@ func (d *MediaDispatcher) arrivedCapLocked(p *MediaPacket, u unitLayer, rebuilt 
 // feeder before the last two still had it on the way): it has no place in what the webview saw,
 // and is not to be played. d.mu must be held.
 func (d *MediaDispatcher) renumberLocked(k sourceKey, seq uint32, u unitLayer, plain []byte) bool {
+	if d.forgotten[k.streamID] {
+		return true
+	}
 	if !u.marked || len(plain) < 12 {
 		return true
 	}

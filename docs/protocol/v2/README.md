@@ -153,10 +153,29 @@ A connection is built bottom-up:
 | prekeys | X25519 IK/SPK/OPK + ML-KEM-768, per device | chat/2 PQXDH | `prekeys/2` object |
 | wallet key | TON | exit payments | never on the wire except in vouchers |
 
-The account key is derived from the user's BIP-39 mnemonic exactly as v1's identity key (SLIP-0010
-Ed25519, path `m/44'/999'/account'/0'`). The device key, the handshake static key and the masking keys
-are **random**, are stored encrypted on disk, and MUST NOT be derived from the account key or the
-node ID (K1). Restoring the mnemonic on a new installation keeps the node ID and creates a new device.
+The account key is derived from the user's BIP-39 mnemonic along the hardened path
+`m/44'/999'/account'/0'` (child derivation of SLIP-0010 Ed25519). `S` is the 64-byte BIP-39 seed of
+the phrase and its optional passphrase. The root the path starts at depends on the kind of profile:
+
+| profile | key and chain code of the root |
+|---|---|
+| client: desktop, CLI node, phone | `S` itself: key = `S[0..32]`, chain code = `S[32..64]`. There is **no** SLIP-0010 master step. |
+| server (`identity.json`) | the SLIP-0010 master of `S`: the two halves of `HMAC-SHA512("ed25519 seed", S)` |
+
+The same phrase therefore gives one account in a client profile and another in a server profile: a
+client restore of a server phrase does not give the server's account. A server profile is restored
+with `echofog-node v2 restore`: the same account on a new device, whose device list is numbered by the
+time of issue in seconds and so replaces the lost server's. This difference is to be unified later,
+together with a version in `identity.json`. A desktop or CLI node profile stores its root, not the phrase; a
+phone seals the phrase ([platforms.md](platforms.md)) and derives the root at every start.
+
+Vector of a client profile, phrase `abandon` eleven times followed by `about`, no passphrase, account
+0: account public key `289e5e82407b93d2c9ff6eaff81da2c8db971b505036fa1d72f9438531662b84`, node ID
+`dc511d691815e1af2a0549ab64aecc244f932315e4d6da979f920c2861455b0e`.
+
+The device key, the handshake static key and the masking keys are **random**, are stored encrypted on
+disk, and MUST NOT be derived from the account key or the node ID (K1). Restoring the mnemonic on a
+new installation keeps the node ID and creates a new device.
 
 ### 5.2 Node ID and device ID
 

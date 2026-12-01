@@ -15,16 +15,22 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/pkg/events"
 )
 
-// v2LinkState is what the status line says about the connection. It has exactly three values:
-// there is no route, the node is looking for one, or it holds N live sessions.
+// v2LinkState is what the status line says about the connection. It has exactly four values:
+// there is no route, there is nothing to dial, the node is looking for a route, or it holds N live
+// sessions.
 type v2LinkState string
 
 const (
 	v2LinkOffline    v2LinkState = "offline"
 	v2LinkConnecting v2LinkState = "connecting"
 	v2LinkConnected  v2LinkState = "connected"
+	// v2LinkNoEntry: no entry node and no known card, so no dial can be made until the user adds
+	// an entry or opens a link.
+	v2LinkNoEntry v2LinkState = "no-entry"
 )
 
 // v2LinkStatus is the connection state and the failure class behind it. It never carries an
@@ -216,7 +222,16 @@ type v2KeeperConfig struct {
 	// syncDial runs the dial on the caller's goroutine; production keeps it false so the network
 	// watcher is never blocked by a dial.
 	syncDial bool
+	// hasRoute says whether there is anything to dial: an entry or a known card. Nil: there is.
+	hasRoute func() bool
+	// onChange is told each change of the state or its class, in the order the journal gets it.
+	onChange func(v2LinkStatus)
+	// beginRun starts a dial run for one pass (v2node.Runtime.BeginDialRun): the pauses of a
+	// carrier pair wait until every candidate of the pass had its turn. Nil: no runs.
+	beginRun func(context.Context) (context.Context, func())
 }
+
+func (c v2KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
 
 func (c v2KeeperConfig) tick() time.Duration {
 	if c.interval > 0 {
@@ -439,6 +454,9 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 		k.migrate(ctx)
 	}
 
+	// Asked outside the lock: it reads the entry list and the card stores.
+	route := k.cfg.liveSessions() > 0 || k.cfg.anyRoute()
+
 	k.mu.Lock()
 	k.seen, k.lastFP, k.up = true, fp, up
 	sessions := k.cfg.liveSessions()
@@ -455,6 +473,9 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 	case !up:
 		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
 		k.next = now.Add(k.cfg.offline())
+	case !route:
+		k.state = v2LinkStatus{State: v2LinkNoEntry}
+		k.backoff, k.next = 0, time.Time{} // the first entry or card is dialed at once
 	default:
 		reason := ""
 		if k.state.State == v2LinkConnecting {
@@ -565,6 +586,11 @@ func (k *v2Keeper) dial(ctx context.Context) {
 	dctx, cancel := context.WithTimeout(ctx, k.cfg.dialTimeout())
 	defer cancel()
 
+	end := func() {}
+	if k.cfg.beginRun != nil {
+		dctx, end = k.cfg.beginRun(dctx)
+	}
+
 	joined, class := 0, ""
 	if k.cfg.dialCards != nil {
 		joined, class = k.cfg.dialCards(dctx)
@@ -579,7 +605,10 @@ func (k *v2Keeper) dial(ctx context.Context) {
 		}
 	}
 
+	end() // the pauses the run owes start before the next pass can
+
 	now := k.cfg.nowTime()
+	route := joined > 0 || k.cfg.anyRoute()
 	k.mu.Lock()
 	k.running = false
 	switch {
@@ -590,6 +619,9 @@ func (k *v2Keeper) dial(ctx context.Context) {
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.offline())
 		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+	case !route:
+		k.backoff, k.next = 0, time.Time{}
+		k.state = v2LinkStatus{State: v2LinkNoEntry}
 	default:
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.spread(k.backoff))
@@ -615,12 +647,9 @@ func (k *v2Keeper) status() v2LinkStatus {
 	return st
 }
 
-// logState writes one line per change. It names the state, the failure class and the number of
-// sessions — never an address, a card or a list line.
+// logState reports one change: it tells onChange and writes one line. Both name the state, the
+// failure class and the number of sessions — never an address, a card or a list line.
 func (k *v2Keeper) logState() {
-	if k.cfg.log == nil {
-		return
-	}
 	k.mu.Lock()
 	st := k.state
 	key := string(st.State) + "/" + st.Reason
@@ -630,6 +659,13 @@ func (k *v2Keeper) logState() {
 	}
 	k.logged = key
 	k.mu.Unlock()
+
+	if k.cfg.onChange != nil {
+		k.cfg.onChange(st)
+	}
+	if k.cfg.log == nil {
+		return
+	}
 
 	attrs := []any{"state", string(st.State)}
 	if st.Reason != "" {
@@ -645,7 +681,7 @@ func (k *v2Keeper) logState() {
 
 // startKeeper attaches the keeper to the running stack. It is called once, after the app layer
 // started and the entry list was offered.
-func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
+func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange func(v2LinkStatus)) {
 	if s == nil || s.rt == nil {
 		return
 	}
@@ -657,6 +693,9 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 		background:  s.rt.Background,
 		dialCards:   s.dialCards,
 		dialEntries: s.dialEntries,
+		hasRoute:    s.hasRoute,
+		onChange:    onChange,
+		beginRun:    s.rt.BeginDialRun,
 		networkChanged: func(c context.Context) error {
 			return s.rt.NetworkChanged(c, v2node.DialOpt{})
 		},
@@ -664,12 +703,47 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger) {
 	s.keep.start(ctx)
 }
 
-// dialCards dials the peers the node already knows: the card book and the DHT routing table first,
-// then the pex candidates, and stops at the first session. Those peers are already known, so this
-// is the cheapest way back.
-func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
+// hasRoute says whether there is anything to dial: an entry in force or a known card.
+func (s *v2Stack) hasRoute() bool {
+	if s.boot != nil && len(s.boot.Entries()) > 0 {
+		return true
+	}
+	return len(s.knownCards()) > 0
+}
+
+// linkTopic is the event bus topic of the connection state.
+const linkTopic = "v2:link"
+
+// LinkStateEvent is one change of the connection state, as the window gets it. State is "offline",
+// "no-entry", "connecting" or "connected"; Reason is a failure class, never an address.
+type LinkStateEvent struct {
+	State    string `json:"state"`
+	Reason   string `json:"reason"`
+	Sessions int    `json:"sessions"`
+}
+
+func (n *NodeApi) emitLinkState(st v2LinkStatus) {
+	n.emit(linkTopic, LinkStateEvent{State: string(st.State), Reason: st.Reason, Sessions: st.Sessions})
+}
+
+// OnLinkState calls cb on every change of the connection state. It returns the cancel. Events may
+// arrive out of order: take one as the signal to read GetNetworkStats.
+func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() {
+	if n.node == nil || n.node.EventBus == nil {
+		return func() {}
+	}
+	return n.node.EventBus.On(linkTopic, func(ev events.Event) {
+		if e, ok := ev.Payload.(LinkStateEvent); ok {
+			cb(e)
+		}
+	})
+}
+
+// knownCards are the peers the node already knows: the card book and the DHT routing table first,
+// then the pex candidates.
+func (s *v2Stack) knownCards() []*objects.Card {
 	if s.rt == nil {
-		return 0, ""
+		return nil
 	}
 	cands := s.rt.RedialCandidates(v2KeeperCandidates)
 	if peers := s.rt.Peers(); peers != nil {
@@ -685,6 +759,51 @@ func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
 			cands = append(cands, c)
 		}
 	}
+	return cands
+}
+
+// entryDevices are the devices the user's own entries name: a contact link or a device= line. A
+// bare address names none.
+func (s *v2Stack) entryDevices() map[[32]byte]bool {
+	out := map[[32]byte]bool{}
+	if s.boot == nil {
+		return out
+	}
+	for _, o := range s.boot.Custom() {
+		switch {
+		case !o.Enabled:
+		case o.Entry.Kind == bootstrap.KindCard && o.Entry.Card != nil:
+			out[o.Entry.Card.DeviceID] = true
+		case o.Entry.Kind == bootstrap.KindDevice:
+			out[o.Entry.Device] = true
+		}
+	}
+	return out
+}
+
+// splitCards separates the cards of the named devices from the others.
+func splitCards(cands []*objects.Card, devices map[[32]byte]bool) (others, named []*objects.Card) {
+	for _, c := range cands {
+		switch {
+		case c == nil:
+		case devices[c.DeviceID]:
+			named = append(named, c)
+		default:
+			others = append(others, c)
+		}
+	}
+	return others, named
+}
+
+// dialCards dials the known peers and stops at the first session. Those peers are already known,
+// so this is the cheapest way back. A node of the user's own entry list is left to dialEntries: it
+// is dialed again as on the first entry (Explicit), and a card dial under the country policy must
+// not put its carrier pair into a backoff first.
+func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
+	if s.rt == nil {
+		return 0, ""
+	}
+	cands, _ := splitCards(s.knownCards(), s.entryDevices())
 	class := ""
 	for _, c := range cands {
 		if c == nil {
@@ -797,5 +916,18 @@ func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
 	h.mu.Lock()
 	class = h.class
 	h.mu.Unlock()
+	if joined == 0 {
+		// An entry line may be older than the card the node has published since: the card is the
+		// last try, an ordinary dial under the policy. The class stays that of the entries.
+		_, named := splitCards(s.knownCards(), s.entryDevices())
+		leads := make([]bootstrap.Candidate, 0, len(named))
+		for _, c := range named {
+			leads = append(leads, bootstrap.Candidate{Card: c})
+		}
+		joined, _ = dialCandidateCards(ctx, s.rt, leads)
+		if joined > 0 {
+			class = ""
+		}
+	}
 	return joined, class
 }

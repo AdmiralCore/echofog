@@ -1,13 +1,16 @@
 package relay
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	crand "crypto/rand"
 	"encoding/binary"
 	"errors"
 	"io"
 	"math/big"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +27,7 @@ type Limits struct {
 	PerSession    int           // circuits per session (16)
 	PerIP         int           // circuits per source IP (32)
 	Total         int           // circuits in total (200)
+	PerPair       int           // circuits per (requester, target) node pair (2)
 	Idle          time.Duration // idle circuit (5 min)
 	PerCircuit    uint64        // bytes per circuit (4 GiB)
 	PerPeerDay    uint64        // bytes per peer per day (16 GiB)
@@ -44,6 +48,7 @@ func (l *Limits) fill() {
 	def(&l.PerSession, 16)
 	def(&l.PerIP, 32)
 	def(&l.Total, 200)
+	def(&l.PerPair, 2)
 	def(&l.MaxRendezvous, MaxRegisterIDs)
 	if l.MemCapMB > 0 {
 		l.PerSession, l.Total = min(l.PerSession, 16), min(l.Total, 16)
@@ -156,18 +161,19 @@ type Server struct {
 	active   int // reserved or live circuits
 	perSess  map[[16]byte]int
 	perIP    map[netip.Addr]int
+	perPair  map[pairKey]int
 	usedCIDs map[uint64]struct{}
 	cidOrder []cidStamp
 	day      int64
 	dayBytes map[[32]byte]uint64
 	buckets  map[[32]byte]*bucket
 	pruned   time.Time // last sweep of idle buckets
-	// Rendezvous registrations (AD19): their lifetime lives in one index, rdvDays. rdvOf holds
-	// each node's IDs with their day and is the only source of a node's count; rdv is the lookup.
-	// Only expireLocked and register/forget change them, so each registration is counted once
-	// and uncounted once.
+	// Rendezvous registrations (AD19): rdvDays is the index of their expiry. rdvOf holds each
+	// node's IDs and is the only source of a node's count; rdv is the lookup. A registration
+	// ends with its day, with ForgetNode, or when its node needs the slot and has stopped naming
+	// it (staleIDs); all of them go through dropRegLocked, so each one is uncounted once.
 	rdv     map[[32]byte][][32]byte // rendezvous ID → registered nodes
-	rdvOf   map[[32]byte]map[[32]byte]uint32
+	rdvOf   map[[32]byte]map[[32]byte]registration
 	rdvDays map[uint32]map[regKey]struct{} // day → registrations that expire when it ends
 
 	stats Stats
@@ -176,6 +182,14 @@ type Server struct {
 }
 
 type regKey struct{ node, rid [32]byte }
+
+type registration struct {
+	day   uint32
+	named time.Time // the last REGISTER of the node that carried the ID
+}
+
+// pairKey is a requester node and a target node; the two directions are two pairs.
+type pairKey struct{ from, to [32]byte }
 
 type cidStamp struct {
 	cid uint64
@@ -210,8 +224,8 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	return &Server{cfg: cfg, clk: cfg.Clock,
 		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{},
-		usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
-		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]uint32{},
+		perPair: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
+		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]registration{},
 		rdvDays: map[uint32]map[regKey]struct{}{}}
 }
 
@@ -361,17 +375,43 @@ func (s *Server) resolve(a Peer, c Connect) (Target, bool) {
 		}
 		return t, true
 	case TargetRendezvous:
-		s.mu.Lock()
-		s.expireLocked()
-		nodes := append([][32]byte(nil), s.rdv[node]...)
-		s.mu.Unlock()
-		for _, n := range nodes {
-			if t, ok := s.cfg.Directory.Lookup(n); ok && t.Peer().Node != a.Node {
-				return t, true
-			}
+		n, ok := s.registrant(node, a.Node, c.Expect)
+		if !ok {
+			return nil, false
+		}
+		if t, ok := s.cfg.Directory.Lookup(n); ok && t.Peer().Node != a.Node {
+			return t, true
 		}
 	}
 	return nil, false
+}
+
+// registrant picks the one node a rendezvous CONNECT of the node from may reach; whoever else
+// registered the ID gets nothing. With expect it is the registrant whose node ID, as R
+// authenticated it on that node's session, gives the tag: every registrant is looked at, so
+// registering first takes nothing. Without expect it is the only registrant besides from. An ID
+// that two other nodes hold is a shared secret or a squatted one, R cannot tell which node is
+// meant, and nobody is called (fail closed).
+func (s *Server) registrant(rid, from [32]byte, expect []byte) ([32]byte, bool) {
+	s.mu.Lock()
+	s.expireLocked()
+	nodes := slices.Clone(s.rdv[rid])
+	s.mu.Unlock()
+	var only [32]byte
+	others := 0
+	for _, n := range nodes {
+		if n == from {
+			continue
+		}
+		if len(expect) == 0 {
+			only, others = n, others+1
+			continue
+		}
+		if tag := ExpectTag(rid, n); hmac.Equal(tag[:], expect) {
+			return n, true
+		}
+	}
+	return only, others == 1
 }
 
 // ipKey is the unit the per-IP limit counts: an IPv4 address, or the /64 of an IPv6 one (a host
@@ -401,15 +441,18 @@ func (s *Server) reserveRequester(a Peer) bool {
 	return true
 }
 
-// reserveTarget counts the circuit against the target's session. A full target is not
-// distinguishable from an absent one (the caller answers "unavailable").
-func (s *Server) reserveTarget(b Peer) bool {
+// reserveTarget counts the circuit against the target's session and against the pair of nodes. A
+// full target or pair is not distinguishable from an absent target (the caller answers
+// "unavailable"): "limit" for a pair would tell that two rendezvous IDs lead to one node.
+func (s *Server) reserveTarget(a, b Peer) bool {
+	pair := pairKey{a.Node, b.Node}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.perSess[b.SID] >= s.cfg.Limits.PerSession {
+	if s.perSess[b.SID] >= s.cfg.Limits.PerSession || s.perPair[pair] >= s.cfg.Limits.PerPair {
 		return false
 	}
 	s.perSess[b.SID]++
+	s.perPair[pair]++
 	return true
 }
 
@@ -426,6 +469,10 @@ func (s *Server) release(c *circuit) {
 	}
 	dec(c.a.peer.SID)
 	dec(c.b.peer.SID)
+	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
+	if s.perPair[pair]--; s.perPair[pair] <= 0 {
+		delete(s.perPair, pair)
+	}
 	if s.perIP[ip]--; s.perIP[ip] <= 0 {
 		delete(s.perIP, ip)
 	}
@@ -497,7 +544,7 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 		return
 	}
 	bp := t.Peer()
-	if !s.reserveTarget(bp) {
+	if !s.reserveTarget(a, bp) {
 		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a) })
 		return
 	}
@@ -562,14 +609,19 @@ func (s *Server) unreserveRequester(a Peer) {
 }
 
 // invite opens the stream to B, sends INCOMING and waits for ACCEPT. INCOMING.source is the
-// node R authenticated on its session with A.
+// node R authenticated on its session with A. It is sent only to a node the requester named
+// itself, by node ID or by expect: a rendezvous CONNECT without expect says nothing about who
+// holds the ID, so it must not tell that node who is calling.
 func (s *Server) invite(ctx context.Context, t Target, cir *circuit, a Peer, c Connect) (*mux.Stream, bool, bool) {
 	bst, err := t.OpenStream(ctx)
 	if err != nil {
 		return nil, false, false
 	}
 	bst.SetLimiter(limiter())
-	inc := Incoming{CID: cir.cid, Source: a.Node[:], Mode: c.Mode, Target: c.Target, WantAddr: c.WantAddr}
+	inc := Incoming{CID: cir.cid, Mode: c.Mode, Target: c.Target, WantAddr: c.WantAddr}
+	if c.TargetKind == TargetNode || len(c.Expect) > 0 {
+		inc.Source = a.Node[:]
+	}
 	if err := bst.WriteFrame(TypeIncoming, 0, inc.Append(nil)); err != nil {
 		bst.Reset(frame.CodePathFailed)
 		return nil, false, false
@@ -656,10 +708,11 @@ func (s *Server) expireLocked() {
 // dropRegLocked removes one registration from rdvOf, rdv and the day index.
 func (s *Server) dropRegLocked(node, rid [32]byte) {
 	of := s.rdvOf[node]
-	day, ok := of[rid]
+	e, ok := of[rid]
 	if !ok {
 		return
 	}
+	day := e.day
 	delete(of, rid)
 	if len(of) == 0 {
 		delete(s.rdvOf, node)
@@ -685,7 +738,8 @@ func (s *Server) dropRegLocked(node, rid [32]byte) {
 
 // handleRegister stores a node's rendezvous IDs for the current or the next day. A day outside
 // that window, or more IDs than the node may hold, ends the stream with an error code instead of
-// a REGISTERED that looks like success; the IDs that fit stay registered.
+// a REGISTERED that looks like success; the IDs that fit stay registered. There is no frame that
+// removes an ID: when the node needs a slot, an ID it stopped naming gives it up (staleIDs).
 func (s *Server) handleRegister(p Peer, st *mux.Stream, r Register) {
 	// The exchange is short; a stalled peer must not hold the stream longer than RegisterTimeout.
 	tm := s.clk.AfterFunc(s.cfg.RegisterTimeout, func() { st.Reset(frame.CodeTimeout) })
@@ -699,29 +753,50 @@ func (s *Server) handleRegister(p Peer, st *mux.Stream, r Register) {
 		st.Reset(frame.CodeRefused)
 		return
 	}
+	now := s.clk.Now()
 	of := s.rdvOf[p.Node]
 	if of == nil {
-		of = map[[32]byte]uint32{}
+		of = map[[32]byte]registration{}
 		s.rdvOf[p.Node] = of
 	}
-	overflow := false
+	// First mark every ID of this frame that is already held, so that none of them looks stale
+	// while the new ones look for room.
 	for _, id := range r.IDs {
-		var rid [32]byte
-		copy(rid[:], id)
-		k := regKey{p.Node, rid}
-		if old, have := of[rid]; have {
-			if old < r.Day { // renewed for a later day: move it in the index
-				delete(s.rdvDays[old], k)
-				of[rid] = r.Day
-				s.indexLocked(r.Day, k)
-			}
+		rid := [32]byte(id)
+		e, have := of[rid]
+		if !have {
+			continue
+		}
+		if e.day < r.Day { // renewed for a later day: move it in the index
+			k := regKey{p.Node, rid}
+			delete(s.rdvDays[e.day], k)
+			e.day = r.Day
+			s.indexLocked(r.Day, k)
+		}
+		e.named = now
+		of[rid] = e
+	}
+	var stale [][32]byte
+	looked, overflow := false, false
+	for _, id := range r.IDs {
+		rid := [32]byte(id)
+		if _, have := of[rid]; have {
 			continue
 		}
 		if len(of) >= s.cfg.Limits.MaxRendezvous {
-			overflow = true
-			break
+			if !looked {
+				stale, looked = staleIDs(of, r.Day, now), true
+			}
+			if len(stale) == 0 {
+				overflow = true
+				break
+			}
+			s.dropRegLocked(p.Node, stale[0])
+			stale = stale[1:]
+			s.rdvOf[p.Node] = of // dropping a node's last ID removes its entry
 		}
-		of[rid] = r.Day
+		k := regKey{p.Node, rid}
+		of[rid] = registration{day: r.Day, named: now}
 		s.indexLocked(r.Day, k)
 		s.rdv[rid] = append(s.rdv[rid], p.Node)
 	}
@@ -739,6 +814,36 @@ func (s *Server) handleRegister(p Peer, st *mux.Stream, r Register) {
 	_ = st.Close()
 }
 
+// staleAfter separates the registration rounds of a node: the frames of one round follow each
+// other closer than the REGISTER timeout.
+const staleAfter = RegisterTimeout
+
+// staleIDs returns the IDs a node has stopped naming, the longest unnamed first: those whose day
+// got a REGISTER of the node at least staleAfter after the last one that carried them. day and now
+// are those of the REGISTER being served. The latest round of a day is therefore never stale,
+// however old it is.
+func staleIDs(of map[[32]byte]registration, day uint32, now time.Time) [][32]byte {
+	latest := map[uint32]time.Time{day: now}
+	for _, e := range of {
+		if e.named.After(latest[e.day]) {
+			latest[e.day] = e.named
+		}
+	}
+	var out [][32]byte
+	for rid, e := range of {
+		if latest[e.day].Sub(e.named) >= staleAfter {
+			out = append(out, rid)
+		}
+	}
+	slices.SortFunc(out, func(x, y [32]byte) int {
+		if c := of[x].named.Compare(of[y].named); c != 0 {
+			return c
+		}
+		return bytes.Compare(x[:], y[:])
+	})
+	return out
+}
+
 func (s *Server) indexLocked(day uint32, k regKey) {
 	set := s.rdvDays[day]
 	if set == nil {
@@ -746,6 +851,13 @@ func (s *Server) indexLocked(day uint32, k regKey) {
 		s.rdvDays[day] = set
 	}
 	set[k] = struct{}{}
+}
+
+// Registrations is how many rendezvous IDs R holds for a node.
+func (s *Server) Registrations(node [32]byte) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.rdvOf[node])
 }
 
 // ForgetNode drops the registrations of a node whose session with R ended.
