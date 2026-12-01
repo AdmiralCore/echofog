@@ -360,6 +360,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	if err := inst.compose(cfg, prof, local, sources, ss); err != nil {
 		return nil, err
 	}
+	if err := inst.restoreCountry(); err != nil {
+		return nil, err
+	}
 	if cfg.Background != "" {
 		if err := inst.setState(node.Background(cfg.Background)); err != nil {
 			return nil, fmt.Errorf("mobile: config: %w", err)
