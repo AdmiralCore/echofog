@@ -280,8 +280,17 @@ member pass on `reach` events in spaces of any size.
 3 members it holds a session with, never back to the sender or to the author. One case goes to all
 of them: a change of the members (kind `member`) received from its own author. A newcomer knows
 nobody but who let it in when it writes its join, so that one is the only one who can tell the
-others, and nothing compares the logs again while the sessions stay up. At most 20 such events of
-one author at once, and one more every 5 s; past that they go to 3, as any news.
+others, and nothing compares the logs again while the sessions stay up. The receiver also starts
+the anti-entropy exchange of that space with the author: when several join at once, the joins of the
+others may reach a member before the newcomer's own does, and the newcomer, not a member there yet,
+is sent none of them. At most 20 such events of one author at once, and one more every 5 s; past
+that they go to 3, as any news, with no exchange.
+
+**A newcomer asks too.** It does not rely on what is sent to it. After its join it compares the logs
+of the space, both ways, with who let it in and with one more member picked at random: 1, 3, 7, 15,
+25, 55 and 115 s after the join, and then no more. A member that does not count it a participant yet
+answers nothing, and a later round asks again. These are the same sync messages as any other
+exchange.
 
 A receiver also has to learn a member's account without a DHT: a reach-only member publishes no
 device list. It comes from the record.

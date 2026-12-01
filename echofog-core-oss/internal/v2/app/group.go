@@ -1638,6 +1638,7 @@ func (a *App) onGroupChange(ch convlog.Change) {
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
 		r.Added = true
 		if b.put(r) == nil {
+			a.noteJoined(ch.Conv.Group, r.Issuer)
 			a.gev.mu.Lock()
 			if a.gev.addedAt == nil {
 				a.gev.addedAt = map[string]time.Time{}
