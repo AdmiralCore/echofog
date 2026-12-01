@@ -22,6 +22,8 @@ type previewGate struct {
 	allowed bool      // that frame went to the preview
 	last    time.Time // when the last frame went to the preview
 	next    uint16    // the sequence number the preview's next packet carries (renumbered in a row)
+	seenT0  bool      // a base frame has come (the T1 of a cycle needs its T0)
+	lowRef  bool      // the last T0 or T1 frame went to the preview: an upper frame may refer to it (CAPTURE-FIX-1)
 }
 
 // previewMinGap is the least time between two frames the preview takes.
@@ -60,9 +62,23 @@ func (g *previewGate) decide(plain []byte, now time.Time) bool {
 	if g.seen && key == g.frame {
 		return g.allowed
 	}
-	// FREEZE-1d item 2: only the base temporal layer (T0) goes to the preview, whole and unlimited; an upper
-	// frame's reference frames are not in the preview, so it is never taken
-	ok := m.Class() == 0
+	// CAPTURE-FIX-1: by time, not by layer. The base T0 always goes (it is the picture of a still screen).
+	// An upper frame goes only if the preview took its reference (the last T0 or T1 of its cycle) and at
+	// least previewMinGap has passed since the last frame it took. A dropped T1 stops its T2s until the next
+	// T0 or T1. Every frame goes whole (the packets share the decision), the sequence stays in a row.
+	gapOK := g.last.IsZero() || now.Sub(g.last) >= previewMinGap
+	var ok bool
+	switch m.Class() {
+	case 0:
+		ok = true
+		g.seenT0 = true
+		g.lowRef = true
+	case 1:
+		ok = g.seenT0 && gapOK
+		g.lowRef = ok
+	default:
+		ok = g.lowRef && gapOK
+	}
 	g.frame, g.seen, g.allowed = key, true, ok
 	if ok {
 		g.last = now
