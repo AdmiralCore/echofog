@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry } from '../src/lib/bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, judgeBridge } from '../src/lib/bridgewatch.js';
 
 // FREEZE-1b F1: the watch counts what the window SHOWS (frames of the videos, their playing time) and the
 // bridge's state, not the transport's bytes: a frozen picture over a moving transport is a dead bridge.
@@ -336,4 +336,57 @@ test('a hidden window pauses the watch; when shown again the window starts over 
   assert.equal(stalls, 0, 'two seconds shown: still inside the window');
   c.add(1000); await w.tick();
   assert.equal(stalls, 1, 'nothing shown for the full window after it was shown again');
+});
+
+// FREEZE-1e item 4: a still screen sends no frames and that is not a freeze. A freeze is frames that arrive and decode
+// with none shown; a dead bridge is a transport that does not move and a connection that is not up. Nothing arriving
+// over a connection that is up is quiet: no restart.
+test('judge: frames decoded but none shown is frozen; shown moving is alive', () => {
+  const prev = { shown: 5, decoded: 10, bytes: 100, connected: true };
+  assert.equal(judgeBridge(prev, { shown: 5, decoded: 20, bytes: 200, connected: true }), 'frozen');
+  assert.equal(judgeBridge(prev, { shown: 6, decoded: 20, bytes: 200, connected: true }), 'alive');
+});
+
+test('judge: nothing arriving over a connection that is up is quiet (a still screen), not a freeze', () => {
+  const prev = { shown: 5, decoded: 10, bytes: 100, connected: true };
+  assert.equal(judgeBridge(prev, { shown: 5, decoded: 10, bytes: 100, connected: true }), 'quiet');
+});
+
+test('judge: the transport not moving and the connection not up is dead', () => {
+  const prev = { shown: 5, decoded: 10, bytes: 100, connected: false };
+  assert.equal(judgeBridge(prev, { shown: 5, decoded: 10, bytes: 100, connected: false }), 'dead');
+});
+
+test('watch: a still screen over a connection that is up is never a stall, however long', async () => {
+  const c = clock();
+  let stalls = 0;
+  const stats = { decoded: 10, bytes: 100 };
+  const w = createShowWatch({
+    readShown: async () => 5,
+    readStats: async () => ({ ...stats }),
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 20; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0, 'twenty seconds of nothing arriving on a connected bridge: no restart');
+});
+
+test('watch: frames that decode with none shown are a freeze after the window', async () => {
+  const c = clock();
+  let stalls = 0;
+  let decoded = 10;
+  const w = createShowWatch({
+    readShown: async () => 5,
+    readStats: async () => ({ decoded: (decoded += 30), bytes: decoded * 10 }),
+    readState: () => 'connected',
+    onStall: () => stalls++,
+    now: c.now,
+    limitMs: 2000,
+  });
+  for (let i = 0; i < 2; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 0, 'inside the window');
+  for (let i = 0; i < 2; i++) { c.add(1000); await w.tick(); }
+  assert.equal(stalls, 1, 'decoded and not shown for the whole window: a freeze');
 });
