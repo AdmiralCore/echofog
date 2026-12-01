@@ -69,11 +69,12 @@ exposes only gomobile types:
 
 | Call | Meaning |
 |---|---|
-| `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests) |
+| `Start(configJSON, Callbacks, SecretStore) error` | starts the node; one node at a time. `configJSON`: `data_dir` (required), `mnemonic` (optional, the app owns the phrase), `platform`, `low_power`, `metered`, `mem_cap_mb`, `ephemeral` (throwaway account, tests), `background` (the lifecycle state to start in: `foreground` when empty, `limited`, `suspended`; another value fails the start). A start that fails closes what it opened |
 | `Stop() error` | stops the node and closes the store; safe when nothing runs |
 | `Call(command, argsJSON) (string, error)` | `argsJSON` a JSON object or empty: one domain command, the result is JSON (Go field names of the app layer's types), an unknown command or an unknown argument field is an error; a JSON array: the generic call below. A panic inside the call is returned as an error |
-| `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network and moves live sessions (wire.md §8.2) |
-| `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`) |
+| `NetworkChanged() error` | the app reports a network change; the core asks `LocalAddrs` again, forgets the marks of the old network, moves live sessions (wire.md §8.2) and looks at its mailbox queues at once |
+| `Background(state) error` | `foreground`, `limited` or `suspended` (§2 `background`); a change ends the pause of the mailbox fetch loop |
+| `FetchOnce(timeoutSeconds) error` | one fetch of the mailbox queues that returns when it is over, for a job the system schedules while the app keeps no connection. The limit is 25 s when not positive and at most 120 s. A suspended node is `limited` for the fetch and a few seconds after it, within the limit, so that receipts and the outbox can leave (best effort); then the state of `Background` holds again |
 | `NewMnemonic() (string, error)` | a new 12-word recovery phrase, for the app to show and keep |
 | `Callbacks.Protect(fd)`, `Callbacks.LocalAddrs()`, `Callbacks.OnEvent(json)` | the `protect`, `local_addrs` flags of §2, and the events |
 | `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
@@ -100,6 +101,16 @@ fields of the source (`message`, `at`, `notice`, `text`, `ref`, `rev`, `fresh`).
 key, link or message text. They are delivered from one goroutine, in order, through a queue of 64: a slow
 or stuck callback loses the oldest events and never blocks the core or `Stop`; a panic in the callback is
 caught.
+
+**Message signals.** Two events are fixed texts with nothing in them but these two fields:
+`{"kind":"message.new","source":"chat"}` and `{"kind":"message.request","source":"chat"}`. They tell the app
+that there is something to notify the user of, without saying what. A signal follows the `chat.changed` event
+of a change that brings a message of somebody else which is new to the reader, at most 7 days old by its
+sender's clock (the time a mailbox keeps an item), not silenced by the chat's local settings, in a chat that
+has unread messages (or a reply in a followed thread). It is `message.request` when the chat is a stranger's
+request the user has not answered, and the app SHOULD show that without sound or vibration; otherwise it is
+`message.new`. A blocked sender gives no signal. Recent history that arrives after joining a group can give
+one signal. The queue of events may drop a signal like any other event.
 
 **Not in this task:** `tun_fd`, calls, files/2, exit, the memory-lock fallback of §1.2 (all later tasks).
 No wire format changes.
