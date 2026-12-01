@@ -91,7 +91,11 @@ func (a *App) claimJoinAsk(group string, now time.Time) bool {
 
 // RetryPendingJoins sends the join message of every group that still waits for an admission again, at
 // most once a minute per group. It returns how many groups were asked.
-func (a *App) RetryPendingJoins(ctx context.Context) int {
+// RetryPendingJoins is the person's "send again": every waiting join whose link still holds is asked again.
+func (a *App) RetryPendingJoins(ctx context.Context) int { return a.retryWaiting(ctx, false) }
+
+// retryWaiting asks again the waiting joins; due leaves out those whose term has passed (the background repeat).
+func (a *App) retryWaiting(ctx context.Context, due bool) int {
 	b, cv, err := a.groupEnv()
 	if err != nil {
 		return 0
@@ -103,7 +107,7 @@ func (a *App) RetryPendingJoins(ctx context.Context) int {
 			break
 		}
 		r, ok := b.rec(id)
-		if !ok || r.pendingUntil() == 0 || r.Until > 0 && r.Until <= now.Unix() { // the link is over: nothing goes
+		if !ok || r.pendingUntil() == 0 || r.Until > 0 && r.Until <= now.Unix() || due && r.waitOver(now) { // the link is over, or the background repeat is past its term: nothing goes
 			continue
 		}
 		c := convlog.Group(id)
@@ -131,7 +135,7 @@ func (a *App) startJoinRetry() {
 	go func() {
 		defer close(done)
 		for {
-			a.RetryPendingJoins(ctx)
+			a.retryWaiting(ctx, true)
 			t := time.NewTimer(joinDelay(mrand.Float64()))
 			select {
 			case <-ctx.Done():
