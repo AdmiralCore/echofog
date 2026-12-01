@@ -155,6 +155,7 @@ type Service struct {
 	work   sync.WaitGroup // the workers Dispatch left running
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
 	calls  chan struct{}  // the accounts called for letters in the mailbox at once
+	hedge  time.Duration  // DirectHedge, but for a test
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
@@ -260,7 +261,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, calls: make(chan struct{}, callLanes), places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte

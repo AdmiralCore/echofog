@@ -153,7 +153,7 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 		st, err := open.DeliverOpen(ctx, device, env)
 		direct <- answer{st, err}
 	}()
-	hedge := time.NewTimer(DirectHedge)
+	hedge := time.NewTimer(s.hedge)
 	defer hedge.Stop()
 
 	var box chan bool // the deposit on its way, nil before it and after its answer

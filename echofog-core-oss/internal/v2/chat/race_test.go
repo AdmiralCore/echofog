@@ -134,8 +134,12 @@ func status(p *peer, id [16]byte) State {
 func established(t *testing.T, w *world, a, b *peer, l *ways) {
 	t.Helper()
 	l.open[b.self.Device] = true
+	// with the mailbox shut the pass waits for the session, however long a loaded machine takes to
+	// start the chat session: this letter must leave no deposit behind
+	w.mailDown = true
 	id := w.send(a, b, "hello")
-	w.pass(a, 5*time.Second)
+	w.pass(a, 10*time.Second)
+	w.mailDown = false
 	if st := status(a, id); st != StateDelivered {
 		t.Fatalf("the first letter: %v", st)
 	}
@@ -144,6 +148,9 @@ func established(t *testing.T, w *world, a, b *peer, l *ways) {
 func TestHealthySessionCostsNoDeposit(t *testing.T) {
 	w, a, b, l := racing(t)
 	established(t, w, a, b, l)
+	// what is looked at is that a session that answers leaves the mailbox alone, not how fast a
+	// loaded machine answers
+	a.svc.hedge = 5 * time.Second
 	for _, s := range []string{"one", "two", "three"} {
 		id := w.send(a, b, s)
 		w.pass(a, 5*time.Second)
@@ -151,7 +158,7 @@ func TestHealthySessionCostsNoDeposit(t *testing.T) {
 			t.Fatalf("%s: %v", s, st)
 		}
 	}
-	time.Sleep(2 * DirectHedge)
+	a.svc.Wait()
 	if n := w.deposits(b); n != 0 {
 		t.Fatalf("%d deposits with a session that answers, want none", n)
 	}
