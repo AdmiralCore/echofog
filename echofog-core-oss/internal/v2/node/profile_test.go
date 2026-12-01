@@ -65,9 +65,11 @@ func TestDefaultProfiles(t *testing.T) {
 				Platform: node.PlatformDesktop,
 				// the client builds offer path-migration (CALL-RELAY-1); a server node does not
 				PathMigration: true,
-				Background:    node.BackgroundForeground,
-				TunFD:         -1,
-				UDP:           node.UDPFull,
+				// a desktop asks its home router to forward its listener's port (WIRE-1)
+				PortMapping: true,
+				Background:  node.BackgroundForeground,
+				TunFD:       -1,
+				UDP:         node.UDPFull,
 			},
 		},
 		{

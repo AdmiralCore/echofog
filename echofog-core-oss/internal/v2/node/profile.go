@@ -138,6 +138,9 @@ func DefaultProfile(p Platform) Profile {
 	default:
 		prof.Platform = PlatformDesktop
 		prof.UDP = UDPFull
+		// A desktop behind a home router asks it to forward the port of its listener, if it has a
+		// public one (T6.5b). Behind a proxy and in a hidden node nothing is asked.
+		prof.PortMapping = true
 	}
 	return prof
 }

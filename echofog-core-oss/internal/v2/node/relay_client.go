@@ -209,6 +209,9 @@ func freeSlot[K comparable](m map[K]int, k K) {
 
 // punchEnabled: punching needs a datagram side and a profile that may send extra datagrams.
 func (r *Runtime) punchEnabled() bool {
+	if p, ok := r.cfg.PunchNet.(interface{ Ready() bool }); ok && !p.Ready() {
+		return false
+	}
 	return r.cfg.PunchNet != nil && r.cfg.Profile.UDP != UDPBlocked
 }
 

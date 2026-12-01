@@ -354,6 +354,13 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		Country:         countryOf,
 		Events:          sink,
 		Chat:            true,
+		// direct paths (WIRE-1). A phone has no listener yet, so no socket to punch from.
+		Features: node.AppFeatures(),
+		PunchNet: &node.Noise3Punch{},
+		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
+			a := getApp()
+			return a != nil && a.MayLearnAddress(nd)
+		}},
 		ChatEvents: chat.Events{
 			Message: func(in chat.Incoming) {
 				if a := getApp(); a != nil {
