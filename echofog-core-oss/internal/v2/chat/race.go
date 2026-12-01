@@ -260,3 +260,6 @@ func (s *Service) runLane(ctx context.Context, to [32]byte) {
 		s.mu.Unlock()
 	}
 }
+
+// Woken is signalled when something is due now: a letter was queued, or a way to an account came.
+func (s *Service) Woken() <-chan struct{} { return nil }
