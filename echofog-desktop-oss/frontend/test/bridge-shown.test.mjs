@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate } from '../src/lib/bridgewatch.js';
+import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry } from '../src/lib/bridgewatch.js';
 
 // FREEZE-1b F1: the watch counts what the window SHOWS (frames of the videos, their playing time) and the
 // bridge's state, not the transport's bytes: a frozen picture over a moving transport is a dead bridge.
@@ -254,4 +254,62 @@ test('the rebuild gate: one at a time, and a pause before the next', () => {
   assert.equal(g.tryStart(), false, 'within the gap');
   t = 10000;
   assert.equal(g.tryStart(), true, 'after the gap');
+});
+
+// FREEZE-1e item 1 (case C): a rebuild refused for the pause is not lost: it runs once when the pause ends,
+// one timer only; a request while one is under way is silent (busy).
+function pacer(run) {
+  const timers = [];
+  let t = 0;
+  const gate = createRebuildGate({ minGapMs: 10000, now: () => t });
+  const d = createDeferredRetry({
+    gate,
+    run,
+    setTimer: (fn, ms) => { const h = { fn, ms }; timers.push(h); return h; },
+    clearTimer: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
+  });
+  return { d, timers, setNow: (v) => { t = v; } };
+}
+
+test('case C: a second rebuild refused for the pause runs once when the pause ends; one timer; busy is silent', async () => {
+  let runs = 0;
+  const p = pacer(async () => { runs++; });
+  assert.equal(p.d.request('pc1'), 'started');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(runs, 1);
+  p.setNow(5000);
+  assert.equal(p.d.request('pc1'), 'deferred', 'refused for the pause: deferred, not dropped');
+  assert.equal(p.timers.length, 1);
+  assert.equal(p.timers[0].ms, 5000, 'the timer is the rest of the pause');
+  assert.equal(p.d.request('pc1'), 'deferred');
+  assert.equal(p.timers.length, 1, 'one timer only');
+  p.setNow(10000);
+  p.timers[0].fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(runs, 2, 'the deferred rebuild ran at the end of the pause');
+});
+
+// FREEZE-1e item 1 (case D): a rebuild that fails frees the gate; the next request after the pause runs
+test('case D: a rebuild that fails does not leave the gate shut: the next request after the pause runs', async () => {
+  let runs = 0;
+  const p = pacer(async () => { runs++; if (runs === 1) throw new Error('no bridge'); });
+  p.d.request('pc1');
+  await new Promise((r) => setImmediate(r));
+  p.setNow(3000);
+  assert.equal(p.d.request('pc1'), 'deferred');
+  p.setNow(10000);
+  p.timers[0].fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(runs, 2, 'the rebuild after the failed one was not lost');
+});
+
+test('cancel drops the deferred rebuild (the call ended)', async () => {
+  let runs = 0;
+  const p = pacer(async () => { runs++; });
+  p.d.request('pc1');
+  await new Promise((r) => setImmediate(r));
+  p.setNow(2000);
+  p.d.request('pc1');
+  p.d.cancel();
+  assert.equal(p.timers.length, 0, 'no timer after cancel');
 });
