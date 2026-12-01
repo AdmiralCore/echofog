@@ -84,25 +84,31 @@ func sealedPhrase(dir string, ss SecretStore) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := sealPhrase(dir, phrase, ss); err != nil {
+		return "", err
+	}
+	return phrase, nil
+}
+
+// sealPhrase writes the phrase sealed by the keystore as the account file of dir.
+func sealPhrase(dir, phrase string, ss SecretStore) error {
 	raw := []byte(phrase)
-	blob, err = ss.Wrap(raw, []byte(identityEntropy))
+	blob, err := ss.Wrap(raw, []byte(identityEntropy))
 	for i := range raw {
 		raw[i] = 0
 	}
 	if err != nil {
-		return "", fmt.Errorf("mobile: the keystore did not seal the account: %w", err)
+		return fmt.Errorf("mobile: the keystore did not seal the account: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return err
 	}
+	path := filepath.Join(dir, identityFile)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
-		return "", err
+		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return "", err
-	}
-	return phrase, nil
+	return os.Rename(tmp, path)
 }
 
 // deviceKeys loads the device secrets from the sealed store, or makes and keeps them: they are

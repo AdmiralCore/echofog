@@ -101,9 +101,8 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
-	// methods is the allow list of the generic call (Call with a JSON array). It lists nothing until
-	// the object that answers it is chosen (docs/design/android-client.md §2.3); a nil table refuses
-	// every name.
+	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
+	// run (screens.go). A nil table refuses every name.
 	methods *bridge.Table
 	// wanted is the state Background asked for, fetching the fetches in flight (delivery.go).
 	stateMu  sync.Mutex
@@ -376,6 +375,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		return nil, err
 	}
 	if err := inst.restoreCountry(); err != nil {
+		return nil, err
+	}
+	if inst.methods, err = inst.screenMethods(); err != nil {
 		return nil, err
 	}
 	if cfg.Background != "" {

@@ -22,17 +22,25 @@ const (
 
 // restoreCountry applies the country the user chose in an earlier run.
 func (i *instance) restoreCountry() error {
+	choice, err := i.chosenCountry()
+	if err == nil && choice != "" {
+		i.rt.SetCountry(choice)
+	}
+	return err
+}
+
+var errCountry = errors.New("mobile: a country is two Latin letters, none or empty")
+
+// chosenCountry is the kept choice: "" (automatic), "none" or two lower-case letters.
+func (i *instance) chosenCountry() (string, error) {
 	raw, err := i.store.Store(mobileNS).Get([]byte(countryKey))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("mobile: country: %w", err)
+		return "", fmt.Errorf("mobile: country: %w", err)
 	}
-	if len(raw) > 0 {
-		i.rt.SetCountry(string(raw))
-	}
-	return nil
+	return string(raw), nil
 }
 
 // setCountry takes a two-letter code, "none" (do not say) or "" (automatic), keeps it and applies it.
@@ -40,7 +48,7 @@ func (i *instance) setCountry(choice string) error {
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	letters := len(choice) == 2 && strings.Trim(choice, "abcdefghijklmnopqrstuvwxyz") == ""
 	if choice != "" && choice != node.CountryNone && !letters {
-		return errors.New("mobile: a country is two Latin letters, \"none\" or empty")
+		return errCountry
 	}
 	if err := i.store.Store(mobileNS).Put([]byte(countryKey), []byte(choice)); err != nil {
 		return fmt.Errorf("mobile: country: %w", err)

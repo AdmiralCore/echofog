@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 )
 
 // MaxArgs bounds the argument array of one call.
@@ -139,7 +141,12 @@ func plain(t reflect.Type) bool {
 }
 
 // Names returns the listed names, sorted.
-func (t *Table) Names() []string { return nil }
+func (t *Table) Names() []string {
+	if t == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(t.methods))
+}
 
 // Call runs the listed method name with args, a JSON array of its arguments in order, and returns
 // its result as JSON ("null" when it has none). A method's own error is returned unchanged and

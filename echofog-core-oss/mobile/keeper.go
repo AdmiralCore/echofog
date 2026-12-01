@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,31 +36,36 @@ func (i *instance) keptEntry() (bootstrap.Entry, node.DeviceID, bool) {
 	if err != nil || len(es) != 1 {
 		return bootstrap.Entry{}, node.DeviceID{}, false
 	}
-	e := es[0]
+	dev, ok := entryDevice(es[0])
+	return es[0], dev, ok
+}
+
+// entryDevice is the device an entry names; a bare address names none, and joins nothing.
+func entryDevice(e bootstrap.Entry) (node.DeviceID, bool) {
 	switch {
 	case e.Kind == bootstrap.KindDevice:
-		return e, node.DeviceID(e.Device), true
+		return node.DeviceID(e.Device), true
 	case e.Kind == bootstrap.KindCard && e.Card != nil:
-		return e, node.DeviceID(e.Card.DeviceID), true
+		return node.DeviceID(e.Card.DeviceID), true
 	}
-	return bootstrap.Entry{}, node.DeviceID{}, false // a bare address joins nothing
+	return node.DeviceID{}, false
 }
 
 func (i *instance) keepEntry(line string) error {
 	return i.store.Store(mobileNS).Put([]byte(entryKey), []byte(strings.TrimSpace(line)))
 }
 
+// sessionWith reports whether a session with the device lives.
+func (i *instance) sessionWith(dev node.DeviceID) bool {
+	return slices.ContainsFunc(i.rt.Status().Sessions, func(s node.SessionStatus) bool { return s.Device == dev })
+}
+
 // redial dials the kept entry unless a session with it lives, and reports whether nothing is left to
 // do. A runtime that is suspended refuses the dial itself.
 func (i *instance) redial(ctx context.Context) bool {
 	e, dev, ok := i.keptEntry()
-	if !ok {
+	if !ok || i.sessionWith(dev) {
 		return true
-	}
-	for _, s := range i.rt.Status().Sessions {
-		if s.Device == dev {
-			return true
-		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, redialTimeout)
 	defer cancel()
