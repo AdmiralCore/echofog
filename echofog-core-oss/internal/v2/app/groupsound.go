@@ -29,7 +29,7 @@ func (a *App) GroupSound(ctx context.Context, id, emoji string, audio []byte) er
 	raw, _, err := cv.Log().AppendSound(c, emoji, audio)
 	if err != nil {
 		if errors.Is(err, convlog.ErrBadSound) || errors.Is(err, convlog.ErrBadBody) {
-			return ErrRequest
+			return ErrSoundRequest
 		}
 		return rightErr(err)
 	}

@@ -61,7 +61,7 @@ func TestAManagerSetsASoundAndTheMembersHearOfIt(t *testing.T) {
 		if name == "empty emoji" {
 			emoji = ""
 		}
-		if err := alice.app.GroupSound(ctx, id, emoji, bad); !errors.Is(err, app.ErrRequest) {
+		if err := alice.app.GroupSound(ctx, id, emoji, bad); !errors.Is(err, app.ErrSoundRequest) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

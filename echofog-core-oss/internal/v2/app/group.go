@@ -631,10 +631,17 @@ func (a *App) GroupRoleSave(ctx context.Context, id string, r GroupRole) (GroupR
 	if err != nil {
 		return GroupRole{}, err
 	}
+	if r.ID == "" { // a new role: the core mints its id, as the protocol-1 backend does
+		b := make([]byte, 4)
+		if _, err := rand.Read(b); err != nil {
+			return GroupRole{}, err
+		}
+		r.ID = "r-" + hex.EncodeToString(b)
+	}
 	raw, _, err := cv.Log().AppendRole(c, &convlog.RoleDef{Id: r.ID, Title: r.Title, Color: r.Color, Rank: int32(r.Rank), Perms: r.Perms})
 	if err != nil {
 		if errors.Is(err, convlog.ErrBadBody) {
-			return GroupRole{}, ErrRequest
+			return GroupRole{}, ErrRoleRequest
 		}
 		return GroupRole{}, rightErr(err)
 	}
@@ -1744,3 +1751,10 @@ func (a *App) GroupAddMember(ctx context.Context, id, node string) error {
 	}
 	return nil
 }
+
+// ErrRoleRequest reports a role whose parameters are not usable (its name, its rank, its permissions).
+// Apart from ErrRequest, so the window names the role, not the term of an invitation.
+var ErrRoleRequest = errors.New("app: bad role")
+
+// ErrSoundRequest reports a chat sound the receivers would refuse (its file or its reaction).
+var ErrSoundRequest = errors.New("app: bad sound")
