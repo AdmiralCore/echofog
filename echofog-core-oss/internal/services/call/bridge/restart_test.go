@@ -3,6 +3,7 @@
 package bridge
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -60,13 +61,16 @@ func TestBridgeComesBackAfterTheLinkToThePageBreaks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			network := newUINetwork(t)
-			var mics atomic.Int64
+			var mics, whispers atomic.Int64
 			var mu sync.Mutex
 			var states []bool
 			b, err := NewLocalMediaBridge(Options{
 				OnLocalRTP: func(role string, _ []byte) {
-					if role == RoleMic {
+					switch role {
+					case RoleMic:
 						mics.Add(1)
+					case RoleWhisper:
+						whispers.Add(1)
 					}
 				},
 				OnState:  func(up bool) { mu.Lock(); states = append(states, up); mu.Unlock() },
@@ -113,15 +117,25 @@ func TestBridgeComesBackAfterTheLinkToThePageBreaks(t *testing.T) {
 			network.cut.Store(false)
 
 			started := time.Now()
-			again, err := b.RestartOffer()
-			require.NoError(t, err)
-			require.NoError(t, ui.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: again}))
-			reply, err := ui.pc.CreateAnswer(nil)
-			require.NoError(t, err)
-			gathered := webrtc.GatheringCompletePromise(ui.pc)
-			require.NoError(t, ui.pc.SetLocalDescription(reply))
-			<-gathered
-			require.NoError(t, b.SetRemoteAnswer(ui.pc.LocalDescription().SDP))
+			// restart does what the window does with a restart offer
+			restart := func() string {
+				again, err := b.RestartOffer()
+				require.NoError(t, err)
+				require.NoError(t, ui.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: again}))
+				reply, err := ui.pc.CreateAnswer(nil)
+				require.NoError(t, err)
+				gathered := webrtc.GatheringCompletePromise(ui.pc)
+				require.NoError(t, ui.pc.SetLocalDescription(reply))
+				<-gathered
+				require.NoError(t, b.SetRemoteAnswer(ui.pc.LocalDescription().SDP))
+				return again
+			}
+			again := restart()
+
+			// every line is still there, the whisper with its own parameters
+			require.Equal(t, strings.Count(offer, "\nm="), strings.Count(again, "\nm="))
+			require.Equal(t, strings.Count(offer, "a=mid:"), strings.Count(again, "a=mid:"))
+			require.Contains(t, again, whisperFmtp)
 
 			before := mics.Load()
 			require.Eventually(t, func() bool { up, _ := last(); return up && mics.Load() > before+5 },
@@ -136,6 +150,17 @@ func TestBridgeComesBackAfterTheLinkToThePageBreaks(t *testing.T) {
 					Payload: rtpUnit(t, 0x9, seq, 960*uint32(seq), "voice")})
 				return len(ui.packets("efslot-a0")) > 0
 			}, 3*time.Second, 20*time.Millisecond, "the voices did not come back")
+
+			// A second loss is restarted the same way, and the whisper line still carries.
+			restart()
+			before = mics.Load()
+			var wseq uint16
+			require.Eventually(t, func() bool {
+				wseq++
+				_ = ui.whisper.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: wseq,
+					Timestamp: uint32(wseq) * 960}, Payload: []byte("psst")})
+				return mics.Load() > before+5 && whispers.Load() > 0
+			}, 3*time.Second, 20*time.Millisecond, "the second restart lost the microphone or the whisper")
 		})
 	}
 }
