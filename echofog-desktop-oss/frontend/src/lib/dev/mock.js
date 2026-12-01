@@ -1003,6 +1003,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   RemoveGroupMember: (_g, id) => { const i = groupMembers.findIndex((x) => x.peerId === id); if (i < 0) throw new Error('this person is not in the group'); groupMembers.splice(i, 1); return null; },
   UnbanGroupMember: async () => {},
   GroupBans: async () => [],
+  ForgetGroup: async () => {},
   AddGroupMember: (_g, key) => { if (!/^[0-9a-f]{64}$/i.test(key)) throw new Error('member key must be 32 bytes of hex'); groupMembers.push({ peerId: hex(40 + groupMembers.length), role: 'member' }); return null; },
   LeaveGroup: () => null,
   TransferGroupOwnership: (_g, id) => { groupMembers.forEach((m) => { if (m.role === 'owner') m.role = 'admin'; }); const t = groupMembers.find((x) => x.peerId === id); t.role = 'owner'; groups[0].myRole = 'admin'; return null; },

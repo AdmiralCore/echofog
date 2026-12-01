@@ -7,6 +7,7 @@
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
   import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
   import { searchText, submitDetail } from '../tones.js';
+  import { loadChats } from '../stores/chats.js';
   import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
   import { closedDefault } from '../door.js';
   import { ask } from '../stores/dialog.js';
@@ -315,6 +316,15 @@
     }, true);
   });
   onDestroy(() => window.runtime?.OnFileDropOff?.());
+  // an ended line (removed, banned): it leaves the list, by the person's word only
+  async function forgetEnded() {
+    try {
+      await App.ForgetGroup(conv.groupId);
+      await loadChats();
+    } catch (err) {
+      chatError.set(errText(err));
+    }
+  }
 </script>
 
 <svelte:window on:keydown={windowKey} />
@@ -348,7 +358,9 @@
 
     <PinBar chatId={conv.id} canPin={conv.can.pin} />
 
-    {#if conv.kind === 'group' && conv.pending}
+    {#if conv.kind === 'group' && conv.ended}
+      <div class="small upg ended"><span>{$t('chats.ended.' + conv.ended)}</span> <button class="ghost small" on:click={forgetEnded}>{$t('chats.forget')}</button></div>
+    {:else if conv.kind === 'group' && conv.pending}
       <div class="small upg pending"><Icon name="clock" size={14} /> <span>{$t('chats.pending.' + conv.pending)}</span></div>
     {:else if conv.kind === 'group' && !conv.upgraded}
       <p class="small upg">{$t('chats.groupNotUpgraded')}</p>
@@ -381,6 +393,8 @@
 
     {#if conv.kind === 'direct' && conv.blocked}
       <!-- no composer: a blocked person gets nothing either way -->
+    {:else if conv.kind === 'group' && conv.ended}
+      <p class="small muted bar ro"><Icon name="lock" size={14} /> {$t('chats.ended.' + conv.ended)}</p>
     {:else if conv.kind === 'group' && conv.pending}
       <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.pending.short')}</p>
     {:else if mutedUntil * 1000 > Date.now()}

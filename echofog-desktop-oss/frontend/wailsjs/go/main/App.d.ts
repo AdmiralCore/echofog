@@ -365,6 +365,7 @@ export function RemoveBootstrapNode(arg1:string):Promise<void>;
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 export function UnbanGroupMember(arg1:string,arg2:string):Promise<void>;
 export function GroupBans(arg1:string):Promise<Array<string>>;
+export function ForgetGroup(arg1:string):Promise<void>;
 
 export function RemoveJoinedPeer(arg1:string):Promise<void>;
 
