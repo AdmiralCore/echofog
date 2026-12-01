@@ -48,18 +48,26 @@ type dialResult struct {
 // Dial implements punch.Net: one DialFrom per target, in parallel, sharing the Init budget; the first
 // carrier wins and the other dials are cancelled (a late winner is closed).
 func (p *PunchNet) Dial(ctx context.Context, targets []netip.AddrPort, budget int) (mux.Carrier, error) {
-	if len(targets) == 0 || p.Card == nil || p.Card.Body == nil {
-		return nil, errors.New("noise3: punch dial without targets or card")
-	}
+	dialer, card := p.Dialer, p.Card
 	var base *pb.Addr
-	for _, a := range p.Card.Addrs() {
-		if a.GetSuite() == objects.SuiteNoise3 {
-			base = a
-			break
+	switch {
+	case len(targets) == 0:
+		return nil, errors.New("noise3: punch dial without targets")
+	case p.Mask != nil:
+		// the key of the peer's offer, for this attempt only; no card address is needed
+		dialer.MaskKey, base = p.Mask, &pb.Addr{Suite: objects.SuiteNoise3}
+	case card == nil || card.Body == nil:
+		return nil, errors.New("noise3: punch dial without a key or a card")
+	default:
+		for _, a := range card.Addrs() {
+			if a.GetSuite() == objects.SuiteNoise3 {
+				base = a
+				break
+			}
 		}
-	}
-	if base == nil {
-		return nil, errors.New("noise3: the peer card has no noise3 address")
+		if base == nil {
+			return nil, errors.New("noise3: the peer card has no noise3 address")
+		}
 	}
 	per := max(budget/len(targets), 1)
 	dctx, cancel := context.WithCancel(ctx)
@@ -68,7 +76,7 @@ func (p *PunchNet) Dial(ctx context.Context, targets []netip.AddrPort, budget in
 		addr := proto.Clone(base).(*pb.Addr)
 		addr.Host, addr.Port = t.Addr().String(), uint32(t.Port())
 		go func() {
-			c, err := p.Listener.DialFrom(dctx, p.Dialer, carrier.DialRequest{Card: p.Card, Addr: addr}, per)
+			c, err := p.Listener.DialFrom(dctx, dialer, carrier.DialRequest{Card: card, Addr: addr}, per)
 			ch <- dialResult{c, err}
 		}()
 	}

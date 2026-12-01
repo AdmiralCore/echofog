@@ -17,6 +17,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier/quicx"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/shape"
 )
 
 // DialerConfig configures the noise3 dialer.
@@ -58,7 +59,7 @@ func (d *Dialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if req.Card == nil || req.Addr == nil {
+	if req.Addr == nil || (req.Card == nil && d.cfg.MaskKey == nil) {
 		return nil, fmt.Errorf("%w: card or address missing", ErrBadConfig)
 	}
 	if req.Addr.GetSuite() != objects.SuiteNoise3 {
@@ -74,13 +75,24 @@ func (d *Dialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier
 	if clock == nil {
 		clock = newSystemClock()
 	}
-	maskPub, err := cardMaskKey(req.Card, req.Addr, clock.Now())
-	if err != nil {
-		return nil, err
-	}
-	profile, err := addressProfile(req.Addr)
-	if err != nil {
-		return nil, err
+	var (
+		maskPub [32]byte
+		profile *shape.Profile
+		err     error
+	)
+	if d.cfg.MaskKey != nil {
+		// The key was given by the peer itself (services.md §6.4), and the shape is the default one.
+		maskPub = *d.cfg.MaskKey
+		if profile, err = shape.Builtin(shape.IDDefaultUDP); err != nil {
+			return nil, err
+		}
+	} else {
+		if maskPub, err = cardMaskKey(req.Card, req.Addr, clock.Now()); err != nil {
+			return nil, err
+		}
+		if profile, err = addressProfile(req.Addr); err != nil {
+			return nil, err
+		}
 	}
 	tlsConf := d.cfg.TLSConfig
 	if tlsConf == nil {
