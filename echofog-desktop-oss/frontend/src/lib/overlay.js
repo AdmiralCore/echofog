@@ -232,3 +232,27 @@ export function taperWidth(i, n, w) {
   const t = Math.min(i, n - 1 - i) / Math.max(1, Math.floor((n - 1) / 2));
   return w * (0.33 + 0.67 * Math.min(1, t));
 }
+
+/**
+ * The guard of the overlay's handlers (STREAM-FX-1): a handler that throws switches the layer off until the call
+ * ends. It is not retried, the layer is cleared once, and one line goes to the log. The video is not touched.
+ */
+export function createOverlayGuard({ log = () => {}, clear = () => {} } = {}) {
+  let on = true;
+  return {
+    enabled: () => on,
+    wrap(name, fn) {
+      return (...args) => {
+        if (!on) return undefined;
+        try {
+          return fn(...args);
+        } catch (err) {
+          on = false;
+          clear();
+          log(`overlay ${name} off: ${err && err.message ? err.message : err}`);
+          return undefined;
+        }
+      };
+    },
+  };
+}

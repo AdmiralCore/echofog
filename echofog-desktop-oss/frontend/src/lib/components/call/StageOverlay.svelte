@@ -9,7 +9,7 @@
     import {
         frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, splitGraphemes,
+        smoothPath, taperWidth, toneEffect, splitGraphemes, createOverlayGuard,
     } from '../../overlay.js';
     import { toneGlyph } from '../../toneglyphs.js';
     import { TONES } from '../../tones.js';
@@ -18,6 +18,7 @@
     import { roomSwitches, sendScrawl, sendComment } from '../../stores/call.store.js';
     import { callService } from '../../services/call.service.js';
     import { t } from '../../i18n/index.js';
+    import { log } from '../../uilog.js';
     import IconButton from '../ui/IconButton.svelte';
     import Icon from '../ui/Icon.svelte';
 
@@ -36,6 +37,7 @@
     let commenting = false;
     let text = '';
     let tone = '';
+    let penWidth = 2; // the stroke's thickness on the wire (the send's width): 1, 2 or 3
 
     $: still = overlayStill(reducedMotionPreferred(), $reduceMotionPref);
     $: rect = frameRect(boxW, boxH, streamW || vidW, streamH || vidH);
@@ -55,13 +57,29 @@
     let seq = 0;
     let raf = 0;
 
-    function onScrawl(e) {
+    // a handler that throws switches the layer off until the call ends (STREAM-FX-1): cleared, one log line
+    const guard = createOverlayGuard({
+        log: (m) => log.warn('call', m),
+        clear: () => clearAll(),
+    });
+    function clearAll() {
+        segs = [];
+        stillList = [];
+        stillShown = [];
+        if (layer) layer.innerHTML = '';
+        if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function onScrawlRaw(e) {
         if (!scrawlsOn) return;
         segs = boundedPush(segs, { id: ++seq, at: performance.now(), color: e.color, width: e.width, points: e.points }, SCRAWL_MAX);
         if (!raf) raf = requestAnimationFrame(paint);
     }
 
-    function paint(now) {
+    const SPARKS = 12; // at most this many sparks per stroke (STREAM-FX-1)
+    const onScrawl = guard.wrap('scrawl', onScrawlRaw);
+    const paint = guard.wrap('paint', paintRaw);
+    function paintRaw(now) {
         raf = 0;
         if (!canvas) return;
         const dpr = window.devicePixelRatio || 1;
@@ -109,6 +127,21 @@
                 ctx.stroke();
             }
             ctx.shadowBlur = 0;
+            // the fade: sparks rise from the stroke's end, at most SPARKS per stroke, on this canvas only (STREAM-FX-1)
+            const fade = (age - (SCRAWL_LIFE_MS - 600)) / 600; // the last 600 ms of its life (overlay.js SCRAWL_FADE_MS)
+            if (!still && fade > 0 && fade < 1 && pts.length) {
+                const end = pts[pts.length - 1];
+                const ex = (end.x / 4095) * w, ey = (end.y / 4095) * h;
+                ctx.fillStyle = colorCss(s.color);
+                for (let k = 0; k < SPARKS; k++) {
+                    const a = (k * 2.399 + s.id) % (Math.PI * 2);
+                    const r = fade * 26 * dpr * (0.4 + ((k * 37) % 10) / 14);
+                    ctx.globalAlpha = 1 - fade;
+                    ctx.beginPath();
+                    ctx.arc(ex + Math.cos(a) * r, ey + Math.sin(a) * r - fade * 14 * dpr, Math.max(0.6, pen * 0.35 * (1 - fade)), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
         }
         if (segs.length) raf = requestAnimationFrame(paint);
         else ctx.clearRect(0, 0, w, h);
@@ -120,10 +153,11 @@
     let active = 0;
     let stillList = [];
     let stillShown = [];
+    const onDanmaku = guard.wrap('danmaku', onDanmakuRaw);
     let stillTimer;
     let cseq = 0;
 
-    function onDanmaku(e) {
+    function onDanmakuRaw(e) {
         if (!commentsOn) return;
         if (still) {
             stillList = boundedPush(stillList, { id: ++cseq, text: e.text, tone: e.tone, at: Date.now() }, DANMAKU_MAX);
@@ -183,7 +217,7 @@
         const send = pts.slice(0, 24);
         const last = send[send.length - 1];
         lastFlush = now;
-        sendScrawl(2, send).then((note) => { if (note && !/Слишком часто/.test(note)) callService.notify(note); });
+        sendScrawl(penWidth, send).then((note) => { if (note && !/Слишком часто/.test(note)) callService.notify(note); });
         pts = end ? [] : [{ t: 0, x: last.x, y: last.y }];
         segStart = now;
     }
@@ -251,12 +285,25 @@
         {#if commenting}
             <form class="cform" on:submit|preventDefault={submit}>
                 <input class="cin" bind:value={text} maxlength="120" placeholder={$t('call.ov.commentPlaceholder')} aria-label={$t('call.ov.comment')} />
-                <select class="ctone" bind:value={tone} aria-label={$t('call.ov.tone')}>
-                    <option value="">—</option>
-                    {#each TONES as code}<option value={code}>{$t('chats.tone.' + code)}</option>{/each}
-                </select>
+                <div class="tonelist" role="radiogroup" aria-label={$t('call.ov.tone')}>
+                    <button type="button" class="tchip" class:on={tone === ''} role="radio" aria-checked={tone === ''} aria-label="—" on:click={() => (tone = '')}>—</button>
+                    {#each TONES as code}
+                        <button type="button" class="tchip" class:on={tone === code} role="radio" aria-checked={tone === code} title={$t('chats.tone.' + code)} aria-label={$t('chats.tone.' + code)} on:click={() => (tone = code)}>
+                            <span class="gl">{@html toneGlyph(code)}</span><span class={'pv ' + toneEffect(code)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
+                        </button>
+                    {/each}
+                </div>
                 <button class="csend" type="submit" aria-label={$t('call.ov.send')}><Icon name="send" size={16} /></button>
             </form>
+        {/if}
+        {#if drawing && scrawlsOn}
+            <div class="widths" role="radiogroup" aria-label="1–3">
+                {#each [1, 2, 3] as wd}
+                    <button type="button" class="wchip" class:on={penWidth === wd} role="radio" aria-checked={penWidth === wd} aria-label={String(wd)} on:click={() => (penWidth = wd)}>
+                        <span class="wdot" style="width:{wd * 3 + 2}px;height:{wd * 3 + 2}px"></span>
+                    </button>
+                {/each}
+            </div>
         {/if}
         <IconButton size="sm" icon="edit" label={drawing ? $t('call.ov.drawOff') : $t('call.ov.draw')} pressed={drawing} disabled={!scrawlsOn}
             on:click={() => { drawing = !drawing; }} />
@@ -285,7 +332,19 @@
     :global(.ov-root .gl svg) { width: 100%; height: 100%; }
     :global(.ov-root .g) { display: inline-block; }
     :global(.ov-root .fx-joy .g) { animation: fx-wave 1.1s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
-    :global(.ov-root .fx-shout .g) { animation: fx-flick 0.5s steps(2) infinite; }
+    /* shout is fire: a yellow-to-red gradient on the letters and flame tongues above them (transform and opacity) */
+    :global(.ov-root .fx-shout .g) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; animation: fx-flick 0.5s steps(2) infinite; }
+    :global(.ov-root .fx-shout::before) { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 1.1em; background: linear-gradient(to top, #ff3b00, #ffb300 55%, rgba(255, 220, 0, 0)); clip-path: polygon(0 100%, 8% 45%, 16% 88%, 26% 20%, 36% 100%, 46% 35%, 56% 90%, 68% 10%, 78% 100%, 88% 40%, 100% 100%); transform-origin: bottom center; animation: fx-flame 0.6s ease-in-out infinite alternate; }
+    :global(.ov-root .tonelist) { display: flex; flex-wrap: wrap; gap: 4px; max-width: 340px; }
+    :global(.ov-root .tchip) { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; border-radius: var(--r-md); border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.4); color: #fff; font-size: var(--fs-xs); cursor: pointer; }
+    :global(.ov-root .tchip.on) { border-color: var(--accent); background: rgba(255, 255, 255, 0.15); }
+    :global(.ov-root .tchip .gl) { width: 14px; height: 14px; margin-right: 0; }
+    :global(.ov-root .pv) { position: relative; display: inline-block; font-weight: 700; }
+    :global(.ov-root .widths) { display: flex; gap: 4px; }
+    :global(.ov-root .wchip) { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-md); border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.4); cursor: pointer; }
+    :global(.ov-root .wchip.on) { border-color: var(--accent); }
+    :global(.ov-root .wdot) { display: block; border-radius: 50%; background: #fff; }
+    @keyframes -global-fx-flame { 0% { transform: scaleY(0.85); opacity: 0.8; } 100% { transform: scaleY(1.15); opacity: 1; } }
     :global(.ov-root .fx-cry .g) { animation: fx-drip 1.6s ease-in infinite; animation-delay: calc(var(--i) * 60ms); }
     :global(.ov-root .fx-sad .g) { animation: fx-sink 2.4s ease-in-out infinite alternate; }
     :global(.ov-root .fx-scared .g) { animation: fx-shake 0.18s linear infinite; }
