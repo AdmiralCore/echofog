@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +127,7 @@ type side struct {
 	pol     func(Incoming) bool
 	binder  *mux.Binder
 	rejects chan struct{}
+	offered atomic.Int64 // bytes R offered to the carrier toward this side (mediaFloor)
 }
 
 // world is R plus its connected nodes.
@@ -159,7 +161,8 @@ func (r rTarget) Peer() Peer   { return r.w.peerOf(r.s) }
 
 func (w *world) peerOf(s *side) Peer {
 	return Peer{Node: s.node, SID: s.rEst.SID, Remote: s.addr,
-		SendDatagram: func(typ uint64, p []byte) error { return s.rEst.Session.SendDatagram(typ, p) }}
+		SendDatagram: func(typ uint64, p []byte) error { return s.rEst.Session.SendDatagram(typ, p) },
+		OfferMedia:   func(n int) { s.offered.Add(int64(n)) }}
 }
 
 func (w *world) Lookup(node [32]byte) (Target, bool) {

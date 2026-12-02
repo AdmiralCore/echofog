@@ -88,6 +88,11 @@ type Peer struct {
 	Remote netip.AddrPort
 	// SendDatagram sends a datagram on the session with this peer.
 	SendDatagram func(typ uint64, payload []byte) error
+	// OfferMedia, when set, is told how many bytes of a relayed datagram are about to be sent to this
+	// peer, so that the congestion window of the session's carrier does not fall below the rate the
+	// relay forwards (mediaFloor): a loss on this leg would otherwise leave the media of a call on the
+	// floor of a window that reads every loss as congestion. The rate is the one the sender is held to.
+	OfferMedia func(n int)
 }
 
 // Target is a node connected to R that may receive circuits.
@@ -1169,6 +1174,9 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 		return
 	}
 	c.last.Store(s.clk.Now().UnixNano())
+	if to.peer.OfferMedia != nil {
+		to.peer.OfferMedia(len(payload))
+	}
 	if err := to.peer.SendDatagram(frame.DgramRelay, payload); err != nil {
 		s.stats.DatagramsDropped.Add(1)
 		s.stats.DgramSendFailed.Add(1)
