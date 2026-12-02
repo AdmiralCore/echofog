@@ -21,9 +21,10 @@
 }
 
 /* worked out from --accent, under a theme and under an own accent (stores/accent.js sets --accent, its ink and its readable text
-   on <html>); a theme block below may set any of them itself */
+   on <html>); a theme block below may set any of them itself. Not repeated on .chat-screen: that would cover what a theme or the
+   store sets on <html>. A theme that repaints .chat-screen (the Middle Ages, the Castle) works the three that depend on it out again
+   there and reads the text the store measured inside .chat-screen (--accent-fg-chat, --bubble-out-text-chat) */
 :root[data-skin],
-:root[data-skin] .chat-screen,
 :root[data-accent] {
   --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
   --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
@@ -199,9 +200,10 @@
   --muted: #5f4a2c;
   --faint: #8a7350;
   --bubble-in: #dccba4;
-  --out-mix: 20%;
-  --accent-fg: #8c2018;
-  --bubble-out-text: #fbeed8;
+  --out-mix: 38%;
+  --accent-fg: var(--accent-fg-chat, #8c2018);
+  --bubble-out: color-mix(in srgb, var(--accent) var(--out-mix), var(--surface-1));
+  --bubble-out-text: var(--bubble-out-text-chat, var(--text));
   color: var(--text);
 }
 :root[data-skin="cosmos"] {
@@ -606,6 +608,8 @@
   --surface-1: #182c34;
   --surface-2: #223b43;
   --surface-3: #2e4a52;
+  --accent-fg: var(--accent-fg-chat, color-mix(in srgb, var(--accent) 70%, var(--text)));
+  --bubble-out-text: var(--bubble-out-text-chat, var(--text));
 }
 :root[data-skin="nord"] {
   --bg: #0b0d10;
