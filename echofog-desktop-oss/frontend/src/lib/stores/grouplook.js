@@ -1,7 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { setOverlay, isOverlay, setMediaOverlay } from '../look/overlay.js';
-import { validatePreset, mediaZones, dropZones, stripMedia, packFile, stateOf, sniffMime } from '../look/presets.js';
-import { bodyOf, parseGroupLook, mediaFromFile, chooseLook, fidOk } from '../look/grouplook.js';
+import { validatePreset, mediaZones, dropZones, stripMedia, stateOf, sniff, sniffMime, FILE_MAX } from '../look/presets.js';
+import { bodyOf, parseGroupLook, mediaFromBytes, chooseLook, fidOk, lookFileName } from '../look/grouplook.js';
 import { capture, writeState, saveImported } from './presets.js';
 import { bgVersion } from './zones.js';
 
@@ -45,6 +45,15 @@ function bytesToB64(bytes) {
 }
 const set = (groupId, entry) => groupLooks.update((m) => ({ ...m, [groupId]: entry }));
 
+const retries = {};
+function askAgain(groupId) {
+  const n = retries[groupId] || 0;
+  if (n >= 6) return;
+  retries[groupId] = n + 1;
+  const t = setTimeout(() => loadGroupLook(groupId), 3000 * 2 ** n);
+  if (t && t.unref) t.unref();
+}
+
 /** Reads the look a group has from the core (and the file with its media). Never throws: any failure is "no look" or "no media". */
 export async function loadGroupLook(groupId) {
   try {
@@ -52,18 +61,23 @@ export async function loadGroupLook(groupId) {
     let preset = parseGroupLook(dto && dto.preset);
     if (!preset) { set(groupId, null); return null; }
     let media = {};
-    const zs = mediaZones(preset);
-    if (zs.length) {
-      let text = null;
+    let pending = false;
+    if (mediaZones(preset).length) {
+      let bytes = null;
       if (dto.fid && fidOk(dto.fid)) {
-        try { text = new TextDecoder().decode(b64ToBytes(await App.GetGroupLookFile(groupId, dto.fid))); } catch (_) { text = null; }
+        try {
+          const b64 = await App.GetGroupLookFile(groupId, dto.fid);
+          if (b64) bytes = b64ToBytes(b64);
+          else pending = true; // the file has not come yet: the look shows without it and asks again
+        } catch (_) { bytes = null; }
       }
-      const r = mediaFromFile(preset, text);
+      const r = mediaFromBytes(preset, bytes);
       preset = r.preset;
-      for (const [zone, bytes] of Object.entries(r.media)) media[zone] = new Blob([bytes], { type: sniffMime(bytes) });
+      for (const [zone, b] of Object.entries(r.media)) media[zone] = new Blob([b], { type: sniffMime(b) });
     }
-    const entry = { preset, media, by: dto.by || '', at: dto.at || 0, fid: dto.fid || '' };
+    const entry = { preset, media, by: dto.by || '', at: dto.at || 0, fid: dto.fid || '', pending };
     set(groupId, entry);
+    if (pending) askAgain(groupId);
     return entry;
   } catch (_) {
     set(groupId, null);
@@ -72,17 +86,23 @@ export async function loadGroupLook(groupId) {
 }
 
 /**
- * Publishes a preset as the look of a group. `media` is { zone: Uint8Array } for the picture or video zones. The media go as one file
- * of the group (at most 25 MB, checked by their first bytes); if the core cannot take the file, the look goes without media.
+ * Publishes a preset as the look of a group. `media` is { zone: Uint8Array } for the picture or video zone. The core takes one file for a
+ * look, so a look has at most one such zone; the file goes into the files of the group as group-look.<ext> (at most 25 MB, a picture or a
+ * video by its first bytes, all checked before anything is sent). If the core cannot take the file, the look goes without media.
  */
 export async function publishGroupLook(groupId, preset, media = {}) {
   let p = validatePreset(preset, { media: true });
   if (!p) throw new Error('not a preset');
   let fid = '';
-  if (mediaZones(p).length) {
-    const text = packFile(p, media); // throws: too big, not a picture or video, missing
+  const zs = mediaZones(p);
+  if (zs.length > 1) throw new Error('a look of a group has one picture or video, not ' + zs.length);
+  if (zs.length) {
+    const bytes = media && media[zs[0]];
+    if (!bytes || !bytes.length) throw new Error('media missing for zone ' + zs[0]);
+    if (bytes.length > FILE_MAX) throw new Error('the file is too big (limit 25 MB)');
+    if (sniff(bytes) !== p.look.zones.zones[zs[0]].type) throw new Error('the file is not a ' + p.look.zones.zones[zs[0]].type + ' (signature)');
     try {
-      fid = await App.PutGroupLookFile(groupId, 'look.efpreset', bytesToB64(new TextEncoder().encode(text)));
+      fid = await App.PutGroupLookFile(groupId, lookFileName(bytes), bytesToB64(bytes));
       if (!fid || !fidOk(fid)) throw new Error('bad fid');
     } catch (_) {
       p = stripMedia(p);

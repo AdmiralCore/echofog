@@ -1,7 +1,7 @@
 // The look of a group (PRESET-2-UI), pure. The core keeps a preset (a text up to 32 KiB) and the id of a file of the group that holds its
 // pictures and videos; it reads none of it. Everything that arrives from the network is read here, through validatePreset, and whatever
 // is wrong is not an error on the screen: the member simply keeps the own look (or the look without that picture).
-import { validatePreset, mediaZones, dropZones, unpackFile, sniff, stripMedia } from './presets.js';
+import { validatePreset, mediaZones, dropZones, sniff, sniffMime, stripMedia, FILE_MAX } from './presets.js';
 
 export const GROUP_LOOK_MAX = 32 * 1024; // the limit of the core for the body of a preset
 
@@ -29,24 +29,37 @@ export function parseGroupLook(text) {
   return validatePreset(o, { media: true });
 }
 
+/** The extension of the name a look file is published under, by the first bytes ('' for anything that is not a picture or a video). */
+export function lookFileExt(bytes) {
+  return { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' }[sniffMime(bytes)] || '';
+}
+/** The name of the file of a group look: always group-look.<ext>; the core puts 12 hex and a dash before it. */
+export const lookFileName = (bytes) => 'group-look.' + (lookFileExt(bytes) || 'bin');
+
 /**
- * The preset with its media taken from the text of a group file. Never throws. A zone keeps its picture or video only when the file has
- * bytes for it whose first bytes say the very kind the preset names (checked again here, over the file's own checks) and the file is
- * within the size limit; any other zone goes back to the theme.
+ * Is this the attachment of a group look? The file goes as an ordinary attachment of the main channel (the wire has no other kind), and
+ * the core names it <12 hex>-group-look.<ext>; the screens do not show such an attachment in the feed, the files of a group or the search.
+ * A plain group-look.png (no 12 hex before it) is somebody's own file and is shown.
  */
-export function mediaFromFile(preset, fileText) {
+export const isLookFile = (name) => typeof name === 'string' && /^[0-9a-f]{12}-group-look\.(png|jpg|gif|webp|mp4|webm)$/.test(name);
+
+/** The messages a screen shows: those whose attachment is not a look file. */
+export const withoutLookFiles = (list) => list.filter((m) => !(m && m.file && isLookFile(m.file.name)));
+
+/** The one zone of a preset that has a picture or a video (the group look has one file): the first in the order of the zones, or ''. */
+export const mediaZoneOf = (preset) => mediaZones(preset)[0] || '';
+
+/**
+ * The preset with its media taken from the bytes of the file of a group. Never throws. The file belongs to the first picture/video zone
+ * only; it is kept only if it is not empty, within the size limit and the first bytes say the very kind the preset names (checked again
+ * here, over the checks of the core); every other media zone goes back to the theme.
+ */
+export function mediaFromBytes(preset, bytes) {
   const zs = mediaZones(preset);
   if (!zs.length) return { preset, media: {} };
-  let found = {};
-  try { if (typeof fileText === 'string') found = unpackFile(fileText).media; } catch (_) { found = {}; }
-  const media = {};
-  const lost = [];
-  for (const id of zs) {
-    const b = found[id];
-    if (b && b.length && sniff(b) === preset.look.zones.zones[id].type) media[id] = b;
-    else lost.push(id);
-  }
-  return { preset: dropZones(preset, lost), media };
+  const id = zs[0];
+  const ok = bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= FILE_MAX && sniff(bytes) === preset.look.zones.zones[id].type;
+  return ok ? { preset: dropZones(preset, zs.slice(1)), media: { [id]: bytes } } : { preset: dropZones(preset, zs), media: {} };
 }
 
 /** The look to show: the open group's, when the switch is on and the group has one; else nothing (the own look). */

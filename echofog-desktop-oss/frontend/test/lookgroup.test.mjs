@@ -13,7 +13,7 @@ globalThis.window = {
         SetGroupLook: async (g, preset, fid) => { calls.push(['SetGroupLook', g, preset, fid]); bridge.published = { preset, fid }; },
         GroupLook: async (g) => { calls.push(['GroupLook', g]); return { ...bridge.published, by: 'ab', at: 1 }; },
         PutGroupLookFile: async (g, name, b64) => { calls.push(['PutGroupLookFile', g, name, b64.length]); if (bridge.failPut) throw new Error('nope'); const fid = 'f'.repeat(32); bridge.files[fid] = b64; return fid; },
-        GetGroupLookFile: async (g, fid) => { calls.push(['GetGroupLookFile', g, fid]); if (bridge.failGet || !bridge.files[fid]) throw new Error('no file'); return bridge.files[fid]; },
+        GetGroupLookFile: async (g, fid) => { calls.push(['GetGroupLookFile', g, fid]); if (bridge.failGet || !(fid in bridge.files)) throw new Error('no file'); return bridge.files[fid]; },
       },
     },
   },
@@ -37,7 +37,6 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 
 const MP4 = Uint8Array.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
 const withImage = () => mk({ zones: { ...ZONES_DEFAULT, zones: { ...ZONES_DEFAULT.zones, chat: zone({ type: 'image', name: 'a.png' }) } } });
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
-const fileOf = (p, media) => Buffer.from(P.packFile(p, media)).toString('base64');
 
 test('limits: the body of a preset is at most 32 KiB, the fid is 32 hex or empty', () => {
   assert.equal(G.GROUP_LOOK_MAX, 32 * 1024);
@@ -62,25 +61,35 @@ test('parseGroupLook: a body from the network goes through validatePreset; garba
   assert.ok(!/[<>]/.test(dirty.name));
 });
 
-test('mediaFromFile: the media of a zone is taken only from a good file; otherwise that zone is the theme (never throws)', () => {
+test('mediaFromBytes: the file of the look is the bytes of the one media zone; bad bytes make that zone the theme (never throws)', () => {
   const p = withImage();
-  const ok = G.mediaFromFile(p, Buffer.from(fileOf(p, { chat: PNG }), 'base64').toString());
+  const ok = G.mediaFromBytes(p, PNG);
   assert.equal(ok.preset.look.zones.zones.chat.type, 'image');
   assert.deepEqual([...ok.media.chat], [...PNG]);
-  for (const bad of ['', 'garbage', '{}', null, undefined, 42]) {
-    const r = G.mediaFromFile(p, bad);
+  for (const bad of [null, undefined, new Uint8Array(0), 'garbage', 42, Uint8Array.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0, 0, 0, 0, 0])]) {
+    const r = G.mediaFromBytes(p, bad);
     assert.equal(r.preset.look.zones.zones.chat.type, 'theme', String(bad).slice(0, 10));
     assert.deepEqual(r.media, {});
   }
-  const exe = JSON.parse(P.packFile(p, { chat: PNG }));
-  exe.media.chat.data = Buffer.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0, 0, 0, 0, 0]).toString('base64');
-  assert.equal(G.mediaFromFile(p, JSON.stringify(exe)).preset.look.zones.zones.chat.type, 'theme', 'an exe is not a picture');
   const video = mk({ zones: { ...ZONES_DEFAULT, zones: { ...ZONES_DEFAULT.zones, chat: zone({ type: 'video', name: 'a.mp4' }) } } });
-  assert.equal(G.mediaFromFile(video, P.packFile(video, { chat: MP4 })).preset.look.zones.zones.chat.type, 'video');
-  assert.equal(G.mediaFromFile(video, P.packFile(withImage(), { chat: PNG })).preset.look.zones.zones.chat.type, 'theme', 'a picture file where the preset says video');
+  assert.equal(G.mediaFromBytes(video, MP4).preset.look.zones.zones.chat.type, 'video');
+  assert.equal(G.mediaFromBytes(video, PNG).preset.look.zones.zones.chat.type, 'theme', 'a picture where the preset says video');
   const big = new Uint8Array(26 * 1024 * 1024); big.set(PNG);
-  assert.equal(G.mediaFromFile(p, JSON.stringify({ ...JSON.parse(P.packFile(p, { chat: PNG })), pad: 'x'.repeat(1) }) + ' '.repeat(40 * 1024 * 1024)).preset.look.zones.zones.chat.type, 'theme', 'over the size');
-  assert.equal(G.mediaFromFile(mk(), 'whatever').preset.look.skin, 'forest', 'no media zone: the preset as it is');
+  assert.equal(G.mediaFromBytes(p, big).preset.look.zones.zones.chat.type, 'theme', 'over the size');
+  assert.equal(G.mediaFromBytes(mk(), PNG).preset.look.skin, 'forest', 'no media zone: the preset as it is');
+  // one file: of two media zones only the first keeps it
+  const two = mk({ zones: { ...ZONES_DEFAULT, zones: { ...ZONES_DEFAULT.zones, list: zone({ type: 'image', name: 'l.png' }), chat: zone({ type: 'image', name: 'a.png' }) } } });
+  const r2 = G.mediaFromBytes(two, PNG);
+  assert.deepEqual(Object.keys(r2.media), ['list']);
+  assert.equal(r2.preset.look.zones.zones.chat.type, 'theme');
+});
+
+test('the file of a look hides in the feed: group-look.<ext> with the 12 hex of the core is a look file, a plain group-look.png is not', () => {
+  assert.equal(G.lookFileName(PNG), 'group-look.png');
+  assert.equal(G.lookFileName(MP4), 'group-look.mp4');
+  assert.equal(G.isLookFile('0123456789ab-group-look.png'), true);
+  assert.equal(G.isLookFile('0123456789ab-group-look.mp4'), true);
+  for (const name of ['group-look.png', 'my-group-look.png', '0123456789ab-group-look.exe', '0123456789AB-group-look.png', '0123456789ab-group-look.png.exe', '', null, undefined]) assert.equal(G.isLookFile(name), false, String(name));
 });
 
 test('chooseLook: a group look acts only for the open group, when shown, and when it has a preset', () => {
@@ -164,7 +173,7 @@ test('loading: the look of a group comes from the core; a bad body, a missing or
   assert.equal(get(S.groupLooks).g1, null, 'a bad body: nothing, no throw');
   // media: a good file
   const p = withImage();
-  bridge.files['a'.repeat(32)] = fileOf(p, { chat: PNG });
+  bridge.files['a'.repeat(32)] = b64(PNG);
   bridge.published = { preset: JSON.stringify(p), fid: 'a'.repeat(32) };
   await S.loadGroupLook('g1');
   assert.equal(get(S.groupLooks).g1.preset.look.zones.zones.chat.type, 'image');
@@ -177,7 +186,7 @@ test('loading: the look of a group comes from the core; a bad body, a missing or
     assert.equal(e.preset.look.zones.zones.chat.type, 'theme', 'fid ' + fid.slice(0, 4));
     assert.equal(e.preset.look.skin, 'forest', 'the rest of the look still applies');
   }
-  bridge.files['c'.repeat(32)] = b64(new TextEncoder().encode('not a preset file'));
+  bridge.files['c'.repeat(32)] = b64(new TextEncoder().encode('not a picture at all'));
   bridge.published = { preset: JSON.stringify(p), fid: 'c'.repeat(32) };
   await S.loadGroupLook('g1');
   assert.equal(get(S.groupLooks).g1.preset.look.zones.zones.chat.type, 'theme');
@@ -260,4 +269,35 @@ test('"Change my own": while a group look acts the panel takes no edits; set asi
   const src = rd('../src/lib/features/look/LookPanel.svelte');
   assert.match(src, /inert=\{\$groupLookActive \|\| undefined\}/, 'the edits are locked while the look of the group acts');
   assert.match(src, /editOwnLook/);
+});
+
+test('a file not yet come (the core answers an empty text) shows the look without it; a publish names the file group-look.<ext>; two media zones are refused', async () => {
+  const p = withImage();
+  bridge.files['d'.repeat(32)] = '';
+  bridge.published = { preset: JSON.stringify(p), fid: 'd'.repeat(32) };
+  const e = await S.loadGroupLook('g1');
+  assert.equal(e.preset.look.zones.zones.chat.type, 'theme');
+  assert.equal(e.pending, true, 'it will ask again later');
+  assert.equal(e.preset.look.skin, 'forest');
+  calls.length = 0;
+  await S.publishGroupLook('g1', p, { chat: PNG });
+  assert.equal(calls[0][0], 'PutGroupLookFile');
+  assert.equal(calls[0][2], 'group-look.png', 'strictly group-look.<ext>');
+  const two = mk({ zones: { ...ZONES_DEFAULT, zones: { ...ZONES_DEFAULT.zones, list: zone({ type: 'image', name: 'l.png' }), chat: zone({ type: 'image', name: 'a.png' }) } } });
+  calls.length = 0;
+  await assert.rejects(() => S.publishGroupLook('g1', two, { list: PNG, chat: PNG }), /one picture or video/);
+  assert.equal(calls.length, 0);
+});
+
+test('the feed, the files of a group and the search do not show the attachment of a look; a plain group-look.png is shown', async () => {
+  const att = (name) => ({ id: name, text: name, file: { fid: 'f', name, size: 9, mime: 'image/png' } });
+  const list = G.withoutLookFiles([att('0123456789ab-group-look.png'), att('group-look.png'), { id: 't', text: 'hi', file: null }, att('cat.png')]);
+  assert.deepEqual(list.map((m) => m.id), ['group-look.png', 't', 'cat.png']);
+  const { rd } = await import('./colorlab.mjs');
+  const src = rd('../src/lib/stores/chats.js');
+  for (const call of ['ChatThreads', 'ChatPins']) assert.ok(src.includes('shown(((await App.' + call + '('), call);
+  assert.match(src, /shown\(\(ev\.messages \|\| \[\]\)\.map\(norm\)\)/, 'events of the open chat');
+  assert.match(src, /messages\.set\(shown\(/, 'the feed');
+  assert.match(src, /const older = shown\(/, 'older pages');
+  assert.match(src, /m\.lookFile \? ''/, 'the last line of the chat list');
 });
