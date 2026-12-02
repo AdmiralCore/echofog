@@ -18,3 +18,5 @@ html[data-look-float] .chats { gap: 8px; }
 html[data-look-float] .shell > nav,
 html[data-look-float] .chats aside,
 html[data-look-float] .chat-screen { border-radius: var(--look-winr); border: 1px solid var(--border); overflow: hidden; }
+/* the scoped rule of the view counts three classes: [class] makes this one stronger */
+html[data-userbg] .chats > section[class] { background: color-mix(in srgb, var(--bg) calc(var(--pane-op) * 0.45%), transparent); }
