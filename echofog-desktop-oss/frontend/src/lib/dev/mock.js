@@ -1177,6 +1177,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     emit('vpn:stopped', {});
     return null;
   },
+  SetWindowOpen: () => Promise.resolve(),
   SetWholeComputer: (on) => new Promise((r) => setTimeout(() => { vpnMock.wholeComputer = on; r(null); }, on ? 1500 : 300)),
   ListExitNodes: () => (MARKET ? marketExits : [
     { peerId: hex(9), pricePerMb: 49, claimedKbps: 50000, measuredKbps: 41000, latencyMs: 38, domainsOk: 3, domainsTried: 3, freeTestKb: 512, probes: 4, successes: 4, score: 0.86, connected: true },

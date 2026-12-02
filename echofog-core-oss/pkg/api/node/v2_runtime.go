@@ -326,6 +326,9 @@ func (n *NodeApi) restartV2() error {
 }
 
 func (s *v2Stack) close() {
+	if s.ap != nil {
+		s.ap.SetWindowOpen(false) // the checks of active groups stop with the stack
+	}
 	if s.ids != nil {
 		s.ids.Close()
 		s.ids = nil

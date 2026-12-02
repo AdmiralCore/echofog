@@ -76,6 +76,8 @@ type Config struct {
 	// a small group passes nothing on.
 	Live func(node [32]byte) bool
 	Now  func() time.Time
+	// After runs f once d has passed (the announcements and the check wait); nil: the real clock.
+	After func(d time.Duration, f func())
 }
 
 // Engine moves the events of one account's conversation log.
@@ -93,6 +95,7 @@ type Engine struct {
 	byID    map[types.PeerID][32]byte // peer id -> public key
 	passed  map[string]bool           // events already passed on, bounded
 	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
+	news    newsState                 // announcements and the check of active groups
 }
 
 // New opens the log.
@@ -104,6 +107,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg: cfg, now: cfg.Now,
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
+		news:    newNewsState(),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
 	}
@@ -191,13 +195,23 @@ func pick(list [][32]byte, n int) [][32]byte {
 }
 
 // Publish sends an event this account appended to the others of the conversation: all of them, or at
-// most MaxFanout of a large group (the rest get it from sync and from the ones that pass it on).
+// most MaxFanout of a large group; the other members of it who are online are told that it exists,
+// and ask for it (services.md §11.1).
 func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error {
-	to := e.recipients(c)
-	if c.Kind == convlog.KindGroup && len(to) > MeshLimit {
-		to = pick(to, MaxFanout)
+	e.markActive(c)
+	members := e.recipients(c)
+	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
+	if c.Kind != convlog.KindGroup || len(members) <= MeshLimit {
+		return e.sendAll(ctx, members, pm)
 	}
-	return e.sendAll(ctx, to, &chatpb.PersonalMessageProto{ConvEvent: raw})
+	to := pick(members, MaxFanout)
+	err := e.sendAll(ctx, to, pm)
+	skip := map[[32]byte]bool{}
+	for _, pub := range to {
+		skip[pub] = true
+	}
+	e.announce(c, raw, members, skip)
+	return err
 }
 
 // sendAll sends one message to several accounts; it fails only when it reached none of them.
@@ -284,6 +298,7 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		e.askSync(ctx, from, c)
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
+		e.markActive(c)
 		e.passOn(ctx, c, from, raw)
 	}
 }
@@ -348,6 +363,14 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		e.greet(ctx, c, from)
 	} else {
 		others = pick(others, PassOn)
+	}
+	if !small && len(author) == 32 && NodeOf([32]byte(author)) == from {
+		// a first receiver: it took the event from its author, and announces it once
+		skip := map[[32]byte]bool{}
+		for _, pub := range others {
+			skip[pub] = true
+		}
+		e.announce(c, raw, members, skip)
 	}
 	if len(others) == 0 {
 		return
@@ -416,6 +439,23 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	if err != nil {
 		return
 	}
+	// an announcement (the older form of IHave names only numbers, and the log answers it)
+	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {
+		e.onNews(from, pub, ih)
+		return
+	}
+	var page convlog.Conv
+	var before []byte
+	if ev := m.GetEvents(); ev != nil && e.cfg.Groups != nil && len(ev.Conv) == len(page.ID) {
+		if c, ok := e.cfg.Groups(convlog.ConvID(ev.Conv)); ok {
+			page, before = c, e.log.Digest(c)
+		}
+	}
+	defer func() {
+		if before != nil && !bytes.Equal(before, e.log.Digest(page)) {
+			e.markActive(page) // events came by sync
+		}
+	}()
 	// the log answers only a participant of the conversation asked about, and says nothing to anybody
 	// else: a conversation we are not in and one the asker is not in look the same
 	for _, reply := range e.log.HandleSync(peerIDOf(pub), m, e.resolver()) {

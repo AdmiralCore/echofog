@@ -68,13 +68,14 @@ type NodeApi struct {
 	// the not-built v2 backends at protocol 2 (T11.1b-e replace the bodies with delegation).
 	backends backends
 
-	lan lanState    // nearby contacts (lan.go)
-	v2n v2Notices   // the protocol 2 notices for the UI (v2_notices.go)
-	v2v v2VPNHolder // the attached protocol 2 VPN (backends_v2_vpn.go)
-	v2m v2Subs      // what the UI subscribed to before AttachV2Messenger (backends_v2_msg.go)
-	v2s *v2Stack    // the running protocol 2 runtime (v2_runtime.go)
-	v2h v2Hooks     // test hooks for the edges of the v2 stack
-	v2l sync.Mutex  // serializes start, stop and restart of the v2 stack
+	lan    lanState                     // nearby contacts (lan.go)
+	window atomic.Pointer[windowTarget] // protocol 2: whom to tell that the window is shown
+	v2n    v2Notices                    // the protocol 2 notices for the UI (v2_notices.go)
+	v2v    v2VPNHolder                  // the attached protocol 2 VPN (backends_v2_vpn.go)
+	v2m    v2Subs                       // what the UI subscribed to before AttachV2Messenger (backends_v2_msg.go)
+	v2s    *v2Stack                     // the running protocol 2 runtime (v2_runtime.go)
+	v2h    v2Hooks                      // test hooks for the edges of the v2 stack
+	v2l    sync.Mutex                   // serializes start, stop and restart of the v2 stack
 	// v2blocked: protocol 2 started no network because of the profile's own route (v2_ownroute.go)
 	v2blocked atomic.Bool
 	v2force   app.Mode // set under v2l by a failed restart: build in this mode (v2_runtime.go)

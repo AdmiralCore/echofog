@@ -13,4 +13,7 @@ func (n *NodeApi) AttachV2(a v2App) {
 	n.lan.net.Store(nb)
 	n.backends.contact = v2api.NewContactBackend(a)
 	n.v2n.Attach(a)
+	if w, ok := a.(windowAware); ok {
+		n.window.Store(&windowTarget{w})
+	}
 }

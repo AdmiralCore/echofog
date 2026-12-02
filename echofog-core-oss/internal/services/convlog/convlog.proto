@@ -204,6 +204,9 @@ message Sync {
 message IHave {
   bytes         conv = 1;
   repeated Have have = 2; // author and the highest seq held of them
+  // announcement of one event (services.md §11.1)
+  bytes          event = 3;  // the full hash of the event, 32 bytes
+  repeated bytes heads = 4;  // the heads of its author as the announcer holds them, at most 8
 }
 
 message Hello {

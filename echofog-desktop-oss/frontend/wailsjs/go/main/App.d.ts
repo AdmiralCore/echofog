@@ -462,6 +462,8 @@ export function SetVPNAutoSwitch(arg1:boolean):Promise<void>;
 
 export function SetWholeComputer(arg1:boolean):Promise<void>;
 
+export function SetWindowOpen(arg1:boolean):Promise<void>;
+
 export function SharingApprove(arg1:string,arg2:string):Promise<void>;
 
 export function SharingCloseOpen():Promise<void>;

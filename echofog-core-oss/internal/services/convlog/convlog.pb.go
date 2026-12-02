@@ -1566,9 +1566,12 @@ func (*Sync_Ihave) isSync_M() {}
 // the push goes to a few, the announcement to more, and a lost push is mended in seconds instead
 // of at the next anti-entropy round.
 type IHave struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Have          []*Have                `protobuf:"bytes,2,rep,name=have,proto3" json:"have,omitempty"` // author and the highest seq held of them
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Conv  []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
+	Have  []*Have                `protobuf:"bytes,2,rep,name=have,proto3" json:"have,omitempty"` // author and the highest seq held of them
+	// announcement of one event (services.md §11.1)
+	Event         []byte   `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"` // the full hash of the event, 32 bytes
+	Heads         [][]byte `protobuf:"bytes,4,rep,name=heads,proto3" json:"heads,omitempty"` // the heads of its author as the announcer holds them, at most 8
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1613,6 +1616,20 @@ func (x *IHave) GetConv() []byte {
 func (x *IHave) GetHave() []*Have {
 	if x != nil {
 		return x.Have
+	}
+	return nil
+}
+
+func (x *IHave) GetEvent() []byte {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *IHave) GetHeads() [][]byte {
+	if x != nil {
+		return x.Heads
 	}
 	return nil
 }
@@ -2412,10 +2429,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x04want\x18\x02 \x01(\v2\r.convlog.WantH\x00R\x04want\x12)\n" +
 	"\x06events\x18\x03 \x01(\v2\x0f.convlog.EventsH\x00R\x06events\x12&\n" +
 	"\x05ihave\x18\x04 \x01(\v2\x0e.convlog.IHaveH\x00R\x05ihaveB\x03\n" +
-	"\x01m\">\n" +
+	"\x01m\"j\n" +
 	"\x05IHave\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12!\n" +
-	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"1\n" +
+	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\x12\x14\n" +
+	"\x05event\x18\x03 \x01(\fR\x05event\x12\x14\n" +
+	"\x05heads\x18\x04 \x03(\fR\x05heads\"1\n" +
 	"\x05Hello\x12(\n" +
 	"\x05items\x18\x01 \x03(\v2\x12.convlog.HelloItemR\x05items\"7\n" +
 	"\tHelloItem\x12\x12\n" +

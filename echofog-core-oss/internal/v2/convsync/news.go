@@ -1,0 +1,302 @@
+package convsync
+
+import (
+	"bytes"
+	"context"
+	"math/rand/v2"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/ratelimit"
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+)
+
+// Announcements of events and the check of an active group (services.md §11).
+const (
+	// AnnounceWait is how long a node waits after an announcement before it asks for the event: it
+	// may be on its way in full.
+	AnnounceWait = 300 * time.Millisecond
+
+	maxHeads = convlog.MaxAnnouncedHeads
+
+	// announceGap is the least time between two announcements to one member of one conversation,
+	// and wantGap between two Wants that announcements of one conversation start.
+	announceGap = time.Second
+	wantGap     = time.Second
+	// newsRate and newsBurst bound the announcements taken from one member.
+	newsRate  = 1
+	newsBurst = 5
+	// maxAsked bounds the hashes waiting to be looked at before a Want.
+	maxAsked = 64
+	// maxNews bounds the members and conversations announcements are timed for.
+	maxNews = 4096
+
+	activeFor   = 10 * time.Minute
+	checkEvery  = 30 * time.Second
+	checkJitter = 5 * time.Second
+	checkTick   = time.Second
+)
+
+type newsKey struct {
+	to   [32]byte // the member's node
+	conv convlog.ConvID
+}
+
+// newsOut is what goes to one member of one conversation: when the last went, and the one that
+// waits for its turn.
+type newsOut struct {
+	last    time.Time
+	waiting []byte
+	armed   bool
+}
+
+// newsAsk is the Want announcements of one conversation lead to.
+type newsAsk struct {
+	last   time.Time
+	armed  bool
+	from   [32]byte // who announced last
+	hashes [][]byte
+}
+
+type activeGroup struct {
+	c          convlog.Conv
+	seen, next time.Time
+}
+
+// newsState is guarded by Engine.mu.
+type newsState struct {
+	out           map[newsKey]*newsOut
+	ask           map[convlog.ConvID]*newsAsk
+	active        map[convlog.ConvID]*activeGroup
+	open, ticking bool
+	in            *ratelimit.Keyed[[32]byte]
+}
+
+func newNewsState() newsState {
+	return newsState{out: map[newsKey]*newsOut{}, ask: map[convlog.ConvID]*newsAsk{}, active: map[convlog.ConvID]*activeGroup{},
+		in: ratelimit.NewKeyed[[32]byte](newsRate, newsBurst, maxNews)}
+}
+
+func (e *Engine) after(d time.Duration, f func()) {
+	if e.cfg.After != nil {
+		e.cfg.After(d, f)
+		return
+	}
+	time.AfterFunc(d, f)
+}
+
+// ---- announcing ----------------------------------------------------------------------------------------
+
+// announce tells the online members of a large group, but those in skip, that the event exists. An
+// event that is not news is not announced.
+func (e *Engine) announce(c convlog.Conv, raw []byte, members [][32]byte, skip map[[32]byte]bool) {
+	if e.cfg.Live == nil {
+		return
+	}
+	ev, _, err := convlog.Decode(raw)
+	if err != nil {
+		return
+	}
+	if age := e.now().Sub(time.UnixMilli(ev.TsMs)); age > passOnNews || age < -passOnNews {
+		return
+	}
+	var msg []byte
+	for _, pub := range members {
+		node := NodeOf(pub)
+		if skip[pub] || bytes.Equal(pub[:], ev.Author) || !e.cfg.Live(node) {
+			continue
+		}
+		if msg == nil {
+			m := e.log.News(c, raw)
+			if m == nil {
+				return
+			}
+			if msg, err = convlog.EncodeSync(m); err != nil {
+				return
+			}
+		}
+		e.sendNews(newsKey{node, c.ID}, msg)
+	}
+}
+
+// sendNews sends an announcement now, or when the member's turn comes; the newest takes the place
+// of one that still waits.
+func (e *Engine) sendNews(k newsKey, msg []byte) {
+	now := e.now()
+	e.mu.Lock()
+	o := e.news.out[k]
+	if o == nil {
+		if len(e.news.out) >= maxNews {
+			for key, x := range e.news.out {
+				if !x.armed && now.Sub(x.last) >= announceGap {
+					delete(e.news.out, key)
+				}
+			}
+			if len(e.news.out) >= maxNews {
+				e.mu.Unlock()
+				return // the sync brings the event
+			}
+		}
+		o = &newsOut{}
+		e.news.out[k] = o
+	}
+	if !o.armed && now.Sub(o.last) >= announceGap {
+		o.last = now
+		e.mu.Unlock()
+		e.sendSyncBytes(k.to, msg)
+		return
+	}
+	o.waiting = msg
+	if o.armed {
+		e.mu.Unlock()
+		return
+	}
+	o.armed = true
+	d := o.last.Add(announceGap).Sub(now)
+	e.mu.Unlock()
+	e.after(d, func() {
+		e.mu.Lock()
+		msg := o.waiting
+		o.waiting, o.armed, o.last = nil, false, e.now()
+		e.mu.Unlock()
+		e.sendSyncBytes(k.to, msg)
+	})
+}
+
+func (e *Engine) sendSyncBytes(node [32]byte, b []byte) {
+	_ = e.cfg.Net.Send(context.Background(), node, &chatpb.PersonalMessageProto{ConvSync: b})
+}
+
+// ---- hearing -------------------------------------------------------------------------------------------
+
+// onNews takes an announcement from a participant: what this node lacks of it is asked for after
+// AnnounceWait. An announcement is never passed on.
+func (e *Engine) onNews(from [32]byte, pub [32]byte, ih *convlog.IHave) {
+	if !e.news.in.AllowAt(from, 1, e.now()) {
+		return
+	}
+	var cid convlog.ConvID
+	if len(ih.GetConv()) != len(cid) || len(ih.GetEvent()) != 32 || len(ih.GetHeads()) > maxHeads || e.cfg.Groups == nil {
+		return
+	}
+	hashes := [][]byte{ih.GetEvent()}
+	for _, h := range ih.GetHeads() {
+		if len(h) != 32 {
+			return
+		}
+		hashes = append(hashes, h)
+	}
+	copy(cid[:], ih.GetConv())
+	c, ok := e.cfg.Groups(cid)
+	if !ok || c.Kind != convlog.KindGroup || !e.log.Participant(c, peerIDOf(pub)) || !e.log.Lacks(c, hashes) {
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	a := e.news.ask[cid]
+	if a == nil {
+		a = &newsAsk{}
+		e.news.ask[cid] = a // one per group this node is in
+	}
+	a.from = from
+	a.hashes = append(a.hashes, hashes...)
+	if n := len(a.hashes) - maxAsked; n > 0 {
+		a.hashes = a.hashes[n:]
+	}
+	if a.armed {
+		e.mu.Unlock()
+		return
+	}
+	a.armed = true
+	d := max(AnnounceWait, a.last.Add(wantGap).Sub(now))
+	e.mu.Unlock()
+	e.after(d, func() {
+		e.mu.Lock()
+		from, hashes := a.from, a.hashes
+		a.armed, a.hashes = false, nil
+		e.mu.Unlock()
+		if !e.log.Lacks(c, hashes) {
+			return // it came meanwhile
+		}
+		e.mu.Lock()
+		a.last = e.now()
+		e.mu.Unlock()
+		e.askSync(context.Background(), from, c)
+	})
+}
+
+// ---- the check of an active group ----------------------------------------------------------------------
+
+// interval is the time to the next check of a group: checkEvery, plus or minus checkJitter.
+func interval() time.Duration {
+	return checkEvery - checkJitter + rand.N(2*checkJitter)
+}
+
+// markActive notes that an event of a group was just written or taken.
+func (e *Engine) markActive(c convlog.Conv) {
+	if c.Kind != convlog.KindGroup {
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	g := e.news.active[c.ID]
+	if g == nil || now.Sub(g.seen) > activeFor {
+		g = &activeGroup{c: c, next: now.Add(interval())}
+		e.news.active[c.ID] = g
+	}
+	g.seen = now
+}
+
+// SetWindowOpen says whether the application's window is shown. Until it says so the window counts
+// as closed; while it is closed no group is checked.
+func (e *Engine) SetWindowOpen(open bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.news.open = open
+	if open && !e.news.ticking {
+		e.news.ticking = true
+		e.after(checkTick, e.tick)
+	}
+}
+
+// tick compares every active group that is due with one of its online members.
+func (e *Engine) tick() {
+	now := e.now()
+	e.mu.Lock()
+	if !e.news.open {
+		e.news.ticking = false
+		e.mu.Unlock()
+		return
+	}
+	var due []convlog.Conv
+	for id, g := range e.news.active {
+		switch {
+		case now.Sub(g.seen) > activeFor:
+			delete(e.news.active, id)
+		case !now.Before(g.next):
+			g.next = now.Add(interval())
+			due = append(due, g.c)
+		}
+	}
+	e.mu.Unlock()
+	for _, c := range due {
+		e.check(c)
+	}
+	e.after(checkTick, e.tick)
+}
+
+func (e *Engine) check(c convlog.Conv) {
+	if e.cfg.Live == nil {
+		return
+	}
+	var online [][32]byte
+	for _, pub := range e.recipients(c) {
+		if e.cfg.Live(NodeOf(pub)) {
+			online = append(online, pub)
+		}
+	}
+	if len(online) > 0 {
+		_ = e.Compare(context.Background(), c, pick(online, 1)[0])
+	}
+}

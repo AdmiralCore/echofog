@@ -75,6 +75,7 @@ type netw struct {
 	cut     func(from, to [32]byte) bool
 	sent    int
 	sentBy  map[[32]byte]int
+	watch   func(from, to [32]byte, pm *chatpb.PersonalMessageProto)
 }
 
 type port struct {
@@ -89,6 +90,9 @@ func (p port) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessagePr
 	p.n.sentBy[p.self]++
 	if p.n.cut != nil && p.n.cut(p.self, to) {
 		return errors.New("unreachable")
+	}
+	if p.n.watch != nil {
+		p.n.watch(p.self, to, m)
 	}
 	p.n.queue = append(p.n.queue, letter{p.self, to, proto.Clone(m).(*chatpb.PersonalMessageProto)})
 	return nil
@@ -134,7 +138,8 @@ type cluster struct {
 	clock   time.Time
 	roster  []byte // the last roster rosterOf wrote
 	// now is the engines' clock
-	now time.Time
+	now    time.Time
+	timers []timer
 	// live says whether self holds a session with peer (nodes); nil: nobody does
 	live func(self, peer [32]byte) bool
 }
@@ -174,6 +179,7 @@ func newCluster(t testing.TB, size int, groupMembers int) *cluster {
 			Store: st.Store(fmt.Sprintf("v2/convlog/%d", i)), IDs: ids, Rules: rules{founder: founder},
 			Net: port{c.n, a.node}, Dir: c.n,
 			Now:          func() time.Time { return c.now }, // frozen unless a test moves it: the rate limit does not refill mid-test
+			After:        c.after,
 			Groups:       func(id convlog.ConvID) (convlog.Conv, bool) { return c.group, id == c.group.ID },
 			Members:      func(convlog.Conv) [][32]byte { return gm },
 			SharedGroups: func([32]byte) []convlog.Conv { return []convlog.Conv{c.group} },
