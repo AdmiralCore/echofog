@@ -212,7 +212,7 @@
     document.addEventListener('visibilitychange', seen);
     measure();
     if (typeof IntersectionObserver !== 'undefined' && layer) {
-      io = new IntersectionObserver((es) => { visible = es.some((e) => e.isIntersecting); });
+      io = new IntersectionObserver((es) => { visible = es[es.length - 1].isIntersecting; });
       io.observe(layer);
     }
     if (typeof ResizeObserver !== 'undefined' && layer) {
