@@ -144,10 +144,10 @@ test('app.css is not repainted: it knows nothing of themes', () => {
 });
 
 // "Blocks" paints a sky in --bg and puts its panels, with a hard shadow on the text, over it (the effects of LOOK-11); its text
-// is held to the panel (--surface-1) only, and its accent label is left to the same task. The report says so.
+// is held to the panel (--surface-1) only, and the label on its accent is held to 4.5 like the others.
 const SCENE_BG = ['blocks'];
 
-test('text reads on the background in every theme: at least 4.5 to 1; the label on the accent at least 3 to 1', () => {
+test('text reads on the background in every theme: at least 4.5 to 1; the label on the accent at least 4.5 to 1', () => {
   const b = blocks();
   const all = { lamp: darkBase(), ...b };
   for (const id of IDS) {
@@ -159,14 +159,14 @@ test('text reads on the background in every theme: at least 4.5 to 1; the label 
     assert.ok(t2 >= 4.5, `${id} text on surface-1 ${t2.toFixed(2)}`);
     const m2 = ratio(over(color(v['--muted'], v), s1), s1);
     assert.ok(m2 >= 4.5, `${id} muted on surface-1 ${m2.toFixed(2)}`);
+    const acc = over(color(v['--accent'], v), bg);
+    const t4 = ratio(over(color(v['--accent-ink'], v), acc), acc);
+    assert.ok(t4 >= 4.5, `${id} ink on accent ${t4.toFixed(2)}`);
     if (SCENE_BG.includes(id)) continue;
     const t1 = ratio(over(text, bg), bg);
     assert.ok(t1 >= 4.5, `${id} text on bg ${t1.toFixed(2)}`);
     const m1 = ratio(over(color(v['--muted'], v), bg), bg);
     assert.ok(m1 >= 4.5, `${id} muted on bg ${m1.toFixed(2)}`);
-    const acc = over(color(v['--accent'], v), bg);
-    const t4 = ratio(over(color(v['--accent-ink'], v), acc), acc);
-    assert.ok(t4 >= 3, `${id} ink on accent ${t4.toFixed(2)}`);
   }
 });
 
