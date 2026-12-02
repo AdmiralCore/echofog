@@ -104,3 +104,66 @@ func TestFirstMessageAfterReturningByALinkIsSeen(t *testing.T) {
 		})
 	}
 }
+
+// A newcomer let in on a request is written in by the owner, not by themselves. After the decision
+// their first message goes through at once and the owner sees it; the same holds for a second round,
+// after being taken out and asking again.
+func TestFirstMessageAfterAnApprovalIsSeen(t *testing.T) {
+	a, b := newV2Pair(t)
+	befriend(t, a, b)
+	g, err := a.api.CreateGroup("По заявкам", "", "private")
+	require.NoError(t, err)
+	ref := ChatRef{Kind: "group", ID: g.ID}
+	within := func(d time.Duration, f func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if f() {
+				return true
+			}
+		}
+		return f()
+	}
+	shown := func(p *v2Peer, text string) bool {
+		page, err := p.api.ChatHistory(ref, "", 500)
+		if err != nil {
+			return false
+		}
+		for _, m := range page.Messages {
+			if m.Text == text {
+				return true
+			}
+		}
+		return false
+	}
+	for round := 0; round < 2; round++ {
+		inv, err := a.api.GroupInviteCreate(g.ID, GroupInviteSpec{Hours: 1, Approval: true})
+		require.NoError(t, err)
+		_, err = b.api.JoinGroup(inv.Link)
+		require.NoError(t, err)
+		require.True(t, within(30*time.Second, func() bool {
+			rs, err := a.api.GroupJoinRequests(g.ID)
+			return err == nil && len(rs) == 1 && rs[0].PeerID == b.wantNode()
+		}), "the request reaches a")
+		require.NoError(t, a.api.GroupJoinDecide(g.ID, b.wantNode(), true))
+		first := fmt.Sprintf("ap%d-first", round)
+		var sendErr error
+		require.True(t, within(30*time.Second, func() bool {
+			_, sendErr = b.api.ChatSend(ref, SendRequest{Text: first})
+			return sendErr == nil
+		}), "b may write after the decision: %v", sendErr)
+		require.True(t, within(30*time.Second, func() bool { return shown(a, first) }), "a sees it")
+		require.True(t, shown(b, first), "b sees it")
+		if round == 0 {
+			require.NoError(t, a.api.RemoveGroupMember(g.ID, b.wantNode(), false))
+			require.True(t, within(20*time.Second, func() bool {
+				list, _ := a.api.ListGroups()
+				for _, x := range list {
+					if x.ID == g.ID {
+						return x.Members == 1
+					}
+				}
+				return false
+			}), "b is out on a")
+			_ = b.api.LeaveGroup(g.ID)
+		}
+	}
+}
