@@ -39,7 +39,8 @@ const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 /**
  * One table row. vmaf: a score per frame; rows: the CSV rows of the same frames; kbps: the bitrate the encoder was set to.
  * vmafP5 is the 5th percentile of the frames, vmafMinSec the lowest mean of a full second, idrMs the mean keyframe
- * in milliseconds of the bitrate. QP columns are null when the encoder reported none.
+ * in milliseconds of the bitrate. emptyFrames: frames the encoder gave with no bytes; they shift the pairing by one frame
+ * and the run must be thrown away. QP columns are null when the encoder reported none.
  */
 export function summarize({ vmaf, fps, rows, kbps }) {
   if (vmaf.length !== rows.length) throw new Error(`frames differ: ${vmaf.length} scored, ${rows.length} in the CSV`);
@@ -49,6 +50,7 @@ export function summarize({ vmaf, fps, rows, kbps }) {
   const secs = secondMeans(vmaf, fps);
   return {
     frames: rows.length,
+    emptyFrames: rows.filter((r) => r.bytes === 0).length,
     vmafMean: mean(vmaf),
     vmafP5: percentile(vmaf, 5),
     vmafMinSec: secs.length ? Math.min(...secs) : null,

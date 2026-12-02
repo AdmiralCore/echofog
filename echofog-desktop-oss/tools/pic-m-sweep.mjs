@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { score } from './vmaf-compare.mjs';
+import { parseFrameCSV } from './vmaf-lib.mjs';
 
 export const SCENARIOS = [
   { name: '1080p60@12', size: '1920x1080', fps: 60, kbps: 12000, master: '2160p60' },
@@ -72,9 +73,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
           ECHOFOG_ENC_BENCH_SIZE: s.size, ECHOFOG_ENC_BENCH_FPS: String(s.fps), ECHOFOG_ENC_BENCH_KBPS: String(s.kbps),
         };
         env.ECHOFOG_ENC_BENCH_LAYERS ||= s.fps >= 48 ? '3' : s.fps >= 20 ? '2' : '1';
-        const r = spawnSync(exe, ['-test.run', '^TestNvencQualityBench$', '-test.v', '-test.count=1'], { cwd: join(pkg, 'internal', 'nativecap'), env, encoding: 'utf8' });
-        if (r.status !== 0) { console.error(name, 'encoder run failed:\n', r.stdout, r.stderr); process.exit(1); }
-        const res = score({ ref, h264: join(out, name + '.h264'), csv: join(out, name + '.csv'), size: s.size, fps: s.fps, kbps: s.kbps });
+        let res;
+        for (let attempt = 1; ; attempt++) {
+          const r = spawnSync(exe, ['-test.run', '^TestNvencQualityBench$', '-test.v', '-test.count=1'], { cwd: join(pkg, 'internal', 'nativecap'), env, encoding: 'utf8' });
+          if (r.status !== 0) { console.error(name, 'encoder run failed:', r.stdout, r.stderr); process.exit(1); }
+          const rows = parseFrameCSV(readFileSync(join(out, name + '.csv'), 'utf8'));
+          const empty = rows.filter((x) => x.bytes === 0).map((x) => x.frame);
+          if (empty.length === 0) {
+            res = score({ ref, h264: join(out, name + '.h264'), csv: join(out, name + '.csv'), size: s.size, fps: s.fps, kbps: s.kbps });
+            res.attempts = attempt;
+            break;
+          }
+          // the encoder gave an empty frame: the run is not scored (its pairing would be off by one) and is kept for the report
+          console.log(name, 'attempt', attempt, 'empty frames', empty.join(','));
+          writeFileSync(join(out, name + '.empty-' + attempt + '.txt'), empty.join(',') + String.fromCharCode(10));
+          if (attempt >= 4) { console.error(name, 'empty frames in 4 runs'); process.exit(1); }
+        }
         writeFileSync(join(out, name + '.json'), JSON.stringify(res, null, 2));
         results[key].push(res);
         console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), 'min1s', res.vmafMinSec.toFixed(1), 'QP', res.qpMean?.toFixed(1), res.mbps.toFixed(2), 'Mbit/s');

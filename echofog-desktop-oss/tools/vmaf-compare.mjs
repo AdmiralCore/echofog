@@ -5,7 +5,8 @@
 //
 // run.h264 and run.csv are what TestNvencQualityBench writes (internal/nativecap). ffmpeg with libvmaf must be on the
 // path. The reference is scaled to the encoding size (bicubic, as the bench scaled it for the encoder); a raw .h264 has no
-// time stamps, so the rate is given to both inputs. Model vmaf_v0.6.1, vmaf_4k_v0.6.1 from 2160 lines up.
+// time stamps, and a clip's own are rounded to milliseconds (not even at 144 fps), so both inputs are paired by frame
+// number: pts N/fps. Model vmaf_v0.6.1, vmaf_4k_v0.6.1 from 2160 lines up.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,8 +23,8 @@ function args(argv) {
 /** The ffmpeg arguments that write the per-frame VMAF json to logName (relative to ffmpeg's cwd). */
 export function ffmpegArgs({ ref, h264, w, h, fps, model, logName }) {
   const graph =
-    `[0:v]format=yuv420p,setpts=PTS-STARTPTS[d];` +
-    `[1:v]fps=${fps},scale=${w}:${h}:flags=bicubic,format=yuv420p,setpts=PTS-STARTPTS[r];` +
+    `[0:v]format=yuv420p,setpts=N/(${fps}*TB)[d];` +
+    `[1:v]scale=${w}:${h}:flags=bicubic,format=yuv420p,setpts=N/(${fps}*TB)[r];` +
     `[d][r]libvmaf=log_fmt=json:log_path=${logName}:n_threads=8:model=version=${model}`;
   return ['-v', 'error', '-framerate', String(fps), '-i', h264, '-i', ref, '-filter_complex', graph, '-f', 'null', '-'];
 }
