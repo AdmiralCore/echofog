@@ -80,34 +80,18 @@ func TestEncoderQualityBench(t *testing.T) {
 
 func ms(d time.Duration) float64 { return float64(d) / 1e6 }
 
-// encodeClip feeds the clip's frames to a new encoder as fast as it takes them, a keyframe every
+// encodeClip feeds the clip's frames to a new Media Foundation encoder as fast as it takes them, a keyframe every
 // second, and returns the size of each keyframe too.
 func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took []time.Duration, bytes, frames int, keys []int, wall time.Duration, err error) {
-	undo, err := mtaThread()
-	if err != nil {
-		return nil, 0, 0, nil, 0, err
-	}
-	defer undo()
-	d, err := newDevice()
-	if err != nil {
-		return nil, 0, 0, nil, 0, err
-	}
-	defer d.close()
-	staging, err := d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, Usage: d3d11UsageStaging, CPUAccessFlags: d3d11CPUAccessWrite})
-	if err != nil {
-		return nil, 0, 0, nil, 0, err
-	}
-	defer release(staging)
-	// a ring larger than the encoder ever holds
-	var ring [8]unsafe.Pointer
-	for i := range ring {
-		if ring[i], err = d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, BindFlags: d3d11BindRenderTarget | d3d11BindVideoEncoder}); err != nil {
-			return nil, 0, 0, nil, 0, err
-		}
-		defer release(ring[i])
-	}
 	var mu sync.Mutex
-	enc, err := newMFEncoder(d, w, h, fps, kbps, quality, 1, func(f encodedFrame) {
+	mk := func(d *device, sink func(encodedFrame)) (frameEncoder, error) {
+		e, err := newMFEncoder(d, w, h, fps, kbps, quality, 1, sink)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+	frames, wall, err = encodeClipWith(src, w, h, fps, fps, false, mk, func(f encodedFrame) {
 		mu.Lock()
 		took = append(took, f.took)
 		bytes += len(f.data)
@@ -117,16 +101,51 @@ func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took [
 		_, _ = out.Write(f.data)
 		mu.Unlock()
 	})
+	mu.Lock()
+	defer mu.Unlock()
+	return took, bytes, frames, keys, wall, err
+}
+
+// encodeClipWith feeds the clip's frames (ffmpeg scales them to w x h NV12, bicubic) to the encoder mk opens, as fast
+// as it takes them: the first frame is a keyframe and then one every keyEvery frames (0: the first only). sink gets
+// every frame on the encoder's goroutine. With pace the frames go in at the frame rate, as a capture gives them, so the
+// time a frame takes is the encoder's own and not the wait in a queue fed as fast as it takes. It returns once the
+// encoder is drained.
+func encodeClipWith(src string, w, h, fps, keyEvery int, pace bool, mk func(*device, func(encodedFrame)) (frameEncoder, error), sink func(encodedFrame)) (frames int, wall time.Duration, err error) {
+	undo, err := mtaThread()
 	if err != nil {
-		return nil, 0, 0, nil, 0, err
+		return 0, 0, err
 	}
-	cmd := exec.Command("ffmpeg", "-v", "error", "-i", src, "-vf", fmt.Sprintf("scale=%d:%d", w, h), "-pix_fmt", "nv12", "-f", "rawvideo", "-")
+	defer undo()
+	d, err := newDevice()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer d.close()
+	staging, err := d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, Usage: d3d11UsageStaging, CPUAccessFlags: d3d11CPUAccessWrite})
+	if err != nil {
+		return 0, 0, err
+	}
+	defer release(staging)
+	// a ring larger than the encoder ever holds
+	var ring [8]unsafe.Pointer
+	for i := range ring {
+		if ring[i], err = d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, BindFlags: d3d11BindRenderTarget | d3d11BindVideoEncoder}); err != nil {
+			return 0, 0, err
+		}
+		defer release(ring[i])
+	}
+	enc, err := mk(d, sink)
+	if err != nil {
+		return 0, 0, err
+	}
+	cmd := exec.Command("ffmpeg", "-v", "error", "-i", src, "-vf", fmt.Sprintf("scale=%d:%d:flags=bicubic", w, h), "-pix_fmt", "nv12", "-f", "rawvideo", "-")
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, 0, 0, nil, 0, err
+		return 0, 0, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, 0, 0, nil, 0, err
+		return 0, 0, err
 	}
 	defer cmd.Wait()
 	frame := make([]byte, w*h*3/2)
@@ -141,7 +160,7 @@ func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took [
 			DepthPitch uint32
 		}
 		if err := comCall(d.ctx, ctxMap, uintptr(staging), 0, 2 /* D3D11_MAP_WRITE */, 0, uintptr(unsafe.Pointer(&mapped))).err("Map"); err != nil {
-			return nil, 0, 0, nil, 0, err
+			return 0, 0, err
 		}
 		// NV12: h rows of luma, then h/2 rows of interleaved chroma, at the mapped pitch
 		for y := 0; y < h*3/2; y++ {
@@ -151,21 +170,22 @@ func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took [
 		tex := ring[frames%len(ring)]
 		d.copyResource(tex, staging)
 		d.flush()
+		if pace {
+			time.Sleep(time.Until(start.Add(time.Duration(frames) * time.Second / time.Duration(fps))))
+		}
 		for !enc.ready() {
 			select {
-			case <-enc.asked:
+			case <-enc.askedChan():
 			case <-time.After(2 * time.Second):
-				return nil, 0, 0, nil, 0, fmt.Errorf("the encoder stopped asking for frames: %v", enc.failed())
+				return 0, 0, fmt.Errorf("the encoder stopped asking for frames: %v", enc.failed())
 			}
 		}
-		if err := enc.encode(tex, time.Duration(frames)*time.Second/time.Duration(fps), frames%fps == 0); err != nil {
-			return nil, 0, 0, nil, 0, err
+		if err := enc.encode(tex, time.Duration(frames)*time.Second/time.Duration(fps), frames == 0 || (keyEvery > 0 && frames%keyEvery == 0)); err != nil {
+			return 0, 0, err
 		}
 	}
 	enc.drain(2 * time.Second)
 	wall = time.Since(start)
 	enc.close()
-	mu.Lock()
-	defer mu.Unlock()
-	return took, bytes, frames, keys, wall, nil
+	return frames, wall, nil
 }

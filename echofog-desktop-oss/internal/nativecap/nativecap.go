@@ -76,6 +76,10 @@ type Stats struct {
 	// TemporalLayers is how many temporal layers the encoder makes, 1 when it makes none.
 	TemporalLayers int     `json:"temporalLayers,omitempty"`
 	PacerDelayMs   float64 `json:"pacerDelayMs"` // how long the last frame waited in the pacer
+	// QPAvg and QPMax are the encoder's average quantiser per frame, averaged and maximum over the last full second
+	// (0: the encoder does not say). They are gauges: After does not add them.
+	QPAvg float64 `json:"qpAvg,omitempty"`
+	QPMax int     `json:"qpMax,omitempty"`
 }
 
 // After adds the totals of an earlier capture of the same stream (a quality change restarts the
