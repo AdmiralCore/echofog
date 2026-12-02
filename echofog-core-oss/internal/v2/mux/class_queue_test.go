@@ -93,3 +93,10 @@ func TestClassQueueKeepsAudioAboveTheBaseLayer(t *testing.T) {
 		t.Fatalf("got %v, want [a1 a2]", got)
 	}
 }
+
+// The age bound itself: a media datagram waits in a send queue for 250 ms at most (services.md §6.2).
+func TestMaxDatagramAgeIs250Milliseconds(t *testing.T) {
+	if MaxDatagramAge != 250*time.Millisecond {
+		t.Fatalf("MaxDatagramAge = %v", MaxDatagramAge)
+	}
+}

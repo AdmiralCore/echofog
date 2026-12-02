@@ -217,6 +217,12 @@ func TestUpgradeV21InitiatorWithV20Responder(t *testing.T) {
 	if d, err := l.b.ReceiveDatagram(ctxT(t)); err != nil || d.Type != frame.DgramCallAudio {
 		t.Fatalf("%+v %v", d, err)
 	}
+	// The send queue serves audio before the unknown type, so the count follows the audio datagram
+	// by a moment: wait for it rather than read it at once.
+	deadline := time.Now().Add(5 * time.Second)
+	for l.b.Stats().DatagramsUnknown < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if l.b.Stats().DatagramsUnknown != 1 {
 		t.Fatalf("%+v", l.b.Stats())
 	}

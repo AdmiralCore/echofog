@@ -359,6 +359,9 @@ func (r *Runtime) AbandonDirect(peer DeviceID) {
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
 
+// DgramAttachesSeen is how many DGRAM_ATTACH frames of its session peers the node has handled.
+func (r *Runtime) DgramAttachesSeen() uint64 { return r.dg.attachSeen.Load() }
+
 // HeldDatagramCircuits is how many datagram circuits the node holds that no DGRAM_ATTACH has named.
 func (r *Runtime) HeldDatagramCircuits() int {
 	r.dg.mu.Lock()

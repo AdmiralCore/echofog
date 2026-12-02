@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
@@ -40,6 +41,8 @@ type dgramState struct {
 	mu   sync.Mutex
 	out  map[dgOutKey]*dgOut // circuits this node opened and waits for the peer to name back
 	held map[dgHeldKey]*dgHeld
+	// attachSeen counts the DGRAM_ATTACH frames of authenticated peers the node has handled.
+	attachSeen atomic.Uint64
 }
 
 type dgOutKey struct {
@@ -52,6 +55,12 @@ type dgOut struct {
 	dc     *relay.DatagramCircuit
 	pathID uint64
 	timer  *time.Timer
+}
+
+// names reports whether a DGRAM_ATTACH for the path pathID, whose carrier is circ, names this circuit:
+// the circuit this node opened for exactly that path of the session, no other.
+func (o *dgOut) names(circ *relay.Circuit, pathID uint64) bool {
+	return o.circ == circ && o.pathID == pathID
 }
 
 type dgHeldKey struct {
@@ -200,19 +209,25 @@ func (c *relayClient) hold(estR *session.Established, in relay.Inbound) {
 	h := &dgHeld{dc: dc, source: [32]byte(in.Incoming.Source), link: link}
 	h.timer = time.AfterFunc(dgHoldWait, func() { c.dropHeld(key, h) })
 	r.dg.mu.Lock()
-	var replaced []*dgHeld
-	for k, o := range r.dg.held {
-		if o.source == h.source {
-			replaced = append(replaced, o)
-			delete(r.dg.held, k)
-		}
-	}
-	r.dg.held[key] = h
+	replaced := r.dg.putHeld(key, h)
 	r.dg.mu.Unlock()
 	for _, o := range replaced {
 		o.timer.Stop()
 		o.dc.Close()
 	}
+}
+
+// putHeld holds h under key and returns what it replaces: one circuit per source. The caller holds mu.
+func (d *dgramState) putHeld(key dgHeldKey, h *dgHeld) []*dgHeld {
+	var replaced []*dgHeld
+	for k, o := range d.held {
+		if o.source == h.source {
+			replaced = append(replaced, o)
+			delete(d.held, k)
+		}
+	}
+	d.held[key] = h
+	return replaced
 }
 
 func (c *relayClient) dropHeld(key dgHeldKey, h *dgHeld) {
@@ -242,6 +257,7 @@ func (c *relayClient) onDgramAttach(sess *mux.Session, f frame.Frame) {
 	if est == nil || !est.HasFeature(frame.FeatureRelayDatagram) {
 		return
 	}
+	r.dg.attachSeen.Add(1)
 	carrier, ok := sess.CarrierOfPath(a.PathID)
 	if !ok {
 		return
@@ -253,7 +269,7 @@ func (c *relayClient) onDgramAttach(sess *mux.Session, f frame.Frame) {
 	// the dialer: the peer names back the circuit this node opened
 	r.dg.mu.Lock()
 	o := r.dg.out[dgOutKey{sess, a.CID}]
-	if o != nil && o.circ == circ && o.pathID == a.PathID {
+	if o != nil && o.names(circ, a.PathID) {
 		delete(r.dg.out, dgOutKey{sess, a.CID})
 		r.dg.mu.Unlock()
 		o.timer.Stop()
