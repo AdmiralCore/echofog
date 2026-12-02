@@ -87,10 +87,23 @@ func TestCircuitFallsBackToItsStreamWhenTheDatagramCircuitEnds(t *testing.T) {
 			t.Fatal("what A sent after its datagram circuit ended did not arrive")
 		}
 	}
-	if err := bEst.Session.SendDatagram(frame.DgramCallAudio, []byte("B on the stream")); err != nil {
-		t.Fatal(err)
+	// B learns that its circuit ended a moment after A did: until then what it sends goes to a circuit
+	// the relay no longer has
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if err := bEst.Session.SendDatagram(frame.DgramCallAudio, []byte("B on the stream")); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		d, err := aEst.Session.ReceiveDatagram(ctx)
+		cancel()
+		if err == nil && string(d.Payload) == "B on the stream" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("what B sent after the datagram circuit ended did not arrive")
+		}
 	}
-	recvWithin(t, aEst.Session, "B on the stream")
 	if w.srv.Stats().Forwarded.Load() != forwarded {
 		t.Fatal("datagrams still travelled on the ended datagram circuit")
 	}

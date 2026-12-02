@@ -78,9 +78,10 @@ func hopDatagrams(est *session.Established) *relay.HopDatagrams {
 	}
 	s := est.Session
 	return &relay.HopDatagrams{
-		Send:  s.SendDatagram,
-		Max:   func() int { return s.DatagramRoom(frame.DgramRelay) },
-		Offer: s.OfferMedia,
+		Send:      s.SendDatagram,
+		SendClass: s.SendDatagramClass,
+		Max:       func() int { return s.DatagramRoom(frame.DgramRelay) },
+		Offer:     s.OfferMedia,
 	}
 }
 

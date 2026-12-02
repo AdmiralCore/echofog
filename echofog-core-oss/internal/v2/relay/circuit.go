@@ -226,7 +226,7 @@ func (c *Circuit) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 // datagramMaxAge is how long a datagram of a relayed path may wait for the circuit's stream to take
 // it. The stream is reliable: what it cannot carry in time would arrive late and delay all that
 // follows, so it is dropped, and the call layer sees a loss it knows how to answer.
-const datagramMaxAge = 200 * time.Millisecond
+const datagramMaxAge = mux.MaxDatagramAge
 
 // OfferMedia implements mux.MediaOfferer: the media of the relayed path travels in the circuit's
 // stream, so it is offered to the carrier that carries that stream.
@@ -334,18 +334,22 @@ func (c *Circuit) MaxDatagramSize() int {
 }
 
 // SendDatagram implements mux.Carrier.
-func (c *Circuit) SendDatagram(d []byte) error {
+func (c *Circuit) SendDatagram(d []byte) error { return c.SendDatagramClass(d, mux.ClassBase) }
+
+// SendDatagramClass implements mux.ClassCarrier: on the datagram circuit the class orders the send
+// queue of the session with the relay, on the stream the queue of the mux inside it.
+func (c *Circuit) SendDatagramClass(d []byte, class mux.Class) error {
 	dg := c.liveDatagrams()
 	c.mu.Lock()
 	conn := c.conn
 	c.mu.Unlock()
 	if dg != nil {
-		return dg.Send(d)
+		return dg.SendClass(d, class)
 	}
 	if conn == nil {
 		return errNoStream
 	}
-	return conn.SendDatagram(d)
+	return conn.SendDatagramClass(d, class)
 }
 
 // ReceiveDatagram implements mux.Carrier. It reads the stream's mux and the datagram circuit together

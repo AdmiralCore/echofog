@@ -30,6 +30,9 @@ type Hop struct {
 type HopDatagrams struct {
 	// Send sends one datagram on the session with the relay (RELAY_DGRAM).
 	Send func(typ uint64, payload []byte) error
+	// SendClass is Send with the class of the datagram, for the send queue of the session's carrier;
+	// nil: Send.
+	SendClass func(typ uint64, payload []byte, class mux.Class) error
 	// Max is the most the session takes in one datagram payload now.
 	Max func() int
 	// Offer reports media bytes about to be sent on the session (mux.MediaOfferer), nil if not counted.

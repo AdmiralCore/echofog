@@ -152,7 +152,8 @@ type Conn struct {
 	dgramPeak  int // the most dgramQ held since DatagramQueue was asked
 	// carrierName is what the connection travels in (SetCarrierName)
 	carrierName atomic.Pointer[string]
-	dgramAt     []time.Time // when each queued datagram came, kept only with a maximum age
+	dgramAt     []time.Time // when each queued datagram came
+	dgramCls    []Class     // the class of each queued datagram
 	writing     bool
 	// Sealed mode (wire.md §8.5): after StartSealing, the carrier is one pipe of records.
 	// plainBacklog holds what was queued before the switch; it leaves in plaintext first.
@@ -327,7 +328,12 @@ func (c *Conn) DatagramLoss() DatagramLoss {
 }
 
 // SendDatagram queues one datagram in a MUX_DATAGRAM frame. A full queue drops it (counted).
-func (c *Conn) SendDatagram(d []byte) error {
+func (c *Conn) SendDatagram(d []byte) error { return c.SendDatagramClass(d, ClassBase) }
+
+// SendDatagramClass is SendDatagram with the class of the datagram: a full queue makes room for a more
+// important one by dropping the oldest of the least important class it holds (counted), and writes
+// the more important classes first (ClassQueue).
+func (c *Conn) SendDatagramClass(d []byte, class Class) error {
 	if len(d) > MaxDatagram {
 		return ErrDatagramTooLarge
 	}
@@ -339,15 +345,26 @@ func (c *Conn) SendDatagram(d []byte) error {
 		return err
 	}
 	if len(c.dgramQ) >= c.cfg.DatagramQueue {
+		// the oldest datagram of the least important class goes, if that class is below the new one's
+		victim, worst := -1, class
+		for i, k := range c.dgramCls {
+			if k > worst {
+				victim, worst = i, k
+			}
+		}
 		c.stats.DatagramsDroppedOut++
-		c.mu.Unlock()
-		return nil
+		if victim < 0 {
+			c.mu.Unlock()
+			return nil
+		}
+		c.dgramQ = append(c.dgramQ[:victim], c.dgramQ[victim+1:]...)
+		c.dgramAt = append(c.dgramAt[:victim], c.dgramAt[victim+1:]...)
+		c.dgramCls = append(c.dgramCls[:victim], c.dgramCls[victim+1:]...)
 	}
 	c.dgramQ = append(c.dgramQ, b)
+	c.dgramAt = append(c.dgramAt, time.Now())
+	c.dgramCls = append(c.dgramCls, class)
 	c.dgramPeak = max(c.dgramPeak, len(c.dgramQ))
-	if c.cfg.DatagramMaxAge > 0 {
-		c.dgramAt = append(c.dgramAt, time.Now())
-	}
 	c.mu.Unlock()
 	c.signal()
 	return nil
@@ -378,26 +395,38 @@ const agedDatagramBatch = writeBatch / 2
 // With one it drops those that waited too long (DatagramsAged) and takes
 // at most agedDatagramBatch bytes. Call with c.mu held.
 func (c *Conn) takeDatagramsLocked(buf *[]byte) {
-	if c.cfg.DatagramMaxAge <= 0 {
-		for _, b := range c.dgramQ {
-			*buf = append(*buf, b...)
+	maxAge := c.cfg.DatagramMaxAge
+	now, size := time.Now(), 0
+	gone := make([]bool, len(c.dgramQ)) // written, or dropped for age
+	// the more important classes go first, each in the order it came
+	for k := Class(0); k < numClasses; k++ {
+		for i := range c.dgramQ {
+			if c.dgramCls[i] != k || gone[i] {
+				continue
+			}
+			if maxAge > 0 && now.Sub(c.dgramAt[i]) > maxAge {
+				c.stats.DatagramsAged++
+				gone[i] = true
+				continue
+			}
+			if maxAge > 0 && size >= agedDatagramBatch {
+				continue // stays in the queue, where it can still be dropped
+			}
+			*buf = append(*buf, c.dgramQ[i]...)
+			size += len(c.dgramQ[i])
+			gone[i] = true
 		}
-		c.dgramQ = c.dgramQ[:0]
-		return
 	}
-	now, size, n := time.Now(), 0, 0
-	for ; n < len(c.dgramQ) && size < agedDatagramBatch; n++ {
-		if now.Sub(c.dgramAt[n]) > c.cfg.DatagramMaxAge {
-			c.stats.DatagramsAged++
+	keep := 0
+	for i := range c.dgramQ {
+		if gone[i] {
 			continue
 		}
-		*buf = append(*buf, c.dgramQ[n]...)
-		size += len(c.dgramQ[n])
+		c.dgramQ[keep], c.dgramAt[keep], c.dgramCls[keep] = c.dgramQ[i], c.dgramAt[i], c.dgramCls[i]
+		keep++
 	}
-	left := copy(c.dgramQ, c.dgramQ[n:])
-	clear(c.dgramQ[left:])
-	c.dgramQ = c.dgramQ[:left]
-	c.dgramAt = c.dgramAt[:copy(c.dgramAt, c.dgramAt[n:])]
+	clear(c.dgramQ[keep:])
+	c.dgramQ, c.dgramAt, c.dgramCls = c.dgramQ[:keep], c.dgramAt[:keep], c.dgramCls[:keep]
 }
 
 func (c *Conn) writeLoop() {
@@ -487,7 +516,7 @@ func (c *Conn) StartSealing(s *Sealer, pathID uint64) {
 		}
 	}
 	c.ctrlQ, c.dgramQ, c.dataQ = c.ctrlQ[:0], c.dgramQ[:0], nil
-	c.dgramAt = c.dgramAt[:0]
+	c.dgramAt, c.dgramCls = c.dgramAt[:0], c.dgramCls[:0]
 	c.rec = &RecordConn{rw: c.rw, sealOut: s, sealIn: s, pathID: pathID}
 	c.cond.Broadcast()
 	c.signal()

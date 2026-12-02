@@ -1203,6 +1203,12 @@ func (s *Session) failPath(p *path, cause error) {
 // SendDatagram sends a datagram on the active path; on a sealed path it travels as a SEALED
 // datagram whose plaintext is the inner datagram (wire.md §8.4–§8.5).
 func (s *Session) SendDatagram(typ uint64, payload []byte) error {
+	return s.SendDatagramClass(typ, payload, ClassOf(typ))
+}
+
+// SendDatagramClass is SendDatagram with the class of the datagram for the send queue of the carrier
+// (audio first, upper layers of video dropped first).
+func (s *Session) SendDatagramClass(typ uint64, payload []byte, class Class) error {
 	s.mu.Lock()
 	p := s.active
 	s.mu.Unlock()
@@ -1210,7 +1216,7 @@ func (s *Session) SendDatagram(typ uint64, payload []byte) error {
 		return ErrNoPath
 	}
 	p.lastDgram.Store(time.Now().UnixNano())
-	return s.sendDatagramOn(p, typ, payload)
+	return s.sendDatagramOn(p, typ, payload, class)
 }
 
 // datagramRoom is the largest payload of a datagram of type typ that the carrier of p takes: its
@@ -1236,7 +1242,7 @@ func (s *Session) MaxDatagramVia(kind PathKind, typ uint64) int {
 	return p.datagramRoom(typ)
 }
 
-func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
+func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte, class Class) error {
 	if len(payload) > p.datagramRoom(typ) {
 		s.count(func(st *SessionStats) { st.DatagramsTooLarge++ })
 		return ErrDatagramTooLarge
@@ -1252,7 +1258,13 @@ func (s *Session) sendDatagramOn(p *path, typ uint64, payload []byte) error {
 	if typ == frame.DgramCallAudio || typ == frame.DgramCallVideo {
 		OfferMedia(p.carrier, len(d))
 	}
-	if err := p.carrier.SendDatagram(d); err != nil {
+	var err error
+	if cc, ok := p.carrier.(ClassCarrier); ok {
+		err = cc.SendDatagramClass(d, class)
+	} else {
+		err = p.carrier.SendDatagram(d)
+	}
+	if err != nil {
 		if errors.Is(err, ErrDatagramTooLarge) {
 			s.count(func(st *SessionStats) { st.DatagramsTooLarge++ })
 		}
@@ -1687,6 +1699,13 @@ func (s *Session) PathKinds() map[PathKind]int {
 // it returns ErrNoPathKind and sends nothing. The nonce counter is the session's one counter, so
 // datagrams alternating over several paths never reuse a value (wire.md 8.4).
 func (s *Session) SendDatagramVia(kind PathKind, typ uint64, payload []byte) error {
+	return s.SendDatagramViaClass(kind, ClassOf(typ), typ, payload)
+}
+
+// SendDatagramViaClass is SendDatagramVia with the class of the datagram, for the send queue of the
+// path's carrier: audio goes before video, the base layer before the upper layers, and the upper
+// layers are what a full or late queue drops first.
+func (s *Session) SendDatagramViaClass(kind PathKind, class Class, typ uint64, payload []byte) error {
 	s.mu.Lock()
 	p := s.pickKindLocked(kind)
 	s.mu.Unlock()
@@ -1694,7 +1713,7 @@ func (s *Session) SendDatagramVia(kind PathKind, typ uint64, payload []byte) err
 		return ErrNoPathKind
 	}
 	p.lastDgram.Store(time.Now().UnixNano())
-	return s.sendDatagramOn(p, typ, payload)
+	return s.sendDatagramOn(p, typ, payload, class)
 }
 
 // pickKindLocked returns the best live path of a kind: a healthy one before a failing one, the

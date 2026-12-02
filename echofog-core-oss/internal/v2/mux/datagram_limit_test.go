@@ -30,7 +30,10 @@ func (n *narrow) SendDatagram(d []byte) error {
 	}
 	return n.Conn.SendDatagram(d)
 }
-func (n *narrow) DatagramLoss() DatagramLoss { return DatagramLoss{QueueFull: n.loss.Load()} }
+
+// the embedded Conn would take a datagram of a class past SendDatagram
+func (n *narrow) SendDatagramClass(d []byte, _ Class) error { return n.SendDatagram(d) }
+func (n *narrow) DatagramLoss() DatagramLoss                { return DatagramLoss{QueueFull: n.loss.Load()} }
 
 // narrowPair is sessionPair whose side A sends through a narrow carrier (wrapped before the session starts).
 func narrowPair(t testing.TB, sealed bool, limit int) (*pair, *narrow) {

@@ -123,14 +123,21 @@ func (d *DatagramCircuit) offer(n int) {
 }
 
 // Send sends one datagram best effort.
-func (d *DatagramCircuit) Send(dg []byte) error {
+func (d *DatagramCircuit) Send(dg []byte) error { return d.SendClass(dg, mux.ClassBase) }
+
+// SendClass is Send with the class of the datagram for the send queue of the session with the relay.
+func (d *DatagramCircuit) SendClass(dg []byte, class mux.Class) error {
 	select {
 	case <-d.done:
 		return ErrCircuitClosed
 	default:
 	}
 	b := frame.AppendVarint(make([]byte, 0, len(dg)+9), d.cid)
-	return d.send(frame.DgramRelay, append(b, dg...))
+	b = append(b, dg...)
+	if l := d.link.Load(); l != nil && l.SendClass != nil {
+		return l.SendClass(frame.DgramRelay, b, class)
+	}
+	return d.send(frame.DgramRelay, b)
 }
 
 // Receive returns the next datagram. extra (the owner's done channel) may end the wait.

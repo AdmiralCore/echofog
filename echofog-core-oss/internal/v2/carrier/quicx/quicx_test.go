@@ -297,7 +297,7 @@ func TestADatagramLostInsideTheTransportIsCountedAndTheLimitRelearned(t *testing
 
 // A full send queue drops the datagram, as the interface says, and counts it.
 func TestAFullSendQueueIsCounted(t *testing.T) {
-	c := &Carrier{out: make(chan []byte, 1)}
+	c := &Carrier{out: mux.NewClassQueue(1, 0), outWake: make(chan struct{}, 1)}
 	c.storeLimit(1200)
 	for i := 0; i < 3; i++ {
 		if err := c.SendDatagram([]byte("x")); err != nil {
@@ -314,5 +314,34 @@ func TestAFailedCarrierHasNoDatagramRoom(t *testing.T) {
 	c := &Carrier{fail: errors.New("failed")}
 	if got := c.MaxDatagramSize(); got != 0 {
 		t.Fatalf("MaxDatagramSize = %d, want 0", got)
+	}
+}
+
+// The send queue serves the more important class first and, when full, makes room for it by dropping
+// the oldest of the least important one (STREAM-RELAY-DG-1).
+func TestSendQueueKeepsAudioAndDropsUpperLayers(t *testing.T) {
+	c := &Carrier{out: mux.NewClassQueue(2, 0), outWake: make(chan struct{}, 1)}
+	c.storeLimit(1200)
+	for _, m := range []struct {
+		tag   string
+		class mux.Class
+	}{{"u1", mux.ClassUpper}, {"u2", mux.ClassUpper}, {"a1", mux.ClassAudio}} {
+		if err := c.SendDatagramClass([]byte(m.tag), m.class); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for {
+		p, ok := c.out.Take(time.Now())
+		if !ok {
+			break
+		}
+		got = append(got, string(p))
+	}
+	if len(got) != 2 || got[0] != "a1" || got[1] != "u2" {
+		t.Fatalf("queue held %v, want [a1 u2]: the audio first, the older upper layer gone", got)
+	}
+	if l := c.DatagramLoss(); l.QueueFull != 1 {
+		t.Fatalf("loss %+v, want one datagram lost to a full queue", l)
 	}
 }
