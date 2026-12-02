@@ -2,25 +2,15 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
-// UpdateNotice is a release the UI offers (T11.5). Nothing is downloaded or installed.
-type UpdateNotice struct {
-	Version    string   `json:"version"`
-	NotesURL   string   `json:"notesUrl,omitempty"`
-	Important  bool     `json:"important"`
-	Components []string `json:"components,omitempty"`
-}
+type UpdateNotice = v2api.UpdateNotice
 
-// ErrorScreenInfo is a full-screen error the UI shows for a code.
-type ErrorScreenInfo struct {
-	Code  string `json:"code"`
-	Title string `json:"title"`
-	Text  string `json:"text"`
-}
+type ErrorScreenInfo = v2api.ErrorScreenInfo
 
 // v2Notices keeps the app layer the notices come from and the UI's handler of them.
 type v2Notices struct {

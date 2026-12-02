@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/network/access"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -15,18 +16,9 @@ import (
 // PassView is a pass as its owner sees it.
 type PassView = types.PassView
 
-// PassRequest makes or extends a pass. On a new pass Days 0 means it never ends, Devices 0 means
-// two and GB 0 means no traffic limit; when extending, the Days and GB are added and Devices and
-// Label change only when set.
-type PassRequest struct {
-	Label      string  `json:"label,omitempty"`
-	Days       float64 `json:"days,omitempty"`
-	Devices    int     `json:"devices,omitempty"`
-	GB         float64 `json:"gb,omitempty"`
-	ResetUsage bool    `json:"resetUsage,omitempty"` // extending: count the traffic from zero again
-}
+type PassRequest = v2api.PassRequest
 
-func (r PassRequest) spec() access.PassSpec {
+func passSpec(r PassRequest) access.PassSpec {
 	return access.PassSpec{Label: r.Label, Days: r.Days, MaxDevices: r.Devices, QuotaGB: r.GB}
 }
 
@@ -61,7 +53,7 @@ func (n *v1NetBackend) CreatePass(r PassRequest) (PassView, error) {
 	if err != nil {
 		return PassView{}, err
 	}
-	return nd.CreatePass(r.spec())
+	return nd.CreatePass(passSpec(r))
 }
 
 // ExtendPass renews a pass: after a payment, add days or traffic; it also lifts a revocation.
@@ -70,7 +62,7 @@ func (n *v1NetBackend) ExtendPass(id string, r PassRequest) (PassView, error) {
 	if err != nil {
 		return PassView{}, err
 	}
-	return nd.ExtendPass(id, r.spec(), r.ResetUsage)
+	return nd.ExtendPass(id, passSpec(r), r.ResetUsage)
 }
 
 // RevokePass stops a pass and drops its devices; ExtendPass lets them in again.

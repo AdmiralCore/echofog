@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"regexp"
 	"runtime"
 	"sort"
@@ -20,13 +21,7 @@ import (
 // and no IP address, no peer ID, no link, no contact, no site visited. Nothing is sent anywhere:
 // the user reads it, then copies it or saves it, and posts it themselves.
 
-// ConnectionReport is the report as text, and the fields an issue form takes on its own.
-type ConnectionReport struct {
-	Text     string `json:"text"`
-	Country  string `json:"country"`  // ISO code, "" not known
-	Provider string `json:"provider"` // the ISP, "" not known
-	Version  string `json:"version"`
-}
+type ConnectionReport = v2api.ConnectionReport
 
 // reportProblems is how many of the latest warnings and errors the report carries.
 const reportProblems = 15

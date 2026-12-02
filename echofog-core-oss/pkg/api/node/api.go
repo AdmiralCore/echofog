@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
 	"time"
@@ -312,11 +313,7 @@ func (n *NodeApi) peerOnline(peerID string) bool {
 	return err == nil && n.node.Swarm.GetPeer(id) != nil
 }
 
-// PeerStateDTO says that the connection to a peer came up or went away.
-type PeerStateDTO struct {
-	PeerID string `json:"peer_id"`
-	Online bool   `json:"online"`
-}
+type PeerStateDTO = v2api.PeerStateDTO
 
 // OnPeerState calls cb whenever a connection to a peer comes up or goes away, so a contact's
 // online mark follows it without reloading the contacts.

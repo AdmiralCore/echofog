@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,28 +18,7 @@ import (
 // "relay" (only the user's own relay sees it) or "" (off). Like the proxy it takes effect on the
 // next start, since links made before would go on showing the address. See pkg/node/anonymous.go.
 
-// AnonymityStatus is the anonymous mode saved for the next start and the one in effect now.
-type AnonymityStatus struct {
-	Mode         string `json:"mode"`         // saved for the next start: "tor", "relay" or ""
-	WalletDirect bool   `json:"walletDirect"` // saved: the TON wallet may reach its servers directly
-	Running      string `json:"running"`      // in effect now
-	// SeenBy is who sees this computer's address now: "nobody" (Tor), "relay" (the own relay
-	// alone), or "network" (the nodes this one links to, as without anonymous mode).
-	SeenBy string `json:"seenBy"`
-	// Broken says why the mode in effect cannot hold ("" when it does): the node then connects
-	// nowhere.
-	Broken  string   `json:"broken,omitempty"`
-	Proxy   string   `json:"proxy,omitempty"`   // the Tor proxy in effect
-	Relays  []string `json:"relays,omitempty"`  // the relays the node may connect to now (relay mode)
-	Restart bool     `json:"restart,omitempty"` // what is saved differs from what runs
-	// HasProxy and HasRelay: what the saved settings give each mode to work with.
-	HasProxy bool `json:"hasProxy"`
-	HasRelay bool `json:"hasRelay"`
-	// RelayAvailable and RelayNote: protocol 2 shows the own-relay mode but cannot run it yet (T11.6b);
-	// RelayNote is the caption under it ("" when the mode works).
-	RelayAvailable bool   `json:"relayAvailable"`
-	RelayNote      string `json:"relayNote,omitempty"`
-}
+type AnonymityStatus = v2api.AnonymityStatus
 
 // GetAnonymity reports the anonymous mode, saved and in effect.
 func (n *v1NetBackend) GetAnonymity() (AnonymityStatus, error) {

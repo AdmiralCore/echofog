@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sort"
 	"strings"
 	"time"
@@ -13,44 +14,13 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// AccessStatus is who may reach this node and the link that lets people in.
-type AccessStatus struct {
-	// Mode is the mode the node runs in: "public", "hidden" or "isolated".
-	Mode string `json:"mode"`
-	// NextMode is the mode saved for the next start, when it differs from Mode.
-	NextMode string `json:"nextMode,omitempty"`
-	// Link is the invitation link ("" while the node knows no address of its own yet).
-	Link string `json:"link"`
-	// WebLink is the same link as an https page that messengers make tappable (the EchoFog link
-	// rides after "#", which never reaches the page's server).
-	WebLink string `json:"webLink"`
-	// LinkError says why there is no link yet.
-	LinkError string `json:"linkError,omitempty"`
-	// SecretFromConfig: the secret is set in the node's configuration and cannot be rotated here.
-	SecretFromConfig bool         `json:"secretFromConfig"`
-	Joined           []JoinedPeer `json:"joined"`
-	Network          string       `json:"network"`
-}
+type AccessStatus = v2api.AccessStatus
 
-// ContactLinkView is the permanent contact link of the "Me" screen. Link is a bearer secret for a
-// node without a listener: it is never logged.
-type ContactLinkView struct {
-	// Link is echofog://join?v=2&card=…[&s=…].
-	Link string `json:"link"`
-	// WebLink is the same link as an https page ("" when there is none).
-	WebLink string `json:"webLink"`
-	// ExpiresAt is the unix time the link stops opening; asking again later gives a fresh one.
-	ExpiresAt int64 `json:"expiresAt"`
-}
+type ContactLinkView = v2api.ContactLinkView
 
 var errContactLinkV2 = errors.New("постоянная ссылка контакта доступна только в протоколе 2")
 
-// JoinedPeer is somebody who came in with the link.
-type JoinedPeer struct {
-	PeerID    string `json:"peerId"`
-	JoinedAt  int64  `json:"joinedAt"`
-	Connected bool   `json:"connected"`
-}
+type JoinedPeer = v2api.JoinedPeer
 
 // GetAccessStatus returns the access mode, the invitation link and who joined with it.
 func (n *v1NetBackend) GetAccessStatus() (AccessStatus, error) {
@@ -126,16 +96,7 @@ func (n *v1NetBackend) RemoveJoinedPeer(peerID string) error {
 	return n.node.RemoveJoined(id)
 }
 
-// InviteInfo is what an invitation link says, for the app to show before connecting.
-type InviteInfo struct {
-	PeerID   string `json:"peerId"`
-	Private  bool   `json:"private"` // the link carries an access secret (a hidden or isolated node)
-	Addrs    int    `json:"addrs"`
-	Relays   int    `json:"relays"`
-	Protocol uint32 `json:"protocol"`
-	Server   bool   `json:"server"`        // the node is a server (a relay or exit on a VPS)
-	SNI      string `json:"sni,omitempty"` // the site the node's traffic looks like
-}
+type InviteInfo = v2api.InviteInfo
 
 // ParseInvite reads an invitation link. It tells a link of another network (a fork) and one made
 // by a newer app apart from a broken one.
