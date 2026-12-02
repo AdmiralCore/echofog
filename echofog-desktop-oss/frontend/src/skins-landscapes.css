@@ -152,3 +152,7 @@
 @keyframes ls-sun{from{transform:translateY(10px);opacity:.75}to{transform:translateY(-14px);opacity:1}}
 @keyframes ls-caustic{from{transform:skewX(-8deg) translateX(-3%)}to{transform:skewX(8deg) translateX(3%)}}
 @keyframes ls-wave{to{background-position-x:60px}}
+
+/* the profile card at the foot of the list sits on the scene (hills, snow): a clear glass gave 1.2-1.9 for its light text on the white
+   hills of Winter. It is mostly the theme's own background colour, so the text keeps its contrast on every scene. */
+:root[data-glass]:not([data-userbg]):not([data-fx="off"]) .selfbar { background: color-mix(in srgb, var(--bg) 94%, transparent); }

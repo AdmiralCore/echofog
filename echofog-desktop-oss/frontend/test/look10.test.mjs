@@ -104,6 +104,13 @@ test('glass: a fallback for every colour, not under an own background, not with 
   assert.doesNotMatch(css, /\.msg[^{]*\{[^}]*backdrop-filter/);
 });
 
+test('the profile card at the foot of the list is mostly the theme background over a scene (light text on the white hills of Winter was 1.2-1.9)', () => {
+  const m = css.match(/:root\[data-glass\][^\n]*\.selfbar \{ background: color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\); \}/);
+  assert.ok(m, 'rule for .selfbar');
+  assert.ok(+m[1] >= 90, 'at least 90 % of the theme background');
+  assert.match(m[0], /:not\(\[data-userbg\]\):not\(\[data-fx="off"\]\)/);
+});
+
 test('wiring: the stylesheet and the store are loaded, the scene is drawn only for the whole window, a landscape theme and no own background', () => {
   const main = src('main.js');
   assert.match(main, /import '\.\/skins-landscapes\.css';/);
