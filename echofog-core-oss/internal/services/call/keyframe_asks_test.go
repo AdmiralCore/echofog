@@ -33,7 +33,7 @@ func TestKeyframeAsks_AreCountedByReason(t *testing.T) {
 	base := b.cm.KeyframeAsks()
 
 	// rewind: the periodic request of the source
-	clk.advance(10 * time.Second)
+	clk.advance(11 * time.Second)
 	b.cm.mu.Lock()
 	b.cm.clipKeyframesLocked(b.cm.activeRoom, clk.now())
 	b.cm.unlockAndFlush()
@@ -42,7 +42,7 @@ func TestKeyframeAsks_AreCountedByReason(t *testing.T) {
 	assert.Equal(t, base.Viewer, got.Viewer)
 
 	// viewer: a child's request, served by the broadcaster
-	clk.advance(10 * time.Second)
+	clk.advance(11 * time.Second)
 	require.True(t, w.cm.RequestKeyframe("s"))
 	require.Eventually(t, func() bool { return b.cm.KeyframeAsks().Viewer == base.Viewer+1 }, 5*time.Second, 20*time.Millisecond,
 		"a request that came from a viewer counts as viewer")
