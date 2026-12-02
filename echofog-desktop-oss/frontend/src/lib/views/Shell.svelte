@@ -34,6 +34,8 @@
   import Avatar from '../components/ui/Avatar.svelte';
   import SpacesRail from '../features/chat/SpacesRail.svelte';
   import ThemeLayers from '../components/ThemeLayers.svelte';
+  import LookHost from '../features/look/LookHost.svelte';
+  import { openLook } from '../stores/lookpanel.js';
   import { t } from '../i18n/index.js';
   import { features, railDestinations, bottomItems, hotkeyView, viewAllowed, loadFeatures, refreshFunds } from '../features.js';
 
@@ -206,6 +208,7 @@
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
 <OpenLink />
+<LookHost />
 <ErrorScreen />
 {#if crash && crashOpen}<CrashDialog {crash} on:close={forgetCrash} />{/if}
 
@@ -259,13 +262,10 @@
             </button>
           </Tooltip>
         {/if}
-        <Tooltip text={rail ? ($resolvedTheme === 'dark' ? $t('shell.lightTheme') : $t('shell.darkTheme')) : ''} placement="right">
-          <button class="theme" aria-label={$t('shell.toggleTheme')} on:click={toggleTheme}>
-            <span class="swap" class:dark={$resolvedTheme === 'dark'}>
-              <span class="i sun"><Icon name="sun" size={17} /></span>
-              <span class="i moon"><Icon name="moon" size={17} /></span>
-            </span>
-            <span class="label">{$resolvedTheme === 'dark' ? $t('shell.darkTheme') : $t('shell.lightTheme')}</span>
+        <Tooltip text={rail ? $t('look.open') : ''} placement="right">
+          <button class="theme" aria-label={$t('look.open')} aria-haspopup="dialog" on:click={() => openLook()}>
+            <Icon name="palette" size={17} />
+            <span class="label">{$t('look.open')}</span>
           </button>
         </Tooltip>
         <!-- a column on screen carries the "you" card, so the rail does not repeat it -->
@@ -439,11 +439,6 @@
     color: var(--muted); font-weight: var(--fw-medium); font-size: var(--fs-md); text-align: left; border-radius: var(--r-md); white-space: nowrap; overflow: hidden;
   }
   .theme:hover:not(:disabled), .me:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
-  .swap { position: relative; width: 17px; height: 17px; flex: none; }
-  .swap .i { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity var(--dur); }
-  .swap .moon { opacity: 0; }
-  .swap.dark .sun { opacity: 0; }
-  .swap.dark .moon { opacity: 1; }
   .me { height: 48px; padding: 0 4px; gap: 10px; min-width: 0; max-width: 100%; box-sizing: border-box; }
   nav.rail .me { padding: 0 3px; }
   .av { position: relative; flex: none; }

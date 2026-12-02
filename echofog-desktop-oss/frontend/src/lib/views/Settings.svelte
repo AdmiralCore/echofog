@@ -20,6 +20,7 @@
   import IconButton from '../components/ui/IconButton.svelte';
   import Input from '../components/ui/Input.svelte';
   import Tabs from '../components/ui/Tabs.svelte';
+  import { openLook } from '../stores/lookpanel.js';
   import Toggle from '../components/ui/Toggle.svelte';
   import AvatarPoses from '../components/call/AvatarPoses.svelte';
   import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
@@ -219,6 +220,13 @@
                 <span class="row opt-label"><Icon name={th.icon} size={14} /> {$t(th.label)}</span>
               </button>
             {/each}
+          </div>
+          <div class="field-row">
+            <div class="grow">
+              <h3>{$t('look.settingsTitle')}</h3>
+              <p class="small muted">{$t('look.settingsHint')}</p>
+            </div>
+            <Button variant="secondary" icon="palette" on:click={() => openLook()}>{$t('look.settingsOpen')}</Button>
           </div>
           <div class="field-row">
             <div class="grow">

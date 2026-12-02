@@ -253,7 +253,7 @@ test('texts: ru and en have the same keys, a name for every theme and group, and
   for (const id of IDS) assert.ok(look.ru[`look.skin.${id}`] && look.en[`look.skin.${id}`], id);
   for (const g of [0, 1, 2, 3]) assert.ok(look.ru[`look.group.${g}`] && look.en[`look.group.${g}`], `group ${g}`);
   for (const [k, v] of Object.entries(look.ru)) {
-    assert.match(v, /[А-Яа-яЁё]/, k);
+    if (!/^[A-Z]+$/.test(v)) assert.match(v, /[А-Яа-яЁё]/, k); // a bare abbreviation (RGB) is the same in both
     assert.doesNotMatch(v, /(^|[^А-Яа-яЁё])(вы|Вы|ваш[а-я]*|Ваш[а-я]*|сделал[а-я]*|нажал[а-я]*|выбрал[а-я]*)([^А-Яа-яЁё]|$)/, k);
   }
 });
