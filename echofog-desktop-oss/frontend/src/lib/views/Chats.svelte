@@ -32,6 +32,7 @@
   import { panelHidden, togglePanel, setSelfCard, personalCardOnScreen } from '../stores/panels.js';
   import PanelHost from '../features/chat/PanelHost.svelte';
   import IconButton from '../components/ui/IconButton.svelte';
+  import ThemeLayers from '../components/ThemeLayers.svelte';
 
   // the list moves its rows only once it has been drawn: the first drawing is still
   let armed = false;
@@ -520,6 +521,7 @@
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div class="resize" title={$t('chats.dragResize')} on:mousedown|preventDefault={startResize} on:dblclick={() => { listWidth = 320; endResize(); }}></div>
     {/if}
+    <ThemeLayers zone="list" />
   </aside>
   </PanelHost>
   {/if}

@@ -36,6 +36,7 @@
   import ThreadsList from '../features/chat/ThreadsList.svelte';
   import MembersPanel from '../features/chat/MembersPanel.svelte';
   import { provideChat } from '../features/chat/context.js';
+  import ThemeLayers from '../components/ThemeLayers.svelte';
   import '../features/chat/chat.css';
 
   /** An open chat: it puts the parts of features/chat together and holds what they share. What I may
@@ -448,4 +449,5 @@
   {#if menu}
     <MessageMenu {conv} m={menu.m} anchor={menu.anchor} point={menu.point} on:close={() => (menu = null)} />
   {/if}
+  <ThemeLayers zone="chat" />
 </div>

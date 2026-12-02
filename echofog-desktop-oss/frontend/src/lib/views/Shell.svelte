@@ -33,6 +33,7 @@
   import Icon from '../components/ui/Icon.svelte';
   import Avatar from '../components/ui/Avatar.svelte';
   import SpacesRail from '../features/chat/SpacesRail.svelte';
+  import ThemeLayers from '../components/ThemeLayers.svelte';
   import { t } from '../i18n/index.js';
   import { features, railDestinations, bottomItems, hotkeyView, viewAllowed, loadFeatures, refreshFunds } from '../features.js';
 
@@ -286,6 +287,7 @@
         {/if}
       </div>
     {/if}
+    <ThemeLayers zone="rail" />
   </nav>
 
   <main>
