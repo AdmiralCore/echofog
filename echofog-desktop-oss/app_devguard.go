@@ -171,6 +171,7 @@ type autoLockInput struct {
 	systemLocked bool
 	slept        bool // the computer went to sleep since the last check (the system said so)
 	inCall       bool // a call or a stream is open: watching is not leaving
+	remembered   bool // this profile opens without its password here ("Remember"): idle does not lock it
 }
 
 // autoLockReason says why the app locks now, or "".
@@ -183,7 +184,9 @@ func autoLockReason(g DeviceGuard, in autoLockInput) string {
 			return "sleep"
 		}
 	}
-	if g.AutoLockMinutes > 0 && !in.inCall && in.idle >= time.Duration(g.AutoLockMinutes)*time.Minute {
+	// A remembered profile opens without its password after a lock, so locking it by idle only stops
+	// its exit and relay for nothing; Windows locking and sleep still lock it (SEC-REST-1c).
+	if g.AutoLockMinutes > 0 && !in.inCall && !in.remembered && in.idle >= time.Duration(g.AutoLockMinutes)*time.Minute {
 		return "idle"
 	}
 	return ""
@@ -205,10 +208,21 @@ func (a *App) runAutoLock(ctx context.Context) {
 			continue
 		}
 		in.inCall = a.inCall()
+		in.remembered = a.profileRemembered()
 		if r := autoLockReason(a.GetDeviceGuard(), in); r != "" {
 			a.autoLock(r)
 		}
 	}
+}
+
+// profileRemembered tells whether the open profile opens without its password on this computer.
+func (a *App) profileRemembered() bool {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return false
+	}
+	remembered, _ := nodeAPI.RememberedUnlock()
+	return remembered
 }
 
 // inCall tells whether a call or a stream is open on this node.
