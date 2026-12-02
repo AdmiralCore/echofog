@@ -21,9 +21,10 @@
 }
 
 /* worked out from --accent, under a theme and under an own accent (stores/accent.js sets --accent, its ink and its readable text
-   on <html>); a theme block below may set any of them itself */
+   on <html>); a theme block below may set any of them itself. Not repeated on .chat-screen: that would cover what a theme or the
+   store sets on <html>. A theme that repaints .chat-screen (the Middle Ages, the Castle) works the three that depend on it out again
+   there and reads the text the store measured inside .chat-screen (--accent-fg-chat, --bubble-out-text-chat) */
 :root[data-skin],
-:root[data-skin] .chat-screen,
 :root[data-accent] {
   --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
   --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
@@ -45,7 +46,7 @@
   --muted: #9a9ea6;
   --faint: #686c74;
   --accent: #5b8cff;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #3ecf8e;
   --danger: #f0555b;
   --bubble-in: #23252a;
@@ -199,9 +200,10 @@
   --muted: #5f4a2c;
   --faint: #8a7350;
   --bubble-in: #dccba4;
-  --out-mix: 20%;
-  --accent-fg: #8c2018;
-  --bubble-out-text: #fbeed8;
+  --out-mix: 38%;
+  --accent-fg: var(--accent-fg-chat, #8c2018);
+  --bubble-out: color-mix(in srgb, var(--accent) var(--out-mix), var(--surface-1));
+  --bubble-out-text: var(--bubble-out-text-chat, var(--text));
   color: var(--text);
 }
 :root[data-skin="cosmos"] {
@@ -216,7 +218,7 @@
   --muted: #9aa3d4;
   --faint: #636b9c;
   --accent: #8f7bff;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #5ff0c0;
   --danger: #ff6b8b;
   --bubble-in: #121733;
@@ -237,7 +239,7 @@
   --muted: #a996d6;
   --faint: #6b5a99;
   --accent: #ff2bd6;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #00f0ff;
   --danger: #ff3860;
   --bubble-in: #1a0f33;
@@ -285,7 +287,7 @@
   --muted: #8a6375;
   --faint: #b796a5;
   --accent: #e8588f;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #3fae7a;
   --danger: #d9534f;
   --bubble-in: #ffffff;
@@ -449,7 +451,7 @@
   --muted: #476452;
   --faint: #7c9585;
   --accent: #2f9e57;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #2f9e57;
   --danger: #d9534f;
   --bubble-in: rgba(255,255,255,.8);
@@ -563,7 +565,7 @@
   --muted: #e6e6e6;
   --faint: #c4c4c4;
   --accent: #5fb83a;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #7dff5a;
   --danger: #e0403a;
   --bubble-in: rgba(16,12,20,.82);
@@ -606,6 +608,8 @@
   --surface-1: #182c34;
   --surface-2: #223b43;
   --surface-3: #2e4a52;
+  --accent-fg: var(--accent-fg-chat, color-mix(in srgb, var(--accent) 70%, var(--text)));
+  --bubble-out-text: var(--bubble-out-text-chat, var(--text));
 }
 :root[data-skin="nord"] {
   --bg: #0b0d10;
@@ -650,7 +654,7 @@
   --muted: #8b97a3;
   --faint: #55606b;
   --accent: #ff3b47;
-  --accent-ink: #fff;
+  --accent-ink: #111;
   --ok: #3de0c0;
   --danger: #ff3b47;
   --bubble-in: #18222c;

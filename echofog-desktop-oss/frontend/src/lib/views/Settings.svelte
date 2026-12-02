@@ -236,7 +236,7 @@
               <p class="small muted">{$t('settings.feedHint', { n: COMPACT_ABOVE })}</p>
             </div>
             <Tabs variant="segment" label={$t('settings.feedTitle')} bind:value={$feedPref}
-              items={[{ id: 'auto', label: $t('settings.feedAuto') }, { id: 'bubbles', label: $t('settings.feedBubbles') }, { id: 'compact', label: $t('settings.feedCompact') }]} />
+              items={[{ id: 'auto', label: $t('settings.feedAuto') }, { id: 'bubbles', label: $t('settings.feedBubbles') }, { id: 'cards', label: $t('look.layout.cards') }, { id: 'compact', label: $t('settings.feedCompact') }]} />
           </div>
           <div class="field-row">
             <div class="grow">

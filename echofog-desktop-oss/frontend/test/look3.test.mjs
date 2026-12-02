@@ -23,7 +23,7 @@ const TH = await import('../src/lib/stores/theme.js');
 const IDS = R.SKINS.map((s) => s.id);
 
 test('the panel opens on a tab, closes, and a tab that is not there is the first one', () => {
-  assert.deepEqual(P.LOOK_TABS, ['themes']);
+  assert.equal(P.LOOK_TABS[0], 'themes');
   assert.equal(get(P.lookOpen), false);
   P.openLook();
   assert.equal(get(P.lookOpen), true);
@@ -37,13 +37,13 @@ test('the panel opens on a tab, closes, and a tab that is not there is the first
   P.closeLook();
 });
 
-test('the grid has a card for every theme, two more for the old looks, in four groups', () => {
+test('the grid has a card for every theme but the hidden one, two more for the old looks, in four groups', () => {
   const ids = C.CARDS.map((c) => c.id);
-  for (const id of IDS) assert.ok(ids.includes(id), id);
+  for (const id of IDS.filter((x) => x !== 'blocks')) assert.ok(ids.includes(id), id);
   assert.ok(ids.includes('system') && ids.includes('cream'));
-  assert.equal(ids.length, 30);
-  assert.equal(new Set(ids).size, 30);
-  assert.deepEqual([0, 1, 2, 3].map((g) => C.cardsOfGroup(g).length), [7, 8, 9, 6]);
+  assert.equal(ids.length, 29);
+  assert.equal(new Set(ids).size, 29);
+  assert.deepEqual([0, 1, 2, 3].map((g) => C.cardsOfGroup(g).length), [7, 8, 9, 5]);
   assert.deepEqual(C.cardsOfGroup(0).map((c) => c.id), ['system', 'lamp', 'graphite', 'midnight', 'light', 'cream', 'fog']);
 });
 

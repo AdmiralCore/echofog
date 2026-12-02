@@ -14,7 +14,7 @@ export const COMPACT_ABOVE = 50;
 function load() {
   try {
     const v = localStorage.getItem(KEY);
-    return v === 'bubbles' || v === 'compact' ? v : 'auto';
+    return v === 'bubbles' || v === 'cards' || v === 'compact' ? v : 'auto';
   } catch (_) {
     return 'auto';
   }
@@ -26,7 +26,7 @@ feedPref.subscribe((v) => {
 });
 
 export function feedMode(pref, members = 0) {
-  if (pref === 'bubbles' || pref === 'compact') return pref;
+  if (pref === 'bubbles' || pref === 'cards' || pref === 'compact') return pref;
   return members > COMPACT_ABOVE ? 'compact' : 'bubbles';
 }
 

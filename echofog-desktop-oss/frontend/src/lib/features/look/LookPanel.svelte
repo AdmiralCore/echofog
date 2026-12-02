@@ -12,6 +12,8 @@
   import { lookTab, closeLook, LOOK_TABS } from '../../stores/lookpanel.js';
   import ThemesTab from './ThemesTab.svelte';
   import FxToggle from '../../components/FxToggle.svelte';
+  import MessagesTab from './MessagesTab.svelte';
+  import WindowsTab from './WindowsTab.svelte';
 
   let panel;
   let opener;
@@ -45,7 +47,7 @@
     <Tabs variant="segment" label={$t('look.tabs')} items={items} bind:value={$lookTab} />
   {/if}
   <div class="body">
-    {#if $lookTab === 'themes'}<ThemesTab /><div class="fx"><FxToggle /></div>{/if}
+    {#if $lookTab === 'themes'}<ThemesTab /><div class="fx"><FxToggle /></div>{:else if $lookTab === 'messages'}<MessagesTab />{:else if $lookTab === 'windows'}<WindowsTab />{/if}
   </div>
 </aside>
 

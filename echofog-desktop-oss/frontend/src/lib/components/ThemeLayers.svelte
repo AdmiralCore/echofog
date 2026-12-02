@@ -1,48 +1,158 @@
 <script>
   /**
-   * The place of the layers of a window: backdrop and effects of themes and of the user's own background (LOOK-5 and later).
-   * One per window of the app, inserted once: the rail, the list, the chat.
+   * The place of the layers of a window: the user's own background (a colour, a picture, a muted video in a loop or a 3D scene,
+   * LOOK-5..7) and the effects of themes (LOOK-8). One per window of the app, inserted once: the whole window, the rail, the
+   * list, the chat. Empty and out of the layout while nothing is chosen. A picture or a video comes from the window's own store
+   * as a blob: address, made when the layer needs it. A video and a scene move only while the window is shown, the layer is on
+   * screen, no call runs and the motion is "full" (and, for a scene, the switch of the tab is on); otherwise they stand on a
+   * frame. A scene is drawn by the shared loop of the app (30 frames a second, no frame loop of ours), at 0.6 of the size in a
+   * big window, and it comes back by itself when the browser takes the WebGL context away.
    *
-   * Effects of themes (LOOK-8): the particles of the theme of this zone are drawn on two canvases, behind the panel's
-   * content and in front of it, on the shared frame loop (call/backdrops/loop.js, 30 frames a second, no loop of its own).
-   * They stand while the window is hidden, a call carries a picture, or this layer is not on screen; with the switch "Theme
-   * effects" off or reduced motion there is no canvas; with moderate motion the layers stand and there are no particles.
-   * A theme without particles (the default look, Lamp and the plain themes) draws nothing: no canvas, no cost.
+   * Effects of themes: the particles of the theme of this zone are drawn on two canvases, behind the panel's content and in front
+   * of it, on the same shared frame loop. They stand while the window is hidden, a call carries a picture, or this layer is not
+   * on screen; with the switch "Theme effects" off or reduced motion there is no canvas; with moderate motion the layers stand and
+   * there are no particles. A theme without particles (the default look, Lamp and the plain themes) draws nothing: no canvas.
    */
   import { onMount, onDestroy } from 'svelte';
   import '../../effects.css';
+  import { zones, bgVersion, zoneStyle } from '../stores/zones.js';
+  import { getBg, shouldPlay } from '../bgfiles.js';
+  import { level } from '../motion.js';
+  import { isCallActive } from '../stores/call.store.js';
+  import { animate } from './call/backdrops/loop.js';
+  import { glMake, SH } from '../shaders.js';
+  import { canvasSize, parseRgb } from '../glscene.js';
+  import { accent } from '../stores/accent.js';
   import { skin } from '../stores/skin.js';
+  import { theme } from '../stores/theme.js';
   import { fxMode, fxHaltedStore, callBusyStore } from '../stores/fx.js';
   import { callState } from '../services/call.service.js';
   import { callBusy } from '../effects/rules.js';
   import { systemsFor, buildSystem, stepSystem } from '../effects/particles.js';
   import { hex2rgb } from '../color.js';
-  import { animate } from './call/backdrops/loop.js';
 
-  export let zone = 'chat'; // 'rail' | 'list' | 'chat'
+  export let zone = 'chat'; // 'all' | 'rail' | 'list' | 'chat'
 
-  let host;
+  // ---- the user's own background ----
+  let url = '';
+  let token = 0;
+  let layer;
+  let vid;
+  let cv;
+  let gl = null;
+  let stop = null;
+  let rgb = [128, 128, 128];
+  let hidden = typeof document !== 'undefined' && document.hidden;
+  let visible = true;
+  let io;
+  let ro;
+  let fxRo;
+
+  // ---- the effects of the theme ----
   let back;
   let front;
   let w = 0;
   let h = 0;
-  let visible = true;
   let systems = [];
   let builtFor = '';
-  let stop = null;
-  let ro = null;
-  let io = null;
+  let fxStop = null;
   let acc = '255,255,255';
-  let tick = 0;
+  let fxTick = 0;
 
-  // the call state tells whether a call carries a picture (all three layers write the same value)
+  $: z = $zones.zones[zone];
+  $: st = zoneStyle(z);
+  $: scene = z && z.type === 'scene' ? z.scene : '';
+  $: pull(z && z.type, $bgVersion);
+  $: play = shouldPlay({ hidden, level: $level, inCall: $isCallActive, visible });
+  $: if (vid) { if (play) { const p = vid.play(); if (p && p.catch) p.catch(() => {}); } else vid.pause(); }
+  $: build(scene, cv);
+  $: running = !!gl && play && $zones.anim;
+  $: sync(running, gl);
+  $: readAccent($accent, $skin, $theme);
+
+  // the call state tells whether a call carries a picture (all the layers write the same value)
   $: callBusyStore.set(callBusy($callState));
-
   $: wanted = $fxMode === 'on' ? systemsFor($skin, zone) : [];
   $: live = wanted.length > 0;
-  $: sync(live, wanted, $fxHaltedStore, visible, w, h, back, front);
+  $: fxSync(live, wanted, $fxHaltedStore, visible, w, h, back, front);
+
+  function drop() {
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+  }
+
+  async function pull(type) {
+    const mine = ++token;
+    if (type !== 'image' && type !== 'video') { drop(); return; }
+    const blob = await getBg(zone);
+    if (mine !== token) return;
+    drop();
+    if (blob) url = URL.createObjectURL(blob);
+  }
 
   function readAccent() {
+    if (!layer) return;
+    try {
+      const p = document.createElement('i');
+      p.style.color = 'var(--accent)';
+      layer.append(p);
+      rgb = parseRgb(getComputedStyle(p).color);
+      p.remove();
+      if (gl && !running) still();
+    } catch (_) { /* keep the last colour */ }
+  }
+
+  // each layer has a function of its own: the loop keeps its callbacks by identity
+  // time counts from the first frame of this layer: a clock of hours would cost the shader its precision
+  let began = null;
+  const tick = (t) => { if (began === null) began = t; draw(t - began); };
+
+  function draw(t) {
+    if (!gl || !cv || !layer) return;
+    const r = layer.getBoundingClientRect();
+    const s = canvasSize(r.width, r.height);
+    if (cv.width !== s.w || cv.height !== s.h) { cv.width = s.w; cv.height = s.h; }
+    gl.draw(t + SH[scene].t0, rgb);
+  }
+
+  const still = () => draw(0);
+
+  // the events of a canvas that is already gone (its context was killed on purpose) are not ours any more
+  function lost(e) {
+    if (e.target !== cv) return;
+    e.preventDefault(); // lets the browser give the context back
+    if (stop) { stop(); stop = null; }
+    gl = null;
+  }
+  function restored(e) { if (e.target === cv) build(scene, cv, true); }
+
+  function release() {
+    if (stop) { stop(); stop = null; }
+    if (gl) { gl.kill(); gl = null; }
+  }
+
+  function build(id, el, again) {
+    if (gl && !again) release();
+    if (!id || !el) return;
+    if (el.dataset.scene !== id) return; // the canvas of the scene before: its context is gone, the new canvas is on its way
+    if (!el.__look) {
+      el.addEventListener('webglcontextlost', lost);
+      el.addEventListener('webglcontextrestored', restored);
+      el.__look = true;
+    }
+    gl = glMake(el, id); // null when WebGL is not there: the layer stays empty
+    if (gl && !running) still();
+  }
+
+  function sync(on) {
+    if (stop) { stop(); stop = null; }
+    if (!gl) return;
+    if (on) stop = animate(tick);
+    else still();
+  }
+
+  // ---- the effects ----
+  function fxAccent() {
     try {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
       if (/^#[0-9a-f]{3,6}$/i.test(v)) return hex2rgb(v).join(',');
@@ -53,18 +163,18 @@
   }
 
   function measure() {
-    if (!host) return;
-    w = host.clientWidth;
-    h = host.clientHeight;
+    if (!layer) return;
+    w = layer.clientWidth;
+    h = layer.clientHeight;
   }
 
-  function halt() {
-    if (stop) { stop(); stop = null; }
+  function fxHalt() {
+    if (fxStop) { fxStop(); fxStop = null; }
   }
 
-  function sync() {
+  function fxSync() {
     if (!live || !back || !front || w <= 0 || h <= 0) {
-      halt();
+      fxHalt();
       systems = [];
       builtFor = '';
       return;
@@ -77,43 +187,58 @@
       const box = { x: 0, y: 0, w, h };
       const win = { w: window.innerWidth, h: window.innerHeight };
       systems = wanted.map((s) => buildSystem(s, box, win));
-      acc = readAccent();
+      acc = fxAccent();
     }
     const run = !$fxHaltedStore && visible;
-    if (run && !stop) {
+    if (run && !fxStop) {
       const cb = back.getContext('2d');
       const cf = front.getContext('2d');
-      stop = animate(function themeEffects() {
-        if (++tick % 60 === 0) acc = readAccent();
+      fxStop = animate(function themeEffects() {
+        if (++fxTick % 60 === 0) acc = fxAccent();
         cb.clearRect(0, 0, w, h);
         cf.clearRect(0, 0, w, h);
         for (const s of systems) stepSystem(s.front ? cf : cb, s, acc);
         cb.shadowBlur = cf.shadowBlur = 0;
       });
     } else if (!run) {
-      halt();
+      fxHalt();
     }
   }
 
+  const seen = () => { hidden = document.hidden; };
+
   onMount(() => {
+    document.addEventListener('visibilitychange', seen);
     measure();
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measure);
-      ro.observe(host);
+    if (typeof IntersectionObserver !== 'undefined' && layer) {
+      io = new IntersectionObserver((es) => { visible = es[es.length - 1].isIntersecting; });
+      io.observe(layer);
     }
-    if (typeof IntersectionObserver !== 'undefined') {
-      io = new IntersectionObserver((entries) => { visible = entries.some((e) => e.isIntersecting); });
-      io.observe(host);
+    if (typeof ResizeObserver !== 'undefined' && layer) {
+      ro = new ResizeObserver(() => { if (gl && !running) still(); });
+      ro.observe(layer);
+      fxRo = new ResizeObserver(measure);
+      fxRo.observe(layer);
     }
+    readAccent();
   });
   onDestroy(() => {
-    halt();
-    ro?.disconnect();
-    io?.disconnect();
+    token++;
+    drop();
+    release();
+    fxHalt();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', seen);
+    if (io) io.disconnect();
+    if (ro) ro.disconnect();
+    if (fxRo) fxRo.disconnect();
   });
 </script>
 
-<div class="look-layers" data-zone={zone} aria-hidden="true" bind:this={host}>
+<div class="look-layers" class:own={!!st} data-zone={zone} data-ubg={st ? '' : null} aria-hidden="true" bind:this={layer}
+  style={st ? `--dim:${st.dim};--blur:${st.blur}px;--sc:${st.scale};${st.bg ? 'background:' + st.bg : ''}` : ''}>
+  {#if st && url && z.type === 'image'}<img src={url} alt="" />{/if}
+  {#if st && url && z.type === 'video'}<video src={url} bind:this={vid} muted loop playsinline preload="auto"></video>{/if}
+  {#if st && scene}{#key scene}<canvas bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
   {#if live}<canvas class="fx-canvas" bind:this={back}></canvas>{/if}
 </div>
 {#if live}
@@ -121,7 +246,10 @@
 {/if}
 
 <style>
+  /* no :empty rule: the layer is measured for the effects, so it keeps its box even with nothing inside */
   .look-layers { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .look-layers.own { z-index: -1; display: block; }
+  .look-layers.own::after { content: ''; position: absolute; inset: 0; background: black; opacity: var(--dim, 0); }
   .look-front { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
-  .fx-canvas { display: block; width: 100%; height: 100%; }
+  img, video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(var(--blur, 0px)); transform: scale(var(--sc, 1)); }
 </style>

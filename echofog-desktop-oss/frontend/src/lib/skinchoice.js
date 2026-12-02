@@ -11,7 +11,7 @@ const EXTRA = [
 ];
 
 function build() {
-  const list = SKINS.map((s) => ({ id: s.id, group: s.group, glass: s.glass }));
+  const list = SKINS.filter((s) => !s.hidden).map((s) => ({ id: s.id, group: s.group, glass: s.glass }));
   for (const e of EXTRA) {
     const at = list.findIndex((c) => c.id === (e.before || e.after));
     list.splice(e.before ? at : at + 1, 0, { id: e.id, group: e.group, glass: false });

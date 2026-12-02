@@ -330,6 +330,59 @@
 .chat-screen .messages[data-feed="compact"] .mrow.mine .rx { background: var(--surface-2); }
 .chat-screen .messages[data-feed="compact"] .mrow.mine .rx.on { background: var(--accent-soft); border-color: var(--accent); }
 .chat-screen .messages[data-feed="compact"] .msg.failed { background: var(--danger-soft); padding: 2px 6px; border-radius: var(--r-md); }
+/* look: the own look of messages, stores/look.js puts the look attributes and variables on html; with no choice none of this applies */
+.chat-screen .messages[data-feed="cards"] .mrow.mine { justify-content: flex-start; }
+.chat-screen .messages[data-feed="cards"] .mrow .msg { max-width: none; flex: 1; align-self: stretch; }
+.chat-screen .messages[data-feed="cards"] .mrow.grp.mine .msg { margin-left: 40px; }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg { box-shadow: inset 4px 0 0 var(--accent); }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg.hit { box-shadow: inset 4px 0 0 var(--accent), 0 0 0 2px var(--accent-ring); }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg.current { box-shadow: inset 4px 0 0 var(--accent), 0 0 0 2px var(--accent); }
+html[data-look-noav] .chat-screen .messages[data-feed="cards"] .mrow.grp.mine .msg { margin-left: 0; }
+html[data-look-gap] .chat-screen .mrow { margin-top: var(--look-gap); }
+html[data-look-gap] .chat-screen .mrow.first { margin-top: calc(var(--look-gap) + 8px); }
+html[data-look-noav] .chat-screen .av-col { display: none !important; }
+html[data-look-nonames] .chat-screen .sender { display: none !important; }
+html[data-look-notime] .chat-screen .meta .mtime { display: none; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine { justify-content: flex-start; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg { align-self: flex-start; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.grp.mine .msg { margin-left: 40px; }
+html[data-look-side="left"][data-look-noav] .chat-screen .messages:not([data-feed="compact"]) .mrow.grp.mine .msg { margin-left: 0; }
+html[data-look-side="left"] .chat-screen .mrow.mine .msg { border-top-right-radius: var(--r-bubble); border-bottom-right-radius: var(--r-bubble); }
+html[data-look-side="left"] .chat-screen .mrow.mine:not(.first) .msg { border-top-left-radius: 6px; border-top-right-radius: var(--r-bubble); }
+html[data-look-side="left"] .chat-screen .mrow.mine:not(.last) .msg { border-bottom-left-radius: 6px; border-bottom-right-radius: var(--r-bubble); }
+html[data-look-font] .chat-screen .messages .msg { font-family: var(--look-font); }
+html[data-look-size] .chat-screen .messages { --fs-chat: var(--look-fs); --lh-chat: calc(var(--look-fs) * 1.4); }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .msg { border-radius: var(--look-r) !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.first) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.first) .msg { border-top-left-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.last) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.last) .msg { border-bottom-left-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg { border-top-left-radius: var(--look-r) !important; border-bottom-left-radius: var(--look-r) !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.first) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.first) .msg { border-top-right-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.last) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.last) .msg { border-bottom-right-radius: 6px !important; }
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.last .msg { border-bottom-left-radius: 4px !important; }
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine.last .msg { border-bottom-left-radius: var(--look-r) !important; border-bottom-right-radius: 4px !important; }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg {
+    border-radius: 0 !important;
+    clip-path: polygon(var(--look-c) 0, 100% 0, 100% calc(100% - var(--look-c)), calc(100% - var(--look-c)) 100%, 0 100%, 0 var(--look-c));
+  }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg.hit { box-shadow: inset 0 0 0 2px var(--accent-ring); }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg.current { box-shadow: inset 0 0 0 2px var(--accent); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg { box-shadow: inset 4px 0 0 var(--accent); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.hit { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent-ring); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.current { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent); }
+html[data-look-in] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { background: color-mix(in srgb, var(--look-in, var(--bubble-in)) var(--look-op, 100%), transparent); }
+html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { color: var(--look-in-ink); }
+html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sender { color: inherit; opacity: 0.72; }
+html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .meta { color: inherit; opacity: 0.62; }
+html[data-look-out] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { background: color-mix(in srgb, var(--look-out, var(--bubble-out)) var(--look-op, 100%), transparent); }
+html[data-look-outcol] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { color: var(--look-out-ink); }
+html[data-look-outcol] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .meta { color: inherit; opacity: 0.62; }
+/* /look */
 .chat-screen .typing { display: flex; align-items: center; gap: 8px; padding: 2px 20px 4px; min-height: 22px; font-size: var(--fs-xs); color: var(--faint); }
 .chat-screen .typing .dots { display: inline-flex; gap: 3px; }
 .chat-screen .typing .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--faint); animation: chat-typing 1.2s ease-in-out infinite; }

@@ -14,6 +14,8 @@ globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 
 // ---- the fake DOM gets what the component reads: a size, a context, the observers --------------------------------------
 const ctx = new Proxy({}, { get: (_t, k) => (k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
+document.addEventListener ||= () => {};
+document.removeEventListener ||= () => {};
 const makeEl = document.createElement;
 document.createElement = (tag) => {
   const el = makeEl(tag);
@@ -42,6 +44,14 @@ const loops = []; // every frame loop the component started: { fn, alive }
 const built = []; // every system built, in order
 let stepped = 0;
 const stubs = {
+  // the user's own background (LOOK-5..7) lives in the same component: nothing chosen here
+  '../stores/zones.js': { zones: writable({ zones: {}, anim: true }), bgVersion: writable(0), zoneStyle: () => null },
+  '../bgfiles.js': { getBg: async () => undefined, shouldPlay: () => true },
+  '../stores/call.store.js': { isCallActive: writable(false) },
+  '../shaders.js': { glMake: () => null, SH: {} },
+  '../glscene.js': { canvasSize: () => ({ w: 2, h: 2 }), parseRgb: () => [128, 128, 128] },
+  '../stores/accent.js': { accent: writable('#ffffff') },
+  '../stores/theme.js': { theme: writable('dark') },
   '../stores/skin.js': { skin },
   '../stores/fx.js': { fxMode, fxHaltedStore, callBusyStore },
   '../services/call.service.js': { callState },

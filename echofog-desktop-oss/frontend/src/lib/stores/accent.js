@@ -37,33 +37,45 @@ let els;
 function domProbe() {
   if (typeof document === 'undefined' || !document.body || !document.createElement) return null;
   if (!els) {
-    const mk = (css) => {
+    const mk = (css, cls) => {
       const e = document.createElement('i');
+      if (cls) e.className = cls;
       e.setAttribute('aria-hidden', 'true');
       e.style.cssText = `position:fixed;left:-9px;top:-9px;width:1px;height:1px;visibility:hidden;pointer-events:none;transition:none;${css}`;
       document.body.appendChild(e);
       return e;
     };
-    els = {
-      page: mk('background:var(--bg);color:var(--text)'),
-      panel: mk('background:var(--surface-1)'),
-      bubble: mk('background:var(--bubble-out);color:var(--bubble-out-text)'),
-    };
+    // the same four probes twice: on the page, and inside .chat-screen (a theme may repaint it)
+    const set = (cls) => ({
+      page: mk('background:var(--bg);color:var(--text)', cls),
+      panel: mk('background:var(--surface-1)', cls),
+      panel2: mk('background:var(--surface-2)', cls),
+      panel3: mk('background:var(--surface-3)', cls),
+      bubble: mk('background:var(--bubble-out);color:var(--bubble-out-text)', cls),
+    });
+    els = { page: set(''), chat: set('chat-screen') };
   }
-  const get = (e, prop) => parse(getComputedStyle(e)[prop]);
-  const bg = get(els.page, 'backgroundColor');
-  const text = get(els.page, 'color');
-  const panel = get(els.panel, 'backgroundColor');
-  const bub = get(els.bubble, 'backgroundColor');
-  const bubText = get(els.bubble, 'color');
-  if (!bg || !text) return null;
-  const base = flat(bg, [0, 0, 0]);
-  const surface = panel ? flat(panel, base) : base;
-  const c = { bg: base, text: flat(text, base), surface };
-  if (bub && bubText) {
-    c.bubble = flat(bub, surface);
-    c.bubbleText = flat(bubText, c.bubble);
-  }
+  const read = (e) => {
+    const get = (el, prop) => parse(getComputedStyle(el)[prop]);
+    const bg = get(e.page, 'backgroundColor');
+    const text = get(e.page, 'color');
+    if (!bg || !text) return null;
+    const base = flat(bg, [0, 0, 0]);
+    const lvl = (el) => { const p = get(el, 'backgroundColor'); return p ? flat(p, base) : base; };
+    const surface = lvl(e.panel);
+    const c = { bg: base, text: flat(text, base), surface, surfaces: [lvl(e.panel2), lvl(e.panel3)] };
+    const bub = get(e.bubble, 'backgroundColor');
+    const bubText = get(e.bubble, 'color');
+    if (bub && bubText) {
+      c.bubble = flat(bub, surface);
+      c.bubbleText = flat(bubText, c.bubble);
+    }
+    return c;
+  };
+  const c = read(els.page);
+  if (!c) return null;
+  const chat = read(els.chat);
+  if (chat) c.chat = chat;
   return c;
 }
 let probe = domProbe;
@@ -78,7 +90,7 @@ function get() {
   store.subscribe((x) => (v = x))();
   return v;
 }
-const NAMES = ['--accent', '--accent-ink', '--accent-fg', '--bubble-out-text'];
+const NAMES = ['--accent', '--accent-ink', '--accent-fg', '--bubble-out-text', '--accent-fg-chat', '--bubble-out-text-chat'];
 function apply(hex) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
