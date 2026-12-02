@@ -17,7 +17,7 @@ func TestComposeGivesThePhoneTheDirectPathFields(t *testing.T) {
 	onNodeConfig = func(c *node.Config) { got = *c }
 	defer func() { onNodeConfig = old }()
 
-	startApp(t, t.TempDir(), newAppCallbacks(), nil, "")
+	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
 	defer func() { _ = Stop() }()
 
 	if !slices.Contains(got.Features, uint32(frame.FeatureObservedAddr)) {

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -221,5 +223,27 @@ func TestComposeHandsTheDirectPathFieldsToTheNode(t *testing.T) {
 	}
 	if !seen.Direct.Peer([32]byte{9}) {
 		t.Fatal("the host's own question is kept")
+	}
+}
+
+// What the host also wants to hear of the chat is called after Compose's own handlers, each of the three.
+func TestComposeCallsTheHostsChatEvents(t *testing.T) {
+	h := newHost(t, nil)
+	var msg, status, control int
+	h.cfg.ChatEvents = chat.Events{
+		Message: func(chat.Incoming) { msg++ },
+		Status:  func([16]byte, chat.State) { status++ },
+		Control: func([32]byte, *chatpb.Control) { control++ },
+	}
+	var seen node.Config
+	h.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	if _, err := Compose(h.cfg); err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	seen.ChatEvents.Message(chat.Incoming{})
+	seen.ChatEvents.Status([16]byte{7}, chat.State(0))
+	seen.ChatEvents.Control([32]byte{3}, &chatpb.Control{})
+	if msg != 1 || status != 1 || control != 1 {
+		t.Fatalf("the host heard message %d, status %d, control %d times, want 1 each", msg, status, control)
 	}
 }

@@ -370,6 +370,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	return inst, nil
 }
 
+// onNodeConfig sees the node configuration just before the runtime is built (tests only; nil in the app).
+var onNodeConfig func(*node.Config)
+
 // compose builds the runtime and the app layer over it with the wiring the desktop uses (pkg/api/v2api):
 // the chat events, the access manager of a node without a listener, the country the user chose, links,
 // the group book, the conversation engine. The mobile node runs no files/2 server (a later task), so
@@ -416,6 +419,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		// without a listener people come in through the entry node, and the contact link is made from it
 		ReachOnly: i.cards.Visibility() == cards.Hidden,
 		Country:   country,
+		OnConfig:  onNodeConfig,
 		App: app.Config{
 			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
 			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),

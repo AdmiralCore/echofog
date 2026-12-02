@@ -157,6 +157,7 @@ type ComposeConfig struct {
 	PunchNet node.PunchNetwork
 	// Direct says who may learn the node's address. Its Peer is the host's own question; with none
 	// Compose asks the app layer (a contact may, nobody else), which is what every host did.
+	// Direct replaces Node.Direct: whatever the host put there is overwritten.
 	Direct node.DirectPolicy
 	// ChatEvents are what the host also wants to hear of the chat: each is called after Compose's own
 	// handler (the app layer, the delivery states) and only when set.
