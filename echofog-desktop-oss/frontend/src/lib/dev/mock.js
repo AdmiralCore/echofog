@@ -640,9 +640,13 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   ExportLogs: () => 'C:/Users/demo/echofog-logs-mock.txt',
   GetBootstrapNodes: () => ({ ...bootMock, peers: OFFLINE && !bootMock.custom.some((n) => n.connected) ? 0 : 7 }),
   GetCountry() {
-    return { protocol: 2, code: '', source: 'auto', detected: (new URLSearchParams(location.search).get('country') || 'RU').toUpperCase() };
+    // ?country=XX is what the node finds by itself; ?country=none is a node that finds nothing (the banner and the question)
+    const q = (new URLSearchParams(location.search).get('country') || 'RU').toUpperCase();
+    const found = q === 'NONE' ? '' : q;
+    if (this.countryChoice) return { protocol: 2, code: this.countryChoice, source: this.countryChoice === 'none' ? 'unknown' : 'set', detected: this.countryChoice === 'none' ? '' : this.countryChoice, auto: found };
+    return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found };
   },
-  SetCountry: () => {},
+  SetCountry(c) { this.countryChoice = c || ''; },
   guardMock: undefined,
   pinnedMock: [],
   GetGuardStatus() {

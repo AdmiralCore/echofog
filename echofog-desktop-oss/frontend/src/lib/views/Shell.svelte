@@ -6,6 +6,8 @@
   import ErrorScreen from '../components/ErrorScreen.svelte';
   import { errorScreen, notice, noticeKey } from '../errscreen.js';
   import CrashDialog from '../components/CrashDialog.svelte';
+  import CountryAsk from '../components/CountryAsk.svelte';
+  import { needCountry, refreshCountry } from '../stores/country.js';
   import { profile } from '../stores/session.js';
   import { chats, activeId, listedChats } from '../stores/chats.js';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
@@ -132,6 +134,7 @@
   let offlineSince = Date.now();
   let now = Date.now();
   let bannerHidden = false;
+  let countryPoll;
   let oldProtocolHidden = false; // the protocol 1 note, closed until the next start
   $: if (online) offlineSince = now;
   let lanHidden = false;
@@ -198,15 +201,18 @@
     initCallEvents();
     loadPeerDirectory();
     refresh();
+    refreshCountry();
     poll = setInterval(() => { now = Date.now(); refresh(); }, 5000);
+    countryPoll = setInterval(refreshCountry, 30000); // the automatic country may become known after a while
   });
-  onDestroy(() => { clearInterval(poll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
+  onDestroy(() => { clearInterval(poll); clearInterval(countryPoll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
 </script>
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
 <OpenLink />
 <ErrorScreen />
 {#if crash && crashOpen}<CrashDialog {crash} on:close={forgetCrash} />{/if}
+<CountryAsk />
 
 <div class="shell" class:bottom>
   <nav class:rail class:bottom aria-label={$t('shell.sections')}>
@@ -295,6 +301,13 @@
         <span class="off-ic crash-ic"><Icon name="info" size={17} /></span>
         <div class="grow off-text"><span>{$t('protocol.blocked')}</span></div>
         <button class="primary small" on:click={() => view.set('settings')}>{$t('shell.settings')}</button>
+      </div>
+    {/if}
+    {#if $needCountry}
+      <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
+        <span class="off-ic"><Icon name="info" size={17} /></span>
+        <div class="grow off-text"><span>{$t('country.banner')}</span></div>
+        <button class="primary small" on:click={() => { focus.set('country'); view.set('settings'); }}>{$t('country.banner.go')}</button>
       </div>
     {/if}
     {#if $protocolKnown && !$isV2 && !oldProtocolHidden}
