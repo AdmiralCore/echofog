@@ -323,10 +323,14 @@ type Runtime struct {
 	// this node opened as a carrier client are counted. deadPaths remembers failures that
 	// arrived before the pair was recorded, so a late record cannot resurrect a slot.
 	pathsMu sync.Mutex
+	// netWake wakes what waits once the lifting a change of the network was put off is due.
+	netWakeMu sync.Mutex
+	netWake   carrier.Timer
+	lost      lostPeers // the contacts to call back after a change of the network (netcalls.go)
 	// live holds the established sessions until they end: Stop closes what a GOAWAY did not end.
 	liveMu    sync.Mutex
 	live      map[*mux.Session]struct{}
-	pathPairs map[pathKey]session.Pair
+	pathPairs map[pathKey]boundPair
 	deadPaths map[pathKey]struct{}
 	// entryPairs are the pairs that carried a session to a node of the user's entry list
 	// (DialOpt.EntryNode): their pauses after a drop are brief at first.
@@ -381,6 +385,7 @@ type Runtime struct {
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailRecv          *mailbox.Receiver
+	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
 	mailSrv           *mailbox.Server
 	// dhtDialHook lets a test choose the dial options of a DHT query (in-memory carriers).
@@ -492,13 +497,14 @@ func New(cfg Config) (*Runtime, error) {
 		services:     service.NewRegistry(),
 		handlers:     map[[2]uint64]Handler{},
 		binder:       mux.NewBinder(),
-		policy:       session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock}),
-		pathPairs:    map[pathKey]session.Pair{},
+		pathPairs:    map[pathKey]boundPair{},
+		mailWake:     make(chan struct{}, 1),
 		deadPaths:    map[pathKey]struct{}{},
 		live:         map[*mux.Session]struct{}{},
 		repairing:    map[[16]byte]bool{},
 		background:   cfg.Profile.Background,
 	}
+	r.policy = session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock, Online: r.hasNetwork})
 	r.freeze = routepolicy.NewFreezeTracker(carrierClock.Now)
 	r.narrow = carrier.NewNarrowPath(carrierClock, r.narrowMarked)
 	if cfg.RoutePolicy != nil {
@@ -679,25 +685,7 @@ func interfaceAddrs() []netip.Addr {
 		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, err := ifi.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip, ok := netip.AddrFromSlice(ipn.IP)
-			if !ok {
-				continue
-			}
-			ip = ip.Unmap()
-			if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			out = append(out, ip)
-		}
+		out = append(out, usableAddrs(ifi)...)
 	}
 	return out
 }

@@ -89,21 +89,32 @@ type Pair struct {
 //     and doubles, capped at BackoffMax. Inside the window no new carrier is opened to the pair
 //     and the uTLS profile is unchanged (the profile is not chosen here at all).
 //
-// A successful carrier resets the failure count.
+// A successful carrier resets the failure count. A change of the network ends pauses early, within
+// limits (forgive.go).
 type PathPolicy struct {
 	max      int
 	base     time.Duration
 	maxDelay time.Duration
 	clock    carrier.Clock
 
+	online func() bool
+
 	mu    sync.Mutex
 	pairs map[Pair]*pairState
+	net   forgiveState // the changes of the network (forgive.go)
 }
 
 type pairState struct {
 	open     int
 	failures int
 	until    time.Time
+	pass     bool // one attempt through the pause, given by Forgive
+
+	failed   bool // a dial failed since the last one that succeeded
+	single   bool // such a pair after a lifting: one attempt at a time until a dial succeeds
+	out      int  // attempts that are out: taken and not yet resolved
+	spent    bool // the attempt out took the pass of the last lifting
+	refunded bool // an abandoned attempt gave the pass of the last lifting back
 }
 
 // PathPolicyConfig configures a PathPolicy. Zero values select the policy defaults.
@@ -116,6 +127,8 @@ type PathPolicyConfig struct {
 	BackoffMax time.Duration
 	// Clock is the injectable time source (AD13); nil means the system clock.
 	Clock carrier.Clock
+	// Online says whether the device has a network now; nil means it always has.
+	Online func() bool
 }
 
 // PathLimitError: another carrier to this pair would exceed the limit; the caller must reuse
@@ -148,6 +161,7 @@ func NewPathPolicy(cfg PathPolicyConfig) *PathPolicy {
 		base:     cfg.BackoffBase,
 		maxDelay: cfg.BackoffMax,
 		clock:    cfg.Clock,
+		online:   cfg.Online,
 		pairs:    map[Pair]*pairState{},
 	}
 	if p.max <= 0 {
@@ -168,17 +182,23 @@ func NewPathPolicy(cfg PathPolicyConfig) *PathPolicy {
 // Acquire reserves a carrier slot for the pair. It fails with *PathBackoffError inside a
 // penalty window and with *PathLimitError when the pair already has MaxPerPair carriers.
 func (p *PathPolicy) Acquire(pair Pair) error {
+	p.catchUp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.state(pair)
 	now := p.clock.Now()
-	if st.until.After(now) {
+	if st.until.After(now) && !st.pass {
 		return &PathBackoffError{Pair: pair, Until: st.until}
+	}
+	if st.single && st.out > 0 {
+		return &PathLimitError{Pair: pair, Limit: 1}
 	}
 	if st.open >= p.max {
 		return &PathLimitError{Pair: pair, Limit: p.max}
 	}
 	st.open++
+	st.spent, st.pass = st.pass, false
+	st.out++
 	return nil
 }
 
@@ -186,9 +206,37 @@ func (p *PathPolicy) Acquire(pair Pair) error {
 func (p *PathPolicy) Release(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.state(pair).release()
+}
+
+// ReleaseOwed returns the slot of a failed attempt whose penalty is to wait, and reports whether it
+// may wait. The pair counts as failed from this moment, so that a lifting that comes before the
+// penalty gives it one attempt and no more. The one attempt a lifting gave such a pair may not wait:
+// the freed slot would be a second attempt of the same window. Nothing is changed then, and the
+// caller penalizes at once.
+func (p *PathPolicy) ReleaseOwed(pair Pair) bool {
+	p.catchUp()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	st := p.state(pair)
-	if st.open > 0 {
-		st.open--
+	if st.single && st.spent {
+		return false
+	}
+	st.release()
+	st.failed = true
+	return true
+}
+
+// Abandon returns the slot of an attempt that was given up without a result: its caller was
+// cancelled, or it was a repair. What the last lifting gave it goes back to the pair, once for each
+// lifting, so that a caller who keeps giving up does not try the pair over and over.
+func (p *PathPolicy) Abandon(pair Pair) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state(pair)
+	st.release()
+	if st.spent && !st.refunded {
+		st.pass, st.spent, st.refunded = true, false, true
 	}
 }
 
@@ -197,6 +245,10 @@ func (p *PathPolicy) Release(pair Pair) {
 func (p *PathPolicy) Penalize(pair Pair) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.penalizeLocked(pair)
+}
+
+func (p *PathPolicy) penalizeLocked(pair Pair) {
 	st := p.state(pair)
 	st.release()
 	p.punish(st, false)
@@ -217,6 +269,7 @@ func (p *PathPolicy) PenalizeReleased(pair Pair, afterDrop bool) time.Time {
 // punish counts one failure and opens its window. The caller holds p.mu.
 func (p *PathPolicy) punish(st *pairState, afterDrop bool) time.Time {
 	st.failures++
+	st.failed = true
 	if !afterDrop {
 		st.until = p.clock.Now().Add(p.delay(st.failures))
 		return st.until
@@ -236,6 +289,13 @@ func (p *PathPolicy) punish(st *pairState, afterDrop bool) time.Time {
 func (st *pairState) release() {
 	if st.open > 0 {
 		st.open--
+	}
+	st.resolve()
+}
+
+func (st *pairState) resolve() {
+	if st.out > 0 {
+		st.out--
 	}
 }
 
@@ -265,10 +325,14 @@ func (p *PathPolicy) Succeeded(pair Pair) {
 	st := p.state(pair)
 	st.failures = 0
 	st.until = time.Time{}
+	st.pass = false
+	st.failed, st.single, st.spent = false, false, false
+	st.resolve()
 }
 
 // Backoff reports whether the pair is inside a penalty window and until when.
 func (p *PathPolicy) Backoff(pair Pair) (time.Time, bool) {
+	p.catchUp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.state(pair)

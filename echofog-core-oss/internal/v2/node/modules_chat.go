@@ -259,6 +259,8 @@ func (r *Runtime) registerChat() {
 				case <-r.ctx.Done():
 					return
 				case <-time.After(pause):
+				case <-r.mailWake:
+					pause = 0 // what made the pauses long may be over
 				}
 			}
 		}()

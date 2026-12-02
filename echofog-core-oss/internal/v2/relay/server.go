@@ -202,6 +202,7 @@ type cidStamp struct {
 
 // Stats counts what the server refused and dropped.
 type Stats struct {
+	Connects         atomic.Uint64 // CONNECT taken, whatever became of it
 	Circuits         atomic.Int64
 	Refused          atomic.Uint64
 	LimitRefused     atomic.Uint64
@@ -545,6 +546,7 @@ func (s *Server) newCID() (uint64, error) {
 }
 
 func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Connect) {
+	s.stats.Connects.Add(1)
 	start := s.clk.Now()
 	delay := s.cfg.Delay()
 	if c.Mode < ModeStream || c.Mode > ModeSignal || c.TargetKind > TargetRendezvous {

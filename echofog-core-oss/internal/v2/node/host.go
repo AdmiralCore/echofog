@@ -63,6 +63,8 @@ type DialOpt struct {
 	space bool
 	// sharedSecret marks a dial by a secret of the reach store that others hold too (a link's).
 	sharedSecret bool
+	// oneRelay keeps a relayed dial to the first relay it would try: it sends one CONNECT.
+	oneRelay bool
 
 	// Card is the verified peer card to dial. When nil the runtime takes the newest card of the
 	// peer from its card book.

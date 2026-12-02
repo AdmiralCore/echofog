@@ -328,6 +328,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	shared := opt.space || opt.sharedSecret || len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite
 	route := r.relayRoute(card, local.AccessSecret, shared)
 	keep, hops, target := route.keep, route.hops, route.target
+	if opt.oneRelay && len(hops) > 1 {
+		hops = hops[:1]
+	}
 	if len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()

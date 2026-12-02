@@ -355,3 +355,6 @@ func (r *Runtime) AbandonDirect(peer DeviceID) {
 		}
 	}
 }
+
+// RelayConnectsForTest is how many CONNECT the node's relay has taken.
+func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }

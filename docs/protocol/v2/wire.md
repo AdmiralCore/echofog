@@ -940,3 +940,22 @@ through unchanged. A profile that is not built in (explicit `buckets`/`pad`) kee
 | standby paths | ≤ 2 per session; keepalive like the active path; dead after 60 s |
 | session without a path | ends after 60 s |
 | periodic timer jitter | ≥ ±20 % |
+
+**Pauses of a carrier pair and a change of the network.** Local behaviour of the dialer; nothing on
+the wire changes. At most two carriers go to one pair (address, SNI). After a penalty signal, a
+reset or a handshake timeout, the pair pauses for 120 s, and every further one doubles the pause, up
+to 30 min; a carrier that works ends it. When the platform reports a change of the network (another
+one, or the same one back) the dialer may end pauses early. A report made while the device has no
+address at all is the loss of the network and ends nothing. Otherwise each paused pair gets one
+attempt at once; if it fails, the doubling goes on from the level reached. If 10 min or more have
+passed since pauses were last ended this way, the pause and the level are both cleared. From then on
+a pair with a failed dial since its last success gets one attempt at a time, not two, until a dial
+succeeds. An attempt given up without a result (its caller cancelled, or a repair) gives back what
+it was given, once for each time pauses are ended. This happens at most once in 30 s (a report that
+comes sooner takes effect when the 30 s are over, or later, once the device has an address again)
+and at most six times in 10 min; beyond that a report leaves the pauses alone and only wakes what
+waits to be sent or fetched. The failure of a dial or of a path that began before a report does not
+raise the level. One that began after the pauses were last ended, and that a later report overtook,
+closes its pair until those 30 s are over. While a network flaps, dials to a pair that all fail are
+thus held to at most three in the first minute (the two the carrier limit lets go at once and one 30
+s later) and from then on to one in 30 s.
