@@ -57,7 +57,8 @@ func (c *relayClient) rememberRelayDial(est *session.Established, secret []byte)
 	}()
 }
 
-// rebindRelay opens a new circuit to the peer of est and makes it the session's active path.
+// rebindRelay opens a new circuit to the peer of est and makes it the session's active path, unless a
+// proven direct path carries the session: the circuit is then the way back (wire.md §8.6).
 func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) error {
 	card := r.repairCard(est.SID)
 	if card == nil {
@@ -88,7 +89,10 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	)
 	_, hop, err := relay.Establish(ctx, route.hops, route.target, func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)
-		if _, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, PathKind: mux.PathRelay}, true); err != nil {
+		// only a direct path that carries now keeps the circuit a standby one: a failing one is no
+		// path to leave the streams and the signals of a call on
+		replace := !est.Session.HealthyPath(mux.PathDirect)
+		if _, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, PathKind: mux.PathRelay}, replace); err != nil {
 			bindErr = err
 			return nil, err
 		}
@@ -161,7 +165,7 @@ func (r *Runtime) redialRelayed(ctx context.Context, est *session.Established, o
 
 // replaceCircuit binds a new circuit and retires what carried the session before it.
 func (r *Runtime) replaceCircuit(ctx context.Context, est *session.Established) error {
-	old, _, _ := est.Paths()
+	old := est.Session.PathsOfKind(mux.PathRelay) // a direct path is not what a circuit replaces
 	if err := r.rebindRelay(ctx, est); err != nil {
 		return err
 	}

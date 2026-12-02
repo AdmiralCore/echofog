@@ -762,6 +762,8 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 		ListenerSources:  sources,
 		ExitShapeProfile: shapeProfile,
 		LocalInfo:        carrier.LocalInfo{Addrs: local},
+		// A server tells its clients the address it sees them at; it punches nothing: it is dialed.
+		Features: node.AppFeatures(),
 		// HTTP stays nil: no CDN clock check from a server until a uTLS client is wired (T11.6).
 	}
 	if cfg.InviteListen != nil {

@@ -37,6 +37,14 @@ func (p *Noise3Punch) attach(l *noise3.Listener) {
 	p.mu.Unlock()
 }
 
+// Ready says whether there is a socket to punch from. A node without one asks for no address and
+// gives none: the peer would learn it for nothing.
+func (p *Noise3Punch) Ready() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.listener != nil
+}
+
 func (p *Noise3Punch) bind(r *Runtime) {
 	p.mu.Lock()
 	p.rt = r

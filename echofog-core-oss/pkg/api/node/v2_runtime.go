@@ -65,6 +65,8 @@ type v2Hooks struct {
 	// HTTP replaces the node's own lookup client (tests of the release mirrors). Nil uses
 	// NodeApi.OwnHTTPClient, through the proxy or the VPN exit, or no client in anonymous mode.
 	HTTP func() *http.Client
+	// OnConfig sees the configuration the runtime is made from (tests).
+	OnConfig func(*node.Config)
 }
 
 // v2Settings is <profile>/v2/node.json: where this desktop listens, which address it advertises and
@@ -720,6 +722,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	var carriers []carrier.Listener
 	var cardLs []cards.Listener
 	var sources []node.ListenerSource
+	// Hole punching leaves from the socket of the node's listener (T6.2). Without a listener there is
+	// no socket, and the node does not punch.
+	punch := &node.Noise3Punch{}
 	var local []netip.Addr
 	shapeProfile, err := shape.Builtin(shape.IDDefaultUDP)
 	if err != nil {
@@ -746,7 +751,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			Mask: s.device.Masking().Public(), Shape: &pb.ShapeProfile{Id: shape.IDDefaultUDP}})
 		var mk noise3.MaskKey
 		copy(mk.Private[:], maskPriv)
-		sources = append(sources, node.Noise3Listener{Addr: set.Listen, Masks: []noise3.MaskKey{mk}, Profile: shapeProfile,
+		sources = append(sources, node.Noise3Listener{Punch: punch, Addr: set.Listen, Masks: []noise3.MaskKey{mk}, Profile: shapeProfile,
 			ReplayKV: s.st.Store("v2/carrier/noise3/replay"), LowPower: prof.LowPower})
 		if a, err := netip.ParseAddr(host); err == nil {
 			local = append(local, a.Unmap())
@@ -788,6 +793,13 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		LocalInfo: carrier.LocalInfo{Addrs: local},
 		Chat:      true,
 		ChatDir:   n.v2h.ChatDir,
+		// direct paths (WIRE-1): the observed address, the punch socket, and who may learn ours
+		Features: node.AppFeatures(),
+		PunchNet: punch,
+		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
+			a := getApp()
+			return a != nil && a.MayLearnAddress(nd)
+		}},
 		// the release manifest carries the signed entry list (T5.6); the keys and the mirrors of
 		// the release page come from the profile settings, else the build's keys (SURV-4)
 		ReleaseKeys:      relKeys,
@@ -863,6 +875,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 					ReplayKV: s.st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
 			}
 		}
+	}
+	if n.v2h.OnConfig != nil {
+		n.v2h.OnConfig(&ncfg)
 	}
 	rt, err := node.New(ncfg)
 	if err != nil {

@@ -293,3 +293,19 @@ func (p *PathPolicy) state(pair Pair) *pairState {
 	}
 	return st
 }
+
+// BindCarrierUnproven is BindCarrier for a path that carries nothing until it is proven (wire.md §8.6).
+func (e *Established) BindCarrierUnproven(ctx context.Context, c mux.Carrier, kind mux.PathKind) (uint64, error) {
+	if e == nil || e.Session == nil || c == nil {
+		if c != nil {
+			_ = c.Close()
+		}
+		return 0, fmt.Errorf("%w: no session or carrier", ErrConfig)
+	}
+	id, err := e.Session.BindPathUnproven(ctx, mux.NewGuard(c), kind)
+	if err != nil {
+		_ = c.Close()
+		return 0, err
+	}
+	return id, nil
+}

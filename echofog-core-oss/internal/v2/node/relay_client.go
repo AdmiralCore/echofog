@@ -8,7 +8,6 @@ import (
 	mrand "math/rand/v2"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
@@ -62,8 +61,7 @@ type punchState struct {
 	eng      *punch.Engine
 	est      *session.Established
 	peerAddr netip.AddrPort // the peer's address as its relay saw it (PEER_ADDR), maybe invalid
-	direct   atomic.Bool
-	cardOnce sync.Once // F2: the peer card is verified once per session, not per PUNCH frame
+	cardOnce sync.Once      // F2: the peer card is verified once per session, not per PUNCH frame
 	cardIPs  []netip.Addr
 }
 
@@ -211,6 +209,9 @@ func freeSlot[K comparable](m map[K]int, k K) {
 
 // punchEnabled: punching needs a datagram side and a profile that may send extra datagrams.
 func (r *Runtime) punchEnabled() bool {
+	if p, ok := r.cfg.PunchNet.(interface{ Ready() bool }); ok && !p.Ready() {
+		return false
+	}
 	return r.cfg.PunchNet != nil && r.cfg.Profile.UDP != UDPBlocked
 }
 
@@ -487,15 +488,17 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 		Role: role, Link: est.Session, Net: &netOnUse{get: func() punch.Net {
 			return r.cfg.PunchNet.Net(DeviceID(est.Peer.DeviceID), role)
 		}},
-		Clock:     r.carrierClock,
-		Rules:     func() punch.Rules { return c.rules(ps) },
-		Allowed:   func() bool { return c.allowed(ps) },
-		HasDirect: ps.direct.Load,
+		Clock:   r.carrierClock,
+		Rules:   func() punch.Rules { return c.rules(ps) },
+		Allowed: func() bool { return c.allowed(ps) },
+		// asked of the session, not remembered: a direct path that died is punched for again
+		HasDirect: func() bool { return est.Session.Usable(mux.PathDirect) },
 		Bind: func(ctx context.Context, cr mux.Carrier) error {
-			if _, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr}, true); err != nil {
+			// a punched path carries nothing until it has answered (wire.md §8.6); the relay path
+			// stays the active one meanwhile
+			if _, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, unproven: true}, false); err != nil {
 				return err
 			}
-			ps.direct.Store(true)
 			return nil
 		},
 		Budget:   r.punchBudget,
@@ -526,7 +529,7 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 				case <-ctx.Done():
 				}
 			}()
-			_ = ps.eng.Run(ctx)
+			_ = ps.eng.Maintain(ctx)
 		}()
 	}
 	return ps

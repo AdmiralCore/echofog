@@ -450,9 +450,12 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		id  uint64
 		err error
 	)
-	if replace {
+	switch {
+	case opt.unproven:
+		id, err = est.BindCarrierUnproven(ctx, c, kind)
+	case replace:
 		id, err = est.BindCarrierActive(ctx, c, kind)
-	} else {
+	default:
 		id, err = est.BindCarrier(ctx, c, kind)
 	}
 	if err != nil {

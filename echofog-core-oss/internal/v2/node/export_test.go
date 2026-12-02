@@ -277,6 +277,12 @@ func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
 }
 
+// AcceptPathForTest takes a carrier as the accepting side of a PATH_BIND would.
+func AcceptPathForTest(ctx context.Context, r *Runtime, g *mux.Guard) error {
+	_, _, err := r.binder.Accept(ctx, g, mux.PathDirect)
+	return err
+}
+
 // SessionHasFeature says whether the live session with a device negotiated a feature.
 func (r *Runtime) SessionHasFeature(peer DeviceID, id uint16) bool {
 	est := r.liveMainSession(peer)
