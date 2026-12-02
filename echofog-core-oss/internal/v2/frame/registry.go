@@ -90,6 +90,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypeObservedAddr: {"OBSERVED_ADDR", 19, WhereControl, FeatureObservedAddr},
 	TypeCardUpdate:   {"CARD_UPDATE", 4096, WhereControl, FeatureCardPush},
 	TypePassGrant:    {"PASS_GRANT", MaxPassGrant, WhereControl, FeatureReach},
+	TypeDgramAttach:  {"DGRAM_ATTACH", MaxDgramAttach, WhereControl, FeatureRelayDatagram},
 	TypePathBind:     {"PATH_BIND", 56, WherePreHS, FeaturePathMigration},
 	TypePathBindOK:   {"PATH_BIND_OK", 8, WherePreHS, FeaturePathMigration},
 	TypePathAbandon:  {"PATH_ABANDON", 16, WhereControl, 0},
