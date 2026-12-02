@@ -225,6 +225,16 @@ type KeeperConfig struct {
 	// beginRun starts a dial run for one pass (v2node.Runtime.BeginDialRun): the pauses of a
 	// carrier pair wait until every candidate of the pass had its turn. Nil: no runs.
 	beginRun func(context.Context) (context.Context, func())
+	// entrySession is the rule of a phone (E19-2, Р4): the keeper wants a session with the entry node,
+	// not any session. It says whether an entry node is named and whether a session with it lives, and
+	// gives the channel of that session's end. Nil: any session will do, as on the desktop.
+	entrySession func() (end <-chan struct{}, live, named bool)
+	// stable is how long a session with the entry node must have lasted for the keeper to dial again at
+	// once when it ends; a shorter one waits for the pause (a node that drops every session is not
+	// dialed without end). Zero: 10 seconds.
+	stable time.Duration
+	// watching is told when the keeper begins to wait for the end of a session (tests).
+	watching func()
 }
 
 func (c KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
@@ -682,3 +692,11 @@ func (k *Keeper) Attempts() int {
 
 // DialsInRuns says whether the keeper dials in runs of the runtime (BeginDialRun).
 func (k *Keeper) DialsInRuns() bool { return k.cfg.beginRun != nil }
+
+// Wake makes the keeper look now: the pause and the budget do not hold it back once. A phone calls
+// it when something changed that the keeper cannot see: an entry was added, the app came back.
+func (k *Keeper) Wake() {}
+
+// NetworkChanged moves the live sessions to the network that is there now, as the platform reported
+// it, and wakes the keeper: a probe of the interfaces would do the first without the second.
+func (k *Keeper) NetworkChanged(ctx context.Context) {}
