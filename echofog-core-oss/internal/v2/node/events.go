@@ -87,6 +87,10 @@ type Event struct {
 	Update *release.Event
 	// MemoryLevel is the payload of EventMemoryProtection.
 	MemoryLevel secret.Level
+	// Country and CountrySource are the payload of EventCountryChanged: the country the policy uses
+	// now ("" when it is not known) and where it came from. The code is no secret.
+	Country       string
+	CountrySource CountrySource
 }
 
 // EventSink receives runtime events. Implementations must not block: the runtime calls Emit from

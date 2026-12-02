@@ -77,6 +77,13 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 	return "", CountryUnknown
 }
 
+// AutoCountry is the country the node finds by itself, whatever the user chose: the GeoIP of the
+// confirmed public address, of the advertised address of a server, or the platform hint. The
+// settings card shows it beside the choice, so that "not determined" is not hidden behind a choice.
+func (r *Runtime) AutoCountry() (string, CountrySource) {
+	return "", CountryUnknown
+}
+
 // ownCountry is the country the policy decides by; "" selects the unknown row.
 func (r *Runtime) ownCountry() string {
 	cc, _ := r.OwnCountry()
