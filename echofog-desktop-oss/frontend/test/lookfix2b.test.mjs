@@ -53,6 +53,8 @@ test('1: the first width comes from the window: narrow from the first paint', ()
 test('Chats.svelte uses the layout function: no fixed 1000, no fixed 700, the stored width is not rewritten by the shrink', () => {
   const src = rd('../src/lib/views/Chats.svelte');
   assert.match(src, /chatsLayout\(/);
+  assert.match(src, /\$: narrow = layout\.narrow;/, 'narrow comes from the layout, not a constant');
+  assert.match(src, /\$: layout = chatsLayout\(width, listWidth\);/);
   assert.match(src, /initialChatsWidth\(/);
   assert.doesNotMatch(src, /let width = 1000/);
   assert.doesNotMatch(src, /width < 700/);
