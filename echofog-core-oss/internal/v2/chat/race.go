@@ -85,7 +85,7 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), next.UnixNano()
+	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
 	s.mu.Unlock()
 	s.emitStatus(it.ID, StateMailbox)
@@ -170,6 +170,10 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 			out <- s.deposit(ctx, to, it, env, CallAfter)
 		}()
 	}
+	s.mu.Lock()
+	wayc := it.way // closed when a way to the account comes while this attempt is at work
+	s.mu.Unlock()
+	wayed := false
 	pending := direct
 	for pending != nil || !deposited || box != nil {
 		select {
@@ -184,6 +188,9 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 		case ok := <-box:
 			box = nil
 			if !ok {
+				if wayed {
+					pending = nil // a way came that the open one may not be: the call has it
+				}
 				continue // the open way may still make it
 			}
 			if pending != nil {
@@ -195,6 +202,14 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 				}()
 			}
 			return
+		case <-wayc:
+			// A way to the account came (a session, a network back) while the open session says
+			// nothing. With the letter not in the mailbox it is not waited for the DeliverTimeout
+			// of a session whose path may be gone: the call goes at once.
+			wayc, wayed = nil, true
+			if deposited && box == nil {
+				pending = nil
+			}
 		case <-ctx.Done():
 			return
 		}

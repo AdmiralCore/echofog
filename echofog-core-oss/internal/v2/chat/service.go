@@ -160,6 +160,8 @@ type Service struct {
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
+	wayc   chan struct{} // closed by RetryNow: a way to an account came
+	ways   uint64        // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
@@ -230,7 +232,10 @@ type item struct {
 	Init      bool     `json:"init,omitempty"`  // its envelope starts the chat session with the device
 	Boxed     []byte   `json:"boxed,omitempty"` // the mark of the envelope that is in the mailbox
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
-	Since     int64    `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
+	trying    bool     // an attempt is at work on it; tried is s.ways when it began
+	tried     uint64
+	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
+	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 }
 
 const (
@@ -269,7 +274,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -395,6 +400,9 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 func (s *Service) RetryNow(to *[32]byte) {
 	now := s.cfg.Now().UnixNano()
 	s.mu.Lock()
+	s.ways++
+	close(s.wayc)
+	s.wayc = make(chan struct{})
 	var due [][32]byte
 	for _, it := range s.items {
 		if to != nil && it.To != *to {
@@ -438,13 +446,23 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		it.Plain, it.Env = nil, nil
 	}
 	if !next.IsZero() {
-		it.Next = next.UnixNano()
+		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
 	_ = s.persist(it)
 	s.mu.Unlock()
 	if changed {
 		s.emitStatus(it.ID, st)
 	}
+}
+
+// afterWayLocked is when the item is due next. An attempt that began before a way to its account
+// came saw the world without it: what it ends with (a pause, the wait for a call) must not put off
+// the attempt the way asked for, so the item is due at once. s.mu is held.
+func (s *Service) afterWayLocked(it *item, next int64) int64 {
+	if it.trying && it.tried != s.ways {
+		return s.cfg.Now().UnixNano()
+	}
+	return next
 }
 
 // retry schedules the next attempt after the n-th one.
@@ -461,6 +479,18 @@ func (s *Service) retry(it *item, st State) {
 }
 
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	s.mu.Lock()
+	it.trying, it.tried, it.way = true, s.ways, s.wayc
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		it.trying = false
+		s.mu.Unlock()
+	}()
+	s.attempt1(ctx, it, lookups)
+}
+
+func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
 	l, ok := lookups[it.To]
 	if !ok {
 		s.mu.Lock()
