@@ -69,7 +69,6 @@ func TestCircuitFallsBackToItsStreamWhenTheDatagramCircuitEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	recvWithin(t, bEst.Session, "on the datagram circuit")
-	forwarded := w.srv.Stats().Forwarded.Load()
 
 	da.Close()
 	deadline := time.Now().Add(3 * time.Second)
@@ -104,8 +103,30 @@ func TestCircuitFallsBackToItsStreamWhenTheDatagramCircuitEnds(t *testing.T) {
 			t.Fatal("what B sent after the datagram circuit ended did not arrive")
 		}
 	}
-	if w.srv.Stats().Forwarded.Load() != forwarded {
-		t.Fatal("datagrams still travelled on the ended datagram circuit")
+	// Both ends have fallen back now (each has just sent on its stream and been heard). What B sent
+	// while it did not know yet may have been forwarded by a relay that had not yet dropped the circuit,
+	// so the count is taken once it stands still; from there on, only the streams carry the media.
+	var forwarded uint64
+	for stable := 0; stable < 5; {
+		time.Sleep(20 * time.Millisecond)
+		if n := w.srv.Stats().Forwarded.Load(); n == forwarded {
+			stable++
+		} else {
+			forwarded, stable = n, 0
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if err := aEst.Session.SendDatagram(frame.DgramCallAudio, []byte("A again")); err != nil {
+			t.Fatal(err)
+		}
+		recvWithin(t, bEst.Session, "A again")
+		if err := bEst.Session.SendDatagram(frame.DgramCallAudio, []byte("B again")); err != nil {
+			t.Fatal(err)
+		}
+		recvWithin(t, aEst.Session, "B again")
+	}
+	if got := w.srv.Stats().Forwarded.Load(); got != forwarded {
+		t.Fatalf("datagrams still travelled on the ended datagram circuit: %d, was %d", got, forwarded)
 	}
 	if aEst.Session.Err() != nil || bEst.Session.Err() != nil {
 		t.Fatalf("a session ended: %v %v", aEst.Session.Err(), bEst.Session.Err())
