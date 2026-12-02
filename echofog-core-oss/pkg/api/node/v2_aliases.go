@@ -16,6 +16,10 @@ type (
 	v2ContactBackend = v2api.ContactBackend
 	v2PendingNet     = v2api.PendingNet
 	v2PendingContact = v2api.PendingContact
+	v2PendingChat    = v2api.PendingChat
+	v2PendingGroup   = v2api.PendingGroup
+	v2PendingFile    = v2api.PendingFile
+	v2MsgBackend     = v2api.MsgBackend
 	v2UserError      = v2api.UserError
 )
 
@@ -32,4 +36,7 @@ const (
 var (
 	v2Err = v2api.Err
 	v2Ctx = v2api.Ctx
+
+	asContact = v2api.AsContact
+	appRef    = v2api.AppRef
 )

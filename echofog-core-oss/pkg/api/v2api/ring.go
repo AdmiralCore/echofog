@@ -7,14 +7,14 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
-// v2Now is the clock of the ring decision; a test replaces it.
-var v2Now = time.Now
+// RingNow is the clock of the ring decision; a test replaces it.
+var RingNow = time.Now
 
 const (
 	// The two answers of the user's "who may call me" setting that decide alone (the values of pkg/node.WhoNobody and
 	// WhoEveryone: the shared package must not import the protocol-1 node; a facade test keeps them equal).
-	whoNobody   = "nobody"
-	whoEveryone = "everyone"
+	WhoNobody   = "nobody"
+	WhoEveryone = "everyone"
 
 	// ringWindow is how old an invitation may be and still ring (generous for clocks that differ).
 	ringWindow = 2 * time.Minute
@@ -22,8 +22,8 @@ const (
 	ringSeen = 512
 )
 
-// watchCalls (re)subscribes the ring watcher to the chats.
-func (b *v2MsgBackend) watchCalls(cb func(IncomingCall), who func() string) {
+// WatchCalls (re)subscribes the ring watcher to the chats.
+func (b *MsgBackend) WatchCalls(cb func(IncomingCall), who func() string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancelRing != nil {
@@ -38,7 +38,7 @@ func (b *v2MsgBackend) watchCalls(cb func(IncomingCall), who func() string) {
 }
 
 type ringer struct {
-	b   *v2MsgBackend
+	b   *MsgBackend
 	cb  func(IncomingCall)
 	who func() string
 
@@ -68,9 +68,9 @@ func (r *ringer) allowed(c app.ConvChange) bool {
 		return false
 	}
 	switch r.who() {
-	case whoNobody:
+	case WhoNobody:
 		return false
-	case whoEveryone:
+	case WhoEveryone:
 		return true
 	default:
 		return !c.Conversation.Request
@@ -91,6 +91,6 @@ func (r *ringer) change(c app.ConvChange) {
 		}
 		from := r.b.names().of(m.Author)
 		r.cb(IncomingCall{CallID: id, Coordinator: coord, From: from, Timestamp: m.TS,
-			Missed: v2Now().Sub(time.UnixMilli(m.TS)) > ringWindow})
+			Missed: RingNow().Sub(time.UnixMilli(m.TS)) > ringWindow})
 	}
 }

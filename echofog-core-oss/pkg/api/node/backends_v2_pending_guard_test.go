@@ -359,7 +359,7 @@ func v2PendingMethods(t *testing.T) map[string]bool {
 }
 
 // v2ImplementingMethods returns every method declared on a protocol 2 receiver: a type whose name
-// starts with "v2" (v2NetBackend, v2MsgBackend, v2NetVPN …). Those types are embedded in the node's
+// starts with "v2" (v2NetBackend, MsgBackend, v2NetVPN …). Those types are embedded in the node's
 // v2 backends and override the stubs. Counting every method name in the package would let a
 // same-named helper — on NodeApi or on a v1 backend — hide a stub.
 func v2ImplementingMethods(t *testing.T) map[string]bool {

@@ -36,7 +36,7 @@ func TestTheMessageBackendStandsWithoutTheFacade(t *testing.T) {
 	if b.App() == nil {
 		t.Fatal("the backend gives back the app layer it stands on")
 	}
-	if _, err := b.AcceptFile("t1"); !errors.Is(err, ErrNotBuilt) {
-		t.Fatalf("a file call the app layer cannot do: %v", err)
+	if err := b.ResetEncryptionSession("peer"); !errors.Is(err, ErrNotBuilt) {
+		t.Fatalf("a chat call the app layer cannot do: %v", err)
 	}
 }

@@ -2,173 +2,173 @@ package v2api
 
 import ()
 
-// v2PendingGroup answers ErrV2NotBuilt for the group domain until its protocol 2 backend is attached. One stub type
+// PendingGroup answers ErrNotBuilt for the group domain until its protocol 2 backend is attached. One stub type
 // per backend interface, so that a backend embeds the stubs of its own domain only (E19-2b).
-type v2PendingGroup struct{}
+type PendingGroup struct{}
 
-func (v2PendingGroup) AddGroupMember(groupID, pubKeyHex string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) AddGroupMember(groupID, pubKeyHex string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatChannelMove(ref ChatRef, id string, index int) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatChannelMove(ref ChatRef, id string, index int) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatChannelPlace(ref ChatRef, id, parent string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatChannelPlace(ref ChatRef, id, parent string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatChannelRemove(ref ChatRef, id string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatChannelRemove(ref ChatRef, id string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, error) {
-	return ChannelDTO{}, ErrV2NotBuilt
+func (PendingGroup) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, error) {
+	return ChannelDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatMainChannel(ref ChatRef) (ChannelDTO, error) {
-	return ChannelDTO{}, ErrV2NotBuilt
+func (PendingGroup) ChatMainChannel(ref ChatRef) (ChannelDTO, error) {
+	return ChannelDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatMainChannelSave(ref ChatRef, spec ChannelSpec) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatMainChannelSave(ref ChatRef, spec ChannelSpec) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatThreadTitle(ref ChatRef, root, title string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) ChatThreadTitle(ref ChatRef, root, title string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) CreateGroup(title, description, kind string) (GroupDTO, error) {
-	return GroupDTO{}, ErrV2NotBuilt
+func (PendingGroup) CreateGroup(title, description, kind string) (GroupDTO, error) {
+	return GroupDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) DeleteGroup(groupID string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) DeleteGroup(groupID string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GetGroupInvite(groupID string) (string, error) {
-	return "", ErrV2NotBuilt
+func (PendingGroup) GetGroupInvite(groupID string) (string, error) {
+	return "", ErrNotBuilt
 }
 
-func (v2PendingGroup) GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
-	return 0, ErrV2NotBuilt
+func (PendingGroup) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
+	return 0, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupInviteCreate(groupID string, spec GroupInviteSpec) (GroupInviteDTO, error) {
-	return GroupInviteDTO{}, ErrV2NotBuilt
+func (PendingGroup) GroupInviteCreate(groupID string, spec GroupInviteSpec) (GroupInviteDTO, error) {
+	return GroupInviteDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupInviteRevoke(groupID, nonce string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) GroupInviteRevoke(groupID, nonce string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupInvites(groupID string) ([]GroupInviteDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GroupInvites(groupID string) ([]GroupInviteDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupJoinDecide(groupID, peerID string, accept bool) error {
-	return ErrV2NotBuilt
+func (PendingGroup) GroupJoinDecide(groupID, peerID string, accept bool) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupModerationLog(groupID string) ([]GroupModEntry, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GroupModerationLog(groupID string) ([]GroupModEntry, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupRoleRemove(groupID, roleID string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) GroupRoleRemove(groupID, roleID string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupRoleSave(groupID string, r GroupRoleDTO) (GroupRoleDTO, error) {
-	return GroupRoleDTO{}, ErrV2NotBuilt
+func (PendingGroup) GroupRoleSave(groupID string, r GroupRoleDTO) (GroupRoleDTO, error) {
+	return GroupRoleDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupRoles(groupID string) ([]GroupRoleDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GroupRoles(groupID string) ([]GroupRoleDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupSnapshotExport(groupID, path, password string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) GroupSnapshotExport(groupID, path, password string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error) {
-	return GroupSnapshotInfo{}, ErrV2NotBuilt
+func (PendingGroup) GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error) {
+	return GroupSnapshotInfo{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupTimeout(groupID, memberID string, minutes int) error {
-	return ErrV2NotBuilt
+func (PendingGroup) GroupTimeout(groupID, memberID string, minutes int) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) InspectGroupInvite(text string) (GroupInvitePreview, error) {
-	return GroupInvitePreview{}, ErrV2NotBuilt
+func (PendingGroup) InspectGroupInvite(text string) (GroupInvitePreview, error) {
+	return GroupInvitePreview{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) JoinGroup(invite string) (GroupDTO, error) {
-	return GroupDTO{}, ErrV2NotBuilt
+func (PendingGroup) JoinGroup(invite string) (GroupDTO, error) {
+	return GroupDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) LeaveGroup(groupID string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) LeaveGroup(groupID string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) ListGroups() ([]GroupDTO, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) ListGroups() ([]GroupDTO, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) RemoveGroupMember(groupID, memberID string, ban bool) error {
-	return ErrV2NotBuilt
+func (PendingGroup) RemoveGroupMember(groupID, memberID string, ban bool) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) RetryPendingJoins() (int, error) {
-	return 0, ErrV2NotBuilt
+func (PendingGroup) RetryPendingJoins() (int, error) {
+	return 0, ErrNotBuilt
 }
 
-func (v2PendingGroup) UnbanGroupMember(groupID, memberID string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) UnbanGroupMember(groupID, memberID string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) GroupBans(groupID string) ([]string, error) {
-	return nil, ErrV2NotBuilt
+func (PendingGroup) GroupBans(groupID string) ([]string, error) {
+	return nil, ErrNotBuilt
 }
 
-func (v2PendingGroup) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
-	return GroupMessageDTO{}, ErrV2NotBuilt
+func (PendingGroup) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
+	return GroupMessageDTO{}, ErrNotBuilt
 }
 
-func (v2PendingGroup) SetGroupRole(groupID, memberID, role string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) SetGroupRole(groupID, memberID, role string) error {
+	return ErrNotBuilt
 }
 
-func (v2PendingGroup) SubscribeGroupEvents(cb func(GroupEvent)) {
+func (PendingGroup) SubscribeGroupEvents(cb func(GroupEvent)) {
 }
 
-func (v2PendingGroup) TransferGroupOwnership(groupID, memberID string) error {
-	return ErrV2NotBuilt
+func (PendingGroup) TransferGroupOwnership(groupID, memberID string) error {
+	return ErrNotBuilt
 }

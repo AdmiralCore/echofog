@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/json"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"os"
 
 	"github.com/echofog/echofog-core/internal/v2/wrapped"
@@ -22,7 +23,7 @@ type wrappedSource interface {
 // ChatWrapped counts the recap of a group for a period ("2026-03" or "2026"). With the local switch on, this
 // account's own events are left out of it.
 func (n *NodeApi) ChatWrapped(groupID, period string) (WrappedDTO, error) {
-	b, ok := n.chatDomain().(*v2MsgBackend)
+	b, ok := n.chatDomain().(*v2api.MsgBackend)
 	if !ok {
 		return WrappedDTO{}, ErrV2NotBuilt
 	}

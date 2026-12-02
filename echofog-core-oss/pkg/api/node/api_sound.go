@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 )
@@ -27,7 +28,7 @@ type soundBackend interface {
 }
 
 func (n *NodeApi) soundBackend() (soundBackend, bool) {
-	b, ok := n.groupDomain().(*v2MsgBackend)
+	b, ok := n.groupDomain().(*v2api.MsgBackend)
 	if !ok {
 		return nil, false
 	}

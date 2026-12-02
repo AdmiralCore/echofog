@@ -12,6 +12,14 @@ import (
 
 type IncomingCall = v2api.IncomingCall
 
+type v2Messenger = v2api.Messenger
+
+var (
+	_ chatBackend  = (*v2api.MsgBackend)(nil)
+	_ groupBackend = (*v2api.MsgBackend)(nil)
+	_ fileBackend  = (*v2api.MsgBackend)(nil)
+)
+
 // v2Subs remembers what the UI subscribed to before the v2 layer was attached: the desktop
 // subscribes once at start-up, and the app layer may come later. AttachV2Messenger replays them.
 type v2Subs struct {
@@ -21,7 +29,7 @@ type v2Subs struct {
 	file  func(dto.FileTransferDTO)
 	state func(MessageStateDTO)
 	ring  func(IncomingCall)
-	b     *v2MsgBackend // set once attached
+	b     *v2api.MsgBackend // set once attached
 }
 
 func (s *v2Subs) rememberConv(cb func(ConvChange)) {
@@ -55,7 +63,7 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 	if m == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	b := newV2MsgBackend(m)
+	b := v2api.NewMsgBackend(m)
 	n.backends.chat, n.backends.group, n.backends.file = b, b, b
 	n.v2m.mu.Lock()
 	n.v2m.b = b
@@ -71,7 +79,7 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 		b.OnFileTransfer(file)
 	}
 	if ring != nil {
-		b.watchCalls(ring, n.callsWho)
+		b.WatchCalls(ring, n.callsWho)
 	}
 }
 
@@ -88,7 +96,7 @@ func (n *NodeApi) OnIncomingCall(cb func(IncomingCall)) {
 	b := n.v2m.b
 	n.v2m.mu.Unlock()
 	if b != nil {
-		b.watchCalls(cb, n.callsWho)
+		b.WatchCalls(cb, n.callsWho)
 	}
 }
 

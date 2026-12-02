@@ -1,7 +1,6 @@
 package v2api
 
 import (
-	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -13,18 +12,18 @@ import (
 // the events are the ones the frontend already knows (BACKENDS.md): ChatMessage, ConversationDTO,
 // ConvChange. Messages name people by the node ID, as the contacts and the members of a group do.
 
-func appRef(r ChatRef) app.ChatRef { return app.ChatRef{Kind: r.Kind, ID: r.ID, Channel: r.Channel} }
+func AppRef(r ChatRef) app.ChatRef { return app.ChatRef{Kind: r.Kind, ID: r.ID, Channel: r.Channel} }
 
 func chatRef(r app.ChatRef) ChatRef { return ChatRef{Kind: r.Kind, ID: r.ID, Channel: r.Channel} }
 
 // peerNames turns the peer ids a message names people by into node IDs, asking the app once per id.
 // An id the app does not know stays as it is.
 type peerNames struct {
-	app  v2Messenger
+	app  Messenger
 	memo map[string]string
 }
 
-func (b *v2MsgBackend) names() *peerNames { return &peerNames{app: b.app, memo: map[string]string{}} }
+func (b *MsgBackend) names() *peerNames { return &peerNames{app: b.app, memo: map[string]string{}} }
 
 func (p *peerNames) of(s string) string {
 	if s == "" {
@@ -76,93 +75,93 @@ func (p *peerNames) msgs(in []convlog.Message) []ChatMessage {
 	return out
 }
 
-func (b *v2MsgBackend) page(p app.ChatPage, err error) (ChatPage, error) {
+func (b *MsgBackend) page(p app.ChatPage, err error) (ChatPage, error) {
 	if err != nil {
-		return ChatPage{}, v2Err(err)
+		return ChatPage{}, Err(err)
 	}
 	return ChatPage{Messages: b.names().msgs(p.Messages), Next: p.Next}, nil
 }
 
-func (b *v2MsgBackend) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatHistory(ctx, appRef(ref), cursor, limit))
+	return b.page(b.app.ChatHistory(ctx, AppRef(ref), cursor, limit))
 }
 
-func (b *v2MsgBackend) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatThread(ctx, appRef(ref), root, cursor, limit))
+	return b.page(b.app.ChatThread(ctx, AppRef(ref), root, cursor, limit))
 }
 
-func (b *v2MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
-	ms, err := b.app.ChatPins(ctx, appRef(ref))
+	ms, err := b.app.ChatPins(ctx, AppRef(ref))
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	return b.names().msgs(ms), nil
 }
 
-func (b *v2MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
-	m, err := b.app.ChatMessage(ctx, appRef(ref), id)
+	m, err := b.app.ChatMessage(ctx, AppRef(ref), id)
 	if err != nil {
-		return ChatMessage{}, v2Err(err)
+		return ChatMessage{}, Err(err)
 	}
 	return b.names().msg(m), nil
 }
 
-func (b *v2MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	// The optional drawing is checked before anything is written: a layer must point at the
 	// original, and no limit of docs/protocol/v2/doodles.md may be exceeded.
 	if err := b.checkDoodle(ctx, ref, req); err != nil {
-		return ChatMessage{}, v2Err(err)
+		return ChatMessage{}, Err(err)
 	}
-	m, err := b.app.ChatSend(ctx, appRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread})
+	m, err := b.app.ChatSend(ctx, AppRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread})
 	if err != nil {
 		// the message is written and queued even when the send failed: the UI repeats the sending,
 		// it does not write the message again (the app returns it together with the error)
 		if m.ID != "" {
-			return b.names().msg(m), v2Err(err)
+			return b.names().msg(m), Err(err)
 		}
-		return ChatMessage{}, v2Err(err)
+		return ChatMessage{}, Err(err)
 	}
 	return b.names().msg(m), nil
 }
 
-func (b *v2MsgBackend) ChatEdit(ref ChatRef, id, text string) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatEdit(ref ChatRef, id, text string) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(b.app.ChatEdit(ctx, appRef(ref), id, text))
+	return Err(b.app.ChatEdit(ctx, AppRef(ref), id, text))
 }
 
-func (b *v2MsgBackend) ChatDelete(ref ChatRef, id string) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatDelete(ref ChatRef, id string) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(b.app.ChatDelete(ctx, appRef(ref), id))
+	return Err(b.app.ChatDelete(ctx, AppRef(ref), id))
 }
 
-func (b *v2MsgBackend) ChatReact(ref ChatRef, id, emoji string, on bool) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatReact(ref ChatRef, id, emoji string, on bool) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(b.app.ChatReact(ctx, appRef(ref), id, emoji, on))
+	return Err(b.app.ChatReact(ctx, AppRef(ref), id, emoji, on))
 }
 
-func (b *v2MsgBackend) ChatPin(ref ChatRef, id string, on bool) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatPin(ref ChatRef, id string, on bool) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(b.app.ChatPin(ctx, appRef(ref), id, on))
+	return Err(b.app.ChatPin(ctx, AppRef(ref), id, on))
 }
 
-func (b *v2MsgBackend) ChatMarkRead(ref ChatRef, id string) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatMarkRead(ref ChatRef, id string) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(b.app.ChatMarkRead(ctx, appRef(ref), id))
+	return Err(b.app.ChatMarkRead(ctx, AppRef(ref), id))
 }
 
 // ---- the chat list ---------------------------------------------------------------------------------------------
@@ -185,7 +184,7 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
 }
 
 // row builds one entry of the chat list; info is the group's line for a group.
-func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) ConversationDTO {
+func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) ConversationDTO {
 	out := ConversationDTO{Ref: chatRef(e.Ref), Conv: e.Conv, LastTS: e.LastTS, Unread: e.Unread, MutedUntil: e.MutedUntil, Request: e.Request, Asks: e.Asks,
 		Upgraded: e.Upgraded, Kind: e.Kind, Name: e.Name, PeerID: e.PeerID, PubKey: e.PeerID, Online: e.Online, Blocked: e.Blocked}
 	if e.Last != nil {
@@ -215,10 +214,10 @@ func (b *v2MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) C
 	return out
 }
 
-func (b *v2MsgBackend) Conversations() ([]ConversationDTO, error) {
+func (b *MsgBackend) Conversations() ([]ConversationDTO, error) {
 	list, err := b.app.Conversations()
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	groups := map[string]app.GroupInfo{}
 	if gs, err := b.app.Groups(); err == nil {
@@ -238,10 +237,10 @@ func (b *v2MsgBackend) Conversations() ([]ConversationDTO, error) {
 	return out, nil
 }
 
-func (b *v2MsgBackend) ChatRows() ([]ConversationDTO, error) { return b.Conversations() }
+func (b *MsgBackend) ChatRows() ([]ConversationDTO, error) { return b.Conversations() }
 
 // SubscribeConversations delivers every change of a chat; a later subscription replaces the earlier one.
-func (b *v2MsgBackend) SubscribeConversations(cb func(ConvChange)) {
+func (b *MsgBackend) SubscribeConversations(cb func(ConvChange)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cancelConv != nil {
@@ -254,7 +253,7 @@ func (b *v2MsgBackend) SubscribeConversations(cb func(ConvChange)) {
 	b.cancelConv = b.app.SubscribeChats(func(c app.ConvChange) { cb(b.convChange(c)) })
 }
 
-func (b *v2MsgBackend) convChange(c app.ConvChange) ConvChange {
+func (b *MsgBackend) convChange(c app.ConvChange) ConvChange {
 	p := b.names()
 	var info *app.GroupInfo
 	if c.Ref.Kind == app.KindGroup {
@@ -269,25 +268,22 @@ func (b *v2MsgBackend) convChange(c app.ConvChange) ConvChange {
 // ---- the calls of v1 that have no more to say ---------------------------------------------------------------
 
 // SendMessage is the plain message call of v1: a message to a contact.
-func (b *v2MsgBackend) SendMessage(pubKeyHex string, text string) error {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) SendMessage(pubKeyHex string, text string) error {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(asContact(pubKeyHex, func(node string) error {
+	return Err(AsContact(pubKeyHex, func(node string) error {
 		_, err := b.app.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
 		return err
 	}))
 }
 
-// asContact is v2api.AsContact.
-func asContact(arg string, do func(node string) error) error { return v2api.AsContact(arg, do) }
-
 // GetMessages is the history call of v1, over the direct chat.
-func (b *v2MsgBackend) GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	page, err := b.app.ChatHistory(ctx, app.ChatRef{Kind: app.KindDM, ID: contactID}, "", limit)
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	p := b.names()
 	out := make([]dto.MessageDTO, 0, len(page.Messages))
@@ -302,18 +298,18 @@ func (b *v2MsgBackend) GetMessages(contactID string, limit int, beforeTimestamp 
 }
 
 // MessageHandler stays closed: a new message of v2 is told by the change of its chat (conv:change).
-func (b *v2MsgBackend) MessageHandler() <-chan *dto.MessageDTO {
-	return closedChannel[*dto.MessageDTO]()
+func (b *MsgBackend) MessageHandler() <-chan *dto.MessageDTO {
+	return ClosedChannel[*dto.MessageDTO]()
 }
 
 // OnMessageState has nothing to say: the state of a message is part of the chat message itself.
-func (b *v2MsgBackend) OnMessageState(cb func(MessageStateDTO)) {}
+func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {}
 
 // ---- attachments -----------------------------------------------------------------------------------------------
 
 // ChatAttachments lists a chat's media, files and links (every text channel of a group), newest first.
-func (b *v2MsgBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	channels := []string{ref.Channel}
 	if ref.Kind == app.KindGroup {
@@ -331,13 +327,13 @@ func (b *v2MsgBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
 	seen := 0
 	for _, ch := range channels {
 		cursor := ""
-		for seen < attachmentScan {
-			r := appRef(ref)
+		for seen < AttachmentScan {
+			r := AppRef(ref)
 			r.Channel = ch
 			page, err := b.app.ChatHistory(ctx, r, cursor, 200)
 			if err != nil {
 				if seen == 0 && ch == channels[0] {
-					return ChatAttachments{}, v2Err(err)
+					return ChatAttachments{}, Err(err)
 				}
 				break
 			}
@@ -347,13 +343,13 @@ func (b *v2MsgBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
 					continue
 				}
 				if m.File != nil {
-					if isMedia(m.File.Mime, m.File.Name) {
+					if IsMedia(m.File.Mime, m.File.Name) {
 						out.Media = append(out.Media, p.msg(m))
 					} else {
 						out.Files = append(out.Files, p.msg(m))
 					}
 				}
-				for _, u := range linkRe.FindAllString(m.Text, 20) {
+				for _, u := range LinkRe.FindAllString(m.Text, 20) {
 					out.Links = append(out.Links, ChatLink{URL: strings.TrimRight(u, ".,;:!?)]}"), MessageID: m.ID, Author: p.of(m.Author), Mine: m.Mine, TS: m.TS})
 				}
 			}
@@ -373,21 +369,21 @@ func savedDTO(m app.SavedMessage) dto.SavedMessageDTO {
 		Sender: m.Sender, Mine: m.Mine, Text: m.Text, FileName: m.FileName, FileSize: m.FileSize, Ts: m.TS, SavedAt: m.SavedAt}
 }
 
-func (b *v2MsgBackend) SaveMessage(m dto.SavedMessageDTO) (dto.SavedMessageDTO, error) {
+func (b *MsgBackend) SaveMessage(m dto.SavedMessageDTO) (dto.SavedMessageDTO, error) {
 	s, err := b.app.SaveMessage(app.SavedMessage{ChatID: m.ChatID, ChatName: m.ChatName, MsgID: m.MsgID, Channel: m.Channel, Thread: m.Thread,
 		Sender: m.Sender, Mine: m.Mine, Text: m.Text, FileName: m.FileName, FileSize: m.FileSize, TS: m.Ts})
 	if err != nil {
-		return dto.SavedMessageDTO{}, v2Err(err)
+		return dto.SavedMessageDTO{}, Err(err)
 	}
 	return savedDTO(s), nil
 }
 
-func (b *v2MsgBackend) UnsaveMessage(id string) error { return v2Err(b.app.UnsaveMessage(id)) }
+func (b *MsgBackend) UnsaveMessage(id string) error { return Err(b.app.UnsaveMessage(id)) }
 
-func (b *v2MsgBackend) ListSavedMessages() ([]dto.SavedMessageDTO, error) {
+func (b *MsgBackend) ListSavedMessages() ([]dto.SavedMessageDTO, error) {
 	list, err := b.app.ListSavedMessages()
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := make([]dto.SavedMessageDTO, 0, len(list))
 	for _, m := range list {
@@ -396,34 +392,34 @@ func (b *v2MsgBackend) ListSavedMessages() ([]dto.SavedMessageDTO, error) {
 	return out, nil
 }
 
-func (b *v2MsgBackend) SetChatMutedUntil(ref ChatRef, until int64) error {
-	return v2Err(b.app.ChatMuteUntil(appRef(ref), until))
+func (b *MsgBackend) SetChatMutedUntil(ref ChatRef, until int64) error {
+	return Err(b.app.ChatMuteUntil(AppRef(ref), until))
 }
 
-func (b *v2MsgBackend) ChatMutedUntil(ref ChatRef) (int64, error) {
-	u, err := b.app.ChatMutedUntil(appRef(ref))
-	return u, v2Err(err)
+func (b *MsgBackend) ChatMutedUntil(ref ChatRef) (int64, error) {
+	u, err := b.app.ChatMutedUntil(AppRef(ref))
+	return u, Err(err)
 }
 
 // ---- notifications, followed threads (T7.7) -------------------------------------------------------------------
 
-func (b *v2MsgBackend) ChatNotify(ref ChatRef) (string, error) {
-	m, err := b.app.ChatNotify(appRef(ref))
-	return m, v2Err(err)
+func (b *MsgBackend) ChatNotify(ref ChatRef) (string, error) {
+	m, err := b.app.ChatNotify(AppRef(ref))
+	return m, Err(err)
 }
 
-func (b *v2MsgBackend) SetChatNotify(ref ChatRef, mode string) error {
-	return v2Err(b.app.SetChatNotify(appRef(ref), mode))
+func (b *MsgBackend) SetChatNotify(ref ChatRef, mode string) error {
+	return Err(b.app.SetChatNotify(AppRef(ref), mode))
 }
 
-func (b *v2MsgBackend) ChatFollow(ref ChatRef, root string, on bool) error {
-	return v2Err(b.app.ChatFollow(appRef(ref), root, on))
+func (b *MsgBackend) ChatFollow(ref ChatRef, root string, on bool) error {
+	return Err(b.app.ChatFollow(AppRef(ref), root, on))
 }
 
-func (b *v2MsgBackend) ChatFollowing(ref ChatRef) ([]string, error) {
-	l, err := b.app.ChatFollowing(appRef(ref))
+func (b *MsgBackend) ChatFollowing(ref ChatRef) ([]string, error) {
+	l, err := b.app.ChatFollowing(AppRef(ref))
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	if l == nil {
 		l = []string{}
@@ -431,10 +427,10 @@ func (b *v2MsgBackend) ChatFollowing(ref ChatRef) ([]string, error) {
 	return l, nil
 }
 
-func (b *v2MsgBackend) GroupVoice(groupID, channel string) ([]VoiceMemberDTO, error) {
+func (b *MsgBackend) GroupVoice(groupID, channel string) ([]VoiceMemberDTO, error) {
 	list, err := b.app.GroupVoice(groupID, channel)
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := make([]VoiceMemberDTO, 0, len(list))
 	for _, m := range list {

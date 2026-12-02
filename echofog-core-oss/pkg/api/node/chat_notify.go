@@ -8,7 +8,7 @@ import "github.com/echofog/echofog-core/pkg/api/v2api"
 
 type VoiceMemberDTO = v2api.VoiceMemberDTO
 
-func (n *NodeApi) v2msg() (*v2MsgBackend, error) {
+func (n *NodeApi) v2msg() (*v2api.MsgBackend, error) {
 	n.v2m.mu.Lock()
 	b := n.v2m.b
 	n.v2m.mu.Unlock()

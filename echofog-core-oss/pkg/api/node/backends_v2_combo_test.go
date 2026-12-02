@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,8 +15,10 @@ import (
 func TestReactionTimesSurviveTheNameMapping(t *testing.T) {
 	var r convlog.Reaction
 	require.NoError(t, json.Unmarshal([]byte(`{"emoji":"🔥","count":2,"by":["`+peerBob+`","`+peerMe+`"],"at":[1000,2000]}`), &r))
-	p := &peerNames{app: &fakeMsg{}, memo: map[string]string{}}
-	m := p.msg(convlog.Message{ID: eventAAA, Reactions: []convlog.Reaction{r}})
+	b := v2api.NewMsgBackend(&fakeMsg{msgs: []convlog.Message{{ID: eventAAA, Reactions: []convlog.Reaction{r}}}})
+	page, err := b.ChatHistory(ChatRef{Kind: "dm", ID: peerBob}, "", 10)
+	require.NoError(t, err)
+	m := page.Messages[0]
 	require.Equal(t, []string{nodeBob, nodeMe}, m.Reactions[0].By)
 	blob, err := json.Marshal(m.Reactions[0])
 	require.NoError(t, err)

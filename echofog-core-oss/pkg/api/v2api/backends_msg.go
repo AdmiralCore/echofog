@@ -9,9 +9,9 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
-// v2Messenger is the part of *app.App the protocol 2 chats, groups and files backends use (T11.3d).
+// Messenger is the part of *app.App the protocol 2 chats, groups and files backends use (T11.3d).
 // A test stands in for the app by embedding it and overriding the methods it needs.
-type v2Messenger interface {
+type Messenger interface {
 	// chats
 	Conversations() ([]app.ConvEntry, error)
 	ChatHistory(ctx context.Context, ref app.ChatRef, cursor string, limit int) (app.ChatPage, error)
@@ -104,23 +104,23 @@ type v2Messenger interface {
 	DownloadDir() string
 }
 
-var _ v2Messenger = (*app.App)(nil)
+var _ Messenger = (*app.App)(nil)
 
-// newV2MsgBackend is the backend over an app layer.
-func newV2MsgBackend(m v2Messenger) *v2MsgBackend { return &v2MsgBackend{app: m} }
+// NewMsgBackend is the backend over an app layer.
+func NewMsgBackend(m Messenger) *MsgBackend { return &MsgBackend{app: m} }
 
 // App is the app layer the backend stands on. The features of the facade that are not part of a domain
 // interface (avatars, the pixel wall, the phone, the storage) reach it through this, not through a field.
-func (b *v2MsgBackend) App() v2Messenger { return b.app }
+func (b *MsgBackend) App() Messenger { return b.app }
 
-// v2MsgBackend is the protocol 2 chats, groups and files backend: it turns what the app layer says
-// into the DTOs the frontend knows. What the app layer cannot do yet answers ErrV2NotBuilt through the
+// MsgBackend is the protocol 2 chats, groups and files backend: it turns what the app layer says
+// into the DTOs the frontend knows. What the app layer cannot do yet answers ErrNotBuilt through the
 // embedded pending backend.
-type v2MsgBackend struct {
-	v2PendingChat
-	v2PendingGroup
-	v2PendingFile
-	app v2Messenger
+type MsgBackend struct {
+	PendingChat
+	PendingGroup
+	PendingFile
+	app Messenger
 
 	mu          sync.Mutex
 	cancelConv  func()
@@ -129,18 +129,12 @@ type v2MsgBackend struct {
 	cancelRing  func()
 }
 
-var (
-	_ chatBackend  = (*v2MsgBackend)(nil)
-	_ groupBackend = (*v2MsgBackend)(nil)
-	_ fileBackend  = (*v2MsgBackend)(nil)
-)
-
 // checkDoodle validates the optional drawing an outgoing message carries
 // (docs/protocol/v2/doodles.md). Metadata without a doodle block is ordinary text and passes
 // untouched. An edit (layer > 0) must name the original layer-0 message of the same chat, so a
 // client cannot bury a layer under a message that is not a drawing. The original message is never
 // changed here: a layer is a new message.
-func (b *v2MsgBackend) checkDoodle(ctx context.Context, ref ChatRef, req SendRequest) error {
+func (b *MsgBackend) checkDoodle(ctx context.Context, ref ChatRef, req SendRequest) error {
 	d, ok, err := chatpb.ParseDoodleMetadata(req.Metadata)
 	if err != nil {
 		return err
@@ -148,7 +142,7 @@ func (b *v2MsgBackend) checkDoodle(ctx context.Context, ref ChatRef, req SendReq
 	if !ok || d.Layer == 0 {
 		return nil
 	}
-	base, err := b.app.ChatMessage(ctx, appRef(ref), d.Base)
+	base, err := b.app.ChatMessage(ctx, AppRef(ref), d.Base)
 	if err != nil || base.Deleted {
 		return chatpb.ErrDoodleBase
 	}

@@ -14,30 +14,30 @@ func transferDTO(t app.Transfer) dto.FileTransferDTO {
 		Pinned: t.Pinned, Cleared: t.Cleared, Created: t.Created.UnixMilli(), Updated: t.Updated.UnixMilli()}
 }
 
-func (b *v2MsgBackend) AcceptFile(id string) (dto.FileTransferDTO, error) {
+func (b *MsgBackend) AcceptFile(id string) (dto.FileTransferDTO, error) {
 	t, err := b.app.AcceptFile(id)
 	if err != nil {
-		return dto.FileTransferDTO{}, v2Err(err)
+		return dto.FileTransferDTO{}, Err(err)
 	}
 	return transferDTO(t), nil
 }
 
-func (b *v2MsgBackend) DeclineFile(id string) error { return v2Err(b.app.DeclineFile(id)) }
+func (b *MsgBackend) DeclineFile(id string) error { return Err(b.app.DeclineFile(id)) }
 
-func (b *v2MsgBackend) CancelFile(id string) error { return v2Err(b.app.CancelFile(id)) }
+func (b *MsgBackend) CancelFile(id string) error { return Err(b.app.CancelFile(id)) }
 
-func (b *v2MsgBackend) GetFileTransfer(id string) (dto.FileTransferDTO, error) {
+func (b *MsgBackend) GetFileTransfer(id string) (dto.FileTransferDTO, error) {
 	t, err := b.app.GetFileTransfer(id)
 	if err != nil {
-		return dto.FileTransferDTO{}, v2Err(err)
+		return dto.FileTransferDTO{}, Err(err)
 	}
 	return transferDTO(t), nil
 }
 
-func (b *v2MsgBackend) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, error) {
+func (b *MsgBackend) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, error) {
 	list, err := b.app.ListFileTransfers(peerIDHex)
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := make([]dto.FileTransferDTO, 0, len(list))
 	for _, t := range list {
@@ -46,15 +46,15 @@ func (b *v2MsgBackend) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDT
 	return out, nil
 }
 
-func (b *v2MsgBackend) FileTransferPath(id string) (string, error) {
+func (b *MsgBackend) FileTransferPath(id string) (string, error) {
 	p, err := b.app.FileTransferPath(id)
-	return p, v2Err(err)
+	return p, Err(err)
 }
 
-func (b *v2MsgBackend) DownloadDir() string { return b.app.DownloadDir() }
+func (b *MsgBackend) DownloadDir() string { return b.app.DownloadDir() }
 
 // OnFileTransfer calls cb whenever a transfer changes; the returned function stops it.
-func (b *v2MsgBackend) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
+func (b *MsgBackend) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
 	if cb == nil {
 		return func() {}
 	}
@@ -63,27 +63,27 @@ func (b *v2MsgBackend) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
 
 // SendFile offers a file to a contact. The argument is the contact's node ID (the key of its account
 // is taken too, as v1 took it).
-func (b *v2MsgBackend) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	var t app.Transfer
-	err := asContact(pubKeyHex, func(node string) (err error) {
+	err := AsContact(pubKeyHex, func(node string) (err error) {
 		t, err = b.app.SendFile(ctx, node, path)
 		return err
 	})
 	if err != nil {
-		return dto.FileTransferDTO{}, v2Err(err)
+		return dto.FileTransferDTO{}, Err(err)
 	}
 	return transferDTO(t), nil
 }
 
 // SendGroupFile posts a file in a group (T11.3e): in the channel and the thread the caller names.
-func (b *v2MsgBackend) SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error) {
-	ctx, cancel := v2Ctx()
+func (b *MsgBackend) SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	t, err := b.app.SendGroupFile(ctx, groupID, channel, thread, path)
 	if err != nil {
-		return GroupMessageDTO{}, v2Err(err)
+		return GroupMessageDTO{}, Err(err)
 	}
 	var self string
 	if ms, merr := b.app.GroupMembers(groupID); merr == nil {
