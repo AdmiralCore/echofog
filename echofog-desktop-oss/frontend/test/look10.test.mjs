@@ -77,10 +77,9 @@ test('the scene store: a landscape theme gets its layers; glass only where the r
 test('CSS of the group: only under the nine skins (or :root[data-glass]); no selectors of the sample', () => {
   const body = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = [...body.matchAll(/([^{}@]+)\{[^{}]*\}/g)].map((m) => m[1].trim()).filter((s) => !/^(from|to|\d)/.test(s));
-  const own = /^(:root(\[data-skin="(meadow|forest|peaks|rainy|winter|storm|aurora|sunset|ocean)"\]|\[data-glass\]|:is\()|\.look-scene)/;
+  const own = /^(:root(\[data-skin="(meadow|forest|peaks|rainy|winter|storm|aurora|sunset|ocean)"\]|\[data-glass\]|\[data-fx="on"\]\[data-fx-halt\]|:is\()|\.look-scene)/;
   for (const r of rules) for (const s of r.split(/,(?![^(]*\))/)) assert.match(s.trim(), own, s.trim());
   assert.doesNotMatch(body, /\[data-theme=|#scene|\.fx[\s,{:]|\.rail\b|\.side\b|\.bub\b|(^|\n|,\s*)body\b/);
-  assert.doesNotMatch(body, /\.look-scene[^{}]*\{[^}]*\banimation/, 'no animation outside the effects-on rules');
 });
 
 test('every animation is under data-fx="on", and every keyframe name has the prefix ls-', () => {

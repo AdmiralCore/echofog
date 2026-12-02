@@ -32,6 +32,7 @@
   import { callBusy } from '../effects/rules.js';
   import { systemsFor, buildSystem, stepSystem } from '../effects/particles.js';
   import { hex2rgb } from '../color.js';
+  import { isLandscape } from '../look/art.js';
 
   export let zone = 'chat'; // 'all' | 'rail' | 'list' | 'chat'
 
@@ -236,6 +237,7 @@
   {#if st && url && z.type === 'image'}<img src={url} alt="" />{/if}
   {#if st && url && z.type === 'video'}<video src={url} bind:this={vid} muted loop playsinline preload="auto"></video>{/if}
   {#if st && scene}{#key scene}<canvas class="bg-scene" bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
+  {#if zone === 'all' && !st && isLandscape($skin)}<div class="look-scene"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>{/if}
   {#if live}<canvas class="fx-canvas" bind:this={back}></canvas>{/if}
 </div>
 {#if live}
