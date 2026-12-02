@@ -242,7 +242,7 @@ func TestTheWatcherLetsDataThroughUnchanged(t *testing.T) {
 // quiet once the node has written. Returning r.cfg.DialContext in dial.go and paths.go turns this red.
 func TestTheWatcherIsOnTheRealDialPathAndMarksTheNetwork(t *testing.T) {
 	var w *routeWorld
-	stalledFlows := 0
+	var stalledFlows atomic.Int32 // the hook runs on every dial that happy eyeballs races
 	// one direct attempt of the plan: the flow, and its repeat to the same address
 	one := func(req carrier.DialRequest) {
 		conn, err := req.DialContext(context.Background(), "tcp", "203.0.113.5:443")
@@ -261,7 +261,7 @@ func TestTheWatcherIsOnTheRealDialPathAndMarksTheNetwork(t *testing.T) {
 		}
 		_, _ = conn.Write([]byte("request"))
 		time.Sleep(200 * time.Millisecond) // four times the stall: the watcher has spoken
-		stalledFlows++
+		stalledFlows.Add(1)
 	}
 	hook := func(req carrier.DialRequest) {
 		if req.DialContext == nil {
@@ -289,8 +289,8 @@ func TestTheWatcherIsOnTheRealDialPathAndMarksTheNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if stalledFlows < 2 {
-		t.Fatalf("only %d direct flows were tried: the scenario needs the flow and its repeat", stalledFlows)
+	if stalledFlows.Load() < 2 {
+		t.Fatalf("only %d direct flows were tried: the scenario needs the flow and its repeat", stalledFlows.Load())
 	}
 	if !node.IsFrozen(w.a.rt) {
 		t.Fatal("two flows to the foreign address stopped at 16 KiB through the real dial path: the network must be marked")
