@@ -25,8 +25,15 @@ import (
 
 const (
 	// clipKeyframeInterval is how often the source asks its own encoder for a key picture while
-	// going back is on and somebody watches: the buffer starts again from key pictures.
-	clipKeyframeInterval = 2 * time.Second
+	// going back is on and somebody watches: the buffer starts again from key pictures. It counts from the
+	// last key picture made for any reason (a viewer's request too), and it is also the step a going back
+	// lands with (PIC-KF-1: a key picture every two seconds costs the picture its evenness).
+	clipKeyframeInterval = 10 * time.Second
+	// clipKeyframeMaxGap is the longest a stream goes without one while the rate control cuts: the periodic
+	// request waits for a calmer moment, but a viewer's ring is never left without a start for longer.
+	clipKeyframeMaxGap = 30 * time.Second
+	// clipCutShare: a rate under this share of the presets' ceiling is a cut (as the state "backoff" is).
+	clipCutShare = 0.85
 	// clipKeep is how long an exported clip file stays before the next export removes it.
 	clipKeep = time.Hour
 	// clipLeaveKeep is how long a clip file stays when its call ends: it may still be being sent.
@@ -562,9 +569,11 @@ func (m *CallManager) clipDir() string {
 	return m.rewindCfg.clipDir
 }
 
-// clipKeyframesLocked asks our own encoder for a key picture about every two seconds for each of
+// clipKeyframesLocked asks our own encoder for a key picture about every ten seconds for each of
 // our streams that somebody watches and that are buffered: a viewer's buffer starts again
-// from key pictures, and the encoders make one only on request. The intervals of keyframe serving
+// from key pictures, and the encoders make one only on request. The interval counts from the last key
+// picture of any kind (keyframeServed), so a viewer's request moves the next periodic one. While the
+// rate control cuts it waits, for thirty seconds at most. The intervals of keyframe serving
 // that exist are kept: never two within keyframeServeInterval.
 func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) {
 	if room.rewind == nil {
@@ -578,10 +587,13 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		if !ok || len(sm.DistributionTree[m.selfID]) == 0 {
 			continue // nobody watches: no buffer to feed
 		}
-		if now.Sub(room.clipKeyframe[id]) < clipKeyframeInterval || now.Sub(room.keyframeServed[id]) < keyframeServeInterval {
+		since := now.Sub(room.keyframeServed[id])
+		if since < clipKeyframeInterval || since < keyframeServeInterval {
 			continue
 		}
-		room.clipKeyframe[id] = now
+		if since < clipKeyframeMaxGap && m.rateCutLocked(room) {
+			continue // the rate control is cutting: a key picture is a burst, it waits
+		}
 		m.logger.Info("Stream event", "event", "keyframe", "reason", keyframeForRewind, "stream", id)
 		m.countKeyAsk(keyframeForRewind)
 		room.keyframeServed[id] = now
@@ -596,6 +608,16 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 			}
 		})
 	}
+}
+
+// rateCutLocked reports whether the send rate control is cutting: it just did (state backoff), or the rate it
+// gives the encoders is under clipCutShare of what their presets ask for. m.mu must be held.
+func (m *CallManager) rateCutLocked(room *ActiveRoomState) bool {
+	if room.sendRate.state == stateBackoff {
+		return true
+	}
+	kbps, preset := m.sendRateLocked(room)
+	return preset > 0 && float64(kbps) < clipCutShare*float64(preset)
 }
 
 func windowOf(w rewind.Window) RewindWindow {

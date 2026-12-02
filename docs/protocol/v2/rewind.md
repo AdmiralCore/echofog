@@ -14,7 +14,10 @@ short. The node reports the window it really has (`RewindStatus.Window.Span`); t
 and never a promise.
 
 Going back lands on a key picture. The real distance can therefore be a little more than the one asked for; the
-screen says so. When the asked distance is longer than the window, the node goes as far as the oldest kept key
+screen says so. The step of the landing equals the interval of the key pictures the source makes for the buffer:
+up to 10 s (a key picture is asked of the encoder every 10 s, counted from the last one made for any reason, and not
+while the sender's rate control is cutting, 30 s at most), so a landing can be up to 10 s earlier than asked. Nothing
+of this is on the wire. When the asked distance is longer than the window, the node goes as far as the oldest kept key
 picture and the screen says that the window is shorter than asked.
 
 The ring exists only where the viewer can keep it: **not on Android and iOS** (build tags `!android && !ios`).
