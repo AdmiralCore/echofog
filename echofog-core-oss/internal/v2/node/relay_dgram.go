@@ -247,6 +247,34 @@ func (c *relayClient) dropHeld(key dgHeldKey, h *dgHeld) {
 // onDgramAttach handles DGRAM_ATTACH of the authenticated peer of a session. It names a relay path of
 // this session and a datagram circuit: only a circuit this node opened for that path, or one it was
 // offered for that peer through the relay of that path, is attached; anything else changes nothing.
+// takeOut removes and returns the circuit this node opened for session sess that the DGRAM_ATTACH a, which came
+// over circ, names back: the one with that cid, opened for exactly that path of that session's circuit.
+func (d *dgramState) takeOut(sess *mux.Session, circ *relay.Circuit, a frame.DgramAttach) *dgOut {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := dgOutKey{sess, a.CID}
+	o := d.out[key]
+	if o == nil || !o.names(circ, a.PathID) {
+		return nil
+	}
+	delete(d.out, key)
+	return o
+}
+
+// takeHeld removes and returns the circuit a relay offered that the DGRAM_ATTACH a, which came over circ from the
+// node source, names: held for that source, from the relay that carries circ.
+func (d *dgramState) takeHeld(circ *relay.Circuit, source [32]byte, a frame.DgramAttach) *dgHeld {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := dgHeldKey{circ.RelayDevice(), a.CID}
+	h := d.held[key]
+	if h == nil || h.source != source {
+		return nil
+	}
+	delete(d.held, key)
+	return h
+}
+
 func (c *relayClient) onDgramAttach(sess *mux.Session, f frame.Frame) {
 	r := c.r
 	a, err := frame.ParseDgramAttach(f.Payload)
@@ -267,25 +295,17 @@ func (c *relayClient) onDgramAttach(sess *mux.Session, f frame.Frame) {
 		return
 	}
 	// the dialer: the peer names back the circuit this node opened
-	r.dg.mu.Lock()
-	o := r.dg.out[dgOutKey{sess, a.CID}]
-	if o != nil && o.names(circ, a.PathID) {
-		delete(r.dg.out, dgOutKey{sess, a.CID})
-		r.dg.mu.Unlock()
+	if o := r.dg.takeOut(sess, circ, a); o != nil {
 		o.timer.Stop()
 		o.dc.SetPeerMax(int(a.MaxPayload))
 		circ.AttachDatagrams(o.dc)
 		return
 	}
 	// the answering end: the peer names the circuit the relay offered
-	key := dgHeldKey{circ.RelayDevice(), a.CID}
-	h := r.dg.held[key]
-	if h == nil || h.source != est.Peer.NodeID {
-		r.dg.mu.Unlock()
+	h := r.dg.takeHeld(circ, est.Peer.NodeID, a)
+	if h == nil {
 		return
 	}
-	delete(r.dg.held, key)
-	r.dg.mu.Unlock()
 	h.timer.Stop()
 	h.dc.SetPeerMax(int(a.MaxPayload))
 	circ.AttachDatagrams(h.dc)
