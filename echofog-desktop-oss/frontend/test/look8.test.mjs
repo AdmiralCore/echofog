@@ -185,7 +185,10 @@ function rulesOf(css) {
   while ((m = re.exec(flat))) out.push({ sel: m[1].trim(), body: m[2] });
   return out;
 }
-const moving = (body) => /(^|;|\s)(animation(-name)?|transition)\s*:\s*(?!none\b|paused\b|0s\b|initial\b)[^;]+/i.test(body);
+const moving = (body) => body.split(';').some((d) => {
+  const m = /^\s*(animation(?:-name)?|transition)\s*:\s*(.+?)\s*$/is.exec(d);
+  return !!m && !/^(none|paused|0s|initial)\b/i.test(m[2].replace(/\s*!important\s*$/i, ''));
+});
 
 test('css: a rule that animates in effects.css or skins.css sits under data-fx="on" (so never in reduced motion)', () => {
   for (const f of ['../src/effects.css', '../src/skins.css']) {
@@ -197,7 +200,7 @@ test('css: a rule that animates in effects.css or skins.css sits under data-fx="
 });
 
 test('css: effects.css hides the layers when off, stops animation when still or halted', () => {
-  const css = src('../src/effects.css');
+  const css = src('../src/effects.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /:root\[data-fx="off"\][^{]*\.look-layers[^{]*\{[^}]*display:\s*none/);
   assert.match(css, /:root\[data-fx="still"\][^{]*\.look-layers[^{]*\{[^}]*animation:\s*none/);
   assert.match(css, /:root\[data-fx-halt\][^{]*\.look-layers[^{]*\{[^}]*animation-play-state:\s*paused/);
