@@ -146,7 +146,7 @@ test('the panel: a dialog that closes on Esc, tabs from the app, one component p
   assert.match(tab, /role="radiogroup"/);
   assert.match(tab, /role="radio"/);
   const acc = src('lib/features/look/AccentPicker.svelte');
-  assert.equal((acc.match(/type="range"/g) || []).length, 1, 'one range input, repeated for three channels');
+  assert.equal((acc.replace(/<style>[\s\S]*<\/style>/, '').match(/type="range"/g) || []).length, 1, 'one range input, repeated for three channels');
   assert.match(acc, /<Tabs\b/);
   for (const f of ['LookPanel', 'ThemesTab', 'AccentPicker', 'LookHost']) {
     const s = src(`lib/features/look/${f}.svelte`);
@@ -164,6 +164,6 @@ test('every text the panel uses has English and Russian, and the Russian is neut
   for (const m of src('lib/views/Shell.svelte').matchAll(/\$t\('(look\.[\w.]+)'/g)) used.add(m[1]);
   for (const m of src('lib/views/Settings.svelte').matchAll(/\$t\('(look\.[\w.]+)'/g)) used.add(m[1]);
   assert.ok(used.size >= 12, `${used.size} texts`);
-  for (const k of used) assert.ok(look.en[k] && look.ru[k], k);
+  for (const k of used) if (!k.endsWith('.')) assert.ok(look.en[k] && look.ru[k], k); // a key that ends in a dot is a prefix: the texts after it are checked by id elsewhere
   for (const k of ['look.skin.system', 'look.skin.cream', 'look.title', 'look.open']) assert.ok(look.en[k] && look.ru[k], k);
 });
