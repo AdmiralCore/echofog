@@ -394,7 +394,8 @@ html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:no
 html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .quote:not(:hover),
 html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx { background: transparent; }
 html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx,
-html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx span { color: var(--look-in-sub); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx span,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .replies { color: var(--look-in-sub); }
 html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx.on span { color: var(--look-in-ink); }
 html[data-look-out] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { background: color-mix(in srgb, var(--look-out, var(--bubble-out)) var(--look-op, 100%), transparent); }
 html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { color: var(--look-out-ink); }
@@ -408,7 +409,8 @@ html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.m
 html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .quote:not(:hover),
 html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx { background: transparent; }
 html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx,
-html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx span { color: var(--look-out-sub); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx span,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .replies { color: var(--look-out-sub); }
 html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx.on span { color: var(--look-out-ink); }
 /* /look */
 .chat-screen .typing { display: flex; align-items: center; gap: 8px; padding: 2px 20px 4px; min-height: 22px; font-size: var(--fs-xs); color: var(--faint); }
