@@ -26,7 +26,7 @@
   import NotifyChoice from './NotifyChoice.svelte';
 
   /** A group's side panel (a contact has ContactProfile): facts, files, the invitation and the
-   *  members. What I may do to each member comes from the core (canKick, canBan, roles, canTransfer). */
+   *  members. What I may do to each member comes from the core (canKick, canBan, roles). */
   export let conv;
   /** windowed: a window over the app (a space's settings) rather than a panel at the side */
   export let windowed = false;
@@ -83,10 +83,6 @@
     }
   }
   const nameOfMember = (m) => (m.isMe ? $t('common.you') : $nameOf(m.peerId));
-  async function makeOwner(m) {
-    if (!(await ask({ message: $t('chats.confirm.makeOwner', { name: $nameOf(m.peerId), group: conv.name }) }))) return;
-    memberAction(m.peerId, async () => { await App.TransferGroupOwnership(conv.groupId, m.peerId); await loadChats(); });
-  }
   const setRole = (m, role) => memberAction(m.peerId, () => App.SetGroupRole(conv.groupId, m.peerId, role));
   // a timeout: minutes, 0 lifts it
   const TIMEOUTS = [10, 60, 24 * 60, 7 * 24 * 60];
@@ -308,6 +304,7 @@
 
     <div class="block">
       <div class="eyebrow">{$t('chats.membersCount', { n: members.length })}</div>
+      {#if members.some((m) => m.forked)}<p class="small warn" role="alert">{$t('chats.ownerForked')}</p>{/if}
       <div class="members">
         {#each roleGroups as g (g.id)}
         <div class="role-group">
@@ -331,13 +328,12 @@
                 <span class="chip" style:color={roleColor(m.role) || null}>{roleLabel(m.role, m.roleTitle)}</span>
               {/if}
             </div>
-            {#if m.canTransfer || m.canKick || m.canBan || m.canTimeout}
+            {#if m.canKick || m.canBan || m.canTimeout}
               <div class="row m-acts">
                 {#if m.canTimeout}
                   {#if m.timeout}<button class="ghost small" disabled={busy === m.peerId} on:click={() => timeout(m, 0)}>{$t('chats.to.lift')}</button>
                   {:else}<button class="ghost small" disabled={busy === m.peerId} on:click={() => (timing = timing === m.peerId ? '' : m.peerId)}>{$t('chats.to.give')}</button>{/if}
                 {/if}
-                {#if m.canTransfer}<button class="ghost small" disabled={busy === m.peerId} on:click={() => makeOwner(m)}>{$t('chats.makeOwner')}</button>{/if}
                 {#if m.canKick}<button class="ghost small" disabled={busy === m.peerId} on:click={() => kick(m, false)}>{$t('common.remove')}</button>{/if}
                 {#if m.canBan}<button class="ghost small danger" disabled={busy === m.peerId} on:click={() => kick(m, true)}>{$t('chats.ban')}</button>{/if}
               </div>

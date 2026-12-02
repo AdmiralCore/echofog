@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -144,6 +143,8 @@ type GroupInfo struct {
 
 // GroupMember is one member of a group.
 type GroupMember struct {
+	// Forked: set on the owner who was seen signing two events after one (the window warns of it).
+	Forked            bool
 	Node, Role, Title string
 	// Name and Avatar are the member's own profile in this space (member-profile.md); CanAddContact: the member allowed it.
 	Name          string
@@ -335,10 +336,18 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 	if _, err := rand.Read(salt[:]); err != nil {
 		return GroupInfo{}, err
 	}
+	// the history starts with this roster; the group's id names it, so no other start fits the id
+	created := a.cfg.Clock.Now().UnixMilli()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&convlog.MemberBody{Action: convlog.MemberRoster,
+		Roster: []*convlog.RosterEntry{{Member: pub[:], Role: groups.RoleOwner.Name}}})
+	if err != nil {
+		return GroupInfo{}, err
+	}
+	start := convlog.StartCommit(pub[:], 1, 1, created, body)
 	gen := &groups.GroupGenesisManifest{
-		GroupID: fmt.Sprintf("fog_grp_%s_%s", hex.EncodeToString(creator[:6]), hex.EncodeToString(salt[:4])),
+		GroupID: groups.StartedID(types.IdentityPublicKey(pub), salt, start),
 		Title:   title, Description: desc, Type: typ, Creator: creator, CreatorPub: types.IdentityPublicKey(pub),
-		CreatedAt: a.cfg.Clock.Now().UnixMilli(), Salt: salt,
+		CreatedAt: created, Salt: salt, Start: start,
 	}
 	sig, err := b.cfg.Sign(gen.CanonicalHash())
 	if err != nil || len(sig) != len(gen.Signature) {
@@ -357,12 +366,7 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 		b.forget(gen.GroupID)
 		return GroupInfo{}, err
 	}
-	body, err := proto.Marshal(&convlog.MemberBody{Action: convlog.MemberRoster,
-		Roster: []*convlog.RosterEntry{{Member: pub[:], Role: groups.RoleOwner.Name}}})
-	if err == nil {
-		_, _, err = cv.Log().AppendKept(c, convlog.Draft{Kind: convlog.KindMember, Body: body})
-	}
-	if err != nil {
+	if _, _, err := cv.Log().AppendKept(c, convlog.Draft{Kind: convlog.KindMember, Body: body, TsMs: created}); err != nil {
 		b.forget(gen.GroupID)
 		_ = cv.Log().Drop(c)
 		return GroupInfo{}, err
@@ -490,6 +494,7 @@ func (a *App) GroupMembers(id string) ([]GroupMember, error) {
 	for _, m := range cv.Log().Members(c) {
 		gm := GroupMember{Role: m.Role.Name, Title: m.Role.Title, Rank: m.Role.Rank, Owner: m.Role.Rank >= 100, Self: m.Peer == self,
 			Timeout: cv.Log().TimeoutOf(c, m.Peer)}
+		gm.Forked = gm.Owner && cv.Log().ChainForked(c, m.Peer)
 		if gm.Title == "" {
 			gm.Title = m.Role.Name
 		}
@@ -534,10 +539,9 @@ func (a *App) GroupSetRole(ctx context.Context, id, node, role string) error {
 	return nil
 }
 
-// GroupTransfer hands the group over to a member; the owner becomes an admin.
-func (a *App) GroupTransfer(ctx context.Context, id, node string) error {
-	return a.GroupSetRole(ctx, id, node, groups.RoleOwner.Name)
-}
+// GroupTransfer would hand the group over to a member. It is put off: without witnesses two
+// hand-overs signed on two branches cannot be told apart (services.md §10).
+func (a *App) GroupTransfer(context.Context, string, string) error { return ErrNotSupported }
 
 // GroupRemove removes a member, or bans them.
 func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error {
@@ -556,7 +560,7 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 	if ban {
 		act = convlog.MemberBan
 	}
-	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: act, Member: m.Pub[:], UptoSeq: cv.Log().AuthorSeq(c, m.Peer)})
+	raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: act, Member: m.Pub[:]})
 	if err != nil {
 		return err
 	}
@@ -1700,7 +1704,10 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			}
 		}
 	}
-	if ok && r.JoinSent && !l.Participant(ch.Conv, l.Self()) && endedBefore(ch.Members, l.Self(), r.Joined) {
+	// the history comes in parts: an earlier stay of ours reads as being in until its removal arrives.
+	// A removal that stands before the invitation we took does not answer it
+	if ok && (r.JoinSent || r.Added) && !l.Participant(ch.Conv, l.Self()) &&
+		(r.JoinSent && endedBefore(ch.Members, l.Self(), r.Joined) || l.RemovedBeforeInvite(ch.Conv, l.Self(), r.Via)) {
 		// our join was written on a part of the history that was still coming: what undoes it here was
 		// written before we took the link, so the join is written again, after it
 		r, ok = b.reopenJoin(ch.Conv.Group)

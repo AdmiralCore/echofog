@@ -331,7 +331,7 @@ func TestGroupOfTenConvergesAfterAPartition(t *testing.T) {
 	if len(want) != 10 {
 		t.Fatalf("a sees %d of 10 lines after the sync", len(want))
 	}
-	digest, _ := c.members[0].e.Log().Meta(c.group)
+	digest := c.members[0].e.Log().Digest(c.group)
 	for i := 1; i < 10; i++ {
 		got := c.texts(i)
 		for k := range want {
@@ -339,7 +339,7 @@ func TestGroupOfTenConvergesAfterAPartition(t *testing.T) {
 				t.Fatalf("member %d lacks %q", i, k)
 			}
 		}
-		if m, _ := c.members[i].e.Log().Meta(c.group); !bytes.Equal(m.Digest(), digest.Digest()) {
+		if !bytes.Equal(c.members[i].e.Log().Digest(c.group), digest) {
 			t.Fatalf("member %d has another digest", i)
 		}
 	}
@@ -475,9 +475,7 @@ func TestUnknownKindsAreStoredSyncedAndForwardedUnchanged(t *testing.T) {
 	// the chat history is intact, and once a reaches d the digest agrees everywhere
 	c.n.cut = nil
 	c.syncAll(3)
-	ma, _ := a.e.Log().Meta(c.group)
-	md, _ := d.e.Log().Meta(c.group)
-	if !bytes.Equal(ma.Digest(), md.Digest()) {
+	if !bytes.Equal(a.e.Log().Digest(c.group), d.e.Log().Digest(c.group)) {
 		t.Fatal("the digests differ")
 	}
 }

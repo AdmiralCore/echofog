@@ -126,14 +126,14 @@ func TestThreadListAndSettingsStayOutOfTheLog(t *testing.T) {
 	_ = b
 
 	p, _ := openPrefs(t, filepath.Join(t.TempDir(), "v2"))
-	before, _ := a.e.Log().Meta(c.group)
+	before := a.e.Log().Digest(c.group)
 	sent := c.n.sent
 	if err := p.Follow(c.group.ID, root, true); err != nil {
 		t.Fatal(err)
 	}
 	_ = p.SetMode(c.group.ID, "", ModeNone)
-	after, _ := a.e.Log().Meta(c.group)
-	if string(before.Digest()) != string(after.Digest()) || c.n.sent != sent {
+	after := a.e.Log().Digest(c.group)
+	if string(before) != string(after) || c.n.sent != sent {
 		t.Fatal("a setting reached the log or the network")
 	}
 	list := p.Threads(a.e.Log(), c.group, "")

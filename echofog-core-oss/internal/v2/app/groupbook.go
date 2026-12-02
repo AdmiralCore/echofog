@@ -31,7 +31,9 @@ var (
 	// ErrNoRight reports a member who may not do this in the group.
 	ErrNoRight = errors.New("app: not allowed in this group")
 	// ErrOwnerStays reports an owner who tries to leave a group that still has members.
-	ErrOwnerStays = errors.New("app: hand the group over before leaving it")
+	ErrOwnerStays = errors.New("app: the owner cannot leave a group that has members; close it instead")
+	// ErrNotSupported reports an action this version does not offer: handing a group over.
+	ErrNotSupported = errors.New("app: handing a group over is not supported yet")
 	// ErrNoMember reports an account that is not in the group.
 	ErrNoMember = errors.New("app: no such member")
 )
@@ -364,6 +366,15 @@ func (r bookRules) Founder(c convlog.Conv) (types.PeerID, bool) {
 	return g.Genesis.Creator, true
 }
 
+// Start is what the group's id commits to as the start of its history.
+func (r bookRules) Start(c convlog.Conv) ([]byte, bool) {
+	g, ok := r.b.rec(c.Group)
+	if !ok || len(g.Genesis.Start) == 0 {
+		return nil, false
+	}
+	return g.Genesis.Start, true
+}
+
 func (bookRules) Role(name string) (convlog.Role, bool) {
 	r, err := groups.ResolveRole(name)
 	if err != nil {
@@ -432,7 +443,8 @@ func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
 		return nil, ErrInvite
 	}
 	var p invitePayload
-	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil || groups.VerifyGenesis(p.Genesis) != nil {
+	// a group of protocol 2 names the start of its history in its id (services.md §10)
+	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil || len(p.Genesis.Start) == 0 || groups.VerifyGenesis(p.Genesis) != nil {
 		return nil, ErrInvite
 	}
 	key, ok := keyOfHex(p.Issuer)

@@ -2,6 +2,8 @@ package convlog
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"sort"
 	"strings"
 
@@ -113,6 +115,27 @@ type GroupRules interface {
 	DefaultRole(c Conv) string
 }
 
+// StartRules is what GroupRules also say of a group whose genesis commits to the event its history
+// starts at: the commitment (StartCommit).
+type StartRules interface {
+	Start(c Conv) ([]byte, bool)
+}
+
+// StartCommit commits to a roster that is to start a group's history, all it signs but the
+// conversation, which the group's id decides (services.md §10).
+func StartCommit(author []byte, seq, lamport uint64, tsMs int64, body []byte) []byte {
+	bh := sha256.Sum256(body)
+	h := sha256.New()
+	h.Write([]byte("echofog-group-start-v1"))
+	h.Write(author)
+	h.Write(binary.BigEndian.AppendUint64(nil, seq))
+	h.Write(binary.BigEndian.AppendUint64(nil, lamport))
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(tsMs)))
+	h.Write(binary.BigEndian.AppendUint32(nil, KindMember))
+	h.Write(bh[:])
+	return h.Sum(nil)
+}
+
 // pos is a point of a conversation's order.
 type pos struct {
 	L  uint64
@@ -133,11 +156,43 @@ type memberEv struct {
 	ts     int64  // the author's clock, ms (display)
 	author types.PeerID
 	body   *MemberBody
+	hash   chainHash // its full hash, and the one it names as before it
+	prev   chainHash
+	origin []byte // of a roster: its start commitment (StartCommit)
+}
+
+func (ev memberEv) signed() signedAt { return signedAt{ev.hash, ev.prev} }
+
+func newMemberEv(e *Event, id EventID, b *MemberBody) memberEv {
+	ev := memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b,
+		hash: hashOf(e), prev: prevOfEvent(e)}
+	if b.Action == MemberRoster {
+		ev.origin = StartCommit(e.Author, e.Seq, e.Lamport, e.TsMs, e.Body)
+	}
+	return ev
+}
+
+// startOf is the commitment the group's id makes to its start, when it makes one.
+func startOf(rules GroupRules, c Conv) ([]byte, bool) {
+	if sr, ok := rules.(StartRules); ok {
+		return sr.Start(c)
+	}
+	return nil, false
 }
 
 // members is the membership history of one group, in log order.
 type members struct {
 	evs []memberEv
+	// excl are the events that count for nothing (see excluded) and cutList the cuts of what is
+	// left; computed when first asked.
+	excl      map[pos]bool
+	exclKnown bool
+	cutList   []*cut
+	// the chains of every kind of event, read as asked for (see prevOf); cur is the event being
+	// applied
+	links map[chainHash]link
+	load  func(types.PeerID, chainHash) (link, bool)
+	cur   *link
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.
@@ -213,7 +268,7 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 			}
 		}
 	case MemberJoin, MemberRole, MemberRemove, MemberBan, MemberUnban:
-		if len(b.Member) != authorLen {
+		if len(b.Member) != authorLen || !validSeen(b.Seen) {
 			return nil, false
 		}
 	case MemberInvite:
@@ -241,6 +296,18 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 	return &b, true
 }
 
+func validSeen(seen [][]byte) bool {
+	if len(seen) > maxSeen {
+		return false
+	}
+	for _, s := range seen {
+		if len(s) != hashLen {
+			return false
+		}
+	}
+	return true
+}
+
 // step applies one membership event (not a roster) to s and reports whether it was allowed.
 func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos, b *MemberBody) bool {
 	switch b.Action {
@@ -259,9 +326,16 @@ func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos
 	cur, targetIn := s.roles[target]
 	// nobody acts on the owner; anyone else only on a lower rank
 	outranks := func() bool { return cur.Rank < ownerRank && actor.Rank > cur.Rank }
+	// Ownership does not move: two hand-overs one owner signs on two branches cannot be told apart
+	// without witnesses, so none is taken (services.md §10)
+	_, pinned := startOf(rules, c)
+	givesOwnership := func(name string) bool {
+		r, ok := s.role(rules, name)
+		return pinned && ok && r.Rank >= ownerRank
+	}
 	switch b.Action {
 	case MemberJoin:
-		if s.banned[target] {
+		if s.banned[target] || givesOwnership(b.Role) {
 			return false
 		}
 		if targetIn {
@@ -295,7 +369,7 @@ func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos
 		return true
 	case MemberRole:
 		r, ok := s.role(rules, b.Role)
-		if !ok || !isMember || !targetIn || actor.Perms&PermManageRoles == 0 {
+		if !ok || givesOwnership(b.Role) || !isMember || !targetIn || actor.Perms&PermManageRoles == 0 {
 			return false
 		}
 		if r.Rank >= ownerRank {
@@ -427,18 +501,11 @@ func rosterState(rules GroupRules, b *MemberBody) *memberState {
 // walk replays the membership history: it calls visit for each event with the state before it
 // and whether it was allowed. The roster is the founder's first one in log order; the state before
 // it is the roster's own (the founder lists who was in the group when membership moved onto the
-// log), and membership events before it count for nothing. ok is false when there is no roster.
+// log), and membership events before it count for nothing. Events a cut took away (see excluded)
+// are not allowed and change nothing. ok is false when there is no roster.
 func (m *members) walk(rules GroupRules, c Conv, visit func(ev memberEv, before *memberState, allowed bool) bool) (final *memberState, roster pos, ok bool) {
-	founder, hasFounder := rules.Founder(c)
-	ri := -1
-	if hasFounder {
-		for i, ev := range m.evs {
-			if ev.body.Action == MemberRoster && ev.author == founder {
-				ri = i
-				break
-			}
-		}
-	}
+	excl := m.excluded(rules, c)
+	ri := m.rosterIndex(rules, c, excl)
 	if ri < 0 {
 		for _, ev := range m.evs {
 			if visit != nil && !visit(ev, nil, false) {
@@ -465,12 +532,47 @@ func (m *members) walk(rules GroupRules, c Conv, visit func(ev memberEv, before 
 		if visit != nil {
 			before = s.clone()
 		}
-		allowed := ev.body.Action != MemberRoster && s.step(rules, c, ev.author, ev.at, ev.body)
+		allowed := !excl[ev.at] && ev.body.Action != MemberRoster && s.step(rules, c, ev.author, ev.at, ev.body)
 		if visit != nil && !visit(ev, before, allowed) {
 			break
 		}
 	}
 	return s, m.evs[ri].at, true
+}
+
+// rosterIndex is the place of the roster the history starts at, -1 when there is none: the one the
+// group's id names, and for a group whose id names none, the founder's first one in log order.
+func (m *members) rosterIndex(rules GroupRules, c Conv, excl map[pos]bool) int {
+	founder, ok := rules.Founder(c)
+	if !ok {
+		return -1
+	}
+	want, pinned := startOf(rules, c)
+	for i, ev := range m.evs {
+		if ev.body.Action != MemberRoster || ev.author != founder || excl[ev.at] {
+			continue
+		}
+		if !pinned || ev.prev == (chainHash{}) && bytes.Equal(ev.origin, want) {
+			return i
+		}
+	}
+	return -1
+}
+
+// replay is walk from the roster at ri, without the events in excl and without a copy of the state per event: before sees
+// the state each event meets, after whether it was allowed.
+func (m *members) replay(rules GroupRules, c Conv, excl map[pos]bool, ri int, before func(ev memberEv, s *memberState), after func(ev memberEv, allowed bool)) {
+	if ri < 0 {
+		return
+	}
+	s := rosterState(rules, m.evs[ri].body)
+	for _, ev := range m.evs[ri+1:] {
+		if excl[ev.at] || ev.body.Action == MemberRoster {
+			continue
+		}
+		before(ev, s)
+		after(ev, s.step(rules, c, ev.author, ev.at, ev.body))
+	}
 }
 
 // stateAt is the membership in force just before p (false: no roster yet).
@@ -543,6 +645,7 @@ func (m *members) remove(p pos) {
 	i := sort.Search(len(m.evs), func(i int) bool { return !m.evs[i].at.less(p) })
 	if i < len(m.evs) && m.evs[i].at == p {
 		m.evs = append(m.evs[:i], m.evs[i+1:]...)
+		m.invalidate()
 	}
 }
 
@@ -551,6 +654,7 @@ func (m *members) add(ev memberEv) {
 	if i < len(m.evs) && m.evs[i].at == ev.at {
 		return
 	}
+	m.invalidate()
 	m.evs = append(m.evs, memberEv{})
 	copy(m.evs[i+1:], m.evs[i:])
 	m.evs[i] = ev
@@ -589,48 +693,6 @@ func (m *members) admittedLater(rules GroupRules, c Conv, author types.PeerID, p
 		role, found = final.roles[author]
 	}
 	return role, found
-}
-
-// cutOff reports whether an event numbered seq by the member pub, at p, comes after their removal
-// or ban and must be refused. An author picks the Lamport of their events, so a removed member could
-// place new ones before the removal, where they still were a member. Their sequence numbers only
-// grow, though: a removal says the last one that counts (MemberBody.upto_seq; for a member who left,
-// the leaving event's own), and a later one counts only at a point after they were let in again.
-func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, pub []byte, seq uint64, p pos) bool {
-	type cut struct {
-		upto     uint64
-		rejoined bool
-		at       pos
-	}
-	var cuts []cut
-	m.walk(rules, c, func(ev memberEv, _ *memberState, allowed bool) bool {
-		if !allowed || !bytes.Equal(ev.body.Member, pub) {
-			return true
-		}
-		switch ev.body.Action {
-		case MemberRemove, MemberBan:
-			upto := ev.body.UptoSeq
-			if ev.author == author {
-				upto = ev.seq // they left: nothing of theirs after the leaving counts
-			}
-			if upto > 0 {
-				cuts = append(cuts, cut{upto: upto})
-			}
-		case MemberJoin:
-			for i := range cuts {
-				if !cuts[i].rejoined {
-					cuts[i].rejoined, cuts[i].at = true, ev.at
-				}
-			}
-		}
-		return true
-	})
-	for _, k := range cuts {
-		if seq > k.upto && (!k.rejoined || !k.at.less(p)) {
-			return true
-		}
-	}
-	return false
 }
 
 // DMRights are what both sides of a direct chat may do.

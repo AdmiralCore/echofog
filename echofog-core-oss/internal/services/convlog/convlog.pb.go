@@ -40,6 +40,8 @@ type Event struct {
 	Ext      []byte                 `protobuf:"bytes,11,opt,name=ext,proto3" json:"ext,omitempty"`
 	BodyHash []byte                 `protobuf:"bytes,12,opt,name=body_hash,json=bodyHash,proto3" json:"body_hash,omitempty"` // set instead of body once the body was stripped (a deleted message);
 	// the signature covers SHA-256(body), so a stripped event still verifies
+	Prev []byte `protobuf:"bytes,13,opt,name=prev,proto3" json:"prev,omitempty"` // signed, outside the body: the author's event before this one in this
+	// conversation (32 bytes, the full hash); empty for the first
 	Sig           []byte `protobuf:"bytes,15,opt,name=sig,proto3" json:"sig,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -155,6 +157,13 @@ func (x *Event) GetExt() []byte {
 func (x *Event) GetBodyHash() []byte {
 	if x != nil {
 		return x.BodyHash
+	}
+	return nil
+}
+
+func (x *Event) GetPrev() []byte {
+	if x != nil {
+		return x.Prev
 	}
 	return nil
 }
@@ -577,17 +586,18 @@ type MemberBody struct {
 	Member []byte                 `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`  // the member's 32-byte identity public key (not for a roster)
 	Role   string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`      // role: the new role; join: the role given (empty: the default)
 	Roster []*RosterEntry         `protobuf:"bytes,4,rep,name=roster,proto3" json:"roster,omitempty"`
-	// remove, ban, timeout: the member's last sequence number the author had seen. Everyone refuses their
-	// events numbered after it unless they are let in again later: an author picks the Lamport of
-	// their events, so without this a removed member could write "before" the removal. 0: not said.
+	// timeout: the member's last sequence number the author had seen; the timeout holds for their
+	// events numbered after it. A removal and a ban say what they saw in seen.
 	UptoSeq uint64     `protobuf:"varint,5,opt,name=upto_seq,json=uptoSeq,proto3" json:"upto_seq,omitempty"`
 	Def     *RoleDef   `protobuf:"bytes,6,opt,name=def,proto3" json:"def,omitempty"`       // define: the role as it is to be
 	Invite  *InviteDef `protobuf:"bytes,7,opt,name=invite,proto3" json:"invite,omitempty"` // invite: an invitation made or revoked
 	// join: the invitation (InviteDef.n) the member came in with; it counts as one of its uses
 	Via string `protobuf:"bytes,8,opt,name=via,proto3" json:"via,omitempty"`
 	// timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
-	// upto_seq says their last event before it, as for a removal
-	Until         int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	// upto_seq says their last event before it
+	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	// remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
+	Seen          [][]byte `protobuf:"bytes,10,rep,name=seen,proto3" json:"seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -683,6 +693,13 @@ func (x *MemberBody) GetUntil() int64 {
 		return x.Until
 	}
 	return 0
+}
+
+func (x *MemberBody) GetSeen() [][]byte {
+	if x != nil {
+		return x.Seen
+	}
+	return nil
 }
 
 // InviteDef is an invitation to a group: who may invite makes one (with how long it lets people
@@ -1647,7 +1664,7 @@ func (x *Hello) GetItems() []*HelloItem {
 type HelloItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Digest        []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 8 bytes of SHA-256 over the sorted version vector
+	Digest        []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 16 bytes over each author's highest contiguous number and state (services.md §10)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1749,9 +1766,12 @@ func (x *Want) GetHave() []*Have {
 }
 
 type Have struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Author        []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
-	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"` // the highest seq held with no gap below it
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Author []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
+	Seq    uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"` // the highest seq held with no gap below it
+	// Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
+	State         []byte   `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Missing       [][]byte `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"` // full hashes, at most 32
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1798,6 +1818,20 @@ func (x *Have) GetSeq() uint64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *Have) GetState() []byte {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *Have) GetMissing() [][]byte {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
 }
 
 type Events struct {
@@ -2262,7 +2296,7 @@ var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\n" +
-	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xa8\x02\n" +
+	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xbc\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\fR\x06author\x12\x10\n" +
@@ -2276,7 +2310,8 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x04body\x18\n" +
 	" \x01(\fR\x04body\x12\x10\n" +
 	"\x03ext\x18\v \x01(\fR\x03ext\x12\x1b\n" +
-	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x10\n" +
+	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x12\n" +
+	"\x04prev\x18\r \x01(\fR\x04prev\x12\x10\n" +
 	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xa2\x01\n" +
 	"\aMsgBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
@@ -2304,7 +2339,7 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\"\x19\n" +
 	"\aPinBody\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\"\x91\x02\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"\xa5\x02\n" +
 	"\n" +
 	"MemberBody\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x16\n" +
@@ -2315,7 +2350,9 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x03def\x18\x06 \x01(\v2\x10.convlog.RoleDefR\x03def\x12*\n" +
 	"\x06invite\x18\a \x01(\v2\x12.convlog.InviteDefR\x06invite\x12\x10\n" +
 	"\x03via\x18\b \x01(\tR\x03via\x12\x14\n" +
-	"\x05until\x18\t \x01(\x03R\x05until\"\x9f\x01\n" +
+	"\x05until\x18\t \x01(\x03R\x05until\x12\x12\n" +
+	"\x04seen\x18\n" +
+	" \x03(\fR\x04seen\"\x9f\x01\n" +
 	"\tInviteDef\x12\f\n" +
 	"\x01n\x18\x01 \x01(\tR\x01n\x12\x10\n" +
 	"\x03exp\x18\x02 \x01(\x03R\x03exp\x12\x12\n" +
@@ -2386,10 +2423,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\"=\n" +
 	"\x04Want\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12!\n" +
-	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"0\n" +
+	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"`\n" +
 	"\x04Have\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\fR\x06author\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"H\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\fR\x05state\x12\x18\n" +
+	"\amissing\x18\x04 \x03(\fR\amissing\"H\n" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +

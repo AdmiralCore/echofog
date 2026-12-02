@@ -1,10 +1,7 @@
 package convlog
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
-	"sort"
-	"strconv"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -44,10 +41,19 @@ type Meta struct {
 	VV map[string]uint64 `json:"vv,omitempty"`
 	// Max is the highest seq held per author, gaps or not.
 	Max map[string]uint64 `json:"max,omitempty"`
+	// ChainForks: authors seen signing two events after one, and the number of the later one taken.
+	// No client that keeps to the protocol does that.
+	ChainForks map[string]uint64 `json:"chain_forks,omitempty"`
 	// Forks: authors seen publishing two different events with one seq, and that seq.
 	Forks map[string]uint64 `json:"forks,omitempty"`
 
-	OwnSeq     uint64 `json:"own_seq,omitempty"`
+	OwnSeq uint64 `json:"own_seq,omitempty"`
+	// OwnHead is the full hash (hex) of the event OwnSeq numbers: what my next one names.
+	OwnHead string `json:"own_head,omitempty"`
+	// OwnLocal: this copy has written an event of mine since it was made. From then on only what it
+	// writes, or what continues the head, moves OwnHead: older events of mine that come from the
+	// others afterwards belong to a chain this copy does not go on with.
+	OwnLocal   bool   `json:"own_local,omitempty"`
 	MaxLamport uint64 `json:"max_lamport,omitempty"`
 
 	LastID      string `json:"last_id,omitempty"` // the newest top-level message
@@ -83,10 +89,14 @@ type Meta struct {
 
 	// Chans: a group's channels other than the main one, where each ends and where its reader is.
 	Chans map[string]*ChanStat `json:"chans,omitempty"`
+
+	// Clean is metaClean once the stored events hold no bodyless copy that an older build kept (see
+	// Log.heal).
+	Clean int `json:"clean,omitempty"`
 }
 
 func newMeta(c Conv) *Meta {
-	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen}
+	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen, Clean: metaClean}
 	switch c.Kind {
 	case KindDM:
 		m.Peer = peerHex(c.Peer)
@@ -103,26 +113,6 @@ func (m *Meta) init() {
 	if m.Max == nil {
 		m.Max = map[string]uint64{}
 	}
-}
-
-// Digest is a short fingerprint of the version vector: two replicas with the same one hold the
-// same contiguous history.
-func (m *Meta) Digest() []byte {
-	authors := make([]string, 0, len(m.VV))
-	for a, n := range m.VV {
-		if n > 0 {
-			authors = append(authors, a)
-		}
-	}
-	sort.Strings(authors)
-	h := sha256.New()
-	for _, a := range authors {
-		h.Write([]byte(a))
-		h.Write([]byte{':'})
-		h.Write([]byte(strconv.FormatUint(m.VV[a], 10)))
-		h.Write([]byte{';'})
-	}
-	return h.Sum(nil)[:8]
 }
 
 func peerHex(id types.PeerID) string { return hex.EncodeToString(id[:]) }

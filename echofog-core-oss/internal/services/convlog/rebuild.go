@@ -26,6 +26,7 @@ type storedEvent struct {
 
 // RebuildIfNeeded runs a pending rebuild of c (one that sync deferred to the end of its page).
 func (l *Log) RebuildIfNeeded(c Conv) {
+	l.heal(c)
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	var ch *Change
@@ -108,7 +109,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	var dels [][]byte
 	var legacyOrder []storage.Entry
 	for _, pfx := range [][]byte{bs(pfxView + bc + "/"), bs(pfxThread + bc + "/"), bs(pfxPin + bc + "/"), bs(pfxIndex + bc + "/"),
-		bs(pfxChanO + bc + "/"), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), channelPrefix(bc), profileKey(bc), soundKey(bc), groupMetaKey(bc)} {
+		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), channelPrefix(bc), profileKey(bc), soundKey(bc), groupMetaKey(bc)} {
 		entries, err := l.st.FindValues(pfx, 0)
 		if err != nil {
 			return nil, err
@@ -131,7 +132,8 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	}
 
 	meta := newMeta(c)
-	meta.ReadLamport, meta.OwnSeq = old.ReadLamport, old.OwnSeq
+	meta.ReadLamport, meta.Clean = old.ReadLamport, old.Clean
+	meta.OwnSeq, meta.OwnHead, meta.OwnLocal = old.OwnSeq, old.OwnHead, old.OwnLocal
 	for id, st := range old.Chans {
 		meta.chan_(id).ReadLamport = st.ReadLamport
 	}

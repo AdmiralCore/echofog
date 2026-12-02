@@ -224,3 +224,50 @@ func TestTimeoutIsCapped(t *testing.T) {
 		t.Fatalf("a timeout of a year ends at %d, want at most %d", got, time.Now().Unix()+maxTimeout)
 	}
 }
+
+// JoinedVia answers "is this peer in with this invitation": by their own join (a link taken at once) or by
+// the owner's join of them (a request let in), whichever the log holds. Not by a join of another peer with
+// the same invitation, not by one made with another invitation, not by a copy with no join at all.
+func TestJoinedViaCountsTheOwnersJoinOfThePeer(t *testing.T) {
+	f, s1, s2, s3 := newAccount(t), newAccount(t), newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id, private: true}
+	c := Group("jv1")
+	lf := groupReplica(t, f, rules)
+	member(t, lf, c, roster(f, "owner"))
+	exp := time.Now().Add(time.Hour).Unix()
+	if _, _, err := lf.AppendInvite(c, &InviteDef{N: nonce(5), Exp: exp}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lf.AppendInvite(c, &InviteDef{N: nonce(6), Exp: exp, Approval: true}); err != nil {
+		t.Fatal(err)
+	}
+	if lf.JoinedVia(c, s1.id, nonce(5)) {
+		t.Fatal("no join yet, and JoinedVia says yes")
+	}
+	// s1 takes the open link on their own
+	l1 := groupReplica(t, s1, rules)
+	for _, raw := range eventsOf(t, lf, c) {
+		_, _, _ = l1.Ingest(c, raw)
+	}
+	raw := member(t, l1, c, &MemberBody{Action: MemberJoin, Member: s1.pub, Via: nonce(5)})
+	_, _, _ = lf.Ingest(c, raw)
+	// s2 asks, the owner lets them in
+	member(t, lf, c, &MemberBody{Action: MemberJoin, Member: s2.pub, Via: nonce(6)})
+	for _, tc := range []struct {
+		name string
+		who  account
+		via  string
+		want bool
+	}{
+		{"own join", s1, nonce(5), true},
+		{"the owner's join of them", s2, nonce(6), true},
+		{"another invitation than the join's", s1, nonce(6), false},
+		{"the owner's join, asked with the wrong invitation", s2, nonce(5), false},
+		{"somebody else with the same invitation", s3, nonce(5), false},
+		{"somebody else with the approval invitation", s3, nonce(6), false},
+	} {
+		if got := lf.JoinedVia(c, tc.who.id, tc.via); got != tc.want {
+			t.Fatalf("%s: JoinedVia = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

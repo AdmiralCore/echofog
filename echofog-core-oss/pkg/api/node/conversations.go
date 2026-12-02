@@ -290,7 +290,7 @@ func (f *convsFacade) sink(origin types.PeerID, msg *messenger.PersonalMessagePr
 				f.sendSync(origin, r)
 			}
 			if group != "" {
-				if meta, ok := f.log.Meta(convlog.Group(group)); ok && string(meta.Digest()) != string(before) {
+				if c := convlog.Group(group); string(f.log.Digest(c)) != string(before) {
 					f.groupHistoryArrived(group)
 					if gf, err := f.n.groupsFacade(); err == nil {
 						f.openGroupMembership(gf, group) // the roster may have come: are we in it?

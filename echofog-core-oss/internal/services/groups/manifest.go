@@ -3,6 +3,8 @@ package groups
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"strings"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -99,7 +101,9 @@ type GroupGenesisManifest struct {
 	CreatorPub  types.IdentityPublicKey `json:"creator_pub"`
 	CreatedAt   int64                   `json:"created_at"`
 	Salt        [16]byte                `json:"salt"`
-	Signature   types.Signature         `json:"signature"`
+	// Start commits to the one event the group's membership history starts at (StartedID).
+	Start     []byte          `json:"start,omitempty"`
+	Signature types.Signature `json:"signature"`
 }
 
 // CanonicalHash generates the cryptographic digest to verify the creator's signature.
@@ -115,6 +119,7 @@ func (g *GroupGenesisManifest) CanonicalHash() []byte {
 	binary.BigEndian.PutUint64(tsBuf[:], uint64(g.CreatedAt))
 	h.Write(tsBuf[:])
 	h.Write(g.Salt[:])
+	h.Write(g.Start)
 
 	return h.Sum(nil)
 }
@@ -198,4 +203,26 @@ type MemberProfile struct {
 	JoinedAt  int64                   `json:"joined_at"`
 	IsBanned  bool                    `json:"is_banned"`
 	BanReason string                  `json:"ban_reason,omitempty"`
+}
+
+// startedPrefix opens the id of a group whose genesis commits to the start of its history.
+const startedPrefix = "fog_grp2_"
+
+// StartedID is the id of the group of creator, salt and start: it follows from them, so no second
+// start can be given under it.
+func StartedID(creator types.IdentityPublicKey, salt [16]byte, start []byte) string {
+	h := sha256.New()
+	h.Write([]byte("echofog-group-id-v2"))
+	h.Write(creator[:])
+	h.Write(salt[:])
+	h.Write(start)
+	return startedPrefix + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// startMatches: a genesis that has a start, or an id of that form, has the id that follows from it.
+func startMatches(g *GroupGenesisManifest) bool {
+	if len(g.Start) == 0 && !strings.HasPrefix(g.GroupID, startedPrefix) {
+		return true
+	}
+	return len(g.Start) == sha256.Size && g.GroupID == StartedID(g.CreatorPub, g.Salt, g.Start)
 }

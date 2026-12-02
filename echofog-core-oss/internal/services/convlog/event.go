@@ -143,19 +143,31 @@ func signedBytes(e *Event) []byte {
 	out = appendLP(out, e.Thread)
 	out = appendLP(out, bodyHash(e))
 	out = appendLP(out, e.Ext)
+	if len(e.Prev) != 0 {
+		out = appendLP(out, e.Prev)
+	}
 	return out
 }
 
-// idOf is the event's id: it stays the same when the body is stripped.
-func idOf(e *Event) EventID {
+// chainHash names an event in a chain (Event.prev, MemberBody.seen): its full hash.
+type chainHash [hashLen]byte
+
+// id is the event's id, the front of its full hash.
+func (h chainHash) id() EventID { return EventID(h[:eventIDLen]) }
+
+// hashOf is the event's full hash: it stays the same when the body is stripped.
+func hashOf(e *Event) chainHash {
 	h := sha256.New()
 	h.Write([]byte("echofog-ev-v1"))
 	h.Write(signedBytes(e))
 	h.Write(e.Sig)
-	var id EventID
-	copy(id[:], h.Sum(nil))
-	return id
+	var out chainHash
+	h.Sum(out[:0])
+	return out
 }
+
+// idOf is the event's id.
+func idOf(e *Event) EventID { return hashOf(e).id() }
 
 // Sign fills e.Sig with sign (the author's identity key).
 func Sign(e *Event, sign func([]byte) ([]byte, error)) error {
@@ -198,6 +210,8 @@ func check(e *Event) error {
 		return errors.New("both a body and a stripped body")
 	case e.Body == nil && len(e.BodyHash) != 0 && len(e.BodyHash) != hashLen:
 		return errors.New("bad body hash")
+	case len(e.Prev) != 0 && len(e.Prev) != hashLen:
+		return errors.New("bad previous event")
 	case len(e.Sig) != ed25519.SignatureSize:
 		return errors.New("bad signature size")
 	}

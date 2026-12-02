@@ -150,8 +150,7 @@ func TestVoiceRosterConvergesAndStaysOutOfTheLog(t *testing.T) {
 	w := newVoiceWorld(t, 5, nil)
 	before := make([]string, 5)
 	for i, m := range w.members {
-		meta, _ := m.e.Log().Meta(w.group)
-		before[i] = string(meta.Digest())
+		before[i] = string(m.e.Log().Digest(w.group))
 	}
 	letters := w.cluster.n.sent
 
@@ -181,8 +180,7 @@ func TestVoiceRosterConvergesAndStaysOutOfTheLog(t *testing.T) {
 		}
 	}
 	for i, m := range w.members {
-		meta, _ := m.e.Log().Meta(w.group)
-		if string(meta.Digest()) != before[i] {
+		if string(m.e.Log().Digest(w.group)) != before[i] {
 			t.Fatalf("member %d: the log changed", i)
 		}
 	}

@@ -1232,3 +1232,108 @@ as in §9.4.5–9.4.6, and a node that cannot do any part of it **neither relays
   group. A coordinator without the hooks refuses every ticket.
 - **Cost.** The v1 manifest grows by at most 64 seats × 40 bytes plus the journals; it stays within the
   frame the flood already carries (to be confirmed in the code task).
+
+## 10. Conversation log: removals and copies
+
+The events of a conversation log are signed by their authors and travel in chat/2 and in log sync;
+every copy applies the same rules to the same set of events, whatever order they came in.
+
+**Bodyless copies.** The signature covers the hash of the body, so anybody who holds an event can
+cut the body off without breaking it. Only a message, an edit and a reach record may be stored or
+passed on that way (a deleted message and its edits; a reach record a newer one replaced). A copy
+without a body of any other kind, unknown kinds included, MUST NOT be stored, accepted or refused:
+it takes no place under its author's number, and sync goes on asking for the event. A copy such as
+this that an earlier build stored is dropped, and its number is asked for again.
+
+**The full copy of a stored bodyless one.** When the full copy of a message or an edit comes after its
+bodyless copy, and the message is not deleted, it takes the stored one's place and is weighed exactly
+as if it had come first: rights to post, to comment, to attach files, to post links and to name
+everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
+changes nothing: it neither empties nor replaces the text.
+
+**The start.** A group's membership history starts at one event, and the group's id names it. The
+**start commitment** is SHA-256("echofog-group-start-v1" ‖ author key ‖ `seq` ‖ `lamport` ‖ `ts_ms` ‖
+`kind` ‖ SHA-256(body)), numbers big-endian (`seq`, `lamport`, `ts_ms` in 8 bytes, `kind` in 4). It
+leaves out `conv`, which the id decides. The genesis record carries it (`start`), and the id is
+"fog_grp2_" followed by the hex of the first 16 bytes of SHA-256("echofog-group-id-v2" ‖ creator key ‖
+`salt` ‖ `start`). A genesis whose id does not follow from these is refused, so nobody, the creator
+included, can give a group another start under its id. The start is a roster by the creator with
+`seq` 1, `lamport` 1 and an empty `prev`; `ts_ms` is the genesis's creation time. **Only a roster whose
+commitment is the group's `start` counts**; every other roster is refused wherever its clock or id
+places it. A group has this form from its creation; a group without `start` takes the creator's first
+roster in log order that no cut-off takes away. The start is not cut off.
+
+**The chain.** Every event carries `prev` (field 13), in the signed part and outside the body, so a
+bodyless copy keeps it: the **full hash** of the event its author signed before it in this
+conversation, empty for the first. The full hash is the 32 bytes of SHA-256("echofog-ev-v1" ‖ signed
+bytes ‖ signature); the event's id is its first 16. A non-empty `prev` is appended to the signed bytes
+after `ext`, length-prefixed like the other byte fields; an empty one adds nothing; any other length
+than 0 or 32 is refused. The **first event an author signs after being let in** by a join somebody else
+wrote carries the hash of that join instead (after a join of their own, their previous event is the
+join itself). An author with an existing chain does the same, and one who comes back without it starts
+there. A copy that has written an event since it was made goes on with its own chain: older events of
+the same author that come back from the others afterwards do not become its head. `prev` costs 34 bytes
+on every event. `seq` still orders an author's events for sync and shows
+gaps.
+
+**Forks.** Two events of one author with one `prev`, or two events under one number, are marked, and a
+node writes the first kind to its journal. While nothing cuts the author, both count.
+
+**What a removal saw.** A removal, a ban and a role change carry `MemberBody.seen`: the **heads of the
+target's chains** the actor holds as full hashes (events of the target no held event of theirs names as `prev`), at
+most 16, the highest numbers first when there are more. An empty `seen` means the actor held nothing
+of the target. A body with more than 16 is refused. (`upto_seq` is no longer used by removals and
+bans; a timeout still uses it.)
+
+**The causal past** of `seen` is every event reached from its hashes by following `prev` through events of
+the target. Where a link is not held, what lies behind it is not known to be in the past until the
+event arrives; the conversation is then computed again. Nothing else waits for a missing link: events
+of a member nobody cuts apply as they come.
+
+**Cut-offs (removal and ban).** After a removal or a ban, an event of its target counts only if it is in
+the causal past of `seen`. A leaving is a cut whose `seen` also holds the leaving itself. A member let
+in again is cut no further for a **new chain**: an event whose chain reaches the hash of an allowed join
+of theirs that comes after the cut, and that stands after that join in the log's order. This holds for
+every kind, membership events and role definitions included. The member's own join is not cut off:
+whether they may come back is decided by the ban and the invitation they meet. Where one cut takes
+away another, the cut made by the higher rank is applied first.
+
+**Demotion.** A role change that takes rights away (a permission lost, or a lower rank) carries `seen`
+too: an event of the target that is not their own content (anything but a message, an edit or a
+reaction), is not in the causal past of `seen` and stands before the change in the log's order does
+not count. It cannot be placed back where the lost right was still held.
+
+**Limits.** An actor who holds only part of the target's history cuts the rest: `seen` says what they
+saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
+falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
+a link, it does not count what lies behind it, so copies agree once they hold the same events.
+A member let in again more than 16 times has more chains than `seen` holds, and a later removal
+keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
+by a build without `prev` are in no chain: after a cut of their author they do not count.
+
+**Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role
+change, a join with that role) is refused. **Handing a group over is put off until epochs with
+witnesses:** the owner signs the hand-over alone, and an owner who contradicts themselves, signing two
+hand-overs on two branches of their chain, cannot be settled without somebody else's word on which
+came first. The clock and the id are the signer's to choose, and freezing the group instead would give
+a former key holder a button that freezes it. So the owner is the creator, and cannot leave while
+others are in; they can close the group. Raising to admin and demoting stay. A node marks a fork of
+any author's chain; one of the owner's is shown as a warning, and nothing is frozen.
+
+**The fingerprint.** Two events can fill one number, so numbers alone do not tell what a copy holds.
+Per author a copy has **tips**: the full hashes of that author's events it holds that no held event
+names as `prev` (the heads, every branch of a fork included), and the `prev` values its events name
+whose event it does not hold (the gaps). The two together decide the set of events held. The author's
+**state** is SHA-256 over its heads in ascending order, then a zero byte, then its gaps in ascending
+order, first 16 bytes. The conversation's fingerprint (`HelloItem.digest`) is the first 16 bytes of
+SHA-256 over, for each author with an event held, in ascending order of the author's peer id: the id,
+the highest number held with no gap below it (8 bytes), the state. `Want` carries for each such
+author `seq`, `state` (field 3) and the gaps (`missing`, field 4, at most 32). Whoever answers sends,
+besides the events numbered above `seq`: for an author whose state differs from its own, the events
+at its own heads; and every event asked for in `missing` that it holds. A heads or a missing event may
+name another the asker lacks; it is asked for in the next `Want`, which follows a page that changed
+the fingerprint while a gap is left.
+
+**Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
+old and new builds can differ until the old ones are updated. A kind a build does not know is refused
+without its body: a later kind that is to travel stripped needs a build that knows it.

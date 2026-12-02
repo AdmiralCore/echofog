@@ -262,6 +262,11 @@ func (a *App) resolve(ctx context.Context, ref ChatRef, write bool) (convlog.Con
 		if err == nil && write && cv.Log().Closed(c) {
 			return convlog.Conv{}, ErrGroupClosed
 		}
+		if err == nil && write && a.awaitsOwnJoin(cv, c) {
+			// the roster of an earlier stay makes the group read as open, and what is written now would be
+			// cut off when the removal that ended that stay arrives: wait for the join of this link
+			return convlog.Conv{}, ErrPendingAdmission
+		}
 		return c, err
 	}
 	if ref.Kind != KindDM {
@@ -733,6 +738,16 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 	for _, f := range subs {
 		f(out)
 	}
+}
+
+// awaitsOwnJoin reports whether this node took a link into the group and the join it made with it is
+// not in the log yet.
+func (a *App) awaitsOwnJoin(cv Convs, c convlog.Conv) bool {
+	if a.cfg.Groups == nil {
+		return false
+	}
+	r, ok := a.cfg.Groups.rec(c.Group)
+	return ok && r.Via != "" && !cv.Log().JoinedVia(c, cv.Log().Self(), r.Via)
 }
 
 // pendingErr says why a group's history is not there: a group we asked to join and were not let into is

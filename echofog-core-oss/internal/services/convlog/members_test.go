@@ -14,8 +14,11 @@ import (
 type testRules struct {
 	founder types.PeerID
 	channel bool
-	private bool // joining takes an invitation (InviteRules)
+	private bool   // joining takes an invitation (InviteRules)
+	start   []byte // the commitment to the group's start (StartRules)
 }
+
+func (r testRules) Start(Conv) ([]byte, bool) { return r.start, len(r.start) > 0 }
 
 func (r testRules) NeedsInvite(Conv) bool { return r.private }
 
@@ -392,7 +395,7 @@ func TestBannedMemberCannotBackdate(t *testing.T) {
 	hi, _ := say(t, lx, c, "before the ban")
 	ingest(t, lf, c, hi)
 	all = append(all, hi)
-	ban := member(t, lf, c, &MemberBody{Action: MemberBan, Member: x.pub, UptoSeq: lf.AuthorSeq(c, x.id)})
+	ban := member(t, lf, c, &MemberBody{Action: MemberBan, Member: x.pub})
 	all = append(all, ban)
 	if got := lf.AuthorSeq(c, x.id); got != 1 {
 		t.Fatalf("x's last seq seen by the admin = %d, want 1", got)
@@ -416,8 +419,9 @@ func TestBannedMemberCannotBackdate(t *testing.T) {
 	// let in again: what x writes after that point counts, what it places before still does not
 	unban := member(t, lf, c, &MemberBody{Action: MemberUnban, Member: x.pub})
 	join := member(t, lf, c, &MemberBody{Action: MemberJoin, Member: x.pub})
-	after := forgeNext(t, x, c, 3, 100, "back in")
-	early := forgeNext(t, x, c, 4, 3, "placed before the rejoin")
+	// both on the chain that starts at the admission
+	after := forgeOn(t, x, c, KindMsg, 3, 100, join, &MsgBody{Text: "back in"})
+	early := forgeOn(t, x, c, KindMsg, 4, 3, join, &MsgBody{Text: "placed before the rejoin"})
 	ly := groupReplica(t, y, rules)
 	ingestAll(ly, c, append(all, unban, join, after, early))
 	ly.RebuildIfNeeded(c)
