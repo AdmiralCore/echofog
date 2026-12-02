@@ -545,7 +545,7 @@ func (b *v2MsgBackend) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
 	if photoBase64 != "" {
 		var err error
 		if photo, err = base64.StdEncoding.DecodeString(photoBase64); err != nil {
-			return &v2UserError{msg: "Не удалось прочитать картинку"}
+			return &v2UserError{Msg: "Не удалось прочитать картинку"}
 		}
 	}
 	ctx, cancel := v2Ctx()

@@ -137,13 +137,13 @@ func bootstrapErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, bootstrap.ErrListStale):
-		return &v2UserError{msg: "Список узлов входа не новее установленного: обновление не применено"}
+		return &v2UserError{Msg: "Список узлов входа не новее установленного: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrListSignature):
-		return &v2UserError{msg: "Подпись списка узлов входа не проверена: обновление не применено"}
+		return &v2UserError{Msg: "Подпись списка узлов входа не проверена: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrListExpired):
-		return &v2UserError{msg: "Срок списка узлов входа истёк: обновление не применено"}
+		return &v2UserError{Msg: "Срок списка узлов входа истёк: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrList):
-		return &v2UserError{msg: "Не получилось прочитать узел входа: проверьте ссылку или строку списка"}
+		return &v2UserError{Msg: "Не получилось прочитать узел входа: проверьте ссылку или строку списка"}
 	}
 	return err
 }

@@ -153,10 +153,10 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 func (n *NodeApi) SetLANDiscovery(mode string) error {
 	mode = strings.TrimSpace(mode)
 	if n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
-		return &v2UserError{msg: "Поиск друзей в локальной сети есть только в протоколе 2"}
+		return &v2UserError{Msg: "Поиск друзей в локальной сети есть только в протоколе 2"}
 	}
 	if !lanModeValid(mode) {
-		return &v2UserError{msg: "Режим поиска друзей: auto, on или off"}
+		return &v2UserError{Msg: "Режим поиска друзей: auto, on или off"}
 	}
 	settingsMu.Lock()
 	err := saveSettingsLocked(n.node.Cfg, func(p *persistedSettings) { p.LANDiscovery = mode })

@@ -180,7 +180,7 @@ func (b *v2VPNBackend) SetKillSwitch(on bool) error {
 		return ErrV2NotBuilt
 	}
 	if !on {
-		return &v2UserError{msg: "В режиме «весь компьютер» защита всегда включена: чтобы выйти в обычную сеть, отключите защиту"}
+		return &v2UserError{Msg: "В режиме «весь компьютер» защита всегда включена: чтобы выйти в обычную сеть, отключите защиту"}
 	}
 	return nil
 }
@@ -216,7 +216,7 @@ func (b *v2VPNBackend) ConnectLastExit() error {
 		}
 	}
 	if last == nil {
-		return &v2UserError{msg: "Нет выхода, к которому можно подключиться: откройте ссылку выхода"}
+		return &v2UserError{Msg: "Нет выхода, к которому можно подключиться: откройте ссылку выхода"}
 	}
 	return b.StartVPN(last.Node)
 }

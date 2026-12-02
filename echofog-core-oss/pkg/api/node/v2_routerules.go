@@ -106,7 +106,7 @@ func (n *NodeApi) SetNetClass(choice string) error {
 	}
 	c, err := netClassOf(choice)
 	if err != nil {
-		return &v2UserError{msg: "Класс сети: «проводная», «мобильная» или автоматически"}
+		return &v2UserError{Msg: "Класс сети: «проводная», «мобильная» или автоматически"}
 	}
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if err := updateV2Settings(n.v2Dir(), func(s *v2Settings) { s.NetClass = choice }); err != nil {

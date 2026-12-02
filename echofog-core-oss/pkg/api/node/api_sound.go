@@ -62,7 +62,7 @@ func (n *NodeApi) ChatSoundSet(ref ChatRef, emoji, audioBase64 string) error {
 	if audioBase64 != "" {
 		var err error
 		if audio, err = base64.StdEncoding.DecodeString(audioBase64); err != nil {
-			return &v2UserError{msg: "Не удалось прочитать звук"}
+			return &v2UserError{Msg: "Не удалось прочитать звук"}
 		}
 	}
 	ctx, cancel := v2Ctx()

@@ -58,7 +58,7 @@ func (n *NodeApi) SetCountry(choice string) error {
 	}
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if choice != "" && choice != coreNode.CountryNone && !isCountryCode(choice) {
-		return &v2UserError{msg: "Страна указывается кодом из двух латинских букв или «не указывать»"}
+		return &v2UserError{Msg: "Страна указывается кодом из двух латинских букв или «не указывать»"}
 	}
 	if isCountryCode(choice) {
 		choice = strings.ToUpper(choice)

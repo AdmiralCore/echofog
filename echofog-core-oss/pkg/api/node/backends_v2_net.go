@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/hex"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 	"time"
 
@@ -40,28 +41,12 @@ type v2App interface {
 
 var _ v2App = (*app.App)(nil)
 
-// v2OpTimeout bounds a UI call that dials: joining by a link.
-const v2OpTimeout = 60 * time.Second
+type v2UserError = v2api.UserError
 
-// v2UserError turns an error of the app layer into one the UI can show as it is: a Russian text in
-// a neutral form that never repeats an internal error.
-type v2UserError struct {
-	msg    string
-	screen *app.ErrorScreen // the full-screen error this error has, if any
-}
-
-func (e *v2UserError) Error() string { return e.msg }
-
-func v2Err(err error) error {
-	if err == nil {
-		return nil
-	}
-	e := &v2UserError{msg: app.UserMessage(err)}
-	if sc, ok := app.Screen(err); ok {
-		e.screen = &sc
-	}
-	return e
-}
+var (
+	v2Err = v2api.Err
+	v2Ctx = v2api.Ctx
+)
 
 // v2NetBackend is the protocol 2 network and access backend. The methods the app layer does not
 // have yet answer ErrV2NotBuilt through the embedded pending backend.
@@ -95,23 +80,6 @@ type v2EntryScreen interface {
 type v2ContactBackend struct {
 	v2PendingContact
 	app v2App
-}
-
-// AttachV2 gives the facade the v2 app layer: the network, access and contacts domains answer from
-// it from now on. Call it once, before the UI reads the facade. At protocol 1 it does nothing.
-func (n *NodeApi) AttachV2(a v2App) {
-	if a == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
-		return
-	}
-	nb := &v2NetBackend{app: a, entries: v2DesktopEntries{n}, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
-	n.backends.net = &v2DesktopNet{v2NetBackend: nb, api: n} // the proxy and anonymity settings are the desktop's
-	n.lan.net.Store(nb)
-	n.backends.contact = &v2ContactBackend{app: a}
-	n.v2n.attach(a)
-}
-
-func v2Ctx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), v2OpTimeout)
 }
 
 func (b *v2NetBackend) GetAccessStatus() (AccessStatus, error) {
@@ -178,12 +146,12 @@ func (b *v2NetBackend) SetAccessMode(mode string) error {
 		// a changed mode applies by a restart of the runtime: the cards and the listeners are built once
 		if b.restart != nil && st.Mode != m {
 			if err := b.restart(); err != nil {
-				return &v2UserError{msg: "Не удалось перезапустить сеть в новом режиме доступа"}
+				return &v2UserError{Msg: "Не удалось перезапустить сеть в новом режиме доступа"}
 			}
 		}
 		return nil
 	}
-	return &v2UserError{msg: "Этот режим доступа недоступен в протоколе 2"}
+	return &v2UserError{Msg: "Этот режим доступа недоступен в протоколе 2"}
 }
 
 func (b *v2NetBackend) ParseInvite(link string) (InviteInfo, error) {
@@ -355,7 +323,7 @@ func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
 			return v2Err(links.ErrNotLink)
 		}
 		if !canKey || strings.HasPrefix(text, "fogcontact1:") {
-			return &v2UserError{msg: v2NeedContactLink}
+			return &v2UserError{Msg: v2NeedContactLink}
 		}
 	}
 	alias := strings.TrimSpace(contact.Alias)
