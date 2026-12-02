@@ -212,7 +212,7 @@
     {#if m.pinned}<span class="saved-mark" title={$t('chats.pinned')}><Icon name="pin" size={11} stroke={2.4} /></span>{/if}
     {#if isSaved}<span class="saved-mark" title={$t('saved.saved')}><Icon name="bookmark" size={11} stroke={2.4} /></span>{/if}
     {#if m.edited && !m.deleted}<span class="edited" title={chat.fullTime(m.editedAt)}>{$t('chats.edited')}</span>{/if}
-    {time(m.ts, $lang)}
+    <span class="mtime">{time(m.ts, $lang)}</span>
     {#if m.mine && conv.kind === 'direct' && !m.deleted}
       {#if m.failed}<span class="st err" class:shake={stShake} title={$t('chats.st.notSent')}>!</span>
       {:else if m.pending}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} title={$t('chats.st.' + stateOf(m))}><Icon name={m.state === 'sent' || m.state === 'relayed' ? 'check' : 'clock'} size={13} stroke={2.4} /></span>

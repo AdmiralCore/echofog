@@ -18,8 +18,8 @@
 .chat-screen .member .av { position: relative; display: inline-flex; flex: none; }
 .chat-screen .title { min-width: 0; }
 .chat-screen .title h3 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-screen .title p { color: var(--faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.chat-screen .title p.online { color: var(--ok); }
+.chat-screen .title p { color: var(--text-sub); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.chat-screen .title p.online { color: var(--ok-text); }
 .chat-screen .tools { display: flex; gap: 2px; }
 .chat-screen .tools .icon { width: var(--ctl-md); height: var(--ctl-md); }
 .chat-screen .findbar {
@@ -79,13 +79,13 @@
 .chat-screen .mrow.grp:not(.mine) .sender { display: block; }
 .chat-screen .meta {
     float: right; display: inline-flex; align-items: center; gap: 3px; margin: 6px 0 -3px 10px;
-    color: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 1;
+    color: var(--text-sub); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 1;
   }
 .chat-screen .saved-mark { display: inline-flex; color: var(--accent-fg); }
 .chat-screen .st { display: inline-flex; }
 .chat-screen .st.err { font-weight: 800; color: var(--danger-fg); }
 .chat-screen .fail-note { align-self: flex-end; color: var(--danger); font-size: var(--fs-2xs); margin: 2px 4px 0; }
-.chat-screen .fail-note.pend { color: var(--faint); }
+.chat-screen .fail-note.pend { color: var(--text-sub); }
 .chat-screen .system { align-self: center; padding: 3px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); margin: 12px 0 4px; font-size: var(--fs-xs); }
 .chat-screen .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; animation: chat-msg-in var(--dur-slow) var(--ease); }
 .chat-screen .bar { padding: 6px 20px; }
@@ -178,12 +178,15 @@
   }
 .chat-screen .quote:hover:not(:disabled) { border: none; border-left: 3px solid var(--accent); filter: brightness(1.05); background: var(--accent-soft); }
 .chat-screen .quote:disabled { opacity: 1; cursor: default; }
-.chat-screen .quote b { color: var(--accent-fg); font-weight: var(--fw-semibold); }
+.chat-screen .quote b { color: var(--accent-fg-sub); font-weight: var(--fw-semibold); }
 .chat-screen .quote span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-screen .gone-text { display: inline-flex; align-items: center; gap: 5px; font-style: italic; color: var(--faint); }
+.chat-screen .gone-text { display: inline-flex; align-items: center; gap: 5px; font-style: italic; color: var(--text-sub); }
 .chat-screen .msg.gone { opacity: 0.85; }
 .chat-screen .edited { font-style: italic; margin-right: 2px; }
 .chat-screen .st.relayed { opacity: 0.65; }
+/* LOOK-12b: lines of a file card in a bubble, and on an own bubble the small text takes the text colour of the bubble */
+.chat-screen .msg .sub, .chat-screen .msg .note { color: var(--text-sub); }
+.chat-screen .mrow.mine .msg .quote b, .chat-screen .mrow.mine .msg .meta, .chat-screen .mrow.mine .msg .edited, .chat-screen .mrow.mine .msg .sub, .chat-screen .mrow.mine .msg .note { color: var(--bubble-out-text-chat, var(--bubble-out-text)); }
 .chat-screen .reactions { clear: both; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
 .chat-screen .rx {
     display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 20px;
@@ -330,6 +333,86 @@
 .chat-screen .messages[data-feed="compact"] .mrow.mine .rx { background: var(--surface-2); }
 .chat-screen .messages[data-feed="compact"] .mrow.mine .rx.on { background: var(--accent-soft); border-color: var(--accent); }
 .chat-screen .messages[data-feed="compact"] .msg.failed { background: var(--danger-soft); padding: 2px 6px; border-radius: var(--r-md); }
+/* look: the own look of messages, stores/look.js puts the look attributes and variables on html; with no choice none of this applies */
+.chat-screen .messages[data-feed="cards"] .mrow.mine { justify-content: flex-start; }
+.chat-screen .messages[data-feed="cards"] .mrow .msg { max-width: none; flex: 1; align-self: stretch; }
+.chat-screen .messages[data-feed="cards"] .mrow.grp.mine .msg { margin-left: 40px; }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg { box-shadow: inset 4px 0 0 var(--accent); }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg.hit { box-shadow: inset 4px 0 0 var(--accent), 0 0 0 2px var(--accent-ring); }
+.chat-screen .messages[data-feed="cards"] .mrow.mine .msg.current { box-shadow: inset 4px 0 0 var(--accent), 0 0 0 2px var(--accent); }
+html[data-look-noav] .chat-screen .messages[data-feed="cards"] .mrow.grp.mine .msg { margin-left: 0; }
+html[data-look-gap] .chat-screen .mrow { margin-top: var(--look-gap); }
+html[data-look-gap] .chat-screen .mrow.first { margin-top: calc(var(--look-gap) + 8px); }
+html[data-look-noav] .chat-screen .av-col { display: none !important; }
+html[data-look-nonames] .chat-screen .sender { display: none !important; }
+html[data-look-notime] .chat-screen .meta .mtime { display: none; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine { justify-content: flex-start; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg { align-self: flex-start; }
+html[data-look-side="left"] .chat-screen .messages:not([data-feed="compact"]) .mrow.grp.mine .msg { margin-left: 40px; }
+html[data-look-side="left"][data-look-noav] .chat-screen .messages:not([data-feed="compact"]) .mrow.grp.mine .msg { margin-left: 0; }
+html[data-look-side="left"] .chat-screen .mrow.mine .msg { border-top-right-radius: var(--r-bubble); border-bottom-right-radius: var(--r-bubble); }
+html[data-look-side="left"] .chat-screen .mrow.mine:not(.first) .msg { border-top-left-radius: 6px; border-top-right-radius: var(--r-bubble); }
+html[data-look-side="left"] .chat-screen .mrow.mine:not(.last) .msg { border-bottom-left-radius: 6px; border-bottom-right-radius: var(--r-bubble); }
+html[data-look-font] .chat-screen .messages .msg { font-family: var(--look-font); }
+html[data-look-size] .chat-screen .messages { --fs-chat: var(--look-fs); --lh-chat: calc(var(--look-fs) * 1.4); }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .msg { border-radius: var(--look-r) !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.first) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.first) .msg { border-top-left-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.last) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.last) .msg { border-bottom-left-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg { border-top-left-radius: var(--look-r) !important; border-bottom-left-radius: var(--look-r) !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.first) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.first) .msg { border-top-right-radius: 6px !important; }
+html[data-look-shape="round"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.last) .msg,
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine:not(.last) .msg { border-bottom-right-radius: 6px !important; }
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.last .msg { border-bottom-left-radius: 4px !important; }
+html[data-look-shape="drop"] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine.last .msg { border-bottom-left-radius: var(--look-r) !important; border-bottom-right-radius: 4px !important; }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg {
+    border-radius: 0 !important;
+    clip-path: polygon(var(--look-c) 0, 100% 0, 100% calc(100% - var(--look-c)), calc(100% - var(--look-c)) 100%, 0 100%, 0 var(--look-c));
+  }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg.hit { box-shadow: inset 0 0 0 2px var(--accent-ring); }
+html[data-look-shape="cut"] .chat-screen .messages:not([data-feed="compact"]) .msg.current { box-shadow: inset 0 0 0 2px var(--accent); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg { box-shadow: inset 4px 0 0 var(--accent); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.hit { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent-ring); }
+html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.current { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent); }
+html[data-look-in] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { background: color-mix(in srgb, var(--look-in, var(--bubble-in)) var(--look-op, 100%), transparent); }
+/* LOOK-4b: the ink is worked out in stores/look.js against the bubble as drawn (colour at the density over the feed); --look-*-sub is the
+   softer ink of the same bubble (4.5): the name, the time, the inner lines. No opacity: it would thin the ink below what was measured. */
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { color: var(--look-in-ink); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sender,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .meta,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .edited,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sub,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .note,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .quote b { color: var(--look-in-sub); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) button.ghost { color: var(--look-in-ink); }
+/* LOOK-4c: tints of their own inside the bubble (the note, the quote, the reaction chips) are dropped: the ink was measured on the bubble */
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .note,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .quote:not(:hover),
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx { background: transparent; }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx span,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .replies { color: var(--look-in-sub); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .rx.on span { color: var(--look-in-ink); }
+html[data-look-out] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { background: color-mix(in srgb, var(--look-out, var(--bubble-out)) var(--look-op, 100%), transparent); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { color: var(--look-out-ink); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .meta,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .edited,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .sub,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .note,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .quote b { color: var(--look-out-sub); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) button.ghost { color: var(--look-out-ink); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .note,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .quote:not(:hover),
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx { background: transparent; }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx span,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .replies { color: var(--look-out-sub); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .rx.on span { color: var(--look-out-ink); }
+/* /look */
 .chat-screen .typing { display: flex; align-items: center; gap: 8px; padding: 2px 20px 4px; min-height: 22px; font-size: var(--fs-xs); color: var(--faint); }
 .chat-screen .typing .dots { display: inline-flex; gap: 3px; }
 .chat-screen .typing .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--faint); animation: chat-typing 1.2s ease-in-out infinite; }

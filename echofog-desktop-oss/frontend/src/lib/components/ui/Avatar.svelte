@@ -1,5 +1,6 @@
 <script>
     import { colorFor, initials } from '../../stores/peers.store.js';
+    import { hex2rgb, ink } from '../../color.js';
 
     export let id = '';
     export let name = '';
@@ -12,6 +13,9 @@
     export let className = '';
 
     $: fontSize = Math.max(11, Math.round(size * 0.38));
+    $: tint = colorFor(id || name);
+    // white letters read about 2:1 on the light palette: black where white does not reach 4.5 (LOOK-12b), white otherwise
+    $: darkInk = ink(hex2rgb(tint)) === '#000';
     $: dot = Math.max(8, Math.round(size * 0.28));
 </script>
 
@@ -24,8 +28,8 @@
     {:else}
         <!-- flat tint of the person's colour: no gradients -->
         <div
-            class="w-full h-full rounded-full flex items-center justify-center font-semibold text-white"
-            style="background:{colorFor(id || name)};font-size:{fontSize}px"
+            class="w-full h-full rounded-full flex items-center justify-center font-semibold"
+            style="background:{tint};color:{darkInk ? '#000' : '#fff'};font-size:{fontSize}px"
             aria-hidden="true"
         >
             {initials(name)}

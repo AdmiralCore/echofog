@@ -20,6 +20,7 @@
   import IconButton from '../components/ui/IconButton.svelte';
   import Input from '../components/ui/Input.svelte';
   import Tabs from '../components/ui/Tabs.svelte';
+  import { openLook } from '../stores/lookpanel.js';
   import Toggle from '../components/ui/Toggle.svelte';
   import AvatarPoses from '../components/call/AvatarPoses.svelte';
   import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
@@ -227,11 +228,18 @@
           </div>
           <div class="field-row">
             <div class="grow">
+              <h3>{$t('look.settingsTitle')}</h3>
+              <p class="small muted">{$t('look.settingsHint')}</p>
+            </div>
+            <Button variant="secondary" icon="palette" on:click={() => openLook()}>{$t('look.settingsOpen')}</Button>
+          </div>
+          <div class="field-row">
+            <div class="grow">
               <h3>{$t('settings.feedTitle')}</h3>
               <p class="small muted">{$t('settings.feedHint', { n: COMPACT_ABOVE })}</p>
             </div>
             <Tabs variant="segment" label={$t('settings.feedTitle')} bind:value={$feedPref}
-              items={[{ id: 'auto', label: $t('settings.feedAuto') }, { id: 'bubbles', label: $t('settings.feedBubbles') }, { id: 'compact', label: $t('settings.feedCompact') }]} />
+              items={[{ id: 'auto', label: $t('settings.feedAuto') }, { id: 'bubbles', label: $t('settings.feedBubbles') }, { id: 'cards', label: $t('look.layout.cards') }, { id: 'compact', label: $t('settings.feedCompact') }]} />
           </div>
           <div class="field-row">
             <div class="grow">

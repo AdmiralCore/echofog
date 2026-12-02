@@ -3,6 +3,7 @@
   import { derived, writable } from 'svelte/store';
   import { fade, fly } from 'svelte/transition';
   import { chatSwitch } from '../motion.js';
+  import { refreshLook } from '../stores/look.js';
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
   import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
@@ -36,6 +37,7 @@
   import ThreadsList from '../features/chat/ThreadsList.svelte';
   import MembersPanel from '../features/chat/MembersPanel.svelte';
   import { provideChat } from '../features/chat/context.js';
+  import ThemeLayers from '../components/ThemeLayers.svelte';
   import '../features/chat/chat.css';
 
   /** An open chat: it puts the parts of features/chat together and holds what they share. What I may
@@ -311,6 +313,7 @@
 
   // ---- files -------------------------------------------------------------------------------------
   onMount(() => {
+    refreshLook(); // the feed background of this chat (a parchment one, say) is what the ink of an own colour is worked out against
     // files dropped on the chat are offered to the contact or posted to the group
     window.runtime?.OnFileDrop?.((_x, _y, paths) => {
       if (conv.can.files && paths?.length) sendPaths(conv, paths, $activeChannel);
@@ -448,4 +451,5 @@
   {#if menu}
     <MessageMenu {conv} m={menu.m} anchor={menu.anchor} point={menu.point} on:close={() => (menu = null)} />
   {/if}
+  <ThemeLayers zone="chat" />
 </div>

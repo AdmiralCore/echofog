@@ -1,5 +1,9 @@
 import './app.css';
+import './skins.css';
+import './lookbg.css';
 import './small-motion.css';
+import './lib/stores/skin.js';
+import './lib/stores/accent.js';
 import './lib/stores/theme.js';
 import './lib/wrappedVoice.js'; // the device's own time in a group's calls, for the recap
 import { installMotion } from './lib/motion.js';

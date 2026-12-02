@@ -1,9 +1,12 @@
 import { DUR } from '../motion.js';
 import { writable, derived } from 'svelte/store';
+import { skin } from './skin.js';
+import { skinScheme } from '../skins.js';
 
 /**
  * Colour theme. The choice is 'system' (follow the OS), 'light' or 'dark'; `resolvedTheme` is what
- * is actually shown. It lands on <html data-theme="…">, which app.css keys every colour on.
+ * is actually shown. It lands on <html data-theme="…">, which app.css keys every colour on. A chosen colour
+ * theme (stores/skin.js) brings its own scheme, and that one wins.
  * index.html applies the saved choice before the first paint, so there is no flash on start.
  */
 const KEY = 'echofog.theme';
@@ -22,7 +25,7 @@ const systemTheme = writable(media?.matches ? 'light' : 'dark');
 media?.addEventListener?.('change', (e) => systemTheme.set(e.matches ? 'light' : 'dark'));
 
 export const theme = writable(load());
-export const resolvedTheme = derived([theme, systemTheme], ([t, sys]) => (t === 'system' ? sys : t));
+export const resolvedTheme = derived([theme, systemTheme, skin], ([t, sys, sk]) => skinScheme(sk) || (t === 'system' ? sys : t));
 
 let first = true;
 let animTimer;
@@ -46,5 +49,6 @@ theme.subscribe((t) => {
 export function toggleTheme() {
   let current = 'dark';
   resolvedTheme.subscribe((t) => (current = t))();
+  skin.set('default'); // the button leads back to the plain look
   theme.set(current === 'dark' ? 'light' : 'dark');
 }
