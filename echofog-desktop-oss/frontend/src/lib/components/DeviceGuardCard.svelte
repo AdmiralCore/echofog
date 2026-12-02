@@ -13,6 +13,7 @@
   let busy = false;
   let error = '';
   let notice = '';
+  let remembered = false; // the profile opens without its password: idle does not lock it (SEC-REST-1c)
 
   async function load() {
     try {
@@ -20,6 +21,11 @@
       g = { ...saved };
     } catch (err) {
       error = errText(err);
+    }
+    try {
+      remembered = !!(await App.GetRememberedUnlock())?.enabled;
+    } catch (_) {
+      remembered = false;
     }
   }
 
@@ -73,6 +79,7 @@
         {/each}
       </select>
     </label>
+    {#if remembered}<p class="small warn" role="status">{$t('devguard.rememberedNote')}</p>{/if}
     <label class="row">
       <input type="checkbox" bind:checked={g.lockOnSystemLock} on:change={picked} disabled={busy} />
       <span class="grow">{$t('devguard.system')}</span>
