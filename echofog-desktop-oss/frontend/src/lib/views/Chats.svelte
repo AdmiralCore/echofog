@@ -33,6 +33,7 @@
   import PanelHost from '../features/chat/PanelHost.svelte';
   import IconButton from '../components/ui/IconButton.svelte';
   import ThemeLayers from '../components/ThemeLayers.svelte';
+  import { chatsLayout, initialChatsWidth, clampList, LIST_DEFAULT } from '../layout/chats.js';
 
   // the list moves its rows only once it has been drawn: the first drawing is still
   let armed = false;
@@ -65,16 +66,16 @@
   }
 
   // the list can be resized by dragging its edge; the width is remembered
-  let listWidth = 320;
-  try { listWidth = Number(localStorage.getItem('echofog.chatsWidth')) || 320; } catch (_) {}
+  let listWidth = LIST_DEFAULT; // the width the user chose; the layout shows it shrunk when the window is small, and this stays
+  try { listWidth = clampList(localStorage.getItem('echofog.chatsWidth')); } catch (_) {}
   let resizing = null;
   function startResize(e) {
-    resizing = { x: e.clientX, w: listWidth };
+    resizing = { x: e.clientX, w: layout.list };
     document.body.style.cursor = 'col-resize';
   }
   function onResize(e) {
     if (!resizing) return;
-    listWidth = Math.round(Math.max(250, Math.min(460, resizing.w + e.clientX - resizing.x)));
+    listWidth = clampList(resizing.w + e.clientX - resizing.x);
   }
   function endResize() {
     if (!resizing) return;
@@ -84,8 +85,9 @@
   }
 
   // a narrow window shows either the list or the open chat, like a phone
-  let width = 1000;
-  $: narrow = width < 700;
+  let width = initialChatsWidth(typeof window !== 'undefined' ? window.innerWidth : NaN);
+  $: layout = chatsLayout(width, listWidth);
+  $: narrow = layout.narrow;
   // under 640 px the window has no rail of spaces (a bottom bar instead), so the list brings them back
   let winW = 1200;
   $: noRail = winW < 640;
@@ -338,7 +340,7 @@
 <div class="chats" class:narrow bind:clientWidth={width} class:resizing={!!resizing}>
   {#if showAside}
   <PanelHost kind="personal" off={narrow} label={$t('panel.pin')}>
-  <aside style={narrow ? '' : `width:${listWidth}px`}>
+  <aside style={narrow ? '' : `width:${layout.list}px`}>
     <div class="head">
       <h2 class="grow">{$t('chats.title')}</h2>
       <button class="icon new" bind:this={newBtn} class:on={newMenu || ['contact', 'group', 'join'].includes(panel)} title={$t('chats.new')} aria-label={$t('chats.new')} on:click={() => (newMenu = !newMenu)}><Icon name="edit" size={17} /></button>
