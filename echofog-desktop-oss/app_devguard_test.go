@@ -75,6 +75,12 @@ func TestAutoLockDecides(t *testing.T) {
 		{"system locked", autoLockInput{systemLocked: true}, "system"},
 		{"system locked in a call", autoLockInput{systemLocked: true, inCall: true}, "system"},
 		{"went to sleep", autoLockInput{slept: true}, "sleep"},
+		// SEC-REST-1c: a remembered profile opens by itself after a lock, so idle locks nothing but
+		// stops its exit; Windows locking and sleep still lock it
+		{"idle, remembered", autoLockInput{idle: time.Hour, remembered: true}, ""},
+		{"system locked, remembered", autoLockInput{systemLocked: true, remembered: true}, "system"},
+		{"went to sleep, remembered", autoLockInput{slept: true, remembered: true}, "sleep"},
+		{"idle, not remembered", autoLockInput{idle: time.Hour}, "idle"},
 	}
 	for _, c := range cases {
 		if got := autoLockReason(g, c.in); got != c.want {

@@ -171,6 +171,7 @@ type autoLockInput struct {
 	systemLocked bool
 	slept        bool // the computer went to sleep since the last check (the system said so)
 	inCall       bool // a call or a stream is open: watching is not leaving
+	remembered   bool // this profile opens without its password here ("Remember"): idle does not lock it
 }
 
 // autoLockReason says why the app locks now, or "".
