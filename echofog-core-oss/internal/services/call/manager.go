@@ -172,6 +172,7 @@ type ActiveRoomState struct {
 	sentFeedback map[string]media.Feedback
 	// what the stream events told last: the path to each member, the drops and when
 	seenPaths     map[types.PeerID]seenPath
+	mediaPaths    map[types.PeerID]seenPath // the last path there was, through times without one
 	overflowAt    time.Time
 	overflowDrops transport.LinkDrops
 	overflowVideo uint64

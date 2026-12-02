@@ -551,7 +551,8 @@ func (t *Transport) PathInfo(peer types.PeerID) (transport.PathInfo, bool) {
 	}, true
 }
 
-// ActivePath implements transport.PathTeller.
+// ActivePath implements transport.PathTeller: the path the call's media takes. The call's route
+// picks its kind; the path's ID is the session's active one when that is of the kind, else 0.
 func (t *Transport) ActivePath(peer types.PeerID) (uint64, string, bool) {
 	l, ok := t.tellingLink(peer)
 	if !ok {
@@ -560,6 +561,11 @@ func (t *Transport) ActivePath(peer types.PeerID) (uint64, string, bool) {
 	id, kind, ok := l.ActivePath()
 	if !ok {
 		return 0, "", false
+	}
+	if rl, isLink := l.(route.Link); isLink {
+		if media, err := route.Choose(t.route(), rl.PathKinds()); err == nil && media != kind {
+			return 0, pathKindName(media), true
+		}
 	}
 	return id, pathKindName(kind), true
 }
