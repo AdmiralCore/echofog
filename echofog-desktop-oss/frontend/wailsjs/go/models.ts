@@ -1892,6 +1892,24 @@ export namespace node {
 	        this.thread = source["thread"];
 	    }
 	}
+	export class GroupLookDTO {
+	    preset: string;
+	    fid?: string;
+	    by?: string;
+	    at?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupLookDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.preset = source["preset"];
+	        this.fid = source["fid"];
+	        this.by = source["by"];
+	        this.at = source["at"];
+	    }
+	}
 	export class GroupInviteDTO {
 	    n: string;
 	    label?: string;

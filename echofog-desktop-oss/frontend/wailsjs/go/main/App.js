@@ -262,6 +262,14 @@ export function SaveSpaceMeta(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveSpaceMeta'](arg1, arg2, arg3);
 }
 
+export function SetGroupLook(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetGroupLook'](arg1, arg2, arg3);
+}
+
+export function GroupLook(arg1) {
+  return window['go']['main']['App']['GroupLook'](arg1);
+}
+
 export function SendPickedFile(arg1, arg2) {
   return window['go']['main']['App']['SendPickedFile'](arg1, arg2);
 }

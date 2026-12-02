@@ -87,11 +87,21 @@ func (b *v2MsgBackend) SaveSpaceMeta(groupID, title, description string) error {
 	return v2Err(b.app.UpdateGroup(ctx, groupID, title, description))
 }
 
-// SetGroupLook publishes the look of a space (stub: the rules come with the next commit).
-func (b *v2MsgBackend) SetGroupLook(groupID, preset, fid string) error { return ErrV2NotBuilt }
+// SetGroupLook publishes the look of a space for everybody in it; the right is the one to change the
+// description. The preset is not read here, the screen parses it.
+func (b *v2MsgBackend) SetGroupLook(groupID, preset, fid string) error {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(b.app.SetGroupLook(ctx, groupID, preset, fid))
+}
 
+// GroupLook is the look the log of a space gives it; an empty Preset when it has none.
 func (b *v2MsgBackend) GroupLook(groupID string) (GroupLookDTO, error) {
-	return GroupLookDTO{}, ErrV2NotBuilt
+	l, err := b.app.GroupLook(groupID)
+	if err != nil {
+		return GroupLookDTO{}, v2Err(err)
+	}
+	return GroupLookDTO{Preset: l.Preset, Fid: l.Fid, By: l.By, At: l.At}, nil
 }
 
 func (b *v2MsgBackend) ListGroups() ([]GroupDTO, error) {
@@ -630,7 +640,7 @@ func (b *v2MsgBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, 
 func (b *v2MsgBackend) groupEventHandler(cb func(GroupEvent)) func(app.GroupEvent) {
 	return func(ev app.GroupEvent) {
 		switch ev.Kind {
-		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar":
+		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar", "look":
 		case "callstage", "callhand", "callyou":
 			if stageEventKind(ev.Kind) {
 				cb(stageGroupEvent(ev))

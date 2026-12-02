@@ -467,6 +467,26 @@ func (a *App) SaveSpaceMeta(groupID, title, description string) error {
 	return n.SaveSpaceMeta(groupID, title, description)
 }
 
+// SetGroupLook publishes the look of a space for everybody in it (the right to change the description): a preset
+// the screen made, and the file of the space that holds its picture or video ("" none). An empty preset takes the
+// look away. The core reads none of the preset.
+func (a *App) SetGroupLook(groupID, preset, fid string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetGroupLook(groupID, preset, fid)
+}
+
+// GroupLook is the look the space has; an empty Preset when it has none. The group event "look" says it changed.
+func (a *App) GroupLook(groupID string) (api.GroupLookDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.GroupLookDTO{}, errNodeNotStarted
+	}
+	return n.GroupLook(groupID)
+}
+
 // ForgetGroup removes a space this node is not in from the list (an ended line, a request given up).
 func (a *App) ForgetGroup(groupID string) error {
 	n := a.getAPI()

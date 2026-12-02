@@ -99,7 +99,7 @@ const (
 
 // GroupEvent tells the application that something changed in a group.
 type GroupEvent struct {
-	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed
+	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed look
 	GroupID     string `json:"groupId"`
 	Title       string `json:"title,omitempty"`
 	From        string `json:"from,omitempty"`
