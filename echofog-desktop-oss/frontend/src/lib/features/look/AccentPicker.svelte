@@ -73,5 +73,5 @@
   .row { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
   .swatch { width: 28px; height: 28px; flex: none; border-radius: var(--r-md); border: 1px solid var(--border-strong); }
   .hex { width: 88px; font-family: var(--mono); }
-  .rgbtxt { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); flex: 1; min-width: 0; white-space: nowrap; }
+  .rgbtxt { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); flex: 1 0 auto; white-space: nowrap; }
 </style>

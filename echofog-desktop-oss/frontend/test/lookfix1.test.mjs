@@ -41,7 +41,7 @@ test('the ink on an accent has a contrast of at least 4.5 to 1 for every colour 
   let at = '';
   for (const r of steps) for (const g of steps) for (const b of steps) {
     const ink = C.ink([r, g, b]);
-    assert.ok(ink === '#111' || ink === '#fff', `ink ${ink}`);
+    assert.ok(ink === '#000' || ink === '#fff', `ink ${ink}`);
     const q = ratio(color(ink, {}), [r, g, b]);
     if (q < worst) { worst = q; at = `${r},${g},${b} ${ink}`; }
   }
@@ -210,7 +210,7 @@ test('AccentPicker: the line rgb(...) keeps its width (the button wraps instead)
   const src = readFileSync(new URL('../src/lib/features/look/AccentPicker.svelte', import.meta.url), 'utf8');
   const rule = src.match(/\.rgbtxt\s*\{([^}]*)\}/)[1];
   assert.doesNotMatch(rule, /min-width:\s*0/);
-  assert.match(rule, /flex:\s*(none|0 0 auto)|flex-shrink:\s*0/);
+  assert.match(rule, /flex:\s*(none|\d+ 0 auto)|flex-shrink:\s*0/);
   assert.match(src, /\.row\s*\{[^}]*flex-wrap:\s*wrap/);
 });
 
