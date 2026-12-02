@@ -45,7 +45,7 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 	if rt := e.Runtime(); rt != nil {
 		cc, src := rt.OwnCountry()
 		st.Source, st.Detected = string(src), cc
-		st.Auto, _ = s.rt.AutoCountry()
+		st.Auto, _ = rt.AutoCountry()
 	}
 	return st, nil
 }
