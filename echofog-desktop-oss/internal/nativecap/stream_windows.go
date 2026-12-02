@@ -57,10 +57,11 @@ func Available() error {
 
 // Stream is one running native screen stream.
 type Stream struct {
-	o     Options
-	stop  chan struct{}
-	done  chan struct{}
-	ended atomic.Bool // stopped by Stop, not by itself
+	timing stepTiming // the send steps of the last second, counted by the loop only (CAPTURE-FIX-3)
+	o      Options
+	stop   chan struct{}
+	done   chan struct{}
+	ended  atomic.Bool // stopped by Stop, not by itself
 
 	wantKey atomic.Bool
 	bitrate atomic.Uint64
@@ -214,7 +215,7 @@ func (s *Stream) run(ready chan<- error) {
 		endErr = err
 		return
 	}
-	c, err := newWGCCapture(d, tg, s.o.Cursor, time.Millisecond, poolBuffers)
+	c, err := newWGCCapture(d, tg, s.o.Cursor, time.Millisecond, streamPoolBuffers)
 	if err != nil {
 		endErr = fmt.Errorf("capture: %w", err)
 		return
@@ -336,11 +337,13 @@ func (s *Stream) run(ready chan<- error) {
 		case <-s.stop:
 			return
 		case <-c.arrived():
+			wasNew := c.latestNew
 			got, resized, err := c.next()
 			if err != nil {
 				endErr = fmt.Errorf("capture: %w", err)
 				break
 			}
+			s.superseded(got, wasNew)
 			if resized {
 				// the window changed size: the picture keeps the stream's size, scaled to fit
 				conv.close()
@@ -356,21 +359,11 @@ func (s *Stream) run(ready chan<- error) {
 				s.st.SourceWidth, s.st.SourceHeight = int(c.contentW), int(c.contentH)
 				s.mu.Unlock()
 			}
-			if got > 0 {
-				s.mu.Lock()
-				s.st.Captured += uint64(got)
-				s.mu.Unlock()
-				if clock.captured() {
-					send(time.Now())
-				}
+			if s.arrived(got, clock) {
+				send(time.Now())
 			}
 		case now := <-beat.C:
-			if beat := clock.beat(now); beat || s.wantKey.Load() {
-				if beat && clock.repeat {
-					s.mu.Lock()
-					s.st.Repeats++
-					s.mu.Unlock()
-				}
+			if s.beaten(now, clock) {
 				send(now)
 			}
 			beat.Reset(time.Until(clock.next))
@@ -379,6 +372,7 @@ func (s *Stream) run(ready chan<- error) {
 				send(time.Now())
 			}
 		case now := <-check.C:
+			s.rollSteps(now)
 			minimized, goneErr := checkSource(tg, systemProbes)
 			if minimized != wasMinimized {
 				wasMinimized = minimized
@@ -411,6 +405,30 @@ func (s *Stream) run(ready chan<- error) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// arrived counts the frames a FrameArrived event brought (got of them) and says whether a frame
+// goes out now, for a beat that was owed.
+func (s *Stream) arrived(got int, clock *frameClock) bool {
+	if got <= 0 {
+		return false
+	}
+	s.mu.Lock()
+	s.st.Captured += uint64(got)
+	s.mu.Unlock()
+	return clock.captured()
+}
+
+// beaten counts a beat that sends only a repeat of a still picture and says whether a frame goes
+// out now: for the beat, or because a keyframe was asked for.
+func (s *Stream) beaten(now time.Time, clock *frameClock) bool {
+	beat := clock.beat(now)
+	if beat && clock.repeat {
+		s.mu.Lock()
+		s.st.Repeats++
+		s.mu.Unlock()
+	}
+	return beat || s.wantKey.Load()
 }
 
 // makeSlots creates the nv12Slots NV12 frames of w x h and their render target views on conv. The
@@ -470,6 +488,8 @@ func (s *Stream) ptsOf(c *wgcCapture) time.Duration {
 // send converts the newest picture into a free NV12 frame and hands it to the encoder. It reports
 // false when the encoder is still busy: the picture goes as soon as the encoder asks for one.
 func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
+	busyFrom := time.Now()
+	defer func() { s.timing.addBusy(time.Since(busyFrom)) }()
 	s.mu.Lock()
 	slot := -1
 	for i := range s.slots {
@@ -487,19 +507,50 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 	s.slots[slot].busy, s.slots[slot].pts = true, pts
 	sl := s.slots[slot]
 	s.mu.Unlock()
+	convFrom := time.Now()
 	if err := conv.convert(c.latest, c.contentW, c.contentH, sl.view); err != nil {
 		return false, fmt.Errorf("video processor: %w", err)
 	}
 	d.flush()
+	s.timing.addConvert(time.Since(convFrom))
 	key := s.wantKey.Swap(false)
+	encFrom := time.Now()
 	if err := s.cur().encode(sl.tex, pts, key); err != nil {
 		s.mu.Lock()
 		s.slots[slot].busy = false
 		s.mu.Unlock()
 		return false, fmt.Errorf("encoder: %w", err)
 	}
+	s.timing.addEncode(time.Since(encFrom))
 	s.lastPts, c.latestNew = pts, false
 	return true, nil
+}
+
+// superseded counts the frames a picture event overwrote before they were encoded: the event's extra frames, and
+// the newest picture that was still waiting for the encoder (wasNew) (CAPTURE-FIX-3).
+func (s *Stream) superseded(got int, wasNew bool) {
+	n := 0
+	if got > 1 {
+		n += got - 1
+	}
+	if wasNew && got > 0 {
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.st.Superseded += uint64(n)
+	s.mu.Unlock()
+}
+
+// rollSteps publishes the last full second's send steps to the stats (CAPTURE-FIX-3); the loop calls it once a second.
+func (s *Stream) rollSteps(now time.Time) {
+	if st, ok := s.timing.Roll(now); ok {
+		s.mu.Lock()
+		s.st.Steps = st
+		s.mu.Unlock()
+	}
 }
 
 // temporalLayers is how many temporal layers an encoder at fps is asked for: Options.TemporalLayers,

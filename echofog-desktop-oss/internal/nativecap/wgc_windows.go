@@ -94,6 +94,10 @@ func askBorderless() bool {
 // poolBuffers is how many frames a stream's capture may hold; a thumbnail needs one.
 const poolBuffers = 3
 
+// streamPoolBuffers is the pool of a stream's capture: 4 frames, so a send that holds the loop for a frame does not
+// stop the capture from taking the next one (CAPTURE-FIX-3; the thumbnails keep poolBuffers).
+const streamPoolBuffers = 4
+
 // captureSupported reports whether this Windows has Windows.Graphics.Capture.
 func captureSupported() bool {
 	statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureSession", &iidSessionStatics)

@@ -23,6 +23,11 @@ export function rates(a, b, own) {
         // the app's own capture counts frames; the browser reports a rate
         captureFps: bb.captured != null ? per(ab.captured, bb.captured) : Math.round(bb.captureFps || 0),
         repeatFps: per(ab.repeats, bb.repeats), // frames the app's capture sent again because the screen stood still
+        // CAPTURE-FIX-3b: frames overwritten before they were encoded, and the send steps of the last second (the app's own capture)
+        supersededFps: per(ab.superseded, bb.superseded),
+        encodeAvgMs: bb.steps ? bb.steps.encodeAvgMs : 0,
+        encodeMaxMs: bb.steps ? bb.steps.encodeMaxMs : 0,
+        loopBusyPct: bb.steps ? bb.steps.loopBusyPct : 0,
         encodedFps: per(ab.encoded, bb.encoded),
         sentFps: per(ab.frames, bb.frames),
         receivedFps: per(ab.frames, bb.frames),
