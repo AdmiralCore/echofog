@@ -50,9 +50,11 @@ type Messenger interface {
 	GroupInfoOf(id string) (app.GroupInfo, error)
 	LeaveGroup(ctx context.Context, id string) error
 	GroupMembers(id string) ([]app.GroupMember, error)
+	AddContactFromSpace(groupID, node string) error
 	GroupSetRole(ctx context.Context, id, node, role string) error
 	GroupTransfer(ctx context.Context, id, node string) error
 	GroupRemove(ctx context.Context, id, node string, ban bool) error
+	ForgetGroup(id string) error
 	GroupUnban(ctx context.Context, id, node string) error
 	GroupBans(id string) ([]app.GroupBanned, error)
 	GroupTimeout(ctx context.Context, id, node string, minutes int) error
@@ -70,6 +72,7 @@ type Messenger interface {
 	GroupMainChannel(id string) (convlog.Channel, error)
 	GroupMainChannelSave(ctx context.Context, id string, s convlog.ChannelSpec) error
 	GroupPhoto(ctx context.Context, id string, photo []byte) error
+	UpdateGroup(ctx context.Context, id, name, desc string) error
 	ChatThreads(ctx context.Context, ref app.ChatRef) ([]convlog.Message, error)
 	ChatThreadTitle(ctx context.Context, ref app.ChatRef, root, title string) error
 	GroupInviteCreate(ctx context.Context, id string, s app.InviteSpec) (app.GroupInvite, error)

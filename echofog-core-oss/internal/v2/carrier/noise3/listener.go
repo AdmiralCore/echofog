@@ -56,6 +56,8 @@ type ListenerConfig struct {
 	MaxPending      int
 	MaxPendingPerIP int
 	MaxFlows        int
+	// Admit, when set, says whether an Init from an address may be looked at. Nil: from any.
+	Admit func(netip.Addr) bool
 }
 
 // Listener is one noise3 UDP port. It authenticates Init datagrams, keeps pending flows, feeds
@@ -388,6 +390,11 @@ func (l *Listener) handle(d []byte, addr net.Addr, now time.Time) {
 		if len(d) < packet.MinInitLen {
 			return
 		}
+		// A successor of a flow that never carried anything is as good as a stranger; an
+		// established flow may be restarted from its own address (services.md §6.4).
+		if !f.isEstablished() && !l.admits(src) {
+			return
+		}
 		if !l.budget.allow(budgetKey(src.Addr()), now) {
 			return
 		}
@@ -403,10 +410,16 @@ func (l *Listener) handle(d []byte, addr net.Addr, now time.Time) {
 	if l.rebind(d, src, now) {
 		return
 	}
-	if len(d) < packet.MinInitLen {
+	// A socket with a filter starts nothing for an address it does not expect: no Init of such an
+	// address reaches any public-key work.
+	if len(d) < packet.MinInitLen || !l.admits(src) {
 		return
 	}
 	l.handleInit(d, src, l.liveKeys(), now)
+}
+
+func (l *Listener) admits(src netip.AddrPort) bool {
+	return l.cfg.Admit == nil || l.cfg.Admit(src.Addr().Unmap())
 }
 
 // promote makes the successor the flow of src after its first authentic data packet (A-2).
@@ -1151,3 +1164,11 @@ func (f *flow) maySendLocked(size int) bool {
 func (c *acceptedCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
 
 func (c *acceptedCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }
+
+// CarrierName forwards the wrapped carrier's name (mux.CarrierNamer).
+func (c *acceptedCarrier) CarrierName() string { return mux.CarrierNameOf(c.Carrier) }
+
+// CarrierStats forwards what the wrapped carrier knows (mux.CarrierStatser).
+func (c *acceptedCarrier) CarrierStats() (mux.CarrierStats, bool) {
+	return mux.CarrierStatsOf(c.Carrier)
+}

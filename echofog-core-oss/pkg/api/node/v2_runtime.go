@@ -61,6 +61,8 @@ type v2Hooks struct {
 	// HTTP replaces the node's own lookup client (tests of the release mirrors). Nil uses
 	// NodeApi.OwnHTTPClient, through the proxy or the VPN exit, or no client in anonymous mode.
 	HTTP func() *http.Client
+	// OnConfig sees the configuration the runtime is made from (tests).
+	OnConfig func(*node.Config)
 }
 
 // v2Settings is <profile>/v2/node.json: where this desktop listens, which address it advertises and
@@ -219,6 +221,12 @@ func (n *NodeApi) startV2Locked() error {
 	if n.v2s != nil {
 		return nil
 	}
+	// a proxy, Tor, anonymous mode or an own relay that protocol 2 cannot take: no network at all
+	if usesOwnRoute(n.node.Cfg, savedSettings(n.node.Cfg)) {
+		n.blockV2()
+		return nil
+	}
+	n.unblockV2()
 	s, err := n.buildV2()
 	if err != nil {
 		return err
@@ -538,6 +546,13 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	var carriers []carrier.Listener
 	var cardLs []cards.Listener
 	var sources []node.ListenerSource
+	// Hole punching leaves from the socket of the node's listener (T6.2); a node without one punches
+	// from a socket of its own, whose port alone the router is asked to forward (services.md §6.4).
+	punch := &node.Noise3Punch{}
+	var punchNet node.PunchNetwork = punch
+	if n.v2h.Listen == nil && set.Listen == "" {
+		punchNet = &node.PunchSocket{MapPort: true}
+	}
 	var local []netip.Addr
 	shapeProfile, err := shape.Builtin(shape.IDDefaultUDP)
 	if err != nil {
@@ -564,7 +579,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			Mask: s.device.Masking().Public(), Shape: &pb.ShapeProfile{Id: shape.IDDefaultUDP}})
 		var mk noise3.MaskKey
 		copy(mk.Private[:], maskPriv)
-		sources = append(sources, node.Noise3Listener{Addr: set.Listen, Masks: []noise3.MaskKey{mk}, Profile: shapeProfile,
+		sources = append(sources, node.Noise3Listener{Punch: punch, Addr: set.Listen, Masks: []noise3.MaskKey{mk}, Profile: shapeProfile,
 			ReplayKV: s.st.Store("v2/carrier/noise3/replay"), LowPower: prof.LowPower})
 		if a, err := netip.ParseAddr(host); err == nil {
 			local = append(local, a.Unmap())
@@ -653,7 +668,15 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		downloads = filepath.Join(dir, "files")
 	}
 	c, err := v2api.Compose(v2api.ComposeConfig{
-		Node:      ncfg,
+		Node: ncfg,
+		// direct paths (WIRE-1): the observed address, the punch socket, and who may learn ours
+		Features: node.AppFeatures(),
+		PunchNet: punchNet,
+		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
+			a := getApp()
+			return a != nil && a.MayLearnAddress(nd)
+		}},
+		OnConfig:  n.v2h.OnConfig,
 		Access:    mgr,
 		ReachOnly: reachOnly,
 		// the user's country choice outranks GeoIP

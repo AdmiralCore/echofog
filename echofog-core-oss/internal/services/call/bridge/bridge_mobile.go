@@ -66,6 +66,7 @@ type Options struct {
 	OnSlot                  func(SlotEvent)
 	OnKeyframeNeeded        func(streamID string)
 	OnPreviewKeyframeNeeded func(streamID string)
+	OnState                 func(up bool)
 }
 
 // LocalMediaBridge is the stub of the desktop WebRTC loopback.
@@ -90,6 +91,8 @@ func (b *LocalMediaBridge) RequestKeyframe(role string) error            { retur
 func (b *LocalMediaBridge) SetSendBitrate(role string, bps uint64) error { return ErrUnsupported }
 func (b *LocalMediaBridge) CreateOffer() (string, error)                 { return "", ErrUnsupported }
 func (b *LocalMediaBridge) SetRemoteAnswer(sdpAnswer string) error       { return ErrUnsupported }
+func (b *LocalMediaBridge) RestartOffer() (string, error)                { return "", ErrUnsupported }
+func (b *LocalMediaBridge) Counters() Counters                           { return Counters{} }
 
 // WriteWhisper is not available on mobile.
 func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error { return ErrUnsupported }

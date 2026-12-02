@@ -213,7 +213,7 @@ func TestSessionUnknownFramesOnServiceStream(t *testing.T) {
 func TestSessionUnknownFramesOnControlStream(t *testing.T) {
 	pr := sessionPair(t, false, nil)
 	// IGNORABLE unknown and GREASE on stream 0: skipped.
-	if err := pr.a.SendControl(0x15, frame.FlagIgnorable, []byte("v2.1 control frame")); err != nil {
+	if err := pr.a.SendControl(0x16, frame.FlagIgnorable, []byte("v2.1 control frame")); err != nil {
 		t.Fatal(err)
 	}
 	pr.a.SendGrease()
@@ -226,7 +226,7 @@ func TestSessionUnknownFramesOnControlStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Unknown without IGNORABLE on stream 0: GOAWAY{unknown-frame}, session ends, no abuse.
-	pr.a.SendControl(0x15, 0, []byte("x"))
+	pr.a.SendControl(0x16, 0, []byte("x"))
 	select {
 	case <-pr.b.Done():
 	case <-time.After(5 * time.Second):

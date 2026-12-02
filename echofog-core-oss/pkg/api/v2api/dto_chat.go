@@ -119,6 +119,8 @@ type ConvCan struct {
 	Stream   bool `json:"stream"`   // share a screen or a camera
 	// SlowFree: slow mode does not hold me back (who may moderate or manage channels)
 	SlowFree bool `json:"slowFree,omitempty"`
+	// Info: change the group's name and description (manage group).
+	Info bool `json:"info,omitempty"`
 	// MutedUntil: I am in a timeout until then (unix seconds; 0 none)
 	MutedUntil int64 `json:"mutedUntil,omitempty"`
 }
@@ -156,6 +158,8 @@ type ConversationDTO struct {
 	// the group's title).
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	// Description: a group's description (protocol 2).
+	Description string `json:"description,omitempty"`
 	// a direct chat: the other side, whether it is connected, whether I blocked it
 	PeerID  string `json:"peerId,omitempty"`
 	PubKey  string `json:"pubKey,omitempty"`
@@ -174,6 +178,8 @@ type ConversationDTO struct {
 	PendingUntil int64 `json:"pendingUntil,omitempty"`
 	// PendingExpired: that time has passed and nobody answered; the request is not repeated
 	PendingExpired bool `json:"pendingExpired,omitempty"`
+	// Ended: a space we were removed from ("removed") or banned from ("banned") and its line stays in the list (1d stub).
+	Ended string `json:"ended,omitempty"`
 	// a group whose requests to join wait for me to decide (those who let members in)
 	Requests int `json:"requests,omitempty"`
 	// Closed: the owner deleted the space; it is an archive to read, and the window takes it off the list
@@ -232,6 +238,9 @@ type GroupDTO struct {
 	PendingUntil int64 `json:"pendingUntil,omitempty"`
 	// PendingExpired: that time has passed and nobody answered; the request is not repeated
 	PendingExpired bool `json:"pendingExpired,omitempty"`
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); the line stays
+	// until it is removed from the list (ForgetGroup).
+	Ended string `json:"ended,omitempty"`
 }
 
 // GroupEvent tells the application that something changed in a group.
@@ -345,6 +354,11 @@ type GroupMemberDTO struct {
 	JoinedAt  int64  `json:"joinedAt"`
 	IsMe      bool   `json:"isMe"`
 	Online    bool   `json:"online"` // the node has a link to them now (oneself: always)
+	// Name and Avatar: the member's own profile in this space (member-profile.md); the avatar is a data URL
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+	// CanAddContact: the member allowed the others of the space to add them as a contact (AddContactFromSpace)
+	CanAddContact bool `json:"canAddContact,omitempty"`
 	// what I may do to this member: remove, ban, give one of Roles (its present role included),
 	// hand the group over to them
 	CanKick     bool     `json:"canKick"`

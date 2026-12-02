@@ -13,11 +13,13 @@ import (
 	"net"
 	"net/netip"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/punch"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"time"
@@ -26,6 +28,12 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 )
+
+// ForgetReachEntryForTest drops what the reach store holds for a node, and nothing else: the state
+// before the node gave this one a secret of its own.
+func (r *Runtime) ForgetReachEntryForTest(n NodeID) error {
+	return r.reach.store.forgetNode([32]byte(n))
+}
 
 // OldRelayForTest makes a node a relay that does not offer bound-rendezvous.
 func OldRelayForTest(c *Config) { c.noBoundRendezvous = true }
@@ -268,6 +276,84 @@ var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
 // PairBackoff reports the penalty window of a carrier pair.
 func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
+}
+
+// AcceptPathForTest takes a carrier as the accepting side of a PATH_BIND would.
+func AcceptPathForTest(ctx context.Context, r *Runtime, g *mux.Guard) error {
+	_, _, err := r.binder.Accept(ctx, g, mux.PathDirect)
+	return err
+}
+
+// SessionHasFeature says whether the live session with a device negotiated a feature.
+func (r *Runtime) SessionHasFeature(peer DeviceID, id uint16) bool {
+	est := r.liveMainSession(peer)
+	return est != nil && est.HasFeature(id)
+}
+
+// PeerAddrOf is the PEER_ADDR this node holds for its session with a device.
+func (r *Runtime) PeerAddrOf(peer DeviceID) (netip.AddrPort, bool) {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return netip.AddrPort{}, false
+	}
+	pa := r.relayc.peerAddrFor(est.Session)
+	return pa, pa.IsValid()
+}
+
+// TakePunchAttempt counts an attempt against the node's budget of a target IP.
+func (r *Runtime) TakePunchAttempt(ip netip.Addr) bool { return r.punchBudget.Take(ip) }
+
+// AddRelayPathAsking opens one more circuit to the peer of a live session through a relay, asking
+// for addresses, and binds it to the session as a relay path.
+func (r *Runtime) AddRelayPathAsking(ctx context.Context, peer DeviceID) error {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return ErrNoSession
+	}
+	card := r.peerCard(peer)
+	if card == nil {
+		return ErrNoPeerCard
+	}
+	own, _, dec := r.cardRoute(card)
+	hops := r.relayc.hops(card.NodeID, card.DeviceID, r.entryFilter(dec, own), false)
+	_, _, err := relay.Establish(ctx, hops, card.NodeID, func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
+		_, err := r.addPathTo(ctx, est, DialOpt{Carrier: cr, PathKind: mux.PathRelay}, false)
+		return est, err
+	}, relay.ConnectOptions{WantAddr: true})
+	return err
+}
+
+// RelayTargetForTest is the device the relay of this node invites for a rendezvous CONNECT of the account.
+func (r *Runtime) RelayTargetForTest(account NodeID) (DeviceID, bool) {
+	t, ok := relayDirectory{r}.Lookup([32]byte(account))
+	if !ok {
+		return DeviceID{}, false
+	}
+	return t.Peer().Device, true
+}
+
+// DirectUp says whether the live session with a device has a direct path that carries now.
+func (r *Runtime) DirectUp(peer DeviceID) bool {
+	est := r.liveMainSession(peer)
+	return est != nil && est.Session.HealthyPath(mux.PathDirect)
+}
+
+// DirectPaths counts the direct paths the live session with a device still has, in any state.
+func (r *Runtime) DirectPaths(peer DeviceID) int {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return 0
+	}
+	return len(est.Session.PathsOfKind(mux.PathDirect))
+}
+
+// AbandonDirect ends every direct path of the live session with a device, the network staying whole.
+func (r *Runtime) AbandonDirect(peer DeviceID) {
+	if est := r.liveMainSession(peer); est != nil {
+		for _, id := range est.Session.PathsOfKind(mux.PathDirect) {
+			_ = est.Session.AbandonPath(id, frame.CodeNoError)
+		}
+	}
 }
 
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.

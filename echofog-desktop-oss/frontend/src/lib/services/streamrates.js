@@ -5,6 +5,9 @@
  *  only what changes, and the browser counts the wait for the next frame as a freeze. */
 export const STILL_PACKETS = 100;
 
+/** At most this many captured frames a second, with repeats going out, is a screen that does not change. */
+export const IDLE_CAPTURE_FPS = 2;
+
 /** stillSecond(r): a second of a watched stream whose source sent little and the path lost nothing. */
 export const stillSecond = (r) => r.lostPkts + r.gaps + r.netIn === 0 && r.packets < STILL_PACKETS;
 
@@ -19,6 +22,12 @@ export function rates(a, b, own) {
         mbps: Math.max(0, ((bb.bytes - ab.bytes) * 8) / dt / 1e6), // a restarted sender counts from 0
         // the app's own capture counts frames; the browser reports a rate
         captureFps: bb.captured != null ? per(ab.captured, bb.captured) : Math.round(bb.captureFps || 0),
+        repeatFps: per(ab.repeats, bb.repeats), // frames the app's capture sent again because the screen stood still
+        // CAPTURE-FIX-3b: frames overwritten before they were encoded, and the send steps of the last second (the app's own capture)
+        supersededFps: per(ab.superseded, bb.superseded),
+        encodeAvgMs: bb.steps ? bb.steps.encodeAvgMs : 0,
+        encodeMaxMs: bb.steps ? bb.steps.encodeMaxMs : 0,
+        loopBusyPct: bb.steps ? bb.steps.loopBusyPct : 0,
         encodedFps: per(ab.encoded, bb.encoded),
         sentFps: per(ab.frames, bb.frames),
         receivedFps: per(ab.frames, bb.frames),
@@ -38,6 +47,8 @@ export function rates(a, b, own) {
     };
     r.fps = own ? r.encodedFps : r.shownFps;
     r.still = !own && stillSecond(r);
+    // the own capture sends a picture that does not change every 100 ms: that is a still screen, not a stuck capture
+    r.idle = own && r.captureFps <= IDLE_CAPTURE_FPS && r.repeatFps > 0;
     r.bad = own ? r.qDropped + r.qFailed + r.netOut > 0 : r.lostPkts + r.gaps + r.netIn > 0 || ((bb.freezes || 0) > (ab.freezes || 0) && !r.still);
     return r;
 }

@@ -181,7 +181,9 @@ func (f *fakeMsg) CreateGroup(_ context.Context, title, desc, kind string) (app.
 	return app.GroupInfo{ID: groupID, Title: title, Description: desc, Kind: kind, Role: "owner", Owner: true, Members: 1, Created: 100}, nil
 }
 func (f *fakeMsg) GroupMembers(id string) ([]app.GroupMember, error) { return f.members, f.fail }
-func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error)     { return f.roles, f.fail }
+
+func (f *fakeMsg) AddContactFromSpace(groupID, node string) error { return f.fail }
+func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error)  { return f.roles, f.fail }
 func (f *fakeMsg) GroupRights(id, channel string) (convlog.Rights, error) {
 	return f.rights, f.fail
 }

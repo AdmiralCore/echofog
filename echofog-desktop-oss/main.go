@@ -9,6 +9,7 @@ import (
 	"embed"
 	"mime"
 	"os"
+	goruntime "runtime"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 
@@ -62,6 +63,12 @@ func main() {
 	registerLinkScheme()
 
 	app := NewApp()
+	// the web view keeps its data in one known folder of the app (SEC-REST-1); the page's storage moves over once
+	webviewDir := ""
+	if goruntime.GOOS == "windows" {
+		webviewDir = webviewDataDir()
+		moveWebviewStorage(legacyWebviewDir(), webviewDir)
+	}
 
 	err := wails.Run(&options.App{
 		Title:     "EchoFog",
@@ -94,6 +101,7 @@ func main() {
 			BackdropType:         windows.None,
 			DisableWindowIcon:    false,
 			WebviewGpuIsDisabled: false,
+			WebviewUserDataPath:  webviewDir,
 		},
 		Linux: &linux.Options{
 			WindowIsTranslucent: false,

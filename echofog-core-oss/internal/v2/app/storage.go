@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -261,6 +262,41 @@ func (a *App) ClearMediaCache() (CacheCleared, error) {
 	s.mu.Unlock()
 	a.emit(changed...)
 	return out, nil
+}
+
+// ForgetReceivedFile removes what this device received of a file whose message was deleted (SEC-REST-1): the file
+// itself, pinned or not, or the parts of a download that is offered or under way. sender is the node (hex) that
+// wrote the deleted message: only a file that node offered goes, so nobody removes another person's file by naming
+// its ID in a message of their own. The record stays, marked cleared or cancelled, so the history knows the file is
+// gone. An outgoing file, a voice message, another sender's file and an unknown ID are left alone: no error.
+func (a *App) ForgetReceivedFile(id, sender string) error {
+	s := &a.fx
+	s.mu.Lock()
+	x, err := a.get(id)
+	if err != nil || x.rec.Dir != DirIn || x.rec.Voice || !strings.EqualFold(hex.EncodeToString(x.offer.Sender[:]), sender) {
+		s.mu.Unlock()
+		return nil
+	}
+	if !final(x.rec.State) {
+		s.mu.Unlock()
+		if err := a.CancelFile(id); err != nil && !errors.Is(err, ErrBadState) {
+			return err
+		}
+		return nil
+	}
+	var changed []Transfer
+	if a.cached(x) {
+		if _, ok := a.dropCachedLocked(x); ok {
+			changed = append(changed, snap(x))
+		}
+	}
+	partial := x.rec.State != FileDone
+	s.mu.Unlock()
+	if partial {
+		a.dropPartial(x.offer) // a failed or refused download may have left parts
+	}
+	a.emit(changed...)
+	return nil
 }
 
 // PinFile keeps a received file: the cache never evicts or clears a pinned one.

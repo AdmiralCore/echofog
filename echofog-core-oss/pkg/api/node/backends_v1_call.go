@@ -132,6 +132,47 @@ func (n *NodeApi) SetupCallCallbacks(
 	n.callDomain().SetupCallCallbacks(onActiveSpeaker, onStreamAnnounced, onStreamClosed, onTopologyUpdated)
 }
 
+// RestartCallBridge makes the offer that restarts the broken link between the UI and the core.
+func (n *NodeApi) RestartCallBridge() (string, error) { return n.callDomain().RestartCallBridge() }
+
+// RebuildCallBridge makes a new media bridge for the call; the page answers its offer with SubmitCallAnswer.
+func (n *NodeApi) RebuildCallBridge() (string, error) { return n.callDomain().RebuildCallBridge() }
+
+// RequestCallKeyframe asks the publisher of a watched stream for a key picture (FREEZE-PLI-1).
+func (n *NodeApi) RequestCallKeyframe(streamID string) bool { return n.callDomain().RequestCallKeyframe(streamID) }
+
+// SetupCallLinkCallback tells the UI when the link between it and the core is lost or up.
+func (n *NodeApi) SetupCallLinkCallback(onLink func(up bool)) {
+	n.callDomain().SetupCallLinkCallback(onLink)
+}
+
+func (n *v1CallBackend) RestartCallBridge() (string, error) {
+	if n.node == nil || n.node.CallManager == nil {
+		return "", errCallsUnavailable
+	}
+	return n.node.CallManager.RestartBridgeOffer()
+}
+
+func (n *v1CallBackend) RequestCallKeyframe(streamID string) bool {
+	if n.node == nil || n.node.CallManager == nil {
+		return false
+	}
+	return n.node.CallManager.RequestKeyframe(streamID)
+}
+
+func (n *v1CallBackend) RebuildCallBridge() (string, error) {
+	if n.node == nil || n.node.CallManager == nil {
+		return "", errCallsUnavailable
+	}
+	return n.node.CallManager.RebuildBridgeOffer()
+}
+
+func (n *v1CallBackend) SetupCallLinkCallback(onLink func(up bool)) {
+	if n.node != nil && n.node.CallManager != nil && onLink != nil {
+		n.node.CallManager.OnMediaLink = onLink
+	}
+}
+
 func (n *NodeApi) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
 	n.callDomain().SetupCallMediaCallbacks(onSlot, onKicked)
 }

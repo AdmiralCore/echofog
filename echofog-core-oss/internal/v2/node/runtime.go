@@ -215,9 +215,22 @@ type Config struct {
 	// records of every exit tunnel with (services.md §7). Nil takes the profile of the node's
 	// listeners; padding is never silently off.
 	ExitShapeProfile *shape.Profile
+	// RelayServerLimits overrides the limit per circuit of this node's relay (tests); zero keeps the
+	// limits of the profile.
+	RelayServerLimits relay.Limits
+	// RelayRenewAt and RelayRenewDrain tune the replacement of a relay circuit before the relay's
+	// limit (tests); zero selects the defaults.
+	RelayRenewAt    uint64
+	RelayRenewDrain time.Duration
 	// PunchNet supplies the datagram side of hole punching (T6.2). Nil disables punching: sessions
 	// through a relay stay relayed.
 	PunchNet PunchNetwork
+	// Direct is what the application says about direct paths with a peer (services.md §6.4).
+	Direct DirectPolicy
+	// AllowBirthday is the owner's switch for birthday punching (services.md §6.4.1). Without it
+	// there is none, whatever the profile flag, the configured features or the punch network say.
+	// No application sets it by wiring hole punching.
+	AllowBirthday bool
 	// PortMap holds the test seams and tuning of port mapping (T6.5b). Whether it runs is
 	// Profile.PortMapping; Enabled here is ignored. Zero values select the production gateway.
 	PortMap portmap.Config
@@ -295,6 +308,8 @@ type Runtime struct {
 	control  *session.Control
 	observer *session.Observer
 	bd       *punch.BirthdayShared
+	// punchBudget counts the attempts at each target IP, for all sessions (services.md §6.4)
+	punchBudget *punch.TargetBudget
 	// pm forwards the listener ports at the home router (T6.5b); pmApply serializes the cards
 	// following it, pmPorts is what Start asked for.
 	pm      *portmap.Manager
@@ -351,6 +366,7 @@ type Runtime struct {
 	dgrams     *datagramBroker
 	// call media (T9.3): the transport over live sessions, call_route and the signal port
 	callTr            *callnet.Transport
+	callMediaPort     atomic.Pointer[datagramPort]
 	callSvc           *call.Service
 	callAdmit         atomic.Pointer[func([32]byte) bool]
 	callNodes         callNodeBook // device -> account of the call/2 peers seen (modules_call.go)
@@ -548,6 +564,7 @@ func New(cfg Config) (*Runtime, error) {
 		OnChange: r.publicAddrChanged,
 	})
 	r.bd = &punch.BirthdayShared{}
+	r.punchBudget = punch.NewTargetBudget(r.carrierClock)
 	pmCfg := cfg.PortMap
 	pmCfg.Enabled = cfg.Profile.PortMapping
 	if pmCfg.Clock == nil {
@@ -896,6 +913,9 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		cancel()
 	}
 	closeListeners(listeners)
+	if ps, ok := r.cfg.PunchNet.(*PunchSocket); ok {
+		ps.shutdown()
+	}
 	// the router forgets the forwarded ports now, not when their lifetime runs out
 	_ = r.pm.Close(ctx)
 	if dhtTable != nil {
@@ -1240,6 +1260,9 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 		// A low_power node does not offer idle padding (platforms.md §2).
 		features = withoutFeature(features, idlePaddingFeature)
 	}
+	if r.cfg.Profile.PathMigration {
+		features = withFeature(features, uint32(frame.FeaturePathMigration))
+	}
 	if r.cfg.Profile.Birthday && !r.cfg.Profile.LowPower && r.cfg.PunchNet != nil {
 		features = withFeature(features, uint32(frame.FeatureBirthdayPunch))
 	}
@@ -1256,7 +1279,7 @@ func (r *Runtime) mainLocal(ctx context.Context) (session.LocalIdentity, error) 
 		Card:     peer.Envelope,
 		OwnCards: own,
 		Suites:   suites,
-		Features: features,
+		Features: r.withoutBirthday(features),
 		// The handshake adds its own GREASE service (D18), so the registry offer must not add a
 		// second one: two random GREASE IDs occasionally collide and break "strictly ascending".
 		Services: handshakeServices(r.services.Offer(false)),

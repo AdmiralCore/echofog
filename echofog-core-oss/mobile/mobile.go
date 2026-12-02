@@ -405,6 +405,14 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			Country:         countryOf,
 			Events:          sink,
 		},
+		// direct paths: a phone has no listener and punches from a socket of its own; it asks no
+		// router to forward its port (platforms.md §2).
+		Features: node.AppFeatures(),
+		PunchNet: &node.PunchSocket{},
+		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
+			a := getApp()
+			return a != nil && a.MayLearnAddress(nd)
+		}},
 		// without a listener people come in through the entry node, and the contact link is made from it
 		ReachOnly: i.cards.Visibility() == cards.Hidden,
 		Country:   country,

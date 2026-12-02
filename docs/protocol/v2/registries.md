@@ -37,7 +37,7 @@ is given by the service of the stream they appear on (§4).
 | 0x10 | PATH_BIND | H (instead of HS_HELLO) | `sid(16) ‖ varint path_id ‖ mac(32)` | 56 | wire.md §8.2 |
 | 0x11 | PATH_BIND_OK | H | `varint path_id` | 8 | wire.md §8.2 |
 | 0x12 | PATH_ABANDON | S | `varint path_id ‖ varint code` | 16 | wire.md §8.3 |
-| 0x13 | PUNCH_OFFER | S | `PunchOffer { repeated bytes addrs = 1; uint64 nonce = 2; uint32 nat = 3; uint32 port_lo = 4; uint32 port_hi = 5; uint32 samples = 6; uint32 mode = 7; }`, each addr `family(1) ‖ ip ‖ port(2)`, ≤ 4 used; fields 3–7 are the `birthday-punch` additions | 256 | services.md §6.4 |
+| 0x13 | PUNCH_OFFER | S | `PunchOffer { repeated bytes addrs = 1; uint64 nonce = 2; uint32 nat = 3; uint32 port_lo = 4; uint32 port_hi = 5; uint32 samples = 6; uint32 mode = 7; bytes mask = 8; }`, each addr `family(1) ‖ ip ‖ port(2)`, ≤ 4 used; fields 3–7 are the `birthday-punch` additions; `mask` is the x25519 key (33 bytes) of the sender's punch socket, only beside an address | 256 | services.md §6.4 |
 | 0x14 | PUNCH_SYNC | S | `u64 nonce` echoed; the sender starts RTT/2 later, the receiver at once | 8 | services.md §6.4 |
 | 0x18 | MUX_STREAM | B | `varint stream_id ‖ u8 flags ‖ data` | 16400 | wire.md §5.2 |
 | 0x19 | MUX_RESET | B | `varint stream_id ‖ varint code` | 16 | wire.md §5.2 |
@@ -120,10 +120,10 @@ negotiated set is the intersection ([handshake.md](handshake.md) §7).
 | ID | Name | Meaning |
 |---|---|---|
 | 0x0000 | — | reserved |
-| 0x0001 | `path-migration` | PATH_BIND on further carrier connections and on relay circuits (wire.md §8) |
+| 0x0001 | `path-migration` | PATH_BIND on further carrier connections and on relay circuits (wire.md §8). The client builds (desktop and mobile) offer it from cand11.1; a server node does not |
 | 0x0002 | `multipath` | reserved: several active paths at once (later) |
 | 0x0003 | `idle-padding` | the peer sends PADDING frames when idle, following its shape profile |
-| 0x0004 | `observed-addr` | the responder reports the initiator's observed address (OBSERVED_ADDR, HsResp.observed) |
+| 0x0004 | `observed-addr` | the responder reports the initiator's observed address (OBSERVED_ADDR, HsResp.observed). The client builds and the server node offer it |
 | 0x0005 | `early-data` | the responder processes 0-RTT data in HsInit.early |
 | 0x0006 | `card-push` | either side may push a newer card with CARD_UPDATE |
 | 0x0007 | `stream-resume` | reserved: streams that survive a path change by offset (successor of v1 TCP rotation) |
@@ -411,3 +411,28 @@ least 3 answers and a strict majority agreeing within 2 s.
 | `https://www.microsoft.com/` |
 | `https://www.apple.com/` |
 | `https://www.google.com/` |
+
+## 13. Event kinds of the conversation log
+
+`Event.kind` of a conversation log (the layout and the older kinds:
+`echofog-core-oss/docs/design/conversation-log.md`). A build that does not know a kind follows
+[versioning.md](versioning.md) §3.9.
+
+| Kind | Name | Section |
+|---|---|---|
+| 1 | MSG | conversation-log.md |
+| 2 | EDIT | conversation-log.md |
+| 3 | DELETE | conversation-log.md |
+| 4 | REACT | conversation-log.md |
+| 5 | PIN | conversation-log.md |
+| 6 | MEMBER | conversation-log.md |
+| 7 | CHANNEL | conversation-log.md |
+| 8 | THREAD | conversation-log.md |
+| 9 | PROFILE (the group's picture) | conversation-log.md; [group-meta.md](group-meta.md) §1 |
+| 10 | CLOSE (`group.close`) | versioning.md §3.9 |
+| 11 | PIXEL | [pixelwall.md](pixelwall.md) |
+| 12 | SOUND | [soundreact.md](soundreact.md) |
+| 13 | AVATAR (a member's pose) | [avatars-live.md](avatars-live.md) |
+| 14 | REACH | [drafts/reach-card.md](drafts/reach-card.md) §7 |
+| 15 | GROUP META (name and description) | [group-meta.md](group-meta.md) |
+| 16 | MEMBER PROFILE (name, avatar, contact permit) | [member-profile.md](member-profile.md) |

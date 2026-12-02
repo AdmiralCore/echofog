@@ -113,6 +113,9 @@ func (n *NodeApi) OwnHTTPClient() *http.Client {
 		}
 		return nil
 	}
+	if n.V2Blocked() {
+		return nil // protocol 2 is closed for the profile's own route: nothing goes out beside it
+	}
 	n.vpn.mu.Lock()
 	srv := n.vpn.server
 	n.vpn.mu.Unlock()

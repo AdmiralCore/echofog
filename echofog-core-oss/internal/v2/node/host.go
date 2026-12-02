@@ -56,6 +56,8 @@ type DialOpt struct {
 	// repair marks a dial that replaces a path of a session that lost its working path: its
 	// failures inside the outage are not the H15 penalty signal and do not grow the backoff (T3.13).
 	repair bool
+	// unproven binds an added path as one that carries nothing until it has proven itself (wire.md §8.6).
+	unproven bool
 	// space marks a dial by the group pass a member of a space published: a shared secret, dialed
 	// with CONNECT.expect through a bound relay only.
 	space bool

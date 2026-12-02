@@ -81,6 +81,9 @@ type groupRec struct {
 	JoinSent bool `json:"joinSent,omitempty"`
 	// Added: this node was let in and the screen was told of it, once.
 	Added bool `json:"added,omitempty"`
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"). Its line says so
+	// and stays in the list until the person removes it from there; a new join makes a new record.
+	Ended string `json:"ended,omitempty"`
 }
 
 // GroupBook is the register of the groups this node is in and the group rules the conversation
@@ -229,6 +232,21 @@ func (b *GroupBook) reopenJoin(id string) (groupRec, bool) {
 		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
 	}
 	return *r, true
+}
+
+// markEnded keeps that this node was removed from a group or banned from it: the first such word holds.
+func (b *GroupBook) markEnded(id, reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	r, ok := b.recs[id]
+	if !ok || r.Ended != "" {
+		return
+	}
+	r.Ended = reason
+	if raw, err := json.Marshal(r); err == nil {
+		_ = b.cfg.Store.Put([]byte(groupPrefix+id), raw)
+	}
 }
 
 // forget removes a record.

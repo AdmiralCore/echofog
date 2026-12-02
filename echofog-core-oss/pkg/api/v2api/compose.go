@@ -149,6 +149,20 @@ type ComposeConfig struct {
 	VoiceRooms bool
 	// FetchFiles: the app takes files from their senders over files/2 streams of the runtime.
 	FetchFiles bool
+
+	// Features are the L2 features the node offers in handshakes (node.AppFeatures() for every host).
+	Features []uint32
+	// PunchNet is the datagram side of hole punching: the socket of the node's listener, or one of its own
+	// for a node without a listener (a phone, a desktop that does not listen). Nil: no punching.
+	PunchNet node.PunchNetwork
+	// Direct says who may learn the node's address. Its Peer is the host's own question; with none
+	// Compose asks the app layer (a contact may, nobody else), which is what every host did.
+	Direct node.DirectPolicy
+	// ChatEvents are what the host also wants to hear of the chat: each is called after Compose's own
+	// handler (the app layer, the delivery states) and only when set.
+	ChatEvents chat.Events
+	// OnConfig sees the node configuration Compose made, just before the runtime is built (tests).
+	OnConfig func(*node.Config)
 }
 
 // Composed is what Compose built.
@@ -195,18 +209,43 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		ncfg.Access = mgr
 	}
 	ncfg.Chat = true
+	host := cfg.ChatEvents
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) {
 			if a := getApp(); a != nil {
 				a.OnIncoming(context.Background(), in.From, in.Message)
 			}
+			if host.Message != nil {
+				host.Message(in)
+			}
 		},
-		Status: func(id [16]byte, state chat.State) { states.OnStatus(id, state) },
+		Status: func(id [16]byte, state chat.State) {
+			states.OnStatus(id, state)
+			if host.Status != nil {
+				host.Status(id, state)
+			}
+		},
 		Control: func(from [32]byte, c *chatpb.Control) {
 			if a := getApp(); a != nil {
 				a.OnControl(from, c)
 			}
+			if host.Control != nil {
+				host.Control(from, c)
+			}
 		},
+	}
+	// direct paths: the features, the punch socket and who may learn the node's address
+	if cfg.Features != nil {
+		ncfg.Features = cfg.Features
+	}
+	if cfg.PunchNet != nil {
+		ncfg.PunchNet = cfg.PunchNet
+	}
+	if ncfg.Direct = cfg.Direct; ncfg.Direct.Peer == nil {
+		ncfg.Direct.Peer = func(nd [32]byte) bool {
+			a := getApp()
+			return a != nil && a.MayLearnAddress(nd)
+		}
 	}
 	ncfg.MailboxRelays = func() [][32]byte { return MailboxRelays(ref.Get()) }
 	ncfg.ChatContacts = func() [][32]byte { return ContactNodes(getApp()) }
@@ -216,6 +255,9 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				a.FileServed(fid, nd)
 			}
 		}
+	}
+	if cfg.OnConfig != nil {
+		cfg.OnConfig(&ncfg)
 	}
 	rt, err := node.New(ncfg)
 	if err != nil {

@@ -134,6 +134,7 @@ type chatBackend interface {
 // groupBackend is the groups and channels domain.
 type groupBackend interface {
 	AddGroupMember(groupID, pubKeyHex string) error
+	AddContactFromSpace(groupID, node string) error
 	ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error)
 	ChatChannelMove(ref ChatRef, id string, index int) error
 	ChatChannelPlace(ref ChatRef, id, parent string) error
@@ -146,6 +147,7 @@ type groupBackend interface {
 	ChatThreadTitle(ref ChatRef, root, title string) error
 	ChatThreads(ref ChatRef) ([]ChatMessage, error)
 	CreateGroup(title, description, kind string) (GroupDTO, error)
+	SaveSpaceMeta(groupID, title, description string) error
 	DeleteGroup(groupID string) error
 	GetGroupInvite(groupID string) (string, error)
 	GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error)
@@ -168,6 +170,7 @@ type groupBackend interface {
 	ListGroupMembers(groupID string) ([]GroupMemberDTO, error)
 	ListGroups() ([]GroupDTO, error)
 	RemoveGroupMember(groupID, memberID string, ban bool) error
+	ForgetGroup(groupID string) error
 	RetryPendingJoins() (int, error)
 	UnbanGroupMember(groupID, memberID string) error
 	GroupBans(groupID string) ([]string, error)
@@ -232,6 +235,12 @@ type callBackend interface {
 	StartStream(streamID, mediaType, qualityID string) error
 	StopScreenShare(streamID string) error
 	SubmitCallAnswer(sdpAnswer string) error
+	RestartCallBridge() (string, error)
+	// RebuildCallBridge makes a new media bridge for the call after the old one gave up (STREAM-FREEZE-3).
+	RebuildCallBridge() (string, error)
+	// RequestCallKeyframe asks the publisher of a watched stream for a key picture (FREEZE-PLI-1); false when not asked.
+	RequestCallKeyframe(streamID string) bool
+	SetupCallLinkCallback(onLink func(up bool))
 	SwitchCallRelay(via string) error
 	UnwatchStream(streamID string) error
 	UpdateStreamQuality(streamID, qualityID string) error

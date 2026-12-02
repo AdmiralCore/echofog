@@ -1,6 +1,9 @@
 <script>
   import { onMount } from 'svelte';
-  import { screen, boot } from './lib/stores/session.js';
+  import { screen, boot, lockedByApp } from './lib/stores/session.js';
+  import { on } from './lib/api.js';
+  import { closeChats } from './lib/stores/chats.js';
+  import { panicClear } from './lib/stores/call.store.js';
   import Auth from './lib/views/Auth.svelte';
   import PhoneHome from './lib/views/PhoneHome.svelte';
   import Shell from './lib/views/Shell.svelte';
@@ -17,7 +20,16 @@
   // the host's screens, and until the desktop's screens work there it has a screen of its own.
   const phone = typeof window !== 'undefined' && !!window.__efandroid;
 
-  onMount(() => { if (!phone) boot(); });
+  onMount(() => {
+    // the Go side locked by itself (SEC-REST-1): what the window holds of the session goes, the password comes back
+    const off = on('autolock', async () => {
+      try { await panicClear(); } catch (_) { /* the node is already stopped */ }
+      closeChats();
+      lockedByApp();
+    });
+    if (!phone) boot();
+    return off;
+  });
 </script>
 
 {#if phone}

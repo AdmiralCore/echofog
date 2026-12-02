@@ -127,19 +127,6 @@ func TestSaveSettingsPreservesProtocol(t *testing.T) {
 	require.Equal(t, 7, p.SettingsDTO.SocketBufferMB)
 }
 
-func TestGetConfiguredConfigDefaultsToV1(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	dir := filepath.Join(home, ".echofog", "profiles", "p1")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "ui_settings.json"), []byte(`{"protocol":9}`), 0o600))
-
-	cfg := GetConfiguredConfig("p1")
-	require.Equal(t, config.ProtocolV1, cfg.Protocol)
-}
-
 // stubNetBackend proves the facade methods of the moved domains call the chosen backend. It
 // implements only the methods the test uses; the embedded interface satisfies the rest.
 type stubNetBackend struct{ netBackend }

@@ -154,6 +154,9 @@ type ActiveRoomState struct {
 	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
 	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
 	pressure func() (dropped uint64, backlog int)
+	// offered is what the rate control reads as the video its encoders produced, bytes so far
+	// (offeredBytes); nil: the dispatcher's count.
+	offered func() uint64
 	// feedback holds the latest path report of each child on each stream (feedback.go)
 	feedback     map[string]map[types.PeerID]viewerReport
 	lastFeedback time.Time
@@ -165,6 +168,16 @@ type ActiveRoomState struct {
 	// ownLevel our own path on each stream we watch, from our last report
 	layers   map[string]map[types.PeerID]*childLayers
 	ownLevel map[string]media.Congestion
+	// sentFeedback is the report last sent up on each watched stream
+	sentFeedback map[string]media.Feedback
+	// what the stream events told last: the path to each member, the drops and when
+	seenPaths     map[types.PeerID]seenPath
+	mediaPaths    map[types.PeerID]seenPath // the last path there was, through times without one
+	overflowAt    time.Time
+	overflowDrops transport.LinkDrops
+	overflowVideo uint64
+	// keyframesAsked counts the key pictures this node asked for on each stream it watches
+	keyframesAsked map[string]uint64
 
 	lastJoin, lastMemberHB, lastCoordHB, lastPing, lastReconcile, lastSeenGC, lastSyncReq, lastParentLost time.Time
 
@@ -191,6 +204,7 @@ type ActiveRoomState struct {
 	lastRejoinProbe time.Time
 	lastStatsLog    time.Time
 	lastStats       media.DispatcherStats
+	lastDrops       transport.LinkDrops
 	// pendingKeys holds keys sent by a coordinator we do not follow yet (we still think we lead
 	// the call); the one from the coordinator we yield to is applied then (mediakey.go)
 	pendingKeys map[types.PeerID]pendingMediaKey
@@ -225,6 +239,15 @@ func (room *ActiveRoomState) videoPressure() (dropped uint64, backlog int) {
 	return room.Dispatcher.VideoPressure()
 }
 
+// offeredBytes is the video the node's own streams were given to send, bytes so far: the one set
+// on the room, else the dispatcher's count.
+func (room *ActiveRoomState) offeredBytes() uint64 {
+	if room.offered != nil {
+		return room.offered()
+	}
+	return room.Dispatcher.LocalVideoBytes()
+}
+
 // RoomSnapshot is a read-only view of the room, for UI and tests.
 type RoomSnapshot struct {
 	CallID        string
@@ -240,6 +263,8 @@ type RoomSnapshot struct {
 
 // CallManager orchestrates Voice Backbone Trees and On-Demand Multi-Stream Video Trees.
 type CallManager struct {
+	usage usageMeter // what the process takes, for the stream statistics
+
 	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.
 	whispering atomic.Bool
 	mu         sync.RWMutex
@@ -294,6 +319,11 @@ type CallManager struct {
 
 	// encoders are captures encoded outside the webview, by capture role (see SetLocalEncoder)
 	encoders map[string]LocalEncoder
+	// preview decides which packets of our own screen the preview takes (preview_gate.go); only the
+	// capture's publish goroutine uses it
+	preview previewGate
+	// userKeyframeAt is when the window last asked for a key picture of a stream (RequestKeyframe, FREEZE-PLI-1)
+	userKeyframeAt map[string]time.Time
 
 	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
 	rewindCfg rewindConfig
@@ -316,6 +346,9 @@ type CallManager struct {
 	OnKeyframeRequest func(streamID string)
 	// OnMedia receives every decrypted unit delivered to this node (recording, tests, SDK).
 	OnMedia func(packet *media.MediaPacket)
+	// OnMediaLink reports that the link to the UI's media was lost (false) or is up (true).
+	OnMediaLink func(up bool)
+
 	// OnMediaSlot reports which remote speaker/stream plays on which UI track.
 	OnMediaSlot func(ev bridge.SlotEvent)
 	// OnKicked fires when the room voted this node out.

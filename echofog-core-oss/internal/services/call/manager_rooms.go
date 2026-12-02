@@ -70,6 +70,10 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		weakKeyframe:   make(map[string]time.Time),
 		layers:         make(map[string]map[types.PeerID]*childLayers),
 		ownLevel:       make(map[string]media.Congestion),
+		sentFeedback:   make(map[string]media.Feedback),
+		seenPaths:      make(map[types.PeerID]seenPath),
+		mediaPaths:     make(map[types.PeerID]seenPath),
+		keyframesAsked: make(map[string]uint64),
 		startedAt:      now,
 		waitingSince:   now,
 		lastStatsLog:   now,
@@ -78,6 +82,10 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	}
 	if coordinator == m.selfID {
 		room.coordSince = now
+	}
+	if c, ok := m.sender.(transport.DropCounter); ok {
+		room.lastDrops = c.LinkDrops() // the media lines count from the call's start
+		room.overflowDrops = room.lastDrops
 	}
 	if kx, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
 		room.kxPriv = kx // without one this node keeps the room key, as an older one does
@@ -105,6 +113,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	if b, err := bridge.NewLocalMediaBridge(bridge.Options{
 		OnLocalRTP:       m.onWebviewRTP,
 		OnSlot:           m.onBridgeSlot,
+		OnState:          m.onBridgeLink,
 		OnKeyframeNeeded: m.requestKeyframe,
 		// our own preview's decoder: served like a viewer's request, by our encoder
 		OnPreviewKeyframeNeeded: m.previewKeyframe,

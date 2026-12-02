@@ -21,6 +21,10 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
+// DefaultPerCircuit is the default limit of the bytes one circuit carries, both ways together
+// (services.md §6.5).
+const DefaultPerCircuit = 4 << 30
+
 // Limits are the relay side limits of services.md §6.5. Zero fields take the specification
 // values; tests lower them.
 type Limits struct {
@@ -57,7 +61,7 @@ func (l *Limits) fill() {
 		l.Idle = 5 * time.Minute
 	}
 	if l.PerCircuit == 0 {
-		l.PerCircuit = 4 << 30
+		l.PerCircuit = DefaultPerCircuit
 	}
 	if l.PerPeerDay == 0 {
 		l.PerPeerDay = 16 << 30
@@ -115,6 +119,8 @@ type ServerConfig struct {
 	// Incoming, when set, takes the streams whose first frame is INCOMING (R → B); the first frame is
 	// passed on because it was already read.
 	Incoming func(ctx context.Context, p Peer, st *mux.Stream, first frame.Frame)
+	// Probe is what the relay asks of the machine for its metrics (nil: the system's own).
+	Probe SysProbe
 }
 
 type sysClock struct{}
@@ -139,6 +145,12 @@ type circuit struct {
 	last    atomic.Int64
 	done    chan struct{}
 	once    sync.Once
+
+	ab, ba dirMeter     // what the copying of each direction did (metrics.go)
+	hit    atomic.Int32 // the limit that was hit last (hitCircuit, hitDay)
+	// what the last metrics tick saw, under metrics.mu
+	seen   [2]dirSeen
+	seenAt time.Time
 }
 
 func (c *circuit) other(sid [16]byte) (end, bool) {
@@ -155,6 +167,8 @@ func (c *circuit) other(sid [16]byte) (end, bool) {
 type Server struct {
 	cfg ServerConfig
 	clk carrier.Clock
+
+	metrics metricsState // MetricsTick
 
 	mu       sync.Mutex
 	circuits map[uint64]*circuit
@@ -206,6 +220,14 @@ type Stats struct {
 	Violations       atomic.Uint64
 	Forwarded        atomic.Uint64 // RELAY_DGRAM forwarded
 	RegisterRejected atomic.Uint64 // REGISTER with a bad day or over the per-node limit
+	LimitKills       atomic.Uint64 // stream circuits ended because a cap was exceeded
+	KillsCircuit     atomic.Uint64 // ... of them, the circuit's own 4 GiB (or a signal circuit's)
+	KillsDay         atomic.Uint64 // ... of them, the sender's budget for the day
+	DgramBadFrame    atomic.Uint64 // datagrams dropped: not a frame
+	DgramNoCircuit   atomic.Uint64 // ... no such datagram circuit
+	DgramNotEnd      atomic.Uint64 // ... the sender is not an end of it, or the far end takes no datagrams
+	DgramOverLimit   atomic.Uint64 // ... over a cap or the rate
+	DgramSendFailed  atomic.Uint64 // ... the far end's session refused it
 }
 
 // NewServer returns a relay server.
@@ -415,6 +437,16 @@ func (s *Server) registrant(rid, from [32]byte, expect []byte) ([32]byte, bool) 
 	return only, others == 1
 }
 
+// sourceOf is the source a peer counts under for the per-IP limit. A peer whose address is not known
+// has none: counting them together would give all of them one budget, which the first circuits would
+// use up for the whole relay.
+func sourceOf(p Peer) (netip.Addr, bool) {
+	if !p.Remote.IsValid() {
+		return netip.Addr{}, false
+	}
+	return ipKey(p.Remote.Addr()), true
+}
+
 // ipKey is the unit the per-IP limit counts: an IPv4 address, or the /64 of an IPv6 one (a host
 // owns a whole /64, so counting single addresses would give it no limit; T2.4-fix1 A-4).
 func ipKey(a netip.Addr) netip.Addr {
@@ -429,15 +461,17 @@ func ipKey(a netip.Addr) netip.Addr {
 // total, before the target is looked up and whatever the target is. The limit is therefore
 // answered the same way for present and absent targets (§6.3: a prober learns nothing).
 func (s *Server) reserveRequester(a Peer) bool {
-	ip := ipKey(a.Remote.Addr())
+	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lim := s.cfg.Limits
-	if s.perSess[a.SID] >= lim.PerSession || s.perIP[ip] >= lim.PerIP || s.active >= lim.Total {
+	if s.perSess[a.SID] >= lim.PerSession || (known && s.perIP[ip] >= lim.PerIP) || s.active >= lim.Total {
 		return false
 	}
 	s.perSess[a.SID]++
-	s.perIP[ip]++
+	if known {
+		s.perIP[ip]++
+	}
 	s.active++
 	return true
 }
@@ -458,7 +492,7 @@ func (s *Server) reserveTarget(a, b Peer) bool {
 }
 
 func (s *Server) release(c *circuit) {
-	ip := ipKey(c.a.peer.Remote.Addr())
+	ip, known := sourceOf(c.a.peer)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.circuits, c.cid)
@@ -473,6 +507,9 @@ func (s *Server) release(c *circuit) {
 	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
 	if s.perPair[pair]--; s.perPair[pair] <= 0 {
 		delete(s.perPair, pair)
+	}
+	if !known {
+		return
 	}
 	if s.perIP[ip]--; s.perIP[ip] <= 0 {
 		delete(s.perIP, ip)
@@ -598,12 +635,15 @@ func (s *Server) unreserve(a, b Peer) {
 
 // unreserveRequester returns the slot taken by reserveRequester when no circuit follows.
 func (s *Server) unreserveRequester(a Peer) {
-	ip := ipKey(a.Remote.Addr())
+	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active--
 	if s.perSess[a.SID]--; s.perSess[a.SID] <= 0 {
 		delete(s.perSess, a.SID)
+	}
+	if !known {
+		return
 	}
 	if s.perIP[ip]--; s.perIP[ip] <= 0 {
 		delete(s.perIP, ip)
@@ -884,8 +924,8 @@ func (s *Server) run(ctx context.Context, c *circuit) {
 	da, db := c.a.stream.Detach(), c.b.stream.Detach()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); s.splice(c, c.a.peer.Node, da, db) }()
-	go func() { defer wg.Done(); s.splice(c, c.b.peer.Node, db, da) }()
+	go func() { defer wg.Done(); s.splice(c, c.a.peer.Node, da, db, &c.ab) }()
+	go func() { defer wg.Done(); s.splice(c, c.b.peer.Node, db, da, &c.ba) }()
 	wg.Wait()
 	_ = da.Close()
 	_ = db.Close()
@@ -936,21 +976,37 @@ func (s *Server) kill(c *circuit) {
 
 // splice copies bytes from src to dst and nothing else, counting them against the circuit, the
 // sender's day and rate.
-func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached) {
+func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached, m *dirMeter) {
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			m.in.Add(uint64(n))
 			c.last.Store(s.clk.Now().UnixNano())
 			if s.tap != nil {
 				s.tap(c.cid, sender, buf[:n])
 			}
 			v, wait := s.account(c, sender, uint64(n), false)
+			if v == verdictKill {
+				s.stats.LimitKills.Add(1)
+				if c.hit.Load() == hitDay {
+					s.stats.KillsDay.Add(1)
+				} else {
+					s.stats.KillsCircuit.Add(1)
+				}
+			}
+			paceStart := s.clk.Now()
 			if v == verdictKill || (wait > 0 && !s.sleep(c, wait)) {
 				s.kill(c)
 				return
 			}
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+			if wait > 0 { // the time the pause took on the server's clock, not what was asked for
+				m.pacedNs.Add(int64(s.clk.Now().Sub(paceStart)))
+			}
+			started := m.writing(n)
+			_, werr := dst.Write(buf[:n])
+			m.written(started, n)
+			if werr != nil {
 				s.kill(c)
 				return
 			}
@@ -990,6 +1046,7 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 		if datagram {
 			c.bytes.Add(^(n - 1))
 		}
+		c.hit.Store(hitCircuit)
 		return over()
 	}
 	now := s.clk.Now()
@@ -1002,6 +1059,7 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 		if datagram {
 			c.bytes.Add(^(n - 1))
 		}
+		c.hit.Store(hitDay)
 		return over()
 	}
 	if now.Sub(s.pruned) >= time.Second {
@@ -1075,6 +1133,7 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 	cid, n, err := frame.ParseVarint(payload)
 	if err != nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramBadFrame.Add(1)
 		return
 	}
 	s.mu.Lock()
@@ -1082,20 +1141,24 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 	s.mu.Unlock()
 	if c == nil || c.mode != ModeDatagram {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramNoCircuit.Add(1)
 		return
 	}
 	to, ok := c.other(from.SID)
 	if !ok || to.peer.SendDatagram == nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramNotEnd.Add(1)
 		return
 	}
 	if v, _ := s.account(c, from.Node, uint64(len(payload)-n), true); v != verdictOK {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramOverLimit.Add(1)
 		return
 	}
 	c.last.Store(s.clk.Now().UnixNano())
 	if err := to.peer.SendDatagram(frame.DgramRelay, payload); err != nil {
 		s.stats.DatagramsDropped.Add(1)
+		s.stats.DgramSendFailed.Add(1)
 		return
 	}
 	s.stats.Forwarded.Add(1)

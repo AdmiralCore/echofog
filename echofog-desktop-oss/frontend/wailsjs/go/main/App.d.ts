@@ -136,6 +136,8 @@ export function GetLANDiscovery():Promise<node.LANStatus>;
 
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
+export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
 
 export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
@@ -365,6 +367,8 @@ export function RemoveBootstrapNode(arg1:string):Promise<void>;
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 export function UnbanGroupMember(arg1:string,arg2:string):Promise<void>;
 export function GroupBans(arg1:string):Promise<Array<string>>;
+export function ForgetGroup(arg1:string):Promise<void>;
+export function RetryPendingJoins():Promise<number>;
 
 export function RemoveJoinedPeer(arg1:string):Promise<void>;
 
@@ -375,6 +379,8 @@ export function RequestRelayChange(arg1:string):Promise<void>;
 export function RotateAccessSecret():Promise<string>;
 
 export function RollDice(arg1:string,arg2:string,arg3:string,arg4:number):Promise<void>;
+
+export function RestartCallBridge():Promise<string>;
 
 export function SaveConnectionReport(arg1:string):Promise<string>;
 

@@ -191,3 +191,116 @@ function showsSomething(t) {
   }
   return visible;
 }
+
+// ---- the look of tones and strokes (STREAM-FX-1): what the client draws; the wire is unchanged --------------
+
+/** The animation class of a tone's comment (its keyframes are in StageOverlay.svelte, transform and opacity only). */
+const TONE_FX = {
+  joy: 'fx-joy', shout: 'fx-shout', cry: 'fx-cry', sad: 'fx-sad', scared: 'fx-scared',
+  whisper: 'fx-whisper', sarcasm: 'fx-sarcasm', love: 'fx-love', mystic: 'fx-mystic',
+};
+
+/** The effect class of a tone; an unknown tone has none. */
+export function toneEffect(tone) {
+  return Object.prototype.hasOwnProperty.call(TONE_FX, tone) ? TONE_FX[tone] : '';
+}
+
+const graphemer = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** The text as graphemes (an emoji or a letter with its mark is one piece), so the letters can be animated apart. */
+export function splitGraphemes(text) {
+  if (typeof text !== 'string' || !text) return [];
+  if (graphemer) return Array.from(graphemer.segment(text), (s) => s.segment);
+  return Array.from(text);
+}
+
+/** The letters of a running comment, each drawn in a box of its own. */
+export function commentLetters(text) {
+  return splitGraphemes(text).map((ch) => ({
+    ch: /^\s+$/u.test(ch) ? '\u00a0' : ch,
+    emoji: /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(ch) && !/^[\u00a9\u00ae\u2122]$/u.test(ch),
+  }));
+}
+
+/** The animation class of a tone's preview in the tone list. */
+export function previewEffect(tone, still) {
+  return still ? '' : toneEffect(tone);
+}
+
+/** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */
+export function smoothPath(points) {
+  if (points.length <= 2) return points.slice();
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, ctrl: a });
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+/** The width of point i of n: the ends taper to a third of the pen, the middle is the full pen. */
+export function taperWidth(i, n, w) {
+  if (n <= 1) return w * 0.6;
+  const t = Math.min(i, n - 1 - i) / Math.max(1, Math.floor((n - 1) / 2));
+  return w * (0.33 + 0.67 * Math.min(1, t));
+}
+
+/** Subscribes the overlay's handlers to the bus of call events, each under the guard. Returns what unsubscribes them. */
+export function wireOverlay(bus, guard, handlers) {
+  return Object.entries(handlers).map(([type, fn]) => bus.on(type, guard.wrap(type, fn)));
+}
+
+/** Running comments, at most `max` at once. `show(event, done)` says whether it drew one; done() ends it. */
+export function createRunningLimit(show, max = DANMAKU_MAX) {
+  let active = 0;
+  return {
+    push(ev) {
+      if (active >= max) return false;
+      let ended = false;
+      if (!show(ev, () => { if (!ended) { ended = true; active--; } })) return false;
+      active++;
+      return true;
+    },
+  };
+}
+
+// the calls whose overlay was switched off. Kept here and not in the component: the tile makes the overlay anew on
+// every focus. Only the latest are remembered; a call's ID is not used again.
+const offCalls = new Set();
+const OFF_CALLS_MAX = 32;
+
+/**
+ * The guard of the overlay's handlers (STREAM-FX-1): a handler that throws switches the layer off until the call
+ * ends. It is not retried, the layer is cleared once, and one line goes to the log. The video is not touched.
+ * `callKey` names the call; without it (or with no ID yet) the guard remembers only itself.
+ */
+export function createOverlayGuard({ log = () => {}, clear = () => {}, callKey = () => '' } = {}) {
+  let off = false; // for a guard that has no call's ID
+  const enabled = () => {
+    const key = callKey();
+    return key ? !offCalls.has(key) : !off;
+  };
+  const switchOff = () => {
+    const key = callKey();
+    if (!key) { off = true; return; }
+    offCalls.add(key);
+    if (offCalls.size > OFF_CALLS_MAX) offCalls.delete(offCalls.values().next().value);
+  };
+  return {
+    enabled,
+    wrap(name, fn) {
+      return (...args) => {
+        if (!enabled()) return undefined;
+        try {
+          return fn(...args);
+        } catch (err) {
+          switchOff();
+          clear();
+          log(`overlay ${name} off: ${err && err.message ? err.message : err}`);
+          return undefined;
+        }
+      };
+    },
+  };
+}

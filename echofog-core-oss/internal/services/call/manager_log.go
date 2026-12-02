@@ -88,6 +88,18 @@ func mediaArgs(s media.DispatcherStats, prev *media.DispatcherStats) []any {
 	}
 }
 
+// linkDropArgs is what the node dropped of call datagrams since prev. A session that closed takes
+// its counts with it, so a sum may be lower than before: that reads as nothing new.
+func linkDropArgs(now, prev transport.LinkDrops) []any {
+	since := func(a, b uint64) uint64 { return a - min(a, b) }
+	return []any{
+		"link_port_dropped", since(now.Port, prev.Port),
+		"link_session_dropped", since(now.Session, prev.Session),
+		"link_carrier_lost", since(now.Carrier, prev.Carrier),
+		"link_rate_dropped", since(now.Rate, prev.Rate),
+	}
+}
+
 // statsTickLocked writes the periodic media line of an active call.
 func (m *CallManager) statsTickLocked(room *ActiveRoomState, now time.Time) {
 	if now.Sub(room.lastStatsLog) < statsLogInterval {
@@ -98,6 +110,11 @@ func (m *CallManager) statsTickLocked(room *ActiveRoomState, now time.Time) {
 	args := append([]any{"call_id", calllog.Call(room.CallID), "members", len(room.ConnectedPeers),
 		"streams", room.StreamEngine.ActiveStreams(), "send_kbps", int(room.sendRate.kbps)}, mediaArgs(s, &room.lastStats)...)
 	room.lastStats = s
+	if c, ok := m.sender.(transport.DropCounter); ok {
+		drops := c.LinkDrops()
+		args = append(args, linkDropArgs(drops, room.lastDrops)...)
+		room.lastDrops = drops
+	}
 	m.logger.Info("Call media stats (last 30s)", args...)
 }
 

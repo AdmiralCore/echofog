@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -33,7 +34,11 @@ func (r *Runtime) registerRelay() {
 	// node that may relay for others serves CONNECT and REGISTER; the others end such streams with
 	// CodeServiceUnsupported.
 	serves := relaysForOthers(r.cfg.Profile)
-	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: relayLimits(r.cfg.Profile),
+	limits := relayLimits(r.cfg.Profile)
+	if v := r.cfg.RelayServerLimits.PerCircuit; v != 0 {
+		limits.PerCircuit = v
+	}
+	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: limits,
 		Refuse: !serves, Incoming: r.relayc.onIncoming})
 	r.relaySrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
@@ -59,6 +64,40 @@ func (r *Runtime) registerRelay() {
 			srv.HandleDatagram(r.relayPeer(d.Peer, r.sendDatagramTo(d.Peer.SID)), d.Payload)
 		}
 	}()
+	r.logRelayMetrics(srv)
+}
+
+// relayMetricsEvery is how often a node that serves relays writes what its circuits carry.
+const relayMetricsEvery = 5 * time.Second
+
+// logRelayMetrics writes a line a circuit that carries enough, and one for the node, every
+// relayMetricsEvery (STREAM-METRICS-1c). A node with no log writes nothing.
+func (r *Runtime) logRelayMetrics(srv *relay.Server) {
+	if r.log == nil {
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		tick := time.NewTicker(relayMetricsEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case now := <-tick.C:
+				srv.LogMetrics(r.log, now)
+			}
+		}
+	}()
+}
+
+// RelayStats are the counters of this node's relay side; nil before the modules are registered.
+func (r *Runtime) RelayStats() *relay.Stats {
+	if r.relaySrv == nil {
+		return nil
+	}
+	return r.relaySrv.Stats()
 }
 
 // forgetRelayNode drops what this node's relay holds for the peer of an ended session, unless the
@@ -117,10 +156,33 @@ func (r *Runtime) sessionBySID(sid [16]byte) *session.Established {
 // relayDirectory is R's view of its connected nodes: the live sessions of the session table.
 type relayDirectory struct{ r *Runtime }
 
+// inviteCandidate is one session of a node that the relay could invite.
+type inviteCandidate struct {
+	id     int
+	path   bool
+	active time.Time
+}
+
+// pickInvite is the index of the session to invite, or -1: one with a path wins over one without, and
+// of those the one that was active last. The table is a map, so the order of its sessions says
+// nothing: an account that restored on another device has the session of the old one beside the new
+// one until the old one is swept, and the old one never answers.
+func pickInvite(cands []inviteCandidate) int {
+	best := -1
+	for i, c := range cands {
+		if best < 0 || (c.path && !cands[best].path) || (c.path == cands[best].path && c.active.After(cands[best].active)) {
+			best = i
+		}
+	}
+	return best
+}
+
 func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 	if d.r.table == nil {
 		return nil, false
 	}
+	var cands []inviteCandidate
+	var ests []*session.Established
 	for _, est := range d.r.table.Sessions() {
 		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node {
 			continue
@@ -133,7 +195,12 @@ func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 		if est.Session.GoingAway() {
 			continue
 		}
-		return relayTarget{d.r, est}, true
+		_, _, hasPath := est.Paths()
+		cands = append(cands, inviteCandidate{id: len(ests), path: hasPath, active: lastActivity(est)})
+		ests = append(ests, est)
+	}
+	if i := pickInvite(cands); i >= 0 {
+		return relayTarget{d.r, ests[i]}, true
 	}
 	return nil, false
 }

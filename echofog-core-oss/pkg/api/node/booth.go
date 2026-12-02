@@ -202,7 +202,7 @@ func (n *NodeApi) boothRooms() boothRooms {
 }
 
 func (n *NodeApi) boothState() *booth {
-	n.boothOnce.Do(func() { n.booth = newBooth(filepath.Join(os.TempDir(), "echofog-booth"), nil) })
+	n.boothOnce.Do(func() { n.booth = newBooth(n.privateTemp("booth"), nil) })
 	return n.booth
 }
 

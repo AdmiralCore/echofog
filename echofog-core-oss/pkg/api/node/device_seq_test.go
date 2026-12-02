@@ -117,6 +117,13 @@ func TestV2ContactTakesTheDeviceListOfARestoredAccount(t *testing.T) {
 	lost := contactDeviceList(t, b, account)
 	require.NotNil(t, lost, "b holds the list of a")
 	a.api.StopNode()
+	// A list is numbered by the clock and above the last one of its profile. The three restarts of
+	// a above came inside one second, so its number is up to three seconds ahead of the clock, and a
+	// profile restored before the clock has passed it numbers its list below the lost one: b keeps
+	// the lost one, as a reader keeps the highest. A real restore comes long after the restarts.
+	for time.Now().Unix() <= int64(lost.Env.Seq) {
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	restored := restoredV2Peer(t, "a", a.mnemonic)
 	restored.other, b.other = b, restored

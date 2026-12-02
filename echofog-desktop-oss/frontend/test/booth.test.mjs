@@ -61,6 +61,7 @@ function fakeTile(name, { w = 320, h = 180, hidden = false, video = true } = {})
   const v = video ? { tagName: 'VIDEO', videoWidth: 640, videoHeight: 360, readyState: 4 } : null;
   return {
     name,
+    dataset: { stream: name }, // the tile's stream ID: its picture comes from the snapshot service
     getBoundingClientRect: () => ({ width: hidden ? 0 : w, height: hidden ? 0 : h, top: 0, left: 0, bottom: h, right: w }),
     querySelector: (sel) => (sel === 'video' ? v : null),
     isHidden: hidden,
@@ -103,7 +104,9 @@ function fakeCanvas() {
 test('the frame draws only its whitelisted texts, and every tile with a picture is drawn once', async () => {
   const { canvas, calls } = fakeCanvas();
   const tiles = visibleTiles(rootOf([fakeTile('a'), fakeTile('b'), fakeTile('c', { video: false })]));
-  const b64 = await renderFrame(tiles, frameFrom({ title: 'Клуб', subtitle: 'Комната', date: '2026-11-17', peerName: 'Боб' }), { canvas });
+  // the pictures come from the snapshot service (STREAM-FREEZE-3): a and b have one, c has none
+  const snaps = { get: async (key) => (key === 'a' || key === 'b' ? { width: 640, height: 360 } : null) };
+  const b64 = await renderFrame(tiles, frameFrom({ title: 'Клуб', subtitle: 'Комната', date: '2026-11-17', peerName: 'Боб' }), { canvas, snaps });
   assert.equal(b64, 'QUJD', 'the PNG is returned as base64 without the prefix');
   assert.equal(calls.type, 'image/png');
   assert.equal(calls.images, 2, 'a tile without a picture draws no picture');

@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"time"
 
@@ -82,6 +83,10 @@ func (r *Runtime) repair(est *session.Established) {
 		return
 	}
 	delay := repairBase
+	// A session that was dialed through a relay is repaired with a new circuit: its peer has no
+	// address to dial, or none that worked.
+	relayed := est.Kind == mux.PathRelay && est.HasFeature(frame.FeaturePathMigration)
+	refused := 0
 	for try := 0; try < repairAttempts; try++ {
 		if try > 0 {
 			if !r.repairWait(ctx, jittered(delay)) {
@@ -94,13 +99,32 @@ func (r *Runtime) repair(est *session.Established) {
 			return
 		default:
 		}
-		if est.Session.GoingAway() || (try > 0 && r.sessionHealthy(est.Session)) {
-			return // the path came back, or the session is draining on purpose
+		if est.Session.GoingAway() || r.reachCut(est) || (try > 0 && r.sessionHealthy(est.Session)) {
+			return // the path came back, or the session is draining or cut on purpose
 		}
 		opt := r.repairOpt
 		opt.repair = true
 		if opt.Card == nil {
 			opt.Card = r.repairCard(est.SID)
+		}
+		if est.Kind == mux.PathRelay && !relayed && !est.Session.Healthy() && r.noLivePath(est) {
+			if err := r.redialRelayed(ctx, est, opt); err != nil {
+				r.log.Debug("node: no new relayed session yet", "err", err)
+				continue
+			}
+			return
+		}
+		if relayed && refused < repairPathTries {
+			err := r.replaceCircuit(ctx, est)
+			if err == nil {
+				return
+			}
+			if errors.Is(err, errRelayBind) {
+				refused++ // the peer may have lost the session: a new one follows
+			}
+			// No circuit yet (the relay or the peer is not back): the session is kept.
+			r.log.Debug("node: no new relay circuit yet", "err", err)
+			continue
 		}
 		if est.HasFeature(frame.FeaturePathMigration) && try < repairPathTries {
 			// The new path becomes the active one; the failing path stays a standby until it

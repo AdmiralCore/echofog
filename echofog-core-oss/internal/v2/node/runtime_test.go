@@ -38,6 +38,13 @@ func newTestNodeWith(t *testing.T, visibility cards.Visibility, cover bool, list
 	return newTestNodeFull(t, visibility, cover, listeners, events, nil, mutate)
 }
 
+// newIdentity makes the identity of the next test node and listSeq numbers its device list: a test
+// that needs two devices of one account sets them (and puts them back).
+var (
+	newIdentity        = identity.NewThrowaway
+	listSeq     uint64 = 1
+)
+
 // newNodeErr, when set, receives the error of node.New instead of failing the test (tryNewNode).
 var newNodeErr *error
 
@@ -56,11 +63,11 @@ func tryNewNode(t *testing.T, mutate func(*node.Config)) (*testNode, error) {
 func newTestNodeFull(t *testing.T, visibility cards.Visibility, cover bool, listeners []carrier.Listener, events node.EventSink, cardsMutate func(*cards.Config), mutate func(*node.Config)) *testNode {
 	t.Helper()
 
-	tw, err := identity.NewThrowaway()
+	tw, err := newIdentity()
 	if err != nil {
 		t.Fatalf("identity.NewThrowaway: %v", err)
 	}
-	devices, err := tw.DeviceList(1, time.Now())
+	devices, err := tw.DeviceList(listSeq, time.Now())
 	if err != nil {
 		tw.Destroy()
 		t.Fatalf("DeviceList: %v", err)

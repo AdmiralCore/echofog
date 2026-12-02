@@ -14,3 +14,8 @@ export function derived(stores, fn) {
   list.forEach((s) => s.subscribe(upd));
   return out;
 }
+
+// readable(value): a store that holds its value (the backdrop loop reads the reduced-motion flag)
+export function readable(value) {
+  return { subscribe(run) { run(value); return () => {}; } };
+}

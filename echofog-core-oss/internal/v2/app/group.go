@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
@@ -137,17 +136,24 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
-	Unread         int
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); it stays in
+	// the list until it is removed from there (stub: the red commit).
+	Ended  string
+	Unread int
 }
 
 // GroupMember is one member of a group.
 type GroupMember struct {
 	Node, Role, Title string
-	Rank              int
-	Owner, Self       bool
-	Alias             string
-	Online            bool
-	Timeout           int64 // unix seconds; 0: none
+	// Name and Avatar are the member's own profile in this space (member-profile.md); CanAddContact: the member allowed it.
+	Name          string
+	CanAddContact bool
+	Avatar        []byte
+	Rank          int
+	Owner, Self   bool
+	Alias         string
+	Online        bool
+	Timeout       int64 // unix seconds; 0: none
 }
 
 // GroupRole is a role of a group.
@@ -253,20 +259,6 @@ func (a *App) memberEvent(cv Convs, c convlog.Conv, b *convlog.MemberBody) ([]by
 	return raw, rightErr(err)
 }
 
-func validText(s string, max int, needed, nl bool) bool {
-	if needed && strings.TrimSpace(s) == "" {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		n++
-		if unicode.IsControl(r) && !(nl && r == '\n') {
-			return false
-		}
-	}
-	return n <= max
-}
-
 func groupKind(t groups.GroupType) string {
 	switch t {
 	case groups.GroupTypePublicChannel:
@@ -291,6 +283,14 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Owner = m.Role.Rank >= 100
 		}
 	}
+	if out.Pending && r.Ended != "" && (r.Ended != "banned" || bannedHere(cv, c)) {
+		// we were removed from it or banned: that is not a request waiting to be let in
+		out.Pending, out.Ended = false, r.Ended
+	}
+	if out.Pending && r.waitOver(a.cfg.Clock.Now()) && bannedHere(cv, c) {
+		// the request's term is over with no answer, and our own log still holds the ban: the line says so
+		out.Pending, out.Ended = false, "banned"
+	}
 	if !out.Pending {
 		out.Members = len(members)
 		if meta, ok := cv.Log().Meta(c); ok {
@@ -299,6 +299,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 	} else {
 		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
 	}
+	out.Title, out.Description = groupAbout(cv, c, r)
 	return out
 }
 
@@ -321,8 +322,11 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 	default:
 		return GroupInfo{}, ErrBadGroup
 	}
+	// one rule for a name and a description, made or changed (group-meta.md §2): what could not be
+	// written again by a rename is not taken here either
 	title = strings.TrimSpace(title)
-	if !validText(title, maxGroupTitle, true, false) || !validText(desc, maxGroupDesc, false, true) {
+	desc = strings.ReplaceAll(desc, "\r\n", "\n")
+	if !convlog.ValidGroupMeta(title, desc) {
 		return GroupInfo{}, ErrBadGroup
 	}
 	pub := b.cfg.Pub
@@ -363,6 +367,7 @@ func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupI
 		_ = cv.Log().Drop(c)
 		return GroupInfo{}, err
 	}
+	a.publishProfile(ctx, gen.GroupID) // our name in the space we have just made
 	return a.info(cv, c, rec), nil
 }
 
@@ -498,6 +503,10 @@ func (a *App) GroupMembers(id string) ([]GroupMember, error) {
 			if lerr == nil {
 				gm.Alias = rec.Alias
 			}
+			if p, ok := cv.Log().MemberProfile(c, m.Peer); ok {
+				gm.Name, gm.Avatar = p.Name, p.Avatar
+				gm.CanAddContact = p.Permit != nil && permitLive(p.Permit, a.cfg.Clock.Now()) && m.Peer != self
+			}
 			if n, ok := nodeBytes(gm.Node); ok {
 				gm.Online = a.Connected(types.PeerID(n))
 			}
@@ -553,6 +562,7 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// the member list no longer holds them: they hear of it from us
+	a.forgetHanded(id, m.Pub) // the one removed may be given the history again when they come back by a link
 	a.sendEvent(ctx, m.Pub, raw)
 	return nil
 }
@@ -1156,9 +1166,11 @@ func (a *App) InspectGroupInvite(link string) (InvitePreview, error) {
 	}
 	g := p.Genesis
 	out := InvitePreview{GroupID: g.GroupID, Title: g.Title, Description: g.Description, Kind: groupKind(g.Type), Expires: p.Exp, Approval: p.Approval}
-	if _, ok := b.rec(g.GroupID); ok {
+	if r, ok := b.rec(g.GroupID); ok {
 		c := convlog.Group(g.GroupID)
-		out.Member = cv.Log().Participant(c, cv.Log().Self())
+		if out.Member = cv.Log().Participant(c, cv.Log().Self()); out.Member {
+			out.Title, out.Description = groupAbout(cv, c, r) // the link carries the name the group was born with
+		}
 	}
 	return out, nil
 }
@@ -1220,7 +1232,7 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	sent := false
 	for _, k := range to {
 		key := hex.EncodeToString(k[:])
-		if a.stillQueued(r, key) {
+		if !r.waitOver(a.cfg.Clock.Now()) && a.stillQueued(r, key) { // after the term the earlier ask is no reason to keep quiet
 			continue
 		}
 		if id, err := a.sendJoin(ctx, k, m); err == nil {
@@ -1293,6 +1305,7 @@ func (a *App) joinNow(ctx context.Context, b *GroupBook, cv Convs, c convlog.Con
 		return false
 	}
 	a.publishGroup(ctx, cv, c, raw)
+	a.publishProfile(ctx, c.Group) // our own name, in the space we have just come into
 	// our own list may not name the one who let us in (we were removed once): they get it directly
 	if p, ok := keyOfHex(r.Issuer); ok {
 		a.sendEvent(ctx, p, raw)
@@ -1642,8 +1655,14 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		if len(m.Member) == 32 && types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) == l.Self() && m.Author != l.Self() {
 			switch m.Action {
 			case convlog.MemberRemove:
+				if !l.Participant(ch.Conv, l.Self()) { // a removal we have been let back in after is stale
+					b.markEnded(ch.Conv.Group, "removed")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
 			case convlog.MemberBan:
+				if !l.Participant(ch.Conv, l.Self()) {
+					b.markEnded(ch.Conv.Group, "banned")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}

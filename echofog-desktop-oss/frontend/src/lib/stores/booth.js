@@ -6,11 +6,13 @@ import { callService } from '../services/call.service.js';
 import { peerName } from './peers.store.js';
 import { chatTarget } from './rewind.js';
 import { t } from '../i18n/index.js';
+import { boothSnaps } from '../frameshots.js';
 
 // The photo booth of a call (MSG-BOOTH-1, docs/protocol/v2/photobooth.md): the store between the dialog and the node. The
 // node asks the room before a picture may be saved; this store never makes a picture before that answer.
 
-const flow = createBoothFlow({ app: App, render: renderFrame, tilesOf: visibleTiles, now: () => Date.now() });
+// the pictures of the tiles come from the snapshot service, never from the video elements (STREAM-FREEZE-3)
+const flow = createBoothFlow({ app: App, render: (tiles, frame) => renderFrame(tiles, frame, { snaps: boothSnaps }), tilesOf: visibleTiles, now: () => Date.now() });
 
 // somebody in the call took a snapshot: the room is told in one line, never a picture
 callBus.on('snap', (ev) => {

@@ -209,3 +209,9 @@ func (c *sibCarrier) RemoteAddr() net.Addr {
 func (c *sibCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
 
 func (c *sibCarrier) OfferMedia(n int) { mux.OfferMedia(c.Carrier, n) }
+
+// CarrierName forwards the wrapped carrier's name (mux.CarrierNamer).
+func (c *sibCarrier) CarrierName() string { return mux.CarrierNameOf(c.Carrier) }
+
+// CarrierStats forwards what the wrapped carrier knows (mux.CarrierStatser).
+func (c *sibCarrier) CarrierStats() (mux.CarrierStats, bool) { return mux.CarrierStatsOf(c.Carrier) }

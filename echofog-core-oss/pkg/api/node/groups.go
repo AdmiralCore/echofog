@@ -738,6 +738,11 @@ func (n *v1GroupBackend) AddGroupMember(groupID, pubKeyHex string) error {
 	return f.AddMember(groupID, pubKeyHex)
 }
 
+// AddContactFromSpace is a v2 feature: the v1 groups have no profiles.
+func (n *v1GroupBackend) AddContactFromSpace(groupID, node string) error {
+	return ErrV2NotBuilt
+}
+
 func (n *v1GroupBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
@@ -996,4 +1001,9 @@ func (n *v1GroupBackend) UnbanGroupMember(groupID, memberID string) error {
 // GroupBans lists the banned members. The protocol-1 groups offer no such list.
 func (n *v1GroupBackend) GroupBans(groupID string) ([]string, error) {
 	return nil, errors.New("the ban list is not offered by the protocol-1 groups")
+}
+
+// ForgetGroup removes a space from the list. The protocol-1 groups do not keep an ended line to remove.
+func (n *v1GroupBackend) ForgetGroup(groupID string) error {
+	return errors.New("forgetting a space is not offered by the protocol-1 groups")
 }

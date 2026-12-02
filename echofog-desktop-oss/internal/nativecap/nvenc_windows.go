@@ -109,6 +109,11 @@ type nvEncoder struct {
 	err     atomic.Pointer[error]
 	closed  bool
 	started bool
+
+	async     bool                              // asynchronous encoding: a completion event per output buffer (CAPTURE-FIX-3b)
+	events    map[unsafe.Pointer]windows.Handle // the completion event of each output buffer
+	asyncNote string                            // "asynchronous", or why the session is synchronous
+	stopping  atomic.Bool                       // set when close starts: the output side stops waiting for events (CAPTURE-FIX-3c)
 }
 
 func (e *nvEncoder) fn(off int) uintptr { return *(*uintptr)(unsafe.Pointer(&e.fnList[off])) }
@@ -135,7 +140,7 @@ const nvidiaVendor = 0x10de
 func nvencWanted() bool { return os.Getenv("ECHOFOG_ENCODER") != "mft" }
 
 // newNvEncoder opens an NVENC H.264 session on d's adapter, a NVIDIA one, for textures of width x height.
-func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out func(encodedFrame)) (*nvEncoder, error) {
+func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, out func(encodedFrame), async bool) (*nvEncoder, error) {
 	if d.adapterVendor != 0x10de {
 		return nil, errors.New("not a NVIDIA adapter")
 	}
@@ -210,7 +215,13 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_darHeight, uint32(height))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_frameRateNum, uint32(fps))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_frameRateDen, 1)
-	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_enableEncodeAsync, 0)
+	asyncFlag := uint32(0)
+	if async {
+		asyncFlag = 1
+	}
+	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_enableEncodeAsync, asyncFlag)
+	e.async = async
+	e.events = map[unsafe.Pointer]windows.Handle{}
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_enablePTD, 1)
 	e.initP.ptr(off_NV_ENC_INITIALIZE_PARAMS_encodeConfig, unsafe.Pointer(&e.cfg[0]))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeWidth, uint32(width))
@@ -233,6 +244,11 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 		bs := cb.getPtr(off_NV_ENC_CREATE_BITSTREAM_BUFFER_bitstreamBuffer)
 		e.bufs = append(e.bufs, bs)
 		e.free <- bs
+	}
+	if async {
+		if err := e.registerCompletionEvents(); err != nil {
+			return fail(err)
+		}
 	}
 	e.bitrate.Store(uint64(bitrateKbps) * 1000)
 	e.started = true
@@ -370,6 +386,9 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 	pp.u64(off_NV_ENC_PIC_PARAMS_inputTimeStamp, uint64(pts))
 	pp.ptr(off_NV_ENC_PIC_PARAMS_inputBuffer, mapped)
 	pp.ptr(off_NV_ENC_PIC_PARAMS_outputBitstream, bs)
+	if ev, ok := e.events[bs]; ok && e.async {
+		pp.u64(off_NV_ENC_PIC_PARAMS_completionEvent, uint64(ev))
+	}
 	pp.u32(off_NV_ENC_PIC_PARAMS_bufferFmt, nvBufferNV12)
 	pp.u32(off_NV_ENC_PIC_PARAMS_pictureStruct, nvPicStructFrame)
 	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), pp.addr())
@@ -395,6 +414,11 @@ func (e *nvEncoder) outputLoop() {
 	}
 	defer undo()
 	for j := range e.jobs {
+		if !e.awaitCompletion(j.bs) { // the bitstream is ready when its event is set; a stopping encoder gives up the frame
+			e.fail(errors.New("encoder stopped before a frame was ready"))
+			e.release(j)
+			continue
+		}
 		lk := newNvBuf(size_NV_ENC_LOCK_BITSTREAM, ver_LOCK)
 		lk.ptr(off_NV_ENC_LOCK_BITSTREAM_outputBitstream, j.bs)
 		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncLockBitstream), uintptr(e.enc), lk.addr())
@@ -468,10 +492,17 @@ func (e *nvEncoder) close() {
 		return
 	}
 	e.closed = true
+	e.stopping.Store(true)
 	e.mu.Unlock()
 	if e.enc != nil {
 		eos := newNvBuf(size_NV_ENC_PIC_PARAMS, ver_PIC)
 		eos.u32(off_NV_ENC_PIC_PARAMS_encodePicFlags, nvPicFlagEOS)
+		// the end of stream carries a completion event too, in an asynchronous session (CAPTURE-FIX-3c item 2)
+		if e.async && len(e.bufs) > 0 {
+			if ev, ok := e.events[e.bufs[0]]; ok {
+				eos.u64(off_NV_ENC_PIC_PARAMS_completionEvent, uint64(ev))
+			}
+		}
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), eos.addr())
 		runtime.KeepAlive(eos)
 	}
@@ -492,6 +523,7 @@ func (e *nvEncoder) close() {
 // destroy frees the session's resources; the output loop is over.
 func (e *nvEncoder) destroy() {
 	if e.enc != nil {
+		e.unregisterCompletionEvents()
 		for _, r := range e.regs {
 			nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnregisterResource), uintptr(e.enc), uintptr(r))
 		}

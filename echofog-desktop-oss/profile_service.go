@@ -14,6 +14,9 @@ import (
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
 
+// errWrongAppPassword is a deletion refused for the password: the app counts it like a wrong login.
+var errWrongAppPassword = errors.New("wrong app password")
+
 var validProfileNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]{1,64}$`)
 
 // ProfileService defines the contract for managing user profiles and storage vaults.
@@ -116,7 +119,7 @@ func (s *defaultProfileService) DeleteProfile(profileName string, appPassword st
 	}
 	if err := verify(profileName, appPassword); err != nil {
 		slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
-		return errors.New("wrong app password")
+		return errWrongAppPassword
 	}
 
 	if err := os.RemoveAll(profilePath); err != nil {

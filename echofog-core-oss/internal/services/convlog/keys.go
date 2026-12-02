@@ -9,23 +9,25 @@ import (
 // Keys of the conversation log (all under the sealed prefix "cl/"). bc is the blinded
 // conversation id, ba a blinded author; see docs/design/conversation-log.md section 3.
 const (
-	pfxEvent  = "cl/e/" // bc/ba/seq       -> event bytes (source of truth, sync ranges)
-	pfxFork   = "cl/f/" // bc/id           -> event bytes of an equivocating author
-	pfxIndex  = "cl/i/" // bc/id           -> {author, seq}: the event was applied
-	pfxOrder  = "cl/o/" // bc/^lamport/id  -> id: history, newest first
-	pfxView   = "cl/s/" // bc/id           -> View
-	pfxThread = "cl/t/" // bc/root/lamport/id -> id: a thread, oldest first
-	pfxPin    = "cl/p/" // bc/id           -> id: pinned messages
-	pfxMeta   = "cl/v/" // bc              -> Meta
-	pfxMember = "cl/m/" // bc/lamport/id   -> event bytes: a group's membership history
-	pfxChan   = "cl/c/" // bc/channel      -> Channel
-	pfxChanO  = "cl/q/" // bc/channel/^lamport/id -> id: a channel's history, newest first
-	pfxProf   = "cl/g/" // bc              -> Profile: a group's picture
-	pfxAtt    = "cl/a/" // bc/fid/id       -> id: the message that carries a file
-	pfxClose  = "cl/x/" // bc              -> closeRec: the accepted close of a group
-	pfxPixel  = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
-	pfxSound  = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
-	pfxReach  = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
+	pfxEvent   = "cl/e/" // bc/ba/seq       -> event bytes (source of truth, sync ranges)
+	pfxFork    = "cl/f/" // bc/id           -> event bytes of an equivocating author
+	pfxIndex   = "cl/i/" // bc/id           -> {author, seq}: the event was applied
+	pfxOrder   = "cl/o/" // bc/^lamport/id  -> id: history, newest first
+	pfxView    = "cl/s/" // bc/id           -> View
+	pfxThread  = "cl/t/" // bc/root/lamport/id -> id: a thread, oldest first
+	pfxPin     = "cl/p/" // bc/id           -> id: pinned messages
+	pfxMeta    = "cl/v/" // bc              -> Meta
+	pfxMember  = "cl/m/" // bc/lamport/id   -> event bytes: a group's membership history
+	pfxChan    = "cl/c/" // bc/channel      -> Channel
+	pfxChanO   = "cl/q/" // bc/channel/^lamport/id -> id: a channel's history, newest first
+	pfxProf    = "cl/g/" // bc              -> Profile: a group's picture
+	pfxAtt     = "cl/a/" // bc/fid/id       -> id: the message that carries a file
+	pfxClose   = "cl/x/" // bc              -> closeRec: the accepted close of a group
+	pfxPixel   = "cl/y/" // bc/s/author/seq/id, bc/c/lamport/id -> pixelRec: the pixel wall records that were accepted
+	pfxSound   = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
+	pfxReach   = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
+	pfxInfo    = "cl/h/" // bc              -> GroupMeta: a group's name and description (groupmeta.go)
+	pfxMemProf = "cl/n/" // bc/author          -> MemberProfile: a member's own profile (memberprofile.go)
 )
 
 func (l *Log) bc(c ConvID) string { return storage.BlindID(l.st, "conv:"+c.String()) }
@@ -86,7 +88,8 @@ func channelPrefix(bc string) []byte { return bs(pfxChan + bc + "/") }
 
 func channelKey(bc, id string) []byte { return bs(pfxChan + bc + "/" + id) }
 
-func profileKey(bc string) []byte { return bs(pfxProf + bc) }
+func groupMetaKey(bc string) []byte { return bs(pfxInfo + bc) }
+func profileKey(bc string) []byte   { return bs(pfxProf + bc) }
 
 func reachPrefix(bc string) []byte { return bs(pfxReach + bc + "/") }
 

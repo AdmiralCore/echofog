@@ -72,6 +72,9 @@ const (
 	mildNoise = 1.4
 	holdMax   = 0.04 // the rate stays
 	mildMax   = 0.08 // the rate goes down a little
+	// heavyLost: a share grades a window heavy or worse only with this many units lost behind it:
+	// at a few hundred kbit/s two windows hold some tens, and three late ones are ten percent
+	heavyLost = 8
 )
 
 // band is the loss from which a window counts as `base` or worse, given the units it holds.
@@ -85,10 +88,11 @@ func band(base, noise, ceiling, units float64) float64 {
 // must last two windows, as one large frame (a keyframe) fills the path for a moment on its own.
 func congestionOf(loss, burst, units float64, lossKnown bool, q, prevQ int) Congestion {
 	both := func(ms int) bool { return q >= ms && prevQ >= ms }
+	enough := lossKnown && math.Round(loss*units) >= heavyLost
 	switch {
-	case lossKnown && (loss >= 0.25 || burst >= 0.30), both(500):
+	case enough && (loss >= 0.25 || burst >= 0.30), both(500):
 		return PathFlood
-	case lossKnown && loss >= 0.10, both(200):
+	case enough && loss >= 0.10, both(200):
 		return PathHeavy
 	case lossKnown && loss >= band(mildLoss, mildNoise, mildMax, units), q >= 80 && prevQ >= 40 && q > prevQ, both(120):
 		return PathMild
@@ -117,6 +121,7 @@ type rxMeter struct {
 	baselines [feedbackBaseline]int64 // the lowest delay of each recent window
 	nBase     int
 	prevQ     int
+	settle    int   // windows left that follow a change of path (newPath)
 	space     uint8 // what seq counts: unit seqs (capAll), or the packets of the layers up to it
 }
 
@@ -156,6 +161,12 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 		return fb
 	}
 	fb.Kbps = int(int64(r.bytes) * 8 / max(interval.Milliseconds(), 1))
+	if r.settle > 0 {
+		r.settle--
+		r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+		r.bytes, r.delaySum, r.delayN = 0, 0, 0
+		return fb
+	}
 	units, lost := r.units+r.prevUnits, r.lost+r.prevLost
 	lossKnown := units >= feedbackMinUnits
 	burst := 0.0
@@ -188,6 +199,8 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 type rxMeters struct {
 	mu     sync.Mutex
 	meters map[string]*rxMeter
+	// changes counts the changes of path told for each stream
+	changes map[string]int
 }
 
 // add takes a fragment of a watched stream. A stream whose layers are cut on the way here is
@@ -277,4 +290,37 @@ func VideoShareFor(streamIDLen, floor int) float64 {
 // VideoShare is VideoShareFor a stream on the paths this node sends on now.
 func (d *MediaDispatcher) VideoShare(streamID string) float64 {
 	return VideoShareFor(len(streamID), d.datagramFloor())
+}
+
+// pathSettleWindows are the windows after a change of path that measure nothing but what arrives:
+// packets still on their way along the old path come after, or before, the new path's own, and are
+// overtaken or read as a delay the new path does not have.
+const pathSettleWindows = 2
+
+// newPath tells the meter that the stream now comes along another path: the lowest delay and the
+// loss of the old one say nothing of it.
+func (r *rxMeter) newPath() {
+	r.nBase, r.prevQ, r.settle = 0, 0, pathSettleWindows
+	r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+	r.delaySum, r.delayN = 0, 0
+}
+
+// PathChanged tells that the path a watched stream comes along is another one now.
+func (d *MediaDispatcher) PathChanged(streamID string) {
+	d.rx.mu.Lock()
+	defer d.rx.mu.Unlock()
+	if d.rx.changes == nil {
+		d.rx.changes = make(map[string]int)
+	}
+	d.rx.changes[streamID]++
+	if r := d.rx.meters[streamID]; r != nil {
+		r.newPath()
+	}
+}
+
+// PathChanges is how often the path a watched stream comes along changed.
+func (d *MediaDispatcher) PathChanges(streamID string) int {
+	d.rx.mu.Lock()
+	defer d.rx.mu.Unlock()
+	return d.rx.changes[streamID]
 }

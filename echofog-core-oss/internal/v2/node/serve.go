@@ -96,6 +96,9 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 		IdlePadding:        r.cfg.ShapeProfile,
 		OnEstablished:      onEstablished,
 		OnPathFailed:       onPathFailed,
+		OnBound: func(s *mux.Session) {
+			r.relayc.notePeerAddr(s, peerAddr, relayOf(c)) // a circuit that only adds a path brings PEER_ADDR too
+		},
 	}
 	est, err := session.AcceptCarrier(ctx, c, cfg)
 	switch {
@@ -109,7 +112,7 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 		return
 	}
 	if peerAddr.IsValid() {
-		r.relayc.notePeerAddr(est.Session, peerAddr)
+		r.relayc.notePeerAddr(est.Session, peerAddr, relayOf(c))
 	}
 
 	if est.Access == nil || r.accessMgr == nil {

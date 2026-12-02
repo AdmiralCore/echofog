@@ -27,6 +27,7 @@ type App struct {
 	unlock         unlockState  // "remember on this computer" (app_unlock.go)
 	screen         nativeScreen // the app's own screen capture, while it runs
 	files          *fileTickets // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
+	pw             pwThrottle   // wrong passwords slow down (app_devguard.go)
 }
 
 // NewApp creates a new App facade instance.
@@ -59,6 +60,7 @@ func (a *App) startup(ctx context.Context) {
 	a.applyFeatureSafety()
 	a.serveLinkHandoff(ctx)
 	go a.followDisplayRate(ctx)
+	go a.runAutoLock(ctx) // SEC-REST-1
 }
 
 // Safe helpers
@@ -125,12 +127,16 @@ func (a *App) Login(appPassword string) error {
 		return errors.New("please select a profile first")
 	}
 	profile := a.activeProfile
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 
 	cfg := api.GetConfiguredConfig(profile)
 	node := coreNode.NewNode(a.ctx, cfg, profile)
 	a.api = api.NewNodeApi(node)
 
 	err := a.api.Login(appPassword)
+	a.loginResult(err)
 	if err != nil {
 		slog.Error("Login failed", "profile", profile, "error", err)
 		a.api = nil // the failed node released the database; the next attempt builds a fresh one
@@ -218,12 +224,17 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	if appPassword == "" {
 		return errors.New("the app password is required to delete a profile")
 	}
+	// the same count of wrong passwords as the login, for an open profile and one on disk (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 
 	// The active profile keeps its database open, so the profile service cannot reopen it to check
 	// the password. Verify against the live node first (a typo then leaves the session untouched),
 	// then stop the node to release the database before the directory is removed.
 	if isActive && activeAPI != nil {
 		if err := activeAPI.VerifyPassword(appPassword); err != nil {
+			a.pw.failed()
 			slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
 			return errors.New("wrong app password")
 		}
@@ -236,8 +247,12 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	}
 
 	if err := svc.DeleteProfile(profileName, appPassword); err != nil {
+		if errors.Is(err, errWrongAppPassword) {
+			a.pw.failed()
+		}
 		return err
 	}
+	a.pw.ok()
 
 	a.mu.Lock()
 	if a.activeProfile == profileName {
@@ -530,8 +545,12 @@ func (a *App) JoinRoom(callID string, coordPeerID string) (string, error) {
 	return nodeAPI.JoinCall(callID, coordPeerID)
 }
 
-// wireCallMediaEvents tells the UI which person or stream each loopback track carries.
+// wireCallMediaEvents tells the UI which person or stream each loopback track carries, and when the
+// loopback itself is lost or up.
 func (a *App) wireCallMediaEvents(nodeAPI *api.NodeApi, ctx context.Context) {
+	nodeAPI.SetupCallLinkCallback(func(up bool) {
+		safeEventsEmit(ctx, "call:media_link", map[string]interface{}{"up": up})
+	})
 	nodeAPI.SetupCallMediaCallbacks(
 		func(slot dto.CallMediaSlotDTO) { safeEventsEmit(ctx, "call:media_slot", slot) },
 		func(reason string) { safeEventsEmit(ctx, "call:kicked", map[string]interface{}{"reason": reason}) },
@@ -572,6 +591,35 @@ func (a *App) RequestRelayChange(streamID string) error {
 		return errors.New("node API not initialized")
 	}
 	return nodeAPI.RequestRelayChange(streamID)
+}
+
+// RestartCallBridge returns the offer that restarts a broken loopback without leaving the call; the
+// page answers it with SubmitCallAnswer.
+func (a *App) RestartCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RestartCallBridge()
+}
+
+// RebuildCallBridge makes a new media bridge after the old one gave up; the call stays (STREAM-FREEZE-3).
+func (a *App) RebuildCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RebuildCallBridge()
+}
+
+// RequestCallKeyframe asks the publisher of a watched stream for a key picture, when the window's decoder is stuck
+// (FREEZE-PLI-1). At most one request a second per stream; false when none was asked.
+func (a *App) RequestCallKeyframe(streamID string) bool {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return false
+	}
+	return nodeAPI.RequestCallKeyframe(streamID)
 }
 
 // SubmitCallAnswer forwards the browser SDP Answer to the local Pion WebRTC loopback bridge.

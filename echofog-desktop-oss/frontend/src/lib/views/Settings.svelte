@@ -28,6 +28,7 @@
   import { wrappedHidden, loadWrappedHidden, setWrappedHidden } from '../stores/wrapped.js';
   import { focus } from '../stores/nav.js';
   import { isV2 } from '../stores/protocol.js';
+  import { protocolKnown } from '../stores/protocol.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
   import GuardCard from '../components/GuardCard.svelte';
@@ -38,6 +39,7 @@
   import { openLinkDialog } from '../links.js';
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
+  import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
   import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
@@ -75,6 +77,7 @@
     { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
+    { id: 'devguard', g: 'privacy', kw: ['devguard.title', 'devguard.capture'] },
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
@@ -192,7 +195,7 @@
           </div>
           <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" />
           <div>
-            <div class="lbl">{$t('settings.yourKey')}</div>
+            <div class="lbl">{$t($protocolKnown && !$isV2 ? 'settings.yourKey' : 'settings.yourKeyV2')}</div>
             <div class="copybox">
               <span class="mono grow">{$me.pubKey}</span>
               <IconButton icon={copied ? 'check' : 'copy'} label={$t('settings.copyKey')} size="sm" on:click={copyKey} />
@@ -399,6 +402,8 @@
       {#if shown('proxy')}<div id="s-proxy"><ProxyCard /></div>{/if}
       {#if shown('protocol')}<div id="s-protocol"><ProtocolCard /></div>{/if}
       {#if shown('boot')}<div id="s-boot"><BootstrapCard /></div>{/if}
+
+      {#if shown('devguard')}<div id="s-devguard"><DeviceGuardCard /></div>{/if}
 
       {#if shown('lock')}
         <section class="card stack danger-card" id="s-lock">

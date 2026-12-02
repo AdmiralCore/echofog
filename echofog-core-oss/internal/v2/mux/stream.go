@@ -123,6 +123,16 @@ func (d *Detached) CloseWrite() error { return d.st.CloseWrite() }
 // Close ends the stream.
 func (d *Detached) Close() error { return d.st.Close() }
 
+// OfferMedia tells the carrier of the stream's path that n bytes about to be written are call media
+// (see MediaOfferer): a relayed call's media travels in the stream of its circuit.
+func (d *Detached) OfferMedia(n int) { OfferMedia(d.st.path.carrier, n) }
+
+// CarrierName is the name of the carrier under the stream (CarrierNamer).
+func (d *Detached) CarrierName() string { return CarrierNameOf(d.st.path.carrier) }
+
+// CarrierStats is what the carrier under the stream knows of its connection (CarrierStatser).
+func (d *Detached) CarrierStats() (CarrierStats, bool) { return CarrierStatsOf(d.st.path.carrier) }
+
 // Reset aborts the stream.
 func (d *Detached) Reset(code uint64) { d.st.Reset(code) }
 

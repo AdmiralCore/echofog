@@ -378,11 +378,22 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 func (a *App) ActiveGroupCall(group, room string) (GroupCallInfo, bool) {
 	a.gc.mu.Lock()
 	defer a.gc.mu.Unlock()
-	g := a.gc.live(callKey(group, room), a.nowT())
+	now := a.nowT()
+	g := a.gc.live(callKey(group, room), now)
 	if g == nil {
 		return GroupCallInfo{}, false
 	}
-	return g.snapshot(), true
+	// the count is the list's: a member who has not announced itself for as long as a call lives
+	// unannounced is not counted, though its "leave" may never come
+	out := g.GroupCallInfo
+	out.Members = make([]string, 0, len(g.in))
+	for n, at := range g.in {
+		if now.Sub(time.Unix(at, 0)) <= callAliveFor {
+			out.Members = append(out.Members, n)
+		}
+	}
+	sort.Strings(out.Members)
+	return out, true
 }
 
 // KeepGroupCallAlive tells the others that the call goes on and that this node is in it. The UI calls

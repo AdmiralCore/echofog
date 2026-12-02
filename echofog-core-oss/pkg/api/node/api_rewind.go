@@ -99,6 +99,7 @@ func (n *NodeApi) AttachClipGate() {
 		return
 	}
 	cm.SetClipGate(func() bool { return n.clipGateOK(cm) })
+	cm.SetClipDir(n.privateTemp("clips")) // in the profile, not the shared temporary folder (SEC-REST-1)
 }
 
 // StreamRewindStatus is what the bar of a watched stream shows.

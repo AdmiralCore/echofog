@@ -79,7 +79,12 @@ type fakeCallHost struct {
 	kinds    map[[32]byte]map[mux.PathKind]int
 	route    route.Route
 	relays   []relay.Candidate
+
+	directTried map[node.DeviceID]bool
 }
+
+// DirectTried says whether a direct path to the device is attempted.
+func (h *fakeCallHost) DirectTried(d node.DeviceID) bool { return h.directTried[d] }
 
 func newFakeCallHost() *fakeCallHost { return newFakeCallHostWith(nil) }
 
@@ -315,6 +320,26 @@ func TestPathReportsTheRouteAndTheLinkOfEachMember(t *testing.T) {
 	p = c.Path()
 	require.False(t, p.InCall)
 	require.Empty(t, p.Members)
+}
+
+// A relayed link says whether a direct one was attempted: the window may call it a failure only
+// then (CALL-RELAY-1).
+func TestPathSaysWhetherADirectConnectionWasTried(t *testing.T) {
+	tried, untried := callPeer(42), callPeer(43)
+	kinds := map[[32]byte]map[mux.PathKind]int{
+		[32]byte(tried): {mux.PathRelay: 1}, [32]byte(untried): {mux.PathRelay: 1}}
+	c, h := newCallsWith(t, kinds)
+	h.directTried = map[node.DeviceID]bool{node.DeviceID(tried): true}
+	_, err := c.Join("invite", "", 8000, "")
+	require.NoError(t, err)
+	joinMember(t, c, h, "invite", tried)
+	joinMember(t, c, h, "invite", untried)
+
+	got := map[types.PeerID]bool{}
+	for _, m := range c.Path().Members {
+		got[m.Peer] = m.DirectTried
+	}
+	require.Equal(t, map[types.PeerID]bool{tried: true, untried: false}, got)
 }
 
 // Relays lists the sessions a call can be relayed through: a connected relay-flagged node, never a

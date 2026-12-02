@@ -58,8 +58,19 @@
     }
 </script>
 
-<div bind:this={box} class="vframe speak-ring group" class:speaking class:idle-cursor={focused} use:autohide data-main-frame={focused ? '' : undefined}>
-    {#if watching && media}
+<div bind:this={box} class="vframe speak-ring group" class:speaking class:idle-cursor={focused} use:autohide data-main-frame={focused ? '' : undefined} data-stream={stream.streamId}>
+    <!-- the link to the core is being restored: say so, not a frozen picture (STREAM-FREEZE-1) -->
+    {#if $callState.bridgeFailed}
+        <div class="ph">
+            <span class="ph-s">{$t('call.bridge.failed')}</span>
+            <button class="watch" on:click={() => callService.retryBridge()}>{$t('call.bridge.retry')}</button>
+        </div>
+    {:else if $callState.bridgeRecovering}
+        <div class="ph">
+            <span class="w-5 h-5 rounded-full border-2 border-white/25 border-t-white animate-spin"></span>
+            <span class="ph-s">{$t('call.bridge.recovering')}</span>
+        </div>
+    {:else if watching && media}
         <VideoView stream={media} />
     {:else if ownNative}
         <div class="ph" title={$t('call.nativeHint')}>

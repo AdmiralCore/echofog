@@ -3,8 +3,11 @@ package node
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
+	"sync/atomic"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
@@ -75,11 +78,17 @@ func (b *datagramBroker) add(types []uint64) *datagramPort {
 	p := &datagramPort{
 		runtime: b.rt,
 		broker:  b,
-		ch:      make(chan Datagram, 64),
 		types:   map[uint64]struct{}{},
 		all:     len(types) == 0,
 		done:    make(chan struct{}),
 	}
+	queue := portQueue
+	// A key frame of a stream is hundreds of datagrams that come at once, the more so after a stall
+	// on a relayed path: the call media is held like in the queues below it (F7).
+	if slices.Contains(types, frame.DgramCallVideo) {
+		queue, p.maxBytes = mux.DefaultDatagramQueue, mux.DefaultDatagramQueueBytes
+	}
+	p.ch = make(chan Datagram, queue)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.done {
@@ -142,11 +151,7 @@ func (b *datagramBroker) deliver(peer Peer, d mux.Datagram) {
 
 	msg := Datagram{Peer: peer, Type: d.Type, Payload: append([]byte(nil), d.Payload...), PathKind: d.Kind}
 	for _, p := range targets {
-		select {
-		case p.ch <- msg:
-		default:
-			// Datagrams are unreliable: a slow consumer loses, it never blocks the session.
-		}
+		p.offer(msg)
 	}
 }
 
@@ -167,6 +172,46 @@ func (b *datagramBroker) close() {
 	}
 }
 
+// callMediaTypes are the datagrams of a call's media.
+var callMediaTypes = []uint64{frame.DgramCallAudio, frame.DgramCallVideo, frame.DgramCallAuth, frame.DgramCallWhisper}
+
+// portQueue is how many datagrams a port holds for its module.
+const portQueue = 64
+
+// gauge is how many datagrams wait in the port now, and the most since it was last asked.
+func (p *datagramPort) gauge() (now, peak int) {
+	now = len(p.ch)
+	return now, max(now, int(p.peak.Swap(int64(now))))
+}
+
+// droppedCount is how many datagrams did not fit the port.
+func (p *datagramPort) droppedCount() uint64 { return p.dropped.Load() }
+
+// offer puts a datagram into the port, or drops and counts it: datagrams are unreliable, a slow
+// consumer loses and never blocks the session.
+func (p *datagramPort) offer(msg Datagram) {
+	n := int64(len(msg.Payload))
+	if p.maxBytes > 0 && p.bytes.Add(n) > p.maxBytes {
+		p.bytes.Add(-n)
+		p.dropped.Add(1)
+		return
+	}
+	select {
+	case p.ch <- msg:
+		for depth := int64(len(p.ch)); ; {
+			was := p.peak.Load()
+			if depth <= was || p.peak.CompareAndSwap(was, depth) {
+				break
+			}
+		}
+	default:
+		if p.maxBytes > 0 {
+			p.bytes.Add(-n)
+		}
+		p.dropped.Add(1)
+	}
+}
+
 type datagramPort struct {
 	runtime *Runtime
 	broker  *datagramBroker
@@ -175,6 +220,12 @@ type datagramPort struct {
 	all     bool
 	once    sync.Once
 	done    chan struct{}
+	// maxBytes bounds the payload bytes queued (0: only the count bounds them); bytes is what is
+	// queued now.
+	maxBytes int64
+	bytes    atomic.Int64
+	dropped  atomic.Uint64
+	peak     atomic.Int64 // the most queued since gauge was last asked
 }
 
 func (p *datagramPort) Send(ctx context.Context, peer DeviceID, typ uint64, payload []byte) error {
@@ -199,6 +250,9 @@ func (p *datagramPort) Receive(ctx context.Context) (Datagram, error) {
 	}
 	select {
 	case d := <-p.ch:
+		if p.maxBytes > 0 {
+			p.bytes.Add(-int64(len(d.Payload)))
+		}
 		return d, nil
 	case <-p.done:
 		return Datagram{}, ErrDatagramClosed

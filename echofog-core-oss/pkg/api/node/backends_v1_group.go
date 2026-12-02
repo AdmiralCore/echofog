@@ -66,6 +66,12 @@ func (n *NodeApi) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
 	return n.groupDomain().ChatThreads(ref)
 }
 
+// SaveSpaceMeta changes the name and the description of a space for everybody in it; it takes the
+// right to manage the group (protocol 2).
+func (n *NodeApi) SaveSpaceMeta(groupID, title, description string) error {
+	return n.groupDomain().SaveSpaceMeta(groupID, title, description)
+}
+
 func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error) {
 	return n.groupDomain().CreateGroup(title, description, kind)
 }
@@ -146,6 +152,11 @@ func (n *NodeApi) LeaveGroup(groupID string) error {
 	return n.groupDomain().LeaveGroup(groupID)
 }
 
+// AddContactFromSpace adds a member of a space as a contact when the member allowed it (v2 only).
+func (n *NodeApi) AddContactFromSpace(groupID, node string) error {
+	return n.groupDomain().AddContactFromSpace(groupID, node)
+}
+
 func (n *NodeApi) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	return n.groupDomain().ListGroupMembers(groupID)
 }
@@ -187,4 +198,9 @@ func (n *NodeApi) SubscribeGroupEvents(cb func(GroupEvent)) {
 
 func (n *NodeApi) TransferGroupOwnership(groupID, memberID string) error {
 	return n.groupDomain().TransferGroupOwnership(groupID, memberID)
+}
+
+// ForgetGroup removes a space from the list. The protocol-1 groups do not keep an ended line to remove.
+func (n *NodeApi) ForgetGroup(groupID string) error {
+	return n.groupDomain().ForgetGroup(groupID)
 }

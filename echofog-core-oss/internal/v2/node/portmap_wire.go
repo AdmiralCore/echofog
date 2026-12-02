@@ -28,8 +28,14 @@ func (r *Runtime) startPortMapping(public []carrier.Listener) {
 		var p mappedPort
 		switch a := l.Addr().(type) {
 		case *net.UDPAddr:
+			if a.IP.IsLoopback() {
+				continue // reached from this machine only: nothing to forward
+			}
 			p = mappedPort{portmap.UDP, uint16(a.Port)}
 		case *net.TCPAddr:
+			if a.IP.IsLoopback() {
+				continue
+			}
 			p = mappedPort{portmap.TCP, uint16(a.Port)}
 		default:
 			continue

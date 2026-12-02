@@ -12,3 +12,7 @@ type v2PendingBackend struct {
 	v2PendingCall
 	v2PendingVPN
 }
+
+func (v2PendingBackend) ForgetGroup(groupID string) error {
+	return ErrV2NotBuilt
+}

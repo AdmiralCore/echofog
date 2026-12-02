@@ -48,6 +48,8 @@ type Change struct {
 	Pixels bool
 	// Avatars: a pose of a member's avatar set changed (the set has to be read again). It is not a message.
 	Avatars bool
+	// Info: the group's name, description or picture changed. It is not a message.
+	Info bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -82,8 +84,10 @@ type Log struct {
 	pixMu   sync.Mutex
 	pix     map[string]*pixelState // the computed pixel walls, by blinded conversation id
 	members map[string]*members    // by blinded conversation id; loaded on first use
-	rev     uint64
-	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// upgraded notes the conversations already checked for views of an older build
+	upgraded map[string]bool
+	rev      uint64
+	wants    *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -261,6 +265,14 @@ func (l *Log) notify(ch *Change) {
 	}
 }
 
+func (l *Log) saveMeta(bc string, m *Meta) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return l.st.Set(metaKey(bc), raw)
+}
+
 func (l *Log) loadMeta(bc string, c Conv) *Meta {
 	k := metaKey(bc)
 	if l.st.Exists(k) {
@@ -306,6 +318,7 @@ type txn struct {
 	members []MemberChange
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
+	info    bool // the name, the description or the picture of the group changed
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -355,7 +368,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -423,6 +436,9 @@ const (
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
 // vector. raw is its encoding (what is stored for it unless the event's content has to go).
 func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode applyMode) error {
+	if (e.Kind == KindGroupMeta || e.Kind == KindMemberProfile) && Stripped(e) && mode == modeNew {
+		return errStrippedMeta // not kept: the version vector does not move, and the sync asks again
+	}
 	authorID := AuthorID(e)
 	author := peerHex(authorID)
 	idHex := id.String()
@@ -456,12 +472,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
 					in := PermRights(ch.PermsIn(role))
-					in.Manage, in.Invite, in.Roles, in.MentionAll = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll
+					in.Manage, in.Invite, in.Roles, in.MentionAll, in.Info = rights.Manage, rights.Invite, rights.Roles, rights.MentionAll, rights.Info
 					rights = in
 				}
 			}
@@ -519,6 +535,10 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyProfile(e, author, rights)
 		case KindSound:
 			err = t.applySound(e, author, rights)
+		case KindMemberProfile:
+			err = t.applyMemberProfile(e, idHex, author, rights)
+		case KindGroupMeta:
+			err = t.applyGroupMeta(e, idHex, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -694,6 +714,9 @@ func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
 	v.Stripped = stripped
 	del, _ := v.deleted()
 	if del {
+		if fid := v.fileID(); fid != "" {
+			v.GoneFile = fid
+		}
 		if !stripped {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
@@ -819,6 +842,7 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
+		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
 		v.Stripped, v.Withheld = true, false
 		v.Text, v.Metadata = "", ""
@@ -1201,6 +1225,30 @@ func (l *Log) render(bc, conv string, id string) (Message, bool) {
 	return v.Render(conv, l.selfHex), true
 }
 
+// DeletedFile names the file (its ID, hex) a deleted message carried; false for a message that stands, one without
+// a file and an unknown one. A deleted message shows no file, but the device that received it still holds a copy:
+// the app removes it by this (SEC-REST-1).
+func (l *Log) DeletedFile(c Conv, id string) (string, bool) {
+	l.views.RLock()
+	defer l.views.RUnlock()
+	raw, err := l.st.Get(viewKey(l.bc(c.ID), id))
+	if err != nil {
+		return "", false
+	}
+	var v View
+	if json.Unmarshal(raw, &v) != nil || !v.Present {
+		return "", false
+	}
+	if del, _ := v.deleted(); !del {
+		return "", false
+	}
+	if v.GoneFile != "" {
+		return v.GoneFile, true
+	}
+	fid := v.fileID()
+	return fid, fid != ""
+}
+
 // page reads one page of an index whose values are message ids.
 func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]Message, string, error) {
 	if limit <= 0 || limit > 500 {
@@ -1364,7 +1412,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxMemProf} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1376,6 +1424,8 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(groupMetaKey(bc))
+	delete(l.upgraded, bc)
 	delete(l.members, bc)
 	l.pixelDrop(bc)
 	if l.st.Exists(closeKey(bc)) {

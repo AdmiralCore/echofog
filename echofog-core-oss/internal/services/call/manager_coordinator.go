@@ -486,6 +486,30 @@ func (m *CallManager) requestKeyframe(streamID string) {
 	m.unlockAndFlush()
 }
 
+// userKeyframeInterval is the least time between two requests the window makes for one stream (FREEZE-PLI-1).
+const userKeyframeInterval = time.Second
+
+// RequestKeyframe asks the stream's publisher for a key picture, on the stream's own tree: the same request a
+// child sends up when its decoder needs one (FREEZE-PLI-1: the window's stuck decoder). At most one such request a
+// second per stream. It reports whether this call asked.
+func (m *CallManager) RequestKeyframe(streamID string) bool {
+	m.mu.Lock()
+	asked := false
+	if room := m.activeRoom; room != nil {
+		now := m.now()
+		if last, ok := m.userKeyframeAt[streamID]; !ok || now.Sub(last) >= userKeyframeInterval {
+			if m.userKeyframeAt == nil {
+				m.userKeyframeAt = map[string]time.Time{}
+			}
+			m.userKeyframeAt[streamID] = now
+			m.requestKeyframeLocked(room, streamID, now)
+			asked = true
+		}
+	}
+	m.unlockAndFlush()
+	return asked
+}
+
 func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID string, now time.Time) {
 	if now.Sub(room.keyframeSent[streamID]) < keyframeMinInterval {
 		return
@@ -499,6 +523,8 @@ func (m *CallManager) requestKeyframeLocked(room *ActiveRoomState, streamID stri
 	delete(room.keyframeUpOwed, streamID)
 	m.debugOnce("kf:"+streamID, "Asking for a keyframe", "stream", streamID, "parent", calllog.Peer(up))
 	m.sendLocked(room, up, signaling.ActionKeyframeRequest, streamID)
+	room.keyframesAsked[streamID]++
+	m.logger.Info("Stream event", "event", "keyframe-request", "stream", streamID, "parent", calllog.Peer(up))
 }
 
 // handleKeyframeRequestLocked serves the request if we broadcast the stream, otherwise passes
@@ -548,14 +574,15 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 		}
 		return
 	}
-	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now)
+	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now, keyframeForViewer)
 }
 
 // serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
-func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time) {
+func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time, reason string) {
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
+	m.logger.Info("Stream event", "event", "keyframe", "reason", reason, "stream", streamID)
 	m.debugOnce("kf-serve:"+streamID, "Serving keyframe request for our stream", "stream", streamID, "role", role)
 	br, cb, enc := room.Bridge, m.OnKeyframeRequest, m.encoders[role]
 	m.later(func() {
@@ -588,7 +615,7 @@ func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
 			continue
 		}
 		if now.Sub(room.keyframeServed[id]) >= keyframeServeInterval {
-			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now)
+			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now, keyframeForViewer)
 		}
 	}
 	m.clipKeyframesLocked(room, now)
@@ -624,6 +651,8 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.rateTickLocked(room, now)
 			m.keyframeTickLocked(room, now)
 			m.statsTickLocked(room, now)
+			m.pathEventsLocked(room, now)
+			m.overflowEventLocked(room, now)
 			if now.Sub(room.lastSeenGC) > time.Second {
 				room.lastSeenGC = now
 				for k, ts := range room.seen {

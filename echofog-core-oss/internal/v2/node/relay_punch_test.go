@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"sync"
 	"testing"
@@ -75,6 +76,14 @@ func (n natNet) Dial(ctx context.Context, targets []netip.AddrPort, _ int) (mux.
 	return nil, ctx.Err()
 }
 
+// carrierFrom is an in-memory carrier that has a remote address, as one from the network does.
+type carrierFrom struct {
+	mux.Carrier
+	from netip.AddrPort
+}
+
+func (c carrierFrom) RemoteAddr() net.Addr { return net.UDPAddrFromAddrPort(c.from) }
+
 type natNetwork struct{ w *natWorld }
 
 func (n natNetwork) Net(_ node.DeviceID, role punch.Role) punch.Net { return natNet{n.w, role} }
@@ -105,12 +114,26 @@ type relayWorld struct {
 // bq for a punched carrier.
 func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	t.Helper()
+	return buildRelayWorld(t, punchNet, nil, nil)
+}
+
+// newRelayWorldWith is the punching stand with changes to A's and B's configuration.
+func newRelayWorldWith(t *testing.T, mutA, mutB func(*node.Config)) *relayWorld {
+	t.Helper()
+	return buildRelayWorld(t, true, mutA, mutB)
+}
+
+func buildRelayWorld(t *testing.T, punchNet bool, mutA, mutB func(*node.Config)) *relayWorld {
+	t.Helper()
 	nat := &natWorld{opened: map[[2]netip.AddrPort]bool{},
 		bAddr: netip.MustParseAddrPort("203.0.113.5:61000"), aAddr: netip.MustParseAddrPort("198.51.100.9:50000"),
 		bq: newCarrierQueue()}
 	rq := newCarrierQueue()
-	setNet := func(own string) func(c *node.Config) {
+	setNet := func(own string, mut func(*node.Config)) func(c *node.Config) {
 		return func(c *node.Config) {
+			if mut != nil {
+				defer mut(c)
+			}
 			if punchNet {
 				c.PunchNet = natNetwork{nat}
 				pathFeatures(c)
@@ -123,8 +146,8 @@ func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	r := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{rq}, nil, relayRoleCards, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 	})
-	a := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener("198.51.100.9", 50000), setNet("198.51.100.9"))
-	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{nat.bq}, nil, publicListener("203.0.113.5", 61000), setNet("203.0.113.5"))
+	a := newTestNodeFull(t, cards.Visible, false, nil, nil, publicListener("198.51.100.9", 50000), setNet("198.51.100.9", mutA))
+	b := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{nat.bq}, nil, publicListener("203.0.113.5", 61000), setNet("203.0.113.5", mutB))
 	mod := &fakeModule{got: make(chan node.Peer, 4), errs: make(chan error, 4)}
 	registerFakeModule(t, a.rt, mod)
 	registerFakeModule(t, b.rt, mod)
@@ -134,9 +157,10 @@ func newRelayWorld(t *testing.T, punchNet bool) *relayWorld {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 
-	for _, n := range []*testNode{a, b} {
+	for i, n := range []*testNode{a, b} {
 		pair := memcarrier.NewQUIC()
-		rq.push(pair.Server)
+		// R sees each of them at its public address: without one it has no PEER_ADDR to send
+		rq.push(carrierFrom{Carrier: pair.Server, from: []netip.AddrPort{nat.aAddr, nat.bAddr}[i]})
 		if _, _, err := n.rt.Session(ctx, r.id.DeviceID, node.DialOpt{Card: r.peerCard(t), Carrier: pair.Client}); err != nil {
 			t.Fatalf("dial R: %v", err)
 		}
@@ -186,14 +210,12 @@ func TestSessionThroughRelay(t *testing.T) {
 func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
 	w := newRelayWorld(t, true)
 	w.openChat(t)
-	waitUntil(t, 15*time.Second, "a second path on A", func() bool {
-		ids, _, ok := w.a.rt.Paths(w.b.id.DeviceID)
-		return ok && len(ids) >= 2
+	// the punched path takes the session once it has proven itself (wire.md §8.6); path 0 is the
+	// relay path of the first handshake
+	waitUntil(t, 15*time.Second, "the session moves to a second path on A", func() bool {
+		ids, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		return ok && len(ids) >= 2 && active != 0
 	})
-	ids, active, _ := w.a.rt.Paths(w.b.id.DeviceID)
-	if len(ids) < 2 || active == 0 { // path 0 is the relay path of the first handshake
-		t.Fatalf("paths %v active %d: the session did not move to the direct path", ids, active)
-	}
 	w.nat.mu.Lock()
 	defer w.nat.mu.Unlock()
 	if len(w.nat.dials) == 0 {
@@ -208,6 +230,30 @@ func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
 		if to != w.nat.aAddr {
 			t.Fatalf("junk to %v, want only A's offered %v", to, w.nat.aAddr)
 		}
+	}
+}
+
+// A punched path has not answered yet when it is bound: the session stays on the relay path until
+// the new one has proven itself, which takes a second of PONGs (wire.md §8.6).
+func TestPunchedPathIsNotUsedBeforeItIsProven(t *testing.T) {
+	w := newRelayWorld(t, true)
+	w.openChat(t)
+	var activeAtFirst uint64
+	waitUntil(t, 15*time.Second, "A has a second path", func() bool {
+		ids, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		activeAtFirst = active
+		return ok && len(ids) >= 2
+	})
+	seen := time.Now()
+	if activeAtFirst != 0 {
+		t.Fatalf("the punched path %d took the session as soon as it was bound", activeAtFirst)
+	}
+	waitUntil(t, 15*time.Second, "the punched path takes the session", func() bool {
+		_, active, ok := w.a.rt.Paths(w.b.id.DeviceID)
+		return ok && active != 0
+	})
+	if d := time.Since(seen); d < 700*time.Millisecond {
+		t.Fatalf("the punched path took the session after %s, before it could have been proven", d)
 	}
 }
 

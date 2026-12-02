@@ -42,7 +42,7 @@ func appKind(k string) string {
 func (b *MsgBackend) groupDTO(g app.GroupInfo) GroupDTO {
 	out := GroupDTO{ID: g.ID, Title: g.Title, Description: g.Description, Kind: v1Kind(g.Kind), CreatedAt: g.Created,
 		Members: g.Members, MyRole: g.Role, Closed: g.Closed,
-		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired}
+		PendingUntil: g.PendingUntil, PendingExpired: g.PendingExpired, Ended: g.Ended}
 	if g.Closed {
 		out.ReadOnly = true // an archive: read, nothing else
 	}
@@ -79,6 +79,12 @@ func (b *MsgBackend) DeleteGroup(groupID string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
 	return Err(b.app.GroupClose(ctx, groupID))
+}
+
+func (b *MsgBackend) SaveSpaceMeta(groupID, title, description string) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.UpdateGroup(ctx, groupID, title, description))
 }
 
 func (b *MsgBackend) ListGroups() ([]GroupDTO, error) {
@@ -147,6 +153,10 @@ func (b *MsgBackend) standing(groupID string, ms []app.GroupMember) myStanding {
 	return st
 }
 
+func (b *MsgBackend) AddContactFromSpace(groupID, node string) error {
+	return Err(b.app.AddContactFromSpace(groupID, node))
+}
+
 func (b *MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	ms, err := b.app.GroupMembers(groupID)
 	if err != nil {
@@ -160,7 +170,10 @@ func (b *MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) 
 	out := make([]GroupMemberDTO, 0, len(ms))
 	for _, m := range ms {
 		d := GroupMemberDTO{PeerID: m.Node, Role: m.Role, RoleTitle: m.Title, RoleColor: color[m.Role], IsMe: m.Self, Online: m.Online || m.Self,
-			Timeout: m.Timeout}
+			Timeout: m.Timeout, Name: m.Name, CanAddContact: m.CanAddContact}
+		if len(m.Avatar) > 0 {
+			d.Avatar = pictureDataURL(m.Avatar)
+		}
 		below := !m.Self && !m.Owner && m.Rank < st.rank
 		d.CanKick = below && st.perms&convlog.PermKick != 0
 		d.CanBan = below && st.perms&convlog.PermBan != 0
@@ -666,4 +679,18 @@ func (b *MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 		}
 	})
 	b.cancelGroup = func() { cancelEv(); cancelChats() }
+}
+
+// pictureDataURL is a member's picture as a data URL: a JPEG or a WebP (member-profile.md §2).
+func pictureDataURL(p []byte) string {
+	mime := "image/jpeg"
+	if len(p) >= 12 && string(p[:4]) == "RIFF" && string(p[8:12]) == "WEBP" {
+		mime = "image/webp"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(p)
+}
+
+// ForgetGroup removes a space this node is not in (ended by a removal or a ban, or a request it gave up) from the list.
+func (b *MsgBackend) ForgetGroup(groupID string) error {
+	return Err(b.app.ForgetGroup(groupID))
 }

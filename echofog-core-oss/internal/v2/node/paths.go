@@ -49,6 +49,7 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 			r.rememberPathLost(f)
 		}
 		r.pathFailed(f)
+		r.relayPathLost(f)
 	}
 	return onEstablished, onPathFailed
 }
@@ -255,6 +256,9 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if r.log != nil {
+		r.log.Info("Stream event", "component", "call", "event", "network-changed")
+	}
 	for _, est := range r.table.Sessions() {
 		r.rememberLost(est)
 	}
@@ -435,7 +439,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 			return 0, fmt.Errorf("%w: %s", ErrNoRoute, est.Peer.DeviceID)
 		}
 		req := carrier.DialRequest{Card: card, DialContext: r.watchedDialContext(r.cfg.DialContext)}
-		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock,
+		dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Life: r.ctx,
 			NetworkID: r.NetworkID, Memory: r.memory, UDP: r.udpBlock}
 		var last error
 		for _, a := range attempts {
@@ -474,9 +478,12 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		id  uint64
 		err error
 	)
-	if replace {
+	switch {
+	case opt.unproven:
+		id, err = est.BindCarrierUnproven(ctx, c, kind)
+	case replace:
 		id, err = est.BindCarrierActive(ctx, c, kind)
-	} else {
+	default:
 		id, err = est.BindCarrier(ctx, c, kind)
 	}
 	if err != nil {
@@ -489,6 +496,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		}
 		return 0, err
 	}
+	r.relayc.notePeerAddr(est.Session, peerAddrOf(c), relayOf(c))
 	if counted {
 		if r.recordPair(est.SID, id, pair, est.Session.Done()) {
 			r.policy.Succeeded(pair)

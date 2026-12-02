@@ -258,6 +258,10 @@ export function OfferDroppedFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
 
+export function SaveSpaceMeta(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveSpaceMeta'](arg1, arg2, arg3);
+}
+
 export function SendPickedFile(arg1, arg2) {
   return window['go']['main']['App']['SendPickedFile'](arg1, arg2);
 }
@@ -722,6 +726,14 @@ export function GroupBans(arg1) {
   return window['go']['main']['App']['GroupBans'](arg1);
 }
 
+export function ForgetGroup(arg1) {
+  return window['go']['main']['App']['ForgetGroup'](arg1);
+}
+
+export function RetryPendingJoins() {
+  return window['go']['main']['App']['RetryPendingJoins']();
+}
+
 export function RemoveJoinedPeer(arg1) {
   return window['go']['main']['App']['RemoveJoinedPeer'](arg1);
 }
@@ -740,6 +752,10 @@ export function RotateAccessSecret() {
 
 export function RollDice(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RollDice'](arg1, arg2, arg3, arg4);
+}
+
+export function RestartCallBridge() {
+  return window['go']['main']['App']['RestartCallBridge']();
 }
 
 export function SaveConnectionReport(arg1) {

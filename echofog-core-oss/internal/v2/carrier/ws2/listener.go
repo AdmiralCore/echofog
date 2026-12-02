@@ -188,7 +188,21 @@ func (l *Listener) refuse(nc net.Conn, _ []byte) {
 }
 
 // Accept returns the next admitted connection as a carrier.
-func (l *Listener) Accept(ctx context.Context) (mux.Carrier, error) { return l.inner.Accept(ctx) }
+func (l *Listener) Accept(ctx context.Context) (mux.Carrier, error) {
+	c, err := l.inner.Accept(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return named(c), nil
+}
+
+// named tells the carrier it travels in ws2: the code under it names its own transport.
+func named(c mux.Carrier) mux.Carrier {
+	if n, ok := c.(interface{ SetCarrierName(string) }); ok {
+		n.SetCarrierName("ws2")
+	}
+	return c
+}
 
 // Addr is the address Listen bound, or nil for a Listener mounted with New.
 func (l *Listener) Addr() net.Addr { return l.addr }

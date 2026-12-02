@@ -3,6 +3,7 @@ package call
 import (
 	"errors"
 	"github.com/pion/rtp"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
@@ -44,6 +45,16 @@ func (m *CallManager) SubmitBridgeAnswer(sdpAnswer string) error {
 		return err
 	}
 	return br.SetRemoteAnswer(sdpAnswer)
+}
+
+// RestartBridgeOffer makes the offer that restarts a broken link to the UI's media, without leaving
+// the call; the UI answers it with SubmitBridgeAnswer.
+func (m *CallManager) RestartBridgeOffer() (string, error) {
+	br, _ := m.activeBridge()
+	if br == nil {
+		return "", errors.New("call room or media bridge not initialized")
+	}
+	return br.RestartOffer()
 }
 
 // SetVADState notifies peers whether the local microphone is active.
@@ -129,7 +140,8 @@ func (m *CallManager) SetLocalEncoder(role string, enc LocalEncoder) {
 
 // PublishLocalRTP sends one RTP packet of a capture encoded outside the webview, the way the
 // bridge sends the webview's. A screen also plays on the preview track: the webview has no capture
-// of its own to show the broadcaster then.
+// of its own to show the broadcaster then. The preview takes only the base layer at PreviewMaxFPS
+// (preview_gate.go); the viewers get the packet as before, before the preview's decision is made.
 func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
 	m.onBridgeRTP(role, packet)
 	if role != bridge.RoleScreen {
@@ -142,8 +154,12 @@ func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
 		br, streamID = room.Bridge, room.localByRole[role]
 	}
 	m.mu.RUnlock()
-	if br != nil && streamID != "" {
-		_ = br.PushLocalPreview(streamID, packet) // the bridge logs failures, rate limited
+	if br == nil || streamID == "" {
+		return
+	}
+	// the preview's own copy, renumbered in a row (FREEZE-3c G1): the viewers got the original above
+	if out, ok := m.preview.forward(packet, m.now()); ok {
+		_ = br.PushLocalPreview(streamID, out) // the bridge logs failures, rate limited
 	}
 }
 
@@ -252,6 +268,15 @@ func (m *CallManager) PublishStreamAudio(streamID string, payload []byte) error 
 	return room.Dispatcher.BroadcastLocalStreamAudio(streamID, payload)
 }
 
+func (m *CallManager) onBridgeLink(up bool) {
+	m.mu.RLock()
+	cb := m.OnMediaLink
+	m.mu.RUnlock()
+	if cb != nil {
+		cb(up)
+	}
+}
+
 func (m *CallManager) onBridgeSlot(ev bridge.SlotEvent) {
 	m.mu.RLock()
 	cb := m.OnMediaSlot
@@ -289,27 +314,61 @@ type StreamDiag struct {
 	VideoDropped    uint64 // ... it dropped because a peer's queue was full
 	VideoFailed     uint64 // ... whose send failed
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
+	// Regulator is the rate control of an own stream (nil: not the node's own).
+	Regulator *RegulatorDiag
+	// Link is the way the stream takes; SentFeedback what the node last reported on a stream it
+	// watches (nil: nothing).
+	Link         *LinkDiag
+	SentFeedback *media.Feedback
+	// Rx is what came in of a watched stream (nil: an own one); KeyframesAsked the key pictures
+	// this node asked for on it.
+	Rx             *media.StreamRx
+	KeyframesAsked uint64
+	// the sound of the call, all of it: units sent, played here and dropped by a full queue
+	AudioSent, AudioDelivered, AudioDropped uint64
+	Incomplete                              uint64           // units that never had all their fragments
+	Bridge                                  *bridge.Counters // the link to the window (nil: none)
+	Usage                                   Usage
 }
 
 // StreamDiag returns the counters of a stream in the active call (false: no call).
 func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
-	m.mu.RLock()
+	m.mu.Lock() // reading takes the reason of the cuts since the last read
 	room := m.activeRoom
 	if room == nil || room.Dispatcher == nil {
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		return StreamDiag{}, false
 	}
 	d := room.Dispatcher
 	_, own := room.localStreams[streamID]
 	kbps, _ := m.sendRateLocked(room)
-	m.mu.RUnlock()
+	var reg *RegulatorDiag
+	if own {
+		reg = m.regulatorDiagLocked(room)
+	}
+	link, sent := m.linkDiagLocked(room, streamID), m.sentFeedbackLocked(room, streamID)
+	asked, br := room.keyframesAsked[streamID], room.Bridge
+	m.mu.Unlock()
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
 		VideoSent: st.Outbox.Sent[media.ClassVideo], VideoDropped: st.Outbox.Dropped[media.ClassVideo],
 		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load()}
 	if own {
-		out.SendKbps = kbps
+		out.SendKbps, out.Regulator = kbps, reg
 	}
+	out.Link, out.SentFeedback = link, sent
+	if !own {
+		rx := d.StreamRx(streamID)
+		out.Rx = &rx
+	}
+	out.KeyframesAsked = asked
+	out.AudioSent, out.AudioDropped = st.Outbox.Sent[media.ClassAudio], st.Outbox.Dropped[media.ClassAudio]
+	out.AudioDelivered, out.Incomplete = st.AudioDelivered, st.IncompleteUnits
+	if br != nil {
+		c := br.Counters()
+		out.Bridge = &c
+	}
+	out.Usage = m.usage.sample(time.Now())
 	return out, true
 }
 

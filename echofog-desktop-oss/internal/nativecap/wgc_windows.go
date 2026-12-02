@@ -94,6 +94,10 @@ func askBorderless() bool {
 // poolBuffers is how many frames a stream's capture may hold; a thumbnail needs one.
 const poolBuffers = 3
 
+// streamPoolBuffers is the pool of a stream's capture: 4 frames, so a send that holds the loop for a frame does not
+// stop the capture from taking the next one (CAPTURE-FIX-3; the thumbnails keep poolBuffers).
+const streamPoolBuffers = 4
+
 // captureSupported reports whether this Windows has Windows.Graphics.Capture.
 func captureSupported() bool {
 	statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureSession", &iidSessionStatics)
@@ -259,25 +263,36 @@ func (c *wgcCapture) newLatest() (unsafe.Pointer, error) {
 // arrived fires when the pool may hold a new frame.
 func (c *wgcCapture) arrived() <-chan struct{} { return c.handler.arrived }
 
-// next takes the newest frame waiting in the pool into c.latest. It reports false when none was
-// waiting, and resized when the picture changed size (c.latest is a new texture then).
-func (c *wgcCapture) next() (got, resized bool, err error) {
-	for {
+// next takes the frames waiting in the pool into c.latest, the newest last. It returns how many
+// frames it took (0: none was waiting), and resized when the picture changed size (c.latest is a
+// new texture then).
+func (c *wgcCapture) next() (n int, resized bool, err error) {
+	return drainPool(func() (unsafe.Pointer, error) {
 		var frame unsafe.Pointer
-		if err := comCall(c.pool, poolTryGetNextFrame, uintptr(unsafe.Pointer(&frame))).err("TryGetNextFrame"); err != nil {
-			return got, resized, err
-		}
-		if frame == nil {
-			return got, resized, nil
-		}
-		copied, r, err := c.take(frame)
+		err := comCall(c.pool, poolTryGetNextFrame, uintptr(unsafe.Pointer(&frame))).err("TryGetNextFrame")
+		return frame, err
+	}, c.take, func(frame unsafe.Pointer) {
 		closeObject(frame)
 		release(frame)
-		if err != nil {
-			return got, resized, err
+	})
+}
+
+// drainPool pulls frames until pull returns nil, takes each, and counts the ones that were copied.
+func drainPool(pull func() (unsafe.Pointer, error), take func(unsafe.Pointer) (bool, bool, error), done func(unsafe.Pointer)) (n int, resized bool, err error) {
+	for {
+		frame, err := pull()
+		if err != nil || frame == nil {
+			return n, resized, err
 		}
-		got = got || copied
+		copied, r, err := take(frame)
+		done(frame)
+		if copied {
+			n++
+		}
 		resized = resized || r
+		if err != nil {
+			return n, resized, err
+		}
 	}
 }
 

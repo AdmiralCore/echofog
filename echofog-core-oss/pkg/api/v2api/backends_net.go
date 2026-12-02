@@ -180,7 +180,7 @@ func (b *NetBackend) ParseInvite(link string) (InviteInfo, error) {
 	if err != nil {
 		return InviteInfo{}, Err(err)
 	}
-	return InviteInfo{PeerID: info.Node, Private: info.Kind == "invitation", Protocol: 2}, nil
+	return InviteInfo{PeerID: info.Node, Private: info.Kind == "invitation", Protocol: 2, Server: info.Server}, nil
 }
 
 // JoinInvite joins by a link of either kind and returns the contact's node ID.
@@ -324,9 +324,10 @@ func (b *ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	return out, nil
 }
 
-// needContactLink answers a key without a link: a key does not say where the node is, a card is
-// asked only of a saved contact, and a node does not answer that question to a stranger.
-const needContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
+// needContactLink answers a key without a link, and the contact link of protocol 1 that carries no
+// more than a key: a key does not say where the node is, a card is asked only of a saved contact,
+// and a node does not answer that question to a stranger. The names are the ones the window shows.
+const needContactLink = "Это ссылка старой версии. Попросите у контакта новую ссылку: «Мой контакт» → «Скопировать ссылку»"
 
 // keyContactApp adds a member of a shared space by its account key.
 type keyContactApp interface {

@@ -62,6 +62,7 @@ export function leadOf(path) {
   if (path.members.length > 1) return { key: 'callpath.lead.group', params: { n: path.relayed, total: path.members.length } };
   if (chosen(path.reason)) return { key: 'callpath.lead.chosen', params: {} };
   if (path.reason === 'trying') return { key: 'callpath.lead.trying', params: {} };
+  if (path.reason === 'nodirect') return { key: 'callpath.lead.nodirect', params: {} };
   return { key: 'callpath.lead.failed', params: {} };
 }
 

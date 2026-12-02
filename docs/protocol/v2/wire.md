@@ -23,6 +23,11 @@ parameters (K4). Bootstrap entries MUST carry at least the node ID (better the w
 `host:port` without either can be dialed only with the XX bootstrap handshake under a throwaway
 identity ([handshake.md](handshake.md) §4.2), and nothing learned through it is trusted.
 
+One exception: the masking key of a **punch socket** and the addresses beside it, taken from the
+peer's `PUNCH_OFFER` ([services.md](services.md) §6.4). The offer arrives inside the end-to-end
+session that the peer's signed card authenticated. The key is used with that peer, for the attempts of
+that offer, with the default shape profile; it is never stored, passed on or used for anything else.
+
 **Decision D21 (mesh carrier).** The initiator selects the suite as follows.
 
 1. If the responder's card has `role = server`, the initiator MUST use a camouflaged suite
@@ -30,7 +35,9 @@ identity ([handshake.md](handshake.md) §4.2), and nothing learned through it is
    same country (see 3). A card with flag `domestic-only` is never dialed across a border. A server card without a camouflaged address is not dialed directly across a
    border; it is reached through a relay.
 2. If the initiator is in the same country as the responder and holds a peer- or invite-scope card
-   with a noise3 address (§2.1), it MAY use `noise3` on a path that meets the path requirement of §2.4.
+   with a noise3 address (§2.1), or the key of the responder's punch socket from the `PUNCH_OFFER` of
+   a live session with it (see above), it MAY use `noise3` on a path that meets the path requirement of
+   §2.4.
 3. "Same country" requires positive knowledge: both public addresses map to the same country in the
    node's built-in offline GeoIP database. An unknown country counts as a border. A node MUST NOT query
    an online GeoIP service with peer addresses (K7). The initiator's **own** country may come from the
@@ -663,6 +670,11 @@ has encoded frames of every session-level type with a fixed payload.
   (IPv6: /32) networks agree on the IP, and never breaks a tie by any ordering; NAT classification
   needs 3 observations. A divergent IP from one peer is a suspicious observation, not evidence of a
   symmetric NAT. A node MAY use STUN from a separate socket with randomised timing outside guard mode.
+- **One report for punching.** For the candidates of a punch socket and for the same-NAT test of
+  [services.md](services.md) §6.4, and for nothing else, a node uses the report of **one** peer: the
+  relay that sent the `PEER_ADDR` in use, on the node's own session with it. A report of the punch
+  peer or of any other node is never used. It decides neither the public address (cards, the DHT, NAT
+  classification) nor the own country.
 
 ### 7.3 GOAWAY
 
@@ -705,6 +717,12 @@ role may create paths; the creator is the client of the new carrier connection a
 its stream 0.
 
 ### 8.2 PATH_BIND (feature `path-migration`)
+
+The client builds (desktop and mobile) offer 0x0001 from cand11.1; a server node does not
+([registries.md](registries.md) §5). It is in force only when both ends offer it. With it the end
+that dialed a relayed session moves it to a new relay circuit after the old one is lost, and before
+the relay's limit per circuit ends it (services.md §6.5). Without it (an older peer) that end
+replaces the whole session with a new one through a new circuit.
 
 A new carrier connection to the same peer is bound to an existing session instead of running a new
 handshake. Stream 0 of the new carrier starts with:
@@ -814,6 +832,27 @@ read of the carrier. Every byte after that point is a record; a plaintext frame 
 Both sides know the point because both know when the last handshake frame was sent and received.
 Both sides know the
 negotiated group, so no signalling is needed. Paths with `X25519MLKEM768` are never in sealed mode.
+
+### 8.6 A path that is proven before it is used
+
+A bound path says only that one frame went each way, or, for the end that accepted it, that one frame
+came in. A direct path that replaces nothing (the relay path still carries) is therefore taken as
+**unproven**: it carries PING and PONG only, it is never the active path and no datagram goes on it,
+not even when every other path is gone.
+
+- **Who.** Each end decides for itself; nothing is negotiated. The end that binds a punched path
+  ([services.md](services.md) §6.4) takes it as unproven. The end that **accepts** a direct path
+  takes it as unproven while the session has a live relay path, however the other end bound it. A
+  node that keeps no standby path (§8.3, `low_power`) cannot keep both and uses the new path at once.
+  With no relay path, an accepted path is used at once: a change of network needs it.
+- **Proof.** The end sends PING on the path, one at a time. A PONG is due within the larger of the
+  PONG deadline of §8.3 and 3 × RTT; a PONG that does not come starts the count again. The path is
+  proven after 3 PONGs spread over at least 1 s. A path not proven within 10 s is abandoned.
+- Frames and datagrams that **arrive** on an unproven path are handled as on any path: the two ends
+  finish their proofs at different times.
+- **Afterwards.** While a relay path stands beside it, such a path is asked after 1.5 s of silence
+  with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
+  path takes over, it has to be proven again.
 
 ## 9. Padding and shape profiles
 

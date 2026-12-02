@@ -19,9 +19,11 @@
   import SoundPack from './SoundPack.svelte';
   import PhoneStart from './PhoneStart.svelte';
   import { hexColor } from '../../perms.js';
+  import { mayOpenBans } from '../../rights.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
   import Wrapped from './Wrapped.svelte';
+  import NotifyChoice from './NotifyChoice.svelte';
 
   /** A group's side panel (a contact has ContactProfile): facts, files, the invitation and the
    *  members. What I may do to each member comes from the core (canKick, canBan, roles, canTransfer). */
@@ -99,10 +101,15 @@
     if (!(await ask({ message: $t(ban ? 'chats.confirm.ban' : 'chats.confirm.remove', { name: $nameOf(m.peerId) }), confirm: $t('common.remove'), danger: true }))) return;
     memberAction(m.peerId, () => App.RemoveGroupMember(conv.groupId, m.peerId, ban));
   }
-  // the banned accounts: listed to those who may ban (the core answers no one else)
+  // the banned accounts: asked for only where the members list says this person may ban (the core
+  // refuses everyone else, and that refusal is not asked for at all)
   let bans = [];
-  $: if (group) { void $membersVersion; loadBans(conv.groupId); }
+  // the list is asked by the person's own right (the owner, a manager, or one the members list shows as
+  // able to ban): a flag of the others alone left a space of two with no list at all (UI-POLISH-2b)
+  $: canListBans = group && mayOpenBans(conv, members);
+  $: if (canListBans) { void $membersVersion; loadBans(conv.groupId); } else { bans = []; }
   async function loadBans(id) {
+    if (!mayOpenBans(conv, members)) return;
     try {
       bans = (await App.GroupBans(id)) || [];
     } catch (_) {
@@ -138,6 +145,28 @@
     }
   }
 
+
+  // the name and the description of the space: whoever may manage the group changes them for everybody.
+  // The draft belongs to the chat it was opened in: another chat does not show it.
+  let editing = null; // { id, name, description, busy, error }
+  const startEdit = () =>
+    (editing = { id: conv.id, name: conv.name, description: conv.description || '', was: { name: conv.name, description: conv.description || '' }, busy: false, error: '' });
+  async function saveMeta() {
+    const d = editing;
+    if (!d || d.id !== conv.id || d.busy || !d.name.trim()) return;
+    editing = { ...d, busy: true, error: '' };
+    try {
+      // the record is the whole value: a field the person did not touch goes as it is now, so that
+      // somebody else's change made meanwhile is not undone
+      const name = d.name === d.was.name ? conv.name : d.name;
+      const description = d.description === d.was.description ? conv.description || '' : d.description;
+      await App.SaveSpaceMeta(conv.groupId, name, description);
+      editing = null;
+      await loadChats();
+    } catch (err) {
+      editing = { ...d, busy: false, error: errText(err) };
+    }
+  }
 
   // the group's picture: one for every member, set by who sets up the space
   let picker;
@@ -213,6 +242,25 @@
       <Avatar id={conv.peerId || conv.id} name={conv.name} src={conv.avatar || ''} size={76} />
     {/if}
     <h2>{conv.name}</h2>
+    {#if group && conv.description}<p class="desc small">{conv.description}</p>{/if}
+    {#if group && conv.can.info}
+      {#if editing && editing.id === conv.id}
+        <form class="meta-edit" on:submit|preventDefault={saveMeta}>
+          <label class="small" for="meta-name">{$t('chats.meta.name')}</label>
+          <input id="meta-name" bind:value={editing.name} maxlength="64" autocomplete="off" />
+          <label class="small" for="meta-desc">{$t('chats.meta.description')}</label>
+          <textarea id="meta-desc" bind:value={editing.description} maxlength="256" rows="3"></textarea>
+          <p class="small faint">{$t('chats.meta.note')}</p>
+          {#if editing.error}<p class="error small">{editing.error}</p>{/if}
+          <div class="meta-actions">
+            <button type="button" on:click={() => (editing = null)}>{$t('common.cancel')}</button>
+            <button type="submit" class="primary" disabled={editing.busy || !editing.name.trim()}>{$t('chats.meta.save')}</button>
+          </div>
+        </form>
+      {:else}
+        <button class="with-icon small" on:click={startEdit}><Icon name="edit" size={14} /> {$t('chats.meta.edit')}</button>
+      {/if}
+    {/if}
     <p class="small muted">{#if conv.kind === 'direct'}{conv.online ? $t('common.online') : $t('common.offline')}{:else}{$t('chats.members', { n: conv.members })}{#if conv.myRole}{' · '}{$t('chats.youAre', { role: roleLabel(conv.myRole) })}{/if}{/if}</p>
   </div>
 
@@ -328,6 +376,7 @@
         <p class="small faint">{$t('chats.addHint')}</p>
       </div>
     {/if}
+    <NotifyChoice {conv} />
     {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
     {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
@@ -393,6 +442,10 @@
   .del-head h3 { margin: 0 0 4px; font-size: var(--fs-lg); }
   .del-ico { width: 36px; height: 36px; flex: none; border-radius: var(--r-lg); display: grid; place-items: center; background: var(--danger-soft); color: var(--danger); }
   .del-name { user-select: all; word-break: break-word; }
+  .desc { white-space: pre-wrap; word-break: break-word; text-align: center; margin: 0; }
+  .meta-edit { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; }
+  .meta-edit textarea { resize: vertical; }
+  .meta-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .del-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .del-actions button { min-width: 96px; height: var(--ctl-lg); }
   .del .ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }

@@ -57,6 +57,7 @@ func (t *txn) applyProfile(e *Event, author string, rights Rights) error {
 		return err
 	}
 	t.put(profileKey(t.bc), raw)
+	t.info = true
 	return nil
 }
 

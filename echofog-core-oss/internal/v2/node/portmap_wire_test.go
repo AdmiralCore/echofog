@@ -23,6 +23,7 @@ import (
 
 // udpListener is a carrier listener that only reports the UDP port it is bound to.
 type udpListener struct {
+	ip   string // the bound address; empty is 0.0.0.0
 	port int
 	done chan struct{}
 	once sync.Once
@@ -40,8 +41,13 @@ func (l *udpListener) Accept(ctx context.Context) (mux.Carrier, error) {
 		return nil, ctx.Err()
 	}
 }
-func (l *udpListener) Addr() net.Addr { return &net.UDPAddr{IP: net.IPv4(0, 0, 0, 0), Port: l.port} }
-func (l *udpListener) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
+func (l *udpListener) Addr() net.Addr {
+	if l.ip != "" {
+		return &net.UDPAddr{IP: net.ParseIP(l.ip), Port: l.port}
+	}
+	return &net.UDPAddr{IP: net.IPv4(0, 0, 0, 0), Port: l.port}
+}
+func (l *udpListener) Close() error { l.once.Do(func() { close(l.done) }); return nil }
 
 var _ carrier.Listener = (*udpListener)(nil)
 

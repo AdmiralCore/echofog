@@ -88,11 +88,16 @@ type Profile struct {
 	LocalAddrs func() []netip.Addr
 	// PortMapping enables UPnP, NAT-PMP and PCP.
 	PortMapping bool
-	// Birthday enables birthday punching through symmetric NATs (flag birthday, platforms.md §2). It
-	// is off by default on mobile and always off under LowPower.
+	// Birthday is the flag birthday of platforms.md §2: birthday punching through symmetric NATs. It
+	// is off by default on every platform and always off under LowPower, and without
+	// Config.AllowBirthday it changes nothing.
 	Birthday bool
 	// Guard is set by the application in guard mode: no birthday punching (services.md §6.4.1).
 	Guard bool
+	// PathMigration offers feature path-migration in handshakes (registries.md §5, wire.md §8): a
+	// session whose other end offers it too takes further paths, which is how a relayed call
+	// replaces its circuit. The client builds (desktop and mobile) offer it; a server node does not.
+	PathMigration bool
 	// STUN enables active STUN. v2 never uses STUN on carrier sockets (wire.md §7.2).
 	STUN bool
 	// MemCapMB caps the memory the node may use; a positive value also selects the mobile
@@ -125,6 +130,7 @@ func DefaultProfile(p Platform) Profile {
 		Background: BackgroundForeground,
 		TunFD:      -1,
 	}
+	prof.PathMigration = p != PlatformServer
 	switch p {
 	case PlatformAndroid:
 		prof.MemCapMB, prof.UDP, prof.DHTLiveOnly = 128, UDPRestricted, true
@@ -133,11 +139,9 @@ func DefaultProfile(p Platform) Profile {
 	case PlatformServer:
 		prof.Roles = []Role{RoleDHTServer, RoleMailbox, RoleRelay}
 		prof.UDP = UDPFull
-		prof.Birthday = true
 	default:
 		prof.Platform = PlatformDesktop
 		prof.UDP = UDPFull
-		prof.Birthday = true
 	}
 	return prof
 }

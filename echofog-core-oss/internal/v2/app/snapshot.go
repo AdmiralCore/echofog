@@ -201,7 +201,8 @@ func (a *App) GroupSnapshotExport(ctx context.Context, id, path, password string
 	if err != nil {
 		return err
 	}
-	doc := &snapshotDoc{V: snapVersion, Title: r.Genesis.Title, Invite: fileLink, At: a.cfg.Clock.Now().Unix(),
+	title, _ := groupAbout(cv, c, r)
+	doc := &snapshotDoc{V: snapVersion, Title: title, Invite: fileLink, At: a.cfg.Clock.Now().Unix(),
 		Events: cv.Log().ExportFile(c, snapEventBytes)}
 	var groupKey []byte
 	if password == "" {

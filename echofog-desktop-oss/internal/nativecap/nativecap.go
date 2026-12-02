@@ -49,24 +49,28 @@ type Options struct {
 // Stats are totals since the stream started, plus what it does now; the app turns totals into
 // rates the same way it does for the webview's encoder.
 type Stats struct {
-	Captured      uint64  `json:"captured"`      // frames the capture delivered
-	Encoded       uint64  `json:"encoded"`       // frames the encoder produced
-	Sent          uint64  `json:"sent"`          // frames whose packets all went out
-	Skipped       uint64  `json:"skipped"`       // times a frame found the encoder busy and waited for it
-	Keyframes     uint64  `json:"keyframes"`     // IDR frames made
-	Bytes         uint64  `json:"bytes"`         // RTP bytes sent
-	Packets       uint64  `json:"packets"`       // RTP packets sent
-	EncodeSeconds float64 `json:"encodeSeconds"` // summed time from a frame going in to its bits coming out
-	Width         int     `json:"width"`         // encoded size
-	Height        int     `json:"height"`
-	FPS           int     `json:"fps"`               // the frame rate it goes out at now
-	Lowered       string  `json:"lowered,omitempty"` // why that is under the chosen quality: "bitrate", "screens", "source"
-	SourceWidth   int     `json:"sourceWidth"`       // captured size
-	SourceHeight  int     `json:"sourceHeight"`
-	BitrateKbps   int     `json:"bitrateKbps"` // what the encoder is set to now
-	Encoder       string  `json:"encoder"`     // e.g. "NVIDIA H.264 Encoder MFT"
-	Adapter       string  `json:"adapter"`
-	Hardware      bool    `json:"hardware"`
+	Captured      uint64    `json:"captured"`      // frames the capture delivered
+	Encoded       uint64    `json:"encoded"`       // frames the encoder produced
+	Sent          uint64    `json:"sent"`          // frames whose packets all went out
+	Repeats       uint64    `json:"repeats"`       // frames sent again because the picture stood still for minFrameGap
+	Skipped       uint64    `json:"skipped"`       // times a frame found the encoder busy and waited for it
+	EncodeMode    string    `json:"encodeMode"`    // the encoder and its mode: "... · asynchronous", or "... · synchronous: the reason" (CAPTURE-FIX-3c)
+	Superseded    uint64    `json:"superseded"`    // frames overwritten in the newest slot before they were encoded (CAPTURE-FIX-3)
+	Steps         StepStats `json:"steps"`         // the last second's send steps and the loop's busy share (CAPTURE-FIX-3)
+	Keyframes     uint64    `json:"keyframes"`     // IDR frames made
+	Bytes         uint64    `json:"bytes"`         // RTP bytes sent
+	Packets       uint64    `json:"packets"`       // RTP packets sent
+	EncodeSeconds float64   `json:"encodeSeconds"` // summed time from a frame going in to its bits coming out
+	Width         int       `json:"width"`         // encoded size
+	Height        int       `json:"height"`
+	FPS           int       `json:"fps"`               // the frame rate it goes out at now
+	Lowered       string    `json:"lowered,omitempty"` // why that is under the chosen quality: "bitrate", "screens", "source"
+	SourceWidth   int       `json:"sourceWidth"`       // captured size
+	SourceHeight  int       `json:"sourceHeight"`
+	BitrateKbps   int       `json:"bitrateKbps"` // what the encoder is set to now
+	Encoder       string    `json:"encoder"`     // e.g. "NVIDIA H.264 Encoder MFT"
+	Adapter       string    `json:"adapter"`
+	Hardware      bool      `json:"hardware"`
 	// TemporalLayers is how many temporal layers the encoder makes, 1 when it makes none.
 	TemporalLayers int     `json:"temporalLayers,omitempty"`
 	PacerDelayMs   float64 `json:"pacerDelayMs"` // how long the last frame waited in the pacer
@@ -76,9 +80,11 @@ type Stats struct {
 // encoder), so counters only grow and rates over the restart stay right.
 func (s Stats) After(earlier Stats) Stats {
 	s.Captured += earlier.Captured
+	s.Repeats += earlier.Repeats
 	s.Encoded += earlier.Encoded
 	s.Sent += earlier.Sent
 	s.Skipped += earlier.Skipped
+	s.Superseded += earlier.Superseded
 	s.Keyframes += earlier.Keyframes
 	s.Bytes += earlier.Bytes
 	s.Packets += earlier.Packets
@@ -107,6 +113,7 @@ type frameClock struct {
 	last     time.Time // when the last frame went out
 	fresh    bool      // a picture came since the last frame
 	owed     bool      // a beat passed with nothing new
+	repeat   bool      // the frame the last beat released is a repeat of the one before (nothing new)
 }
 
 // newFrameClock makes a clock for a stream of fps frames a second whose first beat is one interval
@@ -129,6 +136,7 @@ func (c *frameClock) beat(now time.Time) bool {
 		c.next = c.next.Add((behind/c.interval + 1) * c.interval) // late by beats: skip them
 	}
 	if c.fresh || now.Sub(c.last) >= minFrameGap {
+		c.repeat = !c.fresh
 		return true
 	}
 	c.owed = true

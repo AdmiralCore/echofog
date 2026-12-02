@@ -45,4 +45,5 @@ func navGuardJS(origin string) string {
 // domReady runs after every navigation of the window (options.App.OnDomReady).
 func (a *App) domReady(ctx context.Context) {
 	execJS(ctx, navGuardJS(appOrigin(ctx)))
+	a.applyCaptureGuard() // the window exists now (SEC-REST-1)
 }

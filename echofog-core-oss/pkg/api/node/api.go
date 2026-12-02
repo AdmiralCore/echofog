@@ -10,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
@@ -67,14 +68,16 @@ type NodeApi struct {
 	// the not-built v2 backends at protocol 2 (T11.1b-e replace the bodies with delegation).
 	backends backends
 
-	lan     lanState    // nearby contacts (lan.go)
-	v2n     v2Notices   // the protocol 2 notices for the UI (v2_notices.go)
-	v2v     v2VPNHolder // the attached protocol 2 VPN (backends_v2_vpn.go)
-	v2m     v2Subs      // what the UI subscribed to before AttachV2Messenger (backends_v2_msg.go)
-	v2s     *v2Stack    // the running protocol 2 runtime (v2_runtime.go)
-	v2h     v2Hooks     // test hooks for the edges of the v2 stack
-	v2l     sync.Mutex  // serializes start, stop and restart of the v2 stack
-	v2force app.Mode    // set under v2l by a failed restart: build in this mode (v2_runtime.go)
+	lan lanState    // nearby contacts (lan.go)
+	v2n v2Notices   // the protocol 2 notices for the UI (v2_notices.go)
+	v2v v2VPNHolder // the attached protocol 2 VPN (backends_v2_vpn.go)
+	v2m v2Subs      // what the UI subscribed to before AttachV2Messenger (backends_v2_msg.go)
+	v2s *v2Stack    // the running protocol 2 runtime (v2_runtime.go)
+	v2h v2Hooks     // test hooks for the edges of the v2 stack
+	v2l sync.Mutex  // serializes start, stop and restart of the v2 stack
+	// v2blocked: protocol 2 started no network because of the profile's own route (v2_ownroute.go)
+	v2blocked atomic.Bool
+	v2force   app.Mode // set under v2l by a failed restart: build in this mode (v2_runtime.go)
 
 	Logger *slog.Logger // the log the v2 runtime is built with (v2_runtime.go); node.Logger serves the v1 paths
 }
@@ -129,6 +132,9 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 func (n *NodeApi) StartNode() error {
 	// a kill switch from an earlier run holds the traffic: the node's own goes around it
 	pinned := n.pinHeldNode()
+	// what a crash left of clips and booth pictures goes before anything new is made (SEC-REST-1)
+	n.clearPrivateTemp()
+	purgeLegacyTemp()
 	if err := n.node.Start(); err != nil {
 		return err
 	}
@@ -143,6 +149,9 @@ func (n *NodeApi) StartNode() error {
 	}
 	if pinned != 0 && n.node.Transport != nil {
 		_ = n.node.Transport.BindToInterface(pinned)
+	}
+	if cm := n.node.CallManager; cm != nil {
+		cm.SetClipDir(n.privateTemp("clips"))
 	}
 	// domestic connections use the cheaper noise obfs; cross-border keeps REALITY
 	n.applyRegionObfs()
@@ -171,6 +180,7 @@ func (n *NodeApi) StopNode() {
 	if n.node != nil {
 		n.node.Stop()
 	}
+	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
 }
 
 func (n *v1NetBackend) GetPeers() []dto.PeerDTO {
@@ -499,6 +509,8 @@ type StreamStatsDTO struct {
 	KeyframesServed uint64 `json:"keyframesServed"` // keyframe requests served as a broadcaster
 	NetDroppedOut   uint64 `json:"netDroppedOut"`   // media the transport could not send (full queue)
 	NetDroppedIn    uint64 `json:"netDroppedIn"`    // media the transport received but had no room for
+
+	StreamMetrics
 }
 
 // CallStreamStats returns the counters of one stream of the active call.
@@ -686,4 +698,10 @@ func CheckRecoveryPhrase(phrase string) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// KeysInMemory reports whether the long-term keys of the logged-in identity are held in memory: false after
+// TriggerPanicButton and before a login (SEC-REST-1b).
+func (n *NodeApi) KeysInMemory() bool {
+	return n != nil && n.node != nil && n.node.KeysInMemory()
 }

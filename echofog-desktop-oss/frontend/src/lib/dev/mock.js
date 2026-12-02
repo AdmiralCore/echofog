@@ -594,7 +594,9 @@ const impl = {
   ChangePassword: (old) => new Promise((r, j) => setTimeout(() => (old === 'demo' ? r(null) : j(new Error('wrong app password'))), 700)),
   GetAutostart: () => ({ supported: true, enabled: autostartMock.on, blocked: autostartMock.blocked,
     program: autostartMock.on && autostartMock.other ? 'C:\\Users\\demo\\Downloads\\EchoFog-old.exe' : '' }),
-  GetProtocol: () => ({ running: protocolMock.running, next: protocolMock.next }),
+  // ?v2&blocked: protocol 2 started no network because of the profile's proxy
+  GetProtocol: () => ({ running: protocolMock.running, next: protocolMock.next, blocked: new URLSearchParams(location.search).has('blocked') }),
+  GetContactLink: () => ({ link: 'echofog://join?v=2&card=Zm9yIHRoZSBwcmV2aWV3IG9ubHk', webLink: '', expiresAt: 0 }),
   SetProtocol: (n) => { protocolMock.next = n; return null; },
   SetAutostart: (on) => { Object.assign(autostartMock, { on, other: false, blocked: false }); return null; },
   // ?offline: no peers, to see the offline banner and the bootstrap card
@@ -781,6 +783,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   RemoveJoinedPeer: (id) => { accessMock.joined = accessMock.joined.filter((j) => j.peerId !== id); return null; },
   ParseInvite: (link) => {
     const q = new URLSearchParams(link.trim().replace(/^echofog:\/\/join\?/i, ''));
+    // protocol 2: a card link; "srv=1" stands for a card with the server role (the mock reads no card)
+    if (protocolMock.running === 2 && q.get('v') === '2') return { peerId: hex(32), private: q.has('s'), protocol: 2, server: q.get('srv') === '1' };
     if (Number(q.get('v')) > 1) throw new Error('the link was made by a newer version of the app: update it');
     if (q.get('net') !== 'echofog') throw new Error(`the link is for the network "${q.get('net')}", this app is for another one`);
     if (!HEX64.test(q.get('id') || '')) throw new Error('broken invitation link: bad node id');
@@ -1003,11 +1007,14 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   RemoveGroupMember: (_g, id) => { const i = groupMembers.findIndex((x) => x.peerId === id); if (i < 0) throw new Error('this person is not in the group'); groupMembers.splice(i, 1); return null; },
   UnbanGroupMember: async () => {},
   GroupBans: async () => [],
+  ForgetGroup: async () => {},
+  RetryPendingJoins: async () => 0,
   AddGroupMember: (_g, key) => { if (!/^[0-9a-f]{64}$/i.test(key)) throw new Error('member key must be 32 bytes of hex'); groupMembers.push({ peerId: hex(40 + groupMembers.length), role: 'member' }); return null; },
   LeaveGroup: () => null,
   TransferGroupOwnership: (_g, id) => { groupMembers.forEach((m) => { if (m.role === 'owner') m.role = 'admin'; }); const t = groupMembers.find((x) => x.peerId === id); t.role = 'owner'; groups[0].myRole = 'admin'; return null; },
   DeleteGroup: (_id, pass) => { if (pass !== 'demo1234') throw new Error('wrong app password'); groups.length = 0; return null; },
   ChatGroupPhoto: () => null,
+  SaveSpaceMeta: (id, title, description) => { const g = groups.find((x) => x.id === id); if (g) Object.assign(g, { title, description }); return null; },
   ChatSounds: () => [],
   ChatSoundSet: () => null,
   GroupInviteContacts: (_g, ids) => ids.length,

@@ -10,6 +10,7 @@
   import { App, errText } from '../api.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { t } from '../i18n/index.js';
+  import { isV2 } from '../stores/protocol.js';
   import { features } from '../features.js';
   import Icon from './ui/Icon.svelte';
 
@@ -97,6 +98,7 @@
   {/if}
 
   {#if error}<p class="small error">{error}</p>{/if}
+  {#if $isV2}<p class="small warn">{$t('protocol.egressNote')}</p>{/if}
   <div class="row">
     <button class="primary" disabled={busy || !dirty || !!needs} on:click={save}>{$t('anon.save')}</button>
     {#if st && st.restart}

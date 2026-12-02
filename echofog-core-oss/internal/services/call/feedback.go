@@ -201,6 +201,7 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 			if p == nil {
 				p = &viewerPath{}
 				paths[r.viewer] = p
+				m.logger.Info("Stream event", "event", "viewer", "action", "join", "stream", id, "viewer", calllog.Peer(r.viewer))
 			}
 			p.add(r.fb, now)
 			seen[r.viewer] = true
@@ -212,6 +213,7 @@ func (m *CallManager) viewersLocked(room *ActiveRoomState, now time.Time) (stron
 					changed = true // the coordinator must hear the viewer is no longer weak
 				}
 				delete(paths, v) // left, or went silent long ago
+				m.logger.Info("Stream event", "event", "viewer", "action", "leave", "stream", id, "viewer", calllog.Peer(v))
 			}
 		}
 		// a viewer is weak when its trouble is its own: another viewer's path was fine meanwhile
@@ -372,6 +374,12 @@ func (m *CallManager) feedbackTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 	for id, fb := range own {
 		room.ownLevel[id] = fb.Level
+		room.sentFeedback[id] = fb
+	}
+	for id := range room.sentFeedback {
+		if !room.watching[id] {
+			delete(room.sentFeedback, id)
+		}
 	}
 	ob := room.Dispatcher.Outbox()
 	for id := range room.watching {

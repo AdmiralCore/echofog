@@ -66,12 +66,21 @@ type StreamCounters struct {
 	Recovered      uint64 // lost fragments rebuilt here from FEC parity, without asking anybody
 	SoundSent      uint64 // units of the stream's sound this node broadcast (a shared screen's audio)
 	SoundDelivered uint64 // units of the stream's sound decrypted and played here
+	LostUnits      uint64 // video units given up for good: no resend and no parity brought them
+	ParitySent     uint64 // parity units this node sent for its own stream
+	NackRepaired   uint64 // units that came after this node asked for them
+	Late           uint64 // units that came after they were given up
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
 // to the local consumer. Every hop opens a unit before it relays it (see authenticate), so
 // nothing forged travels further than the first member it reaches.
 type MediaDispatcher struct {
+	localVideoBytes atomic.Uint64
+	arrival         rxStats
+	// givenUp are the units given up lately: one that still comes is counted as late (under mu)
+	givenUp map[ringKey]struct{}
+
 	selfID       types.PeerID
 	outbox       *Outbox
 	consumer     LocalMediaConsumer
@@ -197,6 +206,7 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 			d.floorSrc = f
 		}
 	}
+	d.reasm.onWhole = d.arrival.whole
 	go d.housekeeping()
 	return d
 }
@@ -523,6 +533,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 	} else {
 		delete(d.watchingStreams, streamID)
 		d.rx.drop(streamID)
+		d.arrival.drop(streamID)
 	}
 }
 
@@ -646,7 +657,11 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 		}
 		return d.processParity(p, rawBytes, fromPeer, now)
 	}
-	if d.dedup.seen(p) {
+	dup := d.dedup.seen(p)
+	if p.Kind == FrameVideo && !rebuilt && d.IsWatchingStream(p.StreamID) {
+		d.arrival.arrived(p, len(rawBytes), dup, now)
+	}
+	if dup {
 		d.duplicates.Add(1)
 		return nil
 	}
@@ -1009,6 +1024,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		d.noteDeliveredLocked(k, lay)
 		if len(cands) > maxTrackedGap {
 			lostNow = true // too much at once to be reordering
+			d.streamLocked(p.StreamID).LostUnits += uint64(diff - 1)
 		} else if expect > 0 {
 			m := d.missing[k]
 			if m == nil {
@@ -1034,9 +1050,17 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 			}
 		}
 		rk := ringKey{p.StreamID, p.Seq}
+		_, late := d.givenUp[rk]
+		if late {
+			delete(d.givenUp, rk)
+			d.streamLocked(p.StreamID).Late++
+		}
 		if a, ok := d.nackAsked[rk]; ok {
 			d.sampleRTTLocked(p.StreamID, time.Since(a.first))
 			delete(d.nackAsked, rk)
+			if !late {
+				d.streamLocked(p.StreamID).NackRepaired++
+			}
 		}
 	}
 	wait, retry := d.lossTimingLocked(p.StreamID)
@@ -1062,6 +1086,10 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 				if _, ok := m[s]; ok {
 					still = true
 					delete(m, s)
+					if !d.forgotten[p.StreamID] {
+						d.streamLocked(p.StreamID).LostUnits++
+						d.giveUpLocked(ringKey{p.StreamID, s})
+					}
 				}
 			}
 			if len(m) == 0 {
@@ -1212,6 +1240,7 @@ func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte
 	}
 	d.mu.Unlock()
 
+	d.localVideoBytes.Add(uint64(len(videoBytes)))
 	seq := ctr.Add(1)
 	videoBytes, lay := d.countLayers(streamID, seq, videoBytes)
 	frags, err := d.seal(FrameVideo, streamID, seq, videoBytes, fecReserve)
@@ -1301,10 +1330,19 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 	}
 	raw := pkt.Encode()
 	class := parityClass(pkt)
+	sent := false
 	for _, sub := range subs {
 		if d.parityFor(sub, par.streamID, class) {
 			d.outbox.Send(sub, ClassVideo, transport.MediaVideo, raw)
+			sent = true
 		}
+	}
+	if sent {
+		d.mu.Lock()
+		if !d.forgotten[par.streamID] {
+			d.streamLocked(par.streamID).ParitySent++
+		}
+		d.mu.Unlock()
 	}
 }
 
@@ -1345,6 +1383,9 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 		}
 	}
 }
+
+// LocalVideoBytes is the video of this node's own streams it was given to send, bytes so far.
+func (d *MediaDispatcher) LocalVideoBytes() uint64 { return d.localVideoBytes.Load() }
 
 // BroadcastLocalStreamAudio sends a unit of a local stream's sound (a screen's audio) to the
 // first hop of that stream's tree. It is not kept for retransmission: by the time a NACK comes
@@ -1640,6 +1681,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 		}
 	}
 	d.rx.drop(streamID)
+	d.arrival.drop(streamID)
 }
 
 // fromCall reports whether media relayed by from, from broadcaster, may be taken: both are in the
@@ -1697,4 +1739,15 @@ func (d *MediaDispatcher) fromFeeder(streamID string, from types.PeerID, now tim
 		d.feeders[streamID] = f
 	}
 	return from == up || (from == f.prev && now.Before(f.prevUntil))
+}
+
+// maxGivenUp bounds the units remembered as given up.
+const maxGivenUp = 4096
+
+// giveUpLocked remembers a unit given up; d.mu must be held.
+func (d *MediaDispatcher) giveUpLocked(k ringKey) {
+	if d.givenUp == nil || len(d.givenUp) >= maxGivenUp {
+		d.givenUp = make(map[ringKey]struct{})
+	}
+	d.givenUp[k] = struct{}{}
 }

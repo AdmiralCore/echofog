@@ -7,6 +7,7 @@
     import Badge from '../ui/Badge.svelte';
     import BackdropPicker from './BackdropPicker.svelte';
     import { t } from '../../i18n/index.js';
+    import { placeAt } from '../../menupos.js';
 
     export let peer;
     export let x = 0;
@@ -23,11 +24,14 @@
     $: muted = !!$callState.localMuted[peer];
     $: reported = !!$callState.reported[peer];
 
+    // measured at its layout size (the open animation scales the box), placed by the one helper, and limited
+    // to the window's height so it scrolls there instead of running off the bottom (UI-POLISH-2b)
+    let maxH = 0;
     onMount(() => {
-        // keep the popover inside the window
-        const r = menu.getBoundingClientRect();
-        if (r.right > window.innerWidth - 8) x = window.innerWidth - r.width - 8;
-        if (r.bottom > window.innerHeight - 8) y = window.innerHeight - r.height - 8;
+        const p = placeAt({ x, y }, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: window.innerWidth, h: window.innerHeight });
+        x = p.left;
+        y = p.top;
+        maxH = p.maxHeight;
     });
 
     function close() {
@@ -60,7 +64,7 @@
     bind:this={menu}
     class="pmenu"
     class:self={isSelf}
-    style="left:{x}px;top:{y}px"
+    style="left:{x}px;top:{y}px;max-height:{maxH || 100000}px"
     role="menu"
     aria-label={$peerName(peer)}
 >
@@ -122,7 +126,7 @@
 <style>
     .scrim { position: fixed; inset: 0; z-index: var(--z-menu, 800); }
     .pmenu {
-        position: fixed; box-sizing: border-box; z-index: calc(var(--z-menu, 800) + 1); width: 264px; padding: 6px; border-radius: var(--r-menu, 10px);
+        position: fixed; box-sizing: border-box; overflow-y: auto; z-index: calc(var(--z-menu, 800) + 1); width: 264px; padding: 6px; border-radius: var(--r-menu, 10px);
         background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
         font-size: var(--fs-md); animation: pm-in var(--dur) var(--ease); transform-origin: top left;
     }

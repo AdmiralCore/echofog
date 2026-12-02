@@ -11,8 +11,10 @@ import (
 )
 
 // Proxy, Tor and the call route on protocol 2 (T11.6a). The settings are saved for the next start
-// exactly as on protocol 1; at start EgressFromConfig turns them into the node's Egress. What runs
-// comes from the node itself (app.NetStatus).
+// exactly as on protocol 1. EgressFromConfig turns them into a node's Egress, but the desktop's
+// start does not hand it to the runtime yet: until it does, protocol 2 starts no network for a
+// profile that asks for such a route (v2_ownroute.go). What runs comes from the node itself
+// (app.NetStatus).
 
 // relayModeNote is the caption under the own-relay mode on protocol 2: shown, not hidden, not yet
 // selectable (T11.6b).

@@ -172,3 +172,15 @@ func (PendingGroup) SubscribeGroupEvents(cb func(GroupEvent)) {
 func (PendingGroup) TransferGroupOwnership(groupID, memberID string) error {
 	return ErrNotBuilt
 }
+
+func (PendingGroup) AddContactFromSpace(groupID, node string) error {
+	return ErrNotBuilt
+}
+
+func (PendingGroup) ForgetGroup(groupID string) error {
+	return ErrNotBuilt
+}
+
+func (PendingGroup) SaveSpaceMeta(groupID, title, description string) error {
+	return ErrNotBuilt
+}

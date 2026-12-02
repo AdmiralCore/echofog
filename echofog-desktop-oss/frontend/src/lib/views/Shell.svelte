@@ -11,6 +11,8 @@
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
   import { view, focus } from '../stores/nav.js';
+  import { isV2, protocolKnown } from '../stores/protocol.js';
+  import { v2Blocked } from '../stores/protocol.js';
   import { selfCards, railCardShown } from '../stores/panels.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { lan, startLan, lanBanner } from '../stores/lan.js';
@@ -130,6 +132,7 @@
   let offlineSince = Date.now();
   let now = Date.now();
   let bannerHidden = false;
+  let oldProtocolHidden = false; // the protocol 1 note, closed until the next start
   $: if (online) offlineSince = now;
   let lanHidden = false;
   // no internet but the nearby-contacts feature is on: say what still works instead of the node-address advice
@@ -287,6 +290,21 @@
 
   <main>
     <div class="banners">
+    {#if $v2Blocked}
+      <div class="banner crash" role="alert" transition:slide={{ duration: 200 }}>
+        <span class="off-ic crash-ic"><Icon name="info" size={17} /></span>
+        <div class="grow off-text"><span>{$t('protocol.blocked')}</span></div>
+        <button class="primary small" on:click={() => view.set('settings')}>{$t('shell.settings')}</button>
+      </div>
+    {/if}
+    {#if $protocolKnown && !$isV2 && !oldProtocolHidden}
+      <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
+        <span class="off-ic"><Icon name="info" size={17} /></span>
+        <div class="grow off-text"><span>{$t('protocol.oldNote')}</span></div>
+        <button class="small" on:click={() => view.set('settings')}>{$t('shell.settings')}</button>
+        <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => (oldProtocolHidden = true)}><Icon name="close" size={15} /></button>
+      </div>
+    {/if}
     {#if crash && !crashOpen}
       <div class="banner crash" role="alert" transition:slide={{ duration: 200 }}>
         <span class="off-ic crash-ic"><Icon name="info" size={17} /></span>

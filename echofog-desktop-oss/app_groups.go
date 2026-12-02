@@ -191,10 +191,20 @@ func (a *App) DeleteGroup(groupID, appPassword string) error {
 	if n == nil {
 		return errNodeNotStarted
 	}
-	if appPassword == "" || api.VerifyProfilePassword(a.getActiveProfile(), appPassword) != nil {
+	if appPassword == "" {
+		return errors.New("wrong app password")
+	}
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
+	// against the live node: the open profile's database is locked, a second open of it always failed (SEC-REST-1b)
+	if err := n.VerifyPassword(appPassword); err != nil {
+		a.pw.failed()
 		slog.Warn("Group deletion refused: wrong app password")
 		return errors.New("wrong app password")
 	}
+	a.pw.ok()
 	return n.DeleteGroup(groupID)
 }
 
@@ -446,4 +456,31 @@ func safeFileName(s string) string {
 		return "group"
 	}
 	return s
+}
+
+// SaveSpaceMeta changes the name and the description of a space for everybody in it (manage group).
+func (a *App) SaveSpaceMeta(groupID, title, description string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SaveSpaceMeta(groupID, title, description)
+}
+
+// ForgetGroup removes a space this node is not in from the list (an ended line, a request given up).
+func (a *App) ForgetGroup(groupID string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ForgetGroup(groupID)
+}
+
+// RetryPendingJoins asks again, from here, to be let into the spaces whose request is still waiting.
+func (a *App) RetryPendingJoins() (int, error) {
+	n := a.getAPI()
+	if n == nil {
+		return 0, errNodeNotStarted
+	}
+	return n.RetryPendingJoins()
 }

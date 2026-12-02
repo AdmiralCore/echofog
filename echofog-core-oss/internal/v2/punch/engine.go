@@ -23,6 +23,9 @@ const (
 	MaxAttempts = 2
 	// OfferInterval is the least time between two PUNCH_OFFERs of a session, in both directions.
 	OfferInterval = 30 * time.Second
+	// OfferSlack is what the initiator adds to it. The answering end counts from when it received
+	// the last offer: a next one with a quicker trip would come too early and get no answer.
+	OfferSlack = 2 * time.Second
 	// RetryMin and RetryMax bound the pause before the next round of a session that stays relayed.
 	RetryMin = 90 * time.Second
 	RetryMax = 150 * time.Second
@@ -72,6 +75,8 @@ type Config struct {
 	Rand func(n int64) int64
 	// Rules yields the target rules (PEER_ADDR IPs and the peer card's IPs) at the time of use.
 	Rules func() Rules
+	// Budget limits the attempts per target IP; the engines of a node share one. Nil: one of its own.
+	Budget *TargetBudget
 	// Allowed reports whether punching is allowed now: same country (D21), feature path-migration
 	// negotiated, profile and policy. A false answer makes the engine silent.
 	Allowed func() bool
@@ -131,6 +136,9 @@ func New(cfg Config) *Engine {
 	}
 	if cfg.HasDirect == nil {
 		cfg.HasDirect = func() bool { return false }
+	}
+	if cfg.Budget == nil {
+		cfg.Budget = NewTargetBudget(cfg.Clock)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{cfg: cfg, ctx: ctx, cancel: cancel}
@@ -197,7 +205,7 @@ func (e *Engine) Run(ctx context.Context) error {
 func (e *Engine) round(ctx context.Context) (bool, error) {
 	// PUNCH_OFFER at most once per OfferInterval per session.
 	e.mu.Lock()
-	wait := OfferInterval - e.now().Sub(e.lastOffer)
+	wait := OfferInterval + OfferSlack - e.now().Sub(e.lastOffer)
 	first := e.lastOffer.IsZero()
 	e.mu.Unlock()
 	if !first && wait > 0 {
@@ -221,7 +229,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 	if len(own) > frame.MaxPunchAddrs {
 		own = own[:frame.MaxPunchAddrs]
 	}
-	if err := e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(frame.PunchOffer{Addrs: own, Nonce: nonce}, false, ModeOrdinary).Append(nil)); err != nil {
+	if err := e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(e.offer(own, nonce), false, ModeOrdinary).Append(nil)); err != nil {
 		return false, nil // the session cannot carry it now; the next round retries
 	}
 	// The peer's answer: the same nonce, within one attempt time.
@@ -240,6 +248,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 	if peer.Nonce != nonce {
 		return false, nil
 	}
+	e.takeMask(peer.Mask)
 	targets := FilterTargets(peer.Addrs, e.cfg.Rules())
 	if len(targets) == 0 {
 		return false, nil
@@ -252,6 +261,10 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 		}
 	}
 	for attempt := 0; attempt < MaxAttempts; attempt++ {
+		aim := e.cfg.Budget.affordable(targets)
+		if len(aim) == 0 {
+			return false, nil // every address has had its attempts of this hour
+		}
 		pctx, cancelPing := context.WithTimeout(ctx, AttemptTime)
 		rtt, err := e.cfg.Link.Ping(pctx)
 		cancelPing()
@@ -271,7 +284,7 @@ func (e *Engine) round(ctx context.Context) (bool, error) {
 			limit += PunchWindow
 		}
 		stop := e.cfg.Clock.AfterFunc(limit, cancel)
-		c, accepted, err := e.punchAttempt(actx, mode, targets, peer)
+		c, accepted, err := e.punchAttempt(actx, mode, aim, peer)
 		stop.Stop()
 		cancel()
 		if accepted {
@@ -343,7 +356,11 @@ func (e *Engine) onOffer(o frame.PunchOffer) {
 	e.mu.Lock()
 	limited := e.answered && now.Sub(e.lastPeer) < OfferInterval
 	e.mu.Unlock()
-	if limited || !e.cfg.Allowed() {
+	if limited {
+		return
+	}
+	if !e.cfg.Allowed() {
+		e.refuse(o.Nonce, now)
 		return
 	}
 	e.mu.Lock()
@@ -362,7 +379,38 @@ func (e *Engine) onOffer(o frame.PunchOffer) {
 	if len(own) > frame.MaxPunchAddrs {
 		own = own[:frame.MaxPunchAddrs]
 	}
-	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(frame.PunchOffer{Addrs: own, Nonce: o.Nonce}, true, mode).Append(nil))
+	e.takeMask(o.Mask)
+	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, e.withNAT(e.offer(own, o.Nonce), true, mode).Append(nil))
+}
+
+// offer is a PUNCH_OFFER with our addresses and, beside them only, the key of the socket they lead to.
+func (e *Engine) offer(own []netip.AddrPort, nonce uint64) frame.PunchOffer {
+	o := frame.PunchOffer{Addrs: own, Nonce: nonce}
+	if k, ok := e.cfg.Net.(Keyed); ok && len(own) > 0 {
+		o.Mask = k.Mask()
+	}
+	return o
+}
+
+// takeMask gives the key of the peer's offer to a network that dials by one.
+func (e *Engine) takeMask(mask []byte) {
+	if k, ok := e.cfg.Net.(Keyed); ok {
+		k.SetPeerMask(mask)
+	}
+}
+
+// refuse answers an offer with an empty one: no address, nothing about this node's NAT. The peer
+// does not wait for it, and does not learn which condition failed (services.md §6.4).
+func (e *Engine) refuse(nonce uint64, now time.Time) {
+	e.mu.Lock()
+	if e.answered && now.Sub(e.lastPeer) < OfferInterval {
+		e.mu.Unlock()
+		return
+	}
+	e.answered, e.lastPeer = true, now
+	e.pend = pending{}
+	e.mu.Unlock()
+	_ = e.cfg.Link.SendControl(frame.TypePunchOffer, 0, frame.PunchOffer{Nonce: nonce}.Append(nil))
 }
 
 func (e *Engine) onSync(nonce uint64) {
@@ -394,6 +442,12 @@ func (e *Engine) onSync(nonce uint64) {
 	e.junking = true
 	targets := append([]netip.AddrPort(nil), p.targets...)
 	e.mu.Unlock()
+	if targets = e.cfg.Budget.affordable(targets); len(targets) == 0 {
+		e.mu.Lock()
+		e.junking = false
+		e.mu.Unlock()
+		return
+	}
 	if mode == ModeOrdinary {
 		go e.junk(targets)
 		return
@@ -579,6 +633,29 @@ func (e *Engine) birthdayResponder(mode Mode, targets []netip.AddrPort, peerNAT 
 			if e.cfg.Bind(ctx, c) != nil {
 				_ = c.Close()
 			}
+		}
+	}
+}
+
+// directCheck is how often Maintain looks whether the direct path is still there.
+const directCheck = time.Second
+
+// Maintain keeps the session on a direct path for as long as ctx lasts: it runs Run, waits while
+// there is a direct path and punches again once there is none, so that a success is not remembered
+// after the path has died. The offers keep their ordinary spacing (OfferInterval).
+func (e *Engine) Maintain(ctx context.Context) error {
+	for {
+		if err := e.Run(ctx); err != nil {
+			return err
+		}
+		for e.cfg.HasDirect() {
+			if err := e.sleep(ctx, directCheck); err != nil {
+				return err
+			}
+		}
+		// a bind whose path HasDirect does not report yet, or no longer: no tighter loop than this
+		if err := e.sleep(ctx, directCheck); err != nil {
+			return err
 		}
 	}
 }

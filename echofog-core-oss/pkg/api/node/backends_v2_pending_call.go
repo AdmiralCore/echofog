@@ -159,3 +159,11 @@ func (v2PendingCall) UpdateStreamQuality(streamID, qualityID string) error {
 func (v2PendingCall) WatchStream(streamID string) error {
 	return ErrV2NotBuilt
 }
+
+func (v2PendingCall) RestartCallBridge() (string, error) { return "", ErrV2NotBuilt }
+
+func (v2PendingCall) RebuildCallBridge() (string, error) { return "", ErrV2NotBuilt }
+
+func (v2PendingCall) RequestCallKeyframe(string) bool { return false }
+
+func (v2PendingCall) SetupCallLinkCallback(func(up bool)) {}

@@ -77,12 +77,18 @@ func (a *App) RememberUnlock(appPassword string, askPayments bool) error {
 	if nodeAPI == nil {
 		return errNodeNotStarted
 	}
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 	if err := nodeAPI.RememberUnlock(appPassword, askPayments); err != nil {
 		if errors.Is(err, api.ErrWrongPassword) {
+			a.pw.failed()
 			return errors.New("wrong app password")
 		}
 		return err
 	}
+	a.pw.ok()
 	profile := a.getActiveProfile()
 	for _, p := range a.GetProfiles() {
 		if p != profile && api.IsRemembered(p) {
@@ -202,9 +208,14 @@ func (a *App) AuthorizePayment(appPassword string) error {
 	if nodeAPI == nil {
 		return errNodeNotStarted
 	}
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 	if err := nodeAPI.VerifyPassword(appPassword); err != nil {
+		a.pw.failed()
 		return errors.New("wrong app password")
 	}
+	a.pw.ok()
 	a.unlock.mu.Lock()
 	a.unlock.payOK = time.Now().Add(paymentAuthWindow)
 	a.unlock.mu.Unlock()
