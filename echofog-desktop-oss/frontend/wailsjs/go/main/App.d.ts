@@ -142,6 +142,10 @@ export function SetGroupLook(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function GroupLook(arg1:string):Promise<node.GroupLookDTO>;
 
+export function PutGroupLookFile(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function GetGroupLookFile(arg1:string,arg2:string):Promise<string>;
+
 export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
 
 export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;

@@ -84,6 +84,19 @@ func (n *NodeApi) GroupLook(groupID string) (GroupLookDTO, error) {
 	return n.groupDomain().GroupLook(groupID)
 }
 
+// PutGroupLookFile puts the picture or the video of a look (base64, at most 25 MB, checked by its signature) in
+// the files of a space and gives its file id, which SetGroupLook names. It takes the right to publish the look.
+func (n *NodeApi) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	return n.groupDomain().PutGroupLookFile(groupID, name, dataBase64)
+}
+
+// GetGroupLookFile gives the media (base64) of the look the space has now, if fid is its file; "" and no error:
+// it has not arrived yet (it is asked for), the screen shows the look without it. Any other file: an error that
+// says nothing more.
+func (n *NodeApi) GetGroupLookFile(groupID, fid string) (string, error) {
+	return n.groupDomain().GetGroupLookFile(groupID, fid)
+}
+
 func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error) {
 	return n.groupDomain().CreateGroup(title, description, kind)
 }

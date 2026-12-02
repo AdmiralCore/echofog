@@ -104,6 +104,34 @@ func (b *v2MsgBackend) GroupLook(groupID string) (GroupLookDTO, error) {
 	return GroupLookDTO{Preset: l.Preset, Fid: l.Fid, By: l.By, At: l.At}, nil
 }
 
+// PutGroupLookFile puts the media of a look in the files of the space; the bytes come as base64 and are checked
+// by the app layer (size, signature, the right to publish the look).
+func (b *v2MsgBackend) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	// base64 of the largest media; checked before the decoding allocates anything
+	if len(dataBase64) > base64.StdEncoding.EncodedLen(app.MaxLookFile) {
+		return "", v2Err(app.ErrFileTooLarge)
+	}
+	data, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		return "", v2Err(app.ErrBadFile)
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	fid, err := b.app.PutGroupLookFile(ctx, groupID, name, data)
+	return fid, v2Err(err)
+}
+
+// GetGroupLookFile gives the media of the current look of the space as base64; "" and no error: not here yet.
+func (b *v2MsgBackend) GetGroupLookFile(groupID, fid string) (string, error) {
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	data, err := b.app.GetGroupLookFile(ctx, groupID, fid)
+	if err != nil {
+		return "", v2Err(err)
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
 func (b *v2MsgBackend) ListGroups() ([]GroupDTO, error) {
 	gs, err := b.app.Groups()
 	if err != nil {
