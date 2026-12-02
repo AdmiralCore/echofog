@@ -6,6 +6,8 @@ export async function resolve(specifier, context, next) {
     if (specifier === '../api.js') return { url: new URL('./soundreact-api-stub.mjs', import.meta.url).href, shortCircuit: true };
     if (specifier === './session.js') return { url: new URL('./soundreact-session-stub.mjs', import.meta.url).href, shortCircuit: true };
   }
+  // the layers of the themes (LOOK-8) live by onMount and onDestroy: the DOM build of the lifecycle, not the server one
+  if (specifier === 'svelte' && context.parentURL?.endsWith('/ThemeLayers.svelte')) return next('svelte/internal', context);
   return next(specifier, context);
 }
 
