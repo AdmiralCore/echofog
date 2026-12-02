@@ -20,6 +20,7 @@ export const COLUMNS = [
     't', 'fps', 'captureFps', 'repeatFps', 'encodedFps', 'receivedFps', 'droppedFps', 'width', 'height', 'mbps', 'codecMs', 'bufferMs',
     'packets', 'lostPkts', 'gaps', 'nacked', 'fec', 'retransmitted', 'netIn', 'netOut', 'qDropped', 'qFailed',
     'sendKbps', 'freezes', 'freezeSec', 'pli', 'nack', 'keyframes', 'limit',
+    'supersededFps', 'encodeAvgMs', 'encodeMaxMs', 'loopBusyPct',
 ];
 
 /** Streams being recorded: streamId -> { startedAt, seconds } */
