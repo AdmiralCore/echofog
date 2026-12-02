@@ -18,6 +18,7 @@
   --badge-text: color-mix(in srgb, var(--text) 82%, var(--bg));
   --scroll: color-mix(in srgb, var(--text) 12%, transparent);
   --scroll-hover: color-mix(in srgb, var(--text) 22%, transparent);
+  --text-sub: color-mix(in srgb, var(--muted) 65%, var(--text)); /* secondary text of a chat: reads (4.5) on the page, the panel and the incoming bubble */
 }
 
 /* worked out from --accent, under a theme and under an own accent (stores/accent.js sets --accent, its ink and its readable text
@@ -33,6 +34,21 @@
   --bubble-out: color-mix(in srgb, var(--accent) var(--out-mix, 38%), var(--surface-1));
   --bubble-out-text: var(--text);
 }
+
+/* LOOK-12a: the secondary text of a chat reads in every theme. --faint stays for what is not text to read (dots, placeholders); time, "edited",
+   a deleted message, the note of a failed send and the lines of a file card use --text-sub, and on an own bubble the text of the bubble itself.
+   Under a theme only: the look without a theme keeps app.css and chat.css as they are. */
+:root[data-skin] .chat-screen .meta,
+:root[data-skin] .chat-screen .gone-text,
+:root[data-skin] .chat-screen .fail-note.pend,
+:root[data-skin] .chat-screen .msg .sub,
+:root[data-skin] .chat-screen .msg .note { color: var(--text-sub); }
+:root[data-skin] .chat-screen .mrow.mine .msg .meta,
+:root[data-skin] .chat-screen .mrow.mine .msg .edited,
+:root[data-skin] .chat-screen .mrow.mine .msg .sub,
+:root[data-skin] .chat-screen .mrow.mine .msg .note { color: var(--bubble-out-text-chat, var(--bubble-out-text)); }
+/* the letters of an avatar: white on the light tints of the palette read 2:1; the component marks the ones that need dark ink */
+:root[data-skin] [data-ink="dark"] { color: #000; }
 
 :root[data-skin="graphite"] {
   --bg: #131417;
