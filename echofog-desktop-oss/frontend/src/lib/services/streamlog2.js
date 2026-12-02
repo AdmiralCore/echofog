@@ -33,6 +33,8 @@ export const COLS = [
     C('bridge.enc.kbps', (r) => round(r.mbps * 1000, 0)),
     // what the encoder puts out (the core), against the target and the regulator's ceiling
     C('enc.outKbps', (r) => round(r.encOutKbps, 0)),
+    C('enc.qp', (r) => round(r.encQp)), // the encoder's quantiser, second mean and largest (empty until the encoder reports it)
+    C('enc.qpMax', (r) => round(r.encQpMax)),
     C('enc.targetKbps', (r) => round(r.targetKbps, 0)),
     C('enc.appLimited', (r) => bool(r.appLimited)),
     C('enc.keyframesServed', (r) => num(r.keyframesServed)), // requests of viewers the core served (a total)
@@ -96,7 +98,18 @@ export const COLS = [
     C('rx.retransmitted', (r) => num(r.retransmitted)),
     C('rx.still', (r) => bool(r.still)),
     // the local bridge: decoder, display, jitter buffer (browser getStats)
-    C('bridge.dec.fps', (r) => round(r.shownFps)),
+    C('dec.fps', (r) => round(r.decFps)), // frames decoded
+    C('dec.ms', (r) => round(r.decMs)), // mean processingDuration of the shown frames
+    // PIC-PACE-1: what the window shows, by requestVideoFrameCallback (empty: no callback, a hidden window, a still second)
+    C('show.fps', (r) => round(r.shownFps)),
+    C('show.p50', (r) => round(r.showP50)),
+    C('show.p95', (r) => round(r.showP95)),
+    C('show.p99', (r) => round(r.showP99)),
+    C('show.maxMs', (r) => round(r.showMaxMs)),
+    C('show.longPct', (r) => round(r.showLongPct)),
+    C('show.stutters', (r) => num(r.showStutters)),
+    C('show.paceErrP95', (r) => round(r.showPaceErrP95)),
+    C('show.hz', (r) => round(r.showHz, 0)),
     C('bridge.dec.codecMs', (r) => round(r.codecMs)),
     C('bridge.dec.framesDropped', (r) => num(r.droppedFps)),
     C('bridge.jb.ms', (r) => round(r.bufferMs, 0)),
@@ -195,7 +208,8 @@ export const VERDICTS = ['capture', 'encoder', 'app-limited', 'regulator', 'net-
  *   net-in      viewer: the media port or the mux dropped datagrams in more than 10% of the seconds (relay when so)
  *   repair      viewer: frames still lost after repair in more than 10% of the seconds, with repairs running
  *   decoder     viewer: the local decoder takes longer per frame than a frame lasts, or drops frames
- *   render      viewer: display intervals jitter beyond twice a frame (95th percentile)
+ *   render      viewer: display intervals jitter beyond twice a frame (95th percentile), or more than a tenth of the
+ *               seconds have over 5% of the show intervals longer than 1.5 frames (show.longPct)
  *   audio       the sound: concealed samples above 2% at the 95th percentile
  */
 export function verdict(rows, { own = false, nominalFps = 30 } = {}) {
@@ -220,6 +234,8 @@ export function verdict(rows, { own = false, nominalFps = 30 } = {}) {
         if ((dm != null && dm > frame) || share(rows, (o) => (o['bridge.dec.framesDropped'] || 0) > 0) > 0.1) return 'decoder';
         const jp = pct(vals(rows, 'bridge.disp.jitterMs'), 95);
         if (jp != null && jp > 2 * frame) return 'render';
+        // PIC-PACE-1: more than a tenth of the seconds with over 5 % of the intervals longer than 1.5 frames
+        if (share(rows, (o) => (o['show.longPct'] ?? 0) > 5) > 0.1) return 'render';
     }
     const cp = pct(vals(rows, 'bridge.aud.concealPct'), 95);
     if (cp != null && cp > 2) return 'audio';
@@ -230,7 +246,7 @@ export function verdict(rows, { own = false, nominalFps = 30 } = {}) {
  *  counters, and the verdict. Empty columns are left out, not counted as 0. */
 export function summarize(rows, { own = false, nominalFps = 30 } = {}) {
     const keys = ['cap.fps', 'bridge.enc.fps', 'enc.outKbps', 'enc.targetKbps', 'bridge.enc.codecMs', 'pace.queueMs', 'mux.queueMax',
-        'net.rttMs', 'rx.lostFinal', 'rx.gaps', 'bridge.dec.fps', 'bridge.dec.codecMs', 'bridge.disp.jitterMs', 'bridge.jb.ms',
+        'net.rttMs', 'rx.lostFinal', 'rx.gaps', 'dec.fps', 'show.fps', 'show.p95', 'show.longPct', 'show.paceErrP95', 'bridge.dec.codecMs', 'bridge.disp.jitterMs', 'bridge.jb.ms',
         'bridge.aud.concealPct', 'bridge.kbps'];
     const metrics = {};
     for (const k of keys) {

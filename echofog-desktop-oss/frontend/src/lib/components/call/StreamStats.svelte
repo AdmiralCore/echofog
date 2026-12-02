@@ -49,7 +49,7 @@
 <div class="stats" role="status" aria-label={$t('call.st.title')}>
     <div class="head">
         <span>{$t('call.st.title')}</span>
-        {#if now}<b>{own ? now.encodedFps : now.shownFps} {$t('call.fps')}</b>{/if}
+        {#if now}<b>{now.fps} {$t('call.fps')}</b>{/if}
     </div>
     {#if now}<p class="verdict">{$t('call.st.verdict.' + vd)}</p>{/if}
     <svg viewBox="0 0 {W} {H}" width={W} height={H} aria-hidden="true">
@@ -70,6 +70,7 @@
         {:else}
             <p>{$t('call.st.viewFrames', { recv: now.receivedFps, shown: now.shownFps, dropped: now.droppedFps })}</p>
             <p>{now.width}×{now.height} · {n1(now.mbps)} {$t('unit.mbps')} · {coder(now)} · {n1(now.codecMs)} {$t('call.st.ms')}</p>
+            {#if now.showP95 != null}<p class:warn={now.showLongPct > 1}>{$t('call.st.pace', { p95: n1(now.showP95), long: n1(now.showLongPct ?? 0) })}</p>{/if}
             <p class:warn={now.lostPkts + now.gaps + now.netIn > 0}>{$t('call.st.viewNet', { units: now.units, lost: now.lostPkts, gaps: now.gaps, nacked: now.nacked, fec: now.fec, dropped: now.netIn })}</p>
             <p class:warn={now.freezes > 0}>{$t('call.st.freezes', { n: now.freezes, s: n1(now.freezeSec), pli: now.pli, buf: Math.round(now.bufferMs) })}</p>
         {/if}

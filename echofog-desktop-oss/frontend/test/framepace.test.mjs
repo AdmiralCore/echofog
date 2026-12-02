@@ -35,7 +35,7 @@ test('an even 60 fps: p95 about 16.7 ms, no long intervals, no pace error', () =
   assert.equal(s.longPct, 0);
   assert.equal(s.stutters, 0);
   assert.ok(s.paceErrP95 <= 1, 'pace error ' + s.paceErrP95);
-  assert.ok(s.fps > 0);
+  assert.ok(s.frames > 0);
 });
 
 test('144 fps on a 60 Hz screen: the 2-3 frame alternation shows as pace error, not as long intervals', () => {
@@ -79,20 +79,23 @@ test('frames the callback missed count in the shown frames, each with its share 
   const a = m.snapshot();
   feed(m, same(60, 1000 / 30), same(60, 1000 / 30), { presentedStep: () => 2 });
   const s = paceStats(a, m.snapshot(), { fps: 60, hz: 60 });
-  assert.equal(s.fps, 120, 'presentedFrames went up by two a callback');
+  assert.equal(s.frames, 121, 'presentedFrames went up by two a callback, 60 times, from 1');
   assert.ok(Math.abs(s.p50 - 16.7) <= 1);
 });
 
-test('the meter takes 10 000 callbacks in under 5 ms', () => {
-  const m = createPaceMeter();
-  const meta = { presentationTime: 0, presentedFrames: 0, rtpTimestamp: 0, processingDuration: 0.001 };
-  const t0 = performance.now();
-  for (let i = 1; i <= 10000; i++) {
-    meta.presentationTime = i * 16.7; meta.presentedFrames = i; meta.rtpTimestamp = (i * 1503) >>> 0;
-    m.onFrame(meta.presentationTime, meta);
+test('the meter takes 10 000 callbacks in under 5 ms (the best of three runs: a busy machine must not decide it)', () => {
+  let best = Infinity;
+  for (let run = 0; run < 3; run++) {
+    const m = createPaceMeter();
+    const meta = { presentationTime: 0, presentedFrames: 0, rtpTimestamp: 0, processingDuration: 0.001 };
+    const t0 = performance.now();
+    for (let i = 1; i <= 10000; i++) {
+      meta.presentationTime = i * 16.7; meta.presentedFrames = i; meta.rtpTimestamp = (i * 1503) >>> 0;
+      m.onFrame(meta.presentationTime, meta);
+    }
+    best = Math.min(best, performance.now() - t0);
   }
-  const took = performance.now() - t0;
-  assert.ok(took < 5, 'took ' + took + ' ms');
+  assert.ok(best < 5, 'took ' + best + ' ms');
 });
 
 test("the median of the screen's refresh intervals gives its frequency", () => {
@@ -103,9 +106,9 @@ test("the median of the screen's refresh intervals gives its frequency", () => {
 // the rates: show.* columns, dec.fps for the decoder, empty cells for a still or hidden window
 function viewerRates({ hidden = false, still = false } = {}) {
   const m = createPaceMeter();
-  const a = { at: 0, browser: { decoded: 0 }, node: {}, audio: {}, show: m.snapshot(), hz: 60, nominalFps: 60, hidden };
+  const a = { at: 0, browser: { decoded: 0, packets: 0 }, node: {}, audio: {}, show: m.snapshot(), hz: 60, nominalFps: 60, hidden };
   feed(m, same(60, 1000 / 60), same(60, 1000 / 60));
-  const b = { at: 1000, browser: { decoded: still ? 0 : 55 }, node: { lost: 0 }, audio: {}, show: m.snapshot(), hz: 60, nominalFps: 60, hidden };
+  const b = { at: 1000, browser: { decoded: still ? 0 : 55, packets: still ? 5 : 1200 }, node: { lost: 0 }, audio: {}, show: m.snapshot(), hz: 60, nominalFps: 60, hidden };
   return rates(a, b, false);
 }
 

@@ -7,6 +7,7 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
+import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
 import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
 
@@ -1324,7 +1325,7 @@ class CallService {
         // the app's own capture: its totals in the shape of the browser's
         const n = await app().NativeScreenStats?.();
         if (n?.active) {
-          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, keyframes: n.keyframes, keyBytes: n.keyBytes, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
+          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, keyframes: n.keyframes, keyBytes: n.keyBytes, qpAvg: n.qpAvg, qpMax: n.qpMax, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
             width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encodeMode || n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
           // how long the last frame waited in the pacer (the desktop's capture, not the core's counters)
           out.pacerMs = typeof n.pacerDelayMs === 'number' ? n.pacerDelayMs : null;
@@ -1372,6 +1373,19 @@ class CallService {
       });
       out.browser = b;
     } catch (_) { /* the call is closing */ }
+    // PIC-PACE-1: the pace meter of the video that shows the stream (the same callback chain the bridge watch reads),
+    // the screen's refresh rate and whether the window is hidden (a hidden window gets no callbacks)
+    try {
+      if (!own && media && typeof document !== 'undefined') {
+        const el = Array.from(document.querySelectorAll('video')).find((v) => v.srcObject === media);
+        const w = el ? observeVideo(el) : null;
+        if (w?.supported) out.show = w.meter.snapshot();
+      }
+      probeScreenHz();
+      out.hz = screenHz();
+      out.hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      out.nominalFps = get(callState).activeStreams.find((x) => x.streamId === streamId)?.fps || null;
+    } catch (_) { /* no window object */ }
     try { out.node = await app().CallStreamStats?.(streamId); } catch (_) { /* an older core, or no call */ }
     return out;
   }

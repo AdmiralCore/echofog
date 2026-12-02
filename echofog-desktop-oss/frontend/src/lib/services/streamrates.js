@@ -8,6 +8,8 @@
  *  only what changes, and the browser counts the wait for the next frame as a freeze. */
 export const STILL_PACKETS = 100;
 
+import { paceStats } from '../framepace.js';
+
 /** At most this many captured frames a second, with repeats going out, is a screen that does not change. */
 export const IDLE_CAPTURE_FPS = 2;
 
@@ -38,7 +40,9 @@ export function rates(a, b, own) {
         encodedFps: perIf(ab.encoded, bb.encoded),
         sentFps: perIf(ab.frames, bb.frames),
         receivedFps: perIf(ab.frames, bb.frames),
-        shownFps: perIf(ab.decoded, bb.decoded),
+        // decoded by the browser (dec.fps); the frames shown are worked out below from the pace meter (shownFps)
+        decFps: bb.decoded != null ? perIf(ab.decoded, bb.decoded) : null,
+        shownFps: null,
         droppedFps: perIf(ab.dropped, bb.dropped),
         packets: perIf(ab.packets, bb.packets),
         lostPkts: perIf(ab.lost, bb.lost),
@@ -109,13 +113,28 @@ export function rates(a, b, own) {
         r.dispIntervalMs = mean * 1000;
         r.dispJitterMs = Math.sqrt(Math.max(0, dSq / n - mean * mean)) * 1000;
     }
-    r.fps = own ? r.encodedFps : r.shownFps;
     // the core says whether the sender is app-limited (a still screen: the output does not reach the target)
     r.appLimited = bn.appLimited == null ? null : bn.appLimited ? 1 : 0;
     r.still = !own && stillSecond(r) ? 1 : 0;
     r.bad = own ? (r.qDropped || 0) + (r.qFailed || 0) + (r.netOut || 0) > 0 : (r.lostPkts || 0) + (r.gaps || 0) + (r.netIn || 0) > 0 || ((bb.freezes || 0) > (ab.freezes || 0) && !r.still);
     // the own capture sends a picture that does not change every 100 ms: that is a still screen, not a stuck capture
     r.idle = own && r.captureFps != null && r.captureFps <= IDLE_CAPTURE_FPS && r.repeatFps > 0;
+    // PIC-PACE-1: the shown frames and their evenness, from requestVideoFrameCallback; empty without it, in a hidden
+    // window and in a still second (a source that sends nothing is not an uneven show)
+    const sh = !own && a.show && b.show ? paceStats(a.show, b.show, { fps: b.nominalFps, hz: b.hz }) : null;
+    const seen = sh && !b.hidden;
+    r.shownFps = seen ? Math.round(sh.frames / dt) : null;
+    r.decMs = seen ? sh.decMs : null;
+    const pace = seen && !r.still ? sh : null;
+    r.showP50 = pace ? pace.p50 : null; r.showP95 = pace ? pace.p95 : null; r.showP99 = pace ? pace.p99 : null;
+    r.showMaxMs = pace ? pace.maxMs : null; r.showLongPct = pace ? pace.longPct : null; r.showStutters = pace ? pace.stutters : null;
+    r.showPaceErrP95 = pace ? pace.paceErrP95 : null;
+    r.showHz = !own && b.hz != null && !b.hidden ? Math.round(b.hz) : null;
+    // the figure on the tile: the frames shown, or the decoded ones where the window cannot tell
+    r.fps = own ? r.encodedFps : r.shownFps ?? r.decFps;
+    // the encoder's quantiser (the app's own capture gives it when it can)
+    r.encQp = bb.qpAvg != null ? bb.qpAvg : null;
+    r.encQpMax = bb.qpMax != null ? bb.qpMax : null;
     return r;
 }
 
