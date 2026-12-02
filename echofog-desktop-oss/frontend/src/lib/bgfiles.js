@@ -57,3 +57,8 @@ export async function shrinkImage(file, max = MAX_SIDE) {
   if (img.close) img.close();
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('the picture could not be saved'))), 'image/jpeg', 0.88));
 }
+
+// Video background. Stubs: filled in by the implementation commit.
+export const MAX_VIDEO = 0;
+export function videoVerdict(_file, _max) { return ''; }
+export function shouldPlay(_s) { return true; }

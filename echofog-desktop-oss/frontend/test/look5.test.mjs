@@ -33,7 +33,7 @@ test('what is read back is checked field by field: type, hex colour, ranges; a w
   assert.deepEqual(v.zones.chat, { type: 'image', color: '#1a1a2e', name: 'sky.jpg', dim: 0, blur: 30 });
   assert.deepEqual(v.zones.rail, ZD);
   assert.deepEqual([v.paneOp, v.paneBlur, v.float, v.winR], [20, 30, true, 26]);
-  const bad = Z.validZones({ zones: { all: { type: 'video', color: 'red', dim: 99, blur: -1 }, bogus: { type: 'color' }, rail: { type: 'image', name: 7 } }, paneOp: 5, paneBlur: 99, float: 'yes', winR: 40 });
+  const bad = Z.validZones({ zones: { all: { type: 'gif', color: 'red', dim: 99, blur: -1 }, bogus: { type: 'color' }, rail: { type: 'image', name: 7 } }, paneOp: 5, paneBlur: 99, float: 'yes', winR: 40 });
   assert.deepEqual(bad.zones.all, ZD);
   assert.equal(bad.zones.bogus, undefined);
   assert.deepEqual(bad.zones.rail, { ...ZD, type: 'image' });
