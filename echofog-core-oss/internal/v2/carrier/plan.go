@@ -73,7 +73,20 @@ var ErrBorderNoCamouflage = fmt.Errorf("%w: the card has no camouflaged suite fo
 // ErrBorderNoCamouflage when an address was left out only by the border rule, ErrNeedRelay
 // otherwise (draft join-policy.md §1).
 func Refusal(card *objects.Card, self LocalInfo) error {
-	return nil // JOIN-POLICY-SPEC-1: signature stub, the behaviour is the implementation task
+	if card == nil || card.Body == nil {
+		return ErrNeedRelay
+	}
+	for _, a := range Plan(card, self) {
+		if a.Kind == AttemptCarrier {
+			return nil
+		}
+	}
+	for _, a := range planAttempts(card, self, true) {
+		if a.Kind == AttemptCarrier {
+			return ErrBorderNoCamouflage // the border alone left the suites out
+		}
+	}
+	return ErrNeedRelay
 }
 
 // defaultPreference is the order used when LocalInfo.Preferred does not name a suite. Inside one
@@ -89,6 +102,12 @@ var defaultPreference = []uint32{
 // the signed card and LocalInfo and spends no network calls. The result is ordered by preference;
 // an AttemptRelay is the single element when the card offers no usable direct suite.
 func Plan(card *objects.Card, self LocalInfo) []Attempt {
+	return planAttempts(card, self, false)
+}
+
+// planAttempts is Plan; with borderless set every responder counts as one country, which is how Refusal tells a
+// border-only refusal from a card with nothing usable at all (JOIN-POLICY-SPEC-1).
+func planAttempts(card *objects.Card, self LocalInfo, borderless bool) []Attempt {
 	if card == nil || card.Body == nil {
 		return nil
 	}
@@ -98,7 +117,7 @@ func Plan(card *objects.Card, self LocalInfo) []Attempt {
 	same := make([]bool, len(addrs))
 	anySame := false
 	for i, a := range addrs {
-		same[i] = sameCountry(a, self)
+		same[i] = borderless || sameCountry(a, self)
 		anySame = anySame || same[i]
 	}
 
@@ -210,7 +229,7 @@ func orderAttempts(atts []Attempt, preferred []uint32) []Attempt {
 // sameCountry reports positive knowledge that an address of the card and the initiator are in one
 // country. Anything unknown is a border (wire.md §1 rule 3).
 func sameCountry(a *pb.Addr, self LocalInfo) bool {
-	if self.CountryOf == nil {
+	if self.CountryUnknown || self.CountryOf == nil {
 		return false
 	}
 	remote := hostIP(a)
@@ -220,6 +239,9 @@ func sameCountry(a *pb.Addr, self LocalInfo) bool {
 	rc, ok := self.CountryOf(remote)
 	if !ok {
 		return false
+	}
+	if self.OwnCountry != "" {
+		return rc == self.OwnCountry // the setting is the initiator's country (wire.md §1 rule 3)
 	}
 	for _, la := range self.Addrs {
 		if !la.IsValid() {
