@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -166,5 +167,27 @@ func TestGroupLookAStrippedCopyDoesNotStopTheSync(t *testing.T) {
 func TestGroupLookKindIsKnown(t *testing.T) {
 	if !KnownKind(KindGroupLook) {
 		t.Error("this build does not know the kind of the look")
+	}
+}
+
+// The bytes of a body are the reference of docs/protocol/v2/group-look.md §6: two fields, the preset and the
+// file id, in the order of their numbers.
+func TestGroupLookBodyReferenceBytes(t *testing.T) {
+	const want = "0a077b2276223a317d1210" + "07070707070707070707070707070707"
+	got, err := proto.Marshal(&GroupLookBody{Preset: []byte(`{"v":1}`), Fid: bytes.Repeat([]byte{7}, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(got) != want {
+		t.Errorf("body %x, want %s", got, want)
+	}
+	var back GroupLookBody
+	if err := proto.Unmarshal(mustHex(t, want), &back); err != nil || string(back.Preset) != `{"v":1}` || len(back.Fid) != 16 {
+		t.Errorf("the reference bytes do not read back: %v %+v", err, &back)
+	}
+	// no file: the second field is absent
+	got, _ = proto.Marshal(&GroupLookBody{Preset: []byte(`{"v":1}`)})
+	if hex.EncodeToString(got) != "0a077b2276223a317d" {
+		t.Errorf("body without a file %x", got)
 	}
 }
