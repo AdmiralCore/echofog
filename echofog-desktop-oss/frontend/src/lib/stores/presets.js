@@ -49,7 +49,7 @@ async function blobsOf(state) {
   return out;
 }
 
-function write(state) {
+export function writeState(state) {
   skin.set(state.skin);
   theme.set(state.theme);
   accent.set(state.accent);
@@ -81,7 +81,7 @@ export async function applyPreset(preset, source = async () => null) {
   }
   history.push(held);
   canUndo.set(true);
-  write({ ...state, zones: zs });
+  writeState({ ...state, zones: zs });
 }
 
 /** "As it was": the state before the last apply, files of the windows included. One step. */
@@ -92,7 +92,7 @@ export async function undoApply() {
   for (const id of ZONE_IDS) {
     try { if (held.blobs[id]) await putBg(id, held.blobs[id]); else await delBg(id); } catch (_) { /* gone */ }
   }
-  write(held.state);
+  writeState(held.state);
   return true;
 }
 
@@ -132,6 +132,17 @@ export async function fileTextOf(entry) {
     media[z] = new Uint8Array(await b.arrayBuffer());
   }
   return packFile(entry.preset, media);
+}
+
+/** The kept pictures and videos of an own preset as { zone: Uint8Array } (throws when one is gone). */
+export async function mediaOf(entry) {
+  const media = {};
+  for (const z of mediaZones(entry.preset)) {
+    const b = await getBg(mediaKey(entry.id, z));
+    if (!b) throw new Error('media missing for zone ' + z);
+    media[z] = new Uint8Array(await b.arrayBuffer());
+  }
+  return media;
 }
 
 /** { preset, source } of a chosen file; the files stay in memory until the preset is applied or saved. */

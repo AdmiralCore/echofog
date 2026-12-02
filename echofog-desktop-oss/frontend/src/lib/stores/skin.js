@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import { SKIN_KEY, DEFAULT_SKIN, validSkin } from '../skins.js';
 import { DUR } from '../motion.js';
+import { isOverlay } from '../look/overlay.js';
 
 /**
  * Colour theme ("skin"): one of the ids of lib/skins.js, or 'default' - the look of app.css with the scheme
@@ -29,7 +30,7 @@ let first = true;
 let animTimer;
 store.subscribe((id) => {
   try {
-    if (id === DEFAULT_SKIN) localStorage.removeItem(SKIN_KEY);
+    if (isOverlay()) { /* a look of a group: not the user's choice, not saved */ } else if (id === DEFAULT_SKIN) localStorage.removeItem(SKIN_KEY);
     else localStorage.setItem(SKIN_KEY, id);
   } catch (_) { /* private mode */ }
   if (typeof document === 'undefined') return;
