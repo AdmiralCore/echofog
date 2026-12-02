@@ -562,16 +562,16 @@
   color-scheme: dark;
 }
 :root[data-skin="blocks"] {
-  --bg: #7db7f0;
+  --bg: #2a4568;
   --surface-1: #3a3a3a;
-  --surface-2: #8b8b8b;
-  --surface-3: #a3a3a3;
+  --surface-2: #5c5c5c;
+  --surface-3: #5c5c5c;
   --border: rgba(0,0,0,.35);
   --border-strong: rgba(0,0,0,.7);
   --hover: rgba(255,255,255,.12);
   --text: #fff;
   --muted: #e6e6e6;
-  --faint: #c4c4c4;
+  --faint: #dcdcdc;
   --accent: #5fb83a;
   --accent-ink: #111;
   --ok: #7dff5a;
@@ -732,3 +732,195 @@
   --r-bubble: 0px;
   color-scheme: dark;
 }
+
+/* LOOK-9: effects of the plain and atmospheric themes */
+/* Layers of the zones (ThemeLayers): the sample's ".fx" is ".look-layers[data-zone]". The layer sits behind the content of its zone:
+   the zone is isolated and the layer is at -1 - for a chosen theme only, so the default look stays as it was. Animations live only in
+   rules under :root[data-fx="on"] (effects.css stops them in the other modes). No blur here. */
+:root[data-skin] .shell > nav, :root[data-skin] .chats aside, :root[data-skin] .chat-screen { isolation: isolate; }
+:root[data-skin] .look-layers { z-index: -1; }
+:root[data-skin="gold"] body { --metal: linear-gradient(100deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 45%, #fff) 25%, var(--accent) 50%, color-mix(in srgb, var(--accent) 45%, #fff) 75%, color-mix(in srgb, var(--accent) 78%, #000)); }
+:root[data-skin="fog"] .look-layers[data-zone="list"], :root[data-skin="fog"] .look-layers[data-zone="chat"]{background:radial-gradient(38% 26% at 20% 88%,rgba(190,225,240,.13),transparent 70%),radial-gradient(46% 30% at 70% 96%,rgba(190,225,240,.10),transparent 70%),radial-gradient(34% 22% at 110% 82%,rgba(190,225,240,.12),transparent 70%);background-size:200% 100%}
+:root[data-skin="fog"][data-fx="on"] .look-layers[data-zone="list"], :root[data-skin="fog"][data-fx="on"] .look-layers[data-zone="chat"]{animation:fogmove 46s linear infinite}
+:root[data-skin="fog"][data-fx="on"] .look-layers[data-zone="chat"]{animation-duration:70s;animation-direction:reverse}
+:root[data-skin="fog"] .look-layers[data-zone="rail"]{background:linear-gradient(to top,rgba(127,212,230,.14),transparent 50%)}
+:root[data-skin="inferno"] .look-layers[data-zone="rail"]{background:linear-gradient(to top,rgba(255,70,10,.55),rgba(255,60,0,.12) 38%,transparent 70%)}
+:root[data-skin="inferno"][data-fx="on"] .look-layers[data-zone="rail"]{animation:flick 2.8s ease-in-out infinite}
+:root[data-skin="inferno"] .look-layers[data-zone="list"]{background:radial-gradient(130% 46% at 50% 108%,rgba(255,84,20,.28),transparent 70%),radial-gradient(60% 20% at 0 0,rgba(140,10,0,.25),transparent 70%)}
+:root[data-skin="inferno"] .look-layers[data-zone="chat"]{background:radial-gradient(80% 38% at 50% 108%,rgba(255,60,10,.16),transparent 70%),radial-gradient(50% 30% at 100% 0,rgba(150,15,0,.22),transparent 70%)}
+:root[data-skin="inferno"][data-fx="on"] .look-layers[data-zone="chat"]{animation:flick 5s ease-in-out infinite}
+:root[data-skin="inferno"] .chat-screen > header{border-bottom-color:transparent;background:linear-gradient(90deg,transparent,rgba(255,90,30,.5),rgba(255,180,60,.6),rgba(255,90,30,.5),transparent) bottom/200% 1px no-repeat}
+:root[data-skin="inferno"][data-fx="on"] .chat-screen > header{animation:ember-line 6s linear infinite}
+:root[data-skin="inferno"] .chat-screen > header h3, :root[data-skin="inferno"] .chats aside .head h2{text-transform:uppercase;letter-spacing:.07em;font-weight:800}
+:root[data-skin="inferno"] .ui-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 70%,#ffc04a),color-mix(in srgb,var(--accent) 80%,#8a0000));box-shadow:0 0 16px -2px var(--accent)}
+:root[data-skin="inferno"] .chat-screen .mrow.mine .msg{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 50%,#1a0500),color-mix(in srgb,var(--accent) 30%,#1a0500));box-shadow:0 0 22px -8px var(--accent);color:var(--text)}
+:root[data-skin="inferno"] .composer:focus-within{box-shadow:0 0 0 3px var(--accent-soft),0 0 26px -6px rgba(255,80,0,.9)}
+:root[data-skin="heaven"] .look-layers[data-zone="rail"]{background:linear-gradient(to bottom,rgba(255,206,84,.6),rgba(255,236,170,.25) 45%,transparent 80%)}
+:root[data-skin="heaven"] .look-layers[data-zone="list"]{background:radial-gradient(46% 16% at 18% 16%,#fff,transparent 72%),radial-gradient(60% 18% at 86% 40%,#fff,transparent 72%),radial-gradient(50% 16% at 30% 72%,#fff,transparent 72%),linear-gradient(#d6e7fb,#eef5fd);background-size:220% 100%,220% 100%,220% 100%,100% 100%}
+:root[data-skin="heaven"][data-fx="on"] .look-layers[data-zone="list"]{animation:clouds 60s linear infinite}
+:root[data-skin="heaven"] .look-layers[data-zone="chat"]{background:repeating-conic-gradient(from 196deg at 88% -12%,rgba(255,214,110,.20) 0 5deg,transparent 5deg 13deg);-webkit-mask:radial-gradient(120% 90% at 88% -12%,#000 20%,transparent 78%);mask:radial-gradient(120% 90% at 88% -12%,#000 20%,transparent 78%)}
+:root[data-skin="heaven"][data-fx="on"] .look-layers[data-zone="chat"]{animation:rays 16s ease-in-out infinite alternate;transform-origin:88% -12%}
+:root[data-skin="heaven"] .chat-screen .msg{border-color:transparent;box-shadow:0 2px 10px rgba(70,110,170,.13)}
+:root[data-skin="heaven"] .ui-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 62%,#fff),var(--accent));box-shadow:0 4px 14px -4px var(--accent)}
+:root[data-skin="heaven"] .chat-screen > header h3, :root[data-skin="heaven"] .chats aside .head h2{font-weight:600}
+:root[data-skin="medieval"] .look-layers[data-zone="rail"]{background:radial-gradient(46px 70px at 50% 26px,rgba(255,186,90,.6),transparent 72%)}
+:root[data-skin="medieval"][data-fx="on"] .look-layers[data-zone="rail"]{animation:candle 2.2s ease-in-out infinite}
+:root[data-skin="medieval"] .chats aside{border-right:3px double #8a6a2f}
+:root[data-skin="medieval"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(91deg,rgba(0,0,0,.22) 0 2px,transparent 2px 11px),repeating-linear-gradient(89deg,rgba(255,200,120,.05) 0 1px,transparent 1px 27px),radial-gradient(90% 40% at 50% 0,rgba(255,180,90,.10),transparent 70%)}
+:root[data-skin="medieval"] .look-layers[data-zone="chat"]{background:radial-gradient(120% 100% at 50% 50%,transparent 52%,rgba(86,54,16,.42)),url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.035 .06' numOctaves='4' seed='7'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .22  0 0 0 0 .07  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+:root[data-skin="medieval"] .chat-screen > header h3, :root[data-skin="medieval"] .chats aside .head h2, :root[data-skin="medieval"] .chats aside .section{font-variant:small-caps;letter-spacing:.04em}
+:root[data-skin="medieval"] .chat-screen > header h3{font-size:19px}
+:root[data-skin="medieval"] .chats aside .head h2{font-size:19px}
+:root[data-skin="medieval"] .chat-screen .day::before, :root[data-skin="medieval"] .chat-screen .day::after{height:0;border-top:3px double var(--border-strong)}
+:root[data-skin="medieval"] .chat-screen .day span::before{content:"❦ "}
+:root[data-skin="medieval"] .chat-screen .day span::after{content:" ❦"}
+:root[data-skin="medieval"] .chat-screen .msg{border-color:rgba(80,52,18,.4);box-shadow:1px 2px 0 rgba(80,52,18,.18)}
+:root[data-skin="medieval"] .chats aside .cnt{border-radius:50%;background:radial-gradient(circle at 35% 30%,color-mix(in srgb,var(--accent) 74%,#fff),color-mix(in srgb,var(--accent) 76%,#000));box-shadow:inset 0 -2px 3px rgba(0,0,0,.4),0 1px 2px rgba(0,0,0,.5);color:var(--accent-ink)}
+:root[data-skin="medieval"] .ui-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 90%,#fff),color-mix(in srgb,var(--accent) 76%,#000));border:1px solid #c9a14a;color:var(--accent-ink)}
+:root[data-skin="medieval"] .chats aside .search{border:1px solid var(--border)}
+:root[data-skin="midnight"] .look-layers[data-zone="chat"]{background:radial-gradient(60% 34% at 50% 108%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 70%)}
+:root[data-skin="midnight"] .look-layers[data-zone="rail"]{background:linear-gradient(to top,color-mix(in srgb,var(--accent) 18%,transparent),transparent 40%)}
+:root[data-skin="cosmos"] .look-layers[data-zone="chat"]{background:radial-gradient(40% 34% at 78% 22%,rgba(143,123,255,.30),transparent 70%),radial-gradient(34% 30% at 22% 70%,rgba(60,160,255,.20),transparent 70%),radial-gradient(26% 22% at 60% 88%,rgba(255,90,190,.16),transparent 70%)}
+:root[data-skin="cosmos"][data-fx="on"] .look-layers[data-zone="chat"]{animation:nebula 30s ease-in-out infinite alternate}
+:root[data-skin="cosmos"] .look-layers[data-zone="chat"]::before{content:"";position:absolute;right:7%;bottom:17%;width:110px;height:110px;border-radius:50%;background:radial-gradient(circle at 32% 30%,#c9b8ff,#6d4fe0 48%,#1c1150 78%);box-shadow:0 0 60px 6px rgba(143,123,255,.35)}
+:root[data-skin="cosmos"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;right:calc(7% - 38px);bottom:calc(17% + 40px);width:186px;height:30px;border-radius:50%;border:2px solid rgba(210,200,255,.55);border-top-color:transparent;transform:rotate(-18deg)}
+:root[data-skin="cosmos"] .look-layers[data-zone="list"]{background:radial-gradient(90% 34% at 0 100%,rgba(60,160,255,.18),transparent 70%)}
+:root[data-skin="cosmos"] .look-layers[data-zone="rail"]{background:linear-gradient(to top,rgba(143,123,255,.3),transparent 45%)}
+:root[data-skin="cosmos"] .chat-screen .mrow.mine .msg{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 70%,#1a1040),color-mix(in srgb,var(--accent) 42%,#0b2a66));box-shadow:0 6px 24px -10px var(--accent);color:var(--text)}
+:root[data-skin="neon"] .shell > nav{border-right-color:transparent;box-shadow:inset -1px 0 0 #00f0ff,inset -10px 0 18px -10px rgba(0,240,255,.7)}
+:root[data-skin="neon"] .chats aside{border-right-color:transparent;box-shadow:inset -1px 0 0 var(--accent),inset -12px 0 22px -12px var(--accent)}
+:root[data-skin="neon"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,transparent 1px 4px),linear-gradient(to top,color-mix(in srgb,var(--accent) 24%,transparent),transparent 45%)}
+:root[data-skin="neon"] .look-layers[data-zone="rail"]{background:linear-gradient(to top,rgba(0,240,255,.22),transparent 40%)}
+:root[data-skin="neon"] .look-layers[data-zone="chat"]{background:linear-gradient(to bottom,transparent calc(100% - 46vh),color-mix(in srgb,var(--accent) 18%,transparent) calc(100% - 25vh),transparent calc(100% - 24.8vh))}
+:root[data-skin="neon"] .look-layers[data-zone="chat"]::before{content:"";position:absolute;left:-100%;right:-100%;bottom:0;height:420vh;background:linear-gradient(color-mix(in srgb,var(--accent) 75%,transparent) 0 3px,transparent 3px) 0 0/100% 60px,linear-gradient(90deg,rgba(0,240,255,.65) 0 3px,transparent 3px) 50% 0/90px 100%;transform:perspective(112vh) rotateX(75deg);-webkit-mask:linear-gradient(transparent 20%,#000 80%);mask:linear-gradient(transparent 20%,#000 80%);opacity:.6}
+:root[data-skin="neon"][data-fx="on"] .look-layers[data-zone="chat"]::before{transform-origin:50% 100%;animation:grid 1.4s linear infinite}
+:root[data-skin="neon"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;left:50%;bottom:25vh;width:230px;height:115px;margin-left:-115px;border-radius:115px 115px 0 0;background:linear-gradient(#ffe45c,#ff7a3d 45%,var(--accent));-webkit-mask:repeating-linear-gradient(#000 0 10px,transparent 10px 14px);mask:repeating-linear-gradient(#000 0 10px,transparent 10px 14px);opacity:.42}
+:root[data-skin="neon"] .chat-screen > header h3, :root[data-skin="neon"] .chats aside .head h2{text-shadow:0 0 10px var(--accent),0 0 24px var(--accent);font-style:italic;text-transform:uppercase;letter-spacing:.04em}
+:root[data-skin="neon"] .chats aside .section{color:#00f0ff;text-shadow:0 0 8px rgba(0,240,255,.7);text-transform:uppercase;letter-spacing:.08em;font-size:12px}
+:root[data-skin="neon"] .ui-btn.primary, :root[data-skin="neon"] .chats aside .cnt{background:linear-gradient(120deg,var(--accent),color-mix(in srgb,var(--accent) 35%,#00f0ff));box-shadow:0 0 16px -2px var(--accent)}
+:root[data-skin="neon"] .chat-screen .msg{border-color:rgba(0,240,255,.28)}
+:root[data-skin="neon"] .chat-screen .mrow.mine .msg{background:linear-gradient(120deg,color-mix(in srgb,var(--accent) 60%,#12062a),color-mix(in srgb,var(--accent) 28%,#0a2a55));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 60%,transparent),0 0 22px -6px var(--accent);color:var(--text)}
+:root[data-skin="sakura"] .look-layers[data-zone="rail"]{background:linear-gradient(to bottom,rgba(240,130,170,.35),transparent 60%)}
+:root[data-skin="sakura"] .look-layers[data-zone="list"]{background:radial-gradient(80% 30% at 20% 0,rgba(255,170,200,.45),transparent 70%),radial-gradient(70% 26% at 90% 100%,rgba(255,190,215,.5),transparent 70%)}
+:root[data-skin="sakura"] .look-layers[data-zone="chat"]{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 260' opacity='.85'><defs><g id='f'><circle cy='-7' r='6'/><circle cx='6.7' cy='-2.2' r='6'/><circle cx='4.1' cy='5.7' r='6'/><circle cx='-4.1' cy='5.7' r='6'/><circle cx='-6.7' cy='-2.2' r='6'/><circle r='3' fill='%23f7c948'/></g></defs><g fill='none' stroke='%236b4436' stroke-linecap='round'><path d='M420 20 C340 30 280 60 210 120 S110 190 60 200' stroke-width='7'/><path d='M300 62 C280 30 250 20 225 14' stroke-width='4'/><path d='M230 105 C215 140 190 165 185 195' stroke-width='4'/><path d='M150 160 C130 150 110 150 95 140' stroke-width='3'/></g><g fill='%23f7a8c4'><use href='%23f' x='225' y='14'/><use href='%23f' x='300' y='62'/><use href='%23f' x='210' y='120'/><use href='%23f' x='185' y='195'/><use href='%23f' x='95' y='140'/><use href='%23f' x='60' y='200'/><use href='%23f' x='380' y='26'/></g><g fill='%23ffd0e0'><use href='%23f' x='262' y='30'/><use href='%23f' x='340' y='38'/><use href='%23f' x='196' y='160'/><use href='%23f' x='150' y='160'/><use href='%23f' x='120' y='178'/><use href='%23f' x='270' y='84'/></g></svg>") right -24px bottom 70px/460px auto no-repeat,radial-gradient(50% 40% at 100% 0,rgba(255,170,200,.35),transparent 70%),radial-gradient(40% 30% at 0 100%,rgba(255,200,220,.4),transparent 70%)}
+:root[data-skin="sakura"] .chat-screen .msg{border-color:transparent;box-shadow:0 2px 10px rgba(200,80,130,.13)}
+:root[data-skin="sakura"] .ui-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 68%,#fff),var(--accent));box-shadow:0 4px 14px -4px var(--accent)}
+:root[data-skin="term"] .look-layers[data-zone="chat"], :root[data-skin="term"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(0deg,color-mix(in srgb,var(--accent) 5%,transparent) 0 1px,transparent 1px 3px),radial-gradient(120% 100% at 50% 50%,transparent 55%,rgba(0,0,0,.7))}
+:root[data-skin="term"] .chat-screen > header h3::before{content:"> ";color:var(--accent)}
+:root[data-skin="term"] .chat-screen > header h3::after{content:"_";color:var(--accent)}
+:root[data-skin="term"][data-fx="on"] .chat-screen > header h3::after{animation:blink 1s steps(1) infinite}
+:root[data-skin="term"] .chat-screen > header h3, :root[data-skin="term"] .chats aside .head h2, :root[data-skin="term"] .chats aside .section{text-shadow:0 0 8px color-mix(in srgb,var(--accent) 70%,transparent)}
+:root[data-skin="term"] .chats aside .section{text-transform:uppercase;letter-spacing:.1em;font-size:12px}
+:root[data-skin="term"] .chat-screen .msg{border-color:var(--border-strong);box-shadow:0 0 14px -6px var(--accent)}
+:root[data-skin="term"] .chat-screen .mrow.mine .msg{border-color:var(--accent)}
+:root[data-skin="term"] .chats aside .search{border:1px solid var(--border-strong)}
+:root[data-skin="gold"] .look-layers[data-zone="list"]{background:repeating-radial-gradient(circle at 50% 100%,transparent 0 22px,color-mix(in srgb,var(--accent) 12%,transparent) 22px 23px);-webkit-mask:linear-gradient(transparent 30%,#000);mask:linear-gradient(transparent 30%,#000)}
+:root[data-skin="gold"] .look-layers[data-zone="rail"]{background:repeating-linear-gradient(90deg,transparent 0 8px,color-mix(in srgb,var(--accent) 13%,transparent) 8px 9px)}
+:root[data-skin="gold"] .look-layers[data-zone="chat"]{background:repeating-conic-gradient(from -90deg at 50% 118%,color-mix(in srgb,var(--accent) 8%,transparent) 0 3deg,transparent 3deg 9deg);-webkit-mask:radial-gradient(90% 80% at 50% 118%,#000 30%,transparent 75%);mask:radial-gradient(90% 80% at 50% 118%,#000 30%,transparent 75%)}
+:root[data-skin="gold"] .chats aside{border-right:3px double var(--border-strong)}
+:root[data-skin="gold"] .chat-screen > header{border-bottom:3px double var(--border-strong)}
+:root[data-skin="gold"] .chat-screen > header h3, :root[data-skin="gold"] .chats aside .head h2{text-transform:uppercase;letter-spacing:.14em;font-weight:500;background:var(--metal);-webkit-background-clip:text;background-clip:text;color:transparent}
+:root[data-skin="gold"] .chats aside .head h2 svg{color:var(--accent)}
+:root[data-skin="gold"] .chats aside .section{text-transform:uppercase;letter-spacing:.16em;font-size:11px}
+:root[data-skin="gold"] .ui-btn.primary, :root[data-skin="gold"] .chats aside .cnt{background:var(--metal) 0 0/200% 100%}
+:root[data-skin="gold"][data-fx="on"] .ui-btn.primary, :root[data-skin="gold"][data-fx="on"] .chats aside .cnt{animation:sheen 5s linear infinite}
+:root[data-skin="gold"] .chat-screen .msg{border-color:var(--border-strong)}
+:root[data-skin="gold"] .chat-screen .mrow.mine .msg{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 26%,#12100b),color-mix(in srgb,var(--accent) 12%,#12100b));border-color:var(--accent);color:var(--text)}
+
+/* LOOK-11: effects of the themes in the spirit of games */
+/* Same layout as the block of LOOK-9 (the zone layers, animations only under data-fx="on", keyframes in effects.css). The textures
+   are plain gradients: nothing is fetched. A message that has a shadow of its own in a theme gets its search ring set again in the
+   same theme (.msg.hit, .msg.current), and a clipped shape drops the clip where a ring must show. "Blocks" paints its sky on the
+   body and carries its text on dark panels with a hard shadow, so the text reads at 4.5 to 1 or better. */
+:root[data-skin="blocks"] body{background:linear-gradient(#6aa9ee,#a9d1f7);text-shadow:2px 2px 0 rgba(0,0,0,.55);font-weight:600}
+:root[data-skin="blocks"] .shell > nav{background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),repeating-conic-gradient(#7d7d7d 0 25%,#6a6a6a 0 50%) 0 0/48px 48px;border-right:3px solid #000}
+:root[data-skin="blocks"] .chats aside{background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),linear-gradient(#5fb83a 0 10px,#3f7f26 10px 14px,transparent 14px) 0 0/48px 48px repeat-x,repeating-conic-gradient(#6b4a2b 0 25%,#5d3f24 0 50%) 0 0/48px 48px;border-right:3px solid #000}
+:root[data-skin="blocks"] .chat-screen{background:rgba(12,16,28,.6)}
+:root[data-skin="blocks"] .chat-screen > header{background:rgba(0,0,0,.42);border-bottom:3px solid #000}
+:root[data-skin="blocks"] .chats aside .cnt{border-radius:0}
+:root[data-skin="blocks"] .chats aside .search{background:#5c5c5c;border:2px solid;border-color:#c6c6c6 #555 #555 #c6c6c6;box-shadow:0 0 0 2px #000;color:#fff}
+:root[data-skin="blocks"] .ui-btn.primary, :root[data-skin="blocks"] .chats aside .cnt{background:var(--accent);border:2px solid;border-color:color-mix(in srgb,var(--accent) 55%,#fff) color-mix(in srgb,var(--accent) 55%,#000) color-mix(in srgb,var(--accent) 55%,#000) color-mix(in srgb,var(--accent) 55%,#fff);box-shadow:0 0 0 2px #000;color:var(--accent-ink);text-shadow:none}
+:root[data-skin="blocks"] .chats aside .cnt{line-height:15px;box-shadow:none;border-width:1px}
+:root[data-skin="blocks"] .chat-screen .msg{border:2px solid;border-color:#5a5a66 #18181e #18181e #5a5a66;box-shadow:0 0 0 2px #000}
+:root[data-skin="blocks"] .chat-screen .day{color:#fff}
+:root[data-skin="castle"] .shell > nav{border-right:3px double var(--accent)}
+:root[data-skin="castle"] .chats aside{border-right:3px double var(--accent)}
+:root[data-skin="castle"] .look-layers[data-zone="rail"]{background:radial-gradient(44px 66px at 50% 26px,rgba(255,170,70,.65),transparent 72%),radial-gradient(44px 66px at 50% calc(100% - 30px),rgba(255,170,70,.5),transparent 72%),repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px)}
+:root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="rail"]{animation:candle 2.4s ease-in-out infinite}
+:root[data-skin="castle"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px),radial-gradient(100% 40% at 50% 0,rgba(255,160,70,.14),transparent 70%)}
+:root[data-skin="castle"] .look-layers[data-zone="list"]::before, :root[data-skin="castle"] .look-layers[data-zone="list"]::after{content:"";position:absolute;top:56px;right:16px;width:22px;height:56px;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);background:linear-gradient(90deg,transparent 42%,var(--accent) 42% 58%,transparent 58%),#a3262a}
+:root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::before, :root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::after{transform-origin:50% 0;animation:pennant 3.4s ease-in-out infinite alternate}
+:root[data-skin="castle"] .look-layers[data-zone="list"]::after{right:46px;height:44px;background:linear-gradient(90deg,transparent 42%,var(--accent) 42% 58%,transparent 58%),#1f3f80}
+:root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::after{animation-duration:2.7s}
+:root[data-skin="castle"] .look-layers[data-zone="chat"]{background:radial-gradient(120% 100% at 50% 50%,transparent 45%,rgba(4,10,14,.75)),repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px),conic-gradient(from 45deg at 50% 50%,rgba(255,255,255,.035) 0 25%,transparent 0 50%,rgba(255,255,255,.035) 0 75%,transparent 0) 0 0/56px 56px}
+:root[data-skin="castle"] .chat-screen > header h3, :root[data-skin="castle"] .chats aside .head h2, :root[data-skin="castle"] .chats aside .section{font-variant:small-caps;letter-spacing:.05em}
+:root[data-skin="castle"] .chat-screen > header h3, :root[data-skin="castle"] .chats aside .head h2{font-size:19px;background:linear-gradient(180deg,#fff0c0,var(--accent) 55%,color-mix(in srgb,var(--accent) 60%,#000));-webkit-background-clip:text;background-clip:text;color:transparent}
+:root[data-skin="castle"] .chats aside .head h2 svg{color:var(--accent)}
+:root[data-skin="castle"] .chat-screen > header{border-bottom:3px double var(--accent);background:linear-gradient(rgba(58,20,20,.75),rgba(42,14,14,.75))}
+:root[data-skin="castle"] .chat-screen .day::before, :root[data-skin="castle"] .chat-screen .day::after{height:0;border-top:3px double var(--border-strong)}
+:root[data-skin="castle"] .chat-screen .day span::before{content:"⚜ "}
+:root[data-skin="castle"] .chat-screen .day span::after{content:" ⚜"}
+:root[data-skin="castle"] .ui-btn.primary, :root[data-skin="castle"] .chats aside .cnt{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 60%,#fff),var(--accent) 45%,color-mix(in srgb,var(--accent) 62%,#000));border:1px solid #5a3d0a;color:var(--accent-ink);text-shadow:0 1px 0 rgba(255,255,255,.35)}
+:root[data-skin="castle"] .chats aside .search{border:1px solid var(--border-strong)}
+:root[data-skin="castle"] .chat-screen .msg{border:1px solid color-mix(in srgb,var(--accent) 70%,#000);box-shadow:0 0 0 2px #140b06,0 0 0 3px color-mix(in srgb,var(--accent) 45%,#000),0 6px 14px rgba(0,0,0,.45)}
+:root[data-skin="castle"] .chat-screen .mrow.mine .msg{border-color:var(--accent)}
+:root[data-skin="nord"] body{background:linear-gradient(#20252c 0,#3d454e 42%,#1b1f24 100%)}
+:root[data-skin="nord"] .chat-screen > header h3, :root[data-skin="nord"] .chats aside .head h2{text-transform:uppercase;letter-spacing:.22em;font-weight:400;font-size:15px}
+:root[data-skin="nord"] .chats aside .section{text-transform:uppercase;letter-spacing:.24em;font-size:10.5px;font-weight:400;color:var(--muted)}
+:root[data-skin="nord"] .shell > nav, :root[data-skin="nord"] .chats aside{border-right-color:var(--border)}
+:root[data-skin="nord"] .chat-screen > header{border-bottom:1px solid;border-image:linear-gradient(90deg,transparent,var(--border-strong) 20% 80%,transparent) 1}
+:root[data-skin="nord"] .chats aside .search{border-radius:0;background:none;box-shadow:0 1px 0 var(--border-strong)}
+:root[data-skin="nord"] .ui-btn.primary{background:none;border:1px solid var(--accent);color:var(--accent);letter-spacing:.1em;text-transform:uppercase;font-size:12px}
+:root[data-skin="nord"] .chat-screen .msg{border:0;border-left:1px solid var(--border-strong);padding:2px 0 4px 14px;background:linear-gradient(90deg,rgba(0,0,0,.42),transparent);-webkit-backdrop-filter:none;backdrop-filter:none}
+:root[data-skin="nord"] .chat-screen .mrow.mine .msg{border-left:0;border-right:1px solid var(--accent);padding:2px 14px 4px 0;text-align:right;background:linear-gradient(270deg,rgba(0,0,0,.42),transparent)}
+:root[data-skin="nord"] .chat-screen .msg b{letter-spacing:.12em;text-transform:uppercase;font-weight:400;color:var(--muted)}
+:root[data-skin="nord"] .chat-screen .day span::before{content:"◆  "}
+:root[data-skin="nord"] .chat-screen .day span::after{content:"  ◆"}
+:root[data-skin="nord"] .chat-screen .day{letter-spacing:.2em;text-transform:uppercase;font-size:11px;font-weight:400}
+:root[data-skin="arena"] .look-layers[data-zone="chat"]{background:linear-gradient(115deg,transparent 60%,color-mix(in srgb,var(--accent) 11%,transparent) 60% 69%,transparent 69%),linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px) 0 0/100% 40px,linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px) 0 0/40px 100%}
+:root[data-skin="arena"] .look-layers[data-zone="chat"]::before{content:"";position:absolute;left:0;right:0;top:-140px;height:140px;background:linear-gradient(transparent,color-mix(in srgb,var(--ok) 9%,transparent))}
+:root[data-skin="arena"][data-fx="on"] .look-layers[data-zone="chat"]::before{animation:scan 7s linear infinite}
+:root[data-skin="arena"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;inset:118px 14px 78px 14px;--c:linear-gradient(var(--accent),var(--accent));background:var(--c) 0 0/20px 2px,var(--c) 0 0/2px 20px,var(--c) 100% 0/20px 2px,var(--c) 100% 0/2px 20px,var(--c) 0 100%/20px 2px,var(--c) 0 100%/2px 20px,var(--c) 100% 100%/20px 2px,var(--c) 100% 100%/2px 20px;background-repeat:no-repeat;opacity:.7}
+:root[data-skin="arena"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--accent) 16%,transparent) 0 6px,transparent 6px 14px);-webkit-mask:linear-gradient(transparent calc(100% - 120px),#000);mask:linear-gradient(transparent calc(100% - 120px),#000)}
+:root[data-skin="arena"] .look-layers[data-zone="rail"]{background:linear-gradient(var(--accent),var(--accent)) 0 0/2px 100% no-repeat}
+:root[data-skin="arena"] .chat-screen > header h3, :root[data-skin="arena"] .chats aside .head h2, :root[data-skin="arena"] .chats aside .section, :root[data-skin="arena"] .ui-btn.primary{text-transform:uppercase;letter-spacing:.09em;font-stretch:80%}
+:root[data-skin="arena"] .chats aside .head h2{font-size:19px}
+:root[data-skin="arena"] .ui-btn.primary, :root[data-skin="arena"] .chat-screen .msg, :root[data-skin="arena"] .chats aside .cnt, :root[data-skin="arena"] .chats aside .search{clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px)}
+:root[data-skin="arena"] .chats aside .cnt{clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px)}
+:root[data-skin="arena"] .chat-screen .msg{border-color:var(--border-strong)}
+:root[data-skin="arena"] .chat-screen .msg b{text-transform:uppercase;letter-spacing:.08em}
+:root[data-skin="waste"] body{background:linear-gradient(#45432a 0,#93793a 36%,#d2a24c 60%,#3d2f19 60.2%,#1b150c 100%)}
+:root[data-skin="waste"] .look-layers[data-zone="rail"]{background:radial-gradient(circle,rgba(0,0,0,.55) 0 2px,rgba(255,220,140,.18) 2.5px 3.5px,transparent 4px) 50% 0/100% 46px,repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px)}
+:root[data-skin="waste"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px),linear-gradient(160deg,rgba(150,70,20,.22),transparent 55%)}
+:root[data-skin="waste"] .chat-screen > header{border-bottom:0;background:repeating-linear-gradient(-45deg,var(--accent) 0 10px,#1c1500 10px 20px) 0 100%/100% 4px no-repeat,rgba(27,22,13,.7)}
+:root[data-skin="waste"] .chat-screen > header h3, :root[data-skin="waste"] .chats aside .head h2{text-transform:uppercase;letter-spacing:.06em;font-weight:700}
+:root[data-skin="waste"][data-fx="on"] .chat-screen > header h3, :root[data-skin="waste"][data-fx="on"] .chats aside .head h2{animation:flick 6s steps(6) infinite}
+:root[data-skin="waste"] .chats aside .section{font-family:var(--display);text-transform:uppercase;letter-spacing:.1em;font-size:12px}
+:root[data-skin="waste"] .chat-screen .msg, :root[data-skin="waste"] .chats aside .search{border:1px solid var(--border-strong);box-shadow:inset 0 0 0 1px rgba(0,0,0,.5)}
+:root[data-skin="arcade"] body{background:#05040d}
+:root[data-skin="arcade"] .shell > nav{background:rgba(5,4,13,.72);border-right:3px solid #fff}
+:root[data-skin="arcade"] .chats aside{background:rgba(12,10,28,.74);border-right:3px solid #fff}
+:root[data-skin="arcade"] .chat-screen{background:transparent}
+:root[data-skin="arcade"] .look-layers[data-zone="chat"]{background:repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 2px,transparent 2px 4px)}
+:root[data-skin="arcade"] .chat-screen .msg{text-transform:none;letter-spacing:0}
+:root[data-skin="arcade"] .chat-screen > header{border-bottom:0;background:linear-gradient(90deg,#ff2a4f 0 20%,#ffd400 0 40%,#39ff14 0 60%,#19d3ff 0 80%,#c04dff 0) 0 100%/400px 4px repeat-x}
+:root[data-skin="arcade"][data-fx="on"] .chat-screen > header{animation:march 2s steps(10) infinite}
+:root[data-skin="arcade"] .chat-screen .msg, :root[data-skin="arcade"] .ui-btn.primary, :root[data-skin="arcade"] .chats aside .search{border:0;--px:#fff;box-shadow:0 -3px 0 0 var(--px),0 3px 0 0 var(--px),-3px 0 0 0 var(--px),3px 0 0 0 var(--px)}
+:root[data-skin="arcade"] .chats aside .search{--px:var(--faint);background:#000}
+:root[data-skin="arcade"] .chat-screen .mrow.mine .msg, :root[data-skin="arcade"] .ui-btn.primary{--px:var(--accent)}
+:root[data-skin="arcade"] .chat-screen .mrow.mine .msg{color:var(--accent)}
+:root[data-skin="arcade"] .composer:focus-within{--px:var(--ok);box-shadow:0 -3px 0 0 var(--px),0 3px 0 0 var(--px),-3px 0 0 0 var(--px),3px 0 0 0 var(--px)}
+:root[data-skin="arcade"] .chats aside .cnt{border-radius:0}
+:root[data-skin="arcade"][data-fx="on"] .chats aside .cnt{animation:blink2 1s steps(1) infinite}
+:root[data-skin="arcade"] .chats aside .section{color:#19d3ff}
+:root[data-skin="arcade"] .chat-screen .msg b{color:#19d3ff}
+:root[data-skin="blocks"] .chat-screen .msg.hit, :root[data-skin="blocks"] .chat-screen .msg.current{box-shadow:0 0 0 2px #000,0 0 0 5px var(--accent)}
+:root[data-skin="castle"] .chat-screen .msg.hit, :root[data-skin="castle"] .chat-screen .msg.current{box-shadow:0 0 0 2px #140b06,0 0 0 4px var(--accent)}
+:root[data-skin="waste"] .chat-screen .msg.hit, :root[data-skin="waste"] .chat-screen .msg.current{box-shadow:inset 0 0 0 1px rgba(0,0,0,.5),0 0 0 2px var(--accent)}
+:root[data-skin="arcade"] .chat-screen .msg.hit, :root[data-skin="arcade"] .chat-screen .msg.current{box-shadow:0 -3px 0 0 var(--accent),0 3px 0 0 var(--accent),-3px 0 0 0 var(--accent),3px 0 0 0 var(--accent)}
+:root[data-skin="arena"] .chat-screen .msg.hit, :root[data-skin="arena"] .chat-screen .msg.current{clip-path:none;box-shadow:0 0 0 2px var(--accent)}
+:root[data-skin="arena"] .ui-btn.primary:focus-visible, :root[data-skin="arena"] .chats aside .search:focus-within{clip-path:none}
+:root[data-skin="blocks"] .chats aside .selfbar, :root[data-skin="blocks"] .shell .banner{background:#3a3a3a}
+:root[data-skin="blocks"] .avatar .text-white, :root[data-skin="blocks"] .rounded-full.text-white{color:#111;text-shadow:none}
+:root[data-skin="blocks"] .chat-screen .quote{background:rgba(0,0,0,.4)}
+:root[data-skin="blocks"] .chat-screen .quote b{color:#fff}

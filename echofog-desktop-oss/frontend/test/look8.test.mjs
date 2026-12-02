@@ -121,10 +121,11 @@ test('the table: only known themes, kinds and zones; the plain themes have no pa
   assert.deepEqual(P.systemsFor('not-a-theme', 'chat'), []);
 });
 
-test('systemsFor: a system is drawn only in its own zones; "all" in every zone', () => {
+test('systemsFor: a system is drawn only in its own zones; "all" in every zone, not in the layer of the whole window (LOOK-11b)', () => {
   assert.ok(P.systemsFor('inferno', 'rail').length > 0);
   assert.ok(P.systemsFor('inferno', 'list').length > 0);
   assert.equal(P.systemsFor('inferno', 'chat').length, 0);
+  assert.equal(P.systemsFor('cosmos', 'all').length, 0);
   for (const z of P.ZONES) assert.ok(P.systemsFor('cosmos', z).some((s) => s.kind === 'star'), z);
   assert.ok(P.systemsFor('cosmos', 'chat').some((s) => s.kind === 'comet'));
   assert.ok(!P.systemsFor('cosmos', 'rail').some((s) => s.kind === 'comet'));

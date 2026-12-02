@@ -92,11 +92,15 @@ export const FX_TABLE = {
   arcade: [['pix', 'all', 90, 0]],
 };
 
-/** The systems of a theme that draw in this zone: [{ kind, zones, n, front, opts }] */
+/**
+ * The systems of a theme that draw in this zone: [{ kind, zones, n, front, opts }]. A system of 'all' is drawn in every zone
+ * (each zone is isolated, so its layer sits above the zone's own background; the layer of the whole window, the shell, is not
+ * isolated and lies under opaque panels, so it draws nothing). Its count is shared by the area of the zone.
+ */
 export function systemsFor(skin, zone) {
   const rows = Object.prototype.hasOwnProperty.call(FX_TABLE, skin) ? FX_TABLE[skin] : [];
   return rows
-    .filter(([, zones]) => zones === 'all' || zones.includes(zone))
+    .filter(([, zones]) => zone !== 'all' && (zones === 'all' || zones.includes(zone)))
     .map(([kind, zones, n, front, opts]) => ({ kind, zones, n, front: front ? 1 : 0, opts: opts || {} }));
 }
 

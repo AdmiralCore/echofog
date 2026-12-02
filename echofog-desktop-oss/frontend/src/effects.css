@@ -14,6 +14,8 @@
 }
 
 :root[data-fx="still"] .look-layers,
+:root[data-fx="still"] .look-layers::before,
+:root[data-fx="still"] .look-layers::after,
 :root[data-fx="still"] .look-layers *,
 :root[data-fx="still"] .look-layers *::before,
 :root[data-fx="still"] .look-layers *::after,
@@ -23,6 +25,8 @@
 }
 
 :root[data-fx-halt] .look-layers,
+:root[data-fx-halt] .look-layers::before,
+:root[data-fx-halt] .look-layers::after,
 :root[data-fx-halt] .look-layers *,
 :root[data-fx-halt] .look-layers *::before,
 :root[data-fx-halt] .look-layers *::after,
@@ -30,3 +34,19 @@
 :root[data-fx-halt] .look-front * {
   animation-play-state: paused !important;
 }
+
+/* keyframes of the effects of themes (the rules that use them are in skins.css, under data-fx="on") */
+@keyframes blink{50%{opacity:0}}
+@keyframes candle{0%,100%{opacity:1;transform:scale(1)}30%{opacity:.72;transform:scale(.96,1.03)}55%{opacity:.92}75%{opacity:.66;transform:scale(1.03,.97)}}
+@keyframes clouds{to{background-position:220% 0,-220% 0,220% 0,0 0}}
+@keyframes ember-line{to{background-position:-200% 100%}}
+@keyframes flick{0%,100%{opacity:1}35%{opacity:.78}60%{opacity:.94}80%{opacity:.7}}
+@keyframes fogmove{to{background-position:200% 0}}
+@keyframes grid{to{background-position:0 60px,50% 0}}
+@keyframes nebula{to{transform:scale(1.12) translate(-2%,2%)}}
+@keyframes rays{from{transform:rotate(-3deg);opacity:.75}to{transform:rotate(4deg);opacity:1}}
+@keyframes sheen{to{background-position:-200% 0}}
+@keyframes blink2{50%{opacity:.35}}
+@keyframes march{to{background-position-x:400px}}
+@keyframes pennant{from{transform:rotate(-2.5deg) skewX(-3deg)}to{transform:rotate(2.5deg) skewX(3deg)}}
+@keyframes scan{to{transform:translateY(calc(100vh + 140px))}}

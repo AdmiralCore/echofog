@@ -22,6 +22,7 @@
   import Tabs from '../components/ui/Tabs.svelte';
   import { openLook } from '../stores/lookpanel.js';
   import Toggle from '../components/ui/Toggle.svelte';
+  import FxToggle from '../components/FxToggle.svelte';
   import AvatarPoses from '../components/call/AvatarPoses.svelte';
   import { feedPref, COMPACT_ABOVE } from '../stores/feed.js';
   import { animationMode } from '../motion.js';
@@ -233,6 +234,7 @@
             </div>
             <Button variant="secondary" icon="palette" on:click={() => openLook()}>{$t('look.settingsOpen')}</Button>
           </div>
+          <div class="field-row"><FxToggle /></div>
           <div class="field-row">
             <div class="grow">
               <h3>{$t('settings.feedTitle')}</h3>

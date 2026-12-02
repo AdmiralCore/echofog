@@ -145,7 +145,7 @@ test('app.css is not repainted: it knows nothing of themes', () => {
 
 // "Blocks" paints a sky in --bg and puts its panels, with a hard shadow on the text, over it (the effects of LOOK-11); its text
 // is held to the panel (--surface-1) only, and the label on its accent is held to 4.5 like the others.
-const SCENE_BG = ['blocks'];
+const SCENE_BG = [];
 
 test('text reads on the background in every theme: at least 4.5 to 1; the label on the accent at least 4.5 to 1', () => {
   const b = blocks();
