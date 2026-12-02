@@ -190,3 +190,29 @@ func loseSessionWhileSuspended(t *testing.T, host *instance) {
 	_ = sess.Close()
 	<-sess.Done()
 }
+
+// The DHT of a phone asks over the sessions it has and dials nobody: a lookup that comes after the
+// session with the entry node was lost must not open a session beside the keeper, which waits (the
+// start-up lookup and the refreshes did, NR-KEEPER-1).
+func TestTheDHTOfAPhoneDoesNotDialBesideTheKeeper(t *testing.T) {
+	restore := farOff(time.Hour, time.Hour)
+	defer restore()
+	box := mailboxOf
+	mailboxOf = func(*instance) mailboxes { return quietMailbox{} }
+	defer func() { mailboxOf = box }()
+	began, unwatch := watching()
+	defer unwatch()
+	host, line := entryHost(t)
+	lost := joinedPhone(t, host, line, began)
+	defer func() { _ = Stop() }()
+
+	loseSession(t, host)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var target [32]byte
+	target[0] = 1
+	_ = cur.rt.DHT().Lookup(ctx, target) // what a refresh does
+	if _, ok := sessionWith(host, lost, 2*time.Second); ok {
+		t.Fatal("a lookup of the DHT dialed the host: only the keeper dials on a phone")
+	}
+}
