@@ -15,8 +15,8 @@ const { get } = await import('svelte/store');
 const Z = await import('../src/lib/stores/zones.js');
 const B = await import('../src/lib/bgfiles.js');
 
-const ZD = { type: 'theme', color: '#1a1a2e', name: '', dim: 25, blur: 0 };
-const DEF = { zones: { all: ZD, rail: ZD, list: ZD, chat: ZD }, paneOp: 55, paneBlur: 14, float: false, winR: 14 };
+const ZD = { type: 'theme', color: '#1a1a2e', name: '', scene: '', dim: 25, blur: 0 };
+const DEF = { zones: { all: ZD, rail: ZD, list: ZD, chat: ZD }, paneOp: 55, paneBlur: 14, float: false, winR: 14, anim: true };
 
 test('the background of the windows by default: nothing of its own in four places, panels half see-through, windows not floating', () => {
   assert.equal(Z.ZONES_KEY, 'echofog.zones');
@@ -29,8 +29,8 @@ test('what is read back is checked field by field: type, hex colour, ranges; a w
   assert.deepEqual(Z.validZones('x'), DEF);
   assert.deepEqual(Z.validZones([]), DEF);
   const v = Z.validZones({ zones: { all: { type: 'color', color: '#AABBCC', dim: 60, blur: 12, name: 'x' }, chat: { type: 'image', name: 'sky.jpg', dim: 0, blur: 30 } }, paneOp: 20, paneBlur: 30, float: true, winR: 26 });
-  assert.deepEqual(v.zones.all, { type: 'color', color: '#aabbcc', name: '', dim: 60, blur: 12 });
-  assert.deepEqual(v.zones.chat, { type: 'image', color: '#1a1a2e', name: 'sky.jpg', dim: 0, blur: 30 });
+  assert.deepEqual(v.zones.all, { type: 'color', color: '#aabbcc', name: '', scene: '', dim: 60, blur: 12 });
+  assert.deepEqual(v.zones.chat, { type: 'image', color: '#1a1a2e', name: 'sky.jpg', scene: '', dim: 0, blur: 30 });
   assert.deepEqual(v.zones.rail, ZD);
   assert.deepEqual([v.paneOp, v.paneBlur, v.float, v.winR], [20, 30, true, 26]);
   const bad = Z.validZones({ zones: { all: { type: 'gif', color: 'red', dim: 99, blur: -1 }, bogus: { type: 'color' }, rail: { type: 'image', name: 7 } }, paneOp: 5, paneBlur: 99, float: 'yes', winR: 40 });
