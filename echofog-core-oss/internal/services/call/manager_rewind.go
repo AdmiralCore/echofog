@@ -174,6 +174,13 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	}
 	now := h.now()
 	cur, actual, short := s.ring.SeekBefore(back, now)
+	// PIC-KF-2: the replay starts at the key picture before the target but the viewer lands on the target
+	target := now.Add(-back)
+	if short {
+		target = time.Time{} // the window is shorter than asked: from the oldest key picture, at pace
+	} else {
+		actual = back
+	}
 	if cur == nil {
 		h.mu.Unlock()
 		return RewindStatus{}, ErrNoWindow
@@ -186,7 +193,7 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	st := RewindStatus{Window: windowOf(s.ring.Window(now)), Rewound: true, Behind: actual, Short: short, Allowed: !h.forbidden[id], Enabled: true}
 	sink, from := h.sink, s.broadcaster
 	h.mu.Unlock()
-	go h.replay(ctx, id, from, cur, sink)
+	go h.replay(ctx, id, from, cur, sink, target)
 	return st, nil
 }
 
@@ -194,7 +201,11 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 // sequence (the stream the viewer saw may have holes; the decoder must not see them as loss). It
 // follows the ring to its end and goes on as new packets come, so it stays the same time behind
 // live; when the ring drops what it was reading, it goes back to live.
-func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cur *rewind.Cursor, sink rewindSink) {
+//
+// The cursor starts at the key picture before the target (the ring has them every 10 s): what arrived before the
+// target is handed to the decoder at once, without pauses, and without its sound; the pace starts at the first
+// packet from the target on (PIC-KF-2). A zero target plays everything at pace.
+func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cur *rewind.Cursor, sink rewindSink, target time.Time) {
 	sink.Rebase(id)
 	var vseq, aseq uint16
 	var buf []byte
@@ -214,14 +225,21 @@ func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cu
 			continue
 		}
 		buf = p
-		if first.IsZero() {
-			first, base = at, time.Now()
-		}
-		if d := time.Until(base.Add(at.Sub(first))); d > 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(d):
+		if at.Before(target) {
+			if kind != rewind.Video {
+				continue // the sound of the run-up is not played
+			}
+			// the run-up: no pause, the decoder catches up with the target
+		} else {
+			if first.IsZero() {
+				first, base = at, time.Now()
+			}
+			if d := time.Until(base.Add(at.Sub(first))); d > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(d):
+				}
 			}
 		}
 		out := append([]byte(nil), p...) // the sink may keep it
@@ -387,7 +405,13 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 		h.mu.Unlock()
 		return Clip{}, ErrNoWindow
 	}
-	cur, _, ok := s.ring.SeekAfter(last, h.now())
+	now := h.now()
+	cur, _, short := s.ring.SeekBefore(last, now)
+	from := now.Add(-last) // the clip starts here; decoding starts at the key picture before it (PIC-KF-2)
+	if short {
+		from = time.Time{}
+	}
+	ok := cur != nil
 	dir, limit := h.clipDir, h.clipMax
 	h.mu.Unlock()
 	if !ok {
@@ -401,7 +425,7 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 	if err != nil {
 		return Clip{}, err
 	}
-	info, err := rewind.WriteClip(cur, f, rewind.ClipLimits{MaxBytes: limit, MaxDuration: last})
+	info, err := rewind.WriteClip(cur, f, rewind.ClipLimits{MaxBytes: limit, MaxDuration: last, From: from})
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
