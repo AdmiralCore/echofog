@@ -127,6 +127,8 @@ type benchConfig struct {
 	AQ         int // 0 the preset's own, 1 off, 2 on
 	AQStrength int
 	TemporalAQ int // 0 the preset's own, 1 off, 2 on
+	MultiPass  int
+	MinQP      int
 	BufferMs   int
 	Layers     int
 	IDR        string // "first", "10s", "2s"
@@ -157,6 +159,20 @@ func parseBenchConfig(get func(string) string) (benchConfig, error) {
 		c.TemporalAQ = 2
 	default:
 		return c, fmt.Errorf("ECHOFOG_ENC_BENCH_TAQ=%q: 0 or 1", a)
+	}
+	if v := get("ECHOFOG_ENC_BENCH_MULTIPASS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 2 {
+			return c, fmt.Errorf("ECHOFOG_ENC_BENCH_MULTIPASS=%q: 0 to 2", v)
+		}
+		c.MultiPass = n
+	}
+	if v := get("ECHOFOG_ENC_BENCH_MINQP"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 51 {
+			return c, fmt.Errorf("ECHOFOG_ENC_BENCH_MINQP=%q: 1 to 51", v)
+		}
+		c.MinQP = n
 	}
 	if v := get("ECHOFOG_ENC_BENCH_BUFFER"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -236,7 +252,7 @@ func TestNvencQualityBench(t *testing.T) {
 	}
 	defer func(b time.Duration, tune nvTuning) { rateBuffer, nvTune = b, tune }(rateBuffer, nvTune)
 	rateBuffer = time.Duration(cfg.BufferMs) * time.Millisecond
-	nvTune = nvTuning{aq: cfg.AQ, aqStrength: cfg.AQStrength, temporalAQ: cfg.TemporalAQ}
+	nvTune = nvTuning{aq: cfg.AQ, aqStrength: cfg.AQStrength, temporalAQ: cfg.TemporalAQ, multiPass: cfg.MultiPass, minQP: cfg.MinQP}
 	t.Setenv("ECHOFOG_NV_PRESET", cfg.Preset)
 
 	var out, csvw io.Writer = io.Discard, io.Discard
@@ -307,5 +323,42 @@ func TestStreamAccountsQP(t *testing.T) {
 	}
 	if st.QPAvg != 40 || st.QPMax != 50 {
 		t.Fatalf("QPAvg %v QPMax %v, want 40 and 50", st.QPAvg, st.QPMax)
+	}
+}
+
+func TestConfigureMultiPassAndMinQP(t *testing.T) {
+	defer func() { nvTune = nvTuning{} }()
+	nvTune = nvTuning{}
+	e := newCfgOnly()
+	e.configure(1, 12000)
+	rc := off_NV_ENC_CONFIG_rcParams
+	if e.cfg.get32(rc+off_NV_ENC_RC_PARAMS_multiPass) != 0 || rcBits(e)&1 != 0 {
+		t.Fatal("defaults must leave the second pass and the QP floor off")
+	}
+	nvTune = nvTuning{multiPass: 1, minQP: 18}
+	e = newCfgOnly()
+	e.configure(1, 12000)
+	if e.cfg.get32(rc+off_NV_ENC_RC_PARAMS_multiPass) != 1 {
+		t.Fatal("multiPass 1 not set")
+	}
+	if rcBits(e)&1 == 0 {
+		t.Fatalf("enableMinQP not set: %#x", rcBits(e))
+	}
+	for i := 0; i < 3; i++ {
+		if got := e.cfg.get32(rc + 40 + 4*i); got != 18 {
+			t.Fatalf("minQP[%d] = %d, want 18", i, got)
+		}
+	}
+}
+
+func TestParseBenchConfigSecondPassAndFloor(t *testing.T) {
+	env := map[string]string{"ECHOFOG_ENC_BENCH_MULTIPASS": "1", "ECHOFOG_ENC_BENCH_MINQP": "18"}
+	c, err := parseBenchConfig(func(k string) string { return env[k] })
+	if err != nil || c.MultiPass != 1 || c.MinQP != 18 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	env["ECHOFOG_ENC_BENCH_MULTIPASS"] = "5"
+	if _, err = parseBenchConfig(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("multipass 5 must be an error")
 	}
 }

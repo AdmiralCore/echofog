@@ -267,12 +267,18 @@ func (e *nvEncoder) configure(layers, kbps int) int {
 	c.guid(off_NV_ENC_CONFIG_profileGUID, nvGuidProfileHigh)
 	e.setRate(uint64(kbps) * 1000)
 	rc := off_NV_ENC_CONFIG_rcParams
-	c.u32(rc+off_NV_ENC_RC_PARAMS_multiPass, 0)
+	c.u32(rc+off_NV_ENC_RC_PARAMS_multiPass, uint32(nvTune.multiPass))
 	// zero reorder delay on; automatic non-reference P-frames off (the layers are made on purpose)
 	bits := c.get32(rc + off_NV_ENC_RC_PARAMS_vbvInitialDelay + 4)
 	bits |= bits_RC_zeroReorderDelay
 	bits &^= bits_RC_enableNonRefP | bits_RC_enableLookahead
 	bits = nvTune.apply(bits)
+	if nvTune.minQP > 0 {
+		bits |= bits_RC_enableMinQP
+		for i := 0; i < 3; i++ { // P, B, intra
+			c.u32(rc+off_RC_minQP+4*i, uint32(nvTune.minQP))
+		}
+	}
 	c.u32(rc+off_NV_ENC_RC_PARAMS_vbvInitialDelay+4, bits)
 
 	h := off_NV_ENC_CONFIG_encodeCodecConfig

@@ -91,7 +91,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         env.ECHOFOG_ENC_BENCH_LAYERS ||= s.fps >= 48 ? '3' : s.fps >= 20 ? '2' : '1';
         let res;
         for (let attempt = 1; ; attempt++) {
-          const r = spawnSync(exe, ['-test.run', '^TestNvencQualityBench$', '-test.v', '-test.count=1'], { cwd: join(pkg, 'internal', 'nativecap'), env, encoding: 'utf8' });
+          const r = spawnSync(exe, ['-test.run', '^TestNvencQualityBench$', '-test.v', '-test.count=1'], { cwd: join(pkg, 'internal', 'nativecap'), env, encoding: 'utf8', timeout: 180000 });
           if (r.status !== 0) { console.error(name, 'encoder run failed:', r.stdout, r.stderr); process.exit(1); }
           const rows = parseFrameCSV(readFileSync(join(out, name + '.csv'), 'utf8'));
           const empty = rows.filter((x) => x.bytes === 0).map((x) => x.frame);
