@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -137,6 +138,10 @@ type Carrier struct {
 	closeOnce sync.Once
 	closeErr  error
 }
+
+// RemoteAddr is the address the peer's packets come from: the real one on a carrier that took a
+// connection from a socket, the virtual one of a noise3 flow. A relay counts its clients by it.
+func (c *Carrier) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
 
 var (
 	_ mux.Carrier             = (*Carrier)(nil)

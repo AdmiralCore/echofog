@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -86,7 +87,12 @@ type ConnConfig struct {
 	DatagramMaxAge time.Duration
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
 	OnViolation func(*ViolationError)
+	// Remote is the address of the peer's end of the transport, if the transport knows it.
+	Remote net.Addr
 }
+
+// RemoteAddr is the address of the peer's end of the transport; nil when it is not known.
+func (c *Conn) RemoteAddr() net.Addr { return c.cfg.Remote }
 
 func (c *ConnConfig) fill() {
 	if c.StreamWindow == 0 {

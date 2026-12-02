@@ -25,7 +25,8 @@ type tlsSide interface {
 // TLS application data. sealed is decided by the negotiated group (wire.md §8.5): a classical
 // group makes the path sealed, and then padding stops being the record layer's job (below).
 func newTCPCarrier(c tlsSide, client bool, cb [32]byte, sealed bool, prof *shape.Profile) *mux.Conn {
-	m := mux.NewConn(wrapPadFor(c, sealed, prof, client), mux.ConnConfig{Client: client, ChannelBinding: cb, Sealed: sealed})
+	m := mux.NewConn(wrapPadFor(c, sealed, prof, client),
+		mux.ConnConfig{Client: client, ChannelBinding: cb, Sealed: sealed, Remote: c.RemoteAddr()})
 	m.SetCarrierName("reality2-tcp") // ws2, which rides this, names it anew
 	return m
 }
