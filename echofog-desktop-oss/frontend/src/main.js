@@ -1,5 +1,6 @@
 import './app.css';
 import './skins.css';
+import './lookbg.css';
 import './small-motion.css';
 import './lib/stores/skin.js';
 import './lib/stores/accent.js';

@@ -49,7 +49,7 @@ test('colour helpers: hex, rgb and hsl go there and back; the ink is dark on a l
     const [a, b] = [C.hex2rgb(h), C.hex2rgb(back)];
     for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) <= 3, `${h} -> ${back}`);
   }
-  assert.equal(C.ink([255, 255, 255]), '#111');
+  assert.equal(C.ink([255, 255, 255]), '#000');
   assert.equal(C.ink([0, 0, 0]), '#fff');
 });
 
@@ -81,7 +81,7 @@ test('the accent text is mixed toward the text colour until it reads on the back
 test('the tokens of an own accent: the colour, the ink by brightness, the readable text', () => {
   const t = A.accentTokens('#ffd400', { bg: [19, 22, 27], text: [233, 237, 242] });
   assert.equal(t['--accent'], '#ffd400');
-  assert.equal(t['--accent-ink'], '#111');
+  assert.equal(t['--accent-ink'], '#000');
   assert.ok(ratio(px(t['--accent-fg']), px('#13161b')) >= 4.5);
   assert.equal(A.accentTokens('#102030', { bg: [19, 22, 27], text: [233, 237, 242] })['--accent-ink'], '#fff');
 });
@@ -152,7 +152,7 @@ test('an own accent lands on <html> as the variable --accent with its ink and te
   S.setColorProbe(() => ({ bg: [19, 22, 27], text: [233, 237, 242] }));
   S.accent.set('#ffd400');
   assert.equal(root.props.get('--accent'), '#ffd400');
-  assert.equal(root.props.get('--accent-ink'), '#111');
+  assert.equal(root.props.get('--accent-ink'), '#000');
   assert.ok(ratio(px(root.props.get('--accent-fg')), px('#13161b')) >= 4.5);
   assert.equal(root.dataset.accent, 'custom');
   K.skin.set('inferno');
@@ -181,7 +181,7 @@ function runBoot(saved) {
 test('the boot script puts a saved accent and its ink on <html> before the first paint, and ignores a broken one', () => {
   const ok = runBoot({ 'echofog.accent': '#ffd400', 'echofog.skin': 'neon' });
   assert.equal(ok.props.get('--accent'), '#ffd400');
-  assert.equal(ok.props.get('--accent-ink'), '#111');
+  assert.equal(ok.props.get('--accent-ink'), '#000');
   assert.equal(ok.dataset.accent, 'custom');
   assert.equal(ok.dataset.skin, 'neon');
   assert.equal(runBoot({ 'echofog.accent': '#102030' }).props.get('--accent-ink'), '#fff');
