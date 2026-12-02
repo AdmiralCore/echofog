@@ -486,6 +486,39 @@ func deviceKeys(kv store.KV) (*identity.Device, error) {
 	return dev, nil
 }
 
+// v2DeviceListRaw is the signed device list this profile hands out, kept so that a restart reuses it.
+const v2DeviceListRaw = "devlist"
+
+// v2DeviceListRenewBefore is how long before the end of its lifetime a kept device list is replaced.
+const v2DeviceListRenewBefore = 10 * 24 * time.Hour
+
+// ownDeviceList returns the device list of this profile: the one kept from an earlier start while it
+// is valid, lists this account and device and has time left; otherwise a new one, numbered by
+// nextDeviceListSeq. A restart that sealed a new list every time pushed the number ahead of the
+// clock by one for each restart, so a profile restored on an empty directory, which takes the time
+// of its start, came out equal to or below the lost one and readers kept the old list.
+func ownDeviceList(kv store.KV, account *identity.Account, device *identity.Device, now time.Time) ([]byte, error) {
+	if raw, err := kv.Get([]byte(v2DeviceListRaw)); err == nil {
+		dl, err := objects.VerifyDeviceList(raw, now)
+		if err == nil && dl.NodeID == [32]byte(account.NodeID()) && dl.Contains(device.Public()) &&
+			time.Unix(int64(dl.Env.NotAfter), 0).Sub(now) >= v2DeviceListRenewBefore {
+			return raw, nil
+		}
+	}
+	seq, err := nextDeviceListSeq(kv, now) // one instant for the number and the list (identity.NextDeviceListSeq)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := account.SealSingleDeviceList(device, seq, now)
+	if err != nil {
+		return nil, fmt.Errorf("device list: %w", err)
+	}
+	if err := kv.Put([]byte(v2DeviceListRaw), raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 // nextDeviceListSeq returns the sequence of the device list to be sealed at now and keeps it.
 func nextDeviceListSeq(kv store.KV, now time.Time) (uint64, error) {
 	var last uint64
@@ -677,14 +710,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if s.device, err = deviceKeys(s.st.Store(v2DeviceNS)); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
-	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
-	seq, err := nextDeviceListSeq(s.st.Store(v2DeviceNS), issued)
+	devices, err := ownDeviceList(s.st.Store(v2DeviceNS), account, s.device, time.Now())
 	if err != nil {
 		return nil, err
-	}
-	devices, err := account.SealSingleDeviceList(s.device, seq, issued)
-	if err != nil {
-		return nil, fmt.Errorf("device list: %w", err)
 	}
 	clkCfg := clock.Config{}
 	if proxy, allowed := n.clockProxy(); allowed {
