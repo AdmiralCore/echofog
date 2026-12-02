@@ -22,18 +22,21 @@ const (
 	ver_EVENT                 = 1895890956 // NVENCAPI_STRUCT_VERSION(1)
 	size_NV_ENC_EVENT_PARAMS  = 776
 	off_EVENT_completionEvent = 8
-	nvWaitForever             = 0xFFFFFFFF
+	nvWaitSlice               = 500 // ms: the output side looks at the stop flag this often
 )
 
 // nvAsyncWanted says whether the session asks for asynchronous encoding: on by default, ECHOFOG_NV_ASYNC=0 keeps
 // the synchronous path (for comparing the two on one machine).
 func nvAsyncWanted() bool { return os.Getenv("ECHOFOG_NV_ASYNC") != "0" }
 
+// nvOpen opens a direct session in the mode asked for; a variable, so the fallback can be tested without a driver.
+var nvOpen = newNvEncoderMode
+
 // newNvEncoder opens the direct session asynchronously when it is wanted, and falls back to the synchronous one
 // when the driver refuses it, keeping the reason (asyncNote) and writing it to the log.
 func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out func(encodedFrame)) (*nvEncoder, error) {
 	if nvAsyncWanted() {
-		e, err := newNvEncoderMode(d, width, height, fps, bitrateKbps, layers, out, true)
+		e, err := nvOpen(d, width, height, fps, bitrateKbps, layers, out, true)
 		if err == nil {
 			e.asyncNote = "asynchronous"
 			slog.Info("NVENC encodes asynchronously", "fps", fps, "buffers", len(e.bufs))
@@ -41,14 +44,14 @@ func newNvEncoder(d *device, width, height, fps, bitrateKbps, layers int, out fu
 		}
 		note := "asynchronous session refused: " + err.Error()
 		slog.Warn("NVENC encodes synchronously", "reason", note)
-		e, err = newNvEncoderMode(d, width, height, fps, bitrateKbps, layers, out, false)
+		e, err = nvOpen(d, width, height, fps, bitrateKbps, layers, out, false)
 		if err != nil {
 			return nil, err
 		}
 		e.asyncNote = note
 		return e, nil
 	}
-	e, err := newNvEncoderMode(d, width, height, fps, bitrateKbps, layers, out, false)
+	e, err := nvOpen(d, width, height, fps, bitrateKbps, layers, out, false)
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +91,29 @@ func (e *nvEncoder) unregisterCompletionEvents() {
 	}
 }
 
-// awaitCompletion waits until the frame in bitstream buffer bs is encoded (asynchronous sessions only).
-func (e *nvEncoder) awaitCompletion(bs unsafe.Pointer) {
+// waitCompletionEvent waits for a completion event in slices, so a lost device or a reset driver cannot hang the
+// output side: it gives up (false) once stopping says so (CAPTURE-FIX-3c item 1). It reports true when the event is set.
+func waitCompletionEvent(ev windows.Handle, stopping func() bool) bool {
+	for {
+		r, _ := windows.WaitForSingleObject(ev, nvWaitSlice)
+		if r == 0 { // WAIT_OBJECT_0
+			return true
+		}
+		if stopping() {
+			return false
+		}
+	}
+}
+
+// awaitCompletion waits until the frame in bitstream buffer bs is encoded (asynchronous sessions only); false when the
+// encoder is stopping before it is.
+func (e *nvEncoder) awaitCompletion(bs unsafe.Pointer) bool {
 	if !e.async {
-		return
+		return true
 	}
-	if ev, ok := e.events[bs]; ok {
-		windows.WaitForSingleObject(ev, nvWaitForever)
+	ev, ok := e.events[bs]
+	if !ok {
+		return true
 	}
+	return waitCompletionEvent(ev, e.stopping.Load)
 }
