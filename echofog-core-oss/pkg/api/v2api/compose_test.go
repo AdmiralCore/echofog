@@ -29,6 +29,12 @@ type testHost struct {
 
 func newHost(t *testing.T, listeners []cards.Listener) *testHost {
 	t.Helper()
+	return newHostWith(t, func(*testHost) []cards.Listener { return listeners })
+}
+
+// newHostWith asks for the listeners once the device exists: a listener is masked with its key.
+func newHostWith(t *testing.T, listeners func(*testHost) []cards.Listener) *testHost {
+	t.Helper()
 	phrase, err := identity.NewMnemonic(12)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +53,7 @@ func newHost(t *testing.T, listeners []cards.Listener) *testHost {
 		t.Fatalf("DeviceKeys: %v", err)
 	}
 	t.Cleanup(h.device.Destroy)
+	ls := listeners(h)
 	issued := time.Now()
 	seq, err := NextDeviceListSeq(h.store.Store("v2/test-device"), "seq", issued)
 	if err != nil {
@@ -61,8 +68,8 @@ func newHost(t *testing.T, listeners []cards.Listener) *testHost {
 	}
 	h.builder, err = cards.New(cards.Config{
 		Account: h.account.Public(), Device: h.device, HsKey: h.device.Handshake().Public(),
-		Role: uint32(objects.RoleUser), Flags: CardFlags(prof.Roles), Listeners: listeners, Devices: devices,
-		Release: "test/0", Visibility: Visibility(false, listeners), Clock: h.clock, KV: CardsKV{h.store.Store("v2/node/cards")},
+		Role: uint32(objects.RoleUser), Flags: CardFlags(prof.Roles), Listeners: ls, Devices: devices,
+		Release: "test/0", Visibility: Visibility(false, ls), Clock: h.clock, KV: CardsKV{h.store.Store("v2/node/cards")},
 	})
 	if err != nil {
 		t.Fatalf("card builder: %v", err)
@@ -71,7 +78,7 @@ func newHost(t *testing.T, listeners []cards.Listener) *testHost {
 		Node: node.Config{
 			Account: h.account, Device: h.device, Cards: h.builder, Store: h.store, Clock: h.clock, Profile: prof,
 		},
-		ReachOnly: len(listeners) == 0,
+		ReachOnly: len(ls) == 0,
 		App: app.Config{
 			Store: h.store.Store("v2/app"), Mode: app.ModePublic, Version: "test", FileDir: t.TempDir(),
 			CallPeer: types.PeerID(h.device.ID()),

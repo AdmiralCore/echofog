@@ -272,3 +272,8 @@ func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
+
+// DHTPingForTest is the liveness check the routing table makes (dhtPinger.Ping).
+func (r *Runtime) DHTPingForTest(ctx context.Context, card *objects.Card) error {
+	return dhtPinger{r}.Ping(ctx, card)
+}

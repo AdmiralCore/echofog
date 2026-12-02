@@ -2,12 +2,16 @@ package v2api
 
 import (
 	"context"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/stretchr/testify/require"
 )
 
@@ -254,4 +258,66 @@ func TestDialAndWaitEndsWithItsContext(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("DialAndWait outlived its context")
 	}
+}
+
+// A wake dials through the budget of the minute too: the user added an entry or the app came back,
+// and the dial must not wait for the minute to pass.
+func TestAWakeDialsThroughTheSpentBudget(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0)
+	link := &fakeLink{}
+	k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, link, func() time.Time { return now })
+	k.step(ctx, now) // the first dial brings nothing
+	require.Equal(t, 1, link.dialsDone())
+
+	now = now.Add(10 * time.Second) // past the pause
+	k.mu.Lock()
+	k.attempts = k.attempts[:0]
+	for i := 0; i < v2KeeperAttemptsLimit; i++ {
+		k.attempts = append(k.attempts, now)
+	}
+	k.mu.Unlock()
+	k.step(ctx, now)
+	require.Equal(t, 1, link.dialsDone(), "the budget of the minute is spent: no dial")
+
+	k.Wake()
+	k.step(ctx, now)
+	require.Equal(t, 2, link.dialsDone(), "a wake dials through the budget")
+}
+
+// A phone's way in is its entry list: a card the DHT happened to learn is no way in, and the
+// keeper says no-entry, not connecting.
+func TestAPhoneWithNoEntryIsNoEntryEvenWhenItKnowsCards(t *testing.T) {
+	phone := newHost(t, nil)
+	c, err := Compose(phone.cfg)
+	require.NoError(t, err)
+	peer := newHostWith(t, func(h *testHost) []cards.Listener {
+		// the public card is published only with a camouflaged listener beside the plain one
+		cover := cards.Listener{Suite: objects.SuiteReality2QUIC, Host: "203.0.113.10", Port: 443, SNI: "example.com",
+			Mask: h.device.Masking().Public()}
+		return []cards.Listener{aListener(t, h), cover}
+	})
+	pc, err := Compose(peer.cfg)
+	require.NoError(t, err)
+	sctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	require.NoError(t, pc.Runtime.Start(sctx)) // the public card is sealed at start
+	t.Cleanup(func() { _ = pc.Runtime.Stop(context.Background()) })
+	env, ok := pc.Runtime.Cards().Own(objects.ScopePublic)
+	require.True(t, ok)
+	card, err := objects.VerifyCard(env, time.Now())
+	require.NoError(t, err)
+	a := card.Addrs()[0]
+	ip, err := netip.ParseAddr(a.GetHost())
+	require.NoError(t, err)
+	c.Runtime.Peers().NoteSession(card, netip.AddrPortFrom(ip, uint16(a.GetPort())), time.Now())
+
+	boot := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now})
+	e := NewEntry(EntryConfig{Runtime: c.Runtime, Boot: boot, Host: &fakeEntryHost{}})
+	require.NotEmpty(t, e.KnownCards(), "the fixture must know a card")
+	require.True(t, e.HasRoute(), "a desktop counts a known card as a way")
+
+	cfg := e.KeeperConfig(nil, nil, KeeperOptions{EntrySession: true})
+	require.NotNil(t, cfg.hasRoute)
+	require.False(t, cfg.hasRoute(), "a phone with no entry has no way in, whatever cards it knows")
 }
