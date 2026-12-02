@@ -9,13 +9,13 @@ import (
 // Notices keeps the app layer the notices come from and the UI's handler of them.
 type Notices struct {
 	mu     sync.Mutex
-	app    v2App
+	app    AppLayer
 	cancel func()
 	fn     func(kind, text string, update *UpdateNotice)
 }
 
 // attach subscribes to the app's notices, dropping the subscription of an earlier app.
-func (v *Notices) Attach(a v2App) {
+func (v *Notices) Attach(a AppLayer) {
 	v.mu.Lock()
 	if v.cancel != nil {
 		v.cancel()

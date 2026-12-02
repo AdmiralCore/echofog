@@ -9,7 +9,7 @@ import (
 type (
 	UpdateNotice    = v2api.UpdateNotice
 	ErrorScreenInfo = v2api.ErrorScreenInfo
-	v2Notices       = Notices // moves to v2api with v2_notices.go
+	v2Notices       = v2api.Notices
 )
 
 // V2Update is the newest release the signed manifest offers, or nil.

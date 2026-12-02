@@ -32,9 +32,9 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 		return ConnectionReport{}, fmt.Errorf("node is not running")
 	}
 	if b, ok := n.backends.net.(interface {
-		connectionReport(appVersion string) ConnectionReport
+		ConnectionReport(appVersion string) ConnectionReport
 	}); ok {
-		return b.connectionReport(appVersion), nil
+		return b.ConnectionReport(appVersion), nil
 	}
 	cfg := n.node.Cfg
 	r := ConnectionReport{Version: appVersion}

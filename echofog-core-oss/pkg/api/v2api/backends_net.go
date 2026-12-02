@@ -3,7 +3,6 @@ package v2api
 import (
 	"context"
 	"encoding/hex"
-	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 	"time"
 
@@ -14,8 +13,8 @@ import (
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
-// v2App is the part of *app.App the protocol 2 network and contacts backends use (T11.2).
-type v2App interface {
+// AppLayer is the part of *app.App the protocol 2 network and contacts backends use (T11.2).
+type AppLayer interface {
 	AccessStatus(ctx context.Context) (app.AccessStatus, error)
 	SetMode(m app.Mode) error
 	Invite(ctx context.Context, r app.InviteRequest) (app.Invitation, error)
@@ -39,34 +38,56 @@ type v2App interface {
 	LastUpdate() *app.UpdateView
 }
 
-var _ v2App = (*app.App)(nil)
+var _ AppLayer = (*app.App)(nil)
 
-type v2UserError = v2api.UserError
-
-var (
-	v2Err = v2api.Err
-	v2Ctx = v2api.Ctx
-)
-
-// v2NetBackend is the protocol 2 network and access backend. The methods the app layer does not
-// have yet answer ErrV2NotBuilt through the embedded pending backend.
-type v2NetBackend struct {
-	v2PendingNet
-	app v2App
+// NetBackend is the protocol 2 network and access backend. The methods the app layer does not
+// have yet answer ErrNotBuilt through the embedded pending backend.
+type NetBackend struct {
+	PendingNet
+	app AppLayer
 	// entries is the entry-node screen: the user's list and where the signed list comes from. The
 	// desktop keeps both in node.json and the release manager; a phone has its own (E19-2).
-	entries v2EntryScreen
+	entries EntryScreen
 	// link reports the connection state of the keeper; nil falls back to the app's session count.
-	link func() v2LinkStatus
+	link func() LinkStatus
 	// check says whether the runtime can run in a mode; restart rebuilds it from the saved settings
 	// (T11.7). Both nil: the mode applies at the next start.
 	check   func(app.Mode) error
 	restart func() error
 }
 
-// v2EntryScreen is the entry-node screen of the settings, the part of the network domain that depends on
+// NetConfig is what a host gives the network backend.
+type NetConfig struct {
+	App AppLayer
+	// Entries is the entry-node screen; nil answers ErrNotBuilt.
+	Entries EntryScreen
+	// Link reports the connection state of the keeper; nil falls back to the app's session count.
+	Link func() LinkStatus
+	// Check says whether the runtime can run in a mode, Restart rebuilds it from the saved settings. Both nil:
+	// the mode applies at the next start.
+	Check   func(app.Mode) error
+	Restart func() error
+}
+
+// NewNetBackend is the network and access backend over the app layer.
+func NewNetBackend(c NetConfig) *NetBackend {
+	return &NetBackend{app: c.App, entries: c.Entries, link: c.Link, check: c.Check, restart: c.Restart}
+}
+
+// NewContactBackend is the contacts backend over the app layer.
+func NewContactBackend(a AppLayer) *ContactBackend { return &ContactBackend{app: a} }
+
+// NetStatus is what the runtime says of the network now; false when no app layer is attached.
+func (b *NetBackend) NetStatus() (app.NetStatus, bool) {
+	if b == nil || b.app == nil {
+		return app.NetStatus{}, false
+	}
+	return b.app.NetStatus(), true
+}
+
+// EntryScreen is the entry-node screen of the settings, the part of the network domain that depends on
 // where the host keeps the list.
-type v2EntryScreen interface {
+type EntryScreen interface {
 	// BootstrapNodes is the screen: the built-in and the user's entries, who is connected; peers is the
 	// number of peers the runtime has.
 	BootstrapNodes(peers int) (BootstrapStatus, error)
@@ -76,18 +97,18 @@ type v2EntryScreen interface {
 	RemoveBootstrapNode(line string) error
 }
 
-// v2ContactBackend is the protocol 2 contacts backend.
-type v2ContactBackend struct {
-	v2PendingContact
-	app v2App
+// ContactBackend is the protocol 2 contacts backend.
+type ContactBackend struct {
+	PendingContact
+	app AppLayer
 }
 
-func (b *v2NetBackend) GetAccessStatus() (AccessStatus, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) GetAccessStatus() (AccessStatus, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	st, err := b.app.AccessStatus(ctx)
 	if err != nil {
-		return AccessStatus{}, v2Err(err)
+		return AccessStatus{}, Err(err)
 	}
 	out := AccessStatus{Mode: string(st.Mode), NextMode: string(st.NextMode), Link: st.Link, WebLink: st.WebLink,
 		LinkError: st.LinkError, Network: "echofog-v2", Joined: []JoinedPeer{}}
@@ -103,32 +124,32 @@ type contactLinkApp interface {
 	RevokeContactLink(ctx context.Context) error
 }
 
-func (b *v2NetBackend) GetContactLink() (ContactLinkView, error) {
+func (b *NetBackend) GetContactLink() (ContactLinkView, error) {
 	a, ok := b.app.(contactLinkApp)
 	if !ok {
-		return ContactLinkView{}, ErrV2NotBuilt
+		return ContactLinkView{}, ErrNotBuilt
 	}
-	ctx, cancel := v2Ctx()
+	ctx, cancel := Ctx()
 	defer cancel()
 	l, err := a.ContactLink(ctx)
 	if err != nil {
-		return ContactLinkView{}, v2Err(err)
+		return ContactLinkView{}, Err(err)
 	}
 	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix()}, nil
 }
 
-func (b *v2NetBackend) RevokeContactLink() error {
+func (b *NetBackend) RevokeContactLink() error {
 	a, ok := b.app.(contactLinkApp)
 	if !ok {
-		return ErrV2NotBuilt
+		return ErrNotBuilt
 	}
-	ctx, cancel := v2Ctx()
+	ctx, cancel := Ctx()
 	defer cancel()
-	return v2Err(a.RevokeContactLink(ctx))
+	return Err(a.RevokeContactLink(ctx))
 }
 
 // SetAccessMode saves the mode for the next start. The desktop offers public and hidden.
-func (b *v2NetBackend) SetAccessMode(mode string) error {
+func (b *NetBackend) SetAccessMode(mode string) error {
 	switch m := app.Mode(strings.TrimSpace(mode)); m {
 	case app.ModePublic, app.ModeHidden:
 		if b.check != nil {
@@ -138,42 +159,42 @@ func (b *v2NetBackend) SetAccessMode(mode string) error {
 		}
 		st, err := b.app.AccessStatus(context.Background())
 		if err != nil {
-			return v2Err(err)
+			return Err(err)
 		}
 		if err := b.app.SetMode(m); err != nil {
-			return v2Err(err)
+			return Err(err)
 		}
 		// a changed mode applies by a restart of the runtime: the cards and the listeners are built once
 		if b.restart != nil && st.Mode != m {
 			if err := b.restart(); err != nil {
-				return &v2UserError{Msg: "Не удалось перезапустить сеть в новом режиме доступа"}
+				return &UserError{Msg: "Не удалось перезапустить сеть в новом режиме доступа"}
 			}
 		}
 		return nil
 	}
-	return &v2UserError{Msg: "Этот режим доступа недоступен в протоколе 2"}
+	return &UserError{Msg: "Этот режим доступа недоступен в протоколе 2"}
 }
 
-func (b *v2NetBackend) ParseInvite(link string) (InviteInfo, error) {
+func (b *NetBackend) ParseInvite(link string) (InviteInfo, error) {
 	info, err := b.app.Preview(link)
 	if err != nil {
-		return InviteInfo{}, v2Err(err)
+		return InviteInfo{}, Err(err)
 	}
 	return InviteInfo{PeerID: info.Node, Private: info.Kind == "invitation", Protocol: 2}, nil
 }
 
 // JoinInvite joins by a link of either kind and returns the contact's node ID.
-func (b *v2NetBackend) JoinInvite(link string) (string, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) JoinInvite(link string) (string, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	c, err := b.app.AddByLink(ctx, link)
 	if err != nil {
-		return "", v2Err(err)
+		return "", Err(err)
 	}
 	return c.Node, nil
 }
 
-func (b *v2NetBackend) GetPeers() []dto.PeerDTO {
+func (b *NetBackend) GetPeers() []dto.PeerDTO {
 	st := b.app.NetStatus()
 	out := make([]dto.PeerDTO, 0, len(st.Peers))
 	for _, p := range st.Peers {
@@ -182,9 +203,9 @@ func (b *v2NetBackend) GetPeers() []dto.PeerDTO {
 	return out
 }
 
-func (b *v2NetBackend) GetNetworkStats() NetworkStats {
+func (b *NetBackend) GetNetworkStats() NetworkStats {
 	st := b.app.NetStatus()
-	ls := v2LinkStatus{}
+	ls := LinkStatus{}
 	if b.link != nil {
 		ls = b.link()
 	}
@@ -195,9 +216,9 @@ func (b *v2NetBackend) GetNetworkStats() NetworkStats {
 	}
 	if ls.State == "" {
 		if st.Running && sessions > 0 {
-			ls.State = v2LinkConnected
+			ls.State = LinkConnected
 		} else {
-			ls.State = v2LinkOffline
+			ls.State = LinkOffline
 		}
 	}
 	return NetworkStats{Online: st.Running && sessions > 0, ConnectedPeers: sessions,
@@ -206,7 +227,7 @@ func (b *v2NetBackend) GetNetworkStats() NetworkStats {
 
 // GetGuardStatus reports the route policy class as the mode and the sessions that run through a
 // relay as the held guards: v2 has no guard list of the v1 kind.
-func (b *v2NetBackend) GetGuardStatus() (GuardStatus, error) {
+func (b *NetBackend) GetGuardStatus() (GuardStatus, error) {
 	st := b.app.NetStatus()
 	return GuardStatus{Mode: st.NetClass, Active: st.Running, Connected: st.Relay, Guards: []GuardServer{}, Pinned: []BootstrapNode{}}, nil
 }
@@ -225,12 +246,12 @@ func passFromApp(p app.PassView, link string) PassView {
 	return v
 }
 
-func (b *v2NetBackend) ListPasses() ([]PassView, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) ListPasses() ([]PassView, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	list, err := b.app.Passes(ctx)
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := make([]PassView, 0, len(list))
 	for _, p := range list {
@@ -241,57 +262,57 @@ func (b *v2NetBackend) ListPasses() ([]PassView, error) {
 
 // CreatePass mints an invitation of a hidden node: Days is the access term after the first entry,
 // Devices how many people can use the link. The link is shown in the result once.
-func (b *v2NetBackend) CreatePass(r PassRequest) (PassView, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) CreatePass(r PassRequest) (PassView, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	inv, err := b.app.Invite(ctx, app.InviteRequest{Days: r.Days, Entries: uint32(max(r.Devices, 0))})
 	if err != nil {
-		return PassView{}, v2Err(err)
+		return PassView{}, Err(err)
 	}
 	v := PassView{ID: inv.Pass, Link: inv.Link, WebLink: inv.Web, State: "active", Created: time.Now().Unix(),
 		Expires: inv.Expires.Unix(), MaxDevices: int(inv.Entries), Label: r.Label, Devices: []types.PassDevice{}}
 	return v, nil
 }
 
-func (b *v2NetBackend) ExtendPass(id string, r PassRequest) (PassView, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) ExtendPass(id string, r PassRequest) (PassView, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	p, err := b.app.ExtendPass(ctx, id, r.Days)
 	if err != nil {
-		return PassView{}, v2Err(err)
+		return PassView{}, Err(err)
 	}
 	return passFromApp(p, ""), nil
 }
 
-func (b *v2NetBackend) RevokePass(id string) (PassView, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) RevokePass(id string) (PassView, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
 	p, err := b.app.RevokePass(ctx, id)
 	if err != nil {
-		return PassView{}, v2Err(err)
+		return PassView{}, Err(err)
 	}
 	return passFromApp(p, ""), nil
 }
 
 // RemoveJoinedPeer revokes the pass of somebody who came in (their ID in the list is the pass ID).
-func (b *v2NetBackend) RemoveJoinedPeer(peerID string) error {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
+	ctx, cancel := Ctx()
 	defer cancel()
 	_, err := b.app.RevokePass(ctx, peerID)
-	return v2Err(err)
+	return Err(err)
 }
 
 // RotateAccessSecret rotates the masking keys. Nothing secret is returned to the UI.
-func (b *v2NetBackend) RotateAccessSecret() (string, error) {
-	ctx, cancel := v2Ctx()
+func (b *NetBackend) RotateAccessSecret() (string, error) {
+	ctx, cancel := Ctx()
 	defer cancel()
-	return "", v2Err(b.app.RotateAccessKeys(ctx))
+	return "", Err(b.app.RotateAccessKeys(ctx))
 }
 
-func (b *v2ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
+func (b *ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	list, err := b.app.Contacts()
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := make([]dto.ContactDTO, 0, len(list))
 	for _, c := range list {
@@ -303,9 +324,9 @@ func (b *v2ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	return out, nil
 }
 
-// v2NeedContactLink answers a key without a link: a key does not say where the node is, a card is
+// needContactLink answers a key without a link: a key does not say where the node is, a card is
 // asked only of a saved contact, and a node does not answer that question to a stranger.
-const v2NeedContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
+const needContactLink = "По одному ключу добавить контакт пока нельзя: нужна ссылка EchoFog этого контакта"
 
 // keyContactApp adds a member of a shared space by its account key.
 type keyContactApp interface {
@@ -314,26 +335,26 @@ type keyContactApp interface {
 
 // NewContact adds a contact by its EchoFog link, taken from contact.PubKey. The node ID comes from
 // the link (contact.PeerID is not read), and a non-empty alias names the contact.
-func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
+func (b *ContactBackend) NewContact(contact dto.ContactDTO) error {
 	text := strings.TrimSpace(contact.PubKey)
 	_, isLink := app.ExtractLink(text)
 	byKey, canKey := b.app.(keyContactApp)
 	if !isLink {
 		if !isContactKey(text) {
-			return v2Err(links.ErrNotLink)
+			return Err(links.ErrNotLink)
 		}
 		if !canKey || strings.HasPrefix(text, "fogcontact1:") {
-			return &v2UserError{Msg: v2NeedContactLink}
+			return &UserError{Msg: needContactLink}
 		}
 	}
 	alias := strings.TrimSpace(contact.Alias)
 	if alias != "" {
 		// a refused name must not leave a saved contact behind
 		if err := app.CheckAlias(alias); err != nil {
-			return v2Err(err)
+			return Err(err)
 		}
 	}
-	ctx, cancel := v2Ctx()
+	ctx, cancel := Ctx()
 	defer cancel()
 	var c app.Contact
 	var err error
@@ -344,12 +365,12 @@ func (b *v2ContactBackend) NewContact(contact dto.ContactDTO) error {
 		c, err = byKey.AddByKey(ctx, text)
 	}
 	if err != nil {
-		return v2Err(err)
+		return Err(err)
 	}
 	if alias == "" {
 		return nil
 	}
-	return v2Err(b.app.SetAlias(c.Node, alias))
+	return Err(b.app.SetAlias(c.Node, alias))
 }
 
 // isContactKey says whether the text is a bare 64-character key or the contact form of protocol 1,
@@ -362,21 +383,21 @@ func isContactKey(text string) bool {
 	return err == nil && len(key) == 32
 }
 
-func (b *v2ContactBackend) SetContactProfile(peerID, alias, avatarBase64 string) error {
-	return v2Err(b.app.SetAlias(peerID, alias))
+func (b *ContactBackend) SetContactProfile(peerID, alias, avatarBase64 string) error {
+	return Err(b.app.SetAlias(peerID, alias))
 }
 
-func (b *v2ContactBackend) DeleteContact(peerID string) error {
-	return v2Err(b.app.DeleteContact(peerID))
+func (b *ContactBackend) DeleteContact(peerID string) error {
+	return Err(b.app.DeleteContact(peerID))
 }
 
-func (b *v2ContactBackend) BlockPeer(peerID string) error   { return v2Err(b.app.Block(peerID)) }
-func (b *v2ContactBackend) UnblockPeer(peerID string) error { return v2Err(b.app.Unblock(peerID)) }
+func (b *ContactBackend) BlockPeer(peerID string) error   { return Err(b.app.Block(peerID)) }
+func (b *ContactBackend) UnblockPeer(peerID string) error { return Err(b.app.Unblock(peerID)) }
 
-func (b *v2ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
+func (b *ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
 	list, err := b.app.Contacts()
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := []contacts.Blocked{}
 	for _, c := range list {
@@ -390,10 +411,10 @@ func (b *v2ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
 // GetMessageRequests lists the strangers who wrote. First and Last are both the time of the latest
 // message, in seconds as on protocol 1: the time of the first one is not kept apart. Count is what
 // is unread, at least one.
-func (b *v2ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
+func (b *ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
 	list, err := b.app.Requests()
 	if err != nil {
-		return nil, v2Err(err)
+		return nil, Err(err)
 	}
 	out := []contacts.Request{}
 	for _, e := range list {
@@ -405,22 +426,41 @@ func (b *v2ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
 
 // AcceptMessageRequest makes the stranger behind a request a contact; an empty alias takes the
 // default name.
-func (b *v2ContactBackend) AcceptMessageRequest(peerID, alias string) error {
-	return v2Err(b.app.AcceptRequest(peerID, alias))
+func (b *ContactBackend) AcceptMessageRequest(peerID, alias string) error {
+	return Err(b.app.AcceptRequest(peerID, alias))
 }
 
 // DismissMessageRequest removes a request without blocking.
-func (b *v2ContactBackend) DismissMessageRequest(peerID string) error {
-	return v2Err(b.app.DismissRequest(peerID))
+func (b *ContactBackend) DismissMessageRequest(peerID string) error {
+	return Err(b.app.DismissRequest(peerID))
 }
 
-var (
-	_ netBackend     = (*v2NetBackend)(nil)
-	_ contactBackend = (*v2ContactBackend)(nil)
-)
+// GetBootstrapNodes is the entry-node screen of the settings.
+func (b *NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
+	if b.entries == nil {
+		return BootstrapStatus{}, ErrNotBuilt
+	}
+	return b.entries.BootstrapNodes(len(b.app.NetStatus().Peers))
+}
+
+// AddBootstrapNode saves one of the user's entries and dials it at once.
+func (b *NetBackend) AddBootstrapNode(entry string) error {
+	if b.entries == nil {
+		return ErrNotBuilt
+	}
+	return b.entries.AddBootstrapNode(entry)
+}
+
+// RemoveBootstrapNode forgets one of the user's entries.
+func (b *NetBackend) RemoveBootstrapNode(entry string) error {
+	if b.entries == nil {
+		return ErrNotBuilt
+	}
+	return b.entries.RemoveBootstrapNode(entry)
+}
 
 // ConnectionReport of a protocol 2 node is the report of the app layer: the same header and no
 // addresses, IDs, links or contacts.
-func (b *v2NetBackend) connectionReport(appVersion string) ConnectionReport {
+func (b *NetBackend) ConnectionReport(appVersion string) ConnectionReport {
 	return ConnectionReport{Text: b.app.Report(), Version: appVersion}
 }

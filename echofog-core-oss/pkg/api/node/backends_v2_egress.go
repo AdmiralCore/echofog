@@ -67,7 +67,7 @@ func (b *v2DesktopNet) GetProxySettings() (ProxyStatus, error) {
 	if err != nil {
 		return ProxyStatus{}, err
 	}
-	st := b.app.NetStatus()
+	st, _ := b.NetStatus()
 	cfgRoute, _ := normalizeCallRoute(cfg.Network.CallRoute)
 	settingsMu.Lock()
 	next, nextRoute := b.api.nextProxy, b.api.nextCallRoute
@@ -127,7 +127,7 @@ func (b *v2DesktopNet) GetAnonymity() (AnonymityStatus, error) {
 	if err != nil {
 		return AnonymityStatus{}, err
 	}
-	ns := b.app.NetStatus()
+	ns, _ := b.NetStatus()
 	running := ""
 	if ns.Tor {
 		running = config.AnonTor

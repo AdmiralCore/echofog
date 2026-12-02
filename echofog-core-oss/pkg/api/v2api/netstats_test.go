@@ -3,22 +3,28 @@ package v2api
 import (
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/stretchr/testify/require"
 )
 
+// statsApp is an app layer that only knows the network status: two sessions, running.
+type statsApp struct{ AppLayer }
+
+func (statsApp) NetStatus() app.NetStatus { return app.NetStatus{Running: true, Sessions: 2} }
+
 // TestNetworkStatsUsesLiveSessions: the legacy NetworkStats of the facade counts the live sessions
 // of the keeper, not the raw table that keeps a closed session until the sweep.
 func TestNetworkStatsUsesLiveSessions(t *testing.T) {
-	b := &v2NetBackend{app: &stubV2App{}, link: func() v2LinkStatus {
-		return v2LinkStatus{State: v2LinkConnected, Sessions: 1}
+	b := &NetBackend{app: statsApp{}, link: func() LinkStatus {
+		return LinkStatus{State: LinkConnected, Sessions: 1}
 	}}
 	got := b.GetNetworkStats()
 	require.True(t, got.Online)
 	require.Equal(t, 1, got.ConnectedPeers)
 	require.Equal(t, 1, got.Sessions)
 
-	b.link = func() v2LinkStatus { return v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork} }
+	b.link = func() LinkStatus { return LinkStatus{State: LinkOffline, Reason: ReasonNetwork} }
 	got = b.GetNetworkStats()
 	require.False(t, got.Online, "a dead session in the table is not a connection")
 	require.Zero(t, got.ConnectedPeers)
@@ -30,18 +36,18 @@ func TestNetworkStatsUsesLiveSessions(t *testing.T) {
 func TestNetworkStatsReportsThreeLinkStates(t *testing.T) {
 	cases := []struct {
 		name string
-		link v2LinkStatus
-		want v2LinkStatus
+		link LinkStatus
+		want LinkStatus
 	}{
-		{"offline", v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}, v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}},
-		{"connecting", v2LinkStatus{State: v2LinkConnecting, Reason: v2node.FailTimeout}, v2LinkStatus{State: v2LinkConnecting, Reason: "timeout"}},
-		{"connected", v2LinkStatus{State: v2LinkConnected, Sessions: 2}, v2LinkStatus{State: v2LinkConnected, Sessions: 2}},
+		{"offline", LinkStatus{State: LinkOffline, Reason: ReasonNetwork}, LinkStatus{State: LinkOffline, Reason: ReasonNetwork}},
+		{"connecting", LinkStatus{State: LinkConnecting, Reason: v2node.FailTimeout}, LinkStatus{State: LinkConnecting, Reason: "timeout"}},
+		{"connected", LinkStatus{State: LinkConnected, Sessions: 2}, LinkStatus{State: LinkConnected, Sessions: 2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			b := &v2NetBackend{app: &stubV2App{}}
+			b := &NetBackend{app: statsApp{}}
 			ls := tc.link
-			b.link = func() v2LinkStatus { return ls }
+			b.link = func() LinkStatus { return ls }
 			got := b.GetNetworkStats()
 			require.Equal(t, string(tc.want.State), got.State)
 			require.Equal(t, tc.want.Reason, got.Reason)

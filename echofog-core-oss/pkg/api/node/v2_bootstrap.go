@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"net"
 	"os"
@@ -214,13 +215,6 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 
 // ---- protocol 2 network backend: the bootstrap screen (T5.6) --------------------------------
 
-func (b *v2NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
-	if b.entries == nil {
-		return BootstrapStatus{}, ErrV2NotBuilt
-	}
-	return b.entries.BootstrapNodes(len(b.app.NetStatus().Peers))
-}
-
 // v2DesktopEntries is the entry-node screen of the desktop: the list in node.json and the signed list of
 // the release manager.
 type v2DesktopEntries struct{ api *NodeApi }
@@ -264,22 +258,6 @@ func (n *NodeApi) v2ReleaseSource() *ReleaseSource {
 	return src
 }
 
-// AddBootstrapNode saves one of the user's entries and dials it at once.
-func (b *v2NetBackend) AddBootstrapNode(entry string) error {
-	if b.entries == nil {
-		return ErrV2NotBuilt
-	}
-	return b.entries.AddBootstrapNode(entry)
-}
-
-// RemoveBootstrapNode forgets one of the user's entries.
-func (b *v2NetBackend) RemoveBootstrapNode(entry string) error {
-	if b.entries == nil {
-		return ErrV2NotBuilt
-	}
-	return b.entries.RemoveBootstrapNode(entry)
-}
-
 func (e v2DesktopEntries) AddBootstrapNode(entry string) error {
 	m := e.api.v2BootstrapManager()
 	if m == nil {
@@ -301,5 +279,5 @@ func (e v2DesktopEntries) RemoveBootstrapNode(entry string) error {
 	return bootstrapErr(m.RemoveCustom(entry))
 }
 
-var _ v2EntryScreen = v2DesktopEntries{}
+var _ v2api.EntryScreen = v2DesktopEntries{}
 var _ netBackend = (*v2NetBackend)(nil)

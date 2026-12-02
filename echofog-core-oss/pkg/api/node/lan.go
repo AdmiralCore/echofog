@@ -83,8 +83,8 @@ func (n *NodeApi) v2net() *v2NetBackend { return n.lan.net.Load() }
 
 // torRunning says whether the running node goes out through Tor.
 func (n *NodeApi) torRunning() bool {
-	b := n.v2net()
-	return b != nil && b.app != nil && b.app.NetStatus().Tor
+	st, ok := n.v2net().NetStatus()
+	return ok && st.Tor
 }
 
 // wholeRunning says whether the whole-computer mode with its kill switch is on or holding the computer: the
@@ -273,8 +273,8 @@ func (n *NodeApi) OnLANNearby(cb func(device string, on bool)) func() {
 // lanOutside counts the live sessions to devices that are not seen on this network. A session with a friend
 // nearby is not a way out; with none left the internet is gone and only the neighbours work.
 func (n *NodeApi) lanOutside() int {
-	b := n.v2net()
-	if b == nil || b.app == nil {
+	st, ok := n.v2net().NetStatus()
+	if !ok {
 		return 0
 	}
 	n.lan.mu.Lock()
@@ -284,7 +284,7 @@ func (n *NodeApi) lanOutside() int {
 	}
 	n.lan.mu.Unlock()
 	out := 0
-	for _, p := range b.app.NetStatus().Peers {
+	for _, p := range st.Peers {
 		nearby := false
 		for _, d := range near {
 			if p.Device != "" && strings.HasPrefix(d, p.Device) {

@@ -26,11 +26,7 @@ var ErrV2NotBuilt = v2api.ErrNotBuilt
 // closedChannel returns a channel that is already closed. A handler that cannot deliver anything
 // yet returns it rather than nil: the desktop ranges over these channels, and a nil one would hang
 // that goroutine for the whole run.
-func closedChannel[T any]() <-chan T {
-	ch := make(chan T)
-	close(ch)
-	return ch
-}
+func closedChannel[T any]() <-chan T { return v2api.ClosedChannel[T]() }
 
 // v2Unavailable reports ErrV2NotBuilt while the node runs protocol 2. Only the VPN methods of the
 // facade still ask it: the network, contacts, chats, groups, files, calls and streams domains are

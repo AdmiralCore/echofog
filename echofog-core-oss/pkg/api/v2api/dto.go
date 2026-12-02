@@ -1,5 +1,10 @@
 package v2api
 
+import "github.com/echofog/echofog-core/pkg/api/types"
+
+// PassView is a pass as its owner sees it (the leaf package keeps the type).
+type PassView = types.PassView
+
 // The DTOs of the network, access and contacts domains: what the protocol 2 backends answer and what the
 // facade and the phone name by their old names (aliases in pkg/api/node). Plain data, no methods.
 

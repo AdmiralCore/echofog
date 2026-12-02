@@ -313,7 +313,13 @@ func testCaseBody(src, title string) (string, bool) {
 
 // isPendingStub says whether a receiver is one of the stub types: v2PendingNet, v2PendingContact … (one per
 // backend interface, E19-2b) or the aggregate v2PendingBackend.
-func isPendingStub(recv string) bool { return strings.HasPrefix(recv, "v2Pending") }
+func isPendingStub(recv string) bool {
+	return strings.HasPrefix(recv, "v2Pending") || strings.HasPrefix(recv, "Pending")
+}
+
+// v2apiDir is the shared package the stubs and the backends of the moved domains live in; the guard reads
+// it as well as this one, or a domain that moved would drop out of both sets.
+var v2apiDir = filepath.Join("..", "v2api")
 
 // v2PendingMethods returns the NodeApi methods answered by the stub types (by AST, not by grep). The stubs
 // are in backends_v2_pending_<domain>.go: every file of that name is read, so that a stub added later in a
@@ -324,6 +330,11 @@ func v2PendingMethods(t *testing.T) map[string]bool {
 	if err != nil {
 		t.Fatalf("list the stub files: %v", err)
 	}
+	moved, err := filepath.Glob(filepath.Join(v2apiDir, "pending_*.go"))
+	if err != nil {
+		t.Fatalf("list the moved stub files: %v", err)
+	}
+	files = append(files, moved...)
 	fset := token.NewFileSet()
 	out := map[string]bool{}
 	for _, name := range files {
@@ -357,12 +368,19 @@ func v2ImplementingMethods(t *testing.T) map[string]bool {
 	if err != nil {
 		t.Fatalf("list package files: %v", err)
 	}
+	moved, err := filepath.Glob(filepath.Join(v2apiDir, "*.go"))
+	if err != nil {
+		t.Fatalf("list the files of v2api: %v", err)
+	}
+	files = append(files, moved...)
 	fset := token.NewFileSet()
 	out := map[string]bool{}
 	for _, name := range files {
-		if strings.HasPrefix(name, "backends_v2_pending") || strings.HasSuffix(name, "_test.go") {
+		base := filepath.Base(name)
+		if strings.HasPrefix(base, "backends_v2_pending") || strings.HasPrefix(base, "pending_") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
+		inShared := filepath.Dir(name) == v2apiDir
 		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
@@ -373,7 +391,8 @@ func v2ImplementingMethods(t *testing.T) map[string]bool {
 				continue
 			}
 			recv := receiverName(fn.Recv.List[0].Type)
-			if strings.HasPrefix(recv, "v2") && !isPendingStub(recv) {
+			// in the facade: the v2 receivers; in v2api: the backends (NetBackend, ContactBackend …)
+			if (strings.HasPrefix(recv, "v2") || inShared && strings.HasSuffix(recv, "Backend")) && !isPendingStub(recv) {
 				out[fn.Name.Name] = true
 			}
 		}
