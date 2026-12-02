@@ -69,7 +69,6 @@ func v2DeviceOf(p *v2Peer) v2node.DeviceID { return v2RuntimeOf(p).Self().Device
 // that is in flight to the same device hands its failure to this one, so the join is tried again.
 func joinEntry(t *testing.T, p, entry *v2Peer) {
 	t.Helper()
-	diagEntry = entry
 	st, err := entry.api.GetAccessStatus()
 	require.NoError(t, err)
 	l, err := objects.ParseLink(st.Link)
@@ -120,35 +119,9 @@ func v2SendAndSee(t *testing.T, from, to *v2Peer, text string) {
 	t.Helper()
 	_, err := from.api.ChatSend(ChatRef{Kind: "dm", ID: to.wantNode()}, SendRequest{Text: text})
 	require.NoError(t, err)
-	ok := false
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if v2HasMessage(to, ChatRef{Kind: "dm", ID: from.wantNode()}, text) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		diagSide(t, "FROM", from)
-		diagSide(t, "TO", to)
-		diagSide(t, "ENTRY", diagEntry)
-	}
-	require.True(t, ok, "the message arrives: "+text)
-}
-
-var diagEntry *v2Peer
-
-func diagSide(t *testing.T, name string, p *v2Peer) {
-	if p == nil {
-		return
-	}
-	rt := v2RuntimeOf(p)
-	st := rt.Status()
-	t.Logf("DIAG %s device %x: %d sessions", name, rt.Self().DeviceID[:4], len(st.Sessions))
-	for _, s := range st.Sessions {
-		t.Logf("DIAG   %s peer %x path %v paths %v away %v", name, s.Device[:4], s.Path, s.Paths, s.GoingAway)
-	}
-	cs := rt.Chat().Stats()
-	t.Logf("DIAG   %s outbox %d", name, cs.Outbox)
+	eventually(t, "the message arrives: "+text, func() bool {
+		return v2HasMessage(to, ChatRef{Kind: "dm", ID: from.wantNode()}, text)
+	})
 }
 
 // v2KeepAsContact makes the other side a contact of p, whether the product already did or the first
