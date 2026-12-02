@@ -584,18 +584,25 @@ func (s *Stream) onFrame(f encodedFrame) {
 			s.slots[i].busy = false
 		}
 	}
-	s.st.Encoded++
-	s.st.EncodeSeconds += f.took.Seconds()
-	if f.keyframe {
-		s.st.Keyframes++
-	}
 	s.mu.Unlock()
+	s.account(f, time.Now())
 	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
 	s.pk.frame(f.layered, f.data, ts, f.layer, f.keyframe, s.pacer.push)
 }
 
 // account counts a finished frame.
-func (s *Stream) account(f encodedFrame, now time.Time) {}
+func (s *Stream) account(f encodedFrame, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Encoded++
+	s.st.EncodeSeconds += f.took.Seconds()
+	if f.keyframe {
+		s.st.Keyframes++
+	}
+	if avg, max, ok := s.qp.add(now, f.qp); ok {
+		s.st.QPAvg, s.st.QPMax = avg, max
+	}
+}
 
 // encRef holds the encoder in an atomic pointer.
 type encRef struct{ frameEncoder }

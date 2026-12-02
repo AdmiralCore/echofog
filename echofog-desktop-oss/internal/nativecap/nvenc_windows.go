@@ -272,6 +272,7 @@ func (e *nvEncoder) configure(layers, kbps int) int {
 	bits := c.get32(rc + off_NV_ENC_RC_PARAMS_vbvInitialDelay + 4)
 	bits |= bits_RC_zeroReorderDelay
 	bits &^= bits_RC_enableNonRefP | bits_RC_enableLookahead
+	bits = nvTune.apply(bits)
 	c.u32(rc+off_NV_ENC_RC_PARAMS_vbvInitialDelay+4, bits)
 
 	h := off_NV_ENC_CONFIG_encodeCodecConfig
@@ -431,9 +432,10 @@ func (e *nvEncoder) outputLoop() {
 		n := lk.get32(off_NV_ENC_LOCK_BITSTREAM_bitstreamSizeInBytes)
 		au := append([]byte(nil), unsafe.Slice((*byte)(lk.getPtr(off_NV_ENC_LOCK_BITSTREAM_bitstreamBufferPtr)), n)...)
 		picType := lk.get32(off_NV_ENC_LOCK_BITSTREAM_pictureType)
+		qp := lockFrameQP(lk)
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnlockBitstream), uintptr(e.enc), uintptr(j.bs))
 		e.release(j)
-		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at)}
+		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at), qp: qp}
 		f.keyframe = f.keyframe || hasIDR(f.data)
 		if e.layers > 1 {
 			f.layered = true

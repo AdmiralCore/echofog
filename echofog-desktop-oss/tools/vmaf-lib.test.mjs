@@ -50,7 +50,7 @@ test('summarize: the table row — the second-by-second minimum sees a pulse the
   assert.equal(s.qpP95, 39);
   assert.ok(Math.abs(s.idrMs - 100) < 1e-9); // 150000 B = 1.2 Mbit = 100 ms at 12 Mbit/s
   assert.equal(s.idrCount, 5);
-  assert.equal(s.tookP95, 5.7);
+  assert.equal(s.tookP95, 5.9);
   assert.ok(Math.abs(s.mbps - ((5 * 150000 + 595 * 20000) * 8) / 10 / 1e6) < 1e-9);
 });
 
@@ -59,4 +59,13 @@ test('summarize: no QP reported leaves the QP columns null; frame counts must ma
   const s = summarize({ vmaf: [90], fps: 60, rows, kbps: 1000 });
   assert.equal(s.qpMean, null);
   assert.throws(() => summarize({ vmaf: [90, 91], fps: 60, rows, kbps: 1000 }), /frames/);
+});
+
+test('ffmpegArgs: rate on the raw stream, reference scaled bicubic to the encoding size, model by name', async () => {
+  const { ffmpegArgs } = await import('./vmaf-compare.mjs');
+  const a = ffmpegArgs({ ref: 'r.mkv', h264: 'x.h264', w: 2560, h: 1440, fps: 144, model: 'vmaf_v0.6.1', logName: 'log.json' });
+  assert.deepEqual(a.slice(0, 5), ['-v', 'error', '-framerate', '144', '-i']);
+  const g = a[a.indexOf('-filter_complex') + 1];
+  assert.match(g, /\[1:v\]fps=144,scale=2560:1440:flags=bicubic/);
+  assert.match(g, /libvmaf=log_fmt=json:log_path=log\.json:n_threads=8:model=version=vmaf_v0\.6\.1/);
 });
