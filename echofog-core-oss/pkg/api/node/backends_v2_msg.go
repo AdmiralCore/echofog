@@ -7,7 +7,6 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
-	"github.com/echofog/echofog-core/pkg/dto"
 )
 
 // v2Messenger is the part of *app.App the protocol 2 chats, groups and files backends use (T11.3d).
@@ -114,42 +113,6 @@ func newV2MsgBackend(m v2Messenger) *v2MsgBackend { return &v2MsgBackend{app: m}
 // interface (avatars, the pixel wall, the phone, the storage) reach it through this, not through a field.
 func (b *v2MsgBackend) App() v2Messenger { return b.app }
 
-// v2Subs remembers what the UI subscribed to before the v2 layer was attached: the desktop
-// subscribes once at start-up, and the app layer may come later. AttachV2Messenger replays them.
-type v2Subs struct {
-	mu    sync.Mutex
-	conv  func(ConvChange)
-	group func(GroupEvent)
-	file  func(dto.FileTransferDTO)
-	state func(MessageStateDTO)
-	ring  func(IncomingCall)
-	b     *v2MsgBackend // set once attached
-}
-
-func (s *v2Subs) rememberConv(cb func(ConvChange)) {
-	s.mu.Lock()
-	s.conv = cb
-	s.mu.Unlock()
-}
-
-func (s *v2Subs) rememberGroup(cb func(GroupEvent)) {
-	s.mu.Lock()
-	s.group = cb
-	s.mu.Unlock()
-}
-
-func (s *v2Subs) rememberFile(cb func(dto.FileTransferDTO)) {
-	s.mu.Lock()
-	s.file = cb
-	s.mu.Unlock()
-}
-
-func (s *v2Subs) rememberState(cb func(MessageStateDTO)) {
-	s.mu.Lock()
-	s.state = cb
-	s.mu.Unlock()
-}
-
 // v2MsgBackend is the protocol 2 chats, groups and files backend: it turns what the app layer says
 // into the DTOs the frontend knows. What the app layer cannot do yet answers ErrV2NotBuilt through the
 // embedded pending backend.
@@ -171,33 +134,6 @@ var (
 	_ groupBackend = (*v2MsgBackend)(nil)
 	_ fileBackend  = (*v2MsgBackend)(nil)
 )
-
-// AttachV2Messenger gives the facade the v2 chat, group and file layer: those three domains answer
-// from it from now on, and what the UI subscribed to before is subscribed again. At protocol 1 it does
-// nothing. Call it once, after AttachV2.
-func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
-	if m == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
-		return
-	}
-	b := newV2MsgBackend(m)
-	n.backends.chat, n.backends.group, n.backends.file = b, b, b
-	n.v2m.mu.Lock()
-	n.v2m.b = b
-	conv, group, file, ring := n.v2m.conv, n.v2m.group, n.v2m.file, n.v2m.ring
-	n.v2m.mu.Unlock()
-	if conv != nil {
-		b.SubscribeConversations(conv)
-	}
-	if group != nil {
-		b.SubscribeGroupEvents(group)
-	}
-	if file != nil {
-		b.OnFileTransfer(file)
-	}
-	if ring != nil {
-		b.watchCalls(ring, n.callsWho)
-	}
-}
 
 // checkDoodle validates the optional drawing an outgoing message carries
 // (docs/protocol/v2/doodles.md). Metadata without a doodle block is ordinary text and passes

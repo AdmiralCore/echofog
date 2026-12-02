@@ -161,3 +161,10 @@ func TestV1HasNoIncomingCallEventsToGive(t *testing.T) {
 	api.OnIncomingCall(l.add) // v1 rings from MessageHandler: this stays silent and does not fail
 	require.Empty(t, l.all())
 }
+
+// The ring decision of the shared package spells the two settings itself; they must stay the ones of pkg/node.
+func TestTheRingDecisionSpellsTheSettingsOfTheNode(t *testing.T) {
+	if whoNobody != coreNode.WhoNobody || whoEveryone != coreNode.WhoEveryone {
+		t.Fatalf("ring: %q %q, node: %q %q", whoNobody, whoEveryone, coreNode.WhoNobody, coreNode.WhoEveryone)
+	}
+}

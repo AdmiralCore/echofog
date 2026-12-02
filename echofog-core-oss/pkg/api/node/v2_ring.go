@@ -1,50 +1,26 @@
 package node
 
 import (
-	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
-	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
-
-type IncomingCall = v2api.IncomingCall
 
 // v2Now is the clock of the ring decision; a test replaces it.
 var v2Now = time.Now
 
 const (
+	// The two answers of the user's "who may call me" setting that decide alone (the values of pkg/node.WhoNobody and
+	// WhoEveryone: the shared package must not import the protocol-1 node; a facade test keeps them equal).
+	whoNobody   = "nobody"
+	whoEveryone = "everyone"
+
 	// ringWindow is how old an invitation may be and still ring (generous for clocks that differ).
 	ringWindow = 2 * time.Minute
 	// ringSeen bounds the invitations remembered so that one rings once.
 	ringSeen = 512
 )
-
-// OnIncomingCall calls cb for every call invitation that arrives in a direct chat: a ringing one, or a
-// missed one (it waited in a relay's mailbox). A later subscription replaces the earlier one, nil
-// stops it. At protocol 1 it stays silent: there the invitation comes through MessageHandler.
-//
-// At protocol 2 the invitation is a chat message (InviteToCall) and arrives as a change of its chat;
-// MessageHandler is closed. Who may ring is the v1 rule: a blocked contact never, a stranger only when
-// the user lets everyone call, and nobody when the user lets nobody.
-func (n *NodeApi) OnIncomingCall(cb func(IncomingCall)) {
-	n.v2m.mu.Lock()
-	n.v2m.ring = cb
-	b := n.v2m.b
-	n.v2m.mu.Unlock()
-	if b != nil {
-		b.watchCalls(cb, n.callsWho)
-	}
-}
-
-// callsWho is the user's choice of who may call.
-func (n *NodeApi) callsWho() string {
-	if n.node == nil {
-		return coreNode.DefaultPrivacy.Calls
-	}
-	return n.node.GetPrivacy().Calls
-}
 
 // watchCalls (re)subscribes the ring watcher to the chats.
 func (b *v2MsgBackend) watchCalls(cb func(IncomingCall), who func() string) {
@@ -92,9 +68,9 @@ func (r *ringer) allowed(c app.ConvChange) bool {
 		return false
 	}
 	switch r.who() {
-	case coreNode.WhoNobody:
+	case whoNobody:
 		return false
-	case coreNode.WhoEveryone:
+	case whoEveryone:
 		return true
 	default:
 		return !c.Conversation.Request
