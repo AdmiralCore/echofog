@@ -122,7 +122,6 @@
 
 <style>
   .look-layers { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-  .look-layers:empty { display: none; }
   .look-front { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
   .fx-canvas { display: block; width: 100%; height: 100%; }
 </style>

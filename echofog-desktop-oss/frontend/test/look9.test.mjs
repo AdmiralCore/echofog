@@ -33,7 +33,7 @@ test('every theme of the two groups has a layer effect in the zones', () => {
 test('nothing of the default look is touched: every selector starts with a theme', () => {
   for (const r of plain) {
     for (const s of r.sel.split(',')) {
-      assert.match(s.trim(), /^:root(\[data-fx="on"\])?\[data-skin(="(fog|midnight|inferno|heaven|medieval|cosmos|neon|sakura|term|gold)")?\]/, s.trim().slice(0, 90));
+      assert.match(s.trim(), /^:root\[data-skin(="(fog|midnight|inferno|heaven|medieval|cosmos|neon|sakura|term|gold)")?\](\[data-fx="on"\])?/, s.trim().slice(0, 90));
     }
   }
 });
@@ -45,7 +45,7 @@ test('no selector of the sample is left (.fx, .bub, #app, data-theme, call widge
 });
 
 test('animations: only under data-fx="on", every name has keyframes, nothing flashes faster than 3 times a second', () => {
-  const kf = new Set([...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]));
+  const kf = new Set([...(css + readFileSync(new URL('../src/effects.css', import.meta.url), 'utf8')).matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]));
   for (const r of plain) {
     for (const d of r.body.split(';')) {
       const m = /^\s*animation\s*:\s*([\w-]+)\s+([\d.]+)(m?s)/i.exec(d);
