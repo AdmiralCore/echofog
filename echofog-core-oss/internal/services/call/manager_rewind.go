@@ -582,7 +582,8 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 			continue
 		}
 		room.clipKeyframe[id] = now
-		m.logger.Info("Stream event", "event", "keyframe", "reason", "rewind", "stream", id)
+		m.logger.Info("Stream event", "event", "keyframe", "reason", keyframeForRewind, "stream", id)
+		m.countKeyAsk(keyframeForRewind)
 		room.keyframeServed[id] = now
 		role := captureRole(ann.MediaType)
 		br, enc := room.Bridge, m.encoders[role]

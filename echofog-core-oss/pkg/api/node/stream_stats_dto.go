@@ -97,6 +97,7 @@ func streamStatsDTO(d call.StreamDiag, noPath uint64) StreamStatsDTO {
 	x.LostFinal = ptr(d.LostUnits)
 	x.NackRepaired, x.LateAfterGiveUp = ptr(d.NackRepaired), ptr(d.Late)
 	x.Incomplete, x.KeyframeRequests = ptr(d.Incomplete), ptr(d.KeyframesAsked)
+	x.KeyAskViewer, x.KeyAskRewind, x.KeyAskUser = ptr(d.KeyAsks.Viewer), ptr(d.KeyAsks.Rewind), ptr(d.KeyAsks.User)
 	x.AudSent, x.AudDelivered, x.AudDropped = ptr(d.AudioSent), ptr(d.AudioDelivered), ptr(d.AudioDropped)
 	if rx := d.Rx; rx != nil {
 		x.RxPackets, x.RxBytes, x.RxDup, x.RxReordered = ptr(rx.Packets), ptr(rx.Bytes), ptr(rx.Duplicates), ptr(rx.Reordered)

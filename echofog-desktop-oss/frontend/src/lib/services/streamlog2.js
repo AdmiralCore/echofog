@@ -35,7 +35,12 @@ export const COLS = [
     C('enc.outKbps', (r) => round(r.encOutKbps, 0)),
     C('enc.targetKbps', (r) => round(r.targetKbps, 0)),
     C('enc.appLimited', (r) => bool(r.appLimited)),
-    C('enc.keyframesTotal', (r) => num(r.keyframes)),
+    C('enc.keyframesServed', (r) => num(r.keyframesServed)), // requests of viewers the core served (a total)
+    C('enc.keyframes', (r) => num(r.encKeyframes)), // IDR frames the encoder made this second
+    C('enc.keyKB', (r) => num(r.encKeyKB)), // their size this second
+    C('enc.askViewer', (r) => num(r.askViewer)), // key pictures the core asked of the encoder this second, by reason
+    C('enc.askRewind', (r) => num(r.askRewind)),
+    C('enc.askUser', (r) => num(r.askUser)),
     C('enc.dropped', (r) => num(r.qDropped)),
     C('enc.failed', (r) => num(r.qFailed)),
     // pacer and FEC

@@ -502,6 +502,7 @@ func (m *CallManager) RequestKeyframe(streamID string) bool {
 				m.userKeyframeAt = map[string]time.Time{}
 			}
 			m.userKeyframeAt[streamID] = now
+			m.countKeyAsk(keyframeForUser)
 			m.requestKeyframeLocked(room, streamID, now)
 			asked = true
 		}
@@ -582,6 +583,7 @@ func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role 
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
+	m.countKeyAsk(reason)
 	m.logger.Info("Stream event", "event", "keyframe", "reason", reason, "stream", streamID)
 	m.debugOnce("kf-serve:"+streamID, "Serving keyframe request for our stream", "stream", streamID, "role", role)
 	br, cb, enc := room.Bridge, m.OnKeyframeRequest, m.encoders[role]

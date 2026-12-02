@@ -353,7 +353,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
 		VideoSent: st.Outbox.Sent[media.ClassVideo], VideoDropped: st.Outbox.Dropped[media.ClassVideo],
-		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load()}
+		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load(), KeyAsks: m.KeyframeAsks()}
 	if own {
 		out.SendKbps, out.Regulator = kbps, reg
 	}
@@ -403,7 +403,21 @@ func (m *CallManager) sendRateLocked(room *ActiveRoomState) (kbps, presetKbps in
 type KeyframeAsks struct{ Viewer, Rewind, User uint64 }
 
 // KeyframeAsks is what the node asked of its own encoder so far.
-func (m *CallManager) KeyframeAsks() KeyframeAsks { return KeyframeAsks{} }
+func (m *CallManager) KeyframeAsks() KeyframeAsks {
+	return KeyframeAsks{Viewer: m.keyAskViewer.Load(), Rewind: m.keyAskRewind.Load(), User: m.keyAskUser.Load()}
+}
+
+// countKeyAsk counts one key picture asked of the own encoder, by its reason.
+func (m *CallManager) countKeyAsk(reason string) {
+	switch reason {
+	case keyframeForViewer:
+		m.keyAskViewer.Add(1)
+	case keyframeForRewind:
+		m.keyAskRewind.Add(1)
+	case keyframeForUser:
+		m.keyAskUser.Add(1)
+	}
+}
 
 // KeyframesServed counts keyframe requests that reached this node as a broadcaster.
 func (m *CallManager) KeyframesServed() uint64 { return m.keyframesServed.Load() }

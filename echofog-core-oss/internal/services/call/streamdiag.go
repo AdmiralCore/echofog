@@ -33,6 +33,8 @@ type RegulatorDiag struct {
 // Why a key picture is asked of the node's own encoder.
 const (
 	keyframeForViewer = "viewer" // a viewer asked for it
+	keyframeForRewind = "rewind" // the periodic one that feeds a viewer's rewind buffer
+	keyframeForUser   = "user"   // the window asked, its decoder is stuck (FREEZE-PLI-1)
 )
 
 // regulatorDiagLocked is the rate control now (nil: the node streams nothing). It takes the reason

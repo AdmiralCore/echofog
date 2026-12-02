@@ -54,7 +54,12 @@ export function rates(a, b, own) {
         qDropped: perIf(an.videoDropped, bn.videoDropped), qFailed: perIf(an.videoFailed, bn.videoFailed),
         netOut: perIf(an.netDroppedOut, bn.netDroppedOut), netIn: perIf(an.netDroppedIn, bn.netDroppedIn),
         // sendKbps is the regulator's ceiling (the log's rate.cap); encOutKbps is what the encoder puts out
-        sendKbps: bn.sendKbps ?? null, encOutKbps: bn.encOutKbps ?? null, keyframes: bn.keyframesServed ?? null,
+        sendKbps: bn.sendKbps ?? null, encOutKbps: bn.encOutKbps ?? null, keyframesServed: bn.keyframesServed ?? null,
+        // PIC-KF-0: the IDR frames the encoder made and their size, and what the core asked for by reason
+        encKeyframes: bb.keyframes != null ? perIf(ab.keyframes, bb.keyframes) : null,
+        encKeyKB: bb.keyBytes != null ? Math.max(0, Math.round(((bb.keyBytes - (ab.keyBytes || 0)) / dt / 1000) * 10) / 10) : null,
+        askViewer: perIf(an.keyAskViewer, bn.keyAskViewer), askRewind: perIf(an.keyAskRewind, bn.keyAskRewind),
+        askUser: perIf(an.keyAskUser, bn.keyAskUser),
         // the core's regulator, path, queues and repair (STREAM-METRICS-1a); until the core sends them, null
         targetKbps: bn.targetKbps ?? null, carriedKbps: bn.carriedKbps ?? null, step: bn.step ?? null,
         state: bn.state ?? null, cutReason: bn.cutReason ?? null, viewers: bn.viewers ?? null,

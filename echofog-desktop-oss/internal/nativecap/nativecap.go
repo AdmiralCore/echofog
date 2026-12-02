@@ -88,6 +88,8 @@ func (s Stats) After(earlier Stats) Stats {
 	s.Skipped += earlier.Skipped
 	s.Superseded += earlier.Superseded
 	s.Keyframes += earlier.Keyframes
+	s.KeyBytes += earlier.KeyBytes
+	s.KeyMaxBytes = max(s.KeyMaxBytes, earlier.KeyMaxBytes)
 	s.Bytes += earlier.Bytes
 	s.Packets += earlier.Packets
 	s.EncodeSeconds += earlier.EncodeSeconds
@@ -95,7 +97,11 @@ func (s Stats) After(earlier Stats) Stats {
 }
 
 // noteKeyframe counts one IDR frame of n bytes (PIC-KF-0).
-func (s *Stats) noteKeyframe(n int) {}
+func (s *Stats) noteKeyframe(n int) {
+	s.Keyframes++
+	s.KeyBytes += uint64(n)
+	s.KeyMaxBytes = max(s.KeyMaxBytes, uint64(n))
+}
 
 // minFrameGap is how long a still picture goes without a frame: a repeat of the last one keeps
 // viewers from counting the wait as a freeze, at the cost of a few hundred bytes.

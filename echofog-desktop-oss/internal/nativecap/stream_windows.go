@@ -586,7 +586,7 @@ func (s *Stream) onFrame(f encodedFrame) {
 	s.st.Encoded++
 	s.st.EncodeSeconds += f.took.Seconds()
 	if f.keyframe {
-		s.st.Keyframes++
+		s.st.noteKeyframe(len(f.data))
 	}
 	s.mu.Unlock()
 	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
