@@ -51,6 +51,9 @@ func TestForgedDgramAttachChangesNothing(t *testing.T) {
 	go w.talk(stop)
 	waitFor(t, 15*time.Second, "media through a datagram circuit", func() bool { return w.relay.rt.RelayStats().Forwarded.Load() > 50 })
 
+	// the callee answers a frame that names a circuit it holds, and none other (no answer to what it
+	// does not know: a reflection of a forged frame): what reaches the caller from here on counts
+	seenBefore := w.caller.rt.DgramAttachesSeen()
 	for _, a := range []frame.DgramAttach{
 		{PathID: 0, CID: 424242, MaxPayload: 1000}, // a circuit nobody offered
 		{PathID: 77, CID: 1, MaxPayload: 1000},     // a path the session has not
@@ -63,6 +66,9 @@ func TestForgedDgramAttachChangesNothing(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if n := w.callee.rt.HeldDatagramCircuits(); n != 0 {
 		t.Fatalf("%d circuits held after forged frames", n)
+	}
+	if n := w.caller.rt.DgramAttachesSeen(); n != seenBefore {
+		t.Fatalf("the callee answered %d forged DGRAM_ATTACH frames", n-seenBefore)
 	}
 	before, fwd := w.count(), w.relay.rt.RelayStats().Forwarded.Load()
 	waitFor(t, 10*time.Second, "media still on the datagram circuit", func() bool {

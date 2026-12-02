@@ -867,7 +867,7 @@ payload = protowire { uint64 path_id = 1; uint64 cid = 2; uint32 max_payload = 3
 
 - `path_id`: a live relay path of this session; `cid`: the circuit ID R drew for the datagram circuit,
   never 0 (a frame with `cid` 0 is malformed); `max_payload`: the largest `RELAY_DGRAM` payload the
-  sender's session with R takes (0: the leg is a byte stream and the circuit is closed). Fields are
+  sender's session with R takes (0: not stated, only the receiver's own room limits the datagram). Fields are
   read in this order; later fields are skipped.
 - The end that opened the circuit sends it first; the answering end replies with its own, and each end
   sends on the circuit only after it holds the other's. A frame naming a `cid` the receiver does not
