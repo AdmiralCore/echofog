@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { putBg, delBg, shrinkImage, keepStorage, videoVerdict, canPlayFile } from '../bgfiles.js';
+import { SH } from '../shaders.js';
 
 /**
  * The background of the windows: the whole window and three places (rail, list, chat), each with nothing of its own (the theme
@@ -9,10 +10,10 @@ import { putBg, delBg, shrinkImage, keepStorage, videoVerdict, canPlayFile } fro
 export const ZONES_KEY = 'echofog.zones';
 export const ZONE_IDS = ['all', 'rail', 'list', 'chat'];
 
-const ZONE0 = { type: 'theme', color: '#1a1a2e', name: '', dim: 25, blur: 0 };
+const ZONE0 = { type: 'theme', color: '#1a1a2e', name: '', scene: '', dim: 25, blur: 0 };
 export const ZONES_DEFAULT = {
   zones: { all: ZONE0, rail: ZONE0, list: ZONE0, chat: ZONE0 },
-  paneOp: 55, paneBlur: 14, float: false, winR: 14,
+  paneOp: 55, paneBlur: 14, float: false, winR: 14, anim: true,
 };
 
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -22,11 +23,13 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 function validZone(o) {
   const z = isObj(o) ? o : {};
-  const type = ['color', 'image', 'video'].includes(z.type) ? z.type : 'theme';
+  const known = ['color', 'image', 'video'].includes(z.type) || (z.type === 'scene' && typeof z.scene === 'string' && own(SH, z.scene));
+  const type = known ? z.type : 'theme';
   return {
     type,
     color: hexOf(z.color) || ZONE0.color,
     name: (type === 'image' || type === 'video') && typeof z.name === 'string' ? z.name.slice(0, 60) : '',
+    scene: type === 'scene' ? z.scene : '',
     dim: int(z.dim, 0, 80) ? z.dim : ZONE0.dim,
     blur: int(z.blur, 0, 30) ? z.blur : ZONE0.blur,
   };
@@ -44,6 +47,7 @@ export function validZones(v) {
     paneBlur: int(o.paneBlur, 0, 30) ? o.paneBlur : ZONES_DEFAULT.paneBlur,
     float: typeof o.float === 'boolean' ? o.float : false,
     winR: int(o.winR, 0, 26) ? o.winR : ZONES_DEFAULT.winR,
+    anim: typeof o.anim === 'boolean' ? o.anim : true,
   };
 }
 
@@ -109,20 +113,31 @@ const bump = () => bgVersion.update((n) => n + 1);
 const patch = (id, p) => zones.update((z) => ({ ...z, zones: { ...z.zones, [id]: { ...z.zones[id], ...p } } }));
 
 export function setZonePart(id, p) { patch(id, p); }
-export function setZoneColor(id, color) { patch(id, { type: 'color', color, name: '' }); }
+export function setZoneColor(id, color) {
+  patch(id, { type: 'color', color, name: '', scene: '' });
+  delBg(id).catch(() => {}); // the old file goes with the choice
+}
+
+/** Puts a 3D scene on a window; the old file of the window is deleted. */
+export function setZoneScene(id, scene) {
+  if (!Object.prototype.hasOwnProperty.call(SH, scene)) return;
+  patch(id, { type: 'scene', scene, name: '' });
+  delBg(id).catch(() => {});
+  bump();
+}
 
 /** Puts a picture on a window: made smaller, kept, the old file replaced. The choice is written only after the file is kept. */
 export async function setZoneImage(id, file) {
   const blob = await shrinkImage(file);
   await putBg(id, blob);
   keepStorage();
-  patch(id, { type: 'image', name: String(file.name || '').slice(0, 60) });
+  patch(id, { type: 'image', scene: '', name: String(file.name || '').slice(0, 60) });
   bump();
 }
 
 /** The window goes back to the theme and its file is deleted. */
 export async function clearZone(id) {
-  patch(id, { type: 'theme', name: '' });
+  patch(id, { type: 'theme', name: '', scene: '' });
   try { await delBg(id); } catch (_) { /* nothing was kept */ }
   bump();
 }
@@ -140,6 +155,6 @@ export async function setZoneVideo(id, file) {
   if (!(await canPlayFile(file))) throw new Error('play');
   await putBg(id, file);
   keepStorage();
-  patch(id, { type: 'video', name: String(file.name || '').slice(0, 60) });
+  patch(id, { type: 'video', scene: '', name: String(file.name || '').slice(0, 60) });
   bump();
 }

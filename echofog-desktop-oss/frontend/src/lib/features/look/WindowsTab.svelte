@@ -5,9 +5,12 @@
   import Toggle from '../../components/ui/Toggle.svelte';
   import Button from '../../components/ui/Button.svelte';
   import LookSlider from './LookSlider.svelte';
-  import { zones, setZonePart, setZoneColor, setZoneImage, setZoneVideo, clearZone, resetZones } from '../../stores/zones.js';
+  import ScenePreview from './ScenePreview.svelte';
+  import { SCENES } from '../../shaders.js';
+  import { zones, setZonePart, setZoneColor, setZoneImage, setZoneVideo, setZoneScene, clearZone, resetZones } from '../../stores/zones.js';
 
   let sel = 'all';
+  let peek = ''; // the scene under the pointer or the focus: the preview shows it
   let fileEl;
   let videoEl;
   let failed = ''; // '' | 'image' | 'size' | 'format' | 'play'
@@ -56,6 +59,18 @@
   </section>
 
   <section>
+    <h3>{$t('look.scene.title')}</h3>
+    <ScenePreview scene={peek || (z.type === 'scene' ? z.scene : '')} />
+    <div class="gal" role="radiogroup" aria-label={$t('look.scene.title')}>
+      {#each SCENES as s (s.id)}
+        <button type="button" class="sc" role="radio" aria-checked={z.type === 'scene' && z.scene === s.id} class:on={z.type === 'scene' && z.scene === s.id}
+          on:click={() => setZoneScene(sel, s.id)} on:mouseenter={() => (peek = s.id)} on:mouseleave={() => (peek = '')} on:focus={() => (peek = s.id)} on:blur={() => (peek = '')}>{$t('look.scene.' + s.id)}</button>
+      {/each}
+    </div>
+    <Toggle label={$t('look.scene.anim')} checked={$zones.anim} on:change={(e) => zones.update((v) => ({ ...v, anim: e.detail }))} />
+  </section>
+
+  <section>
     <h3>{$t('look.pane.title')}</h3>
     <LookSlider label={$t('look.pane.op')} min={20} max={100} unit="%" value={$zones.paneOp} on:input={(e) => zones.update((v) => ({ ...v, paneOp: e.detail }))} />
     <LookSlider label={$t('look.pane.blur')} min={0} max={30} unit=" px" value={$zones.paneBlur} on:input={(e) => zones.update((v) => ({ ...v, paneBlur: e.detail }))} />
@@ -77,6 +92,11 @@
   .row { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); flex-wrap: wrap; }
   .row label { color: var(--muted); }
   .row input[type="color"] { width: 36px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: none; }
+  .gal { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-1); }
+  .sc { padding: 6px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); color: var(--text); font-size: var(--fs-xs); text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc:hover { border-color: var(--border-strong); }
+  .sc.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .sc:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
   .file { display: none; }
   .err { color: var(--danger); }
 </style>
