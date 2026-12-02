@@ -48,6 +48,7 @@
   function make(id, el) {
     release();
     if (!id || !el) return;
+    if (el.dataset.scene !== id) return; // the canvas of the scene before: the new one is on its way
     gl = glMake(el, id);
   }
   function sync(on) {
@@ -66,7 +67,7 @@
 </script>
 
 <div class="pv" bind:this={holder} role="img" aria-label={$t('look.scene.preview')}>
-  {#if scene}{#key scene}<canvas bind:this={cv} width="320" height="180"></canvas>{/key}{:else}<p class="small muted">{$t('look.scene.none')}</p>{/if}
+  {#if scene}{#key scene}<canvas bind:this={cv} data-scene={scene} width="320" height="180"></canvas>{/key}{:else}<p class="small muted">{$t('look.scene.none')}</p>{/if}
 </div>
 
 <style>

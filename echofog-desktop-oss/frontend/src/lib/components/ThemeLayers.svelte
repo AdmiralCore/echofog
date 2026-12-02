@@ -104,6 +104,7 @@
   function build(id, el, again) {
     if (gl && !again) release();
     if (!id || !el) return;
+    if (el.dataset.scene !== id) return; // the canvas of the scene before: its context is gone, the new canvas is on its way
     if (!el.__look) {
       el.addEventListener('webglcontextlost', lost);
       el.addEventListener('webglcontextrestored', restored);
@@ -148,7 +149,7 @@
   style={st ? `--dim:${st.dim};--blur:${st.blur}px;--sc:${st.scale};${st.bg ? 'background:' + st.bg : ''}` : ''}>
   {#if st && url && z.type === 'image'}<img src={url} alt="" />{/if}
   {#if st && url && z.type === 'video'}<video src={url} bind:this={vid} muted loop playsinline preload="auto"></video>{/if}
-  {#if st && scene}{#key scene}<canvas bind:this={cv}></canvas>{/key}{/if}
+  {#if st && scene}{#key scene}<canvas bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
 </div>
 
 <style>
