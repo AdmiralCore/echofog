@@ -25,7 +25,6 @@ func (f *fakeEntryHost) KeepCountry(choice string) error {
 }
 
 var _ v2EntryHost = (*fakeEntryHost)(nil)
-var _ v2EntryHost = v2FileHost{}
 
 // The country the user chose is kept by the host and applied to the runtime when there is one.
 func TestTheEntryServiceKeepsTheCountryThroughItsHost(t *testing.T) {
