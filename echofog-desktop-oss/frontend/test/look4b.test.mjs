@@ -137,14 +137,18 @@ test('the rules key on the ink attribute, set with the colour or a density below
 test('4c: under an own ink the note, the quote and the reaction chips have no tint of their own, and their texts take the ink', () => {
   for (const [side, row] of [['in', ':not(.mine)'], ['out', '.mine']]) {
     const mine = lookRules.filter((x) => x.sel.includes('data-look-' + side + 'ink') && x.sel.includes(row));
-    for (const part of ['.note', '.quote', '.rx']) {
-      assert.ok(mine.some((x) => x.sel.includes(part) && /background:\s*transparent/.test(x.body)), `${side} ${part}: no tint`);
-    }
-    const col = (k) => (x) => x.body.replace(/\s+/g, ' ').includes('color: var(--look-' + side + '-' + k + ')');
     const sels = (x) => x.sel.split(',').map((s) => s.trim());
-    assert.ok(mine.some((x) => col('sub')(x) && sels(x).some((s) => s.endsWith(' .rx'))), `${side} .rx text`);
-    assert.ok(mine.some((x) => col('sub')(x) && sels(x).some((s) => s.endsWith(' .rx span'))), `${side} .rx span`);
-    assert.ok(mine.some((x) => col('ink')(x) && sels(x).some((s) => s.endsWith(' .rx.on span'))), `${side} .rx.on span`);
-    assert.ok(mine.some((x) => /background: transparent/.test(x.body) && sels(x).some((s) => s.endsWith('.quote:not(:hover)'))), `${side} quote keeps its hover tint`);
+    // the end of a selector, whole class names only: ".rx" is not ".rxx", ".note" is not ".notex" (4d)
+    const ends = (s, tail) => { const a = s.split(/\s+/); const t = tail.split(' '); return a.length >= t.length && t.every((p, i) => a[a.length - t.length + i] === p); };
+    const rule = (tail, test) => mine.some((x) => test(x) && sels(x).some((s) => ends(s, tail)));
+    const bare = (x) => /background:\s*transparent/.test(x.body);
+    const col = (k) => (x) => x.body.replace(/\s+/g, ' ').includes('color: var(--look-' + side + '-' + k + ')');
+    assert.ok(ends('a .rx', 'a .rx') && !ends('a .rxx', 'a .rx') && !ends('a .notex', '.note'), 'the matcher takes whole classes');
+    for (const part of ['.note', '.quote:not(:hover)', '.rx']) assert.ok(rule(part, bare), `${side} ${part}: no tint`);
+    assert.ok(rule('.rx', col('sub')), `${side} .rx text`);
+    assert.ok(rule('.rx span', col('sub')), `${side} .rx span`);
+    assert.ok(rule('.rx.on span', col('ink')), `${side} .rx.on span`);
+    // 4d: the "N comments" button of a message
+    assert.ok(rule('.replies', col('sub')), `${side} .replies`);
   }
 });
