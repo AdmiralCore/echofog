@@ -107,6 +107,13 @@ type v2Messenger interface {
 
 var _ v2Messenger = (*app.App)(nil)
 
+// newV2MsgBackend is the backend over an app layer.
+func newV2MsgBackend(m v2Messenger) *v2MsgBackend { return &v2MsgBackend{app: m} }
+
+// App is the app layer the backend stands on. The features of the facade that are not part of a domain
+// interface (avatars, the pixel wall, the phone, the storage) reach it through this, not through a field.
+func (b *v2MsgBackend) App() v2Messenger { return b.app }
+
 // v2Subs remembers what the UI subscribed to before the v2 layer was attached: the desktop
 // subscribes once at start-up, and the app layer may come later. AttachV2Messenger replays them.
 type v2Subs struct {
@@ -172,7 +179,7 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 	if m == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	b := &v2MsgBackend{app: m}
+	b := newV2MsgBackend(m)
 	n.backends.chat, n.backends.group, n.backends.file = b, b, b
 	n.v2m.mu.Lock()
 	n.v2m.b = b

@@ -1,13 +1,11 @@
 package node
 
 import (
-	"encoding/hex"
-	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
-	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -280,20 +278,8 @@ func (b *v2MsgBackend) SendMessage(pubKeyHex string, text string) error {
 	}))
 }
 
-// asContact runs do with the node ID arg stands for: the node ID itself, or, when the app has no such
-// contact, the node of the account key of that name (the argument of v1 was the key).
-func asContact(arg string, do func(node string) error) error {
-	err := do(arg)
-	if !errors.Is(err, app.ErrNoContact) {
-		return err
-	}
-	raw, derr := hex.DecodeString(strings.TrimSpace(arg))
-	if derr != nil || len(raw) != 32 {
-		return err
-	}
-	n := convsync.NodeOf([32]byte(raw))
-	return do(hex.EncodeToString(n[:]))
-}
+// asContact is v2api.AsContact.
+func asContact(arg string, do func(node string) error) error { return v2api.AsContact(arg, do) }
 
 // GetMessages is the history call of v1, over the direct chat.
 func (b *v2MsgBackend) GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error) {

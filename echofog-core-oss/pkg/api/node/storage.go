@@ -22,7 +22,7 @@ type storageApp interface {
 
 func (n *NodeApi) storageApp() (storageApp, error) {
 	if b, ok := n.backends.file.(*v2MsgBackend); ok && b != nil {
-		if s, ok := b.app.(storageApp); ok {
+		if s, ok := b.App().(storageApp); ok {
 			return s, nil
 		}
 	}

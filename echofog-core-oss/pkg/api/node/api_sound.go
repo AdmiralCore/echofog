@@ -31,7 +31,7 @@ func (n *NodeApi) soundBackend() (soundBackend, bool) {
 	if !ok {
 		return nil, false
 	}
-	sb, ok := b.app.(soundBackend)
+	sb, ok := b.App().(soundBackend)
 	return sb, ok
 }
 

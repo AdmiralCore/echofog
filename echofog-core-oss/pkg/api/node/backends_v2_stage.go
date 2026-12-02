@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // The stage of a voice room's call for the screen (MSG-STAGE-1, docs/protocol/v2/stage.md; STAGE-UI-1).
@@ -74,26 +75,6 @@ func stageDTO(v app.StageView) *StageDTO {
 	return out
 }
 
-// stageSpeakers are the roster's call peers in hex; a malformed one is left out.
-func stageSpeakers(sp []string) []string {
-	out := []string{}
-	for _, p := range sp {
-		if h := stagePeerHex(p); h != "" {
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-// stagePeerHex is a call peer (base64url, 32 bytes) in hex; "" when it is not one.
-func stagePeerHex(p string) string {
-	raw, err := base64.RawURLEncoding.DecodeString(p)
-	if err != nil || len(raw) != 32 {
-		return ""
-	}
-	return hex.EncodeToString(raw)
-}
-
 // StageInfo is the stage of a voice room's call as this node knows it; nil when the call is not known.
 func (n *NodeApi) StageInfo(groupID, room string) (*StageDTO, error) {
 	s, err := n.v2Stage()
@@ -157,10 +138,9 @@ func (n *NodeApi) StageHand(groupID, room, callID string, up bool) error {
 	return v2Err(s.StageHand(ctx, groupID, room, callID, up))
 }
 
-// stageEventKind says whether a group event kind belongs to the stage.
-func stageEventKind(k string) bool { return k == "callstage" || k == "callhand" || k == "callyou" }
+// The helpers of the stage events live in v2api (the spaces read them).
+func stageSpeakers(sp []string) []string { return v2api.StageSpeakers(sp) }
 
-// stageGroupEvent is the part of a stage event the screen reads, in the screen's forms.
-func stageGroupEvent(ev app.GroupEvent) GroupEvent {
-	return GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Room: ev.Room, CallID: ev.CallID, From: ev.From, Phase: ev.Phase, Mode: ev.Mode, Epoch: ev.Epoch, Speakers: stageSpeakers(ev.Speakers), Up: ev.Up}
-}
+func stageEventKind(k string) bool { return v2api.StageEventKind(k) }
+
+func stageGroupEvent(ev app.GroupEvent) GroupEvent { return v2api.StageGroupEvent(ev) }

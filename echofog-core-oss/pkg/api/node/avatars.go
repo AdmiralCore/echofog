@@ -21,7 +21,7 @@ func (n *NodeApi) GroupAvatars(groupID string) ([]AvatarSetDTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	es, err := b.app.GroupAvatars(groupID)
+	es, err := b.App().GroupAvatars(groupID)
 	if err != nil {
 		return nil, v2Err(err)
 	}
@@ -56,5 +56,5 @@ func (n *NodeApi) GroupAvatarPose(groupID string, slot int, imageBase64 string) 
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	return v2Err(b.app.GroupAvatarPose(ctx, groupID, slot, img))
+	return v2Err(b.App().GroupAvatarPose(ctx, groupID, slot, img))
 }

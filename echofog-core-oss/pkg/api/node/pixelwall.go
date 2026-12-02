@@ -51,7 +51,7 @@ func (n *NodeApi) PixelWall(groupID string) (PixelWallDTO, error) {
 	if err != nil {
 		return PixelWallDTO{}, err
 	}
-	w, err := b.app.PixelWall(groupID)
+	w, err := b.App().PixelWall(groupID)
 	if err != nil {
 		return PixelWallDTO{}, v2Err(err)
 	}
@@ -68,7 +68,7 @@ func (n *NodeApi) PixelPlace(groupID string, x, y, color int) error {
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	return v2Err(b.app.PixelPlace(ctx, groupID, x, y, color))
+	return v2Err(b.App().PixelPlace(ctx, groupID, x, y, color))
 }
 
 // PixelSetup sets the wall up (who manages the group's channels).
@@ -79,7 +79,7 @@ func (n *NodeApi) PixelSetup(groupID string, enabled bool, width, height, interv
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	return v2Err(b.app.PixelSetup(ctx, groupID, enabled, width, height, intervalSecs))
+	return v2Err(b.App().PixelSetup(ctx, groupID, enabled, width, height, intervalSecs))
 }
 
 // PixelClear takes back every pixel of one member of the group (node ID); it needs the right to moderate.
@@ -90,7 +90,7 @@ func (n *NodeApi) PixelClear(groupID, node string) error {
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	return v2Err(b.app.PixelClear(ctx, groupID, node))
+	return v2Err(b.App().PixelClear(ctx, groupID, node))
 }
 
 // PixelHistory is a page of the timelapse.
@@ -99,7 +99,7 @@ func (n *NodeApi) PixelHistory(groupID string, from, limit int) (PixelHistoryDTO
 	if err != nil {
 		return PixelHistoryDTO{}, err
 	}
-	frames, total, err := b.app.PixelHistory(groupID, from, limit)
+	frames, total, err := b.App().PixelHistory(groupID, from, limit)
 	if err != nil {
 		return PixelHistoryDTO{}, v2Err(err)
 	}
@@ -116,5 +116,5 @@ func (n *NodeApi) PixelExport(groupID string, scale int, path string) error {
 	if err != nil {
 		return err
 	}
-	return v2Err(b.app.PixelExport(groupID, scale, path))
+	return v2Err(b.App().PixelExport(groupID, scale, path))
 }

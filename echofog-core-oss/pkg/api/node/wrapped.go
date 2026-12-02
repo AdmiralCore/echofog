@@ -26,7 +26,7 @@ func (n *NodeApi) ChatWrapped(groupID, period string) (WrappedDTO, error) {
 	if !ok {
 		return WrappedDTO{}, ErrV2NotBuilt
 	}
-	src, ok := b.app.(wrappedSource)
+	src, ok := b.App().(wrappedSource)
 	if !ok {
 		return WrappedDTO{}, ErrV2NotBuilt
 	}

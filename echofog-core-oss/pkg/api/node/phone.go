@@ -27,7 +27,7 @@ func (n *NodeApi) PhoneGame(ref ChatRef, game string) (PhoneGameDTO, error) {
 	if err != nil {
 		return PhoneGameDTO{}, err
 	}
-	pa, ok := b.app.(phoneApp)
+	pa, ok := b.App().(phoneApp)
 	if !ok {
 		return PhoneGameDTO{}, ErrV2NotBuilt
 	}
