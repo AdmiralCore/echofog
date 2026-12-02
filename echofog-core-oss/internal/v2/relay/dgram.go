@@ -53,6 +53,7 @@ func (h *Hub) Dropped() uint64 {
 // whole mux datagrams (`type ‖ body`, normally a SEALED datagram): R forwards them unchanged.
 type DatagramCircuit struct {
 	link   atomic.Pointer[HopDatagrams]
+	peerMx atomic.Int64 // what the other end's session with the relay takes (DGRAM_ATTACH.max_payload); 0: not told
 	key    hubKey
 	cid    uint64
 	hub    *Hub
@@ -96,13 +97,22 @@ func (d *DatagramCircuit) SetLink(l *HopDatagrams) { d.link.Store(l) }
 // Done is closed when the circuit ended.
 func (d *DatagramCircuit) Done() <-chan struct{} { return d.done }
 
-// maxPayload is the most a datagram given to Send may be: what the session with the relay takes less
-// the circuit ID (at most 9 bytes) and the type byte; mux.MaxDatagram less that when it is not told.
+// SetPeerMax records what the other end's session with the relay takes of a RELAY_DGRAM payload: a
+// datagram that fits this end's session but not that one would be forwarded by the relay into nothing.
+func (d *DatagramCircuit) SetPeerMax(n int) { d.peerMx.Store(int64(max(n, 0))) }
+
+// maxPayload is the most a datagram given to Send may be: what both sessions with the relay take of a
+// RELAY_DGRAM payload, less the circuit ID (at most 9 bytes); mux.MaxDatagram less the ID and the type
+// byte when this end is not told.
 func (d *DatagramCircuit) maxPayload() int {
+	n := mux.MaxDatagram - 1
 	if l := d.link.Load(); l != nil && l.Max != nil {
-		return max(0, l.Max()-1-9)
+		n = l.Max()
 	}
-	return mux.MaxDatagram - 1 - 9
+	if p := int(d.peerMx.Load()); p > 0 {
+		n = min(n, p)
+	}
+	return max(0, n-9)
 }
 
 // offer reports media bytes about to be sent.

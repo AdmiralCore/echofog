@@ -52,6 +52,10 @@ func (r *Runtime) datagramPump(est *session.Established, peer Peer) {
 		if err != nil {
 			return
 		}
+		if d.Type == frame.DgramRelay && r.dg != nil && r.dg.hub.Active() {
+			// a datagram of a circuit that goes through the relay at the other end of this session
+			r.dg.hub.HandleDatagram([32]byte(peer.Node), d.Payload)
+		}
 		r.dgrams.deliver(peer, d)
 	}
 }

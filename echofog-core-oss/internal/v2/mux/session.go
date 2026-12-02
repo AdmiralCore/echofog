@@ -853,6 +853,17 @@ func (s *Session) PathIDOfCarrier(c Carrier) (uint64, bool) {
 	return 0, false
 }
 
+// DatagramRoom is the largest payload of a datagram of type typ the active path takes now (0: no path).
+func (s *Session) DatagramRoom(typ uint64) int {
+	s.mu.Lock()
+	p := s.active
+	s.mu.Unlock()
+	if p == nil {
+		return 0
+	}
+	return p.datagramRoom(typ)
+}
+
 // OfferMedia reports n bytes of call media about to be sent on the active path, for a datagram that
 // travels on this session on behalf of another path (a relay datagram circuit).
 func (s *Session) OfferMedia(n int) {

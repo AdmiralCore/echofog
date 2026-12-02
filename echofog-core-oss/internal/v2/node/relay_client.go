@@ -229,7 +229,7 @@ func (r *Runtime) DirectTried(peer DeviceID) bool {
 
 func hopOf(est *session.Established) relay.Hop {
 	return relay.Hop{
-		Node: est.Peer.NodeID, Device: est.Peer.DeviceID,
+		Node: est.Peer.NodeID, Device: est.Peer.DeviceID, Datagrams: hopDatagrams(est),
 		Open: func(ctx context.Context) (*mux.Stream, error) {
 			return est.Session.OpenStream(ctx, service.Relay, 2)
 		},
@@ -359,6 +359,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c.mu.Unlock()
 	c.rememberRelayDial(est, opt.AccessSecret)
 	r.keepCircuit(est, circ)
+	c.offerDatagrams(est, circ, hop, target, route.opt)
 	r.noteRoute(card.DeviceID, dec, dest, keep != nil)
 	if punching && est.Session.HasFeature(frame.FeaturePathMigration) {
 		var pa netip.AddrPort
@@ -409,10 +410,22 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		byPass         = r.answersByPassOnly()
 		shaken, closed func()
 	)
-	in, err := relay.AnswerFrame(st, first, [32]byte(p.Node), nil, nil,
+	in, err := relay.AnswerFrame(st, first, [32]byte(p.Node), r.dg.hub, func(typ uint64, b []byte) error {
+		return est.Session.SendDatagram(typ, b)
+	},
 		func(in relay.Incoming) bool {
 			if in.Mode == relay.ModeDatagram {
-				return false
+				// a datagram circuit pairs with a stream circuit of the peer that offers it (DGRAM_ATTACH)
+				// and is no handshake: it takes no slot of a pass, but it is held only for a node this one
+				// has a live session with, and the rendezvous ID has to be one it answers now
+				if !c.mayHoldDatagrams(in.Source) {
+					return false
+				}
+				if byPass {
+					_, ok := r.answerable(in.Target)
+					return ok
+				}
+				return true
 			}
 			if !byPass {
 				return true
@@ -445,6 +458,10 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		})
 	if shaken != nil {
 		defer shaken()
+	}
+	if err == nil && in.Datagram != nil {
+		c.hold(est, in)
+		return
 	}
 	if err != nil || in.Stream == nil {
 		if closed != nil {

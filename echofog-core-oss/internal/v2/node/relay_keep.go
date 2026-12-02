@@ -108,6 +108,7 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	r.relayc.lastRelay[est.Peer.DeviceID] = hop.Device
 	r.relayc.mu.Unlock()
 	r.keepCircuit(est, circ)
+	r.relayc.offerDatagrams(est, circ, hop, route.target, route.opt)
 	return nil
 }
 
