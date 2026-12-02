@@ -186,3 +186,62 @@ func TestSilentBodyReferenceBytes(t *testing.T) {
 		t.Error("the mark is not the field 7 varint")
 	}
 }
+
+// The same in a channel of the group: its last message, its unread count (also after a rebuild and a read mark).
+func TestSilentAttachmentInAChannelCountsNowhere(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	raw, _, err := g.logs[0].AppendChannel(g.c, ChannelSpec{ID: "dev", Name: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(raw)
+	say := func(text string) EventID {
+		raw, id, err := g.logs[0].Append(g.c, Draft{Kind: KindMsg, Ext: extFor("dev"), Body: encodeBody(&MsgBody{Text: text})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.spread(raw)
+		return id
+	}
+	first := say("раз")
+	a := silentAtt(0x61)
+	raw, _, err = g.logs[0].AppendSilentAttachment(g.c, "dev", a, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(raw)
+	second := say("два")
+	a = silentAtt(0x62)
+	raw, _, err = g.logs[0].AppendSilentAttachment(g.c, "dev", a, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(raw)
+	stat := func() *ChanStat {
+		m := g.metaOf(1)
+		st := m.Chans["dev"]
+		if st == nil {
+			t.Fatal("no stats of the channel")
+		}
+		return st
+	}
+	if st := stat(); st.Unread != 2 || st.LastID != second.String() {
+		t.Fatalf("unread %d, last %s (want 2, %s)", st.Unread, st.LastID, second)
+	}
+	l := g.logs[1]
+	l.mu.Lock()
+	_, err = l.rebuildLocked(g.c, l.bc(g.c.ID))
+	l.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stat(); st.Unread != 2 || st.LastID != second.String() {
+		t.Errorf("after a rebuild: unread %d, last %s", st.Unread, st.LastID)
+	}
+	if err := l.MarkReadIn(g.c, "dev", first); err != nil {
+		t.Fatal(err)
+	}
+	if st := stat(); st.Unread != 1 {
+		t.Errorf("after the first was read: unread %d, want 1", st.Unread)
+	}
+}
