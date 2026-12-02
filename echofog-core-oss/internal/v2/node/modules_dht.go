@@ -136,6 +136,9 @@ func (p dhtPinger) Ping(ctx context.Context, card *objects.Card) error {
 	if p.h == nil || card == nil {
 		return errors.New("node: dht ping without a card")
 	}
+	if !p.h.dhtMayDial(card) {
+		return dht.ErrUnavailable // not a statement about the peer
+	}
 	_, sess, err := p.h.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card})
 	if err != nil {
 		if errors.Is(err, ErrBackground) {
@@ -227,6 +230,9 @@ func (t dhtTransport) open(ctx context.Context, to *objects.Card) (*mux.Stream, 
 	if to == nil {
 		return nil, errors.New("node: dht query without a card")
 	}
+	if !t.r.dhtMayDial(to) {
+		return nil, dht.ErrUnavailable
+	}
 	opt := DialOpt{Card: to}
 	if hook := t.r.dhtDialHook; hook != nil {
 		opt = hook(to)
@@ -298,4 +304,14 @@ func (t dhtTransport) Store(ctx context.Context, to *objects.Card, record []byte
 		return 0, err
 	}
 	return dht.DecodeStored(req, f.Type, f.Payload)
+}
+
+// dhtMayDial says whether the DHT may ask this peer: always, unless the profile lets it use the
+// sessions that are there only (Profile.DHTLiveOnly), and there is none with the peer.
+func (r *Runtime) dhtMayDial(to *objects.Card) bool {
+	if !r.cfg.Profile.DHTLiveOnly {
+		return true
+	}
+	_, live := r.SessionEnd(DeviceID(to.DeviceID))
+	return live
 }

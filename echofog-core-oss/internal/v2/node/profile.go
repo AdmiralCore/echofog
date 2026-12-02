@@ -102,6 +102,10 @@ type Profile struct {
 	UDP UDPMode
 	// SecretStore wraps and unwraps the at-rest key with the platform keystore (T4.1).
 	SecretStore identity.Protector
+	// DHTLiveOnly: the DHT (the start-up lookup, the refreshes, the liveness checks) asks over the
+	// sessions the node has and dials nobody. A phone dials by its keeper alone: a lookup that dials
+	// a node whose session was just lost goes round the keeper's pause (E19-2).
+	DHTLiveOnly bool
 }
 
 // DefaultProfile returns the default flags of one platform (platforms.md §2, §4).
@@ -123,9 +127,9 @@ func DefaultProfile(p Platform) Profile {
 	}
 	switch p {
 	case PlatformAndroid:
-		prof.MemCapMB, prof.UDP = 128, UDPRestricted
+		prof.MemCapMB, prof.UDP, prof.DHTLiveOnly = 128, UDPRestricted, true
 	case PlatformIOS:
-		prof.MemCapMB, prof.UDP = 40, UDPRestricted
+		prof.MemCapMB, prof.UDP, prof.DHTLiveOnly = 40, UDPRestricted, true
 	case PlatformServer:
 		prof.Roles = []Role{RoleDHTServer, RoleMailbox, RoleRelay}
 		prof.UDP = UDPFull
