@@ -237,6 +237,14 @@ type KeeperConfig struct {
 	watching func()
 }
 
+// stableFor is how long a session with the entry node must have lasted to be dialed again at once.
+func (c KeeperConfig) stableFor() time.Duration {
+	if c.stable > 0 {
+		return c.stable
+	}
+	return 10 * time.Second
+}
+
 func (c KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
 
 func (c KeeperConfig) tick() time.Duration {
@@ -351,9 +359,18 @@ type Keeper struct {
 	// work counts the goroutines the keeper starts: the watcher, the dial runs and the
 	// migrations. Stop waits for all of them, bounded by the migrate timeout.
 	work atomic.Int32
+
+	// wake asks the watcher to look now; forced makes the next step dial through the pause.
+	wake   chan struct{}
+	forced bool
+	// The session with the entry node the keeper waits for (entrySession): its end channel, when the
+	// keeper first saw it, and whether it saw one.
+	entryEnd   <-chan struct{}
+	entrySince time.Time
+	sawEntry   bool
 }
 
-func NewKeeper(cfg KeeperConfig) *Keeper { return &Keeper{cfg: cfg} }
+func NewKeeper(cfg KeeperConfig) *Keeper { return &Keeper{cfg: cfg, wake: make(chan struct{}, 1)} }
 
 // start begins the watcher. It is idempotent: a second call during a run does nothing.
 func (k *Keeper) Start(ctx context.Context) {
@@ -372,18 +389,49 @@ func (k *Keeper) Start(ctx context.Context) {
 	runctx := k.ctx
 	k.mu.Unlock()
 	k.run(func() {
+		var spent <-chan struct{} // an end channel the keeper has looked at already
 		k.step(runctx, k.cfg.nowTime())
-		t := time.NewTicker(k.cfg.tick())
-		defer t.Stop()
 		for {
+			wait := k.cfg.tick()
+			if d, ok := k.untilNext(k.cfg.nowTime()); ok && d < wait {
+				wait = d
+			}
+			t := time.NewTimer(wait)
+			end := k.watched()
+			if end == spent {
+				end = nil
+			}
 			select {
 			case <-runctx.Done():
+				t.Stop()
 				return
+			case <-end:
+				spent = end
+			case <-k.wake:
 			case <-t.C:
-				k.step(runctx, k.cfg.nowTime())
 			}
+			t.Stop()
+			k.step(runctx, k.cfg.nowTime())
 		}
 	})
+}
+
+// watched is the end channel of the session with the entry node the keeper waits for, or nil.
+func (k *Keeper) watched() <-chan struct{} {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.entryEnd
+}
+
+// untilNext is the time left of a pause the keeper waits out before it dials: the watcher must not
+// wait for its tick then.
+func (k *Keeper) untilNext(now time.Time) (time.Duration, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.state.State != LinkConnecting || k.running || k.next.IsZero() || !k.next.After(now) {
+		return 0, false
+	}
+	return max(k.next.Sub(now), 10*time.Millisecond), true
 }
 
 // run starts one goroutine of the keeper and counts it both in wg and in work: Stop can then wait
@@ -462,15 +510,46 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 
 	// Asked outside the lock: it reads the entry list and the card stores.
 	route := k.cfg.liveSessions() > 0 || k.cfg.anyRoute()
+	var entryEnd <-chan struct{}
+	var entryLive, entryNamed bool
+	if k.cfg.entrySession != nil {
+		entryEnd, entryLive, entryNamed = k.cfg.entrySession()
+	}
 
 	k.mu.Lock()
 	k.seen, k.lastFP, k.up = true, fp, up
 	sessions := k.cfg.liveSessions()
 	background := k.cfg.appBackground()
+	forced := k.forced
+	k.forced = false
+
+	// A phone wants a session with its entry node, not any session (E19-2, Р4).
+	have := sessions > 0
+	watch := false
+	if k.cfg.entrySession != nil && entryNamed {
+		have = entryLive
+		switch {
+		case entryLive:
+			if k.entryEnd != entryEnd {
+				k.entryEnd, k.entrySince, watch = entryEnd, now, true
+			}
+			k.sawEntry = true
+		case k.sawEntry:
+			// The session ended. One that did not last waits for the pause, so that a node that drops
+			// every session is not dialed without end; one that lasted is dialed again at once.
+			k.sawEntry, k.entryEnd = false, nil
+			if now.Sub(k.entrySince) < k.cfg.stableFor() {
+				k.backoff = k.cfg.grow(k.backoff)
+				k.next = now.Add(k.cfg.spread(k.backoff))
+			} else {
+				k.backoff, k.next = 0, time.Time{}
+			}
+		}
+	}
 
 	dial := false
 	switch {
-	case sessions > 0:
+	case have:
 		k.state = LinkStatus{State: LinkConnected, Sessions: sessions}
 		k.backoff, k.next = 0, time.Time{}
 	case background == v2node.BackgroundSuspended:
@@ -487,13 +566,13 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 		if k.state.State == LinkConnecting {
 			reason = k.state.Reason
 		}
-		if changed || cameOnline {
+		if changed || cameOnline || forced {
 			reason = ""
 			k.backoff, k.next = 0, now
 		}
 		k.state = LinkStatus{State: LinkConnecting, Reason: reason}
-		// A returned uplink ignores the budget: the first dial after it must happen at once.
-		budget := changed || cameOnline || k.attemptBudgetLocked(now)
+		// A returned uplink and a wake ignore the budget: the dial after them must happen at once.
+		budget := changed || cameOnline || forced || k.attemptBudgetLocked(now)
 		if budget && !k.running && !now.Before(k.next) {
 			dial = true
 			k.running = true
@@ -502,6 +581,9 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 	k.mu.Unlock()
 
 	k.logState()
+	if watch && k.cfg.watching != nil {
+		k.cfg.watching()
+	}
 	if dial {
 		k.beginDial(ctx)
 	}
@@ -598,7 +680,7 @@ func (k *Keeper) dial(ctx context.Context) {
 	}
 
 	joined, class := 0, ""
-	if k.cfg.dialCards != nil {
+	if k.cfg.dialCards != nil && k.cfg.entrySession == nil {
 		joined, class = k.cfg.dialCards(dctx)
 	}
 	if joined == 0 && k.cfg.dialEntries != nil {
@@ -695,8 +777,30 @@ func (k *Keeper) DialsInRuns() bool { return k.cfg.beginRun != nil }
 
 // Wake makes the keeper look now: the pause and the budget do not hold it back once. A phone calls
 // it when something changed that the keeper cannot see: an entry was added, the app came back.
-func (k *Keeper) Wake() {}
+func (k *Keeper) Wake() {
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	k.forced = true
+	k.mu.Unlock()
+	select {
+	case k.wake <- struct{}{}:
+	default:
+	}
+}
 
 // NetworkChanged moves the live sessions to the network that is there now, as the platform reported
 // it, and wakes the keeper: a probe of the interfaces would do the first without the second.
-func (k *Keeper) NetworkChanged(ctx context.Context) {}
+func (k *Keeper) NetworkChanged(ctx context.Context) {
+	if k == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if k.cfg.networkChanged != nil {
+		k.migrate(ctx)
+	}
+	k.Wake()
+}
