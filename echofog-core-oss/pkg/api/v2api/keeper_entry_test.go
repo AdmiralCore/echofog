@@ -195,3 +195,63 @@ func TestARunningKeeperSeesTheEndOfTheEntrySession(t *testing.T) {
 	require.Eventually(t, func() bool { return link.dialsDone() >= 1 }, 5*time.Second, 20*time.Millisecond,
 		"the keeper dialed again after the pause, with no tick to wait for")
 }
+
+// A fetch the system schedules dials the entry node and waits for it: one dial, however many ask, and
+// a run that is out already is waited for, not skipped.
+func TestDialAndWaitDialsOnceAndWaitsForARunInFlight(t *testing.T) {
+	ctx := context.Background()
+	link := &fakeLink{join: true, block: make(chan struct{}), started: make(chan struct{}, 4)}
+	now := time.Unix(1_700_000_000, 0)
+	k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, link, func() time.Time { return now })
+
+	first, second := make(chan struct{}), make(chan struct{})
+	go func() { k.DialAndWait(ctx); close(first) }()
+	<-link.started
+	go func() { k.DialAndWait(ctx); close(second) }()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-first:
+		t.Fatal("the dial returned before it was over")
+	case <-second:
+		t.Fatal("the second caller did not wait for the run in flight")
+	default:
+	}
+	close(link.block)
+	for _, c := range []chan struct{}{first, second} {
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			t.Fatal("DialAndWait did not return when the run ended")
+		}
+	}
+	require.Equal(t, 1, link.dialsDone(), "the second caller waited for the run, it did not dial")
+}
+
+func TestDialAndWaitLeavesALivingEntrySessionAlone(t *testing.T) {
+	link := &fakeLink{}
+	entry := &fakeEntry{}
+	entry.up(link)
+	now := time.Unix(1_700_000_000, 0)
+	k := entryKeeper(&fakeProbe{fp: "wifi", up: true}, link, entry, func() time.Time { return now }, nil)
+	k.DialAndWait(context.Background())
+	require.Zero(t, link.dialsDone())
+}
+
+// The wait ends with the context: a fetch has its time.
+func TestDialAndWaitEndsWithItsContext(t *testing.T) {
+	link := &fakeLink{block: make(chan struct{}), started: make(chan struct{}, 1)}
+	defer close(link.block)
+	now := time.Unix(1_700_000_000, 0)
+	k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, link, func() time.Time { return now })
+	go k.DialAndWait(context.Background()) // the run in flight, blocked
+	<-link.started
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { k.DialAndWait(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("DialAndWait outlived its context")
+	}
+}

@@ -1,12 +1,14 @@
 package v2api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -81,12 +83,74 @@ func warn(log *slog.Logger, msg string, err error) {
 	}
 }
 
+// KeeperOptions tune the keeper for its host. The zero value is the desktop's: any session will do,
+// the interfaces tell the network, the pauses are the defaults.
+type KeeperOptions struct {
+	// EntrySession: the keeper wants a session with the entry node, not any session, and dials the
+	// entry list only (a phone, E19-2).
+	EntrySession bool
+	// Probe replaces the probe of the interfaces (a phone cannot read them and is told of a change).
+	Probe NetProbe
+	// Interval is how often the keeper looks when nothing woke it; Timeout bounds one dial run;
+	// MinBackoff and MaxBackoff bound the pause between runs that bring nothing; Stable is how long a
+	// session must have lasted to be dialed again at once. Zero keeps the defaults.
+	Interval, Timeout, MinBackoff, MaxBackoff, Stable time.Duration
+	// Watching is told when the keeper begins to wait for the end of a session (tests).
+	Watching func()
+}
+
+// AlwaysUp is the probe of a host that has no list of interfaces to read: there is always a network,
+// and a change of it is told to the keeper (Keeper.NetworkChanged).
+type AlwaysUp struct{}
+
+// Snapshot is a network that never changes by itself.
+func (AlwaysUp) Snapshot() (string, bool) { return "up", true }
+
+// entrySession is the session with the entry node: whether an entry node is named, whether a session
+// with one lives, and the channel of that session's end.
+func (e *Entry) entrySession() (end <-chan struct{}, live, named bool) {
+	if e.rt == nil {
+		return nil, false, false
+	}
+	devices := e.EntryDevices()
+	list := make([][32]byte, 0, len(devices))
+	for d := range devices {
+		list = append(list, d)
+	}
+	sort.Slice(list, func(i, j int) bool { return bytes.Compare(list[i][:], list[j][:]) < 0 })
+	for _, d := range list {
+		named = true
+		if ch, ok := e.rt.SessionEnd(v2node.DeviceID(d)); ok && !live {
+			end, live = ch, true
+		}
+	}
+	return end, live, named
+}
+
 // KeeperConfig is the wiring of the connection keeper over this service.
-func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus)) KeeperConfig {
+func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus), options ...KeeperOptions) KeeperConfig {
+	var o KeeperOptions
+	if len(options) > 0 {
+		o = options[0]
+	}
+	probe := o.Probe
+	if probe == nil {
+		probe = Interfaces{}
+	}
+	cfg := e.keeperConfig(log, onChange, probe)
+	cfg.interval, cfg.timeout, cfg.minBackoff, cfg.maxBackoff = o.Interval, o.Timeout, o.MinBackoff, o.MaxBackoff
+	cfg.stable, cfg.watching = o.Stable, o.Watching
+	if o.EntrySession {
+		cfg.entrySession = e.entrySession
+	}
+	return cfg
+}
+
+func (e *Entry) keeperConfig(log *slog.Logger, onChange func(LinkStatus), probe NetProbe) KeeperConfig {
 	return KeeperConfig{
 		log:         log,
 		now:         e.rt.Clock().Now,
-		probe:       Interfaces{},
+		probe:       probe,
 		sessions:    e.rt.LiveCount,
 		background:  e.rt.Background,
 		dialCards:   e.DialCards,
@@ -318,6 +382,11 @@ func (e *Entry) CheckedEntry(line string) (bootstrap.Entry, error) {
 // check dials one entry and reports whether it answered. The entry line, the address and the keys
 // stay out of the log.
 func (e *Entry) Check(line string) (bool, error) {
+	return e.CheckWith(context.Background(), line)
+}
+
+// CheckWith is Check that ends with ctx too.
+func (e *Entry) CheckWith(ctx context.Context, line string) (bool, error) {
 	if e.rt == nil {
 		return false, ErrNotBuilt
 	}
@@ -326,7 +395,7 @@ func (e *Entry) Check(line string) (bool, error) {
 		return false, err
 	}
 	svc := bootstrap.New(e.rt, []bootstrap.Entry{en}, e.rt.Clock().Now).Log(e.log)
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	return svc.Check(ctx, en), nil
 }

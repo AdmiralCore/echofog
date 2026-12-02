@@ -601,7 +601,7 @@ func (k *Keeper) beginDial(ctx context.Context) {
 // migrate runs one NetworkChanged under the migrate timeout. The call is made on its own goroutine
 // and abandoned after the deadline, so a carrier dial that ignores the context cannot delay Stop;
 // the runtime's NetworkChanged returns on the context as a rule, the timeout is the safety net.
-func (k *Keeper) migrate(ctx context.Context) {
+func (k *Keeper) migrate(ctx context.Context) error {
 	mctx, cancel := context.WithTimeout(ctx, k.cfg.migrateTimeout())
 	defer cancel()
 	done := make(chan error, 1)
@@ -611,10 +611,12 @@ func (k *Keeper) migrate(ctx context.Context) {
 		if err != nil && k.cfg.log != nil {
 			k.cfg.log.Debug("v2 link: the network change left a path unmoved", "class", v2node.DialFailureClass(err))
 		}
+		return err
 	case <-mctx.Done():
 		if k.cfg.log != nil {
 			k.cfg.log.Debug("v2 link: the network change did not finish", "class", v2node.FailTimeout)
 		}
+		return mctx.Err()
 	}
 }
 
@@ -792,15 +794,73 @@ func (k *Keeper) Wake() {
 
 // NetworkChanged moves the live sessions to the network that is there now, as the platform reported
 // it, and wakes the keeper: a probe of the interfaces would do the first without the second.
-func (k *Keeper) NetworkChanged(ctx context.Context) {
+func (k *Keeper) NetworkChanged(ctx context.Context) error {
+	if k == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var err error
+	if k.cfg.networkChanged != nil {
+		err = k.migrate(ctx)
+	}
+	k.Wake()
+	return err
+}
+
+// DialAndWait dials once, now, and returns when the dial is over: for a fetch the system schedules
+// while the app keeps no connection, which needs the way in before it can look at the mailbox. A run
+// that is out already is waited for, not skipped, and nobody dials beside it; a session that lives
+// leaves nothing to do. The pause does not hold the call back: it asks for the way in now.
+func (k *Keeper) DialAndWait(ctx context.Context) {
 	if k == nil {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if k.cfg.networkChanged != nil {
-		k.migrate(ctx)
+	k.mu.Lock()
+	if k.running {
+		k.mu.Unlock()
+		for k.isRunning() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		return
 	}
-	k.Wake()
+	k.mu.Unlock()
+	if k.haveSession() {
+		return
+	}
+	k.mu.Lock()
+	if k.running { // another caller got in between
+		k.mu.Unlock()
+		k.DialAndWait(ctx)
+		return
+	}
+	k.running = true
+	k.mu.Unlock()
+	k.noteAttempt()
+	k.dial(ctx)
+}
+
+func (k *Keeper) isRunning() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.running
+}
+
+// haveSession says whether the keeper has what it wants: a session with the entry node when one is
+// named (a phone), else any session.
+func (k *Keeper) haveSession() bool {
+	if k.cfg.entrySession != nil {
+		if _, live, named := k.cfg.entrySession(); named {
+			return live
+		}
+	}
+	return k.cfg.liveSessions() > 0
 }
