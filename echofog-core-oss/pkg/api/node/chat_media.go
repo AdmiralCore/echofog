@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
-	"regexp"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -18,22 +17,11 @@ type ChatLink = v2api.ChatLink
 
 type ChatAttachments = v2api.ChatAttachments
 
-const attachmentScan = 3000
+const attachmentScan = v2api.AttachmentScan
 
-var linkRe = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'` + "`" + `]+`)
+var linkRe = v2api.LinkRe
 
-func isMedia(mime, name string) bool {
-	if strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "video/") {
-		return true
-	}
-	n := strings.ToLower(name)
-	for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".mp4", ".mov", ".webm", ".mkv"} {
-		if strings.HasSuffix(n, ext) {
-			return true
-		}
-	}
-	return false
-}
+func isMedia(mime, name string) bool { return v2api.IsMedia(mime, name) }
 
 // ChatAttachments lists a chat's media, files and links (every channel of a group), newest first.
 func (n *v1ChatBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {

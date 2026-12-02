@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,10 +270,4 @@ func (n *NodeApi) SendBoothToChat(kind, id, path string) error {
 	return sendErr
 }
 
-// snapTiles is the number a callsnap event carries, 0 for any other event.
-func snapTiles(s *app.SnapNote) int {
-	if s == nil {
-		return 0
-	}
-	return s.Tiles
-}
+func snapTiles(s *app.SnapNote) int { return v2api.SnapTiles(s) }

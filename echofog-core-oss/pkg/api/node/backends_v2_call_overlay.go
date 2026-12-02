@@ -109,28 +109,8 @@ func (n *NodeApi) SetRoomSwitch(groupID, room, name string, allowed bool) error 
 	return v2Err(o.SetRoomSwitch(ctx, groupID, room, name, allowed))
 }
 
-func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO {
-	if s == nil {
-		return nil
-	}
-	out := &ScrawlDTO{Color: s.Color, Width: s.Width, Points: make([]ScrawlPointDTO, len(s.Points))}
-	for i, p := range s.Points {
-		out.Points[i] = ScrawlPointDTO{T: p.T, X: p.X, Y: p.Y}
-	}
-	return out
-}
+func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO { return v2api.ScrawlFrom(s) }
 
-func diceDTO(d *app.DiceView) *DiceDTO {
-	if d == nil {
-		return nil
-	}
-	return &DiceDTO{Roll: d.Roll, Opener: d.Opener, Sides: d.Sides, Phase: d.Phase, Parts: d.Parts, Value: d.Value,
-		Verified: d.Verified, Reroll: d.Reroll, Reason: d.Reason, AtFault: d.AtFault}
-}
+func diceDTO(d *app.DiceView) *DiceDTO { return v2api.DiceFrom(d) }
 
-func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO {
-	if d == nil {
-		return nil
-	}
-	return &DanmakuDTO{Text: d.Text, Tone: d.Tone}
-}
+func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO { return v2api.DanmakuFrom(d) }

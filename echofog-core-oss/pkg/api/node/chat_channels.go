@@ -21,10 +21,7 @@ type ChannelDTO = v2api.ChannelDTO
 
 type ChannelSpec = v2api.ChannelSpec
 
-func channelDTO(ch convlog.Channel) ChannelDTO {
-	return ChannelDTO{ID: ch.ID, Name: ch.Name, Voice: ch.Voice, Topic: ch.Topic, ReadOnly: ch.ReadOnly, Position: ch.Position,
-		Parent: ch.Parent, Category: ch.Category, SlowSecs: ch.SlowSecs, Open: ch.Open, Overrides: ch.Overrides}
-}
+func channelDTO(ch convlog.Channel) ChannelDTO { return v2api.ChannelFrom(ch) }
 
 func specOf(ch convlog.Channel) convlog.ChannelSpec {
 	return convlog.ChannelSpec{ID: ch.ID, Name: ch.Name, Topic: ch.Topic, Voice: ch.Voice, ReadOnly: ch.ReadOnly,

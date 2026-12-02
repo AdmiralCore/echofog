@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"io"
 	"os"
 	"path/filepath"
@@ -253,16 +254,6 @@ func (n *NodeApi) SendClipToChat(kind, id, path, room, callID, streamID string, 
 	return nil
 }
 
-func clipStream(c *app.ClipNote) string {
-	if c == nil {
-		return ""
-	}
-	return c.Stream
-}
+func clipStream(c *app.ClipNote) string { return v2api.ClipStream(c) }
 
-func clipSeconds(c *app.ClipNote) int {
-	if c == nil {
-		return 0
-	}
-	return c.Seconds
-}
+func clipSeconds(c *app.ClipNote) int { return v2api.ClipSeconds(c) }

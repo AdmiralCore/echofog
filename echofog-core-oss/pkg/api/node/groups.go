@@ -52,14 +52,9 @@ type storedGroupMsg struct {
 type GroupFileDTO = v2api.GroupFileDTO
 
 // maxThumb bounds a thumbnail somebody else sent (ours are about 6 KB).
-const maxThumb = 16 << 10
+const maxThumb = v2api.MaxThumb
 
-func thumbOK(s string) string {
-	if len(s) > maxThumb {
-		return ""
-	}
-	return s
-}
+func thumbOK(s string) string { return v2api.ThumbOK(s) }
 
 type groupsHolder struct {
 	mu   sync.Mutex
@@ -884,20 +879,10 @@ func (n *v1CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	return CallInvite{CallID: callID, Coordinator: self, MessageID: msgID, State: state}, nil
 }
 
-const CallInvitePrefix = "fogcall://"
+const CallInvitePrefix = v2api.CallInvitePrefix
 
-// ParseCallInvite reads the call invitation that InviteToCall sends as a chat message:
-// "fogcall://<call id>/<coordinator peer id>".
 func ParseCallInvite(text string) (callID, coordinator string, ok bool) {
-	rest, found := strings.CutPrefix(text, CallInvitePrefix)
-	if !found {
-		return "", "", false
-	}
-	callID, coordinator, found = strings.Cut(rest, "/")
-	if !found || callID == "" || coordinator == "" {
-		return "", "", false
-	}
-	return callID, coordinator, true
+	return v2api.ParseCallInvite(text)
 }
 
 // SubscribeGroupEvents calls cb whenever something happens in a group: a message arrived, members

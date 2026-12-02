@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -43,9 +44,7 @@ func (b *v2CallBackend) groupCalls() (v2GroupCalls, error) {
 	return g, nil
 }
 
-func groupCall(i app.GroupCallInfo) GroupCall {
-	return GroupCall{Room: i.Room, Members: i.Members, CallID: i.CallID, Coordinator: i.Coordinator, From: i.From, StartedAt: i.StartedAt, LastSeen: i.LastSeen}
-}
+func groupCall(i app.GroupCallInfo) GroupCall { return v2api.GroupCallFrom(i) }
 
 func (b *v2CallBackend) StartGroupCall(groupID string) (GroupCall, error) {
 	return b.start(groupID, "")
