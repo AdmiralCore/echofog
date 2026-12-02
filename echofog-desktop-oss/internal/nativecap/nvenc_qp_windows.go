@@ -25,6 +25,8 @@ type nvTuning struct {
 var nvTune nvTuning
 
 const (
+	bits_RC_enableMinQP      = 1 // bit 0 of the flag word; minQP (three QPs: P, B, intra) at rc+40
+	off_RC_minQP             = 40
 	bits_RC_enableTemporalAQ = 1 << 8
 	bits_RC_aqStrengthShift  = 12
 	bits_RC_aqStrengthMask   = 15 << bits_RC_aqStrengthShift

@@ -160,6 +160,20 @@ func parseBenchConfig(get func(string) string) (benchConfig, error) {
 	default:
 		return c, fmt.Errorf("ECHOFOG_ENC_BENCH_TAQ=%q: 0 or 1", a)
 	}
+	if v := get("ECHOFOG_ENC_BENCH_MULTIPASS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 2 {
+			return c, fmt.Errorf("ECHOFOG_ENC_BENCH_MULTIPASS=%q: 0 to 2", v)
+		}
+		c.MultiPass = n
+	}
+	if v := get("ECHOFOG_ENC_BENCH_MINQP"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 51 {
+			return c, fmt.Errorf("ECHOFOG_ENC_BENCH_MINQP=%q: 1 to 51", v)
+		}
+		c.MinQP = n
+	}
 	if v := get("ECHOFOG_ENC_BENCH_BUFFER"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
@@ -238,7 +252,7 @@ func TestNvencQualityBench(t *testing.T) {
 	}
 	defer func(b time.Duration, tune nvTuning) { rateBuffer, nvTune = b, tune }(rateBuffer, nvTune)
 	rateBuffer = time.Duration(cfg.BufferMs) * time.Millisecond
-	nvTune = nvTuning{aq: cfg.AQ, aqStrength: cfg.AQStrength, temporalAQ: cfg.TemporalAQ}
+	nvTune = nvTuning{aq: cfg.AQ, aqStrength: cfg.AQStrength, temporalAQ: cfg.TemporalAQ, multiPass: cfg.MultiPass, minQP: cfg.MinQP}
 	t.Setenv("ECHOFOG_NV_PRESET", cfg.Preset)
 
 	var out, csvw io.Writer = io.Discard, io.Discard
