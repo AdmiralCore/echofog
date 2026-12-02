@@ -117,6 +117,21 @@ func (r *Runtime) sessionBySID(sid [16]byte) *session.Established {
 // relayDirectory is R's view of its connected nodes: the live sessions of the session table.
 type relayDirectory struct{ r *Runtime }
 
+// inviteCandidate is one session of a node that the relay could invite.
+type inviteCandidate struct {
+	id     int
+	path   bool
+	active time.Time
+}
+
+// pickInvite is the index of the session to invite, or -1.
+func pickInvite(cands []inviteCandidate) int {
+	if len(cands) == 0 {
+		return -1
+	}
+	return 0
+}
+
 func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 	if d.r.table == nil {
 		return nil, false
