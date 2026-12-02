@@ -166,15 +166,15 @@ test('two logs merge into one series on the sender\'s seconds, with the viewer\'
     rows: seconds(5, (i) => row({ captureFps: 30 + i })) }));
   // the viewer started 3 s into the sender's time; its clock is 1000 ms ahead of the sender's
   const b = parseLog(renderLog({ head: { format: FORMAT, started: new Date(T0 + 4000).toISOString(), clockCorrMs: 1000 },
-    rows: seconds(2, (i) => row({ shownFps: 20 + i })) }));
+    rows: seconds(2, (i) => row({ decFps: 20 + i })) }));
   const m = mergeLogs(a, b);
   assert.equal(m.format, FORMAT);
-  assert.ok(m.columns[0] === 't' && m.columns.includes('s.cap.fps') && m.columns.includes('v.bridge.dec.fps'));
+  assert.ok(m.columns[0] === 't' && m.columns.includes('s.cap.fps') && m.columns.includes('v.dec.fps'));
   const at = (t) => m.rows.find((r) => r[0] === t);
   const col = (name) => m.columns.indexOf(name);
-  assert.equal(at(3)[col('v.bridge.dec.fps')], 20, 'the viewer\'s first second is the sender\'s third');
-  assert.equal(at(4)[col('v.bridge.dec.fps')], 21);
-  assert.equal(at(0)[col('v.bridge.dec.fps')], null, 'before the viewer joined: empty');
+  assert.equal(at(3)[col('v.dec.fps')], 20, 'the viewer\'s first second is the sender\'s third');
+  assert.equal(at(4)[col('v.dec.fps')], 21);
+  assert.equal(at(0)[col('v.dec.fps')], null, 'before the viewer joined: empty');
   assert.equal(at(4)[col('s.cap.fps')], 34);
 });
 
