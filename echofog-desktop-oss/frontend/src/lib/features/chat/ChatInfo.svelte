@@ -23,6 +23,7 @@
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
   import Wrapped from './Wrapped.svelte';
+  import NotifyChoice from './NotifyChoice.svelte';
 
   /** A group's side panel (a contact has ContactProfile): facts, files, the invitation and the
    *  members. What I may do to each member comes from the core (canKick, canBan, roles, canTransfer). */
@@ -375,6 +376,7 @@
         <p class="small faint">{$t('chats.addHint')}</p>
       </div>
     {/if}
+    <NotifyChoice {conv} />
     {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
     {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
