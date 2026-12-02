@@ -438,6 +438,12 @@ const (
 // SetAgeLimit sets the age limit per peer (nil: AgeLimitRelay for all, the safe one).
 func (o *Outbox) SetAgeLimit(f func(types.PeerID) time.Duration) { o.limitFor.Store(&f) }
 
+// AgeLimitFor is the age limit in force for a peer.
+func (o *Outbox) AgeLimitFor(peer types.PeerID) time.Duration { return o.ageLimit(peer) }
+
+// HasFlushHandler reports whether the call layer has set what a flush asks for.
+func (o *Outbox) HasFlushHandler() bool { return o.onFlush.Load() != nil }
+
 func (o *Outbox) ageLimit(peer types.PeerID) time.Duration {
 	if f := o.limitFor.Load(); f != nil && *f != nil {
 		return (*f)(peer)
