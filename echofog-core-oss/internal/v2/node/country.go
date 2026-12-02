@@ -7,7 +7,7 @@ type CountrySource string
 
 const (
 	CountryUnknown CountrySource = "unknown" // not decided: the unknown row of the policy applies
-	CountryAuto    CountrySource = "auto"    // GeoIP of a confirmed or local public address
+	CountryAuto    CountrySource = "auto"    // GeoIP of the public address two networks agree on, or of the address a listening node advertises
 	CountrySet     CountrySource = "set"     // the user's setting
 	CountryHint    CountrySource = "hint"    // a platform hint (Android networkCountryIso)
 )
@@ -49,11 +49,11 @@ func (r *Runtime) SetCountryHint(cc string) {
 }
 
 // OwnCountry returns the client's own country and where it came from, by priority: the user's
-// setting, the GeoIP of the confirmed public address (OBSERVED_ADDR, wire.md §7.2) or of a public
-// local address, the platform hint. Without any of them it is ("", CountryUnknown).
+// setting, then what the node finds by itself (AutoCountry). Without any of them it is
+// ("", CountryUnknown).
 func (r *Runtime) OwnCountry() (string, CountrySource) {
 	r.countryMu.Lock()
-	user, hint, off := r.countryUser, r.countryHint, r.countryOff
+	user, off := r.countryUser, r.countryOff
 	r.countryMu.Unlock()
 	if off {
 		return "", CountryUnknown
@@ -61,6 +61,21 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 	if user != "" {
 		return user, CountrySet
 	}
+	return r.AutoCountry()
+}
+
+// AutoCountry is the country the node finds by itself, whatever the user chose: the GeoIP of the
+// confirmed public address, of the advertised address of a server, or the platform hint. The
+// settings card shows it beside the choice, so that "not determined" is not hidden behind a choice.
+//
+// The sources, by priority: the GeoIP of the public address that two networks agree on (OBSERVED_ADDR,
+// wire.md §7.2); the GeoIP of the addresses this node advertises, which only a node with a
+// listener has (a client has none, and a private address names no country); the platform hint.
+// Without any of them it is ("", CountryUnknown).
+func (r *Runtime) AutoCountry() (string, CountrySource) {
+	r.countryMu.Lock()
+	hint := r.countryHint
+	r.countryMu.Unlock()
 	if ip, ok := r.PublicAddr(); ok {
 		if c, ok := r.Country(ip.Unmap()); ok && c != "" {
 			return c, CountryAuto
@@ -77,13 +92,6 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 	return "", CountryUnknown
 }
 
-// AutoCountry is the country the node finds by itself, whatever the user chose: the GeoIP of the
-// confirmed public address, of the advertised address of a server, or the platform hint. The
-// settings card shows it beside the choice, so that "not determined" is not hidden behind a choice.
-func (r *Runtime) AutoCountry() (string, CountrySource) {
-	return "", CountryUnknown
-}
-
 // ownCountry is the country the policy decides by; "" selects the unknown row.
 func (r *Runtime) ownCountry() string {
 	cc, _ := r.OwnCountry()
@@ -92,7 +100,7 @@ func (r *Runtime) ownCountry() string {
 
 // noteCountry tells the application when the country the policy uses has changed.
 func (r *Runtime) noteCountry() {
-	cc, _ := r.OwnCountry()
+	cc, src := r.OwnCountry()
 	r.countryMu.Lock()
 	changed := cc != r.countryLast
 	r.countryLast = cc
@@ -104,5 +112,5 @@ func (r *Runtime) noteCountry() {
 	if cc == "" {
 		msg = "country is not known"
 	}
-	r.events.Emit(Event{Kind: EventCountryChanged, Message: msg, At: r.clock.Now()})
+	r.events.Emit(Event{Kind: EventCountryChanged, Message: msg, At: r.clock.Now(), Country: cc, CountrySource: src})
 }

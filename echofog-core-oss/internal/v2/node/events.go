@@ -131,6 +131,14 @@ func (s logSink) Emit(e Event) {
 		return
 	}
 	args := []any{"event", string(e.Kind), "at", e.At}
+	if e.Kind == EventCountryChanged {
+		// the code and where it came from: without them a country the user set cannot be told from
+		// one the node found
+		if e.Country != "" {
+			args = append(args, "cc", e.Country)
+		}
+		args = append(args, "source", string(e.CountrySource))
+	}
 	if e.Err != nil {
 		args = append(args, "err", e.Err)
 	}

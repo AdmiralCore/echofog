@@ -15,11 +15,28 @@ export const COUNTRY_CODES = (
   'UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'
 ).split(' ');
 
-/** countryNeed(st): true when the country is neither chosen nor found. */
-export function countryNeed() { return false; }
+/** countryNeed(st): true when the country is neither chosen nor found: st is the answer of GetCountry
+ *  ({ protocol, code, source, detected, auto }). Only protocol 2 has the setting. */
+export function countryNeed(st) {
+  return !!st && st.protocol === 2 && !st.code && (st.source === 'unknown' || !st.detected);
+}
 
-/** regionHint(locales): the suggested region of the system, or ''. */
-export function regionHint() { return ''; }
+/** regionHint(locales): the region of the first language tag that has one ("uk-UA" gives "UA"), or
+ *  '' when none does or the region is not on the list. It is only a suggestion for the question: the
+ *  language and the time zone of the system are no source of the country, the person confirms it. */
+export function regionHint(locales) {
+  for (const l of locales || []) {
+    const m = /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?-([A-Za-z]{2})(?:$|-)/.exec(String(l || ''));
+    const cc = m ? m[1].toUpperCase() : '';
+    if (cc && COUNTRY_CODES.includes(cc)) return cc;
+  }
+  return '';
+}
 
-/** countryLines(st): the automatic result and the choice apart. */
-export function countryLines() { return { auto: '', chosen: '' }; }
+/** countryLines(st): what the country card says, the automatic result and the person's choice apart:
+ *  { auto: 'UA' | '' (not determined), chosen: 'UA' | 'none' | '' }. */
+export function countryLines(st) {
+  if (!st) return { auto: '', chosen: '' };
+  const auto = st.auto || (st.source === 'auto' ? st.detected || '' : '');
+  return { auto, chosen: st.code || '' };
+}

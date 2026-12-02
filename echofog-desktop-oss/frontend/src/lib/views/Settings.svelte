@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { App, errText, copy } from '../api.js';
   import { me, profile, logout } from '../stores/session.js';
   import { closeChats } from '../stores/chats.js';
@@ -92,7 +92,7 @@
   ];
 
   // the offline banner sends people to the node-address card: open its group
-  let active = $focus === 'bootstrap' ? 'network' : $focus === 'diagnostics' ? 'diag' : 'profile';
+  let active = $focus === 'bootstrap' || $focus === 'country' ? 'network' : $focus === 'diagnostics' ? 'diag' : 'profile';
   let query = '';
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
@@ -113,6 +113,11 @@
     loadHiddenSwitch();
     loadWrappedHidden();
     try { settings = await App.GetSettings(); } catch (err) { error = errText(err); }
+    if ($focus === 'country') {
+      await tick();
+      document.getElementById('s-country')?.scrollIntoView({ block: 'center' });
+      focus.set('');
+    }
   });
 
   async function save() {

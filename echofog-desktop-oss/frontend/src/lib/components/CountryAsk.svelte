@@ -1,0 +1,68 @@
+<script>
+  // "Which country are you in?": asked once for a profile whose country is neither chosen nor found.
+  // The region of the system is only a suggestion; what the person confirms is saved as their own
+  // choice. "Later" closes it for this profile and leaves the banner on the main screen.
+  import { App, errText } from '../api.js';
+  import { COUNTRY_CODES, regionHint } from '../country.js';
+  import { needCountry, refreshCountry } from '../stores/country.js';
+  import { profile } from '../stores/session.js';
+  import { t, lang } from '../i18n/index.js';
+  import Sheet from './ui/Sheet.svelte';
+  import Button from './ui/Button.svelte';
+  import Select from './ui/Select.svelte';
+
+  const KEY = 'echofog.countryAsked.';
+  const askedFor = (name) => {
+    try { return localStorage.getItem(KEY + name) === '1'; } catch (_) { return false; }
+  };
+  const markAsked = (name) => {
+    try { localStorage.setItem(KEY + name, '1'); } catch (_) { /* private mode: asked again next start */ }
+  };
+
+  let closed = false;
+  let value = '';
+  let busy = false;
+  let error = '';
+  const suggested = regionHint(typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : []);
+  value = suggested;
+
+  $: open = $needCountry && !closed && !askedFor($profile);
+  $: names = new Intl.DisplayNames([$lang || 'en'], { type: 'region' });
+  $: options = [{ value: '', label: '—' }].concat(
+    COUNTRY_CODES.map((cc) => ({ value: cc, label: `${cc} — ${names.of(cc) || cc}` })).sort((a, b) => a.label.localeCompare(b.label)),
+  );
+
+  function later() {
+    markAsked($profile);
+    closed = true;
+  }
+
+  async function confirm() {
+    if (!value || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await App.SetCountry(value);
+      markAsked($profile);
+      closed = true;
+      await refreshCountry();
+    } catch (err) {
+      error = errText(err);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#if open}
+  <Sheet title={$t('country.ask.title')} hint={$t('country.ask.text')} width={460} on:close={later}>
+    <Select label={$t('country.ask.label')} bind:value {options} />
+    {#if suggested && value === suggested}<p class="small muted">{$t('country.ask.hint')}</p>{/if}
+    {#if error}<p class="small error" role="alert">{error}</p>{/if}
+    <svelte:fragment slot="footer">
+      <span class="grow"></span>
+      <Button on:click={later}>{$t('country.ask.later')}</Button>
+      <Button variant="primary" on:click={confirm} disabled={busy || !value}>{$t('country.ask.ok')}</Button>
+    </svelte:fragment>
+  </Sheet>
+{/if}
