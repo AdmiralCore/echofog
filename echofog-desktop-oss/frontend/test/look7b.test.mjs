@@ -33,12 +33,12 @@ test('the time of a scene counts from the first frame of the layer, plus the sta
 
 test('the size of the canvas follows the layer: drawn at the scaled size, redrawn on a resize while the scene stands still', () => {
   assert.match(layer, /const s = canvasSize\(r\.width, r\.height\);\s*if \(cv\.width !== s\.w \|\| cv\.height !== s\.h\) \{ cv\.width = s\.w; cv\.height = s\.h; \}/);
-  assert.match(layer, /ro = new ResizeObserver\(\(\) => \{ if \(gl && !running\) still\(\); \}\);\s*ro\.observe\(layer\);/);
+  assert.match(layer, /ro = new ResizeObserver\(\(\) => \{ measure\(\); if \(gl && !running\) still\(\); \}\);\s*ro\.observe\(layer\);/);
   assert.match(layer, /if \(ro\) ro\.disconnect\(\)/);
 });
 
 test('a new scene gets a new canvas ({#key}), and the canvas of the scene before is not built on: its context is gone (no "shader sea: null")', () => {
-  assert.match(layer, /\{#key scene\}<canvas bind:this=\{cv\} data-scene=\{scene\}><\/canvas>\{\/key\}/);
+  assert.match(layer, /\{#key scene\}<canvas class="bg-scene" bind:this=\{cv\} data-scene=\{scene\}><\/canvas>\{\/key\}/);
   assert.match(preview, /\{#key scene\}<canvas bind:this=\{cv\} data-scene=\{scene\}/);
   for (const s of [layer, preview]) {
     const b = s.match(/function (?:build|make)\(id, el(?:, again)?\) \{([\s\S]*?)\n  \}/)[1];

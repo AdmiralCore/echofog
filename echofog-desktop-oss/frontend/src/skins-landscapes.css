@@ -1,0 +1,158 @@
+/*
+ * LOOK-10: effects of the landscape themes (Field, Forest, Peaks, Rain, Winter, Storm, Aurora, Sunset, Ocean), one file for the group.
+ * The sample of D13 (02-effects.css, 05-scene-art.js) ported rule by rule: the sample's "body" sky is ".look-scene" (the layer of the whole
+ * window, components/ThemeLayers.svelte, zone "all"), "#scene i" are the four layers of the scene, ".fx" of a zone is
+ * ".look-layers[data-zone]", the glass panels are the three panels over the scene. The drawn layers (--s-*) come from lib/look/art.js
+ * through stores/scene.js, only for the chosen theme.
+ * Every animation is in a rule under :root[data-fx="on"] (effects.css stops the others), so none runs in reduced motion; there is no
+ * blur on anything that moves except what the sample has on the aurora, the sun and the bokeh of the rain (LOOK-12 measures them).
+ * Under an own background of the whole window (data-userbg), or with theme effects off, the scene is not drawn and the panels stay
+ * solid. The keyframes carry the prefix ls- so that they do not meet the ones of other groups.
+ */
+/* the layers sit behind the content of their zones: the zones are isolated and the layers are at -1 */
+:root:is([data-skin="meadow"],[data-skin="forest"],[data-skin="peaks"],[data-skin="rainy"],[data-skin="winter"],[data-skin="storm"],[data-skin="aurora"],[data-skin="sunset"],[data-skin="ocean"]) .shell { position: relative; isolation: isolate; }
+:root:is([data-skin="meadow"],[data-skin="forest"],[data-skin="peaks"],[data-skin="rainy"],[data-skin="winter"],[data-skin="storm"],[data-skin="aurora"],[data-skin="sunset"],[data-skin="ocean"]) .shell > nav, :root:is([data-skin="meadow"],[data-skin="forest"],[data-skin="peaks"],[data-skin="rainy"],[data-skin="winter"],[data-skin="storm"],[data-skin="aurora"],[data-skin="sunset"],[data-skin="ocean"]) .chats aside, :root:is([data-skin="meadow"],[data-skin="forest"],[data-skin="peaks"],[data-skin="rainy"],[data-skin="winter"],[data-skin="storm"],[data-skin="aurora"],[data-skin="sunset"],[data-skin="ocean"]) .chat-screen { isolation: isolate; }
+:root:is([data-skin="meadow"],[data-skin="forest"],[data-skin="peaks"],[data-skin="rainy"],[data-skin="winter"],[data-skin="storm"],[data-skin="aurora"],[data-skin="sunset"],[data-skin="ocean"]) .look-layers { z-index: -1; }
+.look-scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.look-scene i { position: absolute; left: 0; right: 0; bottom: 0; display: none; background-repeat: repeat-x; background-position: 0 100%; background-size: var(--tw) 100%; }
+.look-scene::before, .look-scene::after { position: absolute; pointer-events: none; }
+:root[data-fx="on"][data-fx-halt] .look-layers::before, :root[data-fx="on"][data-fx-halt] .look-layers::after { animation-play-state: paused; }
+
+/* glass: the three panels show the scene through (the colours --g-* are the theme's), over the scene only: not under an own background
+   of the whole window, not with the effects off. A missing colour is the solid panel. No blur on the messages (the sample blurs every bubble). */
+:root[data-glass]:not([data-userbg]):not([data-fx="off"]) .shell > nav { background: var(--g-rail, var(--surface-1)); -webkit-backdrop-filter: blur(var(--g-blur, 0px)); backdrop-filter: blur(var(--g-blur, 0px)); }
+:root[data-glass]:not([data-userbg]):not([data-fx="off"]) .chats aside { background: var(--g-side, var(--surface-1)); -webkit-backdrop-filter: blur(var(--g-blur, 0px)); backdrop-filter: blur(var(--g-blur, 0px)); }
+:root[data-glass]:not([data-userbg]):not([data-fx="off"]) .chats > section[class], :root[data-glass]:not([data-userbg]):not([data-fx="off"]) .chat-screen { background: var(--g-chat, transparent); }
+
+/* --- meadow --- */
+:root[data-skin="meadow"]{--g-rail:rgba(255,255,255,.34);--g-side:rgba(255,255,255,.46);--g-chat:rgba(255,255,255,.08);--g-blur:16px;--g-card:rgba(255,255,255,.7)}
+:root[data-skin="meadow"] .look-scene{background:linear-gradient(#58aeee 0,#a6dbfb 44%,#e6f7dc 70%)}
+:root[data-skin="meadow"] .look-scene i{display:block}
+:root[data-skin="meadow"] .look-scene .a{top:0;background:radial-gradient(circle at 80% 15%,#fffdf0 0 34px,rgba(255,244,180,.8) 40px,rgba(255,238,150,.22) 130px,transparent 240px)}
+:root[data-skin="meadow"][data-fx="on"] .look-scene .a{animation:ls-breath 7s ease-in-out infinite alternate}
+:root[data-skin="meadow"] .look-scene .b{top:6%;bottom:auto;height:22vh;--tw:110vh;background-image:var(--s-clouds)}
+:root[data-skin="meadow"][data-fx="on"] .look-scene .b{animation:ls-pan 140s linear infinite}
+:root[data-skin="meadow"] .look-scene .c{height:46vh;--tw:150vh;background-image:var(--s-hill-far)}
+:root[data-skin="meadow"][data-fx="on"] .look-scene .c{animation:ls-pan 260s linear infinite}
+:root[data-skin="meadow"] .look-scene .d{height:30vh;--tw:130vh;background-image:var(--s-hill-near)}
+:root[data-skin="meadow"][data-fx="on"] .look-scene .d{animation:ls-pan 150s linear infinite}
+:root[data-skin="meadow"] .look-scene::after{content:"";left:-4%;right:-4%;bottom:0;height:17vh;background:var(--s-grass) 0 100%/34vh 100% repeat-x;transform-origin:50% 100%}
+:root[data-skin="meadow"][data-fx="on"] .look-scene::after{animation:ls-sway 3.6s ease-in-out infinite alternate}
+:root[data-skin="meadow"] .look-scene::before{content:"";top:15%;left:-90px;width:84px;height:34px;background:var(--s-birds) center/contain no-repeat}
+:root[data-skin="meadow"][data-fx="on"] .look-scene::before{animation:ls-fly 38s linear infinite}
+:root[data-skin="meadow"] :is(.shell > nav,.chats aside){border-right-color:rgba(255,255,255,.5)}
+:root[data-skin="meadow"] :is(.chat-screen > header,.chat-screen .pinbar){border-bottom-color:rgba(255,255,255,.45)}
+:root[data-skin="meadow"] .chat-screen .msg{border-color:rgba(255,255,255,.6);box-shadow:0 4px 16px rgba(30,80,50,.12)}
+:root[data-skin="meadow"] .chat-screen .mrow.mine .msg{border-color:transparent}
+:root[data-skin="meadow"] .ui-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 66%,#d8ff8a),var(--accent))}
+/* --- forest --- */
+:root[data-skin="forest"]{--surface-2:rgba(170,255,160,.08);--surface-3:rgba(170,255,160,.15);--bubble-in:rgba(14,30,20,.68);--rail:transparent;--g-rail:rgba(4,10,7,.5);--g-side:rgba(7,18,11,.42);--g-chat:transparent;--g-blur:14px;--g-card:rgba(12,28,18,.72)}
+:root[data-skin="forest"] .look-scene{background:linear-gradient(#0f3322 0,#1f5a3c 38%,#103021 70%,#07130c 100%)}
+:root[data-skin="forest"] .look-scene i{display:block}
+:root[data-skin="forest"] .look-scene .a{top:0;background:repeating-linear-gradient(112deg,rgba(220,255,190,.13) 0 4vh,transparent 4vh 13vh,rgba(220,255,190,.07) 13vh 16vh,transparent 16vh 26vh);-webkit-mask:linear-gradient(120deg,#000 10%,transparent 72%);mask:linear-gradient(120deg,#000 10%,transparent 72%)}
+:root[data-skin="forest"][data-fx="on"] .look-scene .a{animation:ls-rays2 12s ease-in-out infinite alternate}
+:root[data-skin="forest"] .look-scene .b{height:74vh;--tw:95vh;background-image:var(--s-pine-far)}
+:root[data-skin="forest"][data-fx="on"] .look-scene .b{animation:ls-pan 280s linear infinite}
+:root[data-skin="forest"] .look-scene .c{height:62vh;--tw:114vh;background-image:var(--s-pine-mid)}
+:root[data-skin="forest"][data-fx="on"] .look-scene .c{animation:ls-pan 180s linear infinite}
+:root[data-skin="forest"] .look-scene .d{height:48vh;--tw:130vh;background-image:var(--s-pine-near)}
+:root[data-skin="forest"][data-fx="on"] .look-scene .d{animation:ls-pan 105s linear infinite}
+:root[data-skin="forest"] .look-scene::after{content:"";left:0;right:0;bottom:6vh;height:34vh;background:radial-gradient(30% 40% at 20% 60%,rgba(200,240,205,.20),transparent 70%),radial-gradient(36% 46% at 62% 40%,rgba(200,240,205,.16),transparent 70%),radial-gradient(28% 36% at 92% 70%,rgba(200,240,205,.18),transparent 70%);background-size:200% 100%}
+:root[data-skin="forest"][data-fx="on"] .look-scene::after{animation:ls-fogmove 60s linear infinite}
+/* --- peaks --- */
+:root[data-skin="peaks"]{--g-rail:rgba(14,12,36,.42);--g-side:rgba(20,17,48,.38);--g-chat:transparent;--g-blur:18px;--g-card:rgba(26,20,58,.6)}
+:root[data-skin="peaks"] .look-scene{background:linear-gradient(#1a1947 0,#472b70 30%,#bb5179 55%,#ff9f76 71%,#ffd7a0 82%)}
+:root[data-skin="peaks"] .look-scene i{display:block}
+:root[data-skin="peaks"] .look-scene .a{top:0;background:radial-gradient(circle at 58% 70%,#fff3d0 0 5vh,rgba(255,200,140,.6) 9vh,rgba(255,150,110,.18) 30vh,transparent 46vh)}
+:root[data-skin="peaks"][data-fx="on"] .look-scene .a{animation:ls-breath 8s ease-in-out infinite alternate}
+:root[data-skin="peaks"] .look-scene .b{height:56vh;--tw:168vh;background-image:var(--s-ridge-far)}
+:root[data-skin="peaks"][data-fx="on"] .look-scene .b{animation:ls-pan 320s linear infinite}
+:root[data-skin="peaks"] .look-scene .c{height:42vh;--tw:150vh;background-image:var(--s-ridge-mid)}
+:root[data-skin="peaks"][data-fx="on"] .look-scene .c{animation:ls-pan 200s linear infinite}
+:root[data-skin="peaks"] .look-scene .d{height:27vh;--tw:120vh;background-image:var(--s-ridge-near)}
+:root[data-skin="peaks"][data-fx="on"] .look-scene .d{animation:ls-pan 115s linear infinite}
+:root[data-skin="peaks"] .look-scene::after{content:"";left:0;right:0;bottom:12vh;height:30vh;background:radial-gradient(30% 40% at 20% 60%,rgba(255,220,220,.32),transparent 70%),radial-gradient(36% 46% at 62% 40%,rgba(255,225,215,.28),transparent 70%),radial-gradient(28% 36% at 92% 70%,rgba(255,215,225,.3),transparent 70%);background-size:200% 100%}
+:root[data-skin="peaks"][data-fx="on"] .look-scene::after{animation:ls-fogmove 70s linear infinite}
+:root[data-skin="peaks"] .chat-screen .mrow.mine .msg{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 88%,transparent),color-mix(in srgb,var(--accent) 50%,#c04a80));color:var(--accent-ink);border-color:transparent}
+:root[data-skin="peaks"] .ui-btn.primary{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 50%,#c04a80))}
+/* --- rainy --- */
+:root[data-skin="rainy"]{--g-rail:rgba(8,11,17,.5);--g-side:rgba(12,16,24,.42);--g-chat:rgba(8,11,17,.14);--g-blur:22px;--g-card:rgba(16,21,30,.66)}
+:root[data-skin="rainy"] .look-scene{background:#0a0d13}
+:root[data-skin="rainy"] .look-scene i{display:block;top:0}
+:root[data-skin="rainy"] .look-scene .a{background:radial-gradient(circle at 12% 30%,rgba(255,176,90,.95) 0 3.2vh,transparent 3.5vh),radial-gradient(circle at 26% 58%,rgba(255,90,74,.9) 0 2.4vh,transparent 2.7vh),radial-gradient(circle at 47% 66%,rgba(88,199,255,.85) 0 3vh,transparent 3.3vh),radial-gradient(circle at 58% 34%,rgba(255,176,90,.9) 0 4vh,transparent 4.3vh),radial-gradient(circle at 85% 56%,rgba(255,90,74,.85) 0 3.4vh,transparent 3.7vh),radial-gradient(circle at 76% 26%,rgba(255,241,208,.9) 0 2.6vh,transparent 2.9vh);filter:blur(2.2vh)}
+:root[data-skin="rainy"][data-fx="on"] .look-scene .a{animation:ls-bokeh 9s ease-in-out infinite alternate}
+:root[data-skin="rainy"] .look-scene .b{background:radial-gradient(circle at 38% 22%,rgba(255,217,160,.9) 0 2vh,transparent 2.3vh),radial-gradient(circle at 67% 72%,rgba(255,138,90,.9) 0 2.2vh,transparent 2.5vh),radial-gradient(circle at 93% 36%,rgba(88,199,255,.85) 0 2vh,transparent 2.3vh),radial-gradient(circle at 20% 82%,rgba(255,217,160,.85) 0 2.6vh,transparent 2.9vh),radial-gradient(circle at 72% 48%,rgba(154,123,255,.85) 0 1.8vh,transparent 2.1vh),radial-gradient(circle at 5% 62%,rgba(88,199,255,.8) 0 1.6vh,transparent 1.9vh);filter:blur(1.5vh)}
+:root[data-skin="rainy"][data-fx="on"] .look-scene .b{animation:ls-bokeh 13s ease-in-out -4s infinite alternate}
+:root[data-skin="rainy"] .look-scene .c{background:linear-gradient(rgba(10,13,19,.8),transparent 30%,transparent 60%,rgba(10,13,19,.92))}
+/* --- winter --- */
+:root[data-skin="winter"]{--g-rail:rgba(16,26,54,.4);--g-side:rgba(24,38,74,.34);--g-chat:transparent;--g-blur:14px;--g-card:rgba(30,46,86,.6)}
+:root[data-skin="winter"] .look-scene{background:linear-gradient(#111a3b 0,#293a70 44%,#7483ba 74%,#cfd8f0 100%)}
+:root[data-skin="winter"] .look-scene i{display:block}
+:root[data-skin="winter"] .look-scene .a{top:0;background:radial-gradient(circle at 64% 17%,#fdfdf2 0 3.4vh,rgba(240,244,255,.5) 4vh,rgba(200,215,255,.14) 14vh,transparent 26vh),var(--s-stars) 0 0/60vh 40vh repeat}
+:root[data-skin="winter"] .look-scene .b{height:40vh;--tw:150vh;background-image:var(--s-snowhill)}
+:root[data-skin="winter"][data-fx="on"] .look-scene .b{animation:ls-pan 330s linear infinite}
+:root[data-skin="winter"] .look-scene .c{height:34vh;--tw:100vh;background-image:var(--s-snowpines)}
+:root[data-skin="winter"][data-fx="on"] .look-scene .c{animation:ls-pan 210s linear infinite}
+:root[data-skin="winter"] .look-scene .d{height:15vh;--tw:140vh;background-image:var(--s-drift)}
+:root[data-skin="winter"][data-fx="on"] .look-scene .d{animation:ls-pan 125s linear infinite}
+:root[data-skin="winter"] :is(.shell > nav,.chats aside,.chat-screen .msg){box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+/* --- storm --- */
+:root[data-skin="storm"] .chats > section[class], :root[data-skin="storm"] .chat-screen{background:transparent}
+:root[data-skin="storm"] .look-scene{background:linear-gradient(#161e2c,#0b0f16 60%)}
+:root[data-skin="storm"] .look-layers[data-zone="chat"]{background:radial-gradient(70% 40% at 30% -10%,rgba(48,60,84,.9),transparent 70%),radial-gradient(60% 36% at 80% -8%,rgba(60,72,98,.8),transparent 70%)}
+:root[data-skin="storm"] .look-layers[data-zone="chat"]::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 60% at 68% 0,rgba(200,220,255,.7),transparent 70%);opacity:0}
+:root[data-skin="storm"][data-fx="on"] .look-layers[data-zone="chat"]::before{animation:ls-flash 11s linear infinite}
+:root[data-skin="storm"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;left:62%;top:0;width:120px;height:260px;background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 260'><g fill='none' stroke='%23eaf2ff' stroke-linejoin='round'><path d='M70 0 L48 70 L72 78 L38 150 L60 158 L28 260' stroke-width='3'/><path d='M72 78 L96 120 L88 150' stroke-width='1.6'/></g></svg>") center/contain no-repeat;filter:drop-shadow(0 0 8px #9cc4ff);opacity:0}
+:root[data-skin="storm"][data-fx="on"] .look-layers[data-zone="chat"]::after{animation:ls-flash 11s linear infinite}
+:root[data-skin="storm"] :is(.look-layers[data-zone="list"],.look-layers[data-zone="rail"]){background:rgba(200,220,255,.12)}
+:root[data-skin="storm"][data-fx="on"] :is(.look-layers[data-zone="list"],.look-layers[data-zone="rail"]){animation:ls-flash 11s linear infinite}
+/* --- aurora --- */
+:root[data-skin="aurora"] .look-layers[data-zone="chat"]{background:var(--s-aur) 0 100%/100% 150px no-repeat}
+:root[data-skin="aurora"] .look-layers[data-zone="chat"]::before, :root[data-skin="aurora"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;left:-10%;right:-10%;top:-8%;height:46%;filter:blur(34px);border-radius:50%}
+:root[data-skin="aurora"] .look-layers[data-zone="chat"]::before{background:linear-gradient(90deg,transparent,rgba(77,255,195,.55) 20%,rgba(80,200,255,.35) 45%,rgba(180,140,255,.5) 70%,transparent)}
+:root[data-skin="aurora"][data-fx="on"] .look-layers[data-zone="chat"]::before{animation:ls-aur1 14s ease-in-out infinite alternate}
+:root[data-skin="aurora"] .look-layers[data-zone="chat"]::after{top:6%;height:30%;background:linear-gradient(90deg,transparent,rgba(180,140,255,.4) 25%,rgba(77,255,195,.45) 60%,transparent)}
+:root[data-skin="aurora"][data-fx="on"] .look-layers[data-zone="chat"]::after{animation:ls-aur2 19s ease-in-out infinite alternate}
+:root[data-skin="aurora"] .look-layers[data-zone="list"]{background:linear-gradient(to bottom,rgba(77,255,195,.16),transparent 35%)}
+:root[data-skin="aurora"] .look-layers[data-zone="rail"]{background:linear-gradient(to bottom,rgba(180,140,255,.28),rgba(77,255,195,.10) 40%,transparent 70%)}
+:root[data-skin="aurora"] .chat-screen .mrow.mine .msg{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 34%,#0a1326),color-mix(in srgb,#b48cff 34%,#0a1326))}
+/* --- sunset --- */
+:root[data-skin="sunset"]{--g-rail:rgba(10,6,24,.5);--g-side:rgba(14,8,30,.42);--g-chat:rgba(12,7,26,.18);--g-card:rgba(30,14,52,.7)}
+:root[data-skin="sunset"] .look-scene{background:linear-gradient(165deg,#1b1038 0,#4a1a5c 36%,#a8324f 70%,#e8813a 100%)}
+:root[data-skin="sunset"] .look-layers[data-zone="chat"]::before{content:"";position:absolute;right:8%;bottom:-90px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,#ffe9a8 0,#ffb347 38%,rgba(255,120,70,.5) 60%,transparent 72%);filter:blur(6px)}
+:root[data-skin="sunset"][data-fx="on"] .look-layers[data-zone="chat"]::before{animation:ls-sun 9s ease-in-out infinite alternate}
+:root[data-skin="sunset"] .look-layers[data-zone="chat"]::after{content:"";position:absolute;inset:0;background:radial-gradient(40% 5% at 30% 62%,rgba(255,200,170,.24),transparent 70%),radial-gradient(50% 4% at 75% 48%,rgba(255,170,190,.2),transparent 70%),radial-gradient(36% 4% at 55% 76%,rgba(255,220,180,.22),transparent 70%);background-size:200% 100%}
+:root[data-skin="sunset"][data-fx="on"] .look-layers[data-zone="chat"]::after{animation:ls-fogmove 80s linear infinite}
+:root[data-skin="sunset"] .chat-screen .msg{border-color:rgba(255,255,255,.12)}
+:root[data-skin="sunset"] .chat-screen .mrow.mine .msg{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 88%,transparent),color-mix(in srgb,var(--accent) 45%,#e0457a));color:var(--accent-ink)}
+:root[data-skin="sunset"] .ui-btn.primary{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 45%,#e0457a))}
+/* --- ocean --- */
+:root[data-skin="ocean"]{--g-rail:rgba(2,16,28,.5);--g-side:rgba(4,28,46,.5);--g-card:rgba(8,44,68,.72);--bubble-in:rgba(10,52,80,.72)}
+:root[data-skin="ocean"] .look-scene{background:linear-gradient(#0d5c7e 0,#06304d 40%,#031626 100%)}
+:root[data-skin="ocean"] .look-layers[data-zone="chat"]{background:repeating-linear-gradient(100deg,rgba(160,240,255,.11) 0 26px,transparent 26px 90px,rgba(160,240,255,.06) 90px 104px,transparent 104px 170px);-webkit-mask:linear-gradient(#000,transparent 64%);mask:linear-gradient(#000,transparent 64%);transform-origin:50% 0}
+:root[data-skin="ocean"][data-fx="on"] .look-layers[data-zone="chat"]{animation:ls-caustic 9s ease-in-out infinite alternate}
+:root[data-skin="ocean"] .look-layers[data-zone="list"]{background:radial-gradient(120% 34% at 50% 104%,rgba(47,216,200,.22),transparent 70%)}
+:root[data-skin="ocean"] .look-layers[data-zone="rail"]{background:linear-gradient(to bottom,rgba(140,235,255,.25),transparent 40%)}
+:root[data-skin="ocean"] .chat-screen > header{border-bottom-color:transparent;background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='6'><path d='M0 3 Q15 0 30 3 T60 3' fill='none' stroke='rgba(120,220,255,.55)' stroke-width='1.2'/></svg>") 0 100%/60px 6px repeat-x}
+:root[data-skin="ocean"][data-fx="on"] .chat-screen > header{animation:ls-wave 3s linear infinite}
+:root[data-skin="ocean"] .chat-screen .msg{border-color:rgba(140,230,255,.18)}
+:root[data-skin="ocean"] .chat-screen .mrow.mine .msg{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 55%,#06304d),color-mix(in srgb,var(--accent) 28%,#052238))}
+
+/* keyframes */
+@keyframes ls-breath{from{opacity:.8}to{opacity:1}}
+@keyframes ls-pan{to{background-position-x:calc(-1*var(--tw))}}
+@keyframes ls-sway{from{transform:skewX(-5deg)}to{transform:skewX(5deg)}}
+@keyframes ls-fly{to{transform:translate(calc(100vw + 180px),-9vh)}}
+@keyframes ls-rays2{from{opacity:.5;transform:translateX(-2%)}to{opacity:1;transform:translateX(2%)}}
+@keyframes ls-fogmove{to{background-position:200% 0}}
+@keyframes ls-bokeh{from{opacity:.45;transform:scale(1)}to{opacity:.9;transform:scale(1.06)}}
+@keyframes ls-flash{0%,91%,100%{opacity:0}91.6%{opacity:.6}92.4%{opacity:.1}93.2%{opacity:.5}95%{opacity:0}}
+@keyframes ls-aur1{from{transform:translateX(-6%) skewX(-12deg)}to{transform:translateX(6%) skewX(10deg) scaleY(1.25)}}
+@keyframes ls-aur2{from{transform:translateX(8%) skewX(14deg);opacity:.6}to{transform:translateX(-8%) skewX(-10deg);opacity:1}}
+@keyframes ls-sun{from{transform:translateY(10px);opacity:.75}to{transform:translateY(-14px);opacity:1}}
+@keyframes ls-caustic{from{transform:skewX(-8deg) translateX(-3%)}to{transform:skewX(8deg) translateX(3%)}}
+@keyframes ls-wave{to{background-position-x:60px}}
+
+/* the profile card at the foot of the list sits on the scene (hills, snow): a clear glass gave 1.2-1.9 for its light text on the white
+   hills of Winter. It is mostly the theme's own background colour, so the text keeps its contrast on every scene. */
+:root[data-glass]:not([data-userbg]):not([data-fx="off"]) .selfbar { background: color-mix(in srgb, var(--bg) 94%, transparent); }

@@ -1,14 +1,22 @@
 <script>
   /**
    * The place of the layers of a window: the user's own background (a colour, a picture, a muted video in a loop or a 3D scene,
-   * LOOK-5..7) and, later, the effects of themes. One per window of the app, inserted once: the whole window, the rail, the list,
-   * the chat. Empty and out of the layout while nothing is chosen. A picture or a video comes from the window's own store as a blob:
-   * address, made when the layer needs it. A video and a scene move only while the window is shown, the layer is on screen, no call
-   * runs and the motion is "full" (and, for a scene, the switch of the tab is on); otherwise they stand on a frame. A scene is drawn
-   * by the shared loop of the app (30 frames a second, no frame loop of ours), at 0.6 of the size in a big window, and it comes
-   * back by itself when the browser takes the WebGL context away.
+   * LOOK-5..7) and the effects of themes (LOOK-8 and later). One per window of the app, inserted once: the whole window, the rail,
+   * the list, the chat. Empty and out of the layout while nothing is chosen and the theme has no effects.
+   *
+   * Own background: a picture or a video comes from the window's own store as a blob: address, made when the layer needs it. A video
+   * and a scene move only while the window is shown, the layer is on screen, no call runs and the motion is "full" (and, for a scene,
+   * the switch of the tab is on); otherwise they stand on a frame. A scene is drawn by the shared loop of the app (30 frames a
+   * second, no frame loop of ours), at 0.6 of the size in a big window, and it comes back by itself when the browser takes the WebGL
+   * context away.
+   *
+   * Effects of themes: the particles of the theme of this zone are drawn on two canvases, behind the panel's content and in front of
+   * it, on the same shared loop. They stand while the window is hidden, a call carries a picture, or this layer is not on screen; with
+   * the switch "Theme effects" off or reduced motion there is no canvas; with moderate motion the layers stand and there are no
+   * particles. A theme without particles draws nothing: no canvas, no cost.
    */
   import { onMount, onDestroy } from 'svelte';
+  import '../../effects.css';
   import { zones, bgVersion, zoneStyle } from '../stores/zones.js';
   import { getBg, shouldPlay } from '../bgfiles.js';
   import { level } from '../motion.js';
@@ -19,6 +27,12 @@
   import { accent } from '../stores/accent.js';
   import { skin } from '../stores/skin.js';
   import { theme } from '../stores/theme.js';
+  import { fxMode, fxHaltedStore, callBusyStore } from '../stores/fx.js';
+  import { callState } from '../services/call.service.js';
+  import { callBusy } from '../effects/rules.js';
+  import { systemsFor, buildSystem, stepSystem } from '../effects/particles.js';
+  import { hex2rgb } from '../color.js';
+  import { isLandscape } from '../look/art.js';
 
   export let zone = 'chat'; // 'all' | 'rail' | 'list' | 'chat'
 
@@ -35,6 +49,17 @@
   let io;
   let ro;
 
+  // effects of themes
+  let back;
+  let front;
+  let w = 0;
+  let h = 0;
+  let systems = [];
+  let builtFor = '';
+  let fxStop = null;
+  let acc = '255,255,255';
+  let fxTick = 0;
+
   $: z = $zones.zones[zone];
   $: st = zoneStyle(z);
   $: scene = z && z.type === 'scene' ? z.scene : '';
@@ -45,6 +70,12 @@
   $: running = !!gl && play && $zones.anim;
   $: sync(running, gl);
   $: readAccent($accent, $skin, $theme);
+
+  // the call state tells whether a call carries a picture (all layers write the same value)
+  $: callBusyStore.set(callBusy($callState));
+  $: wanted = $fxMode === 'on' ? systemsFor($skin, zone) : [];
+  $: live = wanted.length > 0;
+  $: syncFx(live, wanted, $fxHaltedStore, visible, w, h, back, front);
 
   function drop() {
     if (url) URL.revokeObjectURL(url);
@@ -121,16 +152,71 @@
     else still();
   }
 
+  // ---- effects of themes
+  function readFxAccent() {
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      if (/^#[0-9a-f]{3,6}$/i.test(v)) return hex2rgb(v).join(',');
+      const m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(v);
+      if (m) return `${m[1]},${m[2]},${m[3]}`;
+    } catch (_) { /* no styles */ }
+    return '255,255,255';
+  }
+
+  function measure() {
+    if (!layer) return;
+    w = layer.clientWidth;
+    h = layer.clientHeight;
+  }
+
+  function haltFx() {
+    if (fxStop) { fxStop(); fxStop = null; }
+  }
+
+  function syncFx() {
+    if (!live || !back || !front || w <= 0 || h <= 0) {
+      haltFx();
+      systems = [];
+      builtFor = '';
+      return;
+    }
+    const key = `${$skin}|${zone}|${w}x${h}`;
+    if (key !== builtFor) {
+      builtFor = key;
+      back.width = front.width = w;
+      back.height = front.height = h;
+      const box = { x: 0, y: 0, w, h };
+      const win = { w: window.innerWidth, h: window.innerHeight };
+      systems = wanted.map((s) => buildSystem(s, box, win));
+      acc = readFxAccent();
+    }
+    const run = !$fxHaltedStore && visible;
+    if (run && !fxStop) {
+      const cb = back.getContext('2d');
+      const cf = front.getContext('2d');
+      fxStop = animate(function themeEffects() {
+        if (++fxTick % 60 === 0) acc = readFxAccent();
+        cb.clearRect(0, 0, w, h);
+        cf.clearRect(0, 0, w, h);
+        for (const s of systems) stepSystem(s.front ? cf : cb, s, acc);
+        cb.shadowBlur = cf.shadowBlur = 0;
+      });
+    } else if (!run) {
+      haltFx();
+    }
+  }
+
   const seen = () => { hidden = document.hidden; };
 
   onMount(() => {
     document.addEventListener('visibilitychange', seen);
+    measure();
     if (typeof IntersectionObserver !== 'undefined' && layer) {
-      io = new IntersectionObserver((es) => { visible = es[es.length - 1].isIntersecting; });
+      io = new IntersectionObserver((es) => { visible = es.some((e) => e.isIntersecting); });
       io.observe(layer);
     }
     if (typeof ResizeObserver !== 'undefined' && layer) {
-      ro = new ResizeObserver(() => { if (gl && !running) still(); });
+      ro = new ResizeObserver(() => { measure(); if (gl && !running) still(); });
       ro.observe(layer);
     }
     readAccent();
@@ -139,6 +225,7 @@
     token++;
     drop();
     release();
+    haltFx();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', seen);
     if (io) io.disconnect();
     if (ro) ro.disconnect();
@@ -149,13 +236,21 @@
   style={st ? `--dim:${st.dim};--blur:${st.blur}px;--sc:${st.scale};${st.bg ? 'background:' + st.bg : ''}` : ''}>
   {#if st && url && z.type === 'image'}<img src={url} alt="" />{/if}
   {#if st && url && z.type === 'video'}<video src={url} bind:this={vid} muted loop playsinline preload="auto"></video>{/if}
-  {#if st && scene}{#key scene}<canvas bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
+  {#if st && scene}{#key scene}<canvas class="bg-scene" bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
+  {#if zone === 'all' && !st && isLandscape($skin)}<div class="look-scene"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>{/if}
+  {#if live}<canvas class="fx-canvas" bind:this={back}></canvas>{/if}
 </div>
+{#if live}
+  <div class="look-front" data-zone={zone} aria-hidden="true"><canvas class="fx-canvas" bind:this={front}></canvas></div>
+{/if}
 
 <style>
   .look-layers { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   .look-layers:empty { display: none; }
   .look-layers.own { z-index: -1; display: block; }
   .look-layers.own::after { content: ''; position: absolute; inset: 0; background: black; opacity: var(--dim, 0); }
-  img, video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(var(--blur, 0px)); transform: scale(var(--sc, 1)); }
+  .look-front { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+  img, video, .bg-scene { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(var(--blur, 0px)); transform: scale(var(--sc, 1)); }
+  .fx-canvas { display: block; width: 100%; height: 100%; }
+  .look-layers .fx-canvas { position: absolute; inset: 0; }
 </style>
