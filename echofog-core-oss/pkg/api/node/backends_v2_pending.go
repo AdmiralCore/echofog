@@ -437,6 +437,14 @@ func (v2PendingBackend) GroupLook(groupID string) (GroupLookDTO, error) {
 	return GroupLookDTO{}, ErrV2NotBuilt
 }
 
+func (v2PendingBackend) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	return "", ErrV2NotBuilt
+}
+
+func (v2PendingBackend) GetGroupLookFile(groupID, fid string) (string, error) {
+	return "", ErrV2NotBuilt
+}
+
 func (v2PendingBackend) GroupTimeout(groupID, memberID string, minutes int) error {
 	return ErrV2NotBuilt
 }

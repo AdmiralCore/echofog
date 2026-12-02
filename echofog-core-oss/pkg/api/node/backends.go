@@ -154,6 +154,8 @@ type groupBackend interface {
 	SaveSpaceMeta(groupID, title, description string) error
 	SetGroupLook(groupID, preset, fid string) error
 	GroupLook(groupID string) (GroupLookDTO, error)
+	PutGroupLookFile(groupID, name, dataBase64 string) (string, error)
+	GetGroupLookFile(groupID, fid string) (string, error)
 	DeleteGroup(groupID string) error
 	GetGroupInvite(groupID string) (string, error)
 	GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error)

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/base64"
 	"strings"
 	"sync"
 	"testing"
@@ -69,4 +70,54 @@ func TestV2GroupLookTwoDesktops(t *testing.T) {
 		l, err := b.api.GroupLook(g.ID)
 		return err == nil && l.Preset == ""
 	}, 5*time.Second, 50*time.Millisecond, "an empty preset takes the look away")
+}
+
+// The media of a look over two desktops: put by the owner, given to a member as base64 once it has arrived, only for
+// the file the look names now; the member without the right cannot put one.
+func TestV2GroupLookFileTwoDesktops(t *testing.T) {
+	a, b := newV2Pair(t)
+	befriend(t, a, b)
+	g, err := a.api.CreateGroup("Команда", "", "private")
+	require.NoError(t, err)
+	inv, err := a.api.GroupInviteCreate(g.ID, GroupInviteSpec{Hours: 1})
+	require.NoError(t, err)
+	_, err = b.api.JoinGroup(inv.Link)
+	require.NoError(t, err)
+	eventually(t, "both are in the space", func() bool {
+		for _, p := range []*v2Peer{a, b} {
+			ms, err := p.api.ListGroupMembers(g.ID)
+			if err != nil || len(ms) != 2 {
+				return false
+			}
+		}
+		return true
+	})
+	pic := append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, make([]byte, 3000)...)
+	b64 := base64.StdEncoding.EncodeToString(pic)
+
+	_, err = b.api.PutGroupLookFile(g.ID, "фон.png", b64)
+	require.Error(t, err)
+	require.Equal(t, v2Err(app.ErrNoRight).Error(), err.Error(), "a member without the right")
+	_, err = a.api.PutGroupLookFile(g.ID, "фон.txt", base64.StdEncoding.EncodeToString([]byte("текст")))
+	require.Equal(t, v2Err(app.ErrBadFile).Error(), err.Error(), "not a picture")
+	_, err = a.api.PutGroupLookFile(g.ID, "фон.png", "это не base64!")
+	require.Error(t, err, "not base64")
+
+	fid, err := a.api.PutGroupLookFile(g.ID, "фон.png", b64)
+	require.NoError(t, err)
+	require.Len(t, fid, 32)
+	got, err := a.api.GetGroupLookFile(g.ID, fid)
+	require.Error(t, err, "a file the look does not name yet")
+	require.Empty(t, got)
+	require.NoError(t, a.api.SetGroupLook(g.ID, `{"v":1}`, fid))
+	got, err = a.api.GetGroupLookFile(g.ID, fid)
+	require.NoError(t, err)
+	require.Equal(t, b64, got, "the owner reads its own file")
+
+	require.Eventually(t, func() bool {
+		got, err := b.api.GetGroupLookFile(g.ID, fid)
+		return err == nil && got == b64
+	}, 20*time.Second, 100*time.Millisecond, "the member gets the file through the files of the group")
+	_, err = b.api.GetGroupLookFile(g.ID, strings.Repeat("ab", 16))
+	require.Equal(t, v2Err(app.ErrLookFile).Error(), err.Error(), "a file the look does not name")
 }
