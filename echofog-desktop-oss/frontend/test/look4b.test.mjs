@@ -29,7 +29,9 @@ function views() {
   return out.map(([id, v]) => {
     const bg = rgb(over(color(v['--bg'], v), [0, 0, 0]));
     const bin = rgb(over(color(v['--bubble-in'], v), bg));
-    const bout = rgb(over(color(v['--bubble-out'], v), bg));
+    // colorlab cannot read the percentage "var(--out-mix, 38%)" of the theme bubble: the default share is written in
+    const raw = v['--bubble-out'].replace(/var\(--out-mix(?:,\s*(\d+%))?\)/g, (_, p) => p || (v['--out-mix'] || '38%'));
+    const bout = rgb(over(color(raw, v), bg));
     return { id, ctx: { bg, bubbleIn: bin, bubbleOut: bout } };
   });
 }

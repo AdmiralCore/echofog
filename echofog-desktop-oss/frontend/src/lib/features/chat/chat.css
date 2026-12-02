@@ -379,12 +379,24 @@ html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine
 html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.hit { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent-ring); }
 html[data-look-shape="cut"] .chat-screen .messages[data-feed="cards"] .mrow.mine .msg.current { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 2px var(--accent); }
 html[data-look-in] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { background: color-mix(in srgb, var(--look-in, var(--bubble-in)) var(--look-op, 100%), transparent); }
-html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { color: var(--look-in-ink); }
-html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sender { color: inherit; opacity: 0.72; }
-html[data-look-incol] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .meta { color: inherit; opacity: 0.62; }
+/* LOOK-4b: the ink is worked out in stores/look.js against the bubble as drawn (colour at the density over the feed); --look-*-sub is the
+   softer ink of the same bubble (4.5): the name, the time, the inner lines. No opacity: it would thin the ink below what was measured. */
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) { color: var(--look-in-ink); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sender,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .meta,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .edited,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .sub,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .note,
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) .quote b { color: var(--look-in-sub); }
+html[data-look-inink] .chat-screen .messages:not([data-feed="compact"]) .mrow:not(.mine) .msg:not(.failed) button.ghost { color: var(--look-in-ink); }
 html[data-look-out] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { background: color-mix(in srgb, var(--look-out, var(--bubble-out)) var(--look-op, 100%), transparent); }
-html[data-look-outcol] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { color: var(--look-out-ink); }
-html[data-look-outcol] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .meta { color: inherit; opacity: 0.62; }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) { color: var(--look-out-ink); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .meta,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .edited,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .sub,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .note,
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) .quote b { color: var(--look-out-sub); }
+html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.mine .msg:not(.failed) button.ghost { color: var(--look-out-ink); }
 /* /look */
 .chat-screen .typing { display: flex; align-items: center; gap: 8px; padding: 2px 20px 4px; min-height: 22px; font-size: var(--fs-xs); color: var(--faint); }
 .chat-screen .typing .dots { display: inline-flex; gap: 3px; }

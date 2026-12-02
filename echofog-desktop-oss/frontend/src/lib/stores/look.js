@@ -59,13 +59,40 @@ export function readableInk(hex) {
   return 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 ? '#fff' : '#000';
 }
 
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hexOfRgb = (c) => '#' + c.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+const lumRgb = (c) => {
+  const f = c.map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
+};
+const ratioRgb = (a, b) => { const [x, y] = [lumRgb(a), lumRgb(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const mixRgb = (a, b, k) => [0, 1, 2].map((i) => a[i] * k + b[i] * (1 - k));
+
+/**
+ * LOOK-4b: the ink of a bubble is chosen against the colour it is really drawn in (the colour at the density over the feed
+ * background), not against the opaque colour. Black or white, whichever reads better: 4.58 to 1 at the least on any colour.
+ * `soft` is the ink drawn towards the bubble as far as it still reads 4.5: for the inner texts, the name and the time.
+ */
+export function bubbleInk(col, op, bg) {
+  const shown = bg ? mixRgb(col, bg, op / 100) : col;
+  const black = ratioRgb([0, 0, 0], shown);
+  const white = ratioRgb([255, 255, 255], shown);
+  const ink = white > black ? [255, 255, 255] : [0, 0, 0];
+  let soft = ink;
+  for (let k = 0.7; k <= 1.0001; k += 0.05) {
+    const c = mixRgb(ink, shown, Math.min(1, k)).map(Math.round);
+    if (ratioRgb(c, shown) >= 4.55) { soft = c; break; } // a margin: the colour is written as eight bits per channel
+  }
+  return { ink: white > black ? '#fff' : '#000', soft: hexOfRgb(soft) };
+}
+
 /** The radius moves while the shape is the theme's: the shape turns round, so that the move is seen. */
 export function withRadius(l, radius) {
   return { ...l, radius, shape: l.shape === 'theme' ? 'round' : l.shape };
 }
 
 /** What goes on <html>: attributes (a flag is '') and variables. The default look is empty. */
-export function lookView(l) {
+export function lookView(l, ctx) {
   const attrs = {};
   const vars = {};
   if (l.side === 'left') attrs['data-look-side'] = 'left';
@@ -82,9 +109,22 @@ export function lookView(l) {
   if (l.size > 0) { attrs['data-look-size'] = ''; vars['--look-fs'] = l.size + 'px'; }
   if (l.inCol || l.op < 100) attrs['data-look-in'] = '';
   if (l.outCol || l.op < 100) attrs['data-look-out'] = '';
-  if (l.inCol) { attrs['data-look-incol'] = ''; vars['--look-in'] = l.inCol; vars['--look-in-ink'] = readableInk(l.inCol); }
-  if (l.outCol) { attrs['data-look-outcol'] = ''; vars['--look-out'] = l.outCol; vars['--look-out-ink'] = readableInk(l.outCol); }
+  if (l.inCol) { attrs['data-look-incol'] = ''; vars['--look-in'] = l.inCol; }
+  if (l.outCol) { attrs['data-look-outcol'] = ''; vars['--look-out'] = l.outCol; }
   if (l.op < 100) vars['--look-op'] = l.op + '%';
+  for (const [side, hex, theme] of [['in', l.inCol, ctx && ctx.bubbleIn], ['out', l.outCol, ctx && ctx.bubbleOut]]) {
+    const col = hex ? rgbOf(hex) : l.op < 100 ? theme : null;
+    if (!col) {
+      if (hex) vars[`--look-${side}-ink`] = readableInk(hex); // no reader of the page: against the opaque colour
+      if (hex) vars[`--look-${side}-sub`] = bubbleInk(rgbOf(hex), 100).soft;
+      if (hex) attrs[`data-look-${side}ink`] = '';
+      continue;
+    }
+    const k = bubbleInk(col, l.op, ctx && ctx.bg);
+    attrs[`data-look-${side}ink`] = '';
+    vars[`--look-${side}-ink`] = k.ink;
+    vars[`--look-${side}-sub`] = k.soft;
+  }
   return { attrs, vars };
 }
 
@@ -102,12 +142,43 @@ export const look = {
   update(fn) { base.set(validLook(fn(get(base)))); },
 };
 
+/**
+ * The colours the bubbles are drawn over, read from the page as it is now: the feed background and the two theme bubbles.
+ * A token that is not a plain colour (a gradient) is left out; a missing background means "no reader".
+ */
+export function readPageColours() {
+  if (typeof document === 'undefined') return null;
+  try {
+    const host = document.querySelector('.chat-screen') || document.body;
+    const p = document.createElement('i');
+    host.appendChild(p);
+    const num = (s) => (String(s).match(/-?[0-9]*[.]?[0-9]+(?:e-?\d+)?/g) || []).map(Number);
+    const read = (token) => {
+      p.style.color = 'rgb(1, 2, 3)';
+      p.style.color = `var(${token})`;
+      const s = getComputedStyle(p).color;
+      const n = num(s);
+      if (/^rgba?\(/.test(s)) { if (n.length === 3 && n[0] === 1 && n[1] === 2 && n[2] === 3) return null; return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; }
+      if (/^color\(srgb /.test(s)) return [n[0] * 255, n[1] * 255, n[2] * 255, n.length > 3 ? n[3] : 1];
+      return null;
+    };
+    const bgA = read('--bg');
+    const inA = read('--bubble-in');
+    const outA = read('--bubble-out');
+    p.remove();
+    if (!bgA) return null;
+    const flat = (c, under) => [0, 1, 2].map((i) => c[i] * c[3] + under[i] * (1 - c[3]));
+    const bg = flat(bgA, [0, 0, 0]);
+    return { bg, bubbleIn: inA ? flat(inA, bg) : null, bubbleOut: outA ? flat(outA, bg) : null };
+  } catch (_) { return null; }
+}
+
 let applied = [];
 function paint(l) {
   try {
     const root = document.documentElement;
     for (const a of applied) { root.removeAttribute(a); root.style.removeProperty(a); }
-    const { attrs, vars } = lookView(l);
+    const { attrs, vars } = lookView(l, readPageColours());
     for (const [k, v] of Object.entries(attrs)) root.setAttribute(k, v);
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     applied = [...Object.keys(attrs), ...Object.keys(vars)];
@@ -121,6 +192,11 @@ base.subscribe((l) => {
     else localStorage.setItem(LOOK_KEY, JSON.stringify(l));
   } catch (_) { /* private mode */ }
 });
+
+/** The page changed under the look (a theme, a scheme, a chat opened): the ink is worked out again against the new background. */
+export function refreshLook() {
+  paint(get(base));
+}
 
 export function resetLook() {
   base.set({ ...LOOK_DEFAULT });
