@@ -174,6 +174,7 @@ type groupBackend interface {
 	ListGroupMembers(groupID string) ([]GroupMemberDTO, error)
 	ListGroups() ([]GroupDTO, error)
 	RemoveGroupMember(groupID, memberID string, ban bool) error
+	ForgetGroup(groupID string) error
 	RetryPendingJoins() (int, error)
 	UnbanGroupMember(groupID, memberID string) error
 	GroupBans(groupID string) ([]string, error)

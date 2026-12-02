@@ -74,6 +74,8 @@ type ConversationDTO struct {
 	PendingUntil int64 `json:"pendingUntil,omitempty"`
 	// PendingExpired: that time has passed and nobody answered; the request is not repeated
 	PendingExpired bool `json:"pendingExpired,omitempty"`
+	// Ended: a space we were removed from ("removed") or banned from ("banned") and its line stays in the list (1d stub).
+	Ended string `json:"ended,omitempty"`
 	// a group whose requests to join wait for me to decide (those who let members in)
 	Requests int `json:"requests,omitempty"`
 	// Closed: the owner deleted the space; it is an archive to read, and the window takes it off the list

@@ -55,6 +55,7 @@ type v2Messenger interface {
 	GroupSetRole(ctx context.Context, id, node, role string) error
 	GroupTransfer(ctx context.Context, id, node string) error
 	GroupRemove(ctx context.Context, id, node string, ban bool) error
+	ForgetGroup(id string) error
 	GroupUnban(ctx context.Context, id, node string) error
 	GroupBans(id string) ([]app.GroupBanned, error)
 	GroupTimeout(ctx context.Context, id, node string, minutes int) error

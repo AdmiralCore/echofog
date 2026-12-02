@@ -726,6 +726,14 @@ export function GroupBans(arg1) {
   return window['go']['main']['App']['GroupBans'](arg1);
 }
 
+export function ForgetGroup(arg1) {
+  return window['go']['main']['App']['ForgetGroup'](arg1);
+}
+
+export function RetryPendingJoins() {
+  return window['go']['main']['App']['RetryPendingJoins']();
+}
+
 export function RemoveJoinedPeer(arg1) {
   return window['go']['main']['App']['RemoveJoinedPeer'](arg1);
 }

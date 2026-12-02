@@ -136,7 +136,10 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
-	Unread         int
+	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); it stays in
+	// the list until it is removed from there (stub: the red commit).
+	Ended  string
+	Unread int
 }
 
 // GroupMember is one member of a group.
@@ -279,6 +282,14 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Role = m.Role.Name
 			out.Owner = m.Role.Rank >= 100
 		}
+	}
+	if out.Pending && r.Ended != "" && (r.Ended != "banned" || bannedHere(cv, c)) {
+		// we were removed from it or banned: that is not a request waiting to be let in
+		out.Pending, out.Ended = false, r.Ended
+	}
+	if out.Pending && r.waitOver(a.cfg.Clock.Now()) && bannedHere(cv, c) {
+		// the request's term is over with no answer, and our own log still holds the ban: the line says so
+		out.Pending, out.Ended = false, "banned"
 	}
 	if !out.Pending {
 		out.Members = len(members)
@@ -551,6 +562,7 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 	}
 	a.publishGroup(ctx, cv, c, raw)
 	// the member list no longer holds them: they hear of it from us
+	a.forgetHanded(id, m.Pub) // the one removed may be given the history again when they come back by a link
 	a.sendEvent(ctx, m.Pub, raw)
 	return nil
 }
@@ -1220,7 +1232,7 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	sent := false
 	for _, k := range to {
 		key := hex.EncodeToString(k[:])
-		if a.stillQueued(r, key) {
+		if !r.waitOver(a.cfg.Clock.Now()) && a.stillQueued(r, key) { // after the term the earlier ask is no reason to keep quiet
 			continue
 		}
 		if id, err := a.sendJoin(ctx, k, m); err == nil {
@@ -1643,8 +1655,14 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		if len(m.Member) == 32 && types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) == l.Self() && m.Author != l.Self() {
 			switch m.Action {
 			case convlog.MemberRemove:
+				if !l.Participant(ch.Conv, l.Self()) { // a removal we have been let back in after is stale
+					b.markEnded(ch.Conv.Group, "removed")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
 			case convlog.MemberBan:
+				if !l.Participant(ch.Conv, l.Self()) {
+					b.markEnded(ch.Conv.Group, "banned")
+				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}
 		}

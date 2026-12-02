@@ -199,3 +199,8 @@ func (n *NodeApi) SubscribeGroupEvents(cb func(GroupEvent)) {
 func (n *NodeApi) TransferGroupOwnership(groupID, memberID string) error {
 	return n.groupDomain().TransferGroupOwnership(groupID, memberID)
 }
+
+// ForgetGroup removes a space from the list. The protocol-1 groups do not keep an ended line to remove.
+func (n *NodeApi) ForgetGroup(groupID string) error {
+	return n.groupDomain().ForgetGroup(groupID)
+}

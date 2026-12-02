@@ -456,3 +456,21 @@ func (a *App) SaveSpaceMeta(groupID, title, description string) error {
 	}
 	return n.SaveSpaceMeta(groupID, title, description)
 }
+
+// ForgetGroup removes a space this node is not in from the list (an ended line, a request given up).
+func (a *App) ForgetGroup(groupID string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ForgetGroup(groupID)
+}
+
+// RetryPendingJoins asks again, from here, to be let into the spaces whose request is still waiting.
+func (a *App) RetryPendingJoins() (int, error) {
+	n := a.getAPI()
+	if n == nil {
+		return 0, errNodeNotStarted
+	}
+	return n.RetryPendingJoins()
+}
