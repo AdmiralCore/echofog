@@ -27,13 +27,14 @@ export const SKINS = [
   { id: 'aurora', group: 2, scheme: 'dark', accent: '#4dffc3', glass: false },
   { id: 'sunset', group: 2, scheme: 'dark', accent: '#ffb347', glass: true },
   { id: 'ocean', group: 2, scheme: 'dark', accent: '#2fd8c8', glass: true },
-  { id: 'blocks', group: 3, scheme: 'dark', accent: '#5fb83a', glass: false },
+  { id: 'blocks', group: 3, scheme: 'dark', accent: '#5fb83a', glass: false, hidden: true },
   { id: 'castle', group: 3, scheme: 'dark', accent: '#e2b64f', glass: false },
   { id: 'nord', group: 3, scheme: 'dark', accent: '#d9d4c7', glass: true },
   { id: 'arena', group: 3, scheme: 'dark', accent: '#ff3b47', glass: false },
   { id: 'waste', group: 3, scheme: 'dark', accent: '#f2c230', glass: true },
   { id: 'arcade', group: 3, scheme: 'dark', accent: '#ffd400', glass: false },
 ];
+// hidden: true keeps a theme known (a saved choice still applies) but out of the panel; "Blocks" waits for LOOK-11 (panels with a shadow)
 const BY_ID = new Map(SKINS.map((s) => [s.id, s]));
 
 /** the id when it is a known theme, else 'default' (the look without a chosen theme) */
