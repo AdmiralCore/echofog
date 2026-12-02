@@ -66,7 +66,7 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 			return c, CountryAuto
 		}
 	}
-	for _, a := range r.planInfo().Addrs {
+	for _, a := range r.localAddrList() {
 		if c, ok := r.Country(a.Unmap()); ok && c != "" {
 			return c, CountryAuto
 		}
@@ -82,7 +82,28 @@ func (r *Runtime) OwnCountry() (string, CountrySource) {
 // It is a suggestion for the user to confirm with SetCountry, never a source of OwnCountry: one
 // peer must not be able to move the client to a looser row (draft join-policy.md §2.3).
 func (r *Runtime) SuggestedCountry() (string, bool) {
-	return "", false // JOIN-POLICY-SPEC-1: signature stub, the behaviour is the implementation task
+	if r.countryNone() {
+		return "", false // the user chose not to specify a country: no nagging
+	}
+	if _, src := r.OwnCountry(); src != CountryUnknown {
+		return "", false // a country is decided already
+	}
+	ip, ok := r.observer.Lead()
+	if !ok {
+		return "", false
+	}
+	cc, ok := r.Country(ip.Unmap())
+	if !ok || cc == "" {
+		return "", false
+	}
+	return cc, true
+}
+
+// countryNone says the user chose "do not specify a country".
+func (r *Runtime) countryNone() bool {
+	r.countryMu.Lock()
+	defer r.countryMu.Unlock()
+	return r.countryOff
 }
 
 // ownCountry is the country the policy decides by; "" selects the unknown row.

@@ -427,13 +427,16 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		}
 		attempts := opt.Attempts
 		if len(attempts) == 0 {
-			attempts = carrier.Plan(card, r.planInfo())
+			attempts = carrier.Plan(card, r.planInfoFor(opt.Explicit))
 		}
 		attempts = r.pathAttempts(est, attempts)
 		// A new path is a new direct dial: the country policy applies to it as to the first one.
+		// An explicit path (a peer the user named) is not cut by the row, as in dial (JOIN-POLICY-1).
 		var perr error
-		if attempts, _, perr = r.applyRoutePolicy(card, attempts, false); perr != nil {
-			return 0, perr
+		if !opt.Explicit {
+			if attempts, _, perr = r.applyRoutePolicy(card, attempts, false); perr != nil {
+				return 0, perr
+			}
 		}
 		if len(attempts) == 0 {
 			return 0, fmt.Errorf("%w: %s", ErrNoRoute, est.Peer.DeviceID)

@@ -59,6 +59,10 @@ func DialFailureClass(err error) string {
 		return FailPathLimit
 	case errors.As(err, &rejected):
 		return FailRejected
+	case errors.Is(err, carrier.ErrBorderNoCamouflage):
+		return FailBorder // named before need-relay: it wraps it
+	case errors.Is(err, carrier.ErrBorderNoCamouflage):
+		return FailBorder // named before need-relay: it wraps it
 	case errors.Is(err, carrier.ErrNeedRelay):
 		return FailNeedRelay
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
