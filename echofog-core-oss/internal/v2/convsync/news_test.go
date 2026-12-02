@@ -306,7 +306,7 @@ func TestAWantWaitsForTheEventOnItsWay(t *testing.T) {
 	msg := c.members[1].e.Log().News(c.group, raw)
 	sent := c.watch()
 	c.tell(1, 30, msg.GetIhave())
-	c.advance(AnnounceWait - time.Millisecond)
+	c.advance(299 * time.Millisecond) // just under AnnounceWait
 	if n := wants(*sent, 30); n != 0 {
 		t.Fatalf("asked at once: %d", n)
 	}
