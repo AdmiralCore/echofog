@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 	"time"
 
@@ -16,48 +17,9 @@ import (
 // convlog/channels.go). A text channel is a ChatRef with Channel set; a voice room is joined as the
 // group's call in that room, which never rings the members (they see it going on instead).
 
-// ChannelDTO is one channel of a group, a category, or (ChatMainChannel) the main channel.
-type ChannelDTO struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Voice    bool   `json:"voice"`
-	Topic    string `json:"topic,omitempty"`
-	ReadOnly bool   `json:"readOnly"` // only managers post (an announcements channel)
-	Position int32  `json:"position"`
-	Parent   string `json:"parent,omitempty"`   // the category it is in
-	Category bool   `json:"category,omitempty"` // a category: a heading for the channels in it
-	SlowSecs uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
-	Open     string `json:"open,omitempty"`     // the main channel: the channel the group opens on
-	// Overrides are what roles may do in it otherwise than in the group (role "*": everyone)
-	Overrides []convlog.Override `json:"overrides,omitempty"`
-	Unread    int                `json:"unread"`
-	LastTS    int64              `json:"lastTs"` // ms
-	// Mentions: unread messages that name me; Last: the channel's last message (the column shows it)
-	Mentions int          `json:"mentions,omitempty"`
-	Last     *ChatMessage `json:"last,omitempty"`
-	// CanSend: I may post in it; CanJoin: I may join its call (a voice room)
-	CanSend bool `json:"canSend"`
-	CanJoin bool `json:"canJoin"`
-	// Call: a voice room's call going on now, with who is in it
-	Call *GroupCall `json:"call,omitempty"`
-}
+type ChannelDTO = v2api.ChannelDTO
 
-// ChannelSpec is a channel or a category as the app wants it (ChatChannelSave), or the main
-// channel's settings (ChatMainChannelSave: ID, Voice, Category and Parent are not used).
-type ChannelSpec struct {
-	ID       string `json:"id"` // "" creates a new channel
-	Name     string `json:"name"`
-	Voice    bool   `json:"voice"`
-	Topic    string `json:"topic"`
-	ReadOnly bool   `json:"readOnly"`
-	Position int32  `json:"position"`
-	Parent   string `json:"parent"`
-	Category bool   `json:"category"`
-	SlowSecs uint32 `json:"slowSecs"`
-	Open     string `json:"open"`
-	// Overrides: per role, the channel's permissions granted (allow) or taken (deny) in it
-	Overrides []convlog.Override `json:"overrides"`
-}
+type ChannelSpec = v2api.ChannelSpec
 
 func channelDTO(ch convlog.Channel) ChannelDTO {
 	return ChannelDTO{ID: ch.ID, Name: ch.Name, Voice: ch.Voice, Topic: ch.Topic, ReadOnly: ch.ReadOnly, Position: ch.Position,

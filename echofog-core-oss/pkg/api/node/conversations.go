@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 	"time"
 
@@ -17,96 +18,19 @@ import (
 // every operation on one — edit, delete, reaction, pin, reply, comment in a thread — is a signed
 // event that syncs between the participants. See docs/design/conversation-log.md.
 
-// ChatMessage is a message as a chat shows it: every operation on it resolved (the text after
-// edits, deleted, reactions, pin, replies in its thread) and, for my own, its delivery state.
-type ChatMessage = convlog.Message
+type ChatMessage = v2api.ChatMessage
 
-// ChatReaction is one emoji on a message and who set it.
-type ChatReaction = convlog.Reaction
+type ChatReaction = v2api.ChatReaction
 
-// ChatRef names a chat: a direct chat with a peer (Kind "dm", ID its peer id hex) or a group (Kind
-// "group", ID the group id).
-type ChatRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-	// Channel is a group's channel ("" the main one); history, sending and reading follow it.
-	Channel string `json:"channel,omitempty"`
-}
+type ChatRef = v2api.ChatRef
 
-// ConversationDTO is one entry of the chat list.
-type ConversationDTO struct {
-	Ref    ChatRef      `json:"ref"`
-	Conv   string       `json:"conv"`
-	Title  string       `json:"title,omitempty"` // a group's title (a direct chat is named by the contact)
-	Last   *ChatMessage `json:"last,omitempty"`
-	LastTS int64        `json:"lastTs"` // ms
-	Unread int          `json:"unread"`
-	// MutedUntil: notifications of this chat are silenced until then (unix seconds; 0 none)
-	MutedUntil int64 `json:"mutedUntil,omitempty"`
-	Request    bool  `json:"request"` // a stranger's chat: shown among the message requests
-	// Asks: a message request waits for a decision (protocol 2; a former contact's chat is a stranger's and asks nothing)
-	Asks bool `json:"asks,omitempty"`
-	// Upgraded: the chat runs on the log, so replies, threads, edits, deletes, reactions and pins
-	// work. A group runs on it once every member's app does; until then only plain messages.
-	Upgraded bool `json:"upgraded"`
+type ConversationDTO = v2api.ConversationDTO
 
-	// Kind is "direct", "group" or "channel"; Name is what the list shows (the contact's alias,
-	// the group's title).
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	// a direct chat: the other side, whether it is connected, whether I blocked it
-	PeerID  string `json:"peerId,omitempty"`
-	PubKey  string `json:"pubKey,omitempty"`
-	Avatar  string `json:"avatar,omitempty"` // the picture I set for the contact (base64)
-	Online  bool   `json:"online"`
-	Blocked bool   `json:"blocked"`
-	// a group: my role and how many are in it
-	Role    string `json:"role,omitempty"`
-	Members int    `json:"members,omitempty"`
-	// Can is what I may do in the chat.
-	Can ConvCan `json:"can"`
-	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go)
-	Pending string `json:"pending,omitempty"`
-	// PendingUntil: for a group we wait to be let into, the time (unix seconds) up to which the request
-	// is repeated (protocol 2)
-	PendingUntil int64 `json:"pendingUntil,omitempty"`
-	// PendingExpired: that time has passed and nobody answered; the request is not repeated
-	PendingExpired bool `json:"pendingExpired,omitempty"`
-	// a group whose requests to join wait for me to decide (those who let members in)
-	Requests int `json:"requests,omitempty"`
-	// Closed: the owner deleted the space; it is an archive to read, and the window takes it off the list
-	Closed bool `json:"closed,omitempty"`
-}
+type ChatPage = v2api.ChatPage
 
-// ChatPage is one page of a chat or a thread; Next is the cursor of the following page, "" at the
-// end.
-type ChatPage struct {
-	Messages []ChatMessage `json:"messages"`
-	Next     string        `json:"next"`
-}
+type SendRequest = v2api.SendRequest
 
-// SendRequest is a message to send.
-type SendRequest struct {
-	Text    string `json:"text"`
-	ReplyTo string `json:"replyTo,omitempty"` // the message answered
-	Thread  string `json:"thread,omitempty"`  // the root message of the thread (a comment)
-	// Metadata is the optional JSON block the sender attaches to the message: a drawing
-	// (docs/protocol/v2/doodles.md), a tone, and so on. It never changes how an older client shows
-	// the message: the text stays the fallback.
-	Metadata string `json:"metadata,omitempty"`
-}
-
-// ConvChange is pushed to the app when a chat changes: the chat-list entry and the messages that
-// are new or changed.
-type ConvChange struct {
-	Ref          ChatRef         `json:"ref"`
-	Conversation ConversationDTO `json:"conversation"`
-	Messages     []ChatMessage   `json:"messages"`
-	// Reload: the whole chat was computed again (a membership change); read it afresh.
-	Reload bool `json:"reload,omitempty"`
-	// Rev grows with every change; one older than the last one seen for a chat is stale.
-	Rev uint64 `json:"rev"`
-}
+type ConvChange = v2api.ConvChange
 
 var (
 	// ErrNeedsUpgrade: the group does not run on the log yet (a member's app is older), so only

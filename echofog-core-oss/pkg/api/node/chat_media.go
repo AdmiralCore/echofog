@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/base64"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"regexp"
 	"strings"
 
@@ -13,21 +14,9 @@ import (
 // What a chat holds besides its text: photos and videos, other files, and the links its messages
 // carry, newest first. And the profile I keep of a contact: the name and picture I gave it.
 
-// ChatLink is a link a message carries.
-type ChatLink struct {
-	URL       string `json:"url"`
-	MessageID string `json:"messageId"`
-	Author    string `json:"author"`
-	Mine      bool   `json:"mine"`
-	TS        int64  `json:"ts"` // ms
-}
+type ChatLink = v2api.ChatLink
 
-// ChatAttachments is what ChatAttachments returns.
-type ChatAttachments struct {
-	Media []ChatMessage `json:"media"` // photos and videos
-	Files []ChatMessage `json:"files"` // every other file
-	Links []ChatLink    `json:"links"`
-}
+type ChatAttachments = v2api.ChatAttachments
 
 const attachmentScan = 3000
 

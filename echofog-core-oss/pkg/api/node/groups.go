@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"strings"
 	"sync"
@@ -34,60 +35,11 @@ const (
 	maxGroupText   = 8192
 )
 
-type GroupDTO struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Kind        string `json:"kind"`
-	ReadOnly    bool   `json:"readOnly"`
-	Creator     string `json:"creator"`
-	CreatedAt   int64  `json:"createdAt"`
-	Members     int    `json:"members"`
-	MyRole      string `json:"myRole"`
-	// Closed: the owner closed the group; it is an archive to read
-	Closed bool `json:"closed,omitempty"`
-	// PendingUntil: while we wait to be let in, the time (unix seconds) up to which the request is
-	// repeated (protocol 2)
-	PendingUntil int64 `json:"pendingUntil,omitempty"`
-	// PendingExpired: that time has passed and nobody answered; the request is not repeated
-	PendingExpired bool `json:"pendingExpired,omitempty"`
-}
+type GroupDTO = v2api.GroupDTO
 
-type GroupMemberDTO struct {
-	PeerID    string `json:"peerId"`
-	Role      string `json:"role"`
-	RoleTitle string `json:"roleTitle,omitempty"` // a custom (or renamed) role's name
-	RoleColor uint32 `json:"roleColor,omitempty"` // 0xRRGGBB
-	JoinedAt  int64  `json:"joinedAt"`
-	IsMe      bool   `json:"isMe"`
-	Online    bool   `json:"online"` // the node has a link to them now (oneself: always)
-	// what I may do to this member: remove, ban, give one of Roles (its present role included),
-	// hand the group over to them
-	CanKick     bool     `json:"canKick"`
-	CanBan      bool     `json:"canBan"`
-	Roles       []string `json:"roles,omitempty"`
-	CanTransfer bool     `json:"canTransfer"`
-	// Timeout: until when they may not write (unix seconds, 0 none); CanTimeout: I may give or
-	// lift one (a member below my rank, and I may remove members)
-	Timeout    int64 `json:"timeout,omitempty"`
-	CanTimeout bool  `json:"canTimeout"`
-}
+type GroupMemberDTO = v2api.GroupMemberDTO
 
-type GroupMessageDTO struct {
-	ID        string        `json:"id"`
-	GroupID   string        `json:"groupId"`
-	Sender    string        `json:"sender"`
-	Text      string        `json:"text"`
-	Timestamp int64         `json:"timestamp"`
-	IsMine    bool          `json:"isMine"`
-	Delivered int           `json:"delivered"` // members whose node took it at once
-	Queued    int           `json:"queued"`    // members who are offline: it is sent when they are back
-	Failed    int           `json:"failed"`
-	File      *GroupFileDTO `json:"file,omitempty"` // a file posted in the group (Text is its name)
-	// Verified: the author is certain, by their signature or because the message came over their
-	// own session. Only history from a member of an older version can be unverified.
-	Verified bool `json:"verified"`
-}
+type GroupMessageDTO = v2api.GroupMessageDTO
 
 // storedGroupMsg is a message as kept: with its author's signature, so it can be handed to a
 // newcomer as history that cannot be altered on the way.
@@ -97,20 +49,7 @@ type storedGroupMsg struct {
 	FD  string `json:"fd,omitempty"` // digest of the file offer the signature covers
 }
 
-// GroupFileDTO is the file of a group message; its transfer (GetFileTransfer with ID) has the state.
-type GroupFileDTO struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
-	Mime string `json:"mime,omitempty"`
-	// a picture's thumbnail (base64 JPEG) and its size
-	Thumb string `json:"thumb,omitempty"`
-	TW    int    `json:"tw,omitempty"`
-	TH    int    `json:"th,omitempty"`
-	// Channel and Thread are where in a space it was posted ("" the main channel, no thread)
-	Channel string `json:"channel,omitempty"`
-	Thread  string `json:"thread,omitempty"`
-}
+type GroupFileDTO = v2api.GroupFileDTO
 
 // maxThumb bounds a thumbnail somebody else sent (ours are about 6 KB).
 const maxThumb = 16 << 10

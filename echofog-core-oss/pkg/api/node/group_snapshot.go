@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"io"
 	"os"
 	"strings"
@@ -42,11 +43,7 @@ type groupSnapshot struct {
 	Events [][]byte `json:"events"`
 }
 
-// GroupSnapshotInfo is what an import brought.
-type GroupSnapshotInfo struct {
-	Group  GroupDTO `json:"group"`
-	Events int      `json:"events"` // new to this log
-}
+type GroupSnapshotInfo = v2api.GroupSnapshotInfo
 
 func snapshotKey(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, chacha20poly1305.KeySize)

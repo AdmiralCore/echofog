@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sort"
 	"strings"
 	"time"
@@ -32,12 +33,7 @@ type joinRequest struct {
 	Origin string `json:"-"`
 }
 
-// GroupJoinRequestDTO is a request waiting for a decision.
-type GroupJoinRequestDTO struct {
-	PeerID string `json:"peerId"`
-	TS     int64  `json:"ts"`
-	Invite string `json:"invite,omitempty"` // the invitation's note
-}
+type GroupJoinRequestDTO = v2api.GroupJoinRequestDTO
 
 // noteRequestLocked keeps a newcomer's request, if we may decide on it. Call with f.mu held.
 func (f *groupsFacade) noteRequestLocked(groupID string, origin types.PeerID, pubHex string, inv convlog.Invite) []func() {
@@ -249,8 +245,7 @@ func (n *v1GroupBackend) GroupTimeout(groupID, memberID string, minutes int) err
 	return nil
 }
 
-// GroupModEntry is one line of a group's moderation log.
-type GroupModEntry = convlog.ModEntry
+type GroupModEntry = v2api.GroupModEntry
 
 // GroupModerationLog is what a group's members did to each other, the newest first.
 func (n *v1GroupBackend) GroupModerationLog(groupID string) ([]GroupModEntry, error) {

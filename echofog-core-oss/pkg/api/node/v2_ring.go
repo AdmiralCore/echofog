@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 	"time"
 
@@ -8,15 +9,7 @@ import (
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
 
-// IncomingCall is a call invitation of a direct chat (T11.4b): the event the desktop shows as
-// "call:incoming", or as "call:missed" when the invitation came too late to ring.
-type IncomingCall struct {
-	CallID      string `json:"callId"`
-	Coordinator string `json:"coordinator"`
-	From        string `json:"from"`      // the node ID of the caller
-	Timestamp   int64  `json:"timestamp"` // when the invitation was written, ms
-	Missed      bool   `json:"missed"`
-}
+type IncomingCall = v2api.IncomingCall
 
 // v2Now is the clock of the ring decision; a test replaces it.
 var v2Now = time.Now

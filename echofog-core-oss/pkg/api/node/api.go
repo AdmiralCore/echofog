@@ -256,13 +256,7 @@ func (n *v1ChatBackend) SendMessage(pubKeyHex string, text string) error {
 // errNoChat: a server-role node runs no messenger or contacts.
 var errNoChat = errors.New("chat is off on a server-role node")
 
-// MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient
-// ("delivered") or given up ("expired").
-type MessageStateDTO struct {
-	PeerID string `json:"peer_id"`
-	ID     string `json:"id"`
-	State  string `json:"state"`
-}
+type MessageStateDTO = v2api.MessageStateDTO
 
 // OnMessageState calls cb whenever the state of a message of ours changes.
 func (n *v1ChatBackend) OnMessageState(cb func(MessageStateDTO)) {

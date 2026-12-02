@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/json"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"os"
 
 	"github.com/echofog/echofog-core/internal/v2/achieve"
@@ -11,22 +12,9 @@ import (
 // conversation log (docs/protocol/v2/achievements.md). No server, no upload and no ranking; an item
 // carries no conversation, peer, name or file.
 
-// AchievementDTO is one achievement of the list.
-type AchievementDTO struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"` // "personal" or "shared"
-	Progress int    `json:"progress"`
-	Goal     int    `json:"goal"`
-	Unlocked bool   `json:"unlocked"`
-	// At is the signed time (ms) at which the rule became true; 0 for a count goal.
-	At int64 `json:"at,omitempty"`
-}
+type AchievementDTO = v2api.AchievementDTO
 
-// AchievementsDTO is the list and the state of the "do not show my achievements" switch.
-type AchievementsDTO struct {
-	Hidden bool             `json:"hidden"`
-	Items  []AchievementDTO `json:"items"`
-}
+type AchievementsDTO = v2api.AchievementsDTO
 
 // ChatAchievements counts the achievements of this profile. The personal ones are absent when the
 // switch is on; the shared ones stay, because they describe a conversation, not a person.
