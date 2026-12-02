@@ -147,7 +147,9 @@ func (s *v2Subs) rememberState(cb func(MessageStateDTO)) {
 // into the DTOs the frontend knows. What the app layer cannot do yet answers ErrV2NotBuilt through the
 // embedded pending backend.
 type v2MsgBackend struct {
-	v2PendingBackend
+	v2PendingChat
+	v2PendingGroup
+	v2PendingFile
 	app v2Messenger
 
 	mu          sync.Mutex

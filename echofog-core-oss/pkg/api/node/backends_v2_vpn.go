@@ -46,7 +46,7 @@ const wholeStartTimeout = 3 * time.Minute
 // The market, payment, the probes, the whole-computer mode and the automatic switch are not part of
 // it and answer as the pending backend does.
 type v2VPNBackend struct {
-	v2PendingBackend
+	v2PendingVPN
 	app v2VPN
 }
 

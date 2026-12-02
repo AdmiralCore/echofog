@@ -66,7 +66,7 @@ func v2Err(err error) error {
 // v2NetBackend is the protocol 2 network and access backend. The methods the app layer does not
 // have yet answer ErrV2NotBuilt through the embedded pending backend.
 type v2NetBackend struct {
-	v2PendingBackend
+	v2PendingNet
 	app v2App
 	api *NodeApi // the saved settings (proxy, anonymous mode) live on the facade
 	// link reports the connection state of the keeper; nil falls back to the app's session count.
@@ -79,7 +79,7 @@ type v2NetBackend struct {
 
 // v2ContactBackend is the protocol 2 contacts backend.
 type v2ContactBackend struct {
-	v2PendingBackend
+	v2PendingContact
 	app v2App
 }
 

@@ -39,7 +39,7 @@ var _ v2Calls = (*app.Calls)(nil)
 // Group and room calls, the call path and the relay choice stay pending: they need the v2 chat and
 // relay layers.
 type v2CallBackend struct {
-	v2PendingBackend
+	v2PendingCall
 	calls v2Calls
 	gc    v2GroupCalls // the calls of groups, once attached (backends_v2_groupcall.go)
 
