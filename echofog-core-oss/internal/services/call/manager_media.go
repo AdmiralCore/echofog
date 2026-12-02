@@ -314,6 +314,7 @@ type StreamDiag struct {
 	VideoDropped    uint64 // ... it dropped because a peer's queue was full
 	VideoFailed     uint64 // ... whose send failed
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
+	KeyAsks         KeyframeAsks
 	// Regulator is the rate control of an own stream (nil: not the node's own).
 	Regulator *RegulatorDiag
 	// Link is the way the stream takes; SentFeedback what the node last reported on a stream it
@@ -352,7 +353,7 @@ func (m *CallManager) StreamDiag(streamID string) (StreamDiag, bool) {
 	st := d.Stats()
 	out := StreamDiag{StreamCounters: d.StreamStats()[streamID], Own: own,
 		VideoSent: st.Outbox.Sent[media.ClassVideo], VideoDropped: st.Outbox.Dropped[media.ClassVideo],
-		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load()}
+		VideoFailed: st.Outbox.Failed[media.ClassVideo], KeyframesServed: m.keyframesServed.Load(), KeyAsks: m.KeyframeAsks()}
 	if own {
 		out.SendKbps, out.Regulator = kbps, reg
 	}
@@ -396,6 +397,26 @@ func (m *CallManager) sendRateLocked(room *ActiveRoomState) (kbps, presetKbps in
 		kbps = presetKbps
 	}
 	return kbps, presetKbps
+}
+
+// KeyframeAsks counts the key pictures this node asked of its own encoder, by reason (PIC-KF-0).
+type KeyframeAsks struct{ Viewer, Rewind, User uint64 }
+
+// KeyframeAsks is what the node asked of its own encoder so far.
+func (m *CallManager) KeyframeAsks() KeyframeAsks {
+	return KeyframeAsks{Viewer: m.keyAskViewer.Load(), Rewind: m.keyAskRewind.Load(), User: m.keyAskUser.Load()}
+}
+
+// countKeyAsk counts one key picture asked of the own encoder, by its reason.
+func (m *CallManager) countKeyAsk(reason string) {
+	switch reason {
+	case keyframeForViewer:
+		m.keyAskViewer.Add(1)
+	case keyframeForRewind:
+		m.keyAskRewind.Add(1)
+	case keyframeForUser:
+		m.keyAskUser.Add(1)
+	}
 }
 
 // KeyframesServed counts keyframe requests that reached this node as a broadcaster.

@@ -62,6 +62,9 @@ type StreamMetrics struct {
 	LateAfterGiveUp  *uint64  `json:"lateAfterGiveUp,omitempty"`
 	Incomplete       *uint64  `json:"incomplete,omitempty"` // units that never had all fragments, all streams
 	KeyframeRequests *uint64  `json:"keyframeRequests,omitempty"`
+	KeyAskViewer     *uint64  `json:"keyAskViewer,omitempty"` // key pictures asked of the own encoder, by reason (PIC-KF-0)
+	KeyAskRewind     *uint64  `json:"keyAskRewind,omitempty"`
+	KeyAskUser       *uint64  `json:"keyAskUser,omitempty"`
 
 	// the sound of the call, the bridge to the window, the process
 	AudSent        *uint64  `json:"audSent,omitempty"`
@@ -94,6 +97,7 @@ func streamStatsDTO(d call.StreamDiag, noPath uint64) StreamStatsDTO {
 	x.LostFinal = ptr(d.LostUnits)
 	x.NackRepaired, x.LateAfterGiveUp = ptr(d.NackRepaired), ptr(d.Late)
 	x.Incomplete, x.KeyframeRequests = ptr(d.Incomplete), ptr(d.KeyframesAsked)
+	x.KeyAskViewer, x.KeyAskRewind, x.KeyAskUser = ptr(d.KeyAsks.Viewer), ptr(d.KeyAsks.Rewind), ptr(d.KeyAsks.User)
 	x.AudSent, x.AudDelivered, x.AudDropped = ptr(d.AudioSent), ptr(d.AudioDelivered), ptr(d.AudioDropped)
 	if rx := d.Rx; rx != nil {
 		x.RxPackets, x.RxBytes, x.RxDup, x.RxReordered = ptr(rx.Packets), ptr(rx.Bytes), ptr(rx.Duplicates), ptr(rx.Reordered)

@@ -7,6 +7,7 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
+import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
 import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
 
@@ -1324,8 +1325,10 @@ class CallService {
         // the app's own capture: its totals in the shape of the browser's
         const n = await app().NativeScreenStats?.();
         if (n?.active) {
-          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
+          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, keyframes: n.keyframes, keyBytes: n.keyBytes, qpAvg: n.qpAvg, qpMax: n.qpMax, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
             width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encodeMode || n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
+          // how long the last frame waited in the pacer (the desktop's capture, not the core's counters)
+          out.pacerMs = typeof n.pacerDelayMs === 'number' ? n.pacerDelayMs : null;
         }
       } else if (own) {
         const tx = streamId === get(callState).cameraStreamId ? this.tx?.camera : this.tx?.screen;
@@ -1336,7 +1339,21 @@ class CallService {
         report = rx ? await rx.getStats() : null;
       }
       const b = out.browser || {};
+      // the sound's counters (the bridge's audio, STREAM-METRICS-1b): sent and received bytes, the
+      // concealed samples, the jitter buffer, the samples the buffer inserted or removed, the level
+      const au = {};
+      out.audio = au;
       report?.forEach((r) => {
+        if (r.kind === 'audio') {
+          if (r.type === 'media-source') au.level = r.audioLevel ?? null;
+          if (r.type === 'outbound-rtp') au.sentBytes = r.bytesSent ?? 0;
+          if (r.type === 'inbound-rtp') Object.assign(au, {
+            recvBytes: r.bytesReceived ?? 0, concealed: r.concealedSamples || 0, totalSamples: r.totalSamplesReceived || 0,
+            jbDelay: r.jitterBufferDelay || 0, jbCount: r.jitterBufferEmittedCount || 0,
+            insDecel: r.insertedSamplesForDeceleration || 0, remAccel: r.removedSamplesForAcceleration || 0,
+          });
+          return;
+        }
         if (r.kind && r.kind !== 'video') return;
         if (r.type === 'media-source') b.captureFps = r.framesPerSecond || 0;
         if (r.type === 'outbound-rtp' || r.type === 'inbound-rtp') Object.assign(b, {
@@ -1347,6 +1364,8 @@ class CallService {
           freezes: r.freezeCount || 0, freezeSec: r.totalFreezesDuration || 0, pli: r.pliCount || 0, nack: r.nackCount || 0,
           codecTime: r.totalEncodeTime ?? r.totalDecodeTime ?? 0,
           jbDelay: r.jitterBufferDelay || 0, jbCount: r.jitterBufferEmittedCount || 0,
+          // the frame intervals: the sums of the time between frames and of its squares (the display's jitter)
+          interTotal: r.totalInterFrameDelay || 0, interSq: r.totalSquaredInterFrameDelay || 0,
           impl: r.encoderImplementation || r.decoderImplementation || '',
           hw: r.powerEfficientEncoder ?? r.powerEfficientDecoder ?? null,
           limit: r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '',
@@ -1354,6 +1373,19 @@ class CallService {
       });
       out.browser = b;
     } catch (_) { /* the call is closing */ }
+    // PIC-PACE-1: the pace meter of the video that shows the stream (the same callback chain the bridge watch reads),
+    // the screen's refresh rate and whether the window is hidden (a hidden window gets no callbacks)
+    try {
+      if (!own && media && typeof document !== 'undefined') {
+        const el = Array.from(document.querySelectorAll('video')).find((v) => v.srcObject === media);
+        const w = el ? observeVideo(el) : null;
+        if (w?.supported) out.show = w.meter.snapshot();
+      }
+      probeScreenHz();
+      out.hz = screenHz();
+      out.hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      out.nominalFps = get(callState).activeStreams.find((x) => x.streamId === streamId)?.fps || null;
+    } catch (_) { /* no window object */ }
     try { out.node = await app().CallStreamStats?.(streamId); } catch (_) { /* an older core, or no call */ }
     return out;
   }

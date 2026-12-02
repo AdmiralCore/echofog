@@ -3,6 +3,8 @@
 // transport that stops receiving for STALL_MS is a dead bridge, not a quiet screen. The keeper restarts
 // the link on it (medialink.js); nothing is restarted on a quiet picture.
 
+import { observeVideo } from './framepace.js';
+
 export const STALL_MS = 2000;
 
 /**
@@ -59,23 +61,11 @@ export function shownFrames(doc = globalThis.document) {
 }
 
 // the frames each video has presented, counted by requestVideoFrameCallback (FREEZE-1c item 1): the playing
-// time runs on while the bridge is dead, a presented frame does not. A video without the callback counts none.
-const presented = new WeakMap();
-
+// time runs on while the bridge is dead, a presented frame does not. The callback chain is the one framepace.js
+// keeps for the video (PIC-PACE-1): this watch and the pace meter read the same one. A video without the
+// callback counts none.
 function presentedFrames(v) {
-  let p = presented.get(v);
-  if (!p) {
-    p = { count: 0 };
-    presented.set(v, p);
-    if (typeof v.requestVideoFrameCallback === 'function') {
-      const step = () => {
-        p.count++;
-        v.requestVideoFrameCallback(step);
-      };
-      v.requestVideoFrameCallback(step);
-    }
-  }
-  return p.count;
+  return observeVideo(v)?.count ?? 0;
 }
 
 /**

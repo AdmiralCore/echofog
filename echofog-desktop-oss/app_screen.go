@@ -259,7 +259,7 @@ func (a *App) stopNativeScreenLocked(why string) {
 		a.screen.earlier = nativecap.Stats{}
 	}
 	screenLog.Info("Native screen capture stopped", "stream", a.screen.streamID, "why", why, "captured", st.Captured,
-		"encoded", st.Encoded, "sent", st.Sent, "skipped", st.Skipped, "keyframes", st.Keyframes, "mbytes", st.Bytes/1_000_000)
+		"encoded", st.Encoded, "sent", st.Sent, "skipped", st.Skipped, "keyframes", st.Keyframes, "key_kb", st.KeyBytes/1000, "key_max_kb", st.KeyMaxBytes/1000, "mbytes", st.Bytes/1_000_000)
 }
 
 // logNativeScreen puts what the capture does into the log every 10 s, so a stream log (which
@@ -281,6 +281,7 @@ func logNativeScreen(s *nativecap.Stream, streamID string) {
 			}
 			screenLog.Info("Native screen capture", "stream", streamID, "captured_fps", int(rate(prev.Captured, cur.Captured)),
 				"encoded_fps", int(rate(prev.Encoded, cur.Encoded)), "sent_fps", int(rate(prev.Sent, cur.Sent)),
+				"idr", cur.Keyframes-prev.Keyframes, "idr_kb", int((cur.KeyBytes-prev.KeyBytes)/1000), "idr_max_kb", int(cur.KeyMaxBytes/1000),
 				"waits", cur.Skipped-prev.Skipped, "encode_ms", int(ms*10)/10.0, "mbps", int(rate(prev.Bytes, cur.Bytes)*8/1e5)/10.0,
 				"kbps_cap", cur.BitrateKbps, "pacer_ms", int(cur.PacerDelayMs*10)/10.0,
 				"width", cur.Width, "height", cur.Height, "fps", cur.FPS, "lowered", cur.Lowered)

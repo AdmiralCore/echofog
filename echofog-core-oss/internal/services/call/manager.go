@@ -329,6 +329,8 @@ type CallManager struct {
 	rewindCfg rewindConfig
 
 	keyframesServed atomic.Uint64
+	// key pictures asked of our own encoder by reason (PIC-KF-0)
+	keyAskViewer, keyAskRewind, keyAskUser atomic.Uint64
 	// roomLoops counts the room loops still running: a manager outside a call has none. The node
 	// checks it when it stops, so that a room does not outlive the node it was joined on.
 	roomLoops atomic.Int64
