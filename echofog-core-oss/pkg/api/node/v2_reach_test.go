@@ -143,9 +143,11 @@ func diagSide(t *testing.T, name string, p *v2Peer) {
 	}
 	rt := v2RuntimeOf(p)
 	st := rt.Status()
-	t.Logf("DIAG %s device %x: %d sessions", name, rt.Self().DeviceID[:4], len(st.Sessions))
+	self := rt.Self().DeviceID
+	t.Logf("DIAG %s device %x: %d sessions", name, self[:4], len(st.Sessions))
 	for _, s := range st.Sessions {
-		t.Logf("DIAG   %s peer %x path %v paths %v away %v", name, s.Device[:4], s.Path, s.Paths, s.GoingAway)
+		peer := s.Device
+		t.Logf("DIAG   %s peer %x path %v paths %v away %v", name, peer[:4], s.Path, s.Paths, s.GoingAway)
 	}
 	cs := rt.Chat().Stats()
 	t.Logf("DIAG   %s outbox %d", name, cs.Outbox)
