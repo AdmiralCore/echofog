@@ -107,7 +107,7 @@ test('the phone screen is what Android shows, with the desktop cards for the way
   assert.match(root, /window\.__efandroid/);
   assert.match(root, /<PhoneHome \/>/);
   // the desktop's start asks for profiles and a password: a phone has neither
-  assert.match(root, /onMount\(\(\) => \{ if \(!phone\) boot\(\); \}\)/);
+  assert.match(root, /onMount\(\(\) => \{[\s\S]*if \(!phone\) boot\(\);/); // the auto-lock listener (SEC-REST-1) stands in the same hook
   const home = src('lib/views/PhoneHome.svelte');
   for (const card of ['CountryCard', 'BootstrapCard', 'AndroidConnectionCard']) {
     assert.match(home, new RegExp(`<${card} />`), card);
