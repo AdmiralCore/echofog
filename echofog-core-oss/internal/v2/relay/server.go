@@ -32,6 +32,7 @@ type Limits struct {
 	PerIP         int           // circuits per source IP (32)
 	Total         int           // circuits in total (200)
 	PerPair       int           // circuits per (requester, target) node pair (2)
+	PerPairDgram  int           // datagram circuits per node pair (2), counted apart from the stream circuits
 	Idle          time.Duration // idle circuit (5 min)
 	PerCircuit    uint64        // bytes per circuit (4 GiB)
 	PerPeerDay    uint64        // bytes per peer per day (16 GiB)
@@ -53,6 +54,7 @@ func (l *Limits) fill() {
 	def(&l.PerIP, 32)
 	def(&l.Total, 200)
 	def(&l.PerPair, 2)
+	def(&l.PerPairDgram, 2)
 	def(&l.MaxRendezvous, MaxRegisterIDs)
 	if l.MemCapMB > 0 {
 		l.PerSession, l.Total = min(l.PerSession, 16), min(l.Total, 16)
@@ -176,6 +178,7 @@ type Server struct {
 	perSess  map[[16]byte]int
 	perIP    map[netip.Addr]int
 	perPair  map[pairKey]int
+	perPairD map[pairKey]int // datagram circuits
 	usedCIDs map[uint64]struct{}
 	cidOrder []cidStamp
 	day      int64
@@ -247,7 +250,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	return &Server{cfg: cfg, clk: cfg.Clock,
 		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{},
-		perPair: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
+		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
 		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]registration{},
 		rdvDays: map[uint32]map[regKey]struct{}{}}
 }
@@ -479,15 +482,21 @@ func (s *Server) reserveRequester(a Peer) bool {
 // reserveTarget counts the circuit against the target's session and against the pair of nodes. A
 // full target or pair is not distinguishable from an absent target (the caller answers
 // "unavailable"): "limit" for a pair would tell that two rendezvous IDs lead to one node.
-func (s *Server) reserveTarget(a, b Peer) bool {
+func (s *Server) reserveTarget(a, b Peer, mode uint32) bool {
 	pair := pairKey{a.Node, b.Node}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.perSess[b.SID] >= s.cfg.Limits.PerSession || s.perPair[pair] >= s.cfg.Limits.PerPair {
+	pairs, limit := s.perPair, s.cfg.Limits.PerPair
+	if mode == ModeDatagram {
+		// a datagram circuit rides beside a stream circuit of the pair, and the stream circuit is renewed
+		// beside the old one: they do not take each other's places
+		pairs, limit = s.perPairD, s.cfg.Limits.PerPairDgram
+	}
+	if s.perSess[b.SID] >= s.cfg.Limits.PerSession || pairs[pair] >= limit {
 		return false
 	}
 	s.perSess[b.SID]++
-	s.perPair[pair]++
+	pairs[pair]++
 	return true
 }
 
@@ -505,8 +514,12 @@ func (s *Server) release(c *circuit) {
 	dec(c.a.peer.SID)
 	dec(c.b.peer.SID)
 	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
-	if s.perPair[pair]--; s.perPair[pair] <= 0 {
-		delete(s.perPair, pair)
+	pairs := s.perPair
+	if c.mode == ModeDatagram {
+		pairs = s.perPairD
+	}
+	if pairs[pair]--; pairs[pair] <= 0 {
+		delete(pairs, pair)
 	}
 	if !known {
 		return
@@ -583,13 +596,13 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 		return
 	}
 	bp := t.Peer()
-	if !s.reserveTarget(a, bp) {
+	if !s.reserveTarget(a, bp, c.Mode) {
 		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a) })
 		return
 	}
 	cid, err := s.newCID()
 	if err != nil {
-		s.unavailable(ctx, st, c, start, delay, func() { s.unreserve(a, bp) })
+		s.unavailable(ctx, st, c, start, delay, func() { s.unreserve(a, bp, c.Mode) })
 		return
 	}
 	cir := &circuit{cid: cid, mode: c.Mode, created: start, done: make(chan struct{}),
@@ -629,8 +642,8 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 	s.run(ctx, cir)
 }
 
-func (s *Server) unreserve(a, b Peer) {
-	s.release(&circuit{a: end{peer: a}, b: end{peer: b}})
+func (s *Server) unreserve(a, b Peer, mode uint32) {
+	s.release(&circuit{mode: mode, a: end{peer: a}, b: end{peer: b}})
 }
 
 // unreserveRequester returns the slot taken by reserveRequester when no circuit follows.
