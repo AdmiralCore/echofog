@@ -21,6 +21,8 @@ type CountryStatus struct {
 	Code     string `json:"code,omitempty"`
 	Source   string `json:"source,omitempty"`
 	Detected string `json:"detected,omitempty"`
+	// Auto is what the node finds by itself, apart from the choice: "" is not determined.
+	Auto string `json:"auto,omitempty"`
 }
 
 // GetCountry reports the country setting. At protocol 1 it only returns Protocol 1: the setting
@@ -43,6 +45,7 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 	if rt := e.Runtime(); rt != nil {
 		cc, src := rt.OwnCountry()
 		st.Source, st.Detected = string(src), cc
+		st.Auto, _ = s.rt.AutoCountry()
 	}
 	return st, nil
 }

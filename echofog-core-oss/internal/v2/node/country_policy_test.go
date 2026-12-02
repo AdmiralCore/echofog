@@ -227,3 +227,52 @@ func TestCountryChangeIsReported(t *testing.T) {
 		t.Fatalf("%d country-changed events, want 2", got)
 	}
 }
+
+// COUNTRY-FIX-1: the event says what was decided and by what; leaving the country unknown is its own
+// message.
+func TestCountryEventCarriesTheCountryAndItsSource(t *testing.T) {
+	w := newRouteWorld(t, routeOpts{noLocal: true})
+	w.a.rt.SetCountry("DE")
+	w.a.rt.SetCountry(node.CountryNone)
+	var got []node.Event
+	w.events.mu.Lock()
+	for _, e := range w.events.list {
+		if e.Kind == node.EventCountryChanged {
+			got = append(got, e)
+		}
+	}
+	w.events.mu.Unlock()
+	n := len(got)
+	if n < 2 {
+		t.Fatalf("%d country events", n)
+	}
+	set, off := got[n-2], got[n-1]
+	if set.Message != "country decided" || set.Country != "DE" || set.CountrySource != node.CountrySet {
+		t.Fatalf("set: %+v", set)
+	}
+	if off.Message != "country is not known" || off.Country != "" || off.CountrySource != node.CountryUnknown {
+		t.Fatalf("none: %+v", off)
+	}
+}
+
+// COUNTRY-FIX-1: the automatic country is told apart from the choice, so that a card can say
+// "automatic: not determined" next to "chosen: UA".
+func TestAutoCountryIsNotTheUsersChoice(t *testing.T) {
+	w := newRouteWorld(t, routeOpts{bCover: true})
+	w.a.rt.SetCountry("de")
+	if cc, src := w.a.rt.OwnCountry(); cc != "DE" || src != node.CountrySet {
+		t.Fatalf("own: %q %s", cc, src)
+	}
+	if cc, src := w.a.rt.AutoCountry(); cc != "RU" || src != node.CountryAuto {
+		t.Fatalf("auto: %q %s, want what GeoIP finds", cc, src)
+	}
+	w.a.rt.SetCountry(node.CountryNone)
+	if cc, src := w.a.rt.AutoCountry(); cc != "RU" || src != node.CountryAuto {
+		t.Fatalf("auto with do-not-specify: %q %s", cc, src)
+	}
+	u := newRouteWorld(t, routeOpts{noLocal: true})
+	u.a.rt.SetCountry("ua")
+	if cc, src := u.a.rt.AutoCountry(); cc != "" || src != node.CountryUnknown {
+		t.Fatalf("nothing found: %q %s", cc, src)
+	}
+}

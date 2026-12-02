@@ -23,6 +23,7 @@ func TestV2CountrySettingPersistsAndApplies(t *testing.T) {
 	require.Equal(t, "DE", st.Code, "a code is saved in upper case")
 	require.Equal(t, "set", st.Source)
 	require.Equal(t, "DE", st.Detected)
+	require.Empty(t, st.Auto, "a chosen country is not an automatic one: nothing found here")
 
 	set, err := loadV2Settings(p.api.v2Dir())
 	require.NoError(t, err)

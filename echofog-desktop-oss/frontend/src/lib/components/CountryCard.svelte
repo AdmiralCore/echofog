@@ -5,18 +5,8 @@
   import { App, errText } from '../api.js';
   import { t, lang } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
-
-  // ISO 3166-1 alpha-2. The visible names come from Intl.DisplayNames, so they follow the UI
-  // language without a second translation table.
-  const CODES = (
-    'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ ' +
-    'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR ' +
-    'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP ' +
-    'KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT ' +
-    'MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW ' +
-    'SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG ' +
-    'UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'
-  ).split(' ');
+  import { COUNTRY_CODES as CODES, countryLines } from '../country.js';
+  import { refreshCountry } from '../stores/country.js';
 
   let st = null; // { protocol, code, source, detected }
   let busy = false;
@@ -24,6 +14,7 @@
   let error = '';
   let select;
 
+  $: lines = countryLines(st);
   $: names = new Intl.DisplayNames([$lang || 'en'], { type: 'region' });
   $: options = CODES.map((cc) => ({ cc, name: names.of(cc) || cc }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -45,6 +36,7 @@
       await App.SetCountry(value);
       saved = true;
       await load();
+      await refreshCountry(); // the banner on the main screen follows the choice
     } catch (err) {
       error = errText(err);
       // the list shows what is set, not what was refused
@@ -77,10 +69,11 @@
         <option value={o.cc}>{o.cc} — {o.name}</option>
       {/each}
     </select>
-    {#if st.code && st.code !== 'none'}
-      <p class="small muted">{$t('country.selected', { code: st.code })}</p>
-    {:else if st.source === 'auto' && st.detected}
-      <p class="small muted">{$t('country.detected', { code: st.detected })}</p>
+    <p class="small muted">{lines.auto ? $t('country.autoIs', { code: lines.auto }) : $t('country.autoUnknown')}</p>
+    {#if lines.chosen === 'none'}
+      <p class="small muted">{$t('country.selected', { code: $t('country.none') })}</p>
+    {:else if lines.chosen}
+      <p class="small muted">{$t('country.selected', { code: lines.chosen })}</p>
     {/if}
     {#if saved}<p class="small ok" role="status">{$t('country.saved')}</p>{/if}
     {#if error}<p class="small error" role="alert">{error}</p>{/if}
