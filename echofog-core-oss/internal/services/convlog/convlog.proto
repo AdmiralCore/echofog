@@ -158,6 +158,21 @@ message GroupMetaBody {
   string description = 2;
 }
 
+// MemberProfileBody is a member's own name, avatar and contact permit (kind MEMBER PROFILE, 16; last
+// writer wins; see docs/protocol/v2/member-profile.md). The record replaces all three.
+message MemberProfileBody {
+  string name = 1;
+  bytes avatar = 2;
+  ContactPermit permit = 3;
+}
+
+// ContactPermit lets the members of one space add the author as a contact without asking, until until.
+message ContactPermit {
+  bytes key = 1;
+  string group = 2;
+  int64 until = 3;
+}
+
 // ProfileBody is a group's picture (kind PROFILE; last writer wins): a small JPEG, PNG or WebP,
 // empty to take it away.
 message ProfileBody {

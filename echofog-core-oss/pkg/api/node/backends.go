@@ -138,6 +138,7 @@ type chatBackend interface {
 // groupBackend is the groups and channels domain.
 type groupBackend interface {
 	AddGroupMember(groupID, pubKeyHex string) error
+	AddContactFromSpace(groupID, node string) error
 	ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error)
 	ChatChannelMove(ref ChatRef, id string, index int) error
 	ChatChannelPlace(ref ChatRef, id, parent string) error

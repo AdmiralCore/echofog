@@ -131,6 +131,7 @@ func (a *App) startJoinRetry() {
 	go func() {
 		defer close(done)
 		for {
+			a.MaintainProfiles(ctx)
 			a.RetryPendingJoins(ctx)
 			t := time.NewTimer(joinDelay(mrand.Float64()))
 			select {

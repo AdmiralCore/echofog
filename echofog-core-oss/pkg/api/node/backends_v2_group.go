@@ -153,6 +153,10 @@ func (b *v2MsgBackend) standing(groupID string, ms []app.GroupMember) myStanding
 	return st
 }
 
+func (b *v2MsgBackend) AddContactFromSpace(groupID, node string) error {
+	return v2Err(b.app.AddContactFromSpace(groupID, node))
+}
+
 func (b *v2MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	ms, err := b.app.GroupMembers(groupID)
 	if err != nil {
@@ -166,7 +170,10 @@ func (b *v2MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error
 	out := make([]GroupMemberDTO, 0, len(ms))
 	for _, m := range ms {
 		d := GroupMemberDTO{PeerID: m.Node, Role: m.Role, RoleTitle: m.Title, RoleColor: color[m.Role], IsMe: m.Self, Online: m.Online || m.Self,
-			Timeout: m.Timeout}
+			Timeout: m.Timeout, Name: m.Name, CanAddContact: m.CanAddContact}
+		if len(m.Avatar) > 0 {
+			d.Avatar = pictureDataURL(m.Avatar)
+		}
 		below := !m.Self && !m.Owner && m.Rank < st.rank
 		d.CanKick = below && st.perms&convlog.PermKick != 0
 		d.CanBan = below && st.perms&convlog.PermBan != 0
@@ -672,4 +679,13 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 		}
 	})
 	b.cancelGroup = func() { cancelEv(); cancelChats() }
+}
+
+// pictureDataURL is a member's picture as a data URL: a JPEG or a WebP (member-profile.md §2).
+func pictureDataURL(p []byte) string {
+	mime := "image/jpeg"
+	if len(p) >= 12 && string(p[:4]) == "RIFF" && string(p[8:12]) == "WEBP" {
+		mime = "image/webp"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(p)
 }

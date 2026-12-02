@@ -152,6 +152,11 @@ func (n *NodeApi) LeaveGroup(groupID string) error {
 	return n.groupDomain().LeaveGroup(groupID)
 }
 
+// AddContactFromSpace adds a member of a space as a contact when the member allowed it (v2 only).
+func (n *NodeApi) AddContactFromSpace(groupID, node string) error {
+	return n.groupDomain().AddContactFromSpace(groupID, node)
+}
+
 func (n *NodeApi) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	return n.groupDomain().ListGroupMembers(groupID)
 }

@@ -447,6 +447,10 @@ func (v2PendingBackend) LeaveGroup(groupID string) error {
 	return ErrV2NotBuilt
 }
 
+func (v2PendingBackend) AddContactFromSpace(groupID, node string) error {
+	return ErrV2NotBuilt
+}
+
 func (v2PendingBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	return nil, ErrV2NotBuilt
 }

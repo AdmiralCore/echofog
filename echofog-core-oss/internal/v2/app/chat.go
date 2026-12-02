@@ -687,6 +687,7 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 	if !ok {
 		return
 	}
+	a.autoAcceptBySpace(ch.Conv, e)
 	a.chats.mu.Lock()
 	subs := make([]func(ConvChange), 0, len(a.chats.subs))
 	for _, f := range a.chats.subs {
