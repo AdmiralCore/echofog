@@ -72,6 +72,18 @@ func (n *NodeApi) SaveSpaceMeta(groupID, title, description string) error {
 	return n.groupDomain().SaveSpaceMeta(groupID, title, description)
 }
 
+// SetGroupLook publishes the look of a space for everybody in it: a preset the screen made (the core reads none
+// of it, only the size and the right to change the description), and the file of the space that holds its
+// picture or video ("" none). An empty preset takes the look away (protocol 2).
+func (n *NodeApi) SetGroupLook(groupID, preset, fid string) error {
+	return n.groupDomain().SetGroupLook(groupID, preset, fid)
+}
+
+// GroupLook is the look the space has; an empty Preset when it has none.
+func (n *NodeApi) GroupLook(groupID string) (GroupLookDTO, error) {
+	return n.groupDomain().GroupLook(groupID)
+}
+
 func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error) {
 	return n.groupDomain().CreateGroup(title, description, kind)
 }

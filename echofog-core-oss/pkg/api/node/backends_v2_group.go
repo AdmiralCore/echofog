@@ -87,6 +87,13 @@ func (b *v2MsgBackend) SaveSpaceMeta(groupID, title, description string) error {
 	return v2Err(b.app.UpdateGroup(ctx, groupID, title, description))
 }
 
+// SetGroupLook publishes the look of a space (stub: the rules come with the next commit).
+func (b *v2MsgBackend) SetGroupLook(groupID, preset, fid string) error { return ErrV2NotBuilt }
+
+func (b *v2MsgBackend) GroupLook(groupID string) (GroupLookDTO, error) {
+	return GroupLookDTO{}, ErrV2NotBuilt
+}
+
 func (b *v2MsgBackend) ListGroups() ([]GroupDTO, error) {
 	gs, err := b.app.Groups()
 	if err != nil {

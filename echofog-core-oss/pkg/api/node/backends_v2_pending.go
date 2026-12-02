@@ -431,6 +431,12 @@ func (v2PendingBackend) SaveSpaceMeta(groupID, title, description string) error 
 	return ErrV2NotBuilt
 }
 
+func (v2PendingBackend) SetGroupLook(groupID, preset, fid string) error { return ErrV2NotBuilt }
+
+func (v2PendingBackend) GroupLook(groupID string) (GroupLookDTO, error) {
+	return GroupLookDTO{}, ErrV2NotBuilt
+}
+
 func (v2PendingBackend) GroupTimeout(groupID, memberID string, minutes int) error {
 	return ErrV2NotBuilt
 }

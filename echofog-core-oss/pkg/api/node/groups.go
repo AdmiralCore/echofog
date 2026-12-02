@@ -56,6 +56,16 @@ type GroupDTO struct {
 	Ended string `json:"ended,omitempty"`
 }
 
+// GroupLookDTO is the look a group has (protocol 2, docs/protocol/v2/group-look.md): the preset the screen parses
+// and checks, the file of the group that holds its picture or video, who published it and when (ms). An empty
+// Preset: the group has no look.
+type GroupLookDTO struct {
+	Preset string `json:"preset"`
+	Fid    string `json:"fid,omitempty"`
+	By     string `json:"by,omitempty"`
+	At     int64  `json:"at,omitempty"`
+}
+
 type GroupMemberDTO struct {
 	PeerID    string `json:"peerId"`
 	Role      string `json:"role"`
