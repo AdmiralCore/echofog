@@ -9,8 +9,8 @@ import (
 	"github.com/echofog/echofog-core/internal/services/contacts"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
-	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
 
 // v2App is the part of *app.App the protocol 2 network and contacts backends use (T11.2).
@@ -68,13 +68,27 @@ func v2Err(err error) error {
 type v2NetBackend struct {
 	v2PendingNet
 	app v2App
-	api *NodeApi // the saved settings (proxy, anonymous mode) live on the facade
+	// entries is the entry-node screen: the user's list and where the signed list comes from. The
+	// desktop keeps both in node.json and the release manager; a phone has its own (E19-2).
+	entries v2EntryScreen
 	// link reports the connection state of the keeper; nil falls back to the app's session count.
 	link func() v2LinkStatus
 	// check says whether the runtime can run in a mode; restart rebuilds it from the saved settings
 	// (T11.7). Both nil: the mode applies at the next start.
 	check   func(app.Mode) error
 	restart func() error
+}
+
+// v2EntryScreen is the entry-node screen of the settings, the part of the network domain that depends on
+// where the host keeps the list.
+type v2EntryScreen interface {
+	// BootstrapNodes is the screen: the built-in and the user's entries, who is connected; peers is the
+	// number of peers the runtime has.
+	BootstrapNodes(peers int) (BootstrapStatus, error)
+	// AddBootstrapNode keeps one of the user's entries and dials it at once.
+	AddBootstrapNode(line string) error
+	// RemoveBootstrapNode forgets one of the user's entries.
+	RemoveBootstrapNode(line string) error
 }
 
 // v2ContactBackend is the protocol 2 contacts backend.
@@ -89,8 +103,8 @@ func (n *NodeApi) AttachV2(a v2App) {
 	if a == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	nb := &v2NetBackend{app: a, api: n, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
-	n.backends.net = nb
+	nb := &v2NetBackend{app: a, entries: v2DesktopEntries{n}, link: n.v2LinkState, check: n.v2CheckMode, restart: n.restartV2}
+	n.backends.net = &v2DesktopNet{v2NetBackend: nb, api: n} // the proxy and anonymity settings are the desktop's
 	n.lan.net.Store(nb)
 	n.backends.contact = &v2ContactBackend{app: a}
 	n.v2n.attach(a)
@@ -234,7 +248,7 @@ func passFromApp(p app.PassView, link string) PassView {
 	if state == "used" {
 		state = "used_up"
 	}
-	v := PassView{ID: p.ID, Link: link, State: state, Created: p.Created.Unix(), MaxDevices: int(p.MaxEntries), Devices: []coreNode.PassDevice{}}
+	v := PassView{ID: p.ID, Link: link, State: state, Created: p.Created.Unix(), MaxDevices: int(p.MaxEntries), Devices: []types.PassDevice{}}
 	if !p.AccessExpires.IsZero() {
 		v.Expires = p.AccessExpires.Unix()
 	} else if !p.LinkExpires.IsZero() {
@@ -267,7 +281,7 @@ func (b *v2NetBackend) CreatePass(r PassRequest) (PassView, error) {
 		return PassView{}, v2Err(err)
 	}
 	v := PassView{ID: inv.Pass, Link: inv.Link, WebLink: inv.Web, State: "active", Created: time.Now().Unix(),
-		Expires: inv.Expires.Unix(), MaxDevices: int(inv.Entries), Label: r.Label, Devices: []coreNode.PassDevice{}}
+		Expires: inv.Expires.Unix(), MaxDevices: int(inv.Entries), Label: r.Label, Devices: []types.PassDevice{}}
 	return v, nil
 }
 

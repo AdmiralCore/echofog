@@ -36,7 +36,9 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 	if n.node == nil || n.node.Cfg == nil {
 		return ConnectionReport{}, fmt.Errorf("node is not running")
 	}
-	if b, ok := n.backends.net.(*v2NetBackend); ok {
+	if b, ok := n.backends.net.(interface {
+		connectionReport(appVersion string) ConnectionReport
+	}); ok {
 		return b.connectionReport(appVersion), nil
 	}
 	cfg := n.node.Cfg

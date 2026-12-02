@@ -215,21 +215,32 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 // ---- protocol 2 network backend: the bootstrap screen (T5.6) --------------------------------
 
 func (b *v2NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
-	m := b.api.v2BootstrapManager()
+	if b.entries == nil {
+		return BootstrapStatus{}, ErrV2NotBuilt
+	}
+	return b.entries.BootstrapNodes(len(b.app.NetStatus().Peers))
+}
+
+// v2DesktopEntries is the entry-node screen of the desktop: the list in node.json and the signed list of
+// the release manager.
+type v2DesktopEntries struct{ api *NodeApi }
+
+func (e v2DesktopEntries) BootstrapNodes(peers int) (BootstrapStatus, error) {
+	m := e.api.v2BootstrapManager()
 	if m == nil {
 		return BootstrapStatus{}, ErrV2NotBuilt
 	}
 	st := BootstrapStatus{Protocol: 2, Seq: m.Seq(), Expires: int64(m.NotAfter()),
 		BuiltIn: []BootstrapNode{}, Custom: []BootstrapNode{}}
-	connected := b.api.v2SessionDevices()
+	connected := e.api.v2SessionDevices()
 	for _, o := range m.Builtin() {
 		st.BuiltIn = append(st.BuiltIn, bootstrapNodeOf(o, connected))
 	}
 	for _, o := range m.Custom() {
 		st.Custom = append(st.Custom, bootstrapNodeOf(o, connected))
 	}
-	st.Peers = len(b.app.NetStatus().Peers)
-	st.Source = b.api.v2ReleaseSource()
+	st.Peers = peers
+	st.Source = e.api.v2ReleaseSource()
 	return st, nil
 }
 
@@ -255,25 +266,40 @@ func (n *NodeApi) v2ReleaseSource() *ReleaseSource {
 
 // AddBootstrapNode saves one of the user's entries and dials it at once.
 func (b *v2NetBackend) AddBootstrapNode(entry string) error {
-	m := b.api.v2BootstrapManager()
-	if m == nil {
+	if b.entries == nil {
 		return ErrV2NotBuilt
 	}
-	e, err := m.AddCustom(entry)
-	if err != nil {
-		return bootstrapErr(err)
-	}
-	b.api.runBootstrapEntries([]bootstrap.Entry{e})
-	return nil
+	return b.entries.AddBootstrapNode(entry)
 }
 
 // RemoveBootstrapNode forgets one of the user's entries.
 func (b *v2NetBackend) RemoveBootstrapNode(entry string) error {
-	m := b.api.v2BootstrapManager()
+	if b.entries == nil {
+		return ErrV2NotBuilt
+	}
+	return b.entries.RemoveBootstrapNode(entry)
+}
+
+func (e v2DesktopEntries) AddBootstrapNode(entry string) error {
+	m := e.api.v2BootstrapManager()
+	if m == nil {
+		return ErrV2NotBuilt
+	}
+	en, err := m.AddCustom(entry)
+	if err != nil {
+		return bootstrapErr(err)
+	}
+	e.api.runBootstrapEntries([]bootstrap.Entry{en})
+	return nil
+}
+
+func (e v2DesktopEntries) RemoveBootstrapNode(entry string) error {
+	m := e.api.v2BootstrapManager()
 	if m == nil {
 		return ErrV2NotBuilt
 	}
 	return bootstrapErr(m.RemoveCustom(entry))
 }
 
+var _ v2EntryScreen = v2DesktopEntries{}
 var _ netBackend = (*v2NetBackend)(nil)

@@ -48,14 +48,21 @@ func EgressFromConfig(c *config.AppConfig) (*v2rt.Egress, error) {
 	return nil, &v2UserError{msg: "Режим анонимности указан неверно"}
 }
 
-func (b *v2NetBackend) cfg() (*config.AppConfig, error) {
+// v2DesktopNet is the network backend of the desktop: the general one, and the proxy and anonymity
+// settings, which live on the facade (node.json, the next-start choices).
+type v2DesktopNet struct {
+	*v2NetBackend
+	api *NodeApi
+}
+
+func (b *v2DesktopNet) cfg() (*config.AppConfig, error) {
 	if b.api == nil || b.api.node == nil || b.api.node.Cfg == nil {
 		return nil, errors.New("node not started")
 	}
 	return b.api.node.Cfg, nil
 }
 
-func (b *v2NetBackend) GetProxySettings() (ProxyStatus, error) {
+func (b *v2DesktopNet) GetProxySettings() (ProxyStatus, error) {
 	cfg, err := b.cfg()
 	if err != nil {
 		return ProxyStatus{}, err
@@ -81,7 +88,7 @@ func (b *v2NetBackend) GetProxySettings() (ProxyStatus, error) {
 		Restart: *next != running || nextRoute != cfgRoute}, nil
 }
 
-func (b *v2NetBackend) SetProxySettings(proxy, callRoute string) error {
+func (b *v2DesktopNet) SetProxySettings(proxy, callRoute string) error {
 	cfg, err := b.cfg()
 	if err != nil {
 		return err
@@ -106,7 +113,7 @@ func (b *v2NetBackend) SetProxySettings(proxy, callRoute string) error {
 }
 
 // CheckProxy connects through the proxy at addr to a public site and closes the connection.
-func (b *v2NetBackend) CheckProxy(addr string) error {
+func (b *v2DesktopNet) CheckProxy(addr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := network.CheckProxy(ctx, addr, proxyCheckTarget); err != nil {
@@ -115,7 +122,7 @@ func (b *v2NetBackend) CheckProxy(addr string) error {
 	return nil
 }
 
-func (b *v2NetBackend) GetAnonymity() (AnonymityStatus, error) {
+func (b *v2DesktopNet) GetAnonymity() (AnonymityStatus, error) {
 	cfg, err := b.cfg()
 	if err != nil {
 		return AnonymityStatus{}, err
@@ -153,7 +160,7 @@ func (b *v2NetBackend) GetAnonymity() (AnonymityStatus, error) {
 
 // SetAnonymity saves the mode for the next start: "tor" needs a proxy; the own-relay mode is not
 // there yet on protocol 2 and says so.
-func (b *v2NetBackend) SetAnonymity(mode string, walletDirect bool) error {
+func (b *v2DesktopNet) SetAnonymity(mode string, walletDirect bool) error {
 	cfg, err := b.cfg()
 	if err != nil {
 		return err
