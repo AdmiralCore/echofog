@@ -209,7 +209,9 @@ func frameCSVRow(i int, f encodedFrame) string {
 //
 //	ECHOFOG_ENC_BENCH=clip.mkv ECHOFOG_ENC_BENCH_OUT=dir ECHOFOG_ENC_BENCH_NAME=run1 go test -run TestNvencQualityBench -v ./internal/nativecap/
 //
-// _SIZE (1920x1080), _FPS (60), _KBPS (12000) as in TestEncoderQualityBench.
+// _SIZE (1920x1080), _FPS (60), _KBPS (12000) as in TestEncoderQualityBench; frames go in at the frame rate unless
+// _PACE=0; the session is asynchronous as the stream's
+// is unless ECHOFOG_NV_ASYNC=0.
 func TestNvencQualityBench(t *testing.T) {
 	src := os.Getenv("ECHOFOG_ENC_BENCH")
 	if src == "" {
@@ -254,13 +256,13 @@ func TestNvencQualityBench(t *testing.T) {
 	fmt.Fprintln(csvw, frameCSVHeader)
 	var frames []encodedFrame
 	mk := func(d *device, sink func(encodedFrame)) (frameEncoder, error) {
-		e, err := newNvEncoderMode(d, w, h, fps, kbps, cfg.Layers, sink, false)
+		e, err := newNvEncoderMode(d, w, h, fps, kbps, cfg.Layers, sink, nvAsyncWanted())
 		if err != nil {
 			return nil, err
 		}
 		return e, nil
 	}
-	n, wall, err := encodeClipWith(src, w, h, fps, cfg.idrEvery(fps), mk, func(f encodedFrame) {
+	n, wall, err := encodeClipWith(src, w, h, fps, cfg.idrEvery(fps), os.Getenv("ECHOFOG_ENC_BENCH_PACE") != "0", mk, func(f encodedFrame) {
 		_, _ = out.Write(f.data)
 		fmt.Fprintln(csvw, frameCSVRow(len(frames), f))
 		frames = append(frames, f)

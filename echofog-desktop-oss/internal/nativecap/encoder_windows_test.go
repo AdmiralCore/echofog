@@ -91,7 +91,7 @@ func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took [
 		}
 		return e, nil
 	}
-	frames, wall, err = encodeClipWith(src, w, h, fps, fps, mk, func(f encodedFrame) {
+	frames, wall, err = encodeClipWith(src, w, h, fps, fps, false, mk, func(f encodedFrame) {
 		mu.Lock()
 		took = append(took, f.took)
 		bytes += len(f.data)
@@ -108,8 +108,10 @@ func encodeClip(src string, w, h, fps, kbps, quality int, out io.Writer) (took [
 
 // encodeClipWith feeds the clip's frames (ffmpeg scales them to w x h NV12, bicubic) to the encoder mk opens, as fast
 // as it takes them: the first frame is a keyframe and then one every keyEvery frames (0: the first only). sink gets
-// every frame on the encoder's goroutine. It returns once the encoder is drained.
-func encodeClipWith(src string, w, h, fps, keyEvery int, mk func(*device, func(encodedFrame)) (frameEncoder, error), sink func(encodedFrame)) (frames int, wall time.Duration, err error) {
+// every frame on the encoder's goroutine. With pace the frames go in at the frame rate, as a capture gives them, so the
+// time a frame takes is the encoder's own and not the wait in a queue fed as fast as it takes. It returns once the
+// encoder is drained.
+func encodeClipWith(src string, w, h, fps, keyEvery int, pace bool, mk func(*device, func(encodedFrame)) (frameEncoder, error), sink func(encodedFrame)) (frames int, wall time.Duration, err error) {
 	undo, err := mtaThread()
 	if err != nil {
 		return 0, 0, err
@@ -168,6 +170,9 @@ func encodeClipWith(src string, w, h, fps, keyEvery int, mk func(*device, func(e
 		tex := ring[frames%len(ring)]
 		d.copyResource(tex, staging)
 		d.flush()
+		if pace {
+			time.Sleep(time.Until(start.Add(time.Duration(frames) * time.Second / time.Duration(fps))))
+		}
 		for !enc.ready() {
 			select {
 			case <-enc.askedChan():
