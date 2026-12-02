@@ -53,9 +53,44 @@ func joinedPhone(t *testing.T, host *instance, line string, began <-chan struct{
 	return sid
 }
 
+// startUpDone waits until the start-up work of the node over its session with the host is over: the
+// DHT's self-lookup begins as soon as the table has the host, and dials it again when it finds the
+// session ended. A session that is lost while it still runs is a race of the test with that lookup,
+// not a redial of the keeper or of the network's return.
+func startUpDone(t *testing.T) {
+	t.Helper()
+	tableBy := time.Now().Add(3 * time.Second)
+	for time.Now().Before(tableBy) {
+		if tbl := cur.rt.RoutingTable(); tbl != nil && tbl.Len() > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	const quiet = 300 * time.Millisecond
+	end := time.Now().Add(10 * time.Second)
+	var quietSince time.Time
+	for time.Now().Before(end) {
+		busy := false
+		for _, s := range cur.rt.Status().Sessions {
+			busy = busy || s.StreamsLocal > 0 || s.StreamsPeer > 0
+		}
+		switch {
+		case busy:
+			quietSince = time.Time{}
+		case quietSince.IsZero():
+			quietSince = time.Now()
+		case time.Since(quietSince) >= quiet:
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the node did not settle after its start-up")
+}
+
 // loseSession ends the session with the host, as a network that went away does in the end.
 func loseSession(t *testing.T, host *instance) {
 	t.Helper()
+	startUpDone(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, sess, err := cur.rt.Session(ctx, node.DeviceID(host.device.ID()), node.DialOpt{})
