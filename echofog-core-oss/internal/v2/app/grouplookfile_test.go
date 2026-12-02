@@ -128,9 +128,11 @@ func TestGroupLookFileLimits(t *testing.T) {
 	if _, err := ns[0].app.PutGroupLookFile(ctx, strings.Repeat("0", 32), "x.png", pngBytes(10)); !errors.Is(err, app.ErrNoGroup) {
 		t.Errorf("a group this node is not in: %v, want ErrNoGroup", err)
 	}
-	if fid, err := ns[0].app.PutGroupLookFile(ctx, id, "ok.mp4", mp4Bytes(2000)); err != nil || len(fid) != 32 {
+	fid, err := ns[0].app.PutGroupLookFile(ctx, id, "ok.mp4", mp4Bytes(2000))
+	if err != nil || len(fid) != 32 {
 		t.Errorf("a video at the limits: %q %v", fid, err)
 	}
+	t.Cleanup(func() { _ = ns[0].app.CancelFile(fid) })
 }
 
 // Only the file the current look names is given, and only in the group it belongs to.
