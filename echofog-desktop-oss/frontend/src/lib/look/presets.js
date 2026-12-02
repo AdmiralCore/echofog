@@ -75,6 +75,14 @@ export function mediaZones(p) {
   return ZONE_IDS.filter((id) => isMedia(p.look.zones.zones[id]));
 }
 
+/** The preset with the given zones back on the theme (a file of theirs is lost). */
+export function dropZones(p, ids) {
+  if (!ids.length) return p;
+  const zs = {};
+  for (const id of ZONE_IDS) zs[id] = ids.includes(id) ? null : p.look.zones.zones[id];
+  return validatePreset({ ...p, look: { ...p.look, zones: { ...p.look.zones, zones: zs } } }, { media: true });
+}
+
 /** The preset without media: those zones go back to the theme. */
 export function stripMedia(p) {
   return validatePreset(p, { media: false });

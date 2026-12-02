@@ -14,6 +14,7 @@
   import FxToggle from '../../components/FxToggle.svelte';
   import MessagesTab from './MessagesTab.svelte';
   import WindowsTab from './WindowsTab.svelte';
+  import PresetBar from './PresetBar.svelte';
 
   let panel;
   let opener;
@@ -47,6 +48,7 @@
     <Tabs variant="segment" label={$t('look.tabs')} items={items} bind:value={$lookTab} />
   {/if}
   <div class="body">
+    <PresetBar />
     {#if $lookTab === 'themes'}<ThemesTab /><div class="fx"><FxToggle /></div>{:else if $lookTab === 'messages'}<MessagesTab />{:else if $lookTab === 'windows'}<WindowsTab />{/if}
   </div>
 </aside>
