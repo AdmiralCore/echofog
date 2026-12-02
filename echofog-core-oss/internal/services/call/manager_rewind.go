@@ -25,8 +25,15 @@ import (
 
 const (
 	// clipKeyframeInterval is how often the source asks its own encoder for a key picture while
-	// going back is on and somebody watches: the buffer starts again from key pictures.
-	clipKeyframeInterval = 2 * time.Second
+	// going back is on and somebody watches: the buffer starts again from key pictures. It counts from the
+	// last key picture made for any reason (a viewer's request too), and it is also the step a going back
+	// lands with (PIC-KF-1: a key picture every two seconds costs the picture its evenness).
+	clipKeyframeInterval = 10 * time.Second
+	// clipKeyframeMaxGap is the longest a stream goes without one while the rate control cuts: the periodic
+	// request waits for a calmer moment, but a viewer's ring is never left without a start for longer.
+	clipKeyframeMaxGap = 30 * time.Second
+	// clipCutShare: a rate under this share of the presets' ceiling is a cut (as the state "backoff" is).
+	clipCutShare = 0.85
 	// clipKeep is how long an exported clip file stays before the next export removes it.
 	clipKeep = time.Hour
 	// clipLeaveKeep is how long a clip file stays when its call ends: it may still be being sent.
@@ -167,6 +174,13 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	}
 	now := h.now()
 	cur, actual, short := s.ring.SeekBefore(back, now)
+	// PIC-KF-2: the replay starts at the key picture before the target but the viewer lands on the target
+	target := now.Add(-back)
+	if short {
+		target = time.Time{} // the window is shorter than asked: from the oldest key picture, at pace
+	} else {
+		actual = back
+	}
 	if cur == nil {
 		h.mu.Unlock()
 		return RewindStatus{}, ErrNoWindow
@@ -179,7 +193,7 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 	st := RewindStatus{Window: windowOf(s.ring.Window(now)), Rewound: true, Behind: actual, Short: short, Allowed: !h.forbidden[id], Enabled: true}
 	sink, from := h.sink, s.broadcaster
 	h.mu.Unlock()
-	go h.replay(ctx, id, from, cur, sink)
+	go h.replay(ctx, id, from, cur, sink, target)
 	return st, nil
 }
 
@@ -187,7 +201,11 @@ func (h *rewindHub) rewindTo(id string, back time.Duration) (RewindStatus, error
 // sequence (the stream the viewer saw may have holes; the decoder must not see them as loss). It
 // follows the ring to its end and goes on as new packets come, so it stays the same time behind
 // live; when the ring drops what it was reading, it goes back to live.
-func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cur *rewind.Cursor, sink rewindSink) {
+//
+// The cursor starts at the key picture before the target (the ring has them every 10 s): what arrived before the
+// target is handed to the decoder at once, without pauses, and without its sound; the pace starts at the first
+// packet from the target on (PIC-KF-2). A zero target plays everything at pace.
+func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cur *rewind.Cursor, sink rewindSink, target time.Time) {
 	sink.Rebase(id)
 	var vseq, aseq uint16
 	var buf []byte
@@ -207,14 +225,21 @@ func (h *rewindHub) replay(ctx context.Context, id string, from types.PeerID, cu
 			continue
 		}
 		buf = p
-		if first.IsZero() {
-			first, base = at, time.Now()
-		}
-		if d := time.Until(base.Add(at.Sub(first))); d > 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(d):
+		if at.Before(target) {
+			if kind != rewind.Video {
+				continue // the sound of the run-up is not played
+			}
+			// the run-up: no pause, the decoder catches up with the target
+		} else {
+			if first.IsZero() {
+				first, base = at, time.Now()
+			}
+			if d := time.Until(base.Add(at.Sub(first))); d > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(d):
+				}
 			}
 		}
 		out := append([]byte(nil), p...) // the sink may keep it
@@ -380,7 +405,13 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 		h.mu.Unlock()
 		return Clip{}, ErrNoWindow
 	}
-	cur, _, ok := s.ring.SeekAfter(last, h.now())
+	now := h.now()
+	cur, _, short := s.ring.SeekBefore(last, now)
+	from := now.Add(-last) // the clip starts here; decoding starts at the key picture before it (PIC-KF-2)
+	if short {
+		from = time.Time{}
+	}
+	ok := cur != nil
 	dir, limit := h.clipDir, h.clipMax
 	h.mu.Unlock()
 	if !ok {
@@ -394,7 +425,7 @@ func (h *rewindHub) export(id string, last time.Duration) (Clip, error) {
 	if err != nil {
 		return Clip{}, err
 	}
-	info, err := rewind.WriteClip(cur, f, rewind.ClipLimits{MaxBytes: limit, MaxDuration: last})
+	info, err := rewind.WriteClip(cur, f, rewind.ClipLimits{MaxBytes: limit, MaxDuration: last, From: from})
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -562,9 +593,11 @@ func (m *CallManager) clipDir() string {
 	return m.rewindCfg.clipDir
 }
 
-// clipKeyframesLocked asks our own encoder for a key picture about every two seconds for each of
+// clipKeyframesLocked asks our own encoder for a key picture about every ten seconds for each of
 // our streams that somebody watches and that are buffered: a viewer's buffer starts again
-// from key pictures, and the encoders make one only on request. The intervals of keyframe serving
+// from key pictures, and the encoders make one only on request. The interval counts from the last key
+// picture of any kind (keyframeServed), so a viewer's request moves the next periodic one. While the
+// rate control cuts it waits, for thirty seconds at most. The intervals of keyframe serving
 // that exist are kept: never two within keyframeServeInterval.
 func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) {
 	if room.rewind == nil {
@@ -578,10 +611,13 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		if !ok || len(sm.DistributionTree[m.selfID]) == 0 {
 			continue // nobody watches: no buffer to feed
 		}
-		if now.Sub(room.clipKeyframe[id]) < clipKeyframeInterval || now.Sub(room.keyframeServed[id]) < keyframeServeInterval {
+		since := now.Sub(room.keyframeServed[id])
+		if since < clipKeyframeInterval || since < keyframeServeInterval {
 			continue
 		}
-		room.clipKeyframe[id] = now
+		if since < clipKeyframeMaxGap && m.rateCutLocked(room) {
+			continue // the rate control is cutting: a key picture is a burst, it waits
+		}
 		m.logger.Info("Stream event", "event", "keyframe", "reason", keyframeForRewind, "stream", id)
 		m.countKeyAsk(keyframeForRewind)
 		room.keyframeServed[id] = now
@@ -596,6 +632,16 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 			}
 		})
 	}
+}
+
+// rateCutLocked reports whether the send rate control is cutting: it just did (state backoff), or the rate it
+// gives the encoders is under clipCutShare of what their presets ask for. m.mu must be held.
+func (m *CallManager) rateCutLocked(room *ActiveRoomState) bool {
+	if room.sendRate.state == stateBackoff {
+		return true
+	}
+	kbps, preset := m.sendRateLocked(room)
+	return preset > 0 && float64(kbps) < clipCutShare*float64(preset)
 }
 
 func windowOf(w rewind.Window) RewindWindow {

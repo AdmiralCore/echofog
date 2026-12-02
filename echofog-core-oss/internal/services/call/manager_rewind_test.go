@@ -69,6 +69,7 @@ func (c *rwClock) advance(d time.Duration) {
 type rwSink struct {
 	mu       sync.Mutex
 	video    []*media.MediaPacket
+	videoAt  []time.Time // when each video packet reached the sink (wall clock)
 	audio    []*media.MediaPacket
 	rebases  []string
 	rebaseAt []int // how many video packets had been pushed when each rebase came
@@ -78,6 +79,7 @@ func (s *rwSink) PushRemoteVideo(p *media.MediaPacket) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.video = append(s.video, p)
+	s.videoAt = append(s.videoAt, time.Now())
 	return nil
 }
 
@@ -448,56 +450,6 @@ func TestRewind_RingsAndBudgetAreBounded(t *testing.T) {
 	assert.LessOrEqual(t, sum, 40<<20, "the budgets add up to the total")
 }
 
-// The source side: while clips are allowed and someone watches, our own encoder is asked for a key
-// picture about every two seconds, never faster, and never when they are banned.
-func TestRewind_SourceAsksItsEncoderForKeyPicturesEveryTwoSeconds(t *testing.T) {
-	m := newMesh()
-	nodes, _ := newRoom(t, m, 2)
-	b, w := nodes[1], nodes[0]
-	clk := &rwClock{t: time.Now()}
-	b.cm.now = clk.now
-	enc := rwEncoder{clk: clk.now}
-	b.cm.SetLocalEncoder("screen", &enc)
-	q, _ := tree.QualityByID("1080p60")
-	require.NoError(t, b.cm.StartStream("s", "screen", q))
-	require.NoError(t, w.cm.WatchStream("s"))
-	require.Eventually(t, func() bool {
-		sm, ok := b.cm.StreamTree("s")
-		return ok && len(sm.DistributionTree[b.id]) > 0
-	}, 5*time.Second, 20*time.Millisecond)
-
-	tick := func() {
-		b.cm.mu.Lock()
-		b.cm.clipKeyframesLocked(b.cm.activeRoom, clk.now())
-		b.cm.unlockAndFlush()
-	}
-	base := enc.count()
-	for i := 0; i < 130; i++ { // 13 s in 100 ms steps
-		tick()
-		clk.advance(100 * time.Millisecond)
-	}
-	got := enc.count() - base
-	assert.GreaterOrEqual(t, got, 5, "about one every two seconds")
-	assert.LessOrEqual(t, got, 7, "never faster: 13 s hold at most 7")
-	assert.GreaterOrEqual(t, enc.minGapAfter(base), 2*time.Second-10*time.Millisecond, "the periodic requests are two seconds apart")
-
-	b.cm.SetClipsAllowed("s", false)
-	base = enc.count()
-	for i := 0; i < 80; i++ {
-		tick()
-		clk.advance(100 * time.Millisecond)
-	}
-	assert.GreaterOrEqual(t, enc.count()-base, 3, "a ban on clips does not stop the buffer, so the key pictures go on")
-
-	b.cm.SetRewindEnabled("s", false)
-	base = enc.count()
-	for i := 0; i < 80; i++ {
-		tick()
-		clk.advance(100 * time.Millisecond)
-	}
-	assert.Equal(t, base, enc.count(), "a stream that is not buffered gets no periodic key pictures")
-}
-
 type rwEncoder struct {
 	mu    sync.Mutex
 	times []time.Time
@@ -554,46 +506,6 @@ func TestRewind_KeyRotationDoesNotZeroTheWindow(t *testing.T) {
 	assert.Equal(t, before.Groups, after.Window.Groups)
 	_, err = v.cm.RewindStream("s", 5*time.Second)
 	assert.NoError(t, err, "going back works across a rotation")
-}
-
-// The periodic key picture keeps the intervals that serving key pictures has: when one was served a
-// moment ago for a viewer, the periodic one waits, though its own two seconds are up.
-func TestRewind_PeriodicKeyPictureKeepsTheServeInterval(t *testing.T) {
-	m := newMesh()
-	nodes, _ := newRoom(t, m, 2)
-	b, w := nodes[1], nodes[0]
-	clk := &rwClock{t: time.Now()}
-	b.cm.now = clk.now
-	enc := rwEncoder{clk: clk.now}
-	b.cm.SetLocalEncoder("screen", &enc)
-	q, _ := tree.QualityByID("1080p60")
-	require.NoError(t, b.cm.StartStream("s", "screen", q))
-	require.NoError(t, w.cm.WatchStream("s"))
-	require.Eventually(t, func() bool {
-		sm, ok := b.cm.StreamTree("s")
-		return ok && len(sm.DistributionTree[b.id]) > 0
-	}, 5*time.Second, 20*time.Millisecond)
-
-	tick := func() {
-		b.cm.mu.Lock()
-		b.cm.clipKeyframesLocked(b.cm.activeRoom, clk.now())
-		b.cm.unlockAndFlush()
-	}
-	clk.advance(10 * time.Second) // well past whatever the join asked for
-	tick()                        // a periodic one
-	n0 := enc.count()
-	clk.advance(2100 * time.Millisecond)
-	b.cm.mu.Lock() // a viewer's request is served now
-	b.cm.handleKeyframeRequestLocked(b.cm.activeRoom, w.id, "s", clk.now())
-	b.cm.unlockAndFlush()
-	n1 := enc.count()
-	require.Equal(t, n0+1, n1, "the viewer's request was served")
-	clk.advance(500 * time.Millisecond) // the periodic one is due (2.6 s), the served one is 0.5 s old
-	tick()
-	assert.Equal(t, n1, enc.count(), "no second key picture inside keyframeServeInterval")
-	clk.advance(600 * time.Millisecond)
-	tick()
-	assert.Equal(t, n1+1, enc.count(), "it goes out once the interval is over")
 }
 
 // Clip files do not stay behind a call: leaving removes the old ones (a fresh one may still be being

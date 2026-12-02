@@ -104,8 +104,8 @@ type simScenario struct {
 	Seconds      float64
 	Fps          int
 	PresetKbps   int
-	KeyEveryS    float64 // 0: 2 s
-	KeyRatio     float64 // a keyframe is this many average frames; 0: 4.4 (the stand's 1080p60-k2 trace; 1440p144-k2 and 2160p60-k2: 5.4)
+	KeyEveryS    float64 // 0: 2 s (PIC-KF-1: 10 for the stream of a source that asks for rewind key pictures every 10 s; Trace 1080p60-k10)
+	KeyRatio     float64 // a keyframe is this many non-key frames; 0: 4.4 (the stand's 1080p60-k2 trace; 1440p144-k2 and 2160p60-k2: 5.4). The same for KeyEveryS 2 and 10: the keyframe's bytes are the picture's, not the interval's (1080p60-k10 has it at 4.6 mean frames)
 	Viewers      int
 	Fanout       int // the broadcaster's children; 0: all viewers
 	RelayFanout  int // 0: 2

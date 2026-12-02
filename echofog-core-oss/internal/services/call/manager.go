@@ -148,9 +148,7 @@ type ActiveRoomState struct {
 	// keyframeUpOwed holds the streams we relay with a child's keyframe request that came inside
 	// keyframeMinInterval of our last request up: it goes up when the interval is over (keyframeTickLocked)
 	keyframeUpOwed map[string]struct{}
-	// clipKeyframe is when our own encoder was last asked for a key picture for a viewer's buffer
-	clipKeyframe map[string]time.Time
-	sendRate     sendRateState
+	sendRate       sendRateState
 	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
 	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
 	pressure func() (dropped uint64, backlog int)

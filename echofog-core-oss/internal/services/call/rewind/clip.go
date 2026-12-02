@@ -30,7 +30,11 @@ const (
 // ClipLimits bound a clip.
 type ClipLimits struct {
 	MaxBytes    int           // of picture and sound together
-	MaxDuration time.Duration // 0: no limit but what the cursor holds
+	MaxDuration time.Duration // 0: no limit but what the cursor holds; counted from From when that is set
+	// From is when the clip is to start playing. The cursor starts at the key picture before it; the clip holds the
+	// pictures from that key picture on (the decoder needs them) and its edit list starts the playing at From,
+	// so the clip is as long as asked (PIC-KF-2). Zero: the clip plays from the cursor's first picture.
+	From time.Time
 }
 
 // ClipInfo describes a clip that was written.
@@ -190,6 +194,14 @@ type audioSample struct {
 	at      time.Time
 }
 
+// base is what a clip's length is counted from: the asked start, else the first picture.
+func base(t0 time.Time, lim ClipLimits) time.Time {
+	if !lim.From.IsZero() {
+		return lim.From
+	}
+	return t0
+}
+
 // WriteClip reads c to its end and writes an MP4 (H.264 and Opus) to w. Nothing is written when the
 // clip is refused (too large, nothing to cut). The sound is lined up with the picture by when each arrived.
 func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
@@ -216,14 +228,14 @@ func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
 			if t0.IsZero() {
 				t0 = at
 			}
-			if lim.MaxDuration > 0 && at.Sub(t0) > lim.MaxDuration {
+			if lim.MaxDuration > 0 && at.Sub(base(t0, lim)) > lim.MaxDuration {
 				break
 			}
 			d.packet(binary.BigEndian.Uint16(p[2:]), ts, payload, at)
 			if d.changed {
 				break
 			}
-		} else if !t0.IsZero() && (lim.MaxDuration <= 0 || at.Sub(t0) <= lim.MaxDuration) {
+		} else if !t0.IsZero() && (lim.MaxDuration <= 0 || at.Sub(base(t0, lim)) <= lim.MaxDuration) {
 			audio = append(audio, audioSample{ts: ts, payload: append([]byte(nil), payload...), at: at})
 			audioBytes += len(payload)
 		}
@@ -249,6 +261,16 @@ func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
 	pres := pmp4.Presentation{}
 	vt := &pmp4.Track{ID: 1, TimeScale: videoClock, Codec: &mp4codecs.H264{SPS: d.sps, PPS: d.pps}}
 	var vdur uint64
+	// the first picture that plays: the first that arrived at From or later (the ones before it only feed the decoder)
+	var skip uint32
+	if !lim.From.IsZero() {
+		for _, s := range d.out {
+			if !s.at.Before(lim.From) {
+				skip = s.ts - d.out[0].ts
+				break
+			}
+		}
+	}
 	for i, s := range d.out {
 		dur := uint32(videoClock / 30)
 		if i+1 < len(d.out) {
@@ -261,14 +283,17 @@ func WriteClip(c *Cursor, w io.Writer, lim ClipLimits) (ClipInfo, error) {
 			GetPayload: func() ([]byte, error) { return avcc, nil }})
 		vdur += uint64(dur)
 	}
+	if skip > 0 {
+		vt.TimeOffset = -int32(min(skip, 1<<30))
+	}
 	pres.Tracks = append(pres.Tracks, vt)
-	info := ClipInfo{Duration: time.Duration(vdur) * time.Second / videoClock, VideoFrames: len(d.out), DroppedFrames: d.dropped, Bytes: d.bytes + audioBytes}
+	info := ClipInfo{Duration: time.Duration(vdur-uint64(skip)) * time.Second / videoClock, VideoFrames: len(d.out), DroppedFrames: d.dropped, Bytes: d.bytes + audioBytes}
 
 	if len(audio) > 0 {
 		at := &pmp4.Track{ID: 2, TimeScale: audioClock, Codec: &mp4codecs.Opus{ChannelCount: 2}}
-		if off := audio[0].at.Sub(first); off > 0 {
-			at.TimeOffset = int32(min(int64(off)*audioClock/int64(time.Second), 1<<30))
-		}
+		off := int64(audio[0].at.Sub(first)) * audioClock / int64(time.Second) // where the sound starts, from the first picture
+		off -= int64(skip) * audioClock / videoClock                           // the playing starts at the first picture that plays
+		at.TimeOffset = int32(max(min(off, 1<<30), -(1 << 30)))
 		for i, s := range audio {
 			dur := uint32(audioClock / 50)
 			if i+1 < len(audio) {
