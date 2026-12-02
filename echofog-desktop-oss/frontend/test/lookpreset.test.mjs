@@ -206,3 +206,22 @@ test('applyState: the stores are set from a preset in one place, and a preset wi
   assert.deepEqual(s, { skin: 'cosmos', theme: 'dark', accent: '#ff8800', fx: true, msg: p.look.msg, zones: p.look.zones });
   assert.deepEqual(P.stateOf(P.validatePreset({ v: 1, name: 'd', look: {} })), { skin: 'default', theme: 'system', accent: '', fx: true, msg: LOOK_DEFAULT, zones: ZONES_DEFAULT });
 });
+
+// the two guards of decodeCode, each by itself (the tail of the acceptance of PRESET-1): the length of the code, and what it unpacks to
+test('decodeCode, guard 1 alone: a code over 20000 characters is refused as too long, before anything is unpacked', async () => {
+  const body = 'A'.repeat(20001);
+  await assert.rejects(() => P.decodeCode('efp1:' + body), /too long/);
+  // a code of exactly the limit is not refused for its length (it is refused later, as not a preset)
+  await assert.rejects(() => P.decodeCode('efp1:' + 'A'.repeat(20000)), (e) => !/too long/.test(e.message));
+});
+
+test('decodeCode, guard 2 alone: a short code that unpacks to more than 64 KB is refused as too much', async () => {
+  const zeros = await deflate(new Uint8Array(70000));
+  const code = 'efp1:' + Buffer.from(zeros).toString('base64url');
+  assert.ok(code.length < 2000, 'the code itself is short: ' + code.length);
+  await assert.rejects(() => P.decodeCode(code), /too much/);
+  // 64 KB of JSON is the edge: a preset that padded to under the limit still has to be a preset, so it is refused for that, not for size
+  const edge = await deflate(new TextEncoder().encode(JSON.stringify({ v: 1, name: 'x', look: {}, pad: 'x'.repeat(60000) })));
+  const p = await P.decodeCode('efp1:' + Buffer.from(edge).toString('base64url'));
+  assert.deepEqual(Object.keys(p).sort(), ['look', 'name', 'v'], 'under the limit it is read, the padding is dropped');
+});
