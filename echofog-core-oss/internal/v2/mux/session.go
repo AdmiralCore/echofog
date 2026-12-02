@@ -792,7 +792,8 @@ func (s *Session) handleControl(p *path, f frame.Frame) bool {
 		c, _ := frame.ParseClose(f.Payload)
 		s.failPath(p, &CloseError{Code: c.Code, Reason: c.Reason, Remote: true})
 		return false
-	case frame.TypeObservedAddr, frame.TypeCardUpdate, frame.TypePassGrant, frame.TypePunchOffer, frame.TypePunchSync:
+	case frame.TypeObservedAddr, frame.TypeCardUpdate, frame.TypePassGrant, frame.TypePunchOffer, frame.TypePunchSync,
+		frame.TypeDgramAttach:
 		info, _ := frame.SessionType(f.Type)
 		if !s.HasFeature(info.Feature) {
 			// A frame of a feature that was not negotiated is an unknown frame here.
@@ -811,6 +812,10 @@ func (s *Session) handleControl(p *path, f frame.Frame) bool {
 			if _, err := frame.ParsePing(f.Payload); err != nil {
 				return bad(err)
 			}
+		case frame.TypeDgramAttach:
+			if _, err := frame.ParseDgramAttach(f.Payload); err != nil {
+				return bad(err)
+			}
 		}
 		if s.cfg.OnControl != nil {
 			s.cfg.OnControl(p.id, f)
@@ -824,6 +829,52 @@ func (s *Session) handleControl(p *path, f frame.Frame) bool {
 		return bad(fmt.Errorf("%w: %s on the control stream", ErrProtocolViolation, frame.TypeName(f.Type)))
 	}
 	return true
+}
+
+// CarrierOfPath returns the carrier of a live path.
+func (s *Session) CarrierOfPath(id uint64) (Carrier, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.paths[id]; p != nil && !p.isDead() {
+		return p.carrier, true
+	}
+	return nil, false
+}
+
+// PathIDOfCarrier returns the ID of the live path that runs on a carrier.
+func (s *Session) PathIDOfCarrier(c Carrier) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, p := range s.paths {
+		if p.carrier == c && !p.isDead() {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// OfferMedia reports n bytes of call media about to be sent on the active path, for a datagram that
+// travels on this session on behalf of another path (a relay datagram circuit).
+func (s *Session) OfferMedia(n int) {
+	s.mu.Lock()
+	p := s.active
+	s.mu.Unlock()
+	if p != nil {
+		OfferMedia(p.carrier, n)
+	}
+}
+
+// NativeDatagrams says whether the active path takes datagrams as such (QUIC), not inside a byte
+// stream where they would wait behind its data.
+func (s *Session) NativeDatagrams() bool {
+	s.mu.Lock()
+	p := s.active
+	s.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	n, ok := p.carrier.(interface{ NativeDatagrams() bool })
+	return ok && n.NativeDatagrams()
 }
 
 // SendControl writes a control frame on the active path. Frames that a feature introduces are

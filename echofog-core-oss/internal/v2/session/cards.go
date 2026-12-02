@@ -283,6 +283,8 @@ type ControlConfig struct {
 	// OnGrant receives PASS_GRANT with the session it arrived on (drafts/reach-card.md §4). Nil
 	// drops it.
 	OnGrant func(*mux.Session, frame.Frame)
+	// OnDgramAttach receives DGRAM_ATTACH with the session it arrived on (services.md §6.2). Nil drops it.
+	OnDgramAttach func(*mux.Session, frame.Frame)
 }
 
 // observed feeds one OBSERVED_ADDR payload or HsResp.observed value to the Observer.
@@ -331,6 +333,14 @@ func (c *Control) handle(src controlSource, f frame.Frame) {
 		if c.cfg.OnPunch != nil && src.sess != nil {
 			if s := src.sess.Load(); s != nil {
 				c.cfg.OnPunch(s, f)
+			}
+		}
+		return
+	}
+	if f.Type == frame.TypeDgramAttach {
+		if c.cfg.OnDgramAttach != nil && src.sess != nil {
+			if s := src.sess.Load(); s != nil {
+				c.cfg.OnDgramAttach(s, f)
 			}
 		}
 		return

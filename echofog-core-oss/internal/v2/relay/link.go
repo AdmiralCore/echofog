@@ -20,6 +20,20 @@ type Hop struct {
 	Node   [32]byte
 	Device [32]byte
 	Open   Opener
+	// Datagrams, when set, is how a datagram circuit through this relay sends, sizes and offers its
+	// datagrams: they travel on A's session with the relay. Nil: the relay cannot carry them (it has
+	// no session yet, or the session is a byte stream).
+	Datagrams *HopDatagrams
+}
+
+// HopDatagrams is A's session with a relay seen from a datagram circuit through it.
+type HopDatagrams struct {
+	// Send sends one datagram on the session with the relay (RELAY_DGRAM).
+	Send func(typ uint64, payload []byte) error
+	// Max is the most the session takes in one datagram payload now.
+	Max func() int
+	// Offer reports media bytes about to be sent on the session (mux.MediaOfferer), nil if not counted.
+	Offer func(n int)
 }
 
 // Establish builds the end-to-end session with target through the first relay that works (T6.1

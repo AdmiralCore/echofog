@@ -194,7 +194,10 @@ func (e *endpoint) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 func (e *endpoint) ChannelBinding() [32]byte { return e.cb }
 func (e *endpoint) Sealed() bool             { return e.sealed }
 func (e *endpoint) IsClient() bool           { return e.client }
-func (e *endpoint) Done() <-chan struct{}    { return e.done }
+
+// NativeDatagrams says that datagrams travel as such, as on QUIC (the byte-stream carrier is another type).
+func (e *endpoint) NativeDatagrams() bool { return true }
+func (e *endpoint) Done() <-chan struct{} { return e.done }
 
 func (e *endpoint) LastReceive() time.Time {
 	n := e.lastRecv.Load()

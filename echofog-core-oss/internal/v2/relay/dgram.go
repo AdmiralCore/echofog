@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -34,6 +35,13 @@ type Hub struct {
 // NewHub returns an empty hub.
 func NewHub() *Hub { return &Hub{circuits: map[hubKey]*DatagramCircuit{}} }
 
+// Active says whether the hub holds a circuit: a node that holds none has nothing to route.
+func (h *Hub) Active() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.circuits) > 0
+}
+
 // Dropped counts datagrams for unknown circuits and for full queues.
 func (h *Hub) Dropped() uint64 {
 	h.mu.Lock()
@@ -44,6 +52,7 @@ func (h *Hub) Dropped() uint64 {
 // DatagramCircuit carries the sealed datagrams of a session over R (mode 2). Its payloads are
 // whole mux datagrams (`type ‖ body`, normally a SEALED datagram): R forwards them unchanged.
 type DatagramCircuit struct {
+	link   atomic.Pointer[HopDatagrams]
 	key    hubKey
 	cid    uint64
 	hub    *Hub
@@ -77,6 +86,31 @@ func (h *Hub) newCircuit(relay [32]byte, cid uint64, send func(uint64, []byte) e
 
 // CID is the circuit ID.
 func (d *DatagramCircuit) CID() uint64 { return d.cid }
+
+// Relay is the node ID of the relay that drew the circuit.
+func (d *DatagramCircuit) Relay() [32]byte { return d.key.relay }
+
+// SetLink tells the circuit how its datagrams are sized and offered on the session with the relay.
+func (d *DatagramCircuit) SetLink(l *HopDatagrams) { d.link.Store(l) }
+
+// Done is closed when the circuit ended.
+func (d *DatagramCircuit) Done() <-chan struct{} { return d.done }
+
+// maxPayload is the most a datagram given to Send may be: what the session with the relay takes less
+// the circuit ID (at most 9 bytes) and the type byte; mux.MaxDatagram less that when it is not told.
+func (d *DatagramCircuit) maxPayload() int {
+	if l := d.link.Load(); l != nil && l.Max != nil {
+		return max(0, l.Max()-1-9)
+	}
+	return mux.MaxDatagram - 1 - 9
+}
+
+// offer reports media bytes about to be sent.
+func (d *DatagramCircuit) offer(n int) {
+	if l := d.link.Load(); l != nil && l.Offer != nil {
+		l.Offer(n)
+	}
+}
 
 // Send sends one datagram best effort.
 func (d *DatagramCircuit) Send(dg []byte) error {

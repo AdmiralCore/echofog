@@ -139,6 +139,9 @@ type Carrier struct {
 	closeErr  error
 }
 
+// NativeDatagrams says that datagrams travel as QUIC datagrams, not inside a stream.
+func (c *Carrier) NativeDatagrams() bool { return true }
+
 // RemoteAddr is the address the peer's packets come from: the real one on a carrier that took a
 // connection from a socket, the virtual one of a noise3 flow. A relay counts its clients by it.
 func (c *Carrier) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }

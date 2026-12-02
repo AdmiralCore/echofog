@@ -46,6 +46,8 @@ type Circuit struct {
 	st0Cond chan struct{} // closed when st0 is set
 	opened  bool          // the plain stream 0 was handed out
 	dgrams  *DatagramCircuit
+	merged  bool        // datagrams are read from the stream and the datagram circuit together
+	sIn     chan []byte // what the stream's mux received, while merged
 	done    chan struct{}
 	closeMu sync.Once
 	started time.Time
@@ -56,7 +58,8 @@ type Circuit struct {
 // (handshake.CircuitBinding).
 func NewCircuit(p Pipe, cb [32]byte, cid uint64, client bool) *Circuit {
 	c := &Circuit{pipe: p, cb: cb, client: client, cid: cid,
-		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now()}
+		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now(),
+		sIn: make(chan []byte, 64)}
 	c.rc = mux.NewRecordConn(countedPipe{p, &c.carried})
 	return c
 }
@@ -227,6 +230,13 @@ const datagramMaxAge = 200 * time.Millisecond
 // OfferMedia implements mux.MediaOfferer: the media of the relayed path travels in the circuit's
 // stream, so it is offered to the carrier that carries that stream.
 func (c *Circuit) OfferMedia(n int) {
+	c.mu.Lock()
+	dg := c.dgrams
+	c.mu.Unlock()
+	if dg != nil {
+		dg.offer(n) // the media rides the session with the relay, not the stream
+		return
+	}
 	if o, ok := c.pipe.(interface{ OfferMedia(int) }); ok {
 		o.OfferMedia(n)
 	}
@@ -266,26 +276,70 @@ func (c *Circuit) DatagramQueue() (now, peak int) {
 func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {
 	c.mu.Lock()
 	c.dgrams = d
+	start := !c.merged
+	c.merged = true
 	c.mu.Unlock()
+	if start {
+		go c.pumpStream()
+	}
+}
+
+// pumpStream hands what the stream's mux receives to ReceiveDatagram, for as long as the circuit lives:
+// a peer whose datagram circuit ended sends on the stream again, and is heard.
+func (c *Circuit) pumpStream() {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-c.done
+		cancel()
+	}()
+	defer cancel()
+	conn, err := c.waitConn(ctx)
+	if err != nil {
+		return
+	}
+	for {
+		d, err := conn.ReceiveDatagram(ctx)
+		if err != nil {
+			return
+		}
+		select {
+		case c.sIn <- d:
+		case <-c.done:
+			return
+		}
+	}
+}
+
+// liveDatagrams returns the attached datagram circuit, detaching one that ended: the circuit sends on
+// its stream again, and the path lives on.
+func (c *Circuit) liveDatagrams() *DatagramCircuit {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dgrams != nil {
+		select {
+		case <-c.dgrams.done:
+			c.dgrams = nil
+		default:
+		}
+	}
+	return c.dgrams
 }
 
 // MaxDatagramSize implements mux.Carrier. A datagram circuit adds its circuit ID (at most 9 bytes) and a
 // type byte to every datagram; the limit of the session with the relay is not known here, a datagram
 // that session cannot carry comes back from SendDatagram as an error.
 func (c *Circuit) MaxDatagramSize() int {
-	c.mu.Lock()
-	dg := c.dgrams
-	c.mu.Unlock()
-	if dg != nil {
-		return mux.MaxDatagram - 1 - 9
+	if dg := c.liveDatagrams(); dg != nil {
+		return dg.maxPayload()
 	}
 	return mux.MaxDatagram
 }
 
 // SendDatagram implements mux.Carrier.
 func (c *Circuit) SendDatagram(d []byte) error {
+	dg := c.liveDatagrams()
 	c.mu.Lock()
-	dg, conn := c.dgrams, c.conn
+	conn := c.conn
 	c.mu.Unlock()
 	if dg != nil {
 		return dg.Send(d)
@@ -299,10 +353,24 @@ func (c *Circuit) SendDatagram(d []byte) error {
 // ReceiveDatagram implements mux.Carrier.
 func (c *Circuit) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 	c.mu.Lock()
-	dg := c.dgrams
+	dg, merged := c.dgrams, c.merged
 	c.mu.Unlock()
-	if dg != nil {
-		return dg.Receive(ctx, c.done)
+	if merged {
+		// both sources at once: a peer sends on the datagram circuit, or on the stream after it fell back
+		var in <-chan []byte
+		if dg != nil {
+			in = dg.in
+		}
+		select {
+		case b := <-in:
+			return b, nil
+		case b := <-c.sIn:
+			return b, nil
+		case <-c.done:
+			return nil, ErrCircuitClosed
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	conn, err := c.waitConn(ctx)
 	if err != nil {
