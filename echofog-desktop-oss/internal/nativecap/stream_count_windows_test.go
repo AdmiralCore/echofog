@@ -56,3 +56,20 @@ func TestBeatenCountsOnlyRepeatsOfAStillPicture(t *testing.T) {
 		t.Fatalf("a keyframe asked for between beats is not a repeat: repeats %d", s.st.Repeats)
 	}
 }
+
+// CAPTURE-FIX-3: the frames a picture event overwrites before they are encoded are counted as superseded
+func TestSupersededCountsTheFramesOverwrittenBeforeTheyAreEncoded(t *testing.T) {
+	s := &Stream{}
+	s.superseded(1, false) // one new picture, nothing waiting: nothing superseded
+	if s.st.Superseded != 0 {
+		t.Fatalf("a lone picture superseded %d", s.st.Superseded)
+	}
+	s.superseded(3, false) // three frames in one event: two overwritten inside the event
+	if s.st.Superseded != 2 {
+		t.Fatalf("three frames in one event superseded %d, want 2", s.st.Superseded)
+	}
+	s.superseded(1, true) // a picture arrives while the previous one still waits for the encoder: that one is overwritten
+	if s.st.Superseded != 3 {
+		t.Fatalf("an unsent newest picture superseded: total %d, want 3", s.st.Superseded)
+	}
+}
