@@ -87,11 +87,13 @@ const token = (name) => {
 test('F3: "Blocks": text and muted text hold 4.5 to 1 on every surface (1, 2 and 3), not on the first only', () => {
   const text = token('--text');
   const muted = token('--muted');
+  const faint = token('--faint');
   for (const s of ['--surface-1', '--surface-2', '--surface-3']) {
     const bg = token(s);
     assert.ok(bg, s);
     assert.ok(ratio(text, bg) >= 4.5, `${s} text ${ratio(text, bg).toFixed(2)}`);
     assert.ok(ratio(muted, bg) >= 4.5, `${s} muted ${ratio(muted, bg).toFixed(2)}`);
+    assert.ok(ratio(faint, bg) >= 4.5, `${s} faint ${ratio(faint, bg).toFixed(2)}`);
   }
 });
 
@@ -100,8 +102,8 @@ test('F3: "Blocks": the bars that sit on the surfaces (offline banner, own bar) 
   const rules = rules11.filter((r) => r.sel.includes('[data-skin="blocks"]'));
   const find = (re) => rules.find((r) => re.test(r.sel));
   const bar = find(/\.selfbar/);
-  assert.ok(bar && /background\s*:\s*var\(--surface-1\)/.test(bar.body), 'own bar');
-  assert.ok(find(/\.banner/) && /background\s*:\s*var\(--surface-1\)/.test(find(/\.banner/).body), 'banner');
+  assert.ok(bar && /background\s*:\s*#3a3a3a/.test(bar.body), 'own bar');
+  assert.ok(find(/\.banner/) && /background\s*:\s*#3a3a3a/.test(find(/\.banner/).body), 'banner');
   const av = find(/\.avatar \.text-white/);
   assert.ok(av && /(^|;)\s*color\s*:\s*#1[0-9a-f]{2}/i.test(av.body) && /text-shadow\s*:\s*none/.test(av.body), 'avatar initials');
   const q = find(/\.quote/);

@@ -556,14 +556,14 @@
 :root[data-skin="blocks"] {
   --bg: #2a4568;
   --surface-1: #3a3a3a;
-  --surface-2: #8b8b8b;
-  --surface-3: #a3a3a3;
+  --surface-2: #5c5c5c;
+  --surface-3: #5c5c5c;
   --border: rgba(0,0,0,.35);
   --border-strong: rgba(0,0,0,.7);
   --hover: rgba(255,255,255,.12);
   --text: #fff;
   --muted: #e6e6e6;
-  --faint: #c4c4c4;
+  --faint: #dcdcdc;
   --accent: #5fb83a;
   --accent-ink: #111;
   --ok: #7dff5a;
@@ -830,7 +830,7 @@
 :root[data-skin="blocks"] .chat-screen{background:rgba(12,16,28,.6)}
 :root[data-skin="blocks"] .chat-screen > header{background:rgba(0,0,0,.42);border-bottom:3px solid #000}
 :root[data-skin="blocks"] .chats aside .cnt{border-radius:0}
-:root[data-skin="blocks"] .chats aside .search{background:#8b8b8b;border:2px solid;border-color:#c6c6c6 #555 #555 #c6c6c6;box-shadow:0 0 0 2px #000;color:#fff}
+:root[data-skin="blocks"] .chats aside .search{background:#5c5c5c;border:2px solid;border-color:#c6c6c6 #555 #555 #c6c6c6;box-shadow:0 0 0 2px #000;color:#fff}
 :root[data-skin="blocks"] .ui-btn.primary, :root[data-skin="blocks"] .chats aside .cnt{background:var(--accent);border:2px solid;border-color:color-mix(in srgb,var(--accent) 55%,#fff) color-mix(in srgb,var(--accent) 55%,#000) color-mix(in srgb,var(--accent) 55%,#000) color-mix(in srgb,var(--accent) 55%,#fff);box-shadow:0 0 0 2px #000;color:var(--accent-ink);text-shadow:none}
 :root[data-skin="blocks"] .chats aside .cnt{line-height:15px;box-shadow:none;border-width:1px}
 :root[data-skin="blocks"] .chat-screen .msg{border:2px solid;border-color:#5a5a66 #18181e #18181e #5a5a66;box-shadow:0 0 0 2px #000}
@@ -840,7 +840,7 @@
 :root[data-skin="castle"] .look-layers[data-zone="rail"]{background:radial-gradient(44px 66px at 50% 26px,rgba(255,170,70,.65),transparent 72%),radial-gradient(44px 66px at 50% calc(100% - 30px),rgba(255,170,70,.5),transparent 72%),repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px)}
 :root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="rail"]{animation:candle 2.4s ease-in-out infinite}
 :root[data-skin="castle"] .look-layers[data-zone="list"]{background:repeating-linear-gradient(45deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px),radial-gradient(100% 40% at 50% 0,rgba(255,160,70,.14),transparent 70%)}
-:root[data-skin="castle"] .look-layers[data-zone="list"]::before, :root[data-skin="castle"] .look-layers[data-zone="list"]::after{content:"";position:absolute;top:0;right:16px;width:22px;height:56px;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);background:linear-gradient(90deg,transparent 42%,var(--accent) 42% 58%,transparent 58%),#a3262a}
+:root[data-skin="castle"] .look-layers[data-zone="list"]::before, :root[data-skin="castle"] .look-layers[data-zone="list"]::after{content:"";position:absolute;top:56px;right:16px;width:22px;height:56px;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);background:linear-gradient(90deg,transparent 42%,var(--accent) 42% 58%,transparent 58%),#a3262a}
 :root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::before, :root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::after{transform-origin:50% 0;animation:pennant 3.4s ease-in-out infinite alternate}
 :root[data-skin="castle"] .look-layers[data-zone="list"]::after{right:46px;height:44px;background:linear-gradient(90deg,transparent 42%,var(--accent) 42% 58%,transparent 58%),#1f3f80}
 :root[data-skin="castle"][data-fx="on"] .look-layers[data-zone="list"]::after{animation-duration:2.7s}
@@ -912,3 +912,7 @@
 :root[data-skin="arcade"] .chat-screen .msg.hit, :root[data-skin="arcade"] .chat-screen .msg.current{box-shadow:0 -3px 0 0 var(--accent),0 3px 0 0 var(--accent),-3px 0 0 0 var(--accent),3px 0 0 0 var(--accent)}
 :root[data-skin="arena"] .chat-screen .msg.hit, :root[data-skin="arena"] .chat-screen .msg.current{clip-path:none;box-shadow:0 0 0 2px var(--accent)}
 :root[data-skin="arena"] .ui-btn.primary:focus-visible, :root[data-skin="arena"] .chats aside .search:focus-within{clip-path:none}
+:root[data-skin="blocks"] .chats aside .selfbar, :root[data-skin="blocks"] .shell .banner{background:#3a3a3a}
+:root[data-skin="blocks"] .avatar .text-white, :root[data-skin="blocks"] .rounded-full.text-white{color:#111;text-shadow:none}
+:root[data-skin="blocks"] .chat-screen .quote{background:rgba(0,0,0,.4)}
+:root[data-skin="blocks"] .chat-screen .quote b{color:#fff}

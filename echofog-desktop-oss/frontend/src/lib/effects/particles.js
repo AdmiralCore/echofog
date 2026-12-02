@@ -93,13 +93,14 @@ export const FX_TABLE = {
 };
 
 /**
- * The systems of a theme that draw in this zone: [{ kind, zones, n, front, opts }]. The layer of the whole window ('all', the
- * shell) holds the systems of 'all' and nothing else; a zone holds only the systems that name it, so a system of 'all' is drawn once.
+ * The systems of a theme that draw in this zone: [{ kind, zones, n, front, opts }]. A system of 'all' is drawn in every zone
+ * (each zone is isolated, so its layer sits above the zone's own background; the layer of the whole window, the shell, is not
+ * isolated and lies under opaque panels, so it draws nothing). Its count is shared by the area of the zone.
  */
 export function systemsFor(skin, zone) {
   const rows = Object.prototype.hasOwnProperty.call(FX_TABLE, skin) ? FX_TABLE[skin] : [];
   return rows
-    .filter(([, zones]) => (zone === 'all' ? zones === 'all' : zones !== 'all' && zones.includes(zone)))
+    .filter(([, zones]) => zone !== 'all' && (zones === 'all' || zones.includes(zone)))
     .map(([kind, zones, n, front, opts]) => ({ kind, zones, n, front: front ? 1 : 0, opts: opts || {} }));
 }
 

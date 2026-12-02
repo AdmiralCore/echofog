@@ -82,7 +82,7 @@ test('life: mount starts one loop, a change of theme rebuilds the systems (never
   skin.set('winter');
   await settle();
   assert.equal(alive(), 1, 'a change of theme does not start a second loop');
-  assert.equal(frame(), 1, 'Snow: one system in the list (the other is the whole-window one), not two');
+  assert.equal(frame(), 2, 'Snow: two systems in the list, not three');
   skin.set('inferno');
   await settle();
   assert.equal(frame(), 1, 'back to one: the systems are replaced, not piled up');

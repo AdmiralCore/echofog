@@ -120,25 +120,3 @@ test('the textures are plain gradients, so nothing is fetched', () => {
   assert.ok(at > 0, 'marker');
   assert.doesNotMatch(section, /url\(/);
 });
-
-// ---- the zone "all": the whole-window layer draws the "all" systems once, the other layers do not draw them ----------------
-test('zone all holds the systems of all, a zone holds only the systems that name it', async () => {
-  const P = await import('../src/lib/effects/particles.js');
-  assert.deepEqual(P.systemsFor('winter', 'all').map((s) => s.kind + s.n), ['snow150']);
-  assert.deepEqual(P.systemsFor('winter', 'list').map((s) => s.kind + s.n), ['snow16']);
-  assert.deepEqual(P.systemsFor('winter', 'rail'), []);
-  assert.deepEqual(P.systemsFor('cosmos', 'all').map((s) => s.kind), ['star']);
-  assert.deepEqual(P.systemsFor('cosmos', 'chat').map((s) => s.kind), ['comet']);
-  assert.deepEqual(P.systemsFor('cosmos', 'rail'), []);
-  assert.deepEqual(P.systemsFor('inferno', 'all'), []);
-  assert.deepEqual(P.systemsFor('nord', 'chat'), []);
-  assert.deepEqual(P.systemsFor('nord', 'all').map((s) => s.kind), ['snow']);
-  assert.deepEqual(P.systemsFor('nope', 'all'), []);
-});
-
-test('a system of all is counted for the window, so the layer of the whole window gets all of it', async () => {
-  const P = await import('../src/lib/effects/particles.js');
-  const sys = P.systemsFor('winter', 'all')[0];
-  const s = P.buildSystem(sys, { x: 0, y: 0, w: 1200, h: 800 }, { w: 1200, h: 800 });
-  assert.equal(s.P.length, 150);
-});
