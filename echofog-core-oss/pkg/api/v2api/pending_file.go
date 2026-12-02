@@ -1,4 +1,4 @@
-package node
+package v2api
 
 import (
 	"github.com/echofog/echofog-core/pkg/dto"
