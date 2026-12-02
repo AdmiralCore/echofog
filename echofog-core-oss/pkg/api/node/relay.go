@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"net"
 	"strconv"
 	"strings"
@@ -26,51 +27,11 @@ const (
 	maxRelays       = 16
 )
 
-// RelaySettingsDTO is what the user chooses about relaying. The server part is what this node does
-// for others; Relays is which relays this node itself prefers.
-type RelaySettingsDTO struct {
-	Server        bool     `json:"server"`        // relay calls and messages for others
-	Private       bool     `json:"private"`       // serve only AllowedPeers, do not advertise
-	SignalingOnly bool     `json:"signalingOnly"` // only help peers connect directly; relay no traffic
-	AllowedPeers  []string `json:"allowedPeers"`  // peer IDs a private relay serves
-	Relays        []string `json:"relays"`        // "host:port/<peer id>" (or ws URL) to connect to and prefer
-	// ListenPort fixes the port this node listens on, so its relay link stays the same after a
-	// restart; 0 picks a free port at every start. Takes effect after a restart.
-	ListenPort int `json:"listenPort"`
-}
+type RelaySettingsDTO = v2api.RelaySettingsDTO
 
-// RelayStatus is the relay settings together with what they produce right now.
-type RelayStatus struct {
-	Settings RelaySettingsDTO `json:"settings"`
-	// Chosen: the user saved relay settings. False means the defaults are in effect, which make
-	// every desktop a public relay.
-	Chosen bool `json:"chosen"`
-	// Link is the relay link to give to others, empty when they could not reach this node.
-	Link string `json:"link"`
-	// WebLink is the relay link as an https page that messengers make tappable.
-	WebLink string `json:"webLink"`
-	Addr    string `json:"addr"`
-	NAT     string `json:"nat"`
-	Mapped  bool   `json:"mapped"`
-	Reason  string `json:"reason"` // why there is no link (English; the UI uses Code)
-	Code    string `json:"code"`   // reason code the UI translates: connecting|nomap|cgnat|symmetric
-	// RestartNeeded: the listen port was changed and is not in use yet.
-	RestartNeeded bool `json:"restartNeeded"`
+type RelayStatus = v2api.RelayStatus
 
-	ActiveCircuits int    `json:"activeCircuits"`
-	BytesRouted    uint64 `json:"bytesRouted"`
-	Forwarded      uint64 `json:"forwarded"`
-	AccessRefused  uint64 `json:"accessRefused"`
-
-	Using []RelayUse `json:"using"`
-}
-
-// RelayUse is one relay from Settings.Relays and whether this node is connected to it.
-type RelayUse struct {
-	Addr      string `json:"addr"`
-	PeerID    string `json:"peerId"`
-	Connected bool   `json:"connected"`
-}
+type RelayUse = v2api.RelayUse
 
 // ParseRelayAddrSNI reads a relay link, a "host:port/<peer id>" address or a ws:// URL ending in the
 // peer ID, and returns the address, the peer ID, and the camouflage SNI (if present).

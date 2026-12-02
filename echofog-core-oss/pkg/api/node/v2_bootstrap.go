@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -18,10 +17,6 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/release"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
-
-// v2BootstrapUpdate is the file the release update flow drops next to node.json: a signed list
-// that replaces the build's official list when its seq is newer (T5.6).
-const v2BootstrapUpdate = "bootstrap-update.bin"
 
 // openV2Bootstrap builds the entry-list manager of the profile: the signed list of the build, the
 // applied update and the user's entries from node.json and its T5.5 file. keys is the release key
@@ -143,13 +138,13 @@ func bootstrapErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, bootstrap.ErrListStale):
-		return &v2UserError{msg: "Список узлов входа не новее установленного: обновление не применено"}
+		return &v2UserError{Msg: "Список узлов входа не новее установленного: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrListSignature):
-		return &v2UserError{msg: "Подпись списка узлов входа не проверена: обновление не применено"}
+		return &v2UserError{Msg: "Подпись списка узлов входа не проверена: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrListExpired):
-		return &v2UserError{msg: "Срок списка узлов входа истёк: обновление не применено"}
+		return &v2UserError{Msg: "Срок списка узлов входа истёк: обновление не применено"}
 	case errors.Is(err, bootstrap.ErrList):
-		return &v2UserError{msg: "Не получилось прочитать узел входа: проверьте ссылку или строку списка"}
+		return &v2UserError{Msg: "Не получилось прочитать узел входа: проверьте ссылку или строку списка"}
 	}
 	return err
 }
@@ -163,18 +158,6 @@ func (n *NodeApi) SetBootstrapNodeEnabled(index int, on bool) error {
 	return bootstrapErr(m.SetBuiltinEnabled(index, on))
 }
 
-// checkedEntry parses the one line a check was asked for and says whether it is on the user's own
-// list: the button takes official lines and unsaved ones too.
-func (s *v2Stack) checkedEntry(line string) (bootstrap.Entry, error) {
-	es, err := bootstrap.Parse(strings.TrimSpace(line), s.rt.Clock().Now())
-	if err != nil || len(es) != 1 {
-		return bootstrap.Entry{}, bootstrapErr(fmt.Errorf("%w: entry", bootstrap.ErrList))
-	}
-	e := es[0]
-	e.Listed = s.boot != nil && s.boot.Listed(e.Line)
-	return e, nil
-}
-
 // CheckBootstrapNode dials one entry and reports whether it answered. The entry line, the address
 // and the keys stay out of the log.
 func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
@@ -184,14 +167,11 @@ func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
 	if s == nil || s.rt == nil {
 		return false, ErrV2NotBuilt
 	}
-	e, err := s.checkedEntry(entry)
-	if err != nil {
-		return false, err
+	ok, err := s.entry().Check(entry)
+	if err != nil && errors.Is(err, bootstrap.ErrList) {
+		return false, bootstrapErr(err)
 	}
-	svc := bootstrap.New(s.rt, []bootstrap.Entry{e}, s.rt.Clock().Now).Log(n.Logger)
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-	return svc.Check(ctx, e), nil
+	return ok, err
 }
 
 // ApplyBootstrapList offers a signed official list that came with a release manifest (`update`,
@@ -205,42 +185,8 @@ func (n *NodeApi) ApplyBootstrapList(raw []byte) error {
 	return bootstrapErr(m.Offer(raw))
 }
 
-// applyBootstrapList delivers the signed entry list of a release manifest (T5.6). The list is
-// checked first (signature, term, seq): a refused list leaves the applied list and the old update
-// file untouched. An accepted list is written next to node.json and consumed by OfferFile, so the
-// startup path and the update path use the same rules. Only counts and the error class are logged.
-func (s *v2Stack) applyBootstrapList(raw []byte) {
-	if len(raw) == 0 || s.boot == nil || s.dir == "" {
-		return
-	}
-	s.bootMu.Lock()
-	defer s.bootMu.Unlock()
-	if err := s.boot.Check(raw); err != nil {
-		if !errors.Is(err, bootstrap.ErrListStale) && s.log != nil {
-			s.log.Warn("v2 bootstrap: the signed list in the manifest was refused", "err", err)
-		}
-		return
-	}
-	path := filepath.Join(s.dir, v2BootstrapUpdate)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		warn(s.log, "v2 bootstrap: writing the signed list update", err)
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		warn(s.log, "v2 bootstrap: placing the signed list update", err)
-		return
-	}
-	applied, err := s.boot.OfferFile(path)
-	if err != nil {
-		warn(s.log, "v2 bootstrap: the signed list update was refused", err)
-		return
-	}
-	if applied && s.log != nil {
-		s.log.Info("v2 bootstrap: signed list updated", "seq", s.boot.Seq())
-	}
-}
+// applyBootstrapList delivers the signed entry list of a release manifest (T5.6): see v2Entry.applyList.
+func (s *v2Stack) applyBootstrapList(raw []byte) { s.entry().ApplyList(raw) }
 
 // runBootstrapEntries dials the entries once through the connection keeper: the keeper owns the
 // one run at a time and the backoff, so adding an entry cannot start a second bootstrap beside it.
@@ -257,7 +203,7 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 		ctx = context.Background()
 	}
 	if s.keep != nil {
-		s.keep.dialNow(ctx)
+		s.keep.DialNow(ctx)
 		return
 	}
 	s.wg.Add(1)
@@ -269,22 +215,26 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 
 // ---- protocol 2 network backend: the bootstrap screen (T5.6) --------------------------------
 
-func (b *v2NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
-	m := b.api.v2BootstrapManager()
+// v2DesktopEntries is the entry-node screen of the desktop: the list in node.json and the signed list of
+// the release manager.
+type v2DesktopEntries struct{ api *NodeApi }
+
+func (e v2DesktopEntries) BootstrapNodes(peers int) (BootstrapStatus, error) {
+	m := e.api.v2BootstrapManager()
 	if m == nil {
 		return BootstrapStatus{}, ErrV2NotBuilt
 	}
 	st := BootstrapStatus{Protocol: 2, Seq: m.Seq(), Expires: int64(m.NotAfter()),
 		BuiltIn: []BootstrapNode{}, Custom: []BootstrapNode{}}
-	connected := b.api.v2SessionDevices()
+	connected := e.api.v2SessionDevices()
 	for _, o := range m.Builtin() {
 		st.BuiltIn = append(st.BuiltIn, bootstrapNodeOf(o, connected))
 	}
 	for _, o := range m.Custom() {
 		st.Custom = append(st.Custom, bootstrapNodeOf(o, connected))
 	}
-	st.Peers = len(b.app.NetStatus().Peers)
-	st.Source = b.api.v2ReleaseSource()
+	st.Peers = peers
+	st.Source = e.api.v2ReleaseSource()
 	return st, nil
 }
 
@@ -308,27 +258,26 @@ func (n *NodeApi) v2ReleaseSource() *ReleaseSource {
 	return src
 }
 
-// AddBootstrapNode saves one of the user's entries and dials it at once.
-func (b *v2NetBackend) AddBootstrapNode(entry string) error {
-	m := b.api.v2BootstrapManager()
+func (e v2DesktopEntries) AddBootstrapNode(entry string) error {
+	m := e.api.v2BootstrapManager()
 	if m == nil {
 		return ErrV2NotBuilt
 	}
-	e, err := m.AddCustom(entry)
+	en, err := m.AddCustom(entry)
 	if err != nil {
 		return bootstrapErr(err)
 	}
-	b.api.runBootstrapEntries([]bootstrap.Entry{e})
+	e.api.runBootstrapEntries([]bootstrap.Entry{en})
 	return nil
 }
 
-// RemoveBootstrapNode forgets one of the user's entries.
-func (b *v2NetBackend) RemoveBootstrapNode(entry string) error {
-	m := b.api.v2BootstrapManager()
+func (e v2DesktopEntries) RemoveBootstrapNode(entry string) error {
+	m := e.api.v2BootstrapManager()
 	if m == nil {
 		return ErrV2NotBuilt
 	}
 	return bootstrapErr(m.RemoveCustom(entry))
 }
 
+var _ v2api.EntryScreen = v2DesktopEntries{}
 var _ netBackend = (*v2NetBackend)(nil)

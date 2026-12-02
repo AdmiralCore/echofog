@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
@@ -17,16 +18,7 @@ import (
 // Tor is, and says nothing about EchoFog.
 const proxyCheckTarget = "check.torproject.org:443"
 
-// ProxyStatus is the proxy and call route saved for the next start and those in effect now.
-type ProxyStatus struct {
-	Proxy     string `json:"proxy"`     // SOCKS5 host:port saved for the next start, "" none
-	CallRoute string `json:"callRoute"` // "auto", "direct" or "relay", saved for the next start
-	// Running is the proxy the node goes through now ("" none); RunningCallRoute how calls go now
-	// (with a proxy on, "auto" is "relay").
-	Running          string `json:"running"`
-	RunningCallRoute string `json:"runningCallRoute"`
-	Restart          bool   `json:"restart"` // what is saved differs from what runs: restart the app
-}
+type ProxyStatus = v2api.ProxyStatus
 
 func normalizeCallRoute(r string) (string, error) {
 	switch r {

@@ -36,22 +36,16 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 		return st, nil
 	}
 	st.Protocol = 2
-	dir := n.v2Dir()
-	if dir == "" {
-		return st, errors.New("v2 settings: no profile directory")
-	}
-	set, err := loadV2Settings(dir)
+	e := n.entry()
+	code, err := e.Country()
 	if err != nil {
 		return st, err
 	}
-	st.Code = set.Country
-	n.v2l.Lock()
-	s := n.v2s
-	n.v2l.Unlock()
-	if s != nil && s.rt != nil {
-		cc, src := s.rt.OwnCountry()
+	st.Code = code
+	if rt := e.Runtime(); rt != nil {
+		cc, src := rt.OwnCountry()
 		st.Source, st.Detected = string(src), cc
-		st.Auto, _ = s.rt.AutoCountry()
+		st.Auto, _ = rt.AutoCountry()
 	}
 	return st, nil
 }
@@ -67,22 +61,12 @@ func (n *NodeApi) SetCountry(choice string) error {
 	}
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if choice != "" && choice != coreNode.CountryNone && !isCountryCode(choice) {
-		return &v2UserError{msg: "Страна указывается кодом из двух латинских букв или «не указывать»"}
+		return &v2UserError{Msg: "Страна указывается кодом из двух латинских букв или «не указывать»"}
 	}
 	if isCountryCode(choice) {
 		choice = strings.ToUpper(choice)
 	}
-	dir := n.v2Dir()
-	if err := updateV2Settings(dir, func(s *v2Settings) { s.Country = choice }); err != nil {
-		return err
-	}
-	n.v2l.Lock()
-	s := n.v2s
-	n.v2l.Unlock()
-	if s != nil && s.rt != nil {
-		s.rt.SetCountry(choice)
-	}
-	return nil
+	return n.entry().SetCountry(choice)
 }
 
 func isCountryCode(cc string) bool {

@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sort"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -14,27 +15,7 @@ import (
 // what the log knows of each (last message, unread) and what I may do there. The app used to build
 // it from five calls and its own copy of the group roles.
 
-// ConvCan is what I may do in a chat.
-type ConvCan struct {
-	Send     bool `json:"send"`     // write messages
-	Files    bool `json:"files"`    // send files
-	Links    bool `json:"links"`    // post links
-	Threads  bool `json:"threads"`  // write in threads
-	React    bool `json:"react"`    // react to messages
-	Pin      bool `json:"pin"`      // pin for everyone
-	Manage   bool `json:"manage"`   // change the group: members' roles, its settings
-	Channels bool `json:"channels"` // create, change and order channels and categories
-	Roles    bool `json:"roles"`    // give roles and define them
-	Invite   bool `json:"invite"`   // hand out the group's invitation
-	Call     bool `json:"call"`     // start or join a call
-	Stream   bool `json:"stream"`   // share a screen or a camera
-	// SlowFree: slow mode does not hold me back (who may moderate or manage channels)
-	SlowFree bool `json:"slowFree,omitempty"`
-	// Info: change the group's name and description (manage group).
-	Info bool `json:"info,omitempty"`
-	// MutedUntil: I am in a timeout until then (unix seconds; 0 none)
-	MutedUntil int64 `json:"mutedUntil,omitempty"`
-}
+type ConvCan = v2api.ConvCan
 
 // myRights is what I may do in c now: in a group whose log has no roster yet, by the group's
 // present state.

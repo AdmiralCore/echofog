@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"net"
 	"sync"
@@ -14,17 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/network/exit_gateway"
 )
 
-type NetworkStats struct {
-	Online         bool   `json:"online"`
-	ConnectedPeers int    `json:"connectedPeers"`
-	BytesRx        uint64 `json:"bytesRx"`
-	BytesTx        uint64 `json:"bytesTx"`
-	// State is "offline", "connecting" or "connected"; Sessions is the number of live sessions
-	// and Reason the failure class behind it. No address ever goes here.
-	State    string `json:"state"`
-	Reason   string `json:"reason"`
-	Sessions int    `json:"sessions"`
-}
+type NetworkStats = v2api.NetworkStats
 
 type RelayInfo struct {
 	PeerID        string  `json:"peerId"`

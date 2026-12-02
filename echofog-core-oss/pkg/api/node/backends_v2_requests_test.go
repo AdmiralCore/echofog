@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -10,9 +11,9 @@ import (
 // The conditional "not built" answers inside real methods (achievements, the telephone game, the recap)
 // stand for a layer that cannot do the thing. The app layer of the running node can: these lines keep it so.
 var (
-	_ achievementSource = (*app.App)(nil)
-	_ phoneApp          = (*app.App)(nil)
-	_ wrappedSource     = (*app.App)(nil)
+	_ v2api.AchievementSource = (*app.App)(nil)
+	_ phoneApp                = (*app.App)(nil)
+	_ wrappedSource           = (*app.App)(nil)
 )
 
 // A running protocol 2 node answers every call that can say "not built" while a layer is missing: the

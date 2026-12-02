@@ -86,4 +86,4 @@ jobs:
           go-version: "1.26"
           check-latest: true
       # packages with goleak in TestMain fail when a test leaves a goroutine behind
-      - run: go test -count=1 ./internal/network/dpi/ ./internal/network/handshake/ ./internal/network/mimicry/ ./internal/services/groups/ ./internal/services/messenger/ ./pkg/api/node/
+      - run: go test -count=1 ./internal/network/dpi/ ./internal/network/handshake/ ./internal/network/mimicry/ ./internal/services/groups/ ./internal/services/messenger/ ./pkg/api/node/ ./pkg/api/v2api/

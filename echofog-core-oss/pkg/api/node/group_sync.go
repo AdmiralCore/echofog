@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sort"
 	"strings"
@@ -97,55 +98,9 @@ const (
 	historyPause     = 5 * time.Minute
 )
 
-// GroupEvent tells the application that something changed in a group.
-type GroupEvent struct {
-	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed
-	GroupID     string `json:"groupId"`
-	Title       string `json:"title,omitempty"`
-	From        string `json:"from,omitempty"`
-	MessageID   string `json:"messageId,omitempty"`
-	CallID      string `json:"callId,omitempty"`
-	Coordinator string `json:"coordinator,omitempty"`
-	Reason      string `json:"reason,omitempty"` // removed: "deleted" when the owner deleted the group
-	Room        string `json:"room,omitempty"`   // a call: the voice room it is in ("" the group's own call)
-	// a throw at the speaker in a room: the projectile and the peer ID of the avatar it flies at;
-	// callcfg says whether the room allows throws (nil: not a setting event).
-	Throw  string `json:"throw,omitempty"`
-	Target string `json:"target,omitempty"`
-	Throws *bool  `json:"throws,omitempty"`
-	// callcfg: the room's switches the message named (name -> on); Throws is the throw switch of them
-	Switches map[string]bool `json:"switches,omitempty"`
-	// calldoor: knock and cancel reach an opener; waiting, admitted and closed reach the knocker
-	Phase string `json:"phase,omitempty"`
-	// callscrawl and calldanmaku: what the screen draws over the stream
-	Scrawl  *ScrawlDTO  `json:"scrawl,omitempty"`
-	Danmaku *DanmakuDTO `json:"danmaku,omitempty"`
-	// callclip: somebody in the call cut a clip of this stream, this many seconds long
-	ClipStream  string `json:"clipStream,omitempty"`
-	ClipSeconds int    `json:"clipSeconds,omitempty"`
-	// callsnap: somebody in the call took a snapshot of this many tiles (MSG-BOOTH-1)
-	SnapTiles int `json:"snapTiles,omitempty"`
-	// calldice: a roll of fair dice or a coin among the people of the call
-	Dice *DiceDTO `json:"dice,omitempty"`
-	// callstage: the mode, the epoch and the speakers (call peers, hex); callhand: From raised (Up) or lowered a hand
-	Mode     string   `json:"mode,omitempty"`
-	Epoch    uint32   `json:"epoch,omitempty"`
-	Speakers []string `json:"speakers,omitempty"`
-	Up       bool     `json:"up,omitempty"`
-}
+type GroupEvent = v2api.GroupEvent
 
-// GroupCall is a call that a member started in a group.
-type GroupCall struct {
-	Room string `json:"room,omitempty"` // the voice room ("" the group's own call)
-	// Members are who is in the call: those who announced it lately (everybody in a call repeats
-	// the announcement every callAliveEvery) and have not said they left.
-	Members     []string `json:"members,omitempty"`
-	CallID      string   `json:"callId"`
-	Coordinator string   `json:"coordinator"`
-	From        string   `json:"from"`
-	StartedAt   int64    `json:"startedAt"`
-	LastSeen    int64    `json:"lastSeen"` // when somebody in the call last said it is still going
-}
+type GroupCall = v2api.GroupCall
 
 // A group call is live while its members keep announcing it: everyone in the call repeats the
 // announcement every callAliveEvery (KeepCallAlive), and a call nobody announced for callAliveFor

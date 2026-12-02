@@ -8,6 +8,7 @@ import (
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,7 +49,7 @@ func TestDeviceListSeqFollowsTheClockAndNeverGoesBack(t *testing.T) {
 		if tc.stored != "" {
 			kv.records[v2DeviceListSeq] = []byte(tc.stored)
 		}
-		got, err := nextDeviceListSeq(kv, time.Unix(tc.now, 0))
+		got, err := v2api.NextDeviceListSeq(kv, v2DeviceListSeq, time.Unix(tc.now, 0))
 		require.NoError(t, err, name)
 		require.Equal(t, tc.want, got, name)
 		require.Equal(t, strconv.FormatUint(tc.want, 10), string(kv.records[v2DeviceListSeq]), name+": kept")

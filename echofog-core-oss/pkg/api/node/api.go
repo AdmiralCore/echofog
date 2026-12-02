@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -265,13 +266,7 @@ func (n *v1ChatBackend) SendMessage(pubKeyHex string, text string) error {
 // errNoChat: a server-role node runs no messenger or contacts.
 var errNoChat = errors.New("chat is off on a server-role node")
 
-// MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient
-// ("delivered") or given up ("expired").
-type MessageStateDTO struct {
-	PeerID string `json:"peer_id"`
-	ID     string `json:"id"`
-	State  string `json:"state"`
-}
+type MessageStateDTO = v2api.MessageStateDTO
 
 // OnMessageState calls cb whenever the state of a message of ours changes.
 func (n *v1ChatBackend) OnMessageState(cb func(MessageStateDTO)) {
@@ -322,11 +317,7 @@ func (n *NodeApi) peerOnline(peerID string) bool {
 	return err == nil && n.node.Swarm.GetPeer(id) != nil
 }
 
-// PeerStateDTO says that the connection to a peer came up or went away.
-type PeerStateDTO struct {
-	PeerID string `json:"peer_id"`
-	Online bool   `json:"online"`
-}
+type PeerStateDTO = v2api.PeerStateDTO
 
 // OnPeerState calls cb whenever a connection to a peer comes up or goes away, so a contact's
 // online mark follows it without reloading the contacts.

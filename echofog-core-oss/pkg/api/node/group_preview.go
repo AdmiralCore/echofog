@@ -4,26 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/groups"
 )
 
-// GroupInvitePreview is what a group invitation says about its group, read from the invitation
-// alone: nothing is fetched and nothing joined. A chat shows it on a card for an invitation
-// someone posted; joining stays a separate, deliberate step.
-type GroupInvitePreview struct {
-	GroupID string `json:"groupId"`
-	Title   string `json:"title"`
-	Kind    string `json:"kind"`    // group, channel or room
-	Members int    `json:"members"` // the members the invitation names (who can let one in)
-	// Approval: who comes with it waits until someone who lets members in accepts them
-	Approval bool  `json:"approval,omitempty"`
-	Exp      int64 `json:"exp,omitempty"` // until when it lets people in, unix seconds; 0 no term
-	Expired  bool  `json:"expired,omitempty"`
-	Joined   bool  `json:"joined,omitempty"` // I am in the group already
-}
+type GroupInvitePreview = v2api.GroupInvitePreview
 
 // InspectGroupInvite reads a group invitation (any of its forms) without joining: the group's
 // creator signature is checked, so the title is the one its creator gave.

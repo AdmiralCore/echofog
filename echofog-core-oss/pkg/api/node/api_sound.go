@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 )
@@ -27,11 +28,11 @@ type soundBackend interface {
 }
 
 func (n *NodeApi) soundBackend() (soundBackend, bool) {
-	b, ok := n.groupDomain().(*v2MsgBackend)
+	b, ok := n.groupDomain().(*v2api.MsgBackend)
 	if !ok {
 		return nil, false
 	}
-	sb, ok := b.app.(soundBackend)
+	sb, ok := b.App().(soundBackend)
 	return sb, ok
 }
 
@@ -62,7 +63,7 @@ func (n *NodeApi) ChatSoundSet(ref ChatRef, emoji, audioBase64 string) error {
 	if audioBase64 != "" {
 		var err error
 		if audio, err = base64.StdEncoding.DecodeString(audioBase64); err != nil {
-			return &v2UserError{msg: "Не удалось прочитать звук"}
+			return &v2UserError{Msg: "Не удалось прочитать звук"}
 		}
 	}
 	ctx, cancel := v2Ctx()

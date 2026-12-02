@@ -311,41 +311,34 @@ func testCaseBody(src, title string) (string, bool) {
 	return rest, true
 }
 
-// v2PendingMethods returns the NodeApi methods answered by v2PendingBackend (by AST, not by grep).
-func v2PendingMethods(t *testing.T) map[string]bool {
-	t.Helper()
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filepath.Join("backends_v2_pending.go"), nil, 0)
-	if err != nil {
-		t.Fatalf("parse backends_v2_pending.go: %v", err)
-	}
-	out := map[string]bool{}
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
-			continue
-		}
-		if receiverName(fn.Recv.List[0].Type) == "v2PendingBackend" {
-			out[fn.Name.Name] = true
-		}
-	}
-	return out
+// isPendingStub says whether a receiver is one of the stub types: v2PendingNet, v2PendingContact … (one per
+// backend interface, E19-2b) or the aggregate v2PendingBackend.
+func isPendingStub(recv string) bool {
+	return strings.HasPrefix(recv, "v2Pending") || strings.HasPrefix(recv, "Pending")
 }
 
-// v2ImplementingMethods returns every method declared on a protocol 2 receiver: a type whose name
-// starts with "v2" (v2NetBackend, v2MsgBackend, v2NetVPN …). Those types are embedded in the node's
-// v2 backends and override v2PendingBackend. Counting every method name in the package would let a
-// same-named helper — on NodeApi or on a v1 backend — hide a stub.
-func v2ImplementingMethods(t *testing.T) map[string]bool {
+// v2apiDir is the shared package the stubs and the backends of the moved domains live in; the guard reads
+// it as well as this one, or a domain that moved would drop out of both sets.
+var v2apiDir = filepath.Join("..", "v2api")
+
+// v2PendingMethods returns the NodeApi methods answered by the stub types (by AST, not by grep). The stubs
+// are in backends_v2_pending_<domain>.go: every file of that name is read, so that a stub added later in a
+// new file is seen, and a stub moved out of the package is noticed by the "no pending methods" check.
+func v2PendingMethods(t *testing.T) map[string]bool {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
+	files, err := filepath.Glob("backends_v2_pending*.go")
 	if err != nil {
-		t.Fatalf("list package files: %v", err)
+		t.Fatalf("list the stub files: %v", err)
 	}
+	moved, err := filepath.Glob(filepath.Join(v2apiDir, "pending_*.go"))
+	if err != nil {
+		t.Fatalf("list the moved stub files: %v", err)
+	}
+	files = append(files, moved...)
 	fset := token.NewFileSet()
 	out := map[string]bool{}
 	for _, name := range files {
-		if name == "backends_v2_pending.go" || strings.HasSuffix(name, "_test.go") {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, nil, 0)
@@ -357,8 +350,49 @@ func v2ImplementingMethods(t *testing.T) map[string]bool {
 			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
 				continue
 			}
+			if isPendingStub(receiverName(fn.Recv.List[0].Type)) {
+				out[fn.Name.Name] = true
+			}
+		}
+	}
+	return out
+}
+
+// v2ImplementingMethods returns every method declared on a protocol 2 receiver: a type whose name
+// starts with "v2" (v2NetBackend, MsgBackend, v2NetVPN …). Those types are embedded in the node's
+// v2 backends and override the stubs. Counting every method name in the package would let a
+// same-named helper — on NodeApi or on a v1 backend — hide a stub.
+func v2ImplementingMethods(t *testing.T) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("list package files: %v", err)
+	}
+	moved, err := filepath.Glob(filepath.Join(v2apiDir, "*.go"))
+	if err != nil {
+		t.Fatalf("list the files of v2api: %v", err)
+	}
+	files = append(files, moved...)
+	fset := token.NewFileSet()
+	out := map[string]bool{}
+	for _, name := range files {
+		base := filepath.Base(name)
+		if strings.HasPrefix(base, "backends_v2_pending") || strings.HasPrefix(base, "pending_") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		inShared := filepath.Dir(name) == v2apiDir
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
+				continue
+			}
 			recv := receiverName(fn.Recv.List[0].Type)
-			if strings.HasPrefix(recv, "v2") && recv != "v2PendingBackend" {
+			// in the facade: the v2 receivers; in v2api: the backends (NetBackend, ContactBackend …)
+			if (strings.HasPrefix(recv, "v2") || inShared && strings.HasSuffix(recv, "Backend")) && !isPendingStub(recv) {
 				out[fn.Name.Name] = true
 			}
 		}

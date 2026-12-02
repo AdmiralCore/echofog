@@ -42,6 +42,6 @@ func TestV2KeepersNetworkChangeIsAStreamEvent(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	require.NoError(t, a.api.v2s.keep.cfg.networkChanged(ctx))
+	require.NoError(t, a.api.v2s.keep.NetworkChanged(ctx))
 	assert.Regexp(t, `msg="Stream event" component=call event=network-changed`, out.String())
 }

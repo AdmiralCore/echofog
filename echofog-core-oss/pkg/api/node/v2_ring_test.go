@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 	"testing"
 	"time"
@@ -33,9 +34,9 @@ const ringInvite = convlog.CallInvitePrefix + "call_s3cret/coordinator"
 func fixedNow(t *testing.T) time.Time {
 	t.Helper()
 	now := time.Unix(1_800_000_000, 0)
-	old := v2Now
-	v2Now = func() time.Time { return now }
-	t.Cleanup(func() { v2Now = old })
+	old := v2api.RingNow
+	v2api.RingNow = func() time.Time { return now }
+	t.Cleanup(func() { v2api.RingNow = old })
 	return now
 }
 
@@ -160,4 +161,11 @@ func TestV1HasNoIncomingCallEventsToGive(t *testing.T) {
 	l := &ringLog{}
 	api.OnIncomingCall(l.add) // v1 rings from MessageHandler: this stays silent and does not fail
 	require.Empty(t, l.all())
+}
+
+// The ring decision of the shared package spells the two settings itself; they must stay the ones of pkg/node.
+func TestTheRingDecisionSpellsTheSettingsOfTheNode(t *testing.T) {
+	if v2api.WhoNobody != coreNode.WhoNobody || v2api.WhoEveryone != coreNode.WhoEveryone {
+		t.Fatalf("ring: %q %q, node: %q %q", v2api.WhoNobody, v2api.WhoEveryone, coreNode.WhoNobody, coreNode.WhoEveryone)
+	}
 }

@@ -1,3 +1,4 @@
+import './lib/android/boot.js'; // first: in the Android app it stands in for the Wails runtime
 import './app.css';
 import './skins.css';
 import './lookbg.css';

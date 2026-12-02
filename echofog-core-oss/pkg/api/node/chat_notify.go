@@ -1,18 +1,14 @@
 package node
 
+import "github.com/echofog/echofog-core/pkg/api/v2api"
+
 // The notification settings, the followed threads and the voice rooms of the protocol 2 chat (T7.7).
 // They have no v1 counterpart, so they are not part of the domain backends: they exist only while
 // the app layer is attached, and say ErrV2NotBuilt otherwise.
 
-// VoiceMemberDTO is one member present in a voice room.
-type VoiceMemberDTO struct {
-	PeerID string `json:"peerId"`
-	Muted  bool   `json:"muted"`
-	Camera bool   `json:"camera,omitempty"`
-	Stream bool   `json:"stream,omitempty"`
-}
+type VoiceMemberDTO = v2api.VoiceMemberDTO
 
-func (n *NodeApi) v2msg() (*v2MsgBackend, error) {
+func (n *NodeApi) v2msg() (*v2api.MsgBackend, error) {
 	n.v2m.mu.Lock()
 	b := n.v2m.b
 	n.v2m.mu.Unlock()

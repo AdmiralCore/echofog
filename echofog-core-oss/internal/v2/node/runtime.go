@@ -488,6 +488,7 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	r := &Runtime{
+		mailWake:     make(chan struct{}, 1),
 		egress:       egress,
 		cfg:          cfg,
 		log:          log,
@@ -498,7 +499,6 @@ func New(cfg Config) (*Runtime, error) {
 		handlers:     map[[2]uint64]Handler{},
 		binder:       mux.NewBinder(),
 		pathPairs:    map[pathKey]boundPair{},
-		mailWake:     make(chan struct{}, 1),
 		deadPaths:    map[pathKey]struct{}{},
 		live:         map[*mux.Session]struct{}{},
 		repairing:    map[[16]byte]bool{},
@@ -1085,6 +1085,8 @@ func (r *Runtime) SetBackground(bg Background) error {
 	r.cfg.Profile.Background = bg
 	table := r.table
 	r.mu.Unlock()
+	// the fetch loop may be in a long pause of the state that is left
+	defer r.WakeMailbox()
 
 	var keep *session.Established
 	switch bg {

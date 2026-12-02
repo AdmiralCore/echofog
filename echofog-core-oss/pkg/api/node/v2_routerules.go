@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -62,16 +63,7 @@ func netClassOf(s string) (rp.NetClass, error) {
 	return rp.NetUnknown, fmt.Errorf("network class %q: wired, mobile or empty (automatic)", s)
 }
 
-// NetClassStatus is the "network class" setting of protocol 2 (SURV-8b).
-type NetClassStatus struct {
-	Protocol int `json:"protocol"`
-	// Choice is the saved setting: "" automatic, "wired" or "mobile".
-	Choice string `json:"choice,omitempty"`
-	// Effective and Source come from the running node: the class in force and where it comes from
-	// (user, platform or none).
-	Effective string `json:"effective,omitempty"`
-	Source    string `json:"source,omitempty"`
-}
+type NetClassStatus = v2api.NetClassStatus
 
 // GetNetClass reports the network class setting. At protocol 1 it only returns Protocol 1.
 func (n *NodeApi) GetNetClass() (NetClassStatus, error) {
@@ -114,7 +106,7 @@ func (n *NodeApi) SetNetClass(choice string) error {
 	}
 	c, err := netClassOf(choice)
 	if err != nil {
-		return &v2UserError{msg: "Класс сети: «проводная», «мобильная» или автоматически"}
+		return &v2UserError{Msg: "Класс сети: «проводная», «мобильная» или автоматически"}
 	}
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if err := updateV2Settings(n.v2Dir(), func(s *v2Settings) { s.NetClass = choice }); err != nil {

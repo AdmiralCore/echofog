@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -10,42 +11,13 @@ import (
 // docs/protocol/v2/call-events.md). Like the throws they are kept apart from v2GroupCalls, so that a call
 // backend without them still answers the rest of the call API.
 
-// ScrawlPointDTO is one point of a scrawl segment: milliseconds from its start and a place in the video
-// frame (0..4095 on both axes).
-type ScrawlPointDTO struct {
-	T int `json:"t"`
-	X int `json:"x"`
-	Y int `json:"y"`
-}
+type ScrawlPointDTO = v2api.ScrawlPointDTO
 
-// ScrawlDTO is a scrawl segment a screen draws; the colour is the sender's, chosen by the receiving node.
-type ScrawlDTO struct {
-	Color  int              `json:"color"`
-	Width  int              `json:"width"`
-	Points []ScrawlPointDTO `json:"points"`
-}
+type ScrawlDTO = v2api.ScrawlDTO
 
-// DanmakuDTO is a running comment a screen shows.
-type DanmakuDTO struct {
-	Text string `json:"text"`
-	Tone string `json:"tone,omitempty"`
-}
+type DanmakuDTO = v2api.DanmakuDTO
 
-// DiceDTO is what a screen draws of a fair roll of dice or a coin (MSG-DICE-1, docs/protocol/v2/dice.md section 14).
-// It carries no secret and no commitment. "Verified" is a property of this node: every check of dice.md section 8
-// held here.
-type DiceDTO struct {
-	Roll     string   `json:"roll"`
-	Opener   string   `json:"opener"`
-	Sides    int      `json:"sides"`
-	Phase    string   `json:"phase"` // open, close, result, void, uncheckable, info
-	Parts    []string `json:"parts,omitempty"`
-	Value    int      `json:"value,omitempty"`
-	Verified bool     `json:"verified,omitempty"`
-	Reroll   int      `json:"reroll,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
-	AtFault  []string `json:"atFault,omitempty"`
-}
+type DiceDTO = v2api.DiceDTO
 
 type v2GroupOverlay interface {
 	SendRoomScrawl(ctx context.Context, group, room, callID string, width int, points []app.ScrawlPoint) error
@@ -137,28 +109,8 @@ func (n *NodeApi) SetRoomSwitch(groupID, room, name string, allowed bool) error 
 	return v2Err(o.SetRoomSwitch(ctx, groupID, room, name, allowed))
 }
 
-func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO {
-	if s == nil {
-		return nil
-	}
-	out := &ScrawlDTO{Color: s.Color, Width: s.Width, Points: make([]ScrawlPointDTO, len(s.Points))}
-	for i, p := range s.Points {
-		out.Points[i] = ScrawlPointDTO{T: p.T, X: p.X, Y: p.Y}
-	}
-	return out
-}
+func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO { return v2api.ScrawlFrom(s) }
 
-func diceDTO(d *app.DiceView) *DiceDTO {
-	if d == nil {
-		return nil
-	}
-	return &DiceDTO{Roll: d.Roll, Opener: d.Opener, Sides: d.Sides, Phase: d.Phase, Parts: d.Parts, Value: d.Value,
-		Verified: d.Verified, Reroll: d.Reroll, Reason: d.Reason, AtFault: d.AtFault}
-}
+func diceDTO(d *app.DiceView) *DiceDTO { return v2api.DiceFrom(d) }
 
-func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO {
-	if d == nil {
-		return nil
-	}
-	return &DanmakuDTO{Text: d.Text, Tone: d.Tone}
-}
+func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO { return v2api.DanmakuFrom(d) }

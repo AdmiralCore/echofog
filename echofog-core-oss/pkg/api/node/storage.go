@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/dto"
@@ -21,8 +22,8 @@ type storageApp interface {
 }
 
 func (n *NodeApi) storageApp() (storageApp, error) {
-	if b, ok := n.backends.file.(*v2MsgBackend); ok && b != nil {
-		if s, ok := b.app.(storageApp); ok {
+	if b, ok := n.backends.file.(*v2api.MsgBackend); ok && b != nil {
+		if s, ok := b.App().(storageApp); ok {
 			return s, nil
 		}
 	}

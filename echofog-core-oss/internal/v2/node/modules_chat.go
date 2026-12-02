@@ -241,7 +241,8 @@ func (r *Runtime) registerChat() {
 
 	if recv != nil {
 		// The fetch loop has its own goroutine: a long-poll takes up to 30 s and must not hold up the
-		// outbox. In background=limited mode it looks only every few minutes, without a long-poll.
+		// outbox. In background=limited mode it looks only every few minutes, without a long-poll;
+		// WakeMailbox ends a pause.
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
@@ -254,7 +255,7 @@ func (r *Runtime) registerChat() {
 						r.log.Debug("node: mailbox fetch", "err", err)
 					}
 				}
-				pause = nextFetchPause(pause, failed, r.Background() == BackgroundLimited)
+				pause = fetchPause(pause, failed, r.Background())
 				select {
 				case <-r.ctx.Done():
 					return

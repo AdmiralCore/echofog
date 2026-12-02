@@ -20,7 +20,7 @@ import (
 // selectable (T11.6b).
 const relayModeNote = "Будет в следующей версии"
 
-var errRelayLater = &v2UserError{msg: "Режим «через свой relay» будет в следующей версии"}
+var errRelayLater = &v2UserError{Msg: "Режим «через свой relay» будет в следующей версии"}
 
 // EgressFromConfig is the proxy mode a start must run in, from the saved settings: nil for a direct
 // node. A mode that cannot hold is an error and the node must not start: Tor without a proxy, and the
@@ -31,7 +31,7 @@ func EgressFromConfig(c *config.AppConfig) (*v2rt.Egress, error) {
 	}
 	proxy, err := network.NormalizeProxyAddr(c.Network.Proxy)
 	if err != nil {
-		return nil, &v2UserError{msg: "Адрес прокси указан неверно"}
+		return nil, &v2UserError{Msg: "Адрес прокси указан неверно"}
 	}
 	switch c.Network.Anonymous {
 	case "":
@@ -41,28 +41,35 @@ func EgressFromConfig(c *config.AppConfig) (*v2rt.Egress, error) {
 		return &v2rt.Egress{Proxy: proxy}, nil
 	case config.AnonTor:
 		if proxy == "" {
-			return nil, &v2UserError{msg: "Режим Tor включён, но прокси не задан: соединений не будет"}
+			return nil, &v2UserError{Msg: "Режим Tor включён, но прокси не задан: соединений не будет"}
 		}
 		return &v2rt.Egress{Proxy: proxy, Tor: true}, nil
 	case config.AnonRelay:
 		return nil, errRelayLater
 	}
-	return nil, &v2UserError{msg: "Режим анонимности указан неверно"}
+	return nil, &v2UserError{Msg: "Режим анонимности указан неверно"}
 }
 
-func (b *v2NetBackend) cfg() (*config.AppConfig, error) {
+// v2DesktopNet is the network backend of the desktop: the general one, and the proxy and anonymity
+// settings, which live on the facade (node.json, the next-start choices).
+type v2DesktopNet struct {
+	*v2NetBackend
+	api *NodeApi
+}
+
+func (b *v2DesktopNet) cfg() (*config.AppConfig, error) {
 	if b.api == nil || b.api.node == nil || b.api.node.Cfg == nil {
 		return nil, errors.New("node not started")
 	}
 	return b.api.node.Cfg, nil
 }
 
-func (b *v2NetBackend) GetProxySettings() (ProxyStatus, error) {
+func (b *v2DesktopNet) GetProxySettings() (ProxyStatus, error) {
 	cfg, err := b.cfg()
 	if err != nil {
 		return ProxyStatus{}, err
 	}
-	st := b.app.NetStatus()
+	st, _ := b.NetStatus()
 	cfgRoute, _ := normalizeCallRoute(cfg.Network.CallRoute)
 	settingsMu.Lock()
 	next, nextRoute := b.api.nextProxy, b.api.nextCallRoute
@@ -83,18 +90,18 @@ func (b *v2NetBackend) GetProxySettings() (ProxyStatus, error) {
 		Restart: *next != running || nextRoute != cfgRoute}, nil
 }
 
-func (b *v2NetBackend) SetProxySettings(proxy, callRoute string) error {
+func (b *v2DesktopNet) SetProxySettings(proxy, callRoute string) error {
 	cfg, err := b.cfg()
 	if err != nil {
 		return err
 	}
 	p, err := network.NormalizeProxyAddr(proxy)
 	if err != nil {
-		return &v2UserError{msg: "Адрес прокси указан неверно: нужен вид хост:порт"}
+		return &v2UserError{Msg: "Адрес прокси указан неверно: нужен вид хост:порт"}
 	}
 	route, err := normalizeCallRoute(callRoute)
 	if err != nil {
-		return &v2UserError{msg: "Маршрут звонков: auto, direct или relay"}
+		return &v2UserError{Msg: "Маршрут звонков: auto, direct или relay"}
 	}
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
@@ -108,21 +115,21 @@ func (b *v2NetBackend) SetProxySettings(proxy, callRoute string) error {
 }
 
 // CheckProxy connects through the proxy at addr to a public site and closes the connection.
-func (b *v2NetBackend) CheckProxy(addr string) error {
+func (b *v2DesktopNet) CheckProxy(addr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := network.CheckProxy(ctx, addr, proxyCheckTarget); err != nil {
-		return &v2UserError{msg: "Прокси не отвечает или не пропускает соединения"}
+		return &v2UserError{Msg: "Прокси не отвечает или не пропускает соединения"}
 	}
 	return nil
 }
 
-func (b *v2NetBackend) GetAnonymity() (AnonymityStatus, error) {
+func (b *v2DesktopNet) GetAnonymity() (AnonymityStatus, error) {
 	cfg, err := b.cfg()
 	if err != nil {
 		return AnonymityStatus{}, err
 	}
-	ns := b.app.NetStatus()
+	ns, _ := b.NetStatus()
 	running := ""
 	if ns.Tor {
 		running = config.AnonTor
@@ -155,7 +162,7 @@ func (b *v2NetBackend) GetAnonymity() (AnonymityStatus, error) {
 
 // SetAnonymity saves the mode for the next start: "tor" needs a proxy; the own-relay mode is not
 // there yet on protocol 2 and says so.
-func (b *v2NetBackend) SetAnonymity(mode string, walletDirect bool) error {
+func (b *v2DesktopNet) SetAnonymity(mode string, walletDirect bool) error {
 	cfg, err := b.cfg()
 	if err != nil {
 		return err
@@ -170,12 +177,12 @@ func (b *v2NetBackend) SetAnonymity(mode string, walletDirect bool) error {
 			p = *b.api.nextProxy
 		}
 		if p == "" {
-			return &v2UserError{msg: "Сначала нужно задать прокси Tor (Настройки → Tor и прокси)"}
+			return &v2UserError{Msg: "Сначала нужно задать прокси Tor (Настройки → Tor и прокси)"}
 		}
 	case config.AnonRelay:
 		return errRelayLater
 	default:
-		return &v2UserError{msg: "Режим анонимности: tor или выключено"}
+		return &v2UserError{Msg: "Режим анонимности: tor или выключено"}
 	}
 	if err := saveSettingsLocked(cfg, func(s *persistedSettings) {
 		s.AnonSet, s.Anonymous, s.AnonWalletDirect = true, mode, walletDirect

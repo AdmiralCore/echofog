@@ -49,7 +49,7 @@ func (b *v2VPNBackend) sharingStart(cfg SharingConfig) error {
 		return ErrV2NotBuilt
 	}
 	if cfg.PricePerMB > 0 {
-		return &v2UserError{msg: "В этой версии выход бесплатный: цену пока задать нельзя"}
+		return &v2UserError{Msg: "В этой версии выход бесплатный: цену пока задать нельзя"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), exitWait)
 	defer cancel()

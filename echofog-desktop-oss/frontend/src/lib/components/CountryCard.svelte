@@ -12,6 +12,7 @@
   let busy = false;
   let saved = false;
   let error = '';
+  let select;
 
   $: lines = countryLines(st);
   $: names = new Intl.DisplayNames([$lang || 'en'], { type: 'region' });
@@ -38,6 +39,8 @@
       await refreshCountry(); // the banner on the main screen follows the choice
     } catch (err) {
       error = errText(err);
+      // the list shows what is set, not what was refused
+      if (select) select.value = st?.code || '';
     } finally {
       busy = false;
     }
@@ -59,7 +62,7 @@
       <p class="small warn" role="status">{$t('country.unknown')}</p>
     {/if}
     <label class="small muted" for="country-select">{$t('country.label')}</label>
-    <select id="country-select" class="country" value={st.code || ''} disabled={busy} on:change={(e) => pick(e.currentTarget.value)}>
+    <select bind:this={select} id="country-select" class="country" value={st.code || ''} disabled={busy} on:change={(e) => pick(e.currentTarget.value)}>
       <option value="">{$t('country.auto')}</option>
       <option value="none">{$t('country.none')}</option>
       {#each options as o}

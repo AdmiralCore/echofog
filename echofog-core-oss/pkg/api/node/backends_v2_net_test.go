@@ -65,7 +65,7 @@ func TestAttachV2SwitchesTheNetworkAndContactsDomains(t *testing.T) {
 	api := newFacadeNode(t, config.ProtocolV2)
 	require.IsType(t, v2PendingBackend{}, api.backends.net)
 	api.AttachV2(&stubV2App{})
-	require.IsType(t, &v2NetBackend{}, api.backends.net)
+	require.IsType(t, &v2DesktopNet{}, api.backends.net)
 	require.IsType(t, &v2ContactBackend{}, api.backends.contact)
 	require.IsType(t, v2PendingBackend{}, api.backends.chat, "other domains stay pending")
 

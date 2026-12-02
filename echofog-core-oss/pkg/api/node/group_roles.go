@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"maps"
 	"sort"
 	"strings"
@@ -18,19 +19,7 @@ import (
 // way. The group service follows the log's definitions through a copy kept here: it resolves a
 // role's name while holding its own locks, and the log calls the service while holding the log's.
 
-// GroupRoleDTO is one role of a group.
-type GroupRoleDTO struct {
-	ID      string `json:"id"`    // "" in GroupRoleSave: a new role
-	Title   string `json:"title"` // what the app shows ("" the built-in name)
-	Color   uint32 `json:"color"` // 0xRRGGBB, 0 none
-	Rank    int    `json:"rank"`  // members act only on lower ranks; the owner is 100
-	Perms   uint32 `json:"perms"` // permission bits (convlog.Perm*)
-	Builtin bool   `json:"builtin"`
-	Members int    `json:"members"`
-	// what I may do with it: change it (and give it), remove it
-	CanEdit   bool `json:"canEdit"`
-	CanRemove bool `json:"canRemove"`
-}
+type GroupRoleDTO = v2api.GroupRoleDTO
 
 // the log's permission bits are the group service's
 var _ = [1]struct{}{}[uint32(groups.PermAll)^convlog.PermAll|uint32(groups.PermSendMedia)^convlog.PermMedia|

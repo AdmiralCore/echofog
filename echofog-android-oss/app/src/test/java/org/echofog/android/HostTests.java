@@ -1,0 +1,776 @@
+package org.echofog.android;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+
+/**
+ * JVM tests of the parts of the host that need no Android: the bridge, the asset paths and the
+ * sealed blob. A plain main, so they run with the JDK alone: see test.sh.
+ */
+public final class HostTests {
+    private static int failures;
+    private static String current;
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            failures++;
+            System.out.println("FAIL " + current + ": " + what);
+        }
+    }
+
+    private static void same(Object got, Object want, String what) {
+        check(want == null ? got == null : want.equals(got), what + ": got " + got + ", want " + want);
+    }
+
+    interface Body {
+        void run() throws Exception;
+    }
+
+    private static void test(String name, Body body) {
+        current = name;
+        try {
+            body.run();
+        } catch (Throwable t) {
+            failures++;
+            System.out.println("FAIL " + name + ": " + t);
+        }
+    }
+
+    // a core that records its calls
+    private static final class FakeCore implements Bridge.Core {
+        final List<String> calls = new ArrayList<>();
+        Exception fail;
+        RuntimeException crash;
+
+        @Override
+        public String call(String method, String args) throws Exception {
+            calls.add(method + " " + args);
+            if (crash != null) {
+                throw crash;
+            }
+            if (fail != null) {
+                throw fail;
+            }
+            return "\"done\"";
+        }
+    }
+
+    private static final class Out implements Bridge.Page {
+        final List<String> sent = new ArrayList<>();
+
+        @Override
+        public void post(String message) {
+            sent.add(message);
+        }
+    }
+
+    private static final Executor NOW = Runnable::run;
+    private static final Bridge.Host NO_HOST = (name, reply) -> {};
+
+    private static void bridgeTests() {
+        test("a call reaches the core and its result comes back with the id", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("7\nChatSend\n[{\"a\":\"x\\ny\"},\"z\"]", out);
+            same(core.calls, Arrays.asList("ChatSend [{\"a\":\"x\\ny\"},\"z\"]"), "calls");
+            same(out.sent, Arrays.asList("ok\n7\n\"done\""), "answer");
+        });
+
+        test("an error of the core keeps its text", () -> {
+            FakeCore core = new FakeCore();
+            core.fail = new Exception("bridge: the method is not allowed: \"GetProfiles\"");
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("1\nGetProfiles\n[]", out);
+            same(out.sent, Arrays.asList("err\n1\nbridge: the method is not allowed: \"GetProfiles\""), "answer");
+        });
+
+        test("a crash of the call answers the page instead of ending the app", () -> {
+            FakeCore core = new FakeCore();
+            core.crash = new IllegalStateException("secret detail");
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("2\nX\n[]", out);
+            same(out.sent, Arrays.asList("err\n2\nthe call failed"), "answer");
+        });
+
+        // The named commands of the binding take a JSON object. The page must reach only the
+        // allow list, which takes an array: anything else never gets to the core.
+        test("only an argument array reaches the core", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            for (String args : new String[] {"{}", "", "  ", "{\"text\":\"x\"}", " {\"a\":[1]}", "null", "\"[\""}) {
+                bridge.onMessage("3\nchat_send\n" + args, out);
+            }
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent.size(), 7, "answers");
+            for (String answer : out.sent) {
+                same(answer, "err\n3\nthe arguments are not a list", "answer");
+            }
+        });
+
+        test("a method name is a plain identifier", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            char[] longName = new char[65];
+            Arrays.fill(longName, 'a');
+            for (String name : new String[] {"", "a b", "a.b", "a\"", "метод", new String(longName)}) {
+                bridge.onMessage("4\n" + name + "\n[]", out);
+            }
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent.size(), 6, "answers");
+        });
+
+        test("a message without a call number is dropped", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            for (String m : new String[] {null, "", "x", "x\nA\n[]", "-1\nA\n[]", "0\nA\n[]", "1\nA", "99999999999999999999\nA\n[]"}) {
+                bridge.onMessage(m, out);
+            }
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent, new ArrayList<String>(), "answers");
+        });
+
+        test("a message over the limit is refused unread", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            char[] big = new char[Bridge.MAX_MESSAGE];
+            Arrays.fill(big, 'a');
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("5\nA\n[\"" + new String(big) + "\"]", out);
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent, Arrays.asList("err\n5\nthe call is too large"), "answer");
+        });
+
+        test("too many calls at once are refused, not queued without end", () -> {
+            Out out = new Out();
+            Executor full = r -> {
+                throw new RejectedExecutionException();
+            };
+            new Bridge(new FakeCore(), full, url -> {}, NO_HOST).onMessage("6\nA\n[]", out);
+            same(out.sent, Arrays.asList("err\n6\nthe app is busy"), "answer");
+        });
+
+        test("only web links of other sites are opened", () -> {
+            List<String> opened = new ArrayList<>();
+            Bridge bridge = new Bridge(new FakeCore(), NOW, opened::add, NO_HOST);
+            for (String url : new String[] {"https://example.org/a?b=1", "http://example.org", "javascript:alert(1)",
+                    "file:///data/data/x", "content://x", "intent://x#Intent;end", "echofog://join", "https://",
+                    "https://app.echofog.invalid/index.html", "https://exa mple.org/", "",
+                    "https://example.org/" + String.join("", Collections.nCopies(Bridge.MAX_LINK, "a"))}) {
+                bridge.onMessage("open\n" + url, new Out());
+            }
+            same(opened, Arrays.asList("https://example.org/a?b=1", "http://example.org"), "opened");
+        });
+
+        test("an event is framed for the page", () ->
+                same(Bridge.event("{\"kind\":\"x\"}"), "event\n{\"kind\":\"x\"}", "frame"));
+    }
+
+    private static void hostRequestTests() {
+        test("the page asks the host about staying connected; the core never sees it", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<String> asked = new ArrayList<>();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, (name, reply) -> {
+                asked.add(name);
+                reply.ok(name.equals("connection.off") ? "false" : "true");
+            });
+            bridge.onMessage("host\n3\nconnection", out);
+            bridge.onMessage("host\n4\nconnection.ask", out);
+            bridge.onMessage("host\n5\nconnection.off", out);
+            same(asked, Arrays.asList("connection", "connection.ask", "connection.off"), "asked");
+            same(out.sent, Arrays.asList("ok\n3\ntrue", "ok\n4\ntrue", "ok\n5\nfalse"), "answers");
+            same(core.calls, new ArrayList<String>(), "calls of the core");
+        });
+
+        // consent is given in the host's own dialog only: there is no request that grants it
+        test("the page has no request that grants anything, and unknown ones are refused", () -> {
+            Out out = new Out();
+            List<String> asked = new ArrayList<>();
+            Bridge bridge = new Bridge(new FakeCore(), NOW, url -> {}, (name, reply) -> asked.add(name));
+            for (String m : new String[] {"host\n1\nconnection.on", "host\n2\nconnection.grant", "host\n3\n",
+                    "host\n4\nconnection\ntrue", "host\nx\nconnection", "host\n", "host\n0\nconnection"}) {
+                bridge.onMessage(m, out);
+            }
+            same(asked, new ArrayList<String>(), "reached the host");
+            for (String answer : out.sent) {
+                check(answer.startsWith("err\n"), "answered " + answer);
+            }
+        });
+    }
+
+    // a host that records what it is asked to confirm and answers when the test says so
+    private static final class AskingHost implements Bridge.Host {
+        final List<String> asked = new ArrayList<>();
+        Bridge.Confirmation last;
+
+        @Override
+        public void request(String name, Bridge.Reply reply) {}
+
+        @Override
+        public void confirm(String method, String args, Bridge.Confirmation answer) {
+            asked.add(method + " " + args);
+            last = answer;
+        }
+    }
+
+    // A script in the page could point the app at another entry node, or tell it another country:
+    // what changes how the app reaches the network is confirmed in the host's own dialog.
+    private static void confirmTests() {
+        // adding a contact dials the node the link names, and lets that node in
+        test("a call that changes the way into the network waits for the host's yes", () -> {
+            for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
+                    "PhoneAddContact"}) {
+                FakeCore core = new FakeCore();
+                Out out = new Out();
+                AskingHost host = new AskingHost();
+                new Bridge(core, NOW, url -> {}, host).onMessage("8\n" + method + "\n[\"x\"]", out);
+                same(host.asked, Arrays.asList(method + " [\"x\"]"), "asked");
+                same(core.calls, new ArrayList<String>(), "calls before the answer");
+                same(out.sent, new ArrayList<String>(), "answers before the answer");
+                host.last.yes();
+                same(core.calls, Arrays.asList(method + " [\"x\"]"), "calls after yes");
+                same(out.sent, Arrays.asList("ok\n8\n\"done\""), "answer");
+            }
+        });
+
+        test("a refusal reaches the page and never the core", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            AskingHost host = new AskingHost();
+            new Bridge(core, NOW, url -> {}, host).onMessage("9\nAddBootstrapNode\n[\"x\"]", out);
+            host.last.no("Cancelled");
+            same(core.calls, new ArrayList<String>(), "calls");
+            same(out.sent, Arrays.asList("err\n9\nCancelled"), "answer");
+        });
+
+        test("an answer counts once", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            AskingHost host = new AskingHost();
+            new Bridge(core, NOW, url -> {}, host).onMessage("10\nSetCountry\n[\"de\"]", out);
+            host.last.yes();
+            host.last.yes();
+            host.last.no("Cancelled");
+            same(core.calls.size(), 1, "calls");
+            same(out.sent.size(), 1, "answers");
+        });
+
+        test("a host with no dialog refuses", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("11\nAddBootstrapNode\n[\"x\"]", out);
+            same(core.calls, new ArrayList<String>(), "calls");
+            check(out.sent.size() == 1 && out.sent.get(0).startsWith("err\n11\n"), "answered " + out.sent);
+        });
+
+        test("every other call goes straight to the core", () -> {
+            FakeCore core = new FakeCore();
+            AskingHost host = new AskingHost();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            for (String method : new String[] {"GetCountry", "GetBootstrapNodes", "CheckBootstrapNode", "PhoneSend"}) {
+                bridge.onMessage("12\n" + method + "\n[]", new Out());
+            }
+            same(host.asked, new ArrayList<String>(), "asked");
+            same(core.calls.size(), 4, "calls");
+        });
+
+    }
+
+    // A window made again while the keystore works must find the same sealing going on, not offer
+    // to make another account.
+    private static void sealingTests() {
+        test("while an account is being sealed there is that one and no other", () -> {
+            Sealing sealing = new Sealing();
+            List<Runnable> queued = new ArrayList<>();
+            List<String> ran = new ArrayList<>();
+            check(sealing.running() == null, "at first");
+            CompletableFuture<String> first = sealing.start(queued::add, () -> {
+                ran.add("first");
+                return null;
+            });
+            CompletableFuture<String> second = sealing.start(queued::add, () -> {
+                ran.add("second");
+                return null;
+            });
+            check(first == second, "a second start did not join the first");
+            check(sealing.running() == first, "running");
+            same(queued.size(), 1, "jobs");
+            queued.get(0).run();
+            same(ran, Arrays.asList("first"), "ran");
+            check(first.isDone() && first.get() == null, "ended well");
+            check(sealing.running() == null, "after the end");
+        });
+
+        test("a failed or crashed sealing ends with a text, and another can start", () -> {
+            Sealing sealing = new Sealing();
+            same(sealing.start(NOW, () -> "mobile: broken").get(5, TimeUnit.SECONDS), "mobile: broken", "failure");
+            String crash = sealing.start(NOW, () -> {
+                throw new IllegalStateException("secret detail");
+            }).get(5, TimeUnit.SECONDS);
+            same(crash, "IllegalStateException", "a crash is named by its type only");
+            check(sealing.running() == null, "after a crash");
+            Executor full = r -> {
+                throw new RejectedExecutionException();
+            };
+            check(sealing.start(full, () -> null).get(5, TimeUnit.SECONDS) != null, "a job that never ran is no success");
+        });
+    }
+
+    private static void phraseTests() {
+        test("the codes of the phrase check become what is wrong and where", () -> {
+            same(PhraseProblem.of("").kind, PhraseProblem.Kind.NONE, "fine");
+            same(PhraseProblem.of("count:7").kind, PhraseProblem.Kind.COUNT, "count");
+            same(PhraseProblem.of("count:7").number, 7, "how many");
+            same(PhraseProblem.of("word:12").kind, PhraseProblem.Kind.WORD, "word");
+            same(PhraseProblem.of("word:12").number, 12, "which");
+            same(PhraseProblem.of("checksum").kind, PhraseProblem.Kind.CHECKSUM, "checksum");
+            // anything the host does not know is a problem, never "fine"
+            for (String odd : new String[] {null, "word:", "count:x", "word:-1", "boom", "checksum:1"}) {
+                same(PhraseProblem.of(odd).kind, PhraseProblem.Kind.OTHER, String.valueOf(odd));
+            }
+        });
+    }
+
+    private static void assetTests() {
+        test("the app's own origin maps to its assets", () -> {
+            same(Assets.pathFor("https", "app.echofog.invalid", "/"), "www/index.html", "root");
+            same(Assets.pathFor("https", "app.echofog.invalid", ""), "www/index.html", "empty");
+            same(Assets.pathFor("https", "app.echofog.invalid", "/assets/index.ab.js"), "www/assets/index.ab.js", "js");
+        });
+
+        test("nothing else maps to an asset", () -> {
+            same(Assets.pathFor("http", "app.echofog.invalid", "/"), null, "clear text");
+            same(Assets.pathFor("https", "example.org", "/index.html"), null, "another site");
+            same(Assets.pathFor("https", "app.echofog.invalid.example.org", "/"), null, "a longer name");
+            for (String path : new String[] {"/../secret", "/assets/../../x", "/./x", "//x", "/assets//x", "/a\\..\\x", "x", "/assets/"}) {
+                same(Assets.pathFor("https", "app.echofog.invalid", path), null, path);
+            }
+            same(Assets.pathFor(null, null, null), null, "nothing");
+        });
+
+        test("scripts and styles get the types a module needs", () -> {
+            same(Assets.mimeFor("www/assets/a.js"), "text/javascript", "js");
+            same(Assets.mimeFor("www/a.mjs"), "text/javascript", "mjs");
+            same(Assets.mimeFor("www/a.css"), "text/css", "css");
+            same(Assets.mimeFor("www/index.html"), "text/html", "html");
+            same(Assets.mimeFor("www/a.svg"), "image/svg+xml", "svg");
+            same(Assets.mimeFor("www/a.png"), "image/png", "png");
+            same(Assets.mimeFor("www/a.woff2"), "font/woff2", "font");
+            same(Assets.mimeFor("www/a.wasm"), "application/wasm", "wasm");
+            same(Assets.mimeFor("www/a"), "application/octet-stream", "unknown");
+        });
+    }
+
+    private static SecretKey aesKey() throws GeneralSecurityException {
+        KeyGenerator g = KeyGenerator.getInstance("AES");
+        g.init(256);
+        return g.generateKey();
+    }
+
+    private static boolean opens(SecretKey key, byte[] blob, byte[] entropy) {
+        try {
+            SealedBlob.open(key, blob, entropy);
+            return true;
+        } catch (GeneralSecurityException e) {
+            return false;
+        }
+    }
+
+    private static boolean contains(byte[] hay, byte[] needle) {
+        for (int i = 0; i + needle.length <= hay.length; i++) {
+            if (Arrays.equals(Arrays.copyOfRange(hay, i, i + needle.length), needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void blobTests() {
+        byte[] secret = "twelve words of a recovery phrase".getBytes(StandardCharsets.UTF_8);
+        byte[] entropy = "echofog/mobile/identity/v1".getBytes(StandardCharsets.UTF_8);
+
+        test("a sealed secret opens with the same key and purpose, and is not in the blob", () -> {
+            SecretKey key = aesKey();
+            byte[] blob = SealedBlob.seal(key, secret, entropy);
+            check(Arrays.equals(SealedBlob.open(key, blob, entropy), secret), "round trip");
+            check(!contains(blob, secret), "the secret is in the blob");
+            check(!Arrays.equals(blob, SealedBlob.seal(key, secret, entropy)), "two seals are equal: the IV repeats");
+        });
+
+        test("another purpose, another key or a changed byte does not open it", () -> {
+            SecretKey key = aesKey();
+            byte[] blob = SealedBlob.seal(key, secret, entropy);
+            check(!opens(key, blob, "another purpose".getBytes(StandardCharsets.UTF_8)), "another purpose opened");
+            check(!opens(aesKey(), blob, entropy), "another key opened");
+            for (int i = 0; i < blob.length; i++) {
+                byte[] bad = blob.clone();
+                bad[i] ^= 1;
+                check(!opens(key, bad, entropy), "a changed byte " + i + " opened");
+            }
+        });
+
+        test("a short or foreign blob is refused", () -> {
+            SecretKey key = aesKey();
+            for (byte[] bad : new byte[][] {null, new byte[0], new byte[] {1}, new byte[] {1, 12}, new byte[29], new byte[64]}) {
+                check(!opens(key, bad, entropy), "opened " + (bad == null ? "null" : bad.length + " bytes"));
+            }
+        });
+    }
+
+    private static String awaitError(CoreLifecycle life) {
+        try {
+            life.await(5);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        }
+    }
+
+    private static void lifecycleTests() {
+        test("steps queued after a start run after it, in order, and a failing one is passed over", () -> {
+            List<String> done = Collections.synchronizedList(new ArrayList<>());
+            CountDownLatch gate = new CountDownLatch(1);
+            CountDownLatch last = new CountDownLatch(1);
+            CoreLifecycle life = new CoreLifecycle(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                done.add("start");
+            });
+            long before = System.nanoTime();
+            life.start();
+            life.then(() -> {
+                done.add("one");
+                throw new Exception("this step fails");
+            });
+            life.then(() -> {
+                done.add("two");
+                last.countDown();
+            });
+            check(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "the caller waited");
+            gate.countDown();
+            check(last.await(5, TimeUnit.SECONDS), "the last step did not run");
+            same(done, Arrays.asList("start", "one", "two"), "order");
+        });
+
+        test("a call before any start says so", () ->
+                same(awaitError(new CoreLifecycle(() -> {})), "the core did not start: it is not running", "error"));
+
+        test("a failed start is reported to every call and can be tried again", () -> {
+            List<String> done = new ArrayList<>();
+            boolean[] broken = {true};
+            CoreLifecycle life = new CoreLifecycle(() -> {
+                if (broken[0]) {
+                    done.add("start failed");
+                    throw new Exception("mobile: store: broken");
+                }
+                done.add("start");
+            });
+            life.start();
+            same(awaitError(life), "the core did not start: mobile: store: broken", "first call");
+            same(awaitError(life), "the core did not start: mobile: store: broken", "second call");
+            broken[0] = false;
+            life.start();
+            same(awaitError(life), null, "after another start");
+            life.start();
+            same(awaitError(life), null, "a start of a running core");
+            same(done, Arrays.asList("start failed", "start"), "one start of a running core");
+        });
+
+        test("a start that hangs does not hold the caller of a call for ever", () -> {
+            CountDownLatch never = new CountDownLatch(1);
+            CoreLifecycle life = new CoreLifecycle(never::await);
+            life.start();
+            try {
+                life.await(1);
+                check(false, "no error");
+            } catch (Exception e) {
+                same(e.getMessage(), "the core did not start in time", "error");
+            }
+            never.countDown();
+        });
+    }
+
+    /** Records the states given to the core and holds the delayed changes until the test lets time pass. */
+    private static final class Clockwork implements CoreState.Core, CoreState.Timer {
+        final List<String> applied = new ArrayList<>();
+        final List<Runnable> due = new ArrayList<>();
+        long lastDelay;
+
+        @Override
+        public void apply(String state) {
+            applied.add(state);
+        }
+
+        @Override
+        public Runnable after(long ms, Runnable task) {
+            lastDelay = ms;
+            due.add(task);
+            return () -> due.remove(task);
+        }
+
+        void pass() {
+            List<Runnable> now = new ArrayList<>(due);
+            due.clear();
+            now.forEach(Runnable::run);
+        }
+    }
+
+    private static void stateTests() {
+        test("the window in front is the foreground, at once", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.coreStarted("foreground"); // nothing is shown and no service: a scheduled job started the core
+            same(c.applied, Arrays.asList("suspended"), "a core nobody asked to stay connected");
+            state.window(true);
+            same(c.applied, Arrays.asList("suspended", "foreground"), "the window opened");
+        });
+
+        test("a hidden window with the service is limited, after a grace time", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted("foreground");
+            state.window(false);
+            same(c.applied, new ArrayList<String>(), "at once");
+            same(c.lastDelay, CoreState.GRACE_MS, "grace");
+            c.pass();
+            same(c.applied, Arrays.asList("limited"), "after the grace time");
+        });
+
+        test("a window that comes back within the grace time changes nothing", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted("foreground");
+            for (int i = 0; i < 3; i++) {
+                state.window(false);
+                state.window(true);
+            }
+            same(c.due.size(), 0, "changes still due");
+            c.pass();
+            same(c.applied, new ArrayList<String>(), "applied");
+        });
+
+        test("without the service a hidden window suspends the core; the service back lifts it", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.coreStarted("foreground");
+            state.window(false);
+            state.service(false); // the user switched "stay connected" off before the grace time ended
+            c.pass();
+            same(c.applied, Arrays.asList("suspended"), "one change, to where things stand");
+            state.service(true);
+            c.pass();
+            same(c.applied, Arrays.asList("suspended", "limited"), "the service came back");
+        });
+
+        test("a core started again gets the state that holds now", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.service(true);
+            c.pass();
+            c.applied.clear();
+            state.coreStarted("foreground");
+            same(c.applied, Arrays.asList("limited"), "told again, at once");
+            same(c.due.size(), 0, "changes still due");
+        });
+
+        test("a core started suspended is told what has changed since", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            same(state.current(), "suspended", "nothing shown, no service");
+            String startedAs = state.current();
+            state.window(true); // the window opened while the core was starting
+            c.applied.clear();
+            state.coreStarted(startedAs);
+            same(c.applied, Arrays.asList("foreground"), "told");
+            c.applied.clear();
+            state.coreStarted("foreground");
+            same(c.applied, new ArrayList<String>(), "nothing to tell");
+        });
+
+        test("a delayed step that runs after it was called off does nothing", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.service(true);
+            state.window(false);
+            Runnable late = c.due.get(0);
+            state.window(true);
+            late.run(); // the system may run what was already on its way
+            same(c.applied, new ArrayList<String>(), "applied");
+        });
+
+        test("what is shown and what runs are told apart", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            check(!state.windowVisible() && !state.serviceAlive(), "at the start");
+            state.service(true);
+            check(state.serviceAlive() && !state.windowVisible(), "the service");
+            state.window(true);
+            check(state.windowVisible(), "the window");
+        });
+    }
+
+    private static void alertTests() {
+        test("the two signals make their own notices, and only while the window is hidden", () -> {
+            String message = "{\"kind\":\"message.new\",\"source\":\"chat\"}"; // as mobile/delivery.go
+            String request = "{\"kind\":\"message.request\",\"source\":\"chat\"}";
+            same(Alerts.of(message, false), Alerts.Notice.MESSAGE, "a message");
+            same(Alerts.of(request, false), Alerts.Notice.REQUEST, "a stranger's request");
+            same(Alerts.of(message, true), Alerts.Notice.NONE, "the window shows the message itself");
+            same(Alerts.of(request, true), Alerts.Notice.NONE, "and the request");
+            for (String other : new String[] {null, "", "{}", "{\"kind\":\"chat.changed\",\"source\":\"chat\"}",
+                    "{\"text\":\"message.new\"}", message + " "}) {
+                same(Alerts.of(other, false), Alerts.Notice.NONE, "announced " + other);
+            }
+        });
+    }
+
+    private static void choiceTests() {
+        // staying connected is opt-in: no service and no permanent notification before a yes
+        test("until the user answers there is no consent, and the question is due", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice choice = new ConnectionChoice(kept::get, kept::put);
+            check(choice.unanswered() && !choice.granted(), "at first");
+        });
+
+        test("an answer is kept, asked once and can be changed", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice choice = new ConnectionChoice(kept::get, kept::put);
+            choice.answer(false);
+            check(!choice.unanswered() && !choice.granted(), "not now");
+            ConnectionChoice later = new ConnectionChoice(kept::get, kept::put);
+            check(!later.unanswered() && !later.granted(), "not now, after a restart");
+            later.answer(true);
+            check(new ConnectionChoice(kept::get, kept::put).granted(), "yes, kept");
+            later.answer(false);
+            check(!new ConnectionChoice(kept::get, kept::put).granted(), "withdrawn, kept");
+        });
+
+        test("anything else in the store is no consent", () -> {
+            for (String odd : new String[] {"", "true", "YES", "1"}) {
+                Map<String, String> kept = new HashMap<>();
+                kept.put(ConnectionChoice.KEY, odd);
+                check(!new ConnectionChoice(kept::get, kept::put).granted(), "granted by " + odd);
+            }
+        });
+    }
+
+    private static final class JobSteps implements FetchRun.Steps {
+        final List<String> done = new ArrayList<>();
+        boolean window;
+        boolean noAccount;
+        Exception notStarted;
+        RuntimeException fetchCrash;
+
+        @Override
+        public boolean accountExists() {
+            return !noAccount;
+        }
+
+        @Override
+        public boolean windowVisible() {
+            return window;
+        }
+
+        @Override
+        public void networkChanged() {
+            done.add("network");
+        }
+
+        @Override
+        public void startCore() {
+            done.add("start");
+        }
+
+        @Override
+        public void awaitCore() throws Exception {
+            done.add("await");
+            if (notStarted != null) {
+                throw notStarted;
+            }
+        }
+
+        @Override
+        public void fetch(int seconds) {
+            done.add("fetch " + seconds);
+            if (fetchCrash != null) {
+                throw fetchCrash;
+            }
+        }
+    }
+
+    private static void jobTests() {
+        test("a scheduled run starts the core, waits for it and fetches once", () -> {
+            JobSteps steps = new JobSteps();
+            same(FetchRun.run(steps), "fetched", "outcome");
+            // without the service nobody told the core of a change of network: the job does
+            same(steps.done, Arrays.asList("start", "await", "network", "fetch " + FetchRun.FETCH_SECONDS), "steps");
+        });
+
+        // a foreground service does not keep the processor awake: the job fetches beside it too
+        test("while the window is shown there is nothing to do", () -> {
+            JobSteps steps = new JobSteps();
+            steps.window = true;
+            same(FetchRun.run(steps), "skipped", "outcome");
+            same(steps.done, new ArrayList<String>(), "steps");
+        });
+
+        // the account is made on the app's own screens: a job must not make one, or start the core
+        test("before there is an account a run does nothing", () -> {
+            JobSteps steps = new JobSteps();
+            steps.noAccount = true;
+            same(FetchRun.run(steps), "no account", "outcome");
+            same(steps.done, new ArrayList<String>(), "steps");
+        });
+
+        test("a core that does not start, or a crash of the fetch, ends the run and not the app", () -> {
+            JobSteps steps = new JobSteps();
+            steps.notStarted = new Exception("the core did not start in time");
+            same(FetchRun.run(steps), "failed: Exception", "outcome");
+            same(steps.done, Arrays.asList("start", "await"), "no fetch without a core");
+            JobSteps crash = new JobSteps();
+            crash.fetchCrash = new IllegalStateException("secret detail");
+            same(FetchRun.run(crash), "failed: IllegalStateException", "outcome without the text");
+        });
+
+        test("the period is within what the system allows", () ->
+                check(FetchRun.PERIOD_MS >= TimeUnit.MINUTES.toMillis(15), "less than 15 minutes"));
+    }
+
+    public static void main(String[] args) {
+        lifecycleTests();
+        stateTests();
+        alertTests();
+        choiceTests();
+        hostRequestTests();
+        jobTests();
+        bridgeTests();
+        confirmTests();
+        phraseTests();
+        sealingTests();
+        assetTests();
+        blobTests();
+        System.out.println(failures == 0 ? "OK" : failures + " failure(s)");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

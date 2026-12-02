@@ -43,6 +43,7 @@ func TestDefaultProfiles(t *testing.T) {
 				TunFD:         -1,
 				MemCapMB:      128,
 				UDP:           node.UDPRestricted,
+				DHTLiveOnly:   true,
 			},
 		},
 		{
@@ -57,6 +58,7 @@ func TestDefaultProfiles(t *testing.T) {
 				TunFD:         -1,
 				MemCapMB:      40,
 				UDP:           node.UDPRestricted,
+				DHTLiveOnly:   true,
 			},
 		},
 		{

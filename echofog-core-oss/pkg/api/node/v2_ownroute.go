@@ -9,6 +9,7 @@ import (
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/wallet/tonwallet"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -20,7 +21,7 @@ import (
 // v2OwnRouteText is what the window is told while protocol 2 has no network for this reason.
 const v2OwnRouteText = "В протоколе 2 прокси и Tor пока не поддерживаются: сеть не запущена, чтобы не раскрыть адрес. Отключите прокси или выберите протокол 1"
 
-var errOwnRoute = &v2UserError{msg: v2OwnRouteText}
+var errOwnRoute = &v2UserError{Msg: v2OwnRouteText}
 
 // errOwnRouteWallet: the TON servers are reached over plain TCP, which goes past any proxy.
 var errOwnRouteWallet = errors.New("own route: the TON wallet does not connect to its servers")
@@ -62,7 +63,7 @@ func (n *NodeApi) blockV2() {
 	}
 	// nothing stays attached to a runtime that ran before
 	b := chooseBackends(config.ProtocolV2, n)
-	b.net = &v2BlockedNet{own: &v2NetBackend{app: v2BlockedApp{}, api: n}}
+	b.net = &v2BlockedNet{own: &v2DesktopNet{v2NetBackend: v2api.NewNetBackend(v2api.NetConfig{App: v2BlockedApp{}, Entries: v2DesktopEntries{n}}), api: n}}
 	b.contact, b.chat, b.group = v2BlockedContact{}, v2BlockedChat{}, v2BlockedGroup{}
 	n.backends = b
 	n.Logger.Warn("v2: the profile has its own route (proxy, Tor, anonymous mode or own relay), which protocol 2 does not support yet: the network is not started")
@@ -84,7 +85,7 @@ func (v2BlockedApp) NetStatus() app.NetStatus { return app.NetStatus{} }
 // with the reason.
 type v2BlockedNet struct {
 	v2PendingBackend
-	own *v2NetBackend
+	own *v2DesktopNet
 }
 
 func (b *v2BlockedNet) GetProxySettings() (ProxyStatus, error) { return b.own.GetProxySettings() }

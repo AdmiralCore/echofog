@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strconv"
 	"strings"
 	"time"
@@ -108,34 +109,9 @@ func mayInvite(role groups.Role) bool {
 // Managed invitations: made on the group's log with how long they let people in, how many and
 // with which role, listed for the members who invite, and revoked there (convlog/invites.go).
 
-// GroupInviteDTO is one invitation of a group.
-type GroupInviteDTO struct {
-	N     string `json:"n"`
-	Label string `json:"label,omitempty"`
-	Exp   int64  `json:"exp"`            // unix seconds
-	Uses  uint32 `json:"uses,omitempty"` // 0: no limit
-	Used  uint32 `json:"used"`
-	Role  string `json:"role,omitempty"`
-	// Approval: who comes with it waits until someone who lets members in accepts them
-	Approval bool   `json:"approval,omitempty"`
-	Issuer   string `json:"issuer"`
-	Mine     bool   `json:"mine"`
-	State    string `json:"state"`             // active, used, expired, revoked
-	Link     string `json:"link,omitempty"`    // ours only: its maker keeps it
-	WebLink  string `json:"webLink,omitempty"` // its https form
-	// CanRevoke: its maker, or who manages roles
-	CanRevoke bool `json:"canRevoke"`
-}
+type GroupInviteDTO = v2api.GroupInviteDTO
 
-// GroupInviteSpec is an invitation as the app wants it made.
-type GroupInviteSpec struct {
-	Label string `json:"label"`
-	Hours int    `json:"hours"` // how long it lets people in: 1 hour to 31 days
-	Uses  uint32 `json:"uses"`  // 0: no limit
-	Role  string `json:"role"`  // "": the group's default role
-	// Approval: who comes with it waits until someone who lets members in accepts them
-	Approval bool `json:"approval"`
-}
+type GroupInviteSpec = v2api.GroupInviteSpec
 
 const invLinkPrefix = "grp/invlink/" // + group + "/" + n: the links of invitations we made
 

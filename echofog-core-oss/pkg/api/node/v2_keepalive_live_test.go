@@ -18,9 +18,7 @@ func keeperAttempts(api *NodeApi) int {
 	if s == nil || s.keep == nil {
 		return 0
 	}
-	s.keep.mu.Lock()
-	defer s.keep.mu.Unlock()
-	return len(s.keep.attempts)
+	return s.keep.Attempts()
 }
 
 // TestKeeperRedialsWhenTheTableHoldsOnlyDeadSessions: after the peer is gone the table still lists

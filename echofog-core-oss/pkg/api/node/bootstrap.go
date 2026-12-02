@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/network"
@@ -10,55 +11,11 @@ import (
 // maxBootstrapNodes caps the user's own bootstrap list.
 const maxBootstrapNodes = 32
 
-// BootstrapNode is one node the app joins the network through.
-type BootstrapNode struct {
-	Addr      string `json:"addr"`   // host:port as given (a name stays a name)
-	PeerID    string `json:"peerId"` // 64 hex
-	Link      string `json:"link"`   // echofog://relay/… form, for sharing
-	Connected bool   `json:"connected"`
-	// Builtin marks an entry of the signed official list; Index is its 1-based number there.
-	Builtin bool `json:"builtin,omitempty"`
-	Index   int  `json:"index,omitempty"`
-	// Enabled is false when the user switched a built-in entry off; a custom entry is always on.
-	Enabled bool `json:"enabled"`
-	// Kind is "card", "device" or "addr" for a v2 entry.
-	Kind string `json:"kind,omitempty"`
-}
+type BootstrapNode = v2api.BootstrapNode
 
-// BootstrapStatus lists the entry nodes the user added and, if a build or the operator supplied
-// any, the preset ones (BuiltIn; empty in a release: there are no built-in nodes). A link, an
-// invitation or a node address from a friend gets the app into the network.
-type BootstrapStatus struct {
-	BuiltIn []BootstrapNode `json:"builtIn"`
-	Custom  []BootstrapNode `json:"custom"`
-	Peers   int             `json:"peers"` // peers connected right now
-	// Protocol is 1 or 2: the v2 screen can toggle the built-in entries and check a node.
-	Protocol int `json:"protocol,omitempty"`
-	// Seq and Expires are the signed official list's sequence and term (Unix seconds), v2 only.
-	Seq     uint64 `json:"seq,omitempty"`
-	Expires int64  `json:"expires,omitempty"`
-	// Source is where the signed list comes from and how the last update went, v2 only. Nil when
-	// the build and the profile have no release keys: the manager is off, as in an OSS build.
-	Source *ReleaseSource `json:"source,omitempty"`
-}
+type BootstrapStatus = v2api.BootstrapStatus
 
-// ReleaseSource is the state of the entry-list update source (SURV-4) for the settings screen: the
-// number of configured mirrors, which one last delivered, when the list was applied, and the class
-// of the last failure. It never names an address of a mirror in Error.
-type ReleaseSource struct {
-	Mirrors int    `json:"mirrors"`
-	Mirror  int    `json:"mirror"`
-	Host    string `json:"host,omitempty"`
-	// At is when the mirror last delivered the manifest (Unix seconds).
-	At int64 `json:"at,omitempty"`
-	// Updated is released_at of the applied manifest, i.e. when the list was updated (Unix seconds).
-	Updated int64 `json:"updated,omitempty"`
-	// Version is the release version of the applied manifest.
-	Version string `json:"version,omitempty"`
-	// Error is the class of the last failed update: malformed, signature, expired, stale,
-	// too-large, source or network. Empty after a success.
-	Error string `json:"error,omitempty"`
-}
+type ReleaseSource = v2api.ReleaseSource
 
 // normalizeBootstrap parses each entry (a relay link or host:port/<peer id>) into its canonical
 // "host:port/<peer id>" form, dropping duplicates.

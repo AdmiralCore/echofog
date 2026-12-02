@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // seqKV is the one record nextDeviceListSeq keeps.
@@ -45,7 +46,7 @@ func TestDeviceListSeqFollowsTheClockAndNeverGoesBack(t *testing.T) {
 		if tc.stored != "" {
 			kv.records[deviceSeqKey] = []byte(tc.stored)
 		}
-		got, err := nextDeviceListSeq(kv, time.Unix(tc.now, 0))
+		got, err := v2api.NextDeviceListSeq(kv, deviceSeqKey, time.Unix(tc.now, 0))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

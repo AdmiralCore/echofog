@@ -21,7 +21,7 @@ func (n *NodeApi) GroupAvatars(groupID string) ([]AvatarSetDTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	es, err := b.app.GroupAvatars(groupID)
+	es, err := b.App().GroupAvatars(groupID)
 	if err != nil {
 		return nil, v2Err(err)
 	}
@@ -48,13 +48,13 @@ func (n *NodeApi) GroupAvatarPose(groupID string, slot int, imageBase64 string) 
 	var img []byte
 	if imageBase64 != "" {
 		if len(imageBase64) > base64.StdEncoding.EncodedLen(1<<20) {
-			return &v2UserError{msg: app.UserMessage(app.ErrAvatarBad)} // refused before it is decoded
+			return &v2UserError{Msg: app.UserMessage(app.ErrAvatarBad)} // refused before it is decoded
 		}
 		if img, err = base64.StdEncoding.DecodeString(imageBase64); err != nil {
-			return &v2UserError{msg: "Не удалось прочитать картинку"}
+			return &v2UserError{Msg: "Не удалось прочитать картинку"}
 		}
 	}
 	ctx, cancel := v2Ctx()
 	defer cancel()
-	return v2Err(b.app.GroupAvatarPose(ctx, groupID, slot, img))
+	return v2Err(b.App().GroupAvatarPose(ctx, groupID, slot, img))
 }
