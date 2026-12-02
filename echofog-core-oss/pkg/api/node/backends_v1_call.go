@@ -139,7 +139,9 @@ func (n *NodeApi) RestartCallBridge() (string, error) { return n.callDomain().Re
 func (n *NodeApi) RebuildCallBridge() (string, error) { return n.callDomain().RebuildCallBridge() }
 
 // RequestCallKeyframe asks the publisher of a watched stream for a key picture (FREEZE-PLI-1).
-func (n *NodeApi) RequestCallKeyframe(streamID string) bool { return n.callDomain().RequestCallKeyframe(streamID) }
+func (n *NodeApi) RequestCallKeyframe(streamID string) bool {
+	return n.callDomain().RequestCallKeyframe(streamID)
+}
 
 // SetupCallLinkCallback tells the UI when the link between it and the core is lost or up.
 func (n *NodeApi) SetupCallLinkCallback(onLink func(up bool)) {

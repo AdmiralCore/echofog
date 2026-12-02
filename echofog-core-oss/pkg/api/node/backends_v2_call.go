@@ -158,7 +158,9 @@ func (b *v2CallBackend) RestartCallBridge() (string, error) { return b.cm().Rest
 
 func (b *v2CallBackend) RebuildCallBridge() (string, error) { return b.cm().RebuildBridgeOffer() }
 
-func (b *v2CallBackend) RequestCallKeyframe(streamID string) bool { return b.cm().RequestKeyframe(streamID) }
+func (b *v2CallBackend) RequestCallKeyframe(streamID string) bool {
+	return b.cm().RequestKeyframe(streamID)
+}
 
 func (b *v2CallBackend) SetupCallLinkCallback(onLink func(up bool)) {
 	if onLink != nil {
