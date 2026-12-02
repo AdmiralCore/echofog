@@ -78,6 +78,7 @@ type Stream struct {
 	mu    sync.Mutex
 	slots [nv12Slots]nv12Slot
 	st    Stats
+	qp    qpTiming
 }
 
 // nv12Slot is one NV12 frame: the converter writes it, the encoder reads it. It is busy from the moment
@@ -592,6 +593,9 @@ func (s *Stream) onFrame(f encodedFrame) {
 	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
 	s.pk.frame(f.layered, f.data, ts, f.layer, f.keyframe, s.pacer.push)
 }
+
+// account counts a finished frame.
+func (s *Stream) account(f encodedFrame, now time.Time) {}
 
 // encRef holds the encoder in an atomic pointer.
 type encRef struct{ frameEncoder }
