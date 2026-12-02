@@ -109,6 +109,11 @@ export async function saveGroupLookToSelf(groupId) {
 // ---- showing it: the own look is held aside while a group's look is in force
 let current = null; // { entry } while a group look is shown
 let own = null;
+let shownGroup = ''; // the group whose look is shown or was asked to be set aside
+let released = ''; // the group whose look the member set aside to edit the own one, until the group is left
+
+/** True while a group look is in force: the panel "Appearance" takes no edits then (they would be lost) and offers "Change my own". */
+export const groupLookActive = writable(false);
 
 async function enter(entry) {
   if (!current) own = capture();
@@ -116,6 +121,7 @@ async function enter(entry) {
   setMediaOverlay(entry.media);
   writeState(stateOf(entry.preset));
   current = { entry };
+  groupLookActive.set(true);
 }
 async function leave() {
   setMediaOverlay({});
@@ -123,12 +129,15 @@ async function leave() {
   if (own) writeState(own);
   own = null;
   current = null;
+  groupLookActive.set(false);
   bgVersion.update((n) => n + 1);
 }
 
 /** Shows the look of the open group (its groupId; '' outside a group) or brings the own look back: 'applied' | 'left' | 'same'. */
 export async function syncGroupLook(openGroupId) {
-  const target = chooseLook({ groupId: openGroupId, enabled: get(showGroupLooks), looks: get(groupLooks) });
+  if (released && released !== openGroupId) released = '';
+  shownGroup = openGroupId || '';
+  const target = chooseLook({ groupId: released === openGroupId ? '' : openGroupId, enabled: get(showGroupLooks), looks: get(groupLooks) });
   if (!target) {
     if (!current) return 'same';
     await leave();
@@ -137,6 +146,13 @@ export async function syncGroupLook(openGroupId) {
   if (current && current.entry === target) return 'same';
   await enter(target);
   return 'applied';
+}
+
+/** "Change my own": sets the group look aside until this group is left; the edits then go to the own look. */
+export async function editOwnLook() {
+  if (!current) return;
+  released = shownGroup;
+  await leave();
 }
 
 export const groupLookShown = () => !!current;

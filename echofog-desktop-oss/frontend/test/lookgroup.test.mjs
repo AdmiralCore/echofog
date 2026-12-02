@@ -237,3 +237,27 @@ test('"save to myself": the group look becomes an own preset (with its media), a
   ownPresets.set(Array.from({ length: 20 }, (_, i) => ({ id: 'i' + i, preset: mk() })));
   await assert.rejects(() => S.saveGroupLookToSelf('g1'), /20|limit/i);
 });
+
+test('"Change my own": while a group look acts the panel takes no edits; set aside, the edit is saved to the own look and stays until the group is left', async () => {
+  const { rd } = await import('./colorlab.mjs');
+  bridge.published = { preset: G.bodyOf(mk({ skin: 'forest' })), fid: '' };
+  await S.loadGroupLook('g9');
+  skin.set('graphite');
+  assert.equal(await S.syncGroupLook('g9'), 'applied');
+  assert.equal(get(S.groupLookActive), true, 'the panel shows the note and locks the edits');
+  skin.set('midnight');
+  assert.equal(mem.get('echofog.skin') === 'midnight', false, 'an edit under the group look is not saved');
+  await S.editOwnLook();
+  assert.equal(get(S.groupLookActive), false);
+  assert.equal(get(skin), 'graphite', 'the own look is back');
+  skin.set('midnight');
+  assert.equal(mem.get('echofog.skin'), 'midnight', 'an edit with the group look set aside is saved');
+  assert.equal(await S.syncGroupLook('g9'), 'same', 'the group look stays set aside while the group is open');
+  assert.equal(get(skin), 'midnight');
+  assert.equal(await S.syncGroupLook(''), 'same');
+  assert.equal(await S.syncGroupLook('g9'), 'applied', 'after leaving the group it acts again');
+  await S.syncGroupLook('');
+  const src = rd('../src/lib/features/look/LookPanel.svelte');
+  assert.match(src, /inert=\{\$groupLookActive \|\| undefined\}/, 'the edits are locked while the look of the group acts');
+  assert.match(src, /editOwnLook/);
+});
