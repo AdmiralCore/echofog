@@ -113,6 +113,7 @@ type nvEncoder struct {
 	async     bool                              // asynchronous encoding: a completion event per output buffer (CAPTURE-FIX-3b)
 	events    map[unsafe.Pointer]windows.Handle // the completion event of each output buffer
 	asyncNote string                            // "asynchronous", or why the session is synchronous
+	stopping  atomic.Bool                       // set when close starts: the output side stops waiting for events (CAPTURE-FIX-3c)
 }
 
 func (e *nvEncoder) fn(off int) uintptr { return *(*uintptr)(unsafe.Pointer(&e.fnList[off])) }
@@ -413,7 +414,11 @@ func (e *nvEncoder) outputLoop() {
 	}
 	defer undo()
 	for j := range e.jobs {
-		e.awaitCompletion(j.bs) // the bitstream is ready when its event is set (asynchronous sessions)
+		if !e.awaitCompletion(j.bs) { // the bitstream is ready when its event is set; a stopping encoder gives up the frame
+			e.fail(errors.New("encoder stopped before a frame was ready"))
+			e.release(j)
+			continue
+		}
 		lk := newNvBuf(size_NV_ENC_LOCK_BITSTREAM, ver_LOCK)
 		lk.ptr(off_NV_ENC_LOCK_BITSTREAM_outputBitstream, j.bs)
 		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncLockBitstream), uintptr(e.enc), lk.addr())
@@ -487,10 +492,17 @@ func (e *nvEncoder) close() {
 		return
 	}
 	e.closed = true
+	e.stopping.Store(true)
 	e.mu.Unlock()
 	if e.enc != nil {
 		eos := newNvBuf(size_NV_ENC_PIC_PARAMS, ver_PIC)
 		eos.u32(off_NV_ENC_PIC_PARAMS_encodePicFlags, nvPicFlagEOS)
+		// the end of stream carries a completion event too, in an asynchronous session (CAPTURE-FIX-3c item 2)
+		if e.async && len(e.bufs) > 0 {
+			if ev, ok := e.events[e.bufs[0]]; ok {
+				eos.u64(off_NV_ENC_PIC_PARAMS_completionEvent, uint64(ev))
+			}
+		}
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), eos.addr())
 		runtime.KeepAlive(eos)
 	}

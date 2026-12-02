@@ -1325,7 +1325,7 @@ class CallService {
         const n = await app().NativeScreenStats?.();
         if (n?.active) {
           out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
-            width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
+            width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encodeMode || n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
         }
       } else if (own) {
         const tx = streamId === get(callState).cameraStreamId ? this.tx?.camera : this.tx?.screen;

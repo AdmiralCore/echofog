@@ -248,6 +248,7 @@ func (s *Stream) run(ready chan<- error) {
 		return
 	}
 	s.enc.Store(&encRef{enc})
+	s.noteEncodeMode(enc)
 	defer func() {
 		e := s.cur()
 		e.drain(time.Second)
@@ -308,6 +309,7 @@ func (s *Stream) run(ready chan<- error) {
 		}
 		s.encMu.Lock()
 		s.enc.Store(&encRef{e})
+		s.noteEncodeMode(e)
 		// a SetBitrate that came while the encoder was being made went to the old one
 		e.setBitrate(uint32(min(s.bitrate.Load(), 1<<31)))
 		s.encMu.Unlock()
@@ -524,6 +526,17 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 	s.timing.addEncode(time.Since(encFrom))
 	s.lastPts, c.latestNew = pts, false
 	return true, nil
+}
+
+// noteEncodeMode puts the encoder and its mode, with the reason of a synchronous fallback, into the stats (CAPTURE-FIX-3c).
+func (s *Stream) noteEncodeMode(e frameEncoder) {
+	mode := e.label()
+	if nv, ok := e.(*nvEncoder); ok && nv.asyncNote != "" {
+		mode += " · " + nv.asyncNote
+	}
+	s.mu.Lock()
+	s.st.EncodeMode = mode
+	s.mu.Unlock()
 }
 
 // superseded counts the frames a picture event overwrote before they were encoded: the event's extra frames, and

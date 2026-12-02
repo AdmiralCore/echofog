@@ -54,6 +54,7 @@ type Stats struct {
 	Sent          uint64    `json:"sent"`          // frames whose packets all went out
 	Repeats       uint64    `json:"repeats"`       // frames sent again because the picture stood still for minFrameGap
 	Skipped       uint64    `json:"skipped"`       // times a frame found the encoder busy and waited for it
+	EncodeMode    string    `json:"encodeMode"`    // the encoder and its mode: "... · asynchronous", or "... · synchronous: the reason" (CAPTURE-FIX-3c)
 	Superseded    uint64    `json:"superseded"`    // frames overwritten in the newest slot before they were encoded (CAPTURE-FIX-3)
 	Steps         StepStats `json:"steps"`         // the last second's send steps and the loop's busy share (CAPTURE-FIX-3)
 	Keyframes     uint64    `json:"keyframes"`     // IDR frames made
