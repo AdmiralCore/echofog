@@ -62,3 +62,104 @@ func TestDatagramCircuitSlotsAreGivenBack(t *testing.T) {
 		return true
 	})
 }
+
+// A datagram circuit rides beside every relayed session's stream circuit, so the limits of the relay that count
+// circuits (per session, per source IP, in total) count the two kinds apart: a node that is reached through one
+// relay by many (a space's link posted for ten newcomers, each with a stream and a datagram circuit to the owner)
+// must not lose the stream circuits of its peers to the datagram circuits beside them.
+func TestDatagramCircuitsDoNotTakeTheStreamCircuitsPlacesInTheCountedLimits(t *testing.T) {
+	cases := []struct {
+		name   string
+		limits Limits
+		// many requesters on distinct IPs to one target (the target's session fills), or one requester to many targets
+		oneTarget bool
+	}{
+		{"per target session", Limits{PerSession: 4}, true},
+		{"per source IP", Limits{PerIP: 4}, false},
+		{"in total", Limits{Total: 4}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, ServerConfig{Limits: c.limits})
+			const n = 4
+			peers := make([]*side, n)
+			for i := range peers {
+				peers[i] = w.join(newTNode(t), "10.0.1."+string(rune('1'+i)), true)
+			}
+			one := w.join(newTNode(t), "10.0.9.9", true)
+			for i := 0; i < n; i++ {
+				from, to := one, peers[i]
+				if c.oneTarget {
+					from, to = peers[i], one
+				}
+				if _, err := from.dial(to); err != nil {
+					t.Fatalf("stream circuit %d: %v", i+1, err)
+				}
+				<-to.in
+			}
+			for i := 0; i < n; i++ {
+				from, to := one, peers[i]
+				if c.oneTarget {
+					from, to = peers[i], one
+				}
+				if _, err := dialDG(w, from, to); err != nil {
+					t.Fatalf("datagram circuit %d beside %d full stream circuits: %v", i+1, n, err)
+				}
+				<-to.in
+			}
+		})
+	}
+}
+
+// Counted apart, the datagram circuits are still bounded by the same limits, and give the places back when they end.
+func TestDatagramCircuitsAreBoundedByTheCountedLimitsAndGiveThemBack(t *testing.T) {
+	cases := []struct {
+		name      string
+		limits    Limits
+		oneTarget bool
+	}{
+		{"per target session", Limits{PerSession: 2}, true},
+		{"per source IP", Limits{PerIP: 2}, false},
+		{"in total", Limits{Total: 2}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, ServerConfig{Limits: c.limits})
+			peers := make([]*side, 3)
+			for i := range peers {
+				peers[i] = w.join(newTNode(t), "10.0.1."+string(rune('1'+i)), true)
+			}
+			one := w.join(newTNode(t), "10.0.9.9", true)
+			pair := func(i int) (*side, *side) {
+				if c.oneTarget {
+					return peers[i], one
+				}
+				return one, peers[i]
+			}
+			var held []*DatagramCircuit
+			for i := 0; i < 2; i++ {
+				from, to := pair(i)
+				d, err := dialDG(w, from, to)
+				if err != nil {
+					t.Fatalf("datagram circuit %d: %v", i+1, err)
+				}
+				<-to.in
+				held = append(held, d)
+			}
+			from, to := pair(2)
+			if _, err := dialDG(w, from, to); err == nil {
+				t.Fatal("a third datagram circuit went past a limit of two")
+			}
+			held[0].Close()
+			waitFor(t, func() bool {
+				d, err := dialDG(w, from, to)
+				if err != nil {
+					return false
+				}
+				<-to.in
+				_ = d
+				return true
+			})
+		})
+	}
+}

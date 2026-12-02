@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/relay"
 )
 
@@ -50,5 +52,69 @@ func TestHeldDatagramCircuitsAreOnePerSource(t *testing.T) {
 	}
 	if len(d.held) != 2 || d.held[dgHeldKey{cid: 3}] != second || d.held[dgHeldKey{cid: 2}] != other {
 		t.Fatalf("held %v", d.held)
+	}
+}
+
+// What a DGRAM_ATTACH takes out of the table of circuits this node opened: only the one it names, by session, cid,
+// circuit and path together; whatever else it names leaves the table as it was.
+func TestTakeOutTakesOnlyTheCircuitTheFrameNames(t *testing.T) {
+	d := newDgramState()
+	sess, other := &mux.Session{}, &mux.Session{}
+	c1, c2 := &relay.Circuit{}, &relay.Circuit{}
+	o := &dgOut{circ: c1, pathID: 7}
+	d.out[dgOutKey{sess, 5}] = o
+	for name, tc := range map[string]struct {
+		sess *mux.Session
+		circ *relay.Circuit
+		a    frame.DgramAttach
+	}{
+		"right circuit, another path":    {sess, c1, frame.DgramAttach{PathID: 8, CID: 5}},
+		"right path id, another circuit": {sess, c2, frame.DgramAttach{PathID: 7, CID: 5}},
+		"another cid":                    {sess, c1, frame.DgramAttach{PathID: 7, CID: 6}},
+		"another session's frame":        {other, c1, frame.DgramAttach{PathID: 7, CID: 5}},
+	} {
+		if got := d.takeOut(tc.sess, tc.circ, tc.a); got != nil {
+			t.Errorf("%s: took the circuit out", name)
+		}
+		if d.out[dgOutKey{sess, 5}] != o {
+			t.Fatalf("%s: the circuit left the table", name)
+		}
+	}
+	if got := d.takeOut(sess, c1, frame.DgramAttach{PathID: 7, CID: 5}); got != o {
+		t.Fatal("the frame that names the circuit did not take it")
+	}
+	if len(d.out) != 0 {
+		t.Fatal("a circuit taken is still in the table")
+	}
+	if got := d.takeOut(sess, c1, frame.DgramAttach{PathID: 7, CID: 5}); got != nil {
+		t.Fatal("a circuit was taken twice")
+	}
+}
+
+// The held circuit goes to the frame of the node it was held for, over the relay that offered it, once.
+func TestTakeHeldTakesOnlyForItsSourceAndRelay(t *testing.T) {
+	d := newDgramState()
+	c, foreign := &relay.Circuit{}, &relay.Circuit{}
+	c.SetRelayDevice([32]byte{0xAA})
+	foreign.SetRelayDevice([32]byte{0xBB})
+	h := &dgHeld{source: [32]byte{1}}
+	d.held[dgHeldKey{relay: [32]byte{0xAA}, cid: 9}] = h
+	if got := d.takeHeld(foreign, [32]byte{1}, frame.DgramAttach{CID: 9}); got != nil {
+		t.Fatal("a frame over another relay's circuit took a circuit that relay did not offer")
+	}
+	if got := d.takeHeld(c, [32]byte{2}, frame.DgramAttach{CID: 9}); got != nil {
+		t.Fatal("another node took a circuit held for a source")
+	}
+	if got := d.takeHeld(c, [32]byte{1}, frame.DgramAttach{CID: 10}); got != nil {
+		t.Fatal("a cid that was not offered took a circuit")
+	}
+	if d.held[dgHeldKey{relay: [32]byte{0xAA}, cid: 9}] != h {
+		t.Fatal("a refused frame removed the held circuit")
+	}
+	if got := d.takeHeld(c, [32]byte{1}, frame.DgramAttach{CID: 9}); got != h {
+		t.Fatal("its source did not take it")
+	}
+	if got := d.takeHeld(c, [32]byte{1}, frame.DgramAttach{CID: 9}); got != nil {
+		t.Fatal("a held circuit was taken twice")
 	}
 }
