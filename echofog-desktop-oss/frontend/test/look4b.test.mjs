@@ -140,9 +140,11 @@ test('4c: under an own ink the note, the quote and the reaction chips have no ti
     for (const part of ['.note', '.quote', '.rx']) {
       assert.ok(mine.some((x) => x.sel.includes(part) && /background:\s*transparent/.test(x.body)), `${side} ${part}: no tint`);
     }
-    assert.ok(mine.some((x) => /\.rx(:not\(\.on\))?\b/.test(x.sel) && new RegExp('color:\s*var\(--look-' + side + '-(ink|sub)\)').test(x.body)), `${side} .rx text`);
-    assert.ok(mine.some((x) => x.sel.includes('.rx.on span') && new RegExp('color:\s*var\(--look-' + side + '-ink\)').test(x.body)), `${side} .rx.on span`);
-    assert.ok(mine.some((x) => x.sel.includes('.rx span') && new RegExp('color:\s*var\(--look-' + side + '-(ink|sub)\)').test(x.body)), `${side} .rx span`);
-    assert.ok(mine.some((x) => x.sel.includes('.quote') && /background:\s*transparent/.test(x.body) && !/hover/.test(x.sel)), `${side} quote not hover`);
+    const col = (k) => (x) => x.body.replace(/\s+/g, ' ').includes('color: var(--look-' + side + '-' + k + ')');
+    const sels = (x) => x.sel.split(',').map((s) => s.trim());
+    assert.ok(mine.some((x) => col('sub')(x) && sels(x).some((s) => s.endsWith(' .rx'))), `${side} .rx text`);
+    assert.ok(mine.some((x) => col('sub')(x) && sels(x).some((s) => s.endsWith(' .rx span'))), `${side} .rx span`);
+    assert.ok(mine.some((x) => col('ink')(x) && sels(x).some((s) => s.endsWith(' .rx.on span'))), `${side} .rx.on span`);
+    assert.ok(mine.some((x) => /background: transparent/.test(x.body) && sels(x).some((s) => s.endsWith('.quote:not(:hover)'))), `${side} quote keeps its hover tint`);
   }
 });
