@@ -46,7 +46,14 @@ export function keepStorage() {
   try { return navigator.storage && navigator.storage.persist ? navigator.storage.persist() : Promise.resolve(false); } catch (_) { return Promise.resolve(false); }
 }
 
-/** A picture file as a JPEG Blob of at most max px on the long side. */
+/** The kind a picture is kept as: PNG and GIF may have transparent parts, so they stay PNG (a JPEG would turn them black); WebP stays WebP; the rest is JPEG. */
+export function keptType(type) {
+  if (type === 'image/png' || type === 'image/gif') return 'image/png';
+  if (type === 'image/webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+/** A picture file as a Blob of at most max px on the long side (JPEG at 0.88; PNG and WebP keep their transparency, see keptType). */
 export async function shrinkImage(file, max = MAX_SIDE) {
   const img = await createImageBitmap(file);
   const { w, h } = fitSize(img.width, img.height, max);
@@ -55,7 +62,7 @@ export async function shrinkImage(file, max = MAX_SIDE) {
   c.height = h;
   c.getContext('2d').drawImage(img, 0, 0, w, h);
   if (img.close) img.close();
-  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('the picture could not be saved'))), 'image/jpeg', 0.88));
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('the picture could not be saved'))), keptType(file && file.type), 0.88));
 }
 
 // ---- video background -------------------------------------------------------------------------------------------

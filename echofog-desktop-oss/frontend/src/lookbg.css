@@ -4,8 +4,9 @@
 .chats aside:has(> .look-layers[data-ubg]),
 .chat-screen:has(> .look-layers[data-ubg]) { isolation: isolate; }
 .shell:has(> .look-layers[data-ubg]) { position: relative; }
+/* [class]: the scoped rule of the view counts its class three times, and the panel of the list would stay opaque */
 html[data-userbg] .shell > nav,
-html[data-userbg] .chats aside {
+html[data-userbg] .chats aside[class] {
   background: color-mix(in srgb, var(--surface-1) calc(var(--pane-op) * 1%), transparent);
   -webkit-backdrop-filter: blur(var(--pane-blur));
   backdrop-filter: blur(var(--pane-blur));
