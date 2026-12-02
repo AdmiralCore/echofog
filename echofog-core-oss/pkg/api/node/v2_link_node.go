@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/events"
 )
 
@@ -41,6 +42,6 @@ func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange fu
 	if s == nil || s.rt == nil {
 		return
 	}
-	s.keep = newV2Keeper(s.entry().keeperConfig(log, onChange))
-	s.keep.start(ctx)
+	s.keep = v2api.NewKeeper(s.entry().KeeperConfig(log, onChange))
+	s.keep.Start(ctx)
 }

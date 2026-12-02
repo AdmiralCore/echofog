@@ -15,35 +15,35 @@ import (
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 )
 
-// v2LinkState is what the status line says about the connection. It has exactly four values:
+// LinkState is what the status line says about the connection. It has exactly four values:
 // there is no route, there is nothing to dial, the node is looking for a route, or it holds N live
 // sessions.
-type v2LinkState string
+type LinkState string
 
 const (
-	v2LinkOffline    v2LinkState = "offline"
-	v2LinkConnecting v2LinkState = "connecting"
-	v2LinkConnected  v2LinkState = "connected"
-	// v2LinkNoEntry: no entry node and no known card, so no dial can be made until the user adds
+	LinkOffline    LinkState = "offline"
+	LinkConnecting LinkState = "connecting"
+	LinkConnected  LinkState = "connected"
+	// LinkNoEntry: no entry node and no known card, so no dial can be made until the user adds
 	// an entry or opens a link.
-	v2LinkNoEntry v2LinkState = "no-entry"
+	LinkNoEntry LinkState = "no-entry"
 )
 
-// v2LinkStatus is the connection state and the failure class behind it. It never carries an
+// LinkStatus is the connection state and the failure class behind it. It never carries an
 // address, a card or a list line.
-type v2LinkStatus struct {
-	State    v2LinkState `json:"state"`
-	Reason   string      `json:"reason"`
-	Sessions int         `json:"sessions"`
+type LinkStatus struct {
+	State    LinkState `json:"state"`
+	Reason   string    `json:"reason"`
+	Sessions int       `json:"sessions"`
 }
 
 // Failure classes of the keeper that are not dial errors.
 const (
-	// v2ReasonNetwork means the interfaces have no uplink at all; nothing is dialed until one
+	// ReasonNetwork means the interfaces have no uplink at all; nothing is dialed until one
 	// appears, so an outage spends no traffic.
-	v2ReasonNetwork = "network"
-	// v2ReasonBackground means the app is suspended in the background.
-	v2ReasonBackground = "background"
+	ReasonNetwork = "network"
+	// ReasonBackground means the app is suspended in the background.
+	ReasonBackground = "background"
 )
 
 // Limits of one keeper run.
@@ -63,17 +63,17 @@ const (
 	v2KeeperMigrate = 5 * time.Second
 )
 
-// v2NetProbe is the platform part of the network watcher: a snapshot of the interfaces and
+// NetProbe is the platform part of the network watcher: a snapshot of the interfaces and
 // whether any of them is an uplink. The fingerprint is compared with the previous one; nothing
 // about it reaches the log.
-type v2NetProbe interface {
+type NetProbe interface {
 	Snapshot() (fingerprint string, up bool)
 }
 
-// v2Interfaces is the production probe: an ordinary poll of net.Interfaces every keeper tick.
+// Interfaces is the production probe: an ordinary poll of net.Interfaces every keeper tick.
 // It is deliberately not an OS event subscription, so Windows and Linux behave the same and the
 // watcher stays testable with fake snapshots (decision of 2026-11-12).
-type v2Interfaces struct {
+type Interfaces struct {
 	// dial is the route probe: a UDP connect finds the provider without sending a packet.
 	dial func(network, address string) (net.Conn, error)
 	// list returns the interfaces with their addresses; nil reads the operating system.
@@ -94,7 +94,7 @@ type v2Iface struct {
 // table for a source address; no packet is sent, so an outage spends no traffic.
 const v2RouteProbeAddr = "1.1.1.1:53"
 
-func (v v2Interfaces) Snapshot() (string, bool) {
+func (v Interfaces) Snapshot() (string, bool) {
 	provider, ok := v.provider()
 	if !ok {
 		return "no-route", false
@@ -139,7 +139,7 @@ func v2VirtualIface(name string) bool {
 
 // provider returns the local address the default route sends from. A UDP connect never leaves the
 // host and fails with "network is unreachable" when there is no route: exactly the uplink signal.
-func (v v2Interfaces) provider() (net.IP, bool) {
+func (v Interfaces) provider() (net.IP, bool) {
 	dial := v.dial
 	if dial == nil {
 		dial = net.Dial
@@ -157,7 +157,7 @@ func (v v2Interfaces) provider() (net.IP, bool) {
 }
 
 // interfaces reads the operating system interfaces when no list is injected.
-func (v v2Interfaces) interfaces() ([]v2Iface, error) {
+func (v Interfaces) interfaces() ([]v2Iface, error) {
 	if v.list != nil {
 		return v.list()
 	}
@@ -196,12 +196,12 @@ func v2IfaceFingerprint(in v2Iface) string {
 	return b.String()
 }
 
-// v2KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
+// KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
 // so a test drives it with fake snapshots and no network.
-type v2KeeperConfig struct {
+type KeeperConfig struct {
 	log             *slog.Logger
 	now             func() time.Time
-	probe           v2NetProbe
+	probe           NetProbe
 	sessions        func() int
 	background      func() v2node.Background
 	dialCards       func(context.Context) (joined int, class string)
@@ -221,43 +221,43 @@ type v2KeeperConfig struct {
 	// hasRoute says whether there is anything to dial: an entry or a known card. Nil: there is.
 	hasRoute func() bool
 	// onChange is told each change of the state or its class, in the order the journal gets it.
-	onChange func(v2LinkStatus)
+	onChange func(LinkStatus)
 	// beginRun starts a dial run for one pass (v2node.Runtime.BeginDialRun): the pauses of a
 	// carrier pair wait until every candidate of the pass had its turn. Nil: no runs.
 	beginRun func(context.Context) (context.Context, func())
 }
 
-func (c v2KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
+func (c KeeperConfig) anyRoute() bool { return c.hasRoute == nil || c.hasRoute() }
 
-func (c v2KeeperConfig) tick() time.Duration {
+func (c KeeperConfig) tick() time.Duration {
 	if c.interval > 0 {
 		return c.interval
 	}
 	return v2KeeperInterval
 }
 
-func (c v2KeeperConfig) dialTimeout() time.Duration {
+func (c KeeperConfig) dialTimeout() time.Duration {
 	if c.timeout > 0 {
 		return c.timeout
 	}
 	return v2KeeperTimeout
 }
 
-func (c v2KeeperConfig) offline() time.Duration {
+func (c KeeperConfig) offline() time.Duration {
 	if c.offlineInterval > 0 {
 		return c.offlineInterval
 	}
 	return v2KeeperOffline
 }
 
-func (c v2KeeperConfig) migrateTimeout() time.Duration {
+func (c KeeperConfig) migrateTimeout() time.Duration {
 	if c.migrate > 0 {
 		return c.migrate
 	}
 	return v2KeeperMigrate
 }
 
-func (c v2KeeperConfig) grow(d time.Duration) time.Duration {
+func (c KeeperConfig) grow(d time.Duration) time.Duration {
 	min := c.minBackoff
 	if min <= 0 {
 		min = v2KeeperMinBackoff
@@ -276,28 +276,28 @@ func (c v2KeeperConfig) grow(d time.Duration) time.Duration {
 	return d
 }
 
-func (c v2KeeperConfig) spread(d time.Duration) time.Duration {
+func (c KeeperConfig) spread(d time.Duration) time.Duration {
 	if c.jitter != nil {
 		return c.jitter(d)
 	}
 	return jitter(d)
 }
 
-func (c v2KeeperConfig) nowTime() time.Time {
+func (c KeeperConfig) nowTime() time.Time {
 	if c.now != nil {
 		return c.now()
 	}
 	return time.Now()
 }
 
-func (c v2KeeperConfig) liveSessions() int {
+func (c KeeperConfig) liveSessions() int {
 	if c.sessions != nil {
 		return c.sessions()
 	}
 	return 0
 }
 
-func (c v2KeeperConfig) appBackground() v2node.Background {
+func (c KeeperConfig) appBackground() v2node.Background {
 	if c.background != nil {
 		return c.background()
 	}
@@ -317,12 +317,12 @@ func jitter(d time.Duration) time.Duration {
 	return d + time.Duration(rand.Int63n(2*span+1)-span)
 }
 
-// v2Keeper keeps the runtime connected: while no live sessions remain it redials the cards of
+// Keeper keeps the runtime connected: while no live sessions remain it redials the cards of
 // the peer store and then the bootstrap entries, with exponential backoff and jitter. A change of
 // the interface snapshot migrates live sessions through Runtime.NetworkChanged and retries at
 // once. Nothing here logs an address.
-type v2Keeper struct {
-	cfg v2KeeperConfig
+type Keeper struct {
+	cfg KeeperConfig
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -331,7 +331,7 @@ type v2Keeper struct {
 	seen    bool
 	lastFP  string
 	up      bool
-	state   v2LinkStatus
+	state   LinkStatus
 	backoff time.Duration
 	next    time.Time
 	running bool
@@ -343,10 +343,10 @@ type v2Keeper struct {
 	work atomic.Int32
 }
 
-func newV2Keeper(cfg v2KeeperConfig) *v2Keeper { return &v2Keeper{cfg: cfg} }
+func NewKeeper(cfg KeeperConfig) *Keeper { return &Keeper{cfg: cfg} }
 
 // start begins the watcher. It is idempotent: a second call during a run does nothing.
-func (k *v2Keeper) start(ctx context.Context) {
+func (k *Keeper) Start(ctx context.Context) {
 	if k == nil || k.cfg.probe == nil {
 		return
 	}
@@ -378,7 +378,7 @@ func (k *v2Keeper) start(ctx context.Context) {
 
 // run starts one goroutine of the keeper and counts it both in wg and in work: Stop can then wait
 // for every goroutine, not only the watcher, with a bound of its own.
-func (k *v2Keeper) run(fn func()) {
+func (k *Keeper) run(fn func()) {
 	k.work.Add(1)
 	k.wg.Add(1)
 	go func() {
@@ -391,7 +391,7 @@ func (k *v2Keeper) run(fn func()) {
 // stop ends the watcher and waits for the work of the keeper: the dial in flight and a migration
 // that outlived its timeout. The wait is bounded by the migrate timeout, so a carrier dial that
 // ignores the context cannot keep Stop forever; such a goroutine stays tracked in wg.
-func (k *v2Keeper) stop() {
+func (k *Keeper) Stop() {
 	if k == nil {
 		return
 	}
@@ -408,7 +408,7 @@ func (k *v2Keeper) stop() {
 }
 
 // waitWork polls the goroutine counter until it reaches zero or d passes.
-func (k *v2Keeper) waitWork(d time.Duration) bool {
+func (k *Keeper) waitWork(d time.Duration) bool {
 	if k.work.Load() == 0 {
 		return true
 	}
@@ -429,7 +429,7 @@ func (k *v2Keeper) waitWork(d time.Duration) bool {
 // step observes the interfaces and the live sessions once. It never dials while there is no
 // uplink or while the app is suspended, keeps at most one run in flight, and retries at once after
 // a network change or when an uplink comes back.
-func (k *v2Keeper) step(ctx context.Context, now time.Time) {
+func (k *Keeper) step(ctx context.Context, now time.Time) {
 	if k == nil || k.cfg.probe == nil {
 		return
 	}
@@ -461,27 +461,27 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 	dial := false
 	switch {
 	case sessions > 0:
-		k.state = v2LinkStatus{State: v2LinkConnected, Sessions: sessions}
+		k.state = LinkStatus{State: LinkConnected, Sessions: sessions}
 		k.backoff, k.next = 0, time.Time{}
 	case background == v2node.BackgroundSuspended:
-		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonBackground}
+		k.state = LinkStatus{State: LinkOffline, Reason: ReasonBackground}
 		k.next = now.Add(k.cfg.offline())
 	case !up:
-		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+		k.state = LinkStatus{State: LinkOffline, Reason: ReasonNetwork}
 		k.next = now.Add(k.cfg.offline())
 	case !route:
-		k.state = v2LinkStatus{State: v2LinkNoEntry}
+		k.state = LinkStatus{State: LinkNoEntry}
 		k.backoff, k.next = 0, time.Time{} // the first entry or card is dialed at once
 	default:
 		reason := ""
-		if k.state.State == v2LinkConnecting {
+		if k.state.State == LinkConnecting {
 			reason = k.state.Reason
 		}
 		if changed || cameOnline {
 			reason = ""
 			k.backoff, k.next = 0, now
 		}
-		k.state = v2LinkStatus{State: v2LinkConnecting, Reason: reason}
+		k.state = LinkStatus{State: LinkConnecting, Reason: reason}
 		// A returned uplink ignores the budget: the first dial after it must happen at once.
 		budget := changed || cameOnline || k.attemptBudgetLocked(now)
 		if budget && !k.running && !now.Before(k.next) {
@@ -497,7 +497,7 @@ func (k *v2Keeper) step(ctx context.Context, now time.Time) {
 	}
 }
 
-func (k *v2Keeper) beginDial(ctx context.Context) {
+func (k *Keeper) beginDial(ctx context.Context) {
 	k.noteAttempt()
 	if k.cfg.syncDial {
 		k.dial(ctx)
@@ -509,7 +509,7 @@ func (k *v2Keeper) beginDial(ctx context.Context) {
 // migrate runs one NetworkChanged under the migrate timeout. The call is made on its own goroutine
 // and abandoned after the deadline, so a carrier dial that ignores the context cannot delay Stop;
 // the runtime's NetworkChanged returns on the context as a rule, the timeout is the safety net.
-func (k *v2Keeper) migrate(ctx context.Context) {
+func (k *Keeper) migrate(ctx context.Context) {
 	mctx, cancel := context.WithTimeout(ctx, k.cfg.migrateTimeout())
 	defer cancel()
 	done := make(chan error, 1)
@@ -528,7 +528,7 @@ func (k *v2Keeper) migrate(ctx context.Context) {
 
 // noteAttempt records the start of a dial run and drops the attempts older than a minute: the
 // offline budget of the feedback is then visible to tests and to an operator.
-func (k *v2Keeper) noteAttempt() {
+func (k *Keeper) noteAttempt() {
 	now := k.cfg.nowTime()
 	cutoff := now.Add(-time.Minute)
 	k.mu.Lock()
@@ -545,7 +545,7 @@ func (k *v2Keeper) noteAttempt() {
 // attemptBudgetLocked prunes the attempts older than a minute and reports whether one more dial
 // run fits in the budget. The caller holds k.mu. A returned uplink never comes here: it dials at
 // once (step checks changed and cameOnline first).
-func (k *v2Keeper) attemptBudgetLocked(now time.Time) bool {
+func (k *Keeper) attemptBudgetLocked(now time.Time) bool {
 	cutoff := now.Add(-time.Minute)
 	kept := k.attempts[:0]
 	for _, at := range k.attempts {
@@ -559,7 +559,7 @@ func (k *v2Keeper) attemptBudgetLocked(now time.Time) bool {
 
 // dialNow runs one dial at once unless another run is in flight: the entry added by the user is
 // dialed by the same keeper, never by a second bootstrap run beside it.
-func (k *v2Keeper) dialNow(ctx context.Context) {
+func (k *Keeper) DialNow(ctx context.Context) {
 	if k == nil || k.cfg.probe == nil {
 		return
 	}
@@ -578,7 +578,7 @@ func (k *v2Keeper) dialNow(ctx context.Context) {
 
 // dial runs one attempt: the cards/DHT candidates first, the bootstrap entries second. It never
 // runs twice at a time: the running flag is set by step before this call.
-func (k *v2Keeper) dial(ctx context.Context) {
+func (k *Keeper) dial(ctx context.Context) {
 	dctx, cancel := context.WithTimeout(ctx, k.cfg.dialTimeout())
 	defer cancel()
 
@@ -610,18 +610,18 @@ func (k *v2Keeper) dial(ctx context.Context) {
 	switch {
 	case joined > 0:
 		k.backoff, k.next = 0, time.Time{}
-		k.state = v2LinkStatus{State: v2LinkConnected, Sessions: joined}
+		k.state = LinkStatus{State: LinkConnected, Sessions: joined}
 	case !k.up:
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.offline())
-		k.state = v2LinkStatus{State: v2LinkOffline, Reason: v2ReasonNetwork}
+		k.state = LinkStatus{State: LinkOffline, Reason: ReasonNetwork}
 	case !route:
 		k.backoff, k.next = 0, time.Time{}
-		k.state = v2LinkStatus{State: v2LinkNoEntry}
+		k.state = LinkStatus{State: LinkNoEntry}
 	default:
 		k.backoff = k.cfg.grow(k.backoff)
 		k.next = now.Add(k.cfg.spread(k.backoff))
-		k.state = v2LinkStatus{State: v2LinkConnecting, Reason: class}
+		k.state = LinkStatus{State: LinkConnecting, Reason: class}
 	}
 	k.mu.Unlock()
 	k.logState()
@@ -629,23 +629,23 @@ func (k *v2Keeper) dial(ctx context.Context) {
 
 // status is the current connection state; the session count is read live so a dropped last
 // session never shows as connected for longer than one tick.
-func (k *v2Keeper) status() v2LinkStatus {
+func (k *Keeper) Status() LinkStatus {
 	if k == nil {
-		return v2LinkStatus{}
+		return LinkStatus{}
 	}
 	k.mu.Lock()
 	st := k.state
 	k.mu.Unlock()
 	st.Sessions = k.cfg.liveSessions()
-	if st.State == v2LinkConnected && st.Sessions == 0 {
-		st.State = v2LinkConnecting
+	if st.State == LinkConnected && st.Sessions == 0 {
+		st.State = LinkConnecting
 	}
 	return st
 }
 
 // logState reports one change: it tells onChange and writes one line. Both name the state, the
 // failure class and the number of sessions — never an address, a card or a list line.
-func (k *v2Keeper) logState() {
+func (k *Keeper) logState() {
 	k.mu.Lock()
 	st := k.state
 	key := string(st.State) + "/" + st.Reason
@@ -667,8 +667,18 @@ func (k *v2Keeper) logState() {
 	if st.Reason != "" {
 		attrs = append(attrs, "class", st.Reason)
 	}
-	if st.State == v2LinkConnected {
+	if st.State == LinkConnected {
 		attrs = append(attrs, "sessions", st.Sessions)
 	}
 	k.cfg.log.Info("v2 link: "+string(st.State), attrs...)
 }
+
+// Attempts is the number of dial runs the keeper started in the last minute.
+func (k *Keeper) Attempts() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return len(k.attempts)
+}
+
+// DialsInRuns says whether the keeper dials in runs of the runtime (BeginDialRun).
+func (k *Keeper) DialsInRuns() bool { return k.cfg.beginRun != nil }

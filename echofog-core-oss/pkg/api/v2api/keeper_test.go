@@ -89,8 +89,8 @@ func (f *fakeLink) dial(_ context.Context) (int, string) {
 	return 0, v2node.FailNoAnswer
 }
 
-func newKeeperForTest(probe v2NetProbe, link *fakeLink, now func() time.Time) *v2Keeper {
-	return newV2Keeper(v2KeeperConfig{
+func newKeeperForTest(probe NetProbe, link *fakeLink, now func() time.Time) *Keeper {
+	return NewKeeper(KeeperConfig{
 		now:             now,
 		probe:           probe,
 		sessions:        link.count,
@@ -117,7 +117,7 @@ func TestKeeperWaitsForNetworkThenConnects(t *testing.T) {
 	k := newKeeperForTest(probe, link, func() time.Time { return now })
 
 	k.step(ctx, now)
-	require.Equal(t, v2LinkOffline, k.status().State)
+	require.Equal(t, LinkOffline, k.Status().State)
 	for i := 0; i < 4; i++ {
 		now = now.Add(5 * time.Second)
 		k.step(ctx, now)
@@ -129,8 +129,8 @@ func TestKeeperWaitsForNetworkThenConnects(t *testing.T) {
 	probe.set("wifi-b", true)
 	k.step(ctx, now)
 	require.Equal(t, 1, link.dialsDone())
-	st := k.status()
-	require.Equal(t, v2LinkConnected, st.State)
+	st := k.Status()
+	require.Equal(t, LinkConnected, st.State)
 	require.Equal(t, 1, st.Sessions)
 	require.LessOrEqual(t, now.Sub(appeared), 10*time.Second)
 }
@@ -145,7 +145,7 @@ func TestKeeperRestoresDroppedSessions(t *testing.T) {
 	k := newKeeperForTest(probe, link, func() time.Time { return now })
 
 	k.step(ctx, now)
-	require.Equal(t, v2LinkConnected, k.status().State)
+	require.Equal(t, LinkConnected, k.Status().State)
 
 	link.setSessions(0)
 	dropped := now
@@ -154,7 +154,7 @@ func TestKeeperRestoresDroppedSessions(t *testing.T) {
 		k.step(ctx, now)
 	}
 	require.Equal(t, 1, link.dialsDone())
-	require.Equal(t, v2LinkConnected, k.status().State)
+	require.Equal(t, LinkConnected, k.Status().State)
 	require.LessOrEqual(t, now.Sub(dropped), 15*time.Second)
 	require.Zero(t, k.backoff, "a successful dial resets the backoff")
 }
@@ -189,7 +189,7 @@ func TestKeeperBackoffGrowsAndResets(t *testing.T) {
 	now = due
 	k.step(ctx, now)
 	require.Zero(t, k.backoff)
-	require.Equal(t, v2LinkConnected, k.status().State)
+	require.Equal(t, LinkConnected, k.Status().State)
 }
 
 // TestKeeperNetworkChangeMigratesAndRetries: a changed interface snapshot calls NetworkChanged and
@@ -227,9 +227,9 @@ func TestKeeperRespectsSuspendedBackground(t *testing.T) {
 		now = now.Add(5 * time.Second)
 	}
 	require.Zero(t, link.dialsDone())
-	st := k.status()
-	require.Equal(t, v2LinkOffline, st.State)
-	require.Equal(t, v2ReasonBackground, st.Reason)
+	st := k.Status()
+	require.Equal(t, LinkOffline, st.State)
+	require.Equal(t, ReasonBackground, st.Reason)
 }
 
 // TestKeeperSingleFlight: a slow dial holds the only slot; further steps do not start another run.
@@ -316,7 +316,7 @@ func TestKeeperConnectingAttemptBudget(t *testing.T) {
 		k.step(ctx, now)
 		now = now.Add(5 * time.Second)
 	}
-	require.Equal(t, v2LinkConnecting, k.status().State)
+	require.Equal(t, LinkConnecting, k.Status().State)
 	require.LessOrEqual(t, link.dialsDone(), v2KeeperAttemptsLimit,
 		"the minute budget must limit the dial runs, not just count them")
 	k.mu.Lock()
@@ -377,7 +377,7 @@ func TestKeeperStopDoesNotWaitForSlowNetworkChange(t *testing.T) {
 		}
 	})
 
-	k.start(ctx)
+	k.Start(ctx)
 	require.Eventually(t, func() bool {
 		k.mu.Lock()
 		defer k.mu.Unlock()
@@ -390,7 +390,7 @@ func TestKeeperStopDoesNotWaitForSlowNetworkChange(t *testing.T) {
 		t.Fatal("the keeper did not call NetworkChanged")
 	}
 	began := time.Now()
-	k.stop()
+	k.Stop()
 	require.Less(t, time.Since(began), 150*time.Millisecond,
 		"Stop waited for a hanging NetworkChanged instead of its own timeout")
 }
@@ -403,10 +403,10 @@ func TestKeeperStartStopNoLeak(t *testing.T) {
 	before := keeperGoroutines()
 	for i := 0; i < 3; i++ {
 		k := newKeeperForTest(probe, &fakeLink{}, func() time.Time { return now })
-		k.start(ctx)
-		k.start(ctx) // a second start during a run does nothing
-		k.stop()
-		k.stop() // a second stop is harmless
+		k.Start(ctx)
+		k.Start(ctx) // a second start during a run does nothing
+		k.Stop()
+		k.Stop() // a second stop is harmless
 	}
 	require.Eventually(t, func() bool { return keeperGoroutines() <= before }, 2*time.Second, 20*time.Millisecond,
 		"a keeper goroutine survived Stop")
@@ -434,7 +434,7 @@ func TestKeeperStopWaitsForTheMigrationGoroutine(t *testing.T) {
 		return nil
 	}
 	before := keeperGoroutines()
-	k.start(ctx)
+	k.Start(ctx)
 	require.Eventually(t, func() bool {
 		k.mu.Lock()
 		defer k.mu.Unlock()
@@ -449,7 +449,7 @@ func TestKeeperStopWaitsForTheMigrationGoroutine(t *testing.T) {
 	// Let the migrate timeout pass: the watcher is free, the migration still runs.
 	time.Sleep(300 * time.Millisecond)
 	began := time.Now()
-	k.stop()
+	k.Stop()
 	require.Less(t, time.Since(began), 250*time.Millisecond,
 		"Stop waited past the migrate timeout")
 	time.Sleep(5 * time.Millisecond)
@@ -463,9 +463,9 @@ func keeperGoroutines() int {
 	buf = buf[:runtime.Stack(buf, true)]
 	n := 0
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "pkg/api/node.(*v2Keeper).start") ||
-			strings.Contains(g, "pkg/api/node.(*v2Keeper).beginDial") ||
-			strings.Contains(g, "pkg/api/node.(*v2Keeper).migrate") {
+		if strings.Contains(g, "pkg/api/node.(*Keeper).start") ||
+			strings.Contains(g, "pkg/api/node.(*Keeper).beginDial") ||
+			strings.Contains(g, "pkg/api/node.(*Keeper).migrate") {
 			n++
 		}
 	}
@@ -484,20 +484,20 @@ func TestKeeperDialNowIsSingleFlight(t *testing.T) {
 	k.cfg.dialCards = link.dial
 	k.cfg.dialEntries = nil
 
-	k.dialNow(ctx)
+	k.DialNow(ctx)
 	select {
 	case <-link.started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("dialNow did not start a dial")
 	}
-	k.dialNow(ctx)
+	k.DialNow(ctx)
 	select {
 	case <-link.started:
 		t.Fatal("a second dial ran while the first was in flight")
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(link.block)
-	k.stop()
+	k.Stop()
 	require.Equal(t, 1, link.dialsDone())
 }
 
@@ -519,7 +519,7 @@ func ip(s string) net.IP { return net.ParseIP(s) }
 // TestInterfacesSnapshotUsesProviderRoute: up means there is a route, and the snapshot is the one
 // interface that provides it — a virtual adapter with an address of its own is not an uplink.
 func TestInterfacesSnapshotUsesProviderRoute(t *testing.T) {
-	p := v2Interfaces{
+	p := Interfaces{
 		dial: func(network, address string) (net.Conn, error) {
 			require.Equal(t, "udp", network)
 			return routeConn{local: &net.UDPAddr{IP: ip("192.168.1.20")}}, nil
@@ -543,7 +543,7 @@ func TestInterfacesSnapshotUsesProviderRoute(t *testing.T) {
 // TestInterfacesSnapshotWithoutRouteIsOffline: no route at all means no uplink, whatever addresses
 // the virtual adapters carry.
 func TestInterfacesSnapshotWithoutRouteIsOffline(t *testing.T) {
-	p := v2Interfaces{
+	p := Interfaces{
 		dial: func(string, string) (net.Conn, error) { return nil, errors.New("network is unreachable") },
 		list: func() ([]v2Iface, error) {
 			return []v2Iface{
@@ -568,7 +568,7 @@ func TestInterfacesSnapshotIgnoresVirtualAdapterFlaps(t *testing.T) {
 			{Index: 9, Name: "Radmin VPN", Flags: net.FlagUp, Addrs: []net.IP{radmin}},
 		}, nil
 	}
-	p := v2Interfaces{
+	p := Interfaces{
 		dial: func(string, string) (net.Conn, error) {
 			return routeConn{local: &net.UDPAddr{IP: provider}}, nil
 		},
@@ -594,7 +594,7 @@ func TestInterfacesSnapshotVirtualDefaultRouteIsOffline(t *testing.T) {
 		"vEthernet (Default Switch)",
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := v2Interfaces{
+			p := Interfaces{
 				dial: func(string, string) (net.Conn, error) {
 					return routeConn{local: &net.UDPAddr{IP: ip("198.51.100.9")}}, nil
 				},
@@ -666,11 +666,15 @@ func TestDialBootstrapEntriesFollowsTheBareAddressCard(t *testing.T) {
 	require.Equal(t, [][32]byte{{9}}, host.devs)
 }
 
-// TestKeepaliveFixturesUseDocumentationAddresses guards the fixtures of this file: no address
+// TestKeepaliveFixturesUseDocumentationAddresses guards the fixtures of the keeper's test files: no address
 // outside the documentation, private, loopback and link-local ranges may be committed (§3 README).
 func TestKeepaliveFixturesUseDocumentationAddresses(t *testing.T) {
-	src, err := os.ReadFile("v2_keepalive_test.go")
-	require.NoError(t, err)
+	var src []byte
+	for _, name := range []string{"keeper_test.go", "keeper_linkdrop_test.go", "entry_test.go"} {
+		raw, err := os.ReadFile(name)
+		require.NoError(t, err)
+		src = append(src, raw...)
+	}
 	literal := regexp.MustCompile(`\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`)
 	doc := func(network string) net.IPMask {
 		return net.IP(net.ParseIP(network)).DefaultMask()

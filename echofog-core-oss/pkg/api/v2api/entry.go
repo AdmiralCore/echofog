@@ -17,40 +17,81 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
-// v2EntryHost is what the entry service needs of whoever hosts it: where the user's choices are kept.
+// EntryHost is what the entry service needs of whoever hosts it: where the user's choices are kept.
 // The desktop keeps them in node.json (v2FileHost); a phone keeps them in its sealed store.
-type v2EntryHost interface {
+type EntryHost interface {
 	// Country is the country choice kept: "" automatic, "none", or a two-letter code.
 	Country() (string, error)
 	// KeepCountry keeps the choice.
 	KeepCountry(choice string) error
 }
 
-// v2Entry is the way into the network: the entry list, the known cards, the country the route policy
+// Entry is the way into the network: the entry list, the known cards, the country the route policy
 // decides by. It needs a runtime, the list and a host, not the desktop stack; the keeper is built from it.
 // Any part may be missing (a facade that has not started): its methods then do nothing.
-type v2Entry struct {
+type Entry struct {
 	rt   *v2node.Runtime
 	boot *bootstrap.Manager
 	log  *slog.Logger
-	host v2EntryHost
+	host EntryHost
 	// dir is where a signed list update from a release manifest is placed ("": nowhere).
 	dir string
 	// deliver serialises the delivery of such a list.
 	deliver *sync.Mutex
 }
 
-// keeperConfig is the wiring of the connection keeper over this service.
-func (e *v2Entry) keeperConfig(log *slog.Logger, onChange func(v2LinkStatus)) v2KeeperConfig {
-	return v2KeeperConfig{
+// EntryConfig is what a host gives to NewEntry. Any part may be missing (a facade that has not
+// started): the service then does nothing with it.
+type EntryConfig struct {
+	Runtime *v2node.Runtime
+	Boot    *bootstrap.Manager
+	Log     *slog.Logger
+	Host    EntryHost
+	// Dir is where a signed list update from a release manifest is placed ("": nowhere).
+	Dir string
+	// Deliver serialises the delivery of such a list; nil: the service has its own.
+	Deliver *sync.Mutex
+}
+
+// NewEntry makes the entry service.
+func NewEntry(c EntryConfig) *Entry {
+	d := c.Deliver
+	if d == nil {
+		d = &sync.Mutex{}
+	}
+	return &Entry{rt: c.Runtime, boot: c.Boot, log: c.Log, host: c.Host, dir: c.Dir, deliver: d}
+}
+
+// Runtime is the runtime of the service, or nil.
+func (e *Entry) Runtime() *v2node.Runtime { return e.rt }
+
+// Country is the country choice the host keeps.
+func (e *Entry) Country() (string, error) { return e.host.Country() }
+
+// ErrNotBuilt is what the service answers while there is no runtime.
+var ErrNotBuilt = errors.New("v2 ещё не собран")
+
+// BootstrapUpdateFile is the file a signed list update from a release manifest is placed in, next to
+// the settings: it replaces the build's official list when its seq is newer (T5.6).
+const BootstrapUpdateFile = "bootstrap-update.bin"
+
+func warn(log *slog.Logger, msg string, err error) {
+	if log != nil {
+		log.Warn(msg, "err", err)
+	}
+}
+
+// KeeperConfig is the wiring of the connection keeper over this service.
+func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus)) KeeperConfig {
+	return KeeperConfig{
 		log:         log,
 		now:         e.rt.Clock().Now,
-		probe:       v2Interfaces{},
+		probe:       Interfaces{},
 		sessions:    e.rt.LiveCount,
 		background:  e.rt.Background,
-		dialCards:   e.dialCards,
-		dialEntries: e.dialEntries,
-		hasRoute:    e.hasRoute,
+		dialCards:   e.DialCards,
+		dialEntries: e.DialEntries,
+		hasRoute:    e.HasRoute,
 		onChange:    onChange,
 		beginRun:    e.rt.BeginDialRun,
 		networkChanged: func(c context.Context) error {
@@ -61,7 +102,7 @@ func (e *v2Entry) keeperConfig(log *slog.Logger, onChange func(v2LinkStatus)) v2
 
 // knownCards are the peers the node already knows: the card book and the DHT routing table first,
 // then the pex candidates.
-func (e *v2Entry) knownCards() []*objects.Card {
+func (e *Entry) KnownCards() []*objects.Card {
 	if e.rt == nil {
 		return nil
 	}
@@ -82,9 +123,9 @@ func (e *v2Entry) knownCards() []*objects.Card {
 	return cands
 }
 
-// entryDevices are the devices the user's own entries name: a contact link or a device= line. A
+// EntryDevices are the devices the user's own entries name: a contact link or a device= line. A
 // bare address names none.
-func (e *v2Entry) entryDevices() map[[32]byte]bool {
+func (e *Entry) EntryDevices() map[[32]byte]bool {
 	out := map[[32]byte]bool{}
 	if e.boot == nil {
 		return out
@@ -119,11 +160,11 @@ func splitCards(cands []*objects.Card, devices map[[32]byte]bool) (others, named
 // so this is the cheapest way back. A node of the user's own entry list is left to dialEntries: it
 // is dialed again as on the first entry (Explicit), and a card dial under the country policy must
 // not put its carrier pair into a backoff first.
-func (e *v2Entry) dialCards(ctx context.Context) (int, string) {
+func (e *Entry) DialCards(ctx context.Context) (int, string) {
 	if e.rt == nil {
 		return 0, ""
 	}
-	cands, _ := splitCards(e.knownCards(), e.entryDevices())
+	cands, _ := splitCards(e.KnownCards(), e.EntryDevices())
 	class := ""
 	for _, c := range cands {
 		if c == nil {
@@ -220,7 +261,7 @@ func dialBootstrapEntries(ctx context.Context, h bootstrap.Host, entries []boots
 
 // dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
 // Explicit and keep their own policy exemption.
-func (e *v2Entry) dialEntries(ctx context.Context) (int, string) {
+func (e *Entry) DialEntries(ctx context.Context) (int, string) {
 	if e.boot == nil || e.rt == nil {
 		return 0, ""
 	}
@@ -239,7 +280,7 @@ func (e *v2Entry) dialEntries(ctx context.Context) (int, string) {
 	if joined == 0 {
 		// An entry line may be older than the card the node has published since: the card is the
 		// last try, an ordinary dial under the policy. The class stays that of the entries.
-		_, named := splitCards(e.knownCards(), e.entryDevices())
+		_, named := splitCards(e.KnownCards(), e.EntryDevices())
 		leads := make([]bootstrap.Candidate, 0, len(named))
 		for _, c := range named {
 			leads = append(leads, bootstrap.Candidate{Card: c})
@@ -253,18 +294,18 @@ func (e *v2Entry) dialEntries(ctx context.Context) (int, string) {
 }
 
 // hasRoute says whether there is anything to dial: an entry in force or a known card.
-func (e *v2Entry) hasRoute() bool {
+func (e *Entry) HasRoute() bool {
 	if e.boot != nil && len(e.boot.Entries()) > 0 {
 		return true
 	}
-	return len(e.knownCards()) > 0
+	return len(e.KnownCards()) > 0
 }
 
 // ---- the entry list and the country ---------------------------------------------------------------
 
 // checkedEntry parses the one line a check was asked for and says whether it is on the user's own
 // list: the button takes official lines and unsaved ones too.
-func (e *v2Entry) checkedEntry(line string) (bootstrap.Entry, error) {
+func (e *Entry) CheckedEntry(line string) (bootstrap.Entry, error) {
 	es, err := bootstrap.Parse(strings.TrimSpace(line), e.rt.Clock().Now())
 	if err != nil || len(es) != 1 {
 		return bootstrap.Entry{}, fmt.Errorf("%w: entry", bootstrap.ErrList)
@@ -276,11 +317,11 @@ func (e *v2Entry) checkedEntry(line string) (bootstrap.Entry, error) {
 
 // check dials one entry and reports whether it answered. The entry line, the address and the keys
 // stay out of the log.
-func (e *v2Entry) check(line string) (bool, error) {
+func (e *Entry) Check(line string) (bool, error) {
 	if e.rt == nil {
-		return false, ErrV2NotBuilt
+		return false, ErrNotBuilt
 	}
-	en, err := e.checkedEntry(line)
+	en, err := e.CheckedEntry(line)
 	if err != nil {
 		return false, err
 	}
@@ -294,7 +335,7 @@ func (e *v2Entry) check(line string) (bool, error) {
 // (signature, term, seq): a refused list leaves the applied list and the old update file untouched.
 // An accepted list is written next to node.json and consumed by OfferFile, so the startup path and
 // the update path use the same rules. Only counts and the error class are logged.
-func (e *v2Entry) applyList(raw []byte) {
+func (e *Entry) ApplyList(raw []byte) {
 	if len(raw) == 0 || e.boot == nil || e.dir == "" {
 		return
 	}
@@ -306,7 +347,7 @@ func (e *v2Entry) applyList(raw []byte) {
 		}
 		return
 	}
-	path := filepath.Join(e.dir, v2BootstrapUpdate)
+	path := filepath.Join(e.dir, BootstrapUpdateFile)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		warn(e.log, "v2 bootstrap: writing the signed list update", err)
@@ -329,7 +370,7 @@ func (e *v2Entry) applyList(raw []byte) {
 
 // setCountry keeps the country choice and applies it to the running node at once. The choice is
 // already normalised by the caller.
-func (e *v2Entry) setCountry(choice string) error {
+func (e *Entry) SetCountry(choice string) error {
 	if err := e.host.KeepCountry(choice); err != nil {
 		return err
 	}

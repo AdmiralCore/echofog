@@ -17,10 +17,6 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
-// v2BootstrapUpdate is the file the release update flow drops next to node.json: a signed list
-// that replaces the build's official list when its seq is newer (T5.6).
-const v2BootstrapUpdate = "bootstrap-update.bin"
-
 // openV2Bootstrap builds the entry-list manager of the profile: the signed list of the build, the
 // applied update and the user's entries from node.json and its T5.5 file. keys is the release key
 // set of the profile (settings, else the build's): the list is checked against the same trust root
@@ -170,9 +166,7 @@ func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
 	if s == nil || s.rt == nil {
 		return false, ErrV2NotBuilt
 	}
-	e := s.entry()
-	e.log = n.Logger
-	ok, err := e.check(entry)
+	ok, err := s.entry().Check(entry)
 	if err != nil && errors.Is(err, bootstrap.ErrList) {
 		return false, bootstrapErr(err)
 	}
@@ -191,7 +185,7 @@ func (n *NodeApi) ApplyBootstrapList(raw []byte) error {
 }
 
 // applyBootstrapList delivers the signed entry list of a release manifest (T5.6): see v2Entry.applyList.
-func (s *v2Stack) applyBootstrapList(raw []byte) { s.entry().applyList(raw) }
+func (s *v2Stack) applyBootstrapList(raw []byte) { s.entry().ApplyList(raw) }
 
 // runBootstrapEntries dials the entries once through the connection keeper: the keeper owns the
 // one run at a time and the backoff, so adding an entry cannot start a second bootstrap beside it.
@@ -208,7 +202,7 @@ func (n *NodeApi) runBootstrapEntries(entries []bootstrap.Entry) {
 		ctx = context.Background()
 	}
 	if s.keep != nil {
-		s.keep.dialNow(ctx)
+		s.keep.DialNow(ctx)
 		return
 	}
 	s.wg.Add(1)

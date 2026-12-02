@@ -35,13 +35,13 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 	}
 	st.Protocol = 2
 	e := n.entry()
-	code, err := e.host.Country()
+	code, err := e.Country()
 	if err != nil {
 		return st, err
 	}
 	st.Code = code
-	if e.rt != nil {
-		cc, src := e.rt.OwnCountry()
+	if rt := e.Runtime(); rt != nil {
+		cc, src := rt.OwnCountry()
 		st.Source, st.Detected = string(src), cc
 	}
 	return st, nil
@@ -63,7 +63,7 @@ func (n *NodeApi) SetCountry(choice string) error {
 	if isCountryCode(choice) {
 		choice = strings.ToUpper(choice)
 	}
-	return n.entry().setCountry(choice)
+	return n.entry().SetCountry(choice)
 }
 
 func isCountryCode(cc string) bool {

@@ -2,7 +2,7 @@ package node
 
 import (
 	"context"
-	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/services/call"
@@ -21,7 +21,7 @@ import (
 
 // ErrV2NotBuilt is what a network method answers while the node runs protocol 2 and the v2
 // backends are not built yet.
-var ErrV2NotBuilt = errors.New("v2 ещё не собран")
+var ErrV2NotBuilt = v2api.ErrNotBuilt
 
 // closedChannel returns a channel that is already closed. A handler that cannot deliver anything
 // yet returns it rather than nil: the desktop ranges over these channels, and a nil one would hang

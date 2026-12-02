@@ -24,32 +24,32 @@ func (f *fakeEntryHost) KeepCountry(choice string) error {
 	return nil
 }
 
-var _ v2EntryHost = (*fakeEntryHost)(nil)
+var _ EntryHost = (*fakeEntryHost)(nil)
 
 // The country the user chose is kept by the host and applied to the runtime when there is one.
 func TestTheEntryServiceKeepsTheCountryThroughItsHost(t *testing.T) {
 	h := &fakeEntryHost{}
-	e := &v2Entry{host: h}
-	require.NoError(t, e.setCountry("DE"))
+	e := &Entry{host: h}
+	require.NoError(t, e.SetCountry("DE"))
 	require.Equal(t, "DE", h.country)
 
 	h.err = errors.New("the disk is full")
-	require.Error(t, e.setCountry("FR"))
+	require.Error(t, e.SetCountry("FR"))
 	require.Equal(t, "DE", h.country, "a choice the host could not keep is not applied")
 }
 
 // A service that has no runtime and no list (a facade that has not started) dials nothing and says so.
 func TestAnEntryServiceWithoutARuntimeDoesNothing(t *testing.T) {
-	e := &v2Entry{host: &fakeEntryHost{}}
-	require.False(t, e.hasRoute())
-	joined, class := e.dialCards(context.Background())
+	e := &Entry{host: &fakeEntryHost{}}
+	require.False(t, e.HasRoute())
+	joined, class := e.DialCards(context.Background())
 	require.Zero(t, joined)
 	require.Empty(t, class)
-	joined, class = e.dialEntries(context.Background())
+	joined, class = e.DialEntries(context.Background())
 	require.Zero(t, joined)
 	require.Empty(t, class)
-	ok, err := e.check("noise3://192.0.2.10:4430")
+	ok, err := e.Check("noise3://192.0.2.10:4430")
 	require.False(t, ok)
-	require.ErrorIs(t, err, ErrV2NotBuilt)
-	e.applyList([]byte("anything")) // nothing to apply to: no panic
+	require.ErrorIs(t, err, ErrNotBuilt)
+	e.ApplyList([]byte("anything")) // nothing to apply to: no panic
 }

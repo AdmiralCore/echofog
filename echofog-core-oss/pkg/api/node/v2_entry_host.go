@@ -2,7 +2,7 @@ package node
 
 import (
 	"errors"
-	"sync"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // v2FileHost keeps the choices in node.json of the profile's v2 directory.
@@ -25,7 +25,7 @@ func (h v2FileHost) KeepCountry(choice string) error {
 
 // entry is the entry service of this stack, over its runtime, list and profile directory.
 func (s *v2Stack) entry() *v2Entry {
-	return &v2Entry{rt: s.rt, boot: s.boot, log: s.log, host: v2FileHost{dir: s.dir}, dir: s.dir, deliver: &s.bootMu}
+	return v2api.NewEntry(v2api.EntryConfig{Runtime: s.rt, Boot: s.boot, Log: s.log, Host: v2FileHost{dir: s.dir}, Dir: s.dir, Deliver: &s.bootMu})
 }
 
 // entry is the entry service of the running stack; before the stack runs it is the profile's settings
@@ -37,5 +37,5 @@ func (n *NodeApi) entry() *v2Entry {
 	if s != nil {
 		return s.entry()
 	}
-	return &v2Entry{host: v2FileHost{dir: n.v2Dir()}, deliver: &sync.Mutex{}}
+	return v2api.NewEntry(v2api.EntryConfig{Host: v2FileHost{dir: n.v2Dir()}})
 }

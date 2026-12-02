@@ -289,7 +289,7 @@ func (n *NodeApi) stopV2Locked() {
 		s.lan.Stop()
 	}
 	if s.keep != nil {
-		s.keep.stop()
+		s.keep.Stop()
 	}
 	_ = s.ap.Stop(ctx)
 	s.wg.Wait()
@@ -740,7 +740,7 @@ func (n *NodeApi) v2LinkState() v2LinkStatus {
 	if s == nil || s.keep == nil {
 		return v2LinkStatus{}
 	}
-	return s.keep.status()
+	return s.keep.Status()
 }
 
 // v2CheckMode refuses a mode the runtime cannot run in before it is saved: a hidden node needs the
