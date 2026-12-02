@@ -158,7 +158,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if opt.EntryNode {
 		r.noteEntrySession(est.SID)
 	}
-	r.rememberCard(est, card)
+	r.rememberCard(est, card, opt.Explicit)
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
 	return est, r.peerOf(est), nil
@@ -182,6 +182,16 @@ func (r *Runtime) dialIdentity(ctx context.Context, opt DialOpt) (session.LocalI
 		local.AccessSecret = append([]byte(nil), opt.AccessSecret...)
 	}
 	return local, nil
+}
+
+// hasDirectAttempt says whether a plan holds an attempt that dials an address (not only the relay).
+func hasDirectAttempt(attempts []carrier.Attempt) bool {
+	for _, a := range attempts {
+		if a.Kind == carrier.AttemptCarrier && a.Addr != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // dial runs one session.Dial with the runtime's clock, bindings, policy and carrier plan. The
@@ -220,6 +230,16 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 			return nil, ErrNoRoute
 		}
 		return nil, fmt.Errorf("%w: %s", ErrNoRoute, DeviceID(card.DeviceID))
+	}
+
+	// D21 left no direct suite only because of the border (an explicit noise3 link, a domestic-only card): a named
+	// local refusal and nothing is sent; the error still wraps ErrNeedRelay, so the relay stays the fallback
+	// (JOIN-POLICY-1, draft join-policy.md §1).
+	if card != nil && len(opt.Attempts) == 0 && opt.Carrier == nil && opt.CarrierFunc == nil && !hasDirectAttempt(attempts) {
+		if rerr := carrier.Refusal(card, r.planInfoFor(opt.Explicit)); errors.Is(rerr, carrier.ErrBorderNoCamouflage) {
+			r.log.Warn("node: the card has no camouflaged suite for a link across a border; nothing was sent", "class", FailBorder)
+			return nil, fmt.Errorf("%w: %w", errCarrierDial, rerr)
+		}
 	}
 
 	req := carrier.DialRequest{Card: carrierCard, DialContext: r.watchedDialContext(r.cfg.DialContext),

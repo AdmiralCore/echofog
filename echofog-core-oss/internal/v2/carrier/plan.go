@@ -1,6 +1,7 @@
 package carrier
 
 import (
+	"fmt"
 	"net/netip"
 	"net/url"
 	"sort"
@@ -52,6 +53,40 @@ type LocalInfo struct {
 	// Preferred overrides the built-in suite preference order. Suites named here are tried in
 	// this order; the rest keep the default order.
 	Preferred []uint32
+	// OwnCountry is the initiator's own country as the runtime decided it (wire.md §1 rule 3: the
+	// user's setting, or GeoIP of the confirmed public address). When set it replaces the GeoIP of
+	// Addrs in the same-country test; the responder's country still comes from CountryOf only
+	// (draft join-policy.md §2, JOIN-POLICY-SPEC-1).
+	OwnCountry string
+	// CountryUnknown is the user's choice "do not specify a country": every responder is across a
+	// border, whatever Addrs or OwnCountry say (draft join-policy.md §2).
+	CountryUnknown bool
+}
+
+// ErrBorderNoCamouflage is the named local refusal of D21 rule 4 when the card offers a direct
+// suite only inside one country (noise3) and the responder is across a border or its country is
+// unknown: no packet is sent. It wraps ErrNeedRelay, so a relay is still the fallback
+// (draft join-policy.md §1).
+var ErrBorderNoCamouflage = fmt.Errorf("%w: the card has no camouflaged suite for a link across a border", ErrNeedRelay)
+
+// Refusal explains an empty direct plan: nil when Plan yields a carrier attempt,
+// ErrBorderNoCamouflage when an address was left out only by the border rule, ErrNeedRelay
+// otherwise (draft join-policy.md §1).
+func Refusal(card *objects.Card, self LocalInfo) error {
+	if card == nil || card.Body == nil {
+		return ErrNeedRelay
+	}
+	for _, a := range Plan(card, self) {
+		if a.Kind == AttemptCarrier {
+			return nil
+		}
+	}
+	for _, a := range planAttempts(card, self, true) {
+		if a.Kind == AttemptCarrier {
+			return ErrBorderNoCamouflage // the border alone left the suites out
+		}
+	}
+	return ErrNeedRelay
 }
 
 // defaultPreference is the order used when LocalInfo.Preferred does not name a suite. Inside one
@@ -67,6 +102,12 @@ var defaultPreference = []uint32{
 // the signed card and LocalInfo and spends no network calls. The result is ordered by preference;
 // an AttemptRelay is the single element when the card offers no usable direct suite.
 func Plan(card *objects.Card, self LocalInfo) []Attempt {
+	return planAttempts(card, self, false)
+}
+
+// planAttempts is Plan; with borderless set every responder counts as one country, which is how Refusal tells a
+// border-only refusal from a card with nothing usable at all (JOIN-POLICY-SPEC-1).
+func planAttempts(card *objects.Card, self LocalInfo, borderless bool) []Attempt {
 	if card == nil || card.Body == nil {
 		return nil
 	}
@@ -76,7 +117,7 @@ func Plan(card *objects.Card, self LocalInfo) []Attempt {
 	same := make([]bool, len(addrs))
 	anySame := false
 	for i, a := range addrs {
-		same[i] = sameCountry(a, self)
+		same[i] = borderless || sameCountry(a, self)
 		anySame = anySame || same[i]
 	}
 
@@ -188,7 +229,7 @@ func orderAttempts(atts []Attempt, preferred []uint32) []Attempt {
 // sameCountry reports positive knowledge that an address of the card and the initiator are in one
 // country. Anything unknown is a border (wire.md §1 rule 3).
 func sameCountry(a *pb.Addr, self LocalInfo) bool {
-	if self.CountryOf == nil {
+	if self.CountryUnknown || self.CountryOf == nil {
 		return false
 	}
 	remote := hostIP(a)
@@ -198,6 +239,9 @@ func sameCountry(a *pb.Addr, self LocalInfo) bool {
 	rc, ok := self.CountryOf(remote)
 	if !ok {
 		return false
+	}
+	if self.OwnCountry != "" {
+		return rc == self.OwnCountry // the setting is the initiator's country (wire.md §1 rule 3)
 	}
 	for _, la := range self.Addrs {
 		if !la.IsValid() {

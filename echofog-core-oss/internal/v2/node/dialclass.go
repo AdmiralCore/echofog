@@ -24,6 +24,9 @@ const (
 	FailNeedRelay  = "need-relay" // no direct suite is left: only a relay could reach the peer
 	FailNoCarrier  = "no-carrier" // no direct carrier could be opened
 	FailRejected   = "rejected"   // the handshake was refused with a REJECT
+	// FailBorder: D21 left no direct suite because the card has no camouflaged address for a link
+	// across a border; nothing was sent (draft join-policy.md §1, JOIN-POLICY-SPEC-1).
+	FailBorder = "border"
 )
 
 // DialFailureClass maps a dial error to one of the classes the journal names. The checks are
@@ -56,6 +59,8 @@ func DialFailureClass(err error) string {
 		return FailPathLimit
 	case errors.As(err, &rejected):
 		return FailRejected
+	case errors.Is(err, carrier.ErrBorderNoCamouflage):
+		return FailBorder // named before need-relay: it wraps it
 	case errors.Is(err, carrier.ErrNeedRelay):
 		return FailNeedRelay
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

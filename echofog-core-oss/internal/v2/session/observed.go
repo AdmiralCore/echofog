@@ -525,6 +525,22 @@ func (o *Observer) PublicAddr() (netip.Addr, bool) {
 	return o.decided, o.decided.IsValid()
 }
 
+// Lead is the public IP the reports lead with, decided or not: with one network it is only a suggestion
+// (the country the user may confirm), never the decision (JOIN-POLICY-1). The lowest address wins a tie.
+func (o *Observer) Lead() (netip.Addr, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.expireLocked(o.cfg.Now())
+	var top netip.Addr
+	topN := 0
+	for ip, n := range o.votesLocked() {
+		if n > topN || (n == topN && ip.Less(top)) {
+			top, topN = ip, n
+		}
+	}
+	return top, topN > 0
+}
+
 // ReportOf is the newest live report of one peer: the address it says it sees this node at. It is
 // one peer's word, whatever the decision says.
 func (o *Observer) ReportOf(peer [32]byte) (netip.AddrPort, bool) {

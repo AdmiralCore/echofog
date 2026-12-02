@@ -339,10 +339,11 @@ type Runtime struct {
 	traces        map[[16]byte]*sessionTrace
 	sessionNumber uint64
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
-	repairing    map[[16]byte]bool
-	sessionCards map[[16]byte]*objects.Card
-	repairOpt    DialOpt
-	healthyFn    func(*mux.Session) bool
+	repairing       map[[16]byte]bool
+	sessionCards    map[[16]byte]*objects.Card
+	sessionExplicit map[[16]byte]bool // sessions opened by an explicit dial: their repairs stay explicit (JOIN-POLICY-1)
+	repairOpt       DialOpt
+	healthyFn       func(*mux.Session) bool
 
 	identity Identity
 	vis      cards.Visibility
@@ -705,6 +706,12 @@ func (r *Runtime) planInfo() carrier.LocalInfo { return r.planInfoFor(false) }
 func (r *Runtime) planInfoFor(explicit bool) carrier.LocalInfo {
 	info := r.localInfo
 	info.Addrs = r.localAddrList()
+	// the own country of D21 is the one value the policy uses (JOIN-POLICY-1): the user's setting or the GeoIP of a
+	// confirmed or local public address; a platform hint is not positive knowledge for D21 (strict reading)
+	if cc, src := r.OwnCountry(); (src == CountrySet || src == CountryAuto) && cc != "" {
+		info.OwnCountry = cc
+	}
+	info.CountryUnknown = r.countryNone()
 	if !explicit && !info.UDPBlocked && r.udpBlock != nil && r.udpBlock.Blocked(r.NetworkID()) {
 		info.UDPBlocked = true
 	}

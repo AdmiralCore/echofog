@@ -102,7 +102,7 @@ func (r *Runtime) repair(est *session.Established) {
 		if est.Session.GoingAway() || r.reachCut(est) || (try > 0 && r.sessionHealthy(est.Session)) {
 			return // the path came back, or the session is draining or cut on purpose
 		}
-		opt := r.repairOpt
+		opt := r.repairOptFor(est.SID)
 		opt.repair = true
 		if opt.Card == nil {
 			opt.Card = r.repairCard(est.SID)
@@ -164,6 +164,19 @@ func jittered(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64()))
 }
 
+// repairOptFor is what a repair of the session dials with: the runtime's repair options, plus the
+// Explicit mark of the dial that opened the session, so a peer the user named keeps the T6.4
+// exemption on its redials while D21 still applies (draft join-policy.md §1.3).
+func (r *Runtime) repairOptFor(sid [16]byte) DialOpt {
+	opt := r.repairOpt
+	r.pathsMu.Lock()
+	if r.sessionExplicit[sid] {
+		opt.Explicit = true
+	}
+	r.pathsMu.Unlock()
+	return opt
+}
+
 // repairCard is the card the session was dialed with; nil when unknown.
 func (r *Runtime) repairCard(sid [16]byte) *objects.Card {
 	r.pathsMu.Lock()
@@ -173,7 +186,7 @@ func (r *Runtime) repairCard(sid [16]byte) *objects.Card {
 
 // rememberCard keeps the card a dialed session was opened with until the session ends, so a
 // repair can dial again without finding the card in the card book.
-func (r *Runtime) rememberCard(est *session.Established, card *objects.Card) {
+func (r *Runtime) rememberCard(est *session.Established, card *objects.Card, explicit bool) {
 	if est == nil || est.Session == nil || card == nil || est.Role != session.RoleInitiator {
 		return
 	}
@@ -182,6 +195,12 @@ func (r *Runtime) rememberCard(est *session.Established, card *objects.Card) {
 		r.sessionCards = map[[16]byte]*objects.Card{}
 	}
 	r.sessionCards[est.SID] = card
+	if explicit {
+		if r.sessionExplicit == nil {
+			r.sessionExplicit = map[[16]byte]bool{}
+		}
+		r.sessionExplicit[est.SID] = true // a repair of this session stays explicit (T6.4 only; D21 applies)
+	}
 	r.pathsMu.Unlock()
 	select {
 	case <-est.Session.Done():
@@ -193,6 +212,7 @@ func (r *Runtime) rememberCard(est *session.Established, card *objects.Card) {
 func (r *Runtime) forgetCard(sid [16]byte) {
 	r.pathsMu.Lock()
 	delete(r.sessionCards, sid)
+	delete(r.sessionExplicit, sid)
 	r.pathsMu.Unlock()
 }
 
