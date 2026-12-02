@@ -126,3 +126,44 @@ func TestAfterReadmissionOnlyAChainThroughTheAdmissionCounts(t *testing.T) {
 	}
 	_ = fmt.Sprint
 }
+
+// A copy that has written goes on with its own chain. Older events of the same account that come from
+// elsewhere do not take the head, except one that continues it: that is the account's own next event
+// (written on another device) and the copy goes on from it.
+func TestAnOwnEventThatContinuesTheHeadIsTaken(t *testing.T) {
+	f, x := newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("g-own-continues")
+	lf, lx := groupReplica(t, f, rules), groupReplica(t, x, rules)
+	r := member(t, lf, c, roster(f, "owner", x, "member"))
+	ingest(t, lx, c, r)
+	one, _ := say(t, lx, c, "one")
+	// the same account on another device wrote the next event, and a higher number
+	two := forgeOn(t, x, c, KindMsg, 5, lamportOf(t, one)+1, one, &MsgBody{Text: "two, from the other device"})
+	ingest(t, lx, c, two)
+	three, _ := say(t, lx, c, "three")
+	if got := decoded(t, three).Prev; !bytes.Equal(got, fullHash(t, two)) {
+		t.Fatalf("the next event names %x, want the one that continued the head %x", got, fullHash(t, two))
+	}
+}
+
+// What a copy knows of its own chain survives a rebuild from the stored events: after it, older events
+// of the same account that come from elsewhere still do not take the head.
+func TestOwnLocalSurvivesARebuild(t *testing.T) {
+	f, x := newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("g-own-local-rebuild")
+	lf, lx := groupReplica(t, f, rules), groupReplica(t, x, rules)
+	r := member(t, lf, c, roster(f, "owner", x, "member"))
+	ingest(t, lx, c, r)
+	one, _ := say(t, lx, c, "one")
+	if _, err := lx.rebuildForTest(c); err != nil {
+		t.Fatal(err)
+	}
+	old := forgeOn(t, x, c, KindMsg, 9, 2, nil, &MsgBody{Text: "an old event of the same account"})
+	_, _, _ = lx.Ingest(c, old)
+	two, _ := say(t, lx, c, "two")
+	if got := decoded(t, two).Prev; !bytes.Equal(got, fullHash(t, one)) {
+		t.Fatalf("after the rebuild the next event names %x, want the last one written here %x", got, fullHash(t, one))
+	}
+}
