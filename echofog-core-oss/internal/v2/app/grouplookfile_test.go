@@ -26,6 +26,33 @@ func mp4Bytes(n int) []byte {
 	return b
 }
 
+// settle ends every transfer of the nodes when the test is over and waits until none is running: a file that is
+// still open (served or being fetched) keeps Windows from removing the temporary directory.
+func settle(t *testing.T, ns []*gNode) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, n := range ns {
+			l, _ := n.app.ListFileTransfers("")
+			for _, x := range l {
+				_ = n.app.CancelFile(x.ID)
+			}
+		}
+		for i := 0; i < 60; i++ {
+			busy := false
+			for _, n := range ns {
+				l, _ := n.app.ListFileTransfers("")
+				for _, x := range l {
+					busy = busy || x.State == app.FileActive
+				}
+			}
+			if !busy {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+}
+
 // lookWithFile: the owner puts the media in the files of the group and publishes a look that names it.
 func lookWithFile(t *testing.T, w *gWorld, owner *gNode, id string, data []byte) string {
 	t.Helper()
@@ -71,9 +98,9 @@ func TestLookFileKindBySignature(t *testing.T) {
 func TestGroupLookFileReachesAMemberThroughTheFilesOfTheGroup(t *testing.T) {
 	w, ns, id := team(t, 3)
 	data := pngBytes(40000)
+	settle(t, ns)
 	fid := lookWithFile(t, w, ns[0], id, data)
 	ctx := context.Background()
-	t.Cleanup(func() { _ = ns[0].app.CancelFile(fid) })
 
 	if got, err := ns[0].app.GetGroupLookFile(ctx, id, fid); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("the owner reads its own file: %d bytes, %v", len(got), err)
@@ -128,11 +155,11 @@ func TestGroupLookFileLimits(t *testing.T) {
 	if _, err := ns[0].app.PutGroupLookFile(ctx, strings.Repeat("0", 32), "x.png", pngBytes(10)); !errors.Is(err, app.ErrNoGroup) {
 		t.Errorf("a group this node is not in: %v, want ErrNoGroup", err)
 	}
+	settle(t, ns)
 	fid, err := ns[0].app.PutGroupLookFile(ctx, id, "ok.mp4", mp4Bytes(2000))
 	if err != nil || len(fid) != 32 {
 		t.Errorf("a video at the limits: %q %v", fid, err)
 	}
-	t.Cleanup(func() { _ = ns[0].app.CancelFile(fid) })
 }
 
 // Only the file the current look names is given, and only in the group it belongs to.
@@ -151,11 +178,7 @@ func TestGroupLookFileOnlyTheCurrentOneOfThisGroup(t *testing.T) {
 	old := lookWithFile(t, w, ns[0], a, pngBytes(1000))
 	other := lookWithFile(t, w, ns[0], g2.ID, pngBytes(1000))
 	cur := lookWithFile(t, w, ns[0], a, pngBytes(2000)) // replaces the look of a: old is no longer the file of it
-	t.Cleanup(func() {
-		for _, f := range []string{old, other, cur} {
-			_ = ns[0].app.CancelFile(f)
-		}
-	})
+	settle(t, ns)
 	for _, n := range ns {
 		if _, err := n.app.GetGroupLookFile(ctx, a, cur); err != nil {
 			t.Errorf("the current file: %v", err)
@@ -191,11 +214,11 @@ func TestGroupLookFileOfAWrongKindIsNotGiven(t *testing.T) {
 	w, ns, id := team(t, 2)
 	ctx := context.Background()
 	path, _ := writeTemp(t, 3000)
+	settle(t, ns)
 	tr, err := ns[0].app.SendGroupFile(ctx, id, "", "", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ns[0].app.CancelFile(tr.ID) })
 	if err := ns[0].app.SetGroupLook(ctx, id, lookJSON, tr.ID); err != nil {
 		t.Fatal(err)
 	}
