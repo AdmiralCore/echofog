@@ -1,5 +1,5 @@
 import { writable, get } from 'svelte/store';
-import { putBg, delBg, shrinkImage, keepStorage } from '../bgfiles.js';
+import { putBg, delBg, shrinkImage, keepStorage, videoVerdict, canPlayFile } from '../bgfiles.js';
 
 /**
  * The background of the windows: the whole window and three places (rail, list, chat), each with nothing of its own (the theme
@@ -22,11 +22,11 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 function validZone(o) {
   const z = isObj(o) ? o : {};
-  const type = ['color', 'image'].includes(z.type) ? z.type : 'theme';
+  const type = ['color', 'image', 'video'].includes(z.type) ? z.type : 'theme';
   return {
     type,
     color: hexOf(z.color) || ZONE0.color,
-    name: type === 'image' && typeof z.name === 'string' ? z.name.slice(0, 60) : '',
+    name: (type === 'image' || type === 'video') && typeof z.name === 'string' ? z.name.slice(0, 60) : '',
     dim: int(z.dim, 0, 80) ? z.dim : ZONE0.dim,
     blur: int(z.blur, 0, 30) ? z.blur : ZONE0.blur,
   };
@@ -130,5 +130,16 @@ export async function clearZone(id) {
 export function resetZones() {
   base.set(validZones(null));
   for (const id of ZONE_IDS) delBg(id).catch(() => {});
+  bump();
+}
+
+/** Puts a video on a window (muted, in a loop). The file must be mp4 or webm, within the limit and playable here; it is copied as it is. */
+export async function setZoneVideo(id, file) {
+  const v = videoVerdict(file);
+  if (v !== 'ok') throw new Error(v);
+  if (!(await canPlayFile(file))) throw new Error('play');
+  await putBg(id, file);
+  keepStorage();
+  patch(id, { type: 'video', name: String(file.name || '').slice(0, 60) });
   bump();
 }

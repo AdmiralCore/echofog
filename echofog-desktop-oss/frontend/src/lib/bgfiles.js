@@ -58,7 +58,41 @@ export async function shrinkImage(file, max = MAX_SIDE) {
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('the picture could not be saved'))), 'image/jpeg', 0.88));
 }
 
-// Video background. Stubs: filled in by the implementation commit.
-export const MAX_VIDEO = 0;
-export function videoVerdict(_file, _max) { return ''; }
-export function shouldPlay(_s) { return true; }
+// ---- video background -------------------------------------------------------------------------------------------
+export const MAX_VIDEO = 200 * 1024 * 1024;
+const VIDEO_TYPES = ['video/mp4', 'video/webm'];
+
+/** 'ok', 'size' (over the limit) or 'format' (not mp4 or webm, or empty). Whether the window can play it is checked by canPlayFile. */
+export function videoVerdict(file, max = MAX_VIDEO) {
+  if (!file || !VIDEO_TYPES.includes(file.type) || !(file.size > 0)) return 'format';
+  return file.size > max ? 'size' : 'ok';
+}
+
+/** True when the window can play the file (H.264 and VP9 can, HEVC cannot): a muted video that reaches "canplay". */
+export function canPlayFile(file, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.muted = true;
+    v.preload = 'auto';
+    let done = false;
+    const end = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      v.removeAttribute('src');
+      v.load();
+      URL.revokeObjectURL(url);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => end(false), timeoutMs);
+    v.addEventListener('canplay', () => end(v.videoWidth > 0), { once: true });
+    v.addEventListener('error', () => end(false), { once: true });
+    v.src = url;
+  });
+}
+
+/** The video moves only when it is seen and nothing else needs the machine: window shown, motion "full", no call, layer on screen. */
+export function shouldPlay({ hidden, level, inCall, visible }) {
+  return !hidden && level === 'full' && !inCall && visible !== false;
+}

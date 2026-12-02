@@ -5,11 +5,12 @@
   import Toggle from '../../components/ui/Toggle.svelte';
   import Button from '../../components/ui/Button.svelte';
   import LookSlider from './LookSlider.svelte';
-  import { zones, setZonePart, setZoneColor, setZoneImage, clearZone, resetZones } from '../../stores/zones.js';
+  import { zones, setZonePart, setZoneColor, setZoneImage, setZoneVideo, clearZone, resetZones } from '../../stores/zones.js';
 
   let sel = 'all';
   let fileEl;
-  let failed = false;
+  let videoEl;
+  let failed = ''; // '' | 'image' | 'size' | 'format' | 'play'
 
   $: z = $zones.zones[sel];
   $: items = [
@@ -21,8 +22,16 @@
     const f = e.currentTarget.files && e.currentTarget.files[0];
     e.currentTarget.value = '';
     if (!f) return;
-    failed = false;
-    try { await setZoneImage(sel, f); } catch (_) { failed = true; }
+    failed = '';
+    try { await setZoneImage(sel, f); } catch (_) { failed = 'image'; }
+  }
+
+  async function pickedVideo(e) {
+    const f = e.currentTarget.files && e.currentTarget.files[0];
+    e.currentTarget.value = '';
+    if (!f) return;
+    failed = '';
+    try { await setZoneVideo(sel, f); } catch (err) { failed = ['size', 'format', 'play'].includes(err && err.message) ? err.message : 'image'; }
   }
 </script>
 
@@ -34,10 +43,14 @@
       <label for="zcol">{$t('look.bg.color')}</label>
       <input id="zcol" type="color" value={z.color} on:input={(e) => setZoneColor(sel, e.currentTarget.value)} />
       <Button variant="secondary" size="sm" on:click={() => fileEl.click()}>{$t('look.bg.pick')}</Button>
+      <Button variant="secondary" size="sm" on:click={() => videoEl.click()}>{$t('look.bg.pickVideo')}</Button>
       <Button variant="ghost" size="sm" disabled={z.type === 'theme'} on:click={() => clearZone(sel)}>{$t('look.bg.theme')}</Button>
     </div>
     <input class="file" type="file" accept="image/*" bind:this={fileEl} on:change={picked} tabindex="-1" aria-hidden="true" />
-    {#if failed}<p class="small err" role="alert">{$t('look.bg.error')}</p>{/if}
+    <input class="file" type="file" accept="video/mp4,video/webm" bind:this={videoEl} on:change={pickedVideo} tabindex="-1" aria-hidden="true" />
+    {#if failed}
+      <p class="small err" role="alert">{failed === 'size' ? $t('look.bg.errorSize') : failed === 'format' ? $t('look.bg.errorFormat') : failed === 'play' ? $t('look.bg.errorPlay') : $t('look.bg.error')}</p>
+    {/if}
     <LookSlider label={$t('look.bg.dim')} min={0} max={80} unit="%" value={z.dim} on:input={(e) => setZonePart(sel, { dim: e.detail })} />
     <LookSlider label={$t('look.bg.blur')} min={0} max={30} unit=" px" value={z.blur} on:input={(e) => setZonePart(sel, { blur: e.detail })} />
   </section>
