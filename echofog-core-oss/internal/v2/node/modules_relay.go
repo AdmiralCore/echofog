@@ -125,18 +125,26 @@ type inviteCandidate struct {
 	active time.Time
 }
 
-// pickInvite is the index of the session to invite, or -1.
+// pickInvite is the index of the session to invite, or -1: one with a path wins over one without, and
+// of those the one that was active last. The table is a map, so the order of its sessions says
+// nothing: an account that restored on another device has the session of the old one beside the new
+// one until the old one is swept, and the old one never answers.
 func pickInvite(cands []inviteCandidate) int {
-	if len(cands) == 0 {
-		return -1
+	best := -1
+	for i, c := range cands {
+		if best < 0 || (c.path && !cands[best].path) || (c.path == cands[best].path && c.active.After(cands[best].active)) {
+			best = i
+		}
 	}
-	return 0
+	return best
 }
 
 func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 	if d.r.table == nil {
 		return nil, false
 	}
+	var cands []inviteCandidate
+	var ests []*session.Established
 	for _, est := range d.r.table.Sessions() {
 		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node {
 			continue
@@ -149,7 +157,12 @@ func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 		if est.Session.GoingAway() {
 			continue
 		}
-		return relayTarget{d.r, est}, true
+		_, _, hasPath := est.Paths()
+		cands = append(cands, inviteCandidate{id: len(ests), path: hasPath, active: lastActivity(est)})
+		ests = append(ests, est)
+	}
+	if i := pickInvite(cands); i >= 0 {
+		return relayTarget{d.r, ests[i]}, true
 	}
 	return nil, false
 }
