@@ -300,4 +300,59 @@ test('the feed, the files of a group and the search do not show the attachment o
   assert.match(src, /messages\.set\(shown\(/, 'the feed');
   assert.match(src, /const older = shown\(/, 'older pages');
   assert.match(src, /m\.lookFile \? ''/, 'the last line of the chat list');
+  assert.match(src, /lookFile: hasLookFile\(m\),/, 'norm marks the message, so the row of the list is empty');
+  assert.equal(G.hasLookFile({ file: { name: '0123456789ab-group-look.png' } }), true);
+  assert.equal(G.hasLookFile({ file: { name: 'group-look.png' } }), false);
+  assert.equal(G.hasLookFile({ file: null }), false);
+});
+
+test('the six keys of the look in localStorage do not change while a group look acts or when it goes (theme, accent and effects too)', async () => {
+  await S.syncGroupLook('');
+  const { theme } = await import('../src/lib/stores/theme.js');
+  const { accent } = await import('../src/lib/stores/accent.js');
+  const { fxSwitch } = await import('../src/lib/stores/fx.js');
+  skin.set('graphite'); theme.set('light'); accent.set('#2563eb'); fxSwitch.set(false);
+  look.set({ ...LOOK_DEFAULT, shape: 'round' });
+  zones.set({ ...ZONES_DEFAULT, float: true });
+  const keys = ['echofog.skin', 'echofog.theme', 'echofog.accent', 'echofog.fx', 'echofog.look', 'echofog.zones'];
+  const keysIn = () => Object.fromEntries(keys.map((k) => [k, mem.has(k) ? mem.get(k) : null]));
+  const before = keysIn();
+  for (const k of keys) assert.notEqual(before[k], null, k + ' is set by the own look');
+  const group = P.makePreset('G', { skin: 'forest', theme: 'dark', accent: '#ff8800', fx: true, msg: { ...LOOK_DEFAULT }, zones: { ...ZONES_DEFAULT } });
+  bridge.published = { preset: G.bodyOf(group), fid: '' };
+  await S.loadGroupLook('gk');
+  assert.equal(await S.syncGroupLook('gk'), 'applied');
+  assert.equal(get(skin), 'forest');
+  assert.equal(get(theme), 'dark');
+  assert.equal(get(accent), '#ff8800');
+  assert.equal(get(fxSwitch), true);
+  assert.deepEqual(keysIn(), before, 'nothing of the group look is written');
+  assert.equal(await S.syncGroupLook(''), 'left');
+  assert.deepEqual(keysIn(), before, 'and leaving writes the same own look back');
+  assert.equal(get(theme), 'light');
+  assert.equal(get(fxSwitch), false);
+  for (const f of ['skin', 'theme', 'accent', 'fx', 'look', 'zones']) {
+    const { rd } = await import('./colorlab.mjs');
+    assert.match(rd('../src/lib/stores/' + f + '.js'), /isOverlay\(\)/, f + '.js has the guard');
+  }
+});
+
+test('a file that does not come is asked for again after 3, 6, 12 ... seconds, at most 6 times; a file that came resets the count', async () => {
+  const real = globalThis.setTimeout;
+  const delays = [];
+  globalThis.setTimeout = (fn, ms) => { delays.push(ms); return { unref() {} }; };
+  try {
+    const p = withImage();
+    bridge.files['e'.repeat(32)] = '';
+    bridge.published = { preset: JSON.stringify(p), fid: 'e'.repeat(32) };
+    for (let i = 0; i < 9; i++) await S.loadGroupLook('gr');
+    assert.deepEqual(delays, [3000, 6000, 12000, 24000, 48000, 96000], 'six asks, each twice as late');
+    bridge.files['e'.repeat(32)] = b64(PNG);
+    await S.loadGroupLook('gr');
+    assert.equal(get(S.groupLooks).gr.pending, false);
+    bridge.files['e'.repeat(32)] = '';
+    delays.length = 0;
+    await S.loadGroupLook('gr');
+    assert.deepEqual(delays, [3000], 'after a success the count starts again');
+  } finally { globalThis.setTimeout = real; }
 });

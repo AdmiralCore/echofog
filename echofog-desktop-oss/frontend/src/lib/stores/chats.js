@@ -8,7 +8,7 @@ import { tr } from '../i18n/index.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
-import { isLookFile, withoutLookFiles } from '../look/grouplook.js';
+import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 
 const inCall = () => get(callState).inCall;
 
@@ -118,7 +118,7 @@ export function norm(m) {
     // there is none, and unknown blocks are left to the view to ignore
     meta: m.metadata || '',
     // the media of a group look rides as an attachment; it is not shown (see isLookFile)
-    lookFile: !!(m.file && isLookFile(m.file.name)),
+    lookFile: hasLookFile(m),
     file: m.deleted || !m.file ? null : {
       fid: m.file.id, name: m.file.name, size: m.file.size || 0, mime: m.file.mime || '',
       // a picture's thumbnail, sent with the offer: the chat shows it before the file is fetched

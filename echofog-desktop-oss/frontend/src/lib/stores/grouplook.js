@@ -78,6 +78,7 @@ export async function loadGroupLook(groupId) {
     const entry = { preset, media, by: dto.by || '', at: dto.at || 0, fid: dto.fid || '', pending };
     set(groupId, entry);
     if (pending) askAgain(groupId);
+    else delete retries[groupId];
     return entry;
   } catch (_) {
     set(groupId, null);

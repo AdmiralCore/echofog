@@ -44,7 +44,9 @@ export const lookFileName = (bytes) => 'group-look.' + (lookFileExt(bytes) || 'b
 export const isLookFile = (name) => typeof name === 'string' && /^[0-9a-f]{12}-group-look\.(png|jpg|gif|webp|mp4|webm)$/.test(name);
 
 /** The messages a screen shows: those whose attachment is not a look file. */
-export const withoutLookFiles = (list) => list.filter((m) => !(m && m.file && isLookFile(m.file.name)));
+/** Does this message carry the file of a group look? */
+export const hasLookFile = (m) => !!(m && m.file && isLookFile(m.file.name));
+export const withoutLookFiles = (list) => list.filter((m) => !hasLookFile(m));
 
 /** The one zone of a preset that has a picture or a video (the group look has one file): the first in the order of the zones, or ''. */
 export const mediaZoneOf = (preset) => mediaZones(preset)[0] || '';
