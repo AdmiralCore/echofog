@@ -27,6 +27,11 @@ const C = (name, get) => ({ name, get });
 export const COLS = [
     // capture (the app's own capture, sender)
     C('cap.fps', (r) => round(r.captureFps)),
+    C('cap.repeatFps', (r) => round(r.repeatFps)),
+    C('cap.supersededFps', (r) => round(r.supersededFps)),
+    C('cap.encodeAvgMs', (r) => round(r.encodeAvgMs)),
+    C('cap.encodeMaxMs', (r) => round(r.encodeMaxMs)),
+    C('cap.loopBusyPct', (r) => round(r.loopBusyPct)),
     // encoder: the bridge's counters, and the core's output and target
     C('bridge.enc.fps', (r) => round(r.encodedFps)),
     C('bridge.enc.codecMs', (r) => round(r.codecMs)),

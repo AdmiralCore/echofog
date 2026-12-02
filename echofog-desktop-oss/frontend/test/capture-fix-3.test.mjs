@@ -15,8 +15,8 @@ test('the superseded frames a second, and the send steps of the last second, com
 });
 
 test('the stream log has columns for the superseded frames and the send steps', () => {
-  const log = readFileSync(new URL('../src/lib/services/streamlog.js', import.meta.url), 'utf8');
-  for (const c of ['supersededFps', 'encodeAvgMs', 'encodeMaxMs', 'loopBusyPct']) {
+  const log = readFileSync(new URL('../src/lib/services/streamlog2.js', import.meta.url), 'utf8');
+  for (const c of ['cap.supersededFps', 'cap.encodeAvgMs', 'cap.encodeMaxMs', 'cap.loopBusyPct']) {
     assert.ok(log.includes("'" + c + "'"), c);
   }
 });
