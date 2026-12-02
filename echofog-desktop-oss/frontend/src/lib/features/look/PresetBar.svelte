@@ -105,7 +105,8 @@
 <section class="presets" aria-label={$t('look.preset.title')}>
   <div class="top">
     <h3>{$t('look.preset.title')}</h3>
-    <span class="grow"></span>
+  </div>
+  <div class="top">
     <Button size="sm" variant="ghost" disabled={full || busy} pressed={mode === 'save'} on:click={() => toggle('save')}>{$t('look.preset.saveAs')}</Button>
     <Button size="sm" variant="ghost" disabled={!$canUndo || busy} on:click={() => run(undoApply)}>{$t('look.preset.undo')}</Button>
     <Button size="sm" variant="ghost" icon="upload" pressed={mode === 'import'} on:click={() => toggle('import')}>{$t('look.preset.import')}</Button>
@@ -143,7 +144,7 @@
 
   <ul class="list" aria-label={$t('look.preset.builtin')}>
     {#each BUILTIN as b (b.id)}
-      <li><button type="button" class="chip" disabled={busy} title={$t('look.preset.applyHint')} on:click={() => apply(() => applyBuiltin(b))}>{$t('look.preset.b.' + b.id)}</button></li>
+      <li><button type="button" class="chip" disabled={busy} on:click={() => apply(() => applyBuiltin(b))}>{$t('look.preset.b.' + b.id)}</button></li>
     {/each}
   </ul>
 
@@ -158,7 +159,7 @@
               <Button size="sm" variant="ghost" on:click={() => endRename(false)}>{$t('common.cancel')}</Button>
             </form>
           {:else}
-            <button type="button" class="nm" disabled={busy} title={$t('look.preset.applyHint')} on:click={() => apply(() => applyOwn(e))}>
+            <button type="button" class="nm" disabled={busy} on:click={() => apply(() => applyOwn(e))}>
               <span class="n">{e.preset.name}</span><span class="small muted">{skinName(e.preset.look.skin)}</span>
             </button>
             <IconButton icon="edit" size="sm" label={$t('look.preset.rename')} on:click={() => startRename(e)} />
