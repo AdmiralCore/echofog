@@ -36,8 +36,8 @@ const EXTREMES = ['#000000', '#ffffff', '#ff0000', '#ffd400', '#0000ff', '#80808
 const px = (hex) => color(hex, {});
 
 function derivedBlock() {
-  const m = css.match(/(:root\[data-skin\][^{]*)\{([^}]*)\}/);
-  return { sel: m[1], d: decls(m[2]) };
+  for (const m of css.matchAll(/(:root\[data-skin\][^{]*)\{([^}]*)\}/g)) if (m[2].includes('--accent-soft')) return { sel: m[1], d: decls(m[2]) };
+  return { sel: '', d: {} };
 }
 
 test('colour helpers: hex, rgb and hsl go there and back; the ink is dark on a light fill and light on a dark one', () => {
@@ -65,11 +65,13 @@ test('an own accent is a #rrggbb colour or nothing: anything else is the colour 
 test('the accent text is mixed toward the text colour until it reads on the background: 4.5 to 1, in every theme and for any accent', () => {
   for (const [id, v] of Object.entries(bases)) {
     const bg = over(color(v['--bg'], v), [0, 0, 0]);
-    const text = over(color(v['--text'], v), bg);
+    const s1 = over(color(v['--surface-1'], v), bg);
+    const text = over(color(v['--text'], v), s1);
     for (const hex of EXTREMES) {
-      const fg = A.readableFg(hex, bg.map(Math.round), text.map(Math.round));
-      const r = ratio(px(fg), bg);
-      assert.ok(r >= 4.5, `${id} ${hex} -> ${fg}: ${r.toFixed(2)}`);
+      const fg = A.readableFg(hex, s1.map(Math.round), text.map(Math.round), bg.map(Math.round));
+      const r = ratio(px(fg), s1);
+      assert.ok(r >= 4.5, `${id} ${hex} -> ${fg}: ${r.toFixed(2)} on the panel`);
+      if (ratio(text, bg) >= 4.5) assert.ok(ratio(px(fg), bg) >= 4.5, `${id} ${hex} -> ${fg}: ${ratio(px(fg), bg).toFixed(2)} on the background`);
     }
   }
   // an accent that already reads is kept as it is
@@ -77,11 +79,11 @@ test('the accent text is mixed toward the text colour until it reads on the back
 });
 
 test('the tokens of an own accent: the colour, the ink by brightness, the readable text', () => {
-  const t = A.accentTokens('#ffd400', [19, 22, 27], [233, 237, 242]);
+  const t = A.accentTokens('#ffd400', { bg: [19, 22, 27], text: [233, 237, 242] });
   assert.equal(t['--accent'], '#ffd400');
   assert.equal(t['--accent-ink'], '#111');
   assert.ok(ratio(px(t['--accent-fg']), px('#13161b')) >= 4.5);
-  assert.equal(A.accentTokens('#102030', [19, 22, 27], [233, 237, 242])['--accent-ink'], '#fff');
+  assert.equal(A.accentTokens('#102030', { bg: [19, 22, 27], text: [233, 237, 242] })['--accent-ink'], '#fff');
 });
 
 test('the common block works the soft tint, ring, hover, text and own bubbles out from --accent, under a theme or an own accent', () => {
@@ -119,7 +121,9 @@ test('the text of an own bubble reads on it, for every theme and any accent', ()
       const v = tokens(id, hex);
       const bg = over(color(v['--bg'], v), [0, 0, 0]);
       const bub = over(color(v['--bubble-out'], v), bg);
-      const txt = over(color(v['--bubble-out-text'], v), bub);
+      let txt = over(color(v['--bubble-out-text'], v), bub);
+      const ink = A.bubbleInk(bub, txt); // what the store sets when the text of the theme does not read
+      if (ink) txt = px(ink);
       const r = ratio(txt, bub);
       assert.ok(r >= 4.5, `${id} ${hex || 'own colour'}: text on own bubble ${r.toFixed(2)}`);
     }

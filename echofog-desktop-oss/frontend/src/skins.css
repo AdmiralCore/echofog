@@ -20,6 +20,19 @@
   --scroll-hover: color-mix(in srgb, var(--text) 22%, transparent);
 }
 
+/* worked out from --accent, under a theme and under an own accent (stores/accent.js sets --accent, its ink and its readable text
+   on <html>); a theme block below may set any of them itself */
+:root[data-skin],
+:root[data-skin] .chat-screen,
+:root[data-accent] {
+  --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
+  --accent-hover: color-mix(in srgb, var(--accent) 86%, var(--text));
+  --accent-fg: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --bubble-out: color-mix(in srgb, var(--accent) var(--out-mix, 38%), var(--surface-1));
+  --bubble-out-text: var(--text);
+}
+
 :root[data-skin="graphite"] {
   --bg: #131417;
   --surface-1: #1a1b1f;
@@ -142,7 +155,7 @@
   --out-mix: 26%;
   --speak: #f2c94c;
   --rail: #fdf6e0;
-  --accent-fg: color-mix(in srgb,var(--accent) 70%,#3a2600);
+  --accent-fg: color-mix(in srgb,var(--accent) 45%,#3a2600);
   --r-md: 14px;
   --r-xl: 18px;
   --r-bubble: 22px;
@@ -279,7 +292,7 @@
   --out-mix: 22%;
   --speak: #f08db3;
   --rail: #fbe3ec;
-  --accent-fg: color-mix(in srgb,var(--accent) 78%,#4a0f28);
+  --accent-fg: color-mix(in srgb,var(--accent) 62%,#4a0f28);
   --r-md: 14px;
   --r-xl: 18px;
   --r-bubble: 22px;
@@ -443,7 +456,7 @@
   --out-mix: 26%;
   --speak: #ffc93c;
   --rail: transparent;
-  --accent-fg: color-mix(in srgb,var(--accent) 80%,#06210f);
+  --accent-fg: color-mix(in srgb,var(--accent) 64%,#06210f);
   --g-rail: rgba(255,255,255,.34);
   --g-side: rgba(255,255,255,.46);
   --g-chat: rgba(255,255,255,.08);

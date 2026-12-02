@@ -15,4 +15,15 @@
     t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   root.dataset.theme = t;
+  // own accent: the colour and the ink by brightness; the readable accent text is set by stores/accent.js once the app starts
+  var a = '';
+  try { a = localStorage.getItem('echofog.accent') || ''; } catch (_) {}
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(a)) {
+    if (a.length === 4) a = '#' + a[1] + a[1] + a[2] + a[2] + a[3] + a[3];
+    a = a.toLowerCase();
+    var r = parseInt(a.slice(1, 3), 16), g = parseInt(a.slice(3, 5), 16), bl = parseInt(a.slice(5, 7), 16);
+    root.style.setProperty('--accent', a);
+    root.style.setProperty('--accent-ink', (r * 299 + g * 587 + bl * 114) / 1000 > 150 ? '#111' : '#fff');
+    root.dataset.accent = 'custom';
+  }
 })();

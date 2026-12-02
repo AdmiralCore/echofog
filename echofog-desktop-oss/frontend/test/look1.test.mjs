@@ -136,7 +136,7 @@ test('one common block derives the other tokens from the main ones, and only und
   // nothing in the file may apply without a theme chosen: every rule starts at :root[data-skin
   const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(^|\})\s*([^{}]+)\{/g)].map((x) => x[2].trim());
   assert.ok(selectors.length > 25);
-  for (const sel of selectors) for (const one of sel.split(',')) assert.match(one.trim(), /^:root\[data-skin/, one);
+  for (const sel of selectors) for (const one of sel.split(',')) assert.match(one.trim(), /^:root\[data-(skin|accent)/, one);
 });
 
 test('app.css is not repainted: it knows nothing of themes', () => {
