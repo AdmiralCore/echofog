@@ -11,6 +11,7 @@
   import { slideX } from '../../motion.js';
   import { lookTab, closeLook, LOOK_TABS } from '../../stores/lookpanel.js';
   import ThemesTab from './ThemesTab.svelte';
+  import FxToggle from '../../components/FxToggle.svelte';
 
   let panel;
   let opener;
@@ -44,7 +45,7 @@
     <Tabs variant="segment" label={$t('look.tabs')} items={items} bind:value={$lookTab} />
   {/if}
   <div class="body">
-    {#if $lookTab === 'themes'}<ThemesTab />{/if}
+    {#if $lookTab === 'themes'}<ThemesTab /><div class="fx"><FxToggle /></div>{/if}
   </div>
 </aside>
 
@@ -55,6 +56,7 @@
     background: var(--surface-1); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-xl); box-shadow: var(--shadow-xl);
   }
   header { display: flex; align-items: center; gap: var(--sp-2); }
+  .fx { margin-top: var(--sp-3); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); outline: none; }
   .body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); }
 </style>
