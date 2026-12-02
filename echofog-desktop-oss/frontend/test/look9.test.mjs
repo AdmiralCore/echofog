@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 const css = readFileSync(new URL('../src/skins.css', import.meta.url), 'utf8');
 const MARK = '/* LOOK-9: effects of the plain and atmospheric themes */';
 const at = css.indexOf(MARK);
-const section = at < 0 ? '' : css.slice(at);
+const end = css.indexOf('/* LOOK-11:');
+const section = at < 0 ? '' : css.slice(at, end < 0 ? undefined : end);
 const IDS = ['fog', 'midnight', 'inferno', 'heaven', 'medieval', 'cosmos', 'neon', 'sakura', 'term', 'gold'];
 
 function rulesOf(text) {

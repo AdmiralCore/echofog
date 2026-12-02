@@ -85,13 +85,13 @@ test('the ink of every theme on its accent: at least 4.5 to 1, "Blocks" too', ()
 });
 
 // ---------------------------------------------------------------- "Blocks" out of the panel
-test('"Blocks" is hidden in the registry by a flag, still a known theme, and has no card', () => {
+test('the flag "hidden" keeps a theme out of the panel, still a known theme; "Blocks" is back (LOOK-11): no theme is hidden now', () => {
   const b = SK.SKINS.find((s) => s.id === 'blocks');
-  assert.equal(b.hidden, true);
+  assert.ok(!b.hidden);
   assert.equal(SK.validSkin('blocks'), 'blocks');
-  assert.equal(SK.SKINS.filter((s) => s.hidden).length, 1);
-  assert.ok(!CH.CARDS.some((c) => c.id === 'blocks'));
-  assert.equal(CH.CARDS.length, SK.SKINS.length - 1 + 2);
+  assert.equal(SK.SKINS.filter((s) => s.hidden).length, 0);
+  assert.ok(CH.CARDS.some((c) => c.id === 'blocks'));
+  assert.equal(CH.CARDS.length, SK.SKINS.length + 2);
 });
 
 // ---------------------------------------------------------------- the matrix on .chat-screen

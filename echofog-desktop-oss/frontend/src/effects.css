@@ -46,3 +46,7 @@
 @keyframes nebula{to{transform:scale(1.12) translate(-2%,2%)}}
 @keyframes rays{from{transform:rotate(-3deg);opacity:.75}to{transform:rotate(4deg);opacity:1}}
 @keyframes sheen{to{background-position:-200% 0}}
+@keyframes blink2{50%{opacity:.35}}
+@keyframes march{to{background-position-x:400px}}
+@keyframes pennant{from{transform:rotate(-2.5deg) skewX(-3deg)}to{transform:rotate(2.5deg) skewX(3deg)}}
+@keyframes scan{to{transform:translateY(calc(100vh + 140px))}}
