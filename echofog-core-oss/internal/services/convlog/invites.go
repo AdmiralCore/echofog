@@ -166,6 +166,27 @@ func (l *Log) RemovedBeforeInvite(c Conv, peer types.PeerID, n string) bool {
 	return made && before && !after
 }
 
+// JoinedVia reports whether the log holds a join of peer's own, made with invitation n, that stands. A
+// copy that has only the roster of an earlier stay does not: it must not write as if it were in.
+func (l *Log) JoinedVia(c Conv, peer types.PeerID, n string) bool {
+	rules := l.groupRules()
+	if c.Kind != KindGroup || rules == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	found := false
+	l.membersOf(l.bc(c.ID)).walk(rules, c, func(ev memberEv, _ *memberState, allowed bool) bool {
+		if allowed && ev.body.Action == MemberJoin && ev.body.Via == n {
+			if target, ok := pubToID(ev.body.Member); ok && target == peer && ev.author == peer {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
+}
+
 // AppendInvite makes an invitation of a group, or revokes one (d.Revoked).
 func (l *Log) AppendInvite(c Conv, d *InviteDef) ([]byte, EventID, error) {
 	if c.Kind != KindGroup {
