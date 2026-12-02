@@ -315,3 +315,12 @@ func (r *Runtime) AddRelayPathAsking(ctx context.Context, peer DeviceID) error {
 	}, relay.ConnectOptions{WantAddr: true})
 	return err
 }
+
+// RelayTargetForTest is the device the relay of this node invites for a rendezvous CONNECT of the account.
+func (r *Runtime) RelayTargetForTest(account NodeID) (DeviceID, bool) {
+	t, ok := relayDirectory{r}.Lookup([32]byte(account))
+	if !ok {
+		return DeviceID{}, false
+	}
+	return t.Peer().Device, true
+}
