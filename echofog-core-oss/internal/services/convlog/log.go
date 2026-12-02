@@ -714,6 +714,9 @@ func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
 	v.Stripped = stripped
 	del, _ := v.deleted()
 	if del {
+		if fid := v.fileID(); fid != "" {
+			v.GoneFile = fid
+		}
 		if !stripped {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
@@ -839,6 +842,7 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
+		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
 		v.Stripped, v.Withheld = true, false
 		v.Text, v.Metadata = "", ""
@@ -1219,6 +1223,30 @@ func (l *Log) render(bc, conv string, id string) (Message, bool) {
 	}
 	v.ID = id
 	return v.Render(conv, l.selfHex), true
+}
+
+// DeletedFile names the file (its ID, hex) a deleted message carried; false for a message that stands, one without
+// a file and an unknown one. A deleted message shows no file, but the device that received it still holds a copy:
+// the app removes it by this (SEC-REST-1).
+func (l *Log) DeletedFile(c Conv, id string) (string, bool) {
+	l.views.RLock()
+	defer l.views.RUnlock()
+	raw, err := l.st.Get(viewKey(l.bc(c.ID), id))
+	if err != nil {
+		return "", false
+	}
+	var v View
+	if json.Unmarshal(raw, &v) != nil || !v.Present {
+		return "", false
+	}
+	if del, _ := v.deleted(); !del {
+		return "", false
+	}
+	if v.GoneFile != "" {
+		return v.GoneFile, true
+	}
+	fid := v.fileID()
+	return fid, fid != ""
 }
 
 // page reads one page of an index whose values are message ids.

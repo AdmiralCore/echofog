@@ -23,11 +23,17 @@ func (a *App) ChangePassword(oldPassword, newPassword string) error {
 	if utf8.RuneCountInString(newPassword) < minPasswordLen {
 		return fmt.Errorf("the new password needs at least %d characters", minPasswordLen)
 	}
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 	if err := nodeAPI.ChangePassword(oldPassword, newPassword); err != nil {
 		if errors.Is(err, api.ErrWrongPassword) {
+			a.pw.failed()
 			return errors.New("wrong app password")
 		}
 		return err
 	}
+	a.pw.ok()
 	return nil
 }

@@ -1,0 +1,33 @@
+// The protection of an unlocked computer (SEC-REST-1), on the Settings screen.
+export default {
+  en: {
+    'devguard.title': 'Lock automatically',
+    'devguard.hint': 'Stops the node, wipes the long-term keys (identity, wallet, database) from memory and asks for the password again. Unlike the emergency lock, the app stays open: chat session keys and messages already decrypted stay in its memory until it is closed.',
+    'devguard.after': 'After a while without using the computer',
+    'devguard.never': 'Never',
+    'devguard.min': { one: '{n} minute', other: '{n} minutes' },
+    'devguard.callNote': 'Not while a call or a stream is open.',
+    'devguard.system': 'When Windows locks or the computer goes to sleep',
+    'devguard.capture': 'Hide the window from screenshots and screen capture',
+    'devguard.captureHint': 'Where Windows supports it, screenshots, recordings and screen sharing show nothing in place of the window. This includes your own screen sharing from EchoFog. A camera pointed at the screen and some remote-access tools still see it.',
+    'devguard.password': 'App password',
+    'devguard.passwordWhy': 'Less protection needs the app password.',
+    'devguard.attempts': 'After five wrong passwords each next try waits longer. This only slows guessing in this window; a copied disk is protected by the strength of the password itself.',
+    'devguard.wait': 'Too many wrong passwords. Try again in {n} s.',
+  },
+  ru: {
+    'devguard.title': 'Автоматическая блокировка',
+    'devguard.hint': 'Останавливает ноду, стирает из памяти долговременные ключи (личность, кошелёк, база) и снова спрашивает пароль. В отличие от экстренной блокировки приложение остаётся открытым: ключи сессий чатов и уже расшифрованные сообщения остаются в его памяти до закрытия.',
+    'devguard.after': 'Через время без работы за компьютером',
+    'devguard.never': 'Никогда',
+    'devguard.min': { one: '{n} минута', few: '{n} минуты', many: '{n} минут', other: '{n} минуты' },
+    'devguard.callNote': 'Во время звонка или трансляции не срабатывает.',
+    'devguard.system': 'При блокировке Windows или уходе компьютера в сон',
+    'devguard.capture': 'Скрывать окно от снимков и записи экрана',
+    'devguard.captureHint': 'Там, где Windows это поддерживает, на снимках, записях и при показе экрана вместо окна будет пусто. Это касается и собственной трансляции экрана из EchoFog. Камера, направленная на экран, и некоторые программы удалённого доступа окно всё равно видят.',
+    'devguard.password': 'Пароль приложения',
+    'devguard.passwordWhy': 'Для ослабления защиты нужен пароль приложения.',
+    'devguard.attempts': 'После пяти неверных паролей каждая следующая попытка ждёт дольше. Это только замедляет подбор в этом окне; копию диска защищает лишь стойкость самого пароля.',
+    'devguard.wait': 'Слишком много неверных паролей. Повторите через {n} с.',
+  },
+};

@@ -10,3 +10,9 @@ func (n *Node) PanicWipe() error {
 	}
 	return nil
 }
+
+// KeysInMemory reports whether the identity's long-term keys are held in memory: true after a login, false after
+// PanicWipe. A lock that should have wiped them is checked by it (SEC-REST-1b).
+func (n *Node) KeysInMemory() bool {
+	return n.identity != nil && n.identity.IsUnlocked()
+}

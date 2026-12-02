@@ -39,6 +39,7 @@
   import { openLinkDialog } from '../links.js';
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
+  import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
@@ -75,6 +76,7 @@
     { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
+    { id: 'devguard', g: 'privacy', kw: ['devguard.title', 'devguard.capture'] },
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
@@ -395,6 +397,8 @@
       {#if shown('proxy')}<div id="s-proxy"><ProxyCard /></div>{/if}
       {#if shown('protocol')}<div id="s-protocol"><ProtocolCard /></div>{/if}
       {#if shown('boot')}<div id="s-boot"><BootstrapCard /></div>{/if}
+
+      {#if shown('devguard')}<div id="s-devguard"><DeviceGuardCard /></div>{/if}
 
       {#if shown('lock')}
         <section class="card stack danger-card" id="s-lock">

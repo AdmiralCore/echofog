@@ -75,6 +75,20 @@ type View struct {
 	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
 	// Att is the file the message carries (T11.3e).
 	Att *AttView `json:"att,omitempty"`
+	// GoneFile is the ID of the file a deleted message carried, kept when its body goes (SEC-REST-1); views written
+	// before it lack it and name no file.
+	GoneFile string `json:"gf,omitempty"`
+}
+
+// fileID is the ID of the file the message carries: an attachment, or a file named in its metadata.
+func (v *View) fileID() string {
+	if v.Att != nil {
+		return v.Att.Fid
+	}
+	if f := fileOf(v.Type, v.Text, v.Metadata); f != nil {
+		return f.ID
+	}
+	return ""
 }
 
 // AttView is a message's attachment as the view keeps it (hex ids).

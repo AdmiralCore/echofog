@@ -11,6 +11,7 @@ package logging
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -164,9 +165,9 @@ func (r *Recorder) Handle(_ context.Context, rec slog.Record) error {
 		putAttr(attrs, r.groups, a)
 		return true
 	})
-	// The ring and file are what the Logs view shows and exports for bug reports, so mask IP
-	// addresses here. The stderr console (a separate handler) keeps them for local debugging.
-	r.sink.add(Entry{Time: rec.Time, Level: strings.ToLower(rec.Level.String()), Message: maskIPs(rec.Message), Attrs: attrs})
+	// The ring and file are what the Logs view shows and exports for bug reports: IP addresses are masked
+	// and long IDs cut here, as on the console (newConsole).
+	r.sink.add(Entry{Time: rec.Time, Level: strings.ToLower(rec.Level.String()), Message: Scrub(rec.Message), Attrs: attrs})
 	return nil
 }
 
@@ -199,8 +200,24 @@ func putAttr(m map[string]string, groups []string, a slog.Attr) {
 	if len(groups) > 0 {
 		key = strings.Join(groups, ".") + "." + key
 	}
-	m[key] = maskIPs(redact(a.Key, fmt.Sprint(a.Value.Any())))
+	m[key] = Scrub(redact(a.Key, fmt.Sprint(a.Value.Any())))
 }
+
+// longHex matches a run of hex digits long enough to be a key, a group or a device ID (24 and more).
+var longHex = regexp.MustCompile(`\b[0-9A-Fa-f]{24,}\b`)
+
+// shortIDs cuts every long hex ID in s to its first 8 characters and "…" (SEC-REST-1): enough to tell lines apart
+// in a report, not enough to name a group or a device to whoever reads the log of a seized computer.
+func shortIDs(s string) string {
+	if len(s) < 24 {
+		return s
+	}
+	return longHex.ReplaceAllStringFunc(s, func(m string) string { return m[:8] + "…" })
+}
+
+// Scrub is what every log line goes through before it is kept or shown: IP addresses masked, long IDs cut. The
+// crash log, written by the runtime, is scrubbed with it before it is shown or kept.
+func Scrub(s string) string { return shortIDs(maskIPs(s)) }
 
 // ipToken matches things that look like an IPv4 or IPv6 address (including compressed "::" forms).
 // A port, if present, follows the match and is left in place, so "203.0.113.7:4001" becomes
@@ -221,9 +238,13 @@ func maskIPs(s string) string {
 	})
 }
 
-// redact hides the value of an attribute whose key looks sensitive, so logs can be shared safely.
+// redact hides the value of an attribute whose key looks sensitive, so logs can be shared safely. The name of a
+// profile is often a person's name: it is hidden too.
 func redact(key, val string) string {
 	lk := strings.ToLower(key)
+	if lk == "profile" || strings.HasSuffix(lk, ".profile") {
+		return "<profile>"
+	}
 	for _, bad := range []string{"password", "secret", "mnemonic", "passphrase", "token", "privkey", "private"} {
 		if strings.Contains(lk, bad) {
 			return "<redacted>"
@@ -291,8 +312,11 @@ func Setup(o Options) *slog.Logger {
 	store = rec
 	storeMu.Unlock()
 
-	console := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: o.Level})
-	handlers := append([]slog.Handler{console, rec}, o.Extra...)
+	console := newConsole(os.Stderr, o.Level)
+	handlers := []slog.Handler{console, rec}
+	for _, x := range o.Extra {
+		handlers = append(handlers, scrubbed{x}) // the live view gets what the file gets
+	}
 	var h slog.Handler = newFanout(o.Level, handlers...)
 	if len(o.BaseAttrs) > 0 {
 		h = h.WithAttrs(o.BaseAttrs)
@@ -303,6 +327,57 @@ func Setup(o Options) *slog.Logger {
 		slog.SetLogLoggerLevel(o.Level)
 	}
 	return logger
+}
+
+// newConsole is the stderr handler. It masks and redacts like the ring and the file: a console can be scrolled
+// back, redirected to a file or captured by whatever started the process.
+func newConsole(w io.Writer, level slog.Level) slog.Handler {
+	return slog.NewTextHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		switch a.Key {
+		case slog.TimeKey, slog.LevelKey, slog.SourceKey:
+			return a
+		}
+		if a.Value.Kind() == slog.KindGroup {
+			return a
+		}
+		return slog.String(a.Key, Scrub(redact(a.Key, a.Value.String())))
+	}})
+}
+
+// scrubbed passes records on with the message and the attributes scrubbed and redacted like the file's.
+type scrubbed struct{ next slog.Handler }
+
+func (s scrubbed) Enabled(ctx context.Context, l slog.Level) bool { return s.next.Enabled(ctx, l) }
+
+func (s scrubbed) Handle(ctx context.Context, rec slog.Record) error {
+	out := slog.NewRecord(rec.Time, rec.Level, Scrub(rec.Message), rec.PC)
+	rec.Attrs(func(a slog.Attr) bool {
+		out.AddAttrs(scrubAttr(a))
+		return true
+	})
+	return s.next.Handle(ctx, out)
+}
+
+func (s scrubbed) WithAttrs(attrs []slog.Attr) slog.Handler {
+	clean := make([]slog.Attr, len(attrs))
+	for i, a := range attrs {
+		clean[i] = scrubAttr(a)
+	}
+	return scrubbed{s.next.WithAttrs(clean)}
+}
+
+func (s scrubbed) WithGroup(name string) slog.Handler { return scrubbed{s.next.WithGroup(name)} }
+
+func scrubAttr(a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindGroup {
+		g := a.Value.Group()
+		out := make([]any, len(g))
+		for i, x := range g {
+			out[i] = scrubAttr(x)
+		}
+		return slog.Group(a.Key, out...)
+	}
+	return slog.String(a.Key, Scrub(redact(a.Key, a.Value.String())))
 }
 
 // DefaultFilePath returns a per-user path for the log file, under the OS cache dir.

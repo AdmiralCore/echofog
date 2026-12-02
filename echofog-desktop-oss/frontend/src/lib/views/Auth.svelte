@@ -85,7 +85,8 @@
     try {
       await fn();
     } catch (err) {
-      error = errText(err);
+      const wait = /too many wrong passwords: try again in (\d+) s/.exec(errText(err));
+      error = wait ? $t('devguard.wait', { n: Number(wait[1]) }) : errText(err);
     } finally {
       busy = false;
     }

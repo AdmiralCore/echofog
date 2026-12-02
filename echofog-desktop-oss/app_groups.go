@@ -191,10 +191,20 @@ func (a *App) DeleteGroup(groupID, appPassword string) error {
 	if n == nil {
 		return errNodeNotStarted
 	}
-	if appPassword == "" || api.VerifyProfilePassword(a.getActiveProfile(), appPassword) != nil {
+	if appPassword == "" {
+		return errors.New("wrong app password")
+	}
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
+	// against the live node: the open profile's database is locked, a second open of it always failed (SEC-REST-1b)
+	if err := n.VerifyPassword(appPassword); err != nil {
+		a.pw.failed()
 		slog.Warn("Group deletion refused: wrong app password")
 		return errors.New("wrong app password")
 	}
+	a.pw.ok()
 	return n.DeleteGroup(groupID)
 }
 

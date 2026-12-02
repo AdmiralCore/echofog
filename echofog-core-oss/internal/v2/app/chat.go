@@ -679,7 +679,42 @@ func (a *App) onLogChange(ch convlog.Change) {
 			}
 		}
 	}
+	a.forgetDeletedFiles(ch)
 	a.onChatChange(ch, fresh)
+}
+
+// forgetDeletedFiles removes the received copies of the files of messages that were just deleted, by their author
+// here or elsewhere, or by a moderator (SEC-REST-1). Only a file the message's author offered goes. The removal runs
+// apart: stopping a download waits for it, and this is called on the goroutine that took the event in.
+func (a *App) forgetDeletedFiles(ch convlog.Change) {
+	type gone struct{ fid, sender string }
+	var drop []gone
+	var cv Convs
+	for _, m := range ch.Messages {
+		if !m.Deleted {
+			continue
+		}
+		if cv == nil {
+			if cv, _ = a.convs(); cv == nil {
+				return
+			}
+		}
+		fid, ok := cv.Log().DeletedFile(ch.Conv, m.ID)
+		if !ok {
+			continue
+		}
+		if sender, ok := a.NodeOfPeer(m.Author); ok {
+			drop = append(drop, gone{fid, sender})
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	go func() {
+		for _, g := range drop {
+			_ = a.ForgetReceivedFile(g.fid, g.sender)
+		}
+	}()
 }
 
 func (a *App) onChatChange(ch convlog.Change, fresh []string) {
