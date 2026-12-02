@@ -213,6 +213,7 @@
 {#if crash && crashOpen}<CrashDialog {crash} on:close={forgetCrash} />{/if}
 
 <div class="shell" class:bottom>
+  <ThemeLayers zone="all" />
   <nav class:rail class:bottom aria-label={$t('shell.sections')}>
     {#if !bottom}
       <div class="brand">

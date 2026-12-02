@@ -242,7 +242,7 @@ test('the three windows carry the empty layers component, once each', () => {
   assert.doesNotMatch(comp, /requestAnimationFrame/);
   for (const [file, zone] of [['views/Shell.svelte', 'rail'], ['views/Chats.svelte', 'list'], ['views/Conversation.svelte', 'chat']]) {
     const s = src('../src/lib/' + file);
-    assert.equal((s.match(/<ThemeLayers/g) || []).length, 1, file);
+    assert.equal((s.match(/<ThemeLayers/g) || []).length, file === 'views/Shell.svelte' ? 2 : 1, file); // the shell also has the place for the whole window (LOOK-5)
     assert.match(s, new RegExp(`<ThemeLayers zone="${zone}"`), file);
   }
   assert.match(src('../src/main.js'), /import '\.\/app\.css';\s*import '\.\/skins\.css';/);

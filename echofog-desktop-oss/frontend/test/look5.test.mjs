@@ -80,7 +80,7 @@ test('a picture is made smaller to 2560 px on the long side before it is kept, n
 });
 
 const css = src('lookbg.css');
-const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(^|\})\s*([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[2].trim(), body: m[3] }));
+const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
 
 test('the styles of the backgrounds apply only under an own background or floating windows, never blur the messages', () => {
   assert.ok(rules.length >= 8, `${rules.length}`);

@@ -103,7 +103,7 @@ test('the feed keeps four choices: auto, bubbles, cards, compact; anything else 
 
 const css = src('lib/features/chat/chat.css');
 const block = (css.match(/\/\* look: [^*]*\*\/([\s\S]*?)\/\* \/look \*\//) || [, ''])[1];
-const rules = [...block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(^|\})\s*([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[2].trim(), body: m[3] }));
+const rules = [...block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
 
 test('the rules of the look are one block of chat.css, each gated by a look attribute or by the cards feed, so the default look is untouched', () => {
   assert.ok(rules.length > 20, `${rules.length} rules`);
@@ -133,7 +133,7 @@ test('the bubble puts the time in a span of its own, so that it can be hidden ap
 
 test('the tab "Messages" is a component of its own in the list of tabs, with the controls of the app', () => {
   const P = readFileSync(new URL('../src/lib/stores/lookpanel.js', import.meta.url), 'utf8');
-  assert.match(P, /LOOK_TABS = \['themes', 'messages'\]/);
+  assert.match(P, /LOOK_TABS = \['themes', 'messages'/);
   assert.ok(existsSync(new URL('../src/lib/features/look/MessagesTab.svelte', import.meta.url)));
   assert.ok(existsSync(new URL('../src/lib/features/look/LookSlider.svelte', import.meta.url)));
   const tab = src('lib/features/look/MessagesTab.svelte');

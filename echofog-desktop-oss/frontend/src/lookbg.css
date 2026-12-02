@@ -1,0 +1,20 @@
+/* The own background of the windows (LOOK-5): layers come from components/ThemeLayers.svelte, the panels turn see-through over a background of the whole window.
+   Everything here is gated by an attribute that the store puts on html or on a layer; with no choice none of it applies. */
+.shell:has(> .look-layers[data-ubg]),
+.chats aside:has(> .look-layers[data-ubg]),
+.chat-screen:has(> .look-layers[data-ubg]) { isolation: isolate; }
+.shell:has(> .look-layers[data-ubg]) { position: relative; }
+html[data-userbg] .shell > nav,
+html[data-userbg] .chats aside {
+  background: color-mix(in srgb, var(--surface-1) calc(var(--pane-op) * 1%), transparent);
+  -webkit-backdrop-filter: blur(var(--pane-blur));
+  backdrop-filter: blur(var(--pane-blur));
+}
+html[data-userbg] .chat-screen .main { background: color-mix(in srgb, var(--bg) calc(var(--pane-op) * 0.45%), transparent); }
+html[data-userbg] .chat-screen header,
+html[data-userbg] .chat-screen .findbar { background: color-mix(in srgb, var(--bg) 30%, transparent); }
+html[data-look-float] .shell { gap: 8px; padding: 8px; box-sizing: border-box; }
+html[data-look-float] .chats { gap: 8px; }
+html[data-look-float] .shell > nav,
+html[data-look-float] .chats aside,
+html[data-look-float] .chat-screen { border-radius: var(--look-winr); border: 1px solid var(--border); overflow: hidden; }
