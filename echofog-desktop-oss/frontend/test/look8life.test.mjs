@@ -16,12 +16,14 @@ globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 const ctx = new Proxy({}, { get: (_t, k) => (k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
 document.addEventListener ||= () => {};
 document.removeEventListener ||= () => {};
+const made = [];
 const makeEl = document.createElement;
 document.createElement = (tag) => {
   const el = makeEl(tag);
   el.clientWidth = 400;
   el.clientHeight = 300;
   el.getContext = () => ctx;
+  made.push(el);
   return el;
 };
 globalThis.window.innerWidth = 1200;
@@ -70,7 +72,7 @@ const { default: ThemeLayers } = await import('../src/lib/components/ThemeLayers
 const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); flush(); };
 const alive = () => loops.filter((l) => l.alive).length;
 const frame = () => { stepped = 0; for (const l of loops.filter((x) => x.alive)) l.fn(); return stepped; };
-const reset = () => { loops.length = 0; built.length = 0; observers.io.length = 0; observers.ro.length = 0; skin.set('inferno'); fxMode.set('on'); fxHaltedStore.set(false); callBusyStore.set(false); };
+const reset = () => { made.length = 0; loops.length = 0; built.length = 0; observers.io.length = 0; observers.ro.length = 0; skin.set('inferno'); fxMode.set('on'); fxHaltedStore.set(false); callBusyStore.set(false); };
 afterEach(() => { unmountAll(); reset(); });
 
 test('life: mount starts one loop, a change of theme rebuilds the systems (never adds), unmount stops it: 0 -> 1 -> 0', async () => {
@@ -144,6 +146,43 @@ test('a layer that is not on screen stands, and goes on when it is seen again', 
   observers.io[0].cb([{ isIntersecting: true }]);
   await settle();
   assert.equal(alive(), 1, 'seen: goes on');
+});
+
+test('LOOK-8b: a batch of entries counts by its last one (seen then gone = stands; gone then seen = goes on)', async () => {
+  mount(ThemeLayers, { zone: 'rail' });
+  await settle();
+  observers.io[0].cb([{ isIntersecting: true }, { isIntersecting: false }]);
+  await settle();
+  assert.equal(alive(), 0, 'the last entry says gone: stands');
+  observers.io[0].cb([{ isIntersecting: false }, { isIntersecting: true }]);
+  await settle();
+  assert.equal(alive(), 1, 'the last entry says seen: goes on');
+});
+
+test('LOOK-8b: a resize of the layer measures it again and builds the systems for the new size', async () => {
+  mount(ThemeLayers, { zone: 'rail' });
+  await settle();
+  const before = built.length;
+  const host = made.find((e) => /look-layers/.test((e.getAttribute && e.getAttribute('class')) || e.className || ''));
+  assert.ok(host, 'the layer');
+  host.clientWidth = 200;
+  host.clientHeight = 150;
+  observers.ro.forEach((o) => o.cb());
+  await settle();
+  assert.ok(built.length > before, 'rebuilt');
+  assert.equal(built[built.length - 1].box.w, 200);
+  assert.equal(built[built.length - 1].box.h, 150);
+  assert.equal(alive(), 1, 'still one loop');
+});
+
+test('LOOK-8b: a zone draws the systems of all (not only the ones that name it); the layer of the whole window draws none', async () => {
+  skin.set('winter');
+  mount(ThemeLayers, { zone: 'rail' });
+  await settle();
+  assert.equal(frame(), 1, 'rail of winter: the snow of all');
+  mount(ThemeLayers, { zone: 'all' });
+  await settle();
+  assert.equal(alive(), 1, 'the layer of the whole window starts no loop of effects');
 });
 
 test('the call state with a picture is told to the store, a voice call is not', async () => {
