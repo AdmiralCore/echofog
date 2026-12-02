@@ -19,21 +19,22 @@ type directSender struct {
 
 func (d directSender) DirectLink(p types.PeerID) bool { return d.direct[p] }
 
-// The call hands its send queue the age limit by path (150 ms direct, 250 ms through a relay) and the flush handler.
+// The call hands its send queue the flush handler and the age limit by path (150 ms direct, 250 ms through a relay).
+// The sender is never swapped in a running room (the queue's worker reads it): the direct case is a manager of its own.
 func TestFlush_TheRoomsOutboxGetsTheAgeLimitAndTheHandler(t *testing.T) {
 	nodes, _, _ := signedRoom(t, 2)
 	cm := nodes[0].cm
-	cm.mu.Lock()
+	cm.mu.RLock()
 	ob := cm.activeRoom.Dispatcher.Outbox()
-	orig := cm.sender
-	cm.sender = directSender{FrameSender: orig, direct: map[types.PeerID]bool{nodes[1].id: true}}
-	cm.mu.Unlock()
-	defer func() { cm.mu.Lock(); cm.sender = orig; cm.mu.Unlock() }()
-
+	cm.mu.RUnlock()
 	require.NotNil(t, ob)
 	assert.True(t, ob.HasFlushHandler(), "nobody asks for a keyframe after a flush")
-	assert.Equal(t, 150*time.Millisecond, ob.AgeLimitFor(nodes[1].id), "direct path")
 	assert.Equal(t, 250*time.Millisecond, ob.AgeLimitFor(types.PeerID{0xee}), "a peer with no direct link")
+
+	direct := types.PeerID{0xd1}
+	m := &CallManager{sender: directSender{direct: map[types.PeerID]bool{direct: true}}}
+	assert.Equal(t, 150*time.Millisecond, m.videoAgeLimit(direct), "direct path")
+	assert.Equal(t, 250*time.Millisecond, m.videoAgeLimit(types.PeerID{0xee}), "a peer the transport has no direct link to")
 }
 
 // A flushed queue of a child makes the relay ask its parent for a key picture of every stream it feeds that child, and
