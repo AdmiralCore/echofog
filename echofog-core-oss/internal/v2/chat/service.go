@@ -389,16 +389,24 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 	}
 }
 
-// RetryNow makes the items that wait for an account (every one when to is nil) due at once and
-// starts their pauses over: a way to it has appeared (a session with it, or with the entry node).
+// RetryNow makes the items that wait for an account, in the outbox or in its mailbox (every one when
+// to is nil), due at once and starts their pauses over: a way to it has appeared (a session with it, or with the entry node).
 // The dial backoff of the session table still bounds how often the network is tried.
 func (s *Service) RetryNow(to *[32]byte) {
 	now := s.cfg.Now().UnixNano()
 	s.mu.Lock()
 	var due [][32]byte
 	for _, it := range s.items {
-		if it.State == StateWaiting && (to == nil || it.To == *to) {
+		if to != nil && it.To != *to {
+			continue
+		}
+		switch it.State {
+		case StateWaiting:
 			it.Next, it.Attempts = now, 0
+			due = append(due, it.To)
+		case StateMailbox:
+			// went to the mailbox for want of a way: with one now its call is not waited for
+			it.Next = now
 			due = append(due, it.To)
 		}
 	}
