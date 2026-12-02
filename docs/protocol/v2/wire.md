@@ -46,6 +46,12 @@ that offer, with the default shape profile; it is never stored, passed on or use
    built-in offline GeoIP database; a peer's own claim never overrides it.
 4. Across a border, or when unknown, the initiator MUST use a camouflaged suite; if the responder has
    none (an ordinary user), the link goes through a relay that has one (guard mode, as in v1).
+   *Explanation (JOIN-POLICY-1; the rule above is unchanged):* an explicitly named noise3 link across a border
+   is not sent over the border: with no camouflaged address for it the dial refuses by name, with the error
+   `carrier.ErrBorderNoCamouflage` (it wraps `ErrNeedRelay`, so the relay stays the fallback), and the journal
+   class is `border`, not `other`; the window says why, not that the node does not answer. Nothing is sent.
+   Row `unknown` (the country is not known, see 3): the TCP-shaped suites (`reality2-tcp`, `ws2`), and
+   `reality2-quic` as the second suite; no noise3.
 5. Happy eyeballs: the preferred suite is tried first; the second starts after
    `300 ms + uniform(0, 200) ms` or immediately when the first fails. Per-address and per-network
    memory of the working suite is kept as in v1.
