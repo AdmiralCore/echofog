@@ -12,7 +12,6 @@ const common = (() => {
   for (const m of css.matchAll(/(:root\[data-skin\][^{]*)\{([^}]*)\}/g)) if (!/="/.test(m[1])) Object.assign(d, decls(m[2]));
   return d;
 })();
-const avatar = rd('../src/lib/components/ui/Avatar.svelte');
 
 test('the common block has the secondary-text token', () => {
   assert.ok(common['--text-sub'], '--text-sub');
@@ -35,28 +34,7 @@ test('secondary text reads (4.5) on the panel, the page and the incoming bubble 
   }
 });
 
-test('the rules: time, edited, deleted, failed-send note and file-card lines use the tokens, own bubble gets the text of the bubble; all under :root[data-skin]', () => {
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
-  const find = (re) => rules.filter((r) => re.test(r.sel));
-  for (const part of ['.meta', '.gone-text', '.fail-note.pend']) {
-    const r = find(new RegExp(part.replace(/\./g, '\\.') + '(?![\\w-])')).filter((x) => !/\.mine/.test(x.sel));
-    assert.ok(r.length, part);
-    for (const x of r) { assert.match(x.sel, /^:root\[data-skin\]/, x.sel); assert.match(x.body, /color:\s*var\(--text-sub\)/, x.sel); }
-  }
-  for (const part of ['.meta', '.edited', '.sub', '.note']) {
-    const r = find(new RegExp('\\.mrow\\.mine[^,]*' + part.replace(/\./g, '\\.') + '(?![\\w-])'));
-    assert.ok(r.length, 'own bubble ' + part);
-    for (const x of r) { assert.match(x.sel, /^:root\[data-skin\]/, x.sel); assert.match(x.body, /color:\s*var\(--bubble-out-text-chat,\s*var\(--bubble-out-text\)\)/, x.sel); }
-  }
-  for (const part of ['.sub', '.note']) assert.ok(find(new RegExp('\\.msg[^,]*' + part.replace(/\./g, '\\.') + '(?![\\w-])')).filter((x) => !/\.mine/.test(x.sel)).length, 'in a bubble ' + part);
-});
-
-test('the letters of an avatar: dark ink where white does not read (a mark on the element, the colour only under a theme)', () => {
-  assert.match(avatar, /data-ink=\{/);
-  assert.match(avatar, /import \{[^}]*\bink\b[^}]*\} from '\.\.\/\.\.\/color\.js'/);
-  assert.match(css, /:root\[data-skin\] \[data-ink="dark"\]\s*\{\s*color:\s*#000/);
-  assert.doesNotMatch(avatar, /style="[^"]*color:\s*#000/, 'no inline colour: the default look keeps its white');
-});
+// the rules of the chat and the letters of the avatar moved to chat.css / Avatar.svelte in LOOK-12b (test/look12b.test.mjs)
 
 test('the default look is not touched: no new rule outside :root[data-skin]', () => {
   const body = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');

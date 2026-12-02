@@ -81,6 +81,22 @@ test('chat.css: the rules of the default look', () => {
   assert.ok(has(/\.msg \.note/, /color:\s*var\(--text-sub\)/));
 });
 
+test('the quote author inside an own bubble takes the text of the bubble; the parchment chat of the Middle Ages has its own ok and danger colours that read on it', () => {
+  assert.match(chat, /\.chat-screen \.mrow\.mine \.msg \.quote b,[^{]*\{\s*color:\s*var\(--bubble-out-text-chat/);
+  const med = decls(skins.match(/:root\[data-skin="medieval"\] \.chat-screen \{([^}]*)\}/)[1]);
+  const bgc = color(med['--bg'], med);
+  const bin = over(color(med['--bubble-in'], med), bgc);
+  for (const t of ['--ok', '--danger']) for (const [n, base] of [['bg', bgc], ['bubble-in', bin]]) {
+    const r = ratio(color(med[t], med), base);
+    assert.ok(r >= 4.5, 'medieval chat ' + t + ' on ' + n + ' ' + r.toFixed(2));
+  }
+});
+
+test('the parchment chat re-points the aliases of app.css (--raised, --line, --line-soft) at its own surfaces: a button in it was dark on dark', () => {
+  const med = skins.match(/:root\[data-skin="medieval"\] \.chat-screen \{([^}]*)\}/)[1];
+  for (const t of ['--raised: var(--surface-2)', '--line: var(--border-strong)', '--line-soft: var(--border)']) assert.ok(med.includes(t), t);
+});
+
 test('skins.css no longer repeats those rules (they live in chat.css for every look)', () => {
   assert.doesNotMatch(skins, /\.chat-screen \.meta\b[^{]*\{[^}]*--text-sub/);
   assert.doesNotMatch(skins, /data-ink/);

@@ -14,9 +14,9 @@
 
     $: fontSize = Math.max(11, Math.round(size * 0.38));
     $: tint = colorFor(id || name);
-    // white letters read 2:1 on the light palette; under a theme (skins.css) the marked ones get dark ink, the default look keeps its white
+    // white letters read about 2:1 on the light palette: black where white does not reach 4.5 (LOOK-12b), white otherwise
     $: darkInk = ink(hex2rgb(tint)) === '#000';
-    $: dot =Math.max(8, Math.round(size * 0.28));
+    $: dot = Math.max(8, Math.round(size * 0.28));
 </script>
 
 <div
@@ -28,9 +28,8 @@
     {:else}
         <!-- flat tint of the person's colour: no gradients -->
         <div
-            class="w-full h-full rounded-full flex items-center justify-center font-semibold text-white"
-            style="background:{tint};font-size:{fontSize}px"
-            data-ink={darkInk ? 'dark' : null}
+            class="w-full h-full rounded-full flex items-center justify-center font-semibold"
+            style="background:{tint};color:{darkInk ? '#000' : '#fff'};font-size:{fontSize}px"
             aria-hidden="true"
         >
             {initials(name)}

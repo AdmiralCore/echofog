@@ -18,8 +18,8 @@
 .chat-screen .member .av { position: relative; display: inline-flex; flex: none; }
 .chat-screen .title { min-width: 0; }
 .chat-screen .title h3 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-screen .title p { color: var(--faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.chat-screen .title p.online { color: var(--ok); }
+.chat-screen .title p { color: var(--text-sub); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.chat-screen .title p.online { color: var(--ok-text); }
 .chat-screen .tools { display: flex; gap: 2px; }
 .chat-screen .tools .icon { width: var(--ctl-md); height: var(--ctl-md); }
 .chat-screen .findbar {
@@ -79,13 +79,13 @@
 .chat-screen .mrow.grp:not(.mine) .sender { display: block; }
 .chat-screen .meta {
     float: right; display: inline-flex; align-items: center; gap: 3px; margin: 6px 0 -3px 10px;
-    color: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 1;
+    color: var(--text-sub); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 1;
   }
 .chat-screen .saved-mark { display: inline-flex; color: var(--accent-fg); }
 .chat-screen .st { display: inline-flex; }
 .chat-screen .st.err { font-weight: 800; color: var(--danger-fg); }
 .chat-screen .fail-note { align-self: flex-end; color: var(--danger); font-size: var(--fs-2xs); margin: 2px 4px 0; }
-.chat-screen .fail-note.pend { color: var(--faint); }
+.chat-screen .fail-note.pend { color: var(--text-sub); }
 .chat-screen .system { align-self: center; padding: 3px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); margin: 12px 0 4px; font-size: var(--fs-xs); }
 .chat-screen .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; animation: chat-msg-in var(--dur-slow) var(--ease); }
 .chat-screen .bar { padding: 6px 20px; }
@@ -178,12 +178,15 @@
   }
 .chat-screen .quote:hover:not(:disabled) { border: none; border-left: 3px solid var(--accent); filter: brightness(1.05); background: var(--accent-soft); }
 .chat-screen .quote:disabled { opacity: 1; cursor: default; }
-.chat-screen .quote b { color: var(--accent-fg); font-weight: var(--fw-semibold); }
+.chat-screen .quote b { color: var(--accent-fg-sub); font-weight: var(--fw-semibold); }
 .chat-screen .quote span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-screen .gone-text { display: inline-flex; align-items: center; gap: 5px; font-style: italic; color: var(--faint); }
+.chat-screen .gone-text { display: inline-flex; align-items: center; gap: 5px; font-style: italic; color: var(--text-sub); }
 .chat-screen .msg.gone { opacity: 0.85; }
 .chat-screen .edited { font-style: italic; margin-right: 2px; }
 .chat-screen .st.relayed { opacity: 0.65; }
+/* LOOK-12b: lines of a file card in a bubble, and on an own bubble the small text takes the text colour of the bubble */
+.chat-screen .msg .sub, .chat-screen .msg .note { color: var(--text-sub); }
+.chat-screen .mrow.mine .msg .quote b, .chat-screen .mrow.mine .msg .meta, .chat-screen .mrow.mine .msg .edited, .chat-screen .mrow.mine .msg .sub, .chat-screen .mrow.mine .msg .note { color: var(--bubble-out-text-chat, var(--bubble-out-text)); }
 .chat-screen .reactions { clear: both; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
 .chat-screen .rx {
     display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 20px;

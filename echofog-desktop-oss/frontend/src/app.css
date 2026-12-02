@@ -142,6 +142,14 @@
   color-scheme: light;
 }
 
+/* LOOK-12b: text that has to be read, worked out from the tokens of the scheme or theme (the same lines are in the common block of skins.css):
+   secondary text of a chat, the "online" line, the author of a quoted answer. */
+:root {
+  --text-sub: color-mix(in srgb, var(--muted) 65%, var(--text));
+  --ok-text: color-mix(in srgb, var(--ok) 55%, var(--text));
+  --accent-fg-sub: color-mix(in srgb, var(--accent-fg) 60%, var(--text));
+}
+
 /* theme-independent scales */
 :root {
   /* typography: family, sizes with line heights, weights */
