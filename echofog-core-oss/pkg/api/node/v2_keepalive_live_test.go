@@ -33,10 +33,14 @@ func TestKeeperRedialsWhenTheTableHoldsOnlyDeadSessions(t *testing.T) {
 	a.other, b.other = b, a
 	a.start()
 	b.start()
-	aSeesB, _ := befriend(t, a, b)
+	aSeesB, bSeesA := befriend(t, a, b)
 
 	_, err := a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: "до обрыва"})
 	require.NoError(t, err)
+	// The letter is only there to make the session. One still on its way when the peer stops would
+	// be sent again at once and dial over the closed session, taking it out of the table before the
+	// test looks: it waits until the peer has it.
+	receives(t, b, bSeesA, "до обрыва")
 
 	a.api.v2l.Lock()
 	rt := a.api.v2s.rt
