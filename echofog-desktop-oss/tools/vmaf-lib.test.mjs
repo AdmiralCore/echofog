@@ -66,6 +66,16 @@ test('ffmpegArgs: rate on the raw stream, reference scaled bicubic to the encodi
   const a = ffmpegArgs({ ref: 'r.mkv', h264: 'x.h264', w: 2560, h: 1440, fps: 144, model: 'vmaf_v0.6.1', logName: 'log.json' });
   assert.deepEqual(a.slice(0, 5), ['-v', 'error', '-framerate', '144', '-i']);
   const g = a[a.indexOf('-filter_complex') + 1];
-  assert.match(g, /\[1:v\]fps=144,scale=2560:1440:flags=bicubic/);
+  assert.match(g, /\[1:v\]scale=2560:1440:flags=bicubic,format=yuv420p,setpts=N\/\(144\*TB\)\[r\]/);
+  assert.match(g, /\[0:v\]format=yuv420p,setpts=N\/\(144\*TB\)\[d\]/);
   assert.match(g, /libvmaf=log_fmt=json:log_path=log\.json:n_threads=8:model=version=vmaf_v0\.6\.1/);
+});
+
+test('summarize counts the frames the encoder gave empty: a lost frame shifts a pairing by one and must be seen', () => {
+  const rows = [
+    { frame: 0, bytes: 1000, type: 'I', layer: 0, qp: 30, tookMs: 1 },
+    { frame: 1, bytes: 0, type: 'P', layer: 0, qp: 0, tookMs: 1 },
+    { frame: 2, bytes: 500, type: 'P', layer: 0, qp: 31, tookMs: 1 },
+  ];
+  assert.equal(summarize({ vmaf: [90, 90, 90], fps: 60, rows, kbps: 1000 }).emptyFrames, 1);
 });
