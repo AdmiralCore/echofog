@@ -28,6 +28,7 @@ const (
 	pfxSound   = "cl/k/" // bc              -> soundPack: the sounds of a group's reactions
 	pfxReach   = "cl/r/" // bc/ba           -> reachRecord: how a member is reached (reach.go)
 	pfxInfo    = "cl/h/" // bc              -> GroupMeta: a group's name and description (groupmeta.go)
+	pfxLook    = "cl/u/" // bc              -> GroupLook: the preset of a group's look (grouplook.go)
 	pfxMemProf = "cl/n/" // bc/author          -> MemberProfile: a member's own profile (memberprofile.go)
 	pfxLink    = "cl/l/" // bc/id           -> the event's link in its author's chain (chain.go)
 	pfxTip     = "cl/b/" // bc/h|g/hash/ba  -> author: a head or a gap of their chains (tips.go)
@@ -94,6 +95,7 @@ func channelKey(bc, id string) []byte { return bs(pfxChan + bc + "/" + id) }
 
 func groupMetaKey(bc string) []byte { return bs(pfxInfo + bc) }
 func profileKey(bc string) []byte   { return bs(pfxProf + bc) }
+func groupLookKey(bc string) []byte { return bs(pfxLook + bc) }
 
 func reachPrefix(bc string) []byte { return bs(pfxReach + bc + "/") }
 

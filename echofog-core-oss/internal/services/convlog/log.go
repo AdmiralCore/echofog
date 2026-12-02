@@ -52,6 +52,8 @@ type Change struct {
 	Avatars bool
 	// Info: the group's name, description or picture changed. It is not a message.
 	Info bool
+	// Look: the look (the preset) of the group changed. It is not a message.
+	Look bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -337,6 +339,7 @@ type txn struct {
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
 	info    bool // the name, the description or the picture of the group changed
+	look    bool // the look of the group changed
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -386,7 +389,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info, Look: t.look}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -454,7 +457,7 @@ const (
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
 // vector. raw is its encoding (what is stored for it unless the event's content has to go).
 func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode applyMode) error {
-	if (e.Kind == KindGroupMeta || e.Kind == KindMemberProfile) && Stripped(e) && mode == modeNew {
+	if (e.Kind == KindGroupMeta || e.Kind == KindMemberProfile || e.Kind == KindGroupLook) && Stripped(e) && mode == modeNew {
 		return errStrippedMeta // not kept: the version vector does not move, and the sync asks again
 	}
 	authorID := AuthorID(e)
@@ -495,7 +498,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
@@ -562,6 +565,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyMemberProfile(e, idHex, author, rights)
 		case KindGroupMeta:
 			err = t.applyGroupMeta(e, idHex, author, rights)
+		case KindGroupLook:
+			err = t.applyGroupLook(e, idHex, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -1581,6 +1586,7 @@ func (l *Log) Drop(c Conv) error {
 	}
 	_ = l.st.Delete(soundKey(bc))
 	_ = l.st.Delete(groupMetaKey(bc))
+	_ = l.st.Delete(groupLookKey(bc))
 	delete(l.upgraded, bc)
 	delete(l.members, bc)
 	l.pixelDrop(bc)
