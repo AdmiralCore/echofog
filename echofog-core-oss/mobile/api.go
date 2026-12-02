@@ -113,11 +113,10 @@ func NetworkChanged() error {
 	inst.rt.SetNetworkID("mobile-" + hex.EncodeToString(sum[:6]))
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	err = inst.rt.NetworkChanged(ctx, node.DialOpt{})
+	err = inst.keeper.NetworkChanged(ctx) // the sessions move, and the keeper looks at once
 	// Sessions that did not survive are not rebuilt here. The mailbox dials the relays of its
 	// queues again now, not after the pause its failures on the old network led to.
 	mailboxOf(inst).WakeMailbox()
-	inst.wakeKeeper()
 	return err
 }
 

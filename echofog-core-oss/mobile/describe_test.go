@@ -78,8 +78,8 @@ func TestTheHostCanSayWhatItAsksAbout(t *testing.T) {
 	if d, _ := describe(t, "AddBootstrapNode", line); d.Replaces {
 		t.Fatal("the same line replaces nothing")
 	}
-	if d, _ := describe(t, "AddBootstrapNode", link.URL); !d.Replaces {
-		t.Fatal("another line replaces the kept one, and the question must say so")
+	if d, _ := describe(t, "AddBootstrapNode", link.URL); d.Replaces {
+		t.Fatal("the entry nodes are a list: another line forgets none, and the question must not say it does")
 	}
 
 	node := host.account.NodeID()

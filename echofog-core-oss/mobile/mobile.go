@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/identity"
@@ -104,8 +105,11 @@ type instance struct {
 	stateMu  sync.Mutex
 	wanted   node.Background
 	fetching int
-	// keeperWake makes the keeper of the entry node look at once (keeper.go).
-	keeperWake chan struct{}
+	// boot is the list of the user's entry nodes, entry the service over it and the runtime, keeper
+	// what keeps a session with an entry node (entry.go).
+	boot   *bootstrap.Manager
+	entry  *v2api.Entry
+	keeper *v2api.Keeper
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -286,7 +290,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 
 	// built, not the result: "return nil, err" clears the result before the deferred call runs, and
 	// the store would stay open, so that no Start of this process could open it again
-	built := &instance{cb: cb, keeperWake: make(chan struct{}, 1)}
+	built := &instance{cb: cb}
 	inst = built
 	defer func() {
 		if err != nil {
@@ -417,6 +421,9 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	kv := i.store.Store(mobileNS)
+	i.boot = openEntries(kv, c.Runtime.Clock().Now)
+	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {

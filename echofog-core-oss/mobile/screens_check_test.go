@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -40,9 +41,15 @@ func TestAKeptEntryThatNoLongerReadsStaysOnTheScreen(t *testing.T) {
 	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
 	defer func() { _ = Stop() }()
 	const old = "echofog://join?v=2&card=a-card-that-no-longer-reads"
-	if err := cur.keepEntry(old); err != nil {
+	// the line was saved while it still read: the list is opened again, as a new process opens it
+	raw, err := json.Marshal([]string{old})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := cur.store.Store(mobileNS).Put([]byte(entriesKey), raw); err != nil {
+		t.Fatal(err)
+	}
+	cur.boot = openEntries(cur.store.Store(mobileNS), cur.rt.Clock().Now)
 	st := must[bootstrapView](t, "GetBootstrapNodes")
 	if len(st.Custom) != 1 || st.Custom[0].Link != old || st.Custom[0].Connected || st.Custom[0].Kind != "card" {
 		t.Fatalf("the kept entry = %+v", st.Custom)
@@ -54,5 +61,32 @@ func TestAKeptEntryThatNoLongerReadsStaysOnTheScreen(t *testing.T) {
 	must[any](t, "RemoveBootstrapNode", old)
 	if st := must[bootstrapView](t, "GetBootstrapNodes"); len(st.Custom) != 0 {
 		t.Fatalf("after the removal: %+v", st.Custom)
+	}
+}
+
+// The entry nodes are a list, as on the desktop: a second one is added beside the first, a removal
+// takes one away, and what is kept is what a new process opens.
+func TestTheEntryNodesAreAList(t *testing.T) {
+	dir, ss := t.TempDir(), &xorStore{}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	defer func() { _ = Stop() }()
+	first := "noise3://192.0.2.50:4430?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("03", 32)
+	second := "noise3://192.0.2.51:4430?mask=" + strings.Repeat("04", 32) + "&device=" + strings.Repeat("05", 32)
+	must[any](t, "AddBootstrapNode", first)
+	must[any](t, "AddBootstrapNode", second)
+	if st := must[bootstrapView](t, "GetBootstrapNodes"); len(st.Custom) != 2 {
+		t.Fatalf("two entry nodes were added: %+v", st.Custom)
+	}
+	must[any](t, "RemoveBootstrapNode", first)
+	if st := must[bootstrapView](t, "GetBootstrapNodes"); len(st.Custom) != 1 || st.Custom[0].Link != second {
+		t.Fatalf("after the removal of the first: %+v", st.Custom)
+	}
+
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	if st := must[bootstrapView](t, "GetBootstrapNodes"); len(st.Custom) != 1 || st.Custom[0].Link != second {
+		t.Fatalf("a new process opened %+v", st.Custom)
 	}
 }

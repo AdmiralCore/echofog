@@ -116,68 +116,59 @@ func (i *instance) oneEntry(line string) (bootstrap.Entry, node.DeviceID, error)
 	return es[0], dev, nil
 }
 
-// keptLine is the line kept as the entry node, whether it still reads or not; "" when there is none.
-func (i *instance) keptLine() string {
-	raw, err := i.store.Store(mobileNS).Get([]byte(entryKey))
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
 func (i *instance) getBootstrapNodes() (bootstrapStatus, error) {
 	st := bootstrapStatus{BuiltIn: []entryNode{}, Custom: []entryNode{}, Protocol: 2, Peers: len(i.app.NetStatus().Peers)}
-	line := i.keptLine()
-	if line == "" {
-		return st, nil
-	}
-	// A line that no longer reads (the card of a link expires) names nothing the keeper can dial. It
-	// is shown as not connected, so that the user sees it and can replace or remove it.
-	n := entryNode{Link: line, Enabled: true, Kind: "card"}
-	if e, dev, ok := i.keptEntry(); ok {
-		n.PeerID = hex.EncodeToString(dev[:])
-		if e.Kind == bootstrap.KindDevice {
-			n.Kind = "device"
-			if e.Addr != nil {
-				n.Addr = hostPort(e.Addr.GetHost(), e.Addr.GetPort())
+	for _, o := range i.boot.Custom() {
+		// A line that no longer reads (the card of a link expires) names nothing the keeper can dial. It
+		// is shown as not connected, so that the user sees it and can replace or remove it.
+		n := entryNode{Link: o.Entry.Line, Enabled: o.Enabled, Kind: "card"}
+		if dev, ok := entryDevice(o.Entry); ok {
+			n.PeerID = hex.EncodeToString(dev[:])
+			if o.Entry.Kind == bootstrap.KindDevice {
+				n.Kind = "device"
+				if o.Entry.Addr != nil {
+					n.Addr = hostPort(o.Entry.Addr.GetHost(), o.Entry.Addr.GetPort())
+				}
 			}
+			n.Connected = i.sessionWith(dev)
 		}
-		n.Connected = i.sessionWith(dev)
+		st.Custom = append(st.Custom, n)
 	}
-	st.Custom = append(st.Custom, n)
 	return st, nil
 }
 
-// addBootstrapNode keeps the line as the entry node, in place of the one before, and lets the keeper
-// dial it: as on the desktop, a node that does not answer now stays and is tried again.
+// addBootstrapNode keeps the line among the entry nodes and lets the keeper dial it: as on the
+// desktop, a node that does not answer now stays and is tried again.
 func (i *instance) addBootstrapNode(line string) error {
 	if _, _, err := i.oneEntry(line); err != nil {
 		return err
 	}
-	if err := i.keepEntry(line); err != nil {
-		return err
+	if _, err := i.boot.AddCustom(line); err != nil {
+		return errEntry
 	}
 	i.wakeKeeper()
 	return nil
 }
 
-// removeBootstrapNode forgets the entry node if it is this line; a live session stays.
+// removeBootstrapNode forgets the entry node of this line; a live session stays.
 func (i *instance) removeBootstrapNode(line string) error {
-	if kept := i.keptLine(); kept == "" || kept != strings.TrimSpace(line) {
-		return nil
+	if err := i.boot.RemoveCustom(line); err != nil {
+		return errEntry
 	}
-	return i.store.Store(mobileNS).Delete([]byte(entryKey))
+	return nil
 }
 
-// checkBootstrapNode dials the kept entry node, and no other line: the call is not confirmed, a dial
+// checkBootstrapNode dials a saved entry node, and no other line: the call is not confirmed, a dial
 // of a named line passes the country policy, and the line chooses the address and the name asked for.
 func (i *instance) checkBootstrapNode(ctx context.Context, line string) (bool, error) {
-	e, _, ok := i.keptEntry()
-	if !ok || e.Line != strings.TrimSpace(line) {
+	if e, _, err := i.oneEntry(line); err != nil || !i.boot.Listed(e.Line) {
 		return false, errors.New("Проверить можно только добавленный узел входа")
 	}
-	e.Listed = true // the user's own line names an entry node
-	return bootstrap.New(i.rt, []bootstrap.Entry{e}, i.rt.Clock().Now).Check(ctx, e), nil
+	ok, err := i.entry.CheckWith(ctx, line)
+	if err != nil {
+		return false, errEntry
+	}
+	return ok, nil
 }
 
 // userError is the app layer's text for a person.

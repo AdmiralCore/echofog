@@ -142,6 +142,8 @@ func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus), option
 	cfg.stable, cfg.watching = o.Stable, o.Watching
 	if o.EntrySession {
 		cfg.entrySession = e.entrySession
+		// the entry list is the way in: a card the DHT happened to learn is not (no-entry shows then)
+		cfg.hasRoute = func() bool { return e.boot != nil && len(e.boot.Entries()) > 0 }
 	}
 	return cfg
 }

@@ -176,7 +176,7 @@ func FetchOnce(timeoutSeconds int) error {
 	// A process the job started has no session yet, and the mailbox is behind one. The dial gets half
 	// the time at most: a silent entry node must not leave none for relays that do answer.
 	dialing, dialed := context.WithTimeout(ctx, limit/2)
-	inst.redial(dialing)
+	inst.keeper.DialAndWait(dialing)
 	dialed()
 	err = mailboxOf(inst).FetchMailbox(ctx)
 	if inst.wantsSuspended() { // some of it may have come even when the fetch failed

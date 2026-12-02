@@ -21,7 +21,7 @@ type callDescription struct {
 	Address string `json:"address,omitempty"`
 	// Node is the beginning of the ID: the device's for an entry node, the account's for a contact.
 	Node string `json:"node"`
-	// Replaces says that another entry node is kept and would be forgotten.
+	// Replaces is kept for the page: the entry nodes are a list now, and adding one forgets none.
 	Replaces bool `json:"replaces,omitempty"`
 }
 
@@ -69,8 +69,6 @@ func (i *instance) describeEntry(line string) (callDescription, error) {
 	} else if addrs := e.Card.Body.GetAddrs(); len(addrs) > 0 {
 		d.Address = hostPort(addrs[0].GetHost(), addrs[0].GetPort())
 	}
-	kept := i.keptLine()
-	d.Replaces = kept != "" && kept != strings.TrimSpace(line)
 	return d, nil
 }
 
