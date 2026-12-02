@@ -206,6 +206,9 @@ type resolveEntry struct {
 	res *dht.Resolved
 	err error
 	at  time.Time
+	// unlisted: an init came from a device the answer does not list; the answer is trusted for
+	// resolveRecheck only
+	unlisted bool
 }
 
 // item is one outgoing message in the outbox.
@@ -688,6 +691,11 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 			}
 		}
 		if pk == nil {
+			// The answer may be older than the device: an account restored on a new device writes at
+			// once, before the directory knows it. A kept answer that is a moment old is not kept for
+			// the rest of its minute: the next init looks again, within the window of lookups. Inits
+			// that come together still share one lookup.
+			s.markUnlisted(node)
 			return chatpb.StatusRefused, false
 		}
 		plain, err = s.cfg.Crypto.Accept(pk, res.Devices, in.PqxdhInit)
@@ -891,7 +899,24 @@ func (s *Service) cachedResolve(node [32]byte) (*dht.Resolved, error, bool) {
 	if !ok || !s.cfg.Now().Before(e.at.Add(resolveCacheTTL)) {
 		return nil, nil, false
 	}
+	if e.unlisted && !s.cfg.Now().Before(e.at.Add(resolveRecheck)) {
+		return nil, nil, false
+	}
 	return e.res, e.err, true
+}
+
+// resolveRecheck is how long a kept answer that lacks a device an init came from is trusted.
+const resolveRecheck = 2 * time.Second
+
+// markUnlisted notes that the answer kept for an account lacks the device of an init: after a moment
+// the next init looks again instead of waiting for the end of the minute.
+func (s *Service) markUnlisted(node [32]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.resolveCache[node]; ok {
+		e.unlisted = true
+		s.resolveCache[node] = e
+	}
 }
 
 func (s *Service) cacheResolve(node [32]byte, res *dht.Resolved, err error) {
