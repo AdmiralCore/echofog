@@ -185,7 +185,11 @@ type MsgBody struct {
 	Mentions [][]byte `protobuf:"bytes,4,rep,name=mentions,proto3" json:"mentions,omitempty"`
 	All      bool     `protobuf:"varint,5,opt,name=all,proto3" json:"all,omitempty"`
 	// Added later (T11.3e): one file the message carries; older readers keep the field as unknown.
-	Att           *Attachment `protobuf:"bytes,6,opt,name=att,proto3" json:"att,omitempty"`
+	Att *Attachment `protobuf:"bytes,6,opt,name=att,proto3" json:"att,omitempty"`
+	// A service message (docs/protocol/v2/group-look.md §5): the file it carries is the media of a group's look. It
+	// counts nowhere (no unread, no last message, no notice). Honoured only on a message with an attachment whose
+	// author may publish the group's look; from anybody else it is ignored and the message is an ordinary one.
+	Silent        bool `protobuf:"varint,7,opt,name=silent,proto3" json:"silent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -260,6 +264,13 @@ func (x *MsgBody) GetAtt() *Attachment {
 		return x.Att
 	}
 	return nil
+}
+
+func (x *MsgBody) GetSilent() bool {
+	if x != nil {
+		return x.Silent
+	}
+	return false
 }
 
 // Attachment is a file in a MSG event: its bytes come over files/2 from the author and from holders.
@@ -2366,14 +2377,15 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x03ext\x18\v \x01(\fR\x03ext\x12\x1b\n" +
 	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x12\n" +
 	"\x04prev\x18\r \x01(\fR\x04prev\x12\x10\n" +
-	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xa2\x01\n" +
+	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xba\x01\n" +
 	"\aMsgBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\rR\x04type\x12\x1a\n" +
 	"\bmetadata\x18\x03 \x01(\tR\bmetadata\x12\x1a\n" +
 	"\bmentions\x18\x04 \x03(\fR\bmentions\x12\x10\n" +
 	"\x03all\x18\x05 \x01(\bR\x03all\x12%\n" +
-	"\x03att\x18\x06 \x01(\v2\x13.convlog.AttachmentR\x03att\"{\n" +
+	"\x03att\x18\x06 \x01(\v2\x13.convlog.AttachmentR\x03att\x12\x16\n" +
+	"\x06silent\x18\a \x01(\bR\x06silent\"{\n" +
 	"\n" +
 	"Attachment\x12\x10\n" +
 	"\x03fid\x18\x01 \x01(\fR\x03fid\x12\x12\n" +

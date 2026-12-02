@@ -345,7 +345,7 @@ func (l *Log) countAbove(prefix []byte, read uint64, bc, conv string) (int, int)
 		if ^binary.BigEndian.Uint64(e.Key[p:p+8]) <= read {
 			break
 		}
-		if m, ok := l.render(bc, conv, string(e.Value)); ok && !m.Mine {
+		if m, ok := l.render(bc, conv, string(e.Value)); ok && !m.Mine && !m.Silent {
 			n++
 			if m.Mentioned {
 				named++

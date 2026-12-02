@@ -101,3 +101,16 @@ func (l *Log) AppendGroupLook(c Conv, preset, fid []byte) ([]byte, EventID, erro
 	}
 	return l.Append(c, Draft{Kind: KindGroupLook, Body: encodeBody(&GroupLookBody{Preset: preset, Fid: fid})})
 }
+
+// AppendSilentAttachment writes the message that carries the media of a group's look: an attachment with the
+// service mark. The mark counts only when the author may publish the look (see applyMsg).
+func (l *Log) AppendSilentAttachment(c Conv, channel string, a *Attachment, text string) ([]byte, EventID, error) {
+	if c.Kind != KindGroup || checkAttachment(a) != nil || !validText(text) {
+		return nil, EventID{}, ErrBadBody
+	}
+	if channel != "" && !validChannelID(channel) {
+		return nil, EventID{}, ErrBadBody
+	}
+	return l.Append(c, Draft{Kind: KindMsg, Ext: extFor(channel),
+		Body: encodeBody(&MsgBody{Text: text, Att: a, Silent: true})})
+}

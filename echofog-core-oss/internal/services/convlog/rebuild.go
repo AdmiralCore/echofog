@@ -260,7 +260,7 @@ func (l *Log) countUnread(bc string, meta *Meta) {
 		if ^binary.BigEndian.Uint64(e.Key[p:p+8]) <= meta.ReadLamport {
 			break
 		}
-		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok && !m.Mine {
+		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok && !m.Mine && !m.Silent {
 			n++
 			if m.Mentioned {
 				named++
