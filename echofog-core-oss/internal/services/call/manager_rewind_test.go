@@ -69,6 +69,7 @@ func (c *rwClock) advance(d time.Duration) {
 type rwSink struct {
 	mu       sync.Mutex
 	video    []*media.MediaPacket
+	videoAt  []time.Time // when each video packet reached the sink (wall clock)
 	audio    []*media.MediaPacket
 	rebases  []string
 	rebaseAt []int // how many video packets had been pushed when each rebase came
@@ -78,6 +79,7 @@ func (s *rwSink) PushRemoteVideo(p *media.MediaPacket) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.video = append(s.video, p)
+	s.videoAt = append(s.videoAt, time.Now())
 	return nil
 }
 
