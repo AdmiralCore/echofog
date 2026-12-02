@@ -352,7 +352,9 @@ func (s *Service) logFailure(kind Kind, err error) {
 	if s.cfg.Log == nil || err == nil {
 		return
 	}
-	s.cfg.Log.Debug("links: a link could not be used", "kind", kind.String(), "class", node.DialFailureClass(err))
+	// INFO: the user opened this link and waits for an answer; a failure that stays on DEBUG leaves
+	// the journal silent about why nothing was sent (LOCAL-INVITE-1b). Class only, like every refusal.
+	s.cfg.Log.Info("links: a link could not be used", "kind", kind.String(), "class", node.DialFailureClass(err))
 }
 
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the

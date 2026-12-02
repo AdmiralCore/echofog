@@ -185,13 +185,27 @@ func orderAttempts(atts []Attempt, preferred []uint32) []Attempt {
 	return atts
 }
 
+// ownNetwork reports an address that does not leave the machine or the local network: loopback
+// (127/8, ::1), RFC 1918, ULA (fc00::/7) and link-local (169.254/16, fe80::/10). A packet to it
+// crosses no border and no DPI of a country sees it, and a VPN tunnel over a private address masks
+// itself (LOCAL-INVITE-1b). Deliberately not included: CGNAT 100.64/10 and the public blocks
+// that only look like a private network (Radmin's 26/8): they are routed, can cross a border and
+// stay under the rule of the border.
+func ownNetwork(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
 // sameCountry reports positive knowledge that an address of the card and the initiator are in one
-// country. Anything unknown is a border (wire.md §1 rule 3).
+// country. Anything unknown is a border (wire.md §1 rule 3), except an address of the own network
+// (ownNetwork): the rule looks at the destination only, never at the initiator's own address.
 func sameCountry(a *pb.Addr, self LocalInfo) bool {
+	remote := hostIP(a)
+	if remote.IsValid() && ownNetwork(remote) {
+		return true
+	}
 	if self.CountryOf == nil {
 		return false
 	}
-	remote := hostIP(a)
 	if !remote.IsValid() {
 		return false
 	}
