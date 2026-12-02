@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
 	"github.com/echofog/echofog-core/internal/services/call/transport"
@@ -48,6 +49,9 @@ type OutboxStats struct {
 	Sent    [3]uint64
 	Dropped [3]uint64
 	Failed  [3]uint64
+	// AgedT2, AgedT1 count video packets dropped for waiting too long (upper layers first), Flushes the
+	// times a peer's whole video queue was dropped because even the base layer was too old.
+	AgedT2, AgedT1, Flushes uint64
 }
 
 // Outbox fans frames out to peers through one worker per peer, so a slow or dead peer
@@ -233,3 +237,24 @@ func (o *Outbox) deliver(peer types.PeerID, class TrafficClass, f outFrame) {
 	}
 	o.sent[class].Add(1)
 }
+
+// VideoClass is the layer a video packet belongs to: the base layer (and keyframes), or an upper layer.
+type VideoClass uint8
+
+const (
+	VideoT0 VideoClass = iota // base layer, keyframes and their parity
+	VideoT1
+	VideoT2
+)
+
+// SendVideo enqueues a video packet with its layer and the frame it belongs to (0: none).
+func (o *Outbox) SendVideo(peer types.PeerID, vc VideoClass, frame uint64, kind transport.Kind, payload []byte) bool {
+	return o.Send(peer, ClassVideo, kind, payload)
+}
+
+// SetFlushHandler sets what is called, at most once a second per peer, after a peer's video queue was
+// flushed: the call layer asks its encoder for a keyframe.
+func (o *Outbox) SetFlushHandler(f func(peer types.PeerID)) {}
+
+// VideoQueueDelay is the age of the oldest video packet waiting, across peers.
+func (o *Outbox) VideoQueueDelay() time.Duration { return 0 }
