@@ -13,7 +13,7 @@ import (
 // docs/operator-api.md.
 
 // PassView is a pass as its owner sees it.
-type PassView = coreNode.PassView
+type PassView = types.PassView
 
 // PassRequest makes or extends a pass. On a new pass Days 0 means it never ends, Devices 0 means
 // two and GB 0 means no traffic limit; when extending, the Days and GB are added and Devices and
