@@ -23,7 +23,7 @@ const TH = await import('../src/lib/stores/theme.js');
 const IDS = R.SKINS.map((s) => s.id);
 
 test('the panel opens on a tab, closes, and a tab that is not there is the first one', () => {
-  assert.deepEqual(P.LOOK_TABS, ['themes']);
+  assert.equal(P.LOOK_TABS[0], 'themes');
   assert.equal(get(P.lookOpen), false);
   P.openLook();
   assert.equal(get(P.lookOpen), true);

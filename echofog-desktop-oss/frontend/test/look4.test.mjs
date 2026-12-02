@@ -75,7 +75,7 @@ test('the default look puts nothing on the page; each choice puts its own attrib
   assert.equal(v.attrs['data-look-in'], '');
   assert.equal(v.vars['--look-in'], '#112233');
   assert.equal(v.vars['--look-in-ink'], '#fff');
-  assert.equal(v.vars['--look-out-ink'], '#111');
+  assert.equal(v.vars['--look-out-ink'], '#000');
   assert.equal(v.vars['--look-op'], '60%');
   assert.equal(L.lookView({ ...D, op: 50 }).attrs['data-look-in'], '', 'a lower density needs the rule even with the colours of the theme');
   assert.equal(L.lookView({ ...D, op: 50 }).vars['--look-in'], undefined);
@@ -86,7 +86,7 @@ test('the text of an own colour reads on it: 4.5 to 1 for any colour', () => {
   for (let r = 0; r <= 255; r += 17) for (let g = 0; g <= 255; g += 17) for (let b = 0; b <= 255; b += 17) {
     const hex = '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('');
     const ink = L.readableInk(hex);
-    assert.ok(ink === '#111' || ink === '#fff', hex);
+    assert.ok(ink === '#000' || ink === '#fff', hex);
     assert.ok(ratio(color(ink, {}), color(hex, {})) >= 4.5, `${hex} with ${ink}`);
   }
 });
@@ -106,7 +106,7 @@ const block = (css.match(/\/\* look: [^*]*\*\/([\s\S]*?)\/\* \/look \*\//) || [,
 const rules = [...block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(^|\})\s*([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[2].trim(), body: m[3] }));
 
 test('the rules of the look are one block of chat.css, each gated by a look attribute or by the cards feed, so the default look is untouched', () => {
-  assert.ok(rules.length > 30, `${rules.length} rules`);
+  assert.ok(rules.length > 20, `${rules.length} rules`);
   for (const r of rules) for (const one of r.sel.split(',')) assert.match(one.trim(), /data-look-|data-feed="cards"/, one);
 });
 

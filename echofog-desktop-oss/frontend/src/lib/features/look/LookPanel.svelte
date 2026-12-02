@@ -11,6 +11,7 @@
   import { slideX } from '../../motion.js';
   import { lookTab, closeLook, LOOK_TABS } from '../../stores/lookpanel.js';
   import ThemesTab from './ThemesTab.svelte';
+  import MessagesTab from './MessagesTab.svelte';
 
   let panel;
   let opener;
@@ -44,7 +45,7 @@
     <Tabs variant="segment" label={$t('look.tabs')} items={items} bind:value={$lookTab} />
   {/if}
   <div class="body">
-    {#if $lookTab === 'themes'}<ThemesTab />{/if}
+    {#if $lookTab === 'themes'}<ThemesTab />{:else if $lookTab === 'messages'}<MessagesTab />{/if}
   </div>
 </aside>
 
