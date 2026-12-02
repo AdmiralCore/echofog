@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -163,18 +161,6 @@ func (n *NodeApi) SetBootstrapNodeEnabled(index int, on bool) error {
 	return bootstrapErr(m.SetBuiltinEnabled(index, on))
 }
 
-// checkedEntry parses the one line a check was asked for and says whether it is on the user's own
-// list: the button takes official lines and unsaved ones too.
-func (s *v2Stack) checkedEntry(line string) (bootstrap.Entry, error) {
-	es, err := bootstrap.Parse(strings.TrimSpace(line), s.rt.Clock().Now())
-	if err != nil || len(es) != 1 {
-		return bootstrap.Entry{}, bootstrapErr(fmt.Errorf("%w: entry", bootstrap.ErrList))
-	}
-	e := es[0]
-	e.Listed = s.boot != nil && s.boot.Listed(e.Line)
-	return e, nil
-}
-
 // CheckBootstrapNode dials one entry and reports whether it answered. The entry line, the address
 // and the keys stay out of the log.
 func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
@@ -184,14 +170,13 @@ func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
 	if s == nil || s.rt == nil {
 		return false, ErrV2NotBuilt
 	}
-	e, err := s.checkedEntry(entry)
-	if err != nil {
-		return false, err
+	e := s.entry()
+	e.log = n.Logger
+	ok, err := e.check(entry)
+	if err != nil && errors.Is(err, bootstrap.ErrList) {
+		return false, bootstrapErr(err)
 	}
-	svc := bootstrap.New(s.rt, []bootstrap.Entry{e}, s.rt.Clock().Now).Log(n.Logger)
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-	return svc.Check(ctx, e), nil
+	return ok, err
 }
 
 // ApplyBootstrapList offers a signed official list that came with a release manifest (`update`,
@@ -205,42 +190,8 @@ func (n *NodeApi) ApplyBootstrapList(raw []byte) error {
 	return bootstrapErr(m.Offer(raw))
 }
 
-// applyBootstrapList delivers the signed entry list of a release manifest (T5.6). The list is
-// checked first (signature, term, seq): a refused list leaves the applied list and the old update
-// file untouched. An accepted list is written next to node.json and consumed by OfferFile, so the
-// startup path and the update path use the same rules. Only counts and the error class are logged.
-func (s *v2Stack) applyBootstrapList(raw []byte) {
-	if len(raw) == 0 || s.boot == nil || s.dir == "" {
-		return
-	}
-	s.bootMu.Lock()
-	defer s.bootMu.Unlock()
-	if err := s.boot.Check(raw); err != nil {
-		if !errors.Is(err, bootstrap.ErrListStale) && s.log != nil {
-			s.log.Warn("v2 bootstrap: the signed list in the manifest was refused", "err", err)
-		}
-		return
-	}
-	path := filepath.Join(s.dir, v2BootstrapUpdate)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		warn(s.log, "v2 bootstrap: writing the signed list update", err)
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		warn(s.log, "v2 bootstrap: placing the signed list update", err)
-		return
-	}
-	applied, err := s.boot.OfferFile(path)
-	if err != nil {
-		warn(s.log, "v2 bootstrap: the signed list update was refused", err)
-		return
-	}
-	if applied && s.log != nil {
-		s.log.Info("v2 bootstrap: signed list updated", "seq", s.boot.Seq())
-	}
-}
+// applyBootstrapList delivers the signed entry list of a release manifest (T5.6): see v2Entry.applyList.
+func (s *v2Stack) applyBootstrapList(raw []byte) { s.entry().applyList(raw) }
 
 // runBootstrapEntries dials the entries once through the connection keeper: the keeper owns the
 // one run at a time and the backoff, so adding an entry cannot start a second bootstrap beside it.

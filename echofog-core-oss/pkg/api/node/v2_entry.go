@@ -1,0 +1,375 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/mux"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+// v2EntryHost is what the entry service needs of whoever hosts it: where the user's choices are kept.
+// The desktop keeps them in node.json (v2FileHost); a phone keeps them in its sealed store.
+type v2EntryHost interface {
+	// Country is the country choice kept: "" automatic, "none", or a two-letter code.
+	Country() (string, error)
+	// KeepCountry keeps the choice.
+	KeepCountry(choice string) error
+}
+
+// v2FileHost keeps the choices in node.json of the profile's v2 directory.
+type v2FileHost struct{ dir string }
+
+func (h v2FileHost) Country() (string, error) {
+	if h.dir == "" {
+		return "", errors.New("v2 settings: no profile directory")
+	}
+	set, err := loadV2Settings(h.dir)
+	if err != nil {
+		return "", err
+	}
+	return set.Country, nil
+}
+
+func (h v2FileHost) KeepCountry(choice string) error {
+	return updateV2Settings(h.dir, func(s *v2Settings) { s.Country = choice })
+}
+
+// v2Entry is the way into the network: the entry list, the known cards, the country the route policy
+// decides by. It needs a runtime, the list and a host, not the desktop stack; the keeper is built from it.
+// Any part may be missing (a facade that has not started): its methods then do nothing.
+type v2Entry struct {
+	rt   *v2node.Runtime
+	boot *bootstrap.Manager
+	log  *slog.Logger
+	host v2EntryHost
+	// dir is where a signed list update from a release manifest is placed ("": nowhere).
+	dir string
+	// deliver serialises the delivery of such a list.
+	deliver *sync.Mutex
+}
+
+// keeperConfig is the wiring of the connection keeper over this service.
+func (e *v2Entry) keeperConfig(log *slog.Logger, onChange func(v2LinkStatus)) v2KeeperConfig {
+	return v2KeeperConfig{
+		log:         log,
+		now:         e.rt.Clock().Now,
+		probe:       v2Interfaces{},
+		sessions:    e.rt.LiveCount,
+		background:  e.rt.Background,
+		dialCards:   e.dialCards,
+		dialEntries: e.dialEntries,
+		hasRoute:    e.hasRoute,
+		onChange:    onChange,
+		beginRun:    e.rt.BeginDialRun,
+		networkChanged: func(c context.Context) error {
+			return e.rt.NetworkChanged(c, v2node.DialOpt{})
+		},
+	}
+}
+
+// knownCards are the peers the node already knows: the card book and the DHT routing table first,
+// then the pex candidates.
+func (e *v2Entry) knownCards() []*objects.Card {
+	if e.rt == nil {
+		return nil
+	}
+	cands := e.rt.RedialCandidates(v2KeeperCandidates)
+	if peers := e.rt.Peers(); peers != nil {
+		seen := make(map[[32]byte]bool, len(cands))
+		for _, c := range cands {
+			seen[c.DeviceID] = true
+		}
+		for _, c := range peers.DialCandidates(v2KeeperCandidates, e.rt.Clock().Now()) {
+			if c == nil || seen[c.DeviceID] || len(cands) >= v2KeeperCandidates {
+				continue
+			}
+			seen[c.DeviceID] = true
+			cands = append(cands, c)
+		}
+	}
+	return cands
+}
+
+// entryDevices are the devices the user's own entries name: a contact link or a device= line. A
+// bare address names none.
+func (e *v2Entry) entryDevices() map[[32]byte]bool {
+	out := map[[32]byte]bool{}
+	if e.boot == nil {
+		return out
+	}
+	for _, o := range e.boot.Custom() {
+		switch {
+		case !o.Enabled:
+		case o.Entry.Kind == bootstrap.KindCard && o.Entry.Card != nil:
+			out[o.Entry.Card.DeviceID] = true
+		case o.Entry.Kind == bootstrap.KindDevice:
+			out[o.Entry.Device] = true
+		}
+	}
+	return out
+}
+
+// splitCards separates the cards of the named devices from the others.
+func splitCards(cands []*objects.Card, devices map[[32]byte]bool) (others, named []*objects.Card) {
+	for _, c := range cands {
+		switch {
+		case c == nil:
+		case devices[c.DeviceID]:
+			named = append(named, c)
+		default:
+			others = append(others, c)
+		}
+	}
+	return others, named
+}
+
+// dialCards dials the known peers and stops at the first session. Those peers are already known,
+// so this is the cheapest way back. A node of the user's own entry list is left to dialEntries: it
+// is dialed again as on the first entry (Explicit), and a card dial under the country policy must
+// not put its carrier pair into a backoff first.
+func (e *v2Entry) dialCards(ctx context.Context) (int, string) {
+	if e.rt == nil {
+		return 0, ""
+	}
+	cands, _ := splitCards(e.knownCards(), e.entryDevices())
+	class := ""
+	for _, c := range cands {
+		if c == nil {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
+		_, _, err := e.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c})
+		cancel()
+		if err == nil {
+			return 1, ""
+		}
+		class = v2node.DialFailureClass(err)
+	}
+	return 0, class
+}
+
+// keeperHost delegates a bootstrap run to the runtime and remembers the last failure class: the
+// bootstrap service itself reports only counts.
+type keeperHost struct {
+	rt *v2node.Runtime
+
+	mu    sync.Mutex
+	class string
+}
+
+func (h *keeperHost) note(err error) {
+	if err == nil {
+		return
+	}
+	class := v2node.DialFailureClass(err)
+	if class == "" {
+		return
+	}
+	h.noteClass(class)
+}
+
+func (h *keeperHost) noteClass(class string) {
+	if class == "" {
+		return
+	}
+	h.mu.Lock()
+	h.class = class
+	h.mu.Unlock()
+}
+
+func (h *keeperHost) Session(ctx context.Context, peer v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
+	p, s, err := h.rt.Session(ctx, peer, opt)
+	h.note(err)
+	return p, s, err
+}
+
+func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget, opt v2node.DialOpt) (*v2node.BootstrapResult, error) {
+	res, err := h.rt.DialBootstrap(ctx, t, opt)
+	h.note(err)
+	return res, err
+}
+
+// dialCandidateCards follows the cards a bare bootstrap address answered with: such a card is a
+// lead, not a verified peer, so it is dialed through the ordinary session path that checks it.
+func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap.Candidate) (int, string) {
+	if h == nil {
+		return 0, ""
+	}
+	class := ""
+	for _, cand := range cands {
+		if cand.Card == nil {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
+		_, _, err := h.Session(dctx, v2node.DeviceID(cand.Card.DeviceID), v2node.DialOpt{Card: cand.Card})
+		cancel()
+		if err == nil {
+			return 1, ""
+		}
+		class = v2node.DialFailureClass(err)
+	}
+	return 0, class
+}
+
+// dialBootstrapEntries runs one bootstrap pass over the entries and follows the cards of bare
+// addresses: such a card is a lead, not a verified peer, so it is dialed through the ordinary
+// session path that checks it.
+func dialBootstrapEntries(ctx context.Context, h bootstrap.Host, entries []bootstrap.Entry, log *slog.Logger) (int, string) {
+	rep := bootstrap.New(h, entries, time.Now).Log(log).Run(ctx)
+	joined := rep.Joined
+	class := ""
+	if joined == 0 && len(rep.Candidates) > 0 {
+		n, c := dialCandidateCards(ctx, h, rep.Candidates)
+		joined += n
+		class = c
+	}
+	return joined, class
+}
+
+// dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
+// Explicit and keep their own policy exemption.
+func (e *v2Entry) dialEntries(ctx context.Context) (int, string) {
+	if e.boot == nil || e.rt == nil {
+		return 0, ""
+	}
+	entries := e.boot.Entries()
+	if len(entries) == 0 {
+		return 0, ""
+	}
+	h := &keeperHost{rt: e.rt}
+	joined, class := dialBootstrapEntries(ctx, h, entries, e.log)
+	if class != "" {
+		h.noteClass(class)
+	}
+	h.mu.Lock()
+	class = h.class
+	h.mu.Unlock()
+	if joined == 0 {
+		// An entry line may be older than the card the node has published since: the card is the
+		// last try, an ordinary dial under the policy. The class stays that of the entries.
+		_, named := splitCards(e.knownCards(), e.entryDevices())
+		leads := make([]bootstrap.Candidate, 0, len(named))
+		for _, c := range named {
+			leads = append(leads, bootstrap.Candidate{Card: c})
+		}
+		joined, _ = dialCandidateCards(ctx, e.rt, leads)
+		if joined > 0 {
+			class = ""
+		}
+	}
+	return joined, class
+}
+
+// hasRoute says whether there is anything to dial: an entry in force or a known card.
+func (e *v2Entry) hasRoute() bool {
+	if e.boot != nil && len(e.boot.Entries()) > 0 {
+		return true
+	}
+	return len(e.knownCards()) > 0
+}
+
+// ---- the entry list and the country ---------------------------------------------------------------
+
+// checkedEntry parses the one line a check was asked for and says whether it is on the user's own
+// list: the button takes official lines and unsaved ones too.
+func (e *v2Entry) checkedEntry(line string) (bootstrap.Entry, error) {
+	es, err := bootstrap.Parse(strings.TrimSpace(line), e.rt.Clock().Now())
+	if err != nil || len(es) != 1 {
+		return bootstrap.Entry{}, fmt.Errorf("%w: entry", bootstrap.ErrList)
+	}
+	en := es[0]
+	en.Listed = e.boot != nil && e.boot.Listed(en.Line)
+	return en, nil
+}
+
+// check dials one entry and reports whether it answered. The entry line, the address and the keys
+// stay out of the log.
+func (e *v2Entry) check(line string) (bool, error) {
+	if e.rt == nil {
+		return false, ErrV2NotBuilt
+	}
+	en, err := e.checkedEntry(line)
+	if err != nil {
+		return false, err
+	}
+	svc := bootstrap.New(e.rt, []bootstrap.Entry{en}, e.rt.Clock().Now).Log(e.log)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	return svc.Check(ctx, en), nil
+}
+
+// applyList delivers the signed entry list of a release manifest (T5.6). The list is checked first
+// (signature, term, seq): a refused list leaves the applied list and the old update file untouched.
+// An accepted list is written next to node.json and consumed by OfferFile, so the startup path and
+// the update path use the same rules. Only counts and the error class are logged.
+func (e *v2Entry) applyList(raw []byte) {
+	if len(raw) == 0 || e.boot == nil || e.dir == "" {
+		return
+	}
+	e.deliver.Lock()
+	defer e.deliver.Unlock()
+	if err := e.boot.Check(raw); err != nil {
+		if !errors.Is(err, bootstrap.ErrListStale) && e.log != nil {
+			e.log.Warn("v2 bootstrap: the signed list in the manifest was refused", "err", err)
+		}
+		return
+	}
+	path := filepath.Join(e.dir, v2BootstrapUpdate)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		warn(e.log, "v2 bootstrap: writing the signed list update", err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		warn(e.log, "v2 bootstrap: placing the signed list update", err)
+		return
+	}
+	applied, err := e.boot.OfferFile(path)
+	if err != nil {
+		warn(e.log, "v2 bootstrap: the signed list update was refused", err)
+		return
+	}
+	if applied && e.log != nil {
+		e.log.Info("v2 bootstrap: signed list updated", "seq", e.boot.Seq())
+	}
+}
+
+// setCountry keeps the country choice and applies it to the running node at once. The choice is
+// already normalised by the caller.
+func (e *v2Entry) setCountry(choice string) error {
+	if err := e.host.KeepCountry(choice); err != nil {
+		return err
+	}
+	if e.rt != nil {
+		e.rt.SetCountry(choice)
+	}
+	return nil
+}
+
+// entry is the entry service of this stack, over its runtime, list and profile directory.
+func (s *v2Stack) entry() *v2Entry {
+	return &v2Entry{rt: s.rt, boot: s.boot, log: s.log, host: v2FileHost{dir: s.dir}, dir: s.dir, deliver: &s.bootMu}
+}
+
+// entry is the entry service of the running stack; before the stack runs it is the profile's settings
+// alone, so a choice made then is kept for the start.
+func (n *NodeApi) entry() *v2Entry {
+	n.v2l.Lock()
+	s := n.v2s
+	n.v2l.Unlock()
+	if s != nil {
+		return s.entry()
+	}
+	return &v2Entry{host: v2FileHost{dir: n.v2Dir()}, deliver: &sync.Mutex{}}
+}

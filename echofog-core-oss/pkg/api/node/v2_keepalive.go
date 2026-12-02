@@ -12,10 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/v2/bootstrap"
-	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
-	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/pkg/events"
 )
 
@@ -677,40 +674,6 @@ func (k *v2Keeper) logState() {
 	k.cfg.log.Info("v2 link: "+string(st.State), attrs...)
 }
 
-// ---- the stack side ------------------------------------------------------------------------
-
-// startKeeper attaches the keeper to the running stack. It is called once, after the app layer
-// started and the entry list was offered.
-func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange func(v2LinkStatus)) {
-	if s == nil || s.rt == nil {
-		return
-	}
-	s.keep = newV2Keeper(v2KeeperConfig{
-		log:         log,
-		now:         s.rt.Clock().Now,
-		probe:       v2Interfaces{},
-		sessions:    s.rt.LiveCount,
-		background:  s.rt.Background,
-		dialCards:   s.dialCards,
-		dialEntries: s.dialEntries,
-		hasRoute:    s.hasRoute,
-		onChange:    onChange,
-		beginRun:    s.rt.BeginDialRun,
-		networkChanged: func(c context.Context) error {
-			return s.rt.NetworkChanged(c, v2node.DialOpt{})
-		},
-	})
-	s.keep.start(ctx)
-}
-
-// hasRoute says whether there is anything to dial: an entry in force or a known card.
-func (s *v2Stack) hasRoute() bool {
-	if s.boot != nil && len(s.boot.Entries()) > 0 {
-		return true
-	}
-	return len(s.knownCards()) > 0
-}
-
 // linkTopic is the event bus topic of the connection state.
 const linkTopic = "v2:link"
 
@@ -739,195 +702,12 @@ func (n *NodeApi) OnLinkState(cb func(LinkStateEvent)) func() {
 	})
 }
 
-// knownCards are the peers the node already knows: the card book and the DHT routing table first,
-// then the pex candidates.
-func (s *v2Stack) knownCards() []*objects.Card {
-	if s.rt == nil {
-		return nil
-	}
-	cands := s.rt.RedialCandidates(v2KeeperCandidates)
-	if peers := s.rt.Peers(); peers != nil {
-		seen := make(map[[32]byte]bool, len(cands))
-		for _, c := range cands {
-			seen[c.DeviceID] = true
-		}
-		for _, c := range peers.DialCandidates(v2KeeperCandidates, s.rt.Clock().Now()) {
-			if c == nil || seen[c.DeviceID] || len(cands) >= v2KeeperCandidates {
-				continue
-			}
-			seen[c.DeviceID] = true
-			cands = append(cands, c)
-		}
-	}
-	return cands
-}
-
-// entryDevices are the devices the user's own entries name: a contact link or a device= line. A
-// bare address names none.
-func (s *v2Stack) entryDevices() map[[32]byte]bool {
-	out := map[[32]byte]bool{}
-	if s.boot == nil {
-		return out
-	}
-	for _, o := range s.boot.Custom() {
-		switch {
-		case !o.Enabled:
-		case o.Entry.Kind == bootstrap.KindCard && o.Entry.Card != nil:
-			out[o.Entry.Card.DeviceID] = true
-		case o.Entry.Kind == bootstrap.KindDevice:
-			out[o.Entry.Device] = true
-		}
-	}
-	return out
-}
-
-// splitCards separates the cards of the named devices from the others.
-func splitCards(cands []*objects.Card, devices map[[32]byte]bool) (others, named []*objects.Card) {
-	for _, c := range cands {
-		switch {
-		case c == nil:
-		case devices[c.DeviceID]:
-			named = append(named, c)
-		default:
-			others = append(others, c)
-		}
-	}
-	return others, named
-}
-
-// dialCards dials the known peers and stops at the first session. Those peers are already known,
-// so this is the cheapest way back. A node of the user's own entry list is left to dialEntries: it
-// is dialed again as on the first entry (Explicit), and a card dial under the country policy must
-// not put its carrier pair into a backoff first.
-func (s *v2Stack) dialCards(ctx context.Context) (int, string) {
-	if s.rt == nil {
-		return 0, ""
-	}
-	cands, _ := splitCards(s.knownCards(), s.entryDevices())
-	class := ""
-	for _, c := range cands {
-		if c == nil {
-			continue
-		}
-		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
-		_, _, err := s.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c})
-		cancel()
-		if err == nil {
-			return 1, ""
-		}
-		class = v2node.DialFailureClass(err)
-	}
-	return 0, class
-}
-
-// keeperHost delegates a bootstrap run to the runtime and remembers the last failure class: the
-// bootstrap service itself reports only counts.
-type keeperHost struct {
-	rt *v2node.Runtime
-
-	mu    sync.Mutex
-	class string
-}
-
-func (h *keeperHost) note(err error) {
-	if err == nil {
+// startKeeper attaches the keeper to the running stack. It is called once, after the app layer
+// started and the entry list was offered.
+func (s *v2Stack) startKeeper(ctx context.Context, log *slog.Logger, onChange func(v2LinkStatus)) {
+	if s == nil || s.rt == nil {
 		return
 	}
-	class := v2node.DialFailureClass(err)
-	if class == "" {
-		return
-	}
-	h.noteClass(class)
-}
-
-func (h *keeperHost) noteClass(class string) {
-	if class == "" {
-		return
-	}
-	h.mu.Lock()
-	h.class = class
-	h.mu.Unlock()
-}
-
-func (h *keeperHost) Session(ctx context.Context, peer v2node.DeviceID, opt v2node.DialOpt) (v2node.Peer, *mux.Session, error) {
-	p, s, err := h.rt.Session(ctx, peer, opt)
-	h.note(err)
-	return p, s, err
-}
-
-func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget, opt v2node.DialOpt) (*v2node.BootstrapResult, error) {
-	res, err := h.rt.DialBootstrap(ctx, t, opt)
-	h.note(err)
-	return res, err
-}
-
-// dialCandidateCards follows the cards a bare bootstrap address answered with: such a card is a
-// lead, not a verified peer, so it is dialed through the ordinary session path that checks it.
-func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap.Candidate) (int, string) {
-	if h == nil {
-		return 0, ""
-	}
-	class := ""
-	for _, cand := range cands {
-		if cand.Card == nil {
-			continue
-		}
-		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
-		_, _, err := h.Session(dctx, v2node.DeviceID(cand.Card.DeviceID), v2node.DialOpt{Card: cand.Card})
-		cancel()
-		if err == nil {
-			return 1, ""
-		}
-		class = v2node.DialFailureClass(err)
-	}
-	return 0, class
-}
-
-// dialBootstrapEntries runs one bootstrap pass over the entries and follows the cards of bare
-// addresses: such a card is a lead, not a verified peer, so it is dialed through the ordinary
-// session path that checks it.
-func dialBootstrapEntries(ctx context.Context, h bootstrap.Host, entries []bootstrap.Entry, log *slog.Logger) (int, string) {
-	rep := bootstrap.New(h, entries, time.Now).Log(log).Run(ctx)
-	joined := rep.Joined
-	class := ""
-	if joined == 0 && len(rep.Candidates) > 0 {
-		n, c := dialCandidateCards(ctx, h, rep.Candidates)
-		joined += n
-		class = c
-	}
-	return joined, class
-}
-
-// dialEntries dials the entry list, as the bootstrap service does at start; user entries stay
-// Explicit and keep their own policy exemption.
-func (s *v2Stack) dialEntries(ctx context.Context) (int, string) {
-	if s.boot == nil || s.rt == nil {
-		return 0, ""
-	}
-	entries := s.boot.Entries()
-	if len(entries) == 0 {
-		return 0, ""
-	}
-	h := &keeperHost{rt: s.rt}
-	joined, class := dialBootstrapEntries(ctx, h, entries, s.log)
-	if class != "" {
-		h.noteClass(class)
-	}
-	h.mu.Lock()
-	class = h.class
-	h.mu.Unlock()
-	if joined == 0 {
-		// An entry line may be older than the card the node has published since: the card is the
-		// last try, an ordinary dial under the policy. The class stays that of the entries.
-		_, named := splitCards(s.knownCards(), s.entryDevices())
-		leads := make([]bootstrap.Candidate, 0, len(named))
-		for _, c := range named {
-			leads = append(leads, bootstrap.Candidate{Card: c})
-		}
-		joined, _ = dialCandidateCards(ctx, s.rt, leads)
-		if joined > 0 {
-			class = ""
-		}
-	}
-	return joined, class
+	s.keep = newV2Keeper(s.entry().keeperConfig(log, onChange))
+	s.keep.start(ctx)
 }

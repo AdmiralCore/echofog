@@ -31,7 +31,7 @@ func TestKeeperLeavesAManualEntryNodeToTheEntryList(t *testing.T) {
 	eventually(t, "a holds a live session", func() bool { return s.rt.LiveCount() > 0 })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	joined, _ := s.dialCards(ctx)
+	joined, _ := s.entry().dialCards(ctx)
 	require.Equal(t, 1, joined, "without a manual entry the card of the node is dialed")
 
 	st, err := b.api.GetAccessStatus()
@@ -39,9 +39,9 @@ func TestKeeperLeavesAManualEntryNodeToTheEntryList(t *testing.T) {
 	_, err = s.boot.AddCustom(st.Link)
 	require.NoError(t, err)
 
-	joined, _ = s.dialCards(ctx)
+	joined, _ = s.entry().dialCards(ctx)
 	require.Zero(t, joined, "the card of a manual entry node was dialed outside the entry list")
-	joined, _ = s.dialEntries(ctx)
+	joined, _ = s.entry().dialEntries(ctx)
 	require.Equal(t, 1, joined, "the entry list reaches its node")
 }
 
@@ -71,7 +71,7 @@ func TestKeeperFallsBackToTheCardOfAStaleEntry(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	joined, class := s.dialEntries(ctx)
+	joined, class := s.entry().dialEntries(ctx)
 	require.Equal(t, 1, joined, "the card of the entry node is the last try")
 	require.Empty(t, class)
 }
@@ -206,11 +206,11 @@ func TestCheckedEntryIsListedOnlyForTheUsersOwnLine(t *testing.T) {
 	_, err := s.boot.AddCustom(own)
 	require.NoError(t, err)
 	for line, want := range map[string]bool{own: true, "noise3://192.0.2.61:4430?mask=" + mask: false} {
-		e, err := s.checkedEntry(line)
+		e, err := s.entry().checkedEntry(line)
 		require.NoError(t, err)
 		require.Equal(t, want, e.Listed, line)
 	}
-	_, err = s.checkedEntry("not an entry")
+	_, err = s.entry().checkedEntry("not an entry")
 	require.Error(t, err)
 	require.NotNil(t, s.keep.cfg.beginRun, "the keeper of a running stack dials in runs")
 }
@@ -240,8 +240,8 @@ func TestALoneNodeReportsNoEntry(t *testing.T) {
 	a.api.v2l.Lock()
 	s := a.api.v2s
 	a.api.v2l.Unlock()
-	require.False(t, s.hasRoute())
+	require.False(t, s.entry().hasRoute())
 	_, err := s.boot.AddCustom("noise3://192.0.2.50:4430?mask=" + "0202020202020202020202020202020202020202020202020202020202020202")
 	require.NoError(t, err)
-	require.True(t, s.hasRoute())
+	require.True(t, s.entry().hasRoute())
 }

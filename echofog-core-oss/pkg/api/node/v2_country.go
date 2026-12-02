@@ -34,20 +34,14 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 		return st, nil
 	}
 	st.Protocol = 2
-	dir := n.v2Dir()
-	if dir == "" {
-		return st, errors.New("v2 settings: no profile directory")
-	}
-	set, err := loadV2Settings(dir)
+	e := n.entry()
+	code, err := e.host.Country()
 	if err != nil {
 		return st, err
 	}
-	st.Code = set.Country
-	n.v2l.Lock()
-	s := n.v2s
-	n.v2l.Unlock()
-	if s != nil && s.rt != nil {
-		cc, src := s.rt.OwnCountry()
+	st.Code = code
+	if e.rt != nil {
+		cc, src := e.rt.OwnCountry()
 		st.Source, st.Detected = string(src), cc
 	}
 	return st, nil
@@ -69,17 +63,7 @@ func (n *NodeApi) SetCountry(choice string) error {
 	if isCountryCode(choice) {
 		choice = strings.ToUpper(choice)
 	}
-	dir := n.v2Dir()
-	if err := updateV2Settings(dir, func(s *v2Settings) { s.Country = choice }); err != nil {
-		return err
-	}
-	n.v2l.Lock()
-	s := n.v2s
-	n.v2l.Unlock()
-	if s != nil && s.rt != nil {
-		s.rt.SetCountry(choice)
-	}
-	return nil
+	return n.entry().setCountry(choice)
 }
 
 func isCountryCode(cc string) bool {
