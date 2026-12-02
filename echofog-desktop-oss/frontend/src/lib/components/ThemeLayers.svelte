@@ -73,7 +73,9 @@
   }
 
   // each layer has a function of its own: the loop keeps its callbacks by identity
-  const tick = (t) => draw(t);
+  // time counts from the first frame of this layer: a clock of hours would cost the shader its precision
+  let began = null;
+  const tick = (t) => { if (began === null) began = t; draw(t - began); };
 
   function draw(t) {
     if (!gl || !cv || !layer) return;

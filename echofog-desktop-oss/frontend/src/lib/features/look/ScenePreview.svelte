@@ -20,7 +20,8 @@
   let stop = null;
   let holder;
   let hidden = typeof document !== 'undefined' && document.hidden;
-  const tick = (t) => { if (gl && scene) gl.draw(t + SH[scene].t0, rgb()); };
+  let began = null;
+  const tick = (t) => { if (began === null) began = t; if (gl && scene) gl.draw(t - began + SH[scene].t0, rgb()); };
 
   function rgb() {
     try {
@@ -53,7 +54,7 @@
     if (stop) { stop(); stop = null; }
     if (!gl) return;
     if (on) stop = animate(tick);
-    else tick(0);
+    else if (scene) gl.draw(SH[scene].t0, rgb());
   }
 
   const seen = () => { hidden = document.hidden; };
