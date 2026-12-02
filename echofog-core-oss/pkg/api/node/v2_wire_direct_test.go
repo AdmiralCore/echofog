@@ -43,3 +43,20 @@ func TestV2DesktopTellsItsAddressToContacts(t *testing.T) {
 	copy(id[:], raw)
 	eventually(t, "b is a peer that may learn a's address", func() bool { return cfg.Direct.Peer(id) })
 }
+
+// A desktop without a listener punches from a socket of its own and asks the router to forward that
+// socket's port only. Nothing of it is in a card.
+func TestV2DesktopWithoutAListenerPunchesFromItsOwnSocket(t *testing.T) {
+	p := newV2Peer(t, "socket")
+	p.api.v2h.Listen = nil
+	var got v2node.Config
+	p.api.v2h.OnConfig = func(c *v2node.Config) { got = *c }
+	p.start()
+
+	ps, ok := got.PunchNet.(*v2node.PunchSocket)
+	require.True(t, ok, "punch network %T", got.PunchNet)
+	require.True(t, ps.MapPort, "the socket's port is not forwarded")
+	require.False(t, got.Profile.PortMapping, "listener ports are forwarded by default")
+	require.Empty(t, got.Listeners)
+	require.Empty(t, got.ListenerSources, "the socket is a listener of the node")
+}

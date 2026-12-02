@@ -722,9 +722,13 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	var carriers []carrier.Listener
 	var cardLs []cards.Listener
 	var sources []node.ListenerSource
-	// Hole punching leaves from the socket of the node's listener (T6.2). Without a listener there is
-	// no socket, and the node does not punch.
+	// Hole punching leaves from the socket of the node's listener (T6.2); a node without one punches
+	// from a socket of its own, whose port alone the router is asked to forward (services.md §6.4).
 	punch := &node.Noise3Punch{}
+	var punchNet node.PunchNetwork = punch
+	if n.v2h.Listen == nil && set.Listen == "" {
+		punchNet = &node.PunchSocket{MapPort: true}
+	}
 	var local []netip.Addr
 	shapeProfile, err := shape.Builtin(shape.IDDefaultUDP)
 	if err != nil {
@@ -795,7 +799,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		ChatDir:   n.v2h.ChatDir,
 		// direct paths (WIRE-1): the observed address, the punch socket, and who may learn ours
 		Features: node.AppFeatures(),
-		PunchNet: punch,
+		PunchNet: punchNet,
 		Direct: node.DirectPolicy{Peer: func(nd [32]byte) bool {
 			a := getApp()
 			return a != nil && a.MayLearnAddress(nd)

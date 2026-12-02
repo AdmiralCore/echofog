@@ -50,3 +50,40 @@ func TestSharesSpace(t *testing.T) {
 		t.Fatal("a removed member still counts")
 	}
 }
+
+// A contact the user blocked may not learn the address, though they are in a space together: the
+// space alone would let them (SharesSpace does not look at blocks).
+func TestMayLearnAddressNotOfABlockedMemberOfASharedSpace(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	g, err := alice.app.CreateGroup(ctx, "Команда", "", app.GroupPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	node := hex.EncodeToString(bob.node[:])
+	// bob is a contact of alice's (a record of the contact book), then blocked
+	if err := alice.rig.kv.Put([]byte("c/"+node), []byte(`{"d":"`+node+`","a":"Боб","t":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !alice.app.MayLearnAddress(bob.node) {
+		t.Fatal("a contact of a shared space may not learn the address")
+	}
+	if err := alice.app.Block(node); err != nil {
+		t.Fatal(err)
+	}
+	if !alice.app.SharesSpace(bob.node) {
+		t.Fatal("the stand is wrong: the space is gone")
+	}
+	if alice.app.MayLearnAddress(bob.node) {
+		t.Fatal("a blocked member of a shared space may learn the address")
+	}
+}

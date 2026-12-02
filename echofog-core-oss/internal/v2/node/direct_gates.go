@@ -21,7 +21,8 @@ type DirectPolicy struct {
 	Enabled func() bool
 	// Peer says whether the account behind node may learn this node's address: a contact the user
 	// keeps or a member of a shared space. It is asked for a node without a listener, whose address
-	// is in no card. Nil: accepted contacts only.
+	// is in no card, and for every node when it is set. Nil: a node without a listener tells accepted
+	// contacts only; one with a listener tells whoever the other conditions let.
 	Peer func(node [32]byte) bool
 }
 
@@ -79,6 +80,51 @@ func peerAddrOf(c mux.Carrier) netip.AddrPort {
 		return p.PeerAddr()
 	}
 	return netip.AddrPort{}
+}
+
+// relayOf is the device of the relay a carrier is a circuit through.
+func relayOf(c mux.Carrier) [32]byte {
+	if p, ok := c.(interface{ RelayDevice() [32]byte }); ok {
+		return p.RelayDevice()
+	}
+	return [32]byte{}
+}
+
+// Mask and SetPeerMask pass punch.Keyed on to a network that has a key of its own.
+func (n *netOnUse) Mask() []byte {
+	if k, ok := n.use().(punch.Keyed); ok {
+		return k.Mask()
+	}
+	return nil
+}
+
+func (n *netOnUse) SetPeerMask(mask []byte) {
+	if k, ok := n.use().(punch.Keyed); ok {
+		k.SetPeerMask(mask)
+	}
+}
+
+// hidesAddress says whether only a peer that may learn this node's address is told it: a node without
+// a listener, one that punches from a socket of its own, and any node whose application says by
+// Direct.Peer who may. The address a listener node offers is not always the one in its card (an
+// advertised host that is another machine), so the answer of the application counts there too.
+func (r *Runtime) hidesAddress() bool {
+	if _, ok := r.cfg.PunchNet.(*PunchSocket); ok || r.cfg.Direct.Peer != nil {
+		return true
+	}
+	return r.ReachOnly()
+}
+
+// mayKeepPunched says whether the peer of a live session may still know this node's address.
+func (r *Runtime) mayKeepPunched(device DeviceID) bool {
+	est := r.liveMainSession(device)
+	if est == nil || est.Peer == nil {
+		return true // no session left: its paths end with it
+	}
+	if r.accessMgr != nil && r.barred(est.Peer.NodeID) {
+		return false
+	}
+	return !r.hidesAddress() || r.directContact(est.Peer.NodeID)
 }
 
 // netOnUse takes the punch network of a session when the engine first needs it, which is only when

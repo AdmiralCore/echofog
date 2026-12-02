@@ -23,6 +23,11 @@ parameters (K4). Bootstrap entries MUST carry at least the node ID (better the w
 `host:port` without either can be dialed only with the XX bootstrap handshake under a throwaway
 identity ([handshake.md](handshake.md) §4.2), and nothing learned through it is trusted.
 
+One exception: the masking key of a **punch socket** and the addresses beside it, taken from the
+peer's `PUNCH_OFFER` ([services.md](services.md) §6.4). The offer arrives inside the end-to-end
+session that the peer's signed card authenticated. The key is used with that peer, for the attempts of
+that offer, with the default shape profile; it is never stored, passed on or used for anything else.
+
 **Decision D21 (mesh carrier).** The initiator selects the suite as follows.
 
 1. If the responder's card has `role = server`, the initiator MUST use a camouflaged suite
@@ -30,7 +35,9 @@ identity ([handshake.md](handshake.md) §4.2), and nothing learned through it is
    same country (see 3). A card with flag `domestic-only` is never dialed across a border. A server card without a camouflaged address is not dialed directly across a
    border; it is reached through a relay.
 2. If the initiator is in the same country as the responder and holds a peer- or invite-scope card
-   with a noise3 address (§2.1), it MAY use `noise3` on a path that meets the path requirement of §2.4.
+   with a noise3 address (§2.1), or the key of the responder's punch socket from the `PUNCH_OFFER` of
+   a live session with it (see above), it MAY use `noise3` on a path that meets the path requirement of
+   §2.4.
 3. "Same country" requires positive knowledge: both public addresses map to the same country in the
    node's built-in offline GeoIP database. An unknown country counts as a border. A node MUST NOT query
    an online GeoIP service with peer addresses (K7). The initiator's **own** country may come from the
@@ -663,6 +670,11 @@ has encoded frames of every session-level type with a fixed payload.
   (IPv6: /32) networks agree on the IP, and never breaks a tie by any ordering; NAT classification
   needs 3 observations. A divergent IP from one peer is a suspicious observation, not evidence of a
   symmetric NAT. A node MAY use STUN from a separate socket with randomised timing outside guard mode.
+- **One report for punching.** For the candidates of a punch socket and for the same-NAT test of
+  [services.md](services.md) §6.4, and for nothing else, a node uses the report of **one** peer: the
+  relay that sent the `PEER_ADDR` in use, on the node's own session with it. A report of the punch
+  peer or of any other node is never used. It decides neither the public address (cards, the DHT, NAT
+  classification) nor the own country.
 
 ### 7.3 GOAWAY
 

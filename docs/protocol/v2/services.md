@@ -342,7 +342,10 @@ country is the user's setting, else the platform's hint, else GeoIP of a public 
 one that is on its interface or that two networks agree on (wire.md §7.2). **One report never
 decides it**; "do not specify a country" means there is none. A node without a listener gives its
 address to a contact the user keeps or a member of a shared space only, never to a blocked one, a
-redeemer not yet accepted, or on an invitation. Two conditions are about the peer: its country and
+redeemer not yet accepted, or on an invitation. A node whose application states who may learn the
+address holds to that with a listener too, also when it agrees to an exchange of addresses at the
+relay: the caller is then the node the relay names in `INCOMING.source`, and a node it does not let
+learn the address is answered with no agreement. Two conditions are about the peer: its country and
 the route policy row for it, both by GeoIP of `PEER_ADDR`. They are decided when `PEER_ADDR` is
 known, never before: asking for and agreeing to addresses do not depend on them (before it there is
 no destination to ask the policy about). A side that may not punch answers a `PUNCH_OFFER` with an
@@ -353,20 +356,26 @@ not learn which condition failed.
    then does R send `PEER_ADDR` with each end's observed public address to the other. A node keeps the
    `PEER_ADDR` of the newest circuit of the session, also of a circuit that only added a path
    (PATH_BIND).
-2. Inside the end-to-end session, A (the session initiator) sends `PUNCH_OFFER{addrs, nonce}`; B
+2. Inside the end-to-end session, A (the session initiator) sends `PUNCH_OFFER{addrs, nonce, mask}`; B
    answers with its own `PUNCH_OFFER` with the same nonce. Each side accepts at most 4 targets from the
    other, and only addresses whose IP equals the IP in `PEER_ADDR` or appears in the peer's card;
    private (LAN) addresses only if both `PEER_ADDR` IPs are equal. Nothing else is ever a target (V4).
+   A node knows its own `PEER_ADDR` IP as the relay that sent `PEER_ADDR` reports it (wire.md §7.2).
 3. A measures the session RTT with PING, sends `PUNCH_SYNC{nonce}`, and starts after RTT/2; B starts on
    receipt of PUNCH_SYNC.
-4. A, the noise3 initiator, sends fresh Init datagrams (wire.md §2.4) to each target using the noise3
-   key of B's peer card. B sends 3–6 junk datagrams of `uniform(32, 256)` bytes, `uniform(10, 40)` ms
-   apart, to each of A's targets to open its NAT mapping, and accepts A's Inits on its noise3 listener.
+4. A, the noise3 initiator, sends fresh Init datagrams (wire.md §2.4) to each target using the `mask`
+   of B's offer with the default shape profile; without `mask`, the noise3 key of B's peer card (a node
+   that punches from its listener). B sends 3–6 junk datagrams of `uniform(32, 256)` bytes, `uniform(10, 40)` ms
+   apart, to each of A's targets to open its NAT mapping, and accepts A's Inits on its punch socket or, if it
+   punches from its listener, on its noise3 listener.
    A sends at most 24 datagrams per attempt.
 5. The first noise3 flow that completes its inner QUIC handshake becomes a carrier; A sends `PATH_BIND`
    on its stream 0 ([wire.md](wire.md) §8.2). No new Noise handshake is needed.
 6. Each attempt has 5 s; at most 2 attempts, then the session stays relayed and may try again after
-   `uniform(90, 150)` s. PUNCH_OFFER at most once per 30 s per session.
+   `uniform(90, 150)` s. PUNCH_OFFER at most once per 30 s per session. A leaves at least 32 s
+   between its offers: B counts its 30 s from when it received the last one, and an offer with a
+   quicker trip than the one before would get no answer. A node that holds a punched path watches it
+   and starts a new round once the session has no direct path that may carry.
 7. Symmetric NATs (birthday-style punching with many ports) use the feature `birthday-punch`, §6.4.1.
    Without it, or when it is not chosen, the steps above are the whole algorithm.
 8. **A limit per target address.** A node makes at most 4 attempts at one target IP in any hour, for
@@ -374,6 +383,32 @@ not learn which condition failed.
    whatever the number of ports. An address that has had its attempts gets no datagram; a node whose
    table of such addresses is full refuses new ones. A relay that lies in `PEER_ADDR` cannot make a
    node send to a victim more than this.
+
+**The punch socket.** A node with no listener of its own punches from a noise3 endpoint that is **not
+a listener**. It exists while the node may punch and is closed when a condition of "When" fails.
+
+- **Port and key.** A random UDP port and a masking key of its own, new with every socket: never the
+  device key or the contacts key, and never in a card, a link, a group record, the DHT or PEX. Port
+  and key leave the node only in `PUNCH_OFFER`; a node offers `mask` only beside at least one address,
+  and a refusal carries neither. A node with such a socket gives its address only to the peers a node
+  without a listener may give it to (above). When one of those who learned them may no longer (removed
+  or blocked), their paths on the socket are closed at once and new attempts use a new socket; the old
+  one stays only for the other paths it carries.
+- **Closed outside attempts.** An Init that would start a flow is looked at only from the IP of a
+  target of an attempt that is running (any port); so is a successor Init for a flow that never carried
+  data. The restart of an established flow from its own address (wire.md §2.6) stays. Anything else is
+  dropped before public-key work.
+- **Bind only.** The socket has an accept path of its own: the first frame of stream 0 MUST be
+  `PATH_BIND` of a live session with a peer of the attempt that is running against the carrier's
+  address. A handshake or anything else closes the carrier silently.
+- **Candidates**, at most 4: the IP the relay of `PEER_ADDR` reports (wire.md §7.2) with the port of
+  the socket; with a router mapping (UPnP, NAT-PMP, PCP) of that port, the mapped port with the same
+  IP, only when the mapping's external IP equals it; up to 2 private addresses with the port of the
+  socket, **only** when that IP equals the IP in the peer's `PEER_ADDR` (both behind one NAT); and the
+  node's public address (§7.2 of wire.md) with the port of the socket, when it has one. Private
+  addresses are those of real interfaces, not of a tunnel, a VPN or a virtual machine. A mapping is
+  asked for only while the socket exists, with a short lifetime, and removed with it; it goes into no
+  card.
 
 #### 6.4.1 Birthday punching (feature `birthday-punch`)
 

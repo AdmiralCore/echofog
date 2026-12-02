@@ -925,6 +925,9 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		cancel()
 	}
 	closeListeners(listeners)
+	if ps, ok := r.cfg.PunchNet.(*PunchSocket); ok {
+		ps.shutdown()
+	}
 	// the router forgets the forwarded ports now, not when their lifetime runs out
 	_ = r.pm.Close(ctx)
 	if dhtTable != nil {
