@@ -358,3 +358,13 @@ func (r *Runtime) AbandonDirect(peer DeviceID) {
 
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
+
+// HeldDatagramCircuits is how many datagram circuits the node holds that no DGRAM_ATTACH has named.
+func (r *Runtime) HeldDatagramCircuits() int {
+	r.dg.mu.Lock()
+	defer r.dg.mu.Unlock()
+	return len(r.dg.held)
+}
+
+// MayHoldDatagrams says whether the node would accept a datagram circuit offered for a source node.
+func (r *Runtime) MayHoldDatagrams(source []byte) bool { return r.relayc.mayHoldDatagrams(source) }

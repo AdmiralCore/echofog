@@ -93,8 +93,10 @@ func (c *relayClient) offerDatagrams(est *session.Established, circ *relay.Circu
 	}
 	go func() {
 		defer r.wg.Done()
-		ctx, cancel := context.WithTimeout(r.ctx, dgAttachWait)
-		defer cancel()
+		// the context lives as long as the circuit (its anchor stream is opened with it); only the
+		// asking is bounded in time
+		ctx, cancel := context.WithCancel(r.ctx)
+		asking := time.AfterFunc(dgAttachWait, cancel)
 		opt.WantAddr = false
 		var dc *relay.DatagramCircuit
 		var err error
@@ -105,17 +107,26 @@ func (c *relayClient) offerDatagrams(est *session.Established, circ *relay.Circu
 			}
 			var refused *relay.RefusedError
 			if !errors.As(err, &refused) || refused.Reason != relay.ReasonUnavailable {
+				asking.Stop()
+				cancel()
 				return
 			}
 			select {
 			case <-time.After(dgOfferPause):
 			case <-ctx.Done():
+				cancel()
 				return
 			}
 		}
+		asking.Stop()
 		if err != nil {
+			cancel()
 			return
 		}
+		go func() { // the context ends with the circuit
+			<-dc.Done()
+			cancel()
+		}()
 		dc.SetLink(hop.Datagrams)
 		pid, ok := est.Session.PathIDOfCarrier(circ)
 		if !ok {

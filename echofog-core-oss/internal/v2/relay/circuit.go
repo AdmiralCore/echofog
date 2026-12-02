@@ -46,8 +46,9 @@ type Circuit struct {
 	st0Cond chan struct{} // closed when st0 is set
 	opened  bool          // the plain stream 0 was handed out
 	dgrams  *DatagramCircuit
-	merged  bool        // datagrams are read from the stream and the datagram circuit together
-	sIn     chan []byte // what the stream's mux received, while merged
+	pumpOn  sync.Once
+	sIn     chan []byte   // what the stream's mux received, handed to ReceiveDatagram by pumpStream
+	dgNote  chan struct{} // closed, and made anew, each time a datagram circuit is attached
 	done    chan struct{}
 	closeMu sync.Once
 	started time.Time
@@ -59,7 +60,7 @@ type Circuit struct {
 func NewCircuit(p Pipe, cb [32]byte, cid uint64, client bool) *Circuit {
 	c := &Circuit{pipe: p, cb: cb, client: client, cid: cid,
 		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now(),
-		sIn: make(chan []byte, 64)}
+		sIn: make(chan []byte, 64), dgNote: make(chan struct{})}
 	c.rc = mux.NewRecordConn(countedPipe{p, &c.carried})
 	return c
 }
@@ -276,12 +277,9 @@ func (c *Circuit) DatagramQueue() (now, peak int) {
 func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {
 	c.mu.Lock()
 	c.dgrams = d
-	start := !c.merged
-	c.merged = true
+	close(c.dgNote) // a receiver blocked on the stream alone wakes and reads both
+	c.dgNote = make(chan struct{})
 	c.mu.Unlock()
-	if start {
-		go c.pumpStream()
-	}
 }
 
 // pumpStream hands what the stream's mux receives to ReceiveDatagram, for as long as the circuit lives:
@@ -350,13 +348,15 @@ func (c *Circuit) SendDatagram(d []byte) error {
 	return conn.SendDatagram(d)
 }
 
-// ReceiveDatagram implements mux.Carrier.
+// ReceiveDatagram implements mux.Carrier. It reads the stream's mux and the datagram circuit together
+// (whichever the peer sends on: a peer that attached a datagram circuit sends on it, one that fell back
+// sends on the stream), and wakes when a datagram circuit is attached while it waits.
 func (c *Circuit) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	c.mu.Lock()
-	dg, merged := c.dgrams, c.merged
-	c.mu.Unlock()
-	if merged {
-		// both sources at once: a peer sends on the datagram circuit, or on the stream after it fell back
+	c.pumpOn.Do(func() { go c.pumpStream() })
+	for {
+		c.mu.Lock()
+		dg, note := c.dgrams, c.dgNote
+		c.mu.Unlock()
 		var in <-chan []byte
 		if dg != nil {
 			in = dg.in
@@ -366,17 +366,13 @@ func (c *Circuit) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 			return b, nil
 		case b := <-c.sIn:
 			return b, nil
+		case <-note:
 		case <-c.done:
-			return nil, ErrCircuitClosed
+			return nil, mux.ErrConnClosed
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
-	conn, err := c.waitConn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return conn.ReceiveDatagram(ctx)
 }
 
 // circuitStream is stream 0 of a circuit: kind-0 records until sealing starts, then stream 0 of

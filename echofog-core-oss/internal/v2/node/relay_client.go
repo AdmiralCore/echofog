@@ -398,9 +398,10 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		st.Reset(frame.CodeRefused)
 		return
 	}
+	var freed sync.Once
 	select {
 	case c.sem <- struct{}{}:
-		defer func() { <-c.sem }()
+		defer freed.Do(func() { <-c.sem })
 	default:
 		st.Reset(frame.CodeOverloaded)
 		return
@@ -461,6 +462,14 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 	}
 	if err == nil && in.Datagram != nil {
 		c.hold(est, in)
+		// The stream of a datagram circuit anchors it: whoever owns this handler closes the stream
+		// when it returns, which would end the circuit at the relay. It waits for the circuit instead,
+		// and gives its slot back first: a circuit is no handshake.
+		freed.Do(func() { <-c.sem })
+		select {
+		case <-in.Datagram.Done():
+		case <-ctx.Done():
+		}
 		return
 	}
 	if err != nil || in.Stream == nil {
