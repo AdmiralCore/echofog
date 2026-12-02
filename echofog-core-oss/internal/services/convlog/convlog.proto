@@ -161,6 +161,13 @@ message GroupMetaBody {
   string description = 2;
 }
 
+// GroupLookBody is the look of a group (kind 17, docs/protocol/v2/group-look.md): the bytes of a preset the
+// core does not read, and the file of the group that holds its picture or video (16 bytes, or none).
+message GroupLookBody {
+  bytes preset = 1;
+  bytes fid    = 2;
+}
+
 // MemberProfileBody is a member's own name, avatar and contact permit (kind MEMBER PROFILE, 16; last
 // writer wins; see docs/protocol/v2/member-profile.md). The record replaces all three.
 message MemberProfileBody {
