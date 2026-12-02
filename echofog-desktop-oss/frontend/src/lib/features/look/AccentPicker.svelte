@@ -16,9 +16,10 @@
   let hexText = '';
   let editing = false;
 
-  $: base = $accent || themeAccent($skin, $resolvedTheme);
+  let base = $accent || themeAccent($skin, $resolvedTheme);
   let hsl = rgb2hsl(hex2rgb(base));
   let lastHex = base;
+  $: base = $accent || themeAccent($skin, $resolvedTheme);
   $: if (base !== lastHex) { hsl = rgb2hsl(hex2rgb(base)); lastHex = base; } // the colour changed from outside: the hue is read anew
   $: rgb = hex2rgb(base);
   $: chs = channels(mode, hsl, rgb);
@@ -72,5 +73,5 @@
   .row { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
   .swatch { width: 28px; height: 28px; flex: none; border-radius: var(--r-md); border: 1px solid var(--border-strong); }
   .hex { width: 88px; font-family: var(--mono); }
-  .rgbtxt { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); flex: 1; min-width: 0; }
+  .rgbtxt { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); flex: 1; min-width: 0; white-space: nowrap; }
 </style>

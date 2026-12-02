@@ -15,7 +15,7 @@
     <h3 class="grp">{$t('look.group.' + g)}</h3>
     <div class="grid">
       {#each cardsOfGroup(g) as c (c.id)}
-        <button type="button" class="card" class:on={on === c.id} role="radio" aria-checked={on === c.id} on:click={() => pickCard(c.id, { skin, theme })}>
+        <button type="button" class="card" title={$t('look.skin.' + c.id)} class:on={on === c.id} role="radio" aria-checked={on === c.id} on:click={() => pickCard(c.id, { skin, theme })}>
           <span class="pv" style={c.preview.bg ? `background:${c.preview.bg}` : ''} aria-hidden="true">
             {#each c.preview.p as col}<i style="background:{col}"></i>{/each}
             <u style="background:{c.preview.a}"></u>
