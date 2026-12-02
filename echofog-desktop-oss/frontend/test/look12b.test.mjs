@@ -107,3 +107,54 @@ test('the avatar: black letters where white does not read, inline; no mark for a
   assert.match(avatar, /color:\{darkInk \? '#000' : '#fff'\}/);
   assert.doesNotMatch(avatar, /font-semibold text-white/);
 });
+
+// ---- LOOK-12b-2: the token --text-sub is held by contrast, not only by "reads": it must sit strictly between the muted text and the text,
+// on every theme. That catches --faint, a bare var(--muted), and a mix that leans to --text (30 % muted). A mix of 50-80 % passes.
+function crOn(v, tok, base) { return ratio(over(color(v[tok], v), base), base); }
+function sub(v) {
+  const bg = over(color(v['--bg'], v), [0, 0, 0]);
+  const bin = over(color(v['--bubble-in'], v), bg);
+  const surf = over(color(v['--surface-1'], v), bg);
+  return [['bubble-in', bin], ['surface-1', surf], ['bg', bg]].map(([n, base]) => ({ n, base, sub: crOn(v, '--text-sub', base), muted: crOn(v, '--muted', base), text: crOn(v, '--text', base), faint: crOn(v, '--faint', base) }));
+}
+
+test('--text-sub is stronger than --muted and weaker than --text on every theme and the default look (not --faint, not a bare --muted, not a mix near the text)', () => {
+  let lo = 9, hi = 0;
+  for (const [id, v] of sets()) {
+    for (const r of sub(v)) {
+      const pos = (r.sub - r.muted) / (r.text - r.muted); // 0 = as muted, 1 = as text
+      assert.ok(r.sub > r.muted + 0.05, `${id} on ${r.n}: --text-sub ${r.sub.toFixed(2)} is not above --muted ${r.muted.toFixed(2)} (--faint ${r.faint.toFixed(2)})`);
+      assert.ok(r.sub < r.text - 0.05, `${id} on ${r.n}: --text-sub ${r.sub.toFixed(2)} is as strong as --text ${r.text.toFixed(2)}`);
+      assert.ok(pos >= 0.12 && pos <= 0.6, `${id} on ${r.n}: position ${pos.toFixed(2)} between --muted and --text`);
+      lo = Math.min(lo, pos); hi = Math.max(hi, pos);
+    }
+  }
+  assert.ok(hi > lo, `positions ${lo.toFixed(2)}..${hi.toFixed(2)}`);
+});
+
+test('the formula of --text-sub is the same on :root and in the common block of the themes, and it mixes --muted and --text', () => {
+  const re = /color-mix\(in srgb,\s*var\(--muted\)\s*(\d+)%,\s*var\(--text\)\)/;
+  const a = rootTokens['--text-sub'].match(re);
+  const b = skinCommon['--text-sub'].match(re);
+  assert.ok(a && b, 'a mix of --muted and --text');
+  assert.equal(a[1], b[1]);
+  assert.ok(+a[1] >= 50 && +a[1] <= 80, 'muted share ' + a[1]);
+});
+
+test('the avatar picks the ink by contrast: the real rule in the component, and every colour of the palette gets the ink that reads', async () => {
+  assert.match(avatar, /\$:\s*darkInk\s*=\s*ink\(hex2rgb\(tint\)\)\s*===\s*'#000';/);
+  assert.match(avatar, /color:\{darkInk \? '#000' : '#fff'\}/);
+  const C = await import('../src/lib/color.js');
+  const store = rd('../src/lib/stores/peers.store.js');
+  const palette = [...store.match(/const PALETTE = \[([^\]]*)\]/)[1].matchAll(/'(#[0-9a-f]{6})'/g)].map((m) => m[1]);
+  assert.ok(palette.length >= 8);
+  for (const hex of palette) {
+    const bgc = color(hex, {});
+    const white = ratio([255, 255, 255, 1].slice(0, 3), bgc);
+    const black = ratio([0, 0, 0], bgc);
+    const dark = C.ink(C.hex2rgb(hex)) === '#000';
+    assert.equal(dark, black > white, `${hex}: the ink that reads best is ${black > white ? 'black' : 'white'}`);
+    const got = Math.max(dark ? black : white, 0);
+    assert.ok(got >= Math.min(4.5, Math.max(white, black)), `${hex}: ink ${got.toFixed(2)}`);
+  }
+});
