@@ -35,7 +35,7 @@ export function score({ ref, h264, csv, size, fps, kbps, model }) {
   const dir = mkdtempSync(join(tmpdir(), 'vmaf-'));
   try {
     const r = spawnSync('ffmpeg', ffmpegArgs({ ref, h264, w, h, fps, model: m, logName: 'log.json' }), { cwd: dir, encoding: 'utf8' });
-    if (r.status !== 0) throw new Error('ffmpeg failed: ' + (r.stderr || r.error));
+    if (r.status !== 0) throw new Error('ffmpeg failed: status ' + r.status + ' signal ' + r.signal + ' ' + (r.stderr || r.error));
     const vmaf = parseVmafLog(JSON.parse(readFileSync(join(dir, 'log.json'), 'utf8')));
     return { model: m, ...summarize({ vmaf, fps, rows: parseFrameCSV(readFileSync(csv, 'utf8')), kbps }) };
   } finally {
