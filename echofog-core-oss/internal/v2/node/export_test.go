@@ -269,3 +269,12 @@ var DirectChatAllowed = func(r *Runtime) bool { return r.directChatAllowed() }
 func PairBackoff(r *Runtime, host, sni string) (time.Time, bool) {
 	return r.policy.Backoff(session.Pair{Host: host, SNI: sni})
 }
+
+// RelayTargetForTest is the device the relay of this node invites for a rendezvous CONNECT of the account.
+func (r *Runtime) RelayTargetForTest(account NodeID) (DeviceID, bool) {
+	t, ok := relayDirectory{r}.Lookup([32]byte(account))
+	if !ok {
+		return DeviceID{}, false
+	}
+	return t.Peer().Device, true
+}
