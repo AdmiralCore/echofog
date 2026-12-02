@@ -51,7 +51,7 @@ export function tableRow(name, s) {
 export const tableHeader =
   '| run | VMAF mean | VMAF p5 | VMAF min 1 s | QP mean | QP p95 | IDR, ms of bitrate | encode p95, ms | Mbit/s |\n|---|---|---|---|---|---|---|---|---|';
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args(process.argv.slice(2));
   for (const k of ['ref', 'h264', 'csv', 'size', 'fps', 'kbps']) if (!a[k]) { console.error('missing --' + k); process.exit(2); }
   const s = score({ ref: a.ref, h264: a.h264, csv: a.csv, size: a.size, fps: +a.fps, kbps: +a.kbps, model: a.model });

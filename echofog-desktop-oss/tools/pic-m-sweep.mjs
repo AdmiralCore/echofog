@@ -9,7 +9,7 @@
 // encoder (preset, AQ, buffer, layers, IDR) comes from the environment, as TestNvencQualityBench reads it; with nothing
 // set it is what the stream runs now except the layers, which follow the stream's rule (3 from 48 fps) here.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { score } from './vmaf-compare.mjs';
@@ -27,6 +27,22 @@ const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
   return i > 0 ? process.argv[i + 1] : def;
 };
+
+/** Every <clip>-<scenario>-r<k>.json in dir, grouped by clip and scenario in the order of CLIPS and SCENARIOS, so runs of one clip at a time make one table. */
+export function collect(dir) {
+  const files = readdirSync(dir);
+  const results = {};
+  for (const clip of CLIPS) {
+    for (const s of SCENARIOS) {
+      const rs = files
+        .filter((f) => f.startsWith(`${clip}-${s.name.replace('@', '_')}-r`) && f.endsWith('.json'))
+        .sort()
+        .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
+      if (rs.length) results[`${clip}|${s.name}`] = rs;
+    }
+  }
+  return results;
+}
 
 /** The table: one line per clip and scenario with the mean of the repeats and the spread of the mean VMAF between them. */
 export function tableMarkdown(results) {
@@ -95,6 +111,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       }
     }
   }
-  writeFileSync(join(out, 'table.md'), tableMarkdown(results));
+  writeFileSync(join(out, 'table.md'), tableMarkdown(collect(out)));
   console.log(readFileSync(join(out, 'table.md'), 'utf8'));
 }
