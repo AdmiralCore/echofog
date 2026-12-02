@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"hash/fnv"
 	"log/slog"
 	"slices"
 	"sync"
@@ -758,11 +759,12 @@ func (d *MediaDispatcher) sendVideo(child types.PeerID, streamID string, lay uni
 		d.mu.Unlock()
 	}
 	d.relayed.Add(uint64(len(raws)))
+	vc, frame := lay.videoClass(), frameKey(streamID, lay)
 	for _, raw := range raws {
 		if hop != 0 {
 			raw = withHopCap(raw, hop-1)
 		}
-		d.outbox.Send(child, ClassVideo, transport.MediaVideo, raw)
+		d.outbox.SendVideo(child, vc, frame, transport.MediaVideo, raw)
 	}
 }
 
@@ -779,7 +781,7 @@ func (d *MediaDispatcher) processParity(p *MediaPacket, rawBytes []byte, fromPee
 		for _, child := range d.streamEngine.GetDownstream(p.StreamID, d.selfID) {
 			if child != fromPeer && child != p.Broadcaster && d.parityFor(child, p.StreamID, class) {
 				d.relayed.Add(1)
-				d.outbox.Send(child, ClassVideo, transport.MediaVideo, rawBytes)
+				d.outbox.SendVideo(child, parityVideoClass(class), 0, transport.MediaVideo, rawBytes)
 				forwarded = true
 			}
 		}
@@ -1213,6 +1215,15 @@ func (d *MediaDispatcher) VideoPressure() (dropped uint64, backlog int) {
 	return d.outbox.Stats().Dropped[ClassVideo], d.outbox.VideoBacklog()
 }
 
+// VideoQueueDelay is the age of the oldest video packet in the send queue, for the rate regulator: the
+// delay the queue adds, in time.
+func (d *MediaDispatcher) VideoQueueDelay() time.Duration {
+	if d.outbox == nil {
+		return 0
+	}
+	return d.outbox.VideoQueueDelay()
+}
+
 // BroadcastLocalAudio sends local microphone audio to every voice tree link.
 func (d *MediaDispatcher) BroadcastLocalAudio(opusBytes []byte) error {
 	frags, err := d.seal(FrameAudio, voiceStreamID, d.audioSeq.Add(1), opusBytes, 0)
@@ -1333,7 +1344,7 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 	sent := false
 	for _, sub := range subs {
 		if d.parityFor(sub, par.streamID, class) {
-			d.outbox.Send(sub, ClassVideo, transport.MediaVideo, raw)
+			d.outbox.SendVideo(sub, parityVideoClass(class), 0, transport.MediaVideo, raw)
 			sent = true
 		}
 	}
@@ -1347,6 +1358,41 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 }
 
 // parityClass is the layer step a parity's group is left out at.
+// parityVideoClass is the queue layer of a parity of the given class: it is cut with its frames.
+func parityVideoClass(class uint8) VideoClass {
+	switch class {
+	case capBase:
+		return VideoT0
+	case capMid:
+		return VideoT1
+	}
+	return VideoT2
+}
+
+// videoClass is the queue layer of a unit: keyframes, the base layer and what is not marked are T0.
+func (u unitLayer) videoClass() VideoClass {
+	if !u.marked || u.mark.Key {
+		return VideoT0
+	}
+	switch u.mark.TID {
+	case 0:
+		return VideoT0
+	case 1:
+		return VideoT1
+	}
+	return VideoT2
+}
+
+// frameKey names a frame in an outbox queue (0: not a frame of a layered stream).
+func frameKey(streamID string, u unitLayer) uint64 {
+	if !u.marked {
+		return 0
+	}
+	h := fnv.New32a()
+	h.Write([]byte(streamID))
+	return uint64(h.Sum32())<<32 | uint64(u.frame) + 1
+}
+
 func parityClass(p *MediaPacket) uint8 {
 	if p.FragCount != fecLanes*fecClasses {
 		return capBase

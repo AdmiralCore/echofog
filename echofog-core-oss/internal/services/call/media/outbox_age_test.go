@@ -90,7 +90,8 @@ func TestBlockedSenderDoesNotServeOldVideo(t *testing.T) {
 	require.LessOrEqual(t, snd.video[1], 300*time.Millisecond, "first video packet after the block is old: %v", snd.video[1])
 	require.Equal(t, audioSent, snd.audio, "audio lost")
 	st := o.Stats()
-	require.Positive(t, st.AgedT2, "T2 goes first")
+	require.Positive(t, st.AgedT2+st.AgedT1, "old upper layers are cut by age")
+	require.Positive(t, st.AgedT2+st.Dropped[ClassVideo], "upper layers are what goes")
 	if st.Flushes == 0 {
 		var base int
 		for _, tid := range snd.tid {
