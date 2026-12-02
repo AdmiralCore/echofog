@@ -30,6 +30,12 @@ func homeNoise3TLS(c *cards.Config) { homeNoise3(c); bTLS(c) }
 
 func camouflaged(c dialCall) bool { return c.suite != objects.SuiteNoise3 }
 
+// foreignHost is where B listens for noise3 in the tests of the border: an address of another
+// country. 127.0.0.1 would not do, the own network is never across the border (LOCAL-INVITE-1b).
+const foreignHost = "203.0.113.5"
+
+func foreignNoise3(c *cards.Config) { c.Listeners[0].Host = foreignHost }
+
 func noise3To(host string) func(dialCall) bool {
 	return func(c dialCall) bool { return c.suite == objects.SuiteNoise3 && c.host == host }
 }
@@ -46,12 +52,12 @@ func TestBorderRefusalIsItsOwnClass(t *testing.T) {
 // (the pilot case) sends nothing to the peer and fails with the named refusal. The link does not
 // make the unmasked suite acceptable across the border.
 func TestExplicitNoise3AcrossBorderIsANamedLocalRefusal(t *testing.T) {
-	w := newRouteWorld(t, routeOpts{noEntry: true}) // B: noise3 at 127.0.0.1 only, no relay for A
+	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: foreignNoise3}) // B: noise3 only, in another country; no relay for A
 	_, err := w.open(t, node.DialOpt{Explicit: true})
 	if err == nil {
 		t.Fatal("an explicit dial over noise3 across the border succeeded")
 	}
-	if n := w.log.count(noise3To("127.0.0.1")); n != 0 {
+	if n := w.log.count(noise3To(foreignHost)); n != 0 {
 		t.Fatalf("%d noise3 dials to the peer across the border, want none", n)
 	}
 	if !errors.Is(err, carrier.ErrBorderNoCamouflage) {
@@ -176,7 +182,7 @@ func TestRepairOfAnExplicitSessionStaysExplicit(t *testing.T) {
 // explicit new path is not cut by the unknown row (the UDP camouflaged suite is tried); D21 still
 // applies to it.
 func TestExplicitNewPathIsNotCutByTheUnknownRow(t *testing.T) {
-	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: bTLS, features: true})
+	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: func(c *cards.Config) { foreignNoise3(c); bTLS(c) }, features: true})
 	// the session goes through the relay, so no direct pair is dialed (and backed off, H15) before
 	if _, err := w.open(t, node.DialOpt{Explicit: true, ViaRelay: true}); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -190,7 +196,7 @@ func TestExplicitNewPathIsNotCutByTheUnknownRow(t *testing.T) {
 	if w.log.count(isUDPSuite) == before {
 		t.Fatal("an explicit new path left the UDP carriers out: the unknown row cut it")
 	}
-	if n := w.log.count(noise3To("127.0.0.1")); n != 0 {
+	if n := w.log.count(noise3To(foreignHost)); n != 0 {
 		t.Fatalf("%d noise3 dials across the border on the new path, want none", n)
 	}
 }
