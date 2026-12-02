@@ -189,3 +189,37 @@ func TestComposeJoinsTheRuntimeAndTheApp(t *testing.T) {
 		t.Fatalf("the node's own key: %v %v", got, err)
 	}
 }
+
+// The direct-path fields of both hosts go through Compose into the node's configuration: the features, the punch
+// socket and who may learn the address; a host that names nobody gets the app layer's rule, and a host's own question
+// stays. The host's chat events are heard after Compose's own.
+func TestComposeHandsTheDirectPathFieldsToTheNode(t *testing.T) {
+	h := newHost(t, nil)
+	var seen node.Config
+	punch := &node.PunchSocket{}
+	h.cfg.Features = node.AppFeatures()
+	h.cfg.PunchNet = punch
+	h.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	if _, err := Compose(h.cfg); err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	if len(seen.Features) != 1 || seen.PunchNet != node.PunchNetwork(punch) {
+		t.Fatalf("features %v, punch %v", seen.Features, seen.PunchNet)
+	}
+	if seen.Direct.Peer == nil || seen.Direct.Peer([32]byte{9}) {
+		t.Fatal("with no host question the app layer decides, and a stranger may not learn the address")
+	}
+	if seen.ChatEvents.Message == nil || seen.ChatEvents.Status == nil || seen.ChatEvents.Control == nil {
+		t.Fatal("Compose wires the chat events")
+	}
+
+	h2 := newHost(t, nil)
+	h2.cfg.Direct = node.DirectPolicy{Peer: func([32]byte) bool { return true }}
+	h2.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	if _, err := Compose(h2.cfg); err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	if !seen.Direct.Peer([32]byte{9}) {
+		t.Fatal("the host's own question is kept")
+	}
+}
