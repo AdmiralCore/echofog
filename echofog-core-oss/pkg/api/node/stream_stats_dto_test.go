@@ -77,3 +77,12 @@ func fields(t *testing.T, v any) map[string]any {
 	require.NoError(t, json.Unmarshal(b, &out))
 	return out
 }
+
+// PIC-KF-0: the node's key picture requests by reason reach the window under their own names.
+func TestStreamStatsDTOCarriesTheKeyframeAsksByReason(t *testing.T) {
+	d := call.StreamDiag{Own: true, KeyAsks: call.KeyframeAsks{Viewer: 3, Rewind: 30, User: 1}}
+	got := fields(t, streamStatsDTO(d, 0))
+	assert.Equal(t, 3.0, got["keyAskViewer"])
+	assert.Equal(t, 30.0, got["keyAskRewind"])
+	assert.Equal(t, 1.0, got["keyAskUser"])
+}

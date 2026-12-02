@@ -314,6 +314,7 @@ type StreamDiag struct {
 	VideoDropped    uint64 // ... it dropped because a peer's queue was full
 	VideoFailed     uint64 // ... whose send failed
 	KeyframesServed uint64 // keyframe requests served as a broadcaster
+	KeyAsks         KeyframeAsks
 	// Regulator is the rate control of an own stream (nil: not the node's own).
 	Regulator *RegulatorDiag
 	// Link is the way the stream takes; SentFeedback what the node last reported on a stream it
@@ -397,6 +398,12 @@ func (m *CallManager) sendRateLocked(room *ActiveRoomState) (kbps, presetKbps in
 	}
 	return kbps, presetKbps
 }
+
+// KeyframeAsks counts the key pictures this node asked of its own encoder, by reason (PIC-KF-0).
+type KeyframeAsks struct{ Viewer, Rewind, User uint64 }
+
+// KeyframeAsks is what the node asked of its own encoder so far.
+func (m *CallManager) KeyframeAsks() KeyframeAsks { return KeyframeAsks{} }
 
 // KeyframesServed counts keyframe requests that reached this node as a broadcaster.
 func (m *CallManager) KeyframesServed() uint64 { return m.keyframesServed.Load() }

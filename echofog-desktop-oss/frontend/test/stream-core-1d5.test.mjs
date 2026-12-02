@@ -31,7 +31,7 @@ test('the rows of a log built from the core\'s answer carry every field the core
   const r = rates({ at: 0, browser: {}, node: at0, pacerMs: 0 }, { at: 1000, browser: {}, node: at1, pacerMs: 4.5 }, false);
   const o = toObjects(COLUMNS, [rowOf(r)])[0];
   const expect = {
-    'enc.outKbps': 2400, 'rate.cap': 2600, 'enc.targetKbps': 2500, 'enc.appLimited': 0, 'enc.keyframesTotal': 2,
+    'enc.outKbps': 2400, 'rate.cap': 2600, 'enc.targetKbps': 2500, 'enc.appLimited': 0, 'enc.keyframesServed': 2,
     'rate.step': 2, 'rate.state': 'hold', 'rate.reason': 'queue', 'rate.carriedKbps': 2200, 'rate.viewers': 3,
     'net.path': 'relay', 'path.id': 7, 'net.rttMs': 42.5, 'net.rttMinMs': 38.1, 'net.cwndKbps': 9000,
     'net.inflight': 12000, 'net.quicLost': 2, 'mux.queue': 5, 'mux.queueMax': 40, 'mux.dropOut': 0, 'mux.dropIn': 4,

@@ -62,6 +62,9 @@ type StreamMetrics struct {
 	LateAfterGiveUp  *uint64  `json:"lateAfterGiveUp,omitempty"`
 	Incomplete       *uint64  `json:"incomplete,omitempty"` // units that never had all fragments, all streams
 	KeyframeRequests *uint64  `json:"keyframeRequests,omitempty"`
+	KeyAskViewer     *uint64  `json:"keyAskViewer,omitempty"` // key pictures asked of the own encoder, by reason (PIC-KF-0)
+	KeyAskRewind     *uint64  `json:"keyAskRewind,omitempty"`
+	KeyAskUser       *uint64  `json:"keyAskUser,omitempty"`
 
 	// the sound of the call, the bridge to the window, the process
 	AudSent        *uint64  `json:"audSent,omitempty"`

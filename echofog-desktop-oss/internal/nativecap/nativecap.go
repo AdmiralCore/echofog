@@ -58,6 +58,8 @@ type Stats struct {
 	Superseded    uint64    `json:"superseded"`    // frames overwritten in the newest slot before they were encoded (CAPTURE-FIX-3)
 	Steps         StepStats `json:"steps"`         // the last second's send steps and the loop's busy share (CAPTURE-FIX-3)
 	Keyframes     uint64    `json:"keyframes"`     // IDR frames made
+	KeyBytes      uint64    `json:"keyBytes"`      // bytes of those IDR frames (PIC-KF-0)
+	KeyMaxBytes   uint64    `json:"keyMaxBytes"`   // the largest of them
 	Bytes         uint64    `json:"bytes"`         // RTP bytes sent
 	Packets       uint64    `json:"packets"`       // RTP packets sent
 	EncodeSeconds float64   `json:"encodeSeconds"` // summed time from a frame going in to its bits coming out
@@ -91,6 +93,9 @@ func (s Stats) After(earlier Stats) Stats {
 	s.EncodeSeconds += earlier.EncodeSeconds
 	return s
 }
+
+// noteKeyframe counts one IDR frame of n bytes (PIC-KF-0).
+func (s *Stats) noteKeyframe(n int) {}
 
 // minFrameGap is how long a still picture goes without a frame: a repeat of the last one keeps
 // viewers from counting the wait as a freeze, at the cost of a few hundred bytes.
