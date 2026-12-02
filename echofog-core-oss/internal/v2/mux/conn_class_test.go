@@ -31,14 +31,30 @@ func TestConnWritesAudioFirstAndDropsUpperLayersWhenFull(t *testing.T) {
 			mu.Unlock()
 		}
 	}()
-	// the connection's first write may be in flight: let it go through before the stream shuts
 	gate.shut()
-	time.Sleep(50 * time.Millisecond)
 	send := func(tag byte, c Class) {
 		if err := sender.SendDatagramClass([]byte{tag}, c); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// The writer takes what is queued when it wakes and then stays blocked in the shut stream: a first
+	// datagram makes it take one (the plug), and only what comes after it piles up in the queue. Waiting
+	// until the plug has left the queue makes the count below what it says, however slow the machine.
+	send('p', ClassAudio)
+	deadline0 := time.Now().Add(3 * time.Second)
+	for {
+		sender.mu.Lock()
+		n := len(sender.dgramQ)
+		sender.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline0) {
+			t.Fatal("the writer did not take the plug")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // and is blocked in the write
 	// the queue holds six: upper layers fill it, then base and audio arrive and push them out
 	for _, tag := range []byte("uuuuuu") {
 		send(tag, ClassUpper)
@@ -57,14 +73,14 @@ func TestConnWritesAudioFirstAndDropsUpperLayersWhenFull(t *testing.T) {
 		mu.Lock()
 		n := len(got)
 		mu.Unlock()
-		if n >= 6 || time.Now().After(deadline) {
+		if n >= 7 || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if string(got) != "aabbuu" {
-		t.Fatalf("arrived %q, want %q: audio, base layer, then the upper layers that were left", got, "aabbuu")
+	if string(got) != "paabbuu" {
+		t.Fatalf("arrived %q, want %q: the plug, then audio, base layer, then the upper layers that were left", got, "paabbuu")
 	}
 }
