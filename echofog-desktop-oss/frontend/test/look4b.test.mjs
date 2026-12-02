@@ -131,3 +131,18 @@ test('the rules key on the ink attribute, set with the colour or a density below
   assert.equal(typeof L.readPageColours, 'function');
   assert.equal(typeof L.refreshLook, 'function');
 });
+
+// ---- LOOK-4c: the widgets inside a bubble that carry a tint of their own (the note of a file card, the quote, the reaction chips) hid the
+// measured ink on a second layer (warn / accent tint): under an own ink they are drawn without that tint, so what was measured is what reads.
+test('4c: under an own ink the note, the quote and the reaction chips have no tint of their own, and their texts take the ink', () => {
+  for (const [side, row] of [['in', ':not(.mine)'], ['out', '.mine']]) {
+    const mine = lookRules.filter((x) => x.sel.includes('data-look-' + side + 'ink') && x.sel.includes(row));
+    for (const part of ['.note', '.quote', '.rx']) {
+      assert.ok(mine.some((x) => x.sel.includes(part) && /background:\s*transparent/.test(x.body)), `${side} ${part}: no tint`);
+    }
+    assert.ok(mine.some((x) => /\.rx(:not\(\.on\))?\b/.test(x.sel) && new RegExp('color:\s*var\(--look-' + side + '-(ink|sub)\)').test(x.body)), `${side} .rx text`);
+    assert.ok(mine.some((x) => x.sel.includes('.rx.on span') && new RegExp('color:\s*var\(--look-' + side + '-ink\)').test(x.body)), `${side} .rx.on span`);
+    assert.ok(mine.some((x) => x.sel.includes('.rx span') && new RegExp('color:\s*var\(--look-' + side + '-(ink|sub)\)').test(x.body)), `${side} .rx span`);
+    assert.ok(mine.some((x) => x.sel.includes('.quote') && /background:\s*transparent/.test(x.body) && !/hover/.test(x.sel)), `${side} quote not hover`);
+  }
+});
