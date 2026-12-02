@@ -24,6 +24,13 @@ const authAsk = 3 * time.Second
 // with the file as its attachment goes to the members through the log; the bytes are served to the members
 // who may read the message. The sender needs the right to post a file there.
 func (a *App) SendGroupFile(ctx context.Context, group, channel, thread, path string) (Transfer, error) {
+	return a.sendGroupFile(ctx, group, channel, thread, path, false)
+}
+
+// sendGroupFile is SendGroupFile; silent makes the message that carries the file a service message (the media of
+// the group's look): it counts as no unread message and is not the last one. The log honours the mark only from an
+// author who may publish the look.
+func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path string, silent bool) (Transfer, error) {
 	if a.cfg.Files == nil {
 		return Transfer{}, ErrFilesOff
 	}
@@ -57,7 +64,12 @@ func (a *App) SendGroupFile(ctx context.Context, group, channel, thread, path st
 	sh.Authorize = a.fileAuth(fid)
 	att := &convlog.Attachment{Fid: fid[:], Size: sh.Offer.Size, MerkleRoot: sh.Offer.Root[:], Name: sh.Offer.Name, Mime: sh.Offer.Mime}
 	// the message is made first: a file the log would refuse is never shared
-	raw, _, err := l.AppendAttachment(c, channel, att, sh.Offer.Name, convlog.EventID{}, root)
+	var raw []byte
+	if silent {
+		raw, _, err = l.AppendSilentAttachment(c, channel, att, sh.Offer.Name)
+	} else {
+		raw, _, err = l.AppendAttachment(c, channel, att, sh.Offer.Name, convlog.EventID{}, root)
+	}
 	if err != nil {
 		if src != nil {
 			_ = src.Close()

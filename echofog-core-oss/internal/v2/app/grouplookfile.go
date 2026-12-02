@@ -97,7 +97,7 @@ func (a *App) PutGroupLookFile(ctx context.Context, group, name string, data []b
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", ErrBadFile
 	}
-	t, err := a.SendGroupFile(ctx, group, "", "", path)
+	t, err := a.sendGroupFile(ctx, group, "", "", path, true)
 	if err != nil {
 		_ = os.Remove(path)
 		return "", err

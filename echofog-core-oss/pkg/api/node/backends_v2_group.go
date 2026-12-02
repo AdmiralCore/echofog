@@ -717,7 +717,7 @@ func (b *v2MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 			fresh[id] = true
 		}
 		for _, m := range c.Messages {
-			if !m.Mine && fresh[m.ID] {
+			if !m.Mine && !m.Silent && fresh[m.ID] {
 				cb(GroupEvent{Kind: "message", GroupID: c.Ref.ID, Title: title, From: p.of(m.Author), MessageID: m.ID})
 			}
 		}

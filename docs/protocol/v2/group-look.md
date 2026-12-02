@@ -73,6 +73,41 @@ leaves no look behind.
 `look` when the record of a group changes. The core refuses a bad size or a bad `fid` (`bad group data`) and a
 missing right (`no right`).
 
+## 5a. The media message and the service mark
+
+The file of a look travels as an attachment of a message of the group (conversation-log §2.5: `att`, field 6 of the
+`MSG` body). That message carries one more optional field, **`silent` (field 7, varint, `1` = true)**: a *service
+message*. `SetGroupLook` itself does not write it; `PutGroupLookFile` does.
+
+Rules of the core (`convlog`), by the replica that applies the event:
+
+1. The mark counts only on a message that has an attachment, is in a group, is not a comment in a thread, **and whose
+   author holds the right to publish the look** (the right of §3, "manage group", in the channel it is posted to).
+   In every other case the field is ignored and the event is an ordinary message. Nobody else can hide a message by
+   setting it (the mark is read from the signed event, the right from the log at that point).
+2. A message with the mark is kept in the history and is served by the file distribution like any attachment
+   (`AttachmentIn` finds it). It is **not** the last message of the chat or of its channel (`last_id`, `last_ts`,
+   `last_lamport` do not move), it adds **nothing to unread or mentions** (not on arrival, not on a rebuild, not
+   when the read point moves), and the app raises **no notification** for it.
+3. The view of the message for a screen carries `silent: true`; a screen hides the message by this flag, never by
+   its file name.
+4. An older build does not know field 7: it skips it and treats the message as an ordinary one (a visible
+   attachment); nothing else breaks.
+
+Reference bytes of the body of such a message (text `a.png`; attachment: file id sixteen bytes `07`, size 1, Merkle
+root thirty-two bytes `09`, name `a.png`, mime `image/png`):
+
+```
+0a 05 612e706e67                              field 1: text "a.png"
+32 48 ...                                     field 6: the attachment (72 bytes)
+38 01                                         field 7: silent = true
+```
+
+The whole body is `0a05612e706e67` + `3248` + `0a10` + `07`×16 + `1001` + `1a20` + `09`×32 + `2205612e706e67` +
+`2a09696d6167652f706e67` + `3801`. Pinned by `TestSilentBodyReferenceBytes`; the rules by
+`TestSilentAttachmentCountsNowhere`, `TestSilentMarkOfAMemberWithoutTheRightIsIgnored`,
+`TestSilentMarkWithoutAFileIsIgnored`, `TestSilentAttachmentIsNotCountedAfterARebuildOrMarkRead`.
+
 ## 6. Reference bytes
 
 The body of a record with the preset `{"v":1}` (7 bytes) and a file id of sixteen bytes `07`:
@@ -124,3 +159,7 @@ stored events (the apply generation).
 - `fid` is a reference only: the core does not check that it names a file of this group. The screen fetches it
   through the file distribution of this group, which decides by its own rights; a `fid` that is not a file of the
   group is simply not found.
+
+- **The mark cannot hide spam.** A message is silent only when its author holds the right to publish the look; for anyone
+  else the mark is ignored and the message is counted, shown and notified like any other. A manager can hide only what
+  a manager may already post, and the file itself is still limited by the file distribution.

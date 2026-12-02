@@ -92,6 +92,15 @@ func TestV2GroupLookFileTwoDesktops(t *testing.T) {
 		}
 		return true
 	})
+	var evMu sync.Mutex
+	messageEvents := 0
+	b.api.SubscribeGroupEvents(func(ev GroupEvent) {
+		if ev.Kind == "message" && ev.GroupID == g.ID {
+			evMu.Lock()
+			messageEvents++
+			evMu.Unlock()
+		}
+	})
 	pic := append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, make([]byte, 3000)...)
 	b64 := base64.StdEncoding.EncodeToString(pic)
 
@@ -118,6 +127,19 @@ func TestV2GroupLookFileTwoDesktops(t *testing.T) {
 		got, err := b.api.GetGroupLookFile(g.ID, fid)
 		return err == nil && got == b64
 	}, 20*time.Second, 100*time.Millisecond, "the member gets the file through the files of the group")
+	// the media message is a service message: no "message" event, the mark in the DTO, no unread, not the last one
+	evMu.Lock()
+	require.Zero(t, messageEvents, "no notification for the media of the look")
+	evMu.Unlock()
+	page, err := b.api.ChatHistory(ChatRef{Kind: "group", ID: g.ID}, "", 50)
+	require.NoError(t, err)
+	marked := 0
+	for _, m := range page.Messages {
+		if m.Silent {
+			marked++
+		}
+	}
+	require.Equal(t, 1, marked, "the message carries the mark for the screen")
 	_, err = b.api.GetGroupLookFile(g.ID, strings.Repeat("ab", 16))
 	require.Equal(t, v2Err(app.ErrLookFile).Error(), err.Error(), "a file the look does not name")
 }
