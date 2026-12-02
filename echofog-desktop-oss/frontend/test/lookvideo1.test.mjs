@@ -31,14 +31,16 @@ test('videoStep: when nothing allows the video it is paused; when it is paused a
 test('videoStep: it goes on after every pause as soon as the conditions allow (window hidden, off screen, a call, motion not full)', () => {
   let r = G.videoStep(S0, at(1000, { want: true, paused: false, currentTime: 1 }));
   assert.equal(r.act, 'none');
+  let base = 0;
   for (const reason of ['hidden', 'off screen', 'call', 'motion']) {
-    r = G.videoStep(r.s, at(2000, { want: false, paused: false, currentTime: 2 }));
+    base += 20000;
+    r = G.videoStep(r.s, at(base + 2000, { want: false, paused: false, currentTime: 2 }));
     assert.equal(r.act, 'pause', reason);
-    r = G.videoStep(r.s, at(5000, { want: false, paused: true, currentTime: 2 }));
+    r = G.videoStep(r.s, at(base + 5000, { want: false, paused: true, currentTime: 2 }));
     assert.equal(r.act, 'none', reason);
-    r = G.videoStep(r.s, at(9000, { want: true, paused: true, currentTime: 2 }));
+    r = G.videoStep(r.s, at(base + 9000, { want: true, paused: true, currentTime: 2 }));
     assert.equal(r.act, 'play', `${reason}: resumes`);
-    r = G.videoStep(r.s, { ...at(9010, { want: true, paused: false, currentTime: 2 }), event: 'played' });
+    r = G.videoStep(r.s, { ...at(base + 9010, { want: true, paused: false, currentTime: 2 }), event: 'played' });
   }
 });
 
@@ -142,8 +144,7 @@ test('guard: a refused play() is repeated by the timer until it works', async ()
   const g = G.createVideoGuard(v, c);
   g.setWant(true); await settle();
   assert.equal(v.paused, true);
-  c.advance(20000); await settle();
-  c.advance(100); await settle();
+  for (let i = 0; i < 12; i++) { c.advance(500); await settle(); }
   assert.equal(v.paused, false);
   assert.equal(v.plays, 4);
   g.destroy();
@@ -157,8 +158,7 @@ test('guard: a video that the browser paused by itself is woken (pause, stalled,
     c.advance(300);
     v.paused = true; // the web view held the media
     v.fire(ev); await settle();
-    c.advance(1000); await settle();
-    assert.equal(v.paused, false, ev);
+    assert.equal(v.paused, false, ev); // by the event itself, not by the timer
     g.destroy();
   }
 });
@@ -181,8 +181,7 @@ test('guard: a new file (the source changed) is played when it can, even though 
   v.paused = true; // the element loads the new address and stands
   g.sourceChanged();
   v.fire('loadeddata'); await settle();
-  c.advance(500); await settle();
-  assert.equal(v.paused, false);
+  assert.equal(v.paused, false, 'by the event, not by the timer');
   g.destroy();
 });
 
@@ -222,8 +221,9 @@ test('guard: nothing runs while it is not wanted, and destroy lets everything go
 test('ThemeLayers: the guard is wired (play and pause go through it, the source change tells it, destroy lets it go)', () => {
   const s = src('lib/components/ThemeLayers.svelte');
   assert.match(s, /import \{ createVideoGuard \} from '\.\.\/videoguard\.js'/);
-  assert.match(s, /createVideoGuard\(vid\)/);
-  assert.match(s, /guard\.setWant\(play\)/);
+  assert.match(s, /\$: watchVideo\(vid\)/);
+  assert.match(s, /createVideoGuard\(el\)/);
+  assert.match(s, /\$: if \(guard\) guard\.setWant\(play\)/);
   assert.match(s, /guard\.sourceChanged\(\)/);
   assert.match(s, /onDestroy\(\(\) => \{[\s\S]*guard\.destroy\(\)/);
   assert.doesNotMatch(s, /vid\.play\(\)/, 'no bare play() that is not asked again');

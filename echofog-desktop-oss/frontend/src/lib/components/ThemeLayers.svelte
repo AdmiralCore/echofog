@@ -19,6 +19,7 @@
   import '../../effects.css';
   import { zones, bgVersion, zoneStyle } from '../stores/zones.js';
   import { getBg, shouldPlay } from '../bgfiles.js';
+  import { createVideoGuard } from '../videoguard.js';
   import { level } from '../motion.js';
   import { isCallActive } from '../stores/call.store.js';
   import { animate } from './call/backdrops/loop.js';
@@ -40,6 +41,7 @@
   let token = 0;
   let layer;
   let vid;
+  let guard = null;
   let cv;
   let gl = null;
   let stop = null;
@@ -63,9 +65,13 @@
   $: z = $zones.zones[zone];
   $: st = zoneStyle(z);
   $: scene = z && z.type === 'scene' ? z.scene : '';
-  $: pull(z && z.type, $bgVersion);
+  // a new blob: address only when the type or the files change: a touch of the zone (a slider, the animations switch) must not
+  // make the video element load again and stand paused
+  $: bgKey = (z && z.type) + '|' + $bgVersion;
+  $: pull(bgKey);
   $: play = shouldPlay({ hidden, level: $level, inCall: $isCallActive, visible });
-  $: if (vid) { if (play) { const p = vid.play(); if (p && p.catch) p.catch(() => {}); } else vid.pause(); }
+  $: watchVideo(vid);
+  $: if (guard) guard.setWant(play);
   $: build(scene, cv);
   $: running = !!gl && play && $zones.anim;
   $: sync(running, gl);
@@ -82,13 +88,26 @@
     url = '';
   }
 
-  async function pull(type) {
+  // the guard looks after the video element: it plays again after every pause when the conditions allow, repeats a refused play()
+  // with a back-off, wakes a video the web view held, and restarts one that stands for more than 3 s (videoguard.js)
+  function watchVideo(el) {
+    if (guard && guard.video === el) return;
+    if (guard) guard.destroy();
+    guard = el ? createVideoGuard(el) : null;
+    if (guard) guard.setWant(play);
+  }
+
+  async function pull(key) {
+    const type = key.split('|')[0];
     const mine = ++token;
     if (type !== 'image' && type !== 'video') { drop(); return; }
     const blob = await getBg(zone);
     if (mine !== token) return;
-    drop();
-    if (blob) url = URL.createObjectURL(blob);
+    const old = url;
+    url = blob ? URL.createObjectURL(blob) : '';
+    if (guard) guard.sourceChanged();
+    // the element still holds the old address until the page is drawn again: it is let go a little later
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
   }
 
   function readAccent() {
@@ -223,6 +242,7 @@
   });
   onDestroy(() => {
     token++;
+    if (guard) { guard.destroy(); guard = null; }
     drop();
     release();
     haltFx();
