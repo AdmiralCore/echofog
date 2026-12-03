@@ -245,7 +245,7 @@ type GroupDTO struct {
 
 // GroupEvent tells the application that something changed in a group.
 type GroupEvent struct {
-	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed
+	Kind        string `json:"kind"` // message members call callactive callend callthrow callcfg added removed look
 	GroupID     string `json:"groupId"`
 	Title       string `json:"title,omitempty"`
 	From        string `json:"from,omitempty"`
@@ -344,6 +344,16 @@ type GroupJoinRequestDTO struct {
 	PeerID string `json:"peerId"`
 	TS     int64  `json:"ts"`
 	Invite string `json:"invite,omitempty"` // the invitation's note
+}
+
+// GroupLookDTO is the look a group has (protocol 2, docs/protocol/v2/group-look.md): the preset the screen parses
+// and checks, the file of the group that holds its picture or video, who published it and when (ms). An empty
+// Preset: the group has no look.
+type GroupLookDTO struct {
+	Preset string `json:"preset"`
+	Fid    string `json:"fid,omitempty"`
+	By     string `json:"by,omitempty"`
+	At     int64  `json:"at,omitempty"`
 }
 
 type GroupMemberDTO struct {

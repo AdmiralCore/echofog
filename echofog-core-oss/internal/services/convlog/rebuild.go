@@ -109,7 +109,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	var dels [][]byte
 	var legacyOrder []storage.Entry
 	for _, pfx := range [][]byte{bs(pfxView + bc + "/"), bs(pfxThread + bc + "/"), bs(pfxPin + bc + "/"), bs(pfxIndex + bc + "/"),
-		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), channelPrefix(bc), profileKey(bc), soundKey(bc), groupMetaKey(bc)} {
+		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), channelPrefix(bc), profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc)} {
 		entries, err := l.st.FindValues(pfx, 0)
 		if err != nil {
 			return nil, err
@@ -260,7 +260,7 @@ func (l *Log) countUnread(bc string, meta *Meta) {
 		if ^binary.BigEndian.Uint64(e.Key[p:p+8]) <= meta.ReadLamport {
 			break
 		}
-		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok && !m.Mine {
+		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok && !m.Mine && !m.Silent {
 			n++
 			if m.Mentioned {
 				named++

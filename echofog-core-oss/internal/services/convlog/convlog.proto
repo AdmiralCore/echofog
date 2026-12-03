@@ -36,6 +36,10 @@ message MsgBody {
   bool all = 5;
   // Added later (T11.3e): one file the message carries; older readers keep the field as unknown.
   Attachment att = 6;
+  // A service message (docs/protocol/v2/group-look.md §5): the file it carries is the media of a group's look. It
+  // counts nowhere (no unread, no last message, no notice). Honoured only on a message with an attachment whose
+  // author may publish the group's look; from anybody else it is ignored and the message is an ordinary one.
+  bool silent = 7;
 }
 
 // Attachment is a file in a MSG event: its bytes come over files/2 from the author and from holders.
@@ -159,6 +163,13 @@ message ThreadBody {
 message GroupMetaBody {
   string name        = 1;
   string description = 2;
+}
+
+// GroupLookBody is the look of a group (kind 17, docs/protocol/v2/group-look.md): the bytes of a preset the
+// core does not read, and the file of the group that holds its picture or video (16 bytes, or none).
+message GroupLookBody {
+  bytes preset = 1;
+  bytes fid    = 2;
 }
 
 // MemberProfileBody is a member's own name, avatar and contact permit (kind MEMBER PROFILE, 16; last

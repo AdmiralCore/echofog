@@ -438,3 +438,4 @@ least 3 answers and a strict majority agreeing within 2 s.
 | 14 | REACH | [drafts/reach-card.md](drafts/reach-card.md) §7 |
 | 15 | GROUP META (name and description) | [group-meta.md](group-meta.md) |
 | 16 | MEMBER PROFILE (name, avatar, contact permit) | [member-profile.md](member-profile.md) |
+| 17 | GROUP LOOK (the preset of a group's look, a file of the group; its media message is a `MSG` with `silent` = field 7, §5a) | [group-look.md](group-look.md) |

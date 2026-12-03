@@ -39,6 +39,8 @@ type GroupDTO = v2api.GroupDTO
 
 type GroupMemberDTO = v2api.GroupMemberDTO
 
+type GroupLookDTO = v2api.GroupLookDTO
+
 type GroupMessageDTO = v2api.GroupMessageDTO
 
 // storedGroupMsg is a message as kept: with its author's signature, so it can be handed to a

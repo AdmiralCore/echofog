@@ -304,6 +304,21 @@ func (n *v1GroupBackend) SaveSpaceMeta(groupID, title, description string) error
 	return errNoSpaceMeta
 }
 
+// SetGroupLook and GroupLook: the log of protocol 1 has no record of a look.
+func (n *v1GroupBackend) SetGroupLook(groupID, preset, fid string) error { return errNoSpaceMeta }
+
+func (n *v1GroupBackend) GroupLook(groupID string) (GroupLookDTO, error) {
+	return GroupLookDTO{}, nil
+}
+
+func (n *v1GroupBackend) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	return "", errNoSpaceMeta
+}
+
+func (n *v1GroupBackend) GetGroupLookFile(groupID, fid string) (string, error) {
+	return "", errNoSpaceMeta
+}
+
 // ChatGroupPhoto sets a group's picture for every member (photoBase64 "": takes it away): a small
 // JPEG, PNG or WebP (convlog.MaxPhotoBytes), from who manages the group's channels.
 func (n *v1GroupBackend) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {

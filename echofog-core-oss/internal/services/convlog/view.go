@@ -75,6 +75,8 @@ type View struct {
 	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
 	// Att is the file the message carries (T11.3e).
 	Att *AttView `json:"att,omitempty"`
+	// Silent marks a service message (the media of the group's look): it counts nowhere.
+	Silent bool `json:"silent,omitempty"`
 	// GoneFile is the ID of the file a deleted message carried, kept when its body goes (SEC-REST-1); views written
 	// before it lack it and name no file.
 	GoneFile string `json:"gf,omitempty"`
@@ -206,6 +208,7 @@ type Message struct {
 	Deleted     bool       `json:"deleted"`
 	DeletedBy   string     `json:"deletedBy,omitempty"`
 	Withheld    bool       `json:"withheld,omitempty"`
+	Silent      bool       `json:"silent,omitempty"` // service message (media of the group's look): counts nowhere
 	Pinned      bool       `json:"pinned"`
 	PinnedBy    string     `json:"pinnedBy,omitempty"`
 	PinnedAt    int64      `json:"pinnedAt,omitempty"`
@@ -318,7 +321,7 @@ func (v *View) Render(conv, self string) Message {
 		ID: v.ID, Conv: conv, Author: v.Author, Mine: v.Author == self && self != "",
 		TS: v.TS, Lamport: v.Lamport, Type: v.Type, Text: v.Text, Metadata: v.Metadata,
 		ReplyTo: v.ReplyTo, Thread: v.Thread, Channel: v.Channel, Replies: v.Replies, LastReplyAt: v.LastReplyTS,
-		Legacy: v.Legacy, Withheld: v.Withheld, Reactions: []Reaction{},
+		Legacy: v.Legacy, Withheld: v.Withheld, Silent: v.Silent, Reactions: []Reaction{},
 	}
 	if v.ThreadTitle != nil {
 		m.ThreadTitle = v.ThreadTitle.Text

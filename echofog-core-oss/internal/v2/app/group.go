@@ -1644,6 +1644,9 @@ func (a *App) onGroupChange(ch convlog.Change) {
 	if ch.Avatars {
 		a.emitGroup(GroupEvent{Kind: "avatar", Group: ch.Conv.Group}) // a pose changed; it is no message
 	}
+	if ch.Look {
+		a.emitGroup(GroupEvent{Kind: "look", Group: ch.Conv.Group}) // the look of the group changed; it is no message
+	}
 	if ch.Meta.Closed {
 		// the owner closed the group: the members are told once; the owner, who did it, is not
 		self := false

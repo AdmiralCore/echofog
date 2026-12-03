@@ -28,8 +28,8 @@ const (
 
 // applyGen is the generation of the apply rules. A conversation whose views were computed by an older
 // one is looked at again: an event of a kind that build did not know may be stored there.
-// 1: group meta (kind 15).
-const applyGen uint32 = 2
+// 1: group meta (kind 15). 3: group look (kind 17).
+const applyGen uint32 = 3
 
 // errStrippedMeta refuses a copy of a record without its body. The log has such copies for deleted
 // messages only; anybody who has a record can make one (the signature covers the hash of the body), so
@@ -147,7 +147,7 @@ func (l *Log) upgrade(c Conv) {
 	l.upgraded[bc] = true
 	var ch *Change
 	if m := l.loadMeta(bc, c); m.Gen < applyGen {
-		if l.holdsKind(bc, KindGroupMeta) || l.holdsKind(bc, KindMemberProfile) {
+		if l.holdsKind(bc, KindGroupMeta) || l.holdsKind(bc, KindMemberProfile) || l.holdsKind(bc, KindGroupLook) {
 			ch, _ = l.rebuildLocked(c, bc)
 		} else {
 			m.Gen = applyGen

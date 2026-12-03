@@ -467,6 +467,47 @@ func (a *App) SaveSpaceMeta(groupID, title, description string) error {
 	return n.SaveSpaceMeta(groupID, title, description)
 }
 
+// SetGroupLook publishes the look of a space for everybody in it (the right to change the description): a preset
+// the screen made, and the file of the space that holds its picture or video ("" none). An empty preset takes the
+// look away. The core reads none of the preset.
+func (a *App) SetGroupLook(groupID, preset, fid string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetGroupLook(groupID, preset, fid)
+}
+
+// GroupLook is the look the space has; an empty Preset when it has none. The group event "look" says it changed.
+func (a *App) GroupLook(groupID string) (api.GroupLookDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.GroupLookDTO{}, errNodeNotStarted
+	}
+	return n.GroupLook(groupID)
+}
+
+// PutGroupLookFile puts the picture or the video of a look (base64, at most 25 MB, a picture or a video by its
+// signature) in the files of the space and gives its file id, which SetGroupLook names. It takes the right to
+// publish the look.
+func (a *App) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return "", errNodeNotStarted
+	}
+	return n.PutGroupLookFile(groupID, name, dataBase64)
+}
+
+// GetGroupLookFile gives the media (base64) of the look the space has now, only when fid is its file. "" and no
+// error: it has not arrived yet (it is asked for), show the look without it. Any other file: an error.
+func (a *App) GetGroupLookFile(groupID, fid string) (string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return "", errNodeNotStarted
+	}
+	return n.GetGroupLookFile(groupID, fid)
+}
+
 // ForgetGroup removes a space this node is not in from the list (an ended line, a request given up).
 func (a *App) ForgetGroup(groupID string) error {
 	n := a.getAPI()

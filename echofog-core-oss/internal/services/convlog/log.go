@@ -52,6 +52,8 @@ type Change struct {
 	Avatars bool
 	// Info: the group's name, description or picture changed. It is not a message.
 	Info bool
+	// Look: the look (the preset) of the group changed. It is not a message.
+	Look bool
 }
 
 // MemberChange is one allowed membership event of a group's log.
@@ -337,6 +339,7 @@ type txn struct {
 	pixel   bool // a pixel wall record was applied
 	avatar  bool // a pose record was applied
 	info    bool // the name, the description or the picture of the group changed
+	look    bool // the look of the group changed
 }
 
 func (l *Log) newTxn(c Conv, bc string, meta *Meta) *txn {
@@ -386,7 +389,7 @@ func (t *txn) commit(marker []byte, id string) error {
 }
 
 func (t *txn) change() *Change {
-	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info}
+	ch := &Change{Conv: t.c, Meta: *t.meta, Rev: t.l.nextRev(), Members: t.members, Pixels: t.pixel, Avatars: t.avatar, Info: t.info, Look: t.look}
 	ids := make([]string, 0, len(t.changed))
 	for id := range t.changed {
 		ids = append(ids, id)
@@ -454,7 +457,7 @@ const (
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
 // vector. raw is its encoding (what is stored for it unless the event's content has to go).
 func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode applyMode) error {
-	if (e.Kind == KindGroupMeta || e.Kind == KindMemberProfile) && Stripped(e) && mode == modeNew {
+	if (e.Kind == KindGroupMeta || e.Kind == KindMemberProfile || e.Kind == KindGroupLook) && Stripped(e) && mode == modeNew {
 		return errStrippedMeta // not kept: the version vector does not move, and the sync asks again
 	}
 	authorID := AuthorID(e)
@@ -495,7 +498,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
@@ -521,7 +524,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			if !rights.MentionAll && namesEverybody(e) {
 				return ErrForbidden // @all takes its own right, checked here like the others
 			}
-			err = t.applyMsg(e, idHex, author, &store)
+			err = t.applyMsg(e, idHex, author, rights.Info, &store)
 		case KindEdit:
 			if !editAllowed(e, rights) {
 				return ErrForbidden
@@ -562,6 +565,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			err = t.applyMemberProfile(e, idHex, author, rights)
 		case KindGroupMeta:
 			err = t.applyGroupMeta(e, idHex, author, rights)
+		case KindGroupLook:
+			err = t.applyGroupLook(e, idHex, author, rights)
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
@@ -752,7 +757,9 @@ func (l *Log) keepRejected(t *txn, e *Event, id EventID, raw []byte) {
 	l.keep(t, e, id.String(), raw, raw, modeNew)
 }
 
-func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
+// applyMsg applies a message. canInfo is the author's right to publish the group's look: only with it does the
+// service mark of an attachment count (a message of anyone else is an ordinary one, so nobody can hide a message).
+func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]byte) error {
 	var body MsgBody
 	stripped := Stripped(e)
 	if !stripped {
@@ -768,6 +775,10 @@ func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
 	v.Author, v.Seq, v.Lamport, v.TS = author, e.Seq, e.Lamport, e.TsMs
 	v.Type, v.Text, v.Metadata = body.Type, body.Text, body.Metadata
 	v.Att = nil
+	if !stripped {
+		v.Silent = body.Silent && body.Att != nil && canInfo && t.c.Kind == KindGroup && len(e.Thread) == 0
+	}
+	quiet := v.Silent // a stripped copy keeps what the full one said
 	if a := body.Att; a != nil {
 		v.Att = &AttView{Fid: hex.EncodeToString(a.Fid), Size: a.Size, Root: hex.EncodeToString(a.MerkleRoot), Name: a.Name, Mime: a.Mime}
 	}
@@ -802,13 +813,17 @@ func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
 		// conversation's last message is the newest of all its channels
 		t.put(chanOrderKey(t.bc, v.Channel, e.Lamport, idHex), []byte(idHex))
 		st := t.meta.chan_(v.Channel)
-		if e.Lamport >= st.LastLamport {
+		if quiet {
+			// a service message is in the history but is not the last message and is not unread
+		} else if e.Lamport >= st.LastLamport {
 			st.LastLamport, st.LastID, st.LastTS = e.Lamport, idHex, e.TsMs
 		}
-		if e.Lamport >= t.meta.LastLamport {
+		if !quiet && e.Lamport >= t.meta.LastLamport {
 			t.meta.LastLamport, t.meta.LastID, t.meta.LastTS = e.Lamport, idHex, e.TsMs
 		}
-		if author == t.l.selfHex {
+		if quiet {
+			// nothing to count
+		} else if author == t.l.selfHex {
 			if e.Lamport > st.ReadLamport {
 				st.ReadLamport, st.Unread, st.Mentions, st.ThreadMentions = e.Lamport, 0, 0, nil
 			}
@@ -820,10 +835,12 @@ func (t *txn) applyMsg(e *Event, idHex, author string, store *[]byte) error {
 		}
 	} else if v.Thread == "" {
 		t.put(orderKey(t.bc, e.Lamport, idHex), []byte(idHex))
-		if e.Lamport >= t.meta.LastLamport {
+		if !quiet && e.Lamport >= t.meta.LastLamport {
 			t.meta.LastLamport, t.meta.LastID, t.meta.LastTS = e.Lamport, idHex, e.TsMs
 		}
-		if author == t.l.selfHex {
+		if quiet {
+			// nothing to count
+		} else if author == t.l.selfHex {
 			if e.Lamport > t.meta.ReadLamport {
 				t.meta.ReadLamport, t.meta.Unread, t.meta.Mentions, t.meta.ThreadMentions = e.Lamport, 0, 0, nil
 			}
@@ -1544,9 +1561,16 @@ func (l *Log) MarkRead(c Conv, upTo EventID) error {
 		if lam <= meta.ReadLamport {
 			break
 		}
-		n++
-		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok && m.Mentioned {
-			named++
+		if m, ok := l.render(bc, meta.Conv, string(e.Value)); ok {
+			if m.Silent {
+				continue
+			}
+			n++
+			if m.Mentioned {
+				named++
+			}
+		} else {
+			n++
 		}
 	}
 	inThreads, kept := aboveRead(meta.ThreadMentions, meta.ReadLamport)
@@ -1581,6 +1605,7 @@ func (l *Log) Drop(c Conv) error {
 	}
 	_ = l.st.Delete(soundKey(bc))
 	_ = l.st.Delete(groupMetaKey(bc))
+	_ = l.st.Delete(groupLookKey(bc))
 	delete(l.upgraded, bc)
 	delete(l.members, bc)
 	l.pixelDrop(bc)

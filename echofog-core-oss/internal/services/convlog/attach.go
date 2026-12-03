@@ -26,6 +26,7 @@ const (
 	maxAttMime  = 127
 	maxAttSize  = 1 << 50
 	attScan     = 8     // the events of one conversation that may carry one file id
+	lookAttScan = 4096  // how many of them AttachmentsIn and LookAttachment search: a member may name an id he saw, many times
 	maxCloseLen = 10000 // authors in a close vector
 )
 
@@ -78,18 +79,33 @@ func (l *Log) AppendAttachment(c Conv, channel string, a *Attachment, text strin
 // Whether its author may be heard and where the file belongs is for the caller to read from the message
 // (author, channel, thread): never from anything the sender of an offer said.
 func (l *Log) AttachmentIn(c Conv, fid [16]byte) (AttRef, bool) {
+	if all := l.attachmentsIn(c, fid, attScan); len(all) > 0 {
+		return all[0], true
+	}
+	return AttRef{}, false
+}
+
+// AttachmentsIn is every message of c that carries the file fid (applied, not deleted), in the order of their ids.
+// Several messages may name one file id (a member can post an attachment with an id he saw): who a file belongs to
+// is the choice of the caller, which reads the author, the root and the marks of each.
+func (l *Log) AttachmentsIn(c Conv, fid [16]byte) []AttRef {
+	return l.attachmentsIn(c, fid, lookAttScan)
+}
+
+func (l *Log) attachmentsIn(c Conv, fid [16]byte, limit int) []AttRef {
 	if c.Kind != KindGroup {
-		return AttRef{}, false
+		return nil
 	}
 	fh := hex.EncodeToString(fid[:])
 	l.views.RLock()
 	bc := l.bc(c.ID)
 	prefix := bs(pfxAtt + bc + "/" + fh + "/")
-	entries, err := l.st.FindValues(prefix, attScan)
+	entries, err := l.st.FindValues(prefix, limit)
 	l.views.RUnlock()
 	if err != nil {
-		return AttRef{}, false
+		return nil
 	}
+	var out []AttRef
 	for _, en := range entries {
 		id, err := ParseEventID(string(en.Value))
 		if err != nil {
@@ -103,7 +119,27 @@ func (l *Log) AttachmentIn(c Conv, fid [16]byte) (AttRef, bool) {
 		if err != nil || len(root) != attRootLen {
 			continue
 		}
-		return AttRef{Msg: m, Root: [32]byte(root)}, true
+		out = append(out, AttRef{Msg: m, Root: [32]byte(root)})
+	}
+	return out
+}
+
+// LookAttachment is the message that carries the media of the group's current look: among all the messages that name
+// the look's file id, the service message (silent) written by the author of the look record. A message of anyone
+// else with the same file id is not the look's file and is skipped, so a member cannot take the id over.
+func (l *Log) LookAttachment(c Conv) (AttRef, bool) {
+	look, ok := l.GroupLook(c)
+	if !ok || look.Fid == "" {
+		return AttRef{}, false
+	}
+	raw, err := hex.DecodeString(look.Fid)
+	if err != nil || len(raw) != 16 {
+		return AttRef{}, false
+	}
+	for _, r := range l.attachmentsIn(c, [16]byte(raw), lookAttScan) {
+		if r.Msg.Silent && r.Msg.Author == look.Reg.A {
+			return r, true
+		}
 	}
 	return AttRef{}, false
 }

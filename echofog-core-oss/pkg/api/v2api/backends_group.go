@@ -87,6 +87,51 @@ func (b *MsgBackend) SaveSpaceMeta(groupID, title, description string) error {
 	return Err(b.app.UpdateGroup(ctx, groupID, title, description))
 }
 
+// SetGroupLook publishes the look of a space for everybody in it; the right is the one to change the
+// description. The preset is not read here, the screen parses it.
+func (b *MsgBackend) SetGroupLook(groupID, preset, fid string) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.SetGroupLook(ctx, groupID, preset, fid))
+}
+
+// GroupLook is the look the log of a space gives it; an empty Preset when it has none.
+func (b *MsgBackend) GroupLook(groupID string) (GroupLookDTO, error) {
+	l, err := b.app.GroupLook(groupID)
+	if err != nil {
+		return GroupLookDTO{}, Err(err)
+	}
+	return GroupLookDTO{Preset: l.Preset, Fid: l.Fid, By: l.By, At: l.At}, nil
+}
+
+// PutGroupLookFile puts the media of a look in the files of the space; the bytes come as base64 and are checked
+// by the app layer (size, signature, the right to publish the look).
+func (b *MsgBackend) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	// base64 of the largest media; checked before the decoding allocates anything
+	if len(dataBase64) > base64.StdEncoding.EncodedLen(app.MaxLookFile) {
+		return "", Err(app.ErrFileTooLarge)
+	}
+	data, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		return "", Err(app.ErrBadFile)
+	}
+	ctx, cancel := Ctx()
+	defer cancel()
+	fid, err := b.app.PutGroupLookFile(ctx, groupID, name, data)
+	return fid, Err(err)
+}
+
+// GetGroupLookFile gives the media of the current look of the space as base64; "" and no error: not here yet.
+func (b *MsgBackend) GetGroupLookFile(groupID, fid string) (string, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	data, err := b.app.GetGroupLookFile(ctx, groupID, fid)
+	if err != nil {
+		return "", Err(err)
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
 func (b *MsgBackend) ListGroups() ([]GroupDTO, error) {
 	gs, err := b.app.Groups()
 	if err != nil {
@@ -623,7 +668,7 @@ func (b *MsgBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, er
 func (b *MsgBackend) groupEventHandler(cb func(GroupEvent)) func(app.GroupEvent) {
 	return func(ev app.GroupEvent) {
 		switch ev.Kind {
-		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar":
+		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar", "look":
 		case "callstage", "callhand", "callyou":
 			if StageEventKind(ev.Kind) {
 				cb(StageGroupEvent(ev))
@@ -672,7 +717,7 @@ func (b *MsgBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 			fresh[id] = true
 		}
 		for _, m := range c.Messages {
-			if !m.Mine && fresh[m.ID] {
+			if !m.Mine && !m.Silent && fresh[m.ID] {
 				cb(GroupEvent{Kind: "message", GroupID: c.Ref.ID, Title: title, From: p.of(m.Author), MessageID: m.ID})
 			}
 		}

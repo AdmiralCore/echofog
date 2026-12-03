@@ -123,6 +123,7 @@ export namespace convlog {
 	    deleted: boolean;
 	    deletedBy?: string;
 	    withheld?: boolean;
+	    silent?: boolean;
 	    pinned: boolean;
 	    pinnedBy?: string;
 	    pinnedAt?: number;
@@ -162,6 +163,7 @@ export namespace convlog {
 	        this.deleted = source["deleted"];
 	        this.deletedBy = source["deletedBy"];
 	        this.withheld = source["withheld"];
+	        this.silent = source["silent"];
 	        this.pinned = source["pinned"];
 	        this.pinnedBy = source["pinnedBy"];
 	        this.pinnedAt = source["pinnedAt"];
@@ -1890,6 +1892,24 @@ export namespace node {
 	        this.th = source["th"];
 	        this.channel = source["channel"];
 	        this.thread = source["thread"];
+	    }
+	}
+	export class GroupLookDTO {
+	    preset: string;
+	    fid?: string;
+	    by?: string;
+	    at?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupLookDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.preset = source["preset"];
+	        this.fid = source["fid"];
+	        this.by = source["by"];
+	        this.at = source["at"];
 	    }
 	}
 	export class GroupInviteDTO {

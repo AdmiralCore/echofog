@@ -73,6 +73,10 @@ type Messenger interface {
 	GroupMainChannelSave(ctx context.Context, id string, s convlog.ChannelSpec) error
 	GroupPhoto(ctx context.Context, id string, photo []byte) error
 	UpdateGroup(ctx context.Context, id, name, desc string) error
+	SetGroupLook(ctx context.Context, id, preset, fid string) error
+	GroupLook(id string) (app.GroupLookInfo, error)
+	PutGroupLookFile(ctx context.Context, group, name string, data []byte) (string, error)
+	GetGroupLookFile(ctx context.Context, group, fid string) ([]byte, error)
 	ChatThreads(ctx context.Context, ref app.ChatRef) ([]convlog.Message, error)
 	ChatThreadTitle(ctx context.Context, ref app.ChatRef, root, title string) error
 	GroupInviteCreate(ctx context.Context, id string, s app.InviteSpec) (app.GroupInvite, error)

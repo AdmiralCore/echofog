@@ -184,3 +184,17 @@ func (PendingGroup) ForgetGroup(groupID string) error {
 func (PendingGroup) SaveSpaceMeta(groupID, title, description string) error {
 	return ErrNotBuilt
 }
+
+func (PendingGroup) SetGroupLook(groupID, preset, fid string) error { return ErrNotBuilt }
+
+func (PendingGroup) GroupLook(groupID string) (GroupLookDTO, error) {
+	return GroupLookDTO{}, ErrNotBuilt
+}
+
+func (PendingGroup) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	return "", ErrNotBuilt
+}
+
+func (PendingGroup) GetGroupLookFile(groupID, fid string) (string, error) {
+	return "", ErrNotBuilt
+}
