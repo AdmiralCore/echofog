@@ -13,8 +13,8 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
-// pairWithHost starts the phone, joins it to the host and makes the two contacts.
-func pairWithHost(t *testing.T) (host *instance, hostHex, self string) {
+// pairForDelivery starts the phone, joins it to the host and makes the two contacts.
+func pairForDelivery(t *testing.T) (host *instance, hostHex, self string) {
 	t.Helper()
 	host, line := entryHost(t)
 	startApp(t, t.TempDir(), newAppCallbacks(), &xorStore{}, "")
@@ -45,7 +45,7 @@ func pairWithHost(t *testing.T) (host *instance, hostHex, self string) {
 
 // What the other side writes to the phone is confirmed back to it: its messages get "delivered".
 func TestThePhoneConfirmsWhatItGets(t *testing.T) {
-	host, hostHex, self := pairWithHost(t)
+	host, hostHex, self := pairForDelivery(t)
 	phone := map[string]string{"kind": "dm", "id": hostHex}
 	theirs := app.ChatRef{Kind: app.KindDM, ID: self}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -92,7 +92,7 @@ func TestThePhoneConfirmsWhatItGets(t *testing.T) {
 // The desktop's window learns that its message arrived from the backend's message:state, not by reading the chat
 // again. The phone confirmed all along; the other side's window was never told.
 func TestTheBackendTellsTheDesktopOfDelivery(t *testing.T) {
-	host, _, self := pairWithHost(t)
+	host, _, self := pairForDelivery(t)
 	var mu sync.Mutex
 	told := map[string]string{}
 	backend := v2api.NewMsgBackend(host.app)
