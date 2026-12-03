@@ -19,7 +19,8 @@ type frameTiming struct {
 	due      time.Duration // when a capture at the asked rate would have it
 	source   time.Duration // how long getting the frame into a texture took
 	submit   time.Duration // when the encoder took it
-	out      time.Duration // when it came out
+	ready    time.Duration // when the driver said it was done (its completion event)
+	out      time.Duration // when it came out: locked and copied
 	blocked  bool          // the encoder had no free buffer when the frame was handed over: a live stream skips it
 	inFlight int           // frames inside the encoder right after this one went in
 }
@@ -32,6 +33,10 @@ type timingSum struct {
 	LatP50      float64 // ms, submitted to out
 	LatP95      float64
 	LatMax      float64
+	LatP99      float64
+	ReadyP50    float64 // ms, submitted to the completion event
+	ReadyP95    float64
+	ReadyP99    float64
 	SourceP95   float64 // ms to get a frame into a texture: if over a frame period, the source is slow, not the encoder
 	LateP95     float64 // ms, submitted after due
 	Blocked     int     // frames that found the encoder full
@@ -263,5 +268,25 @@ func TestSummarizeTimingSlowSource(t *testing.T) {
 	}
 	if s := summarizeTiming(rows); s.SourceP95 != 25 || s.LateP95 != 25 {
 		t.Fatalf("source %v late %v, want 25 and 25", s.SourceP95, s.LateP95)
+	}
+}
+
+func TestSummarizeTimingTellsReadyFromTakenAndKeepsTheTail(t *testing.T) {
+	// 200 frames: ready 4 ms after they went in and out 2 ms later, but the last three ready after 300 ms
+	var rows []frameTiming
+	for i := 0; i < 200; i++ {
+		at := time.Duration(i) * 10 * time.Millisecond
+		ready := 4 * time.Millisecond
+		if i >= 197 {
+			ready = 300 * time.Millisecond
+		}
+		rows = append(rows, frameTiming{due: at, submit: at, ready: at + ready, out: at + ready + 2*time.Millisecond, inFlight: 1})
+	}
+	s := summarizeTiming(rows)
+	if s.ReadyP50 != 4 || s.ReadyP95 != 4 || s.ReadyP99 != 300 {
+		t.Fatalf("ready p50 %v p95 %v p99 %v, want 4, 4 and 300", s.ReadyP50, s.ReadyP95, s.ReadyP99)
+	}
+	if s.LatP50 != 6 || s.LatP99 != 302 {
+		t.Fatalf("out p50 %v p99 %v, want 6 and 302", s.LatP50, s.LatP99)
 	}
 }
