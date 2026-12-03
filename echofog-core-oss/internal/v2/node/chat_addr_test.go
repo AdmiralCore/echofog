@@ -194,3 +194,62 @@ func TestOpenErrorsMapToAKeyMismatchOnlyForAnotherDevice(t *testing.T) {
 		}
 	}
 }
+
+// A letter over a session there is arrives within a fraction of a second: it does not wait for the
+// next tick of the outbox, which comes every two seconds.
+func TestALetterOverALiveSessionDoesNotWaitForTheTick(t *testing.T) {
+	queue := newCarrierQueue()
+	var mu sync.Mutex
+	arrived := map[string]time.Time{}
+	a := chatNode(t, cards.Hidden, nil)
+	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) {
+		c.Chat = true
+		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) {
+			mu.Lock()
+			arrived[in.Message.Text] = time.Now()
+			mu.Unlock()
+		}}
+	})
+	b.start(t)
+	a.start(t)
+	st, err := openChat(t, a, b, queue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if err := a.rt.IngestPeerCard(ownCard(t, b, objects.ScopePeer)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.rt.IngestPeerCard(ownCard(t, a, objects.ScopePeer)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	say := func(text string) time.Duration {
+		sent := time.Now()
+		if _, err := a.rt.Chat().Send(ctx, [32]byte(b.id.NodeID), &chatpb.PersonalMessageProto{Text: text, Timestamp: time.Now().Unix()}); err != nil {
+			t.Fatal(err)
+		}
+		for ctx.Err() == nil {
+			mu.Lock()
+			at, ok := arrived[text]
+			mu.Unlock()
+			if ok {
+				return at.Sub(sent)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("%q did not arrive", text)
+		return 0
+	}
+	say("warm up") // the first letter starts the chat session
+	var worst time.Duration
+	for i := 0; i < 6; i++ {
+		time.Sleep(time.Duration(300+i*170) * time.Millisecond) // not in step with the tick
+		worst = max(worst, say(fmt.Sprint("letter ", i)))
+	}
+	t.Logf("the slowest of six letters over a live session: %v", worst.Round(time.Millisecond))
+	if worst > 700*time.Millisecond {
+		t.Fatalf("a letter took %v over a live session, want well under the 2 s tick", worst)
+	}
+}

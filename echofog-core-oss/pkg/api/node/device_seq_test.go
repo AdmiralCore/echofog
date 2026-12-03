@@ -144,3 +144,28 @@ func TestV2ContactTakesTheDeviceListOfARestoredAccount(t *testing.T) {
 	say(t, b, bSeesAgain, "и обратно")
 	receives(t, restored, againSeesB, "и обратно")
 }
+
+// ownDeviceListSeq is the number of the device list in the peer card the running node hands out.
+func ownDeviceListSeq(t *testing.T, p *v2Peer) uint64 {
+	t.Helper()
+	raw, ok := deviceOf(t, p).rt.Cards().Own(objects.ScopePeer)
+	require.True(t, ok, "the node has a peer card")
+	card, err := objects.VerifyCard(raw, time.Now())
+	require.NoError(t, err)
+	return card.Devices.Env.Seq
+}
+
+// A restart of the runtime keeps the device list it signed while that list is valid: the number does
+// not climb with every restart, so it stays near the clock. A number that ran ahead of the clock
+// makes a profile restored on an empty directory, which takes the time of its start, equal to or
+// below the lost one, and readers keep the old list (two lists of one number are an equivocation).
+func TestARestartKeepsTheDeviceListAndItsNumber(t *testing.T) {
+	a := newV2Peer(t, "a")
+	a.start()
+	first := ownDeviceListSeq(t, a)
+	require.LessOrEqual(t, first, uint64(time.Now().Unix()), "the number is not ahead of the clock")
+	for range 3 {
+		require.NoError(t, a.api.restartV2())
+	}
+	require.Equal(t, first, ownDeviceListSeq(t, a), "three restarts changed the number of the list")
+}

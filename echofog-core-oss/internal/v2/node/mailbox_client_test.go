@@ -264,3 +264,35 @@ func TestChatNodeKeepsAQueueOnItsMailboxRelay(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A contact that came after the queue was made is told about it, once: without it nobody could
+// deposit anything for this node while it is away.
+func TestAContactThatCameLaterLearnsTheQueue(t *testing.T) {
+	w := newMailboxWorld(t)
+	var contacts [][32]byte
+	rcpt := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
+		c.Chat = true
+		c.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} }
+		c.ChatContacts = func() [][32]byte { return contacts }
+		c.MailboxWait = time.Second
+	})
+	rcpt.start(t)
+	node.SetMailboxClientOpts(rcpt.rt, w.dialOpts(t))
+	if err := node.MailboxReceiverTick(rcpt.rt, context.Background()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if len(node.MailboxQueues(rcpt.rt)) != 1 {
+		t.Fatal("no queue")
+	}
+	friend := [32]byte{7}
+	contacts = append(contacts, friend)
+	rcpt.rt.AnnounceQueuesForTest()
+	if n := rcpt.rt.Chat().Stats().PerPeer[friend]; n != 1 {
+		t.Fatalf("%d announcements waiting for the contact that came later, want 1", n)
+	}
+	rcpt.rt.AnnounceQueuesForTest()
+	rcpt.rt.AnnounceQueuesForTest()
+	if n := rcpt.rt.Chat().Stats().PerPeer[friend]; n != 1 {
+		t.Fatalf("%d announcements after more rounds, want still 1", n)
+	}
+}

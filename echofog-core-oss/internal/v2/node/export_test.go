@@ -356,6 +356,14 @@ func (r *Runtime) AbandonDirect(peer DeviceID) {
 	}
 }
 
+// ChatDeliverOpen sends env as chat/2 does over a session there already is.
+func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byte) (uint32, error) {
+	return r.chatLink().DeliverOpen(ctx, [32]byte(device), env)
+}
+
+// AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
+func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
+
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
 

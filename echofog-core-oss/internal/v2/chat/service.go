@@ -153,12 +153,25 @@ type Service struct {
 	pickMu sync.Mutex     // picking what is due: one at a time, never held over the network
 	places chan struct{}  // the accounts the passes work on at once (pass.go)
 	work   sync.WaitGroup // the workers Dispatch left running
+	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
+	calls  chan struct{}  // the accounts called for letters in the mailbox at once
+	hedge  time.Duration  // DirectHedge, but for a test
+	wake   chan struct{}  // Woken
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
+	wayc   chan struct{} // closed by RetryNow: a way to an account came
+	ways   uint64        // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
+	// incoming holds the letters being taken in now; closed when the copy at work is done
+	incoming map[[32]byte]chan struct{}
+	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
+	// announced is the queue each contact was told of (AnnounceQueueTo)
+	announced map[[32]byte][16]byte
+	// again marks the accounts something became due for while a worker had them (pass.go)
+	again map[[32]byte]bool
 
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
@@ -195,6 +208,9 @@ type resolveEntry struct {
 	res *dht.Resolved
 	err error
 	at  time.Time
+	// unlisted: an init came from a device the answer does not list; the answer is trusted for
+	// resolveRecheck only
+	unlisted bool
 }
 
 // item is one outgoing message in the outbox.
@@ -210,11 +226,16 @@ type item struct {
 	ForceInit bool     `json:"force_init,omitempty"`
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
-	Wire      bool     `json:"wire,omitempty"` // the wire of another service, not a letter of a person
-	Created   int64    `json:"created"`        // unix seconds
-	Seq       uint64   `json:"seq"`            // order of sending, so that messages made in one instant keep it
+	Wire      bool     `json:"wire,omitempty"`  // the wire of another service, not a letter of a person
+	Created   int64    `json:"created"`         // unix seconds
+	Seq       uint64   `json:"seq"`             // order of sending, so that messages made in one instant keep it
+	Init      bool     `json:"init,omitempty"`  // its envelope starts the chat session with the device
+	Boxed     []byte   `json:"boxed,omitempty"` // the mark of the envelope that is in the mailbox
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
-	Since     int64    `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
+	trying    bool     // an attempt is at work on it; tried is s.ways when it began
+	tried     uint64
+	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
+	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 }
 
 const (
@@ -253,7 +274,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -295,6 +316,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		return nil, err
 	}
 	s.loadTalk()
+	s.loadAnnounced()
 	return s, nil
 }
 
@@ -351,6 +373,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	}
 	s.mu.Unlock()
 	s.emitStatus(id, StateWaiting)
+	s.notifyAccount(to) // due now: not at the next tick
 	return id, nil
 }
 
@@ -371,17 +394,33 @@ func (s *Service) emitStatus(id [16]byte, st State) {
 	}
 }
 
-// RetryNow makes the items that wait for an account (every one when to is nil) due at once and
-// starts their pauses over: a way to it has appeared (a session with it, or with the entry node).
+// RetryNow makes the items that wait for an account, in the outbox or in its mailbox (every one when
+// to is nil), due at once and starts their pauses over: a way to it has appeared (a session with it, or with the entry node).
 // The dial backoff of the session table still bounds how often the network is tried.
 func (s *Service) RetryNow(to *[32]byte) {
 	now := s.cfg.Now().UnixNano()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ways++
+	close(s.wayc)
+	s.wayc = make(chan struct{})
+	var due [][32]byte
 	for _, it := range s.items {
-		if it.State == StateWaiting && (to == nil || it.To == *to) {
-			it.Next, it.Attempts = now, 0
+		if to != nil && it.To != *to {
+			continue
 		}
+		switch it.State {
+		case StateWaiting:
+			it.Next, it.Attempts = now, 0
+			due = append(due, it.To)
+		case StateMailbox:
+			// went to the mailbox for want of a way: with one now its call is not waited for
+			it.Next = now
+			due = append(due, it.To)
+		}
+	}
+	s.mu.Unlock()
+	for _, acct := range due {
+		s.notifyAccount(acct)
 	}
 }
 
@@ -393,6 +432,10 @@ type lookup struct {
 // set moves an item to a state and stores it.
 func (s *Service) set(it *item, st State, next time.Time) {
 	s.mu.Lock()
+	if s.items[it.ID] != it || !it.active() {
+		s.mu.Unlock()
+		return // delivered, failed and removed are final: what comes later does not count
+	}
 	changed := it.State != st
 	it.State = st
 	if st == StateDelivered || st == StateFailed || (st == StateMailbox && changed) {
@@ -403,13 +446,23 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		it.Plain, it.Env = nil, nil
 	}
 	if !next.IsZero() {
-		it.Next = next.UnixNano()
+		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
 	_ = s.persist(it)
 	s.mu.Unlock()
 	if changed {
 		s.emitStatus(it.ID, st)
 	}
+}
+
+// afterWayLocked is when the item is due next. An attempt that began before a way to its account
+// came saw the world without it: what it ends with (a pause, the wait for a call) must not put off
+// the attempt the way asked for, so the item is due at once. s.mu is held.
+func (s *Service) afterWayLocked(it *item, next int64) int64 {
+	if it.trying && it.tried != s.ways {
+		return s.cfg.Now().UnixNano()
+	}
+	return next
 }
 
 // retry schedules the next attempt after the n-th one.
@@ -426,6 +479,18 @@ func (s *Service) retry(it *item, st State) {
 }
 
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	s.mu.Lock()
+	it.trying, it.tried, it.way = true, s.ways, s.wayc
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		it.trying = false
+		s.mu.Unlock()
+	}()
+	s.attempt1(ctx, it, lookups)
+}
+
+func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
 	l, ok := lookups[it.To]
 	if !ok {
 		s.mu.Lock()
@@ -468,6 +533,10 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 			return
 		}
 		s.mu.Lock()
+		if !it.active() {
+			s.mu.Unlock()
+			return
+		}
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
 		s.resizeLocked(it)
 		_ = s.persist(it)
@@ -476,56 +545,52 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
 	s.mu.Lock()
-	device, env := it.Device, it.Env
-	s.mu.Unlock()
-	status, err := s.cfg.Link.Deliver(ctx, device, env)
-	if err != nil && errors.Is(err, ErrKeyMismatch) {
-		s.report(it.To, device, ReasonKeyMismatch)
+	to, device, env := it.To, it.Device, it.Env
+	boxed := s.boxedLocked(it)
+	first := s.startingLocked(it)
+	var firstBoxed bool
+	var firstNext int64
+	if first != nil {
+		firstBoxed, firstNext = first.State == StateMailbox, first.Next
 	}
-	if err == nil {
-		switch status {
-		case chatpb.StatusOK, chatpb.StatusDuplicate:
-			s.set(it, StateDelivered, time.Time{})
-		case chatpb.StatusNoSession:
-			// the recipient lost the session: start again with a fresh PQXDH
-			s.report(it.To, device, ReasonRefused)
-			s.mu.Lock()
-			it.Env, it.ForceInit = nil, true
-			s.resizeLocked(it)
-			s.mu.Unlock()
-			s.retry(it, StateWaiting)
-		case chatpb.StatusTooLarge:
-			s.set(it, StateFailed, time.Time{})
-		default:
-			if status == chatpb.StatusRefused {
-				s.report(it.To, device, ReasonRefused)
+	s.mu.Unlock()
+	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() {
+		switch {
+		case boxed:
+			// it waits in the mailbox: the call that may find the device is not waited for
+			s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
+			s.callBack(ctx, it, device, env)
+		case first != nil && firstBoxed:
+			// the letter that starts the session is in the mailbox: this one follows it there, the
+			// only way on which it cannot get there first
+			if !s.deposit(ctx, to, it, env, CallAfter) {
+				s.retry(it, s.keepState(it))
 			}
-			s.retry(it, s.keepState(it))
+		case first != nil:
+			// the first is nowhere yet: this one waits for it
+			s.set(it, s.keepState(it), time.Unix(0, max(firstNext, s.cfg.Now().Add(time.Second).UnixNano())))
+		default:
+			s.race(ctx, open, it, to, device, env)
 		}
+		return
+	}
+	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	if s.sent(it, device, env, status, err) {
 		return
 	}
 	// not reachable directly: a mailbox takes it once; the recipient's receipt confirms it
 	s.mu.Lock()
-	inMailbox := it.State == StateMailbox
-	expired := inMailbox && s.cfg.Now().Sub(time.Unix(it.Since, 0)) > mailboxFor
+	// The same writers (invalidate, forceFresh) may drop the envelope between the failed delivery
+	// and the mailbox hand-off: read what Mail gets under s.mu (ЧМ-6).
+	to, env = it.To, it.Env
+	inBox := s.boxedLocked(it)
 	s.mu.Unlock()
-	if inMailbox && !expired {
+	if inBox {
 		s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
 		return
 	}
-	if s.cfg.Mail != nil {
-		// The same writers (invalidate, forceFresh) may drop the envelope between the failed
-		// delivery and the mailbox hand-off: read what Mail gets under s.mu (ЧМ-6).
-		s.mu.Lock()
-		to, env := it.To, it.Env
-		s.mu.Unlock()
-		if err := s.cfg.Mail.Deposit(ctx, to, env); err == nil {
-			s.mu.Lock()
-			it.State = StateWaiting // so that set stamps the time of this deposit
-			s.mu.Unlock()
-			s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
-			return
-		}
+	if s.deposit(ctx, to, it, env, mailboxRetry) {
+		return
 	}
 	s.retry(it, StateWaiting)
 }
@@ -598,6 +663,9 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	if len(env) > chatpb.MaxEnvelope {
 		return nil, errTooLarge
 	}
+	s.mu.Lock()
+	it.Init = len(in.PqxdhInit) > 0
+	s.mu.Unlock()
 	return env, nil
 }
 
@@ -631,6 +699,13 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	var id [16]byte
 	copy(id[:], in.Id)
 
+	// The copies of one letter come in one after the other: the one that waited finds it seen. Two at
+	// once would both pass the check, and the ratchet opens only one of them.
+	done := s.arriving(ctx, seenHash(device, in.Id))
+	if done == nil {
+		return chatpb.StatusRefused, true
+	}
+	defer done()
 	if s.seenBefore(device, in.Id) {
 		return chatpb.StatusDuplicate, false
 	}
@@ -654,6 +729,11 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 			}
 		}
 		if pk == nil {
+			// The answer may be older than the device: an account restored on a new device writes at
+			// once, before the directory knows it. A kept answer that is a moment old is not kept for
+			// the rest of its minute: the next init looks again, within the window of lookups. Inits
+			// that come together still share one lookup.
+			s.markUnlisted(node)
 			return chatpb.StatusRefused, false
 		}
 		plain, err = s.cfg.Crypto.Accept(pk, res.Devices, in.PqxdhInit)
@@ -699,6 +779,33 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	s.rememberSeen(device, in.Id)
 	s.dispatch(node, device, id, pm)
 	return chatpb.StatusOK, false
+}
+
+// arriving gives the caller the one place at which a copy of the letter h is worked on, after
+// whoever has it lets go; done leaves it. Nil: ctx ended first. The ID is the sender's random one,
+// so nobody else can make a letter wait.
+func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
+	for {
+		s.mu.Lock()
+		held, taken := s.incoming[h]
+		if !taken {
+			ch := make(chan struct{})
+			s.incoming[h] = ch
+			s.mu.Unlock()
+			return func() {
+				s.mu.Lock()
+				delete(s.incoming, h)
+				s.mu.Unlock()
+				close(ch)
+			}
+		}
+		s.mu.Unlock()
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) {
@@ -830,7 +937,24 @@ func (s *Service) cachedResolve(node [32]byte) (*dht.Resolved, error, bool) {
 	if !ok || !s.cfg.Now().Before(e.at.Add(resolveCacheTTL)) {
 		return nil, nil, false
 	}
+	if e.unlisted && !s.cfg.Now().Before(e.at.Add(resolveRecheck)) {
+		return nil, nil, false
+	}
 	return e.res, e.err, true
+}
+
+// resolveRecheck is how long a kept answer that lacks a device an init came from is trusted.
+const resolveRecheck = 2 * time.Second
+
+// markUnlisted notes that the answer kept for an account lacks the device of an init: after a moment
+// the next init looks again instead of waiting for the end of the minute.
+func (s *Service) markUnlisted(node [32]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.resolveCache[node]; ok {
+		e.unlisted = true
+		s.resolveCache[node] = e
+	}
 }
 
 func (s *Service) cacheResolve(node [32]byte, res *dht.Resolved, err error) {
@@ -921,6 +1045,69 @@ func (s *Service) invalidate(node [32]byte) {
 			s.resizeLocked(it)
 			_ = s.persist(it)
 		}
+	}
+}
+
+// announcedKey is the one record of the queues the contacts were told of, as talkKey is of the talk.
+const announcedKey = "announced"
+
+// maxAnnounced bounds the contacts whose queue is remembered.
+const maxAnnounced = 4096
+
+// AnnounceQueueTo tells each of the contacts that was not told of the queue yet; one that was is left
+// alone. A contact that came after the queue was made is told by the next call.
+func (s *Service) AnnounceQueueTo(contacts [][32]byte, q mailbox.QueueRef, card []byte) {
+	changed := false
+	for _, c := range contacts {
+		s.mu.Lock()
+		told := s.announced[c] == q.Queue
+		full := len(s.announced) >= maxAnnounced
+		_, known := s.announced[c]
+		s.mu.Unlock()
+		if told || (full && !known) {
+			continue
+		}
+		if s.AnnounceQueue(c, q, card) != nil {
+			continue // the outbox is full: the next call tries again
+		}
+		s.mu.Lock()
+		s.announced[c] = q.Queue
+		s.mu.Unlock()
+		changed = true
+	}
+	if changed {
+		s.saveAnnounced()
+	}
+}
+
+func (s *Service) saveAnnounced() {
+	s.mu.Lock()
+	kept := make(map[string]string, len(s.announced))
+	for c, q := range s.announced {
+		kept[hex.EncodeToString(c[:])] = hex.EncodeToString(q[:])
+	}
+	s.mu.Unlock()
+	if raw, err := json.Marshal(kept); err == nil {
+		_ = s.cfg.Store.Put([]byte(announcedKey), raw) // lost, it costs one more announcement
+	}
+}
+
+func (s *Service) loadAnnounced() {
+	raw, err := s.cfg.Store.Get([]byte(announcedKey))
+	if err != nil {
+		return
+	}
+	var kept map[string]string
+	if json.Unmarshal(raw, &kept) != nil {
+		return
+	}
+	for c, q := range kept {
+		cb, err1 := hex.DecodeString(c)
+		qb, err2 := hex.DecodeString(q)
+		if err1 != nil || err2 != nil || len(cb) != 32 || len(qb) != 16 || len(s.announced) >= maxAnnounced {
+			continue
+		}
+		s.announced[[32]byte(cb)] = [16]byte(qb)
 	}
 }
 

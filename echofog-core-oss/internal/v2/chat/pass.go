@@ -48,8 +48,12 @@ func (s *Service) Dispatch(ctx context.Context) {
 	}
 }
 
-// Wait waits for the workers of Dispatch. It is not called while Dispatch runs.
-func (s *Service) Wait() { s.work.Wait() }
+// Wait waits for the workers of Dispatch and for what the passes did not wait for. It is not called
+// while a pass runs.
+func (s *Service) Wait() {
+	s.work.Wait()
+	s.tails.Wait()
+}
 
 // start gives a free account to a worker; the caller has taken a place, which the worker returns.
 func (s *Service) start(ctx context.Context, to [32]byte, wg *sync.WaitGroup) {
@@ -105,6 +109,31 @@ func (s *Service) Flush(ctx context.Context, accounts [][32]byte) {
 	wg.Wait()
 }
 
+// Woken is signalled when something is due now: a letter was queued, a way to an account came, or a
+// worker ended with a letter due for its account. The node runs Dispatch on it; its timer stays as
+// the net under it. The signal is one place, not a queue: the wakes of a burst are one.
+func (s *Service) Woken() <-chan struct{} { return s.wake }
+
+func (s *Service) notify() {
+	select {
+	case s.wake <- struct{}{}:
+	default: // one is waiting
+	}
+}
+
+// notifyAccount wakes the dispatcher for something due for an account. A worker that has the
+// account may be past looking for it: it then wakes the dispatcher when it lets go.
+func (s *Service) notifyAccount(to [32]byte) {
+	s.mu.Lock()
+	if _, taken := s.busy[to]; taken {
+		s.again[to] = true
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.notify()
+}
+
 // claim takes an account for one worker. When another has it, release is nil and held is closed
 // once that one lets go.
 func (s *Service) claim(to [32]byte) (release func(), held <-chan struct{}) {
@@ -118,8 +147,13 @@ func (s *Service) claim(to [32]byte) (release func(), held <-chan struct{}) {
 	return func() {
 		s.mu.Lock()
 		delete(s.busy, to)
+		again := s.again[to]
+		delete(s.again, to)
 		s.mu.Unlock()
 		close(ch)
+		if again {
+			s.notify()
+		}
 	}, nil
 }
 
