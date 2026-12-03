@@ -61,11 +61,10 @@ test('reduce motion turns the animation off and keeps the static look', () => {
   assert.equal(toneClass('', false), '');
 });
 
-test('the bubble has a look for every tone and honours both reduce-motion settings', () => {
+test('the bubble draws its tone by the shared component, which honours both reduce-motion settings', () => {
   const bubble = readFileSync(new URL('../src/lib/features/chat/MessageBubble.svelte', import.meta.url), 'utf8');
-  for (const name of NINE) assert.match(bubble, new RegExp(`\\.tone-${name}\\b`), name);
-  assert.match(bubble, /prefers-reduced-motion: reduce/, 'the system setting');
-  assert.match(bubble, /\.tone\.still/, 'the user switch from MSG-FUN-1');
+  assert.match(bubble, /<ToneText\b/);
+  assert.match(bubble, /motionReduced\(reducedMotionPreferred\(\), \$reduceMotionPref\)/);
 });
 
 test('every tone has English and Russian words, without promises', () => {

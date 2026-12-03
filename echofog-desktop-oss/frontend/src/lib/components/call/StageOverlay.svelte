@@ -8,11 +8,12 @@
     import { get } from 'svelte/store';
     import { callBus, boundedPush } from '../../callevents.js';
     import {
-        frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, toneStyle, validComment,
+        frameRect, pointToFrame, colorCss, segmentAlpha, visiblePoints, createLanes, validComment,
         stillComments, overlayStill, SCRAWL_MAX, DANMAKU_MAX, HUD_TOP,
-        smoothPath, taperWidth, toneEffect, previewEffect, commentLetters, createOverlayGuard, wireOverlay, createRunningLimit, SCRAWL_LIFE_MS,
+        smoothPath, taperWidth, createOverlayGuard, wireOverlay, createRunningLimit, SCRAWL_LIFE_MS,
     } from '../../overlay.js';
-    import { toneGlyph } from '../../toneglyphs.js';
+    import { toneGlyph, toneLabelKey } from '../../toneregistry.js';
+    import ToneText from '../ToneText.svelte';
     import { TONES } from '../../tones.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { overlayPrefs } from '../../stores/overlay.js';
@@ -70,8 +71,14 @@
         segs = [];
         stillList = [];
         stillShown = [];
+        dropComments();
         if (layer) layer.innerHTML = '';
         if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function dropComments() {
+        live.forEach((c) => c.$destroy());
+        live.clear();
     }
 
     function onScrawl(e) {
@@ -82,7 +89,6 @@
 
     const SPARKS = 12; // at most this many sparks per stroke (STREAM-FX-1)
     // the flames of shout: our own inline SVG drops, four of them, behind the letters (no outside reference)
-    const FLAMES = [0, 25, 50, 75].map((x, k) => `<svg class="flame" viewBox="0 0 10 20" style="left:${x}%;--i:${k}" aria-hidden="true"><path d="M5 0C8 6 10 11 10 14a5 5 0 0 1-10 0C0 11 2 6 5 0z" fill="#ff7a00"/><path d="M5 8c2 3 3 5 3 7a3 3 0 0 1-6 0c0-2 1-4 3-7z" fill="#ffe34d"/></svg>`).join('');
     const paint = guard.wrap('paint', paintRaw);
     function paintRaw(now) {
         raf = 0;
@@ -170,34 +176,26 @@
         running.push(e);
     }
     const running = createRunningLimit(showRunning);
+    const live = new Set(); // the components of the running comments, taken apart when they leave
 
     // one comment onto a free track; says whether it is on the screen, and calls done when it has left it
     function showRunning(e, done) {
         if (!layer || !rect.w) return false;
         const el = document.createElement('span');
-        // the tone's glyph (our own constant SVG), then the text as graphemes, each one animated on its own
-        el.className = 'dm' + (still ? '' : ' ' + toneEffect(e.tone));
-        const glyph = toneGlyph(e.tone);
-        // shout: the flames stand behind the letters of their own line (4 tongues, each with its own phase)
-        if (e.tone === 'shout') el.insertAdjacentHTML('afterbegin', FLAMES);
-        if (glyph) el.insertAdjacentHTML('beforeend', `<span class="gl g" style="--i:-1">${glyph}</span>`);
-        commentLetters(e.text).forEach(({ ch, emoji }, i) => {
-            const s = document.createElement('span');
-            s.className = emoji ? 'g em' : 'g';
-            s.dataset.ch = ch;
-            s.style.setProperty('--i', String(i));
-            s.textContent = ch;
-            el.appendChild(s);
-        });
-        Object.assign(el.style, toneStyle(e.tone), { visibility: 'hidden' });
+        el.className = 'dm';
+        // the same component as in the chat; it is known to be seen, so it moves from the first frame
+        const comp = new ToneText({ target: el, props: { tone: e.tone, text: e.text, video: true, still, watch: false } });
+        live.add(comp);
+        el.style.visibility = 'hidden';
         layer.appendChild(el);
         const width = el.offsetWidth;
         const placed = lanes.place({ width, length: Array.from(e.text).length, now: performance.now() });
-        if (!placed) { el.remove(); return false; } // no free track: dropped on this screen, not queued
+        const drop = () => { live.delete(comp); comp.$destroy(); el.remove(); };
+        if (!placed) { drop(); return false; } // no free track: dropped on this screen, not queued
         el.style.top = placed.y + 'px';
         el.style.visibility = 'visible';
         const run = el.animate([{ transform: `translateX(${rect.w}px)` }, { transform: `translateX(${-width}px)` }], { duration: placed.duration * 1000, easing: 'linear', fill: 'forwards' });
-        run.onfinish = () => { el.remove(); done(); };
+        run.onfinish = () => { drop(); done(); };
         return true;
     }
 
@@ -269,6 +267,7 @@
     });
     onDestroy(() => {
         offs.forEach((f) => f());
+        dropComments();
         if (raf) cancelAnimationFrame(raf);
         clearInterval(flushTimer);
         clearTimeout(stillTimer);
@@ -282,7 +281,7 @@
         {#if still && commentsOn && stillShown.length}
             <div class="still-lines">
                 {#each stillShown as c (c.id)}
-                    <span class="dm still" style={Object.entries(toneStyle(c.tone)).map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}:${v}`).join(';')}><span class="gl">{@html toneGlyph(c.tone)}</span>{c.text}</span>
+                    <span class="dm still"><ToneText tone={c.tone} text={c.text} video still watch={false} /></span>
                 {/each}
             </div>
         {/if}
@@ -298,17 +297,17 @@
             <form class="cform" on:submit|preventDefault={submit}>
                 <input class="cin" bind:value={text} maxlength="120" placeholder={$t('call.ov.commentPlaceholder')} aria-label={$t('call.ov.comment')} />
                 <div class="tonepick">
-                    <button type="button" class="tchip tcur" aria-haspopup="listbox" aria-expanded={toneOpen} aria-label={tone ? $t('chats.tone.' + tone) : '—'} title={tone ? $t('chats.tone.' + tone) : '—'} on:click={() => (toneOpen = !toneOpen)}>
-                        {#if tone}<span class="gl g" style="--i:-1">{@html toneGlyph(tone)}</span>{:else}—{/if}
+                    <button type="button" class="tchip tcur" aria-haspopup="listbox" aria-expanded={toneOpen} aria-label={tone ? $t(toneLabelKey(tone)) : '—'} title={tone ? $t(toneLabelKey(tone)) : '—'} on:click={() => (toneOpen = !toneOpen)}>
+                        {#if tone}<span class="gl">{@html toneGlyph(tone)}</span>{:else}—{/if}
                     </button>
                     {#if toneOpen}
                         <div class="tlist" role="listbox" aria-label={$t('call.ov.tone')}>
                             <button type="button" class="trow" class:on={tone === ''} role="option" aria-selected={tone === ''} on:click={() => pickTone('')}><span class="tname">—</span></button>
                             {#each TONES as code}
                                 <button type="button" class="trow" class:on={tone === code} role="option" aria-selected={tone === code} on:click={() => pickTone(code)}>
-                                    <span class="gl g" style="--i:-1">{@html toneGlyph(code)}</span>
-                                    <span class="tname">{$t('chats.tone.' + code)}</span>
-                                    <span class={'pv ' + previewEffect(code, still)}><span class="g" style="--i:0">A</span><span class="g" style="--i:1">a</span></span>
+                                    <span class="gl">{@html toneGlyph(code)}</span>
+                                    <span class="tname">{$t(toneLabelKey(code))}</span>
+                                    <span class="pv"><ToneText tone={code} text="Aa" video {still} glyph={false} watch={false} /></span>
                                 </button>
                             {/each}
                         </div>
@@ -348,18 +347,9 @@
     }
     .still-lines { position: absolute; left: 0; right: 0; bottom: 8%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .still-lines :global(.dm.still) { position: static; white-space: normal; text-align: center; padding: 0 12px; }
-    /* STREAM-FX-1: the tone's look. Only transform and opacity animate (the compositor); the glyph is our own SVG. */
+    /* the looks and movements of the tones are in lib/toneregistry.js (ToneText) */
     :global(.ov-root .gl) { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: -0.2em; margin-right: 0.25em; }
     :global(.ov-root .gl svg) { width: 100%; height: 100%; }
-    :global(.ov-root .g) { display: inline-block; }
-    :global(.ov-root .fx-joy .g) { animation: fx-wave 1.1s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
-    /* shout is fire: a yellow-to-red gradient on the letters and flame tongues above them (transform and opacity) */
-    :global(.ov-root .dm.fx-shout) { isolation: isolate; }
-    :global(.ov-root .fx-shout .g:not(.gl):not(.em)) { background: linear-gradient(#ffe34d, #ff3b00); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
-    /* the edge is a still copy of the letter behind its gradient: a light outline with a dark shadow around, no filter */
-    :global(.ov-root .fx-shout .g:not(.gl):not(.em)) { position: relative; }
-    :global(.ov-root .fx-shout .g:not(.gl):not(.em)::before) { content: attr(data-ch); position: absolute; left: 0; top: 0; z-index: -1; color: #fff3c4; -webkit-text-stroke: 3px #fff3c4; text-shadow: 0 0 4px rgba(0, 0, 0, 0.95), 0 2px 6px rgba(0, 0, 0, 0.9); }
-    :global(.ov-root .flame) { position: absolute; bottom: 0; width: 0.3em; height: 0.6em; z-index: -1; transform-origin: bottom center; animation: fx-tongue 0.5s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -0.13s); pointer-events: none; }
     :global(.ov-root .tonepick) { position: relative; display: inline-flex; }
     :global(.ov-root .tcur) { min-width: 30px; justify-content: center; }
     :global(.ov-root .tlist) { position: absolute; left: 0; bottom: 100%; margin-bottom: 6px; display: flex; flex-direction: column; gap: 2px; padding: 4px; min-width: 190px; border-radius: var(--r-md); background: rgba(12, 14, 18, 0.92); box-shadow: var(--shadow-lg); z-index: 3; }
@@ -377,22 +367,6 @@
     :global(.ov-root .wchip) { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-md); border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.4); cursor: pointer; }
     :global(.ov-root .wchip.on) { border-color: var(--accent); }
     :global(.ov-root .wdot) { display: block; border-radius: 50%; background: #fff; }
-    @keyframes -global-fx-tongue { 0% { transform: scaleY(0.72); opacity: 0.75; } 100% { transform: scaleY(1.06); opacity: 1; } }
-    :global(.ov-root .fx-cry .g) { animation: fx-drip 1.6s ease-in infinite; animation-delay: calc(var(--i) * 60ms); }
-    :global(.ov-root .fx-sad .g) { animation: fx-sink 2.4s ease-in-out infinite alternate; }
-    :global(.ov-root .fx-scared .g) { animation: fx-shake 0.18s linear infinite; }
-    :global(.ov-root .fx-whisper .g) { animation: fx-glow 2.2s ease-in-out infinite; }
-    :global(.ov-root .fx-sarcasm .g) { animation: fx-skew 2s ease-in-out infinite; }
-    :global(.ov-root .fx-love .g) { animation: fx-pulse 1s ease-in-out infinite; animation-delay: calc(var(--i) * 70ms); }
-    :global(.ov-root .fx-mystic .g) { animation: fx-glow 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
-    /* global names: the rules above reference them from :global selectors, so Svelte must not rename them */
-    @keyframes -global-fx-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-    @keyframes -global-fx-drip { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(6px); opacity: 0.45; } }
-    @keyframes -global-fx-sink { 0% { transform: translateY(0); } 100% { transform: translateY(3px); } }
-    @keyframes -global-fx-shake { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1px); } }
-    @keyframes -global-fx-glow { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
-    @keyframes -global-fx-skew { 0%, 100% { transform: skewX(-8deg); } 50% { transform: skewX(-4deg); } }
-    @keyframes -global-fx-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
     .capture { position: absolute; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
     .tools {
         position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; pointer-events: auto;

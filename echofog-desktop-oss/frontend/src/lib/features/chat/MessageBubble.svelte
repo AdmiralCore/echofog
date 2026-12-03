@@ -14,7 +14,8 @@
   import { parsePhone } from '../../telephone.js';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
-  import { parseTone, toneClass } from '../../tones.js';
+  import { parseTone } from '../../tones.js';
+  import ToneText from '../../components/ToneText.svelte';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
   import { onDestroy, onMount } from 'svelte';
@@ -209,7 +210,7 @@
     {/if}
   {:else}
     {#if !cardOnly}
-      <span class="text {toneClass(tone, reduced)}" data-tone={tone || null}>{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{#if tone === 'love'}<span class="tone-hearts" class:anim={!reduced} aria-hidden="true">♥</span>{/if}</span>
+      <span class="text">{#if tone}<ToneText still={reduced} {tone} parts={mark(linkify(m.text), q).map((p) => ({ ...p, title: p.href ? linkHost(p.href) : undefined }))} openLink={(e, href) => chat.openLink(e, href)} />{:else}{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</span>
     {/if}
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} bind:shown={cardShown} />{/if}
   {/if}
@@ -277,87 +278,6 @@
   }
   .doodle-err { margin: 4px 0 0; color: var(--danger, #e5484d); }
   .doodle-ref { display: inline-flex; align-items: center; gap: 6px; }
-
-  /* ---- tones (docs/protocol/v2/tones.md) ---------------------------------------------------- */
-  /* the static look always; the animation only when motion is allowed (.anim, not .still) */
-  .text.tone { display: inline-block; max-width: 100%; }
-  .text.tone-whisper { font-size: .86em; opacity: .6; }
-  .text.tone-shout { font-size: 1.24em; font-weight: 700; line-height: 1.3; }
-  .text.tone-cry { color: #4f86c6; }
-  .text.tone-sad { color: var(--muted); transform: translateY(2px); }
-  .text.tone-scared { color: color-mix(in srgb, var(--text) 55%, var(--surface-1)); }
-  .text.tone-joy { color: #b9791c; }
-  .text.tone-sarcasm { font-style: italic; transform: rotate(-1deg); }
-  .text.tone-love { color: #cf4a83; }
-  .text.tone-mystic { letter-spacing: .07em; text-shadow: 0 0 12px color-mix(in srgb, var(--accent-fg) 60%, transparent); }
-
-  .text.tone-whisper.anim { animation: tone-whisper 3.2s ease-in-out infinite; }
-  @keyframes tone-whisper {
-    0%, 100% { opacity: .32; }
-    45% { opacity: .8; }
-  }
-  .text.tone-shout.anim { animation: tone-shout .38s ease-in-out infinite; }
-  @keyframes tone-shout {
-    0%, 100% { transform: translateX(0); }
-    20% { transform: translateX(-1.2px) rotate(-.3deg); }
-    40% { transform: translateX(1.2px) rotate(.3deg); }
-    60% { transform: translateX(-.8px); }
-    80% { transform: translateX(.8px); }
-  }
-  .text.tone-cry.anim { animation: tone-cry 3s ease-in-out infinite; }
-  @keyframes tone-cry {
-    /* a drop runs down the letters themselves; the block does not move */
-    0%, 40%, 100% { text-shadow: 0 0 0 rgba(79, 134, 198, 0); }
-    58% { text-shadow: 0 1px 0 rgba(79, 134, 198, .45); }
-    74% { text-shadow: 0 3px 1px rgba(79, 134, 198, .6); }
-    90% { text-shadow: 0 6px 2px rgba(79, 134, 198, 0); }
-  }
-  .text.tone-sad.anim { animation: tone-sad 4.2s ease-in-out infinite; }
-  @keyframes tone-sad {
-    0%, 100% { transform: translateY(1px); opacity: 1; }
-    50% { transform: translateY(3px); opacity: .82; }
-  }
-  .text.tone-scared.anim { animation: tone-scared .18s linear infinite; }
-  @keyframes tone-scared {
-    0%, 100% { transform: translate(0, 0); }
-    25% { transform: translate(-.7px, .7px); }
-    50% { transform: translate(.7px, -.4px); }
-    75% { transform: translate(-.4px, -.7px); }
-  }
-  .text.tone-joy.anim { animation: tone-joy 1.5s ease-in-out infinite; }
-  @keyframes tone-joy {
-    0%, 100% { transform: translateY(0); }
-    40% { transform: translateY(-3px); }
-    60% { transform: translateY(-1px); }
-  }
-  .text.tone-sarcasm.anim { animation: tone-sarcasm 4.5s ease-in-out infinite; }
-  @keyframes tone-sarcasm {
-    0%, 100% { transform: rotate(-1.2deg) skewX(-1deg); }
-    50% { transform: rotate(1deg) skewX(1deg); }
-  }
-  .text.tone-love.anim { animation: tone-love 2.6s ease-in-out infinite; }
-  @keyframes tone-love {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-1.5px); }
-  }
-  .tone-hearts { display: inline-block; margin-left: .25em; font-size: .9em; color: #cf4a83; }
-  .tone-hearts.anim { animation: tone-heart 2.6s ease-out infinite; }
-  @keyframes tone-heart {
-    0% { transform: translateY(1px); opacity: .2; }
-    35% { opacity: 1; }
-    100% { transform: translateY(-9px); opacity: 0; }
-  }
-  .text.tone-mystic.anim { animation: tone-mystic 5s ease-in-out infinite; }
-  @keyframes tone-mystic {
-    0%, 100% { text-shadow: 0 0 6px rgba(114, 211, 193, .25); }
-    50% { text-shadow: 0 0 14px rgba(114, 211, 193, .7); }
-  }
-
-  /* the user's switch from MSG-FUN-1 and the system setting: no animation, the look stays */
-  .text.tone.still { animation: none !important; }
-  @media (prefers-reduced-motion: reduce) {
-    .text.tone.anim, .tone-hearts.anim { animation: none !important; }
-  }
 
   /* ---- combos (docs/protocol/v2/combos.md) -------------------------------------------------- */
   /* over the chat, never in its flow: the feed keeps its height and the scroll its place */

@@ -6,7 +6,10 @@
  * Everything here is pure so it can be tested without a browser. The view decides only which tone
  * to show and whether motion is allowed; the message itself never changes.
  */
-export const TONES = ['whisper', 'shout', 'cry', 'sad', 'scared', 'joy', 'sarcasm', 'love', 'mystic'];
+import { TONE_REGISTRY } from './toneregistry.js';
+
+/** The codes, in the order of the lists: from the registry of the looks (toneregistry.js). */
+export const TONES = TONE_REGISTRY.map((t) => t.name);
 
 /** The quick inputs of the spec: two characters, one tone each. */
 export const QUICK = [
