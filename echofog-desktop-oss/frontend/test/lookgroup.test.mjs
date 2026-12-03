@@ -356,3 +356,28 @@ test('a file that does not come is asked for again after 3, 6, 12 ... seconds, a
     assert.deepEqual(delays, [3000], 'after a success the count starts again');
   } finally { globalThis.setTimeout = real; }
 });
+
+test('a silent attachment is hidden by the mark of the core, whatever its name; a plain one with a look-like name is shown; the name is only the fallback', () => {
+  const f = (name) => ({ name });
+  assert.equal(G.hasLookFile({ silent: true, file: f('anything.png') }), true, 'marked: hidden by the mark');
+  assert.equal(G.hasLookFile({ silent: true, file: null }), false, 'a mark with no file is nothing to hide');
+  assert.equal(G.hasLookFile({ silent: false, file: f('0123456789ab-group-look.png') }), false, 'the core says plain: shown, even with this name');
+  assert.equal(G.hasLookFile({ file: f('0123456789ab-group-look.png') }), true, 'no mark: the name decides');
+  assert.equal(G.hasLookFile({ file: f('group-look.png') }), false);
+  const list = [
+    { id: 'a', lookFile: true, file: f('x.png') },
+    { id: 'b', lookFile: false, file: f('0123456789ab-group-look.png') },
+    { id: 'c', file: f('0123456789ab-group-look.png') },
+    { id: 'd', file: f('group-look.png') },
+  ];
+  assert.deepEqual(G.withoutLookFiles(list).map((m) => m.id), ['b', 'd']);
+});
+
+test('norm() marks a message from the mark of the core; the chat row is not moved by a silent message (the core keeps lastId and the time)', async () => {
+  const { rd } = await import('./colorlab.mjs');
+  const src = rd('../src/lib/stores/chats.js');
+  assert.match(src, /lookFile: hasLookFile\(m\),/);
+  assert.match(src, /lastId: d\.last \? d\.last\.id : ''/, 'the row takes its last message from the core, which skips a silent one');
+  const models = rd('../wailsjs/go/models.ts');
+  assert.match(models, /silent\?: boolean;/, 'the DTO has the mark');
+});

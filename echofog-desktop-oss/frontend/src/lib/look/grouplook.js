@@ -44,9 +44,17 @@ export const lookFileName = (bytes) => 'group-look.' + (lookFileExt(bytes) || 'b
 export const isLookFile = (name) => typeof name === 'string' && /^[0-9a-f]{12}-group-look\.(png|jpg|gif|webp|mp4|webm)$/.test(name);
 
 /** The messages a screen shows: those whose attachment is not a look file. */
-/** Does this message carry the file of a group look? */
-export const hasLookFile = (m) => !!(m && m.file && isLookFile(m.file.name));
-export const withoutLookFiles = (list) => list.filter((m) => !hasLookFile(m));
+/**
+ * Does this message carry the file of a group look? The core marks it (`silent`, set by PutGroupLookFile; it does not move the chat row
+ * or count as unread). The name <12 hex>-group-look.<ext> is the fallback for a message with no mark; `silent: false` is a plain message.
+ */
+export const hasLookFile = (m) => {
+  if (!m) return false;
+  if (typeof m.silent === 'boolean') return m.silent && !!m.file;
+  return !!(m.file && isLookFile(m.file.name));
+};
+/** The messages a screen shows: a message already read by norm() carries `lookFile`; any other is looked at as it is. */
+export const withoutLookFiles = (list) => list.filter((m) => !(typeof (m && m.lookFile) === 'boolean' ? m.lookFile : hasLookFile(m)));
 
 /** The one zone of a preset that has a picture or a video (the group look has one file): the first in the order of the zones, or ''. */
 export const mediaZoneOf = (preset) => mediaZones(preset)[0] || '';
