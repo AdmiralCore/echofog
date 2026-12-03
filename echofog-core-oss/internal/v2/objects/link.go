@@ -66,6 +66,9 @@ type Link struct {
 	// public, so a new generation in it would be readable by the holder of an old link.
 	Epoch  []byte
 	Method byte
+	// Node is the unsigned entry line n= of the link (bootstrap-list.md section 5), empty when the
+	// link has none or a bad one.
+	Node string
 }
 
 func badLink(format string, args ...any) error {

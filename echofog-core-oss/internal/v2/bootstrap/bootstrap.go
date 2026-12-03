@@ -111,6 +111,8 @@ type Entry struct {
 	// A log may name the number, never the line.
 	Builtin bool
 	Index   int
+	// FromLink is true for a line that came with a join link (n=, bootstrap-list.md section 5).
+	FromLink bool
 	// Listed is set by a caller of Check for a line of the user's own list (Manager.Listed). Run
 	// does not need it: its entries are the list in force.
 	Listed bool

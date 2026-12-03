@@ -157,6 +157,8 @@ type ManagerConfig struct {
 	Keys []keys.AKey
 	// Custom is the user's own entries (node.json "bootstrap").
 	Custom []string
+	// Anonymous: nodes from links are neither stored, dialed nor handed out.
+	Anonymous bool
 	// KV persists the applied list and the disabled built-in entries. Nil: memory only.
 	KV store.KV
 	// Now is the clock.
@@ -174,6 +176,8 @@ type Origin struct {
 	Builtin bool
 	Index   int
 	Enabled bool
+	// FromLink is true for a line that came with a join link.
+	FromLink bool
 }
 
 // Manager holds the official list and the user's entries.

@@ -105,9 +105,13 @@ type Dialer interface {
 // Config configures a Service. Every part but the clock is optional: a node that does not mint
 // invitations has no Inviter, a preview-only service has no Dialer.
 type Config struct {
-	Cards   CardSource
-	Inviter Inviter
-	Dialer  Dialer
+	// EntryLine gives the entry line a minted link carries as n=; nil or empty: none.
+	EntryLine func() string
+	// UseEntry takes the n= line of a link being redeemed, before the dial; nil: the line is ignored.
+	UseEntry func(ctx context.Context, line string)
+	Cards    CardSource
+	Inviter  Inviter
+	Dialer   Dialer
 	// Clock is required.
 	Clock Clock
 	// JoinHost is the host of the join page for the web form of links ("" = no web form).
