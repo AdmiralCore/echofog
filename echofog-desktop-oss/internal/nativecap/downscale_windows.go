@@ -5,6 +5,7 @@ package nativecap
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -155,11 +156,7 @@ func newScaler(d *device, kind scaleKind, outW, outH uint32) (_ *scaler, err err
 			s.close()
 		}
 	}()
-	vsCode, err := compileShader("vs", "vs_5_0")
-	if err != nil {
-		return nil, err
-	}
-	psCode, err := compileShader("ps", "ps_5_0")
+	vsCode, psCode, err := shaderCode()
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +189,26 @@ func newScaler(d *device, kind scaleKind, outW, outH uint32) (_ *scaler, err err
 		return nil, err
 	}
 	return s, nil
+}
+
+// compiledShaders is the byte code of the two entry points.
+type compiledShaders struct{ vs, ps []byte }
+
+// shaders compiles them once for the process: a converter is made again on every change of level or of the
+// window's size, on the capture thread, and compiling takes tens of milliseconds.
+var shaders = sync.OnceValues(func() (compiledShaders, error) {
+	vs, err := compileShader("vs", "vs_5_0")
+	if err != nil {
+		return compiledShaders{}, err
+	}
+	ps, err := compileShader("ps", "ps_5_0")
+	return compiledShaders{vs, ps}, err
+})
+
+// shaderCode is the compiled byte code.
+func shaderCode() (vs, ps []byte, err error) {
+	c, err := shaders()
+	return c.vs, c.ps, err
 }
 
 // shaderCompiles counts the runs of the system's compiler (it takes tens of milliseconds).
