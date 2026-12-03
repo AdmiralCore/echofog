@@ -274,6 +274,12 @@ func UserMessage(err error) string {
 		return "Сообщение пустое"
 	case errors.Is(err, ErrMessageTooLong):
 		return "Сообщение слишком длинное"
+	case errors.Is(err, ErrCannotForward):
+		return "Это сообщение нельзя переслать"
+	case errors.Is(err, ErrForwardNotLocal):
+		return "Чтобы переслать файл, нужно сначала получить его на это устройство"
+	case errors.Is(err, ErrForwardTooBig):
+		return "Сообщение слишком большое для пересылки"
 	case errors.Is(err, ErrBadMode):
 		return "Неизвестный режим уведомлений"
 	case errors.Is(err, ErrInvite):

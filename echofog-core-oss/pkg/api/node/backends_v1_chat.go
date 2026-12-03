@@ -38,6 +38,10 @@ func (n *NodeApi) ChatEdit(ref ChatRef, id, text string) error {
 	return n.chatDomain().ChatEdit(ref, id, text)
 }
 
+func (n *NodeApi) ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error) {
+	return n.chatDomain().ChatForward(src, msgID, dst)
+}
+
 func (n *NodeApi) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
 	return n.chatDomain().ChatHistory(ref, cursor, limit)
 }

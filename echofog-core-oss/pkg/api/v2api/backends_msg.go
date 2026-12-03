@@ -20,6 +20,7 @@ type Messenger interface {
 	ChatMessage(ctx context.Context, ref app.ChatRef, id string) (convlog.Message, error)
 	ChatSend(ctx context.Context, ref app.ChatRef, req app.SendReq) (convlog.Message, error)
 	ChatEdit(ctx context.Context, ref app.ChatRef, id, text string) error
+	ChatForward(ctx context.Context, src app.ChatRef, msgID string, dst app.ChatRef) (convlog.Message, error)
 	ChatDelete(ctx context.Context, ref app.ChatRef, id string) error
 	ChatReact(ctx context.Context, ref app.ChatRef, id, emoji string, on bool) error
 	ChatPin(ctx context.Context, ref app.ChatRef, id string, on bool) error

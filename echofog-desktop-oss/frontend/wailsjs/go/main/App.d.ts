@@ -58,6 +58,8 @@ export function ChatDelete(arg1:node.ChatRef,arg2:string):Promise<void>;
 
 export function ChatEdit(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
 
+export function ChatForward(arg1:node.ChatRef,arg2:string,arg3:node.ChatRef):Promise<node.ChatMessage>;
+
 export function ChatGroupPhoto(arg1:node.ChatRef,arg2:string):Promise<void>;
 
 export function ChatHistory(arg1:node.ChatRef,arg2:string,arg3:number):Promise<node.ChatPage>;

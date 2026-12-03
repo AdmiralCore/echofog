@@ -65,14 +65,19 @@ func attKey(bc, fid, id string) []byte { return bs(pfxAtt + bc + "/" + fid + "/"
 // AppendAttachment writes a message that carries a file (at most one per event) to a channel of the
 // group c, in a thread when thread is set. The file's bytes are not in the log: they come over files/2.
 func (l *Log) AppendAttachment(c Conv, channel string, a *Attachment, text string, replyTo, thread EventID) ([]byte, EventID, error) {
-	if c.Kind != KindGroup || checkAttachment(a) != nil || !validText(text) {
+	return l.AppendAttachmentMeta(c, channel, a, text, "", replyTo, thread)
+}
+
+// AppendAttachmentMeta is AppendAttachment for a message that also carries metadata.
+func (l *Log) AppendAttachmentMeta(c Conv, channel string, a *Attachment, text, metadata string, replyTo, thread EventID) ([]byte, EventID, error) {
+	if c.Kind != KindGroup || checkAttachment(a) != nil || !validText(text) || len(metadata) > MaxTextLen {
 		return nil, EventID{}, ErrBadBody
 	}
 	if channel != "" && !validChannelID(channel) {
 		return nil, EventID{}, ErrBadBody
 	}
 	return l.Append(c, Draft{Kind: KindMsg, ReplyTo: replyTo, Thread: thread, Ext: extFor(channel),
-		Body: encodeBody(&MsgBody{Text: text, Att: a})})
+		Body: encodeBody(&MsgBody{Text: text, Metadata: metadata, Att: a})})
 }
 
 // AttachmentIn finds the message of c that carries the file fid, if it is there, applied and not deleted.

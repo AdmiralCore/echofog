@@ -111,6 +111,10 @@ func (f *fakeMsg) ChatSend(_ context.Context, ref app.ChatRef, req app.SendReq) 
 	}
 	return convlog.Message{ID: eventAAA, Author: peerMe, Mine: true, Text: req.Text, Metadata: req.Metadata, Kind: "text"}, nil
 }
+func (f *fakeMsg) ChatForward(_ context.Context, src app.ChatRef, msgID string, dst app.ChatRef) (convlog.Message, error) {
+	f.note("forward:" + src.ID + ":" + msgID + ">" + dst.ID)
+	return convlog.Message{ID: eventAAA, Author: peerMe, Mine: true, Kind: "text"}, f.fail
+}
 func (f *fakeMsg) ChatEdit(_ context.Context, _ app.ChatRef, id, text string) error {
 	f.note("edit:" + id + ":" + text)
 	return f.fail

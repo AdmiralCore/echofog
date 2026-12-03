@@ -135,6 +135,21 @@ func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)
 	return b.names().msg(m), nil
 }
 
+// ChatForward passes a message of src on to dst with the "forwarded from" mark.
+func (b *MsgBackend) ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	m, err := b.app.ChatForward(ctx, AppRef(src), msgID, AppRef(dst))
+	if err != nil {
+		// as for ChatSend: a message already written comes back with the error of its sending
+		if m.ID != "" {
+			return b.names().msg(m), Err(err)
+		}
+		return ChatMessage{}, Err(err)
+	}
+	return b.names().msg(m), nil
+}
+
 func (b *MsgBackend) ChatEdit(ref ChatRef, id, text string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
