@@ -259,6 +259,7 @@ func (n *NodeApi) startV2Locked() error {
 	s.runBootstrap(n.v2Dir(), n.Logger)
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.
 	s.startKeeper(ctx, n.Logger, n.emitLinkState)
+	n.startSiteList(s)
 	return nil
 }
 
@@ -564,7 +565,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	s.dir = dir
 	s.log = n.Logger
-	s.boot = openV2Bootstrap(dir, set.Bootstrap, relKeys, s.st.Store("v2/bootstrap"), clk.Now, n.Logger)
+	s.boot = openV2Bootstrap(dir, set.Bootstrap, n.v2ListKeys(), s.st.Store("v2/bootstrap"), n.v2Anonymous(), clk.Now, n.Logger)
 
 	// the mode saved by the last SetMode decides how the cards are built
 	appKV := s.st.Store(v2AppNS)
@@ -720,7 +721,10 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Dialer:  n.v2h.Dialer,
 		Kick:    s.kickPublish,
 		ChatDir: n.v2h.ChatDir,
-		Log:     n.Logger,
+		// the entry node of a link: into new links, and out of the redeemed ones
+		EntryLine: s.boot.ShareLine,
+		UseEntry:  func(ctx context.Context, line string) { s.entry().UseLinkLine(ctx, line) },
+		Log:       n.Logger,
 		App: app.Config{
 			Store: appKV, Mode: s.mode, Version: v2Version, CallPeer: types.PeerID(s.device.ID()),
 			FileDir: downloads,

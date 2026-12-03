@@ -402,6 +402,31 @@ func (e *Entry) CheckWith(ctx context.Context, line string) (bool, error) {
 	return svc.Check(ctx, en), nil
 }
 
+// linkDial bounds the dial of the entry node of a link: the redemption of the link waits for it.
+const linkDial = 10 * time.Second
+
+// UseLinkLine keeps the entry line of a link being redeemed (bootstrap-list.md section 5) and, when
+// it is new, dials it before the link is: it may be the only way to the owner of the link. A line
+// that is refused is not stored; the link works without it. The line never reaches the log.
+func (e *Entry) UseLinkLine(ctx context.Context, line string) {
+	if e.boot == nil {
+		return
+	}
+	en, added, err := e.boot.AddFromLink(line)
+	if err != nil {
+		if e.log != nil {
+			e.log.Info("bootstrap: the entry node of a link was not kept")
+		}
+		return
+	}
+	if !added || e.rt == nil {
+		return
+	}
+	dctx, cancel := context.WithTimeout(ctx, linkDial)
+	defer cancel()
+	dialBootstrapEntries(dctx, &keeperHost{rt: e.rt}, []bootstrap.Entry{en}, e.log)
+}
+
 // applyList delivers the signed entry list of a release manifest (T5.6). The list is checked first
 // (signature, term, seq): a refused list leaves the applied list and the old update file untouched.
 // An accepted list is written next to node.json and consumed by OfferFile, so the startup path and
