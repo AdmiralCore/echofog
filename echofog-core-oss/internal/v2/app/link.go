@@ -132,7 +132,7 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 	a.cmu.Lock()
 	old, oerr := a.loadContact(info.Node)
 	a.cmu.Unlock()
-	if oerr == nil && old.Blocked {
+	if errors.Is(oerr, ErrBlocked) || oerr == nil && old.Blocked {
 		return Contact{}, ErrBlocked
 	}
 	if oerr != nil {
@@ -186,6 +186,8 @@ func UserMessage(err error) string {
 	switch {
 	case errors.Is(err, ErrSelf):
 		return "Это ссылка на этот же узел"
+	case errors.Is(err, ErrTooManyBlocked):
+		return "Список заблокированных заполнен: разблокируйте ненужные записи и повторите"
 	case errors.Is(err, ErrBlocked):
 		return "Контакт заблокирован"
 	case errors.Is(err, ErrInviteTooLong):

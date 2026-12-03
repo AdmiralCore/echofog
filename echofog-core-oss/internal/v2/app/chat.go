@@ -74,6 +74,7 @@ type ConvEntry struct {
 	Photo       []byte
 	Online      bool
 	Blocked     bool
+	hidden      bool // not shown in the list of chats
 }
 
 // ChatPage is one page of a chat or a thread.
@@ -400,6 +401,10 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 		a.cmu.Unlock()
 		e.Request = err != nil
 		e.Asks = errors.Is(err, ErrNoContact) && asks(cv.Log(), c)
+		// a blocked node that is no contact: its chat is kept, but not listed until the block is lifted
+		if errors.Is(err, ErrBlocked) {
+			e.Blocked, e.hidden = true, true
+		}
 		if err == nil {
 			e.Blocked = r.Blocked
 			e.Name = r.Alias
@@ -438,7 +443,7 @@ func (a *App) Conversations() ([]ConvEntry, error) {
 		if !ok {
 			continue
 		}
-		if e, ok := a.entry(c, m); ok {
+		if e, ok := a.entry(c, m); ok && !e.hidden {
 			out = append(out, e)
 		}
 	}
@@ -724,7 +729,7 @@ func (a *App) forgetDeletedFiles(ch convlog.Change) {
 
 func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 	e, ok := a.entry(ch.Conv, ch.Meta)
-	if !ok {
+	if !ok || e.hidden {
 		return
 	}
 	a.autoAcceptBySpace(ch.Conv, e)

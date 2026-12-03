@@ -815,6 +815,13 @@ export async function blockPeer(conv) {
   await loadChats();
 }
 
+/** Blocks somebody who is no contact: the chat, a request as a rule, closes and leaves the list. */
+export async function blockRequest(conv) {
+  await App.BlockPeer(conv.peerId);
+  closeOpen();
+  await loadChats();
+}
+
 export async function unblockPeer(conv) {
   await App.UnblockPeer(conv.peerId);
   await loadChats();

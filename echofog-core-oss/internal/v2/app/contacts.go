@@ -17,6 +17,9 @@ import (
 
 const (
 	contactPrefix = "c/"
+	// blockedPrefix keeps the blocked nodes that are no contacts: such a mark is not a record of the contact
+	// book, takes no place in it and goes whole when the block is lifted.
+	blockedPrefix = "bs/"
 	maxAlias      = 64
 	maxContacts   = 10000
 	// forgetReachTimeout bounds the revocation of the passes of a deleted contact.
@@ -37,6 +40,8 @@ type contactRec struct {
 	Alias   string `json:"a"`
 	Added   int64  `json:"t"`
 	Blocked bool   `json:"b,omitempty"`
+	// BlockedAt is when the contact was blocked; a mark made before the time was kept has none.
+	BlockedAt int64 `json:"bt,omitempty"`
 }
 
 func (r contactRec) contact(node string) Contact {
@@ -57,10 +62,14 @@ func (a *App) maxContacts() int {
 // scanContacts returns up to limit contact records, paging through the store (one scan returns at
 // most store.MaxScanLimit).
 func (a *App) scanContacts(limit int) ([]store.Entry, error) {
+	return a.scanPrefix(contactPrefix, limit)
+}
+
+func (a *App) scanPrefix(prefix string, limit int) ([]store.Entry, error) {
 	var out []store.Entry
 	var start []byte
 	for len(out) < limit {
-		page, err := a.cfg.Store.ScanFrom([]byte(contactPrefix), start, min(limit-len(out), store.MaxScanLimit))
+		page, err := a.cfg.Store.ScanFrom([]byte(prefix), start, min(limit-len(out), store.MaxScanLimit))
 		if err != nil {
 			return nil, err
 		}
@@ -85,10 +94,24 @@ func (a *App) full() (bool, error) {
 
 func ckey(node string) []byte { return []byte(contactPrefix + strings.ToLower(node)) }
 
-// loadContact reads one contact; the caller holds cmu for a read-modify-write.
+func bkey(node string) []byte { return []byte(blockedPrefix + strings.ToLower(node)) }
+
+// blockedRec is the mark of a blocked node that is no contact.
+type blockedRec struct {
+	At int64 `json:"t"`
+}
+
+// loadContact reads one contact; the caller holds cmu for a read-modify-write. A node that is no contact and
+// is blocked answers ErrBlocked, so that nothing takes it for a node that may be added or written to.
 func (a *App) loadContact(node string) (contactRec, error) {
 	v, err := a.cfg.Store.Get(ckey(node))
 	if errors.Is(err, store.ErrNotFound) {
+		switch _, berr := a.cfg.Store.Get(bkey(node)); {
+		case berr == nil:
+			return contactRec{}, ErrBlocked
+		case !errors.Is(berr, store.ErrNotFound):
+			return contactRec{}, berr
+		}
 		return contactRec{}, ErrNoContact
 	}
 	if err != nil {
@@ -199,12 +222,55 @@ func (a *App) DeleteContact(node string) error {
 	return a.cfg.Store.Delete(ckey(node))
 }
 
-// Block marks a contact blocked: a link to it is not followed.
+// Block marks a node blocked, a contact or not: a link to it is not followed and what it sends is dropped.
 func (a *App) Block(node string) error {
-	if err := a.update(node, func(r *contactRec) { r.Blocked = true }); err != nil {
+	if err := a.markBlocked(node); err != nil {
 		return err
 	}
 	return a.forgetReach(node)
+}
+
+// markBlocked writes the mark; a block again keeps the time of the first one.
+func (a *App) markBlocked(node string) error {
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	r, err := a.loadContact(node)
+	switch {
+	case errors.Is(err, ErrBlocked):
+		return nil
+	case errors.Is(err, ErrNoContact):
+		return a.blockStranger(node)
+	case err != nil:
+		return err
+	case r.Blocked:
+		return nil
+	}
+	r.Blocked, r.BlockedAt = true, a.cfg.Clock.Now().Unix()
+	return a.saveContact(node, r)
+}
+
+// blockStranger keeps the mark of a node that is no contact; the caller holds cmu.
+func (a *App) blockStranger(node string) error {
+	id, ok := nodeBytes(node)
+	if !ok {
+		return ErrNoContact
+	}
+	if id == a.cfg.Self {
+		return ErrSelf
+	}
+	n := a.maxContacts()
+	ents, err := a.scanPrefix(blockedPrefix, n)
+	if err != nil {
+		return err
+	}
+	if len(ents) >= n {
+		return ErrTooManyBlocked
+	}
+	v, err := json.Marshal(blockedRec{At: a.cfg.Clock.Now().Unix()})
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.Put(bkey(node), v)
 }
 
 // forgetReach ends what a deleted or blocked contact and this node can do to reach each other
@@ -232,9 +298,52 @@ type BlockedEntry struct {
 }
 
 // BlockedList lists everybody who is blocked, the latest first.
-func (a *App) BlockedList() ([]BlockedEntry, error) { return nil, nil }
+func (a *App) BlockedList() ([]BlockedEntry, error) {
+	var out []BlockedEntry
+	at := func(unix int64) time.Time {
+		if unix == 0 {
+			return time.Time{}
+		}
+		return time.Unix(unix, 0)
+	}
+	ents, err := a.scanContacts(a.maxContacts())
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range ents {
+		var r contactRec
+		if json.Unmarshal(e.Value, &r) == nil && r.Blocked {
+			out = append(out, BlockedEntry{Node: strings.TrimPrefix(string(e.Key), contactPrefix), Alias: r.Alias, At: at(r.BlockedAt)})
+		}
+	}
+	if ents, err = a.scanPrefix(blockedPrefix, a.maxContacts()); err != nil {
+		return nil, err
+	}
+	for _, e := range ents {
+		var r blockedRec
+		_ = json.Unmarshal(e.Value, &r) // a damaged mark still blocks, so it is listed, without a time
+		out = append(out, BlockedEntry{Node: strings.TrimPrefix(string(e.Key), blockedPrefix), At: at(r.At)})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.After(out[j].At)
+		}
+		return out[i].Node < out[j].Node
+	})
+	return out, nil
+}
 
-// Unblock lifts the mark.
+// Unblock lifts the mark. The mark of a node that is no contact goes whole.
 func (a *App) Unblock(node string) error {
-	return a.update(node, func(r *contactRec) { r.Blocked = false })
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	r, err := a.loadContact(node)
+	if errors.Is(err, ErrBlocked) {
+		return a.cfg.Store.Delete(bkey(node))
+	}
+	if err != nil {
+		return err
+	}
+	r.Blocked, r.BlockedAt = false, 0
+	return a.saveContact(node, r)
 }
