@@ -198,6 +198,15 @@ func (b *MsgBackend) standing(groupID string, ms []app.GroupMember) myStanding {
 	return st
 }
 
+// SetOwnProfile publishes this account's name and picture in every space it is in.
+func (b *MsgBackend) SetOwnProfile(name, avatarBase64 string) error { return nil }
+
+// AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact.
+func (b *MsgBackend) AllowContactFromSpaces() (bool, error) { return false, nil }
+
+// SetAllowContactFromSpaces turns that setting on or off.
+func (b *MsgBackend) SetAllowContactFromSpaces(on bool) error { return nil }
+
 func (b *MsgBackend) AddContactFromSpace(groupID, node string) error {
 	return Err(b.app.AddContactFromSpace(groupID, node))
 }

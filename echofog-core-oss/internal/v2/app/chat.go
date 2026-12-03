@@ -69,6 +69,9 @@ type ConvEntry struct {
 	Kind       string // "direct" or "group"
 	Name       string
 	PeerID     string
+	// Avatar is the picture of the other side of a direct chat that is not a contact yet: its profile in a
+	// space both are in (member-profile.md).
+	Avatar []byte
 	// Description and Photo are a group's: the current ones of its log.
 	Description string
 	Photo       []byte

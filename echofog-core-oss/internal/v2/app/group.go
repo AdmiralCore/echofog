@@ -199,6 +199,9 @@ type JoinRequest struct {
 	Node   string
 	TS     int64
 	Invite string
+	// Name and Avatar: the newcomer's profile in a space both are in; empty when there is none
+	Name   string
+	Avatar []byte
 }
 
 // ---- plumbing ------------------------------------------------------------------------------------------------

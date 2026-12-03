@@ -344,6 +344,9 @@ type GroupJoinRequestDTO struct {
 	PeerID string `json:"peerId"`
 	TS     int64  `json:"ts"`
 	Invite string `json:"invite,omitempty"` // the invitation's note
+	// Name and Avatar: the newcomer's profile in a space both are in; the avatar is a data URL
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // GroupLookDTO is the look a group has (protocol 2, docs/protocol/v2/group-look.md): the preset the screen parses
