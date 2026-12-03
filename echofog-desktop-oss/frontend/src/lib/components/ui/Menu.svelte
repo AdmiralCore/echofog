@@ -4,7 +4,8 @@
      *   <Menu items={[...]} on:select={(e) => e.detail}>
      *     <IconButton slot="trigger" let:toggle let:open icon="more" label="More" on:click={toggle} />
      *   </Menu>
-     * items: [{ id, label, icon?, hint?, danger?, disabled? }] or { separator: true }.
+     * items: [{ id, label, icon?, hint?, danger?, disabled? }] or { separator: true }. The `item` slot (`let:it`)
+     * replaces the label and the hint of a row.
      * Keys: arrows move, Home/End jump, Enter or Space pick, Escape closes and returns focus.
      */
     import { createEventDispatcher, tick } from 'svelte';
@@ -89,8 +90,11 @@
                 {:else}
                     <button type="button" role="menuitem" class="item" class:danger={it.danger} disabled={it.disabled} style="animation-delay:{menuDelay(i)}ms" on:click={() => pick(it)}>
                         <span class="ic">{#if it.icon}<Icon name={it.icon} size={16} />{/if}</span>
-                        <span class="txt">{it.label}</span>
-                        {#if it.hint}<span class="hint">{it.hint}</span>{/if}
+                        <!-- a menu may draw its rows itself (the tone list); the default is the label and the hint -->
+                        <slot name="item" {it}>
+                            <span class="txt">{it.label}</span>
+                            {#if it.hint}<span class="hint">{it.hint}</span>{/if}
+                        </slot>
                     </button>
                 {/if}
             {/each}

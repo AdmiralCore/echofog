@@ -110,23 +110,6 @@ export function createLanes(frameW, frameH, laneH = 28, { top = 0 } = {}) {
   };
 }
 
-/** The look of a tone (tones.md) as CSS properties; an unknown tone changes nothing. */
-const TONE_STYLE = {
-  whisper: { fontSize: '0.85em', opacity: '0.6' },
-  shout: { fontSize: '1.25em', fontWeight: '800' },
-  cry: { color: '#8ab4ff' },
-  sad: { color: '#9aa0a6', opacity: '0.85' },
-  scared: { color: '#e8e8f0', opacity: '0.75', letterSpacing: '-0.02em' },
-  joy: { color: '#ffd166' },
-  sarcasm: { fontStyle: 'italic' },
-  love: { color: '#ff8fb8' },
-  mystic: { textShadow: '0 0 8px #b388ff' },
-};
-
-export function toneStyle(tone) {
-  return Object.prototype.hasOwnProperty.call(TONE_STYLE, tone) ? { ...TONE_STYLE[tone] } : {};
-}
-
 // a comment is one line of plain text: no control character, no line separator, no bidirectional override
 const BAD_CHARS = new RegExp('[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]');
 
@@ -192,18 +175,7 @@ function showsSomething(t) {
   return visible;
 }
 
-// ---- the look of tones and strokes (STREAM-FX-1): what the client draws; the wire is unchanged --------------
-
-/** The animation class of a tone's comment (its keyframes are in StageOverlay.svelte, transform and opacity only). */
-const TONE_FX = {
-  joy: 'fx-joy', shout: 'fx-shout', cry: 'fx-cry', sad: 'fx-sad', scared: 'fx-scared',
-  whisper: 'fx-whisper', sarcasm: 'fx-sarcasm', love: 'fx-love', mystic: 'fx-mystic',
-};
-
-/** The effect class of a tone; an unknown tone has none. */
-export function toneEffect(tone) {
-  return Object.prototype.hasOwnProperty.call(TONE_FX, tone) ? TONE_FX[tone] : '';
-}
+// ---- the look of strokes and comments (STREAM-FX-1): what the client draws; the wire is unchanged ----------
 
 const graphemer = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
@@ -212,19 +184,6 @@ export function splitGraphemes(text) {
   if (typeof text !== 'string' || !text) return [];
   if (graphemer) return Array.from(graphemer.segment(text), (s) => s.segment);
   return Array.from(text);
-}
-
-/** The letters of a running comment, each drawn in a box of its own. */
-export function commentLetters(text) {
-  return splitGraphemes(text).map((ch) => ({
-    ch: /^\s+$/u.test(ch) ? '\u00a0' : ch,
-    emoji: /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(ch) && !/^[\u00a9\u00ae\u2122]$/u.test(ch),
-  }));
-}
-
-/** The animation class of a tone's preview in the tone list. */
-export function previewEffect(tone, still) {
-  return still ? '' : toneEffect(tone);
 }
 
 /** A stroke smoothed: a curve through the midpoints of the points, so the first and the last point stay. */

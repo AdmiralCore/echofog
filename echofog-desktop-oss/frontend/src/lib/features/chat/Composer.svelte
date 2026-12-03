@@ -8,6 +8,9 @@
   import Doodle from './Doodle.svelte';
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
+  import { toneGlyph, toneLabelKey } from '../../toneregistry.js';
+  import ToneText from '../../components/ToneText.svelte';
+  import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
   import { reduced, wow, DUR } from '../../motion.js';
 
   /** Where a message or a comment is written: the text, the answer or edit under way, a file. */
@@ -32,8 +35,10 @@
   $: toneItems = [
     { id: '', label: $t('chats.tone.none'), icon: 'message' },
     { separator: true },
-    ...TONES.map((name) => ({ id: name, label: $t('chats.tone.' + name), hint: name === tone ? '✓' : '' })),
+    ...TONES.map((name) => ({ id: name, tone: name, label: $t(toneLabelKey(name)), hint: name === tone ? '✓' : '' })),
   ];
+
+  $: tonesStill = $reduced || motionReduced(reducedMotionPreferred(), $reduceMotionPref); // the previews in the list
 
   /** Sends a drawing as a new message: layer 0 of a chain, with the typed text as its caption. */
   async function sendDoodle(e) {
@@ -160,6 +165,16 @@
           <Icon name="smile" size={18} />
           {#if tone}<span class="tone-dot" aria-hidden="true"></span>{/if}
         </button>
+        <svelte:fragment slot="item" let:it>
+          {#if it.tone}
+            <span class="tm-glyph" aria-hidden="true">{@html toneGlyph(it.tone)}</span>
+            <span class="tm-name">{it.label}</span>
+            <span class="tm-pv" aria-hidden="true"><ToneText tone={it.tone} text="Aa" glyph={false} watch={false} still={tonesStill} /></span>
+          {:else}
+            <span class="tm-name">{it.label}</span>
+          {/if}
+          {#if it.hint}<span class="tm-hint">{it.hint}</span>{/if}
+        </svelte:fragment>
       </Menu>
     {/if}
     <button class="send" class:ready={text.trim()} class:kick type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
@@ -169,6 +184,12 @@
 <style>
   /* the tone button, the one of docs/protocol/v2/tones.md: a dot marks the tone of the next message */
   .attach.tone { position: relative; }
+  /* a row of the tone list: its glyph, its word and a live sample drawn as the message will be */
+  .tm-glyph { display: inline-flex; width: 16px; height: 16px; flex: none; }
+  .tm-glyph :global(svg) { width: 100%; height: 100%; }
+  .tm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tm-pv { flex: none; min-width: 2.6em; text-align: right; line-height: 1; }
+  .tm-hint { font-size: var(--fs-xs); color: var(--faint); }
   .attach.on { color: var(--accent-fg); background: var(--accent-soft); }
   .tone-dot {
     position: absolute; right: 4px; top: 4px; width: 6px; height: 6px;

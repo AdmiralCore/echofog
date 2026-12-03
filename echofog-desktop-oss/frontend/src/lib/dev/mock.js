@@ -1516,6 +1516,15 @@ const reactWith = (m, emoji, ...by) => {
     lmsg('d:' + ALICE, { author: ALICE, ts: root.ts + 34 * min, text: 'Thanks! Ping me when it is up', thread: root.id }),
   );
   clog['d:' + ALICE].unread = 2;
+  // ?tones (or ?tones=200): toned messages at the end of the chat with Alice, to look at the tones and measure a long feed
+  const toned = new URLSearchParams(location.search).get('tones');
+  if (toned !== null) {
+    const words = { whisper: 'только между нами', shout: 'это был бой', cry: 'сервер опять упал', sad: 'жаль, что так вышло', scared: 'там кто-то есть?', joy: 'ну наконец-то!', sarcasm: 'отличный план', love: 'спасибо большое', mystic: 'ответ уже близко' };
+    for (let i = 0; i < (Number(toned) || 9); i++) {
+      const name = Object.keys(words)[i % 9];
+      al.push(lmsg('d:' + ALICE, { author: i % 2 ? SELF : ALICE, ts: now - 5000 + i, text: words[name], metadata: JSON.stringify({ tone: name }) }));
+    }
+  }
   // a long history with Carol: pages of it load as the chat scrolls up
   clog['d:' + CAROL].msgs.unshift(...Array.from({ length: 120 }, (_, i) => lmsg('d:' + CAROL, {
     author: i % 3 ? CAROL : SELF, ts: now - (40 - i / 4) * 24 * 60 * min, text: `Old message #${i + 1}`,

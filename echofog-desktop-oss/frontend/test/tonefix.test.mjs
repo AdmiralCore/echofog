@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as tones from '../src/lib/tones.js';
 import chats from '../src/lib/i18n/ns/chats.js';
+import { toneCss } from '../src/lib/toneregistry.js';
 
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 const doc = (p) => readFileSync(new URL('../../../docs/protocol/v2/' + p, import.meta.url), 'utf8');
@@ -64,8 +65,7 @@ test('the dead tone hint key is gone from both languages', () => {
 });
 
 test('cry drips on the letters and does not move the block', () => {
-  const bubble = src('features/chat/MessageBubble.svelte');
-  const keyframes = bubble.slice(bubble.indexOf('@keyframes tone-cry'), bubble.indexOf('@keyframes tone-sad'));
-  assert.match(keyframes, /text-shadow/, 'the drip is painted in the letters');
-  assert.doesNotMatch(keyframes, /transform/, 'the block itself does not move');
+  const css = toneCss();
+  assert.match(css, /\.tone-text\.tone-cry\.anim \.g \{ animation: tone-cry /, 'the letters move');
+  assert.doesNotMatch(css, /\.tone-text\.tone-cry\.anim \{/, 'the block itself does not');
 });

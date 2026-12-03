@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FRAME_GRID, PALETTE, frameRect, pointToFrame, frameToPoint, personColor, colorCss, segmentAlpha, visiblePoints,
-  SCRAWL_MAX, DANMAKU_MAX, crossingSeconds, createLanes, toneStyle, validComment, stillComments, overlayStill,
+  SCRAWL_MAX, DANMAKU_MAX, crossingSeconds, createLanes, validComment, stillComments, overlayStill,
   throwPose, throwMotion, tileHitMode, overlayModes, HUD_TOP,
 } from '../src/lib/overlay.js';
 import { TONES } from '../src/lib/tones.js';
+import { toneStyle } from '../src/lib/toneregistry.js';
 import call from '../src/lib/i18n/ns/call.js';
 
 // The overlay over a stream: scrawls and running comments (docs/protocol/v2/call-scrawls.md, call-danmaku.md).
