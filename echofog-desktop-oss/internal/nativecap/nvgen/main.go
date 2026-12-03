@@ -4,8 +4,8 @@
 //
 //	go run ./internal/nativecap/nvgen -header D:\echofog-deps\nvcodec\12.1\nvEncodeAPI.h -out internal/nativecap/testdata/nvenc_12_1.txt
 //
-// The header is only compiled as declarations by gcc (any C compiler with -I works, -cc names it); nothing of it
-// is executed but our own program that prints the numbers.
+// The header is only compiled as declarations (-cc names the compiler: gcc, or cl from a Developer Command Prompt,
+// the ABI the driver was built with); nothing of it is executed but our own program that prints the numbers.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -107,7 +108,14 @@ func run(header, dir, cc, out string) error {
 	if err != nil {
 		return err
 	}
-	if msg, err := exec.Command(cc, "-I", abs, "-o", bin, src).CombinedOutput(); err != nil {
+	args := []string{"-I", abs, "-o", bin, src}
+	if runtime.GOOS != "windows" {
+		args = append([]string{"-mms-bitfields"}, args...) // the bit fields as the Windows driver lays them out
+	}
+	if base := strings.ToLower(filepath.Base(cc)); base == "cl" || base == "cl.exe" {
+		args = []string{"/nologo", "/W0", "/I", abs, "/Fe:" + bin, "/Fo:" + filepath.Join(tmp, "offsets.obj"), src}
+	}
+	if msg, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %v\n%s", cc, err, msg)
 	}
 	table, err := exec.Command(bin).Output()
@@ -190,7 +198,9 @@ func program(names []string) (string, error) {
 	b.WriteString(`#include <stdio.h>
 #include <stddef.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include "nvEncodeAPI.h"
 
 /* the 32-bit word and its offset that a bit field's largest value sets in a zeroed structure */
