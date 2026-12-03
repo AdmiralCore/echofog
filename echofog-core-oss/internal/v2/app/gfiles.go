@@ -134,17 +134,16 @@ func (a *App) attOf(ctx context.Context, from [32]byte, o files.Offer) (pl place
 	peer := types.PeerPubKeyToID(pub)
 	l := a.cfg.Convs.Log()
 	for _, c := range a.cfg.Groups.SharedGroups(pub) {
-		ref, has := l.AttachmentIn(c, o.FID)
-		if !has {
-			continue
+		// several messages may name one file id: the offer is the sender's own when any of them is his and fits
+		for _, ref := range l.AttachmentsIn(c, o.FID) {
+			found = true
+			m := ref.Msg
+			if m.Author != hex.EncodeToString(peer[:]) || ref.Root != o.Root || uint64(m.File.Size) != o.Size ||
+				!l.Participant(c, peer) || !l.MayPost(c, peer, m.Channel, m.Thread != "", true) {
+				continue
+			}
+			return place{group: c.Group, channel: m.Channel, thread: m.Thread}, true, true
 		}
-		found = true
-		m := ref.Msg
-		if m.Author != hex.EncodeToString(peer[:]) || ref.Root != o.Root || uint64(m.File.Size) != o.Size ||
-			!l.Participant(c, peer) || !l.MayPost(c, peer, m.Channel, m.Thread != "", true) {
-			continue
-		}
-		return place{group: c.Group, channel: m.Channel, thread: m.Thread}, true, true
 	}
 	return place{}, found, false
 }

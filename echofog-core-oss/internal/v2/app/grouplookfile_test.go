@@ -226,7 +226,8 @@ func TestGroupLookFileOfAWrongKindIsNotGiven(t *testing.T) {
 	if b, err := ns[0].app.GetGroupLookFile(ctx, id, tr.ID); !errors.Is(err, app.ErrLookFile) || b != nil {
 		t.Errorf("the owner: %d bytes, %v", len(b), err)
 	}
-	_, _ = ns[1].app.GetGroupLookFile(ctx, id, tr.ID)
+	// an ordinary file is not asked for by the look (it is not the service message of the look): the member takes it
+	until(t, "the offer", func() bool { _, err := ns[1].app.AcceptFile(tr.ID); return err == nil })
 	until(t, "the file to arrive", func() bool {
 		x, _ := ns[1].app.GetFileTransfer(tr.ID)
 		return x.State == app.FileDone

@@ -111,12 +111,9 @@ func (a *App) PutGroupLookFile(ctx context.Context, group, name string, data []b
 // asked for through the files of the group and answered with nil, nil: the screen shows the look without it.
 func (a *App) GetGroupLookFile(ctx context.Context, group, fid string) ([]byte, error) {
 	fid = strings.ToLower(fid)
-	raw, err := hex.DecodeString(fid)
-	if err != nil || len(raw) != 16 {
+	if raw, err := hex.DecodeString(fid); err != nil || len(raw) != 16 {
 		return nil, ErrLookFile
 	}
-	var id [16]byte
-	copy(id[:], raw)
 	_, cv, c, _, err := a.grp(group)
 	if err != nil {
 		return nil, ErrLookFile
@@ -125,11 +122,19 @@ func (a *App) GetGroupLookFile(ctx context.Context, group, fid string) ([]byte, 
 	if look, ok := l.GroupLook(c); !ok || look.Fid != fid {
 		return nil, ErrLookFile
 	}
-	if _, ok := l.AttachmentIn(c, id); !ok {
+	// the file is the one the author of the look put in as a service message; a message of anyone else that names
+	// the same file id is not it (LookAttachment skips it)
+	ref, ok := l.LookAttachment(c)
+	if !ok || ref.Msg.File == nil || ref.Msg.File.ID != fid {
 		return nil, ErrLookFile
 	}
 	x, err := a.GetFileTransfer(fid)
 	if err != nil || x.Group != group || x.Size <= 0 || x.Size > MaxLookFile {
+		return nil, ErrLookFile
+	}
+	// the transfer must be that message's file: its root, and for a received one its sender (a transfer made from
+	// another member's message with this id does not stand in for it)
+	if !a.transferIs(fid, ref.Root, ref.Msg.Author) {
 		return nil, ErrLookFile
 	}
 	if x.Dir == DirIn && x.State != FileDone {
@@ -152,4 +157,26 @@ func (a *App) GetGroupLookFile(ctx context.Context, group, fid string) ([]byte, 
 		return nil, ErrLookFile
 	}
 	return b, nil
+}
+
+// transferIs says whether the transfer fid is the file of the message of author with the Merkle root root: the
+// same root, and, for a file received from another node, the node of that author.
+func (a *App) transferIs(fid string, root [32]byte, author string) bool {
+	s := &a.fx
+	s.mu.Lock()
+	x, err := a.get(fid)
+	var gotRoot [32]byte
+	var dir, peer string
+	if err == nil {
+		gotRoot, dir, peer = x.offer.Root, x.rec.Dir, x.rec.Peer
+	}
+	s.mu.Unlock()
+	if err != nil || gotRoot != root {
+		return false
+	}
+	if dir != DirIn {
+		return true
+	}
+	node, ok := a.NodeOfPeer(author)
+	return ok && node == peer
 }

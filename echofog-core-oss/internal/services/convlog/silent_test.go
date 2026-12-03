@@ -228,6 +228,10 @@ func TestSilentAttachmentInAChannelCountsNowhere(t *testing.T) {
 	if st := stat(); st.Unread != 2 || st.LastID != second.String() {
 		t.Fatalf("unread %d, last %s (want 2, %s)", st.Unread, st.LastID, second)
 	}
+	// the conversation's last message does not move either (it is the newest of the channels' ordinary messages)
+	if m := g.metaOf(1); m.LastID != second.String() {
+		t.Fatalf("the conversation's last message is %s, want %s", m.LastID, second)
+	}
 	l := g.logs[1]
 	l.mu.Lock()
 	_, err = l.rebuildLocked(g.c, l.bc(g.c.ID))
@@ -243,5 +247,135 @@ func TestSilentAttachmentInAChannelCountsNowhere(t *testing.T) {
 	}
 	if st := stat(); st.Unread != 1 {
 		t.Errorf("after the first was read: unread %d, want 1", st.Unread)
+	}
+}
+
+// ---- the file of a look belongs to the author of the look record ----------------------------------------------
+
+// squat makes replica i post attachments that name the file id of a, with a root of its own, until its message
+// has a smaller id than the owner's (AttachmentIn then takes it first). It returns how many it took.
+func (g *metaGroup) squat(i int, a *Attachment, silent bool) int {
+	g.t.Helper()
+	for n := 1; n <= 200; n++ {
+		root := bytes.Repeat([]byte{byte(0xE0 + n%16)}, 32)
+		root[0] = byte(n)
+		b := &Attachment{Fid: a.Fid, Size: a.Size, MerkleRoot: root, Name: a.Name, Mime: a.Mime}
+		g.forgeMsg(i, &MsgBody{Text: a.Name, Att: b, Silent: silent})
+		if ref, ok := g.logs[0].AttachmentIn(g.c, fidOf(a)); ok && ref.Msg.Author != g.owner() {
+			return n
+		}
+	}
+	g.t.Fatal("the stand cannot get the squatter's message before the owner's")
+	return 0
+}
+
+func (g *metaGroup) owner() string { return peerHex(g.who[0].id) }
+
+func (g *metaGroup) publishLook(a *Attachment) {
+	g.t.Helper()
+	raw, _, err := g.logs[0].AppendGroupLook(g.c, []byte(`{"v":1}`), a.Fid)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.spread(raw)
+}
+
+func TestLookAttachmentIsTheOneOfTheAuthorOfTheLook(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	a := silentAtt(0x71)
+	g.silent(0, a)
+	g.publishLook(a)
+	n := g.squat(1, a, false)
+	// the member's message sorts first and AttachmentIn is fooled by it...
+	if ref, _ := g.logs[0].AttachmentIn(g.c, fidOf(a)); ref.Msg.Author == g.owner() {
+		t.Fatalf("the stand: the owner's message is first after %d tries", n)
+	}
+	// ...the look's file is still the owner's
+	for i, l := range g.logs {
+		ref, ok := l.LookAttachment(g.c)
+		if !ok {
+			t.Fatalf("replica %d: the look's file is not found", i)
+		}
+		if ref.Msg.Author != g.owner() || !ref.Msg.Silent || !bytes.Equal(ref.Root[:], a.MerkleRoot) {
+			t.Errorf("replica %d: the file of the look is %+v (root %x), want the owner's service message", i, ref.Msg, ref.Root)
+		}
+	}
+}
+
+// A message of the author of the look that is not a service message is not the look's file; nor is a look
+// without a file, or one whose file is deleted.
+func TestLookAttachmentNeedsTheServiceMessageOfTheAuthor(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	a := silentAtt(0x72)
+	g.spread(mustAppendAtt(t, g.logs[0], g.c, a)) // an ordinary attachment of the owner
+	g.publishLook(a)
+	if _, ok := g.logs[1].LookAttachment(g.c); ok {
+		t.Error("an ordinary message of the author was taken as the look's file")
+	}
+	// the member's service mark does not count (no right), so his message is no help either
+	b := silentAtt(0x73)
+	g.publishLook(b)
+	g.forgeMsg(1, &MsgBody{Text: b.Name, Att: b, Silent: true})
+	if _, ok := g.logs[0].LookAttachment(g.c); ok {
+		t.Error("a message of a member without the right was taken as the look's file")
+	}
+	// no file in the look
+	raw, _, err := g.logs[0].AppendGroupLook(g.c, []byte(`{"v":1}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(raw)
+	if _, ok := g.logs[1].LookAttachment(g.c); ok {
+		t.Error("a look without a file has a file")
+	}
+}
+
+// The squatter's copy may carry the service mark itself: it is ignored (no right) and the owner's message stays.
+func TestLookAttachmentWithAMarkedSquatter(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	a := silentAtt(0x74)
+	g.silent(0, a)
+	g.publishLook(a)
+	g.squat(1, a, true)
+	ref, ok := g.logs[0].LookAttachment(g.c)
+	if !ok || ref.Msg.Author != g.owner() {
+		t.Fatalf("found %v, author %q", ok, ref.Msg.Author)
+	}
+}
+
+// The mark means something on a message of the main history only: a comment in a thread with the mark is an
+// ordinary comment, even from an author with the right.
+func TestSilentMarkOnACommentInAThreadIsIgnored(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	root := g.text(1, "корень")
+	a := silentAtt(0x81)
+	raw, _, err := g.logs[0].AppendKept(g.c, Draft{Kind: KindMsg, Thread: root, Body: encodeBody(&MsgBody{Text: a.Name, Att: a, Silent: true})})
+	if err != nil || raw == nil {
+		t.Fatalf("the stand: %v", err)
+	}
+	g.spread(raw)
+	ref, ok := g.logs[1].AttachmentIn(g.c, fidOf(a))
+	if !ok || ref.Msg.Silent {
+		t.Fatalf("found %v, silent %v: a comment must be an ordinary message", ok, ref.Msg.Silent)
+	}
+}
+
+// Another holder of the right (a role with it) posts a service message with the same file id: it is not the file
+// of the author of the look record.
+func TestLookAttachmentIsNotTheOneOfAnotherHolderOfTheRight(t *testing.T) {
+	g := newMetaGroup(t, "member")
+	def, _, err := g.logs[0].AppendRole(g.c, &RoleDef{Id: "editor", Rank: 20, Perms: testWriter | PermManageGroup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.spread(def)
+	g.spread(member(t, g.logs[0], g.c, &MemberBody{Action: MemberRole, Member: g.who[1].pub, Role: "editor"}))
+	a := silentAtt(0x91)
+	g.silent(0, a)
+	g.publishLook(a)
+	g.squat(1, a, true)
+	ref, ok := g.logs[0].LookAttachment(g.c)
+	if !ok || ref.Msg.Author != g.owner() || !bytes.Equal(ref.Root[:], a.MerkleRoot) {
+		t.Fatalf("found %v: author %q root %x, want the author of the look", ok, ref.Msg.Author, ref.Root)
 	}
 }
