@@ -52,7 +52,7 @@ test('the layer plays a muted looping video from the window store, stops by the 
   assert.match(s, /visibilitychange/);
   assert.match(s, /IntersectionObserver/);
   assert.match(s, /isCallActive/);
-  assert.match(s, /\.pause\(\)/);
+  assert.match(s, /guard\.setWant\(play\)/); // the pause goes through the guard (videoguard.js, LOOK-VIDEO-1)
   assert.doesNotMatch(s, /requestAnimationFrame/);
 });
 

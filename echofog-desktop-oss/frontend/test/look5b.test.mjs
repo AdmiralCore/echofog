@@ -233,7 +233,8 @@ test('setZoneVideo: a file the window cannot play is refused before anything is 
 test('ThemeLayers: the stop rules reach the layer, the address and the pending read are dropped on destroy, the layer redraws when the file changes', () => {
   const s = src('lib/components/ThemeLayers.svelte');
   assert.match(s, /shouldPlay\(\{\s*hidden,\s*level:\s*\$level,\s*inCall:\s*\$isCallActive,\s*visible\s*\}\)/);
-  assert.match(s, /\$:\s*pull\(z && z\.type,\s*\$bgVersion\)/);
+  assert.match(s, /\$:\s*bgKey = [^;]*\$bgVersion/);
+  assert.match(s, /\$:\s*pull\(bgKey\)/); // LOOK-VIDEO-1: the type and the version, not every touch of the zone
   const destroy = s.match(/onDestroy\(\(\) => \{([\s\S]*?)\n  \}\);/)[1];
   assert.match(destroy, /token\+\+/);
   assert.match(destroy, /drop\(\)/);
