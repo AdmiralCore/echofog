@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,8 +33,20 @@ func TestFreshProfileJoinsByTheListOfTheBuild(t *testing.T) {
 		}
 	}
 	port := freeUDPPort(t)
+	// an entry node has a camouflaged listener: without one it publishes no public card (D37)
+	nf, err := loadNodeFile(serverDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nf.Cover, nf.SiteDir = "cover.lab:443", t.TempDir()
+	if err := os.WriteFile(filepath.Join(nf.SiteDir, "index.html"), []byte("<!doctype html><title>x</title>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveNodeFile(serverDir, nf); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := openApp(ctx, serverDir, []listenSpec{{
-		Suite: objects.SuiteNoise3, Bind: fmt.Sprintf("127.0.0.1:%d", port), AdvertiseHost: "127.0.0.1", Port: uint32(port),
+		Suite: objects.SuiteReality2QUIC, Bind: fmt.Sprintf("127.0.0.1:%d", port), AdvertiseHost: "127.0.0.1", Port: uint32(port),
 	}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +55,7 @@ func TestFreshProfileJoinsByTheListOfTheBuild(t *testing.T) {
 	if err := srv.rt.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	line := noise3Line(t, srv, port)
+	line := entryLineOf(t, srv, port)
 
 	signer, err := keys.NewEd25519Signer(bytes.Repeat([]byte{21}, 32))
 	if err != nil {
@@ -102,8 +116,8 @@ func TestLinkEntryLineIsKeptByTheProfile(t *testing.T) {
 	}
 }
 
-// noise3Line is the device entry line of a listening profile on loopback.
-func noise3Line(t *testing.T, a *app, port int) string {
+// entryLineOf is the device entry line of a listening profile on loopback.
+func entryLineOf(t *testing.T, a *app, port int) string {
 	t.Helper()
 	priv, err := decode32(a.idf.MaskPrivate, "mask key")
 	if err != nil {
@@ -113,5 +127,5 @@ func noise3Line(t *testing.T, a *app, port int) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("noise3://127.0.0.1:%d?mask=%x&device=%s", port, pub, a.idf.DeviceID)
+	return fmt.Sprintf("reality2-quic://127.0.0.1:%d?mask=%x&sni=cover.lab&device=%s", port, pub, a.idf.DeviceID)
 }
