@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -236,6 +237,10 @@ func rightErr(err error) error {
 	if errors.Is(err, convlog.ErrClosed) {
 		return ErrGroupClosed
 	}
+	var te *convlog.TimeoutError
+	if errors.As(err, &te) {
+		return fmt.Errorf("%w: %w", ErrNoRight, te)
+	}
 	if errors.Is(err, convlog.ErrForbidden) || errors.Is(err, convlog.ErrNotParticipant) {
 		return ErrNoRight
 	}
@@ -284,12 +289,12 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Owner = m.Role.Rank >= 100
 		}
 	}
-	if out.Pending && r.Ended != "" && (r.Ended != "banned" || bannedHere(cv, c)) {
-		// we were removed from it or banned: that is not a request waiting to be let in
+	if out.Pending && r.Ended != "" && r.Ended != "banned" {
+		// we were removed from it: that is not a request waiting to be let in
 		out.Pending, out.Ended = false, r.Ended
 	}
-	if out.Pending && r.waitOver(a.cfg.Clock.Now()) && bannedHere(cv, c) {
-		// the request's term is over with no answer, and our own log still holds the ban: the line says so
+	if out.Pending && bannedHere(cv, c) {
+		// our own log holds a ban: the line says so, also while the maker, who may have lifted it, is asked
 		out.Pending, out.Ended = false, "banned"
 	}
 	if !out.Pending {
@@ -1287,6 +1292,9 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		// get no members' events), so the maker decides, and holds the lifted ban
 		a.noteJoinAsked(id)
 		a.askToJoin(ctx, rec)
+	}
+	if bannedHere(cv, c) && !a.waitLetBack(ctx, cv, c) {
+		return GroupInfo{}, ErrRemovedHere
 	}
 	rec, _ = b.rec(id)
 	return a.info(cv, c, rec), nil

@@ -1303,6 +1303,11 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 			// not kept: nor in the membership history held in memory (apply may have put it
 			// there), or a later change would give it effect here and nowhere else
 			l.forget(t, e, pos{e.Lamport, id.String()})
+			if err == ErrForbidden && c.Kind == KindGroup && timedOutKind(d.Kind) {
+				if until := l.timeoutLocked(c, bc, l.self); until != 0 {
+					err = &TimeoutError{Until: until}
+				}
+			}
 			l.release(bc)
 			l.mu.Unlock()
 			return nil, id, err

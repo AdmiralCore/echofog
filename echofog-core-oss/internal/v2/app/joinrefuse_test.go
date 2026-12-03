@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
@@ -100,8 +101,8 @@ func TestASendInATimeoutNamesItsEnd(t *testing.T) {
 	}
 	w.drain()
 	_, err := bob.app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: "можно?"})
-	if !errors.Is(err, app.ErrNoRight) {
-		t.Fatalf("send in a timeout: %v, want a refusal that is still ErrNoRight", err)
+	if !errors.Is(err, convlog.ErrForbidden) {
+		t.Fatalf("send in a timeout: %v, want a refusal that is still ErrForbidden", err)
 	}
 	until := w.clk.Now().Add(10 * time.Minute).Local()
 	if msg := app.UserMessage(err); !strings.HasPrefix(msg, "Вы в тайм-ауте до ") || !strings.Contains(msg, until.Format("15:04")) {
