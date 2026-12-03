@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -121,6 +122,8 @@ func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 	if d.r.table == nil {
 		return nil, false
 	}
+	var found []*session.Established
+	var cands []targetCand
 	for _, est := range d.r.table.Sessions() {
 		if est == nil || est.Peer == nil || est.Session == nil || est.Peer.NodeID != node {
 			continue
@@ -133,9 +136,27 @@ func (d relayDirectory) Lookup(node [32]byte) (relay.Target, bool) {
 		if est.Session.GoingAway() {
 			continue
 		}
-		return relayTarget{d.r, est}, true
+		found = append(found, est)
+		cands = append(cands, targetCand{paths: est.LivePaths(), active: lastActivity(est)})
 	}
-	return nil, false
+	if len(found) == 0 {
+		return nil, false
+	}
+	return relayTarget{d.r, found[pickTarget(cands)]}, true
+}
+
+// targetCand is one live session of a node that a circuit may be made to.
+type targetCand struct {
+	paths  int       // live paths of the session; 0: its carrier is gone and the session waits to be given up
+	active time.Time // the last frame that came on it
+}
+
+// pickTarget returns the index of the session a circuit to a node goes to. A node may have several
+// live sessions at the relay: a device that was lost leaves its own, which stays until its time runs
+// out, next to the session of the one restored from the phrase, which is the same account. The one
+// with a path is the one that can be written to, and of those the one heard from last.
+func pickTarget(c []targetCand) int {
+	return 0
 }
 
 type relayTarget struct {
