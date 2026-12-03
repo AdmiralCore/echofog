@@ -9,7 +9,7 @@ import (
 )
 
 // myNodeID is "my ID" on protocol 2: the node ID of the account, which authors, reactions, members
-// and contacts carry. It follows from the identity key, so it is known before the node starts.
+// and contacts carry. It follows from the identity key.
 func myNodeID(pub types.PeerPublicKey) string {
 	id := convsync.NodeOf(pub)
 	return hex.EncodeToString(id[:])

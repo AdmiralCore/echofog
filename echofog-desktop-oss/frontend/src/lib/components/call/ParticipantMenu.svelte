@@ -2,6 +2,7 @@
     import { createEventDispatcher, onMount } from 'svelte';
     import { callService, callState } from '../../services/call.service.js';
     import { peerName } from '../../stores/peers.store.js';
+    import { accountOf } from '../../stores/callnodes.js';
     import Icon from '../ui/Icon.svelte';
     import Avatar from '../ui/Avatar.svelte';
     import Badge from '../ui/Badge.svelte';
@@ -18,6 +19,8 @@
     let confirmReport = false;
     let copied = false;
 
+    // the call controls act on the device (peer); what the menu shows and copies is the account behind it
+    $: node = $accountOf(peer);
     $: isSelf = peer === $callState.self;
     $: isHost = peer === $callState.coordinator;
     $: volume = Math.round(($callState.peerVolume[peer] ?? 1) * 100);
@@ -40,7 +43,7 @@
 
     async function copyId() {
         try {
-            await navigator.clipboard.writeText(peer);
+            await navigator.clipboard.writeText(node);
             copied = true;
             setTimeout(() => (copied = false), 1500);
         } catch (_) { /* clipboard blocked */ }
@@ -69,10 +72,10 @@
     aria-label={$peerName(peer)}
 >
     <div class="who">
-        <Avatar id={peer} name={$peerName(peer)} size={36} speaking={!!$callState.speaking?.[peer]} />
+        <Avatar id={node} name={$peerName(peer)} size={36} speaking={!!$callState.speaking?.[peer]} />
         <div class="who-text">
             <p class="nm">{$peerName(peer)}{#if isHost}<Badge variant="accent" size="sm">{$t('call.host')}</Badge>{/if}</p>
-            <p class="id">{peer.slice(0, 16)}…</p>
+            <p class="id">{node.slice(0, 16)}…</p>
         </div>
     </div>
 
