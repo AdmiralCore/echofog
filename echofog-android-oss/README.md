@@ -4,8 +4,8 @@ A thin Java host around two things that already exist: the v2 core (`echofog-cor
 gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web view. Design:
 [docs/design/android-client.md](../docs/design/android-client.md).
 
-**What works:** a clean install makes a new account (the phrase is shown once, on a native screen that cannot be
-captured) or restores one from its phrase; the account is sealed by a key of the Android Keystore. The
+**What works:** a clean install makes a new account (the phrase is shown on a native screen that cannot be captured,
+and three of its words are asked for before the account is made) or restores one from its phrase; the account is sealed by a key of the Android Keystore. The
 interface loads from the package and talks to the core over a message port: the desktop's screens, with login,
 contacts, direct chats, spaces and the country and entry node cards answered
 ([list](../docs/design/android-bridge-contract.md)). The host asks before the country, the entry node or a

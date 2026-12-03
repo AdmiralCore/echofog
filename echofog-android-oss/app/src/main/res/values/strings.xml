@@ -22,9 +22,15 @@
     <string name="account_failed">The account was not made: %1$s</string>
     <string name="back">Back</string>
     <string name="phrase_title">Your recovery phrase</string>
-    <string name="phrase_hint">Write these words down in order and keep them offline. Anyone with them controls the account. They are shown only once.</string>
+    <string name="phrase_hint">Write these words down in order and keep them offline. Anyone with them controls the account. They are not shown again after the account is made.</string>
     <string name="phrase_saved">I have written the phrase down</string>
     <string name="account_continue">Continue</string>
+    <string name="quiz_title">Check your copy</string>
+    <string name="quiz_hint">Type these words from the phrase you wrote down.</string>
+    <string name="quiz_word">Word %1$d</string>
+    <string name="quiz_wrong">These are not the words of the phrase.</string>
+    <string name="quiz_make">Make the account</string>
+    <string name="quiz_again">Show the phrase again</string>
     <string name="restore_title">Restore from a recovery phrase</string>
     <string name="restore_hint">Type or paste the 12 or 24 words in their order. The same phrase restores the same account as on a computer. A phrase made with an extra passphrase and the phrase of a server node do not fit here: they would give another account.</string>
     <string name="restore_note">Contacts and spaces are not stored in the phrase. Ask your contacts to send their link again, or send them yours.</string>

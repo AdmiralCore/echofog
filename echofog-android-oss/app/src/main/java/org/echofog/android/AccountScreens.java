@@ -20,12 +20,13 @@ import android.widget.ScrollView;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
+import java.security.SecureRandom;
 import java.util.concurrent.CompletableFuture;
 import mobile.Mobile;
 
 /**
- * The screens of a first run that handle the recovery phrase: a new account shows its phrase once,
- * a restore takes a typed one. They are native on purpose. A phrase never passes the web page, which
+ * The screens of a first run that handle the recovery phrase: a new account shows its phrase and asks
+ * for some of its words before it is made, a restore takes a typed one. They are native on purpose. A phrase never passes the web page, which
  * shows other people's text, nor the bridge (platforms.md §1.3). While a phrase can be on the screen
  * the window is secure: no screenshot, no recording, no picture among the recent apps.
  *
@@ -45,6 +46,7 @@ final class AccountScreens {
     private boolean busy; // the account is being sealed
     private boolean closed;
     private boolean left;
+    private Runnable previous; // the step the system's back returns to; null: the first screen
 
     AccountScreens(Activity activity, ViewGroup root, Runnable made) {
         this.activity = activity;
@@ -102,6 +104,10 @@ final class AccountScreens {
         if (onWelcome) {
             return false;
         }
+        if (previous != null) {
+            previous.run();
+            return true;
+        }
         welcome();
         return true;
     }
@@ -109,10 +115,12 @@ final class AccountScreens {
     /** The activity goes away. */
     void close() {
         closed = true;
+        previous = null;
         column.removeAllViews();
     }
 
     private void clear(boolean secret) {
+        previous = null;
         column.removeAllViews();
         screen.scrollTo(0, 0);
         onWelcome = !secret;
@@ -143,6 +151,13 @@ final class AccountScreens {
             text(activity.getString(R.string.account_failed, e.getMessage()), 15);
             return;
         }
+        showPhrase(phrase);
+    }
+
+    private void showPhrase(String phrase) {
+        if (leaveIfMade()) {
+            return;
+        }
         clear(true);
         title(R.string.phrase_title);
         text(activity.getString(R.string.phrase_hint), 15);
@@ -153,9 +168,53 @@ final class AccountScreens {
         column.addView(saved, wide());
         Button go = button(R.string.account_continue);
         go.setEnabled(false);
-        saved.setOnCheckedChangeListener((box, on) -> go.setEnabled(on && !busy));
+        saved.setOnCheckedChangeListener((box, on) -> go.setEnabled(on));
+        go.setOnClickListener(v -> askWords(phrase));
+        button(R.string.back).setOnClickListener(v -> back());
+    }
+
+    /** The account is made only once the asked words of the phrase are typed in. */
+    private void askWords(String phrase) {
+        if (leaveIfMade()) {
+            return;
+        }
+        PhraseQuiz quiz = new PhraseQuiz(phrase.split(" "), new SecureRandom());
+        clear(true);
+        previous = () -> showPhrase(phrase);
+        title(R.string.quiz_title);
+        text(activity.getString(R.string.quiz_hint), 15);
+        int[] asked = quiz.positions();
+        EditText[] fields = new EditText[asked.length];
+        for (int i = 0; i < asked.length; i++) {
+            text(activity.getString(R.string.quiz_word, asked[i] + 1), 15);
+            fields[i] = new PhraseField(activity);
+            fields[i].setSingleLine(true);
+            guard(fields[i], 0);
+            column.addView(fields[i], wide());
+        }
         TextView status = text("", 15);
+        Button go = button(R.string.quiz_make);
+        go.setEnabled(false);
+        TextWatcher check = changed(() -> {
+            String[] typed = new String[fields.length];
+            boolean filled = true;
+            for (int i = 0; i < fields.length; i++) {
+                typed[i] = fields[i].getText().toString();
+                filled &= !typed[i].trim().isEmpty();
+            }
+            boolean right = quiz.passes(typed);
+            status.setText(filled && !right ? activity.getString(R.string.quiz_wrong) : "");
+            go.setEnabled(!busy && right);
+        });
+        for (EditText field : fields) {
+            field.addTextChangedListener(check);
+        }
         go.setOnClickListener(v -> seal(phrase, go, status));
+        button(R.string.quiz_again).setOnClickListener(v -> {
+            if (!busy) {
+                showPhrase(phrase);
+            }
+        });
         button(R.string.back).setOnClickListener(v -> back());
     }
 
@@ -171,20 +230,35 @@ final class AccountScreens {
         typed.setHint(R.string.restore_field);
         typed.setMinLines(3);
         typed.setGravity(Gravity.TOP | Gravity.START);
-        // the keyboard must learn and suggest nothing, and nothing else keep what is typed
-        typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        // no full-screen editor: it is the keyboard's own window, which is not secure like this one
-        typed.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-                | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        typed.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        typed.setSaveEnabled(false);
-        sensitive(typed);
+        guard(typed, InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         column.addView(typed, wide());
         TextView status = text("", 15);
         Button go = button(R.string.restore_button);
         go.setEnabled(false);
-        typed.addTextChangedListener(new TextWatcher() {
+        typed.addTextChangedListener(changed(() -> {
+            String now = typed.getText().toString();
+            PhraseProblem problem = PhraseProblem.of(Mobile.checkPhrase(now));
+            status.setText(now.trim().isEmpty() ? "" : describe(problem));
+            go.setEnabled(!busy && problem.kind == PhraseProblem.Kind.NONE);
+        }));
+        go.setOnClickListener(v -> seal(typed.getText().toString(), go, status));
+        button(R.string.back).setOnClickListener(v -> back());
+    }
+
+    /** A field for words of a phrase: the keyboard learns and suggests nothing, nothing else keeps them. */
+    private static void guard(EditText field, int flags) {
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | flags);
+        // no full-screen editor: it is the keyboard's own window, which is not secure like this one
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        sensitive(field);
+    }
+
+    private static TextWatcher changed(Runnable then) {
+        return new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
@@ -193,13 +267,9 @@ final class AccountScreens {
 
             @Override
             public void afterTextChanged(Editable s) {
-                PhraseProblem problem = PhraseProblem.of(Mobile.checkPhrase(s.toString()));
-                status.setText(s.toString().trim().isEmpty() ? "" : describe(problem));
-                go.setEnabled(!busy && problem.kind == PhraseProblem.Kind.NONE);
+                then.run();
             }
-        });
-        go.setOnClickListener(v -> seal(typed.getText().toString(), go, status));
-        button(R.string.back).setOnClickListener(v -> back());
+        };
     }
 
     private String describe(PhraseProblem problem) {

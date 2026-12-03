@@ -97,13 +97,5 @@ func sealPhrase(dir, phrase string, ss SecretStore) error {
 	if err != nil {
 		return fmt.Errorf("mobile: the keystore did not seal the account: %w", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, identityFile)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeAccountFile(dir, blob)
 }
