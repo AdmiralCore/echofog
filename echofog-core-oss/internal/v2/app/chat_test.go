@@ -34,6 +34,10 @@ type chatNode struct {
 	rig  *rig
 	st   *app.ChatStates
 	port *chatPort
+	stKV *memKV
+	cfg  app.Config
+	// timers holds what the app asked to run later (the pause between two read receipts)
+	timers *timerBox
 }
 
 type letter struct {
@@ -66,6 +70,8 @@ func (p *chatPort) Send(_ context.Context, to [32]byte, m *chatpb.PersonalMessag
 	var id [16]byte
 	binary.BigEndian.PutUint64(id[8:], p.seq)
 	p.last = id
+	m = proto.Clone(m).(*chatpb.PersonalMessageProto)
+	m.Id = hex.EncodeToString(id[:])
 	p.n.queue = append(p.n.queue, letter{p.self, to, proto.Clone(m).(*chatpb.PersonalMessageProto)})
 	return id, nil
 }
@@ -110,7 +116,8 @@ func newChatPair(t *testing.T) (*chatNet, *chatNode, *chatNode) {
 	var out []*chatNode
 	for i := 0; i < 2; i++ {
 		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-		c := &chatNode{priv: priv, st: app.NewChatStates()}
+		stKV := newKV()
+		c := &chatNode{priv: priv, st: app.NewChatStatesKV(stKV), stKV: stKV, timers: &timerBox{}}
 		copy(c.pub[:], pub)
 		c.node = convsync.NodeOf(c.pub)
 		net.pubs[c.node] = c.pub
@@ -126,11 +133,13 @@ func newChatPair(t *testing.T) (*chatNet, *chatNode, *chatNode) {
 		}
 		c.eng = eng
 		c.rig = newRig(t, app.ModePublic)
-		a, err := app.New(app.Config{
+		c.cfg = app.Config{
+			Chat: c.port, ReadAfter: c.timers.after,
 			Runtime: c.rig.rt, Links: c.rig.ln, Store: c.rig.kv, Clock: clock{}, Self: c.node, Mode: app.ModePublic, Version: "0.3.0",
 			Convs: eng, States: c.st,
 			PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return net.Pub(ctx, n) },
-		})
+		}
+		a, err := app.New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
