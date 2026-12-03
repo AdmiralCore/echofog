@@ -55,7 +55,7 @@ function run(edit = () => {}) {
         json(join(root, side === 'ours' ? 'ours' : 'ref', name + '.json'), o.raw[side] ?? { vmafMean: v[0] + (side === 'ours' && k === 2 ? o.spread : 0), vmafP5: v[1] });
       }
     }
-    mkdirSync(join(root, 'ref'), { recursive: true });
+    for (const d of ['ours', 'ref']) mkdirSync(join(root, d), { recursive: true });
     for (const [key, cell] of [['clean', 'topo-1to3-1080p60-clean'], ['loss2', 'net-1to3-1080p60-loss2'], ['rate', 'net-1to3-1080p60-rate0.8']]) {
       if (!o.skip.includes(key)) repeat(join(root, 'sl'), cell, o.s[key]);
     }

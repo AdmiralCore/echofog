@@ -1,0 +1,17 @@
+{
+  "quality": {
+    "clips": ["game3d", "chat", "video", "cuts", "dark"],
+    "scenarios": ["1080p60@8", "1080p60@12", "1440p60@20", "1440p144@38", "2160p60@35"],
+    "repeats": 3,
+    "spreadMax": 0.5,
+    "meanToSunshineMin": 0,
+    "meanToObsLLMin": -1,
+    "p5ToBestMin": -2
+  },
+  "stream": [
+    { "id": "1080p60 чистый, 10 мин", "cell": "^(topo|m1|net)-1to\\d+-1080p60-clean$", "minMinutes": 10, "freezesOver1sMax": 0, "latencyP95MsMax": 60, "hitchesPerMinMax": 6, "idrPerMinMax": 7 },
+    { "id": "1440p144 чистый, 10 мин", "cell": "^(topo|k2)-1to\\d+-(real)?1440p144-clean$", "minMinutes": 10, "freezesOver1sMax": 0, "latencyP95MsMax": 60, "hitchesPerMinMax": 6, "idrPerMinMax": 7 },
+    { "id": "потери 2 %", "cell": "^(net|m1)-1to3-(1080p60|2160p60)-loss2$", "freezesPerMinMax": 1, "idrPerMinMax": 7 },
+    { "id": "канал 0,8×", "cell": "^(net|m1)-1to3-(1080p60|2160p60)-rate0\\.8$", "freezesOver1sMax": 0, "recoverySMax": 5 }
+  ]
+}
