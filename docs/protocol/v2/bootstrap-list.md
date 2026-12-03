@@ -60,8 +60,8 @@ for (the host name is visible in TLS). A hostile site or mirror can withhold the
   such lines, the oldest leaves), and is dialed without the exemption of a user's own entry: the country rules apply.
 - Settings show it as "from a link" and remove it with one button.
 - In anonymous mode `n` is not read, not stored, not dialed and not put into new links.
-- A node that mints a link may put in the first enabled entry of its official list, else of its own list, that satisfies
-  the rules; never its own address. A user who must not reveal an own entry node switches that off by anonymous mode.
+- A node that mints a link may put in the first enabled entry of its official list that satisfies the rules; never one of
+  the user's own entries, never its own address.
 
 **Threat.** `n` is not signed: whoever alters or forges a link can point the reader at a node of their own. That node
 sees the reader's address and the time of the connection, not the content of anything (sessions with contacts are end to

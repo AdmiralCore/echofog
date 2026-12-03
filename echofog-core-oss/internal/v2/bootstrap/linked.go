@@ -158,8 +158,8 @@ func (m *Manager) Linked() []Origin {
 	return out
 }
 
-// ShareLine is the entry line a new link of this node carries: the first enabled official entry,
-// else the first of the user's own, that a reader of the link would accept. Never in anonymous mode.
+// ShareLine is the entry line a new link of this node carries: the first enabled official entry that
+// a reader of the link would accept. Never one of the user's own, never in anonymous mode.
 func (m *Manager) ShareLine() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -171,11 +171,6 @@ func (m *Manager) ShareLine() string {
 			if _, err := LinkLine(e.Line); err == nil && !m.off[digest(e.Line)] {
 				return e.Line
 			}
-		}
-	}
-	for _, e := range m.custom {
-		if _, err := LinkLine(e.Line); err == nil {
-			return e.Line
 		}
 	}
 	return ""
