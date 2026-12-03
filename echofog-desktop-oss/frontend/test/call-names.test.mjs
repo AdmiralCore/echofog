@@ -45,9 +45,35 @@ test('a later roster adds to what is known; a member nobody named stays as it is
   assert.match(get(peers.peerName)('someone-else-device'), /^some/);
 });
 
+test('a roster without a member does not forget the ones named before', async () => {
+  const { peers } = await load();
+  nodes.rememberCallPeople([{ peer: 'carl-device', node: 'carl-node' }]);
+  assert.equal(get(peers.peerName)(BOB_PHONE), 'Боб');
+});
+
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
 test('the roster feeds the names, and my own row in a room is "You" by account', () => {
   assert.match(src('services/call.service.js'), /rememberCallPeople\(r\.people\)/);
   assert.match(src('features/chat/ChannelRow.svelte'), /\$accountOf\(id\) === \$me\.id/);
+});
+
+test('the avatar of a room row belongs to the account', () => {
+  assert.match(src('features/chat/ChannelRow.svelte'), /<Avatar id=\{\$accountOf\(id\)\}/);
+});
+
+test('the member menu shows and copies the account, not the device', () => {
+  const menu = src('components/call/ParticipantMenu.svelte');
+  assert.match(menu, /\$: node = \$accountOf\(peer\)/);
+  assert.match(menu, /writeText\(node\)/);
+  assert.match(menu, /\{node\.slice\(0, 16\)\}/);
+  assert.match(menu, /<Avatar id=\{node\}/);
+  assert.doesNotMatch(menu, /writeText\(peer\)|peer\.slice/);
+});
+
+test('a live avatar in a call is looked up by account: the sets are stored under node IDs', () => {
+  const live = src('components/call/LiveAvatar.svelte');
+  assert.match(live, /\$: node = \$accountOf\(peer\)/);
+  assert.match(live, /\$avatarSets\[group\]\?\.\[node\]/);
+  assert.match(live, /<Avatar id=\{node\}/);
 });

@@ -1,8 +1,10 @@
 package node
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/stretchr/testify/require"
@@ -37,6 +39,36 @@ func TestV2RosterOfARunningNodeNamesOwnAccount(t *testing.T) {
 	r := a.api.GetCallRoster()
 	require.NotEqual(t, a.api.GetMyID(), r.Self, "a call member stays named by its device")
 	require.Contains(t, r.People, dto.CallMemberDTO{Peer: r.Self, Node: a.api.GetMyID()})
+}
+
+// What the window needs most is who the others are: the roster of each side names the account behind
+// the other side's device, whether that side coordinates the call or only takes part.
+func TestV2RosterNamesTheAccountOfTheOtherMember(t *testing.T) {
+	r := newV2Room(t)
+	a, b := r.peers[0], r.peers[1]
+	befriend(t, a, b)
+
+	secret := call.NewInviteSecret()
+	_, err := a.api.JoinCall(secret, "")
+	require.NoError(t, err)
+	defer func() { _ = a.api.LeaveCall() }()
+	_, err = b.api.JoinCall(secret, peerIDOf(t, a).String())
+	require.NoError(t, err)
+	defer func() { _ = b.api.LeaveCall() }()
+
+	want := []dto.CallMemberDTO{
+		{Peer: peerIDOf(t, a).String(), Node: a.wantNode()},
+		{Peer: peerIDOf(t, b).String(), Node: b.wantNode()},
+	}
+	eventually(t, "each side names both accounts", func() bool {
+		for _, p := range []*v2Peer{a, b} {
+			got := p.api.GetCallRoster().People
+			if len(got) != len(want) || !slices.Contains(got, want[0]) || !slices.Contains(got, want[1]) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func TestCallPeopleKeepTwoDevicesOfOneAccount(t *testing.T) {
