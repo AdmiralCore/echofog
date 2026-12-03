@@ -617,7 +617,7 @@ func (b *MsgBackend) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
 	if err != nil {
 		return nil, Err(err)
 	}
-	return b.names().msgs(ms), nil
+	return b.fillCan(AppRef(ref), b.names().msgs(ms)), nil
 }
 
 func (b *MsgBackend) ChatThreadTitle(ref ChatRef, root, title string) error {

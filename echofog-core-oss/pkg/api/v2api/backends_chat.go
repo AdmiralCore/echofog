@@ -76,23 +76,25 @@ func (p *peerNames) msgs(in []convlog.Message) []ChatMessage {
 	return out
 }
 
-func (b *MsgBackend) page(p app.ChatPage, err error) (ChatPage, error) {
+func (b *MsgBackend) page(ref ChatRef, p app.ChatPage, err error) (ChatPage, error) {
 	if err != nil {
 		return ChatPage{}, Err(err)
 	}
-	return ChatPage{Messages: b.names().msgs(p.Messages), Next: p.Next}, nil
+	return ChatPage{Messages: b.fillCan(AppRef(ref), b.names().msgs(p.Messages)), Next: p.Next}, nil
 }
 
 func (b *MsgBackend) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatHistory(ctx, AppRef(ref), cursor, limit))
+	p, err := b.app.ChatHistory(ctx, AppRef(ref), cursor, limit)
+	return b.page(ref, p, err)
 }
 
 func (b *MsgBackend) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatThread(ctx, AppRef(ref), root, cursor, limit))
+	p, err := b.app.ChatThread(ctx, AppRef(ref), root, cursor, limit)
+	return b.page(ref, p, err)
 }
 
 func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
@@ -102,7 +104,7 @@ func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	if err != nil {
 		return nil, Err(err)
 	}
-	return b.names().msgs(ms), nil
+	return b.fillCan(AppRef(ref), b.names().msgs(ms)), nil
 }
 
 func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
@@ -112,7 +114,7 @@ func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
 	if err != nil {
 		return ChatMessage{}, Err(err)
 	}
-	return b.names().msg(m), nil
+	return b.one(AppRef(ref), m), nil
 }
 
 func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
@@ -128,11 +130,11 @@ func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)
 		// the message is written and queued even when the send failed: the UI repeats the sending,
 		// it does not write the message again (the app returns it together with the error)
 		if m.ID != "" {
-			return b.names().msg(m), Err(err)
+			return b.one(AppRef(ref), m), Err(err)
 		}
 		return ChatMessage{}, Err(err)
 	}
-	return b.names().msg(m), nil
+	return b.one(AppRef(ref), m), nil
 }
 
 func (b *MsgBackend) ChatEdit(ref ChatRef, id, text string) error {
@@ -194,6 +196,9 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 	}
 	if e.Ref.Kind != app.KindGroup {
 		out.Can = canOf(e, convlog.Rights{}, false)
+		if out.Last != nil && !e.Request && !e.Blocked {
+			out.Last.Can = msgCan(*out.Last, convlog.DMRights)
+		}
 		return out
 	}
 	out.PeerID, out.PubKey = "", ""
@@ -217,6 +222,12 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 		}
 	}
 	out.Can = canOf(e, rights, have)
+	if out.Last != nil && have && !out.Closed {
+		if out.Last.Channel != "" {
+			rights = b.chatRights(e.Ref, out.Last.Channel)
+		}
+		out.Last.Can = msgCan(*out.Last, rights)
+	}
 	return out
 }
 
@@ -267,7 +278,7 @@ func (b *MsgBackend) convChange(c app.ConvChange) ConvChange {
 			info = &g
 		}
 	}
-	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: p.msgs(c.Messages),
+	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: b.fillCan(c.Ref, p.msgs(c.Messages)),
 		Reload: c.Reload, Rev: c.Rev}
 }
 

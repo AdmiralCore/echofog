@@ -81,6 +81,7 @@ func (f *fakeMsg) NodeOfPeer(p string) (string, bool) {
 }
 
 func (f *fakeMsg) Conversations() ([]app.ConvEntry, error) { return f.entries, f.fail }
+func (f *fakeMsg) DMWritable(string) bool                  { return false }
 func (f *fakeMsg) ChatHistory(_ context.Context, ref app.ChatRef, cursor string, limit int) (app.ChatPage, error) {
 	f.note("history:" + ref.Kind + ":" + ref.ID + ":" + ref.Channel + ":" + cursor)
 	next := "next"

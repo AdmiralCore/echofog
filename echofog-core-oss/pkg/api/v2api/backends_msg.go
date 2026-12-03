@@ -26,6 +26,7 @@ type Messenger interface {
 	ChatMarkRead(ctx context.Context, ref app.ChatRef, id string) error
 	SubscribeChats(fn func(app.ConvChange)) (cancel func())
 	NodeOfPeer(peer string) (string, bool)
+	DMWritable(node string) bool
 	ChatNotify(ref app.ChatRef) (string, error)
 	SetChatNotify(ref app.ChatRef, mode string) error
 	ChatFollow(ref app.ChatRef, root string, on bool) error

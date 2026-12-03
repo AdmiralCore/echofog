@@ -21,6 +21,8 @@ func (f fakeMessenger) ChatHistory(ctx context.Context, ref app.ChatRef, cursor 
 
 func (f fakeMessenger) NodeOfPeer(s string) (string, bool) { return "node-" + s, true }
 
+func (f fakeMessenger) DMWritable(string) bool { return false }
+
 // The message backend (chats, groups, files) is in the shared package: a host builds it over an app layer
 // without the desktop facade (E19-2c-2), and what the app layer cannot do yet answers ErrNotBuilt.
 func TestTheMessageBackendStandsWithoutTheFacade(t *testing.T) {
