@@ -7,7 +7,8 @@ import { parseContactInput, parseRelayLink } from './contact.js';
 //   echofog://relay/host:port/id  a node by its address (a relay, an exit, a node to enter through)
 //   host:port/<peer id>          the same without the prefix
 //   fogcontact1:… or a 64-hex key  a person to add as a contact
-//   echofog-group:2:…            an invitation to a group (the core's own form)
+//   echofog-group:2:… and :3:…  an invitation to a group (the core's own forms; :3 is that of a
+//                                 maker without a listener, and has no https form)
 //   fogroup1:… / fogroup2:…      an invitation to a group of v1 (still understood)
 //
 // One group invitation comes in several shapes: the core's echofog-group:2:…, the short
@@ -24,12 +25,17 @@ export const MAX_GROUP_LINK = 4 * 1024;
 /** The core's own form of a group invitation. */
 export const GROUP_LINK = 'echofog-group:2:';
 
+// either of the core's forms; the version is kept as it came
+const OWN_GROUP = /^echofog-group:[23]:/i;
+// any shape of a group invitation as read, whole or damaged
+const ANY_GROUP = /^(echofog-group:[23]:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i;
+
 // an EchoFog link somewhere in a text (a messenger adds words around it, or a dot after it)
 const FIND = /(https:\/\/[^\s#]+#\S+|echofog-group:\S+|echofog:\/\/\S+|fogcontact1:\S+|fogroup[12]:\S+)/i;
 
 // A terminal wraps a long line, so a link copied from it carries the breaks inside: the text then
 // begins with the whole link, which is joined back before it is looked for.
-const JOIN_START = /^(?:echofog:\/\/join\/?\?|echofog-group:2:|https:\/\/[^\s#]+\/(?:join\/#join\/?\?|join\/#group\/|#g\/))/i;
+const JOIN_START = /^(?:echofog:\/\/join\/?\?|echofog-group:[23]:|https:\/\/[^\s#]+\/(?:join\/#join\/?\?|join\/#group\/|#g\/))/i;
 const WHITESPACE = /[ \t\r\n]+/g;
 
 function joinWrapped(text) {
@@ -81,7 +87,7 @@ export function fromWebLink(text) {
     if (/^(echofog|echofog-group|fogroup[12]|fogcontact1)%3A/i.test(frag)) {
       try { frag = decodeURIComponent(frag); } catch (_) { /* as it is */ }
     }
-    if (/^(echofog:\/\/|echofog-group:2:|fogroup[12]:|fogcontact1:)/i.test(frag)) t = frag;
+    if (/^(echofog:\/\/|echofog-group:[23]:|fogroup[12]:|fogcontact1:)/i.test(frag)) t = frag;
     else if (/^(group|g)\//i.test(frag)) t = groupLink(frag.replace(/^(group|g)\//i, ''));
     else if (/^(join\/?\?|relay\/|contact\/)/i.test(frag)) t = 'echofog://' + frag;
     else return text;
@@ -108,7 +114,7 @@ export function classifyLink(text) {
   text = fromWebLink((text || '').trim()).trim();
   if (!text || text.length > MAX_LINK) return null;
   if (/^echofog:\/\/join\?/i.test(text)) return { kind: 'join', text };
-  const group = /^echofog-group:2:(.*)$/i.exec(text);
+  const group = /^echofog-group:[23]:(.*)$/i.exec(text);
   if (group) return groupDataOK(group[1]) && text.length <= MAX_GROUP_LINK ? { kind: 'group', text } : null;
   if (/^fogroup[12]:/i.test(text)) return { kind: 'group', text };
   // one line of the entry-node list (Settings > Network > Entry nodes): the core checks the rest
@@ -165,7 +171,7 @@ export const looksLikeLink = (text) => {
   if (classifyLink(t)) return true;
   // a damaged or too long group link still opens the dialog, whose text says what is wrong with it
   const l = fromWebLink(t).trim();
-  if (l.length < 64 * 1024 && /^(echofog-group:2:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i.test(l)) return true;
+  if (l.length < 64 * 1024 && ANY_GROUP.test(l)) return true;
   // so does a damaged relay, contact or join link (a whole one was taken above): pasting it must
   // not do nothing, the dialog says which characters are missing
   if (l.length <= MAX_LINK && /^(echofog:\/\/|fogcontact1:)/i.test(l)) return true;
@@ -182,7 +188,7 @@ export function linkProblem(text) {
   if (!raw) return '';
   if (classifyLink(raw)) return '';
   const l = fromWebLink(raw).trim();
-  if (/^(echofog-group:2:|fogroup[12]:|echofog:\/\/(?:group|g)\/)/i.test(l)
+  if (ANY_GROUP.test(l)
       || /^https:\/\/[^\s#]+\/(?:join\/#group\/|#g\/)/i.test(raw)) {
     return l.length > MAX_GROUP_LINK || raw.length > MAX_GROUP_LINK ? 'long' : 'damaged';
   }
@@ -199,7 +205,7 @@ export const openLink = writable(null);
 // file: a group file (.fogzip) to open, already chosen (one received in a chat)
 export const openLinkDialog = (text = '', file = '') => openLink.set({ text, file });
 
-/** The first group invitation in a message's text, in the app's own form (echofog-group:2:…); '' none. */
+/** The first group invitation in a message's text, in the app's own form (echofog-group:2:… or :3:…); '' none. */
 export function findGroupLink(text) {
   const s = String(text || '');
   if (!/echofog-group|fogroup|group\/|group%2F|#g\//i.test(s)) return '';
@@ -207,7 +213,7 @@ export function findGroupLink(text) {
     const m = FIND.exec(w);
     if (!m) continue;
     const t = fromWebLink(m[1].replace(/[.,;:!?)\]»"']+$/, ''));
-    if (/^(echofog-group:2:|fogroup[12]:)/i.test(t)) return t;
+    if (OWN_GROUP.test(t) || /^fogroup[12]:/i.test(t)) return t;
   }
   return '';
 }
@@ -231,4 +237,4 @@ export function joinInfo(text) {
 }
 
 /** Whether a text is a group invitation and nothing else. */
-export const onlyGroupLink = () => false;
+export const onlyGroupLink = (text) => /^\S+$/.test(String(text || '').trim()) && !!findGroupLink(text);

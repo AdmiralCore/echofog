@@ -3,7 +3,7 @@
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
   import { me, profile, restoredNote } from '../stores/session.js';
-  import { openLinkDialog, readContactBox } from '../links.js';
+  import { openLinkDialog, readContactBox, classifyLink } from '../links.js';
   import { isV2, protocolKnown, v2Blocked } from '../stores/protocol.js';
   import { needsFirstLink, firstLinkSkipped, skipFirstLink } from '../firstlink.js';
   import { netStatus } from '../stores/net.js';
@@ -278,6 +278,15 @@
     }
   }
 
+  // an invitation goes through "Open a link": its preview of the group first, joining is asked there
+  function submitJoin() {
+    const link = classifyLink(invite);
+    if (link?.kind !== 'group') { run(() => joinGroup(invite)); return; }
+    openLinkDialog(link.text);
+    panel = '';
+    invite = error = '';
+  }
+
   function submitContact() {
     if (!parsed) { error = $t(box.error); return; }
     const finalName = name.trim() || parsed.name;
@@ -403,7 +412,7 @@
               <button class="primary" type="submit" disabled={busy || !canCreate(name)}>{$t('common.create')}</button>
             </form>
           {:else if panel === 'join'}
-            <form class="stack tight" on:submit|preventDefault={() => run(() => joinGroup(invite))}>
+            <form class="stack tight" on:submit|preventDefault={submitJoin}>
               <textarea rows="3" placeholder={$t('chats.pasteInvite')} bind:value={invite} spellcheck="false" />
               <button class="primary" type="submit" disabled={busy || !invite.trim()}>{$t('common.join')}</button>
             </form>
