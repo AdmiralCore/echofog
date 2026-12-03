@@ -1,0 +1,287 @@
+package mobile
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/mobile/internal/bridge"
+)
+
+func (a *appCallbacks) all() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.events)
+}
+
+// The names of the desktop's App the screens of login, contacts and direct chats call (E19-2d), with the
+// number of arguments each takes. A new name is a reviewed change, so the list is written here too.
+var screenNames = map[string]int{
+	// login
+	"AutoUnlock": 0, "GetProfiles": 0, "SelectProfile": 1, "IsRegistered": 0, "StartNode": 0, "GetMyID": 0,
+	"GetMyPubKey": 0, "GetProtocol": 0,
+	// the network
+	"GetNetworkStatus": 0, "GetAccessStatus": 0, "ParseInvite": 1, "JoinInvite": 1,
+	// contacts
+	"GetContacts": 0, "AddContactByKey": 2, "DeleteContact": 1, "SetContactProfile": 3, "BlockPeer": 1,
+	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1,
+	// chats
+	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
+	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1,
+	// the way into the network
+	"GetCountry": 0, "SetCountry": 1, "GetBootstrapNodes": 0, "AddBootstrapNode": 1, "RemoveBootstrapNode": 1,
+	"CheckBootstrapNode": 1,
+}
+
+func TestTheAllowListIsTheDesktopNames(t *testing.T) {
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	var want []string
+	for n := range screenNames {
+		want = append(want, n)
+	}
+	slices.Sort(want)
+	if got := cur.methods.Names(); !slices.Equal(got, want) {
+		t.Fatalf("the allow list = %v, want %v", got, want)
+	}
+	// what takes or gives a phrase, a key or a password is not there, and neither is the short screen
+	for _, n := range []string{"Register", "Recover", "Login", "Logout", "Lock", "DeleteProfile", "CreateAccount",
+		"NewMnemonic", "PhoneSelf", "PhoneContacts", "PhoneAddContact", "PhoneContactLink", "PhoneHistory", "PhoneSend"} {
+		if _, err := Call(n, `[]`); !errors.Is(err, bridge.ErrNotAllowed) {
+			t.Errorf("Call(%s) = %v, want ErrNotAllowed", n, err)
+		}
+	}
+}
+
+// Every name refuses arguments that do not fit before anything runs.
+func TestEveryNameRefusesWrongArguments(t *testing.T) {
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	for name, n := range screenNames {
+		if _, err := Call(name, `[1,2,3,4,5,6,7]`); !errors.Is(err, bridge.ErrArguments) {
+			t.Errorf("%s with too many arguments: %v", name, err)
+		}
+		if n == 0 {
+			continue
+		}
+		args := "[" + strings.TrimSuffix(strings.Repeat("[1],", n), ",") + "]"
+		if _, err := Call(name, args); !errors.Is(err, bridge.ErrArguments) {
+			t.Errorf("%s with arguments of a wrong kind: %v", name, err)
+		}
+	}
+}
+
+// What cannot be done answers a text for a person, without the value that was given.
+func TestTheNamesAnswerWithATextAPersonCanRead(t *testing.T) {
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	ref := map[string]string{"kind": "dm", "id": strings.Repeat("ab", 32)}
+	cases := []struct {
+		name string
+		args []any
+	}{
+		{"SelectProfile", []any{"somebody"}},
+		{"ParseInvite", []any{"echofog://join?v=2&card=secretvalue"}},
+		{"JoinInvite", []any{"echofog://join?v=2&card=secretvalue"}},
+		{"AddContactByKey", []any{"secretvalue", "имя"}},
+		{"AddContactByKey", []any{"secretvalue", " "}},
+		{"AcceptMessageRequest", []any{"secretvalue", "имя"}},
+		{"ChatSend", []any{ref, map[string]string{"text": "  "}}},
+		{"ChatEdit", []any{ref, "secretvalue", "x"}},
+		{"ChatMessage", []any{ref, "secretvalue"}},
+	}
+	for _, c := range cases {
+		_, err := page[any](t, c.name, c.args...)
+		if err == nil || err.Error() == "" || strings.Contains(err.Error(), "secretvalue") {
+			t.Errorf("%s%v: %v", c.name, c.args, err)
+		}
+	}
+}
+
+// The login screens: the account is made and sealed by the host, so the web view opens it without a password.
+func TestTheLoginNamesOpenTheAccountOfTheHost(t *testing.T) {
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	if got := must[[]string](t, "GetProfiles"); len(got) != 1 || got[0] != "default" {
+		t.Fatalf("GetProfiles = %v", got)
+	}
+	must[any](t, "SelectProfile", "default")
+	if !must[bool](t, "IsRegistered") {
+		t.Fatal("the account of the host is not registered")
+	}
+	a := must[map[string]any](t, "AutoUnlock")
+	if a["profile"] != "default" || a["unlocked"] != true || a["reason"] != "" || a["error"] != "" {
+		t.Fatalf("AutoUnlock = %v", a)
+	}
+	must[any](t, "StartNode")
+	pub := must[string](t, "GetMyPubKey")
+	if raw, err := hex.DecodeString(pub); err != nil || len(raw) != 32 {
+		t.Fatalf("GetMyPubKey = %q", pub)
+	}
+	if id := must[string](t, "GetMyID"); len(id) != 64 || id == pub {
+		t.Fatalf("GetMyID = %q", id)
+	}
+	if p := must[map[string]any](t, "GetProtocol"); p["running"] != float64(2) || p["next"] != float64(2) || p["blocked"] != false {
+		t.Fatalf("GetProtocol = %v", p)
+	}
+	n := must[map[string]any](t, "GetNetworkStatus")
+	for _, k := range []string{"peerCount", "bytesRx", "bytesTx", "status", "state", "reason", "sessions"} {
+		if _, ok := n[k]; !ok {
+			t.Errorf("GetNetworkStatus without %q: %v", k, n)
+		}
+	}
+	if got := must[[]any](t, "ChatList"); got == nil || len(got) != 0 {
+		t.Fatalf("ChatList = %v", got)
+	}
+	if got := must[[]any](t, "GetContacts"); len(got) != 0 {
+		t.Fatalf("GetContacts = %v", got)
+	}
+	if got := must[[]any](t, "GetBlockedPeers"); len(got) != 0 {
+		t.Fatalf("GetBlockedPeers = %v", got)
+	}
+}
+
+type contactView struct {
+	PeerID string `json:"peerId"`
+	PubKey string `json:"pubKey"`
+	Alias  string `json:"alias"`
+}
+
+type rowView struct {
+	Ref    app.ChatRef `json:"ref"`
+	Unread int         `json:"unread"`
+}
+
+type msgView struct {
+	ID      string `json:"id"`
+	Mine    bool   `json:"mine"`
+	Text    string `json:"text"`
+	Edited  bool   `json:"edited"`
+	Deleted bool   `json:"deleted"`
+	ReplyTo string `json:"replyTo"`
+	Pinned  bool   `json:"pinned"`
+}
+
+type pageView struct {
+	Messages []msgView `json:"messages"`
+}
+
+// Contacts and a direct chat through the desktop's names, between a phone and a node behind a listener:
+// add, send, reply, read, edit, react, pin, delete, block.
+func TestADirectChatThroughTheDesktopNames(t *testing.T) {
+	host, line := entryHost(t)
+	cb := newAppCallbacks()
+	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	must[any](t, "SetCountry", "de")
+	must[any](t, "AddBootstrapNode", line)
+	self := call(t, "self", "{}")["node"].(string)
+	var own string
+	eventually(t, "the phone has a contact link", func() bool {
+		st := must[map[string]any](t, "GetAccessStatus")
+		own, _ = st["link"].(string)
+		return strings.HasPrefix(own, "echofog://")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	theirs, err := host.app.ContactLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostNode := host.account.NodeID()
+	hostHex := hex.EncodeToString(hostNode[:])
+	info := must[map[string]any](t, "ParseInvite", theirs.URL)
+	if info["peerId"] != hostHex {
+		t.Fatalf("ParseInvite = %v, want %s", info, hostHex)
+	}
+	c := must[contactView](t, "AddContactByKey", " "+theirs.URL+"\n", "Друг")
+	if c.PeerID != hostHex || c.Alias != "Друг" {
+		t.Fatalf("added %+v", c)
+	}
+	if got := must[[]contactView](t, "GetContacts"); len(got) != 1 || got[0].PeerID != hostHex {
+		t.Fatalf("contacts = %+v", got)
+	}
+	must[any](t, "SetContactProfile", hostHex, "Хозяин", "")
+	ref := map[string]string{"kind": "dm", "id": hostHex}
+	if _, err := host.app.AddByLink(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	sent := must[msgView](t, "ChatSend", ref, map[string]string{"text": "с телефона"})
+	theirRef := app.ChatRef{Kind: "dm", ID: self}
+	has := func(text string) func() bool {
+		return func() bool {
+			p, err := host.app.ChatHistory(ctx, theirRef, "", 20)
+			return err == nil && slices.ContainsFunc(p.Messages, func(m convlog.Message) bool { return m.Text == text && !m.Mine })
+		}
+	}
+	eventually(t, "the phone's message arrives", has("с телефона"))
+	if _, err := host.app.ChatSend(ctx, theirRef, app.SendReq{Text: "ответ"}); err != nil {
+		t.Fatal(err)
+	}
+	var back msgView
+	eventually(t, "the answer is in the history", func() bool {
+		p := must[pageView](t, "ChatHistory", ref, "", 50)
+		for _, m := range p.Messages {
+			if m.Text == "ответ" && !m.Mine {
+				back = m
+				return true
+			}
+		}
+		return false
+	})
+	rows := must[[]rowView](t, "ChatList")
+	if len(rows) != 1 || rows[0].Ref.ID != hostHex || rows[0].Unread != 1 {
+		t.Fatalf("ChatList = %+v", rows)
+	}
+	// the window is told by a signal, with no text; it reads the data by the call
+	eventually(t, "a signal of the chat", func() bool {
+		return slices.ContainsFunc(cb.all(), func(e string) bool {
+			return strings.Contains(e, `"event":"conv:change"`) && strings.Contains(e, hostHex)
+		})
+	})
+	for _, e := range cb.all() {
+		if strings.Contains(e, "ответ") || strings.Contains(e, "с телефона") {
+			t.Fatalf("an event carries a text: %s", e)
+		}
+	}
+	must[any](t, "ChatMarkRead", ref, back.ID)
+	if rows := must[[]rowView](t, "ChatList"); rows[0].Unread != 0 {
+		t.Fatalf("after ChatMarkRead: %+v", rows)
+	}
+	reply := must[msgView](t, "ChatSend", ref, map[string]string{"text": "реплика", "replyTo": back.ID})
+	if reply.ReplyTo != back.ID {
+		t.Fatalf("reply = %+v", reply)
+	}
+	must[any](t, "ChatEdit", ref, sent.ID, "правка")
+	if m := must[msgView](t, "ChatMessage", ref, sent.ID); m.Text != "правка" || !m.Edited {
+		t.Fatalf("after ChatEdit: %+v", m)
+	}
+	must[any](t, "ChatReact", ref, back.ID, "👍", true)
+	must[any](t, "ChatPin", ref, back.ID, true)
+	if p := must[[]msgView](t, "ChatPins", ref); len(p) != 1 || p[0].ID != back.ID {
+		t.Fatalf("ChatPins = %+v", p)
+	}
+	must[any](t, "ChatDelete", ref, sent.ID)
+	if m := must[msgView](t, "ChatMessage", ref, sent.ID); !m.Deleted {
+		t.Fatalf("after ChatDelete: %+v", m)
+	}
+	must[any](t, "BlockPeer", hostHex)
+	if got := must[[]map[string]any](t, "GetBlockedPeers"); len(got) != 1 {
+		t.Fatalf("blocked = %v", got)
+	}
+	must[any](t, "UnblockPeer", hostHex)
+	must[any](t, "DeleteContact", hostHex)
+	if got := must[[]contactView](t, "GetContacts"); len(got) != 0 {
+		t.Fatalf("after DeleteContact: %+v", got)
+	}
+	// the state of the way in: the window is told, then reads it
+	eventually(t, "a signal of the link", func() bool {
+		return slices.ContainsFunc(cb.all(), func(e string) bool { return strings.Contains(e, `"event":"v2:link"`) })
+	})
+}

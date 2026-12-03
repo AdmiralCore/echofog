@@ -83,7 +83,7 @@ func TestTheHostCanSayWhatItAsksAbout(t *testing.T) {
 	}
 
 	node := host.account.NodeID()
-	d, err = describe(t, "PhoneAddContact", link.URL)
+	d, err = describe(t, "AddContactByKey", link.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +92,8 @@ func TestTheHostCanSayWhatItAsksAbout(t *testing.T) {
 	}
 
 	for _, bad := range [][2]string{
-		{"AddBootstrapNode", "nonsense"}, {"PhoneAddContact", "echofog://join?v=2&card=broken"},
-		{"SetCountry", "de"}, {"PhoneSend", link.URL},
+		{"AddBootstrapNode", "nonsense"}, {"AddContactByKey", "echofog://join?v=2&card=broken"},
+		{"SetCountry", "de"}, {"ChatSend", link.URL},
 	} {
 		if out, err := DescribeCall(bad[0], bad[1]); err == nil || strings.Contains(err.Error(), "broken") {
 			t.Errorf("DescribeCall(%s) = %q, %v", bad[0], out, err)
