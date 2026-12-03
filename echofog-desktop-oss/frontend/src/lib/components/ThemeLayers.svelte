@@ -34,6 +34,7 @@
   import { systemsFor, buildSystem, stepSystem } from '../effects/particles.js';
   import { hex2rgb } from '../color.js';
   import { isLandscape } from '../look/art.js';
+  import { createStuckTimer, watchDpr } from '../scenelife.js';
 
   export let zone = 'chat'; // 'all' | 'rail' | 'list' | 'chat'
 
@@ -44,12 +45,22 @@
   let guard = null;
   let cv;
   let gl = null;
+  let glOn = null; // the canvas and the scene the context was made for
+  let glScene = '';
   let stop = null;
   let rgb = [128, 128, 128];
   let hidden = typeof document !== 'undefined' && document.hidden;
   let visible = true;
   let io;
   let ro;
+  let unDpr = () => {};
+
+  // a context the browser does not give back: the canvas is made anew, a few times at most (LOOK-RESIZE-1)
+  const MAX_REMOUNT = 3;
+  let remount = 0;
+  let remountOf = '';
+  let lastT = 0;
+  const stuck = createStuckTimer(() => { if (remount < MAX_REMOUNT) remount += 1; });
 
   // effects of themes
   let back;
@@ -72,6 +83,7 @@
   $: play = shouldPlay({ hidden, level: $level, inCall: $isCallActive, visible });
   $: watchVideo(vid);
   $: if (guard) guard.setWant(play);
+  $: if (scene !== remountOf) { remountOf = scene; remount = 0; }
   $: build(scene, cv);
   $: running = !!gl && play && $zones.anim;
   $: sync(running, gl);
@@ -130,12 +142,18 @@
   function draw(t) {
     if (!gl || !cv || !layer) return;
     const r = layer.getBoundingClientRect();
-    const s = canvasSize(r.width, r.height);
-    if (cv.width !== s.w || cv.height !== s.h) { cv.width = s.w; cv.height = s.h; }
+    const s = canvasSize(r.width, r.height, window.devicePixelRatio);
+    // through an alias: an assignment through the bound `cv` tells Svelte the canvas changed, build() runs again and lets the context
+    // of the canvas on screen go, and a canvas whose context was let go is a grey box that never comes back (LOOK-RESIZE-1)
+    const el = cv;
+    if (el.width !== s.w || el.height !== s.h) { el.width = s.w; el.height = s.h; }
+    lastT = t;
     gl.draw(t + SH[scene].t0, rgb);
   }
 
   const still = () => draw(0);
+  // after a change of size or of screen scale a frame is drawn at once, also when the shared loop has switched this layer off
+  const redraw = () => { if (gl) draw(running ? lastT : 0); };
 
   // the events of a canvas that is already gone (its context was killed on purpose) are not ours any more
   function lost(e) {
@@ -143,15 +161,18 @@
     e.preventDefault(); // lets the browser give the context back
     if (stop) { stop(); stop = null; }
     gl = null;
+    stuck.arm();
   }
   function restored(e) { if (e.target === cv) build(scene, cv, true); }
 
   function release() {
+    stuck.disarm();
     if (stop) { stop(); stop = null; }
     if (gl) { gl.kill(); gl = null; }
   }
 
   function build(id, el, again) {
+    if (gl && !again && el === glOn && id === glScene) return; // nothing changed: one canvas keeps one context
     if (gl && !again) release();
     if (!id || !el) return;
     if (el.dataset.scene !== id) return; // the canvas of the scene before: its context is gone, the new canvas is on its way
@@ -161,6 +182,9 @@
       el.__look = true;
     }
     gl = glMake(el, id); // null when WebGL is not there: the layer stays empty
+    glOn = el; glScene = id;
+    if (gl) stuck.disarm();
+    else if (again) stuck.arm();
     if (gl && !running) still();
   }
 
@@ -235,9 +259,10 @@
       io.observe(layer);
     }
     if (typeof ResizeObserver !== 'undefined' && layer) {
-      ro = new ResizeObserver(() => { measure(); if (gl && !running) still(); });
+      ro = new ResizeObserver(() => { measure(); redraw(); });
       ro.observe(layer);
     }
+    unDpr = watchDpr(window, () => { measure(); redraw(); });
     readAccent();
   });
   onDestroy(() => {
@@ -249,6 +274,8 @@
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', seen);
     if (io) io.disconnect();
     if (ro) ro.disconnect();
+    unDpr();
+    stuck.disarm();
   });
 </script>
 
@@ -256,7 +283,7 @@
   style={st ? `--dim:${st.dim};--blur:${st.blur}px;--sc:${st.scale};${st.bg ? 'background:' + st.bg : ''}` : ''}>
   {#if st && url && z.type === 'image'}<img src={url} alt="" />{/if}
   {#if st && url && z.type === 'video'}<video src={url} bind:this={vid} muted loop playsinline preload="auto"></video>{/if}
-  {#if st && scene}{#key scene}<canvas class="bg-scene" bind:this={cv} data-scene={scene}></canvas>{/key}{/if}
+  {#if st && scene}{#key remount}{#key scene}<canvas class="bg-scene" bind:this={cv} data-scene={scene}></canvas>{/key}{/key}{/if}
   {#if zone === 'all' && !st && isLandscape($skin)}<div class="look-scene"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>{/if}
   {#if live}<canvas class="fx-canvas" bind:this={back}></canvas>{/if}
 </div>

@@ -2,9 +2,12 @@
 export const BIG_AREA = 300000; // px² of a window: above this the scene is drawn smaller
 export const BIG_SCALE = 0.6; // measured in LOOK-0: half the CPU at 30 frames a second
 
-/** The size of the canvas for a window of w by h px: 0.6 of it for a big window, at least 2 px. */
-export function canvasSize(w, h) {
-  const k = w * h > BIG_AREA ? BIG_SCALE : 1;
+export const MAX_DPR = 1.5; // a denser screen does not make the scene dearer than this
+
+/** The size of the canvas for a window of w by h CSS px on a screen of scale dpr: 0.6 of it for a big window, at least 2 px. */
+export function canvasSize(w, h, dpr = 1) {
+  const d = Number.isFinite(dpr) && dpr > 1 ? Math.min(dpr, MAX_DPR) : 1;
+  const k = (w * h > BIG_AREA ? BIG_SCALE : 1) * d;
   return { w: Math.max(2, Math.round(w * k)), h: Math.max(2, Math.round(h * k)) };
 }
 
