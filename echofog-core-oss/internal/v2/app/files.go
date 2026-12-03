@@ -83,6 +83,8 @@ type Transfer struct {
 	// Members, Delivered: for a file posted in a group, who it was offered to and who has all of it.
 	Members, Delivered int
 	Voice              bool
+	// VoiceNote: the clip of a voice message of a chat (voicenote.go)
+	VoiceNote bool
 	// Pinned: the user keeps this received file; the media cache never evicts or clears it (storage.go).
 	Pinned bool
 	// Cleared: the received file was removed from this device by the cache limit or by clearing the cache.
@@ -167,20 +169,22 @@ func (l FileLimits) fill() FileLimits {
 
 // xferRec is what survives a restart.
 type xferRec struct {
-	ID        string   `json:"i"`
-	Peer      string   `json:"p,omitempty"`
-	Dir       string   `json:"d"`
-	Name      string   `json:"n"`
-	Mime      string   `json:"m,omitempty"`
-	State     string   `json:"s"`
-	Error     string   `json:"e,omitempty"`
-	Path      string   `json:"f,omitempty"`
-	Group     string   `json:"g,omitempty"`
-	Channel   string   `json:"h,omitempty"`
-	Thread    string   `json:"t,omitempty"`
-	Size      int64    `json:"z"`
-	Done      int64    `json:"o"`
-	Voice     bool     `json:"v,omitempty"`
+	ID      string `json:"i"`
+	Peer    string `json:"p,omitempty"`
+	Dir     string `json:"d"`
+	Name    string `json:"n"`
+	Mime    string `json:"m,omitempty"`
+	State   string `json:"s"`
+	Error   string `json:"e,omitempty"`
+	Path    string `json:"f,omitempty"`
+	Group   string `json:"g,omitempty"`
+	Channel string `json:"h,omitempty"`
+	Thread  string `json:"t,omitempty"`
+	Size    int64  `json:"z"`
+	Done    int64  `json:"o"`
+	Voice   bool   `json:"v,omitempty"`
+	// Note: the clip of a voice message of a chat (voicenote.go): the window shows the message, not the file
+	Note      bool     `json:"vn,omitempty"`
 	Created   int64    `json:"c"`
 	Updated   int64    `json:"u"`
 	Offer     []byte   `json:"r"`
@@ -322,7 +326,7 @@ func (a *App) save(x *xfer) {
 func snap(x *xfer) Transfer {
 	r := x.rec
 	t := Transfer{ID: r.ID, Peer: r.Peer, Dir: r.Dir, Name: r.Name, Size: r.Size, Mime: r.Mime, State: r.State,
-		Error: r.Error, Group: r.Group, Channel: r.Channel, Thread: r.Thread, Done: r.Done, Voice: r.Voice,
+		Error: r.Error, Group: r.Group, Channel: r.Channel, Thread: r.Thread, Done: r.Done, Voice: r.Voice, VoiceNote: r.Note,
 		Pinned: r.Pin, Cleared: r.Cleared, Created: time.UnixMilli(r.Created), Updated: time.UnixMilli(r.Updated)}
 	switch r.Dir {
 	case DirIn:
