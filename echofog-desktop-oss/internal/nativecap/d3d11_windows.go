@@ -5,6 +5,8 @@ package nativecap
 import (
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -81,6 +83,7 @@ type rect struct{ Left, Top, Right, Bottom int32 }
 type device struct {
 	dev, ctx      unsafe.Pointer // ID3D11Device, ID3D11DeviceContext
 	vdev, vctx    unsafe.Pointer // ID3D11VideoDevice, ID3D11VideoContext
+	mt            unsafe.Pointer // ID3D10Multithread
 	winrt         unsafe.Pointer // IDirect3DDevice for Windows.Graphics.Capture
 	adapterName   string
 	adapterLUID   uint64
@@ -108,7 +111,7 @@ func newDevice() (*device, error) {
 		return fail(err)
 	}
 	comCall(mt, mtSetMultithreadProtected, 1)
-	release(mt)
+	d.mt = mt
 
 	if d.vdev, err = queryInterface(d.dev, &iidID3D11VideoDevice, "ID3D11VideoDevice"); err != nil {
 		return fail(err)
@@ -152,7 +155,7 @@ func newDevice() (*device, error) {
 
 // close releases the device and its video interfaces.
 func (d *device) close() {
-	for _, p := range []*unsafe.Pointer{&d.winrt, &d.vctx, &d.vdev, &d.ctx, &d.dev} {
+	for _, p := range []*unsafe.Pointer{&d.mt, &d.winrt, &d.vctx, &d.vdev, &d.ctx, &d.dev} {
 		release(*p)
 		*p = nil
 	}
@@ -248,6 +251,16 @@ const (
 // are set on both sides explicitly (see the color space constants), not left to the processor.
 func newConverter(d *device, inW, inH, outW, outH uint32, rgb bool) (*converter, error) {
 	c := &converter{d: d, inW: inW, inH: inH, outW: outW, outH: outH, inputs: make(map[unsafe.Pointer]unsafe.Pointer)}
+	if kind := scalerWanted(os.Getenv); kind != scaleDriver && !rgb && (inW != outW || inH != outH) {
+		pre, err := newScaler(d, kind, outW, outH)
+		if err != nil {
+			slog.Warn("nativecap: our scaler is not available, the video processor scales", "filter", kind, "error", err)
+		} else {
+			// the processor only converts the colours: its input is the scaler's picture, the frame's size
+			c.pre, c.inW, c.inH = pre, outW, outH
+			inW, inH = outW, outH
+		}
+	}
 	desc := struct {
 		InputFrameFormat          uint32
 		InNum, InDen              uint32
@@ -257,6 +270,7 @@ func newConverter(d *device, inW, inH, outW, outH uint32, rgb bool) (*converter,
 		Usage                     uint32
 	}{0, 60, 1, inW, inH, 60, 1, outW, outH, 0}
 	if err := comCall(d.vdev, vdevCreateVideoProcessorEnumerator, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&c.enum))).err("CreateVideoProcessorEnumerator"); err != nil {
+		c.close()
 		return nil, err
 	}
 	if err := comCall(d.vdev, vdevCreateVideoProcessor, uintptr(c.enum), 0, uintptr(unsafe.Pointer(&c.proc))).err("CreateVideoProcessor"); err != nil {
@@ -296,6 +310,8 @@ func (c *converter) close() {
 		release(v)
 	}
 	c.inputs = nil
+	c.pre.close()
+	c.pre = nil
 	release(c.proc)
 	release(c.enum)
 	c.proc, c.enum = nil, nil
@@ -337,6 +353,13 @@ func (c *converter) inputView(tex unsafe.Pointer) (unsafe.Pointer, error) {
 // convert scales the w x h top-left part of src (a BGRA texture of the input size) into the NV12
 // texture behind out, keeping its aspect ratio.
 func (c *converter) convert(src unsafe.Pointer, w, h uint32, out unsafe.Pointer) error {
+	if c.pre != nil {
+		scaled, err := c.pre.scale(src, w, h)
+		if err != nil {
+			return err
+		}
+		src, w, h = scaled, c.outW, c.outH
+	}
 	in, err := c.inputView(src)
 	if err != nil {
 		return err

@@ -115,7 +115,7 @@ func uploadBGRA(t testing.TB, d *device, pix []byte, w, h int) unsafe.Pointer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	comCall(d.ctx, 48 /* UpdateSubresource */, uintptr(tex), 0, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(w*4), 0)
+	comCall(d.ctx, ctxUpdateSubresource, uintptr(tex), 0, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(w*4), 0)
 	return tex
 }
 

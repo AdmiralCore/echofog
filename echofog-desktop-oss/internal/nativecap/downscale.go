@@ -21,5 +21,11 @@ func (k scaleKind) String() string {
 
 // scalerWanted reads ECHOFOG_SCALER: "bicubic" or "area" turn our shader on, anything else leaves the driver's.
 func scalerWanted(get func(string) string) scaleKind {
+	switch get("ECHOFOG_SCALER") {
+	case "bicubic":
+		return scaleBicubic
+	case "area":
+		return scaleArea
+	}
 	return scaleDriver
 }
