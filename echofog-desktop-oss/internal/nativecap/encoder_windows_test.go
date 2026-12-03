@@ -147,7 +147,11 @@ func encodeClipWith(src string, w, h, fps, keyEvery int, pace bool, mk func(*dev
 	if err := cmd.Start(); err != nil {
 		return 0, 0, err
 	}
-	defer cmd.Wait()
+	// on an early return ffmpeg still has frames to write into a pipe nobody reads: it is stopped before the wait
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
 	frame := make([]byte, w*h*3/2)
 	start := time.Now()
 	for ; ; frames++ {
@@ -177,7 +181,7 @@ func encodeClipWith(src string, w, h, fps, keyEvery int, pace bool, mk func(*dev
 			select {
 			case <-enc.askedChan():
 			case <-time.After(2 * time.Second):
-				return 0, 0, fmt.Errorf("the encoder stopped asking for frames: %v", enc.failed())
+				return 0, 0, fmt.Errorf("the encoder stopped asking for frames at frame %d: %v", frames, enc.failed())
 			}
 		}
 		if err := enc.encode(tex, time.Duration(frames)*time.Second/time.Duration(fps), frames == 0 || (keyEvery > 0 && frames%keyEvery == 0)); err != nil {
