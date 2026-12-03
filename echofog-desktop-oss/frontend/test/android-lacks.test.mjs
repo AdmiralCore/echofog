@@ -37,6 +37,13 @@ const GATES = [
   ['features/chat/GroupInvites.svelte', 'inviteFile', /\{#if offers\('inviteFile'\)\}\s*<button class="link-btn small" on:click=\{\(\) => \{ saving/],
   ['features/chat/Achievements.svelte', 'saveCard', /offers\('saveCard'\)\}<button class="small" on:click=\{\(\) => saveCard/],
   ['features/chat/Wrapped.svelte', 'saveCard', /offers\('saveCard'\)\}<button class="ghost small" on:click=\{\(\) => saveCard/],
+  ['stores/lan.js', 'lan', /export function startLan\(\) \{\s*if \(!offers\('lan'\)\) return \(\) => \{\};/],
+  ['views/Settings.svelte', 'lan', /\{ id: 'lan', g: 'network', lacks: 'lan'/],
+  ['views/Settings.svelte', 'protocol', /\{ id: 'protocol', g: 'network', lacks: 'protocol'/],
+  ['views/Settings.svelte', 'anon', /\{ id: 'anon', g: 'network', lacks: 'anon'/],
+  ['views/Settings.svelte', 'proxy', /\{ id: 'proxy', g: 'network', lacks: 'proxy'/],
+  ['views/Settings.svelte', 'a section that is lacking', /\$: shown = \(id\) => there\(id\) &&/],
+  ['views/Chats.svelte', 'protocol', /\{#if \$isV2 && offers\('protocol'\)\}<p class="small faint">\{\$t\('chats\.emptyMoved'\)\}/],
 ];
 
 for (const [file, what, shape] of GATES) {
