@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { react, pinMessage, deleteMessage } from '../../stores/chats.js';
   import { savedIds, toggleSaved, saveAsFile } from '../../stores/saved.js';
@@ -91,8 +92,8 @@
       {#if m.can.pin}<button class="item" on:click={pin}><Icon name="pin" size={16} /> {m.pinned ? $t('chats.unpin') : $t('chats.pin')}</button>{/if}
       {#if !m.deleted}
         <button class="item" on:click={doCopy}><Icon name="copy" size={16} /> {m.file ? $t('chats.copyName') : $t('chats.copyText')}</button>
-        {#if !inThread}<button class="item" on:click={save}><Icon name="bookmark" size={16} /> {$savedIds.has(conv.id + '/' + m.id) ? $t('saved.remove') : $t('saved.add')}</button>{/if}
-        {#if !m.file && m.text}<button class="item" on:click={saveFile}><Icon name="download" size={16} /> {$t('chats.saveAsFile')}</button>{/if}
+        {#if !inThread && offers('saved')}<button class="item" on:click={save}><Icon name="bookmark" size={16} /> {$savedIds.has(conv.id + '/' + m.id) ? $t('saved.remove') : $t('saved.add')}</button>{/if}
+        {#if !m.file && m.text && offers('saved')}<button class="item" on:click={saveFile}><Icon name="download" size={16} /> {$t('chats.saveAsFile')}</button>{/if}
       {/if}
       <button class="item" on:click={() => (details = true)}><Icon name="info" size={16} /> {$t('chats.details')}</button>
       {#if m.can.delete}<button class="item danger-item" on:click={remove}><Icon name="trash" size={16} /> {$t('chats.deleteForAll')}</button>{/if}

@@ -21,7 +21,7 @@ test('the phone offers nothing of what it lacks, the desktop offers all', async 
 
 // [component, what it asks about, a line of markup or of code that stands behind the question]
 const GATES = [
-  ['features/chat/ChatHeader.svelte', 'calls', /calls = !space && offers\('calls'\)/],
+  ['features/chat/ChatHeader.svelte', 'calls', /\{#if offers\('calls'\)\}\s*\{#if calls\}/],
   ['features/chat/ContactProfile.svelte', 'calls', /\{#if offers\('calls'\)\}\s*<button class="q" title=\{\$t\('chats\.call'\)\}/],
   ['features/chat/ContactProfile.svelte', 'notify', /\{#if offers\('notify'\)\}\s*<NotifyChoice/],
   ['features/chat/ChannelRow.svelte', 'calls', /\{#if !ch\.voice \|\| offers\('calls'\)\}/],

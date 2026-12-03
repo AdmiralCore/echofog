@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { activeChannel, openChannel, voiceRoster } from '../../stores/chats.js';
   import { me } from '../../stores/session.js';
@@ -47,6 +48,7 @@
   }
 </script>
 
+{#if !ch.voice || offers('calls')}
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="chan-row" class:over draggable={manage} on:dragstart on:dragover on:dragleave on:drop on:contextmenu={(e) => dispatch('edit', e)}>
   {#if ch.voice}
@@ -74,3 +76,5 @@
     {/each}
   </div>
 {/if}
+{/if}
+

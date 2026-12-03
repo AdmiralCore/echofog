@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { squarePicture } from '../../picture.js';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { slideXOpen, slideXClose } from '../../motion.js';
@@ -133,12 +134,16 @@
 
   <div class="quick">
     <button class="q" title={$t('chats.openChat')} aria-label={$t('chats.openChat')} on:click={() => dispatch('close')}><Icon name="message" size={18} /></button>
+    {#if offers('calls')}
     <button class="q" title={$t('chats.call')} aria-label={$t('chats.call')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', false)}><Icon name="phone" size={18} /></button>
     <button class="q" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', true)}><Icon name="video" size={18} /></button>
+    {/if}
     <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => toggleMuted(conv.id)}><Icon name="bellOff" size={18} /></button>
   </div>
 
-  <NotifyChoice {conv} />
+  {#if offers('notify')}
+    <NotifyChoice {conv} />
+  {/if}
 
   <div class="tabs" role="tablist">
     <button role="tab" class:on={tab === 'media'} aria-selected={tab === 'media'} on:click={() => (tab = 'media')}>{$t('chats.tabMedia')}</button>

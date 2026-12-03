@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../platform.js';
   import { onMount, tick } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
@@ -117,7 +118,7 @@
   $: active = $chats.find((c) => c.id === $activeId);
   $: showSaved = $activeId === SAVED_ID;
   $: opened = !!active || showSaved;
-  $: savedRow = !q || $t('saved.title').toLowerCase().includes(q);
+  $: savedRow = offers('saved') && (!q || $t('saved.title').toLowerCase().includes(q));
   $: showCall = $isCallActive && !!active && $peerInfo.chatId === $activeId && $stageExpanded;
   let maximized = false; // "theatre": the stage takes the whole window beside the rail
   $: if (!showCall) maximized = false;

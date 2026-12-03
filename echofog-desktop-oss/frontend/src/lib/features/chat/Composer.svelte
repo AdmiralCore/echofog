@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher, tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { preview, send, thread as threadStore } from '../../stores/chats.js';
@@ -147,7 +148,9 @@
   {/if}
   <div class="field" class:withattach={(files || !editing) && !editing}>
     {#if !editing}
+      {#if offers('files')}
       <button type="button" class="attach" title={$t('chats.doodle')} aria-label={$t('chats.doodle')} on:click={() => { drawing = !drawing; doodleError = ''; }}><Icon name="palette" size={18} /></button>
+      {/if}
     {/if}
     {#if files && !editing}
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>

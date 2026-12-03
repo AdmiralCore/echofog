@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { App, errText, copy } from '../../api.js';
   import { fromWebLink, webLinkOf } from '../../links.js';
   import { t, intlLocale } from '../../i18n/index.js';
@@ -389,7 +390,9 @@
           </div>
         </form>
       {:else}
+        {#if offers('inviteFile')}
         <button class="link-btn small" on:click={() => { saving = { pass: '', again: '' }; savedTo = ''; }}>{$t('chats.file.start')}</button>
+        {/if}
         {#if savedTo}<p class="small faint">{$t('chats.file.saved', { path: savedTo })}</p>{/if}
       {/if}
     {/if}

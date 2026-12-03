@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { slideXOpen, slideXClose, still } from '../../motion.js';
   import { App, errText } from '../../api.js';
@@ -373,16 +374,20 @@
         <p class="small faint">{$t('chats.addHint')}</p>
       </div>
     {/if}
+    {#if offers('notify')}
     <NotifyChoice {conv} />
-    {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
-    {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
+    {/if}
+    {#if group && offers('wall')}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
+    {#if group && conv.can.send !== false && offers('phoneGame')}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
-    {#if group && conv.can.manage}<SoundPack {conv} />{/if}
+    {#if group && conv.can.manage && offers('sounds')}<SoundPack {conv} />{/if}
     {#if group}<GroupLookCard {conv} />{/if}
     {#if conv.myRole !== 'owner'}
       <button class="danger with-icon wide" on:click={leave}><Icon name="logout" size={16} /> {$t('chats.leaveGroup')}</button>
     {:else}
+      {#if offers('deleteSpace')}
       <button class="danger with-icon wide" on:click={() => (deleting = { name: '', pass: '', error: '', busy: false })}><Icon name="trash" size={16} /> {$t('chats.deleteGroup')}</button>
+      {/if}
       <p class="small faint">{$t('chats.ownerLeaveHint')}</p>
     {/if}
   {#if error}<p class="error small">{error}</p>{/if}
