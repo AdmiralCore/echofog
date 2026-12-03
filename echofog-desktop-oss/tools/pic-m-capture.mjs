@@ -67,8 +67,8 @@ const scenesJs = (w, h) => `(async () => {
 
 const chatJs = `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const click = (re) => { const el = [...document.querySelectorAll('button, [role=button], li, a, div')].find((e) => re.test((e.innerText || '').split('\\n')[0]) && e.offsetParent && e.getBoundingClientRect().height < 100); if (el) el.click(); return !!el; };
-  for (let i = 0; i < 100 && !click(/^Alice/); i++) await sleep(200);
+  const click = (re) => { const el = [...document.querySelectorAll('button, [role=button], li, a')].filter((e) => re.test(e.innerText || '') && e.offsetParent && e.getBoundingClientRect().height < 110).sort((x, y) => x.innerText.length - y.innerText.length)[0]; if (el) el.click(); return !!el; };
+  for (let i = 0; i < 100 && !click(/Alice Moreau/); i++) await sleep(200);
   await sleep(1500);
   const box = [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientWidth > 400).sort((a, b) => b.clientWidth - a.clientWidth)[0];
   if (!box) throw new Error('no chat scroll area');
@@ -92,7 +92,7 @@ export async function capture(a) {
     const scale = a.kind === 'game3d' ? 1 : a.width / 1920;
     await c.send('Emulation.setDeviceMetricsOverride', { width: Math.round(a.width / scale), height: Math.round(a.height / scale), deviceScaleFactor: scale, mobile: false });
     await c.send('Page.enable');
-    await c.send('Page.navigate', { url: a.url + '?mock&theme=dark&lang=en' });
+    await c.send('Page.navigate', { url: a.url + '?mock&theme=dark&lang=en&remembered' });
     await sleep(5000);
     const n = frameCount(a);
     if (a.kind !== 'chat') await c.run(scenesJs(a.kind === 'game3d' ? a.width : 960, a.kind === 'game3d' ? a.height : 540));
