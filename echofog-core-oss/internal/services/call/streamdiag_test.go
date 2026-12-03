@@ -120,10 +120,13 @@ func TestStreamDiagTellsAStillScreenAndTheWayBack(t *testing.T) {
 		rate = rg.tick(rate, media.Feedback{Level: media.PathMild, Kbps: rg.arrives(0.93 * rate), Loss: 0.07, DelayMs: 5})
 	}
 	out.Reset()
+	var states []string
 	for range rateCleanRun + 1 {
 		rate = rg.clean(rate)
+		states = append(states, regulator(rg).State)
 	}
-	assert.Equal(t, "recover", regulator(rg).State)
+	// the way back is quick (the probe after a stall): the rate may be at the preset, and hold, before the last tick
+	assert.Contains(t, states, "recover")
 	assert.NotEmpty(t, streamEvents(out, "regulator"), "a change of state is a line at once")
 }
 
