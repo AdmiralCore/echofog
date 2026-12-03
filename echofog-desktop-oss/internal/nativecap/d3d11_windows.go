@@ -233,6 +233,7 @@ type converter struct {
 	inW, inH   uint32         // the input texture the enumerator was made for
 	outW, outH uint32
 	inputs     map[unsafe.Pointer]unsafe.Pointer // input texture -> its input view
+	pre        *scaler                           // our resize before the processor (nil: the processor scales)
 }
 
 // Color spaces as D3D11_VIDEO_PROCESSOR_COLOR_SPACE bits: Usage, RGB_Range, YCbCr_Matrix,
