@@ -76,6 +76,7 @@ func (i *instance) chatMethods() map[string]any {
 		"GetAccessStatus": net.GetAccessStatus,
 		"ParseInvite":     net.ParseInvite,
 		"JoinInvite":      net.JoinInvite,
+		"GetContactLink":  net.GetContactLink,
 		"GetContacts":     people.GetContacts,
 		"AddContactByKey": func(link, alias string) (dto.ContactDTO, error) { return addContact(net, people, link, alias) },
 		"DeleteContact":   people.DeleteContact,
