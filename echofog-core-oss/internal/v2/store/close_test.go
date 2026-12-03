@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -192,6 +193,37 @@ func TestCloseReturnsWhenTheFlushCannotFinish(t *testing.T) {
 
 	unblock()
 	wantRecords(t, finishInBackground(t, dir, 7), keys)
+}
+
+// The case seen on the load stand: the data directory is removed while the node is still closing.
+func TestCloseReturnsWhenTheDirectoryIsGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not remove the files of an open database")
+	}
+	dir := filepath.Join(t.TempDir(), "v2")
+	log := &syncBuffer{}
+	st, err := Open(Options{Dir: dir, Key: testKey(t, 10), CloseTimeout: 2 * time.Second, Log: slog.New(slog.NewTextHandler(log, nil))})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := st.Store("t").Put([]byte("k"), []byte("v")); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("RemoveAll: %v", err)
+	}
+	// the directory comes back at the end, so that the abandoned close can finish
+	t.Cleanup(func() {
+		_ = os.MkdirAll(dir, 0o700)
+		_ = st.Close()
+		time.Sleep(3 * time.Second)
+	})
+	if err := closeWithin(t, st, 5*time.Second); !errors.Is(err, ErrCloseTimeout) {
+		t.Fatalf("Close: %v, want ErrCloseTimeout", err)
+	}
+	if got := log.String(); !strings.Contains(got, "no such file or directory") {
+		t.Fatalf("the log does not name the cause: %q", got)
+	}
 }
 
 // load writes and reads until the store refuses; it records every acknowledged write.
