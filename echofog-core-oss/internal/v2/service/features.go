@@ -25,6 +25,7 @@ const (
 	FeatureMLS             uint16 = 0x0012                       // reserved
 	FeatureReach           uint16 = frame.FeatureReach           // 0x0014
 	FeatureBoundRendezvous uint16 = frame.FeatureBoundRendezvous // 0x0015
+	FeatureRelayDatagram   uint16 = frame.FeatureRelayDatagram   // 0x0016
 
 	FeatureExperimentalMin uint16 = 0xf000
 	FeatureExperimentalMax uint16 = 0xfeff

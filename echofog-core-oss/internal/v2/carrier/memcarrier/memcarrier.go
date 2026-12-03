@@ -223,6 +223,12 @@ func (d *delayRW) Close() error {
 	return d.closeErr
 }
 
+// NativeDatagrams forwards whether the wrapped carrier takes datagrams as such.
+func (c lossyCarrier) NativeDatagrams() bool {
+	n, ok := c.Carrier.(interface{ NativeDatagrams() bool })
+	return ok && n.NativeDatagrams()
+}
+
 // DatagramLoss forwards what the wrapped carrier lost (mux.DatagramLossCounter).
 func (c lossyCarrier) DatagramLoss() mux.DatagramLoss { return mux.LossOf(c.Carrier) }
 

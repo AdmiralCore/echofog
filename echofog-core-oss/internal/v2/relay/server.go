@@ -32,6 +32,7 @@ type Limits struct {
 	PerIP         int           // circuits per source IP (32)
 	Total         int           // circuits in total (200)
 	PerPair       int           // circuits per (requester, target) node pair (2)
+	PerPairDgram  int           // datagram circuits per node pair (2), counted apart from the stream circuits
 	Idle          time.Duration // idle circuit (5 min)
 	PerCircuit    uint64        // bytes per circuit (4 GiB)
 	PerPeerDay    uint64        // bytes per peer per day (16 GiB)
@@ -53,6 +54,7 @@ func (l *Limits) fill() {
 	def(&l.PerIP, 32)
 	def(&l.Total, 200)
 	def(&l.PerPair, 2)
+	def(&l.PerPairDgram, 2)
 	def(&l.MaxRendezvous, MaxRegisterIDs)
 	if l.MemCapMB > 0 {
 		l.PerSession, l.Total = min(l.PerSession, 16), min(l.Total, 16)
@@ -86,6 +88,11 @@ type Peer struct {
 	Remote netip.AddrPort
 	// SendDatagram sends a datagram on the session with this peer.
 	SendDatagram func(typ uint64, payload []byte) error
+	// OfferMedia, when set, is told how many bytes of a relayed datagram are about to be sent to this
+	// peer, so that the congestion window of the session's carrier does not fall below the rate the
+	// relay forwards (mediaFloor): a loss on this leg would otherwise leave the media of a call on the
+	// floor of a window that reads every loss as congestion. The rate is the one the sender is held to.
+	OfferMedia func(n int)
 }
 
 // Target is a node connected to R that may receive circuits.
@@ -175,7 +182,13 @@ type Server struct {
 	active   int // reserved or live circuits
 	perSess  map[[16]byte]int
 	perIP    map[netip.Addr]int
+	// the same three counts for datagram circuits: one rides beside each stream circuit of a relayed session, and
+	// counted together the two kinds would halve what the limits give the stream circuits
+	perSessD map[[16]byte]int
+	perIPD   map[netip.Addr]int
+	activeD  int
 	perPair  map[pairKey]int
+	perPairD map[pairKey]int // datagram circuits
 	usedCIDs map[uint64]struct{}
 	cidOrder []cidStamp
 	day      int64
@@ -246,8 +259,8 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.Delay = uniformDelay
 	}
 	return &Server{cfg: cfg, clk: cfg.Clock,
-		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{},
-		perPair: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
+		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{}, perSessD: map[[16]byte]int{}, perIPD: map[netip.Addr]int{},
+		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
 		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]registration{},
 		rdvDays: map[uint32]map[regKey]struct{}{}}
 }
@@ -460,34 +473,51 @@ func ipKey(a netip.Addr) netip.Addr {
 // reserveRequester counts a circuit against the requester's session, source IP and the relay's
 // total, before the target is looked up and whatever the target is. The limit is therefore
 // answered the same way for present and absent targets (§6.3: a prober learns nothing).
-func (s *Server) reserveRequester(a Peer) bool {
+func (s *Server) reserveRequester(a Peer, mode uint32) bool {
 	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lim := s.cfg.Limits
-	if s.perSess[a.SID] >= lim.PerSession || (known && s.perIP[ip] >= lim.PerIP) || s.active >= lim.Total {
+	perSess, perIP, active := s.counts(mode)
+	if perSess[a.SID] >= lim.PerSession || (known && perIP[ip] >= lim.PerIP) || *active >= lim.Total {
 		return false
 	}
-	s.perSess[a.SID]++
+	perSess[a.SID]++
 	if known {
-		s.perIP[ip]++
+		perIP[ip]++
 	}
-	s.active++
+	*active++
 	return true
+}
+
+// counts are the per-session, per-IP and total counts of the kind of circuit mode names: datagram circuits are
+// counted apart from stream circuits. s.mu must be held.
+func (s *Server) counts(mode uint32) (map[[16]byte]int, map[netip.Addr]int, *int) {
+	if mode == ModeDatagram {
+		return s.perSessD, s.perIPD, &s.activeD
+	}
+	return s.perSess, s.perIP, &s.active
 }
 
 // reserveTarget counts the circuit against the target's session and against the pair of nodes. A
 // full target or pair is not distinguishable from an absent target (the caller answers
 // "unavailable"): "limit" for a pair would tell that two rendezvous IDs lead to one node.
-func (s *Server) reserveTarget(a, b Peer) bool {
+func (s *Server) reserveTarget(a, b Peer, mode uint32) bool {
 	pair := pairKey{a.Node, b.Node}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.perSess[b.SID] >= s.cfg.Limits.PerSession || s.perPair[pair] >= s.cfg.Limits.PerPair {
+	pairs, limit := s.perPair, s.cfg.Limits.PerPair
+	perSess, _, _ := s.counts(mode)
+	if mode == ModeDatagram {
+		// a datagram circuit rides beside a stream circuit of the pair, and the stream circuit is renewed
+		// beside the old one: they do not take each other's places
+		pairs, limit = s.perPairD, s.cfg.Limits.PerPairDgram
+	}
+	if perSess[b.SID] >= s.cfg.Limits.PerSession || pairs[pair] >= limit {
 		return false
 	}
-	s.perSess[b.SID]++
-	s.perPair[pair]++
+	perSess[b.SID]++
+	pairs[pair]++
 	return true
 }
 
@@ -496,23 +526,28 @@ func (s *Server) release(c *circuit) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.circuits, c.cid)
-	s.active--
+	perSess, perIP, active := s.counts(c.mode)
+	*active--
 	dec := func(sid [16]byte) {
-		if s.perSess[sid]--; s.perSess[sid] <= 0 {
-			delete(s.perSess, sid)
+		if perSess[sid]--; perSess[sid] <= 0 {
+			delete(perSess, sid)
 		}
 	}
 	dec(c.a.peer.SID)
 	dec(c.b.peer.SID)
 	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
-	if s.perPair[pair]--; s.perPair[pair] <= 0 {
-		delete(s.perPair, pair)
+	pairs := s.perPair
+	if c.mode == ModeDatagram {
+		pairs = s.perPairD
+	}
+	if pairs[pair]--; pairs[pair] <= 0 {
+		delete(pairs, pair)
 	}
 	if !known {
 		return
 	}
-	if s.perIP[ip]--; s.perIP[ip] <= 0 {
-		delete(s.perIP, ip)
+	if perIP[ip]--; perIP[ip] <= 0 {
+		delete(perIP, ip)
 	}
 }
 
@@ -570,7 +605,7 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 		s.violation(st, "connect mode")
 		return
 	}
-	if !s.reserveRequester(a) {
+	if !s.reserveRequester(a, c.Mode) {
 		s.refuseLimit(st, c)
 		return
 	}
@@ -579,17 +614,17 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 	// is the same for every cause.
 	t, ok := s.resolve(a, c)
 	if !ok {
-		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a) })
+		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a, c.Mode) })
 		return
 	}
 	bp := t.Peer()
-	if !s.reserveTarget(a, bp) {
-		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a) })
+	if !s.reserveTarget(a, bp, c.Mode) {
+		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a, c.Mode) })
 		return
 	}
 	cid, err := s.newCID()
 	if err != nil {
-		s.unavailable(ctx, st, c, start, delay, func() { s.unreserve(a, bp) })
+		s.unavailable(ctx, st, c, start, delay, func() { s.unreserve(a, bp, c.Mode) })
 		return
 	}
 	cir := &circuit{cid: cid, mode: c.Mode, created: start, done: make(chan struct{}),
@@ -629,24 +664,25 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 	s.run(ctx, cir)
 }
 
-func (s *Server) unreserve(a, b Peer) {
-	s.release(&circuit{a: end{peer: a}, b: end{peer: b}})
+func (s *Server) unreserve(a, b Peer, mode uint32) {
+	s.release(&circuit{mode: mode, a: end{peer: a}, b: end{peer: b}})
 }
 
 // unreserveRequester returns the slot taken by reserveRequester when no circuit follows.
-func (s *Server) unreserveRequester(a Peer) {
+func (s *Server) unreserveRequester(a Peer, mode uint32) {
 	ip, known := sourceOf(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.active--
-	if s.perSess[a.SID]--; s.perSess[a.SID] <= 0 {
-		delete(s.perSess, a.SID)
+	perSess, perIP, active := s.counts(mode)
+	*active--
+	if perSess[a.SID]--; perSess[a.SID] <= 0 {
+		delete(perSess, a.SID)
 	}
 	if !known {
 		return
 	}
-	if s.perIP[ip]--; s.perIP[ip] <= 0 {
-		delete(s.perIP, ip)
+	if perIP[ip]--; perIP[ip] <= 0 {
+		delete(perIP, ip)
 	}
 }
 
@@ -1156,6 +1192,9 @@ func (s *Server) HandleDatagram(from Peer, payload []byte) {
 		return
 	}
 	c.last.Store(s.clk.Now().UnixNano())
+	if to.peer.OfferMedia != nil {
+		to.peer.OfferMedia(len(payload))
+	}
 	if err := to.peer.SendDatagram(frame.DgramRelay, payload); err != nil {
 		s.stats.DatagramsDropped.Add(1)
 		s.stats.DgramSendFailed.Add(1)

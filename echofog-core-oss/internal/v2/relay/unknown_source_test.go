@@ -11,21 +11,21 @@ func TestUnknownSourcesDoNotShareAPerIPBudget(t *testing.T) {
 	s := NewServer(ServerConfig{Limits: Limits{PerIP: 2, PerSession: 100, Total: 100}})
 	for i := 0; i < 10; i++ {
 		p := Peer{SID: [16]byte{byte(i + 1)}} // no Remote
-		if !s.reserveRequester(p) {
+		if !s.reserveRequester(p, ModeStream) {
 			t.Fatalf("the %dth peer without an address was refused by the per-IP limit", i+1)
 		}
 	}
 	// peers with addresses are counted as before
 	a := netip.MustParseAddrPort("203.0.113.1:4000")
 	for i := 0; i < 2; i++ {
-		if !s.reserveRequester(Peer{SID: [16]byte{0xA0, byte(i)}, Remote: a}) {
+		if !s.reserveRequester(Peer{SID: [16]byte{0xA0, byte(i)}, Remote: a}, ModeStream) {
 			t.Fatalf("circuit %d of one address refused", i+1)
 		}
 	}
-	if s.reserveRequester(Peer{SID: [16]byte{0xA1}, Remote: a}) {
+	if s.reserveRequester(Peer{SID: [16]byte{0xA1}, Remote: a}, ModeStream) {
 		t.Fatal("a third circuit of one address was taken")
 	}
-	if !s.reserveRequester(Peer{SID: [16]byte{0xA2}, Remote: netip.MustParseAddrPort("203.0.113.2:4000")}) {
+	if !s.reserveRequester(Peer{SID: [16]byte{0xA2}, Remote: netip.MustParseAddrPort("203.0.113.2:4000")}, ModeStream) {
 		t.Fatal("another address has to have a budget of its own")
 	}
 }

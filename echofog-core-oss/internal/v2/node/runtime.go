@@ -260,6 +260,7 @@ type Runtime struct {
 	spaces       atomic.Pointer[SpaceWays]
 	sessionUp    atomic.Pointer[func(NodeID)]
 	relaySrv     *relay.Server // the relay/2 server side, set when the modules are registered
+	dg           *dgramState   // the datagram circuits of this node (services.md §6.2)
 	relayForget  sync.Mutex    // orders forgetRelayNode against the streams of relay/2
 
 	// rules is the country policy table; netClass the kind of the client's network (T6.4).
@@ -574,6 +575,7 @@ func New(cfg Config) (*Runtime, error) {
 	pmCfg.OnChange = r.portMapChanged
 	r.pm = portmap.New(pmCfg)
 	r.relayc = newRelayClient(r)
+	r.dg = newDgramState()
 	if b, ok := cfg.PunchNet.(interface{ bind(*Runtime) }); ok {
 		b.bind(r)
 	}
@@ -584,12 +586,13 @@ func New(cfg Config) (*Runtime, error) {
 		}
 	}
 	r.control = session.NewControl(session.ControlConfig{
-		Cards:    r.cardBook,
-		Abuse:    r.abuse,
-		Clock:    r.carrierClock,
-		Observer: r.observer,
-		OnPunch:  r.relayc.onPunch,
-		OnGrant:  r.onPassGrant,
+		Cards:         r.cardBook,
+		Abuse:         r.abuse,
+		Clock:         r.carrierClock,
+		Observer:      r.observer,
+		OnPunch:       r.relayc.onPunch,
+		OnDgramAttach: r.relayc.onDgramAttach,
+		OnGrant:       r.onPassGrant,
 	})
 	if err := r.openReachStore(); err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +127,7 @@ type side struct {
 	pol     func(Incoming) bool
 	binder  *mux.Binder
 	rejects chan struct{}
+	offered atomic.Int64 // bytes R offered to the carrier toward this side (mediaFloor)
 }
 
 // world is R plus its connected nodes.
@@ -141,6 +143,9 @@ type world struct {
 	raw    map[[32]byte]func(st *mux.Stream)
 	// wrapNode and wrapR wrap the carrier of the node's end and of R's end of its session with R.
 	wrapNode, wrapR func(ip string, c mux.Carrier) mux.Carrier
+	// legs, when set, makes the carriers of the session of a node with R instead of memcarrier: the
+	// node's end and R's end.
+	legs func(ip string) (nodeEnd, rEnd mux.Carrier)
 }
 
 type rTarget struct {
@@ -156,7 +161,8 @@ func (r rTarget) Peer() Peer   { return r.w.peerOf(r.s) }
 
 func (w *world) peerOf(s *side) Peer {
 	return Peer{Node: s.node, SID: s.rEst.SID, Remote: s.addr,
-		SendDatagram: func(typ uint64, p []byte) error { return s.rEst.Session.SendDatagram(typ, p) }}
+		SendDatagram: func(typ uint64, p []byte) error { return s.rEst.Session.SendDatagram(typ, p) },
+		OfferMedia:   func(n int) { s.offered.Add(int64(n)) }}
 }
 
 func (w *world) Lookup(node [32]byte) (Target, bool) {
@@ -188,6 +194,9 @@ func (w *world) join(n *tnode, ip string, listed bool) *side {
 	t.Helper()
 	pair := memcarrier.NewBytes()
 	var nodeEnd, rEnd mux.Carrier = pair.Client, pair.Server
+	if w.legs != nil {
+		nodeEnd, rEnd = w.legs(ip)
+	}
 	if w.wrapNode != nil {
 		nodeEnd = w.wrapNode(ip, nodeEnd)
 	}

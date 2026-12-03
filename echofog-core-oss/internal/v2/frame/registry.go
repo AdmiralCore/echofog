@@ -16,6 +16,7 @@ const (
 	TypeObservedAddr uint64 = 0x0c
 	TypeCardUpdate   uint64 = 0x0d
 	TypePassGrant    uint64 = 0x0e
+	TypeDgramAttach  uint64 = 0x0f
 	TypePathBind     uint64 = 0x10
 	TypePathBindOK   uint64 = 0x11
 	TypePathAbandon  uint64 = 0x12
@@ -59,6 +60,9 @@ const (
 	FeatureReach         uint16 = 0x0014
 	// FeatureBoundRendezvous: this relay/2 server binds rendezvous circuits to CONNECT.expect.
 	FeatureBoundRendezvous uint16 = 0x0015
+	// FeatureRelayDatagram: media may travel on a relay datagram circuit, paired with a stream circuit
+	// by DGRAM_ATTACH.
+	FeatureRelayDatagram uint16 = 0x0016
 )
 
 // TypeInfo describes a known session-level frame type.
@@ -86,6 +90,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypeObservedAddr: {"OBSERVED_ADDR", 19, WhereControl, FeatureObservedAddr},
 	TypeCardUpdate:   {"CARD_UPDATE", 4096, WhereControl, FeatureCardPush},
 	TypePassGrant:    {"PASS_GRANT", MaxPassGrant, WhereControl, FeatureReach},
+	TypeDgramAttach:  {"DGRAM_ATTACH", MaxDgramAttach, WhereControl, FeatureRelayDatagram},
 	TypePathBind:     {"PATH_BIND", 56, WherePreHS, FeaturePathMigration},
 	TypePathBindOK:   {"PATH_BIND_OK", 8, WherePreHS, FeaturePathMigration},
 	TypePathAbandon:  {"PATH_ABANDON", 16, WhereControl, 0},

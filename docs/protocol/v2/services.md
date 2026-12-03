@@ -311,6 +311,36 @@ Timeouts: CONNECT 8 s, REGISTER 5 s.
   everything is sealed.
 - Datagram circuits: `RELAY_DGRAM{cid, payload}` datagrams; R forwards the payload (a `SEALED`
   datagram) unchanged to the other end.
+- **Media as datagrams (feature `relay-datagram`, 0x0016).** The datagram circuit of mode 2 is how the
+  media of a call or stream crosses a relay without the retransmission and the head-of-line wait of one
+  ordered stream. It is optional and compatible: if either end, or the hop between a node and R, lacks
+  the feature or datagrams, nothing is refused and everything stays on the stream circuit.
+  - *Open (the end that dialed the stream circuit, A).* Over a hop with datagrams, A asks R for a mode-2
+    circuit with the same rendezvous ID and `expect` and sends `DGRAM_ATTACH{path_id, cid, max_payload}`
+    ([wire.md](wire.md) §8.7) on the control stream of its session with B, naming the relay path and the
+    `cid` R drew. A retries the request up to 8 times, 250 ms apart, while B's session is not yet known to R.
+  - *Answer (B).* B holds an INCOMING of mode 2 for at most 5 s, at most 8 at once, one per source node,
+    and only for a node with which it has a live session that negotiated the feature. On `DGRAM_ATTACH`
+    from that session naming a `cid` B holds, from the relay of the path named, B attaches the circuit to
+    that path and replies with its own `DGRAM_ATTACH`. Any other frame (unknown `cid`, another relay, another
+    session, `cid` 0) changes nothing and the circuit is never moved between sessions or paths.
+  - *What proves the right.* Only the authenticated peer of the session can send `DGRAM_ATTACH`, and a
+    circuit is attached only if R offered it through the relay of that very path: a third node can send
+    neither. R itself accepts `RELAY_DGRAM` only from the two ends R paired. A forged `cid` costs no state.
+  - *Use.* A side sends on the datagram circuit only after it holds the other's frame; it reads the
+    datagram circuit and the stream circuit at the same time. When the datagram circuit ends it is
+    detached and sending returns to the stream; the path lives on. Datagram sealing is bound to the
+    path ID (AAD), so a datagram opens only on the path it was attached to. The media room is
+    `min(own, peer max_payload) − 9`.
+  - *Path change.* The datagram circuit travels on the session with R, which migrates by itself
+    (`path-migration`). If the relay path is replaced (new circuit, renewal), the new path attaches
+    its own datagram circuit; the old one ends with its path.
+  - *No amplification.* R forwards one datagram for one datagram, never larger, and answers none.
+  - *Queues.* At each sender datagrams wait at most 250 ms; older ones are dropped. A full queue drops
+    the oldest datagram of the least important class: upper video layers, then the base layer, then
+    audio. The class is a local hint (no wire field). R offers what it forwards to the carrier of the
+    receiving session, and a node offers what it sends to the carrier of its session with R, so a loss
+    does not leave the media under the window (mediaFloor).
 - `token` is reserved for paid relaying; v2 relays ignore it.
 
 ### 6.3 Targets and the presence oracle
@@ -514,6 +544,11 @@ every noise3 path.
 
 Relay side: 16 circuits per session, 32 per source IP, 200 in total; idle 5 minutes; 4 GiB per
 circuit; 16 GiB per peer per day; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
+
+Datagram circuits are counted apart: at most 2 per pair of nodes (`PerPairDgram`), beside the two
+stream circuits, still within the per-session, per-IP and total numbers above. Datagrams count
+against the sender's rate bucket (50 Mbit/s), the per-circuit and the per-day bytes; one over the limit
+is dropped, not queued. The hub of a node queues at most 256 datagrams per circuit and counts drops.
 
 Later: relay as a QUIC-level path ("relay is a path"), multi-hop circuits, paid relaying.
 

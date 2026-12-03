@@ -860,6 +860,28 @@ not even when every other path is gone.
   with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
   path takes over, it has to be proven again.
 
+### 8.7 DGRAM_ATTACH (feature `relay-datagram`)
+
+Pairs a datagram circuit ([services.md](services.md) §6.2, mode 2) with the relay path whose datagrams
+travel on it. A sealed datagram has the path ID in its AAD (§8.4), so a datagram circuit must be known
+to belong to one path; nothing else on the wire says so.
+
+```
+DGRAM_ATTACH (0x0f, control stream, feature relay-datagram 0x0016)
+payload = protowire { uint64 path_id = 1; uint64 cid = 2; uint32 max_payload = 3 }   at most 32 bytes
+```
+
+- `path_id`: a live relay path of this session; `cid`: the circuit ID R drew for the datagram circuit,
+  never 0 (a frame with `cid` 0 is malformed); `max_payload`: the largest `RELAY_DGRAM` payload the
+  sender's session with R takes (0: not stated, only the receiver's own room limits the datagram). Fields are
+  read in this order; later fields are skipped.
+- The end that opened the circuit sends it first; the answering end replies with its own, and each end
+  sends on the circuit only after it holds the other's. A frame naming a `cid` the receiver does not
+  hold from the relay of that path, or arriving on a session without the feature, changes nothing
+  (a frame of a feature that was not negotiated is an unknown type).
+- Reference bytes: `path_id` 2, `cid` 0x12345678, `max_payload` 1160: payload
+  `080210f8acd19101188809`; frame `0f000b080210f8acd19101188809`.
+
 ## 9. Padding and shape profiles
 
 A **shape profile** is data, not code: it tells a sender how to size and time what it sends, and

@@ -128,7 +128,16 @@ func (r *Runtime) relayPeer(p Peer, send func(uint64, []byte) error) relay.Peer 
 		send = r.sendDatagramTo(p.SID)
 	}
 	return relay.Peer{Node: [32]byte(p.Node), Device: [32]byte(p.Device), SID: p.SID,
-		Remote: p.Remote, SendDatagram: send}
+		Remote: p.Remote, SendDatagram: send, OfferMedia: r.offerMediaTo(p.SID)}
+}
+
+// offerMediaTo tells the carrier of the session with sid how much a relay is about to forward to it.
+func (r *Runtime) offerMediaTo(sid [16]byte) func(int) {
+	return func(n int) {
+		if est := r.sessionBySID(sid); est != nil {
+			est.Session.OfferMedia(n)
+		}
+	}
 }
 
 func (r *Runtime) sendDatagramTo(sid [16]byte) func(uint64, []byte) error {

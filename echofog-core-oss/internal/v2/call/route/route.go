@@ -90,6 +90,27 @@ func Choose(r Route, kinds map[mux.PathKind]int) (mux.PathKind, error) {
 	return 0, ErrNoPath
 }
 
+// ClassLink is a Link that takes the class of a datagram for the send queue of the path (mux.Class).
+type ClassLink interface {
+	SendDatagramViaClass(kind mux.PathKind, class mux.Class, typ uint64, payload []byte) error
+}
+
+// SendClass is Send with the class of the datagram: a Link that takes none gets it as Send does.
+func SendClass(r Route, l Link, class mux.Class, typ uint64, payload []byte) (mux.PathKind, error) {
+	cl, ok := l.(ClassLink)
+	if !ok {
+		return Send(r, l, typ, payload)
+	}
+	k, err := Choose(r, Kinds(l, r))
+	if err != nil {
+		return 0, err
+	}
+	if err := cl.SendDatagramViaClass(k, class, typ, payload); err != nil {
+		return 0, err
+	}
+	return k, nil
+}
+
 // Send sends one datagram on the path kind the policy picks and reports the kind used. The
 // choice and the send are not atomic: a path that dies in between makes SendDatagramVia fail
 // with mux.ErrNoPathKind, and the datagram is lost (datagrams are best effort), never sent on

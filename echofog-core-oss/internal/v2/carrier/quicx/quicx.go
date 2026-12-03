@@ -92,7 +92,8 @@ func wrap(conn *quic.Conn, client, requirePostQuantum bool) *Carrier {
 		c.floor = newMediaFloor(cc, &c.offered)
 		conn.SetCongestionControl(c.floor)
 	}
-	c.out = make(chan []byte, datagramQueue)
+	c.out = mux.NewClassQueue(datagramQueue, mux.MaxDatagramAge)
+	c.outWake = make(chan struct{}, 1)
 	go c.sendDatagrams()
 	go c.refuseUniStreams()
 	return c
@@ -117,7 +118,10 @@ type Carrier struct {
 	// fail is set once, before Wrap returns, when the connection cannot be used.
 	fail error
 
-	out chan []byte
+	// out holds the datagrams waiting for the connection: audio first, then the base layer, then the
+	// upper layers, none older than mux.MaxDatagramAge; outWake tells the sender there is one.
+	out     *mux.ClassQueue
+	outWake chan struct{}
 
 	// offered is the datagram rate this side asks the carrier to send (see mediaFloor).
 	offered offeredRate
@@ -129,15 +133,17 @@ type Carrier struct {
 	limitAt atomic.Int64 // Unix nanoseconds of the last refresh
 
 	// what was lost inside the carrier (mux.DatagramLoss)
-	lostQueueFull atomic.Uint64
-	lostTooLarge  atomic.Uint64
-	lostFailed    atomic.Uint64
+	lostTooLarge atomic.Uint64
+	lostFailed   atomic.Uint64
 
 	lastReceive atomic.Int64 // Unix nanoseconds, updated on every successful read
 
 	closeOnce sync.Once
 	closeErr  error
 }
+
+// NativeDatagrams says that datagrams travel as QUIC datagrams, not inside a stream.
+func (c *Carrier) NativeDatagrams() bool { return true }
 
 // RemoteAddr is the address the peer's packets come from: the real one on a carrier that took a
 // connection from a socket, the virtual one of a noise3 flow. A relay counts its clients by it.
@@ -191,7 +197,7 @@ func (c *Carrier) MaxDatagramSize() int {
 
 // DatagramLoss counts what was lost inside the carrier (mux.DatagramLossCounter).
 func (c *Carrier) DatagramLoss() mux.DatagramLoss {
-	return mux.DatagramLoss{QueueFull: c.lostQueueFull.Load(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
+	return mux.DatagramLoss{QueueFull: c.out.Full(), Aged: c.out.Aged(), TooLarge: c.lostTooLarge.Load(), Failed: c.lostFailed.Load()}
 }
 
 // CarrierName implements mux.CarrierNamer: this package carries two suites, told apart by whether
@@ -242,7 +248,11 @@ func (c *Carrier) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 // SendDatagram queues one datagram. It never blocks: when the queue is full or the connection
 // is gone, the datagram is dropped (counted), as mux.Carrier requires. A datagram larger than
 // MaxDatagramSize is refused with mux.ErrDatagramTooLarge, not accepted and lost.
-func (c *Carrier) SendDatagram(d []byte) error {
+func (c *Carrier) SendDatagram(d []byte) error { return c.SendDatagramClass(d, mux.ClassBase) }
+
+// SendDatagramClass is SendDatagram with the class of the datagram (mux.ClassCarrier): it goes before
+// the less important ones, and a full queue drops the oldest of the least important class for it.
+func (c *Carrier) SendDatagramClass(d []byte, class mux.Class) error {
 	if err := c.failure(); err != nil {
 		return err
 	}
@@ -251,13 +261,13 @@ func (c *Carrier) SendDatagram(d []byte) error {
 	}
 	p := make([]byte, len(d))
 	copy(p, d)
-	select {
-	case c.out <- p:
-		return nil
-	default:
-		c.lostQueueFull.Add(1)
-		return nil // best effort
+	if c.out.Put(p, class, time.Now()) {
+		select {
+		case c.outWake <- struct{}{}:
+		default:
+		}
 	}
+	return nil // best effort: what the queue drops it counts
 }
 
 func (c *Carrier) ReceiveDatagram(ctx context.Context) ([]byte, error) {
@@ -296,9 +306,12 @@ func (c *Carrier) touch() { c.lastReceive.Store(time.Now().UnixNano()) }
 // returns an error.
 func (c *Carrier) sendDatagrams() {
 	for {
-		select {
-		case p := <-c.out:
+		if p, ok := c.out.Take(time.Now()); ok {
 			c.sendOne(p)
+			continue
+		}
+		select {
+		case <-c.outWake:
 		case <-c.conn.Context().Done():
 			return
 		}

@@ -7,4 +7,6 @@ import "github.com/echofog/echofog-core/internal/v2/frame"
 // sees it at, from which a node learns its public address and the kind of its NAT (wire.md §7.2).
 // path-migration is not here: the client profiles turn it on and a server node does not offer it
 // (registries.md §5).
-func AppFeatures() []uint32 { return []uint32{uint32(frame.FeatureObservedAddr)} }
+func AppFeatures() []uint32 {
+	return []uint32{uint32(frame.FeatureObservedAddr), uint32(frame.FeatureRelayDatagram)}
+}

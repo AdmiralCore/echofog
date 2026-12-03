@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -34,6 +35,13 @@ type Hub struct {
 // NewHub returns an empty hub.
 func NewHub() *Hub { return &Hub{circuits: map[hubKey]*DatagramCircuit{}} }
 
+// Active says whether the hub holds a circuit: a node that holds none has nothing to route.
+func (h *Hub) Active() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.circuits) > 0
+}
+
 // Dropped counts datagrams for unknown circuits and for full queues.
 func (h *Hub) Dropped() uint64 {
 	h.mu.Lock()
@@ -44,6 +52,8 @@ func (h *Hub) Dropped() uint64 {
 // DatagramCircuit carries the sealed datagrams of a session over R (mode 2). Its payloads are
 // whole mux datagrams (`type ‖ body`, normally a SEALED datagram): R forwards them unchanged.
 type DatagramCircuit struct {
+	link   atomic.Pointer[HopDatagrams]
+	peerMx atomic.Int64 // what the other end's session with the relay takes (DGRAM_ATTACH.max_payload); 0: not told
 	key    hubKey
 	cid    uint64
 	hub    *Hub
@@ -78,15 +88,56 @@ func (h *Hub) newCircuit(relay [32]byte, cid uint64, send func(uint64, []byte) e
 // CID is the circuit ID.
 func (d *DatagramCircuit) CID() uint64 { return d.cid }
 
+// Relay is the node ID of the relay that drew the circuit.
+func (d *DatagramCircuit) Relay() [32]byte { return d.key.relay }
+
+// SetLink tells the circuit how its datagrams are sized and offered on the session with the relay.
+func (d *DatagramCircuit) SetLink(l *HopDatagrams) { d.link.Store(l) }
+
+// Done is closed when the circuit ended.
+func (d *DatagramCircuit) Done() <-chan struct{} { return d.done }
+
+// SetPeerMax records what the other end's session with the relay takes of a RELAY_DGRAM payload: a
+// datagram that fits this end's session but not that one would be forwarded by the relay into nothing.
+func (d *DatagramCircuit) SetPeerMax(n int) { d.peerMx.Store(int64(max(n, 0))) }
+
+// maxPayload is the most a datagram given to Send may be: what both sessions with the relay take of a
+// RELAY_DGRAM payload, less the circuit ID (at most 9 bytes); mux.MaxDatagram less the ID and the type
+// byte when this end is not told.
+func (d *DatagramCircuit) maxPayload() int {
+	n := mux.MaxDatagram - 1
+	if l := d.link.Load(); l != nil && l.Max != nil {
+		n = l.Max()
+	}
+	if p := int(d.peerMx.Load()); p > 0 {
+		n = min(n, p)
+	}
+	return max(0, n-9)
+}
+
+// offer reports media bytes about to be sent.
+func (d *DatagramCircuit) offer(n int) {
+	if l := d.link.Load(); l != nil && l.Offer != nil {
+		l.Offer(n)
+	}
+}
+
 // Send sends one datagram best effort.
-func (d *DatagramCircuit) Send(dg []byte) error {
+func (d *DatagramCircuit) Send(dg []byte) error { return d.SendClass(dg, mux.ClassBase) }
+
+// SendClass is Send with the class of the datagram for the send queue of the session with the relay.
+func (d *DatagramCircuit) SendClass(dg []byte, class mux.Class) error {
 	select {
 	case <-d.done:
 		return ErrCircuitClosed
 	default:
 	}
 	b := frame.AppendVarint(make([]byte, 0, len(dg)+9), d.cid)
-	return d.send(frame.DgramRelay, append(b, dg...))
+	b = append(b, dg...)
+	if l := d.link.Load(); l != nil && l.SendClass != nil {
+		return l.SendClass(frame.DgramRelay, b, class)
+	}
+	return d.send(frame.DgramRelay, b)
 }
 
 // Receive returns the next datagram. extra (the owner's done channel) may end the wait.

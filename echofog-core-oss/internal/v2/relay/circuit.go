@@ -46,6 +46,9 @@ type Circuit struct {
 	st0Cond chan struct{} // closed when st0 is set
 	opened  bool          // the plain stream 0 was handed out
 	dgrams  *DatagramCircuit
+	pumpOn  sync.Once
+	sIn     chan []byte   // what the stream's mux received, handed to ReceiveDatagram by pumpStream
+	dgNote  chan struct{} // closed, and made anew, each time a datagram circuit is attached
 	done    chan struct{}
 	closeMu sync.Once
 	started time.Time
@@ -56,7 +59,8 @@ type Circuit struct {
 // (handshake.CircuitBinding).
 func NewCircuit(p Pipe, cb [32]byte, cid uint64, client bool) *Circuit {
 	c := &Circuit{pipe: p, cb: cb, client: client, cid: cid,
-		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now()}
+		ready: make(chan struct{}), st0Cond: make(chan struct{}), done: make(chan struct{}), started: time.Now(),
+		sIn: make(chan []byte, 64), dgNote: make(chan struct{})}
 	c.rc = mux.NewRecordConn(countedPipe{p, &c.carried})
 	return c
 }
@@ -222,11 +226,18 @@ func (c *Circuit) AcceptStream(ctx context.Context) (mux.RawStream, error) {
 // datagramMaxAge is how long a datagram of a relayed path may wait for the circuit's stream to take
 // it. The stream is reliable: what it cannot carry in time would arrive late and delay all that
 // follows, so it is dropped, and the call layer sees a loss it knows how to answer.
-const datagramMaxAge = 200 * time.Millisecond
+const datagramMaxAge = mux.MaxDatagramAge
 
 // OfferMedia implements mux.MediaOfferer: the media of the relayed path travels in the circuit's
 // stream, so it is offered to the carrier that carries that stream.
 func (c *Circuit) OfferMedia(n int) {
+	c.mu.Lock()
+	dg := c.dgrams
+	c.mu.Unlock()
+	if dg != nil {
+		dg.offer(n) // the media rides the session with the relay, not the stream
+		return
+	}
 	if o, ok := c.pipe.(interface{ OfferMedia(int) }); ok {
 		o.OfferMedia(n)
 	}
@@ -266,49 +277,106 @@ func (c *Circuit) DatagramQueue() (now, peak int) {
 func (c *Circuit) AttachDatagrams(d *DatagramCircuit) {
 	c.mu.Lock()
 	c.dgrams = d
+	close(c.dgNote) // a receiver blocked on the stream alone wakes and reads both
+	c.dgNote = make(chan struct{})
 	c.mu.Unlock()
+}
+
+// pumpStream hands what the stream's mux receives to ReceiveDatagram, for as long as the circuit lives:
+// a peer whose datagram circuit ended sends on the stream again, and is heard.
+func (c *Circuit) pumpStream() {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-c.done
+		cancel()
+	}()
+	defer cancel()
+	conn, err := c.waitConn(ctx)
+	if err != nil {
+		return
+	}
+	for {
+		d, err := conn.ReceiveDatagram(ctx)
+		if err != nil {
+			return
+		}
+		select {
+		case c.sIn <- d:
+		case <-c.done:
+			return
+		}
+	}
+}
+
+// liveDatagrams returns the attached datagram circuit, detaching one that ended: the circuit sends on
+// its stream again, and the path lives on.
+func (c *Circuit) liveDatagrams() *DatagramCircuit {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dgrams != nil {
+		select {
+		case <-c.dgrams.done:
+			c.dgrams = nil
+		default:
+		}
+	}
+	return c.dgrams
 }
 
 // MaxDatagramSize implements mux.Carrier. A datagram circuit adds its circuit ID (at most 9 bytes) and a
 // type byte to every datagram; the limit of the session with the relay is not known here, a datagram
 // that session cannot carry comes back from SendDatagram as an error.
 func (c *Circuit) MaxDatagramSize() int {
-	c.mu.Lock()
-	dg := c.dgrams
-	c.mu.Unlock()
-	if dg != nil {
-		return mux.MaxDatagram - 1 - 9
+	if dg := c.liveDatagrams(); dg != nil {
+		return dg.maxPayload()
 	}
 	return mux.MaxDatagram
 }
 
 // SendDatagram implements mux.Carrier.
-func (c *Circuit) SendDatagram(d []byte) error {
+func (c *Circuit) SendDatagram(d []byte) error { return c.SendDatagramClass(d, mux.ClassBase) }
+
+// SendDatagramClass implements mux.ClassCarrier: on the datagram circuit the class orders the send
+// queue of the session with the relay, on the stream the queue of the mux inside it.
+func (c *Circuit) SendDatagramClass(d []byte, class mux.Class) error {
+	dg := c.liveDatagrams()
 	c.mu.Lock()
-	dg, conn := c.dgrams, c.conn
+	conn := c.conn
 	c.mu.Unlock()
 	if dg != nil {
-		return dg.Send(d)
+		return dg.SendClass(d, class)
 	}
 	if conn == nil {
 		return errNoStream
 	}
-	return conn.SendDatagram(d)
+	return conn.SendDatagramClass(d, class)
 }
 
-// ReceiveDatagram implements mux.Carrier.
+// ReceiveDatagram implements mux.Carrier. It reads the stream's mux and the datagram circuit together
+// (whichever the peer sends on: a peer that attached a datagram circuit sends on it, one that fell back
+// sends on the stream), and wakes when a datagram circuit is attached while it waits.
 func (c *Circuit) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	c.mu.Lock()
-	dg := c.dgrams
-	c.mu.Unlock()
-	if dg != nil {
-		return dg.Receive(ctx, c.done)
+	c.pumpOn.Do(func() { go c.pumpStream() })
+	for {
+		c.mu.Lock()
+		dg, note := c.dgrams, c.dgNote
+		c.mu.Unlock()
+		var in <-chan []byte
+		if dg != nil {
+			in = dg.in
+		}
+		select {
+		case b := <-in:
+			return b, nil
+		case b := <-c.sIn:
+			return b, nil
+		case <-note:
+		case <-c.done:
+			return nil, mux.ErrConnClosed
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	conn, err := c.waitConn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return conn.ReceiveDatagram(ctx)
 }
 
 // circuitStream is stream 0 of a circuit: kind-0 records until sealing starts, then stream 0 of

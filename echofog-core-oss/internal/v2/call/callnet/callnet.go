@@ -254,7 +254,9 @@ func (t *Transport) SendUnreliableFrame(peer types.PeerID, kind transport.Kind, 
 			return transport.ErrDatagramTooLarge
 		}
 	}
-	if _, err := route.Send(t.route(), l, typ, payload); err != nil {
+	// audio is sent, and kept, before video; what is video is the base layer until the call layer says
+	// more (the upper layers are the first to be dropped, once it does)
+	if _, err := route.SendClass(t.route(), l, mux.ClassOf(typ), typ, payload); err != nil {
 		if errors.Is(err, mux.ErrDatagramTooLarge) {
 			t.count(func(s *Stats) { s.SendTooLarge++ })
 			return transport.ErrDatagramTooLarge
