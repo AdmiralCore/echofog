@@ -19,6 +19,10 @@ export function installDropGuard(win = window) {
     e.preventDefault();
     if (e.type !== 'drop' && e.dataTransfer) e.dataTransfer.dropEffect = files && e.target?.closest?.(ZONE) ? 'copy' : 'none';
   };
+  // pictures and links are draggable by nature; there is nowhere to put them (protocol 2 has no forwarding)
+  win.addEventListener('dragstart', (e) => {
+    if (e.target?.closest?.('img, a[href]') && !e.target.closest('[draggable="true"]')) e.preventDefault();
+  });
   win.addEventListener('dragover', guard);
   win.addEventListener('drop', guard);
 }
