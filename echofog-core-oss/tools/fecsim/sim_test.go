@@ -33,7 +33,7 @@ func TestXORRepairsOneLossOfAGroupAndNotTwo(t *testing.T) {
 	if r.Missed != 2 || r.Broken != 1 {
 		t.Fatalf("two of a group: %+v", r)
 	}
-	r = simXOR(oneFrame(), 60, lose(0, 40)) // the packet and its lane's parity
+	r = simXOR(oneFrame(), 60, lose(0, 37)) // the packet and its lane's parity, sent right after the packet that filled it
 	if r.Missed != 1 || r.Broken != 1 {
 		t.Fatalf("parity lost: %+v", r)
 	}
@@ -41,8 +41,8 @@ func TestXORRepairsOneLossOfAGroupAndNotTwo(t *testing.T) {
 
 func TestXORKeyframeGroupsAreFour(t *testing.T) {
 	r := simXOR([]frame{{Bytes: 40 * packetBytes, Key: true}}, 60, lose())
-	if r.Parity != 10 {
-		t.Fatalf("parities %d, want 10", r.Parity)
+	if r.Parity != 12 { // each lane: 4, 4 and the 2 left open
+		t.Fatalf("parities %d, want 12", r.Parity)
 	}
 }
 
@@ -98,5 +98,24 @@ func TestFieldInverts(t *testing.T) {
 		if gfMul(byte(a), gfInv(byte(a))) != 1 {
 			t.Fatalf("a=%d", a)
 		}
+	}
+}
+
+func BenchmarkXORPacket(b *testing.B) {
+	dst, src := make([]byte, 1200), make([]byte, 1200)
+	b.SetBytes(1200)
+	for i := 0; i < b.N; i++ {
+		xorInto(dst, src)
+	}
+}
+
+func BenchmarkRSMulAddPacket(b *testing.B) {
+	dst, src := make([]byte, 1200), make([]byte, 1200)
+	for i := range src {
+		src[i] = byte(i * 7)
+	}
+	b.SetBytes(1200)
+	for i := 0; i < b.N; i++ {
+		mulAdd(dst, src, byte(i%254)+2)
 	}
 }
