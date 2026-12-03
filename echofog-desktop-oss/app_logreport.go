@@ -25,18 +25,26 @@ const devReportTail = 5 << 20
 var devReportFiles = []string{"echofog.log", "echofog.log.1", "crash.log"}
 
 var (
-	reportLink    = regexp.MustCompile(`(?i)echofog://[^\s"']+`)
-	reportParam   = regexp.MustCompile(`(?i)\b(card|invite|secret|token|password|passphrase)=("[^"]*"|[^\s&"']+)`)
-	reportFrag    = regexp.MustCompile(`(?i)(https?://[^\s"'#]+)#[^\s"']+`)
-	reportURLHost = regexp.MustCompile(`(?i)(https?://)[^/\s"'#?:\[]+`)
-	reportHost    = regexp.MustCompile(`(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,}):(\d{2,5})\b`)
-	reportLookup  = regexp.MustCompile(`\b(lookup )[^\s:"]+`)
-	reportUser    = regexp.MustCompile(`(?im)([\\/]+(?:users|home)[\\/]+)[^\\/"\r\n]+?([\\/"]|\r?$)`)
-	reportProfile = regexp.MustCompile(`(?im)([\\/]+profiles[\\/]+)[^\\/"\r\n]+?([\\/"]|\r?$)`)
-	reportBlob    = regexp.MustCompile(`[A-Za-z0-9+_-]{40,}={0,2}|[A-Za-z0-9+/]{43}=`)
+	reportLink     = regexp.MustCompile(`(?i)echofog://[^\s"']+`)
+	reportParam    = regexp.MustCompile(`(?i)\b(card|invite|secret|token)=("[^"]*"|[^\s&"']+)`)
+	reportPassword = regexp.MustCompile(`(?i)\b(password|passwd|passphrase)("?\s*[:=]\s*)("[^"\r\n]*"|[^\s,;}"]+)`)
+	reportMnemonic = regexp.MustCompile(`(?i)\b(mnemonic)("?\s*[:=]\s*)("[^"\r\n]*"|[^"\r\n]+)`) // unquoted: to the end of the line
+	reportFrag     = regexp.MustCompile(`(?i)(https?://[^\s"'#]+)#[^\s"']+`)
+	reportEmail    = regexp.MustCompile(`(?i)[a-z0-9._%+-]+@((?:[a-z0-9-]+\.)+[a-z]{2,}[a-z0-9.-]*)`)
+	reportVersion  = regexp.MustCompile(`^v\d+\.\d+\.\d+`) // "module@v1.2.3-…" is not an address
+	reportURLHost  = regexp.MustCompile(`(?i)(https?://)([^/\s"'#?:\[]+)`)
+	reportHost     = regexp.MustCompile(`(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,}):(\d{2,5})\b`)
+	reportHostKey  = regexp.MustCompile(`(?i)\b((?:host|hostname|domain|sni|server_name|server)="?)([^\s"&,\[\]]+)`)
+	reportDNS      = regexp.MustCompile(`(/(?:dns|dns4|dns6|dnsaddr)/)([^/\s"\[\]]+)`)
+	reportAddrName = regexp.MustCompile(`(?i)\b((?:addr|address|addrs|remote|local|endpoint|dest|target|relay|peer|url)="?)((?:[a-z0-9-]+\.)+[a-z]{2,})\b`)
+	reportDial     = regexp.MustCompile(`\b(dial (?:tcp|udp)[46]? )((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b`)
+	reportLookup   = regexp.MustCompile(`\b(lookup )([^\s:"\[\]]+)`)
+	reportUser     = regexp.MustCompile(`(?im)([\\/]+(?:users|home)[\\/]+)[^\\/"\r\n]+?([\\/"]|\r?$)`)
+	reportProfile  = regexp.MustCompile(`(?im)([\\/]+profiles[\\/]+)[^\\/"\r\n]+?([\\/"]|\r?$)`)
+	reportBlob     = regexp.MustCompile(`[A-Za-z0-9+_-]{40,}={0,2}|[A-Za-z0-9+/]{43}=`)
 )
 
-// sourceFile says that "name.ext:123" is a place in the code, not a host and a port.
+// sourceFile says that "name.ext" is a place in the code, not a host.
 func sourceFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".go", ".s", ".js", ".mjs", ".svelte", ".c", ".h":
@@ -45,20 +53,52 @@ func sourceFile(name string) bool {
 	return false
 }
 
+// publicHost says that a name is the project's own, published one.
+func publicHost(name string) bool {
+	if i := strings.LastIndexByte(name, ':'); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	return name == "echofog.xyz" || strings.HasSuffix(name, ".echofog.xyz")
+}
+
+// maskNames replaces the name a rule found (its second group) with "[host]"; what stands before it stays.
+func maskNames(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		g := re.FindStringSubmatch(m)
+		if publicHost(g[2]) || sourceFile(g[2]) {
+			return m
+		}
+		return g[1] + "[host]"
+	})
+}
+
 // scrubReport takes out of a log text what names a person, a device or a place on the network.
 func scrubReport(s string) string {
 	s = reportLink.ReplaceAllString(s, "echofog://[link]")
 	s = reportParam.ReplaceAllString(s, "${1}=[hidden]")
+	s = reportPassword.ReplaceAllString(s, "${1}${2}<скрыто>")
+	s = reportMnemonic.ReplaceAllString(s, "${1}${2}<скрыто>")
 	s = reportFrag.ReplaceAllString(s, "${1}#[hidden]")
-	s = reportURLHost.ReplaceAllString(s, "${1}[host]")
+	s = reportEmail.ReplaceAllStringFunc(s, func(m string) string {
+		if reportVersion.MatchString(m[strings.IndexByte(m, '@')+1:]) {
+			return m
+		}
+		return "[email]"
+	})
+	s = maskNames(reportURLHost, s)
 	s = reportHost.ReplaceAllStringFunc(s, func(m string) string {
 		i := strings.LastIndexByte(m, ':')
-		if sourceFile(m[:i]) {
+		if sourceFile(m[:i]) || publicHost(m[:i]) {
 			return m
 		}
 		return "[host]" + m[i:]
 	})
-	s = reportLookup.ReplaceAllString(s, "${1}[host]")
+	s = maskNames(reportHostKey, s)
+	s = maskNames(reportDNS, s)
+	s = maskNames(reportAddrName, s)
+	s = maskNames(reportDial, s)
+	s = maskNames(reportLookup, s)
 	s = reportUser.ReplaceAllString(s, "${1}<user>${2}")
 	s = reportProfile.ReplaceAllString(s, "${1}<profile>${2}")
 	s = logging.Scrub(s) // the log's own rule: IP addresses and long IDs
