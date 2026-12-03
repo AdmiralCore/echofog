@@ -1,5 +1,6 @@
 // streamgate (E30-GATE-1): our stream against the references, from result files that already exist. Nothing is encoded or
-// measured here. A value that is not there is reported as missing; it is never taken for 0.
+// measured here. A value that is not a finite number and a repeat without a result are "no data": they are reported, they
+// are not compared, and they are never taken for 0 or for a pass.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
@@ -9,17 +10,24 @@ const PROFILES = ['sunshine', 'obs-ll', 'obs-default']; // obs-default is the up
 
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 
-/** The json of a result file; every field of need must be in it. */
-function read(path, need = []) {
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const pairs = (v) => Array.isArray(v) && v.every((e) => Array.isArray(e) && num(e[0]) && num(e[1]));
+
+/** The json of a result file; every field of need must pass its check. */
+function read(path, need = {}) {
   let v;
   try {
     v = JSON.parse(readFileSync(path, 'utf8'));
   } catch (e) {
     throw new Error(`${path}: не читается: ${e.message}`);
   }
-  const lost = need.filter((k) => v[k] === undefined);
-  if (lost.length) throw new Error(`${path}: нет поля ${lost.join(', ')}`);
+  check(path, v, need);
   return v;
+}
+
+function check(path, v, need) {
+  const lost = Object.keys(need).filter((k) => !need[k](v?.[k]));
+  if (lost.length) throw new Error(`${path}: нет числового значения в поле ${lost.join(', ')}`);
 }
 
 const list = (dir) => {
@@ -27,12 +35,23 @@ const list = (dir) => {
   return readdirSync(dir);
 };
 
-/** One side of one clip and scenario: the means over the repeats <prefix>-r<k>.json, or undefined with none. */
+/**
+ * One side of one clip and scenario: the means over the repeats <prefix>-r<k>.json; undefined with no repeat. One repeat
+ * without its numbers and the side has none: it is returned as broken, with what was wrong.
+ */
 function side(dir, files, prefix) {
-  const rs = files
-    .filter((f) => f.startsWith(prefix + '-r') && /^\d+\.json$/.test(f.slice(prefix.length + 2)))
-    .map((f) => read(join(dir, f), ['vmafMean', 'vmafP5']));
-  if (!rs.length) return undefined;
+  const names = files.filter((f) => f.startsWith(prefix + '-r') && /^\d+\.json$/.test(f.slice(prefix.length + 2)));
+  if (!names.length) return undefined;
+  const rs = [];
+  const broken = [];
+  for (const f of names) {
+    try {
+      rs.push(read(join(dir, f), { vmafMean: num, vmafP5: num }));
+    } catch (e) {
+      broken.push(e.message);
+    }
+  }
+  if (broken.length) return { broken };
   const means = rs.map((r) => r.vmafMean);
   return { n: rs.length, mean: mean(means), p5: mean(rs.map((r) => r.vmafP5)), spread: Math.max(...means) - Math.min(...means) };
 }
@@ -51,10 +70,19 @@ function quality(oursDir, refDir, t, failures, missing) {
     for (const scenario of t.scenarios) {
       const at = `${clip} ${scenario}`;
       const key = `${clip}-${scenario.replace('@', '_')}`;
-      const o = side(oursDir, ours, key);
-      const r = Object.fromEntries(PROFILES.map((p) => [p, side(refDir, refs, `${key}-${p}`)]));
+      const found = { ours: side(oursDir, ours, key) };
+      for (const p of PROFILES) found[p] = side(refDir, refs, `${key}-${p}`);
       let whole = true;
-      for (const [name, s, absent] of [['наши', o, 'нет наших прогонов'], ...['sunshine', 'obs-ll'].map((p) => [p, r[p], 'нет эталона ' + p])]) {
+      for (const [name, s] of Object.entries(found)) {
+        if (!s?.broken) continue;
+        missing.push(...s.broken.map((b) => `${at}: ${b}`));
+        whole = false;
+      }
+      const usable = (s) => (s?.broken ? undefined : s);
+      const o = usable(found.ours);
+      const r = Object.fromEntries(PROFILES.map((p) => [p, usable(found[p])]));
+      for (const [name, s, absent] of [['наши', found.ours, 'нет наших прогонов'], ...['sunshine', 'obs-ll'].map((p) => [p, found[p], 'нет эталона ' + p])]) {
+        if (s?.broken) continue;
         if (!s) missing.push(`${at}: ${absent}`);
         else if (s.n < t.repeats) missing.push(`${at}: повторов ${name} ${s.n} из ${t.repeats}`);
         whole &&= !!s && s.n >= t.repeats;
@@ -79,11 +107,11 @@ function quality(oursDir, refDir, t, failures, missing) {
   return rows.join('\n') + '\n';
 }
 
-/** Every repeat <cell>/rep<N> with an out directory under the run directories, without those the stand called invalid. */
+/** Every repeat <cell>/rep<N> under the run directories, with a result or without. */
 function repeats(runDirs) {
   const found = [];
   const walk = (dir, depth) => {
-    if (/^rep\d+$/.test(basename(dir)) && existsSync(join(dir, 'out'))) {
+    if (/^rep\d+$/.test(basename(dir))) {
       found.push({ dir, cell: basename(dirname(dir)), rep: +basename(dir).slice(3), run: dirname(dirname(dir)) });
       return;
     }
@@ -97,7 +125,7 @@ function repeats(runDirs) {
     list(d);
     walk(d, 3);
   }
-  return found.filter((r) => !invalid(r));
+  return found;
 }
 
 function invalid({ run, cell, rep }) {
@@ -105,28 +133,42 @@ function invalid({ run, cell, rep }) {
   return existsSync(one) && read(one).color === 'invalid';
 }
 
-/** What one repeat says: the worst of its viewers, and the streamer's keyframe requests. */
-function measure({ dir }) {
-  const out = join(dir, 'out');
-  const sums = readdirSync(out).filter((f) => f.endsWith('.summary.json')).map((f) => ({ path: join(out, f), s: read(join(out, f), ['role', 'started_ms', 'ended_ms']) }));
+const SILENCE_S = 2; // the stand writes no freeze for a stream that stops and never comes back
+
+/** What one repeat says: the worst of its viewers, and the streamer's keyframe requests. Throws without a whole result. */
+function measure(repeat) {
+  const out = join(repeat.dir, 'out');
+  if (invalid(repeat)) throw new Error('стенд признал повтор invalid, итога нет');
+  if (!existsSync(out)) throw new Error('нет итога (нет каталога out)');
+  const sums = readdirSync(out)
+    .filter((f) => f.endsWith('.summary.json'))
+    .map((f) => ({ path: join(out, f), s: read(join(out, f), { role: (v) => typeof v === 'string', started_ms: num, ended_ms: num }) }));
   const streamer = sums.find((x) => x.s.role === 'streamer');
   const viewers = sums.filter((x) => x.s.role === 'viewer');
   if (!streamer || !viewers.length) throw new Error(`${out}: нет сводки стримера или зрителя`);
-  const fps = read(streamer.path, ['trace_fps']).trace_fps;
-  const events = read(join(dir, 'events.json'));
+  const want = +(/1to(\d+)/.exec(repeat.cell)?.[1] ?? 1);
+  if (viewers.length < want) throw new Error(`${out}: сводок зрителей ${viewers.length} из ${want}`);
+  // the stand leaves the requests out when there was none (omitempty); anything else that is there must be a number
+  check(streamer.path, streamer.s, { trace_fps: num, encoder_keyframe_requests: (v) => v === undefined || num(v) });
+  const fps = streamer.s.trace_fps;
+  const eventsPath = join(repeat.dir, 'events.json');
+  const events = read(eventsPath);
   const off = events.find((e) => e.type === 'rate_off');
-  // the stand leaves the field out when there was no request (omitempty)
-  const idr = streamer.s.encoder_keyframe_requests ?? 0;
+  if (off && !num(off.t)) throw new Error(`${eventsPath}: нет времени события rate_off`);
+  const length = (streamer.s.ended_ms - streamer.s.started_ms) / 60000;
+  if (!(length > 0)) throw new Error(`${streamer.path}: прогон нулевой длины`);
   const m = { minutes: Infinity, freezesOver1s: 0, freezesPerMin: 0, latencyP95Ms: 0, hitchesPerMin: 0, recoveryS: off ? 0 : null };
-  m.idrPerMin = idr / ((streamer.s.ended_ms - streamer.s.started_ms) / 60000);
+  m.idrPerMin = (streamer.s.encoder_keyframe_requests ?? 0) / length;
   for (const v of viewers) {
     if (!v.s.streams?.length) throw new Error(`${v.path}: зритель не получил ни одного кадра`);
     for (const st of v.s.streams) {
-      const lost = ['first_frame_unix_ms', 'latency_p95_ms', 'intervals_over_2x', 'freeze_events', 'timeline_frames_per_sec'].filter((k) => st[k] === undefined);
-      if (lost.length) throw new Error(`${v.path}: нет поля ${lost.join(', ')}`);
+      check(v.path, st, { first_frame_unix_ms: num, latency_p95_ms: num, intervals_over_2x: num, freeze_events: pairs, timeline_frames_per_sec: pairs });
+      const frames = new Map(st.timeline_frames_per_sec);
+      const silent = v.s.ended_ms / 1000 - (Math.max(...frames.keys()) + 1);
+      if (!(silent <= SILENCE_S)) throw new Error(`${v.path}: кадры кончились за ${Number.isFinite(silent) ? silent.toFixed(0) : '?'} с до конца`);
       const warm = st.first_frame_unix_ms + WARM_MS;
       const span = Math.max((v.s.ended_ms - warm) / 60000, 0.1);
-      const freezes = (st.freeze_events ?? []).filter((e) => e[0] >= warm);
+      const freezes = st.freeze_events.filter((e) => e[0] >= warm);
       m.minutes = Math.min(m.minutes, span);
       m.freezesOver1s += freezes.filter((e) => e[1] > 1000).length;
       m.freezesPerMin = Math.max(m.freezesPerMin, freezes.length / span);
@@ -135,7 +177,6 @@ function measure({ dir }) {
       m.hitchesPerMin = Math.max(m.hitchesPerMin, st.intervals_over_2x / span);
       if (off) {
         // seconds from the release of the link until a second with 95 % of the frames, as the judge counts them
-        const frames = new Map(st.timeline_frames_per_sec);
         let back = Infinity;
         for (let s = Math.floor(off.t / 1000); s < off.t / 1000 + 60; s++) {
           if ((frames.get(s) ?? 0) >= 0.95 * fps) {
@@ -173,13 +214,27 @@ function stream(runDirs, rules, failures, missing) {
     const cells = Map.groupBy(all.filter((r) => re.test(r.cell)), (r) => r.cell);
     let judged = 0;
     for (const [cell, reps] of [...cells].sort()) {
-      const ms = reps.map(measure).filter((m) => !rule.minMinutes || m.minutes >= rule.minMinutes * 0.98);
+      const ms = [];
+      let whole = true;
+      for (const r of reps) {
+        let why;
+        try {
+          const m = measure(r);
+          if (rule.minMinutes && m.minutes < rule.minMinutes * 0.98) why = `повтор короче ${rule.minMinutes} мин (${f1(m.minutes)})`;
+          else ms.push(m);
+        } catch (e) {
+          why = e.message;
+        }
+        if (why) {
+          missing.push(`${rule.id}: ${cell}: ${basename(r.run)}/rep${r.rep}: ${why}`);
+          whole = false;
+        }
+      }
       if (!ms.length) continue;
       judged++;
       const worst = (k) => (ms.some((m) => m[k] == null) ? null : Math.max(...ms.map((m) => m[k])));
       const w = Object.fromEntries(Object.values(LIMITS).map(([k]) => [k, worst(k)]));
       const bad = [];
-      let whole = true;
       for (const [limit, [k, name]] of Object.entries(LIMITS)) {
         if (rule[limit] === undefined) continue;
         if (w[k] == null) {
@@ -199,8 +254,30 @@ function stream(runDirs, rules, failures, missing) {
   return rows.join('\n') + '\n';
 }
 
-/** The tables, what is worse than its threshold, and what is not there. A result file without a needed field throws. */
+const QUALITY = ['repeats', 'spreadMax', 'meanToSunshineMin', 'meanToObsLLMin', 'p5ToBestMin'];
+
+/** A threshold that is absent, misspelled or not a number would switch its comparison off without a word. */
+function checkThresholds(t) {
+  const bad = (why) => {
+    throw new Error('пороги: ' + why);
+  };
+  const q = t.quality ?? bad('нет раздела quality');
+  for (const k of ['clips', 'scenarios']) if (!q[k]?.length) bad('quality: пустой список ' + k);
+  for (const k of QUALITY) if (!num(q[k])) bad(`quality: нет числа ${k}`);
+  for (const k of Object.keys(q)) if (!['clips', 'scenarios', ...QUALITY].includes(k)) bad('quality: неизвестное имя ' + k);
+  if (!t.stream?.length) bad('нет правил stream');
+  for (const rule of t.stream) {
+    if (!rule.id || !rule.cell) bad('у правила нет id или cell');
+    const limits = Object.keys(rule).filter((k) => !['id', 'cell', 'minMinutes'].includes(k));
+    for (const k of limits) if (!(k in LIMITS)) bad(`${rule.id}: неизвестное имя ${k}`);
+    for (const k of Object.keys(rule).filter((k) => !['id', 'cell'].includes(k))) if (!num(rule[k])) bad(`${rule.id}: ${k} не число`);
+    if (!limits.length) bad(`${rule.id}: нет ни одного порога`);
+  }
+}
+
+/** The tables, what is worse than its threshold, and what is not there. */
 export function evaluate({ ours, ref, streamRuns, thresholds }) {
+  checkThresholds(thresholds);
   const failures = [];
   const missing = [];
   const q = quality(ours, ref, thresholds.quality, failures, missing);
