@@ -82,8 +82,9 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 11, G: 12, B: 16, A: 255},
-		// files dropped on a chat are sent; the web view itself never opens a dropped file
-		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		// files dropped on a chat are sent. The page must receive the drag events (with the web view's own drop switched
+		// off Wails never reports a file); it refuses every drop outside a zone itself (lib/filedrop.js)
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		Frameless:   false,
 		Mac: &mac.Options{
 			TitleBar:             mac.TitleBarHidden(),

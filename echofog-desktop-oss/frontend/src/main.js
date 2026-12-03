@@ -14,9 +14,11 @@ installMotion(); // data-motion on <html>: the stylesheet follows the setting "A
 import App from './App.svelte';
 import { installGlobalErrorLog } from './lib/uilog.js';
 import { installNavGuard } from './lib/navguard.js';
+import { installDropGuard } from './lib/filedrop.js';
 
 installGlobalErrorLog();
 installNavGuard(); // a link to another origin opens the system browser, never the window
+installDropGuard(); // nothing dropped on the window is opened by the web view
 
 function start() {
   return new App({ target: document.getElementById('app') });

@@ -105,7 +105,7 @@
     {@const here = inSpace && c.id === $activeId && $view === 'chats'}
     <Tooltip text={wide ? '' : i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name} placement="right">
       <!-- svelte-ignore a11y-no-static-element-interactions -->
-      <button class="sp" class:on={here} class:over={over === c.id} draggable="true" title={wide ? (i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name) : undefined} aria-current={here ? 'page' : undefined} aria-label={c.name}
+      <button class="sp" data-drop-chat={c.id} class:on={here} class:over={over === c.id} draggable="true" title={wide ? (i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name) : undefined} aria-current={here ? 'page' : undefined} aria-label={c.name}
         on:click={() => goSpace(c)} on:dragstart={(e) => dragStart(e, c)} on:dragover={(e) => dragOver(e, c)} on:dragleave={() => (over = '')}
         on:drop={(e) => drop(e, c)} on:dragend={() => (dragged = over = '')}>
         <span class="av">

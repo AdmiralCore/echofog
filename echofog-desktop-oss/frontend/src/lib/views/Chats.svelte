@@ -464,7 +464,7 @@
       {#each sections as sec (sec.key)}
       {#if sections.length > 1}<div class="section">{sec.title}<span class="cnt">{sec.list.length}</span></div>{/if}
       {#each sec.list as c (c.id)}
-        <button class="conv" class:sel={c.id === $activeId} class:unread={c.unread} animate:rowMove={{ on: armed }} in:rowIn={{ on: armed }} on:click={() => openChat(c.id)}>
+        <button class="conv" data-drop-chat={c.id} class:sel={c.id === $activeId} class:unread={c.unread} animate:rowMove={{ on: armed }} in:rowIn={{ on: armed }} on:click={() => openChat(c.id)}>
           <div class="avatar">
             <Avatar id={c.peerId || c.id} name={c.name} src={c.avatar} size={38} />
             {#if c.kind === 'direct'}<span class="presence" class:on={c.online} />{:else}<span class="kind"><Icon name="hash" size={11} stroke={2.2} /></span>{/if}
