@@ -95,8 +95,21 @@ func noticeEvent(n app.Notice) string {
 	return event(map[string]any{"source": "app", "kind": "app.notice", "notice": string(n.Kind), "text": n.Text})
 }
 
+// chatEvent is the signal of a changed chat. Beside the core's own fields it carries the desktop's event name
+// and what the window needs to read the data by Call: the reference, the revision and the message IDs. Never a
+// text.
 func chatEvent(c app.ConvChange) string {
-	return event(map[string]any{"source": "chat", "kind": "chat.changed",
-		"ref": map[string]string{"kind": c.Ref.Kind, "id": c.Ref.ID, "channel": c.Ref.Channel},
-		"rev": c.Rev, "reload": c.Reload, "fresh": c.Fresh})
+	ref := map[string]string{"kind": c.Ref.Kind, "id": c.Ref.ID, "channel": c.Ref.Channel}
+	ids := make([]string, 0, len(c.Messages))
+	for _, m := range c.Messages {
+		ids = append(ids, m.ID)
+	}
+	return event(map[string]any{"source": "chat", "kind": "chat.changed", "ref": ref,
+		"rev": c.Rev, "reload": c.Reload, "fresh": c.Fresh,
+		"event": "conv:change", "data": map[string]any{"ref": ref, "rev": c.Rev, "reload": c.Reload, "ids": ids}})
+}
+
+// linkEvent says the way into the network changed; the window reads the status again (the desktop's v2:link).
+func linkEvent() string {
+	return event(map[string]any{"source": "node", "kind": "link.changed", "event": "v2:link", "data": map[string]any{}})
 }

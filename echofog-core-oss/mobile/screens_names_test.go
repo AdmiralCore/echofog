@@ -148,8 +148,8 @@ func TestTheLoginNamesOpenTheAccountOfTheHost(t *testing.T) {
 }
 
 type contactView struct {
-	PeerID string `json:"peerId"`
-	PubKey string `json:"pubKey"`
+	PeerID string `json:"peer_id"`
+	PubKey string `json:"pub_key"`
 	Alias  string `json:"alias"`
 }
 

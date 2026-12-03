@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"slices"
+	"maps"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -13,14 +13,10 @@ import (
 	"github.com/echofog/echofog-core/mobile/internal/bridge"
 )
 
-// The allow list of the page: what the screens of a first run call, and nothing else
-// (docs/design/android-client.md §2.2). The country and entry node methods have the names and shapes
-// of the desktop's App, so its two cards work unchanged. The Phone ones are for a short screen of
-// contacts and messages that stands in until the desktop's chat screens can (E19-2) and goes then.
-// No method takes or gives a phrase, a key or a path.
-
-// historyLimit bounds the messages the short screen reads.
-const historyLimit = 100
+// The allow list of the page: the names of the desktop's App that its screens of the first run, of login,
+// of contacts and of direct chats call, and nothing else (docs/design/android-bridge-contract.md). The
+// answers are the desktop's own DTOs, from the shared backends (pkg/api/v2api). No method takes or gives a
+// phrase, a key or a password: the account is made and sealed by the host.
 
 // errEntry is the desktop's text for an entry line that cannot be used (bootstrapErr). The line is
 // not repeated: it holds the node's keys.
@@ -49,34 +45,19 @@ type bootstrapStatus struct {
 	Protocol int         `json:"protocol"`
 }
 
-type phoneContact struct {
-	Node  string `json:"node"`
-	Alias string `json:"alias"`
-}
-
-type phoneMessage struct {
-	ID   string `json:"id"`
-	Mine bool   `json:"mine"`
-	Text string `json:"text"`
-	TS   int64  `json:"ts"`
-}
-
 // screenMethods builds the allow list over this node.
 func (i *instance) screenMethods() (*bridge.Table, error) {
-	return bridge.New(map[string]any{
+	m := map[string]any{
 		"GetCountry":          i.getCountry,
 		"SetCountry":          i.pageSetCountry,
 		"GetBootstrapNodes":   i.getBootstrapNodes,
 		"AddBootstrapNode":    i.addBootstrapNode,
 		"RemoveBootstrapNode": i.removeBootstrapNode,
 		"CheckBootstrapNode":  i.checkBootstrapNode,
-		"PhoneSelf":           i.phoneSelf,
-		"PhoneContactLink":    i.phoneContactLink,
-		"PhoneContacts":       i.phoneContacts,
-		"PhoneAddContact":     i.phoneAddContact,
-		"PhoneHistory":        i.phoneHistory,
-		"PhoneSend":           i.phoneSend,
-	})
+	}
+	maps.Copy(m, i.loginMethods())
+	maps.Copy(m, i.chatMethods())
+	return bridge.New(m)
 }
 
 func (i *instance) getCountry() (countryStatus, error) {
@@ -177,69 +158,4 @@ func userError(err error) error {
 		return nil
 	}
 	return errors.New(app.UserMessage(err))
-}
-
-func (i *instance) phoneSelf() string {
-	nd := i.account.NodeID()
-	return hex.EncodeToString(nd[:])
-}
-
-func (i *instance) phoneContactLink(ctx context.Context) (string, error) {
-	st, err := i.app.AccessStatus(ctx)
-	switch {
-	case err != nil:
-		return "", userError(err)
-	case st.Link != "":
-		return st.Link, nil
-	case st.LinkError != "":
-		return "", errors.New(st.LinkError)
-	}
-	return "", userError(node.ErrLinkNotRegistered)
-}
-
-func (i *instance) phoneContacts() ([]phoneContact, error) {
-	cs, err := i.app.Contacts()
-	if err != nil {
-		return nil, userError(err)
-	}
-	out := make([]phoneContact, 0, len(cs))
-	for _, c := range cs {
-		out = append(out, phoneContact{Node: c.Node, Alias: c.Alias})
-	}
-	return out, nil
-}
-
-func (i *instance) phoneAddContact(ctx context.Context, link string) (phoneContact, error) {
-	c, err := i.app.AddByLink(ctx, strings.TrimSpace(link))
-	if err != nil {
-		return phoneContact{}, userError(err)
-	}
-	return phoneContact{Node: c.Node, Alias: c.Alias}, nil
-}
-
-// phoneHistory returns the latest messages of the chat with a contact, oldest first.
-func (i *instance) phoneHistory(ctx context.Context, nodeID string) ([]phoneMessage, error) {
-	p, err := i.app.ChatHistory(ctx, app.ChatRef{Kind: "dm", ID: nodeID}, "", historyLimit)
-	switch {
-	case errors.Is(err, app.ErrNoChat): // nothing was said yet
-		return []phoneMessage{}, nil
-	case err != nil:
-		return nil, userError(err)
-	}
-	out := make([]phoneMessage, 0, len(p.Messages))
-	for _, m := range p.Messages {
-		if !m.Deleted {
-			out = append(out, phoneMessage{ID: m.ID, Mine: m.Mine, Text: m.Text, TS: m.TS})
-		}
-	}
-	slices.Reverse(out)
-	return out, nil
-}
-
-func (i *instance) phoneSend(ctx context.Context, nodeID, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return userError(app.ErrEmptyMessage)
-	}
-	_, err := i.app.ChatSend(ctx, app.ChatRef{Kind: "dm", ID: nodeID}, app.SendReq{Text: text})
-	return userError(err)
 }

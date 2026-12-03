@@ -333,14 +333,16 @@ public final class MainActivity extends Activity {
      * call's string: the page cannot choose what the user agrees to.
      */
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
-        String value = oneString(args);
+        // a contact comes with its name; the host asks about the link (the first string) and never shows the name
+        boolean named = "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
+        String value = firstString(args, named ? 2 : 1);
         // one question at a time: a script cannot pile dialogs up
         if (value == null || confirmPending || isFinishing()) {
             answer.no(getString(R.string.confirm_cancelled));
             return;
         }
         confirmPending = true;
-        if (!"AddBootstrapNode".equals(method) && !"PhoneAddContact".equals(method)) {
+        if (!"AddBootstrapNode".equals(method) && !"AddContactByKey".equals(method) && !"JoinInvite".equals(method)) {
             ask(question(method, value), answer);
             return;
         }
@@ -393,11 +395,19 @@ public final class MainActivity extends Activity {
         asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    /** The one string a confirmed call takes, or null. */
-    private static String oneString(String args) {
+    /** The first of the strings a confirmed call of that many arguments takes, or null. */
+    private static String firstString(String args, int count) {
         try {
             JSONArray list = new JSONArray(args);
-            return list.length() == 1 && list.get(0) instanceof String ? list.getString(0) : null;
+            if (list.length() != count) {
+                return null;
+            }
+            for (int i = 0; i < count; i++) {
+                if (!(list.get(i) instanceof String)) {
+                    return null;
+                }
+            }
+            return list.getString(0);
         } catch (JSONException e) {
             return null;
         }
@@ -407,6 +417,10 @@ public final class MainActivity extends Activity {
     private String question(String method, String value) {
         if ("RemoveBootstrapNode".equals(method)) {
             return getString(R.string.confirm_entry_remove);
+        }
+        if ("AcceptMessageRequest".equals(method)) {
+            // the value is the stranger's node ID; the host shows the same eight digits the screens do
+            return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_contact, value.substring(0, 8)) : null;
         }
         if (!"SetCountry".equals(method)) {
             return null;
@@ -427,7 +441,7 @@ public final class MainActivity extends Activity {
         try {
             JSONObject d = new JSONObject(described);
             String node = d.getString("node");
-            if ("PhoneAddContact".equals(method)) {
+            if ("AddContactByKey".equals(method) || "JoinInvite".equals(method)) {
                 // the link of a node without a listener is an invitation by its form: to the user
                 // both kinds add a contact
                 return getString(R.string.confirm_contact, node);

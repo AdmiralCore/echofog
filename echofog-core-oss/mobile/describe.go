@@ -39,7 +39,7 @@ func DescribeCall(method, value string) (string, error) {
 	switch method {
 	case "AddBootstrapNode":
 		d, err = inst.describeEntry(value)
-	case "PhoneAddContact":
+	case "AddContactByKey", "JoinInvite":
 		d, err = inst.describeContact(value)
 	default:
 		return "", errors.New("mobile: nothing to describe")
