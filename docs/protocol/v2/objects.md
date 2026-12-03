@@ -450,7 +450,7 @@ project maintainer holds the three private keys, each on separate offline media.
 ### 10.1 Format
 
 ```
-echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>]
+echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>][&n=<entry64>]
 
 card64   = base64url-nopad( method(u8) ‖ data )
            method 0x00: data = the signed card envelope
@@ -459,6 +459,7 @@ secret64 = base64url-nopad( S ), S = 16-byte access secret
 gen64    = base64url-nopad( G ), G = 16-byte exit access generation
 ```
 
+- `n` is an optional unsigned entry line: `bootstrap-list.md` §5. A bad `n` is dropped and does not break the link.
 - Parameters appear in the order `v`, `card`, `s`, `e`; unknown parameters are ignored; a link with
   `v` other than 2 is refused with "made by another version".
 - `e` is the exit access generation of the link (`services.md` §7). It is a **bearer value**, not a
