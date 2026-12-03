@@ -140,3 +140,17 @@ test('the window is wired: guard at start, one drop listener, zones marked, the 
   // with the web view's own drop switched off the page gets no drag events at all and Wails reports no file
   assert.doesNotMatch(src('../main.go'), /DisableWebViewDrop: true/);
 });
+
+// there is no forwarding in protocol 2: a picture or a link of a bubble is not dragged at all, so it cannot arrive in
+// another chat as a "file"
+test('pictures and links are not dragged; a draggable row with a picture in it still is', () => {
+  const win = fakeWindow();
+  installDropGuard(win);
+  const start = (tag, own) => {
+    const node = { closest: (sel) => (sel === '[draggable="true"]' ? (own ? node : null) : sel === 'img, a[href]' && tag ? node : null) };
+    return win.fire('dragstart', node, []).defaultPrevented;
+  };
+  assert.equal(start('img', false), true);
+  assert.equal(start('img', true), false);
+  assert.equal(start('', false), false);
+});
