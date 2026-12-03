@@ -181,6 +181,9 @@ func (a *App) AddContactFromSpace(groupID, node string) error {
 	if !ok || p.Permit == nil || p.Permit.Group != groupID || !bytes.Equal(p.Permit.Key, m.Pub[:]) || !permitLive(p.Permit, a.cfg.Clock.Now()) {
 		return ErrNoPermit
 	}
+	if m.Pub == a.cfg.Groups.cfg.Pub {
+		return ErrSelf // one's own permit is a valid one too
+	}
 	a.cmu.Lock()
 	defer a.cmu.Unlock()
 	if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {

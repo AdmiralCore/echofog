@@ -11,6 +11,10 @@ export const NOT_ON_PHONE = [
   'deleteSpace', // deleting a space for everybody (leaving one works)
   'inviteFile', // an invitation as a file
   'saveCard', // an achievement or recap card as a picture
+  'lan', // contacts nearby on the local network
+  'protocol', // choosing the protocol version: the phone speaks 2 only
+  'anon', // the anonymous mode
+  'proxy', // a proxy or Tor
 ];
 
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */

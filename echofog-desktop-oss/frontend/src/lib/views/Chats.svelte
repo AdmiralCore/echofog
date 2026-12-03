@@ -502,7 +502,7 @@
           {:else}
             <span class="empty-ic"><Icon name="message" size={22} /></span>
             <p class="small muted">{$t('chats.empty')}</p>
-            {#if $isV2}<p class="small faint">{$t('chats.emptyMoved')}</p>{/if}
+            {#if $isV2}<p class="small faint" hidden={!offers('protocol')}>{$t('chats.emptyMoved')}</p>{/if}
             {#if needsFirstLink($chats, $netStatus, firstSkipped)}
               <div class="firstlink">
                 <b class="small">{$t('links.first.title')}</b>

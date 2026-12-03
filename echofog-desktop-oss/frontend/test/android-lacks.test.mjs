@@ -43,7 +43,7 @@ const GATES = [
   ['views/Settings.svelte', 'anon', /\{ id: 'anon', g: 'network', lacks: 'anon'/],
   ['views/Settings.svelte', 'proxy', /\{ id: 'proxy', g: 'network', lacks: 'proxy'/],
   ['views/Settings.svelte', 'a section that is lacking', /\$: shown = \(id\) => there\(id\) &&/],
-  ['views/Chats.svelte', 'protocol', /\{#if \$isV2 && offers\('protocol'\)\}<p class="small faint">\{\$t\('chats\.emptyMoved'\)\}/],
+  ['views/Chats.svelte', 'protocol', /<p class="small faint" hidden=\{!offers\('protocol'\)\}>\{\$t\('chats\.emptyMoved'\)\}/],
 ];
 
 for (const [file, what, shape] of GATES) {
