@@ -156,7 +156,19 @@ type targetCand struct {
 // out, next to the session of the one restored from the phrase, which is the same account. The one
 // with a path is the one that can be written to, and of those the one heard from last.
 func pickTarget(c []targetCand) int {
-	return 0
+	best := 0
+	for i := 1; i < len(c); i++ {
+		if (c[i].paths > 0) != (c[best].paths > 0) {
+			if c[i].paths > 0 {
+				best = i
+			}
+			continue
+		}
+		if c[i].active.After(c[best].active) {
+			best = i
+		}
+	}
+	return best
 }
 
 type relayTarget struct {
