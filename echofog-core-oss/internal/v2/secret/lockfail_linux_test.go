@@ -2,10 +2,14 @@ package secret_test
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,12 +68,85 @@ func lockFailCases() map[string]func(t *testing.T) {
 				t.Logf("error: %v", err)
 			}
 		},
+		// the refusal is reported once, lowers the level and puts no value into the log
+		"reported": reportedRefusal,
 		// the code of protocol v1 on the same path calls the library directly
 		"direct-library-call": func(t *testing.T) {
 			memguard.NewEnclave(make([]byte, 32))
 			noMoreLocks(t)
 			memguard.NewEnclave(make([]byte, 32))
 		},
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func reportedRefusal(t *testing.T) {
+	const phrase = "abandon ability able about above absent"
+	journal := &lockedBuffer{}
+	slog.SetDefault(slog.New(slog.NewTextHandler(journal, nil)))
+
+	first := secret.New([]byte(phrase))
+	told := make(chan secret.Status, 4)
+	secret.Observe(func(st secret.Status) { told <- st })
+	noMoreLocks(t)
+
+	second := secret.New([]byte(phrase))
+	memguard.NewEnclave([]byte(phrase))
+	memguard.NewEnclave([]byte(phrase))
+
+	var st secret.Status
+	select {
+	case st = <-told:
+	case <-time.After(time.Second):
+		t.Fatal("the observer was not told")
+	}
+	if st.Level != secret.LevelOrdinary || st.Err == nil || strings.Contains(st.Err.Error(), "abandon") {
+		t.Fatalf("status %v, %v", st.Level, st.Err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for secret.Probe().Level != secret.LevelOrdinary {
+		if time.Now().After(deadline) {
+			t.Fatal("the level was not lowered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	third := secret.New([]byte(phrase))
+	if third.Level() != secret.LevelOrdinary {
+		t.Fatalf("a value made after the refusal is %v", third.Level())
+	}
+	for _, v := range []*secret.Value{first, second, third} {
+		if err := v.Use(func(b []byte) error {
+			if string(b) != phrase {
+				return errors.New("the value changed")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		v.Destroy()
+	}
+	got := journal.String()
+	if n := strings.Count(got, "блокировка памяти недоступна"); n != 1 {
+		t.Fatalf("%d lines about the refusal: %q", n, got)
+	}
+	if strings.Contains(got, "abandon") || strings.Contains(got, "0x") {
+		t.Fatalf("the log holds more than the fact: %q", got)
 	}
 }
 

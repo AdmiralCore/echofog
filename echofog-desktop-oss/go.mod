@@ -121,3 +121,6 @@ replace github.com/echofog/echofog-core => ../echofog-core-oss
 // A replace in the core's go.mod does not reach this module when it is built on its own
 // (GOWORK=off), so the same local fork is named here.
 replace github.com/apernet/quic-go => ../echofog-core-oss/third_party/quic-go
+
+// A refused memory lock must not be fatal: see ../echofog-core-oss/third_party/memcall/README.EchoFog.md.
+replace github.com/awnumar/memcall => ../echofog-core-oss/third_party/memcall

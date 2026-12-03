@@ -8,6 +8,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// raiseLockLimit raises the soft locked-memory limit to the hard one, which needs no privilege.
+// It runs before the first secret is made. A refusal leaves the limit as it was.
+func raiseLockLimit() {
+	var rl unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rl); err != nil || rl.Cur >= rl.Max {
+		return
+	}
+	rl.Cur = rl.Max
+	_ = unix.Setrlimit(unix.RLIMIT_MEMLOCK, &rl)
+}
+
 // lockLimit returns the process's locked-memory limit (RLIMIT_MEMLOCK), if the system has one.
 func lockLimit() (uint64, bool) {
 	var rl unix.Rlimit

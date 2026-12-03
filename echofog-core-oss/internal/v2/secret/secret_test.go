@@ -95,8 +95,13 @@ func TestObserveNotCalledWhenLocked(t *testing.T) {
 	if called {
 		t.Fatal("reduced-protection observer called with locked memory")
 	}
-	if len(observers) != 0 {
-		t.Fatalf("observers kept after a locked probe: %d", len(observers))
+	// they wait for a later refusal, and only so many of them
+	for range 3 * maxWaiting {
+		Observe(func(Status) { called = true })
+		Probe()
+	}
+	if len(observers) != maxWaiting || called {
+		t.Fatalf("%d observers waiting, called %v", len(observers), called)
 	}
 }
 
