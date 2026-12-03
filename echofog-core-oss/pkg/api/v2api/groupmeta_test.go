@@ -10,7 +10,7 @@ import (
 
 func TestV2GroupMetaRightReachesTheScreen(t *testing.T) {
 	e := app.ConvEntry{Ref: app.ChatRef{Kind: app.KindGroup, ID: "g"}}
-	require.True(t, canOf(e, convlog.Rights{Member: true, Info: true}, true).Info)
-	require.False(t, canOf(e, convlog.Rights{Member: true, Manage: true, Roles: true}, true).Info,
+	require.True(t, canOf(e, convlog.Rights{Member: true, Info: true}, true, 0).Info)
+	require.False(t, canOf(e, convlog.Rights{Member: true, Manage: true, Roles: true}, true, 0).Info,
 		"managing channels and roles does not give the right to rename")
 }
