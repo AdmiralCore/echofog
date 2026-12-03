@@ -127,6 +127,9 @@ func (i *instance) setState(wanted node.Background) error {
 	if wanted != node.BackgroundSuspended {
 		i.wakeKeeper() // the app may dial again: the entry first
 	}
+	if wanted == node.BackgroundForeground && before != wanted {
+		i.ev.emit(resyncEvent()) // the window may have slept through events
+	}
 	return nil
 }
 

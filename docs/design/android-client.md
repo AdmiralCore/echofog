@@ -129,13 +129,14 @@ without it nothing reached a new process on a device (ANDROID-RUN-1). E19-2a rep
 ## 4. Keys
 
 - Without a phrase from the app, one is made and sealed by `SecretStore.Wrap` (entropy
-  `echofog/mobile/identity/v1`) into `data_dir/identity.sealed` (not fsynced: fix); without a store and a
-  phrase `Start` fails, unless `ephemeral`. Device keys are random, in the sealed store [code].
+  `echofog/mobile/identity/v1`) into `data_dir/identity.sealed` (the file is synced before it takes its name, the directory
+  after); without a store and a phrase `Start` fails, unless `ephemeral`. Device keys are random, in the sealed store [code].
 - Host `SecretStore` [plan]: AES-256-GCM key in Android Keystore, not exportable, StrongBox when present,
   fresh IV, the entropy as additional data. No user authentication on this key (background fetch must open
   it); an app lock is a separate UI gate. `data_dir` is excluded from backup and device transfer.
 - Lost key: `Start` fails; the host offers recovery by phrase and never wipes or renews an account silently.
-- An account is made or restored on native `FLAG_SECURE` screens [code]. **Gaps:** no call returns the sealed
+- An account is made or restored on native `FLAG_SECURE` screens; a new one only after three words of the phrase
+  shown are typed in [code]. **Gaps:** no call returns the sealed
   phrase, and a phrase from the config is not sealed: both need such screens and functions [plan], not the page.
 - **Memory locking, open risk.** `internal/v2/secret` probes once, falls back to ordinary memory below 256 KiB of
   `RLIMIT_MEMLOCK` (Android often has 64 KiB) and reports `node.memory-protection` [code]. Other packages linked

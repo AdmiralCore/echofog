@@ -98,6 +98,8 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// msgs is the shared backend of chats and spaces.
+	msgs *v2api.MsgBackend
 	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
 	// run (screens.go). A nil table refuses every name.
 	methods *bridge.Table
@@ -441,7 +443,16 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		a.SubscribeChats(func(c app.ConvChange) {
 			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
 		}),
+		c.States.Watch(func(id, state string) { i.ev.emit(messageStateEvent(id, state)) }),
+		i.watchPresence(),
 	)
+	i.msgs = v2api.NewMsgBackend(a)
+	i.msgs.SubscribeGroupEvents(func(e v2api.GroupEvent) {
+		if j, ok := groupSignal(e); ok {
+			i.ev.emit(j)
+		}
+	})
+	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) })
 	return nil
 }
 

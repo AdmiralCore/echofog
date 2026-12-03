@@ -84,13 +84,13 @@ test('runtime events reach their listeners until they are switched off', () => {
   const win = { __efbridge: b };
   installShim(win, opts);
   const got = [];
-  const off = win.runtime.EventsOnMultiple('conv:change', (d) => got.push(['a', d]), -1);
-  win.runtime.EventsOnMultiple('conv:change', (d) => got.push(['once', d]), 1);
-  win.runtime.EventsOnMultiple('conv:change', () => { throw new Error('a listener failed'); }, -1);
+  const off = win.runtime.EventsOnMultiple('message:state', (d) => got.push(['a', d]), -1);
+  win.runtime.EventsOnMultiple('message:state', (d) => got.push(['once', d]), 1);
+  win.runtime.EventsOnMultiple('message:state', () => { throw new Error('a listener failed'); }, -1);
   win.runtime.EventsOnMultiple('peer:state', (d) => got.push(['p', d]), -1);
-  b.event('{"event":"conv:change","data":{"rev":1}}');
+  b.event('{"event":"message:state","data":{"rev":1}}');
   off();
-  b.event('{"event":"conv:change","data":{"rev":2}}');
+  b.event('{"event":"message:state","data":{"rev":2}}');
   win.runtime.EventsOff('peer:state');
   b.event('{"event":"peer:state","data":{}}');
   b.event('{"source":"node","kind":"node.background"}'); // no desktop name: nobody's event
@@ -233,4 +233,108 @@ test('a host request goes over the port with its own first line', async () => {
   port.onmessage({ data: 'ok\n1\nnull' });
   assert.equal(await ask, 'true');
   assert.equal(await call, 'null');
+});
+
+// E19-2d: the phone's event of a changed chat is a signal without texts; the adapter reads the data by call
+// and gives the screens what the desktop sends them.
+function chatWorld({ rows = [], messages = {}, slow = () => null } = {}) {
+  const b = fakeBridge(async (name, args) => {
+    const a = JSON.parse(args);
+    if (name === 'ChatList') { await slow(); return JSON.stringify(rows); }
+    if (name === 'ChatMessage') {
+      if (!messages[a[1]]) throw new Error('no such message');
+      return JSON.stringify(messages[a[1]]);
+    }
+    return 'null';
+  });
+  const win = { __efbridge: b };
+  installShim(win, opts);
+  const got = [];
+  const signal = (data) => b.event(JSON.stringify({ source: 'chat', kind: 'chat.changed', event: 'conv:change', data }));
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  return { b, win, got, signal, settled, listen: () => win.runtime.EventsOnMultiple('conv:change', (d) => got.push(d), -1) };
+}
+
+const dmRef = { kind: 'dm', id: 'a', channel: '' };
+const dmRow = { ref: { kind: 'dm', id: 'a' }, name: 'Анна', unread: 1, last: { id: 'm1', text: 'hi' } };
+
+test('a changed chat reaches the screens as the desktop sends it: the row and the messages read by call', async () => {
+  const w = chatWorld({ rows: [{ ref: { kind: 'dm', id: 'z' } }, dmRow], messages: { m1: { id: 'm1', text: 'hi' } } });
+  w.listen();
+  w.signal({ ref: dmRef, rev: 3, reload: false, ids: ['m1', 'gone'] });
+  await w.settled();
+  assert.deepEqual(w.got, [{ ref: dmRef, conversation: dmRow, messages: [{ id: 'm1', text: 'hi' }], reload: false, rev: 3 }]);
+});
+
+test('changes reach the screens in the order they happened', async () => {
+  let n = 0;
+  const w = chatWorld({ rows: [dmRow], slow: () => new Promise((r) => setTimeout(r, n++ ? 0 : 8)) });
+  w.listen();
+  w.signal({ ref: dmRef, rev: 1, ids: [] });
+  w.signal({ ref: dmRef, rev: 2, ids: [] });
+  await w.settled();
+  assert.deepEqual(w.got.map((d) => d.rev), [1, 2]);
+});
+
+test('a change of very many messages asks the screen to read the chat again', async () => {
+  const w = chatWorld({ rows: [dmRow] });
+  w.listen();
+  w.signal({ ref: dmRef, rev: 4, ids: Array.from({ length: 200 }, (_, i) => 'm' + i) });
+  await w.settled();
+  assert.equal(w.got[0].reload, true);
+  assert.deepEqual(w.got[0].messages, []);
+  assert.deepEqual(w.b.calls.map((c) => c[0]), ['ChatList']);
+});
+
+test('a change of a chat that is not listed, or that nobody listens to, is dropped, and the next one still comes', async () => {
+  const w = chatWorld({ rows: [dmRow] });
+  w.signal({ ref: dmRef, rev: 1, ids: [] });
+  await w.settled();
+  assert.deepEqual(w.b.calls, [], 'nobody listens: nothing is read');
+  w.listen();
+  w.signal({ ref: { kind: 'dm', id: 'nobody', channel: '' }, rev: 2, ids: [] });
+  w.signal({ ref: dmRef, rev: 3, ids: [] });
+  await w.settled();
+  assert.deepEqual(w.got.map((d) => d.rev), [3]);
+});
+
+test('the other events of the phone reach the screens as they are', async () => {
+  const w = chatWorld();
+  const seen = [];
+  w.win.runtime.EventsOnMultiple('v2:link', (d) => seen.push(d), -1);
+  w.b.event(JSON.stringify({ source: 'node', kind: 'link.changed', event: 'v2:link', data: {} }));
+  assert.deepEqual(seen, [{}]);
+});
+
+test('Android shows the desktop screens: no screen and no calls of its own', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
+  const url = (p) => new URL('../src/' + p, import.meta.url);
+  const root = readFileSync(url('App.svelte'), 'utf8');
+  assert.doesNotMatch(root, /Phone|__efandroid/);
+  assert.match(root, /onMount\(\(\) => \{[\s\S]*boot\(\);/);
+  assert.equal(existsSync(url('lib/views/PhoneHome.svelte')), false);
+  assert.equal(existsSync(url('lib/android/phone.js')), false);
+  const settings = readFileSync(url('lib/views/Settings.svelte'), 'utf8');
+  for (const card of ['CountryCard', 'BootstrapCard', 'AndroidConnectionCard']) {
+    assert.match(settings, new RegExp(`<${card} />`), card);
+  }
+  for (const card of ['CountryCard', 'BootstrapCard']) {
+    assert.doesNotMatch(readFileSync(url(`lib/components/${card}.svelte`), 'utf8'), /App\.(Register|Recover|CheckRecoveryPhrase|ExportTonRecoveryPhrase)/, card);
+  }
+  const card = readFileSync(url('lib/components/CountryCard.svelte'), 'utf8');
+  assert.match(card, /bind:this=\{select\}/);
+  assert.match(card, /select\.value = st\?\.code \|\| ''/);
+});
+
+// E19-2f: after events were lost (a full queue, or a window that slept) the screens read again.
+test('lost events make the screens read every chat and the way into the network again', async () => {
+  const rows = [dmRow, { ref: { kind: 'group', id: 'g' }, name: 'Место' }];
+  const w = chatWorld({ rows });
+  w.listen();
+  const link = [];
+  w.win.runtime.EventsOnMultiple('v2:link', (d) => link.push(d), -1);
+  w.b.event(JSON.stringify({ source: 'mobile', kind: 'events.lost', event: 'efbridge:resync', data: {} }));
+  await w.settled();
+  assert.deepEqual(w.got, rows.map((r) => ({ ref: r.ref, conversation: r, messages: [], reload: true, rev: 0 })));
+  assert.deepEqual(link, [{}]);
 });

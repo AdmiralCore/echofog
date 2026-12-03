@@ -6,8 +6,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -228,13 +232,56 @@ public final class HostTests {
         }
     }
 
+    // E19-4b: before the account is made the user types a few words of the phrase just shown.
+    private static void quizTests() {
+        String[] words = "alfa bravo charlie delta echo foxtrot golf hotel india juliet kilo lima".split(" ");
+        test("the quiz asks three different words, in their order", () -> {
+            Set<String> seen = new HashSet<>();
+            for (long seed = 0; seed < 200; seed++) {
+                int[] at = new PhraseQuiz(words, new Random(seed)).positions();
+                same(at.length, PhraseQuiz.ASKED, "how many");
+                for (int i = 0; i < at.length; i++) {
+                    check(at[i] >= 0 && at[i] < words.length, "in the phrase: " + at[i]);
+                    check(i == 0 || at[i] > at[i - 1], "ascending and different: " + Arrays.toString(at));
+                }
+                seen.add(Arrays.toString(at));
+            }
+            check(seen.size() > 20, "the words asked vary: " + seen.size());
+        });
+        test("only the words themselves pass the quiz", () -> {
+            PhraseQuiz quiz = new PhraseQuiz(words, new Random(7));
+            int[] at = quiz.positions();
+            String[] right = {words[at[0]], " " + words[at[1]].toUpperCase(Locale.ROOT) + "\n", words[at[2]]};
+            check(quiz.passes(right), "the words, however typed");
+            for (int i = 0; i < right.length; i++) {
+                String[] wrong = right.clone();
+                wrong[i] = "zulu";
+                check(!quiz.passes(wrong), "a wrong word at " + i);
+                wrong[i] = "";
+                check(!quiz.passes(wrong), "no word at " + i);
+            }
+            check(!quiz.passes(new String[] {right[1], right[0], right[2]}), "out of order");
+            check(!quiz.passes(new String[] {right[0], right[1]}), "too few");
+            check(!quiz.passes(new String[] {null, right[1], right[2]}), "null");
+        });
+        test("the quiz keeps its own copy of the positions", () -> {
+            PhraseQuiz quiz = new PhraseQuiz(words, new Random(3));
+            int[] at = quiz.positions();
+            int first = at[0];
+            at[0] = 99;
+            same(quiz.positions()[0], first, "unchanged");
+        });
+    }
+
     // A script in the page could point the app at another entry node, or tell it another country:
     // what changes how the app reaches the network is confirmed in the host's own dialog.
     private static void confirmTests() {
         // adding a contact dials the node the link names, and lets that node in
         test("a call that changes the way into the network waits for the host's yes", () -> {
             for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
-                    "PhoneAddContact"}) {
+                    "AddContactByKey", "JoinInvite", "AcceptMessageRequest",
+                    "JoinGroup", "TransferGroupOwnership", "RevokeContactLink",
+                    "LeaveGroup", "RemoveGroupMember"}) {
                 FakeCore core = new FakeCore();
                 Out out = new Out();
                 AskingHost host = new AskingHost();
@@ -766,6 +813,7 @@ public final class HostTests {
         jobTests();
         bridgeTests();
         confirmTests();
+        quizTests();
         phraseTests();
         sealingTests();
         assetTests();

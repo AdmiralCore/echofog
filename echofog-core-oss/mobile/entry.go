@@ -109,7 +109,7 @@ func (i *instance) sessionWith(dev node.DeviceID) bool {
 
 // startKeeper runs the keeper until close. A suspended node is left alone (FetchOnce dials for itself).
 func (i *instance) startKeeper() {
-	i.keeper = v2api.NewKeeper(i.entry.KeeperConfig(nil, nil, v2api.KeeperOptions{
+	i.keeper = v2api.NewKeeper(i.entry.KeeperConfig(nil, func(v2api.LinkStatus) { i.ev.emit(linkEvent()) }, v2api.KeeperOptions{
 		EntrySession: true,
 		Probe:        v2api.AlwaysUp{}, // a phone cannot read its interfaces: the app tells of a change
 		Interval:     keeperWatch,

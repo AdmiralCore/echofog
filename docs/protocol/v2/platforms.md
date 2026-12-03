@@ -79,7 +79,7 @@ exposes only gomobile types:
 | `HasAccount(dataDir) (bool, error)` | whether `dataDir` holds a sealed account; an error means it cannot be told, and no account may be made then |
 | `CheckPhrase(phrase) string` | what is wrong with a typed phrase: empty, `count:N` (N words, not 12 or 24), `word:I` (the I-th word is not in the list) or `checksum` |
 | `CreateAccount(dataDir, phrase, SecretStore) error` | seals the phrase (normalized) as the account. Refused while a node runs, without a `SecretStore`, where an account is, or for a phrase `CheckPhrase` refuses; an account is never replaced. A phrase with an extra BIP-39 passphrase is not supported |
-| `DescribeCall(method, value) (string, error)` | for the host's question before `AddBootstrapNode` or `PhoneAddContact` (below): JSON `kind`, `address`, `node` (8 hex digits), `replaces`, read by the parser that will act on `value`; nothing is dialed, and what the call would refuse is refused here |
+| `DescribeCall(method, value) (string, error)` | for the host's question before `AddBootstrapNode`, `AddContactByKey`, `JoinInvite` or `JoinGroup` (below): JSON `kind`, `address`, `node` (8 hex digits), `replaces`, read by the parser that will act on `value`; nothing is dialed, and what the call would refuse is refused here |
 | `Callbacks.Protect(fd)`, `Callbacks.LocalAddrs()`, `Callbacks.OnEvent(json)` | the `protect`, `local_addrs` flags of §2, and the events |
 | `SecretStore.Wrap(secret, entropy)`, `SecretStore.Unwrap(blob, entropy)` | the `secret_store` flag of §2 |
 
@@ -108,13 +108,14 @@ most 4 MiB. A listed method MUST NOT take or return a recovery phrase or a priva
 a file path chosen by the page. The result is the method's result as JSON (`null` when it has none); the
 method's own error is returned unchanged.
 
-**The list today** is what the screens of a first run call. With the names and shapes of the desktop's
-`App`: `GetCountry`, `SetCountry`, `GetBootstrapNodes`, `AddBootstrapNode`, `RemoveBootstrapNode`,
-`CheckBootstrapNode` (the kept line only: it dials, and the line chooses the address). For a short screen of
-contacts and messages, which goes when the desktop's chat screens work there: `PhoneSelf`,
-`PhoneContactLink`, `PhoneContacts`, `PhoneAddContact`, `PhoneHistory`, `PhoneSend`. Before `SetCountry`,
-`AddBootstrapNode`, `RemoveBootstrapNode` and `PhoneAddContact` reach the core the host MUST ask the user in
-a dialog of its own, whose words the page cannot choose.
+**The list today** is what the desktop's screens of login, contacts, direct chats and spaces call, and the cards
+of the way into the network, with the names and shapes of the desktop's `App`
+([android-bridge-contract.md](../../design/android-bridge-contract.md), "Open on Android"). Of the entry node
+names `CheckBootstrapNode` checks the kept line only: it dials, and the line chooses the address. Before
+`SetCountry`, `AddBootstrapNode`, `RemoveBootstrapNode`, `AddContactByKey`, `JoinInvite`,
+`AcceptMessageRequest`, `JoinGroup`, `LeaveGroup`, `RemoveGroupMember`, `TransferGroupOwnership` and
+`RevokeContactLink` reach the core the host MUST ask the user in a dialog of its own, whose words the page
+cannot choose.
 
 **Making the account.** The host shows and takes a recovery phrase on its own secure native screens, with
 the functions above; a phrase never passes the page or the generic call. Until there is an account the host
@@ -127,7 +128,10 @@ fails: nothing would be kept. The device keys are random and live in the sealed 
 
 **Events.** `OnEvent` gets one JSON object per event: `source` (`node`, `app`, `chat`), `kind`, and the
 fields of the source (`message`, `at`, `notice`, `text`, `ref`, `rev`, `fresh`). Events carry no address,
-key, link or message text. They are delivered from one goroutine, in order, through a queue of 64: a slow
+key, link or message text. An event the screens listen to also carries `event` (the desktop's name) and `data`:
+`conv:change` with `ref`, `rev`, `reload` and `ids` (message IDs), `message:state`, `peer:state`,
+`group:event` (IDs and kinds only), `v2:link` with nothing, and `efbridge:resync` after events were lost. The
+page reads what changed by call. They are delivered from one goroutine, in order, through a queue of 64: a slow
 or stuck callback loses the oldest events and never blocks the core or `Stop`; a panic in the callback is
 caught.
 

@@ -137,6 +137,26 @@ type ChatStates struct {
 	order []string
 	kv    store.KV // delivered marks outlive the process (chatstates_store.go); nil: memory only
 	seq   uint64
+	watch map[int]func(event, state string)
+	next  int
+}
+
+// Watch calls fn when the state of an event this node sent moves on. fn runs on the goroutine that brought the
+// status and must not block.
+func (s *ChatStates) Watch(fn func(event, state string)) (cancel func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watch == nil {
+		s.watch = map[int]func(string, string){}
+	}
+	s.next++
+	id := s.next
+	s.watch[id] = fn
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.watch, id)
+	}
 }
 
 // NewChatStates returns an empty tracker.
@@ -197,13 +217,20 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 
 // OnStatus takes a status change of a chat/2 message. A delivered message never goes back.
 func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
+	ev, v, tell := s.move(id, st)
+	for _, f := range tell {
+		f(ev, v)
+	}
+}
+
+// move takes the status and says which watchers are to be told of it: none when nothing moved.
+func (s *ChatStates) move(id [16]byte, st chat.State) (ev, v string, tell []func(event, state string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ev, ok := s.byMsg[id]
 	if !ok {
 		return
 	}
-	var v string
 	switch st {
 	case chat.StateWaiting:
 		v = StateOffline
@@ -217,13 +244,17 @@ func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
 		return
 	}
 	cur := s.state[ev]
-	if cur == StateDelivered || cur == StateRelayed && v == StateOffline {
+	if cur == v || cur == StateDelivered || cur == StateRelayed && v == StateOffline {
 		return // delivered is final; a message in a mailbox does not go back to waiting
 	}
 	s.state[ev] = v
 	if v == StateDelivered {
 		s.persistLocked(ev)
 	}
+	for _, f := range s.watch {
+		tell = append(tell, f)
+	}
+	return
 }
 
 // chatState holds the subscribers of chat changes.
@@ -422,7 +453,8 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 	return e, true
 }
 
-// Conversations lists the chats, the newest first.
+// Conversations lists the chats, the newest first; a contact nobody has written to yet is among them,
+// after those that hold messages.
 func (a *App) Conversations() ([]ConvEntry, error) {
 	cv, err := a.convs()
 	if err != nil {
@@ -433,6 +465,7 @@ func (a *App) Conversations() ([]ConvEntry, error) {
 		return nil, err
 	}
 	var out []ConvEntry
+	listed := map[string]bool{} // the nodes of the direct chats above
 	for _, m := range metas {
 		c, ok := convOfMeta(m)
 		if !ok {
@@ -440,10 +473,38 @@ func (a *App) Conversations() ([]ConvEntry, error) {
 		}
 		if e, ok := a.entry(c, m); ok {
 			out = append(out, e)
+			if c.Kind == KindDM {
+				listed[e.Ref.ID] = true
+			}
+		}
+	}
+	contacts, err := a.Contacts()
+	if err != nil {
+		return nil, err
+	}
+	for _, ct := range contacts {
+		if ct.Blocked || listed[ct.Node] {
+			continue
+		}
+		if e, ok := a.emptyDM(ct); ok {
+			out = append(out, e)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastTS > out[j].LastTS })
 	return out, nil
+}
+
+// emptyDM is the row of a contact whose chat holds nothing yet. It names no conversation: that is
+// derived from the account key, which listing the chats does not go looking for.
+func (a *App) emptyDM(ct Contact) (ConvEntry, bool) {
+	node, ok := nodeBytes(ct.Node)
+	if !ok {
+		return ConvEntry{}, false
+	}
+	return ConvEntry{
+		Ref: ChatRef{Kind: KindDM, ID: ct.Node}, Kind: "direct", PeerID: ct.Node, Name: ct.Alias,
+		Online: a.Connected(types.PeerID(node)), Upgraded: true,
+	}, true
 }
 
 func convOfMeta(m convlog.Meta) (convlog.Conv, bool) {

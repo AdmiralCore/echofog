@@ -333,14 +333,30 @@ public final class MainActivity extends Activity {
      * call's string: the page cannot choose what the user agrees to.
      */
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
-        String value = oneString(args);
+        if ("RemoveGroupMember".equals(method)) { // its last argument is a switch, not a string
+            if (confirmPending || isFinishing()) {
+                answer.no(getString(R.string.confirm_cancelled));
+                return;
+            }
+            confirmPending = true;
+            ask(removal(args), answer);
+            return;
+        }
+        // a contact comes with its name; the host asks about the link (the first string) and never shows the name.
+        // A transfer of ownership is asked about the new owner, the second string.
+        boolean transfer = "TransferGroupOwnership".equals(method);
+        boolean two = transfer || "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
+        String value = "RevokeContactLink".equals(method)
+                ? (noArguments(args) ? "" : null)
+                : string(args, two ? 2 : 1, transfer ? 1 : 0);
         // one question at a time: a script cannot pile dialogs up
         if (value == null || confirmPending || isFinishing()) {
             answer.no(getString(R.string.confirm_cancelled));
             return;
         }
         confirmPending = true;
-        if (!"AddBootstrapNode".equals(method) && !"PhoneAddContact".equals(method)) {
+        if (!"AddBootstrapNode".equals(method) && !"AddContactByKey".equals(method) && !"JoinInvite".equals(method)
+                && !"JoinGroup".equals(method)) {
             ask(question(method, value), answer);
             return;
         }
@@ -393,11 +409,27 @@ public final class MainActivity extends Activity {
         asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    /** The one string a confirmed call takes, or null. */
-    private static String oneString(String args) {
+    private static boolean noArguments(String args) {
+        try {
+            return new JSONArray(args).length() == 0;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /** The string at index of a confirmed call that takes count strings, or null. */
+    private static String string(String args, int count, int index) {
         try {
             JSONArray list = new JSONArray(args);
-            return list.length() == 1 && list.get(0) instanceof String ? list.getString(0) : null;
+            if (list.length() != count) {
+                return null;
+            }
+            for (int i = 0; i < count; i++) {
+                if (!(list.get(i) instanceof String)) {
+                    return null;
+                }
+            }
+            return list.getString(index);
         } catch (JSONException e) {
             return null;
         }
@@ -407,6 +439,20 @@ public final class MainActivity extends Activity {
     private String question(String method, String value) {
         if ("RemoveBootstrapNode".equals(method)) {
             return getString(R.string.confirm_entry_remove);
+        }
+        if ("AcceptMessageRequest".equals(method)) {
+            // the value is the stranger's node ID; the host shows the same eight digits the screens do
+            return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_contact, value.substring(0, 8)) : null;
+        }
+        if ("RevokeContactLink".equals(method)) {
+            return getString(R.string.confirm_link_revoke);
+        }
+        if ("TransferGroupOwnership".equals(method)) {
+            return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_owner, value.substring(0, 8)) : null;
+        }
+        if ("LeaveGroup".equals(method)) {
+            String space = shortSpace(value);
+            return space == null ? null : getString(R.string.confirm_leave, space);
         }
         if (!"SetCountry".equals(method)) {
             return null;
@@ -422,12 +468,41 @@ public final class MainActivity extends Activity {
                 ? getString(R.string.confirm_country, country.toUpperCase(Locale.ROOT)) : null;
     }
 
+    /** The question about removing a member, [space, member, ban], or null for what says nothing. */
+    private String removal(String args) {
+        try {
+            JSONArray list = new JSONArray(args);
+            if (list.length() != 3 || !(list.get(0) instanceof String) || !(list.get(1) instanceof String)
+                    || !(list.get(2) instanceof Boolean)) {
+                return null;
+            }
+            String space = shortSpace(list.getString(0));
+            String member = list.getString(1);
+            if (space == null || !member.matches("[0-9a-f]{64}")) {
+                return null;
+            }
+            int text = list.getBoolean(2) ? R.string.confirm_ban : R.string.confirm_remove;
+            return getString(text, member.substring(0, 8), space);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** The digits of a space ID the questions show, after the prefix every such ID has; null for no space ID. */
+    private static String shortSpace(String id) {
+        String digits = id.startsWith("fog_grp2_") ? id.substring("fog_grp2_".length()) : id;
+        return digits.matches("[0-9a-f]{8,}") ? digits.substring(0, 8) : null;
+    }
+
     /** The question about an entry node or a contact, from the core's description of the string. */
     private String question(String method, String value, String described) {
         try {
             JSONObject d = new JSONObject(described);
             String node = d.getString("node");
-            if ("PhoneAddContact".equals(method)) {
+            if ("JoinGroup".equals(method)) {
+                return getString(R.string.confirm_space, node);
+            }
+            if ("AddContactByKey".equals(method) || "JoinInvite".equals(method)) {
                 // the link of a node without a listener is an invitation by its form: to the user
                 // both kinds add a contact
                 return getString(R.string.confirm_contact, node);
