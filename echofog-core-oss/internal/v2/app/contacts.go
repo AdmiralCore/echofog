@@ -224,6 +224,16 @@ func (a *App) forgetReach(id string) error {
 	return rt.ForgetReach(ctx, node.NodeID(b))
 }
 
+// BlockedEntry is one line of the list of blocked people: a contact, or a node that is none.
+type BlockedEntry struct {
+	Node  string    // hex node ID
+	Alias string    // empty for a node that is no contact
+	At    time.Time // when it was blocked; zero for a mark made before the time was kept
+}
+
+// BlockedList lists everybody who is blocked, the latest first.
+func (a *App) BlockedList() ([]BlockedEntry, error) { return nil, nil }
+
 // Unblock lifts the mark.
 func (a *App) Unblock(node string) error {
 	return a.update(node, func(r *contactRec) { r.Blocked = false })

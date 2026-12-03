@@ -168,14 +168,17 @@ test('BootstrapCard shows the v2 list and never the raw "not built"', () => {
 });
 
 // V2-STUBS-REST-1: a stranger's message waits as a request on protocol 2 too, so the bar is mounted
-// there. Blocking somebody who is not a contact is not built on protocol 2: that one button is not drawn.
-test('protocol 2: a message request has Accept and Remove, and no Block', () => {
+// there, with Block: it closes the request.
+test('protocol 2: a message request has Accept, Remove and Block', () => {
   assert.match(CONVERSATION, /\{#if conv\.kind === 'direct'\}<RequestBar \{conv\} \/>\{\/if\}/, 'the request bar is mounted on both protocols');
   assert.match(REQUEST_BAR, /acceptRequest\(conv, name\)/);
   assert.match(REQUEST_BAR, /dismissRequest\(conv\)/);
   assert.match(REQUEST_BAR, /\{:else if conv\.request && \(!\$isV2 \|\| conv\.asks\)\}/, 'protocol 2 draws it only while a request waits');
   assert.match(CHATS, /asks: !!d\.asks/, 'the row keeps what the core says');
-  assert.match(REQUEST_BAR, /\{#if !\$isV2\}<button class="danger small" on:click=\{block\}/, 'no block button for a stranger on protocol 2');
+  assert.match(REQUEST_BAR, /\n\s*<button class="danger small" on:click=\{block\}/, 'the block button is drawn on both protocols');
+  assert.match(REQUEST_BAR, /run\(\(\) => blockRequest\(conv\)\)/);
+  const block = CHATS.slice(CHATS.indexOf('export async function blockRequest'), CHATS.indexOf('export async function unblockPeer'));
+  assert.match(block, /App\.BlockPeer\(conv\.peerId\);\s*closeOpen\(\);\s*await loadChats\(\)/, 'the request is closed');
   assert.match(REQUEST_BAR, /\$isV2 \? 'chats\.requestNoteV2' : 'chats\.requestNote'/, 'protocol 2 says to accept before answering');
   const accept = CHATS.slice(CHATS.indexOf('export async function acceptRequest'), CHATS.indexOf('export async function dismissRequest'));
   assert.ok(accept.includes('await loadChats()'), 'the rights of the chat are read again: the composer opens');
@@ -189,8 +192,8 @@ test('protocol 2: the request note says what accepting allows', () => {
   assert.match(line, /файлы/);
 });
 
-test('protocol 2: the contact profile offers no Block for somebody who is not a contact', () => {
-  assert.match(PROFILE, /\{:else if !\(\$isV2 && !conv\.can\.send\)\}/, 'protocol 2 blocks contacts only');
+test('protocol 2: the contact profile offers Block to somebody who is not a contact too', () => {
+  assert.match(PROFILE, /\{:else\}\s*<button class="danger with-icon wide" on:click=\{block\}/, 'block is always offered');
 });
 
 // api.js replaces the raw text, so a screen cannot tell the case by it any more

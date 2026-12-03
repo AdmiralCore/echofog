@@ -46,6 +46,8 @@ var (
 	ErrNoWay = errors.New("app: no way to the account")
 	// ErrLinkNotRevocable: the contact link of a node with a listener is its public card.
 	ErrLinkNotRevocable = errors.New("app: the contact link cannot be revoked")
+	// ErrTooManyBlocked reports a block of a node that is no contact beyond the limit.
+	ErrTooManyBlocked = errors.New("app: too many blocked")
 	// ErrTooManyContacts reports a new contact beyond the limit.
 	ErrTooManyContacts = errors.New("app: too many contacts")
 	// ErrRequest reports a request with a bad term or count.

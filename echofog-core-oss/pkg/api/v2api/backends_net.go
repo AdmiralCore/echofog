@@ -28,6 +28,7 @@ type AppLayer interface {
 	SetAlias(node, alias string) error
 	DeleteContact(node string) error
 	Block(node string) error
+	BlockedList() ([]app.BlockedEntry, error)
 	Unblock(node string) error
 	Requests() ([]app.ConvEntry, error)
 	AcceptRequest(node, alias string) error
