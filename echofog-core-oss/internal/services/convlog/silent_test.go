@@ -256,8 +256,9 @@ func TestSilentAttachmentInAChannelCountsNowhere(t *testing.T) {
 // has a smaller id than the owner's (AttachmentIn then takes it first). It returns how many it took.
 func (g *metaGroup) squat(i int, a *Attachment, silent bool) int {
 	g.t.Helper()
-	for n := 1; n <= 200; n++ {
+	for n := 1; n <= 1500; n++ { // the owner's id is the smallest of them only by chance: 1 in n
 		root := bytes.Repeat([]byte{byte(0xE0 + n%16)}, 32)
+		root[1] = byte(n >> 8)
 		root[0] = byte(n)
 		b := &Attachment{Fid: a.Fid, Size: a.Size, MerkleRoot: root, Name: a.Name, Mime: a.Mime}
 		g.forgeMsg(i, &MsgBody{Text: a.Name, Att: b, Silent: silent})
