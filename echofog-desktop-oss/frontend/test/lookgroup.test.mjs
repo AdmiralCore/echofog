@@ -84,12 +84,9 @@ test('mediaFromBytes: the file of the look is the bytes of the one media zone; b
   assert.equal(r2.preset.look.zones.zones.chat.type, 'theme');
 });
 
-test('the file of a look hides in the feed: group-look.<ext> with the 12 hex of the core is a look file, a plain group-look.png is not', () => {
+test('the file of a look is published as group-look.<ext>', () => {
   assert.equal(G.lookFileName(PNG), 'group-look.png');
   assert.equal(G.lookFileName(MP4), 'group-look.mp4');
-  assert.equal(G.isLookFile('0123456789ab-group-look.png'), true);
-  assert.equal(G.isLookFile('0123456789ab-group-look.mp4'), true);
-  for (const name of ['group-look.png', 'my-group-look.png', '0123456789ab-group-look.exe', '0123456789AB-group-look.png', '0123456789ab-group-look.png.exe', '', null, undefined]) assert.equal(G.isLookFile(name), false, String(name));
 });
 
 test('chooseLook: a group look acts only for the open group, when shown, and when it has a preset', () => {
@@ -289,10 +286,10 @@ test('a file not yet come (the core answers an empty text) shows the look withou
   assert.equal(calls.length, 0);
 });
 
-test('the feed, the files of a group and the search do not show the attachment of a look; a plain group-look.png is shown', async () => {
-  const att = (name) => ({ id: name, text: name, file: { fid: 'f', name, size: 9, mime: 'image/png' } });
-  const list = G.withoutLookFiles([att('0123456789ab-group-look.png'), att('group-look.png'), { id: 't', text: 'hi', file: null }, att('cat.png')]);
-  assert.deepEqual(list.map((m) => m.id), ['group-look.png', 't', 'cat.png']);
+test('the feed, the files of a group and the search do not show the attachment of a look; a plain one with the same name is shown', async () => {
+  const att = (name, silent) => ({ id: name + (silent ? '!' : ''), text: name, silent, file: { fid: 'f', name, size: 9, mime: 'image/png' } });
+  const list = G.withoutLookFiles([att('0123456789ab-group-look.png', true), att('0123456789ab-group-look.png'), att('group-look.png'), { id: 't', text: 'hi', file: null }, att('cat.png')]);
+  assert.deepEqual(list.map((m) => m.id), ['0123456789ab-group-look.png', 'group-look.png', 't', 'cat.png']);
   const { rd } = await import('./colorlab.mjs');
   const src = rd('../src/lib/stores/chats.js');
   for (const call of ['ChatThreads', 'ChatPins']) assert.ok(src.includes('shown(((await App.' + call + '('), call);
@@ -301,8 +298,8 @@ test('the feed, the files of a group and the search do not show the attachment o
   assert.match(src, /const older = shown\(/, 'older pages');
   assert.match(src, /m\.lookFile \? ''/, 'the last line of the chat list');
   assert.match(src, /lookFile: hasLookFile\(m\),/, 'norm marks the message, so the row of the list is empty');
-  assert.equal(G.hasLookFile({ file: { name: '0123456789ab-group-look.png' } }), true);
-  assert.equal(G.hasLookFile({ file: { name: 'group-look.png' } }), false);
+  assert.equal(G.hasLookFile({ file: { name: '0123456789ab-group-look.png' } }), false, 'without the mark of the core the name decides nothing');
+  assert.equal(G.hasLookFile({ silent: true, file: { name: 'x.png' } }), true);
   assert.equal(G.hasLookFile({ file: null }), false);
 });
 
@@ -357,20 +354,20 @@ test('a file that does not come is asked for again after 3, 6, 12 ... seconds, a
   } finally { globalThis.setTimeout = real; }
 });
 
-test('a silent attachment is hidden by the mark of the core, whatever its name; a plain one with a look-like name is shown; the name is only the fallback', () => {
+test('a silent attachment is hidden by the mark of the core, whatever its name; a plain one with a look-like name is shown (no name fallback)', () => {
   const f = (name) => ({ name });
   assert.equal(G.hasLookFile({ silent: true, file: f('anything.png') }), true, 'marked: hidden by the mark');
   assert.equal(G.hasLookFile({ silent: true, file: null }), false, 'a mark with no file is nothing to hide');
   assert.equal(G.hasLookFile({ silent: false, file: f('0123456789ab-group-look.png') }), false, 'the core says plain: shown, even with this name');
-  assert.equal(G.hasLookFile({ file: f('0123456789ab-group-look.png') }), true, 'no mark: the name decides');
+  assert.equal(G.hasLookFile({ file: f('0123456789ab-group-look.png') }), false, 'no mark: shown, the name decides nothing');
   assert.equal(G.hasLookFile({ file: f('group-look.png') }), false);
   const list = [
     { id: 'a', lookFile: true, file: f('x.png') },
     { id: 'b', lookFile: false, file: f('0123456789ab-group-look.png') },
-    { id: 'c', file: f('0123456789ab-group-look.png') },
+    { id: 'c', file: f('0123456789ab-group-look.png') }, // the mark absent: a plain message
     { id: 'd', file: f('group-look.png') },
   ];
-  assert.deepEqual(G.withoutLookFiles(list).map((m) => m.id), ['b', 'd']);
+  assert.deepEqual(G.withoutLookFiles(list).map((m) => m.id), ['b', 'c', 'd']);
 });
 
 test('norm() marks a message from the mark of the core; the chat row is not moved by a silent message (the core keeps lastId and the time)', async () => {

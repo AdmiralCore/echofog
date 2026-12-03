@@ -117,7 +117,7 @@ export function norm(m) {
     // the optional JSON block of the message (a drawing, docs/protocol/v2/doodles.md); empty when
     // there is none, and unknown blocks are left to the view to ignore
     meta: m.metadata || '',
-    // the media of a group look rides as an attachment; it is not shown (see isLookFile)
+    // the media of a group look rides as an attachment; it is not shown (see hasLookFile)
     lookFile: hasLookFile(m),
     file: m.deleted || !m.file ? null : {
       fid: m.file.id, name: m.file.name, size: m.file.size || 0, mime: m.file.mime || '',

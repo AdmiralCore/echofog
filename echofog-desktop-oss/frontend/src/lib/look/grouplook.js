@@ -37,22 +37,11 @@ export function lookFileExt(bytes) {
 export const lookFileName = (bytes) => 'group-look.' + (lookFileExt(bytes) || 'bin');
 
 /**
- * Is this the attachment of a group look? The file goes as an ordinary attachment of the main channel (the wire has no other kind), and
- * the core names it <12 hex>-group-look.<ext>; the screens do not show such an attachment in the feed, the files of a group or the search.
- * A plain group-look.png (no 12 hex before it) is somebody's own file and is shown.
+ * Does this message carry the file of a group look? Only the mark of the core says so (`silent`, set by PutGroupLookFile, checked against
+ * the right to publish a look; it also keeps the message out of the chat row and the unread count). No name is trusted: any member could
+ * name an attachment like a look file.
  */
-export const isLookFile = (name) => typeof name === 'string' && /^[0-9a-f]{12}-group-look\.(png|jpg|gif|webp|mp4|webm)$/.test(name);
-
-/** The messages a screen shows: those whose attachment is not a look file. */
-/**
- * Does this message carry the file of a group look? The core marks it (`silent`, set by PutGroupLookFile; it does not move the chat row
- * or count as unread). The name <12 hex>-group-look.<ext> is the fallback for a message with no mark; `silent: false` is a plain message.
- */
-export const hasLookFile = (m) => {
-  if (!m) return false;
-  if (typeof m.silent === 'boolean') return m.silent && !!m.file;
-  return !!(m.file && isLookFile(m.file.name));
-};
+export const hasLookFile = (m) => !!(m && m.silent === true && m.file);
 /** The messages a screen shows: a message already read by norm() carries `lookFile`; any other is looked at as it is. */
 export const withoutLookFiles = (list) => list.filter((m) => !(typeof (m && m.lookFile) === 'boolean' ? m.lookFile : hasLookFile(m)));
 
