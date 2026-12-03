@@ -13,6 +13,9 @@ export const NOT_ON_ANDROID_CODE = 'not-on-android';
 const NOT_ALLOWED = 'bridge: the method is not allowed';
 const CORE_DOWN = 'the core did not start'; // CoreLifecycle.java
 const NOTICE_ID = 'android-notice';
+const CHANGE = 'conv:change';
+// a change of more messages than this is not read one by one: the screen reads the chat again
+const CHANGE_LIMIT = 50;
 
 /** The bridge over the host's message port. Calls made before the port arrives wait for it. */
 export function createPortBridge(win) {
@@ -122,11 +125,26 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
       try { entry.callback(data); } catch (err) { console.error('event listener', name, err); }
     }
   };
+  // The phone's event of a changed chat is a signal without texts (docs/design/android-bridge-contract.md):
+  // the data is read by call and given to the screens as the desktop sends it, one change after another.
+  async function chatChange({ ref, rev, reload, ids = [] }) {
+    if (!listeners.get(CHANGE)?.size) return;
+    const App = win.go.main.App;
+    const rows = (await App.ChatList()) || [];
+    const conversation = rows.find((r) => r.ref.kind === ref.kind && r.ref.id === ref.id);
+    if (!conversation) return;
+    const again = !!reload || ids.length > CHANGE_LIMIT;
+    const read = again ? [] : await Promise.all(ids.map((id) => App.ChatMessage(ref, id).catch(() => null)));
+    dispatch(CHANGE, { ref, conversation, messages: read.filter(Boolean), reload: again, rev });
+  }
+  let changes = Promise.resolve();
   bridge.onEvent((json) => {
     let ev;
     try { ev = JSON.parse(json); } catch (_) { return; }
     // only an event that carries the desktop's name has listeners among the screens
-    if (typeof ev?.event === 'string') dispatch(ev.event, ev.data);
+    if (typeof ev?.event !== 'string') return;
+    if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
+    else if (ev.data?.ref) changes = changes.then(() => chatChange(ev.data)).catch((err) => console.error('chat change', err));
   });
 
   win.runtime = {

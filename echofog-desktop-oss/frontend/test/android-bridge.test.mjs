@@ -84,13 +84,13 @@ test('runtime events reach their listeners until they are switched off', () => {
   const win = { __efbridge: b };
   installShim(win, opts);
   const got = [];
-  const off = win.runtime.EventsOnMultiple('conv:change', (d) => got.push(['a', d]), -1);
-  win.runtime.EventsOnMultiple('conv:change', (d) => got.push(['once', d]), 1);
-  win.runtime.EventsOnMultiple('conv:change', () => { throw new Error('a listener failed'); }, -1);
+  const off = win.runtime.EventsOnMultiple('message:state', (d) => got.push(['a', d]), -1);
+  win.runtime.EventsOnMultiple('message:state', (d) => got.push(['once', d]), 1);
+  win.runtime.EventsOnMultiple('message:state', () => { throw new Error('a listener failed'); }, -1);
   win.runtime.EventsOnMultiple('peer:state', (d) => got.push(['p', d]), -1);
-  b.event('{"event":"conv:change","data":{"rev":1}}');
+  b.event('{"event":"message:state","data":{"rev":1}}');
   off();
-  b.event('{"event":"conv:change","data":{"rev":2}}');
+  b.event('{"event":"message:state","data":{"rev":2}}');
   win.runtime.EventsOff('peer:state');
   b.event('{"event":"peer:state","data":{}}');
   b.event('{"source":"node","kind":"node.background"}'); // no desktop name: nobody's event
