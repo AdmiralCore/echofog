@@ -205,7 +205,7 @@ func TestComposeHandsTheDirectPathFieldsToTheNode(t *testing.T) {
 	if _, err := Compose(h.cfg); err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
-	if len(seen.Features) != 1 || seen.PunchNet != node.PunchNetwork(punch) {
+	if len(seen.Features) != len(node.AppFeatures()) || seen.PunchNet != node.PunchNetwork(punch) {
 		t.Fatalf("features %v, punch %v", seen.Features, seen.PunchNet)
 	}
 	if seen.Direct.Peer == nil || seen.Direct.Peer([32]byte{9}) {
