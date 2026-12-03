@@ -55,7 +55,7 @@ func TestRateReg_AQueueDelayOfFiftyHoldsTheClimb(t *testing.T) {
 // A stall left the rate far below what ran before, and the path is clean again: the rate is probed back at once,
 // not climbed two percent a tick under a figure the stall left behind.
 func TestRateReg_AfterAStallTheRateIsProbedBackFast(t *testing.T) {
-	r := &sendRateState{kbps: 800, from: 12000, ceiling: 12000, carried: 1500, clean: 0, sinceCut: rateCooldown + 1}
+	r := &sendRateState{kbps: 800, from: 12000, ceiling: 12000, carried: 1500, stalled: true, sinceCut: rateCooldown + 1}
 	ticks := 0
 	for r.kbps < 0.95*12000 && ticks < 40 {
 		r.kbps = r.step(12000, 600, pathClean, 0)
@@ -66,7 +66,7 @@ func TestRateReg_AfterAStallTheRateIsProbedBackFast(t *testing.T) {
 
 // A probe that runs into the line again waits longer before the next one: no saw on a link that really is narrow.
 func TestRateReg_AFailedProbeWaitsLonger(t *testing.T) {
-	r := &sendRateState{kbps: 800, from: 12000, sinceCut: rateCooldown + 1}
+	r := &sendRateState{kbps: 800, from: 12000, stalled: true, sinceCut: rateCooldown + 1}
 	probeAt := func() int {
 		n := 0
 		for before := r.kbps; r.kbps <= before*1.3 && n < 200; n++ {
@@ -80,7 +80,7 @@ func TestRateReg_AFailedProbeWaitsLonger(t *testing.T) {
 		r.kbps = r.step(12000, 600, pathHeavy, 0)
 		r.sinceCut = rateCooldown + 1
 	}
-	r.kbps, r.from = 800, 12000
+	r.kbps, r.from, r.stalled = 800, 12000, true
 	assert.Greater(t, probeAt(), first, "the second probe waits longer than the first")
 }
 
@@ -118,4 +118,28 @@ func TestRateRegSim_QueueThenFreeChannelRecoversFast(t *testing.T) {
 		worst = max(worst, r.RecoverRateS)
 	}
 	assert.GreaterOrEqual(t, ok, 19, "recovered within 5 s in %d of 20 runs, worst %.1f s", ok, worst)
+}
+
+// A probe that meets trouble goes back at once to the rate that held before it and ends.
+func TestRateReg_AProbeThatMeetsTroubleGoesBack(t *testing.T) {
+	r := &sendRateState{kbps: 800, from: 12000, stalled: true, sinceCut: rateCooldown + 1}
+	r.kbps = r.step(12000, 600, pathClean, 0)
+	assert.Greater(t, r.kbps, 2000.0, "the probe jumps")
+	r.kbps = r.step(12000, 600, pathMild, 0)
+	assert.Equal(t, 800.0, r.kbps, "back to what held")
+	assert.False(t, r.stalled, "no more probing until another stall")
+	for range 10 {
+		before := r.kbps
+		r.kbps = r.step(12000, 600, pathClean, 0)
+		assert.LessOrEqual(t, r.kbps, before*rateRecover*1.001, "only the careful climb after it")
+	}
+}
+
+// Without a stall seen, a rate far below what ran before is not probed: a narrow link looks no different there.
+func TestRateReg_NoProbeWithoutAStall(t *testing.T) {
+	r := &sendRateState{kbps: 800, from: 12000, sinceCut: rateCooldown + 1}
+	for range 3 {
+		r.kbps = r.step(12000, 600, pathClean, 0)
+	}
+	assert.Less(t, r.kbps, 1800.0)
 }

@@ -80,12 +80,15 @@ const (
 	// A viewer's delay that grows two ticks running by this much a tick, above rateFullMs, holds the climb: the
 	// queue is filling before the grade says so (the delay's slope, as congestion control reads it).
 	rateSlopeMs = 15
-	// A stall leaves the rate far below what ran before it (under rateStalled of it) while the path is clean again:
-	// after rateProbeAfter clean ticks it is probed back, rateJump a tick, past the figures the stall left. A cut
-	// within rateProbeWatch ticks of a probe means the link is that narrow: the next probe waits twice as long.
+	// A stall is a queue of seconds that then goes: a viewer's delay of rateStallMs with next to no loss. It leaves the
+	// rate far below what ran before it (under rateStalled of it); once the delay is gone and the path clean, the rate
+	// is probed back, rateJump a tick, past the figures the stall left. A narrow link does not look so (a policer
+	// loses, a shallow shaper queues less), and a probe that meets trouble (delay, loss, a grade) goes back at once to
+	// the rate that held before it, ends, and waits for another stall, twice as long.
+	rateStallMs    = 1000
+	rateStallLoss  = 0.02
 	rateStalled    = 0.5
 	rateProbeAfter = 1
-	rateProbeWatch = 8
 	rateJump       = 2.0
 	rateJumpFirst  = 0.25 // a probe's first step reaches at least this share of the rate before
 	rateJumpTo     = 0.8  // from this share of the rate before on, the way up is rateRecover a tick
@@ -118,10 +121,11 @@ type sendRateState struct {
 	fast         bool      // the last step climbed fast
 	// the probe back after a stall: how many clean ticks the next one waits (0: rateProbeAfter), whether one
 	// is under way, and the ticks left in which a cut counts as its failure
-	probeWait  int
-	probing    bool
-	probeWatch int
-	rising     int // ticks running the viewer's delay grew
+	probeWait int
+	probing   bool
+	probeFrom float64 // the rate that held before the probe's last step
+	stalled   bool    // a stall was seen and not yet probed back from
+	rising    int     // ticks running the viewer's delay grew
 	// the last decision, for the statistics (streamdiag.go)
 	state, cutReason string
 	grade            congestion
@@ -201,7 +205,7 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	case newDrops > 0 || backlog > media.VideoQueueLen/4:
 		level = pathMild
 	}
-	switch delay := room.videoQueueDelay(); {
+	switch delay := room.videoQueueDelay(m.selfID); {
 	case delay >= rateQueueHeavy:
 		level = max(level, pathHeavy)
 	case delay >= rateQueueMild:
@@ -264,6 +268,12 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 		}
 		if r.rising >= 2 {
 			level = max(level, pathHold)
+		}
+		if viewer.fb.DelayMs >= rateStallMs && viewer.fb.Loss < rateStallLoss {
+			r.stalled = true
+		}
+		if r.probing && (viewer.fb.DelayMs >= rateFullMs || viewer.fb.Loss >= rateStallLoss) {
+			level = max(level, pathMild)
 		}
 		r.viewerDelay, r.viewerKbps = viewer.fb.DelayMs, viewer.fb.Kbps
 	}
@@ -352,15 +362,13 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 	if r.clean >= rateCeilingTTL { // as links get better too
 		r.ceiling, r.carried, r.from, r.probeWait = 0, 0, 0, 0
 	}
-	if r.probeWatch > 0 {
-		r.probeWatch--
-		if level >= pathMild { // the probe ran into the line
-			r.probeWait = min(2*max(r.probeWait, rateProbeAfter), rateCeilingTTL)
-			r.probing, r.probeWatch = false, 0
-		}
+	if r.probing && level >= pathMild { // the probe ran into the line: back to what held, and no more of it
+		r.endProbe(true)
+		r.sinceCut, r.clean = 0, 0
+		return min(max(r.probeFrom, floor), capKbps)
 	}
-	if level >= pathMild || kbps >= 0.95*capKbps {
-		r.probing = false
+	if r.probing && kbps >= 0.95*capKbps {
+		r.endProbe(false)
 	}
 	if carried > 0 {
 		r.carried = carried
@@ -385,9 +393,9 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 		}
 		kbps *= cut
 		r.sinceCut = 0
-	case level == pathClean && carried == 0 && r.from > 0 && (r.probing || kbps < r.from*rateStalled) && r.clean >= max(r.probeWait, rateProbeAfter):
+	case level == pathClean && carried == 0 && (r.probing || r.stalled && kbps < r.from*rateStalled) && r.clean >= max(r.probeWait, rateProbeAfter):
 		// probe back: what the stall left (the figure of a path then full, the rate it began at) is old news
-		r.probing, r.probeWatch, r.fast = true, rateProbeWatch, true
+		r.probing, r.fast, r.probeFrom = true, true, kbps
 		r.ceiling, r.carried = 0, 0
 		climb := rateJump
 		if kbps >= capKbps*rateJumpTo {
@@ -422,6 +430,14 @@ func (r *sendRateState) step(capKbps, floor float64, level congestion, carried f
 		kbps = min(kbps, rateObserved*carried)
 	}
 	return min(max(kbps, floor), capKbps)
+}
+
+// endProbe ends a probe back after a stall; a failed one makes the next wait twice as long.
+func (r *sendRateState) endProbe(failed bool) {
+	r.probing, r.stalled = false, false
+	if failed {
+		r.probeWait = min(2*max(r.probeWait, rateProbeAfter), rateCeilingTTL)
+	}
 }
 
 // minOf is the least of v (0 when empty).

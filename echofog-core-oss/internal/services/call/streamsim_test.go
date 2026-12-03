@@ -356,6 +356,7 @@ func (q *simQueue) Pop() any {
 // ---------------------------------------------------------------- the run
 
 type simRun struct {
+	nowUs        int64  // the time of the rate tick under way
 	offeredBytes uint64 // video the encoder has produced
 
 	sc    simScenario
@@ -458,7 +459,7 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	defer func() {
 		s.room.localStreams = map[string]signaling.StreamAnnouncePayload{}
 		s.room.feedback, s.room.paths = map[string]map[types.PeerID]viewerReport{}, map[string]map[types.PeerID]*viewerPath{}
-		s.room.pressure, s.room.offered = nil, nil
+		s.room.pressure, s.room.offered, s.room.queueDelay = nil, nil, nil
 		rig.cm.pending = nil
 		rig.cm.mu.Unlock()
 	}()
@@ -468,6 +469,7 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	s.room.paths = map[string]map[types.PeerID]*viewerPath{}
 	s.room.sendRate = sendRateState{}
 	s.room.offered = func() uint64 { return s.offeredBytes }
+	s.room.queueDelay = s.queueDelay
 	if sc.Carrier {
 		s.room.pressure = s.pressure
 	}
@@ -905,6 +907,7 @@ func (s *simRun) tick(now int64, at int) {
 		return
 	}
 	before := s.room.sendRate.at
+	s.nowUs = now
 	s.cm.rateTickLocked(s.room, s.wall(now))
 	s.cm.pending = nil
 	if s.room.sendRate.at != before {

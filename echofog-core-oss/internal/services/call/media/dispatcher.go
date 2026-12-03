@@ -1224,6 +1224,14 @@ func (d *MediaDispatcher) VideoQueueDelay() time.Duration {
 	return d.outbox.VideoQueueDelay()
 }
 
+// VideoQueueDelayFor is the send queue's delay common to all of peers (Outbox.VideoQueueDelayFor).
+func (d *MediaDispatcher) VideoQueueDelayFor(peers []types.PeerID) time.Duration {
+	if d.outbox == nil {
+		return 0
+	}
+	return d.outbox.VideoQueueDelayFor(peers)
+}
+
 // BroadcastLocalAudio sends local microphone audio to every voice tree link.
 func (d *MediaDispatcher) BroadcastLocalAudio(opusBytes []byte) error {
 	frags, err := d.seal(FrameAudio, voiceStreamID, d.audioSeq.Add(1), opusBytes, 0)

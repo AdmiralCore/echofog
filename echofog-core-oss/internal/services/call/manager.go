@@ -239,13 +239,17 @@ func (room *ActiveRoomState) videoPressure() (dropped uint64, backlog int) {
 	return room.Dispatcher.VideoPressure()
 }
 
-// videoQueueDelay is how long the oldest packet of the room's send queue has waited: the delay set on the
-// room, else the dispatcher's outbox.
-func (room *ActiveRoomState) videoQueueDelay() time.Duration {
+// videoQueueDelay is how long video waits in the send queue to every child of our own streams: the delay set on
+// the room, else the dispatcher's outbox.
+func (room *ActiveRoomState) videoQueueDelay(self types.PeerID) time.Duration {
 	if room.queueDelay != nil {
 		return room.queueDelay()
 	}
-	return room.Dispatcher.VideoQueueDelay()
+	var kids []types.PeerID
+	for id := range room.localStreams {
+		kids = append(kids, room.StreamEngine.GetDownstream(id, self)...)
+	}
+	return room.Dispatcher.VideoQueueDelayFor(kids)
 }
 
 // offeredBytes is the video the node's own streams were given to send, bytes so far: the one set

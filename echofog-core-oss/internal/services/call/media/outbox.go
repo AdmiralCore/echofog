@@ -455,6 +455,29 @@ func (o *Outbox) ageLimit(peer types.PeerID) time.Duration {
 // flushed: the call layer asks its encoder for a keyframe.
 func (o *Outbox) SetFlushHandler(f func(peer types.PeerID)) { o.onFlush.Store(&f) }
 
+// VideoQueueDelayFor is the delay the send queue adds to the video of every one of peers: the least of the ages
+// of their oldest packets (0 for a peer with nothing waiting, and for no peers). Our own uplink backs up the queues
+// of all of them; one slow or relayed viewer's queue says nothing of the path to the others.
+func (o *Outbox) VideoQueueDelayFor(peers []types.PeerID) time.Duration {
+	if o == nil || len(peers) == 0 {
+		return 0
+	}
+	now := time.Now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	least := time.Duration(-1)
+	for _, p := range peers {
+		var a time.Duration
+		if q := o.peers[p]; q != nil {
+			a = q.video.age(now)
+		}
+		if least < 0 || a < least {
+			least = a
+		}
+	}
+	return least
+}
+
 // VideoQueueDelay is the age of the oldest video packet waiting, across peers: the delay the send
 // queue adds to video, in time instead of packets (a packet count says little: 1024 packets are 0.8 s
 // at 12 Mbit/s and 16 s at 600 kbit/s).
