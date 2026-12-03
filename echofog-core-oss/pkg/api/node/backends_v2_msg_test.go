@@ -44,6 +44,7 @@ type fakeMsg struct {
 	room     *app.GroupCallInfo
 	mod      []convlog.ModEntry
 	chatSubs []func(app.ConvChange)
+	stateSubs []func(app.MessageState)
 	grpSubs  []func(app.GroupEvent)
 	fileCb   func(app.Transfer)
 	transfer app.Transfer
@@ -140,6 +141,27 @@ func (f *fakeMsg) SubscribeChats(fn func(app.ConvChange)) func() {
 		f.mu.Lock()
 		f.chatSubs[n] = nil
 		f.mu.Unlock()
+	}
+}
+func (f *fakeMsg) SubscribeStates(fn func(app.MessageState)) func() {
+	f.mu.Lock()
+	f.stateSubs = append(f.stateSubs, fn)
+	n := len(f.stateSubs) - 1
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.stateSubs[n] = nil
+		f.mu.Unlock()
+	}
+}
+func (f *fakeMsg) pushState(s app.MessageState) {
+	f.mu.Lock()
+	subs := append([]func(app.MessageState){}, f.stateSubs...)
+	f.mu.Unlock()
+	for _, fn := range subs {
+		if fn != nil {
+			fn(s)
+		}
 	}
 }
 func (f *fakeMsg) push(ch app.ConvChange) {

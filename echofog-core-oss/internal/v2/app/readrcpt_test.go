@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -366,4 +367,39 @@ func TestAReadReceiptCountsOnlyFromTheRecipient(t *testing.T) {
 	}
 	a.app.OnControl(b.node, readControl(ids...))
 	a.wantState(t, b, m.ID, app.StateDelivered)
+}
+
+// A window is told of every new state of an own message, once, without reading the chat again.
+func TestStateChangesAreToldToSubscribers(t *testing.T) {
+	net, a, b := friends(t)
+	var mu sync.Mutex
+	var got []app.MessageState
+	cancel := a.app.SubscribeStates(func(s app.MessageState) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, s)
+	})
+	m := a.say(t, b, "раз")
+	id := a.port.last
+	a.st.OnStatus(id, chat.StateMailbox)
+	a.st.OnStatus(id, chat.StateMailbox) // nothing new
+	net.run(t)                           // delivered
+	b.read(t, a, m.ID)
+	net.run(t)
+	want := []app.MessageState{{Peer: b.node, ID: m.ID, State: app.StateRelayed}, {Peer: b.node, ID: m.ID, State: app.StateDelivered},
+		{Peer: b.node, ID: m.ID, State: app.StateRead}}
+	mu.Lock()
+	if !slices.Equal(got, want) {
+		t.Fatalf("told %+v, want %+v", got, want)
+	}
+	got = nil
+	mu.Unlock()
+	cancel()
+	a.say(t, b, "два")
+	net.run(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 0 {
+		t.Fatalf("told after cancel: %+v", got)
+	}
 }

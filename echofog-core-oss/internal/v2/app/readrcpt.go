@@ -315,3 +315,12 @@ func (a *App) showStates(c convlog.Conv, msgs []convlog.Message) {
 	}
 	a.publishChat(ConvChange{Ref: e.Ref, Conversation: e, Messages: a.dress(msgs)})
 }
+
+// MessageState is a new delivery state of an own message and the account it went to.
+type MessageState struct {
+	Peer      [32]byte
+	ID, State string
+}
+
+// SubscribeStates calls fn whenever the delivery state of an own message changes, until cancel is called.
+func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) { return func() {} }
