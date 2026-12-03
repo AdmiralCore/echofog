@@ -21,3 +21,8 @@ test('parseCaptureArgs refuses what it cannot capture', () => {
 test('only a page on this computer is captured: never a site, never a screen', () => {
   assert.throws(() => parseCaptureArgs(ok.map((x) => (x.startsWith('http') ? 'https://example.com' : x))), /localhost/);
 });
+
+test('a build of the mock preview opens as a file: no server', () => {
+  const a = parseCaptureArgs(ok.map((x) => (x.startsWith('http') ? 'file:///D:/clips/ui/index.html' : x)));
+  assert.equal(a.url, 'file:///D:/clips/ui/index.html');
+});
