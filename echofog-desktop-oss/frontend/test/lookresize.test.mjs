@@ -37,7 +37,9 @@ const glscene = await import('../src/lib/glscene.js');
 const rules = await import('../src/lib/effects/rules.js');
 const gls = { made: [], killed: 0, draws: [], fail: false };
 const loops = [];
+const scenelife = await import('../src/lib/scenelife.js');
 const stubs = {
+  '../scenelife.js': scenelife,
   '../stores/zones.js': { zones: writable({ zones: { all: { type: 'scene', scene: 'sea' } }, anim: true }), bgVersion: writable(0), zoneStyle: () => ({ bg: '', dim: 0, blur: 0, scale: 1 }) },
   '../bgfiles.js': { getBg: async () => undefined, shouldPlay: () => true },
   '../stores/call.store.js': { isCallActive: writable(false) },
@@ -53,7 +55,7 @@ const stubs = {
 };
 globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
 const { default: ThemeLayers } = await import('../src/lib/components/ThemeLayers.svelte');
-const { createStuckTimer, watchDpr } = await import('../src/lib/scenelife.js');
+const { createStuckTimer, watchDpr } = scenelife;
 
 const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); flush(); };
 const resize = (w, h) => { size.w = w; size.h = h; ros.filter((r) => r.live).forEach((r) => r.cb()); flush(); };
@@ -167,4 +169,15 @@ test('createStuckTimer and watchDpr on their own', () => {
   stop();
   assert.ok(q.every((m) => m.l === null));
   assert.doesNotThrow(() => watchDpr(undefined, () => {})());
+});
+
+test('the running loop draws after the window grew: the canvas takes the new size and keeps its context (it is not killed)', async () => {
+  await up();
+  assert.equal(gls.made.length, 1);
+  size.w = 1920; size.h = 1080;
+  loops.filter((l) => l.alive).at(-1).fn(5);
+  flush();
+  assert.deepEqual(sizeOf(canvas()), want(1920, 1080, 1));
+  assert.equal(gls.killed, 0, 'the context of a canvas on screen is never let go because its size changed');
+  assert.equal(gls.made.length, 1);
 });
