@@ -4,6 +4,7 @@ import { tr } from '../i18n/index.js';
 import { log } from '../uilog.js';
 import { loadProtocol } from './protocol.js';
 import { forgetLocalTraces } from '../traces.js';
+import { forgetDrafts } from './drafts.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -128,7 +129,8 @@ export async function lock() {
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
-  forgetLocalTraces(); // the page's storage outlives the profile (SEC-REST-1)
+  forgetDrafts(name);
+  forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');
 }

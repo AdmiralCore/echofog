@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
+  import { dropDrafts } from '../../stores/drafts.js';
   import { slideXOpen, slideXClose, still } from '../../motion.js';
   import { App, errText } from '../../api.js';
   import { messages, hasOlder, membersVersion, activeId, loadChats, leaveGroup } from '../../stores/chats.js';
@@ -133,6 +134,7 @@
     deleting = { ...d, busy: true, error: '' };
     try {
       await App.DeleteGroup(conv.groupId, d.pass);
+      dropDrafts(conv.id);
       deleting = null;
       await loadChats();
       activeId.set('');

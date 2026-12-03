@@ -1,4 +1,5 @@
 import { writable, get, derived } from 'svelte/store';
+import { dropDrafts, reviveDrafts } from './drafts.js';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
 import { soundFor } from '../notifychoices.js';
@@ -362,6 +363,7 @@ function listen() {
         membersVersion.update((n) => n + 1);
         break;
       case 'removed':
+        dropDrafts('g:' + ev.groupId);
         if (get(activeId) === id) closeOpen();
         await loadChats();
         if (ev.reason === 'deleted') chatNote.set(ev.title ? tr('chats.note.deleted', { title: ev.title }) : tr('chats.note.groupDeleted'));
@@ -427,6 +429,7 @@ function closeOpen() {
 }
 
 export async function openChat(id) {
+  reviveDrafts(id);
   closeOpen();
   activeChannel.set('');
   channels.set([]);
@@ -791,6 +794,7 @@ export async function addContact(key, name) {
 
 export async function deleteContact(conv) {
   await App.DeleteContact(conv.peerId);
+  dropDrafts(conv.id);
   closeOpen();
   await loadChats();
 }
@@ -805,6 +809,7 @@ export async function acceptRequest(conv, name) {
 /** Removes a request without blocking; the conversation goes until the stranger writes again. */
 export async function dismissRequest(conv) {
   await App.DismissMessageRequest(conv.peerId);
+  dropDrafts(conv.id);
   closeOpen();
   await loadChats();
 }
@@ -834,6 +839,7 @@ export async function joinGroup(invite) {
 
 export async function leaveGroup(conv) {
   await App.LeaveGroup(conv.groupId);
+  dropDrafts(conv.id);
   closeOpen();
   await loadChats();
 }

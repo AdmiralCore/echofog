@@ -58,7 +58,7 @@ const conversation = {
 };
 const { default: Composer } = await import('./fixtures/FakeComposer.svelte');
 const fromChats = {
-  '../api.js': { App: app, errText: String, onEvent: (name, f) => { if (name === 'chat:event') chatEvent = f; return () => {}; } },
+  '../api.js': { App: app, errText: String, on: (name, f) => { if (name === 'group:event') chatEvent = f; return () => {}; } },
   './drafts.js': drafts,
   '../i18n/index.js': conversation['../i18n/index.js'],
 };
@@ -110,6 +110,25 @@ test('typed text is saved about half a second later and comes back after another
   clock.advance(drafts.SAVE_MS);
   restart(p);
   assert.equal(open(B).field().text(), 'второй');
+});
+
+test('each channel of a space keeps its own draft', async () => {
+  const p = fresh();
+  drafts.useDrafts(p);
+  const w = open({ id: 'g:7', kind: 'group', groupId: '7', name: 'g', can: { send: true }, ref: { kind: 'group', id: '7' } });
+  await w.type('в главном');
+  activeChannel.set('ch');
+  await settle();
+  assert.equal(w.field().text(), '');
+  await w.type('в канале');
+  await w.go(A);
+  activeChannel.set('');
+  await settle();
+  clock.advance(drafts.SAVE_MS);
+  const saved = JSON.parse(stored(p));
+  assert.equal(saved['g:7'].text, 'в главном');
+  assert.equal(saved['g:7/ch'].text, 'в канале');
+  assert.equal(saved[A.id], undefined, 'nothing went to the chat opened after');
 });
 
 test('a sent message leaves no draft; one that failed stays', async () => {
@@ -228,7 +247,7 @@ test('leaving a space, deleting a contact or a request, and being removed clear 
   await chatsStore.deleteContact({ id: 'd:gone', peerId: 'gone' });
   await chatsStore.dismissRequest({ id: 'd:req', peerId: 'req' });
   await chatsStore.loadChats();
-  await chatEvent({ type: 'removed', groupId: 'kicked' });
+  await chatEvent({ kind: 'removed', groupId: 'kicked' });
   await settle();
   clock.advance(drafts.SAVE_MS);
   assert.deepEqual(Object.keys(JSON.parse(stored(p))), ['d:stays']);
