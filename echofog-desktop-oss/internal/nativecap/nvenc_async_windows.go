@@ -17,12 +17,12 @@ import (
 // stream's loop. The offsets follow nvEncodeAPI.h 12.1: the function list in its header order (nvEncRegisterAsyncEvent
 // is the 24th pointer after the version, nvEncUnregisterAsyncEvent the 25th) and NV_ENC_EVENT_PARAMS.
 const (
-	offNvRegisterAsyncEvent   = 192
-	offNvUnregisterAsyncEvent = 200
-	ver_EVENT                 = 1895890956 // NVENCAPI_STRUCT_VERSION(1)
-	size_NV_ENC_EVENT_PARAMS  = 776
-	off_EVENT_completionEvent = 8
-	nvWaitSlice               = 500 // ms: the output side looks at the stop flag this often
+	off_NV_ENCODE_API_FUNCTION_LIST_nvEncRegisterAsyncEvent   = 192
+	off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnregisterAsyncEvent = 200
+	ver_EVENT                                                 = 1895890956 // NVENCAPI_STRUCT_VERSION(1)
+	size_NV_ENC_EVENT_PARAMS                                  = 1544
+	off_EVENT_completionEvent                                 = 8
+	nvWaitSlice                                               = 500 // ms: the output side looks at the stop flag this often
 )
 
 // nvAsyncWanted says whether the session asks for asynchronous encoding: on by default, ECHOFOG_NV_ASYNC=0 keeps
@@ -68,7 +68,7 @@ func (e *nvEncoder) registerCompletionEvents() error {
 		}
 		p := newNvBuf(size_NV_ENC_EVENT_PARAMS, ver_EVENT)
 		p.u64(off_EVENT_completionEvent, uint64(ev))
-		st := nvCall(e.fn(offNvRegisterAsyncEvent), uintptr(e.enc), p.addr())
+		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncRegisterAsyncEvent), uintptr(e.enc), p.addr())
 		runtime.KeepAlive(p)
 		if st != 0 {
 			windows.CloseHandle(ev)
@@ -84,7 +84,7 @@ func (e *nvEncoder) unregisterCompletionEvents() {
 	for bs, ev := range e.events {
 		p := newNvBuf(size_NV_ENC_EVENT_PARAMS, ver_EVENT)
 		p.u64(off_EVENT_completionEvent, uint64(ev))
-		nvCall(e.fn(offNvUnregisterAsyncEvent), uintptr(e.enc), p.addr())
+		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnregisterAsyncEvent), uintptr(e.enc), p.addr())
 		runtime.KeepAlive(p)
 		windows.CloseHandle(ev)
 		delete(e.events, bs)

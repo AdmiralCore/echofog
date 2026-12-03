@@ -40,7 +40,7 @@ func TestNvencPresetDump(t *testing.T) {
 		opened[p] = append([]byte(nil), e.cfg...)
 		for _, tuning := range []uint32{nvTuningLowLat, 1 /* high quality */} {
 			pc := newNvBuf(size_NV_ENC_PRESET_CONFIG, ver_PRESET)
-			pc.u32(8+off_NV_ENC_CONFIG_version, ver_CONFIG)
+			pc.u32(off_NV_ENC_PRESET_CONFIG_presetCfg+off_NV_ENC_CONFIG_version, ver_CONFIG)
 			codec, preset := nvGuidH264, guids[p]
 			st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodePresetConfigEx), uintptr(e.enc),
 				uintptr(unsafe.Pointer(&codec)), uintptr(unsafe.Pointer(&preset)), uintptr(tuning), pc.addr())
@@ -48,7 +48,7 @@ func TestNvencPresetDump(t *testing.T) {
 			if st != 0 {
 				t.Fatalf("%s tuning %d: status %d", p, tuning, st)
 			}
-			raw[fmt.Sprintf("%s/%d", p, tuning)] = append([]byte(nil), pc[8:8+size_NV_ENC_CONFIG]...)
+			raw[fmt.Sprintf("%s/%d", p, tuning)] = append([]byte(nil), pc[off_NV_ENC_PRESET_CONFIG_presetCfg:off_NV_ENC_PRESET_CONFIG_presetCfg+size_NV_ENC_CONFIG]...)
 		}
 		e.close()
 	}
