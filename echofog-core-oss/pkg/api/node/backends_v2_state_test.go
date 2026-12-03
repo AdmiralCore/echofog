@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/v2/app"
-	"github.com/echofog/echofog-core/pkg/config"
 	"github.com/stretchr/testify/require"
 )
 

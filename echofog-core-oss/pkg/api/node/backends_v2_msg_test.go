@@ -29,29 +29,29 @@ var (
 type fakeMsg struct {
 	v2Messenger
 
-	mu       sync.Mutex
-	calls    []string
-	sent     app.SendReq
-	sentRef  app.ChatRef
-	entries  []app.ConvEntry
-	msgs     []convlog.Message
-	groups   []app.GroupInfo
-	members  []app.GroupMember
-	roles    []app.GroupRole
-	rights   convlog.Rights
-	fail     error
-	noNext   bool
-	room     *app.GroupCallInfo
-	mod      []convlog.ModEntry
-	chatSubs []func(app.ConvChange)
+	mu        sync.Mutex
+	calls     []string
+	sent      app.SendReq
+	sentRef   app.ChatRef
+	entries   []app.ConvEntry
+	msgs      []convlog.Message
+	groups    []app.GroupInfo
+	members   []app.GroupMember
+	roles     []app.GroupRole
+	rights    convlog.Rights
+	fail      error
+	noNext    bool
+	room      *app.GroupCallInfo
+	mod       []convlog.ModEntry
+	chatSubs  []func(app.ConvChange)
 	stateSubs []func(app.MessageState)
-	grpSubs  []func(app.GroupEvent)
-	fileCb   func(app.Transfer)
-	transfer app.Transfer
-	filePeer string
-	fileGrp  string
-	fileCh   string
-	fileTh   string
+	grpSubs   []func(app.GroupEvent)
+	fileCb    func(app.Transfer)
+	transfer  app.Transfer
+	filePeer  string
+	fileGrp   string
+	fileCh    string
+	fileTh    string
 }
 
 func (f *fakeMsg) note(s string) {

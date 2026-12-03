@@ -336,6 +336,7 @@ func TestNoReadReceiptToAStrangerOrABlockedContact(t *testing.T) {
 		t.Fatalf("%d receipts to a stranger", n)
 	}
 	b.befriend(t, a)
+	m = a.say(t, b, "ещё раз") // came from a contact: it could be told
 	net.run(t)
 	if err := b.app.Block(a.nodeHex()); err != nil {
 		t.Fatal(err)
