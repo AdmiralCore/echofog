@@ -113,7 +113,8 @@ of the way into the network, with the names and shapes of the desktop's `App`
 ([android-bridge-contract.md](../../design/android-bridge-contract.md), "Open on Android"). Of the entry node
 names `CheckBootstrapNode` checks the kept line only: it dials, and the line chooses the address. Before
 `SetCountry`, `AddBootstrapNode`, `RemoveBootstrapNode`, `AddContactByKey`, `JoinInvite`,
-`AcceptMessageRequest`, `JoinGroup`, `TransferGroupOwnership` and `RevokeContactLink` reach the core the host MUST ask the user in a dialog of its own, whose words the page
+`AcceptMessageRequest`, `JoinGroup`, `LeaveGroup`, `RemoveGroupMember`, `TransferGroupOwnership` and
+`RevokeContactLink` reach the core the host MUST ask the user in a dialog of its own, whose words the page
 cannot choose.
 
 **Making the account.** The host shows and takes a recovery phrase on its own secure native screens, with

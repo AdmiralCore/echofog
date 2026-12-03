@@ -14,13 +14,17 @@ import (
 // shownID is how much of an ID a question shows: the same eight digits the screens show.
 const shownID = 8
 
+// spacePrefix is what a space ID of protocol 2 starts with (internal/services/groups).
+const spacePrefix = "fog_grp2_"
+
 type callDescription struct {
 	// Kind is "address" or "link" for an entry node, "contact" or "invitation" for a contact, "space" for an
 	// invitation into a space.
 	Kind string `json:"kind"`
 	// Address is the first "host:port" the entry names; "" when it names none.
 	Address string `json:"address,omitempty"`
-	// Node is the beginning of the ID: the device's for an entry node, the account's for a contact, the space's.
+	// Node is the beginning of the ID: the device's for an entry node, the account's for a contact, the space's
+	// after its prefix.
 	Node string `json:"node"`
 	// Replaces is kept for the page: the entry nodes are a list now, and adding one forgets none.
 	Replaces bool `json:"replaces,omitempty"`
@@ -89,5 +93,6 @@ func (i *instance) describeSpace(link string) (callDescription, error) {
 	if err != nil {
 		return callDescription{}, userError(err)
 	}
-	return callDescription{Kind: "space", Node: p.GroupID[:min(shownID, len(p.GroupID))]}, nil
+	id := strings.TrimPrefix(p.GroupID, spacePrefix) // every space ID starts with it: it tells nothing
+	return callDescription{Kind: "space", Node: id[:min(shownID, len(id))]}, nil
 }

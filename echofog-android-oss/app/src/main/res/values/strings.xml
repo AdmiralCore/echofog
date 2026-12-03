@@ -47,6 +47,9 @@
     <string name="confirm_space">Join the space %1$s? The app will get in touch with its members, who may see the address of this device.</string>
     <string name="confirm_owner">Make %1$s the owner of the space? This cannot be undone from this device.</string>
     <string name="confirm_link_revoke">Revoke your contact link? The old link stops working.</string>
+    <string name="confirm_leave">Leave the space %1$s? Coming back takes a new invitation.</string>
+    <string name="confirm_remove">Remove the member %1$s from the space %2$s?</string>
+    <string name="confirm_ban">Remove the member %1$s from the space %2$s and keep them out?</string>
     <string name="confirm_yes">Yes</string>
     <string name="confirm_no">Cancel</string>
     <string name="confirm_cancelled">Cancelled</string>

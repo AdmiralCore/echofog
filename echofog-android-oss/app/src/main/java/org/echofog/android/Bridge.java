@@ -66,7 +66,7 @@ final class Bridge {
     private static final List<String> CONFIRMED =
             Arrays.asList("SetCountry", "AddBootstrapNode", "RemoveBootstrapNode", "AddContactByKey",
                     "JoinInvite", "AcceptMessageRequest", "JoinGroup", "TransferGroupOwnership",
-                    "RevokeContactLink");
+                    "RevokeContactLink", "LeaveGroup", "RemoveGroupMember");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
             Arrays.asList("connection", "connection.ask", "connection.off");

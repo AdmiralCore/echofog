@@ -333,6 +333,15 @@ public final class MainActivity extends Activity {
      * call's string: the page cannot choose what the user agrees to.
      */
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
+        if ("RemoveGroupMember".equals(method)) { // its last argument is a switch, not a string
+            if (confirmPending || isFinishing()) {
+                answer.no(getString(R.string.confirm_cancelled));
+                return;
+            }
+            confirmPending = true;
+            ask(removal(args), answer);
+            return;
+        }
         // a contact comes with its name; the host asks about the link (the first string) and never shows the name.
         // A transfer of ownership is asked about the new owner, the second string.
         boolean transfer = "TransferGroupOwnership".equals(method);
@@ -441,6 +450,10 @@ public final class MainActivity extends Activity {
         if ("TransferGroupOwnership".equals(method)) {
             return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_owner, value.substring(0, 8)) : null;
         }
+        if ("LeaveGroup".equals(method)) {
+            String space = shortSpace(value);
+            return space == null ? null : getString(R.string.confirm_leave, space);
+        }
         if (!"SetCountry".equals(method)) {
             return null;
         }
@@ -453,6 +466,32 @@ public final class MainActivity extends Activity {
         }
         return country.matches("[A-Za-z]{2}")
                 ? getString(R.string.confirm_country, country.toUpperCase(Locale.ROOT)) : null;
+    }
+
+    /** The question about removing a member, [space, member, ban], or null for what says nothing. */
+    private String removal(String args) {
+        try {
+            JSONArray list = new JSONArray(args);
+            if (list.length() != 3 || !(list.get(0) instanceof String) || !(list.get(1) instanceof String)
+                    || !(list.get(2) instanceof Boolean)) {
+                return null;
+            }
+            String space = shortSpace(list.getString(0));
+            String member = list.getString(1);
+            if (space == null || !member.matches("[0-9a-f]{64}")) {
+                return null;
+            }
+            int text = list.getBoolean(2) ? R.string.confirm_ban : R.string.confirm_remove;
+            return getString(text, member.substring(0, 8), space);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** The digits of a space ID the questions show, after the prefix every such ID has; null for no space ID. */
+    private static String shortSpace(String id) {
+        String digits = id.startsWith("fog_grp2_") ? id.substring("fog_grp2_".length()) : id;
+        return digits.matches("[0-9a-f]{8,}") ? digits.substring(0, 8) : null;
     }
 
     /** The question about an entry node or a contact, from the core's description of the string. */

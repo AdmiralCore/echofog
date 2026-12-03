@@ -35,9 +35,9 @@ in its own dialog first.
   `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
   `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*.
-- Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`,
+- Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`*,
   `ForgetGroup`, `ListGroupMembers`, `AddGroupMember`, `SetGroupRole`, `TransferGroupOwnership`*,
-  `RemoveGroupMember`, `UnbanGroupMember`, `GroupBans`, `GroupTimeout`, `GroupRoles`, `GroupRoleSave`,
+  `RemoveGroupMember`*, `UnbanGroupMember`, `GroupBans`, `GroupTimeout`, `GroupRoles`, `GroupRoleSave`,
   `GroupRoleRemove`, `GroupModerationLog`, `GroupInvites`, `GroupInviteCreate`, `GroupInviteRevoke`,
   `GroupInviteContacts`, `GetGroupInvite`, `GroupJoinRequests`, `GroupJoinDecide`, `SaveSpaceMeta`,
   `GroupLook`, `SetGroupLook`, `GetGroupLookFile`.

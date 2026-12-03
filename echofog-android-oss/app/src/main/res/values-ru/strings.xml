@@ -47,6 +47,9 @@
     <string name="confirm_space">Вступить в пространство %1$s? Приложение свяжется с его участниками, и они могут увидеть адрес устройства.</string>
     <string name="confirm_owner">Передать владение пространством участнику %1$s? С этого устройства это не отменить.</string>
     <string name="confirm_link_revoke">Отозвать вашу ссылку контакта? Старая ссылка перестанет работать.</string>
+    <string name="confirm_leave">Выйти из пространства %1$s? Чтобы вернуться, понадобится новое приглашение.</string>
+    <string name="confirm_remove">Исключить участника %1$s из пространства %2$s?</string>
+    <string name="confirm_ban">Исключить участника %1$s из пространства %2$s и запретить возвращение?</string>
     <string name="confirm_yes">Да</string>
     <string name="confirm_no">Отмена</string>
     <string name="confirm_cancelled">Отменено</string>
