@@ -6,8 +6,9 @@
   import { refreshLook } from '../stores/look.js';
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
-  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
+  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel, loadChannels } from '../stores/chats.js';
   import { searchText, submitDetail } from '../tones.js';
+  import { muteCountdown, muteWhen, watchTimeout } from '../timeout.js';
   import { loadChats } from '../stores/chats.js';
   import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
   import { closedDefault } from '../door.js';
@@ -237,6 +238,15 @@
     // in a channel only managers post to, the others comment; a channel's overrides can also let a
   // role post there that may not elsewhere, or keep it from posting
   $: mutedUntil = conv.can?.mutedUntil || 0;
+  // my timeout: the seconds left of it; when it runs out nothing arrives from the core, so the rights are read again
+  let muteSecs = 0;
+  let stopMute = () => {};
+  function watchMute(until) {
+    stopMute();
+    stopMute = watchTimeout(until, (s) => (muteSecs = s), () => { loadChats(); loadChannels(); });
+  }
+  $: watchMute(mutedUntil);
+  onDestroy(() => stopMute());
   // a narrow chat area: a space's column of channels slides out over the chat when asked for, and
   // goes once a channel is picked
   let screenW = 1200;
@@ -413,8 +423,8 @@
       <p class="small muted bar ro"><Icon name="lock" size={14} /> {$t('chats.ended.' + conv.ended)}</p>
     {:else if conv.kind === 'group' && conv.pending}
       <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.pending.short')}</p>
-    {:else if mutedUntil * 1000 > Date.now()}
-      <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.to.mine', { when: new Date(mutedUntil * 1000).toLocaleString(intlLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })}</p>
+    {:else if muteSecs > 0}
+      <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.to.mine', { when: muteWhen(mutedUntil, Date.now(), intlLocale()), left: muteCountdown(muteSecs) })}</p>
     {:else if !canPost}
       <p class="small muted bar ro"><Icon name="lock" size={14} /> {conv.can.send ? $t('chats.readOnlyChannelNote') : $t('chats.readOnly')}</p>
     {:else}
