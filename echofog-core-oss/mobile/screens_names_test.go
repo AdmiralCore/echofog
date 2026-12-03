@@ -37,6 +37,17 @@ var screenNames = map[string]int{
 	// the way into the network
 	"GetCountry": 0, "SetCountry": 1, "GetBootstrapNodes": 0, "AddBootstrapNode": 1, "RemoveBootstrapNode": 1,
 	"CheckBootstrapNode": 1,
+	// spaces (E19-2f)
+	"ListGroups": 0, "CreateGroup": 3, "InspectGroupInvite": 1, "JoinGroup": 1, "RetryPendingJoins": 0, "LeaveGroup": 1,
+	"ForgetGroup": 1, "ListGroupMembers": 1, "AddGroupMember": 2, "SetGroupRole": 3, "TransferGroupOwnership": 2,
+	"RemoveGroupMember": 3, "UnbanGroupMember": 2, "GroupBans": 1, "GroupTimeout": 3, "GroupRoles": 1,
+	"GroupRoleSave": 2, "GroupRoleRemove": 2, "GroupModerationLog": 1, "GroupInvites": 1, "GroupInviteCreate": 2,
+	"GroupInviteRevoke": 2, "GroupInviteContacts": 3, "GetGroupInvite": 1, "GroupJoinRequests": 1,
+	"GroupJoinDecide": 3, "SaveSpaceMeta": 3, "GroupLook": 1, "SetGroupLook": 3, "GetGroupLookFile": 2,
+	"ChatChannels": 1, "ChatChannelSave": 2, "ChatChannelRemove": 2, "ChatChannelMove": 3, "ChatChannelPlace": 3,
+	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
+	"ChatThreads": 1, "ChatThread": 4, "ChatThreadTitle": 3, "ChatFollow": 3, "ChatFollowing": 1,
+	"ChatAttachments": 1, "RevokeContactLink": 0,
 }
 
 func TestTheAllowListIsTheDesktopNames(t *testing.T) {
@@ -52,7 +63,7 @@ func TestTheAllowListIsTheDesktopNames(t *testing.T) {
 	}
 	// what takes or gives a phrase, a key or a password is not there, and neither is the short screen
 	for _, n := range []string{"Register", "Recover", "Login", "Logout", "Lock", "DeleteProfile", "CreateAccount",
-		"NewMnemonic", "PhoneSelf", "PhoneContacts", "PhoneAddContact", "PhoneContactLink", "PhoneHistory", "PhoneSend"} {
+		"NewMnemonic", "DeleteGroup", "PickAndSendGroupFile", "GroupFileSave", "PutGroupLookFile", "StartGroupCall", "PhoneSelf", "PhoneContacts", "PhoneAddContact", "PhoneContactLink", "PhoneHistory", "PhoneSend"} {
 		if _, err := Call(n, `[]`); !errors.Is(err, bridge.ErrNotAllowed) {
 			t.Errorf("Call(%s) = %v, want ErrNotAllowed", n, err)
 		}
