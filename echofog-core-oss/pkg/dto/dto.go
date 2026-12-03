@@ -318,6 +318,8 @@ type FileTransferDTO struct {
 	// removed from this computer by the cache limit or by clearing the cache.
 	Pinned  bool `json:"pinned,omitempty"`
 	Cleared bool `json:"cleared,omitempty"`
+	// VoiceNote: the clip of a voice message; the window shows the message, not the file
+	VoiceNote bool `json:"voiceNote,omitempty"`
 }
 
 // SavedMessageDTO is a message the user bookmarked: a copy, so it stays even when the chat goes.

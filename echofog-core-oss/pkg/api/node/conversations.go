@@ -30,6 +30,11 @@ type ChatPage = v2api.ChatPage
 
 type SendRequest = v2api.SendRequest
 
+// VoiceRequest and VoiceClipDTO: voice messages (E29-VOICE-1).
+type VoiceRequest = v2api.VoiceRequest
+
+type VoiceClipDTO = v2api.VoiceClipDTO
+
 type ConvChange = v2api.ConvChange
 
 var (

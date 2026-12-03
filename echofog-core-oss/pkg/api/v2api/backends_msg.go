@@ -19,6 +19,8 @@ type Messenger interface {
 	ChatPins(ctx context.Context, ref app.ChatRef) ([]convlog.Message, error)
 	ChatMessage(ctx context.Context, ref app.ChatRef, id string) (convlog.Message, error)
 	ChatSend(ctx context.Context, ref app.ChatRef, req app.SendReq) (convlog.Message, error)
+	SendVoiceNote(ctx context.Context, ref app.ChatRef, ogg, levels []byte, replyTo, thread string) (convlog.Message, error)
+	VoiceClip(ctx context.Context, ref app.ChatRef, msgID string) ([]byte, error)
 	ChatEdit(ctx context.Context, ref app.ChatRef, id, text string) error
 	ChatDelete(ctx context.Context, ref app.ChatRef, id string) error
 	ChatReact(ctx context.Context, ref app.ChatRef, id, emoji string, on bool) error

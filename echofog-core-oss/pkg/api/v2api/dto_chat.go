@@ -466,6 +466,20 @@ type SendRequest struct {
 	Metadata string `json:"metadata,omitempty"`
 }
 
+// VoiceRequest is a recording to send as a voice message (E29-VOICE-1).
+type VoiceRequest struct {
+	Audio   string `json:"audio"`            // base64: the WebM (Opus) file the window recorded
+	Levels  string `json:"levels,omitempty"` // base64: the loudness of every 20 ms, 0..255, for the waveform
+	ReplyTo string `json:"replyTo,omitempty"`
+	Thread  string `json:"thread,omitempty"`
+}
+
+// VoiceClipDTO is the clip of a voice message: the audio, or word that it is still on its way.
+type VoiceClipDTO struct {
+	Audio    string `json:"audio,omitempty"` // base64: Ogg Opus
+	Fetching bool   `json:"fetching,omitempty"`
+}
+
 // VoiceMemberDTO is one member present in a voice room.
 type VoiceMemberDTO struct {
 	PeerID string `json:"peerId"`

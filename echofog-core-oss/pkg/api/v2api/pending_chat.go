@@ -56,6 +56,14 @@ func (PendingChat) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
 	return ChatMessage{}, ErrNotBuilt
 }
 
+func (PendingChat) ChatSendVoice(ref ChatRef, req VoiceRequest) (ChatMessage, error) {
+	return ChatMessage{}, ErrNotBuilt
+}
+
+func (PendingChat) ChatVoiceClip(ref ChatRef, id string) (VoiceClipDTO, error) {
+	return VoiceClipDTO{}, ErrNotBuilt
+}
+
 func (PendingChat) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
 	return ChatPage{}, ErrNotBuilt
 }
