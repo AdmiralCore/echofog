@@ -31,44 +31,62 @@ func (a *App) SendGroupFile(ctx context.Context, group, channel, thread, path st
 // the group's look): it counts as no unread message and is not the last one. The log honours the mark only from an
 // author who may publish the look.
 func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path string, silent bool) (Transfer, error) {
+	t, _, err := a.sendAttachment(ctx, group, channel, thread, path, attOpts{silent: silent})
+	return t, err
+}
+
+// attOpts is what a message with a file may say besides the file; empty fields give an ordinary file.
+type attOpts struct {
+	silent         bool
+	text, metadata string // text "" : the name of the file
+	mime           string // "" : by the name
+	reply          convlog.EventID
+}
+
+func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path string, o attOpts) (Transfer, convlog.EventID, error) {
+	var none convlog.EventID
 	if a.cfg.Files == nil {
-		return Transfer{}, ErrFilesOff
+		return Transfer{}, none, ErrFilesOff
 	}
 	_, cv, c, _, err := a.grp(group)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, none, err
 	}
 	l := cv.Log()
 	root, err := parseEvent(thread)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, none, err
 	}
 	if l.Closed(c) {
-		return Transfer{}, ErrGroupClosed
+		return Transfer{}, none, ErrGroupClosed
 	}
 	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
-		return Transfer{}, ErrNoRight
+		return Transfer{}, none, ErrNoRight
 	}
 	// a file is a message too: the channel's slow mode holds it back the way it holds a message back
 	if root.IsZero() {
 		if err := a.slowWait(cv, c, channel); err != nil {
-			return Transfer{}, err
+			return Transfer{}, none, err
 		}
 	}
 	a.sweep()
-	sh, src, err := a.prepare(path, nil)
+	sh, src, err := a.prepare(path, o.mime, nil)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, none, err
 	}
 	fid := sh.Offer.FID
 	sh.Authorize = a.fileAuth(fid)
 	att := &convlog.Attachment{Fid: fid[:], Size: sh.Offer.Size, MerkleRoot: sh.Offer.Root[:], Name: sh.Offer.Name, Mime: sh.Offer.Mime}
 	// the message is made first: a file the log would refuse is never shared
 	var raw []byte
-	if silent {
-		raw, _, err = l.AppendSilentAttachment(c, channel, att, sh.Offer.Name)
+	var id convlog.EventID
+	if o.text == "" {
+		o.text = sh.Offer.Name
+	}
+	if o.silent {
+		raw, id, err = l.AppendSilentAttachment(c, channel, att, o.text)
 	} else {
-		raw, _, err = l.AppendAttachment(c, channel, att, sh.Offer.Name, convlog.EventID{}, root)
+		raw, id, err = l.AppendAttachmentMeta(c, channel, att, o.text, o.metadata, o.reply, root)
 	}
 	if err != nil {
 		if src != nil {
@@ -76,18 +94,18 @@ func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path st
 		}
 		switch {
 		case errors.Is(err, convlog.ErrClosed):
-			return Transfer{}, ErrGroupClosed
+			return Transfer{}, none, ErrGroupClosed
 		case errors.Is(err, convlog.ErrBadBody):
-			return Transfer{}, ErrBadFile
+			return Transfer{}, none, ErrBadFile
 		}
-		return Transfer{}, rightErr(err)
+		return Transfer{}, none, rightErr(err)
 	}
 	t, err := a.publish(ctx, sh, src, path, "", group, false, nil, channel, thread)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, none, err
 	}
 	a.publishGroup(ctx, cv, c, raw)
-	return t, nil
+	return t, id, nil
 }
 
 // fileAuth is the rule by which the author serves the bytes of a file posted in a group: to a member of the

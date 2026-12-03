@@ -34,6 +34,12 @@ func sendNote(t *testing.T, from *gNode, ref app.ChatRef) convlog.Message {
 	if err != nil {
 		t.Fatalf("SendVoiceNote: %v", err)
 	}
+	// a clip still offered holds its file open: Windows would not remove the test's directory
+	t.Cleanup(func() {
+		for _, tr := range notes(from) {
+			_ = from.app.CancelFile(tr.ID)
+		}
+	})
 	return m
 }
 
@@ -170,9 +176,13 @@ func TestDeletingAVoiceNoteNotYetDownloadedCancelsIt(t *testing.T) {
 	}
 	w.drain()
 	bob.app.OnIncoming(context.Background(), alice.node, offer) // the offer limps in after the delete
-	if tr, err := bob.app.GetFileTransfer(fid); err == nil && tr.State != app.FileOffered {
-		t.Fatalf("the clip of a deleted message was fetched: %+v", tr)
-	}
+	until(t, "the late offer to be refused", func() bool {
+		tr, err := bob.app.GetFileTransfer(fid)
+		if err == nil && (tr.State == app.FileActive || tr.State == app.FileDone) {
+			t.Fatalf("the clip of a deleted message was fetched: %+v", tr)
+		}
+		return err == nil && tr.State == app.FileCancelled && tr.VoiceNote
+	})
 	until(t, "the sender to stop offering", func() bool {
 		tr, err := alice.app.GetFileTransfer(fid)
 		return err == nil && (tr.State == app.FileCancelled || tr.Cleared)
@@ -251,6 +261,7 @@ func TestOtherOffersStillWaitAndNobodyErasesWhatIsNotTheirs(t *testing.T) {
 	}
 	w.drain()
 	plays(t, alice, dm(bob.nodeHex()), sent.ID)
+	until(t, "the other side to have it too", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
 }
 
 func TestAVoiceNoteInAGroupIsAnAttachmentWithItsTag(t *testing.T) {

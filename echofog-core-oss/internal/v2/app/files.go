@@ -543,7 +543,7 @@ func (a *App) publish(ctx context.Context, sh files.Share, src io.Closer, path, 
 	return t, nil
 }
 
-func (a *App) prepare(path string, recipients [][32]byte) (files.Share, io.Closer, error) {
+func (a *App) prepare(path, mime string, recipients [][32]byte) (files.Share, io.Closer, error) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return files.Share{}, nil, ErrBadFile
@@ -555,7 +555,7 @@ func (a *App) prepare(path string, recipients [][32]byte) (files.Share, io.Close
 	if err != nil {
 		return files.Share{}, nil, ErrBadFile
 	}
-	sh, err := files.PrepareShare(f, st.Size(), filepath.Base(path), "", a.cfg.Self, recipients)
+	sh, err := files.PrepareShare(f, st.Size(), filepath.Base(path), mime, a.cfg.Self, recipients)
 	if err != nil {
 		_ = f.Close()
 		return files.Share{}, nil, fmt.Errorf("%w: %v", ErrBadFile, err)
@@ -582,7 +582,7 @@ func (a *App) SendFile(ctx context.Context, peerHex, path string) (Transfer, err
 		return Transfer{}, err
 	}
 	a.sweep()
-	sh, src, err := a.prepare(path, [][32]byte{peer})
+	sh, src, err := a.prepare(path, "", [][32]byte{peer})
 	if err != nil {
 		return Transfer{}, err
 	}
@@ -651,6 +651,7 @@ func (a *App) OnFileOffer(from [32]byte, m *chatpb.PersonalMessageProto) error {
 	x, err := a.addIncomingIn(from, pl, o, nil)
 	if err == nil {
 		a.autoAccept(x, from)
+		a.noteOffered(x)
 	}
 	return err
 }
