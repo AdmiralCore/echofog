@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -42,11 +43,14 @@ func (a *App) ownProfile() ownProfile {
 }
 
 // SetOwnProfile sets this account's name and picture in every space it is in. An empty name publishes
-// nothing; a name or a picture the record does not take is refused.
+// nothing; a name or a picture the record does not take is refused. The window hands the same value at
+// every start: it writes a record only into a space whose record says something else.
 func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) error {
 	if name != "" && !convlog.ValidMemberProfile(name, avatar, nil) {
 		return ErrBadProfile
 	}
+	old := a.ownProfile()
+	same := old.Name == name && bytes.Equal(old.Avatar, avatar)
 	raw, err := json.Marshal(ownProfile{Name: name, Avatar: avatar})
 	if err != nil {
 		return err
@@ -54,8 +58,49 @@ func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) err
 	if err := a.cfg.Store.Put([]byte(keyOwnProfile), raw); err != nil {
 		return err
 	}
+	if same {
+		a.publishMissing(ctx)
+		return nil
+	}
 	a.republishProfiles(ctx)
 	return nil
+}
+
+// publishMissing writes the profile into the spaces whose record of this account differs from it.
+func (a *App) publishMissing(ctx context.Context) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	own, l := a.ownProfile(), cv.Log()
+	for _, id := range b.ids() {
+		p, ok := l.MemberProfile(convlog.Group(id), l.Self())
+		if !ok || p.Name != own.Name || !bytes.Equal(p.Avatar, own.Avatar) {
+			a.publishProfile(ctx, id)
+		}
+	}
+}
+
+// spaceProfile is the name and the picture a node published in a space this account is in too (the
+// first by the space id); empty when there is none. It names a stranger who writes or asks to join.
+func (a *App) spaceProfile(peer types.PeerID) (string, []byte) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return "", nil
+	}
+	l := cv.Log()
+	ids := b.ids()
+	sort.Strings(ids)
+	for _, id := range ids {
+		g := convlog.Group(id)
+		if !l.Participant(g, l.Self()) || !l.Participant(g, peer) {
+			continue
+		}
+		if p, ok := l.MemberProfile(g, peer); ok && p.Name != "" {
+			return p.Name, p.Avatar
+		}
+	}
+	return "", nil
 }
 
 // AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact

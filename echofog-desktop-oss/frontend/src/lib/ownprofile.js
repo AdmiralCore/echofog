@@ -1,12 +1,79 @@
-import { writable } from 'svelte/store';
+// The own profile in the spaces (docs/protocol/v2/member-profile.md): the name shown to people and a small
+// picture. The window hands them to the core at the start and on a save; the core keeps the limit of one
+// record per ten minutes and writes nothing when nothing changed.
+import { writable, get } from 'svelte/store';
+import { displayName } from './contact.js';
+import { squarePicture } from './picture.js';
 
 export const AVATAR_MAX = 16 * 1024;
+const NAME_MAX = 64;
+
+/** The picture of the open profile as base64, '' for none (for the screens). */
 export const ownAvatar = writable('');
-export const pictureKind = () => '';
-export const profileName = () => '';
-export const loadAvatar = () => '';
-export const saveAvatar = () => {};
-export const pickAvatar = async () => '';
-export const publishProfile = async () => {};
-export const publisher = () => ({ tick: async () => {} });
-export const memberName = () => '';
+
+/** 'jpeg', 'png' or 'webp' by the first bytes of a picture; '' for anything else. */
+export function pictureKind(b) {
+  const is = (at, sig) => sig.every((v, i) => b[at + i] === v);
+  if (is(0, [0xff, 0xd8, 0xff])) return 'jpeg';
+  if (is(0, [0x89, 0x50, 0x4e, 0x47])) return 'png';
+  if (is(0, [0x52, 0x49, 0x46, 0x46]) && is(8, [0x57, 0x45, 0x42, 0x50])) return 'webp';
+  return '';
+}
+
+/** The name the record takes: the one shown to people, else the profile's own. */
+export function profileName(shown, profile) {
+  return Array.from((shown || '').trim() || (profile || '').trim()).slice(0, NAME_MAX).join('').trim();
+}
+
+// the picture is kept per profile: one account never hands over the picture of another
+const avatarKey = (profile) => 'echofog.avatar.' + profile;
+
+export function loadAvatar(profile) {
+  let v = '';
+  try { v = localStorage.getItem(avatarKey(profile)) || ''; } catch (_) { /* private mode */ }
+  ownAvatar.set(v);
+  return v;
+}
+
+export function saveAvatar(profile, b64) {
+  try { localStorage.setItem(avatarKey(profile), b64 || ''); } catch (_) { /* private mode */ }
+  ownAvatar.set(b64 || '');
+}
+
+/** A picked file as the picture of the record: 96 px JPEG of at most 16 KiB, as base64. Throws an Error
+ *  whose message is the i18n key of the reason. */
+export async function pickAvatar(file, shrink = squarePicture) {
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (!pictureKind(head)) throw new Error('settings.avatar.badType');
+  try {
+    return await shrink(file, 96, AVATAR_MAX);
+  } catch (err) {
+    throw new Error(/too large/.test(err?.message || '') ? 'settings.avatar.tooBig' : 'settings.avatar.unreadable');
+  }
+}
+
+export function publishProfile(App, profile) {
+  return App.SetOwnProfile(profileName(get(displayName), profile), loadAvatar(profile));
+}
+
+/** Hands the profile over at the start: tick() again until the core takes it (its network part may not be
+ *  up yet), at most `tries` times. */
+export function publisher(App, profileOf, tries = 24) {
+  let done = false;
+  let busy = false;
+  return {
+    async tick() {
+      if (done || busy || tries <= 0) return;
+      const p = profileOf();
+      if (!p) return;
+      busy = true;
+      tries--;
+      try { await publishProfile(App, p); done = true; } catch (_) { /* the next tick */ } finally { busy = false; }
+    },
+  };
+}
+
+/** Who a member is on the screen: my own alias for a contact, else the name they published, else the id. */
+export function memberName(member, alias, short) {
+  return alias || member.name || short(member.peerId);
+}

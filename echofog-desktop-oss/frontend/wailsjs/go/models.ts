@@ -1998,6 +1998,8 @@ export namespace node {
 	    peerId: string;
 	    ts: number;
 	    invite?: string;
+	    name?: string;
+	    avatar?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupJoinRequestDTO(source);
@@ -2008,6 +2010,8 @@ export namespace node {
 	        this.peerId = source["peerId"];
 	        this.ts = source["ts"];
 	        this.invite = source["invite"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
 	    }
 	}
 	export class GroupMemberDTO {
@@ -2024,6 +2028,9 @@ export namespace node {
 	    canTransfer: boolean;
 	    timeout?: number;
 	    canTimeout: boolean;
+	    name?: string;
+	    avatar?: string;
+	    canAddContact?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupMemberDTO(source);
@@ -2044,6 +2051,9 @@ export namespace node {
 	        this.canTransfer = source["canTransfer"];
 	        this.timeout = source["timeout"];
 	        this.canTimeout = source["canTimeout"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
+	        this.canAddContact = source["canAddContact"];
 	    }
 	}
 	export class GroupMessageDTO {

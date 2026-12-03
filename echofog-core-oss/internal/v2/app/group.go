@@ -1582,7 +1582,8 @@ func (a *App) GroupJoinRequests(id string) ([]JoinRequest, error) {
 			_ = a.cfg.Store.Delete(e.Key) // somebody else who may let in did
 			continue
 		}
-		out = append(out, JoinRequest{Node: nodeHexOfPub(pub), TS: r.TS, Invite: r.Label})
+		name, avatar := a.spaceProfile(types.PeerPubKeyToID(pub))
+		out = append(out, JoinRequest{Node: nodeHexOfPub(pub), TS: r.TS, Invite: r.Label, Name: name, Avatar: avatar})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
 	return out, nil

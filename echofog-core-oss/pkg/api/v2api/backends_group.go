@@ -199,13 +199,31 @@ func (b *MsgBackend) standing(groupID string, ms []app.GroupMember) myStanding {
 }
 
 // SetOwnProfile publishes this account's name and picture in every space it is in.
-func (b *MsgBackend) SetOwnProfile(name, avatarBase64 string) error { return nil }
+func (b *MsgBackend) SetOwnProfile(name, avatarBase64 string) error {
+	var avatar []byte
+	if avatarBase64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(avatarBase64)
+		if err != nil {
+			return Err(app.ErrBadProfile)
+		}
+		avatar = raw
+	}
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.SetOwnProfile(ctx, name, avatar))
+}
 
 // AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact.
-func (b *MsgBackend) AllowContactFromSpaces() (bool, error) { return false, nil }
+func (b *MsgBackend) AllowContactFromSpaces() (bool, error) {
+	return b.app.AllowContactFromSpaces(), nil
+}
 
 // SetAllowContactFromSpaces turns that setting on or off.
-func (b *MsgBackend) SetAllowContactFromSpaces(on bool) error { return nil }
+func (b *MsgBackend) SetAllowContactFromSpaces(on bool) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.SetAllowContactFromSpaces(ctx, on))
+}
 
 func (b *MsgBackend) AddContactFromSpace(groupID, node string) error {
 	return Err(b.app.AddContactFromSpace(groupID, node))
@@ -489,7 +507,11 @@ func (b *MsgBackend) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, e
 	}
 	out := make([]GroupJoinRequestDTO, 0, len(list))
 	for _, r := range list {
-		out = append(out, GroupJoinRequestDTO{PeerID: r.Node, TS: r.TS, Invite: r.Invite})
+		d := GroupJoinRequestDTO{PeerID: r.Node, TS: r.TS, Invite: r.Invite, Name: r.Name}
+		if len(r.Avatar) > 0 {
+			d.Avatar = pictureDataURL(r.Avatar)
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }

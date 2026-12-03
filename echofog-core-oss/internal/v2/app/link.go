@@ -184,6 +184,10 @@ func UserMessage(err error) string {
 		return fmt.Sprintf("Медленный режим: писать в этом канале можно через %d с", se.Secs)
 	}
 	switch {
+	case errors.Is(err, ErrBadProfile):
+		return "Имя или картинка не подходят: имя до 64 знаков, картинка JPEG или WebP не больше 16 КБ"
+	case errors.Is(err, ErrNoPermit):
+		return "Участник не разрешил добавлять себя из этого пространства или разрешение истекло"
 	case errors.Is(err, ErrSelf):
 		return "Это ссылка на этот же узел"
 	case errors.Is(err, ErrBlocked):

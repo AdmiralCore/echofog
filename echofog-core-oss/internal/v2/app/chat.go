@@ -409,6 +409,8 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 			if node, ok := nodeBytes(ref.ID); ok {
 				e.Online = a.Connected(types.PeerID(node))
 			}
+		} else if name, avatar := a.spaceProfile(c.Peer); name != "" {
+			e.Name, e.Avatar = name, avatar
 		}
 	} else {
 		e.Kind = "group"

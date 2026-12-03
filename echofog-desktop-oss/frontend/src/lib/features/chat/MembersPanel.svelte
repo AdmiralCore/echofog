@@ -7,7 +7,9 @@
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
   import Skeleton from '../../components/ui/Skeleton.svelte';
-  import { useChat } from './context.js';
+    import { aliasOf } from '../../stores/people.js';
+  import { memberName } from '../../ownprofile.js';
+  import { short } from '../../format.js';
 
   /** A space's members by role, always at hand at the right of the chat (the full list with what a
    *  manager may do to each is in the space settings, one button away). */
@@ -16,7 +18,6 @@
   export let float = false;
 
   const dispatch = createEventDispatcher();
-  const { nameOf } = useChat();
 
   let members = null;
   let roles = [];
@@ -46,7 +47,7 @@
       list: [...list].sort((a, b) => Number(!!b.online) - Number(!!a.online)),
     }));
   })();
-  const nameOfMember = (m) => (m.isMe ? $t('common.you') : $nameOf(m.peerId));
+  $: nameOfMember = (m) => (m.isMe ? $t('common.you') : memberName(m, $aliasOf(m.peerId), (id) => short(id, 4)));
 </script>
 
 <aside class="mpanel" class:float aria-label={$t('chats.membersPanel')}>
@@ -66,7 +67,7 @@
       <div class="rhead">{#if g.color}<span class="rd" style:background={g.color}></span>{/if}{$t('chats.roleCount', { role: roleLabel(g.id, g.title), n: g.list.length })}</div>
       {#each g.list as m (m.peerId)}
         <div class="mem" class:off={!m.online} title={m.online ? $t('common.online') : $t('common.offline')}>
-          <span class="av"><Avatar id={m.peerId} name={nameOfMember(m)} size={28} /><span class="presence" class:on={m.online}></span></span>
+          <span class="av"><Avatar id={m.peerId} name={nameOfMember(m)} src={m.avatar || ''} size={28} /><span class="presence" class:on={m.online}></span></span>
           <span class="nm" style:color={m.online && g.color ? g.color : null}>{nameOfMember(m)}</span>
           {#if m.timeout}<span class="to" title={$t('chats.to.until', { when: new Date(m.timeout * 1000).toLocaleString() })}><Icon name="clock" size={12} /></span>{/if}
         </div>

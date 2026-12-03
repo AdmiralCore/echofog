@@ -3,16 +3,18 @@
   import { membersVersion } from '../../stores/chats.js';
   import { t } from '../../i18n/index.js';
   import Avatar from '../../components/ui/Avatar.svelte';
-  import { useChat } from './context.js';
+  import { aliasOf } from '../../stores/people.js';
+  import { memberName } from '../../ownprofile.js';
+  import { short } from '../../format.js';
 
   /** Requests to join a group (by an invitation that asks for approval), for whoever may let
    *  members in: accept lets the newcomer in, decline tells them. Shown only while some wait. */
   export let conv;
 
-  const { nameOf } = useChat();
   let list = [];
   let busy = '';
   let error = '';
+  $: nameOfRequest = (r) => memberName(r, $aliasOf(r.peerId), (id) => short(id, 4));
 
   $: void $membersVersion, load(conv.groupId);
   async function load(id) {
@@ -37,9 +39,9 @@
     <div class="eyebrow">{$t('chats.req.title', { n: list.length })}</div>
     {#each list as r (r.peerId)}
       <div class="req">
-        <Avatar id={r.peerId} name={$nameOf(r.peerId)} size={28} />
+        <Avatar id={r.peerId} name={nameOfRequest(r)} src={r.avatar || ''} size={28} />
         <div class="grow meta">
-          <span class="nm">{$nameOf(r.peerId)}</span>
+          <span class="nm">{nameOfRequest(r)}</span>
           {#if r.invite}<span class="small faint">{$t('chats.req.via', { label: r.invite })}</span>{/if}
         </div>
         <button class="ghost small" disabled={busy === r.peerId} on:click={() => decide(r, false)}>{$t('chats.req.decline')}</button>

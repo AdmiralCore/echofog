@@ -9,6 +9,7 @@
   import CountryAsk from '../components/CountryAsk.svelte';
   import { needCountry, refreshCountry } from '../stores/country.js';
   import { profile } from '../stores/session.js';
+  import { publisher } from '../ownprofile.js';
   import { chats, activeId, listedChats } from '../stores/chats.js';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
@@ -152,7 +153,10 @@
   }
   $: statusText = netText(net, $t);
 
+  // the members of the spaces see my name and picture: handed over once the core takes them
+  const ownProfile = publisher(App, () => $profile);
   async function refresh() {
+    ownProfile.tick();
     try { net = await App.GetNetworkStatus(); netStatus.set(net); } catch (_) { /* keep last */ }
   }
 

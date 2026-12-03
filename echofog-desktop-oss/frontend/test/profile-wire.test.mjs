@@ -87,7 +87,7 @@ test('the desktop app binds the four calls to the frontend (Go, Wails bindings)'
   const go = readFileSync(new URL('../../app_spaces.go', import.meta.url), 'utf8');
   const js = readFileSync(new URL('../wailsjs/go/main/App.js', import.meta.url), 'utf8');
   for (const name of ['SetOwnProfile', 'AllowContactFromSpaces', 'SetAllowContactFromSpaces', 'AddContactFromSpace']) {
-    assert.match(go, new RegExp(`func \(a \*App\) ${name}\(`), name + ' in Go');
-    assert.match(js, new RegExp(`export function ${name}\(`), name + ' in App.js');
+    assert.ok(go.includes(`func (a *App) ${name}(`), name + ' in Go');
+    assert.ok(js.includes(`export function ${name}(`), name + ' in App.js');
   }
 });
