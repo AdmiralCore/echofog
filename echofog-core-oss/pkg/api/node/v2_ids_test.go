@@ -14,7 +14,7 @@ import (
 func TestV2OwnIDIsTheNodeID(t *testing.T) {
 	a := newV2Peer(t, "a")
 	a.other = a
-	require.Equal(t, a.wantNode(), a.api.GetMyID(), "before the node starts")
+	require.Empty(t, a.api.GetMyID(), "the identity key is read on start")
 	a.start()
 	require.Equal(t, a.wantNode(), a.api.GetMyID())
 
