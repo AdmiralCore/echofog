@@ -1,7 +1,8 @@
-// The life of one 3D background canvas (components/ThemeLayers.svelte).
+// The life of the 3D background canvas of a window (components/ThemeLayers.svelte): what happens when the browser does not give the
+// WebGL context back, and when the window goes to a screen with another scale.
 
-export function createScene() {
-  return { frame() {}, resize() {}, alive: () => false, release() {} };
+export function createStuckTimer() {
+  return { arm() {}, disarm() {} };
 }
 
 export function watchDpr() {
