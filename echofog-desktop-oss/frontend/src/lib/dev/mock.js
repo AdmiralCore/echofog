@@ -1750,6 +1750,12 @@ Object.assign(impl, {
     logChanged(keyOf(ref), m);
     return null;
   },
+  ChatForward: (src, id, dst) => {
+    const m = find(chatOf(src), id);
+    const meta = m.metadata ? JSON.parse(m.metadata) : {};
+    meta.fwd ||= { from: m.mine ? 'me' : String(m.author || '').slice(0, 8) };
+    return impl.ChatSend(dst, { text: m.text, replyTo: '', thread: '', metadata: JSON.stringify(meta) });
+  },
   ChatPin: (ref, id, on) => {
     const c = chatOf(ref);
     if (!c.upgraded && ref.kind === 'group') throw new Error(NOT_UPGRADED);
@@ -1945,7 +1951,7 @@ if (BRIDGE) {
   const base = 'http://127.0.0.1:' + BRIDGE;
   const BRIDGED = ['GetMyID', 'GetMyPubKey', 'GetContacts', 'GetBlockedPeers', 'GetMessageRequests', 'AcceptMessageRequest',
     'DismissMessageRequest', 'BlockPeer', 'UnblockPeer', 'ListGroups', 'ListGroupMembers', 'GetGroupInvite', 'SetGroupRole',
-    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatMarkRead',
+    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatForward', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
     'InviteToCall', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',

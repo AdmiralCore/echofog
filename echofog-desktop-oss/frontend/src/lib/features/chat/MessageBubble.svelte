@@ -15,6 +15,7 @@
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone, toneClass } from '../../tones.js';
+  import { parseForward } from '../../forward.js';
   import { findGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
   import { onDestroy, onMount } from 'svelte';
@@ -97,6 +98,8 @@
   // the tone (docs/protocol/v2/tones.md): a hint for the view, never part of the text. Both reduce
   // motion settings turn the animation off and keep the static look.
   $: tone = !m.deleted ? parseTone(m.meta) : '';
+  // "forwarded from" (docs/protocol/v2/forward.md): what the sender states, shown above the message
+  $: forwardedFrom = !m.deleted ? parseForward(m.meta) : '';
   $: reduced = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
 
   // a combo (docs/protocol/v2/combos.md): five people with one reaction inside a minute. The
@@ -168,6 +171,7 @@
       {/if}
     </button>
   {/if}
+  {#if forwardedFrom}<div class="fwd small faint"><Icon name="reply" size={12} /> {$t('chats.forwardedFrom', { name: forwardedFrom })}</div>{/if}
   {#if m.deleted}
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}
@@ -275,6 +279,7 @@
 
   /* ---- tones (docs/protocol/v2/tones.md) ---------------------------------------------------- */
   /* the static look always; the animation only when motion is allowed (.anim, not .still) */
+  .fwd { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; font-style: italic; overflow-wrap: anywhere; }
   .text.tone { display: inline-block; max-width: 100%; }
   .text.tone-whisper { font-size: .86em; opacity: .6; }
   .text.tone-shout { font-size: 1.24em; font-weight: 700; line-height: 1.3; }
