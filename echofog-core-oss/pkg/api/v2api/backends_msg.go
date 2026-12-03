@@ -25,6 +25,7 @@ type Messenger interface {
 	ChatPin(ctx context.Context, ref app.ChatRef, id string, on bool) error
 	ChatMarkRead(ctx context.Context, ref app.ChatRef, id string) error
 	SubscribeChats(fn func(app.ConvChange)) (cancel func())
+	WatchMessageState(fn func(event, state string)) (cancel func())
 	NodeOfPeer(peer string) (string, bool)
 	ChatNotify(ref app.ChatRef) (string, error)
 	SetChatNotify(ref app.ChatRef, mode string) error
@@ -134,6 +135,7 @@ type MsgBackend struct {
 	cancelGroup func()
 	cancelFile  func()
 	cancelRing  func()
+	cancelState func()
 }
 
 // checkDoodle validates the optional drawing an outgoing message carries

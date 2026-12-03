@@ -308,8 +308,20 @@ func (b *MsgBackend) MessageHandler() <-chan *dto.MessageDTO {
 	return ClosedChannel[*dto.MessageDTO]()
 }
 
-// OnMessageState has nothing to say: the state of a message is part of the chat message itself.
-func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {}
+// OnMessageState calls cb when a message of ours moves on: a chat read again would show it, but nothing else
+// tells a window to read. A later subscription replaces the earlier one, nil stops it.
+func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancelState != nil {
+		b.cancelState()
+		b.cancelState = nil
+	}
+	if cb == nil {
+		return
+	}
+	b.cancelState = b.app.WatchMessageState(func(event, state string) { cb(MessageStateDTO{ID: event, State: state}) })
+}
 
 // ---- attachments -----------------------------------------------------------------------------------------------
 

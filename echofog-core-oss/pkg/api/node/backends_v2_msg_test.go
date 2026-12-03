@@ -131,6 +131,7 @@ func (f *fakeMsg) ChatMarkRead(_ context.Context, _ app.ChatRef, id string) erro
 	f.note("read:" + id)
 	return f.fail
 }
+func (f *fakeMsg) WatchMessageState(func(event, state string)) func() { return func() {} }
 func (f *fakeMsg) SubscribeChats(fn func(app.ConvChange)) func() {
 	f.mu.Lock()
 	f.chatSubs = append(f.chatSubs, fn)
