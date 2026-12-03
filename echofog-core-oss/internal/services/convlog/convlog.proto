@@ -36,6 +36,10 @@ message MsgBody {
   bool all = 5;
   // Added later (T11.3e): one file the message carries; older readers keep the field as unknown.
   Attachment att = 6;
+  // A service message (docs/protocol/v2/group-look.md §5): the file it carries is the media of a group's look. It
+  // counts nowhere (no unread, no last message, no notice). Honoured only on a message with an attachment whose
+  // author may publish the group's look; from anybody else it is ignored and the message is an ordinary one.
+  bool silent = 7;
 }
 
 // Attachment is a file in a MSG event: its bytes come over files/2 from the author and from holders.

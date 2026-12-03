@@ -123,6 +123,7 @@ export namespace convlog {
 	    deleted: boolean;
 	    deletedBy?: string;
 	    withheld?: boolean;
+	    silent?: boolean;
 	    pinned: boolean;
 	    pinnedBy?: string;
 	    pinnedAt?: number;
@@ -162,6 +163,7 @@ export namespace convlog {
 	        this.deleted = source["deleted"];
 	        this.deletedBy = source["deletedBy"];
 	        this.withheld = source["withheld"];
+	        this.silent = source["silent"];
 	        this.pinned = source["pinned"];
 	        this.pinnedBy = source["pinnedBy"];
 	        this.pinnedAt = source["pinnedAt"];
