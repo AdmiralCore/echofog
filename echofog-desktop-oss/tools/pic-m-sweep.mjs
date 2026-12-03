@@ -3,7 +3,8 @@
 // path (TestNvencQualityBench, so run it under tools/lock.sh heavy, one at a time, never in the owner's call) and scored
 // by vmaf-compare. Results go to <out>/<clip>-<scenario>-r<k>.json and the table to <out>/table.md.
 //
-//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips --out D:/echofog-clips/results/as-is [--repeats 3] [--only desk]
+//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips --out D:/echofog-clips/results/as-is [--repeats 3] [--only desk,dark]
+//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/results/real --only game3d,chat,video,cuts,dark
 //
 // The clip files are <clip>-2160p60.mkv and <clip>-1440p144.mkv (see D:/echofog-clips/gen-clips.sh). The matrix of the
 // encoder (preset, AQ, buffer, layers, IDR) comes from the environment, as TestNvencQualityBench reads it; with nothing
@@ -21,11 +22,15 @@ export const SCENARIOS = [
   { name: '1440p144@38', size: '2560x1440', fps: 144, kbps: 38000, master: '1440p144' },
   { name: '2160p60@35', size: '3840x2160', fps: 60, kbps: 35000, master: '2160p60' },
 ];
-export const CLIPS = ['desk', 'game', 'cuts', 'dark'];
+export const CLIPS = ['desk', 'game', 'game3d', 'chat', 'video', 'cuts', 'dark'];
 
 /** The clips --only names (a comma list; empty: all), in the order of CLIPS. */
 export function selectClips(only) {
-  return CLIPS;
+  if (!only) return CLIPS;
+  const want = only.split(',');
+  const unknown = want.find((c) => !CLIPS.includes(c));
+  if (unknown) throw new Error('unknown clip ' + unknown);
+  return CLIPS.filter((c) => want.includes(c));
 }
 
 const arg = (name, def) => {
@@ -80,7 +85,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const b = spawnSync('go', ['test', '-c', '-o', exe, './internal/nativecap/'], { cwd: pkg, env: { ...process.env, GOWORK: 'off' }, encoding: 'utf8' });
   if (b.status !== 0) { console.error(b.stderr); process.exit(1); }
   const results = {};
-  for (const clip of CLIPS.filter((c) => !only || c === only)) {
+  for (const clip of selectClips(only)) {
     for (const s of SCENARIOS.filter((x) => !scn || x.name === scn)) {
       const ref = join(clips, `${clip}-${s.master}.mkv`);
       if (!existsSync(ref)) { console.error('missing', ref); process.exit(1); }
