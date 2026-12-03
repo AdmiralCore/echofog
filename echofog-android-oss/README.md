@@ -6,20 +6,21 @@ gomobile) and the desktop interface (`echofog-desktop-oss/frontend`) in a web vi
 
 **What works:** a clean install makes a new account (the phrase is shown once, on a native screen that cannot be
 captured) or restores one from its phrase; the account is sealed by a key of the Android Keystore. The
-interface loads from the package and talks to the core over a message port: the desktop's country and entry
-node cards, and a short screen of contacts and messages. The host asks before the country, the entry node or a
+interface loads from the package and talks to the core over a message port: the desktop's screens, with login,
+contacts, direct chats and the country and entry node cards answered
+([list](../docs/design/android-bridge-contract.md)). The host asks before the country, the entry node or a
 contact changes. The core follows the window and the service (foreground, limited, suspended). Staying
 connected is opt-in: the app asks once; without a yes there is no service, and a scheduled job fetches the
 mailbox about every 15 minutes, with no push service. A new message shows a notification that says only "New
 message"; a stranger's request is quiet.
-**What does not yet:** the desktop's chats, spaces, files, calls and settings; showing the phrase again; a
+**What does not yet:** spaces, groups, files, calls and most settings; locking the app with a password; showing the phrase again; a
 phrase with an extra passphrase; an entry list (one entry node is kept, and one given as a link stops working
 when the link's card expires); VPN. The core's own texts are Russian in both languages.
 
 ## Test harness
 
 `harness/` is test tooling, not a part of the app: an instrumentation package that gives the running debug build
-the binding's named commands (join, contacts, messages), which no screen reaches yet. The system runs it only
+the binding's named commands (join, contacts, messages). The system runs it only
 over a package signed with the same key.
 
 ```bash

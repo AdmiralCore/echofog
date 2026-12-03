@@ -19,6 +19,27 @@ The headings inside a group are the file that holds the code.
 | E | 49 |
 | all | 298 |
 
+## Open on Android
+
+The allow list of the binding (`mobile`, E19-2d). Arguments and results are those of the desktop's `App`
+(`v2api` shapes). A name that is not here answers "not available on Android yet". `*`: the host asks the user
+in its own dialog first.
+
+- Login: `GetProfiles`, `SelectProfile`, `IsRegistered`, `AutoUnlock`, `StartNode`, `GetMyID`, `GetMyPubKey`,
+  `GetProtocol`. The host makes and seals the account, so there is one profile, it opens without a password,
+  and `Register`, `Recover`, `Login`, `Lock` and `Logout` are not listed.
+- Network: `GetNetworkStatus`, `GetAccessStatus`, `ParseInvite`, `JoinInvite`*.
+- Contacts: `GetContacts`, `GetContactLink`, `AddContactByKey`*, `DeleteContact`, `SetContactProfile`,
+  `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`.
+- Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
+  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`.
+- Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
+  `RemoveBootstrapNode`*, `CheckBootstrapNode`.
+
+Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
+`ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
+nothing. `message:state` and `peer:state` are not sent yet.
+
 ## A. A protocol 2 domain backend implements it (moves with the extraction)
 
 - `backends_v2_call.go`: CallStreamStats, GetCallPath, GetCallRelays, GetCallRoster, GetCallSlots,
