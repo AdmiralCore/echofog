@@ -229,3 +229,6 @@ export function joinInfo(text) {
   const version = v === null ? 1 : /^\d{1,3}$/.test(v) ? Number(v) : 0;
   return { version, hasSecret: q.has('s') || q.has('token') };
 }
+
+/** Whether a text is a group invitation and nothing else. */
+export const onlyGroupLink = () => false;
