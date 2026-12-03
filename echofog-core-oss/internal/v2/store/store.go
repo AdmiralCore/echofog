@@ -55,6 +55,8 @@ var (
 	ErrSchemaCorrupt = errors.New("store: schema number cannot be read")
 	// ErrNoDir is returned by Open without a directory.
 	ErrNoDir = errors.New("store: no directory")
+	// ErrCloseTimeout is returned by Close when the database did not close in time.
+	ErrCloseTimeout = errors.New("store: close did not finish")
 )
 
 // Options configures a store.
@@ -75,6 +77,9 @@ type Options struct {
 	// rings, so it is not constrained to the desktop's small cache (INV-6B-VPS). Ignored when
 	// MemCapMB is positive (the mobile set wins).
 	Server bool
+
+	// CloseTimeout bounds Close. Zero or less is defaultCloseTimeout.
+	CloseTimeout time.Duration
 
 	// Log receives one warning per repair or migration. Nil is silent.
 	Log *slog.Logger
