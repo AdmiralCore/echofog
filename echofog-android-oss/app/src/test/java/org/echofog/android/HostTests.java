@@ -235,7 +235,8 @@ public final class HostTests {
         test("a call that changes the way into the network waits for the host's yes", () -> {
             for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
                     "AddContactByKey", "JoinInvite", "AcceptMessageRequest",
-                    "JoinGroup", "TransferGroupOwnership", "RevokeContactLink"}) {
+                    "JoinGroup", "TransferGroupOwnership", "RevokeContactLink",
+                    "LeaveGroup", "RemoveGroupMember"}) {
                 FakeCore core = new FakeCore();
                 Out out = new Out();
                 AskingHost host = new AskingHost();

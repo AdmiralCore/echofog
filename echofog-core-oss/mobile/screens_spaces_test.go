@@ -70,7 +70,9 @@ func TestASpaceThroughTheDesktopNames(t *testing.T) {
 		t.Fatalf("InspectGroupInvite = %v", p)
 	}
 	d, err := DescribeCall("JoinGroup", invite)
-	if err != nil || !strings.Contains(d, `"kind":"space"`) || !strings.Contains(d, `"node":"`+g.ID[:8]+`"`) || strings.Contains(d, "Другое") {
+	// the digits of this space, not the prefix every space ID starts with
+	short := strings.TrimPrefix(g.ID, "fog_grp2_")[:8]
+	if err != nil || !strings.Contains(d, `"kind":"space"`) || !strings.Contains(d, `"node":"`+short+`"`) || strings.Contains(d, "Другое") {
 		t.Fatalf("DescribeCall(JoinGroup) = %s, %v", d, err)
 	}
 	if _, err := DescribeCall("JoinGroup", "secretvalue"); err == nil || strings.Contains(err.Error(), "secretvalue") {
