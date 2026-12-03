@@ -105,6 +105,8 @@ type BootstrapNode struct {
 	// Builtin marks an entry of the signed official list; Index is its 1-based number there.
 	Builtin bool `json:"builtin,omitempty"`
 	Index   int  `json:"index,omitempty"`
+	// FromLink marks a node that came with a join link (bootstrap-list.md section 5).
+	FromLink bool `json:"fromLink,omitempty"`
 	// Enabled is false when the user switched a built-in entry off; a custom entry is always on.
 	Enabled bool `json:"enabled"`
 	// Kind is "card", "device" or "addr" for a v2 entry.

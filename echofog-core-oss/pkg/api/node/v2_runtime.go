@@ -58,6 +58,11 @@ type v2Hooks struct {
 	// ReleaseKeys are the release public keys of the build (tests). Nil leaves the release
 	// manager off, as in a build without release keys.
 	ReleaseKeys []keys.AKey
+	// ListKeys, ListSites and ListHTTP replace the list keys of the build, the sites of the signed
+	// entry list and the client that asks them (tests).
+	ListKeys  []keys.AKey
+	ListSites []string
+	ListHTTP  func() *http.Client
 	// HTTP replaces the node's own lookup client (tests of the release mirrors). Nil uses
 	// NodeApi.OwnHTTPClient, through the proxy or the VPN exit, or no client in anonymous mode.
 	HTTP func() *http.Client

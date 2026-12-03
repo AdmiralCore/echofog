@@ -31,11 +31,11 @@ func TestV2BootstrapManifestDeliversSignedList(t *testing.T) {
 	third := listSigner(t, 9)
 	foreign := listSigner(t, 10)
 
-	// The manifest needs two of the three compiled release keys; the list needs only one (the
-	// 0.3.0 decision). The signer's key is the one the list is sealed with.
-	oldKeys := bootstrap.ReleaseKeys
-	bootstrap.ReleaseKeys = []keys.AKey{signer.Public()}
-	t.Cleanup(func() { bootstrap.ReleaseKeys = oldKeys })
+	// The manifest needs two of the three release keys; the list is trusted under the list keys
+	// alone (bootstrap-list.md section 3): a release key that is not a list key signs no list.
+	oldKeys := bootstrap.ListKeys
+	bootstrap.ListKeys = []keys.AKey{signer.Public()}
+	t.Cleanup(func() { bootstrap.ListKeys = oldKeys })
 
 	p := newV2Peer(t, "bootmanifest")
 	p.api.v2h.ReleaseKeys = []keys.AKey{signer.Public(), cosigner.Public(), third.Public()}
@@ -82,6 +82,7 @@ func TestV2BootstrapManifestDeliversSignedList(t *testing.T) {
 	require.NoError(t, offer(released+1, sealList(foreign, 6, bootLine+"\n")), "the manifest is valid")
 	require.NoError(t, offer(released+2, sealList(signer, 4, bootLine+"\n")), "the manifest is valid")
 	require.NoError(t, offer(released+3, []byte("not a signed list")), "the manifest is valid")
+	require.NoError(t, offer(released+4, sealList(cosigner, 6, bootLine+"\n")), "the manifest is valid")
 	st, err = p.api.GetBootstrapNodes()
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), st.Seq, "a refused list changed the applied seq")
@@ -91,7 +92,7 @@ func TestV2BootstrapManifestDeliversSignedList(t *testing.T) {
 	require.Equal(t, oldFile, kept, "a refused list replaced the old update file")
 
 	// A newer, properly signed list is written, applied and consumed.
-	require.NoError(t, offer(released+4, sealList(signer, 7, bootLine+"\n")))
+	require.NoError(t, offer(released+5, sealList(signer, 7, bootLine+"\n")))
 	st, err = p.api.GetBootstrapNodes()
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), st.Seq)
