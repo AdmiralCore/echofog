@@ -14,7 +14,7 @@
   import { ask } from '../stores/dialog.js';
   import { view } from '../stores/nav.js';
   import { panelHidden, setSelfCard, spaceCardOnScreen } from '../stores/panels.js';
-  import { fileError, loadTransfers, pickAndSend, sendPaths } from '../stores/files.js';
+  import { fileError, loadTransfers, pickAndSend } from '../stores/files.js';
   import { savedError } from '../stores/saved.js';
   import { nameOf } from '../stores/people.js';
   import { draftOf, keepDraft } from '../stores/drafts.js';
@@ -314,12 +314,7 @@
   // ---- files -------------------------------------------------------------------------------------
   onMount(() => {
     refreshLook(); // the feed background of this chat (a parchment one, say) is what the ink of an own colour is worked out against
-    // files dropped on the chat are offered to the contact or posted to the group
-    window.runtime?.OnFileDrop?.((_x, _y, paths) => {
-      if (conv.can.files && paths?.length) sendPaths(conv, paths, $activeChannel);
-    }, true);
   });
-  onDestroy(() => window.runtime?.OnFileDropOff?.());
   // an ended line (removed, banned): it leaves the list, by the person's word only
   // the request is sent again: the maker decides, we say nothing of the reason
   async function resendJoin() {
@@ -357,7 +352,7 @@
     <div class="chan-scrim" transition:fade={{ duration: 150 }} on:click={() => (chansOpen = false)}></div>
   {/if}
   {#if stage}<div class="stage-slot"><slot {compact} toggleChannels={() => (chansOpen = !chansOpen)} /></div>{/if}
-  <div class="main">
+  <div class="main" data-drop-here>
     <ChatHeader {conv} {back} channelsButton={compact} on:channels={() => (chansOpen = !chansOpen)} {searching} info={conv.kind === 'group' ? membersOpen : info} {threadsOpen} channel={shownChan} on:back={() => dispatch('back')} on:info={() => (conv.kind === 'group' ? toggleMembers() : toggleInfo())} on:threads={toggleThreads}
       on:search={() => (searching ? closeSearch() : openSearch())} on:call={(e) => call(e.detail)} on:achievements={() => (achievementsOpen = true)} />
 

@@ -9,7 +9,10 @@
   import CountryAsk from '../components/CountryAsk.svelte';
   import { needCountry, refreshCountry } from '../stores/country.js';
   import { profile } from '../stores/session.js';
-  import { chats, activeId, listedChats } from '../stores/chats.js';
+  import { chats, activeId, listedChats, activeChannel, openChat } from '../stores/chats.js';
+  import { sendPaths } from '../stores/files.js';
+  import { handleFileDrop } from '../filedrop.js';
+  import { get } from 'svelte/store';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
   import { view, focus } from '../stores/nav.js';
@@ -208,6 +211,20 @@
     poll = setInterval(() => { now = Date.now(); refresh(); }, 5000);
     countryPoll = setInterval(refreshCountry, 30000); // the automatic country may become known after a while
   });
+  // files dropped from the file manager: on the open chat, a chat row or a space (Wails keeps one listener only)
+  onMount(() => {
+    window.runtime?.OnFileDrop?.((x, y, paths) => handleFileDrop(x, y, paths, {
+      elementAt: (px, py) => document.elementFromPoint(px, py),
+      activeId: () => (get(view) === 'chats' ? get(activeId) : ''),
+      chats: () => get(chats),
+      channel: () => get(activeChannel),
+      showChats: () => view.set('chats'),
+      openChat,
+      send: sendPaths,
+    }), true);
+  });
+  onDestroy(() => window.runtime?.OnFileDropOff?.());
+
   onDestroy(() => { clearInterval(poll); clearInterval(countryPoll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
 </script>
 

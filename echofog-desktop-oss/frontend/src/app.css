@@ -534,3 +534,7 @@ tbody tr:hover { background: var(--hover); }
 [data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
   animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important;
 }
+
+/* a chat row or a space takes files dropped on it (Wails reads the property, lib/filedrop.js the attribute) */
+[data-drop-chat] { --wails-drop-target: drop; }
+[data-drop-chat].wails-drop-target-active { outline: 2px dashed var(--accent); outline-offset: -3px; }
