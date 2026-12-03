@@ -16,6 +16,11 @@ export default {
     'logs.shown': { one: '{n} line', other: '{n} lines' },
     'logs.paused': 'scroll is paused, new lines are waiting',
     'logs.jump': 'Show new lines',
+    'logs.openFolder': 'Open the log folder',
+    'logs.devReport': 'Collect a report for the developer',
+    'logs.devNote': 'A zip on the desktop: the end of the logs and the build version. No profile and no keys; addresses and links are removed. Nothing is sent.',
+    'logs.devSaved': 'Report saved: {path}',
+    'logs.devShow': 'Show the file',
   },
   ru: {
     'logs.title': 'Логи',
@@ -33,5 +38,10 @@ export default {
     'logs.shown': { one: '{n} строка', few: '{n} строки', many: '{n} строк', other: '{n} строки' },
     'logs.paused': 'прокрутка на паузе, есть новые строки',
     'logs.jump': 'Показать новые',
+    'logs.openFolder': 'Открыть папку журналов',
+    'logs.devReport': 'Собрать отчёт для разработчика',
+    'logs.devNote': 'Zip-архив на рабочем столе: конец журналов и версия сборки. Без профиля и ключей; адреса и ссылки вычищаются. Ничего не отправляется.',
+    'logs.devSaved': 'Отчёт сохранён: {path}',
+    'logs.devShow': 'Показать файл',
   },
 };

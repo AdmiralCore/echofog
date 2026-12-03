@@ -12,6 +12,7 @@
   import Button from './ui/Button.svelte';
   import Select from './ui/Select.svelte';
   import Sheet from './ui/Sheet.svelte';
+  import DevReport from './DevReport.svelte';
   import { t } from '../i18n/index.js';
 
   export let crash;
@@ -87,6 +88,8 @@
   <p class="small hint"><Icon name="eye" size={14} /> {$t('crash.check')}</p>
   {#if error}<p class="small error" role="alert">{error}</p>{/if}
   {#if savedPath}<p class="small muted" role="status">{$t('crash.saved', { path: savedPath })}</p>{/if}
+
+  <DevReport />
 
   {#if targets.length}
     <div class="row send end">

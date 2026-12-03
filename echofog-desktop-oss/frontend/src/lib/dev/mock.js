@@ -619,6 +619,9 @@ recent problems (the last 1 warnings and errors, cleaned):
 `,
   }),
   SaveConnectionReport: () => 'C:/Users/demo/echofog-report-mock.txt',
+  OpenLogFolder: () => {},
+  BuildDevReport: () => 'C:/Users/demo/Desktop/echofog-dev-report-mock.zip',
+  ShowDevReport: () => {},
   SaveStreamLog: (name) => 'C:/Users/demo/' + name,
   // ?crash: the last run crashed
   LastCrash: () => (new URLSearchParams(location.search).has('crash') ? {
