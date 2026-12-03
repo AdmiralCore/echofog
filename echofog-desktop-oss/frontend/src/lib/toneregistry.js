@@ -10,6 +10,7 @@
  *   frames   the keyframes of the movement (transform, opacity, text-shadow only: the block never moves);
  *   run      the rest of the animation shorthand;
  *   stagger  ms between one letter and the next (0 or none: all letters at once);
+ *   moves    what moves: '.g' (each letter, the default) or '.w' (each word);
  *   deco     an extra drawn thing: 'flames' behind the letters, 'hearts' after them;
  *   css      more rules of this tone; `&` stands for the tone's own selector;
  *   more     more keyframes of this tone, by name.
@@ -38,6 +39,7 @@ export const TONE_REGISTRY = [
     frames: '0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(-1px, -1px) rotate(-1.5deg); } 75% { transform: translate(1px, 0) rotate(1.5deg); }',
     run: '0.38s ease-in-out infinite',
     stagger: 20,
+    moves: '.w', // a moving letter would paint its light edge over its own fire
     deco: 'flames',
     // fire: a yellow-to-red gradient on the letters; over the video a still copy of the letter behind it gives a light edge
     css: [
@@ -151,7 +153,8 @@ export function toneCss(list = TONE_REGISTRY) {
   for (const e of list) {
     const own = `.tone-text.tone-${e.name}`;
     const delay = e.stagger ? ` animation-delay: calc(var(--i, 0) * ${e.stagger}ms);` : '';
-    rules.push(`${own}.anim .g { animation: tone-${e.name} ${e.run};${delay} }`);
+    const moves = e.moves === '.w' ? `${own}.anim .w, ${own}.anim .tg` : `${own}.anim .g`;
+    rules.push(`${moves} { animation: tone-${e.name} ${e.run};${delay} }`);
     for (const r of e.css || []) rules.push(r.replace(/&/g, own));
     frames.push(`@keyframes tone-${e.name} { ${e.frames} }`);
     for (const [name, body] of Object.entries(e.more || {})) frames.push(`@keyframes ${name} { ${body} }`);

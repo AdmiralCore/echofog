@@ -10,7 +10,7 @@ import { TONES } from '../src/lib/tones.js';
 test('each tone has its own movement, an unknown tone none', () => {
   const css = toneCss();
   assert.equal(TONES.length, 9);
-  for (const t of TONES) assert.match(css, new RegExp(`\.tone-text\.tone-${t}\.anim \.g \{ animation: tone-${t} `), t);
+  for (const t of TONES) assert.match(css, new RegExp(`\.tone-text\.tone-${t}\.anim \.[gw][^{]*\{ animation: tone-${t} `), t);
   assert.doesNotMatch(css, /tone-nope/);
 });
 
