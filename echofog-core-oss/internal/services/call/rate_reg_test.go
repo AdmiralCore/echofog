@@ -1,0 +1,97 @@
+package call
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// The age of the room's own send queue grades the path: from 50 ms the rate holds, from 150 ms it goes down a
+// little, from 400 ms it is cut hard (drops come much later than the delay a viewer feels).
+func TestRateReg_TheOwnQueueDelayGradesThePath(t *testing.T) {
+	for _, c := range []struct {
+		delay time.Duration
+		want  float64 // after the second tick, from a preset of 10 000
+	}{
+		{0, 10000}, {40 * time.Millisecond, 10000}, {60 * time.Millisecond, 10000},
+		{200 * time.Millisecond, 9000}, {500 * time.Millisecond, 7500},
+	} {
+		cm, room := pressureRoom(t)
+		room.pressure = func() (uint64, int) { return 0, 0 }
+		var delay time.Duration
+		room.queueDelay = func() time.Duration { return delay }
+		now := time.Now().Add(time.Hour)
+		cm.rateTickLocked(room, now)
+		delay = c.delay
+		cm.rateTickLocked(room, now.Add(rateInterval))
+		cm.pending = nil
+		assert.Equal(t, c.want, room.sendRate.kbps, "queue delay %v", c.delay)
+		cm.mu.Unlock()
+	}
+}
+
+// A queue of 50 ms holds: the rate does not climb while it stands.
+func TestRateReg_AQueueDelayOfFiftyHoldsTheClimb(t *testing.T) {
+	cm, room := pressureRoom(t)
+	defer cm.mu.Unlock()
+	room.pressure = func() (uint64, int) { return 0, 0 }
+	delay := time.Duration(0)
+	room.queueDelay = func() time.Duration { return delay }
+	now := time.Now().Add(time.Hour)
+	cm.rateTickLocked(room, now)
+	room.sendRate.kbps = 5000
+	delay = 60 * time.Millisecond
+	for i := 1; i <= 10; i++ {
+		cm.rateTickLocked(room, now.Add(time.Duration(i)*rateInterval))
+	}
+	cm.pending = nil
+	assert.Equal(t, 5000.0, room.sendRate.kbps)
+}
+
+// A stall left the rate far below what ran before, and the path is clean again: the rate is probed back at once,
+// not climbed two percent a tick under a figure the stall left behind.
+func TestRateReg_AfterAStallTheRateIsProbedBackFast(t *testing.T) {
+	r := &sendRateState{kbps: 800, from: 12000, ceiling: 12000, carried: 1500, clean: 0, sinceCut: rateCooldown + 1}
+	ticks := 0
+	for r.kbps < 0.95*12000 && ticks < 40 {
+		r.kbps = r.step(12000, 600, pathClean, 0)
+		ticks++
+	}
+	assert.LessOrEqual(t, ticks, 10, "ten ticks of rateInterval are five seconds")
+}
+
+// A probe that runs into the line again waits longer before the next one: no saw on a link that really is narrow.
+func TestRateReg_AFailedProbeWaitsLonger(t *testing.T) {
+	r := &sendRateState{kbps: 800, from: 12000, sinceCut: rateCooldown + 1}
+	probeAt := func() int {
+		n := 0
+		for before := r.kbps; r.kbps <= before*1.3 && n < 200; n++ {
+			before = r.kbps
+			r.kbps = r.step(12000, 600, pathClean, 0)
+		}
+		return n
+	}
+	first := probeAt()
+	for i := 0; i < 3; i++ {
+		r.kbps = r.step(12000, 600, pathHeavy, 0)
+		r.sinceCut = rateCooldown + 1
+	}
+	r.kbps, r.from = 800, 12000
+	assert.Greater(t, probeAt(), first, "the second probe waits longer than the first")
+}
+
+// SIM: three seconds of queue on a channel that is free again after them. The rate comes back to 95 % of the
+// preset within five seconds in 19 of 20 runs (STREAM-REG-1; before: 18-46 s).
+func TestRateRegSim_QueueThenFreeChannelRecoversFast(t *testing.T) {
+	rig := newSimRig(t)
+	ok, worst := 0, 0.0
+	for seed := int64(1); seed <= 20; seed++ {
+		r := runSim(rig, simStandQueueFree(seed))
+		if r.RecoverRateS >= 0 && r.RecoverRateS <= 5 {
+			ok++
+		}
+		worst = max(worst, r.RecoverRateS)
+	}
+	assert.GreaterOrEqual(t, ok, 19, "recovered within 5 s in %d of 20 runs, worst %.1f s", ok, worst)
+}

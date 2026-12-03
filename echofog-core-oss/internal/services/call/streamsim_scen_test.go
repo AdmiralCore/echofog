@@ -253,3 +253,11 @@ func simJudge(sc simScenario, r simResult) string {
 	}
 	return strings.Join(why, ", ")
 }
+
+// simStandQueueFree: the streamer's egress is narrow with a deep queue for 3 s, then free again.
+func simStandQueueFree(seed int64) simScenario {
+	free := simLink{RateKbps: 100000}
+	return simScenario{Name: "queue 3 s then free 1080p60 1to3", Seed: seed, Seconds: 120, Fps: 60, PresetKbps: 12000, Viewers: 3,
+		Streamer: &free, ReleaseAtS: 33,
+		Changes: []simChange{{AtS: 30, Node: 0, Link: simLink{RateKbps: 3000, QueueMs: 3000}}, {AtS: 33, Node: 0, Link: free}}}
+}
