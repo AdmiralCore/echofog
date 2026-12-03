@@ -105,3 +105,57 @@ func TestProfileErrorsHaveReadableText(t *testing.T) {
 		t.Fatalf("ErrNoPermit reads %q", m)
 	}
 }
+
+// The name published in a space is not taken from somebody who is no longer in it.
+func TestAFormerMemberIsNotNamedByTheSpace(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	carol.befriend(t, bob)
+	if err := carol.app.SetOwnProfile(ctx, "Вера", profileJPEG); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.GroupRemove(ctx, id, carol.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, err := carol.app.ChatSend(ctx, dmRef(bob), app.SendReq{Text: "здравствуйте"}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	reqs, err := bob.app.Requests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range reqs {
+		if r.Ref.ID == carol.nodeHex() {
+			if r.Name == "Вера" || len(r.Avatar) != 0 {
+				t.Fatalf("the request of a former member is named %q with picture %x", r.Name, r.Avatar)
+			}
+			return
+		}
+	}
+	t.Fatalf("no request of carol: %+v", reqs)
+}
+
+// At a start the same profile is written into a space whose record names this account differently.
+func TestTheStartWritesTheNameIntoASpaceThatHasAnotherOne(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	for _, name := range []string{"Аня", "Анна"} { // the second one is held by the ten minutes
+		if err := alice.app.SetOwnProfile(ctx, name, profileJPEG); err != nil {
+			t.Fatal(err)
+		}
+		w.drain()
+	}
+	w.clk.off.Add(int64(11 * time.Minute))
+	if err := alice.app.SetOwnProfile(ctx, "Анна", profileJPEG); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Анна" {
+		t.Fatalf("bob sees %q after the start, want Анна", m.Name)
+	}
+}

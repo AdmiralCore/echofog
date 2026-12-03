@@ -11,7 +11,8 @@ globalThis.localStorage = {
   setItem: (k, v) => kept.set(k, String(v)),
   removeItem: (k) => kept.delete(k),
 };
-const { displayName } = await import('../src/lib/contact.js');
+const { displayName, useDisplayName } = await import('../src/lib/contact.js');
+const { forgetLocalTraces } = await import('../src/lib/traces.js');
 const p = await import('../src/lib/ownprofile.js');
 
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -37,21 +38,83 @@ test('a picked picture is shrunk to the limit of the record, with a readable rea
   await assert.rejects(p.pickAvatar(file(JPEG), async () => { throw new Error('decode failed'); }), { message: 'settings.avatar.unreadable' });
 });
 
-test('the core gets the name shown to people and the picture of this profile', async () => {
+const recorder = () => {
   const sent = [];
-  const App = { SetOwnProfile: async (...a) => sent.push(a) };
-  p.saveAvatar('alice', b64(JPEG));
+  return { sent, App: { SetOwnProfile: async (...a) => sent.push(a) } };
+};
+
+test('the core gets the name and the picture of this profile', async () => {
+  kept.clear();
+  const { sent, App } = recorder();
+  useDisplayName('alice');
   displayName.set('  Аня  ');
+  p.saveAvatar('alice', b64(JPEG));
   await p.publishProfile(App, 'alice');
+  assert.deepEqual(sent, [['Аня', b64(JPEG)]]);
+  assert.equal(p.profileName('я'.repeat(80)).length, 64, 'the name fits the record');
+});
+
+test('the name typed in one profile is neither shown nor published by another', async () => {
+  kept.clear();
+  kept.set('echofog.displayName', 'Старое общее');
+  const { sent, App } = recorder();
+  useDisplayName('work');
+  displayName.set('Иван Петров');
+  useDisplayName('anon');
+  let shown;
+  displayName.subscribe((v) => { shown = v; })();
+  assert.equal(shown, '', 'the other profile does not see it');
+  await p.publishProfile(App, 'anon');
+  assert.deepEqual(sent, []);
+  await p.publishProfile(App, 'work');
+  assert.deepEqual(sent, [['Иван Петров', '']]);
+  useDisplayName('work');
+  displayName.subscribe((v) => { shown = v; })();
+  assert.equal(shown, 'Иван Петров', 'its own profile keeps it');
+});
+
+test('without a name set by the person nothing is handed over: not the profile name, not an empty one', async () => {
+  kept.clear();
+  const { sent, App } = recorder();
+  useDisplayName('default');
+  await p.publishProfile(App, 'default');
+  p.saveAvatar('default', b64(JPEG));
+  await p.publishProfile(App, 'default');
+  assert.deepEqual(sent, []);
+  displayName.set('Аня');
   displayName.set('');
-  await p.publishProfile(App, 'bob');
-  assert.deepEqual(sent, [['Аня', b64(JPEG)], ['bob', '']], 'the picture of one profile is not handed to another');
-  assert.equal(p.profileName('я'.repeat(80), 'x').length, 64, 'the name fits the record');
+  await p.publishProfile(App, 'default');
+  assert.deepEqual(sent, [['', b64(JPEG)]], 'a name the person took back is told to the core, which publishes nothing');
+});
+
+test('deleting a profile takes only its name and picture; the others stay and are not overwritten', async () => {
+  kept.clear();
+  const storage = {
+    get length() { return kept.size; },
+    key: (i) => [...kept.keys()][i] ?? null,
+    removeItem: (k) => kept.delete(k),
+  };
+  const { sent, App } = recorder();
+  for (const [who, name] of [['work', 'Иван'], ['anon', 'Тень']]) {
+    useDisplayName(who);
+    displayName.set(name);
+    p.saveAvatar(who, b64(JPEG));
+  }
+  useDisplayName('');
+  kept.set('echofog.feed', 'x');
+  forgetLocalTraces(storage, 'work');
+  assert.deepEqual([...kept.keys()].sort(), ['echofog.avatar.anon', 'echofog.displayName.anon']);
+  await p.publishProfile(App, 'anon');
+  assert.deepEqual(sent, [['Тень', b64(JPEG)]]);
+  kept.clear(); // the storage of the window was cleared: the core keeps what it has
+  await p.publishProfile(App, 'anon');
+  assert.equal(sent.length, 1);
 });
 
 test('at the start the profile is handed over until the core takes it, then never again', async () => {
   let calls = 0;
   const App = { SetOwnProfile: async () => { calls++; if (calls < 3) throw new Error('not ready'); } };
+  kept.set('echofog.displayName.alice', 'Аня');
   const pub = p.publisher(App, () => 'alice');
   for (let i = 0; i < 6; i++) await pub.tick();
   assert.equal(calls, 3);
@@ -81,6 +144,7 @@ test('the screens show the published name and picture, and the actions are there
   assert.match(src('views/Settings.svelte'), /publishProfile\(App/);
   assert.match(src('views/Settings.svelte'), /pickAvatar\(/);
   assert.match(src('views/Shell.svelte'), /publisher\(App/);
+  assert.match(src('views/Shell.svelte'), /useDisplayName\(\$profile\)/);
 });
 
 test('the desktop app binds the four calls to the frontend (Go, Wails bindings)', () => {
