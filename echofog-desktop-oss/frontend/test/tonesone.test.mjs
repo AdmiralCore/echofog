@@ -172,3 +172,9 @@ test('the looks live in one place only', () => {
   assert.ok(!existsSync(new URL('../src/lib/toneglyphs.js', import.meta.url)), 'the glyphs moved into the registry');
   assert.doesNotMatch(src('overlay.js'), /TONE_STYLE|TONE_FX/);
 });
+
+test('a shout does not move the box of a letter: its light edge stays behind the fire', () => {
+  const css = toneCss();
+  assert.doesNotMatch(css, /\.tone-text\.tone-shout\.anim \.g\b[^{]*\{/, 'a moving letter paints its edge over its own gradient');
+  assert.match(css, /\.tone-text\.tone-shout\.anim \.w[^{]*\{[^}]*animation: tone-shout /, 'the word shakes instead');
+});
