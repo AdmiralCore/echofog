@@ -333,16 +333,21 @@ public final class MainActivity extends Activity {
      * call's string: the page cannot choose what the user agrees to.
      */
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
-        // a contact comes with its name; the host asks about the link (the first string) and never shows the name
-        boolean named = "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
-        String value = firstString(args, named ? 2 : 1);
+        // a contact comes with its name; the host asks about the link (the first string) and never shows the name.
+        // A transfer of ownership is asked about the new owner, the second string.
+        boolean transfer = "TransferGroupOwnership".equals(method);
+        boolean two = transfer || "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
+        String value = "RevokeContactLink".equals(method)
+                ? (noArguments(args) ? "" : null)
+                : string(args, two ? 2 : 1, transfer ? 1 : 0);
         // one question at a time: a script cannot pile dialogs up
         if (value == null || confirmPending || isFinishing()) {
             answer.no(getString(R.string.confirm_cancelled));
             return;
         }
         confirmPending = true;
-        if (!"AddBootstrapNode".equals(method) && !"AddContactByKey".equals(method) && !"JoinInvite".equals(method)) {
+        if (!"AddBootstrapNode".equals(method) && !"AddContactByKey".equals(method) && !"JoinInvite".equals(method)
+                && !"JoinGroup".equals(method)) {
             ask(question(method, value), answer);
             return;
         }
@@ -395,8 +400,16 @@ public final class MainActivity extends Activity {
         asked.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    /** The first of the strings a confirmed call of that many arguments takes, or null. */
-    private static String firstString(String args, int count) {
+    private static boolean noArguments(String args) {
+        try {
+            return new JSONArray(args).length() == 0;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /** The string at index of a confirmed call that takes count strings, or null. */
+    private static String string(String args, int count, int index) {
         try {
             JSONArray list = new JSONArray(args);
             if (list.length() != count) {
@@ -407,7 +420,7 @@ public final class MainActivity extends Activity {
                     return null;
                 }
             }
-            return list.getString(0);
+            return list.getString(index);
         } catch (JSONException e) {
             return null;
         }
@@ -421,6 +434,12 @@ public final class MainActivity extends Activity {
         if ("AcceptMessageRequest".equals(method)) {
             // the value is the stranger's node ID; the host shows the same eight digits the screens do
             return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_contact, value.substring(0, 8)) : null;
+        }
+        if ("RevokeContactLink".equals(method)) {
+            return getString(R.string.confirm_link_revoke);
+        }
+        if ("TransferGroupOwnership".equals(method)) {
+            return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_owner, value.substring(0, 8)) : null;
         }
         if (!"SetCountry".equals(method)) {
             return null;
@@ -441,6 +460,9 @@ public final class MainActivity extends Activity {
         try {
             JSONObject d = new JSONObject(described);
             String node = d.getString("node");
+            if ("JoinGroup".equals(method)) {
+                return getString(R.string.confirm_space, node);
+            }
             if ("AddContactByKey".equals(method) || "JoinInvite".equals(method)) {
                 // the link of a node without a listener is an invitation by its form: to the user
                 // both kinds add a contact

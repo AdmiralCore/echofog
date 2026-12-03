@@ -234,7 +234,8 @@ public final class HostTests {
         // adding a contact dials the node the link names, and lets that node in
         test("a call that changes the way into the network waits for the host's yes", () -> {
             for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
-                    "AddContactByKey", "JoinInvite", "AcceptMessageRequest"}) {
+                    "AddContactByKey", "JoinInvite", "AcceptMessageRequest",
+                    "JoinGroup", "TransferGroupOwnership", "RevokeContactLink"}) {
                 FakeCore core = new FakeCore();
                 Out out = new Out();
                 AskingHost host = new AskingHost();

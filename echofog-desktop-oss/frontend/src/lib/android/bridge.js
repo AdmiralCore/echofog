@@ -14,6 +14,7 @@ const NOT_ALLOWED = 'bridge: the method is not allowed';
 const CORE_DOWN = 'the core did not start'; // CoreLifecycle.java
 const NOTICE_ID = 'android-notice';
 const CHANGE = 'conv:change';
+const RESYNC = 'efbridge:resync'; // events were lost: what is shown is read again
 // a change of more messages than this is not read one by one: the screen reads the chat again
 const CHANGE_LIMIT = 50;
 
@@ -137,14 +138,23 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     const read = again ? [] : await Promise.all(ids.map((id) => App.ChatMessage(ref, id).catch(() => null)));
     dispatch(CHANGE, { ref, conversation, messages: read.filter(Boolean), reload: again, rev });
   }
+  async function readAgain() {
+    dispatch('v2:link', {});
+    if (!listeners.get(CHANGE)?.size) return;
+    for (const conversation of (await win.go.main.App.ChatList()) || []) {
+      dispatch(CHANGE, { ref: conversation.ref, conversation, messages: [], reload: true, rev: 0 });
+    }
+  }
   let changes = Promise.resolve();
+  const inTurn = (work) => { changes = changes.then(work).catch((err) => console.error('chat change', err)); };
   bridge.onEvent((json) => {
     let ev;
     try { ev = JSON.parse(json); } catch (_) { return; }
     // only an event that carries the desktop's name has listeners among the screens
     if (typeof ev?.event !== 'string') return;
-    if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
-    else if (ev.data?.ref) changes = changes.then(() => chatChange(ev.data)).catch((err) => console.error('chat change', err));
+    if (ev.event === RESYNC) inTurn(readAgain);
+    else if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
+    else if (ev.data?.ref) inTurn(() => chatChange(ev.data));
   });
 
   win.runtime = {

@@ -44,6 +44,9 @@
     <string name="confirm_country">Указать страну %1$s? От неё зависит, какие способы связи используются.</string>
     <string name="confirm_country_none">Не указывать страну? Способов связи будет меньше.</string>
     <string name="confirm_country_auto">Определять страну автоматически?</string>
+    <string name="confirm_space">Вступить в пространство %1$s? Приложение свяжется с его участниками, и они могут увидеть адрес устройства.</string>
+    <string name="confirm_owner">Передать владение пространством участнику %1$s? С этого устройства это не отменить.</string>
+    <string name="confirm_link_revoke">Отозвать вашу ссылку контакта? Старая ссылка перестанет работать.</string>
     <string name="confirm_yes">Да</string>
     <string name="confirm_no">Отмена</string>
     <string name="confirm_cancelled">Отменено</string>

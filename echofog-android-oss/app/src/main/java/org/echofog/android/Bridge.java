@@ -65,7 +65,8 @@ final class Bridge {
     // in: a script in the page must not do it by itself (docs/design/android-client.md §2.5)
     private static final List<String> CONFIRMED =
             Arrays.asList("SetCountry", "AddBootstrapNode", "RemoveBootstrapNode", "AddContactByKey",
-                    "JoinInvite", "AcceptMessageRequest");
+                    "JoinInvite", "AcceptMessageRequest", "JoinGroup", "TransferGroupOwnership",
+                    "RevokeContactLink");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
             Arrays.asList("connection", "connection.ask", "connection.off");
