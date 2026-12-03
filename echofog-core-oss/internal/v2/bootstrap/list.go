@@ -154,8 +154,10 @@ const clockSkew = 60
 type ManagerConfig struct {
 	// Builtin is the signed list embedded at build time. Empty in the OSS source build.
 	Builtin []byte
-	// Keys is the release public key set. Empty: no signed list is trusted.
+	// Keys is the list key set: the list of the build and of the site (bootstrap-list.md section 3).
 	Keys []keys.AKey
+	// ReleaseKeys also sign the list a release manifest carries (objects.md §9), and nothing else.
+	ReleaseKeys []keys.AKey
 	// Custom is the user's own entries (node.json "bootstrap").
 	Custom []string
 	// Anonymous: nodes from links are neither stored, dialed nor handed out.
@@ -217,7 +219,7 @@ func OpenManager(cfg ManagerConfig) *Manager {
 	}
 	if cfg.KV != nil {
 		if raw, err := cfg.KV.Get(listKey); err == nil {
-			if l, lerr := OpenList(raw, cfg.Keys, now); lerr == nil && m.newer(l) {
+			if l, lerr := OpenList(raw, m.manifestKeys(), now); lerr == nil && m.newer(l) {
 				m.stored = l
 			} else if lerr != nil {
 				m.warn("bootstrap: the stored list is not usable", "err", lerr)
@@ -509,17 +511,21 @@ func (m *Manager) saveLocked() error {
 	return m.cfg.SaveCustom(slices.Concat(m.lines, m.disabled))
 }
 
-// Check verifies a signed list without applying it: the release signature, the term and a seq
-// newer than the effective one. It changes nothing.
+// manifestKeys sign the list of a release manifest: the release keys and the list keys. A stored
+// list came through one of the two paths, so it is read again under the same set.
+func (m *Manager) manifestKeys() []keys.AKey { return slices.Concat(m.cfg.Keys, m.cfg.ReleaseKeys) }
+
+// Check verifies the list of a release manifest without applying it: the signature, the term and a
+// seq newer than the effective one. It changes nothing.
 func (m *Manager) Check(raw []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := m.checkLocked(raw)
+	_, err := m.checkLocked(raw, m.manifestKeys())
 	return err
 }
 
-func (m *Manager) checkLocked(raw []byte) (*SignedList, error) {
-	l, err := OpenList(raw, m.cfg.Keys, m.cfg.Now())
+func (m *Manager) checkLocked(raw []byte, trusted []keys.AKey) (*SignedList, error) {
+	l, err := OpenList(raw, trusted, m.cfg.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -529,12 +535,14 @@ func (m *Manager) checkLocked(raw []byte) (*SignedList, error) {
 	return l, nil
 }
 
-// Offer applies a signed list from a release update. The signature, the term and the seq are
-// checked; a rejected list changes nothing.
-func (m *Manager) Offer(raw []byte) error {
+// Offer applies a signed list of the site: a list key, the term and the seq are checked; a
+// rejected list changes nothing.
+func (m *Manager) Offer(raw []byte) error { return m.apply(raw, m.cfg.Keys) }
+
+func (m *Manager) apply(raw []byte, trusted []keys.AKey) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l, err := m.checkLocked(raw)
+	l, err := m.checkLocked(raw, trusted)
 	if err != nil {
 		return err
 	}
@@ -547,7 +555,7 @@ func (m *Manager) Offer(raw []byte) error {
 	return nil
 }
 
-// OfferFile applies a signed list from path, deleting it on success.
+// OfferFile applies the list a release manifest left at path, deleting it on success.
 func (m *Manager) OfferFile(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -563,7 +571,7 @@ func (m *Manager) OfferFile(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := m.Offer(raw); err != nil {
+	if err := m.apply(raw, m.manifestKeys()); err != nil {
 		return false, err
 	}
 	if err := os.Remove(path); err != nil {

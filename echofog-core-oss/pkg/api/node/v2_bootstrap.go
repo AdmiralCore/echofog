@@ -20,8 +20,8 @@ import (
 
 // openV2Bootstrap builds the entry-list manager of the profile: the signed list of the build, the
 // applied update, the nodes from links and the user's entries from node.json and its T5.5 file.
-// keys is the list key set (bootstrap-list.md section 3), separate from the release keys.
-func openV2Bootstrap(dir string, set bootstrapSetting, keys []keys.AKey, kv store.KV, anonymous bool, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
+// keys is the list key set (bootstrap-list.md section 3); release also signs the list of a manifest.
+func openV2Bootstrap(dir string, set bootstrapSetting, keys, release []keys.AKey, kv store.KV, anonymous bool, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
 	custom := append([]string(nil), set.Entries...)
 	if set.Path != "" {
 		path := set.Path
@@ -43,7 +43,7 @@ func openV2Bootstrap(dir string, set bootstrapSetting, keys []keys.AKey, kv stor
 		}
 	}
 	return bootstrap.OpenManager(bootstrap.ManagerConfig{
-		Builtin: bootstrap.BuiltinRaw(), Keys: keys, Custom: custom, KV: kv, Anonymous: anonymous,
+		Builtin: bootstrap.BuiltinRaw(), Keys: keys, ReleaseKeys: release, Custom: custom, KV: kv, Anonymous: anonymous,
 		Now: now, Log: log,
 		SaveCustom: func(lines []string) error { return saveV2Bootstrap(dir, lines) },
 	})

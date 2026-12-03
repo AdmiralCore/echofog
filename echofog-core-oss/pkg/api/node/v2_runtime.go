@@ -565,7 +565,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	}
 	s.dir = dir
 	s.log = n.Logger
-	s.boot = openV2Bootstrap(dir, set.Bootstrap, n.v2ListKeys(), s.st.Store("v2/bootstrap"), n.v2Anonymous(), clk.Now, n.Logger)
+	s.boot = openV2Bootstrap(dir, set.Bootstrap, n.v2ListKeys(), relKeys, s.st.Store("v2/bootstrap"), n.v2Anonymous(), clk.Now, n.Logger)
 
 	// the mode saved by the last SetMode decides how the cards are built
 	appKV := s.st.Store(v2AppNS)

@@ -10,7 +10,7 @@ and what is trusted. Nothing here is a new protocol frame.
 | 1 | `n=` of a join link the user redeems (§5) | none: unsigned |
 | 2 | the signed list embedded in the build (§6) | list key |
 | 3 | the signed list fetched from the project site and its mirrors (§4) | list key |
-| 4 | what the node already learned: PEX and DHT cards, the list carried by a release manifest (objects.md §9) | card signatures / list key |
+| 4 | what the node already learned: PEX and DHT cards, the list carried by a release manifest (objects.md §9) | card signatures / list or release key |
 
 No source is required, and none removes the entries of another or the user's own entries.
 
@@ -22,14 +22,16 @@ is a list of entry lines (one per line, `#` comments). Region and weight are not
 in comment lines, which every reader skips.
 
 A list is accepted only if all of these hold, otherwise nothing changes: the length and layout are exact; the signer is a
-current **list key**; the signature verifies; `now < not_after + 60 s`; `seq` is greater than that of the list in force
+current **list key** (§3 names the one exception); the signature verifies; `now < not_after + 60 s`; `seq` is greater than that of the list in force
 (the newer of the embedded one and the stored one). The accepted bytes are stored and checked again at every start.
 
 ## 3. List keys
 
 The list is trusted under its own key set, separate from the release keys: Ed25519 public keys compiled into the build,
 1 to 5, empty in a source build (then no list is trusted and nothing is fetched). The private keys are kept offline by
-the project owner. Release keys do not sign lists, including the list field of a release manifest.
+the project owner. The one exception stays as objects.md §9 has it: the list field of a release manifest is also accepted
+under a release key (and the stored copy of it at later starts). A release key never signs the list of the build or of
+the site.
 Rotation: a build ships the old and the new key; lists are signed by the new key once builds carry it; a later build
 drops the old key. A key that no build carries is dead.
 
