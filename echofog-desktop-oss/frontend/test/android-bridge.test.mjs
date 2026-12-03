@@ -325,3 +325,16 @@ test('Android shows the desktop screens: no screen and no calls of its own', asy
   assert.match(card, /bind:this=\{select\}/);
   assert.match(card, /select\.value = st\?\.code \|\| ''/);
 });
+
+// E19-2f: after events were lost (a full queue, or a window that slept) the screens read again.
+test('lost events make the screens read every chat and the way into the network again', async () => {
+  const rows = [dmRow, { ref: { kind: 'group', id: 'g' }, name: 'Место' }];
+  const w = chatWorld({ rows });
+  w.listen();
+  const link = [];
+  w.win.runtime.EventsOnMultiple('v2:link', (d) => link.push(d), -1);
+  w.b.event(JSON.stringify({ source: 'mobile', kind: 'events.lost', event: 'efbridge:resync', data: {} }));
+  await w.settled();
+  assert.deepEqual(w.got, rows.map((r) => ({ ref: r.ref, conversation: r, messages: [], reload: true, rev: 0 })));
+  assert.deepEqual(link, [{}]);
+});
