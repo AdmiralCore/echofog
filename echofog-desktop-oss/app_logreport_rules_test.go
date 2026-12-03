@@ -99,6 +99,7 @@ func TestDevReportScrubRulesUnusualWriting(t *testing.T) {
 		{"quoted profile", `profile="jane roe"`, []string{"jane", "roe"}},
 		{"profile in JSON", `{"profile":"janeroe2"}`, []string{"janeroe2"}},
 		{"padded base64 with slashes", "key " + long + "== end", []string{"dEf6hIj9"}},
+		{"padded base64 of little variety", "key " + strings.Repeat("abcdefghij/", 4) + "== end", []string{"cdefgh"}},
 		{"bare base64 with slashes", "key " + long + " end", []string{"dEf6hIj9"}},
 		{"IPv4 after an underscore", "file peer_198.51.100.9 saved", []string{"198.51.100.9"}},
 		{"IPv4 before an underscore", "file 192.0.2.55_log saved", []string{"192.0.2.55"}},
