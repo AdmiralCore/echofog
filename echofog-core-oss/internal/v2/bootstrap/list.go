@@ -50,6 +50,7 @@ var (
 
 var (
 	listKey = []byte("list")
+	linkKey = []byte("linked")
 	offKey  = []byte("off")
 )
 
@@ -189,6 +190,8 @@ type Manager struct {
 	stored  *SignedList
 	custom  []Entry
 	lines   []string
+	// linked are the nodes that came with links, oldest first.
+	linked []Entry
 	// disabled are the saved records this build does not use: a line it cannot read, or one over
 	// the limit. They are never dialed, and saving writes them back as they were.
 	disabled []string
@@ -234,6 +237,7 @@ func OpenManager(cfg ManagerConfig) *Manager {
 			}
 		}
 	}
+	m.loadLinked()
 	for i, line := range cfg.Custom {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -365,6 +369,14 @@ func (m *Manager) Entries() []Entry {
 		seen[strings.ToLower(e.Line)] = true
 		out = append(out, e)
 	}
+	if !m.cfg.Anonymous {
+		for _, e := range m.linked {
+			if !seen[strings.ToLower(e.Line)] {
+				seen[strings.ToLower(e.Line)] = true
+				out = append(out, e)
+			}
+		}
+	}
 	return out
 }
 
@@ -392,6 +404,9 @@ func (m *Manager) AddCustom(line string) (Entry, error) {
 	prevLines := append([]string(nil), m.lines...)
 	prevCustom := append([]Entry(nil), m.custom...)
 	prevDisabled := slices.Clone(m.disabled)
+	if err := m.dropLinkedLocked(es[0].Line); err != nil {
+		return Entry{}, err
+	}
 	// A record that was disabled for the limit and fits now stops being disabled.
 	if i := m.disabledIndex(es[0].Line); i >= 0 {
 		m.disabled = slices.Delete(m.disabled, i, i+1)
@@ -415,6 +430,9 @@ func (m *Manager) RemoveCustom(line string) error {
 	}
 	if es, err := Parse(line, m.cfg.Now()); err == nil && len(es) == 1 {
 		line = es[0].Line
+	}
+	if err := m.dropLinkedLocked(line); err != nil {
+		return err
 	}
 	idx := -1
 	for i, l := range m.lines {

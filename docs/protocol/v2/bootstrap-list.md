@@ -54,7 +54,7 @@ for (the host name is visible in TLS). A hostile site or mirror can withhold the
 `echofog://join?v=2&card=…[&s=…][&e=…][&n=<base64url-nopad of one entry line>]`. `n` is last; older readers ignore it.
 
 - The line is at most 512 bytes of printable ASCII, one of `noise3`, `reality2-quic`, `reality2-tcp`, **with `device=`**,
-  and passes the list parser. A literal IP must be a public unicast address; `localhost` and `.local` names are refused.
+  and passes the list parser. A literal IP must be a public unicast address; a name needs a dot, a last label that starts with a letter, and is neither `localhost` nor `.local`. Names are not resolved at the check.
 - An `n` that fails any rule, or appears twice, is dropped and never stored; the link itself still works.
 - The line is used when the user redeems the link. It is added beside the signed list and the user's entries (at most 8
   such lines, the oldest leaves), and is dialed without the exemption of a user's own entry: the country rules apply.

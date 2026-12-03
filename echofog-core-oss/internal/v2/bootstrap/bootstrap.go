@@ -367,14 +367,14 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined bool) {
 	switch e.Kind {
 	case KindCard:
-		if err := s.join(ctx, e.Card, userDial(!e.Builtin)); err != nil {
+		if err := s.join(ctx, e.Card, userDial(e.own())); err != nil {
 			s.logRefusal(e, err)
 			return nil, false
 		}
 		return nil, true
 	case KindDevice:
 		dev := node.DeviceID(e.Device)
-		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, userDial(!e.Builtin))
+		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask, Expected: &dev}, userDial(e.own()))
 		if err != nil {
 			s.logRefusal(e, err)
 			return nil, false
@@ -382,13 +382,13 @@ func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined 
 		if res == nil || !res.Verified || res.Card == nil || res.Card.DeviceID != e.Device {
 			return nil, false
 		}
-		if err := s.join(ctx, res.Card, userDial(!e.Builtin)); err != nil {
+		if err := s.join(ctx, res.Card, userDial(e.own())); err != nil {
 			s.logRefusal(e, err)
 			return nil, false
 		}
 		return nil, true
 	case KindAddr:
-		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, userDial(!e.Builtin))
+		res, err := s.host.DialBootstrap(ctx, node.BootstrapTarget{Addr: e.Addr, Mask: e.Mask}, userDial(e.own()))
 		if err != nil {
 			s.logRefusal(e, err)
 			return nil, false
@@ -416,10 +416,13 @@ func (s *Service) logRefusal(e Entry, err error) {
 // (Explicit), and its node is one of their entry nodes (EntryNode). The official list is neither.
 func userDial(user bool) node.DialOpt { return node.DialOpt{Explicit: user, EntryNode: user} }
 
+// own reports a line the user added by hand: neither the official list nor one that came with a link.
+func (e Entry) own() bool { return !e.Builtin && !e.FromLink }
+
 // checkDial are the options of a check. The "check" button takes any line, an official or an
 // unsaved one too: only a line of the user's own list names an entry node.
 func checkDial(e Entry) node.DialOpt {
-	opt := userDial(!e.Builtin)
+	opt := userDial(e.own())
 	opt.EntryNode = opt.EntryNode && e.Listed
 	return opt
 }
