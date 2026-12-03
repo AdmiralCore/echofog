@@ -32,8 +32,8 @@ test('the time of a scene counts from the first frame of the layer, plus the sta
 });
 
 test('the size of the canvas follows the layer: drawn at the scaled size, redrawn on a resize while the scene stands still', () => {
-  assert.match(layer, /const s = canvasSize\(r\.width, r\.height\);\s*if \(cv\.width !== s\.w \|\| cv\.height !== s\.h\) \{ cv\.width = s\.w; cv\.height = s\.h; \}/);
-  assert.match(layer, /ro = new ResizeObserver\(\(\) => \{ measure\(\); if \(gl && !running\) still\(\); \}\);\s*ro\.observe\(layer\);/);
+  assert.match(layer, /const s = canvasSize\(r\.width, r\.height, window\.devicePixelRatio\);[\s\S]{0,400}const el = cv;\s*if \(el\.width !== s\.w \|\| el\.height !== s\.h\) \{ el\.width = s\.w; el\.height = s\.h; \}/);
+  assert.match(layer, /ro = new ResizeObserver\(\(\) => \{ measure\(\); redraw\(\); \}\);\s*ro\.observe\(layer\);/);
   assert.match(layer, /if \(ro\) ro\.disconnect\(\)/);
 });
 
