@@ -23,6 +23,7 @@ func TestRateReg_TheOwnQueueDelayGradesThePath(t *testing.T) {
 		room.queueDelay = func() time.Duration { return delay }
 		now := time.Now().Add(time.Hour)
 		cm.rateTickLocked(room, now)
+		room.sendRate.sinceCut = rateCooldown + 1 // no cut lately: this one is not held back
 		delay = c.delay
 		cm.rateTickLocked(room, now.Add(rateInterval))
 		cm.pending = nil
