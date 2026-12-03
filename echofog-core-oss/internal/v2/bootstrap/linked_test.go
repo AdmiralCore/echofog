@@ -178,7 +178,7 @@ func TestLinkedEntryStaysUnderThePolicy(t *testing.T) {
 	}
 }
 
-func TestShareLinePrefersTheOfficialList(t *testing.T) {
+func TestShareLineIsOfTheOfficialListOnly(t *testing.T) {
 	own := "noise3://198.51.100.9:443?mask=" + hexM + "&device=" + hexA
 	if got := linkedManager(t, newMemKV(), false, own).ShareLine(); got != listB {
 		t.Fatalf("share %q", got)
@@ -189,13 +189,8 @@ func TestShareLinePrefersTheOfficialList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := m.ShareLine(); got != own {
-		t.Fatalf("share %q, want the user's own", got)
-	}
-	// a private address of the user's own list never goes into a link
-	lan := bootstrap.OpenManager(bootstrap.ManagerConfig{Custom: []string{linkLine("192.168.1.5", 443)},
-		Now: func() time.Time { return testNow }})
-	if got := lan.ShareLine(); got != "" {
-		t.Fatalf("a private address went into a link: %q", got)
+	// the user's own entries are promised to stay in the profile: they never go into a link
+	if got := m.ShareLine(); got != "" {
+		t.Fatalf("an own entry went into a link: %q", got)
 	}
 }

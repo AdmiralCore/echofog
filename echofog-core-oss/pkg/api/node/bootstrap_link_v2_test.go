@@ -35,15 +35,15 @@ func TestV2LinkEntryNodeIsKeptAndShown(t *testing.T) {
 	assert.Empty(t, bs.Custom)
 }
 
-// A link of a node whose list names a public entry node carries it.
-func TestV2LinkCarriesAnEntryNode(t *testing.T) {
+// bootstrap-list.md section 5: the user's own entries stay in the profile, a new link carries none.
+func TestV2LinkCarriesNoOwnEntry(t *testing.T) {
 	a, _ := newV2Pair(t)
 	require.NoError(t, a.api.AddBootstrapNode(linkedLine))
 	st, err := a.api.GetAccessStatus()
 	require.NoError(t, err)
 	l, err := objects.ParseLink(st.Link)
 	require.NoError(t, err)
-	assert.Equal(t, linkedLine, l.Node)
+	assert.Empty(t, l.Node)
 }
 
 // bootstrap-list.md section 4: the list of the site is applied after the start.
@@ -63,4 +63,10 @@ func TestV2SiteListIsFetched(t *testing.T) {
 		st, err := p.api.GetBootstrapNodes()
 		return err == nil && st.Seq == 42 && len(st.BuiltIn) == 1
 	})
+	// and a new link of this node carries its entry
+	st, err := p.api.GetAccessStatus()
+	require.NoError(t, err)
+	l, err := objects.ParseLink(st.Link)
+	require.NoError(t, err)
+	assert.Equal(t, linkedLine, l.Node)
 }
