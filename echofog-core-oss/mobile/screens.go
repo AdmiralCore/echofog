@@ -57,6 +57,7 @@ func (i *instance) screenMethods() (*bridge.Table, error) {
 	}
 	maps.Copy(m, i.loginMethods())
 	maps.Copy(m, i.chatMethods())
+	maps.Copy(m, i.spaceMethods())
 	return bridge.New(m)
 }
 

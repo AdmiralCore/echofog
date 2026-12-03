@@ -62,7 +62,7 @@ func (i *instance) loginMethods() map[string]any {
 func (i *instance) chatMethods() map[string]any {
 	net := v2api.NewNetBackend(v2api.NetConfig{App: i.app, Link: func() v2api.LinkStatus { return i.keeper.Status() }})
 	people := v2api.NewContactBackend(i.app)
-	chats := v2api.NewMsgBackend(i.app)
+	chats := i.msgs
 	return map[string]any{
 		"GetNetworkStatus": func() map[string]any {
 			s := net.GetNetworkStats()
