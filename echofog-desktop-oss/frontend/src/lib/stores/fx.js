@@ -1,5 +1,6 @@
 import { writable, derived, get } from 'svelte/store';
 import { level } from '../motion.js';
+import { isOverlay } from '../look/overlay.js';
 import { FX_KEY, fxMode as modeOf, fxHalted } from '../effects/rules.js';
 
 /**
@@ -22,7 +23,7 @@ export const fxSwitch = {
 };
 sw.subscribe((on) => {
   try {
-    if (on) localStorage.removeItem(FX_KEY);
+    if (isOverlay()) { /* a look of a group: not saved */ } else if (on) localStorage.removeItem(FX_KEY);
     else localStorage.setItem(FX_KEY, 'off');
   } catch (_) { /* private mode */ }
 });

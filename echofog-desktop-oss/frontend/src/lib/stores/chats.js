@@ -8,6 +8,7 @@ import { tr } from '../i18n/index.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
+import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 
 const inCall = () => get(callState).inCall;
 
@@ -116,6 +117,8 @@ export function norm(m) {
     // the optional JSON block of the message (a drawing, docs/protocol/v2/doodles.md); empty when
     // there is none, and unknown blocks are left to the view to ignore
     meta: m.metadata || '',
+    // the media of a group look rides as an attachment; it is not shown (see hasLookFile)
+    lookFile: hasLookFile(m),
     file: m.deleted || !m.file ? null : {
       fid: m.file.id, name: m.file.name, size: m.file.size || 0, mime: m.file.mime || '',
       // a picture's thumbnail, sent with the offer: the chat shows it before the file is fetched
@@ -140,7 +143,10 @@ export function norm(m) {
 }
 
 /** The line a chat list shows for a message. */
-export const preview = (m) => (!m ? '' : m.deleted ? tr('chats.deletedMsg') : m.file ? tr('files.lastFile', { name: m.file.name }) : m.text);
+/** The messages the screens show: the attachment of a group look is not one of them. */
+export const shown = withoutLookFiles;
+
+export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : m.file ? tr('files.lastFile', { name: m.file.name }) : m.text);
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;
 // then by id, the larger first. Comments in a thread: by clock, then by id.
@@ -256,7 +262,7 @@ async function changed(ev) {
     row = get(chats).find((c) => c.id === id);
     if (!row) return;
   }
-  const msgs = (ev.messages || []).map(norm);
+  const msgs = shown((ev.messages || []).map(norm));
   const open = get(activeId) === id;
   const couldSend = row.can?.send;
   const arrived = d.last && !d.last.mine && (fresh || d.last.id !== row.lastId);
@@ -586,7 +592,7 @@ export async function loadThreads() {
   const conv = openConv();
   if (!conv) return;
   try {
-    const list = ((await App.ChatThreads(openRef(conv))) || []).map(norm);
+    const list = shown(((await App.ChatThreads(openRef(conv))) || []).map(norm));
     if (get(activeId) === conv.id) threads.set(list);
   } catch (_) { threads.set([]); }
 }
@@ -635,7 +641,7 @@ async function reload() {
     if (get(activeId) !== conv.id) return;
     olderCursor = page.next || '';
     hasOlder.set(!!olderCursor);
-    messages.set((page.messages || []).map(norm).reverse());
+    messages.set(shown((page.messages || []).map(norm)).reverse());
   } catch (err) {
     chatError.set(errText(err, tr('chats.err.loadMessages')));
   }
@@ -652,7 +658,7 @@ export async function loadOlder() {
     if (get(activeId) !== conv.id) return false;
     olderCursor = page.next || '';
     hasOlder.set(!!olderCursor);
-    const older = (page.messages || []).map(norm).reverse();
+    const older = shown((page.messages || []).map(norm)).reverse();
     messages.update((list) => [...older.filter((m) => !list.some((x) => x.id === m.id)), ...list]);
     return older.length > 0;
   } catch (err) {
@@ -667,7 +673,7 @@ export async function loadPins() {
   const conv = openConv();
   if (!conv || conv.pending) return;
   try {
-    const list = ((await App.ChatPins(conv.ref)) || []).map(norm);
+    const list = shown(((await App.ChatPins(conv.ref)) || []).map(norm));
     if (get(activeId) === conv.id) pins.set(list);
   } catch (_) { /* nothing pinned */ }
 }
@@ -691,7 +697,7 @@ export async function openThread(rootId) {
   try {
     const page = await App.ChatThread(conv.ref, rootId, '', 200);
     const th = get(thread);
-    if (th && th.root === rootId) thread.set({ ...th, messages: (page.messages || []).map(norm).reduce((l, m) => upsert(l, m, beforeInThread, false), th.messages) });
+    if (th && th.root === rootId) thread.set({ ...th, messages: shown((page.messages || []).map(norm)).reduce((l, m) => upsert(l, m, beforeInThread, false), th.messages) });
   } catch (err) {
     chatError.set(errText(err, tr('chats.err.loadMessages')));
   }

@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { putBg, delBg, shrinkImage, keepStorage, videoVerdict, canPlayFile } from '../bgfiles.js';
 import { SH } from '../shaders.js';
+import { isOverlay } from '../look/overlay.js';
 
 /**
  * The background of the windows: the whole window and three places (rail, list, chat), each with nothing of its own (the theme
@@ -101,7 +102,7 @@ function paint(z) {
 base.subscribe((z) => {
   paint(z);
   try {
-    if (same(z, validZones(null))) localStorage.removeItem(ZONES_KEY);
+    if (isOverlay()) { /* a look of a group: not saved */ } else if (same(z, validZones(null))) localStorage.removeItem(ZONES_KEY);
     else localStorage.setItem(ZONES_KEY, JSON.stringify(z));
   } catch (_) { /* private mode */ }
 });

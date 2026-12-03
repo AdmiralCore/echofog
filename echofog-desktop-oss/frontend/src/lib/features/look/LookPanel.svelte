@@ -15,6 +15,8 @@
   import MessagesTab from './MessagesTab.svelte';
   import WindowsTab from './WindowsTab.svelte';
   import PresetBar from './PresetBar.svelte';
+  import Button from '../../components/ui/Button.svelte';
+  import { groupLookActive, editOwnLook } from '../../stores/grouplook.js';
 
   let panel;
   let opener;
@@ -47,7 +49,13 @@
   {#if items.length > 1}
     <Tabs variant="segment" label={$t('look.tabs')} items={items} bind:value={$lookTab} />
   {/if}
-  <div class="body">
+  {#if $groupLookActive}
+    <div class="glnote" role="status">
+      <span class="small">{$t('look.group.active')}</span>
+      <Button size="sm" on:click={editOwnLook}>{$t('look.group.editOwn')}</Button>
+    </div>
+  {/if}
+  <div class="body" inert={$groupLookActive || undefined}>
     <PresetBar />
     {#if $lookTab === 'themes'}<ThemesTab /><div class="fx"><FxToggle /></div>{:else if $lookTab === 'messages'}<MessagesTab />{:else if $lookTab === 'windows'}<WindowsTab />{/if}
   </div>
@@ -60,6 +68,7 @@
     background: var(--surface-1); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-xl); box-shadow: var(--shadow-xl);
   }
   header { display: flex; align-items: center; gap: var(--sp-2); }
+  .glnote { display: flex; align-items: center; gap: var(--sp-2); justify-content: space-between; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-md); }
   .fx { margin-top: var(--sp-3); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); outline: none; }
   .body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); }

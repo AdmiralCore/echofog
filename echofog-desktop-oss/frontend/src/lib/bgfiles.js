@@ -1,5 +1,6 @@
 // Files of the window backgrounds, kept in the window's own IndexedDB (nothing leaves the device, no Go code).
 // A picture is made smaller before it is kept; the file of a window is replaced or deleted with the choice.
+import { mediaOverlay } from './look/overlay.js';
 export const MAX_SIDE = 2560;
 const DB = 'echofog-look';
 const STORE = 'bg';
@@ -38,7 +39,10 @@ async function run(mode, fn) {
 /** Keeps a file for a window (a Blob), replacing the old one. */
 export const putBg = (zone, blob) => run('readwrite', (s) => s.put(blob, bgKey(zone)));
 /** The kept file of a window, or undefined (also when the browser has cleared it). */
-export const getBg = (zone) => run('readonly', (s) => s.get(bgKey(zone))).catch(() => undefined);
+export const getBg = (zone) => {
+  const g = mediaOverlay(zone); // the open group's own picture or video, held in memory (look/overlay.js)
+  return g !== undefined ? Promise.resolve(g) : run('readonly', (s) => s.get(bgKey(zone))).catch(() => undefined);
+};
 export const delBg = (zone) => run('readwrite', (s) => s.delete(bgKey(zone)));
 
 /** Asks the browser not to clear what is kept when the disk is short; no answer is needed. */

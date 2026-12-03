@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import { ACCENT_KEY, validAccent, accentTokens } from '../accent.js';
 import { skin } from './skin.js';
+import { isOverlay } from '../look/overlay.js';
 import { resolvedTheme } from './theme.js';
 
 /**
@@ -108,7 +109,7 @@ function apply(hex) {
 
 store.subscribe((hex) => {
   try {
-    if (hex) localStorage.setItem(ACCENT_KEY, hex);
+    if (isOverlay()) { /* a look of a group: not saved */ } else if (hex) localStorage.setItem(ACCENT_KEY, hex);
     else localStorage.removeItem(ACCENT_KEY);
   } catch (_) { /* private mode */ }
   apply(hex);

@@ -1,4 +1,5 @@
 import { writable, get } from 'svelte/store';
+import { isOverlay } from '../look/overlay.js';
 
 /**
  * The look of messages: where own ones stand, the gap, what is shown, the shape, the font, the size, own colours and the
@@ -188,7 +189,7 @@ function paint(l) {
 base.subscribe((l) => {
   paint(l);
   try {
-    if (isDefault(l)) localStorage.removeItem(LOOK_KEY);
+    if (isOverlay()) { /* a look of a group: not saved */ } else if (isDefault(l)) localStorage.removeItem(LOOK_KEY);
     else localStorage.setItem(LOOK_KEY, JSON.stringify(l));
   } catch (_) { /* private mode */ }
 });

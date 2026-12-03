@@ -2,6 +2,7 @@ import { DUR } from '../motion.js';
 import { writable, derived } from 'svelte/store';
 import { skin } from './skin.js';
 import { skinScheme } from '../skins.js';
+import { isOverlay } from '../look/overlay.js';
 
 /**
  * Colour theme. The choice is 'system' (follow the OS), 'light' or 'dark'; `resolvedTheme` is what
@@ -42,7 +43,7 @@ resolvedTheme.subscribe((t) => {
 });
 
 theme.subscribe((t) => {
-  try { localStorage.setItem(KEY, t); } catch (_) { /* private mode */ }
+  try { if (!isOverlay()) localStorage.setItem(KEY, t); } catch (_) { /* private mode */ }
 });
 
 /** flips between light and dark (leaving 'system' for an explicit choice) */
