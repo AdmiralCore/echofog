@@ -46,6 +46,8 @@ type v2CallBackend struct {
 	mu       sync.Mutex
 	upload   int    // declared upstream bandwidth used to size call streams
 	backdrop string // the animated background the others see on our call tile
+	// node names the account of a call member (AttachV2CallNodes); nil: the roster carries none
+	node func(types.PeerID) (string, bool)
 }
 
 var _ callBackend = (*v2CallBackend)(nil)
@@ -267,6 +269,10 @@ func (b *v2CallBackend) GetCallRoster() dto.CallRosterDTO {
 		r.Members = append(r.Members, m.String())
 	}
 	sort.Strings(r.Members)
+	b.mu.Lock()
+	node := b.node
+	b.mu.Unlock()
+	r.People = callPeople(append([]types.PeerID{b.calls.Self(), s.Coordinator}, s.Members...), node)
 	for p, bd := range s.Backdrops {
 		if r.Backdrops == nil {
 			r.Backdrops = make(map[string]string, len(s.Backdrops))

@@ -1,6 +1,7 @@
 import { writable, derived, get } from 'svelte/store';
 import { GetContacts, GetMyID } from '@wailsjs/go/main/App';
 import { lang, tr } from '../i18n/index.js';
+import { accountOf } from './callnodes.js';
 
 // Who is who: our own peer ID and the contact book, used to label call members and messages.
 export const selfId = writable('');
@@ -22,13 +23,14 @@ export function shortId(id) {
 }
 
 /** peerName returns a human label for a peer ID. */
-export const peerName = derived([selfId, contactsById, lang], ([$self, $contacts]) => (id) => {
-    if (!id) return tr('chats.unknown');
+export const peerName = derived([selfId, contactsById, accountOf, lang], ([$self, $contacts, $account]) => (member) => {
+    if (!member) return tr('chats.unknown');
+    const id = $account(member);
     if (id === $self) return tr('chats.You');
     return $contacts[id]?.alias || shortId(id);
 });
 
-export const peerAvatar = derived(contactsById, ($contacts) => (id) => $contacts[id]?.avatar_base64 || '');
+export const peerAvatar = derived([contactsById, accountOf], ([$contacts, $account]) => (id) => $contacts[$account(id)]?.avatar_base64 || '');
 
 // Stable per-person colour, like Telegram's avatar palette.
 const PALETTE = ['#e17076', '#7bc862', '#65aadd', '#a695e7', '#ee7aae', '#6ec9cb', '#faa774', '#5ea1e0'];

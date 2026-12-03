@@ -10,6 +10,7 @@ import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
 import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
+import { rememberCallPeople } from '../stores/callnodes.js';
 
 const PREF = 'echofog.devices';
 function loadPrefs() {
@@ -434,6 +435,7 @@ class CallService {
     const before = get(callState).members.length;
     const after = (r.members || []).length;
     if (before !== after) log.info('call', 'members changed', { from: before, to: after, coordinator: short(r.coordinator) });
+    rememberCallPeople(r.people);
     callState.update((s) => ({ ...s, self: r.self || s.self, coordinator: r.coordinator, members: r.members || [] }));
   }
 
