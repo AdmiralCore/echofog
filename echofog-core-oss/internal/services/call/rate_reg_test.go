@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/echofog/echofog-core/internal/services/call/media"
 )
 
 // The age of the room's own send queue grades the path: from 50 ms the rate holds, from 150 ms it goes down a
@@ -80,6 +82,27 @@ func TestRateReg_AFailedProbeWaitsLonger(t *testing.T) {
 	}
 	r.kbps, r.from = 800, 12000
 	assert.Greater(t, probeAt(), first, "the second probe waits longer than the first")
+}
+
+// A viewer's delay that grows tick after tick holds the climb before any grade says the path is full.
+func TestRateReg_AGrowingViewerDelayHoldsTheClimb(t *testing.T) {
+	run := func(delay func(i int) int) float64 {
+		rg := newRateRig(t)
+		for range 3 {
+			rg.clean(5000)
+		}
+		rg.room.sendRate.kbps, rg.room.sendRate.sinceCut = 5000, rateCooldown+1
+		var rate float64
+		for i := range 8 {
+			rate = rg.tick(5000, media.Feedback{Level: media.PathClean, Kbps: rg.arrives(5000), DelayMs: delay(i)})
+		}
+		return rate
+	}
+	steady := run(func(int) int { return 5 })
+	growing := run(func(i int) int { return rateFullMs + 20*i })
+	assert.Greater(t, steady, 5000.0, "a steady delay climbs")
+	assert.Less(t, growing, steady, "a growing delay holds the climb")
+	assert.LessOrEqual(t, growing, 5000.0*1.2, "and holds it early")
 }
 
 // SIM: three seconds of queue on a channel that is free again after them. The rate comes back to 95 % of the
