@@ -11,9 +11,11 @@
 
   export let link; // the invitation, as fromWebLink gives it
   export let mine = false;
+  export let shown = false; // the card has read the invitation and stands on screen
 
   let info = null;
   $: read(link);
+  $: shown = !!info;
   async function read(l) {
     info = null;
     if (!l) return;

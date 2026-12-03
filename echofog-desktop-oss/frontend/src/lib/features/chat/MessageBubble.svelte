@@ -15,7 +15,7 @@
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone, toneClass } from '../../tones.js';
-  import { findGroupLink } from '../../links.js';
+  import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
@@ -83,6 +83,9 @@
   $: isSaved = $savedIds.has(conv.id + '/' + m.id);
   $: quoted = m.replyTo && !m.deleted ? $quoteOf(m.replyTo) : null;
   $: groupLink = !m.deleted && !m.file ? findGroupLink(m.text) : '';
+  // a message that is only an invitation shows its card instead of the long link, once the card read it
+  let cardShown = false;
+  $: cardOnly = !!groupLink && cardShown && onlyGroupLink(m.text);
   // a drawing (docs/protocol/v2/doodles.md): the original (layer 0) shows the whole chain of
   // layers; an edit itself is a compact line that leads back to the original
   let doodleOpen = false;
@@ -205,8 +208,10 @@
       </button>
     {/if}
   {:else}
-    <span class="text {toneClass(tone, reduced)}" data-tone={tone || null}>{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{#if tone === 'love'}<span class="tone-hearts" class:anim={!reduced} aria-hidden="true">♥</span>{/if}</span>
-    {#if groupLink}<InviteCard link={groupLink} mine={m.mine} />{/if}
+    {#if !cardOnly}
+      <span class="text {toneClass(tone, reduced)}" data-tone={tone || null}>{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{#if tone === 'love'}<span class="tone-hearts" class:anim={!reduced} aria-hidden="true">♥</span>{/if}</span>
+    {/if}
+    {#if groupLink}<InviteCard link={groupLink} mine={m.mine} bind:shown={cardShown} />{/if}
   {/if}
   <span class="meta">
     {#if m.pinned}<span class="saved-mark" title={$t('chats.pinned')}><Icon name="pin" size={11} stroke={2.4} /></span>{/if}

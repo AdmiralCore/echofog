@@ -318,11 +318,13 @@
     {#if quick && !making}
       <div class="copybox">
         <span class="mono grow clip">{quickWeb || quickApp || quick}</span>
-        <button class="icon" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy('quickWeb', quickWeb || quickApp || quick)}><Icon name={copied === 'quickWeb' ? 'check' : 'copy'} size={16} /></button>
+        {#if quickWeb}<button class="icon" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy('quickWeb', quickWeb)}><Icon name={copied === 'quickWeb' ? 'check' : 'copy'} size={16} /></button>{/if}
       </div>
       <div class="row inv-copy">
-        <button class="link-btn small" on:click={() => doCopy('quickWeb', quickWeb || quickApp || quick)}>{copied === 'quickWeb' ? $t('chats.inv.copied') : $t('chats.inv.copyWeb')}</button>
-        <span class="faint">·</span>
+        {#if quickWeb}
+          <button class="link-btn small" on:click={() => doCopy('quickWeb', quickWeb)}>{copied === 'quickWeb' ? $t('chats.inv.copied') : $t('chats.inv.copyWeb')}</button>
+          <span class="faint">·</span>
+        {/if}
         <button class="link-btn small" on:click={() => doCopy('quickApp', quickApp || quick)}>{copied === 'quickApp' ? $t('chats.inv.copied') : $t('chats.inv.copyApp')}</button>
       </div>
       <p class="small faint">{$t(list ? 'chats.inv.quickHint' : 'chats.inviteHint')}</p>
@@ -408,7 +410,9 @@
               </span>
             </div>
             {#if inv.state === 'active' && (inv.webLink || inv.link)}
-              <button class="icon tiny" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy(inv.n + 'web', webLinkOfInvite(inv))}><Icon name={copied === inv.n + 'web' ? 'check' : 'copy'} size={14} /></button>
+              {#if webLinkOfInvite(inv)}
+                <button class="icon tiny" title={$t('chats.inv.copyWeb')} aria-label={$t('chats.inv.copyWeb')} on:click={() => doCopy(inv.n + 'web', webLinkOfInvite(inv))}><Icon name={copied === inv.n + 'web' ? 'check' : 'copy'} size={14} /></button>
+              {/if}
               <button class="icon tiny" title={$t('chats.inv.copyApp')} aria-label={$t('chats.inv.copyApp')} on:click={() => doCopy(inv.n + 'app', appLinkOf(inv))}><Icon name={copied === inv.n + 'app' ? 'check' : 'copy'} size={14} /></button>
             {/if}
             {#if inv.canRevoke && inv.state === 'active'}
