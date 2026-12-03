@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestTimeouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	spread(member(t, lm, c, &MemberBody{Action: MemberTimeout, Member: x.pub, Until: until, UptoSeq: lm.AuthorSeq(c, x.id)}))
-	if _, _, err := lx.AppendMessage(c, "during", 0, "", EventID{}, EventID{}); err != ErrForbidden {
+	if _, _, err := lx.AppendMessage(c, "during", 0, "", EventID{}, EventID{}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a member in a timeout wrote: %v", err)
 	}
 	if r := lx.RightsOf(c, x.id); r.Send || r.React || !r.Member {

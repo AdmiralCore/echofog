@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -31,9 +32,10 @@ func TestARemovedMemberSeesTheSpaceAsEnded(t *testing.T) {
 }
 
 // A banned member who opens the link asks anyway: the request goes to the maker, who answers nothing (AD20)
-// and decides by its own log. Until the term is over the request is pending; after it, the banned line
-// says so, because this node's own log still holds the ban.
-func TestABannedMemberAsksByTheLinkAndIsToldOfTheBanAfterTheTerm(t *testing.T) {
+// and decides by its own log. With no answer, the banned copy is told at once what its own log holds
+// (JOIN-REFUSE-1), and the line says so.
+func TestABannedMemberAsksByTheLinkAndIsToldOfTheBan(t *testing.T) {
+	app.SetBanAnswerWait(t, 100*time.Millisecond)
 	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
@@ -51,9 +53,8 @@ func TestABannedMemberAsksByTheLinkAndIsToldOfTheBanAfterTheTerm(t *testing.T) {
 	w.mu.Lock()
 	base := w.toNode[bob.node]
 	w.mu.Unlock()
-	info, err := bob.app.JoinGroup(ctx, inv.Link)
-	if err != nil {
-		t.Fatalf("a banned member's request did not go: %v", err)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); !errors.Is(err, app.ErrRemovedHere) {
+		t.Fatalf("a banned member's link: %v, want ErrRemovedHere", err)
 	}
 	w.drain()
 	w.mu.Lock()
@@ -62,10 +63,10 @@ func TestABannedMemberAsksByTheLinkAndIsToldOfTheBanAfterTheTerm(t *testing.T) {
 	if replies != 0 {
 		t.Fatalf("the maker answered a banned member's request with %d frames, want none", replies)
 	}
-	if !info.Pending {
-		t.Fatalf("the request is not pending: %+v", info)
+	if line := groupLine(t, bob, id); line.Ended != "banned" || line.Pending {
+		t.Fatalf("bob's line after the refused link: %+v, want ended (banned)", line)
 	}
-	// no answer for the whole term, and our own log still holds the ban: the line says so
+	// and after the term with no answer
 	w.clk.off.Add(int64(8 * 24 * time.Hour))
 	if line := groupLine(t, bob, id); line.Ended != "banned" || line.Pending {
 		t.Fatalf("bob's line after the term: %+v, want ended (banned)", line)

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/files"
 )
@@ -35,4 +37,11 @@ func SetPixelOpenLimit(n int) func() {
 	old := pixelOpenLimit
 	pixelOpenLimit = n
 	return func() { pixelOpenLimit = old }
+}
+
+// SetBanAnswerWait shortens or lengthens how long a join of a banned copy waits for the maker's answer.
+func SetBanAnswerWait(t testing.TB, d time.Duration) {
+	old := banAnswerWait
+	banAnswerWait = d
+	t.Cleanup(func() { banAnswerWait = old })
 }

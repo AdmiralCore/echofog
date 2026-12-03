@@ -80,6 +80,14 @@ func (l *Log) timeoutLocked(c Conv, bc string, peer types.PeerID) int64 {
 	return 0
 }
 
+// TimeoutError refuses an event of ours written during our timeout; it is ErrForbidden, and says until when.
+type TimeoutError struct{ Until int64 }
+
+func (e *TimeoutError) Error() string { return ErrForbidden.Error() + ": in a timeout" }
+
+// Is makes a timeout a refusal like the others.
+func (e *TimeoutError) Is(target error) bool { return target == ErrForbidden }
+
 // muted takes from r what a member in a timeout may not do now.
 func muted(r Rights) Rights {
 	r.Send, r.Threads, r.React, r.Pin, r.Media, r.Links, r.Voice, r.Stream = false, false, false, false, false, false, false, false

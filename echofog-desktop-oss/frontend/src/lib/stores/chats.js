@@ -827,7 +827,13 @@ export async function createGroup(title, kind) {
 }
 
 export async function joinGroup(invite) {
-  const g = await App.JoinGroup(invite.trim());
+  let g;
+  try {
+    g = await App.JoinGroup(invite.trim());
+  } catch (e) {
+    await loadChats(); // a refused join may leave a line that says why
+    throw e;
+  }
   await loadChats();
   await openChat('g:' + g.id);
 }

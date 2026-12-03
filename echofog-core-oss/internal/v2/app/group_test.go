@@ -370,8 +370,10 @@ func TestLocalInviteFailuresAreOneRefusal(t *testing.T) {
 }
 
 func TestRemoteInviteFailuresLookTheSameToTheJoiner(t *testing.T) {
-	// A revoked invitation, one used up, and a ban say nothing to the newcomer: the call works, the
-	// group waits as pending, no message comes back, and the group does not grow (AD20).
+	// A revoked invitation, one used up, and a ban get no answer from the maker: no message comes back and
+	// the group does not grow (AD20). For the first two the call works and the group waits as pending; a
+	// copy whose own log holds the ban says so itself (JOIN-REFUSE-1).
+	app.SetBanAnswerWait(t, 100*time.Millisecond)
 	w, ns := newGroupWorld(t, 5)
 	alice, bob, carol, dave, erin := ns[0], ns[1], ns[2], ns[3], ns[4]
 	ctx := context.Background()
@@ -415,19 +417,25 @@ func TestRemoteInviteFailuresLookTheSameToTheJoiner(t *testing.T) {
 	o1 := try(bob, revoked.Link)
 	o2 := try(carol, once.Link)
 	o3 := try(erin, open.Link) // banned
-	for i, o := range []outcome{o1, o2, o3} {
+	for i, o := range []outcome{o1, o2} {
 		if o.err != nil || !o.pending || o.replies != 0 {
 			t.Errorf("case %d: %+v, want no error, pending, nothing sent back", i, o)
 		}
 	}
+	if !errors.Is(o3.err, app.ErrRemovedHere) || o3.replies != 0 {
+		t.Errorf("banned: %+v, want ErrRemovedHere, nothing sent back", o3)
+	}
 	if got := len(memberRoles(t, alice, g.ID)); got != before {
 		t.Errorf("the group grew from %d to %d", before, got)
 	}
-	for _, n := range []*gNode{bob, carol, erin} {
+	for _, n := range []*gNode{bob, carol} {
 		list, _ := n.app.Groups()
 		if len(list) != 1 || !list[0].Pending {
 			t.Errorf("a refused newcomer's group list: %+v", list)
 		}
+	}
+	if list, _ := erin.app.Groups(); len(list) != 1 || list[0].Pending || list[0].Ended != "banned" {
+		t.Errorf("the banned newcomer's group list: %+v", list)
 	}
 	_ = dave
 }

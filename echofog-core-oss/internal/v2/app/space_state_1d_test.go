@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
@@ -73,6 +74,7 @@ func TestRetryAfterTheTermSendsTheRequestWhileTheLinkHolds(t *testing.T) {
 
 // A banned member who opens the link still sends the request: the ban is the maker's to weigh.
 func TestALocalBanStillSendsTheRequest(t *testing.T) {
+	app.SetBanAnswerWait(t, 100*time.Millisecond)
 	w, ns, id := team(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
@@ -84,8 +86,8 @@ func TestALocalBanStillSendsTheRequest(t *testing.T) {
 	w.mu.Lock()
 	before := w.toNode[alice.node]
 	w.mu.Unlock()
-	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
-		t.Fatalf("a banned member's link: %v", err)
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); !errors.Is(err, app.ErrRemovedHere) {
+		t.Fatalf("a banned member's link: %v, want ErrRemovedHere", err)
 	}
 	w.drain()
 	w.mu.Lock()

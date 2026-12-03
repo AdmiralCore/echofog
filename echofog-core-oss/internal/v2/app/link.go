@@ -177,12 +177,22 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 	return rec.contact(info.Node), nil
 }
 
+// timeoutEnd is the local time a timeout ends at; a day other than today is named too.
+func timeoutEnd(until int64) string {
+	end := time.Unix(until, 0)
+	if y, m, d := time.Now().Date(); y == end.Year() && m == end.Month() && d == end.Day() {
+		return end.Format("15:04")
+	}
+	return end.Format("02.01 15:04")
+}
+
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
 func UserMessage(err error) string {
 	if se, ok := slowModeOf(err); ok {
 		return fmt.Sprintf("Медленный режим: писать в этом канале можно через %d с", se.Secs)
 	}
+	var timeout *convlog.TimeoutError
 	switch {
 	case errors.Is(err, ErrSelf):
 		return "Это ссылка на этот же узел"
@@ -330,6 +340,10 @@ func UserMessage(err error) string {
 		return "Слишком часто: нужно немного подождать"
 	case errors.Is(err, ErrBadGroup):
 		return "Название или вид группы указаны неверно"
+	case errors.As(err, &timeout):
+		return "Вы в тайм-ауте до " + timeoutEnd(timeout.Until)
+	case errors.Is(err, ErrRemovedHere):
+		return "Вас удалили из этого пространства. Если запрет уже снят, оно появится само, когда ответит пригласивший"
 	case errors.Is(err, ErrNoRight), errors.Is(err, convlog.ErrForbidden):
 		return "Для этого действия не хватает прав"
 	case errors.Is(err, ErrNotSupported):
