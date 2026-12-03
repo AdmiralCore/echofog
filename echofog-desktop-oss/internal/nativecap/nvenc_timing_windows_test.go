@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,9 +49,10 @@ func summarizeTiming(t []frameTiming) timingSum {
 	if len(t) == 0 {
 		return s
 	}
-	var lat, src, late []time.Duration
+	var lat, ready, src, late []time.Duration
 	for _, r := range t {
 		lat = append(lat, r.out-r.submit)
+		ready = append(ready, r.ready-r.submit)
 		src = append(src, r.source)
 		late = append(late, r.submit-r.due)
 		if r.blocked {
@@ -65,7 +67,8 @@ func summarizeTiming(t []frameTiming) timingSum {
 	if span := t[len(t)-1].out - t[0].out; span > 0 {
 		s.OutFPS = float64(len(t)-1) / span.Seconds()
 	}
-	s.LatP50, s.LatP95, s.LatMax = pct(lat, 50), pct(lat, 95), pct(lat, 100)
+	s.LatP50, s.LatP95, s.LatP99, s.LatMax = pct(lat, 50), pct(lat, 95), pct(lat, 99), pct(lat, 100)
+	s.ReadyP50, s.ReadyP95, s.ReadyP99 = pct(ready, 50), pct(ready, 95), pct(ready, 99)
 	s.SourceP95, s.LateP95 = pct(src, 95), pct(late, 95)
 	return s
 }
@@ -78,7 +81,10 @@ func summarizeTiming(t []frameTiming) timingSum {
 // _SIZE, _FPS, _KBPS, _LAYERS and _IDR as for TestNvencQualityBench (ECHOFOG_ENC_BENCH_...). ECHOFOG_ENC_TIMING_LOAD=N
 // loads the first N frames into textures beforehand and goes round them, so that ffmpeg and the upload are out of the
 // loop (0, the default: every frame comes from ffmpeg as in the quality bench). _PACE=0 feeds as fast as the encoder
-// takes frames: that is its throughput.
+// takes frames: that is its throughput. _RATE feeds paced at that many frames a second into a session set for _FPS, as
+// a source that changes less often than the stream asks; _WARM keeps the encoder busy for that many seconds before the
+// run; _PRIO=dxgi|kmt asks for a higher GPU priority as a process may without administrator rights (E30-ENC-LAT-1).
+// _CSV writes a line a frame: the wall clock of its submit, then the times from the start of the run.
 func TestNvencTiming(t *testing.T) {
 	src := os.Getenv("ECHOFOG_ENC_TIMING")
 	if src == "" {
@@ -99,7 +105,9 @@ func TestNvencTiming(t *testing.T) {
 	kbps := envInt("ECHOFOG_ENC_BENCH_KBPS", 12000)
 	load := envInt("ECHOFOG_ENC_TIMING_LOAD", 0)
 	pace := os.Getenv("ECHOFOG_ENC_TIMING_PACE") != "0"
-	total := envInt("ECHOFOG_ENC_TIMING_FRAMES", 10*fps)
+	rate := envInt("ECHOFOG_ENC_TIMING_RATE", fps)
+	warm := time.Duration(envInt("ECHOFOG_ENC_TIMING_WARM", 0)) * time.Second
+	total := envInt("ECHOFOG_ENC_TIMING_FRAMES", 10*rate)
 
 	undo, err := mtaThread()
 	if err != nil {
@@ -111,6 +119,9 @@ func TestNvencTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.close()
+	if prio := os.Getenv("ECHOFOG_ENC_TIMING_PRIO"); prio != "" {
+		t.Logf("PRIO %s: %s", prio, raisePriority(d, prio))
+	}
 	staging, err := d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, Usage: d3d11UsageStaging, CPUAccessFlags: d3d11CPUAccessWrite})
 	if err != nil {
 		t.Fatal(err)
@@ -167,14 +178,26 @@ func TestNvencTiming(t *testing.T) {
 		defer stop()
 	}
 
+	if warm > 0 {
+		if load == 0 {
+			t.Fatal("warming up takes frames from memory: set ECHOFOG_ENC_TIMING_LOAD")
+		}
+		n, err := keepBusy(d, w, h, fps, kbps, cfg.Layers, textures, warm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("WARM %v: %d frames", warm, n)
+	}
+
 	rows := make([]frameTiming, total)
 	var mu sync.Mutex
 	var start time.Time
 	n := 0
-	enc, err := newNvEncoderMode(d, w, h, fps, kbps, cfg.Layers, func(encodedFrame) {
+	enc, err := newNvEncoderMode(d, w, h, fps, kbps, cfg.Layers, func(f encodedFrame) {
 		mu.Lock()
 		if n < total {
 			rows[n].out = time.Since(start)
+			rows[n].ready = rows[n].out - (f.took - f.ready)
 		}
 		n++
 		mu.Unlock()
@@ -186,7 +209,7 @@ func TestNvencTiming(t *testing.T) {
 	every := cfg.idrEvery(fps)
 	start = time.Now()
 	for i := 0; i < total; i++ {
-		due := time.Duration(i) * time.Second / time.Duration(fps)
+		due := time.Duration(i) * time.Second / time.Duration(rate)
 		t0 := time.Now()
 		tex := textures[i%len(textures)]
 		if load == 0 {
@@ -220,7 +243,18 @@ func TestNvencTiming(t *testing.T) {
 	if n != total {
 		t.Fatalf("%d frames in, %d out", total, n)
 	}
+	if path := os.Getenv("ECHOFOG_ENC_TIMING_CSV"); path != "" {
+		var b strings.Builder
+		b.WriteString("unix_ms,frame,due_ms,source_ms,submit_ms,ready_ms,out_ms,depth,blocked\n")
+		for i, r := range rows {
+			fmt.Fprintf(&b, "%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%t\n", start.Add(r.submit).UnixMilli(), i, ms(r.due), ms(r.source), ms(r.submit), ms(r.ready), ms(r.out), r.inFlight, r.blocked)
+		}
+		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := summarizeTiming(rows)
+	t.Logf("READY %dx%d@%d rate=%d: ready p50 %.1f p95 %.1f p99 %.1f ms, taken p99 %.1f ms", w, h, fps, rate, s.ReadyP50, s.ReadyP95, s.ReadyP99, s.LatP99)
 	t.Logf("TIMING %dx%d@%d load=%d pace=%v: %d frames, out %.1f fps, latency p50 %.1f p95 %.1f max %.1f ms, source p95 %.1f ms, late p95 %.1f ms, found full %d, in flight max %d",
 		w, h, fps, load, pace, s.Frames, s.OutFPS, s.LatP50, s.LatP95, s.LatMax, s.SourceP95, s.LateP95, s.Blocked, s.InFlightMax)
 }
