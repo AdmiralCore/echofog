@@ -162,6 +162,7 @@
         <div class="node">
           <span class="dot" class:on={n.connected} title={n.connected ? $t('boot.connected') : $t('boot.notConnected')}></span>
           <span class="grow addr" title={n.link || label(n)}><span class="mono">{label(n)}</span>{#if n.peerId && n.addr} <span class="faint mono">/{short(n.peerId, 4)}</span>{/if}</span>
+          {#if n.fromLink}<span title={$t('boot.fromLinkHint')}><Badge variant="warn">{$t('boot.fromLink')}</Badge></span>{/if}
           {#if v2}
             <Badge variant={n.connected ? 'ok' : 'neutral'}>{n.connected ? $t('boot.connected') : $t('boot.notConnected')}</Badge>
             <Button size="sm" variant="ghost" loading={checking[keyOf(n)]} on:click={() => check(n)}>{checking[keyOf(n)] ? $t('boot.checking') : $t('boot.check')}</Button>
