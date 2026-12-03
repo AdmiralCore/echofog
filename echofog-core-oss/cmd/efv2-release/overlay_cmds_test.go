@@ -13,7 +13,8 @@ import (
 // through a go build overlay; the source file stays empty. A file that is no signed list is refused.
 func TestBootstrapOverlay(t *testing.T) {
 	dir := t.TempDir()
-	priv, _ := keygen(t, dir, "list")
+	priv, pub := keygen(t, dir, "list")
+	_, other := keygen(t, dir, "other")
 	text := filepath.Join(dir, "list.txt")
 	line := "noise3://192.0.2.10:4430?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("01", 32)
 	if err := os.WriteFile(text, []byte(line+"\n"), 0o644); err != nil {
@@ -25,7 +26,10 @@ func TestBootstrapOverlay(t *testing.T) {
 
 	core := filepath.Join("..", "..")
 	out := filepath.Join(dir, "overlay.json")
-	mustDo(t, "bootstrap-overlay", "--list", signed, "--core", core, "--out", out)
+	printed := mustDo(t, "bootstrap-overlay", "--list", signed, "--keys", pub, "--core", core, "--out", out)
+	if !strings.Contains(printed, "bootstrap.listKeysSpec="+pub) {
+		t.Fatalf("overlay printed %q", printed)
+	}
 	raw, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
@@ -45,9 +49,10 @@ func TestBootstrapOverlay(t *testing.T) {
 		t.Fatalf("the source list changed: %v", err)
 	}
 	for name, args := range map[string][]string{
-		"a text list":   {"--list", text, "--core", core},
-		"a missing one": {"--list", filepath.Join(dir, "no"), "--core", core},
-		"another tree":  {"--list", signed, "--core", dir},
+		"a text list":   {"--list", text, "--keys", pub, "--core", core},
+		"a missing one": {"--list", filepath.Join(dir, "no"), "--keys", pub, "--core", core},
+		"another key":   {"--list", signed, "--keys", other, "--core", core},
+		"another tree":  {"--list", signed, "--keys", pub, "--core", dir},
 	} {
 		bad := filepath.Join(dir, "bad.json")
 		if _, err := do(t, append([]string{"bootstrap-overlay", "--out", bad}, args...)...); err == nil {

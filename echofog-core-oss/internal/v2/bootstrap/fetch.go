@@ -42,13 +42,14 @@ var buildListKeys []keys.AKey
 
 func init() {
 	buildListKeys = releasekeys.MustParseSpec("bootstrap list", listKeysSpec)
-	if len(buildListKeys) > maxListKeys {
+	if len(buildListKeys) > MaxListKeys {
 		panic("bootstrap list: more than 5 keys")
 	}
 	ListKeys = buildListKeys
 }
 
-const maxListKeys = 5
+// MaxListKeys is the most list keys a build carries.
+const MaxListKeys = 5
 
 // BuildListKeys are the list keys compiled into the build.
 func BuildListKeys() []keys.AKey { return slices.Clone(buildListKeys) }

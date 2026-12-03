@@ -70,5 +70,5 @@ end). `device=` in the same unsigned string does not protect against this.
 ## 6. The embedded list
 
 The source tree embeds an empty file and carries no address. A release build replaces it at build time with a signed list
-that is not in the repository: `efv2-release bootstrap-overlay --list <file> --core <dir> --out <overlay.json>`, then
+that is not in the repository: `efv2-release bootstrap-overlay --list <file> --keys <public keys> --core <dir> --out <overlay.json>`, then
 `go build -overlay <overlay.json> -ldflags "-X …/bootstrap.listKeysSpec=<public keys>"`.
