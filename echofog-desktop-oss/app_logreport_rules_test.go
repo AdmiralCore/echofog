@@ -71,3 +71,60 @@ func TestDevReportScrubKeepsWhatIsPublic(t *testing.T) {
 		}
 	}
 }
+
+// The leaks the second acceptance of the report listed. Every secret is made up.
+func TestDevReportScrubRulesUnusualWriting(t *testing.T) {
+	// 64 bytes of standard base64: the slashes leave no piece long enough for the rule of long blobs.
+	long := strings.Repeat("Ab3/dEf6hIj9lMn2pQr5tUv8xYz1/", 3)[:86]
+	cases := []struct {
+		rule    string
+		in      string
+		secrets []string
+	}{
+		{"ws URL", "open ws://sock.example.net/path", []string{"sock.example.net"}},
+		{"wss URL", "open wss://secure.example.org/path", []string{"secure.example.org"}},
+		{"wss fragment", "open wss://echofog.xyz/j#WsFr4g", []string{"WsFr4g"}},
+		{"host in JSON", `{"host":"json.example.net"}`, []string{"json.example.net"}},
+		{"sni in spaced JSON", `{"sni": "sni.example.org"}`, []string{"sni.example.org"}},
+		{"host in escaped JSON", `msg="{\"host\":\"esc.example.net\"}"`, []string{"esc.example.net"}},
+		{"address in JSON", `{"addr":"ja.example.net"}`, []string{"ja.example.net"}},
+		{"look-alike of the project name", "host=notechofog.xyz", []string{"notechofog"}},
+		{"escaped mnemonic", `msg="bad mnemonic=\"alpha beta gamma\" here"`, []string{"alpha", "beta", "gamma"}},
+		{"mnemonic in escaped JSON", `msg="{\"mnemonic\":\"delta epsilon\"}"`, []string{"delta", "epsilon"}},
+		{"unterminated escaped mnemonic", `msg="mnemonic=\"zeta theta`, []string{"zeta", "theta"}},
+		{"escaped password", `msg="password=\"two words\""`, []string{"two", "words"}},
+		{"prefixed password", "user_password=hunter4x", []string{"hunter4x"}},
+		{"camel case password", "adminPassword: hunter5x", []string{"hunter5x"}},
+		{"profile in a sentence", "using profile=jane-roe now", []string{"jane-roe"}},
+		{"quoted profile", `profile="jane roe"`, []string{"jane", "roe"}},
+		{"profile in JSON", `{"profile":"janeroe2"}`, []string{"janeroe2"}},
+		{"padded base64 with slashes", "key " + long + "== end", []string{"dEf6hIj9"}},
+		{"bare base64 with slashes", "key " + long + " end", []string{"dEf6hIj9"}},
+		{"IPv4 after an underscore", "file peer_198.51.100.9 saved", []string{"198.51.100.9"}},
+		{"IPv4 before an underscore", "file 192.0.2.55_log saved", []string{"192.0.2.55"}},
+		{"IPv4 between underscores", "file ip_203.0.113.7_x saved", []string{"203.0.113.7"}},
+	}
+	for _, c := range cases {
+		got := scrubReport(c.in + "\n")
+		for _, s := range c.secrets {
+			if strings.Contains(got, s) {
+				t.Errorf("%s: %q still in %q", c.rule, s, got)
+			}
+		}
+	}
+}
+
+func TestDevReportScrubKeepsPathsAndWords(t *testing.T) {
+	for _, s := range []string{
+		"open wss://signal.echofog.xyz/ws",
+		`{"host":"api.echofog.xyz"}`,
+		"server: starting",
+		"profile: not found",
+		"read /Library/Application/SupportFiles/EchoFogDesktop/Version2/RuntimeData/CacheStorage/ShaderCache9",
+		"at /usr/local/go/src/runtime/internal/atomic/types/and/some/more/folders/below/it/all",
+	} {
+		if got := scrubReport(s); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
