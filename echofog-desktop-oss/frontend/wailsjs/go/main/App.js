@@ -774,6 +774,18 @@ export function RestartCallBridge() {
   return window['go']['main']['App']['RestartCallBridge']();
 }
 
+export function BuildDevReport() {
+  return window['go']['main']['App']['BuildDevReport']();
+}
+
+export function OpenLogFolder() {
+  return window['go']['main']['App']['OpenLogFolder']();
+}
+
+export function ShowDevReport() {
+  return window['go']['main']['App']['ShowDevReport']();
+}
+
 export function SaveConnectionReport(arg1) {
   return window['go']['main']['App']['SaveConnectionReport'](arg1);
 }

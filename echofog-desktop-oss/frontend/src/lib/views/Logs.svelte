@@ -10,6 +10,7 @@
   import Toggle from '../components/ui/Toggle.svelte';
   import Icon from '../components/ui/Icon.svelte';
   import ReportDialog from '../components/ReportDialog.svelte';
+  import DevReport from '../components/DevReport.svelte';
   import { t, lang, intlLocale } from '../i18n/index.js';
 
   let entries = [];
@@ -139,6 +140,8 @@
   </div>
 
   <p class="privacy" role="note"><Icon name="eye" size={14} /> <span><b>{$t('logs.warnTitle')}</b> {$t('logs.warnText')}</span></p>
+
+  <DevReport />
 
   {#if error}<div class="small error" role="alert">{error}</div>{/if}
   {#if savedPath}<div class="small ok" role="status">{$t('logs.savedTo', { path: savedPath })}</div>{/if}

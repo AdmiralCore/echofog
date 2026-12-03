@@ -7,6 +7,7 @@
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
   import Button from './ui/Button.svelte';
+  import DevReport from './DevReport.svelte';
 
   $: keys = $errorScreen ? screenKeys($errorScreen.code) : null;
   const close = () => errorScreen.set(null);
@@ -23,6 +24,7 @@
           <p id="es-text">{keys ? $t(keys.text) : $errorScreen.text}</p>
         </div>
       </div>
+      <DevReport />
       <div class="actions">
         <Button variant="primary" on:click={close}>{$t('errscreen.close')}</Button>
       </div>

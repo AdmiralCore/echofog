@@ -390,6 +390,12 @@ export function RollDice(arg1:string,arg2:string,arg3:string,arg4:number):Promis
 
 export function RestartCallBridge():Promise<string>;
 
+export function BuildDevReport():Promise<string>;
+
+export function OpenLogFolder():Promise<void>;
+
+export function ShowDevReport():Promise<void>;
+
 export function SaveConnectionReport(arg1:string):Promise<string>;
 
 export function SaveCrashReport(arg1:string):Promise<string>;
