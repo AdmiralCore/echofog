@@ -9,6 +9,10 @@
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
   import { reduced, wow, DUR } from '../../motion.js';
+  import { canPick, collect, findQuery, insert, keyAction, matches } from '../../mentions.js';
+  import { loadPeople, mentionPeople, pickedFor } from '../../stores/mentionPeople.js';
+  import { isV2 } from '../../stores/protocol.js';
+  import { useChat } from './context.js';
 
   /** Where a message or a comment is written: the text, the answer or edit under way, a file. */
   export let text = '';
@@ -19,6 +23,7 @@
   export let files = false; // offer to attach a file
   export let thread = false; // the composer of a thread panel
   export let busy = false;
+  export let conv = null; // the chat written in: "@" offers its people
 
   const dispatch = createEventDispatcher();
   let input;
@@ -34,6 +39,42 @@
     { separator: true },
     ...TONES.map((name) => ({ id: name, label: $t('chats.tone.' + name), hint: name === tone ? '✓' : '' })),
   ];
+
+  // ---- mentions: "@" and letters offer the people of the chat (protocol 2) ----------------------------
+  const nameStore = useChat()?.nameOf || { subscribe: (run) => (run(() => ''), () => {}) };
+  let caret = 0;
+  let focused = false;
+  let closedAt = -1; // the "@" whose list Esc closed
+  let index = 0;
+  let limitNote = false;
+  $: query = $isV2 && conv && !editing ? findQuery(text, caret) : null;
+  $: asking = query ? conv.id : '';
+  $: if (asking) loadPeople(conv, $nameStore);
+  $: if (!query) closedAt = -1;
+  $: rows = query && focused && query.start !== closedAt
+    ? matches($mentionPeople[conv.id], query.query, { all: conv.kind === 'group' && !!conv.can?.mentionAll })
+    : [];
+  $: typed = query ? query.start + ':' + query.query : '';
+  $: typed, ((index = 0), (limitNote = false));
+  const track = () => (caret = input.selectionStart);
+  const named = (body) => (conv && $isV2 ? collect(body, pickedFor(conv.id)) : { mentions: [], mentionAll: false });
+
+  async function pick(row) {
+    if (!query) return;
+    const picked = pickedFor(conv.id);
+    if (!canPick(text, picked, row.id)) {
+      limitNote = true;
+      return;
+    }
+    const next = insert(text, query, caret, row.label);
+    picked.set(row.label, row.id);
+    text = next.text;
+    caret = next.caret;
+    await tick();
+    input.focus();
+    input.setSelectionRange(next.caret, next.caret);
+    grow();
+  }
 
   /** Sends a drawing as a new message: layer 0 of a chain, with the typed text as its caption. */
   async function sendDoodle(e) {
@@ -51,6 +92,7 @@
       replyTo: replyTo ? replyTo.id : '',
       threadRoot: thread && $threadStore ? $threadStore.root : '',
       metadata: picked ? withTone(meta, picked) : meta,
+      ...named(caption),
     });
     if (sent) {
       drawing = false;
@@ -112,11 +154,22 @@
     // a quick input wins over the menu: the person typed it just now
     const next = outgoing(text, tone);
     sent();
-    dispatch('submit', { text: next.text, metadata: next.tone ? toneMetadata(next.tone) : '' });
+    const who = conv && $isV2 ? collect(next.text, pickedFor(conv.id)) : { mentions: [], mentionAll: false };
+    dispatch('submit', { text: next.text, metadata: next.tone ? toneMetadata(next.tone) : '', ...who });
     // the tone stays until the chat says the message is sent: a failed send keeps it for another try
   }
 
   function keydown(e) {
+    // an open list of people takes its keys first
+    const act = e.isComposing || (e.key === 'Enter' && e.shiftKey) ? null : keyAction(e.key, index, rows.length);
+    if (act) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (act.type === 'move') index = act.index;
+      else if (act.type === 'pick') pick(rows[index]);
+      else closedAt = query.start;
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -145,6 +198,18 @@
     <Doodle width={480} on:send={sendDoodle} on:close={() => { drawing = false; doodleError = ''; }} />
     {#if doodleError}<p class="error small">{doodleError}</p>{/if}
   {/if}
+  {#if rows.length}
+    <!-- the field keeps the focus: a press on a row does not take it -->
+    <div class="at-list" role="listbox" aria-label={$t('chats.at.list')}>
+      {#each rows as row, i (row.id)}
+        <button type="button" role="option" aria-selected={i === index} class:on={i === index} on:mousedown|preventDefault={() => pick(row)} on:mouseenter={() => (index = i)}>
+          <span class="grow">{row.show}</span>
+          <span class="small faint">{row.id === '*' ? $t('chats.at.all') : row.label !== row.show ? row.label : ''}</span>
+        </button>
+      {/each}
+      {#if limitNote}<p class="small error" role="alert">{$t('chats.at.limit')}</p>{/if}
+    </div>
+  {/if}
   <div class="field" class:withattach={(files || !editing) && !editing}>
     {#if !editing}
       <button type="button" class="attach" title={$t('chats.doodle')} aria-label={$t('chats.doodle')} on:click={() => { drawing = !drawing; doodleError = ''; }}><Icon name="palette" size={18} /></button>
@@ -152,7 +217,8 @@
     {#if files && !editing}
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
     {/if}
-    <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={grow} />
+    <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={() => { grow(); track(); }}
+      on:keyup={track} on:click={track} on:focus={() => (focused = true)} on:blur={() => (focused = false)} />
     {#if !editing}
       <Menu items={toneItems} align="end" label={$t('chats.tone')} on:select={(e) => (tone = e.detail)}>
         <button slot="trigger" let:toggle let:open type="button" class="attach tone" class:on={!!tone || open}
@@ -167,6 +233,15 @@
 </form>
 
 <style>
+  .composer { position: relative; }
+  .at-list {
+    position: absolute; left: 8px; bottom: 100%; z-index: 20; width: min(360px, calc(100% - 16px));
+    display: flex; flex-direction: column; padding: 4px; border-radius: 12px;
+    background: var(--surface-1); border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / .25);
+  }
+  .at-list button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 10px; border-radius: 8px; background: transparent; }
+  .at-list button.on { background: var(--accent-soft); }
+  .at-list p { padding: 4px 10px; margin: 0; }
   /* the tone button, the one of docs/protocol/v2/tones.md: a dot marks the tone of the next message */
   .attach.tone { position: relative; }
   .attach.on { color: var(--accent-fg); background: var(--accent-soft); }

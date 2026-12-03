@@ -3,6 +3,8 @@
   import { savedIds } from '../../stores/saved.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
+  import { highlight } from '../../mentions.js';
+  import { atNames, mentionPeople } from '../../stores/mentionPeople.js';
   import { linkify, mark, linkHost } from '../../linkify.js';
   import { t, lang, tr } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
@@ -205,7 +207,7 @@
       </button>
     {/if}
   {:else}
-    <span class="text {toneClass(tone, reduced)}" data-tone={tone || null}>{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{#if tone === 'love'}<span class="tone-hearts" class:anim={!reduced} aria-hidden="true">♥</span>{/if}</span>
+    <span class="text {toneClass(tone, reduced)}" data-tone={tone || null}>{#each mark(highlight(linkify(m.text), m, atNames(m, $nameOf, $mentionPeople[conv.id])), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mention}<span class="at" class:me={m.mentioned}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</span>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{#if tone === 'love'}<span class="tone-hearts" class:anim={!reduced} aria-hidden="true">♥</span>{/if}</span>
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} />{/if}
   {/if}
   <span class="meta">
@@ -275,6 +277,8 @@
 
   /* ---- tones (docs/protocol/v2/tones.md) ---------------------------------------------------- */
   /* the static look always; the animation only when motion is allowed (.anim, not .still) */
+  .at { font-weight: 700; }
+  .at.me { background: var(--accent-soft); border-radius: 4px; }
   .text.tone { display: inline-block; max-width: 100%; }
   .text.tone-whisper { font-size: .86em; opacity: .6; }
   .text.tone-shout { font-size: 1.24em; font-weight: 700; line-height: 1.3; }

@@ -130,6 +130,9 @@ export function norm(m) {
     failed: state === 'expired',
     replyTo: m.replyTo || '',
     thread: m.thread || '',
+    mentions: m.deleted ? [] : m.mentions || [],
+    mentionsAll: !m.deleted && !!m.mentionsAll,
+    mentioned: !!m.mentioned,
     channel: m.channel || '',
     edited: !!m.edited,
     editedAt: m.editedAt || 0,
@@ -706,7 +709,7 @@ export const closeThread = () => thread.set(null);
 
 /** Sends a message to the open chat: plain, an answer (replyTo) or a comment (threadRoot). The
  *  optional metadata is a JSON block the core validates and carries unchanged (a drawing). */
-export async function send(text, { replyTo = '', threadRoot = '', metadata = '' } = {}) {
+export async function send(text, { replyTo = '', threadRoot = '', metadata = '', mentions = [], mentionAll = false } = {}) {
   text = text.trim();
   const conv = openConv();
   if (!text || !conv) return false;
@@ -715,7 +718,7 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '' 
   try {
     // answering a request accepts it: the stranger becomes a contact
     if (conv.kind === 'direct' && conv.request) await acceptRequest(conv, '');
-    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot, metadata }));
+    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot, metadata, mentions, mentionAll }));
     // shown at once; the core's change event follows with the same message
     if (get(activeId) === conv.id && m.id) {
       if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
