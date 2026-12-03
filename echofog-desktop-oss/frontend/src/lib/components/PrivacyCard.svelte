@@ -12,6 +12,7 @@
   let error = '';
   let busy = '';
   let saved = false;
+  let receipts = null; // null: the node has no such setting
 
   async function load() {
     try {
@@ -20,6 +21,27 @@
       error = '';
     } catch (err) {
       error = errText(err);
+    }
+  }
+
+  async function loadReceipts() {
+    try {
+      receipts = await App.GetReadReceipts();
+    } catch (_) {
+      receipts = null;
+    }
+  }
+
+  async function setReceipts(on) {
+    busy = 'save';
+    error = '';
+    try {
+      await App.SetReadReceipts(on);
+    } catch (err) {
+      error = errText(err);
+    } finally {
+      await loadReceipts();
+      busy = '';
     }
   }
 
@@ -52,7 +74,10 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    loadReceipts();
+  });
 </script>
 
 <div class="card stack">
@@ -80,6 +105,14 @@
       </select>
     </label>
     <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
+
+    {#if receipts !== null}
+      <label class="check">
+        <input type="checkbox" role="switch" checked={receipts} disabled={!!busy} on:change={(e) => setReceipts(e.currentTarget.checked)} />
+        <span>{$t('chats.receipts.switch')}</span>
+      </label>
+      <p class="small faint">{$t('chats.receipts.hint')}</p>
+    {/if}
 
     <div class="sub">
       <div class="eyebrow">{$t('settings.blocked')}</div>

@@ -222,7 +222,7 @@
     {#if m.mine && conv.kind === 'direct' && !m.deleted}
       {#if m.failed}<span class="st err" class:shake={stShake} title={$t('chats.st.notSent')}>!</span>
       {:else if m.pending}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} title={$t('chats.st.' + stateOf(m))}><Icon name={m.state === 'sent' || m.state === 'relayed' ? 'check' : 'clock'} size={13} stroke={2.4} /></span>
-      {:else}<span class="st" class:swap={stSwap} title={$t('chats.st.delivered')}><Icon name="checks" size={14} stroke={2.2} /></span>{/if}
+      {:else}<span class="st" class:swap={stSwap} class:read={m.state === 'read'} title={$t('chats.st.' + stateOf(m))}><Icon name="checks" size={14} stroke={2.2} /></span>{/if}
     {/if}
   </span>
   {#if !m.deleted && m.reactions.length}

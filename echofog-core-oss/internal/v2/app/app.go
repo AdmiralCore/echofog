@@ -197,7 +197,8 @@ type App struct {
 	asked     map[[32]byte]time.Time // knocks sent and not yet answered, by contact
 	ntc       notices                // notices for the UI (notice.go)
 	chats     chatState
-	hmu       sync.Mutex // history handed to newcomers: when, per group and key
+	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
+	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
 	handRate  map[string]*handBucket // per group, under hmu
 	reqMu     sync.Mutex             // a join request: the limits counted and the request written
@@ -293,6 +294,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopJoinRetry()
 	a.stopJoinCompare()
 	a.stopSpaces()
+	a.stopReads()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

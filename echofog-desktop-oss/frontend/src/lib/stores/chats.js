@@ -10,6 +10,9 @@ import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 
+// states after which a message of mine waits for nothing
+const SETTLED = ['delivered', 'read', 'expired'];
+
 const inCall = () => get(callState).inCall;
 
 // Chats run on the core's conversation log (ChatList, ChatHistory, ChatSend… and the conv:change
@@ -126,7 +129,7 @@ export function norm(m) {
     },
     can: m.can || {},
     state,
-    pending: !!state && state !== 'delivered' && state !== 'expired',
+    pending: !!state && !SETTLED.includes(state),
     failed: state === 'expired',
     replyTo: m.replyTo || '',
     thread: m.thread || '',
@@ -161,9 +164,9 @@ function beforeInThread(a, b) {
 
 // How far a message of mine got. A state never goes back: the events can cross (a retry that went
 // out as the confirmation came in, or ChatSend's answer arriving after the confirmation).
-const REACHED = { keys: 1, offline: 1, relayed: 2, sent: 3, delivered: 4, expired: 5 };
+const REACHED = { keys: 1, offline: 1, relayed: 2, sent: 3, delivered: 4, read: 5, expired: 6 };
 const furthest = (a, b) => ((REACHED[b] || 0) >= (REACHED[a] || 0) ? b : a);
-const withState = (m, state) => ({ ...m, state, pending: !!state && state !== 'delivered' && state !== 'expired', failed: state === 'expired' });
+const withState = (m, state) => ({ ...m, state, pending: !!state && !SETTLED.includes(state), failed: state === 'expired' });
 
 // puts m in place in list (by id), or in order; one older than all of list belongs to a page not
 // loaded yet when there is one, and is left out

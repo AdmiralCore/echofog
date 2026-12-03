@@ -124,7 +124,7 @@ const (
 	DefaultMaxOutboxBytes   = 64 << 20
 	DefaultMaxSeen          = 500_000
 	DefaultMaxSeenPerDevice = 50_000
-	// MaxReceiptsPerPeer bounds the queued delivery receipts for one account; more are dropped (the
+	// MaxReceiptsPerPeer bounds the queued delivery and read receipts for one account; more are dropped (the
 	// recipient already has the message, a receipt only updates a status).
 	MaxReceiptsPerPeer = 16
 )
@@ -353,7 +353,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: msg.GetControl().GetDelivered() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix()}
+		Control: msg.GetControl() != nil, Receipt: msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix()}
 	s.mu.Lock()
 	if !s.admitLocked(it) {
 		s.mu.Unlock()

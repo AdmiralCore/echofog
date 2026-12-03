@@ -254,6 +254,10 @@ export function GetLANDiscovery() {
   return window['go']['main']['App']['GetLANDiscovery']();
 }
 
+export function GetReadReceipts() {
+  return window['go']['main']['App']['GetReadReceipts']();
+}
+
 export function OfferDroppedFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
@@ -732,6 +736,10 @@ export function RemoveBootstrapNode(arg1) {
 
 export function RemoveGroupMember(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveGroupMember'](arg1, arg2, arg3);
+}
+
+export function SetReadReceipts(arg1) {
+  return window['go']['main']['App']['SetReadReceipts'](arg1);
 }
 
 export function UnbanGroupMember(arg1, arg2) {

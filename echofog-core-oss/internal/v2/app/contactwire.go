@@ -124,6 +124,10 @@ func (a *App) cardOK(from [32]byte, card []byte) bool {
 // contact, gets no answer at all. An answer to one's own knock is passed on bounded; the
 // receiver verifies the card.
 func (a *App) OnControl(from [32]byte, c *chatpb.Control) {
+	if r := c.GetRead(); r != nil {
+		a.onRead(context.Background(), from, r.GetIds())
+		return
+	}
 	k := c.GetKnock()
 	if k == nil || a.cfg.Chat == nil || !a.known(from) {
 		return

@@ -132,10 +132,11 @@ const maxTracked = 8192
 // the oldest records go first.
 type ChatStates struct {
 	mu    sync.Mutex
-	byMsg map[[16]byte]string // chat/2 message id -> event id
-	state map[string]string   // event id -> state
+	byMsg map[[16]byte]string   // chat/2 message id -> event id
+	msgs  map[string][][16]byte // event id -> the chat/2 messages that carried it
+	state map[string]string     // event id -> state
 	order []string
-	kv    store.KV // delivered marks outlive the process (chatstates_store.go); nil: memory only
+	kv    store.KV // the marks outlive the process (chatstates_store.go); nil: memory only
 	seq   uint64
 	watch map[int]func(event, state string)
 	next  int
@@ -161,7 +162,7 @@ func (s *ChatStates) Watch(fn func(event, state string)) (cancel func()) {
 
 // NewChatStates returns an empty tracker.
 func NewChatStates() *ChatStates {
-	return &ChatStates{byMsg: map[[16]byte]string{}, state: map[string]string{}}
+	return &ChatStates{byMsg: map[[16]byte]string{}, msgs: map[string][][16]byte{}, state: map[string]string{}}
 }
 
 // Wrap gives the conversation engine a Net that sends through n and remembers which chat/2 message
@@ -180,7 +181,7 @@ func (t trackNet) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	}
 	if raw := m.GetConvEvent(); len(raw) > 0 {
 		if _, eid, derr := convlog.Decode(raw); derr == nil {
-			t.s.note(id, eid.String())
+			t.s.sent(id, eid.String())
 		}
 	}
 	return nil
@@ -189,22 +190,72 @@ func (t trackNet) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 func (s *ChatStates) note(msg [16]byte, event string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.noteLocked(msg, event)
+}
+
+// sent notes a message that went out and saves it: its receipts find the event after a restart too.
+func (s *ChatStates) sent(msg [16]byte, event string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteLocked(msg, event)
+	s.persistSentLocked(msg, event)
+}
+
+func (s *ChatStates) noteLocked(msg [16]byte, event string) {
 	if _, seen := s.state[event]; !seen {
-		s.order = append(s.order, event)
-		for len(s.order) > maxTracked {
-			old := s.order[0]
-			s.order = s.order[1:]
-			delete(s.state, old)
-			s.forgetLocked(old)
-			for k, v := range s.byMsg {
-				if v == old {
-					delete(s.byMsg, k)
-				}
-			}
-		}
-		s.state[event] = StateOffline
+		s.addLocked(event, StateOffline)
 	}
 	s.byMsg[msg] = event
+	s.msgs[event] = append(s.msgs[event], msg)
+	for len(s.msgs[event]) > maxSends { // sent again and again: the oldest sends go
+		s.dropMsgLocked(s.msgs[event][0])
+		s.msgs[event] = s.msgs[event][1:]
+	}
+}
+
+// addLocked starts tracking an event; beyond the bound the oldest one goes.
+func (s *ChatStates) addLocked(event, state string) {
+	s.order = append(s.order, event)
+	s.state[event] = state
+	for len(s.order) > maxTracked {
+		old := s.order[0]
+		s.order = s.order[1:]
+		for _, m := range s.msgs[old] {
+			s.dropMsgLocked(m)
+		}
+		delete(s.msgs, old)
+		delete(s.state, old)
+		s.forgetLocked(old)
+	}
+}
+
+func (s *ChatStates) dropMsgLocked(msg [16]byte) {
+	delete(s.byMsg, msg)
+	s.forgetSentLocked(msg)
+}
+
+// eventOf is the event the chat/2 message msg carried.
+func (s *ChatStates) eventOf(msg [16]byte) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ev, ok := s.byMsg[msg]
+	return ev, ok
+}
+
+// markRead records that the peer read an event; false: nothing changed.
+func (s *ChatStates) markRead(event string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.state[event]
+	if !ok || cur == StateRead {
+		return false
+	}
+	if cur != StateDelivered {
+		s.persistLocked(event)
+	}
+	s.state[event] = StateRead
+	s.persistReadLocked(event)
+	return true
 }
 
 // StateOf is the state of an event, if this node sent it.
@@ -244,8 +295,8 @@ func (s *ChatStates) move(id [16]byte, st chat.State) (ev, v string, tell []func
 		return
 	}
 	cur := s.state[ev]
-	if cur == v || cur == StateDelivered || cur == StateRelayed && v == StateOffline {
-		return // delivered is final; a message in a mailbox does not go back to waiting
+	if cur == v || cur == StateDelivered || cur == StateRead || cur == StateRelayed && v == StateOffline {
+		return // delivered does not go back; a message in a mailbox does not go back to waiting
 	}
 	s.state[ev] = v
 	if v == StateDelivered {
@@ -360,6 +411,9 @@ func (a *App) dress(msgs []convlog.Message) []convlog.Message {
 		}
 		if a.cfg.States != nil {
 			if s, ok := a.cfg.States.StateOf(msgs[i].ID); ok {
+				if s == StateRead && !a.ReadReceipts() {
+					s = StateDelivered // with the setting off, what others read is not shown either
+				}
 				msgs[i].State = s
 				continue
 			}
@@ -693,8 +747,8 @@ func (a *App) ChatPin(ctx context.Context, ref ChatRef, id string, on bool) erro
 	})
 }
 
-// ChatMarkRead records that the chat was read up to id. It writes only the reader's own position
-// and sends nothing: a read receipt travels only over a live session, as a chat/2 control.
+// ChatMarkRead records that the chat was read up to id. In a direct chat the peer is told with a read
+// receipt (readrcpt.go).
 func (a *App) ChatMarkRead(ctx context.Context, ref ChatRef, id string) error {
 	c, err := a.resolve(ctx, ref, false)
 	if err != nil {
@@ -705,7 +759,15 @@ func (a *App) ChatMarkRead(ctx context.Context, ref ChatRef, id string) error {
 		return err
 	}
 	cv, _ := a.convs()
-	return cv.Log().MarkReadIn(c, ref.Channel, eid)
+	if err := cv.Log().MarkReadIn(c, ref.Channel, eid); err != nil {
+		return err
+	}
+	if ref.Kind == KindDM && ref.Channel == "" {
+		if node, ok := nodeBytes(ref.ID); ok {
+			a.tellRead(c, node, eid)
+		}
+	}
+	return nil
 }
 
 // SubscribeChats calls fn for every change of a chat until cancel is called.
@@ -789,13 +851,17 @@ func (a *App) onChatChange(ch convlog.Change, fresh []string) {
 		return
 	}
 	a.autoAcceptBySpace(ch.Conv, e)
+	a.publishChat(ConvChange{Ref: e.Ref, Conversation: e, Messages: a.dress(ch.Messages), Reload: ch.Rebuilt || ch.Info || len(ch.Members) > 0, Rev: ch.Rev, Fresh: fresh})
+}
+
+// publishChat gives a change of a chat to the subscribers.
+func (a *App) publishChat(out ConvChange) {
 	a.chats.mu.Lock()
 	subs := make([]func(ConvChange), 0, len(a.chats.subs))
 	for _, f := range a.chats.subs {
 		subs = append(subs, f)
 	}
 	a.chats.mu.Unlock()
-	out := ConvChange{Ref: e.Ref, Conversation: e, Messages: a.dress(ch.Messages), Reload: ch.Rebuilt || ch.Info || len(ch.Members) > 0, Rev: ch.Rev, Fresh: fresh}
 	for _, f := range subs {
 		f(out)
 	}

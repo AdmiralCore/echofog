@@ -75,7 +75,7 @@
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
     { id: 'avatars', g: 'calls', kw: ['avatarLive.title', 'avatarLive.hint', 'avatarLive.switch', 'avatarLive.overStream'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
-    { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked'] },
+    { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked', 'chats.receipts.switch'] },
     { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },

@@ -134,6 +134,8 @@ export function GetAccessStatus():Promise<node.AccessStatus>;
 
 export function GetLANDiscovery():Promise<node.LANStatus>;
 
+export function GetReadReceipts():Promise<boolean>;
+
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
 export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
@@ -373,6 +375,8 @@ export function RememberUnlock(arg1:string,arg2:boolean):Promise<void>;
 export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+export function SetReadReceipts(arg1:boolean):Promise<void>;
+
 export function UnbanGroupMember(arg1:string,arg2:string):Promise<void>;
 export function GroupBans(arg1:string):Promise<Array<string>>;
 export function ForgetGroup(arg1:string):Promise<void>;
