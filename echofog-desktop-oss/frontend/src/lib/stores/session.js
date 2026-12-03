@@ -128,7 +128,7 @@ export async function lock() {
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
-  forgetLocalTraces(); // the page's storage outlives the profile (SEC-REST-1)
+  forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');
 }

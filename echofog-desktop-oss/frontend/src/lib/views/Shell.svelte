@@ -23,7 +23,7 @@
   import { fly, slide } from 'svelte/transition';
   import { netStatus, netState, netText } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
-  import { displayName } from '../contact.js';
+  import { displayName, useDisplayName } from '../contact.js';
   import { bindSounds } from '../soundsBind.js';
   import { bindReactionSounds } from '../stores/soundreact.js';
   import CallOverlay from '../components/ui/CallOverlay.svelte';
@@ -127,6 +127,7 @@
   }
   $: rail = !bottom && !(wideNav && width >= 980);
   $: showSpaces = !bottom;
+  $: useDisplayName($profile);
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
   $: unread = $listedChats.reduce((n, c) => n + (c.unread || 0), 0);
   $: online = netState(net) === 'connected' && net.peerCount > 0;

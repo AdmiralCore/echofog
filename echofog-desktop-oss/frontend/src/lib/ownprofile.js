@@ -1,8 +1,8 @@
 // The own profile in the spaces (docs/protocol/v2/member-profile.md): the name shown to people and a small
 // picture. The window hands them to the core at the start and on a save; the core keeps the limit of one
 // record per ten minutes and writes nothing when nothing changed.
-import { writable, get } from 'svelte/store';
-import { displayName } from './contact.js';
+import { writable } from 'svelte/store';
+import { savedName } from './contact.js';
 import { squarePicture } from './picture.js';
 
 export const AVATAR_MAX = 16 * 1024;
@@ -20,9 +20,9 @@ export function pictureKind(b) {
   return '';
 }
 
-/** The name the record takes: the one shown to people, else the profile's own. */
-export function profileName(shown, profile) {
-  return Array.from((shown || '').trim() || (profile || '').trim()).slice(0, NAME_MAX).join('').trim();
+/** The name as the record takes it: trimmed, at most 64 characters. */
+export function profileName(shown) {
+  return Array.from((shown || '').trim()).slice(0, NAME_MAX).join('').trim();
 }
 
 // the picture is kept per profile: one account never hands over the picture of another
@@ -52,8 +52,13 @@ export async function pickAvatar(file, shrink = squarePicture) {
   }
 }
 
-export function publishProfile(App, profile) {
-  return App.SetOwnProfile(profileName(get(displayName), profile), loadAvatar(profile));
+/** Hands the saved name and picture of the profile to the core. Only a name the person set goes out: with
+ *  nothing saved here (the name of the local profile never stands in) the core is not called and keeps what
+ *  it has. */
+export async function publishProfile(App, profile) {
+  const name = savedName(profile);
+  if (name === null) return;
+  await App.SetOwnProfile(profileName(name), loadAvatar(profile));
 }
 
 /** Hands the profile over at the start: tick() again until the core takes it (its network part may not be
