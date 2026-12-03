@@ -86,6 +86,24 @@ func TestObserveAfterProbe(t *testing.T) {
 	}
 }
 
+func TestALaterRefusalLowersTheLevelAndTellsTheObservers(t *testing.T) {
+	useProbe(t, nil)
+	var told []Status
+	Observe(func(st Status) { told = append(told, st) })
+	if st := Probe(); st.Level != LevelLocked {
+		t.Fatalf("probe %+v", st)
+	}
+	refusal := errors.New("no more locks")
+	lockRefused(refusal)
+	lockRefused(refusal)
+	if len(told) != 1 || told[0].Level != LevelOrdinary || !errors.Is(told[0].Err, refusal) {
+		t.Fatalf("observers told %+v", told)
+	}
+	if st := Probe(); st.Level != LevelOrdinary {
+		t.Fatalf("level after the refusal: %+v", st)
+	}
+}
+
 func TestObserveNotCalledWhenLocked(t *testing.T) {
 	useProbe(t, nil)
 	called := false
