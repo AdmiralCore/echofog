@@ -107,6 +107,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		m.applySignCheckLocked(room)
 	}
 	room.Dispatcher.OnVideoNack = m.sendNack
+	m.setupOutboxLocked(room)
 	room.Dispatcher.OnVideoLoss = func(streamID string, _ types.PeerID) { m.requestKeyframe(streamID) }
 
 	if b, err := bridge.NewLocalMediaBridge(bridge.Options{
