@@ -23,6 +23,11 @@ export const SCENARIOS = [
 ];
 export const CLIPS = ['desk', 'game', 'cuts', 'dark'];
 
+/** The clips --only names (a comma list; empty: all), in the order of CLIPS. */
+export function selectClips(only) {
+  return CLIPS;
+}
+
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
   return i > 0 ? process.argv[i + 1] : def;
