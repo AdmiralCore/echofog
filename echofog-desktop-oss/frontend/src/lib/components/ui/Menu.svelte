@@ -4,7 +4,7 @@
      *   <Menu items={[...]} on:select={(e) => e.detail}>
      *     <IconButton slot="trigger" let:toggle let:open icon="more" label="More" on:click={toggle} />
      *   </Menu>
-     * items: [{ id, label, icon?, hint?, danger?, disabled? }] or { separator: true }. The `item` slot (`let:it`)
+     * items: [{ id, label, icon?, glyph?, hint?, danger?, disabled? }]  (glyph: our own constant SVG in the icon's place) or { separator: true }. The `item` slot (`let:it`)
      * replaces the label and the hint of a row.
      * Keys: arrows move, Home/End jump, Enter or Space pick, Escape closes and returns focus.
      */
@@ -89,7 +89,7 @@
                     <div class="sep" role="separator"></div>
                 {:else}
                     <button type="button" role="menuitem" class="item" class:danger={it.danger} disabled={it.disabled} style="animation-delay:{menuDelay(i)}ms" on:click={() => pick(it)}>
-                        <span class="ic">{#if it.icon}<Icon name={it.icon} size={16} />{/if}</span>
+                        <span class="ic">{#if it.glyph}{@html it.glyph}{:else if it.icon}<Icon name={it.icon} size={16} />{/if}</span>
                         <!-- a menu may draw its rows itself (the tone list); the default is the label and the hint -->
                         <slot name="item" {it}>
                             <span class="txt">{it.label}</span>
@@ -121,6 +121,7 @@
     .item:disabled { opacity: 0.4; }
     .item.danger { color: var(--danger-fg); }
     .ic { width: 16px; display: inline-flex; color: var(--muted); }
+    .ic :global(svg) { width: 16px; height: 16px; }
     .danger .ic { color: inherit; }
     .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .hint { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }

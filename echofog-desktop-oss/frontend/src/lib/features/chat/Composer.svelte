@@ -35,7 +35,7 @@
   $: toneItems = [
     { id: '', label: $t('chats.tone.none'), icon: 'message' },
     { separator: true },
-    ...TONES.map((name) => ({ id: name, tone: name, label: $t(toneLabelKey(name)), hint: name === tone ? '✓' : '' })),
+    ...TONES.map((name) => ({ id: name, tone: name, glyph: toneGlyph(name), label: $t(toneLabelKey(name)), hint: name === tone ? '✓' : '' })),
   ];
 
   $: tonesStill = $reduced || motionReduced(reducedMotionPreferred(), $reduceMotionPref); // the previews in the list
@@ -167,7 +167,6 @@
         </button>
         <svelte:fragment slot="item" let:it>
           {#if it.tone}
-            <span class="tm-glyph" aria-hidden="true">{@html toneGlyph(it.tone)}</span>
             <span class="tm-name">{it.label}</span>
             <span class="tm-pv" aria-hidden="true"><ToneText tone={it.tone} text="Aa" glyph={false} watch={false} still={tonesStill} /></span>
           {:else}
@@ -184,9 +183,7 @@
 <style>
   /* the tone button, the one of docs/protocol/v2/tones.md: a dot marks the tone of the next message */
   .attach.tone { position: relative; }
-  /* a row of the tone list: its glyph, its word and a live sample drawn as the message will be */
-  .tm-glyph { display: inline-flex; width: 16px; height: 16px; flex: none; }
-  .tm-glyph :global(svg) { width: 100%; height: 100%; }
+  /* a row of the tone list: its word and a live sample drawn as the message will be */
   .tm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tm-pv { flex: none; min-width: 2.6em; text-align: right; line-height: 1; }
   .tm-hint { font-size: var(--fs-xs); color: var(--faint); }
