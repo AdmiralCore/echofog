@@ -79,3 +79,12 @@ test('summarize counts the frames the encoder gave empty: a lost frame shifts a 
   ];
   assert.equal(summarize({ vmaf: [90, 90, 90], fps: 60, rows, kbps: 1000 }).emptyFrames, 1);
 });
+
+test('ffmpegArgs: both sides get the same colour tags before anything else, so ffmpeg compares the planes and converts nothing', async () => {
+  const { ffmpegArgs } = await import('./vmaf-compare.mjs');
+  const a = ffmpegArgs({ ref: 'r.mkv', h264: 'x.h264', w: 1920, h: 1080, fps: 60, model: 'vmaf_v0.6.1', logName: 'log.json' });
+  const graph = a[a.indexOf('-filter_complex') + 1];
+  const tags = 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,';
+  assert.ok(graph.startsWith('[0:v]' + tags), graph);
+  assert.ok(graph.includes('[1:v]' + tags), graph);
+});
