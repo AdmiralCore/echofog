@@ -24,19 +24,28 @@ const json = (path, v) => {
 
 const T0 = 1_800_000_000_000;
 
-/** One repeat of a cell, as the stream-load stand leaves it. */
-function repeat(root, cell, { minutes = 10, freezes = [], latency = 20, hitches = 0, idr = 0, recovery = null, viewer = {} } = {}) {
-  const dir = join(root, 'run1', cell, 'rep1');
+/** One repeat of a cell, as the stream-load stand leaves it: a streamer and three viewers; viewers[i] edits the i-th. */
+function repeat(root, cell, { rep = 1, minutes = 10, freezes = [], latency = 20, hitches = 0, idr = 0, recovery = null, viewer = {}, viewers = [], lost = 0, silent = 0, noOut = false, invalid = false, streamer = {}, event = {} } = {}) {
+  const dir = join(root, 'run1', cell, 'rep' + rep);
   const end = T0 + 8000 + minutes * 60000;
   const off = T0 + 60000;
+  if (invalid) json(join(root, 'run1', 'results', `${cell}.rep${rep}.json`), { cell, rep, color: 'invalid' });
+  if (noOut) {
+    mkdirSync(dir, { recursive: true });
+    return;
+  }
   const timeline = [];
-  for (let s = off / 1000; s < off / 1000 + 60; s++) timeline.push([s, recovery != null && s - off / 1000 >= recovery ? 60 : 30]);
-  json(join(dir, 'out', 's1.summary.json'), { node: 's1', role: 'streamer', started_ms: T0, ended_ms: end, trace_fps: 60, ...(idr ? { encoder_keyframe_requests: idr } : {}) });
-  json(join(dir, 'out', 'v1.summary.json'), {
-    node: 'v1', role: 'viewer', started_ms: T0, ended_ms: end,
-    streams: [{ stream: 'screen_s1', first_frame_unix_ms: T0, latency_p95_ms: latency, intervals_over_2x: hitches, freeze_events: freezes.map(([at, ms]) => [T0 + at, ms]), timeline_frames_per_sec: timeline, ...viewer }],
-  });
-  json(join(dir, 'events.json'), recovery == null ? [] : [{ type: 'rate_off', t: off }]);
+  for (let s = T0 / 1000; s < end / 1000 - silent; s++) {
+    const slow = recovery != null && s >= off / 1000 && s - off / 1000 < recovery;
+    timeline.push([s, slow ? 30 : 60]);
+  }
+  json(join(dir, 'out', 's1.summary.json'), { node: 's1', role: 'streamer', started_ms: T0, ended_ms: end, trace_fps: 60, ...(idr ? { encoder_keyframe_requests: idr } : {}), ...streamer });
+  for (let i = 0; i < 3 - lost; i++) {
+    const st = { stream: 'screen_s1', first_frame_unix_ms: T0, latency_p95_ms: latency, intervals_over_2x: hitches, freeze_events: freezes.map(([at, ms]) => [T0 + at, ms]), timeline_frames_per_sec: timeline, ...(i === 0 ? viewer : {}), ...viewers[i] };
+    if (st.freeze_events_rel) st.freeze_events = st.freeze_events_rel.map(([at, ms]) => [T0 + at, ms]);
+    json(join(dir, 'out', `v${i + 1}.summary.json`), { node: 'v' + (i + 1), role: 'viewer', started_ms: T0, ended_ms: end, streams: [st] });
+  }
+  json(join(dir, 'events.json'), recovery == null ? [] : [{ type: 'rate_off', t: off, ...event }]);
 }
 
 const GOOD = { ours: [90, 85], sunshine: [89, 85], 'obs-ll': [90.5, 86], 'obs-default': [92, 88] };
@@ -57,9 +66,12 @@ function run(edit = () => {}) {
     }
     for (const d of ['ours', 'ref']) mkdirSync(join(root, d), { recursive: true });
     for (const [key, cell] of [['clean', 'topo-1to3-1080p60-clean'], ['loss2', 'net-1to3-1080p60-loss2'], ['rate', 'net-1to3-1080p60-rate0.8']]) {
-      if (!o.skip.includes(key)) repeat(join(root, 'sl'), cell, o.s[key]);
+      if (o.skip.includes(key)) continue;
+      [o.s[key]].flat().forEach((r, i) => repeat(join(root, 'sl'), cell, { rep: i + 1, ...r }));
     }
-    json(join(root, 'thresholds.json'), THRESHOLDS);
+    const t = structuredClone(THRESHOLDS);
+    o.thresholds?.(t);
+    json(join(root, 'thresholds.json'), t);
     const r = spawnSync(process.execPath, [join(here, 'streamgate.mjs'), '--ours', join(root, 'ours'), '--ref', join(root, 'ref'), '--stream', join(root, 'sl', 'run1'), '--thresholds', join(root, 'thresholds.json')], { encoding: 'utf8' });
     return { code: r.status, out: r.stdout, err: r.stderr };
   } finally {
@@ -111,3 +123,63 @@ for (const [name, edit, message] of absent) {
     assert.doesNotMatch(r.out, /\| 0\.00 \/ 0\.00 \|/);
   });
 }
+
+// acceptance of 51e865ac: a value that is not a finite number, and a repeat without a result, are no data - never a pass
+const noValue = [
+  ['null in a reference', (o) => { o.raw.sunshine = { vmafMean: null, vmafP5: null }; }, /sunshine-r1\.json: .*vmafMean/],
+  ['a text in our column', (o) => { o.raw.ours = { vmafMean: 'NaN', vmafP5: 85 }; }, /cuts-1080p60_12-r1\.json: .*vmafMean/],
+  ['null in our column', (o) => { o.raw.ours = { vmafMean: null, vmafP5: null }; }, /cuts-1080p60_12-r1\.json: .*vmafMean/],
+  ['the latency of a viewer', (o) => { o.s.clean.viewer = { latency_p95_ms: null }; }, /v1\.summary\.json: .*latency_p95_ms/],
+  ['the uneven frames of a viewer', (o) => { o.s.clean.viewer = { intervals_over_2x: '0' }; }, /v1\.summary\.json: .*intervals_over_2x/],
+  ['a freeze of a viewer', (o) => { o.s.clean.viewer = { freeze_events: [[T0 + 30000, null]] }; }, /v1\.summary\.json: .*freeze_events/],
+  ['the freezes as a whole', (o) => { o.s.clean.viewer = { freeze_events: null }; }, /v1\.summary\.json: .*freeze_events/],
+  ['the frames per second', (o) => { o.s.rate.viewer = { timeline_frames_per_sec: [[T0 / 1000, null]] }; }, /v1\.summary\.json: .*timeline_frames_per_sec/],
+  ['the end of the streamer', (o) => { o.s.clean.streamer = { ended_ms: null }; }, /s1\.summary\.json: .*ended_ms/],
+  ['the keyframe requests', (o) => { o.s.clean.streamer = { encoder_keyframe_requests: null }; }, /s1\.summary\.json: .*encoder_keyframe_requests/],
+  ['the time the limit was lifted', (o) => { o.s.rate.event = { t: null }; }, /events\.json: .*rate_off/],
+  ['a repeat that died in a long cell', (o) => { o.s.clean = [{}, { minutes: 3, freezes: [[150000, 30000]] }]; }, /clean.*rep2.*короче 10 мин/],
+  ['a repeat that left no output', (o) => { o.s.loss2 = [{}, { noOut: true }]; }, /loss2.*rep2.*нет итога/],
+  ['a repeat the stand called invalid', (o) => { o.s.loss2 = [{}, { invalid: true, freezes: Array.from({ length: 40 }, (_, i) => [20000 + i * 5000, 300]) }]; }, /loss2.*rep2.*invalid/],
+  ['a viewer without a summary', (o) => { o.s.clean.lost = 1; }, /clean.*зрителей 2 из 3/],
+  ['a stream that stopped and never came back', (o) => { o.s.clean.silent = 120; }, /v1\.summary\.json: .*кадры кончились/],
+  ['a threshold that is not there', (o) => { delete o.thresholds; o.thresholds = (t) => { delete t.quality.meanToSunshineMin; }; }, /meanToSunshineMin/],
+  ['a threshold with a wrong name', (o) => { o.thresholds = (t) => { t.stream[0].latencyP95Max = 60; }; }, /latencyP95Max/],
+];
+for (const [name, edit, message] of noValue) {
+  test('no data is never a pass: ' + name, () => {
+    const r = run(edit);
+    assert.equal(r.code, 2, r.out + r.err);
+    assert.match(r.err, message);
+    assert.doesNotMatch(r.err, /-89\.00|-85\.00/);
+  });
+}
+
+test('no data in one column: no verdict "yes" and no comparison for the line', () => {
+  const r = run((o) => { o.raw.sunshine = { vmafMean: null, vmafP5: null }; });
+  assert.match(r.out, /\| cuts \| 1080p60@12 \| 90\.00 \/ 85\.00 \| нет данных \|.*\| нет данных \| -0\.50 \| нет данных \| нет данных \|/);
+});
+
+test('the first seconds after the first frame are not judged', () => {
+  const r = run((o) => { o.s.clean.freezes = [[3000, 2000]]; });
+  assert.equal(r.code, 0, r.err);
+});
+
+const oneBad = [
+  ['the freeze of one viewer of three', (o) => { o.s.clean.viewers = [{}, { freeze_events_rel: [[30000, 1500]] }]; }, /clean.*фриз/],
+  ['the latency of one viewer of three', (o) => { o.s.clean.viewers = [{}, {}, { latency_p95_ms: 90 }]; }, /clean.*задержка/],
+  ['one repeat of two', (o) => { o.s.clean = [{}, { latency: 90 }]; }, /clean.*задержка/],
+];
+for (const [name, edit, message] of oneBad) {
+  test('the worst counts: ' + name, () => {
+    const r = run(edit);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, message);
+  });
+}
+
+test('worse and missing at once: code 2 and both are said', () => {
+  const r = run((o) => { o.q.ours[1] = 80; o.skip = ['loss2']; });
+  assert.equal(r.code, 2, r.err);
+  assert.match(r.err, /cuts 1080p60@12: p5/);
+  assert.match(r.err, /loss2: нет/);
+});
