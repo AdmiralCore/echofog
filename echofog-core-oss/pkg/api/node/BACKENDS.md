@@ -78,6 +78,8 @@ DHT/relay/выхода; нет — если работает только с л�
 | `ChatReact` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatRows` | чаты | v1ChatBackend | да | 1 | 0 |
 | `ChatSend` | чаты | v1ChatBackend | да | 0 | 0 |
+| `ChatSendVoice` | чаты | v1ChatBackend | да | 0 | 0 |
+| `ChatVoiceClip` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatThread` | чаты | v1ChatBackend | да | 0 | 0 |
 | `Conversations` | чаты | v1ChatBackend | да | 0 | 0 |
 | `GetMessages` | чаты | v1ChatBackend | да | 3 | 0 |

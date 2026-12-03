@@ -63,6 +63,24 @@ func (a *App) ChatSend(ref api.ChatRef, req api.SendRequest) (api.ChatMessage, e
 	return n.ChatSend(ref, req)
 }
 
+// ChatSendVoice sends a recording as a voice message (E29-VOICE-1).
+func (a *App) ChatSendVoice(ref api.ChatRef, req api.VoiceRequest) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatSendVoice(ref, req)
+}
+
+// ChatVoiceClip is the audio of a voice message, or word that it is still on its way.
+func (a *App) ChatVoiceClip(ref api.ChatRef, id string) (api.VoiceClipDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.VoiceClipDTO{}, errNodeNotStarted
+	}
+	return n.ChatVoiceClip(ref, id)
+}
+
 // ChatEdit replaces the text of one of my messages.
 func (a *App) ChatEdit(ref api.ChatRef, id, text string) error {
 	n := a.getAPI()
