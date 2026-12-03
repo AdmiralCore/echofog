@@ -5,6 +5,7 @@ package nativecap
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -193,8 +194,12 @@ func newScaler(d *device, kind scaleKind, outW, outH uint32) (_ *scaler, err err
 	return s, nil
 }
 
+// shaderCompiles counts the runs of the system's compiler (it takes tens of milliseconds).
+var shaderCompiles atomic.Int32
+
 // compileShader compiles one entry point of scaleShader with the system's D3DCompiler.
 func compileShader(entry, target string) ([]byte, error) {
+	shaderCompiles.Add(1)
 	if err := procD3DCompile.Find(); err != nil {
 		return nil, fmt.Errorf("d3dcompiler_47.dll: %w", err)
 	}

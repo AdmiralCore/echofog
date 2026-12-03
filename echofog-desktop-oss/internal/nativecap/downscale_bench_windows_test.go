@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -181,5 +182,86 @@ func TestScaleDump(t *testing.T) {
 		t.Logf("SCALE %s %dx%d to %dx%d: %d frames, convert %.3f ms of GPU a frame (3D queue timestamps)", kind, sw, sh, w, h, n, all)
 		release(view)
 		conv.close()
+	}
+}
+
+// TestScaleCost measures what our scaler adds to a frame, whole: the converter built (as on a change of size), the
+// throughput and the latency to the mapped NV12 by the clock, and the whole convert on the 3D queue, against the
+// driver's. ECHOFOG_SCALE_COST=1 turns it on.
+func TestScaleCost(t *testing.T) {
+	if os.Getenv("ECHOFOG_SCALE_COST") == "" {
+		t.Skip("set ECHOFOG_SCALE_COST=1")
+	}
+	d := testDevice(t)
+	for _, s := range [][4]int{{2560, 1440, 1920, 1080}, {3840, 2160, 1920, 1080}} {
+		sw, sh, w, h := s[0], s[1], s[2], s[3]
+		src := uploadBGRA(t, d, testPattern(sw, sh), sw, sh)
+		nv12, err := d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, BindFlags: d3d11BindRenderTarget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		staging, err := d.texture(texture2DDesc{Width: uint32(w), Height: uint32(h), Format: dxgiFormatNV12, Usage: d3d11UsageStaging, CPUAccessFlags: d3d11CPUAccessRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]byte, w*h*3/2)
+		for rep := range 3 {
+			for _, kind := range []string{"driver", "bicubic"} {
+				t.Setenv("ECHOFOG_SCALER", kind)
+				var builds []float64
+				var conv *converter
+				for i := range 8 {
+					at := time.Now()
+					c, err := newConverter(d, uint32(sw), uint32(sh), uint32(w), uint32(h), false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					builds = append(builds, float64(time.Since(at).Microseconds())/1000)
+					if i == 7 {
+						conv = c
+					} else {
+						c.close()
+					}
+				}
+				view, err := conv.outputView(nv12)
+				if err != nil {
+					t.Fatal(err)
+				}
+				do := func() {
+					if err := conv.convert(src, uint32(sw), uint32(sh), view); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for range 300 {
+					do()
+				}
+				readNV12(t, d, staging, nv12, w, h, out)
+				const n = 1000
+				at := time.Now()
+				for range n {
+					do()
+				}
+				readNV12(t, d, staging, nv12, w, h, out)
+				through := float64(time.Since(at).Microseconds()) / 1000 / n
+				var lat []float64
+				for range 200 {
+					at := time.Now()
+					do()
+					readNV12(t, d, staging, nv12, w, h, out)
+					lat = append(lat, float64(time.Since(at).Microseconds())/1000)
+				}
+				slices.Sort(lat)
+				queue := gpuTime(t, d, 300, do)
+				slices.Sort(builds)
+				clocks, _ := exec.Command("nvidia-smi", "--query-gpu=pstate,utilization.gpu", "--format=csv,noheader").Output()
+				t.Logf("COST %dx%d->%dx%d %-7s rep%d: by the clock %.3f ms/frame, latency median %.3f p90 %.3f, 3D queue %.3f ms; building the converter median %.1f ms, max %.1f (GPU %s)",
+					sw, sh, w, h, kind, rep, through, lat[100], lat[180], queue, builds[4], builds[7], strings.TrimSpace(string(clocks)))
+				release(view)
+				conv.close()
+			}
+		}
+		release(staging)
+		release(nv12)
+		release(src)
 	}
 }
