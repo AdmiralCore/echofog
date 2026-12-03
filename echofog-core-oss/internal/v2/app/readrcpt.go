@@ -297,9 +297,13 @@ func (a *App) onRead(ctx context.Context, from [32]byte, ids [][]byte) {
 		}
 		return false
 	})
-	if len(changed) > 0 {
-		a.showStates(c, changed)
+	if len(changed) == 0 {
+		return
 	}
+	for i := len(changed) - 1; i >= 0; i-- { // oldest first
+		a.publishState(from, changed[i].ID, StateRead)
+	}
+	a.showStates(c, changed)
 }
 
 // showStates tells the subscribers of the chat that the states of own messages changed.
@@ -323,4 +327,31 @@ type MessageState struct {
 }
 
 // SubscribeStates calls fn whenever the delivery state of an own message changes, until cancel is called.
-func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) { return func() {} }
+func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) {
+	a.chats.mu.Lock()
+	defer a.chats.mu.Unlock()
+	if a.chats.states == nil {
+		a.chats.states = map[int]func(MessageState){}
+	}
+	a.chats.next++
+	id := a.chats.next
+	a.chats.states[id] = fn
+	return func() {
+		a.chats.mu.Lock()
+		defer a.chats.mu.Unlock()
+		delete(a.chats.states, id)
+	}
+}
+
+// publishState gives a new state of an own message to the subscribers.
+func (a *App) publishState(peer [32]byte, id, state string) {
+	a.chats.mu.Lock()
+	subs := make([]func(MessageState), 0, len(a.chats.states))
+	for _, f := range a.chats.states {
+		subs = append(subs, f)
+	}
+	a.chats.mu.Unlock()
+	for _, f := range subs {
+		f(MessageState{Peer: peer, ID: id, State: state})
+	}
+}

@@ -12,8 +12,8 @@ import (
 // node sent showed as waiting. "Delivered" is the one state that is final and never a guess, so it alone is
 // written to the store: one record per event, key deliveredPrefix+event, value a counter that keeps the order,
 // bounded by maxTracked like the memory copy. Beside it: readPrefix+event, present when the peer read it, and
-// sentPrefix+message id, the order counter and the event, so a receipt that comes after a restart still
-// finds its message.
+// sentPrefix+message id, the order counter, the recipient and the event, so a receipt that comes after a
+// restart still finds its message.
 const (
 	deliveredPrefix = "ds/"
 	readPrefix      = "dr/"
@@ -58,6 +58,7 @@ func (s *ChatStates) load() {
 		event     string
 		delivered bool
 		msg       [16]byte
+		to        [32]byte
 	}
 	var recs []rec
 	s.scan(deliveredPrefix, func(name string, key, v []byte) {
@@ -69,11 +70,11 @@ func (s *ChatStates) load() {
 	})
 	s.scan(sentPrefix, func(name string, key, v []byte) {
 		id, err := hex.DecodeString(name)
-		if err != nil || len(id) != 16 || len(v) <= 8 {
+		if err != nil || len(id) != 16 || len(v) <= 40 {
 			_ = s.kv.Delete(key)
 			return
 		}
-		recs = append(recs, rec{seq: binary.BigEndian.Uint64(v), event: string(v[8:]), msg: [16]byte(id)})
+		recs = append(recs, rec{seq: binary.BigEndian.Uint64(v), event: string(v[40:]), msg: [16]byte(id), to: [32]byte(v[8:40])})
 	})
 	sort.Slice(recs, func(i, j int) bool { return recs[i].seq < recs[j].seq })
 	for _, r := range recs { // beyond the bound the oldest go, in the store too
@@ -86,6 +87,7 @@ func (s *ChatStates) load() {
 			continue
 		}
 		s.noteLocked(r.msg, r.event)
+		s.to[r.msg] = r.to
 	}
 	s.scan(readPrefix, func(name string, key, _ []byte) {
 		if s.state[name] != StateDelivered {
@@ -121,13 +123,13 @@ func (s *ChatStates) persistReadLocked(event string) {
 	}
 }
 
-func (s *ChatStates) persistSentLocked(msg [16]byte, event string) {
+func (s *ChatStates) persistSentLocked(msg [16]byte, to [32]byte, event string) {
 	if s.kv == nil {
 		return
 	}
 	s.seq++
 	v := binary.BigEndian.AppendUint64(nil, s.seq)
-	v = append(v, event...)
+	v = append(append(v, to[:]...), event...)
 	_ = s.kv.Put([]byte(sentPrefix+hex.EncodeToString(msg[:])), v)
 }
 

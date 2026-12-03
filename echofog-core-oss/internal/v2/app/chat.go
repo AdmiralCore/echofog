@@ -133,9 +133,12 @@ const maxTracked = 8192
 type ChatStates struct {
 	mu    sync.Mutex
 	byMsg map[[16]byte]string   // chat/2 message id -> event id
+	to    map[[16]byte][32]byte // chat/2 message id -> the account it went to
 	msgs  map[string][][16]byte // event id -> the chat/2 messages that carried it
 	state map[string]string     // event id -> state
 	order []string
+	// tell hears of every new state a status brings, outside mu; nil: nobody listens
+	tell  func(peer [32]byte, event, state string)
 	kv    store.KV // the marks outlive the process (chatstates_store.go); nil: memory only
 	seq   uint64
 	watch map[int]func(event, state string)
@@ -162,7 +165,7 @@ func (s *ChatStates) Watch(fn func(event, state string)) (cancel func()) {
 
 // NewChatStates returns an empty tracker.
 func NewChatStates() *ChatStates {
-	return &ChatStates{byMsg: map[[16]byte]string{}, msgs: map[string][][16]byte{}, state: map[string]string{}}
+	return &ChatStates{byMsg: map[[16]byte]string{}, to: map[[16]byte][32]byte{}, msgs: map[string][][16]byte{}, state: map[string]string{}}
 }
 
 // Wrap gives the conversation engine a Net that sends through n and remembers which chat/2 message
@@ -181,7 +184,7 @@ func (t trackNet) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	}
 	if raw := m.GetConvEvent(); len(raw) > 0 {
 		if _, eid, derr := convlog.Decode(raw); derr == nil {
-			t.s.sent(id, eid.String())
+			t.s.sent(id, to, eid.String())
 		}
 	}
 	return nil
@@ -193,12 +196,20 @@ func (s *ChatStates) note(msg [16]byte, event string) {
 	s.noteLocked(msg, event)
 }
 
-// sent notes a message that went out and saves it: its receipts find the event after a restart too.
-func (s *ChatStates) sent(msg [16]byte, event string) {
+// sent notes a message that went to an account and saves it: its receipts find the event after a
+// restart too.
+func (s *ChatStates) sent(msg [16]byte, to [32]byte, event string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.noteLocked(msg, event)
-	s.persistSentLocked(msg, event)
+	s.to[msg] = to
+	s.persistSentLocked(msg, to, event)
+}
+
+func (s *ChatStates) listen(fn func(peer [32]byte, event, state string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tell = fn
 }
 
 func (s *ChatStates) noteLocked(msg [16]byte, event string) {
@@ -231,6 +242,7 @@ func (s *ChatStates) addLocked(event, state string) {
 
 func (s *ChatStates) dropMsgLocked(msg [16]byte) {
 	delete(s.byMsg, msg)
+	delete(s.to, msg)
 	s.forgetSentLocked(msg)
 }
 
@@ -268,16 +280,29 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 
 // OnStatus takes a status change of a chat/2 message. A delivered message never goes back.
 func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
-	ev, v, tell := s.move(id, st)
-	for _, f := range tell {
+	s.mu.Lock()
+	ev, v, changed := s.statusLocked(id, st)
+	tell, peer := s.tell, s.to[id]
+	var watch []func(event, state string)
+	if changed {
+		for _, f := range s.watch {
+			watch = append(watch, f)
+		}
+	}
+	s.mu.Unlock()
+	if !changed {
+		return
+	}
+	if tell != nil {
+		tell(peer, ev, v)
+	}
+	for _, f := range watch {
 		f(ev, v)
 	}
 }
 
-// move takes the status and says which watchers are to be told of it: none when nothing moved.
-func (s *ChatStates) move(id [16]byte, st chat.State) (ev, v string, tell []func(event, state string)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// statusLocked applies a status to the event of a message; changed: the event has a new state v.
+func (s *ChatStates) statusLocked(id [16]byte, st chat.State) (ev, v string, changed bool) {
 	ev, ok := s.byMsg[id]
 	if !ok {
 		return
@@ -302,17 +327,15 @@ func (s *ChatStates) move(id [16]byte, st chat.State) (ev, v string, tell []func
 	if v == StateDelivered {
 		s.persistLocked(ev)
 	}
-	for _, f := range s.watch {
-		tell = append(tell, f)
-	}
-	return
+	return ev, v, true
 }
 
-// chatState holds the subscribers of chat changes.
+// chatState holds the subscribers of chat changes and of message states.
 type chatState struct {
-	mu   sync.Mutex
-	subs map[int]func(ConvChange)
-	next int
+	mu     sync.Mutex
+	subs   map[int]func(ConvChange)
+	states map[int]func(MessageState)
+	next   int
 }
 
 func (a *App) convs() (Convs, error) {

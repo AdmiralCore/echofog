@@ -132,6 +132,7 @@ type MsgBackend struct {
 
 	mu          sync.Mutex
 	cancelConv  func()
+	cancelState func()
 	cancelGroup func()
 	cancelFile  func()
 	cancelRing  func()

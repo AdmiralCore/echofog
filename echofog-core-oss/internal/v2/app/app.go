@@ -258,6 +258,9 @@ func New(cfg Config) (*App, error) {
 		cfg.Convs.Log().OnChange(a.onLogChange)
 	}
 	a.attachSpaces()
+	if st, ok := cfg.States.(*ChatStates); ok {
+		st.listen(a.publishState)
+	}
 	return a, nil
 }
 

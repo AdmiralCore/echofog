@@ -332,8 +332,9 @@ DHT/relay/выхода; нет — если работает только с л�
 `NodeApi.AttachV2Messenger(app)` (после `AttachV2`) подставляет `v2MsgBackend` (`backends_v2_chat.go`, `_group.go`, `_file.go`) на
 место `chat`, `group` и `file`. DTO — те же, что у v1 (`ChatMessage`, `ConversationDTO`, `ConvChange`, `GroupDTO`, `GroupMemberDTO`,
 `GroupInviteDTO`, `GroupRoleDTO`, `ChannelDTO`, `GroupEvent`, `dto.FileTransferDTO`); события десктоп отдаёт прежними именами:
-`conv:change` (`SubscribeConversations`), `group:event` (`SubscribeGroupEvents`), `file:transfer` (`OnFileTransfer`), `new_message` и
-`message:state` в v2 молчат (статус сообщения и новое сообщение приходят в `conv:change`). Подписки, сделанные до `AttachV2Messenger`,
+`conv:change` (`SubscribeConversations`), `group:event` (`SubscribeGroupEvents`), `file:transfer` (`OnFileTransfer`), `message:state`
+(`OnMessageState`: новое состояние своего сообщения — `offline`, `relayed`, `delivered`, `read`, `expired`). `new_message` в v2
+молчит (новое сообщение приходит в `conv:change`). Подписки, сделанные до `AttachV2Messenger`,
 запоминаются и повторяются при подключении; новая подписка заменяет прежнюю (`SubscribeConversations`, `SubscribeGroupEvents`).
 
 - **Имена людей.** Сообщение называет автора peer ID v1 (хеш ключа), а контакты и участники — node ID. Бэкенд переводит `Author`,
