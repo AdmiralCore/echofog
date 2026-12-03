@@ -453,7 +453,8 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 	return e, true
 }
 
-// Conversations lists the chats, the newest first.
+// Conversations lists the chats, the newest first; a contact nobody has written to yet is among them,
+// after those that hold messages.
 func (a *App) Conversations() ([]ConvEntry, error) {
 	cv, err := a.convs()
 	if err != nil {
@@ -464,6 +465,7 @@ func (a *App) Conversations() ([]ConvEntry, error) {
 		return nil, err
 	}
 	var out []ConvEntry
+	listed := map[string]bool{} // the nodes of the direct chats above
 	for _, m := range metas {
 		c, ok := convOfMeta(m)
 		if !ok {
@@ -471,10 +473,38 @@ func (a *App) Conversations() ([]ConvEntry, error) {
 		}
 		if e, ok := a.entry(c, m); ok {
 			out = append(out, e)
+			if c.Kind == KindDM {
+				listed[e.Ref.ID] = true
+			}
+		}
+	}
+	contacts, err := a.Contacts()
+	if err != nil {
+		return nil, err
+	}
+	for _, ct := range contacts {
+		if ct.Blocked || listed[ct.Node] {
+			continue
+		}
+		if e, ok := a.emptyDM(ct); ok {
+			out = append(out, e)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastTS > out[j].LastTS })
 	return out, nil
+}
+
+// emptyDM is the row of a contact whose chat holds nothing yet. It names no conversation: that is
+// derived from the account key, which listing the chats does not go looking for.
+func (a *App) emptyDM(ct Contact) (ConvEntry, bool) {
+	node, ok := nodeBytes(ct.Node)
+	if !ok {
+		return ConvEntry{}, false
+	}
+	return ConvEntry{
+		Ref: ChatRef{Kind: KindDM, ID: ct.Node}, Kind: "direct", PeerID: ct.Node, Name: ct.Alias,
+		Online: a.Connected(types.PeerID(node)), Upgraded: true,
+	}, true
 }
 
 func convOfMeta(m convlog.Meta) (convlog.Conv, bool) {

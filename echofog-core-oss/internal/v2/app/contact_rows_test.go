@@ -24,10 +24,10 @@ func TestAContactWithoutMessagesIsInTheChatList(t *testing.T) {
 	if e.Kind != "direct" || e.Ref.Kind != app.KindDM || e.Ref.ID != added || e.PeerID != added || e.Name != "Аня" {
 		t.Fatalf("row %+v", e)
 	}
-	if e.Conv == "" || e.Last != nil || e.LastTS != 0 || e.Unread != 0 || e.Request || e.Asks || e.Blocked {
+	if e.Conv != "" || e.Last != nil || e.LastTS != 0 || e.Unread != 0 || e.Request || e.Asks || e.Blocked {
 		t.Fatalf("an empty chat reads as something else: %+v", e)
 	}
-	// the row opens: an empty page, and the first message goes into this same chat
+	// the row opens: an empty page, and the first message goes into this chat
 	page, err := alice.app.ChatHistory(ctx, e.Ref, "", 20)
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatalf("history of an empty chat: %+v %v", page, err)
@@ -36,8 +36,8 @@ func TestAContactWithoutMessagesIsInTheChatList(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err = alice.app.Conversations()
-	if err != nil || len(list) != 1 || list[0].Conv != e.Conv || list[0].Last == nil {
-		t.Fatalf("after the first message there is one chat, the same one: %+v %v", list, err)
+	if err != nil || len(list) != 1 || list[0].Ref != e.Ref || list[0].Conv == "" || list[0].Last == nil {
+		t.Fatalf("after the first message there is still one chat with this contact: %+v %v", list, err)
 	}
 }
 
