@@ -107,12 +107,22 @@ func newFakeCallHost() *fakeCallHost { return newFakeCallHostWith(nil) }
 func newFakeCallHostWith(kinds map[[32]byte]map[mux.PathKind]int) *fakeCallHost {
 	h := &fakeCallHost{kinds: kinds}
 	h.tr = callnet.New(callnet.Config{Links: callFakeLinks{kinds}, Signals: noSignals{},
-		Route: func() route.Route { return h.route }})
+		Route: h.CallRoute})
 	return h
 }
 
-// CallRoute is the route the fake runtime runs on.
-func (h *fakeCallHost) CallRoute() route.Route { return h.route }
+// CallRoute is the route the fake runtime runs on. The transport asks from its own goroutines.
+func (h *fakeCallHost) CallRoute() route.Route {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.route
+}
+
+func (h *fakeCallHost) setRoute(r route.Route) {
+	h.mu.Lock()
+	h.route = r
+	h.mu.Unlock()
+}
 
 // RelayCandidates are the live sessions a call could be relayed through.
 func (h *fakeCallHost) RelayCandidates() []relay.Candidate { return h.relays }
@@ -324,7 +334,7 @@ func TestPathReportsTheRouteAndTheLinkOfEachMember(t *testing.T) {
 	p = c.Path()
 	require.Equal(t, "relay", p.Members[0].Link)
 
-	h.route = route.Relay
+	h.setRoute(route.Relay)
 	p = c.Path()
 	require.Equal(t, "relay", p.Route, "the route the runtime is in is reported")
 
