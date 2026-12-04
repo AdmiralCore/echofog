@@ -371,21 +371,29 @@ func (a *App) HidePresence() bool {
 // SetHidePresence sets that and tells all contacts with the profile. Delivery receipts go as before,
 // and "read" is told only of what was opened (ChatMarkRead), as always.
 func (a *App) SetHidePresence(on bool) error {
+	if changed, err := a.storeHidePresence(on); err != nil || !changed {
+		return err
+	}
+	a.profileChanged()
+	return nil
+}
+
+// storeHidePresence keeps the setting and that it has to be told, under the lock of the sending: a
+// round of letters that is going out erases the mark, and must not take this one with it.
+func (a *App) storeHidePresence(on bool) (changed bool, err error) {
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
 	if was, set := a.hideSetting(); was == on && (set || !on) {
-		return nil
+		return false, nil
 	}
 	v := "0"
 	if on {
 		v = "1"
 	}
 	if err := a.cfg.Store.Put([]byte(keyHidePresence), []byte(v)); err != nil {
-		return err
+		return false, err
 	}
-	if err := a.cfg.Store.Put([]byte(keyTellAll), []byte{1}); err != nil {
-		return err
-	}
-	a.profileChanged()
-	return nil
+	return true, a.cfg.Store.Put([]byte(keyTellAll), []byte{1})
 }
 
 // ContactHidesPresence reports whether a contact asks not to be shown as online or last seen.
