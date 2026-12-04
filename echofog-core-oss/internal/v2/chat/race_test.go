@@ -152,12 +152,9 @@ func established(t *testing.T, w *world, a, b *peer, l *ways) {
 	}
 }
 
-func TestHealthySessionCostsNoDeposit(t *testing.T) {
+func TestAHealthySessionCarriesTheLettersAndCallsNobody(t *testing.T) {
 	w, a, b, l := racing(t)
 	established(t, w, a, b, l)
-	// what is looked at is that a session that answers leaves the mailbox alone, not how fast a
-	// loaded machine answers
-	a.svc.hedge = 5 * time.Second
 	for _, s := range []string{"one", "two", "three"} {
 		id := w.send(a, b, s)
 		w.pass(a, 5*time.Second)
@@ -166,8 +163,8 @@ func TestHealthySessionCostsNoDeposit(t *testing.T) {
 		}
 	}
 	a.svc.Wait()
-	if n := w.deposits(b); n != 0 {
-		t.Fatalf("%d deposits with a session that answers, want none", n)
+	if n := w.deposits(b); n != 3 {
+		t.Fatalf("%d deposits, want one of each letter", n)
 	}
 	if _, calls := l.counts(); calls != 0 {
 		t.Fatalf("%d calls with an open session", calls)

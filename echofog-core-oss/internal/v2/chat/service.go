@@ -179,6 +179,8 @@ type Service struct {
 	replayMu sync.Mutex          // one replay of the pending letters at a time
 	replayAt time.Time           // when the pending letters are looked at next
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
+	// asked is when the recovery queue of an account was last asked for its address
+	asked map[[32]byte]time.Time
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
 	// again marks the accounts something became due for while a worker had them (pass.go)
@@ -247,6 +249,15 @@ type item struct {
 	tried     uint64
 	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
 	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
+	// where it lies in the queues of the account (addresses.go)
+	Posted int64      `json:"posted,omitempty"` // unix nanoseconds of the last deposit of the day
+	Second bool       `json:"second,omitempty"` // the second anchor has it, or the first would not take it
+	Addr   []byte     `json:"addr,omitempty"`   // the mark of the queues it was written to
+	Gone   [][16]byte `json:"gone,omitempty"`   // those of them the relay does not know
+	Stale  bool       `json:"stale,omitempty"`  // no known address takes it
+	Why    string     `json:"why,omitempty"`    // the reason of the last failure
+	// Recovery: a request for an address, for the recovery queue only.
+	Recovery bool `json:"recovery,omitempty"`
 }
 
 const (
@@ -285,7 +296,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -349,6 +360,10 @@ func (s *Service) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 }
 
 func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit bool) ([16]byte, error) {
+	return s.put(to, m, forceInit, false)
+}
+
+func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, recovery bool) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -364,7 +379,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix()}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix(), Recovery: recovery}
 	s.mu.Lock()
 	if !s.admitLocked(it) {
 		s.mu.Unlock()
@@ -396,7 +411,7 @@ func (s *Service) Status(id [16]byte) (State, bool) {
 	if !ok {
 		return 0, false
 	}
-	return it.State, true
+	return shownLocked(it), true
 }
 
 func (s *Service) emitStatus(id [16]byte, st State) {
@@ -516,11 +531,13 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	}
 	res, err := l.res, l.err
 	if err != nil || res == nil || res.Devices == nil {
+		s.why(it, whyNotFound)
 		s.retry(it, s.keepState(it))
 		return
 	}
 	pk := pickPrekeys(res)
 	if pk == nil {
+		s.why(it, whyNotFound)
 		s.retry(it, s.keepState(it))
 		return
 	}
@@ -537,6 +554,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		env, err := s.build(it, pk, res.Devices)
 		if err != nil {
 			if errors.Is(err, errTooLarge) {
+				s.why(it, whyTooLarge)
 				s.set(it, StateFailed, time.Time{})
 				return
 			}
@@ -565,11 +583,15 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		firstBoxed, firstNext = first.State == StateMailbox, first.Next
 	}
 	s.mu.Unlock()
+	if it.Recovery {
+		s.ask(ctx, it, to, env)
+		return
+	}
 	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() {
 		switch {
 		case boxed:
 			// it waits in the mailbox: the call that may find the device is not waited for
-			s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
+			s.keepBoxed(ctx, it, to, env)
 			s.callBack(ctx, it, device, env)
 		case first != nil && firstBoxed:
 			// the letter that starts the session is in the mailbox: this one follows it there, the
@@ -597,7 +619,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	inBox := s.boxedLocked(it)
 	s.mu.Unlock()
 	if inBox {
-		s.set(it, StateMailbox, s.cfg.Now().Add(mailboxRetry))
+		s.keepBoxed(ctx, it, to, env)
 		return
 	}
 	if s.deposit(ctx, to, it, env, mailboxRetry) {
@@ -621,6 +643,16 @@ func (s *Service) keepState(it *item) State {
 		return StateMailbox
 	}
 	return StateWaiting
+}
+
+// keepBoxed looks after a letter that lies in the mailbox: what is due of its deposits is made.
+func (s *Service) keepBoxed(ctx context.Context, it *item, to [32]byte, env []byte) {
+	next := s.cfg.Now().Add(mailboxRetry)
+	if qm, book, ok := s.queues(); ok {
+		s.post(ctx, qm, book, it, to, env)
+		next = s.nextDue(it, mailboxRetry)
+	}
+	s.set(it, StateMailbox, next)
 }
 
 var errTooLarge = errors.New("chat: envelope above the limit")

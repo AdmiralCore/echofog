@@ -324,9 +324,19 @@ func (m *MailboxMail) Deposit(ctx context.Context, node [32]byte, envelope []byt
 	if !ok {
 		return ErrNoMailbox
 	}
-	if !m.Now().Before(t.NotAfter) {
+	err := m.DepositTo(ctx, t, envelope)
+	if errors.Is(err, ErrNoQueue) {
 		m.Dir.Delete(node)
 		return ErrNoMailbox
+	}
+	return err
+}
+
+// DepositTo hands the envelope to the queue t. A queue that ended or that its relay does not know is
+// ErrNoQueue, one that takes no more for now is ErrQueueFull.
+func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []byte) error {
+	if !m.Now().Before(t.NotAfter) {
+		return ErrNoQueue
 	}
 	if len(envelope) > chatpb.MaxEnvelope {
 		return mailbox.ErrTooLarge
@@ -346,8 +356,9 @@ func (m *MailboxMail) Deposit(ctx context.Context, node [32]byte, envelope []byt
 		case mailbox.StatusStored:
 			return nil
 		case mailbox.StatusUnknownQueue:
-			m.Dir.Delete(node)
-			return ErrNoMailbox
+			return ErrNoQueue
+		case mailbox.StatusFull:
+			return ErrQueueFull
 		case mailbox.StatusRelayUnreachable:
 			last = fmt.Errorf("chat: relay unreachable through %x", via[:4])
 		default:

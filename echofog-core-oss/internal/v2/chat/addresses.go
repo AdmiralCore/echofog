@@ -1,8 +1,15 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"slices"
+	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // PeerAddresses is where an account receives mail while it is away.
@@ -36,8 +43,277 @@ var (
 	ErrQueueFull = errors.New("chat: the queue is full")
 )
 
+const (
+	// SecondAnchorAfter is how long a letter lies on the first anchor with no receipt before the
+	// same bytes go to the second.
+	SecondAnchorAfter = 45 * time.Second
+	// DepositEvery is how often the same bytes are deposited again until the receipt comes; the
+	// relay drops a copy it still has.
+	DepositEvery = 24 * time.Hour
+	// askEvery is how often the recovery queue of an account is asked for its address.
+	askEvery = 24 * time.Hour
+	// maxAnchors is how many private queues of an account are written to.
+	maxAnchors = 2
+)
+
+// Reasons of the last failure of an outgoing message (Detail).
+const (
+	whyNotFound  = "the recipient was not found"
+	whyNoAddress = "no mailbox address of the recipient"
+	whyRefused   = "the recipient refused it"
+	whyTooLarge  = "the message is too large"
+	whyStale     = "the address of the recipient is stale"
+)
+
+// directoryAddresses is the Addresses over a MailDirectory: the one queue a contact announced.
+type directoryAddresses struct{ d MailDirectory }
+
+func (a directoryAddresses) Addresses(peer [32]byte) PeerAddresses {
+	if t, ok := a.d.Get(peer); ok {
+		return PeerAddresses{Private: []MailTarget{t}}
+	}
+	return PeerAddresses{}
+}
+
+// queues is how letters reach named queues; ok is false when the Mail of this service only takes an
+// account.
+func (s *Service) queues() (QueueMail, Addresses, bool) {
+	m, ok := s.cfg.Mail.(QueueMail)
+	if !ok {
+		return nil, nil, false
+	}
+	if s.cfg.Addresses != nil {
+		return m, s.cfg.Addresses, true
+	}
+	if s.cfg.MailDir == nil {
+		return nil, nil, false
+	}
+	return m, directoryAddresses{s.cfg.MailDir}, true
+}
+
+// live is the queues that have not ended, at most maxAnchors.
+func live(l []MailTarget, now time.Time) []MailTarget {
+	var out []MailTarget
+	for _, t := range l {
+		if now.Before(t.NotAfter) && len(out) < maxAnchors {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func addressMark(l []MailTarget) []byte {
+	h := sha256.New()
+	for _, t := range l {
+		h.Write(t.Relay[:])
+		h.Write(t.Queue[:])
+	}
+	return h.Sum(nil)[:8]
+}
+
+// post deposits env where it is due in the queues of the account: on the first anchor that takes it
+// when the letter or the address is new and once a day after, on the second when SecondAnchorAfter
+// passed without a receipt. It reports whether these bytes lie in a queue.
+func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *item, to [32]byte, env []byte) bool {
+	all := book.Addresses(to)
+	now := s.cfg.Now()
+	s.mu.Lock()
+	targets := live(all.Private, now)
+	if it.Recovery {
+		targets = live(all.Recovery, now)
+	}
+	if mark := addressMark(targets); !bytes.Equal(it.Addr, mark) {
+		it.Addr, it.Gone, it.Posted = mark, nil, 0
+	}
+	since := now.Sub(time.Unix(0, it.Posted))
+	fresh := it.Posted == 0 || !bytes.Equal(it.Boxed, envMark(env)) || since >= DepositEvery
+	second := !fresh && !it.Second && len(targets) > 1 && since >= SecondAnchorAfter
+	gone := slices.Clone(it.Gone)
+	s.mu.Unlock()
+	if !fresh && !second {
+		return true
+	}
+	stored, why := -1, whyNoAddress
+	for i, t := range targets {
+		if second && i == 0 || slices.Contains(gone, t.Queue) {
+			continue
+		}
+		err := qm.DepositTo(ctx, t, env)
+		if err == nil {
+			stored = i
+			break
+		}
+		if errors.Is(err, ErrNoQueue) {
+			gone = append(gone, t.Queue)
+		}
+		why = err.Error()
+	}
+	allGone := len(targets) > 0
+	for _, t := range targets {
+		allGone = allGone && slices.Contains(gone, t.Queue)
+	}
+	s.mu.Lock()
+	it.Gone = gone
+	switch {
+	case stored < 0:
+		it.Why = why
+		if it.Stale {
+			it.Why = whyStale
+		}
+	case fresh:
+		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0, envMark(env)
+		it.Stale, it.Why = false, ""
+	default:
+		it.Second = true
+	}
+	if it.active() && s.items[it.ID] == it {
+		_ = s.persist(it)
+	}
+	recovery := it.Recovery
+	s.mu.Unlock()
+	if allGone && !recovery {
+		s.recover(ctx, all, to)
+	}
+	return stored >= 0 || second
+}
+
+// nextDue is when a letter that lies in a queue is looked at next: after pause, or sooner when a
+// deposit is due before.
+func (s *Service) nextDue(it *item, pause time.Duration) time.Time {
+	now := s.cfg.Now()
+	next := now.Add(pause)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it.Posted == 0 {
+		return next
+	}
+	posted := time.Unix(0, it.Posted)
+	due := []time.Time{posted.Add(DepositEvery)}
+	if !it.Second {
+		due = append(due, posted.Add(SecondAnchorAfter))
+	}
+	for _, t := range due {
+		if t.After(now) && t.Before(next) {
+			next = t
+		}
+	}
+	return next
+}
+
+// recover is what follows when no private queue of an account is known to its relay any more: its
+// recovery queue is asked for the address, and with none the shared spaces are.
+func (s *Service) recover(ctx context.Context, all PeerAddresses, to [32]byte) {
+	now := s.cfg.Now()
+	if len(live(all.Recovery, now)) == 0 {
+		s.lost(ctx, to)
+		return
+	}
+	s.mu.Lock()
+	at, asked := s.asked[to]
+	if asked && now.Sub(at) < askEvery {
+		s.mu.Unlock()
+		return
+	}
+	if !asked && len(s.asked) >= maxTrackedDevices {
+		clear(s.asked) // full: it costs one more request each
+	}
+	s.asked[to] = now
+	// A session the account has not confirmed may be one it never had: the request, which cannot
+	// count on the letter that started it, then starts its own.
+	unconfirmed := false
+	for _, it := range s.items {
+		unconfirmed = unconfirmed || it.To == to && it.Init && it.active()
+	}
+	s.mu.Unlock()
+	if _, err := s.put(to, addressRequest(), unconfirmed, true); err != nil {
+		s.mu.Lock()
+		delete(s.asked, to) // not queued: the next failure asks again
+		s.mu.Unlock()
+	}
+}
+
+// ask puts the request for an address into the recovery queue: it goes no other way.
+func (s *Service) ask(ctx context.Context, it *item, to [32]byte, env []byte) {
+	qm, book, ok := s.queues()
+	if !ok {
+		s.set(it, StateFailed, time.Time{})
+		return
+	}
+	if s.post(ctx, qm, book, it, to, env) {
+		s.set(it, StateDelivered, time.Time{}) // the answer is the address; nothing confirms the request
+		return
+	}
+	targets := live(book.Addresses(to).Recovery, s.cfg.Now())
+	s.mu.Lock()
+	allGone := true
+	for _, t := range targets {
+		allGone = allGone && slices.Contains(it.Gone, t.Queue)
+	}
+	s.mu.Unlock()
+	if allGone {
+		s.set(it, StateFailed, time.Time{})
+		s.lost(ctx, to)
+		return
+	}
+	s.retry(it, StateWaiting)
+}
+
+// lost asks the shared spaces for a newer address and marks the letters of the account: until one
+// is learnt its address is stale.
+func (s *Service) lost(ctx context.Context, to [32]byte) {
+	if s.cfg.Reach != nil {
+		s.cfg.Reach.Reach(ctx, to)
+	}
+	var told [][16]byte
+	s.mu.Lock()
+	for _, it := range s.items {
+		if it.To == to && it.active() && !it.Control && !it.Stale {
+			it.Stale, it.Why = true, whyStale
+			_ = s.persist(it)
+			told = append(told, it.ID)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range told {
+		s.emitStatus(id, StateStale)
+	}
+}
+
+// why records the reason of the last failure of a message.
+func (s *Service) why(it *item, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it.Stale || it.Why == reason {
+		return
+	}
+	it.Why = reason
+	if it.active() && s.items[it.ID] == it {
+		_ = s.persist(it)
+	}
+}
+
+// shownLocked is the state of an item as it is told outside. s.mu is held.
+func shownLocked(it *item) State {
+	if it.Stale && it.active() {
+		return StateStale
+	}
+	return it.State
+}
+
 // Detail is Status with the reason of the last failure.
 func (s *Service) Detail(id [16]byte) (State, string, bool) {
-	st, ok := s.Status(id)
-	return st, "", ok
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.items[id]
+	if !ok {
+		return 0, "", false
+	}
+	return shownLocked(it), it.Why, true
+}
+
+// addressRequest asks a contact for its current address; the answer is a message with an intro.
+func addressRequest() *chatpb.PersonalMessageProto {
+	nonce := make([]byte, 8)
+	_, _ = rand.Read(nonce) // crypto/rand does not fail
+	return &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}
 }
