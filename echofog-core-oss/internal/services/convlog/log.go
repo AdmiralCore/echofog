@@ -18,6 +18,8 @@ import (
 )
 
 var (
+	// ErrStore is an event that could not be written: it may be taken another time.
+	ErrStore          = errors.New("the log could not be written")
 	ErrNotParticipant = errors.New("the author does not take part in this conversation")
 	ErrForbidden      = errors.New("not allowed")
 	ErrConvMismatch   = errors.New("the event belongs to another conversation")

@@ -44,6 +44,9 @@ type chatPeer struct {
 	svc *chat.Service
 	eng *Engine
 	pub [32]byte
+	// restart builds the chat service again over what is on disk; broken fails the writes of the log
+	restart func()
+	broken  bool
 }
 
 type chatWorld struct {
@@ -140,20 +143,23 @@ func newChatWorld(t *testing.T, n int) (*chatWorld, []*chatPeer) {
 		t.Cleanup(func() { cr.Close(); ids.Close(); _ = st.Close(); sk.Destroy() })
 		p.cr = cr
 		self := chat.Self{Node: p.tw.Account.NodeID(), Device: p.tw.Device.ID(), Account: p.tw.Account.Public(), DeviceKey: p.tw.Device.Public()}
-		p.svc, err = chat.NewService(chat.ServiceConfig{
-			Self: self, Crypto: cr, Dir: wDir{w}, Link: wLink{w}, Store: st.Store("v2/chat/outbox"),
-			Now: w.clock.Now, NoJitter: true,
-			Events: chat.Events{Message: func(in chat.Incoming) error {
-				p.eng.Receive(context.Background(), in.From, in.Message)
-				return nil
-			}},
-		})
-		if err != nil {
-			t.Fatal(err)
+		p.restart = func() {
+			p.svc, err = chat.NewService(chat.ServiceConfig{
+				Self: self, Crypto: cr, Dir: wDir{w}, Link: wLink{w}, Store: st.Store("v2/chat/outbox"),
+				Now: w.clock.Now, NoJitter: true,
+				Events: chat.Events{Message: func(in chat.Incoming) error {
+					_, err := p.eng.Take(context.Background(), in.From, in.Message)
+					return err
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
+		p.restart()
 		p.eng, err = New(Config{
-			Pub: p.pub, Sign: p.tw.Account.Sign, Store: st.Store("v2/convlog"), IDs: ids, Rules: rules{founder: founder},
-			Net: ChatNet{p.svc}, Dir: wPubs{w}, Now: w.clock.Now,
+			Pub: p.pub, Sign: p.tw.Account.Sign, Store: brokenKV{st.Store("v2/convlog"), &p.broken}, IDs: ids, Rules: rules{founder: founder},
+			Net: laterNet{p}, Dir: wPubs{w}, Now: w.clock.Now,
 			Groups:       func(id convlog.ConvID) (convlog.Conv, bool) { return group, id == group.ID },
 			Members:      func(convlog.Conv) [][32]byte { return pubs },
 			SharedGroups: func([32]byte) []convlog.Conv { return []convlog.Conv{group} },

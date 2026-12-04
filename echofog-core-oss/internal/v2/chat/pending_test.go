@@ -265,8 +265,9 @@ func TestALetterWhoseSessionWasNotSavedIsOpenedAgainByItsCopy(t *testing.T) {
 	if got := b.texts(); len(got) != 1 || got[0] != "between the two" {
 		t.Fatalf("after the restart b has %v", got)
 	}
-	if !b.svc.ReceiveItem(context.Background(), env) {
-		t.Fatal("the copy is not acknowledged")
+	// shown is not yet remembered: the copy is opened, and that saves the session
+	if got := b.svc.Receive(context.Background(), env); got != chatpb.StatusOK {
+		t.Fatalf("the copy: %v, want it opened", got)
 	}
 	if got := b.texts(); len(got) != 1 {
 		t.Fatalf("shown twice: %v", got)

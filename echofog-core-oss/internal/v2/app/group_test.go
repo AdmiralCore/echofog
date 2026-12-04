@@ -174,7 +174,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		g.hold = &holder{}
 		g.fileDir = t.TempDir()
 		eng, err := convsync.New(convsync.Config{
-			Pub: g.pub, Sign: sign, Store: newKV(), IDs: ids, Net: engNet{port}, Dir: w,
+			Pub: g.pub, Sign: sign, Store: groupLogStore(newKV()), IDs: ids, Net: engNet{port}, Dir: w,
 			Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 			Now: w.clk.Now,
 		})

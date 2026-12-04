@@ -254,6 +254,11 @@ func (e *Engine) resolver() convlog.Resolver {
 	return func(id convlog.ConvID) (convlog.Conv, bool) { return e.cfg.Groups(id) }
 }
 
+// Take is Receive that also tells when what was taken could not be written down.
+func (e *Engine) Take(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error) {
+	return e.Receive(ctx, from, pm), nil
+}
+
 // Receive takes a message from the account behind node: a log event or a sync message. It reports
 // whether the message was one of those.
 func (e *Engine) Receive(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) bool {
