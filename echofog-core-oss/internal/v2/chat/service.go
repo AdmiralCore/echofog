@@ -110,6 +110,8 @@ type ServiceConfig struct {
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
+	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
 	// when Mail is a QueueMail.
 	Addresses Addresses

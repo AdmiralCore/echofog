@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"sort"
@@ -141,7 +142,7 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 		}
 		held = l.Kept(dm)
 	}
-	closed := a.contactsOnly() && !(known && a.allowedBySpace(l, pub))
+	closed := a.contactsOnly() && !(known && a.allowedBySpace(l, pub)) && !a.byLink(hex.EncodeToString(from[:]))
 	space := func(id []byte) bool {
 		var c convlog.ConvID
 		return len(id) == len(c) && a.isGroupConv(convlog.ConvID(id))

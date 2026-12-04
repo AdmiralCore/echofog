@@ -40,6 +40,16 @@ func (s *Service) TookIntro(envelope []byte) bool {
 	return true
 }
 
+// ForgetIntro drops how node introduced itself: its queues are written to no more.
+func (s *Service) ForgetIntro(node [32]byte) {
+	if d, ok := s.cfg.Dir.(*KnownDir); ok {
+		d.mu.Lock()
+		delete(d.intros, node)
+		d.mu.Unlock()
+		_ = d.cfg.KV.Delete(introKey(node))
+	}
+}
+
 // toldPrefix keys the version of our card an account was last sent.
 const toldPrefix = "told:"
 

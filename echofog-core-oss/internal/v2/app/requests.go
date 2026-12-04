@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -62,20 +61,7 @@ func (a *App) AcceptRequest(node, alias string) error {
 	if err != nil {
 		return err
 	}
-	a.cmu.Lock()
-	defer a.cmu.Unlock()
-	if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {
-		return err // added meanwhile (nil), or the record cannot be read
-	}
-	if full, err := a.full(); err != nil {
-		return err
-	} else if full {
-		return ErrTooManyContacts
-	}
-	if err := a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()}); err != nil {
-		return err
-	}
-	return a.forgetMark(node)
+	return a.addStranger(node, alias)
 }
 
 // DismissRequest removes a message request without blocking anybody: the conversation is forgotten
@@ -107,6 +93,7 @@ func (a *App) dropRequest(e ConvEntry) error {
 				return err
 			}
 			a.dropDrafts("d:" + e.Ref.ID)
+			a.forgetRequest(e.Ref.ID)
 			return a.forgetMark(e.Ref.ID)
 		}
 	}

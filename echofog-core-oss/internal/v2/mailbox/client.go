@@ -168,6 +168,8 @@ type ReceiverConfig struct {
 	// HandleBatch, when set, is given instead of Handle all the blobs of one answer of an anchor
 	// together and says of each whether it may be acknowledged. It is called for one answer at a time.
 	HandleBatch func(ctx context.Context, blobs [][]byte, stored []uint64) []bool
+	// Handling, when set, is told of every blob before the handler has it, with the slot of its queue.
+	Handling func(role QueueRole, name string, blob []byte)
 	// Taken, when set, is told of every blob the handler took and the slot of the queue it lay in.
 	Taken func(role QueueRole, name string, blob []byte)
 	// Announce is called with each new current queue, so that contacts can be told (services.md 5.2).
@@ -808,13 +810,13 @@ func (r *Receiver) handle(ctx context.Context, blobs [][]byte, stored []uint64) 
 	return taken
 }
 
-// tellTaken tells Taken of what the handler took.
-func (r *Receiver) tellTaken(anchor [32]byte, batch []fetched, blobs [][]byte, taken []bool) {
-	if r.cfg.Taken == nil {
+// tellSlots tells fn of the blobs and their slots; with taken, of what the handler took only.
+func (r *Receiver) tellSlots(fn func(QueueRole, string, []byte), anchor [32]byte, batch []fetched, blobs [][]byte, taken []bool) {
+	if fn == nil {
 		return
 	}
 	for i, f := range batch {
-		if i >= len(taken) || !taken[i] {
+		if taken != nil && (i >= len(taken) || !taken[i]) {
 			continue
 		}
 		r.mu.Lock()
@@ -826,7 +828,7 @@ func (r *Receiver) tellTaken(anchor [32]byte, batch []fetched, blobs [][]byte, t
 		}
 		r.mu.Unlock()
 		if q != nil {
-			r.cfg.Taken(role, name, blobs[i])
+			fn(role, name, blobs[i])
 		}
 	}
 }
@@ -874,6 +876,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 			}
 			// An item the handler did not process stays on the relay for a later attempt until its
 			// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
+			r.tellSlots(r.cfg.Handling, anchor, batch, blobs, nil)
 			taken := r.handle(WithStored(ctx, blobs, stored), blobs, stored)
 			acks := map[*QueueAuth][][]byte{}
 			for i, f := range batch {
@@ -888,7 +891,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 					held[f.key] = r.cfg.Now().Add(holdRetry)
 				}
 			}
-			defer r.tellTaken(anchor, batch, blobs, taken) // after the acknowledgements
+			defer r.tellSlots(r.cfg.Taken, anchor, batch, blobs, taken) // after the acknowledgements
 			for q, ids := range acks {
 				signer, err := keys.NewEd25519Signer(q.Seed[:])
 				if err != nil {

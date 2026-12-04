@@ -65,6 +65,7 @@ type ConvEntry struct {
 	Mentions   int   // unread messages that name me (apart from Unread)
 	Request    bool  // a stranger's chat
 	Asks       bool  // a message request waits (see asks)
+	ByLink     bool  // it came by the public link
 	Upgraded   bool
 	Kind       string // "direct" or "group"
 	Name       string
@@ -347,6 +348,7 @@ type chatState struct {
 	mu   sync.Mutex
 	subs map[int]func(ConvChange)
 	next int
+	prof profileState // the sending of the own profile (profile.go)
 }
 
 func (a *App) convs() (Convs, error) {
@@ -519,6 +521,7 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 		a.cmu.Unlock()
 		e.Request = err != nil
 		e.Asks = errors.Is(err, ErrNoContact) && asks(cv.Log(), c)
+		e.ByLink = e.Asks && a.byLink(ref.ID)
 		// a blocked node that is no contact: its chat is kept, but not listed until the block is lifted
 		if errors.Is(err, ErrBlocked) {
 			e.Blocked, e.hidden = true, true
@@ -526,6 +529,12 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 		if err == nil {
 			e.Blocked = r.Blocked
 			e.Name = r.Alias
+			if p, ok := a.profileOf(ref.ID); ok { // its own name stands while it was given none here
+				if r.Alias == defaultAlias(ref.ID) {
+					e.Name = p.Name
+				}
+				e.Avatar = p.Avatar
+			}
 			if node, ok := nodeBytes(ref.ID); ok {
 				e.Online = a.Connected(types.PeerID(node))
 			}
@@ -687,6 +696,9 @@ func (a *App) ChatMessage(ctx context.Context, ref ChatRef, id string) (convlog.
 
 // ChatSend sends a message: plain, an answer to another (ReplyTo) or a comment in a thread.
 func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.Message, error) {
+	if strings.TrimSpace(req.Text) != "" && len(req.Text) <= MaxMessageText {
+		a.answerByLink(ref)
+	}
 	c, err := a.resolve(ctx, ref, true)
 	if err != nil {
 		return convlog.Message{}, err

@@ -421,12 +421,17 @@ func (b *ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
 	if err != nil {
 		return nil, Err(err)
 	}
+	return requestsOf(list), nil
+}
+
+// requestsOf is how the window takes message requests.
+func requestsOf(list []app.ConvEntry) []contacts.Request {
 	out := []contacts.Request{}
 	for _, e := range list {
 		at := e.LastTS / 1000
 		out = append(out, contacts.Request{PeerID: e.PeerID, PubKey: e.PeerID, First: at, Last: at, Count: max(e.Unread, 1)})
 	}
-	return out, nil
+	return out
 }
 
 // AcceptMessageRequest makes the stranger behind a request a contact; an empty alias takes the

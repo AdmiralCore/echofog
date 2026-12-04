@@ -99,6 +99,13 @@ func (l LazyChat) Status(id [16]byte) (chat.State, bool) {
 	return rt.Chat().Status(id)
 }
 
+// ForgetIntro drops how an account introduced itself, as of a dismissed stranger.
+func (l LazyChat) ForgetIntro(nd [32]byte) {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		rt.Chat().ForgetIntro(nd)
+	}
+}
+
 // LazyFiles adds shares to the files/2 server of the runtime once it runs.
 type LazyFiles struct{ Ref *RuntimeRef }
 

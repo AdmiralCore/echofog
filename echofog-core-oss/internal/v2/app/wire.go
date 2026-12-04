@@ -50,6 +50,16 @@ func (a *App) TakeIncoming(ctx context.Context, from [32]byte, pm *chatpb.Person
 		return true, nil
 	}
 	blocked := a.blockedNode(from)
+	if p := pm.GetProfile(); p != nil {
+		if !blocked {
+			a.takeProfile(from, p)
+			a.sendProfile(hex.EncodeToString(from[:]))
+		}
+		return true, nil
+	}
+	if !blocked {
+		defer a.sendProfile(hex.EncodeToString(from[:])) // a contact that writes gets the profile
+	}
 	switch pm.GetType() {
 	case chatpb.PersonalMessageType_MSG_TYPE_FILE:
 		if !blocked {
@@ -159,6 +169,7 @@ func (a *App) groupOfSender(ctx context.Context, node [32]byte) string {
 // ChatEvents is what the runtime hands to chat.ServiceConfig.Events: messages go to OnIncoming, the
 // status of an own message to the tracker st (it may be nil), knocks and their answers to OnControl.
 func (a *App) ChatEvents(st *ChatStates) chat.Events {
+	a.WatchLinks()
 	return chat.Events{
 		Message: func(in chat.Incoming) error {
 			_, err := a.TakeIncoming(context.Background(), in.From, in.Message)

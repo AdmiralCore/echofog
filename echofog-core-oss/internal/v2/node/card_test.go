@@ -174,6 +174,105 @@ func TestAPersonalLinkIsWrittenToWhileItsNodeIsAway(t *testing.T) {
 	}
 }
 
+// A letter by a link is told with the kind of the link; a revoked public link is a new queue, and
+// what goes into the old one is not read.
+func TestALinkLetterIsToldWithItsKindAndARevokedQueueIsNotRead(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	a.intro(t)
+	b.intro(t)
+	var mu sync.Mutex
+	var told []bool
+	var late bool
+	a.rt.OnLinkLetter(func(from [32]byte, public bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		late = late || a.got("by the public link")
+		if from == [32]byte(b.id.NodeID) {
+			told = append(told, public)
+		}
+	})
+	link := func() *chatpb.LinkIntro {
+		raw, err := a.rt.LinkIntro("contact", time.Now().Add(48*time.Hour), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		li, err := chatpb.ParseLinkIntro(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return li
+	}
+	first := link()
+	account := [32]byte(a.id.NodeID)
+	if err := b.rt.OfferLink(account, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "by the public link"}); err != nil {
+		t.Fatal(err)
+	}
+	a.fetch(t, "the letter by the link", func() bool { b.rt.RetryChat(nil); return a.got("by the public link") })
+	waitFor(t, 20*time.Second, "the kind of the link", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(told) > 0
+	})
+	if !told[0] {
+		t.Fatal("told as a personal link")
+	}
+	mu.Lock()
+	if late {
+		t.Fatal("told after the letter was handed to the application, too late to let it in")
+	}
+	mu.Unlock()
+	if err := a.rt.CloseLinkQueue("contact"); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(link().GetQueue().GetQueue(), first.GetQueue().GetQueue()) {
+		t.Fatal("the new link has the old queue")
+	}
+}
+
+// After the public link is revoked a letter into its old queue is not taken.
+func TestALetterIntoTheQueueOfARevokedLinkIsNotTaken(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	a.intro(t)
+	b.intro(t)
+	raw, err := a.rt.LinkIntro("contact", time.Now().Add(48*time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	li, err := chatpb.ParseLinkIntro(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := [32]byte(a.id.NodeID)
+	if err := b.rt.OfferLink(account, li); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rt.CloseLinkQueue("contact"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "by the old link"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 40*time.Second, "B handed the letter to a mailbox", func() bool {
+		b.rt.RetryChat(nil)
+		st, _ := b.rt.Chat().Status(id)
+		return st == chat.StateMailbox
+	})
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = node.MailboxReceiverTick(a.rt, ctx)
+		cancel()
+	}
+	if a.got("by the old link") {
+		t.Fatal("a letter into the revoked queue was taken")
+	}
+}
+
 // The queue of a space comes with the anchors of this node, and the real card of a group pass leaves
 // room for them in a record.
 func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {
@@ -288,5 +387,20 @@ func TestAPersonalInvitationOfANodeCarriesTheIntroAtOnce(t *testing.T) {
 		if err != nil || pv.Intro == nil {
 			t.Fatalf("the invitation has no intro: %v", err)
 		}
+	}
+}
+
+// Of an introduction whose letter has not opened only the keys are kept: the queue the account
+// announced is where it is written to.
+func TestAnIntroductionWithoutQueuesLeavesTheAnnouncedOne(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	announced := chat.MailTarget{Relay: [32]byte{1}, NotAfter: time.Now().Add(time.Hour)}
+	got, err := node.AddressesWithKeysAlone(b.rt, [32]byte(a.id.NodeID), a.intro(t), announced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Private) != 1 || got.Private[0].Relay != announced.Relay || len(got.Recovery) != 0 {
+		t.Fatalf("addresses: %+v", got)
 	}
 }

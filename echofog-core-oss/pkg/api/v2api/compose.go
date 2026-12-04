@@ -373,5 +373,6 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ap = a
 	appMu.Unlock()
 	rt.ProtectCards(a.IsContact) // the card book gives up the cards of contacts last (STORE-1)
+	a.WatchLinks()
 	return &Composed{Runtime: rt, App: a, Ref: ref, States: states, IDs: ids, Book: book, Convs: eng, Links: ln}, nil
 }

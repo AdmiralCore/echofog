@@ -415,3 +415,20 @@ func GroupCardLen(r *Runtime, ctx context.Context, space string) (int, error) {
 
 // EndPersonalLink ends the link whose queue has this name, as its first introduction does.
 func EndPersonalLink(r *Runtime, name string) { r.endPersonalLink(name) }
+
+// said is a mail directory with one announcement.
+type said struct{ t chat.MailTarget }
+
+func (s said) Get([32]byte) (chat.MailTarget, bool) { return s.t, true }
+func (said) Put([32]byte, chat.MailTarget) error    { return nil }
+
+// AddressesWithKeysAlone is where letters reach account when only the keys of its introduction are
+// kept and it has announced the queue t.
+func AddressesWithKeysAlone(r *Runtime, account [32]byte, in *chatpb.Intro, t chat.MailTarget) (chat.PeerAddresses, error) {
+	dir := r.chatDirectory().(*chat.KnownDir)
+	if err := dir.OfferKeys(account, in); err != nil {
+		return chat.PeerAddresses{}, err
+	}
+	return introAddresses{r: r, known: dir, announced: said{t}}.Addresses(account), nil
+}
+func (said) Delete([32]byte) {}

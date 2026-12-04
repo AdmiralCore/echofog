@@ -1,0 +1,330 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+// Contacts by links and the profile of this account in the direct chats (delivery v3 §5).
+//
+// Who writes by a personal link is a contact at once. Who writes by the public link waits among the
+// new ones: a message request with a mark, no contact, so that calls and presence treat it as a
+// stranger, until an answer or AcceptRequest.
+
+// NoticeLinkRequest: somebody wrote by the public link and waits among the new ones.
+const NoticeLinkRequest NoticeKind = "link-request"
+
+const (
+	keyByLink     = "app/bylink/"    // + node: it came by the public link
+	keyOwnVersion = "prof/own"       // the version of our profile and the hash it stands for
+	keyProfileTo  = "prof/sent/"     // + node: what of ours was sent, for which record of the contact
+	keyProfileOf  = "prof/in/"       // + node: the profile of a contact
+	profilePause  = 30 * time.Second // edits within it make one letter
+)
+
+// profileState is what the sending of the profile keeps between calls.
+type profileState struct {
+	mu      sync.Mutex // one decision to send at a time
+	pending bool       // a change waits for the pause to end
+}
+
+type ownVersion struct {
+	V    uint64 `json:"v"`
+	Hash string `json:"h"`
+}
+
+type peerProfile struct {
+	V      uint64 `json:"v"`
+	Name   string `json:"n"`
+	Avatar []byte `json:"a,omitempty"`
+}
+
+// WatchLinks asks the runtime to say who introduced itself by a link. Whoever builds the node calls
+// it once the app is there.
+func (a *App) WatchLinks() {
+	if rt, ok := a.cfg.Runtime.(interface {
+		OnLinkLetter(func([32]byte, bool))
+	}); ok {
+		rt.OnLinkLetter(a.LinkLetter)
+	}
+}
+
+// LinkLetter takes the news that account introduced itself in the queue of a link of ours.
+func (a *App) LinkLetter(account [32]byte, public bool) {
+	node := hex.EncodeToString(account[:])
+	a.cmu.Lock()
+	_, err := a.loadContact(node)
+	a.cmu.Unlock()
+	if !errors.Is(err, ErrNoContact) {
+		return // a contact already, or a blocked one
+	}
+	if !public {
+		if err := a.addStranger(node, ""); err != nil {
+			slog.Warn("adding the contact of a personal link failed", "err", err)
+		}
+		return
+	}
+	if marks, err := a.scanPrefix(keyByLink, 2*MaxRequestChats); err != nil || len(marks) >= 2*MaxRequestChats {
+		return // it stays an ordinary request
+	}
+	if err := a.cfg.Store.Put([]byte(keyByLink+node), []byte{1}); err != nil {
+		slog.Warn("marking a request by the public link failed", "err", err)
+		return
+	}
+	a.tell(Notice{Kind: NoticeLinkRequest, Text: "Новое сообщение по ссылке."})
+}
+
+// addStranger makes a node that wrote a contact and gives it the profile.
+func (a *App) addStranger(node, alias string) error {
+	if alias == "" {
+		alias = defaultAlias(node)
+	}
+	a.cmu.Lock()
+	err := func() error {
+		if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {
+			return err
+		}
+		if full, err := a.full(); err != nil {
+			return err
+		} else if full {
+			return ErrTooManyContacts
+		}
+		return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+	}()
+	a.cmu.Unlock()
+	if err != nil {
+		return err
+	}
+	a.nowContact(node)
+	return a.forgetMark(node)
+}
+
+// nowContact is what follows a stranger that wrote becoming a contact.
+func (a *App) nowContact(node string) {
+	a.unmarkByLink(node)
+	a.sendProfile(node)
+}
+
+func (a *App) byLink(node string) bool {
+	ok, err := a.cfg.Store.Has([]byte(keyByLink + node))
+	return err == nil && ok
+}
+
+func (a *App) unmarkByLink(node string) {
+	if err := a.cfg.Store.Delete([]byte(keyByLink + node)); err != nil {
+		slog.Warn("erasing the mark of a request by link failed", "err", err)
+	}
+}
+
+// LinkRequests lists those who wrote by the public link and are no contacts yet, the newest first.
+// They are among Requests too: AcceptRequest and DismissRequest work on them.
+func (a *App) LinkRequests() ([]ConvEntry, error) {
+	reqs, err := a.Requests()
+	if err != nil {
+		return nil, err
+	}
+	var out []ConvEntry
+	for _, e := range reqs {
+		if e.ByLink {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// answerByLink makes the one who came by the public link a contact before the answer to it is written.
+func (a *App) answerByLink(ref ChatRef) {
+	if ref.Kind == KindDM && a.byLink(ref.ID) {
+		if err := a.AcceptRequest(ref.ID, ""); err != nil && !errors.Is(err, ErrNoContact) {
+			slog.Warn("adding the one that is answered failed", "err", err)
+		}
+	}
+}
+
+// forgetRequest drops what is kept of how to reach a dismissed stranger.
+func (a *App) forgetRequest(node string) {
+	a.unmarkByLink(node)
+	if id, ok := nodeBytes(node); ok {
+		if c, ok := a.cfg.Chat.(interface{ ForgetIntro([32]byte) }); ok {
+			c.ForgetIntro(id)
+		}
+	}
+}
+
+// RevokePublicLink revokes the public link: its queue is closed, and, on a node without a listener,
+// whoever has the link cannot come in any more. Contacts and those waiting among the new ones stay.
+// The next ContactLink has a new queue; the card in the link of a node with a listener stays as it is.
+func (a *App) RevokePublicLink(ctx context.Context) error {
+	rt, ok := a.cfg.Runtime.(interface{ CloseLinkQueue(string) error })
+	if !ok {
+		return a.RevokeContactLink(ctx)
+	}
+	if err := rt.CloseLinkQueue(links.ContactQueue); err != nil {
+		return err
+	}
+	if err := a.RevokeContactLink(ctx); !errors.Is(err, ErrLinkNotRevocable) {
+		return err
+	}
+	return nil
+}
+
+// tell hands a notice to the subscribers.
+func (a *App) tell(n Notice) {
+	a.ntc.mu.Lock()
+	subs := make([]*subscriber, 0, len(a.ntc.subs))
+	for s := range a.ntc.subs {
+		subs = append(subs, s)
+	}
+	a.ntc.mu.Unlock()
+	for _, s := range subs {
+		s.fn(n)
+	}
+}
+
+// currentProfile is the profile to send with its version; nil when there is no name to give. A
+// picture the message does not take is left out.
+func (a *App) currentProfile() *chatpb.Profile {
+	own := a.ownProfile()
+	p := &chatpb.Profile{Version: 1, Name: own.Name, Avatar: own.Avatar}
+	if !validProfile(p) {
+		p.Avatar = nil
+		if !validProfile(p) {
+			return nil
+		}
+	}
+	sum := sha256.Sum256([]byte(p.Name + "\x00" + string(p.Avatar)))
+	var v ownVersion
+	if raw, err := a.cfg.Store.Get([]byte(keyOwnVersion)); err == nil {
+		_ = json.Unmarshal(raw, &v)
+	}
+	if h := hex.EncodeToString(sum[:]); h != v.Hash {
+		// above the last one, and above what an earlier installation of this account may have sent
+		v = ownVersion{V: max(v.V+1, uint64(a.cfg.Clock.Now().UnixMilli())), Hash: h}
+		raw, err := json.Marshal(v)
+		if err != nil || a.cfg.Store.Put([]byte(keyOwnVersion), raw) != nil {
+			return nil
+		}
+	}
+	p.Version = v.V
+	return p
+}
+
+func validProfile(p *chatpb.Profile) bool {
+	raw, err := objects.Marshal(&chatpb.PersonalMessageProto{Profile: p})
+	if err != nil {
+		return false
+	}
+	_, err = chatpb.ParsePersonal(raw)
+	return err == nil
+}
+
+// sendProfile gives the contact node the profile, unless it has this version already. One that has
+// had a profile waits while a change is being gathered; a new one gets it at once.
+func (a *App) sendProfile(node string) {
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
+	if a.chats.prof.pending {
+		if had, err := a.cfg.Store.Has([]byte(keyProfileTo + node)); err != nil || had {
+			return
+		}
+	}
+	a.sendProfileLocked(node)
+}
+
+func (a *App) sendProfileLocked(node string) {
+	id, ok := nodeBytes(node)
+	if !ok || a.cfg.Chat == nil {
+		return
+	}
+	a.cmu.Lock()
+	r, err := a.loadContact(node)
+	a.cmu.Unlock()
+	if err != nil || r.Blocked {
+		return
+	}
+	p := a.currentProfile()
+	if p == nil {
+		return
+	}
+	key, want := []byte(keyProfileTo+node), fmt.Sprintf("%d:%d", r.Added, p.Version)
+	if had, err := a.cfg.Store.Get(key); err == nil && string(had) == want {
+		return
+	}
+	if _, err := a.cfg.Chat.Send(context.Background(), id, &chatpb.PersonalMessageProto{Profile: p}); err != nil {
+		return // the next letter of the contact tries again
+	}
+	_ = a.cfg.Store.Put(key, []byte(want))
+}
+
+// contactProfileChanged gathers the edits of profilePause into one letter to every contact that has had the
+// profile; the others get it with the next letter they send.
+func (a *App) contactProfileChanged() {
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
+	if a.chats.prof.pending {
+		return
+	}
+	a.chats.prof.pending = true
+	flush := func() {
+		a.chats.prof.mu.Lock()
+		defer a.chats.prof.mu.Unlock()
+		a.chats.prof.pending = false
+		sent, err := a.scanPrefix(keyProfileTo, a.maxContacts())
+		if err != nil {
+			slog.Warn("sending the changed profile failed", "err", err)
+		}
+		for _, e := range sent {
+			a.sendProfileLocked(strings.TrimPrefix(string(e.Key), keyProfileTo))
+		}
+	}
+	if a.cfg.ReadAfter != nil {
+		a.cfg.ReadAfter(profilePause, flush)
+		return
+	}
+	time.AfterFunc(profilePause, flush)
+}
+
+// takeProfile keeps the profile of a contact, or of one that came by the public link, when it is
+// newer than the one kept. Its form is checked with the message.
+func (a *App) takeProfile(from [32]byte, p *chatpb.Profile) {
+	node := hex.EncodeToString(from[:])
+	if len(p.GetAvatar()) > chatpb.MaxAvatar || !validProfile(p) || (a.contactOK(from) != nil && !a.byLink(node)) {
+		return
+	}
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
+	if old, ok := a.profileOf(node); ok && p.GetVersion() <= old.V {
+		return
+	}
+	raw, err := json.Marshal(peerProfile{V: p.GetVersion(), Name: p.GetName(), Avatar: p.GetAvatar()})
+	if err == nil {
+		err = a.cfg.Store.Put([]byte(keyProfileOf+node), raw)
+	}
+	if err != nil {
+		slog.Warn("keeping the profile of a contact failed", "err", err)
+	}
+}
+
+func (a *App) profileOf(node string) (peerProfile, bool) {
+	var p peerProfile
+	raw, err := a.cfg.Store.Get([]byte(keyProfileOf + node))
+	return p, err == nil && json.Unmarshal(raw, &p) == nil
+}
+
+// ContactProfile is the name and the picture a contact gave of itself.
+func (a *App) ContactProfile(node string) (name string, avatar []byte, ok bool) {
+	p, ok := a.profileOf(node)
+	return p.Name, p.Avatar, ok
+}

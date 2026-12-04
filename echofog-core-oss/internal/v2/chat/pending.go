@@ -58,6 +58,7 @@ type letter struct {
 	hash [32]byte
 	pm   *chatpb.PersonalMessageProto
 	done func()
+	came []byte // the envelope, when it came with an introduction that held
 }
 
 func pendingKey(h [32]byte) []byte { return []byte(pendingPrefix + hex.EncodeToString(h[:])) }
@@ -261,6 +262,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	if in.Intro != nil {
 		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
 			s.rememberIntro(envelope)
+			l.came = envelope
 		}
 	}
 	keep = true
@@ -365,6 +367,9 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 // finish hands an opened letter to the application and, only when it was taken, remembers the ID,
 // queues the receipt and forgets the text.
 func (s *Service) finish(l *letter) (status uint32, transient bool) {
+	if l.came != nil && s.cfg.Introducing != nil {
+		s.cfg.Introducing(l.Node, l.came)
+	}
 	if !l.Handed {
 		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored); err != nil {
 			return chatpb.StatusRefused, true
