@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { installDom, mount, unmountAll, byTag, flush } from './ui-harness.mjs';
 import { moduleOf } from './hide-stubs.mjs';
-import { splitByLink } from '../src/lib/requests.js';
+import { splitByLink, listSections } from '../src/lib/requests.js';
 import ns from '../src/lib/i18n/ns/chats.js';
 
 // K9b: those who wrote by the public link, the hidden presence, and the second room of a voice channel.
@@ -67,7 +67,12 @@ test('the new ones by the public link have their own section with a count', () =
   const { fresh, rest } = splitByLink(list);
   assert.deepEqual(fresh.map((c) => c.id), ['a']);
   assert.deepEqual(rest.map((c) => c.id), ['b', 'c', 'd', 'e']);
-  assert.match(read('views/Chats.svelte'), /splitByLink\(/);
+  assert.match(read('views/Chats.svelte'), /sections = listSections\(/);
+  const title = (k) => k;
+  const shown = (withSpaces) => listSections({ spaces: [{ id: 'g', kind: 'group' }], people: list, withSpaces }, title).map((s) => [s.key, s.title, s.list.map((c) => c.id)]);
+  assert.deepEqual(shown(false), [['bylink', 'chats.sectionByLink', ['a']], ['people', 'chats.sectionPeople', ['b', 'c', 'd', 'e']]]);
+  assert.deepEqual(shown(true).map((s) => s[0]), ['spaces', 'bylink', 'people']);
+  assert.deepEqual(listSections({ spaces: [], people: [], withSpaces: true }, title), []);
   assert.equal(ns.ru['chats.sectionByLink'], 'Новые по ссылке');
 });
 

@@ -9,3 +9,8 @@ export function splitByLink(list) {
   for (const c of list || []) (c.byLink && c.request && !c.blocked ? fresh : rest).push(c);
   return { fresh, rest };
 }
+
+/** The sections of the chat list. */
+export function listSections() {
+  return [];
+}
