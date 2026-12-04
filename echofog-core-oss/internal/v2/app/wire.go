@@ -65,11 +65,18 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 			return true
 		}
 	}
-	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
-		if fresh != nil {
-			a.keepMessageRequest(hex.EncodeToString(from[:]), *fresh)
-			a.trimRequests()
-		}
+	node := ""
+	if fresh != nil {
+		node = hex.EncodeToString(from[:])
+		a.holdRequest(node)
+	}
+	r, ok := a.cfg.Convs.(Receiver)
+	taken := ok && r.Receive(ctx, from, pm)
+	if fresh != nil {
+		a.settleRequest(node, *fresh)
+		a.trimRequests()
+	}
+	if taken {
 		return true
 	}
 	return a.OnGroupMessage(ctx, from, pm)

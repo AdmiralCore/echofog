@@ -52,6 +52,8 @@ type gate struct {
 
 	mu    sync.Mutex
 	drops map[string]*dropped
+	// taking counts, per node, the messages that may begin its request and are with the engine now
+	taking map[string]int
 }
 
 type dropped struct {
@@ -260,21 +262,35 @@ func withSync(pm *chatpb.PersonalMessageProto, m *convlog.Sync) *chatpb.Personal
 	return out
 }
 
-// keepMessageRequest numbers the request that dm of node has just become; a first event the conversation did not take
-// makes none and leaves no number.
-func (a *App) keepMessageRequest(node string, dm convlog.Conv) {
-	if cv, err := a.convs(); err == nil && asks(cv.Log(), dm) {
-		a.markRequest(node)
+// holdRequest numbers the request of node, which the message being taken in may begin, before the engine makes
+// the chat visible: whoever trims meanwhile finds its mark. Neither a date the sender wrote nor the clock of
+// this device, which may be set back, decides the order. settleRequest follows.
+func (a *App) holdRequest(node string) {
+	a.gate.mu.Lock()
+	defer a.gate.mu.Unlock()
+	if a.gate.taking == nil {
+		a.gate.taking = map[string]int{}
+	}
+	a.gate.taking[node]++
+	if err := a.putMark(node); err != nil {
+		slog.Warn("keeping the order of a message request failed", "err", err)
 	}
 }
 
-// markRequest numbers the request of node when it first appears: neither a date the sender wrote nor the clock
-// of this device, which may be set back, decides the order.
-func (a *App) markRequest(node string) {
+// settleRequest follows the engine. Once nothing of node is being taken in, a chat dm that is no request keeps
+// no mark: a first event the conversation did not take leaves none.
+func (a *App) settleRequest(node string, dm convlog.Conv) {
+	cv, err := a.convs()
 	a.gate.mu.Lock()
 	defer a.gate.mu.Unlock()
-	if err := a.putMark(node); err != nil {
-		slog.Warn("keeping the order of a message request failed", "err", err)
+	if a.gate.taking[node]--; a.gate.taking[node] > 0 {
+		return
+	}
+	delete(a.gate.taking, node)
+	if err == nil && !asks(cv.Log(), dm) {
+		if err := a.cfg.Store.Delete([]byte(keyRequestSeen + node)); err != nil {
+			slog.Warn("erasing the order of a message request failed", "err", err)
+		}
 	}
 }
 
@@ -370,9 +386,13 @@ func (a *App) DismissRequests() (int, error) {
 	return n, nil
 }
 
-// forgetMark erases the number of the request of node.
+// forgetMark erases the number of the request of node. While something of node is being taken in, settleRequest
+// decides.
 func (a *App) forgetMark(node string) error {
 	a.gate.mu.Lock()
 	defer a.gate.mu.Unlock()
+	if a.gate.taking[node] > 0 {
+		return nil
+	}
 	return a.cfg.Store.Delete([]byte(keyRequestSeen + node))
 }
