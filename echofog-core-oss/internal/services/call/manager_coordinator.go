@@ -580,6 +580,7 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 
 // serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
 func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time, reason string) {
+	m.oneViewerLocked(room, now) // a newcomer's layers are set before its key picture is asked for
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)

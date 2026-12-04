@@ -153,6 +153,7 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 	since := now.Sub(r.at)
 	r.at = now
+	m.oneViewerLocked(room, now)
 	br := room.Bridge
 	if br == nil || room.Dispatcher == nil || len(room.localStreams) == 0 {
 		r.kbps = 0
