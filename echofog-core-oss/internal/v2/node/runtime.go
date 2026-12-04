@@ -114,6 +114,9 @@ type Config struct {
 	// all; zero keeps mailbox.AnchorLimits.
 	MailboxTotalItems int
 	MailboxTotalBytes int64
+	// MailboxQuotaItemsPerDay is what an anchor takes from one node in a day; zero keeps
+	// mailbox.AnchorLimits.
+	MailboxQuotaItemsPerDay int
 
 	// Store is the persistent store; the runtime opens its own namespaces in it. It does not
 	// close the store: the owner keeps it across runtime restarts. Required.
