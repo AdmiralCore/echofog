@@ -105,7 +105,9 @@ type Messenger interface {
 
 	// files
 	OnFileTransfer(cb func(app.Transfer)) func()
+	SendAlbum(ctx context.Context, peerHex string, paths []string, caption string) (convlog.Message, error)
 	SendFile(ctx context.Context, peerHex, path string) (app.Transfer, error)
+	SendGroupAlbum(ctx context.Context, group, channel, thread string, paths []string, caption string) ([]app.Transfer, error)
 	SendGroupFile(ctx context.Context, group, channel, thread, path string) (app.Transfer, error)
 	GroupClose(ctx context.Context, id string) error
 	AcceptFile(id string) (app.Transfer, error)

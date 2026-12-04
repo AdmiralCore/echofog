@@ -197,7 +197,9 @@ type fileBackend interface {
 	GetFileTransfer(id string) (dto.FileTransferDTO, error)
 	ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, error)
 	OnFileTransfer(cb func(dto.FileTransferDTO)) func()
+	SendAlbum(pubKeyHex string, paths []string, caption string) error
 	SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error)
+	SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error
 	SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error)
 }
 

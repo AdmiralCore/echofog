@@ -40,6 +40,14 @@ func (PendingFile) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
 	return nil
 }
 
+func (PendingFile) SendAlbum(pubKeyHex string, paths []string, caption string) error {
+	return ErrNotBuilt
+}
+
+func (PendingFile) SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error {
+	return ErrNotBuilt
+}
+
 func (PendingFile) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error) {
 	return dto.FileTransferDTO{}, ErrNotBuilt
 }
