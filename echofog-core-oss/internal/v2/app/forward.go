@@ -39,10 +39,10 @@ type forwardMark struct {
 	From string `json:"from"`
 }
 
-// ChatForward passes the message msgID of src on to dst: its text, its metadata and its file, with a mark that
+// ChatForward passes the message msgID of src on to dst: its text, its tone or drawing and its file, with a mark that
 // names the first author. Nothing in the mark points at src. The rights, the slow mode and the timeouts of dst
 // hold as for any message. A file goes out from the copy on this device and is never fetched for the purpose;
-// to a contact, whose file offers carry no metadata, the marked caption goes first and the file follows.
+// to a contact, whose file offers carry no metadata, the file is offered and the marked caption follows.
 func (a *App) ChatForward(ctx context.Context, src ChatRef, msgID string, dst ChatRef) (convlog.Message, error) {
 	var none convlog.Message
 	m, err := a.ChatMessage(ctx, src, msgID)
@@ -94,19 +94,21 @@ func (a *App) ChatForward(ctx context.Context, src ChatRef, msgID string, dst Ch
 	if err != nil {
 		return none, err
 	}
-	caption, sendErr := a.ChatSend(ctx, dst, SendReq{Text: m.Text, Metadata: md})
+	// the file first: a caption written ahead of a file that then fails would be written again by the repeat
+	t, err := a.publish(ctx, sh, file, path, strings.ToLower(dst.ID), "", false, sh.Offer.Message())
+	if err != nil {
+		return none, err
+	}
+	caption, err := a.ChatSend(ctx, dst, SendReq{Text: m.Text, Metadata: md})
 	if caption.ID == "" {
-		_ = file.Close()
-		return none, sendErr
+		_ = a.CancelFile(t.ID)
 	}
-	if _, err := a.publish(ctx, sh, file, path, strings.ToLower(dst.ID), "", false, sh.Offer.Message()); err != nil {
-		return caption, err
-	}
-	return caption, sendErr
+	return caption, err
 }
 
-// forwardMetadata is the metadata of the copy: every member of the source kept, and the mark added unless the
-// source already carries one (a forward of a forward still names the first author).
+// forwardMetadata is the metadata of the copy, built from nothing: the tone, an original drawing and the mark
+// with the first author's name. Whatever else the source carries stays behind, for it may point back at the
+// chat it came from.
 func forwardMetadata(src string, name func() string) (string, error) {
 	members := map[string]json.RawMessage{}
 	if src != "" {
@@ -114,27 +116,65 @@ func forwardMetadata(src string, name func() string) (string, error) {
 			return "", ErrCannotForward
 		}
 	}
-	// a move of a game means something only in its own thread
-	if _, ok := members["phone"]; ok {
-		return "", ErrCannotForward
+	// a move of a game means something only in its own thread; a voice message is not forwarded yet
+	for _, k := range []string{"phone", "voice"} {
+		if _, ok := members[k]; ok {
+			return "", ErrCannotForward
+		}
 	}
-	out := src
-	if !validMark(members[forwardKey]) {
-		raw, err := encodeJSON(forwardMark{From: name()})
+	out := map[string]json.RawMessage{}
+	var tone string
+	if raw, ok := members["tone"]; ok && json.Unmarshal(raw, &tone) == nil {
+		out["tone"] = raw
+	}
+	raw, drawing := members["doodle"]
+	if drawing {
+		d, err := originalDrawing(raw)
 		if err != nil {
 			return "", err
 		}
-		members[forwardKey] = raw
-		whole, err := encodeJSON(members)
-		if err != nil {
-			return "", err
-		}
-		out = string(whole)
+		out["doodle"] = d
 	}
-	if _, drawing := members["doodle"]; len(out) > convlog.MaxTextLen || (drawing && len(out) > maxDrawingMeta) {
+	var mark forwardMark
+	if f, ok := parseMark(members[forwardKey]); ok {
+		mark = f // a forward of a forward still names the first author
+	} else {
+		mark.From = name()
+	}
+	var err error
+	if out[forwardKey], err = encodeJSON(mark); err != nil {
+		return "", err
+	}
+	whole, err := encodeJSON(out)
+	if err != nil {
+		return "", err
+	}
+	if len(whole) > convlog.MaxTextLen || (drawing && len(whole) > maxDrawingMeta) {
 		return "", ErrForwardTooBig
 	}
-	return out, nil
+	return string(whole), nil
+}
+
+// originalDrawing is the drawing of a forward: layer 0 with its strokes. A later layer and a drawing kept in a
+// file name a message or a transfer of the source chat, so neither is forwarded.
+func originalDrawing(raw json.RawMessage) (json.RawMessage, error) {
+	var d map[string]json.RawMessage
+	if json.Unmarshal(raw, &d) != nil || d == nil {
+		return nil, ErrCannotForward
+	}
+	if _, ok := d["ref"]; ok {
+		return nil, ErrCannotForward
+	}
+	if l, ok := d["layer"]; ok && string(l) != "0" {
+		return nil, ErrCannotForward
+	}
+	out := map[string]json.RawMessage{}
+	for _, k := range []string{"v", "layer", "strokes"} {
+		if v, ok := d[k]; ok {
+			out[k] = v
+		}
+	}
+	return encodeJSON(out)
 }
 
 func encodeJSON(v any) ([]byte, error) {
@@ -147,12 +187,12 @@ func encodeJSON(v any) ([]byte, error) {
 	return bytes.TrimRight(b.Bytes(), "\n"), nil
 }
 
-func validMark(raw json.RawMessage) bool {
+func parseMark(raw json.RawMessage) (forwardMark, bool) {
 	var f forwardMark
-	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
-		return false
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil || !validForwardName(f.From) {
+		return forwardMark{}, false
 	}
-	return validForwardName(f.From)
+	return f, true
 }
 
 func validForwardName(s string) bool {

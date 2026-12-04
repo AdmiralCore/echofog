@@ -15,8 +15,23 @@ export function parseForward(meta) {
   }
 }
 
+/** Whether the metadata may travel: no move of a game, no voice message, of drawings only an original one. */
+function metaTravels(meta) {
+  let m;
+  try {
+    m = JSON.parse(meta);
+  } catch (_) {
+    return true; // the core decides
+  }
+  if (!m || typeof m !== 'object') return true;
+  if ('phone' in m || 'voice' in m) return false;
+  if (!('doodle' in m)) return true;
+  const d = m.doodle;
+  return !!d && typeof d === 'object' && !('ref' in d) && (d.layer ?? 0) === 0;
+}
+
 /** Whether a message is offered for forwarding. */
-export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && !(m.meta && m.meta.includes('"phone"'));
+export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && (!m.meta || metaTravels(m.meta));
 
 /** The chats a message (a file one when needFiles) may be forwarded to, narrowed by the name typed. */
 export function forwardTargets(list, needFiles, query) {
