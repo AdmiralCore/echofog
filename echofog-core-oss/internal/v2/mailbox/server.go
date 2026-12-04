@@ -1511,10 +1511,18 @@ type expiryDelta struct {
 }
 
 // pruneExpiredLocked walks the expiry index from the oldest entry and releases every item whose
-// logical lifetime has passed. It stops at the first live entry, so an idle queue costs one small
-// scan. The caller holds s.mu.
+// logical lifetime has passed. It stops at the first live entry, and with nothing expired reads that
+// entry alone: every request comes through here and every entry read is decrypted. The caller holds
+// s.mu.
 func (s *Server) pruneExpiredLocked(now time.Time) error {
 	nowNanos := now.UnixNano()
+	oldest, err := s.cfg.Store.Scan([]byte(expiryIndexPrefix), 1)
+	if err != nil || len(oldest) == 0 {
+		return err
+	}
+	if expires, _, _, _, _, err := parseExpiryKey(oldest[0].Key); err != nil || expires > nowNanos {
+		return err
+	}
 	var cursor []byte
 	for {
 		entries, err := s.cfg.Store.ScanFrom([]byte(expiryIndexPrefix), cursor, pruneBatch)
