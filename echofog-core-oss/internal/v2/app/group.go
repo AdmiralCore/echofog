@@ -155,6 +155,7 @@ type GroupMember struct {
 	Owner, Self   bool
 	Alias         string
 	Online        bool
+	HidesPresence bool  // a contact asks not to be shown as online
 	Timeout       int64 // unix seconds; 0: none
 }
 
