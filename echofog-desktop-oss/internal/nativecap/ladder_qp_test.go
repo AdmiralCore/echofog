@@ -49,15 +49,15 @@ func TestLadderQPGoesASizeDownAfterTheQuantiserHeldHigh(t *testing.T) {
 func TestLadderQPDoesNotSwingOnTheBorder(t *testing.T) {
 	r := newQPRun("2160p60", 35000)
 	for i := range 40 {
-		qp := 38.0
+		qp := 40.0
 		if i%3 == 2 {
-			qp = 36
+			qp = 38
 		}
 		if at, got, _ := r.seconds(1, qp, 35000); at != 0 {
 			t.Fatalf("a quantiser that does not stay high moved the stream to %dp%d", got.Height, got.FPS)
 		}
 	}
-	r.seconds(1, 36, 35000)
+	r.seconds(1, 38, 35000)
 	// an encoder that says nothing moves nothing
 	r.seconds(3, 40, 35000)
 	r.seconds(1, 0, 35000)

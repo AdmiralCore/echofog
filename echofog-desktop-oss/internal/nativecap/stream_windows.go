@@ -225,11 +225,15 @@ func (s *Stream) run(ready chan<- error) {
 	}
 	defer c.close()
 	top := Level{Width: s.o.Width, Height: s.o.Height, FPS: s.o.FPS, Kbps: s.o.BitrateKbps}
-	lad := newLadder(top, s.o.Levels)
+	lad := newStreamLadder(top, s.o.Levels)
 	sourceHz := refreshRate(tg)
 	lad.follow(top.FPS, sourceHz, s.viewerRates())
 	lv := lad.start(int(s.bitrate.Load()/1000), time.Now())
 	outW, outH := outputSize(int(c.contentW), int(c.contentH), lv.Width, lv.Height)
+	if ladderSwitched() {
+		// a session opened at a size down may be reconfigured up to the chosen one
+		d.encMaxW, d.encMaxH = outputSize(int(c.contentW), int(c.contentH), top.Width, top.Height)
+	}
 	fps := lv.FPS
 	conv, err := newConverter(d, uint32(c.poolW), uint32(c.poolH), uint32(outW), uint32(outH), false)
 	if err != nil {
@@ -277,51 +281,46 @@ func (s *Stream) run(ready chan<- error) {
 	// a frame that finds the encoder busy waits for it to ask for the next one
 	waiting := false
 	wasMinimized := false
-	// change moves the stream to another level: a new encoder (size and frame rate are fixed for
-	// its life) and, for a new size, new NV12 frames. The old encoder lets out what it holds first,
-	// so the frames keep their order; the new one starts with a keyframe.
+	// change moves the stream to another level: the encoder (switchEncoder: the running session reconfigured, or a
+	// new one) and, for a new size, new NV12 frames. The encoder lets out what it holds first, so the frames keep
+	// their order; the first one of the new level is a keyframe.
 	change := func(l Level, why string) error {
 		w, h := outputSize(int(c.contentW), int(c.contentH), l.Width, l.Height)
 		if w == outW && h == outH && l.FPS == fps {
 			return nil // the picture is smaller than both levels
 		}
 		took := time.Now()
-		old := s.cur()
-		old.drain(200 * time.Millisecond)
-		s.closeEncoder(old)
-		if w != outW || h != outH {
+		kbps, layers := int(s.bitrate.Load()/1000), s.temporalLayers(l.FPS)
+		reused, err := s.switchEncoder(w, h, l.FPS, kbps, layers, func() error {
+			if w == outW && h == outH {
+				s.mu.Lock()
+				for i := range s.slots {
+					s.slots[i].busy = false // what the encoder held is let go
+				}
+				s.mu.Unlock()
+				return nil
+			}
 			s.freeSlots()
 			conv.close()
 			var err error
 			if conv, err = newConverter(d, uint32(c.poolW), uint32(c.poolH), uint32(w), uint32(h), false); err != nil {
 				return fmt.Errorf("video processor: %w", err)
 			}
-			if err := s.makeSlots(d, conv, w, h); err != nil {
-				return err
-			}
-		} else {
-			s.mu.Lock()
-			for i := range s.slots {
-				s.slots[i].busy = false // what the old encoder held is let go
-			}
-			s.mu.Unlock()
-		}
-		e, err := newEncoder(d, w, h, l.FPS, int(s.bitrate.Load()/1000), s.temporalLayers(l.FPS), s.onFrame)
+			return s.makeSlots(d, conv, w, h)
+		}, func() (frameEncoder, error) { return newEncoder(d, w, h, l.FPS, kbps, layers, s.onFrame) })
 		if err != nil {
-			return fmt.Errorf("encoder: %w", err)
+			return err
 		}
-		s.encMu.Lock()
-		s.enc.Store(&encRef{e})
-		s.noteEncodeMode(e)
-		s.applyLayers(e)
-		// a SetBitrate that came while the encoder was being made went to the old one
-		e.setBitrate(uint32(min(s.bitrate.Load(), 1<<31)))
-		s.encMu.Unlock()
+		if reused {
+			why += ", the same session"
+		}
 		outW, outH, fps, waiting = w, h, l.FPS, false
 		clock = newFrameClock(fps, time.Now())
 		beat.Reset(time.Until(clock.next))
 		s.mu.Lock()
-		s.st.Width, s.st.Height, s.st.FPS, s.st.TemporalLayers = outW, outH, fps, e.layerCount()
+		s.st.Width, s.st.Height, s.st.FPS, s.st.TemporalLayers = outW, outH, fps, s.cur().layerCount()
+		// the quantiser of the old level says nothing of the new one
+		s.qp, s.st.QPAvg, s.st.QPMax = qpTiming{}, 0, 0
 		s.mu.Unlock()
 		if s.o.OnLevel != nil {
 			s.o.OnLevel(Level{Width: w, Height: h, FPS: fps, Kbps: l.Kbps}, why+", "+time.Since(took).Round(time.Millisecond).String())
@@ -401,6 +400,10 @@ func (s *Stream) run(ready chan<- error) {
 				sourceHz = hz // the monitor's mode changed, or the window moved to another one
 			}
 			lad.follow(top.FPS, sourceHz, s.viewerRates())
+			s.mu.Lock()
+			avgQP := s.st.QPAvg
+			s.mu.Unlock()
+			lad.quantiser(avgQP, now)
 			if l, why, ok := lad.next(int(s.bitrate.Load()/1000), now); ok {
 				if err := change(l, why); err != nil {
 					endErr = err

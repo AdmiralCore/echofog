@@ -52,6 +52,10 @@ type ladder struct {
 	since   time.Time     // since when a heavier level fits; zero while none does
 	wait    time.Duration // how long a heavier level must fit
 	quality bool          // the quantiser is weighed too (ladder_qp.go)
+	// the quantiser rule's own state (ladder_qp.go)
+	cap                 int       // the most pixels the quantiser allows now; 0: the chosen preset's
+	overQP, underQP     time.Time // since when the average QP is over ladderQPHigh, under ladderQPLow; zero while it is not
+	climbedForQuantiser time.Time // when the quantiser rule last gave a size back
 }
 
 // newLadder takes the chosen preset and the presets under it (any order; heavier or larger ones
@@ -87,11 +91,11 @@ func (l *ladder) usable() []Level {
 	return out
 }
 
-// fitting returns the heaviest usable level the rate covers, or the lightest one.
+// fitting returns the heaviest usable level the rate covers and the quantiser allows, or the lightest one.
 func (l *ladder) fitting(kbps int) Level {
 	use := l.usable()
 	for _, v := range use {
-		if float64(kbps) >= ladderFit*float64(v.Kbps) {
+		if l.allows(v) && float64(kbps) >= ladderFit*float64(v.Kbps) {
 			return v
 		}
 	}
@@ -109,6 +113,9 @@ func (l *ladder) start(kbps int, now time.Time) Level {
 func (l *ladder) next(kbps int, now time.Time) (lv Level, why string, ok bool) {
 	if now.Sub(l.changed) >= ladderSettled {
 		l.wait = ladderClimb
+	}
+	if v, ok := l.forQuantiser(kbps, now); ok {
+		return v, "quality", true
 	}
 	best := l.fitting(kbps)
 	usable := false
@@ -138,17 +145,20 @@ func (l *ladder) next(kbps int, now time.Time) (lv Level, why string, ok bool) {
 		l.since = time.Time{}
 		return Level{}, "", false
 	}
-	l.at, l.changed, l.since = best, now, time.Time{}
+	l.take(best, now)
 	return best, why, true
 }
 
 // lowered says why the level sent now is not the chosen one: "screens" when the viewers' screens
 // asked for another frame rate, "source" when the captured monitor makes too few pictures for the
-// chosen one, "bitrate" when the rate does not cover it; "" when it is.
+// chosen one, "quality" when the quantiser holds the size down, "bitrate" when the rate does not
+// cover it; "" when it is.
 func (l *ladder) lowered() string {
 	switch {
 	case l.at == l.all[0]:
 		return ""
+	case l.cap > 0 && pixels(l.at) == l.cap:
+		return "quality"
 	case l.fps != l.all[0].FPS && l.at == l.fitting(math.MaxInt32):
 		return l.rateWhy()
 	}

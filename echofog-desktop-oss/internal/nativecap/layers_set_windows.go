@@ -44,14 +44,18 @@ func (s *Stream) applyLayers(e frameEncoder) {
 }
 
 // layersConfig puts n temporal layers into the configuration of an encoder made with more than one;
-// 0 or more than it was made with means all of them. Temporal SVC stays on: switching its flag off
+// 0 or more than its level has means all of those. Temporal SVC stays on: switching its flag off
 // in a reconfigure breaks the stream for the decoder.
 func (e *nvEncoder) layersConfig(n int) bool {
 	if e.layers < 2 {
 		return false
 	}
-	if n <= 0 || n > e.layers {
-		n = e.layers
+	all := e.layers
+	if e.levelLayers > 0 {
+		all = e.levelLayers
+	}
+	if n <= 0 || n > all {
+		n = all
 	}
 	e.cfg.u32(off_NV_ENC_CONFIG_encodeCodecConfig+off_NV_ENC_CONFIG_H264_numTemporalLayers, uint32(n))
 	return true

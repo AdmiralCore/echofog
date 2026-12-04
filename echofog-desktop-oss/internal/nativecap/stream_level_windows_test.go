@@ -166,10 +166,14 @@ func TestNvencChangesSizeInOneSession(t *testing.T) {
 		r.s.cur().drain(time.Second)
 		r.mu.Lock()
 		before := len(r.out)
-		last := r.at[before-1]
 		r.mu.Unlock()
 		took := time.Now()
-		reused, err := r.s.switchEncoder(w, h, 60, 8000, 3, func() error { return r.frames(w, h) },
+		var remade time.Duration
+		reused, err := r.s.switchEncoder(w, h, 60, 8000, 3, func() error {
+			from := time.Now()
+			defer func() { remade = time.Since(from) }()
+			return r.frames(w, h)
+		},
 			func() (frameEncoder, error) { return newEncoder(d, w, h, 60, 8000, 3, r.sink) })
 		if err != nil {
 			t.Fatal(err)
@@ -180,7 +184,7 @@ func TestNvencChangesSizeInOneSession(t *testing.T) {
 		first, firstAt := r.out[before], r.at[before]
 		r.mu.Unlock()
 		gap := firstAt.Sub(took)
-		t.Logf("to %dx%d: reused %v, the change took %.1f ms to the first frame (%.1f ms since the last old one)", w, h, reused, ms(gap), ms(firstAt.Sub(last)))
+		t.Logf("to %dx%d: reused %v, %.1f ms to the first frame, %.1f of it the new frames and converter", w, h, reused, ms(gap), ms(remade))
 		if !reused {
 			t.Fatalf("to %dx%d: the driver did not keep the session", w, h)
 		}
