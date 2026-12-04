@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -168,6 +169,27 @@ func TestAHealthySessionCarriesTheLettersAndCallsNobody(t *testing.T) {
 	}
 	if _, calls := l.counts(); calls != 0 {
 		t.Fatalf("%d calls with an open session", calls)
+	}
+}
+
+// A sync of conversations is no letter of a person: over a session that answers it spends no quota
+// of the mailbox, whatever its size.
+func TestAConvSyncOverAHealthySessionIsNotDeposited(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	for _, size := range []int{100, 100, 30 << 10} {
+		id, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvSync: bytes.Repeat([]byte{7}, size)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.pass(a, 5*time.Second)
+		a.svc.Wait()
+		if st := status(a, id); st != StateDelivered {
+			t.Fatalf("%d bytes: %v", size, st)
+		}
+	}
+	if n := w.deposits(b); n != 0 {
+		t.Fatalf("%d deposits for syncs over a healthy session", n)
 	}
 }
 

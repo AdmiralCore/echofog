@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -259,6 +260,9 @@ func TestALetterWhoseSessionWasNotSavedIsOpenedAgainByItsCopy(t *testing.T) {
 	if b.svc.ReceiveItem(context.Background(), env) {
 		t.Fatal("acknowledged a letter whose session is not saved")
 	}
+	if b.svc.ReceiveItem(context.Background(), env) {
+		t.Fatal("acknowledged the copy although its session is not saved either")
+	}
 	die = false
 	b.restart()
 	w.tick(b)
@@ -283,5 +287,49 @@ func TestALetterWhoseSessionWasNotSavedIsOpenedAgainByItsCopy(t *testing.T) {
 	w.tick(a)
 	if got := b.texts(); len(got) != 2 || got[1] != "next" {
 		t.Fatalf("b has %v", got)
+	}
+}
+
+// A letter that was shown and whose copy never comes is not kept in the clear for ever.
+func TestAHandedLetterIsErasedAfterAWeek(t *testing.T) {
+	w := newWorld(t)
+	var die bool
+	var disks []store.KV
+	w.tune = func(sc *ServiceConfig) {
+		disks = append(disks, sc.Store)
+		sc.Crypto = dying{sc.Crypto, &die}
+	}
+	a, b := w.newPeer(), w.newPeer()
+	_, env := boxedLetter(t, w, a, b, "no copy")
+	die = true
+	if b.svc.ReceiveItem(context.Background(), env) {
+		t.Fatal("acknowledged")
+	}
+	die = false
+	b.restart()
+	w.tick(b)
+	disk := disks[len(disks)-1]
+	kept := func() int {
+		page, err := disk.Scan([]byte(pendingPrefix), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page)
+	}
+	if got := b.texts(); len(got) != 1 || kept() != 1 {
+		t.Fatalf("shown %v, %d kept", got, kept())
+	}
+	w.clock.Add(6 * 24 * time.Hour)
+	w.tick(b)
+	if kept() != 1 {
+		t.Fatal("erased before the week is over")
+	}
+	w.clock.Add(24*time.Hour + time.Minute)
+	w.tick(b)
+	if kept() != 0 {
+		t.Fatal("the text is still kept after a week")
+	}
+	if got := b.texts(); len(got) != 1 {
+		t.Fatalf("shown again: %v", got)
 	}
 }

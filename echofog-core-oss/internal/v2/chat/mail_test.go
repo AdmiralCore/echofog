@@ -9,6 +9,7 @@ import (
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -294,6 +295,45 @@ func TestMailboxMailAnswersOfM(t *testing.T) {
 		if _, ok := d.Get(node); !ok {
 			t.Fatalf("status %d dropped the queue", st)
 		}
+	}
+}
+
+// What the mailbox said reaches the sender under its own name, for the journal and the reason.
+func TestMailboxMailNamesWhatTheMailboxSaid(t *testing.T) {
+	m, f, d, c := newMail(t)
+	node := [32]byte{5}
+	to := target(7, c.Now().Add(time.Hour))
+	both := func(st uint32, err error) {
+		for _, via := range [][32]byte{{1}, {2}} {
+			f.status[via], f.err[via] = st, err
+		}
+	}
+	for _, x := range []struct {
+		name string
+		st   uint32
+		err  error
+		want []error
+	}{
+		{"unknown queue", mailbox.StatusUnknownQueue, nil, []error{ErrNoQueue, mailbox.ErrUnknownQueue}},
+		{"full", mailbox.StatusFull, nil, []error{ErrQueueFull}},
+		{"proof of work", mailbox.StatusPowRequired, nil, []error{mailbox.ErrPowInvalid}},
+		{"refused", mailbox.StatusRefused, nil, []error{mailbox.ErrRefused}},
+		{"too large", mailbox.StatusTooLarge, nil, []error{mailbox.ErrTooLarge}},
+		{"proof of work as an error", 0, &mailbox.RemoteError{Code: mailbox.CodePowInvalid}, []error{mailbox.ErrPowInvalid}},
+		{"refused as an error", 0, &mailbox.RemoteError{Code: uint32(frame.CodeRefused)}, []error{mailbox.ErrRefused}},
+	} {
+		both(x.st, x.err)
+		got := m.DepositTo(context.Background(), to, []byte("e"))
+		for _, want := range x.want {
+			if !errors.Is(got, want) {
+				t.Errorf("%s: %v is not %v", x.name, got, want)
+			}
+		}
+	}
+	_ = d.Put(node, to)
+	both(mailbox.StatusUnknownQueue, nil)
+	if err := m.Deposit(context.Background(), node, []byte("e")); !errors.Is(err, ErrNoMailbox) || !errors.Is(err, mailbox.ErrUnknownQueue) {
+		t.Errorf("by account: %v", err)
 	}
 }
 

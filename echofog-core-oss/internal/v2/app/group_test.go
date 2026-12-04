@@ -1670,7 +1670,7 @@ func TestAJoinMessageStillQueuedIsNotSentAgain(t *testing.T) {
 	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
 		t.Fatal(err)
 	}
-	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox} {
+	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox, chat.StateStale} {
 		at(st)
 		w.clk.off.Store(int64(time.Duration(i+1) * 31 * time.Minute))
 		if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {
