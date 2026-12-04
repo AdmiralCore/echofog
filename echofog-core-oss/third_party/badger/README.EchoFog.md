@@ -35,7 +35,8 @@ Two more, taken from dgraph-io/badger#2355 by green-0-rabbit:
 https://github.com/dgraph-io/badger/pull/2355 by green-0-rabbit (open, read on 2026-12-04 at head
 `9965508`). Changes 1, 3 and 4 are its lines; change 2 is the same behaviour as its change to
 `Throttle`, with other field names and comments. Not taken: `y/error.go`, where `Wrap` keeps the
-error chain (`%+w`). Same license, Apache-2.0; the file headers are as upstream has them.
+error chain (`%+w`). Same license, Apache-2.0; the license headers are as upstream has them, and the two changed files
+carry a note that EchoFog modified them (section 4 (b) of the license).
 
 Nothing else differs from upstream. To review, diff this directory against the module cache of
 `github.com/dgraph-io/badger/v4@v4.9.0`.

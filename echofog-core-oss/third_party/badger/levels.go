@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Modified by the EchoFog project: a compaction that cannot create a table fails and keeps its input.
+// See README.EchoFog.md.
+
 package badger
 
 import (

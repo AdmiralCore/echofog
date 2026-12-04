@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Modified by the EchoFog project: Throttle.Finish returns an error that Do has handed out.
+// See README.EchoFog.md.
+
 package y
 
 import (
