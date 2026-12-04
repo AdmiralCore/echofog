@@ -74,7 +74,9 @@ Events of calls carry identifiers and flags only, never a text or an address: `c
 (`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,
 `streamId`, `active`), `call:roster` (`callId`, `self`, `coordinator`, `members`, `streams`), `call:media_link`
 (`up`). `from` is the person of the chat; `coordinator`, `self`, `members` and `peer` name the devices in the call, as
-in the desktop.
+in the desktop. What a sender writes is checked: an invitation rings only when `callId` is `call_` and 64 hex or the id
+of a voice room's door and `coordinator` is 64 hex, and the name of a stream (`streamId`, `streams`) reaches the page
+only as 1–64 of `A-Z a-z 0-9 _ -`.
 
 ## A. A protocol 2 domain backend implements it (moves with the extraction)
 

@@ -415,12 +415,12 @@ func v2StepExchange(t *testing.T, a, b *v2Peer, aSeesB, bSeesA string) {
 	// follows it is checked in v2StepCall below.
 	ring := &ringLog{}
 	b.api.OnIncomingCall(ring.add)
-	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: convlog.CallInvitePrefix + "call_in_process/coordinator-a"})
+	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: convlog.CallInvitePrefix + runtimeCall + "/" + runtimeCoord})
 	require.NoError(t, err)
 	eventually(t, "b is rung", func() bool { return len(ring.all()) > 0 })
 	rung := ring.all()
 	require.Len(t, rung, 1)
-	require.Equal(t, IncomingCall{CallID: "call_in_process", Coordinator: "coordinator-a", From: bSeesA, Timestamp: rung[0].Timestamp}, rung[0])
+	require.Equal(t, IncomingCall{CallID: runtimeCall, Coordinator: runtimeCoord, From: bSeesA, Timestamp: rung[0].Timestamp}, rung[0])
 
 	// a file: offered, accepted, fetched over files/2, and the sender sees the recipient got it
 	var fileMu sync.Mutex
@@ -494,6 +494,12 @@ func v2StepExchange(t *testing.T, a, b *v2Peer, aSeesB, bSeesA string) {
 		return false
 	})
 }
+
+// the invitation of the scenario: its two parts have the form of identifiers, or nothing rings
+var (
+	runtimeCall  = "call_" + strings.Repeat("1c", 32)
+	runtimeCoord = strings.Repeat("a0", 32)
+)
 
 // Step 2. A one-to-one call between two desktops of one process: the call layer is up on both,
 // the room gathers both sides over the real control session, a voice frame reaches the other end,
