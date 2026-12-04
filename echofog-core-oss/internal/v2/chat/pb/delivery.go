@@ -95,6 +95,10 @@ func ParsePersonal(b []byte) (*PersonalMessageProto, error) {
 			if q := k.Mailbox; len(q.GetRelay()) != KeyLen || len(q.GetQueue()) != QueueIDLen || len(q.GetRelayCard()) > 4096 || q.GetNotAfter() == 0 {
 				return nil, invalid("mailbox queue of a wrong shape")
 			}
+		case *Control_AddressRequest:
+			if n := len(k.AddressRequest.GetNonce()); n != AddressNonceLen {
+				return nil, invalid("address request with a nonce of %d bytes", n)
+			}
 		case *Control_Mailboxes:
 			l := k.Mailboxes.GetQueues()
 			if len(l) < 1 || len(l) > MaxMailboxQueues {

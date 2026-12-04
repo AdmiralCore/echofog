@@ -203,6 +203,7 @@ message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
 message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
+message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
 ```
 
 | Field | Limit |
@@ -215,9 +216,14 @@ message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes =
 | `call.kind` | 1..5 |
 | `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |
 | `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
+| `control.address_request.nonce` | exactly 8 bytes, random |
 
 At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
 `Control.mailbox = 5` (one queue) is still read.
+
+`control.address_request` asks a contact for a fresh address. It is sent to the contact's recovery
+queue when the contact's private queue answers "no such queue". The contact answers with an ordinary
+message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 
 ### 4.4 Rules
 
