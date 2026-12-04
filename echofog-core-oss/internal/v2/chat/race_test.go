@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -152,25 +153,43 @@ func established(t *testing.T, w *world, a, b *peer, l *ways) {
 	}
 }
 
-func TestHealthySessionCostsNoDeposit(t *testing.T) {
+func TestAHealthySessionCarriesTheLettersAndCallsNobody(t *testing.T) {
 	w, a, b, l := racing(t)
 	established(t, w, a, b, l)
-	// what is looked at is that a session that answers leaves the mailbox alone, not how fast a
-	// loaded machine answers
-	a.svc.hedge = 5 * time.Second
 	for _, s := range []string{"one", "two", "three"} {
 		id := w.send(a, b, s)
 		w.pass(a, 5*time.Second)
+		a.svc.Wait() // the mailbox may take the letter before the session answers
 		if st := status(a, id); st != StateDelivered {
 			t.Fatalf("%s: %v", s, st)
 		}
 	}
-	a.svc.Wait()
-	if n := w.deposits(b); n != 0 {
-		t.Fatalf("%d deposits with a session that answers, want none", n)
+	if n := w.deposits(b); n != 3 {
+		t.Fatalf("%d deposits, want one of each letter", n)
 	}
 	if _, calls := l.counts(); calls != 0 {
 		t.Fatalf("%d calls with an open session", calls)
+	}
+}
+
+// A sync of conversations is no letter of a person: over a session that answers it spends no quota
+// of the mailbox, whatever its size.
+func TestAConvSyncOverAHealthySessionIsNotDeposited(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	for _, size := range []int{100, 100, 30 << 10} {
+		id, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvSync: bytes.Repeat([]byte{7}, size)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.pass(a, 5*time.Second)
+		a.svc.Wait()
+		if st := status(a, id); st != StateDelivered {
+			t.Fatalf("%d bytes: %v", size, st)
+		}
+	}
+	if n := w.deposits(b); n != 0 {
+		t.Fatalf("%d deposits for syncs over a healthy session", n)
 	}
 }
 
@@ -222,8 +241,8 @@ func TestAHangingSessionDoesNotHoldTheLetter(t *testing.T) {
 	id := w.send(a, b, "past the silence")
 	began := time.Now()
 	w.pass(a, 5*time.Second)
-	if took := time.Since(began); took < DirectHedge || took > DirectHedge+2*time.Second {
-		t.Errorf("the letter was in the box after %v, want about %v", took, DirectHedge)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the letter was in the box after %v, want at once", took)
 	}
 	if st := status(a, id); st != StateMailbox {
 		t.Fatalf("status %v", st)

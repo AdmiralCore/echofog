@@ -258,6 +258,7 @@ type fileNode struct {
 	// storage: the folders the Storage screen sizes (storage_test.go)
 	storage   []app.StorageDir
 	historyKV store.KV
+	appKV     store.KV // the store of the app in place of rig.kv
 
 	mu    sync.Mutex
 	free  uint64
@@ -282,8 +283,12 @@ func (w *world) node(t *testing.T, id byte, lim app.FileLimits) *fileNode {
 // build makes a fresh app over the node's store and download directory: a restart.
 func (n *fileNode) build() {
 	n.t.Helper()
+	var kv store.KV = n.rig.kv
+	if n.appKV != nil {
+		kv = n.appKV
+	}
 	a, err := app.New(app.Config{
-		Runtime: n.rig.rt, Links: n.rig.ln, Store: n.rig.kv, Clock: n.clk, Self: n.node, Mode: app.ModePublic, Version: "0.3.0",
+		Runtime: n.rig.rt, Links: n.rig.ln, Store: kv, Clock: n.clk, Self: n.node, Mode: app.ModePublic, Version: "0.3.0",
 		Chat: n.log, Files: n.hold, FileNet: n.net, FileDir: n.dir, FileLimits: n.lim, StorageDirs: n.storage, HistoryKV: n.historyKV,
 		FileFree: func(string) (uint64, error) { n.mu.Lock(); defer n.mu.Unlock(); return n.free, nil },
 		FileWait: func(ctx context.Context, _ time.Duration) bool {

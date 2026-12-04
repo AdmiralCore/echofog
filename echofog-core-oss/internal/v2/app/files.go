@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/files"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -321,11 +322,14 @@ func restoreSets(x *xfer) {
 	}
 }
 
-func (a *App) save(x *xfer) {
+// save writes the record of a transfer. Only the intake of a new one acts on the error.
+func (a *App) save(x *xfer) error {
 	x.rec.Updated = a.now().UnixMilli()
-	if v, err := json.Marshal(x.rec); err == nil {
-		_ = a.cfg.Store.Put([]byte(transferPrefix+x.rec.ID), v)
+	v, err := json.Marshal(x.rec)
+	if err != nil {
+		return err
 	}
+	return a.cfg.Store.Put([]byte(transferPrefix+x.rec.ID), v)
 }
 
 func snap(x *xfer) Transfer {
@@ -731,7 +735,11 @@ func (a *App) addIncomingIn(from [32]byte, pl place, o files.Offer, e *voice.Ent
 		rec: xferRec{ID: id, Peer: peer, Dir: DirIn, Name: o.Name, Mime: o.Mime, State: FileOffered, Group: group,
 			Size: int64(o.Size), Voice: e != nil, Created: a.now().UnixMilli(), Offer: o.Marshal(), Channel: pl.channel, Thread: pl.thread}}
 	s.m[id] = x
-	a.save(x)
+	if err := a.save(x); err != nil {
+		delete(s.m, id) // the offer is to be taken again, as new
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: %w", convlog.ErrStore, err)
+	}
 	t := snap(x)
 	s.mu.Unlock()
 	a.emit(t)

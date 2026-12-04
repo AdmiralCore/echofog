@@ -1,7 +1,8 @@
 package chat
 
 // A letter goes two ways and the first success counts: over a session that is open, and through the
-// mailbox of the contact. Nothing waits for a call to the device before the mailbox has the letter
+// mailbox of the contact, where it lies from the start. A receipt and a sync of conversations go to
+// the mailbox only when the session does not answer. Nothing waits for a call to the device before the mailbox has the letter
 // (services.md 5.3). The recipient takes one copy and answers "duplicate" to the other.
 
 import (
@@ -15,14 +16,14 @@ import (
 )
 
 const (
-	// DirectHedge is how long a DELIVER over an open session has the letter to itself. With no
-	// answer by then, or an error, the letter goes to the mailbox as well; with a session that
-	// answers, nothing is deposited and no quota is spent.
+	// DirectHedge is how long a DELIVER over an open session has a receipt or a sync to itself. With no
+	// answer by then, or an error, it goes to the mailbox as well; with a session that answers,
+	// nothing is deposited and no quota is spent.
 	DirectHedge = 300 * time.Millisecond
 	// CallAfter is how long after a deposit a letter with no receipt gets one attempt that calls
 	// the device; the attempts after it keep the pace of the mailbox.
 	CallAfter = 10 * time.Second
-	// raceMax is the largest plaintext that goes two ways: the buckets up to 16 KB.
+	// raceMax is the largest receipt or sync that goes two ways.
 	raceMax = 16 << 10
 	// callLanes bounds the accounts that are called for letters in the mailbox at once.
 	callLanes = passWorkers
@@ -49,9 +50,13 @@ func (s *Service) boxedLocked(it *item) bool {
 		(len(it.Boxed) == 0 || len(it.Env) == 0 || bytes.Equal(it.Boxed, envMark(it.Env)))
 }
 
-// races says whether the item may go two ways: the letter of a person or a receipt, not too large.
+// letter says whether the item is the letter of a person: it always goes to the mailbox.
+func (it *item) letter() bool { return !it.Wire && !it.Control && !it.Sync }
+
+// races says whether the item may go two ways: the letter of a person, or a receipt or a sync that
+// is not too large.
 func (it *item) races() bool {
-	return !it.Wire && (!it.Control || it.Receipt) && len(it.Plain) <= raceMax
+	return it.letter() || !it.Wire && (it.Receipt || it.Sync) && len(it.Plain) <= raceMax
 }
 
 // startingLocked returns another letter to the same device that starts the chat session and is not
@@ -71,10 +76,22 @@ func (s *Service) startingLocked(it *item) *item {
 // deposit hands the envelope to the mailbox and reports whether it took it. The item then waits
 // there and is due again after next.
 func (s *Service) deposit(ctx context.Context, to [32]byte, it *item, env []byte, next time.Duration) bool {
-	if s.cfg.Mail == nil || len(env) == 0 || s.dlDeposit(it, s.cfg.Mail.Deposit(ctx, to, env)) != nil {
+	if s.cfg.Mail == nil || len(env) == 0 {
+		return false
+	}
+	if qm, book, ok := s.queues(); ok {
+		if !s.post(ctx, qm, book, it, to, env) {
+			return false
+		}
+		s.boxed(it, env, s.nextDue(it, next))
+		return true
+	}
+	if err := s.cfg.Mail.Deposit(ctx, to, env); s.dlDeposit(it, err) != nil {
+		s.why(it, err.Error())
 		return false
 	}
 	s.boxed(it, env, s.cfg.Now().Add(next))
+	s.dlOut(it, "mailbox", "mailbox", "deposited")
 	return true
 }
 
@@ -88,7 +105,6 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
 	s.mu.Unlock()
-	s.dlOut(it, "mailbox", "mailbox", "deposited")
 	s.emitStatus(it.ID, StateMailbox)
 }
 
@@ -113,6 +129,7 @@ func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32)
 		s.fail(it, "too-large")
 	default:
 		if status == chatpb.StatusRefused {
+			s.why(it, whyRefused)
 			s.report(it.To, device, ReasonRefused)
 		}
 		s.retry(it, s.keepState(it))
@@ -179,6 +196,9 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 	s.mu.Unlock()
 	wayed := false
 	pending := direct
+	if it.letter() {
+		toBox() // a letter lies in the mailbox whatever the session says
+	}
 	for pending != nil || !deposited || box != nil {
 		select {
 		case a := <-pending:
