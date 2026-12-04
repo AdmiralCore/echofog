@@ -58,7 +58,7 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 			return a.isJoin(pm) // a join request is the blocked contact's own business with us
 		}
 	}
-	fresh := false
+	var fresh *convlog.Conv // the direct chat of a request this message may begin
 	if !blocked {
 		// who may write, and the bounds of message requests (gate.go)
 		if pm, fresh = a.admit(ctx, from, pm); pm == nil {
@@ -66,8 +66,8 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 		}
 	}
 	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
-		if fresh {
-			a.markRequest(hex.EncodeToString(from[:]))
+		if fresh != nil {
+			a.keepMessageRequest(hex.EncodeToString(from[:]), *fresh)
 			a.trimRequests()
 		}
 		return true

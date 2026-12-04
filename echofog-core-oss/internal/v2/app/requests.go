@@ -72,7 +72,10 @@ func (a *App) AcceptRequest(node, alias string) error {
 	} else if full {
 		return ErrTooManyContacts
 	}
-	return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+	if err := a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()}); err != nil {
+		return err
+	}
+	return a.forgetMark(node)
 }
 
 // DismissRequest removes a message request without blocking anybody: the conversation is forgotten
@@ -87,9 +90,6 @@ func (a *App) DismissRequest(node string) error {
 
 // dropRequest forgets the conversation of a message request on this device.
 func (a *App) dropRequest(e ConvEntry) error {
-	if err := a.cfg.Store.Delete([]byte(keyRequestSeen + e.Ref.ID)); err != nil {
-		return err
-	}
 	cv, err := a.convs()
 	if err != nil {
 		return err
@@ -103,7 +103,10 @@ func (a *App) dropRequest(e ConvEntry) error {
 			continue
 		}
 		if c, ok := convOfMeta(m); ok && c.Kind == convlog.KindDM {
-			return cv.Log().Drop(c)
+			if err := cv.Log().Drop(c); err != nil {
+				return err
+			}
+			return a.forgetMark(e.Ref.ID)
 		}
 	}
 	return ErrNoContact

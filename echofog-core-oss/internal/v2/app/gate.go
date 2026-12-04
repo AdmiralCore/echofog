@@ -111,18 +111,19 @@ func (a *App) allowedBySpace(l *convlog.Log, pub [32]byte) bool {
 // admit weighs a log event or a sync message of an account. A contact, and somebody whose direct chat holds
 // events of this account, pass as they are, and so does everything of a space. Of anybody else, what belongs
 // to the direct chat is dropped when only contacts may write, and otherwise held to the room of a request.
-// It returns what the engine is to see (nil: nothing) and whether it may begin a new request.
-func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (*chatpb.PersonalMessageProto, bool) {
+// It returns what the engine is to see (nil: nothing) and, when it may begin a new request, the direct chat
+// that request would be.
+func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (*chatpb.PersonalMessageProto, *convlog.Conv) {
 	ev, sy := pm.GetConvEvent(), pm.GetConvSync()
 	if len(ev) == 0 && len(sy) == 0 {
-		return pm, false
+		return pm, nil
 	}
 	if err := a.contactOK(from); err == nil || errors.Is(err, ErrBlocked) {
-		return pm, false
+		return pm, nil
 	}
 	cv, err := a.convs()
 	if err != nil {
-		return pm, false
+		return pm, nil
 	}
 	l := cv.Log()
 	var pub [32]byte
@@ -136,7 +137,7 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 	if known {
 		dm = cv.DM(pub)
 		if l.AuthorSeq(dm, l.Self()) > 0 {
-			return pm, false
+			return pm, nil
 		}
 		held = len(l.Export(dm, requestBytes))
 	}
@@ -145,9 +146,16 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 		var c convlog.ConvID
 		return len(id) == len(c) && a.isGroupConv(convlog.ConvID(id))
 	}
-	refuse := func(reason string) (*chatpb.PersonalMessageProto, bool) {
+	// begins is the chat of a request when it holds nothing yet
+	begins := func() *convlog.Conv {
+		if held > 0 {
+			return nil
+		}
+		return &dm
+	}
+	refuse := func(reason string) (*chatpb.PersonalMessageProto, *convlog.Conv) {
 		a.gate.note(a.cfg.Clock.Now(), reason)
-		return nil, false
+		return nil, nil
 	}
 	// direct says what to do with a message about one conversation that is no space; pass: go on to weigh it
 	direct := func(id []byte) (pass bool, reason string) {
@@ -164,7 +172,7 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 	if len(ev) > 0 {
 		cid, ok := convlog.PeekConv(ev)
 		if !ok || a.isGroupConv(cid) {
-			return pm, false
+			return pm, nil
 		}
 		if pass, reason := direct(cid[:]); !pass {
 			return refuse(reason)
@@ -172,16 +180,16 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 		if held >= MaxRequestMessages {
 			return refuse(dropFull)
 		}
-		return pm, held == 0
+		return pm, begins()
 	}
 	m, err := convlog.DecodeSync(sy)
 	if err != nil {
-		return pm, false
+		return pm, nil
 	}
 	switch x := m.M.(type) {
 	case *convlog.Sync_Hello:
 		if !closed {
-			return pm, false
+			return pm, nil
 		}
 		var keep []*convlog.HelloItem
 		for _, it := range x.Hello.GetItems() {
@@ -190,29 +198,29 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 			}
 		}
 		if len(keep) == len(x.Hello.GetItems()) {
-			return pm, false
+			return pm, nil
 		}
 		if len(keep) == 0 {
 			return refuse(dropContactsOnly)
 		}
-		return withSync(pm, &convlog.Sync{M: &convlog.Sync_Hello{Hello: &convlog.Hello{Items: keep}}}), false
+		return withSync(pm, &convlog.Sync{M: &convlog.Sync_Hello{Hello: &convlog.Hello{Items: keep}}}), nil
 	case *convlog.Sync_Ihave:
 		if space(x.Ihave.GetConv()) {
-			return pm, false
+			return pm, nil
 		}
 		if pass, reason := direct(x.Ihave.GetConv()); !pass {
 			return refuse(reason)
 		}
 	case *convlog.Sync_Want:
 		if space(x.Want.GetConv()) {
-			return pm, false
+			return pm, nil
 		}
 		if pass, reason := direct(x.Want.GetConv()); !pass {
 			return refuse(reason)
 		}
 	case *convlog.Sync_Events:
 		if space(x.Events.GetConv()) {
-			return pm, false
+			return pm, nil
 		}
 		if pass, reason := direct(x.Events.GetConv()); !pass {
 			return refuse(reason)
@@ -233,12 +241,12 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 			}
 		}
 		if len(keep) == 0 {
-			return nil, false
+			return nil, nil
 		}
 		return withSync(pm, &convlog.Sync{M: &convlog.Sync_Events{Events: &convlog.Events{Conv: x.Events.GetConv(), Events: keep,
-			More: x.Events.GetMore()}}}), held == 0
+			More: x.Events.GetMore()}}}), begins()
 	}
-	return pm, false
+	return pm, nil
 }
 
 // withSync is pm with another sync message; nil when it cannot be written.
@@ -250,6 +258,14 @@ func withSync(pm *chatpb.PersonalMessageProto, m *convlog.Sync) *chatpb.Personal
 	out := proto.Clone(pm).(*chatpb.PersonalMessageProto)
 	out.ConvSync = b
 	return out
+}
+
+// keepMessageRequest numbers the request that dm of node has just become; a first event the conversation did not take
+// makes none and leaves no number.
+func (a *App) keepMessageRequest(node string, dm convlog.Conv) {
+	if cv, err := a.convs(); err == nil && asks(cv.Log(), dm) {
+		a.markRequest(node)
+	}
 }
 
 // markRequest numbers the request of node when it first appears: neither a date the sender wrote nor the clock
@@ -352,4 +368,11 @@ func (a *App) DismissRequests() (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// forgetMark erases the number of the request of node.
+func (a *App) forgetMark(node string) error {
+	a.gate.mu.Lock()
+	defer a.gate.mu.Unlock()
+	return a.cfg.Store.Delete([]byte(keyRequestSeen + node))
 }
