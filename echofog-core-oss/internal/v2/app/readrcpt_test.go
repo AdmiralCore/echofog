@@ -404,3 +404,40 @@ func TestStateChangesAreToldToSubscribers(t *testing.T) {
 		t.Fatalf("told after cancel: %+v", got)
 	}
 }
+
+// The phone watches the tracker (E19-2f): it hears "read" like the window, and with the setting off it does not.
+func TestWatchHearsReadUnlessTurnedOff(t *testing.T) {
+	net, a, b := friends(t)
+	var mu sync.Mutex
+	var got []string
+	defer a.st.Watch(func(event, state string) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, event+" "+state)
+	})()
+	m1 := a.say(t, b, "раз")
+	net.run(t)
+	b.read(t, a, m1.ID)
+	net.run(t)
+	mu.Lock()
+	if want := []string{m1.ID + " " + app.StateDelivered, m1.ID + " " + app.StateRead}; !slices.Equal(got, want) {
+		t.Fatalf("watched %v, want %v", got, want)
+	}
+	got = nil
+	mu.Unlock()
+	if err := a.app.SetReadReceipts(false); err != nil {
+		t.Fatal(err)
+	}
+	m2 := a.say(t, b, "два")
+	net.run(t)
+	b.read(t, a, m2.ID)
+	b.timers.fire()
+	if n := len(net.run(t)); n != 1 {
+		t.Fatalf("%d receipts from the reader, want 1", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{m2.ID + " " + app.StateDelivered}; !slices.Equal(got, want) {
+		t.Fatalf("watched with the setting off %v, want %v", got, want)
+	}
+}
