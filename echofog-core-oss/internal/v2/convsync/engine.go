@@ -102,6 +102,8 @@ type Engine struct {
 	passed  map[string]bool           // events already passed on, bounded
 	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 	news    newsState                 // announcements and the check of active groups
+	rounds  roundState                // the comparisons by the clock (rounds.go)
+	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
 }
 
 // New opens the log.
@@ -114,6 +116,8 @@ func New(cfg Config) (*Engine, error) {
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
 		news:    newNewsState(),
+		rounds:  newRoundState(),
+		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
 	}
@@ -122,7 +126,11 @@ func New(cfg Config) (*Engine, error) {
 	}
 	e.log = convlog.New(&kvStorage{kv: cfg.Store, ids: cfg.IDs}, cfg.Pub[:], cfg.Sign)
 	e.log.SetClock(cfg.Now) // events are dated, and a pushed pixel judged, by the node's clock
-	e.log.SetSizeLimits(carried(fieldConvSync), carried(fieldConvEvent))
+	if cfg.Letters == nil {
+		e.log.SetSizeLimits(carried(fieldConvSync), carried(fieldConvEvent))
+	} else {
+		e.log.SetSizeLimits(inLetter(fieldConvSync), inLetter(fieldConvEvent))
+	}
 	if cfg.Rules != nil {
 		e.log.SetGroupRules(cfg.Rules)
 	}
@@ -208,6 +216,10 @@ func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error 
 	e.markActive(c)
 	members := e.recipients(c)
 	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
+	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && len(members) <= MailLimit {
+		// those who are away get it into their queues; the others as without letters
+		members = e.writeAway(c, members, pm)
+	}
 	if c.Kind != convlog.KindGroup || len(members) <= MeshLimit {
 		return e.sendAll(ctx, members, pm)
 	}
@@ -315,6 +327,7 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		e.askSync(ctx, from, c)
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
+		e.exchanged(c, pub)
 		e.markActive(c)
 		e.passOn(ctx, c, from, raw)
 	}
@@ -413,7 +426,7 @@ func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
 	if err != nil {
 		return
 	}
-	_ = e.send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
+	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 }
 
 // helloGap is the least time between two comparisons that sessions with one member start.
@@ -445,7 +458,7 @@ func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {
 	if err != nil {
 		return
 	}
-	_ = e.send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
+	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 }
 
 func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
@@ -457,6 +470,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	if err != nil {
 		return
 	}
+	e.heard(m, pub)
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {
 		e.onNews(from, pub, ih)
@@ -472,6 +486,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	defer func() {
 		if before != nil && !bytes.Equal(before, e.log.Digest(page)) {
 			e.markActive(page) // events came by sync
+			e.pageTaken(page, pub)
 		}
 	}()
 	// the log answers only a participant of the conversation asked about, and says nothing to anybody
@@ -481,7 +496,12 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		if err != nil {
 			continue
 		}
-		_ = e.send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
+		pm := &chatpb.PersonalMessageProto{ConvSync: b}
+		if c, ok := e.groupOf(reply); ok {
+			_ = e.route(ctx, c, from, pm) // in the journal
+		} else {
+			_ = e.send(ctx, from, pm)
+		}
 	}
 }
 

@@ -43,6 +43,37 @@ func (l LazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// SendMember deposits a letter into the queue of a member of a space.
+func (l LazyChat) SendMember(ctx context.Context, to chat.MemberAddress, m *chatpb.PersonalMessageProto) error {
+	rt := l.Ref.Get()
+	if rt == nil || rt.Chat() == nil {
+		return errors.New("chat is not running")
+	}
+	return rt.Chat().SendMember(ctx, to, m)
+}
+
+// lazyMembers hands the letters of the members of spaces to the app once it is there.
+type lazyMembers struct{ app func() *app.App }
+
+func (l lazyMembers) Member(pub [32]byte) bool {
+	a := l.app()
+	return a != nil && a.SpaceLetters().Member(pub)
+}
+
+func (l lazyMembers) TakeMember(ctx context.Context, pub [32]byte, m *chatpb.PersonalMessageProto) error {
+	a := l.app()
+	if a == nil {
+		return errors.New("the app is not running") // the letter stays in the mailbox
+	}
+	return a.SpaceLetters().TakeMember(ctx, pub, m)
+}
+
+func (l lazyMembers) Reach(ctx context.Context, node [32]byte) {
+	if a := l.app(); a != nil {
+		a.SpaceLetters().Reach(ctx, node)
+	}
+}
+
 // Status says where a message of ours is: the app does not queue a copy of one that still waits.
 func (l LazyChat) Status(id [16]byte) (chat.State, bool) {
 	rt := l.Ref.Get()

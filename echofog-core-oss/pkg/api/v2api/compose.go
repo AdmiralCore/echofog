@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -257,6 +258,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	ncfg.MailboxRelays = func() [][32]byte { return MailboxRelays(ref.Get()) }
 	ncfg.ChatContacts = func() [][32]byte { return ContactNodes(getApp()) }
+	ncfg.ChatMembers = lazyMembers{getApp}
 	if ncfg.Files {
 		ncfg.FilesOnDone = func(fid [16]byte, nd [32]byte) {
 			if a := getApp(); a != nil {
@@ -311,6 +313,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		Pub: pub, Sign: sign, Store: st.Store("v2/app/convs"), IDs: ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 		Net: states.Wrap(LazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
 	})
 	if err != nil {

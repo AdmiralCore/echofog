@@ -47,14 +47,16 @@ type memberPair struct {
 func newMemberPair(t *testing.T) *memberPair {
 	t.Helper()
 	t.Cleanup(memguard.Purge)
-	p := &memberPair{now: time.Unix(1_800_000_000, 0), sink: &memberSink{member: true}}
+	p := &memberPair{now: time.Now(), sink: &memberSink{member: true}}
 	tw, err := identity.NewThrowaway()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tw.Destroy)
 	copy(p.pub[:], tw.Account.Public().Key())
-	p.self = MemberSelf{Device: tw.Device, Devices: func(now time.Time) ([]byte, error) { return tw.DeviceList(1, now) }}
+	p.self = MemberSelf{Device: tw.Device,
+		// a letter is signed against the real clock, whatever the clock of the test says
+		Devices: func(time.Time) ([]byte, error) { return tw.DeviceList(1, time.Now()) }}
 	k := make([]byte, 32)
 	_, _ = rand.Read(k)
 	sk := secret.New(k)

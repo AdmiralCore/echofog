@@ -88,6 +88,9 @@ func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
 // acknowledged: true once the letter was taken or never can be, false when that failed for a reason
 // that may pass (a lookup, the disk, the application), so that the relay keeps the item.
 func (s *Service) ReceiveItem(ctx context.Context, envelope []byte) bool {
+	if mine, ack := s.takeMember(ctx, envelope); mine {
+		return ack
+	}
 	_, transient := s.receive(ctx, envelope)
 	return !transient
 }
@@ -103,6 +106,10 @@ func (s *Service) ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool {
 	var batch []opened
 	var later []int // a copy of a letter that is being worked on, in this batch or elsewhere
 	for i, e := range envelopes {
+		if mine, taken := s.takeMember(ctx, e); mine {
+			ack[i] = taken
+			continue
+		}
 		l, _, transient, busy := s.open(ctx, e, false)
 		switch {
 		case busy:

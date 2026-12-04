@@ -940,6 +940,9 @@ func (a *App) GroupMainChannelSave(ctx context.Context, id string, s convlog.Cha
 
 // GroupPhoto sets the group's picture.
 func (a *App) GroupPhoto(ctx context.Context, id string, photo []byte) error {
+	if len(photo) > GroupPhotoMax {
+		return ErrPhotoTooBig
+	}
 	_, cv, c, _, err := a.grp(id)
 	if err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	mrand "math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
@@ -158,6 +159,10 @@ type Stats struct {
 // Service is the delivery side of chat/2: outbox, receiving, deduplication and recovery.
 type Service struct {
 	cfg ServiceConfig
+
+	// the letters to and from the members of spaces (member.go)
+	memberKeys sync.Mutex
+	members    atomic.Pointer[memberSide]
 
 	pickMu sync.Mutex     // picking what is due: one at a time, never held over the network
 	places chan struct{}  // the accounts the passes work on at once (pass.go)

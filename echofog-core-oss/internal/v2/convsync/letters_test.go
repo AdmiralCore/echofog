@@ -163,7 +163,7 @@ func (w *mailWorld) pass(d time.Duration) {
 func newMailWorld(t *testing.T, n int) *mailWorld {
 	t.Helper()
 	t.Cleanup(memguard.Purge)
-	w := &mailWorld{t: t, now: time.Unix(1_800_000_000, 0), queue: map[[16]byte]int{}, group: convlog.Group("g1")}
+	w := &mailWorld{t: t, now: time.Now(), queue: map[[16]byte]int{}, group: convlog.Group("g1")}
 	var tws []*identity.Throwaway
 	var pubs [][32]byte
 	for i := 0; i < n; i++ {
@@ -193,7 +193,9 @@ func newMailWorld(t *testing.T, n int) *mailWorld {
 	for i := 0; i < n; i++ {
 		i, tw := i, tws[i]
 		m := &mailMember{i: i, pub: pubs[i]}
-		m.self = chat.MemberSelf{Device: tw.Device, Devices: func(now time.Time) ([]byte, error) { return tw.DeviceList(1, now) }}
+		m.self = chat.MemberSelf{Device: tw.Device,
+			// a letter is signed against the real clock, whatever the clock of the test says
+			Devices: func(time.Time) ([]byte, error) { return tw.DeviceList(1, time.Now()) }}
 		m.eng, err = New(Config{
 			Pub: m.pub, Sign: tw.Account.Sign, Store: st.Store(fmt.Sprintf("v2/convlog/%d", i)), IDs: ids, Rules: rules{founder: founder},
 			Net: mailNet{w}, Dir: mailDir{w}, Now: w.clock, After: w.after,
@@ -262,8 +264,12 @@ func newMailWorld(t *testing.T, n int) *mailWorld {
 		}
 		records = append(records, reach, keysEv)
 	}
-	for _, m := range w.ms {
-		m.eng.Log().ImportHistory(w.group, records)
+	for i, m := range w.ms {
+		for _, r := range records {
+			if _, _, err := m.eng.Log().Ingest(w.group, r); err != nil {
+				t.Fatalf("member %d: %v", i, err)
+			}
+		}
 	}
 	return w
 }
@@ -358,8 +364,11 @@ func TestALostPageIsAskedForAgain(t *testing.T) {
 		if err != nil || s.GetEvents() == nil {
 			return false
 		}
-		pages++
-		return pages == 4
+		if !s.GetEvents().GetMore() {
+			return false
+		}
+		pages++ // the page that would be answered with the request for the rest
+		return pages == 1
 	}
 	w.ms[1].eng.SyncSpace(w.group)
 	w.deliver()
@@ -418,5 +427,27 @@ func TestALiveSessionCostsNoLetter(t *testing.T) {
 	w.ms[1].eng.SyncSpace(w.group)
 	if w.sent != 0 || w.direct == 0 {
 		t.Errorf("%d letters, %d direct messages", w.sent, w.direct)
+	}
+}
+
+// A member of a space is no contact: its letters carry nothing of a direct chat.
+func TestALetterOfAMemberCarriesNothingOfADirectChat(t *testing.T) {
+	w := newMailWorld(t, 2)
+	e, other := w.ms[0].eng, w.ms[1]
+	hello := func(c convlog.Conv) *chatpb.PersonalMessageProto {
+		b, err := convlog.EncodeSync(other.eng.Log().Hello([]convlog.Conv{c}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &chatpb.PersonalMessageProto{ConvSync: b}
+	}
+	if !e.Admits(other.pub, hello(w.group)) {
+		t.Error("the shared space was refused")
+	}
+	if e.Admits(other.pub, hello(other.eng.DM(w.ms[0].pub))) {
+		t.Error("a direct chat was admitted")
+	}
+	if e.Admits([32]byte{1}, hello(w.group)) {
+		t.Error("a stranger was admitted")
 	}
 }

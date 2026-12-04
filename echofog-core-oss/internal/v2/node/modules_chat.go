@@ -220,6 +220,12 @@ func (r *Runtime) registerChat() {
 		r.log.Warn("node: chat service", "err", err)
 		return
 	}
+	if r.cfg.ChatMembers != nil {
+		// before the mailbox is read: a letter to a member must find its handler
+		if err := svc.SetMembers(chat.MemberSelf{Device: r.cfg.Device, Devices: r.currentDeviceList}, r.cfg.ChatMembers); err != nil {
+			r.log.Warn("node: letters to members", "err", err)
+		}
+	}
 	srv := chat.New(chat.Config{Bundles: cr, Receiver: svc, Now: r.clock.Now})
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
 		srv.Handle(ctx, chat.Peer{SID: p.SID, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
