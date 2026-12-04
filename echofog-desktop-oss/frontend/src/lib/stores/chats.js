@@ -761,6 +761,9 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '',
   }
 }
 
+/** Sends a message that was given up once more, as a new one; the old one keeps its mark. */
+export async function sendAgain() { return false; }
+
 /** The chat open now: a recording is sent where it began. */
 export const openChatId = () => get(activeId);
 

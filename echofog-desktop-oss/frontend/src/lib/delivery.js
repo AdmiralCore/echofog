@@ -54,3 +54,6 @@ export function presenceView(conv, now = Date.now()) {
   if (conv.lastSeen) return say(false, 'chats.presence.seen', { n: Math.floor(ago / 60_000) });
   return say(false, 'common.offline');
 }
+
+/** How a message that was given up can be sent again; null: it cannot. */
+export function resendHow() { return null; }
