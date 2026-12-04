@@ -432,3 +432,9 @@ func AddressesWithKeysAlone(r *Runtime, account [32]byte, in *chatpb.Intro, t ch
 	return introAddresses{r: r, known: dir, announced: said{t}}.Addresses(account), nil
 }
 func (said) Delete([32]byte) {}
+
+// LinkFetched and LinkIntroduced are what the receiver and chat tell of a letter of a link queue.
+func LinkFetched(r *Runtime, name string, blob []byte) { r.linkFetched(mailbox.RoleLink, name, blob) }
+
+// LinkIntroduced is told of an introduction that held in the letter blob.
+func LinkIntroduced(r *Runtime, account [32]byte, blob []byte) { r.linkIntroduced(account, blob) }

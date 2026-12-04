@@ -152,6 +152,8 @@ type ConversationDTO struct {
 	Request    bool  `json:"request"` // a stranger's chat: shown among the message requests
 	// Asks: a message request waits for a decision (protocol 2; a former contact's chat is a stranger's and asks nothing)
 	Asks bool `json:"asks,omitempty"`
+	// HidesPresence: the contact asks not to be shown as online or last seen
+	HidesPresence bool `json:"hidesPresence,omitempty"`
 	// Upgraded: the chat runs on the log, so replies, threads, edits, deletes, reactions and pins
 	// work. A group runs on it once every member's app does; until then only plain messages.
 	Upgraded bool `json:"upgraded"`

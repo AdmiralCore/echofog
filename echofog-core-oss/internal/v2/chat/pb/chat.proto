@@ -179,6 +179,7 @@ message Profile {
   uint64 version = 1;
   string name = 2;
   bytes avatar = 3; // JPEG or WebP
+  bool hides_presence = 4; // the sender asks not to be shown as online or last seen
 }
 
 // CallKind says what a CallSignal means.

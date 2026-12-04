@@ -8,6 +8,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
 var (
@@ -241,5 +242,47 @@ func TestOnlyContactsLetsInTheFirstLetterByALink(t *testing.T) {
 				t.Fatalf("new by link: %+v", l)
 			}
 		})
+	}
+}
+
+func TestAContactThatHidesItsPresenceIsNotShownOnline(t *testing.T) {
+	net, a, b := mutual(t)
+	b.rig.rt.status = node.Status{Sessions: []node.SessionStatus{{Node: node.NodeID(a.node), Device: node.DeviceID(a.node)}}}
+	row := func() app.ConvEntry {
+		t.Helper()
+		list, err := b.app.Conversations()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		return list[0]
+	}
+	if e := row(); !e.Online || e.HidesPresence {
+		t.Fatalf("before: %+v", e)
+	}
+	set := func(on bool) {
+		t.Helper()
+		if err := a.app.SetHidePresence(on); err != nil {
+			t.Fatal(err)
+		}
+		if a.app.HidePresence() != on {
+			t.Fatalf("the setting reads %v", !on)
+		}
+		a.timers.fire()
+		net.run(t)
+	}
+	set(true) // neither side has a name: the flag goes all the same
+	if e := row(); e.Online || !e.HidesPresence || e.Name == "" {
+		t.Fatalf("hidden: %+v", e)
+	}
+	// nothing is told as read before the chat is opened
+	if _, err := b.app.ChatSend(context.Background(), dm(a.nodeHex()), app.SendReq{Text: "ещё"}); err != nil {
+		t.Fatal(err)
+	}
+	if reads := net.run(t); len(reads) != 0 {
+		t.Fatalf("told as read unopened: %d", len(reads))
+	}
+	set(false)
+	if e := row(); !e.Online || e.HidesPresence {
+		t.Fatalf("shown again: %+v", e)
 	}
 }

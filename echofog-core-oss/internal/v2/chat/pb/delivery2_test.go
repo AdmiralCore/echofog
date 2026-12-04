@@ -130,6 +130,8 @@ func TestParsePersonalNewTypes(t *testing.T) {
 		"jpeg profile":      prof(&Profile{Version: 1, Name: "Имя", Avatar: picture(jpegHead, MaxAvatar)}),
 		"webp profile":      prof(&Profile{Version: 2, Name: strings.Repeat("я", MaxProfileName), Avatar: picture(webpHead, 100)}),
 		"no avatar":         prof(&Profile{Version: 3, Name: "n"}),
+		"presence hidden":   prof(&Profile{Version: 4, HidesPresence: true}),
+		"no name":           prof(&Profile{Version: 5}), // none was given: the flag may travel alone
 		"invite":            call(invite),
 		"ringing":           call(&CallSignal{CallId: id, Kind: CallKind_CALL_KIND_RINGING}),
 		"accept":            call(&CallSignal{CallId: id, Kind: CallKind_CALL_KIND_ACCEPT}),
@@ -155,7 +157,6 @@ func TestParsePersonalNewTypes(t *testing.T) {
 		"avatar of 16 KB + 1":          prof(&Profile{Version: 1, Name: "n", Avatar: picture(jpegHead, MaxAvatar+1)}),
 		"avatar of another kind":       prof(&Profile{Version: 1, Name: "n", Avatar: []byte("\x89PNG\r\n\x1a\n0000")}),
 		"name of 65 characters":        prof(&Profile{Version: 1, Name: strings.Repeat("я", MaxProfileName+1)}),
-		"no name":                      prof(&Profile{Version: 1}),
 		"control in the name":          prof(&Profile{Version: 1, Name: "a\nb"}),
 		"no version":                   prof(&Profile{Name: "n"}),
 		"no call id":                   call(&CallSignal{Kind: CallKind_CALL_KIND_CANCEL}),

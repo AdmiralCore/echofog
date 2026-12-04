@@ -101,7 +101,7 @@ func checkPersonalParts(m *PersonalMessageProto) error {
 		return invalid("more than one of control, profile and call")
 	}
 	if p := m.GetProfile(); p != nil {
-		if p.GetVersion() == 0 || !validName(p.GetName()) {
+		if p.GetVersion() == 0 || p.GetName() != "" && !validName(p.GetName()) {
 			return invalid("profile without a version or with a bad name")
 		}
 		if a := p.GetAvatar(); len(a) > MaxAvatar || len(a) != 0 && !isPicture(a) {
