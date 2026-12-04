@@ -130,6 +130,25 @@ func TestMemberKeys(t *testing.T) {
 	}
 }
 
+// A group that was left or deleted leaves no member keys behind.
+func TestDropForgetsMemberKeys(t *testing.T) {
+	g := newReachGroup(t)
+	raw, _, err := g.subLog.AppendMemberKeys(g.c, kemOf(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, g.ownerLog, g.c, raw)
+	if n := len(g.ownerLog.MemberKEMKeys(g.c)); n != 1 {
+		t.Fatalf("the stand is wrong: %d keys", n)
+	}
+	if err := g.ownerLog.Drop(g.c); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(g.ownerLog.MemberKEMKeys(g.c)); n != 0 {
+		t.Fatalf("%d keys stay after the group was dropped", n)
+	}
+}
+
 func TestMemberKeysLimits(t *testing.T) {
 	g := newReachGroup(t)
 	for _, n := range []int{1, MemberKEMLen - 1, MemberKEMLen + 1} {
