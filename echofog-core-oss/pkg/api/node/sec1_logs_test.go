@@ -79,8 +79,8 @@ func TestV2LogsCarryNoScenarioData(t *testing.T) {
 		"Команда",         // the group name
 		"рабочий чат",     // the group topic
 		"в группе",        // a group message
-		"call_in_process", // the call
-		"coordinator-a",
+		runtimeCall, // the call
+		runtimeCoord,
 		"127.0.0.1", // the addresses of the in-process harness
 		"203.0.113.10",
 		"example.com",
