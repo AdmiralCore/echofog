@@ -42,3 +42,25 @@ func TestCallNameIsTheAliasThenTheSpaceProfileThenNothing(t *testing.T) {
 		}
 	}
 }
+
+// A node that was removed from a space keeps its copy of the log, and names nobody by it any more: a
+// profile names somebody only while both are in the space.
+func TestCallNameTakesNothingFromASpaceThisNodeHasLeft(t *testing.T) {
+	w, ns, id := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	if err := carol.app.SetOwnProfile(ctx, "Каро", nil); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if name, _ := bob.app.CallName(carol.nodeHex()); name != "Каро" {
+		t.Fatalf("while both are in the space: %q", name)
+	}
+	if err := alice.app.GroupRemove(ctx, id, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if name, avatar := bob.app.CallName(carol.nodeHex()); name != "" || avatar != nil {
+		t.Fatalf("after the removal: %q %x", name, avatar)
+	}
+}
