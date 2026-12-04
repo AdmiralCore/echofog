@@ -23,9 +23,7 @@ import (
 // Crypto is the key agreement and ratchet of chat/2; *chatcrypto.Crypto satisfies it.
 type Crypto interface {
 	Start(peer *objects.Prekeys, dl *objects.DeviceList, first []byte) ([]byte, error)
-	Accept(sender *objects.Prekeys, dl *objects.DeviceList, init []byte) ([]byte, error)
 	Encrypt(device [32]byte, plain []byte) ([]byte, error)
-	Decrypt(device [32]byte, msg []byte) ([]byte, error)
 	AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, id, init []byte, persist chatcrypto.PersistFunc) ([]byte, error)
 	DecryptPersist(device [32]byte, id, msg []byte, persist chatcrypto.PersistFunc) ([]byte, error)
 	Peer(device [32]byte) ([32]byte, bool)
@@ -171,6 +169,8 @@ type Service struct {
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 	// incoming holds the letters being taken in now; closed when the copy at work is done
 	incoming map[[32]byte]chan struct{}
+	replayMu sync.Mutex          // one replay of the pending letters at a time
+	replayAt time.Time           // when the pending letters are looked at next
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
@@ -673,118 +673,6 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	return env, nil
 }
 
-// Receive handles one incoming envelope (from a DELIVER or from a mailbox) and returns the DELIVERED
-// status. Every refusal is the same status 4: which check failed is not told (AD20).
-func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
-	status, _ := s.receive(ctx, envelope)
-	return status
-}
-
-// receive is Receive; transient says the refusal may pass (the sender could not be looked up now), so
-// an item taken from a mailbox queue is kept.
-func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, transient bool) {
-	if len(envelope) > chatpb.MaxEnvelope {
-		return chatpb.StatusTooLarge, false
-	}
-	raw, err := s.cfg.Crypto.OpenEnvelope(s.cfg.Self.Node, envelope)
-	if err != nil {
-		return chatpb.StatusRefused, false
-	}
-	in, err := chatpb.ParseInner(raw)
-	if err != nil {
-		return chatpb.StatusRefused, false
-	}
-	senderKey, err1 := keys.Parse(in.Sender)
-	deviceKey, err2 := keys.Parse(in.Device)
-	if err1 != nil || err2 != nil {
-		return chatpb.StatusRefused, false
-	}
-	node, device := senderKey.ID(), deviceKey.ID()
-	var id [16]byte
-	copy(id[:], in.Id)
-
-	// The copies of one letter come in one after the other: the one that waited finds it seen. Two at
-	// once would both pass the check, and the ratchet opens only one of them.
-	done := s.arriving(ctx, seenHash(device, in.Id))
-	if done == nil {
-		return chatpb.StatusRefused, true
-	}
-	defer done()
-	if s.seenBefore(device, in.Id) {
-		return chatpb.StatusDuplicate, false
-	}
-
-	var plain []byte
-	if len(in.PqxdhInit) > 0 {
-		// The answer is remembered per account and the incoming flow has a budget: repeated init
-		// envelopes must not turn into repeated DHT searches that reveal whom the recipient is
-		// interested in (ЧМ-2).
-		res, err := s.resolveForIncoming(ctx, node)
-		if err != nil {
-			return chatpb.StatusRefused, true
-		}
-		if res == nil || res.Devices == nil || res.Devices.NodeID != node {
-			return chatpb.StatusRefused, false
-		}
-		var pk *objects.Prekeys
-		for _, p := range res.Prekeys {
-			if p != nil && p.DeviceID == device && p.VouchedBy(res.Devices) {
-				pk = p
-			}
-		}
-		if pk == nil {
-			// The answer may be older than the device: an account restored on a new device writes at
-			// once, before the directory knows it. A kept answer that is a moment old is not kept for
-			// the rest of its minute: the next init looks again, within the window of lookups. Inits
-			// that come together still share one lookup.
-			s.markUnlisted(node)
-			return chatpb.StatusRefused, false
-		}
-		plain, err = s.cfg.Crypto.Accept(pk, res.Devices, in.PqxdhInit)
-		switch {
-		case errors.Is(err, chatcrypto.ErrDuplicate):
-			return chatpb.StatusDuplicate, false
-		case err != nil:
-			s.noteUnauthenticated(device, node, id)
-			return chatpb.StatusRefused, false
-		}
-		if bound, ok := s.cfg.Crypto.Peer(device); !ok || bound != node {
-			return chatpb.StatusRefused, false
-		}
-		s.invalidate(node) // what waits for this account was made for the old session
-	} else {
-		// A ratchet message from a device we have no session with and one that fails to open get the
-		// same answer: an envelope can be sealed by anybody, so a different answer would tell whether
-		// this node talks to the device (AD20). None of these refusals is attributed to the device
-		// named inside: that claim is not authenticated until a message from it opens (ЧМ-1).
-		bound, ok := s.cfg.Crypto.Peer(device)
-		switch {
-		case !ok:
-			// no session: an unauthenticated refusal, counted apart and never a reason to reset
-			s.noteUnauthenticated(device, node, id)
-			return chatpb.StatusRefused, false
-		case bound != node:
-			// a device we have a session with, named by another account: an impersonation, never a
-			// reason to start anything
-			s.noteUnauthenticated(device, node, id)
-			return chatpb.StatusRefused, false
-		}
-		plain, err = s.cfg.Crypto.Decrypt(device, in.Ratchet)
-		if err != nil {
-			s.noteUnauthenticated(device, node, id)
-			return chatpb.StatusRefused, false
-		}
-	}
-
-	pm, err := chatpb.ParsePersonal(plain)
-	if err != nil {
-		return chatpb.StatusRefused, false
-	}
-	s.rememberSeen(device, in.Id)
-	s.dispatch(node, device, id, pm)
-	return chatpb.StatusOK, false
-}
-
 // arriving gives the caller the one place at which a copy of the letter h is worked on, after
 // whoever has it lets go; done leaves it. Nil: ctx ended first. The ID is the sender's random one,
 // so nobody else can make a letter wait.
@@ -812,7 +700,8 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 	}
 }
 
-func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) {
+// dispatch hands an opened letter on. An error means the application did not take it.
+func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) error {
 	if c := pm.GetControl(); c != nil {
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
@@ -830,7 +719,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 					}
 				}
 			}
-			return
+			return nil
 		}
 		if d := c.GetDelivered(); d != nil {
 			for _, raw := range d.GetIds() {
@@ -844,7 +733,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 					s.set(it, StateDelivered, time.Time{})
 				}
 			}
-			return
+			return nil
 		}
 		if c.GetReset_() != nil {
 			// It came inside a message that opened, so this device is authenticated: only such a
@@ -854,7 +743,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		if f := s.cfg.Events.Control; f != nil {
 			f(node, c)
 		}
-		return
+		return nil
 	}
 	if pm.GetMetadata() == "" {
 		s.mu.Lock()
@@ -862,11 +751,9 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		_ = f(Incoming{ID: id, From: node, Device: device, Message: pm})
+		return f(Incoming{ID: id, From: node, Device: device, Message: pm})
 	}
-	// tell the sender it arrived: the only confirmation for a message that went through a mailbox
-	receipt := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}
-	_, _ = s.enqueue(node, receipt, false)
+	return nil
 }
 
 // forceFresh asks for a new PQXDH session with node on the next attempt. It is called only for a
@@ -1123,14 +1010,6 @@ func (s *Service) AnnounceQueue(to [32]byte, q mailbox.QueueRef, card []byte) er
 	}}}}
 	_, err := s.enqueue(to, msg, false)
 	return err
-}
-
-// ReceiveItem handles an envelope taken from a mailbox queue and says whether the item may be
-// acknowledged: true once the envelope was handled or can never be, false when handling failed for a
-// reason that may pass (a lookup that failed), so that the relay keeps the item.
-func (s *Service) ReceiveItem(ctx context.Context, envelope []byte) bool {
-	_, transient := s.receive(ctx, envelope)
-	return !transient
 }
 
 // Expires says when an outgoing message that is not delivered by then is given up: seven days after it
