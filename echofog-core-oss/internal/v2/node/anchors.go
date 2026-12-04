@@ -35,6 +35,8 @@ type AnchorCandidate struct {
 	Volunteer bool
 	// Provider names who hosts it (an autonomous system or an operator); empty: not known.
 	Provider string
+	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
+	Owner, Net24 string
 }
 
 // AnchorChooserConfig configures an AnchorChooser.
