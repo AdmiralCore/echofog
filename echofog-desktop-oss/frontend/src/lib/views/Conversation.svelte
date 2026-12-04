@@ -134,6 +134,7 @@
       ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata, mentions, mentionAll });
       if (ok) {
         replyTo = null;
+        composer?.forgetSent();
         composer?.resetTone(); // only a sent message takes the tone of the next one
       }
     }

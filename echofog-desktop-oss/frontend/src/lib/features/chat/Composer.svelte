@@ -1,7 +1,7 @@
 <script>
   import { createEventDispatcher, tick } from 'svelte';
   import { slide } from 'svelte/transition';
-  import { preview, send, thread as threadStore } from '../../stores/chats.js';
+  import { activeChannel, preview, send, thread as threadStore } from '../../stores/chats.js';
   import { t, tr } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
   import Menu from '../../components/ui/Menu.svelte';
@@ -57,15 +57,27 @@
   $: typed = query ? query.start + ':' + query.query : '';
   $: typed, ((index = 0), (limitNote = false));
   const track = () => (caret = input.selectionStart);
+  // every field picks for itself: a chat, a channel of a space and a thread each have a draft of their own
+  const picks = () => pickedFor(thread && $threadStore ? conv.id + '#' + $threadStore.root : conv.id + ($activeChannel ? '/' + $activeChannel : ''));
+  // what went out with the last send, kept until the chat says it is sent: a failed one keeps its picks
+  let going = null;
+  function leaving() {
+    if (conv && $isV2) going = { from: picks(), labels: [...picks().keys()] };
+  }
+  /** Forgets the picks of the message that went out: the chat calls it once it is sent. */
+  export function forgetSent() {
+    for (const label of going?.labels || []) going.from.delete(label);
+    going = null;
+  }
   // only what the person types forgets a pick: the text also changes when another chat's draft comes in
   function typedIn() {
-    if (conv && $isV2) prune(input.value, pickedFor(conv.id));
+    if (conv && $isV2) prune(input.value, picks());
   }
-  const named = (body) => (conv && $isV2 ? collect(body, pickedFor(conv.id)) : { mentions: [], mentionAll: false });
+  const named = (body) => (conv && $isV2 ? collect(body, picks()) : { mentions: [], mentionAll: false });
 
   async function pick(row) {
     if (!query) return;
-    const picked = pickedFor(conv.id);
+    const picked = picks();
     if (!canPick(text, picked, row.id)) {
       limitNote = true;
       return;
@@ -92,6 +104,7 @@
     }
     // the caption is the message's text: the quick input applies to it as to any text
     const { caption, tone: picked } = drawingCaption(text, tone, tr('chats.doodleFallback'));
+    leaving();
     const sent = await send(caption, {
       replyTo: replyTo ? replyTo.id : '',
       threadRoot: thread && $threadStore ? $threadStore.root : '',
@@ -99,6 +112,7 @@
       ...named(caption),
     });
     if (sent) {
+      forgetSent();
       drawing = false;
       text = '';
       tone = '';
@@ -158,7 +172,8 @@
     // a quick input wins over the menu: the person typed it just now
     const next = outgoing(text, tone);
     sent();
-    const who = conv && $isV2 ? collect(next.text, pickedFor(conv.id)) : { mentions: [], mentionAll: false };
+    leaving();
+    const who = conv && $isV2 ? collect(next.text, picks()) : { mentions: [], mentionAll: false };
     dispatch('submit', { text: next.text, metadata: next.tone ? toneMetadata(next.tone) : '', ...who });
     // the tone stays until the chat says the message is sent: a failed send keeps it for another try
   }
@@ -171,7 +186,11 @@
       e.stopPropagation();
       if (act.type === 'move') index = act.index;
       else if (act.type === 'pick') pick(rows[index]);
-      else closedAt = query.start;
+      else {
+        // Esc says the name under it is no mention: its pick goes, unless the words stand elsewhere too
+        prune(text.slice(0, query.start) + text.slice(caret), picks());
+        closedAt = query.start;
+      }
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey) {

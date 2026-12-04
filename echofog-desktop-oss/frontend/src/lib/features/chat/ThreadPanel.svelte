@@ -117,6 +117,7 @@
     if (ok) {
       text = '';
       editing = null;
+      if (!wasEditing) composer?.forgetSent();
       if (!wasEditing) composer?.resetTone(); // only a sent comment takes the tone of the next one
     }
     sending = false;
