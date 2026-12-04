@@ -421,7 +421,7 @@ func parseItem(p []byte) (Item, error) {
 			}
 			it.Stored = v
 		case 4:
-			if typ != protowire.BytesType || len(s) > QueueSize {
+			if typ != protowire.BytesType || len(s) != QueueSize {
 				return malformed("item.queue")
 			}
 			it.Queue = s
