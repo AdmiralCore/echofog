@@ -200,3 +200,23 @@ func TestTheThumbnailsOfADirectAlbumFitItsMessage(t *testing.T) {
 		t.Fatalf("%+v", tag)
 	}
 }
+
+// A further file posted under the id of an album carries its thumbnail as the first ones did.
+func TestAFurtherFileOfAnAlbumCarriesItsThumbnail(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	cancelAll(t, bob)
+	if err := app.SendAlbumItemForTest(bob.app, context.Background(), id, "", photos(t, 1, 900, 600)[0], "0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	got := filesIn(t, alice, gref(id, ""))
+	if len(got) != 1 {
+		t.Fatalf("%d file messages", len(got))
+	}
+	th := groupThumb(t, got[0])
+	if th == nil {
+		t.Fatalf("no thumbnail: %q", got[0].Metadata)
+	}
+	checkThumb(t, *th, app.GroupThumbBytes)
+}

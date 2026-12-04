@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { installDom, fakeClock, mount, unmountAll, all, byClass, byTag, flush } from './ui-harness.mjs';
 import { moduleOf } from './hide-stubs.mjs';
 import * as rules from '../src/lib/album.js';
-import { DM_THUMB, DM_THUMBS, GROUP_THUMB, dmThumbs, fileThumb, thumbOf } from '../src/lib/thumb.js';
+import * as thumbRules from '../src/lib/thumb.js';
+
+const { DM_THUMB, DM_THUMBS, GROUP_THUMB, dmThumbs, fileThumb, thumbOf } = thumbRules;
 
 // E29-ALBUM-THUMBS-1: what a receiver draws out of the metadata of somebody else, and the grid that draws it.
 
@@ -60,6 +62,8 @@ test('what is not such a picture is dropped without a word', () => {
     'a small canvas over a huge picture': tag(riff(vp8x(100, 50), vp8(5000, 5000)), 100, 50, 'image/webp'),
     animated: tag(riff(vp8x(100, 50, 2), chunk('ANIM', [0, 0, 0, 0, 0, 0]), vp8(100, 50)), 100, 50, 'image/webp'),
     'two pictures': tag(riff(vp8(100, 50), vp8(100, 50)), 100, 50, 'image/webp'),
+    'a huge canvas over a small picture': tag(riff(vp8x(5000, 5000), vp8(100, 50)), 100, 50, 'image/webp'),
+    'marked as animated': tag(riff(vp8x(100, 50, 2), vp8(100, 50)), 100, 50, 'image/webp'),
     'a chunk past the end': tag([...riff(vp8(100, 50)).subarray(0, 20)], 100, 50, 'image/webp'),
     'not base64': { ...good, b: good.b.slice(0, -4) + '"><x' },
     'no bytes': { ...good, b: '' },
@@ -114,7 +118,7 @@ const stubs = {
   '../../stores/files.js': { transfers, accept: (id) => calls.push(['accept', id]), openFile: () => {}, progress: () => 0 },
   '../../stores/album.js': { openViewer: () => {}, pictureOf: (id) => { calls.push(['picture', id]); return picture(id); } },
   '../../album.js': rules,
-  '../../thumb.js': { DM_THUMB, DM_THUMBS, GROUP_THUMB, dmThumbs, fileThumb, thumbOf },
+  '../../thumb.js': thumbRules,
   '../../format.js': { bytes: String, short: String, when: String },
   './context.js': { useChat: () => ({ openMenu() {} }) },
   '../../api.js': { App: new Proxy({}, { get: (_, k) => async (...a) => (k === 'ChatAttachments' ? attachments(...a) : null) }), errText: String, copy: async () => true, openURL() {} },
@@ -125,7 +129,6 @@ const stubs = {
 };
 const chatStubs = {
   '../api.js': { App: new Proxy({}, { get: () => async () => [] }), on: () => () => {}, errText: (e, f) => f },
-  '../thumb.js': { DM_THUMB, DM_THUMBS, GROUP_THUMB, dmThumbs, fileThumb, thumbOf },
   '../album.js': rules,
   '../i18n/index.js': { t: writable((k) => k), tr: (k) => k },
   '../look/grouplook.js': { hasLookFile: () => false, withoutLookFiles: (x) => x },
