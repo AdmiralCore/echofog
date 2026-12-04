@@ -45,8 +45,7 @@ func (i *instance) startCalls() {
 	b.SetSender(i.app)
 	ev := i.ev
 	b.SetupCallMediaCallbacks(func(s dto.CallMediaSlotDTO) {
-		ev.emit(callEvent("call.slot", "call:media_slot", map[string]any{"slot": s.Slot, "kind": s.Kind,
-			"peer": s.Peer, "streamId": s.StreamID, "active": s.Active}))
+		ev.emit(slotEvent(s))
 	}, nil)
 	b.SetupCallLinkCallback(func(up bool) {
 		ev.emit(callEvent("call.link", "call:media_link", map[string]any{"up": up}))
@@ -82,8 +81,21 @@ func callEvent(kind, name string, data map[string]any) string {
 	return event(map[string]any{"source": "call", "kind": kind, "event": name, "data": data})
 }
 
+func slotEvent(s dto.CallMediaSlotDTO) string {
+	s = shownSlot(s)
+	return callEvent("call.slot", "call:media_slot", map[string]any{"slot": s.Slot, "kind": s.Kind,
+		"peer": s.Peer, "streamId": s.StreamID, "active": s.Active})
+}
+
+// shownSlot is a slot as the page is given it.
+func shownSlot(s dto.CallMediaSlotDTO) dto.CallMediaSlotDTO { return s }
+
+// shownRoster is a roster as the page is given it.
+func shownRoster(r dto.CallRosterDTO) dto.CallRosterDTO { return r }
+
 // rosterEvent leaves out what the others chose for their tiles: the phone does not show it.
 func rosterEvent(r dto.CallRosterDTO) string {
+	r = shownRoster(r)
 	return callEvent("call.roster", "call:roster", map[string]any{"callId": r.CallID, "self": r.Self,
 		"coordinator": r.Coordinator, "members": r.Members, "streams": r.Streams})
 }
