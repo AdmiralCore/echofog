@@ -70,6 +70,7 @@ DHT/relay/выхода; нет — если работает только с л�
 | `ChatAttachments` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatDelete` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatEdit` | чаты | v1ChatBackend | да | 0 | 0 |
+| `ChatForward` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatHistory` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatMarkRead` | чаты | v1ChatBackend | да | 0 | 0 |
 | `ChatMessage` | чаты | v1ChatBackend | да | 0 | 0 |

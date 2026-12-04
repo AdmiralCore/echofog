@@ -41,6 +41,16 @@ type attOpts struct {
 	text, metadata string // text "" : the name of the file
 	mime           string // "" : by the name
 	reply          convlog.EventID
+	as             *postedAs // a file passed on: its message's name, caption and metadata
+}
+
+// postedAs is how a forwarded file is posted: under the name, the caption and the metadata of its message,
+// and only if the bytes still have the root that message names.
+type postedAs struct{ name, text, metadata, root string }
+
+// postGroupFile is sendGroupFile that also names the message it wrote; as is nil for a file of the user's own.
+func (a *App) postGroupFile(ctx context.Context, group, channel, thread, path string, silent bool, as *postedAs) (Transfer, convlog.EventID, error) {
+	return a.sendAttachment(ctx, group, channel, thread, path, attOpts{silent: silent, as: as})
 }
 
 func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path string, o attOpts) (Transfer, convlog.EventID, error) {
@@ -70,7 +80,7 @@ func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path s
 		}
 	}
 	a.sweep()
-	sh, src, err := a.prepare(path, o.mime, nil)
+	sh, src, err := a.prepareAs(path, o.mime, o.as, nil)
 	if err != nil {
 		return Transfer{}, none, err
 	}
@@ -80,11 +90,14 @@ func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path s
 	// the message is made first: a file the log would refuse is never shared
 	var raw []byte
 	var id convlog.EventID
-	if o.text == "" {
+	switch {
+	case o.as != nil:
+		o.text, o.metadata = o.as.text, o.as.metadata // as the message had them, an empty caption included
+	case o.text == "":
 		o.text = sh.Offer.Name
 	}
 	if o.silent {
-		raw, id, err = l.AppendSilentAttachment(c, channel, att, o.text)
+		raw, id, err = l.AppendSilentAttachment(c, channel, att, sh.Offer.Name)
 	} else {
 		raw, id, err = l.AppendAttachmentMeta(c, channel, att, o.text, o.metadata, o.reply, root)
 	}

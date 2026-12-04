@@ -81,6 +81,15 @@ func (a *App) ChatVoiceClip(ref api.ChatRef, id string) (api.VoiceClipDTO, error
 	return n.ChatVoiceClip(ref, id)
 }
 
+// ChatForward passes a message on to another chat or space, marked with its first author.
+func (a *App) ChatForward(src api.ChatRef, msgID string, dst api.ChatRef) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatForward(src, msgID, dst)
+}
+
 // ChatEdit replaces the text of one of my messages.
 func (a *App) ChatEdit(ref api.ChatRef, id, text string) error {
 	n := a.getAPI()

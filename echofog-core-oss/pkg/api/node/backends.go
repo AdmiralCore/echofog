@@ -111,6 +111,7 @@ type chatBackend interface {
 	ChatAttachments(ref ChatRef) (ChatAttachments, error)
 	ChatDelete(ref ChatRef, id string) error
 	ChatEdit(ref ChatRef, id, text string) error
+	ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error)
 	ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error)
 	ChatMarkRead(ref ChatRef, id string) error
 	ChatMessage(ref ChatRef, id string) (ChatMessage, error)

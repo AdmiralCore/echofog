@@ -696,6 +696,11 @@ func (n *v1ChatBackend) ChatEdit(ref ChatRef, id, text string) error {
 	})
 }
 
+// ChatForward is not part of the first version of the chats.
+func (n *v1ChatBackend) ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error) {
+	return ChatMessage{}, ErrV2NotBuilt
+}
+
 // ChatDelete deletes a message for everyone: mine, or anyone's for a group moderator.
 func (n *v1ChatBackend) ChatDelete(ref ChatRef, id string) error {
 	return n.chatOp(ref, id, convlog.KindDelete, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {

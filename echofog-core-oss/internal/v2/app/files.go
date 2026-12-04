@@ -544,6 +544,12 @@ func (a *App) publish(ctx context.Context, sh files.Share, src io.Closer, path, 
 }
 
 func (a *App) prepare(path, mime string, recipients [][32]byte) (files.Share, io.Closer, error) {
+	return a.prepareAs(path, mime, nil, recipients)
+}
+
+// prepareAs is prepare for a file that is passed on (as not nil): it keeps the name of its message, and bytes
+// that are no longer the ones that message names are not offered.
+func (a *App) prepareAs(path, mime string, as *postedAs, recipients [][32]byte) (files.Share, io.Closer, error) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return files.Share{}, nil, ErrBadFile
@@ -555,10 +561,18 @@ func (a *App) prepare(path, mime string, recipients [][32]byte) (files.Share, io
 	if err != nil {
 		return files.Share{}, nil, ErrBadFile
 	}
-	sh, err := files.PrepareShare(f, st.Size(), filepath.Base(path), mime, a.cfg.Self, recipients)
+	name := filepath.Base(path)
+	if as != nil {
+		name = as.name
+	}
+	sh, err := files.PrepareShare(f, st.Size(), name, mime, a.cfg.Self, recipients)
 	if err != nil {
 		_ = f.Close()
 		return files.Share{}, nil, fmt.Errorf("%w: %v", ErrBadFile, err)
+	}
+	if as != nil && hex.EncodeToString(sh.Offer.Root[:]) != as.root {
+		_ = f.Close()
+		return files.Share{}, nil, ErrForwardNotLocal
 	}
 	return sh, f, nil
 }

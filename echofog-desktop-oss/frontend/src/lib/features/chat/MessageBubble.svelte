@@ -20,6 +20,7 @@
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
   import { parseTone } from '../../tones.js';
   import ToneText from '../../components/ToneText.svelte';
+  import { parseForward } from '../../forward.js';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
   import { onDestroy, onMount } from 'svelte';
@@ -105,6 +106,8 @@
   // the tone (docs/protocol/v2/tones.md): a hint for the view, never part of the text. Both reduce
   // motion settings turn the animation off and keep the static look.
   $: tone = !m.deleted ? parseTone(m.meta) : '';
+  // "forwarded from" (docs/protocol/v2/forward.md): what the sender states, shown above the message
+  $: forwardedFrom = !m.deleted ? parseForward(m.meta) : '';
   $: reduced = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
 
   // a combo (docs/protocol/v2/combos.md): five people with one reaction inside a minute. The
@@ -176,6 +179,7 @@
       {/if}
     </button>
   {/if}
+  {#if forwardedFrom}<div class="fwd small faint"><Icon name="reply" size={12} /> {$t('chats.forwardedFrom', { name: forwardedFrom })}</div>{/if}
   {#if m.deleted}
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}
@@ -288,6 +292,9 @@
   /* a mention: written here, or inside the text with a tone (ToneText) */
   .text :global(.at) { font-weight: 700; }
   .text :global(.at.me) { background: var(--accent-soft); border-radius: 4px; }
+
+  .fwd { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; font-style: italic; overflow-wrap: anywhere; }
+
 
   /* ---- combos (docs/protocol/v2/combos.md) -------------------------------------------------- */
   /* over the chat, never in its flow: the feed keeps its height and the scroll its place */

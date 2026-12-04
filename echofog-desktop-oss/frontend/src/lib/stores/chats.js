@@ -811,6 +811,21 @@ export const react = (id, emoji, on) => {
 };
 export const pinMessage = (id, on) => op((ref) => App.ChatPin(ref, id, on), 'chats.err.notPinned');
 
+/** Forwards a message of the open chat to the chat `to`; '' when done, else why not, in the user's words. */
+export async function forwardMessage(id, to) {
+  const conv = openConv();
+  if (!conv || !to) return tr('chats.err.notForwarded');
+  chatError.set('');
+  chatNote.set('');
+  try {
+    await App.ChatForward(openRef(conv), id, refOf(to));
+    chatNote.set(tr('chats.forwardDone', { name: to.name }));
+    return '';
+  } catch (err) {
+    return opError(err, 'chats.err.notForwarded');
+  }
+}
+
 /** Records that the open chat was read up to message id. */
 export async function markRead(id) {
   const conv = openConv();

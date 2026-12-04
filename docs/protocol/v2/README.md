@@ -30,6 +30,7 @@ capitals.
 | [group-meta.md](group-meta.md) | the name and description of a group in its log (kind 15): limits, the right it takes, which record counts, older builds (application layer) |
 | [group-look.md](group-look.md) | the look of a group in its log (kind 17): the preset the core does not read, the file of the group for its media, limits, the right it takes, which record counts, threats (application layer) |
 | [doodles.md](doodles.md) | vector strokes in a message: the grid, the palette, delta-encoded points, layers as edits, playback, limits (application layer, in the `convlog.MsgBody.metadata` of a `MSG` event carried by chat/2 `conv_event`) |
+| [forward.md](forward.md) | forwarded messages: the `fwd` member of `metadata`, what is copied and what is refused (application layer) |
 | [vwhisper.md](vwhisper.md) | whisper in a voice room: a pair key sealed to one member, 149-byte fixed units, limits at the receiver, threats (application layer, draft for review) |
 | [achievements.md](achievements.md) | personal and shared achievements counted on the device from signed log events: the set, why foreign events cannot count, the switch, the card and the motion (application layer, no server) |
 | [rewind.md](rewind.md) | going back in a watched stream and clips: the viewer's buffer and its real window, the bar, the `clip` event and room switch, the gate in the core, what a ban does not protect against (application layer) |

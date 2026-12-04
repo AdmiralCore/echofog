@@ -11,6 +11,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Popover from '../../components/ui/Popover.svelte';
   import { useChat, stateOf } from './context.js';
+  import { canForward } from '../../forward.js';
 
   /** What can be done with one message; m.can (from the core) says what is allowed. */
   export let conv;
@@ -61,6 +62,10 @@
     chat.dropDraftOf(m.id);
     deleteMessage(m.id);
   }
+  function forward() {
+    close();
+    dispatch('forward', m);
+  }
   function act(fn) {
     close();
     fn(m);
@@ -89,6 +94,7 @@
       {/if}
       {#if m.can.reply && !inThread}<button class="item" on:click={() => act(chat.startReply)}><Icon name="reply" size={16} /> {$t('chats.reply')}</button>{/if}
       {#if m.can.reply && !inThread}<button class="item" on:click={() => act(chat.showThread)}><Icon name="message" size={16} /> {m.replies ? $t('chats.comments', { n: m.replies }) : $t('chats.comment')}</button>{/if}
+      {#if canForward(m)}<button class="item" on:click={forward}><Icon name="reply" size={16} /> {$t('chats.forward')}</button>{/if}
       {#if m.can.edit && !parseVoice(m)}<button class="item" on:click={() => act(chat.startEdit)}><Icon name="edit" size={16} /> {$t('chats.edit')}</button>{/if}
       {#if m.can.pin}<button class="item" on:click={pin}><Icon name="pin" size={16} /> {m.pinned ? $t('chats.unpin') : $t('chats.pin')}</button>{/if}
       {#if !m.deleted}

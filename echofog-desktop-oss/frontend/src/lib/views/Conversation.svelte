@@ -32,6 +32,7 @@
   import { fadeUp, DUR } from '../motion.js';
   import ThreadPanel from '../features/chat/ThreadPanel.svelte';
   import MessageMenu from '../features/chat/MessageMenu.svelte';
+  import ForwardPicker from '../features/chat/ForwardPicker.svelte';
   import RequestBar from '../features/chat/RequestBar.svelte';
   import ChatInfo from '../features/chat/ChatInfo.svelte';
   import ContactProfile from '../features/chat/ContactProfile.svelte';
@@ -99,6 +100,7 @@
     try { localStorage.setItem('echofog.membersPanel', membersPref ? '1' : '0'); } catch (_) {}
   }
   let menu = null; // { m, anchor }
+  let forwarding = null; // the message whose target chat is being chosen
   let text = '';
   let replyTo = null;
   let editing = null;
@@ -494,7 +496,10 @@
   {/if}
 
   {#if menu}
-    <MessageMenu {conv} m={menu.m} anchor={menu.anchor} point={menu.point} on:close={() => (menu = null)} />
+    <MessageMenu {conv} m={menu.m} anchor={menu.anchor} point={menu.point} on:close={() => (menu = null)} on:forward={(e) => (forwarding = e.detail)} />
+  {/if}
+  {#if forwarding}
+    <ForwardPicker m={forwarding} on:close={() => (forwarding = null)} />
   {/if}
   <ThemeLayers zone="chat" />
 </div>

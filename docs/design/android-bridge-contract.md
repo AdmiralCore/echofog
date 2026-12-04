@@ -61,7 +61,7 @@ every chat of `ChatList` again.
   GetStreamQualities→ListStreamQualities, InviteToCall, JoinRoom→SetupCallCallbacks, LeaveRoom→LeaveCall,
   ReportCallMember, RequestRelayChange, SetCallBackdrop, SetUploadCapacity, SetVADState, StartStream,
   StopScreenShare, SubmitCallAnswer, UnwatchStream, UpdateStreamQuality, WatchStream
-- `backends_v2_chat.go`: ChatAttachments, ChatDelete, ChatEdit, ChatHistory, ChatList→ChatRows, ChatMarkRead,
+- `backends_v2_chat.go`: ChatAttachments, ChatDelete, ChatEdit, ChatForward, ChatHistory, ChatList→ChatRows, ChatMarkRead,
   ChatMessage, ChatPin, ChatPins, ChatReact, ChatSend, ChatThread, ListSavedMessages, SaveMessage, SendMessage,
   UnsaveMessage
 - `backends_v2_egress.go`: CheckProxy, GetAnonymity, GetProxySettings, SetAnonymity, SetProxySettings

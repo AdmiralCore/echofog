@@ -110,6 +110,10 @@ export function ChatEdit(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatEdit'](arg1, arg2, arg3);
 }
 
+export function ChatForward(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ChatForward'](arg1, arg2, arg3);
+}
+
 export function ChatGroupPhoto(arg1, arg2) {
   return window['go']['main']['App']['ChatGroupPhoto'](arg1, arg2);
 }

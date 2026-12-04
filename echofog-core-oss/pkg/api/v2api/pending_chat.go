@@ -28,6 +28,10 @@ func (PendingChat) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage,
 	return ChatPage{}, ErrNotBuilt
 }
 
+func (PendingChat) ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error) {
+	return ChatMessage{}, ErrNotBuilt
+}
+
 func (PendingChat) ChatMarkRead(ref ChatRef, id string) error {
 	return ErrNotBuilt
 }
