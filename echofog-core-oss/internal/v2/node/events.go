@@ -64,6 +64,10 @@ const (
 	// EventListenerStopped: an accept loop stopped on a local error and the node no longer
 	// accepts on that listener (T3.7a risk 3).
 	EventListenerStopped EventKind = "node.listener-stopped"
+	// EventMeetSecretStale: an anchor of a contact refused the ID of the meeting secret this node
+	// has for it: the secret may be old, and a fresh one is needed. Refusals are uniform, so the
+	// contact may also just be away.
+	EventMeetSecretStale EventKind = "node.meet-secret-stale"
 )
 
 // Event is one runtime event. Message is operator-facing text; it never contains keys, addresses
@@ -83,6 +87,8 @@ type Event struct {
 	Visibility cards.Visibility
 	// PublicAddr is the payload of EventPublicAddr.
 	PublicAddr netip.Addr
+	// Contact is the payload of EventMeetSecretStale: the node ID of the contact.
+	Contact NodeID
 	// Update is the payload of EventUpdateAvailable.
 	Update *release.Event
 	// MemoryLevel is the payload of EventMemoryProtection.
