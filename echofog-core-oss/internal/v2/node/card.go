@@ -254,6 +254,9 @@ func (a introAddresses) Addresses(peer [32]byte) chat.PeerAddresses {
 // whose card the node lacks is asked for and named by its node ID: a deposit into it fails with
 // ErrAnchorUnknown and is tried again.
 func (r *Runtime) targets(q *chatpb.QueueRef, list []objects.Anchor) []chat.MailTarget {
+	if q == nil {
+		return nil // the intro of a link has no recovery queue
+	}
 	var out []chat.MailTarget
 	cs := r.cardBook.LatestCards(0)
 	for _, a := range list {
@@ -329,3 +332,14 @@ func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
 
 // unknownAnchor is the error of a mailbox relay without a card.
 func unknownAnchor(relay [32]byte) error { return fmt.Errorf("%w (%x)", ErrAnchorUnknown, relay[:4]) }
+
+// OfferLink takes the intro of a link this node opens (links.Intros).
+func (r *Runtime) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
+	kd, ok := r.chatDirectory().(interface {
+		OfferLink([32]byte, *chatpb.LinkIntro) error
+	})
+	if !ok {
+		return ErrNoCard
+	}
+	return kd.OfferLink(account, in)
+}

@@ -1,6 +1,7 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync"
@@ -119,4 +120,50 @@ func TestAccountsOnDifferentAnchorsWriteToEachOtherByIntroductions(t *testing.T)
 		st, _ := b.rt.Chat().Status(id)
 		return st == chat.StateDelivered
 	})
+}
+
+// A is away and B has only A's personal link: B writes into the queue of the link, A reads it later
+// and answers, and from then on B writes into A's own private queue.
+func TestAPersonalLinkIsWrittenToWhileItsNodeIsAway(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	ia := a.intro(t)
+	b.intro(t)
+	var raw []byte
+	a.fetch(t, "the queue of the link", func() bool {
+		var err error
+		raw, err = a.rt.LinkIntro("pass:test", time.Now().Add(48*time.Hour), false)
+		return err == nil
+	})
+	li, err := chatpb.ParseLinkIntro(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := [32]byte(a.id.NodeID)
+	if err := b.rt.OfferLink(account, li); err != nil {
+		t.Fatal(err)
+	}
+	if q := node.PrivateQueueOf(b.rt, account); !bytes.Equal(q, li.GetQueue().GetQueue()) {
+		t.Fatalf("B writes to %x, not into the queue of the link", q)
+	}
+	id, err := b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "by the link"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 40*time.Second, "B handed the letter to a mailbox", func() bool {
+		b.rt.RetryChat(nil)
+		st, _ := b.rt.Chat().Status(id)
+		return st == chat.StateMailbox || st == chat.StateDelivered
+	})
+	a.fetch(t, "the letter of B", func() bool { return a.got("by the link") })
+	if _, err := a.rt.Chat().Send(context.Background(), [32]byte(b.id.NodeID), &chatpb.PersonalMessageProto{Text: "answer"}); err != nil {
+		t.Fatal(err)
+	}
+	b.fetch(t, "the answer of A", func() bool { a.rt.RetryChat(nil); return b.got("answer") })
+	if q := node.PrivateQueueOf(b.rt, account); !bytes.Equal(q, ia.GetPrivate().GetQueue()) {
+		t.Fatalf("after the answer B writes to %x, not into the private queue of A", q)
+	}
+	if err := a.rt.CloseLinkQueue("pass:test"); err != nil {
+		t.Fatal(err)
+	}
 }

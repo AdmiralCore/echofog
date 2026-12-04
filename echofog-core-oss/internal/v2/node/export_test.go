@@ -394,3 +394,12 @@ func (r *Runtime) MayHoldDatagrams(source []byte) bool { return r.relayc.mayHold
 func OfferIntro(r *Runtime, account [32]byte, in *chatpb.Intro) error {
 	return r.chatDirectory().(chat.Introducer).Offer(account, in)
 }
+
+// PrivateQueueOf is the queue this node writes to account into.
+func PrivateQueueOf(r *Runtime, account [32]byte) []byte {
+	got, ok := r.chatDirectory().(*chat.KnownDir).Introduced(account)
+	if !ok {
+		return nil
+	}
+	return got.Private.GetQueue()
+}

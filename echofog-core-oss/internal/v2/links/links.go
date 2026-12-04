@@ -113,6 +113,8 @@ type Config struct {
 	Cards   CardSource
 	Inviter Inviter
 	Dialer  Dialer
+	// Intros gives the links their parameter i and takes that of a link opened; nil: neither.
+	Intros Intros
 	// Clock is required.
 	Clock Clock
 	// JoinHost is the host of the join page for the web form of links ("" = no web form).
@@ -199,6 +201,9 @@ func (s *Service) ContactLinkEpoch(ctx context.Context, epoch []byte) (*Link, er
 	if err != nil {
 		return nil, err
 	}
+	if epoch == nil {
+		url = s.withIntro(url, ic.Envelope, nil, ContactQueue, s.cfg.Clock.Now().Add(contactQueueLife), true)
+	}
 	return &Link{URL: url, Web: s.web(url), Expires: time.Unix(int64(ic.NotAfter), 0)}, nil
 }
 
@@ -212,10 +217,14 @@ func (s *Service) Invite(ctx context.Context, opt access.MintOptions) (*Invitati
 	if err != nil {
 		return nil, err
 	}
+	url := m.Link
+	if m.MaxEntries == 1 && len(m.Card) > 0 { // the personal link of one person
+		url = s.withIntro(url, m.Card, m.Secret, PassQueue(m.PassID), m.LinkExpires, false)
+	}
 	for i := range m.Secret {
 		m.Secret[i] = 0
 	}
-	return &Invitation{PassID: m.PassID, URL: m.Link, Web: s.web(m.Link), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
+	return &Invitation{PassID: m.PassID, URL: url, Web: s.web(url), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
 }
 
 // Open parses and verifies a link offline at the service clock.

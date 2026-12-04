@@ -822,8 +822,9 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	if err != nil {
 		return err
 	}
-	if old, ok := d.Introduced(account); ok && got.Seq < old.Seq {
-		return nil
+	old, ok := d.Introduced(account)
+	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
+		return nil // older, or a link where the account itself has spoken
 	}
 	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
 	if kept := d.cfg.Book.DeviceList(account); kept == nil || !pk.VouchedBy(kept) {
@@ -850,6 +851,12 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	return nil
 }
 
+// OfferLink takes the intro of a link of account that was opened here: until the account introduces
+// itself, letters go into the queue of the link.
+func (d *KnownDir) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
+	return d.Offer(account, &chatpb.Intro{Devices: in.GetDevices(), Prekeys: in.GetPrekeys(), Anchors: in.GetAnchors(), Private: in.GetQueue()})
+}
+
 // introduction checks the address part of an intro of account.
 func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introduction, error) {
 	an, err := objects.VerifyAnchors(in.GetAnchors(), now, 0)
@@ -857,6 +864,9 @@ func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introducti
 		return Introduction{}, fmt.Errorf("%w: anchors", ErrBadIntro)
 	}
 	for _, q := range []*chatpb.QueueRef{in.GetPrivate(), in.GetRecovery()} {
+		if q == nil && in.GetRecovery() == nil && in.GetPrivate() != nil {
+			continue // the intro of a link has one queue
+		}
 		if !slices.ContainsFunc(an.List, func(a objects.Anchor) bool { return bytes.Equal(a.Node[:], q.GetAnchor()) }) {
 			return Introduction{}, fmt.Errorf("%w: a queue on a relay that is not an anchor", ErrBadIntro)
 		}
