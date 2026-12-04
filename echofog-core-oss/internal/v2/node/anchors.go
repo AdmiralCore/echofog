@@ -433,6 +433,9 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 			return out
 		}
 		for _, o := range own {
+			if _, volunteer := r.volunteerOf(o.ID); volunteer {
+				continue // chosen from by the rules of volunteers only
+			}
 			if !slices.ContainsFunc(out, func(a AnchorCandidate) bool { return a.ID == o.ID }) {
 				out = append(out, o)
 			}

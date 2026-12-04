@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -213,12 +214,48 @@ const volunteerFirstCheck = time.Minute
 // volunteerAnswerTimeout bounds one question of a round.
 const volunteerAnswerTimeout = 20 * time.Second
 
-// volunteerCandidate reads a volunteer's anchor out of a public card.
-func volunteerCandidate(c *objects.Card) (AnchorCandidate, bool) { return AnchorCandidate{}, false }
+// volunteerCandidate reads a volunteer's anchor out of a card: the public card of a user's node
+// (a server of ours is of role server) that holds mail and names a reality2-quic address. Its
+// provider is the network of that address: no autonomous system numbers are at hand.
+func volunteerCandidate(c *objects.Card) (AnchorCandidate, bool) {
+	if c.Scope != objects.ScopePublic || c.Role() != objects.RoleUser || c.Body.GetFlags()&objects.FlagMailbox == 0 {
+		return AnchorCandidate{}, false
+	}
+	for _, a := range c.Body.GetAddrs() {
+		ip, err := netip.ParseAddr(a.GetHost())
+		if a.GetSuite() != objects.SuiteReality2QUIC || err != nil || !relay.PublicAddr(ip.Unmap()) {
+			continue
+		}
+		ip = ip.Unmap()
+		wide, narrow := 16, 24
+		if ip.Is6() {
+			wide, narrow = 32, 48
+		}
+		return AnchorCandidate{ID: c.DeviceID, Volunteer: true, SecondOnly: true, Owner: hex.EncodeToString(c.NodeID[:]),
+			Provider: netip.PrefixFrom(ip, wide).Masked().String(), Net24: netip.PrefixFrom(ip, narrow).Masked().String()}, true
+	}
+	return AnchorCandidate{}, false
+}
 
-// volunteersFound are the voluntary anchors whose record the node holds. None yet: no card says
-// that a node is one (the public card of a volunteer is not decided).
-func (r *Runtime) volunteersFound() []AnchorCandidate { return nil }
+// volunteerOf reads the volunteer's anchor the node holds a public card of; one of the signed list
+// is ours whatever its card says.
+func (r *Runtime) volunteerOf(device [32]byte) (AnchorCandidate, bool) {
+	c := r.cardBook.Get(device, objects.ScopePublic, nil)
+	if c == nil || c.NodeID == [32]byte(r.identity.NodeID) || r.listedAnchor(c.NodeID) {
+		return AnchorCandidate{}, false
+	}
+	return volunteerCandidate(c)
+}
+
+// volunteersFound are the volunteers' anchors whose record the node holds.
+func (r *Runtime) volunteersFound() (out []AnchorCandidate) {
+	for _, c := range r.cardBook.LatestCards(0) {
+		if a, ok := r.volunteerOf(c.DeviceID); ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // anchorAlive asks an anchor for its mailbox.
 func (r *Runtime) anchorAlive(ctx context.Context, id [32]byte) bool {
