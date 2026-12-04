@@ -230,10 +230,6 @@ func (s *Stream) run(ready chan<- error) {
 	lad.follow(top.FPS, sourceHz, s.viewerRates())
 	lv := lad.start(int(s.bitrate.Load()/1000), time.Now())
 	outW, outH := outputSize(int(c.contentW), int(c.contentH), lv.Width, lv.Height)
-	if ladderSwitched() {
-		// a session opened at a size down may be reconfigured up to the chosen one
-		d.encMaxW, d.encMaxH = outputSize(int(c.contentW), int(c.contentH), top.Width, top.Height)
-	}
 	fps := lv.FPS
 	conv, err := newConverter(d, uint32(c.poolW), uint32(c.poolH), uint32(outW), uint32(outH), false)
 	if err != nil {
@@ -281,9 +277,8 @@ func (s *Stream) run(ready chan<- error) {
 	// a frame that finds the encoder busy waits for it to ask for the next one
 	waiting := false
 	wasMinimized := false
-	// change moves the stream to another level: the encoder (switchEncoder: the running session reconfigured, or a
-	// new one) and, for a new size, new NV12 frames. The encoder lets out what it holds first, so the frames keep
-	// their order; the first one of the new level is a keyframe.
+	// change moves the stream to another level: a new encoder (switchEncoder) and, for a new size, new NV12 frames.
+	// The first frame of the new level is a keyframe.
 	change := func(l Level, why string) error {
 		w, h := outputSize(int(c.contentW), int(c.contentH), l.Width, l.Height)
 		if w == outW && h == outH && l.FPS == fps {
@@ -291,7 +286,7 @@ func (s *Stream) run(ready chan<- error) {
 		}
 		took := time.Now()
 		kbps, layers := int(s.bitrate.Load()/1000), s.temporalLayers(l.FPS)
-		reused, err := s.switchEncoder(w, h, l.FPS, kbps, layers, func() error {
+		err := s.switchEncoder(func() error {
 			if w == outW && h == outH {
 				s.mu.Lock()
 				for i := range s.slots {
@@ -310,9 +305,6 @@ func (s *Stream) run(ready chan<- error) {
 		}, func() (frameEncoder, error) { return newEncoder(d, w, h, l.FPS, kbps, layers, s.onFrame) })
 		if err != nil {
 			return err
-		}
-		if reused {
-			why += ", the same session"
 		}
 		outW, outH, fps, waiting = w, h, l.FPS, false
 		clock = newFrameClock(fps, time.Now())

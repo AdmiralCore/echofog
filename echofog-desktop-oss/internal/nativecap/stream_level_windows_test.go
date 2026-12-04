@@ -16,70 +16,45 @@ import (
 	"unsafe"
 )
 
-// resizeStub is a running encoder that can, or cannot, take another size.
-type resizeStub struct {
+// levelStub is an encoder that writes down what is done to it.
+type levelStub struct {
 	stubEncoder
-	takes           bool
-	resized         []int
 	drained, closed int
 }
 
-func (s *resizeStub) drain(time.Duration) { s.drained++ }
-func (s *resizeStub) close()              { s.closed++ }
-func (s *resizeStub) resize(w, h, fps, kbps, layers int) bool {
-	s.resized = append(s.resized, w, h, fps)
-	return s.takes
-}
+func (s *levelStub) drain(time.Duration) { s.drained++ }
+func (s *levelStub) close()              { s.closed++ }
 
+// A change of level: the old encoder is emptied and closed before the frames are made again, the new one is the
+// stream's, and a keyframe is asked of it.
 func TestSwitchEncoder(t *testing.T) {
-	for _, c := range []struct {
-		name, env     string
-		takes, reused bool
-		asked         bool
-	}{
-		{"off", "", true, false, false},
-		{"driver takes it", "1", true, true, true},
-		{"driver refuses", "1", false, false, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Setenv(ladderSwitch, c.env)
-			s := &Stream{}
-			old := &resizeStub{takes: c.takes}
-			s.enc.Store(&encRef{old})
-			next := &resizeStub{}
-			var steps []string
-			reused, err := s.switchEncoder(1280, 720, 60, 6000, 3,
-				func() error {
-					if old.drained == 0 {
-						return errors.New("the frames were remade under a full encoder")
-					}
-					steps = append(steps, "remake")
-					return nil
-				},
-				func() (frameEncoder, error) { steps = append(steps, "open"); return next, nil })
-			if err != nil || reused != c.reused {
-				t.Fatalf("reused %v, %v", reused, err)
+	s := &Stream{}
+	old, next := &levelStub{}, &levelStub{}
+	s.enc.Store(&encRef{old})
+	var steps []string
+	err := s.switchEncoder(
+		func() error {
+			if old.drained == 0 || old.closed == 0 {
+				return errors.New("the frames were remade under a running encoder")
 			}
-			if (len(old.resized) > 0) != c.asked {
-				t.Fatalf("resize asked %v", old.resized)
-			}
-			want, cur, closed := "remake open", frameEncoder(next), 1
-			if c.reused {
-				want, cur, closed = "remake", old, 0
-			}
-			if got := strings.Join(steps, " "); got != want || s.cur() != cur || old.closed != closed {
-				t.Fatalf("steps %q, closed %d", got, old.closed)
-			}
-			// a viewer needs a keyframe with the new size's parameter sets, however the size was changed
-			if !s.wantKey.Load() {
-				t.Fatal("no keyframe asked for after the change of level")
-			}
-		})
+			steps = append(steps, "remake")
+			return nil
+		},
+		func() (frameEncoder, error) { steps = append(steps, "open"); return next, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(steps, " "); got != "remake open" || s.cur() != frameEncoder(next) || old.closed != 1 {
+		t.Fatalf("steps %q, closed %d", got, old.closed)
+	}
+	// a viewer needs a keyframe with the new size's parameter sets
+	if !s.wantKey.Load() {
+		t.Fatal("no keyframe asked for after the change of level")
 	}
 }
 
-// resizeRig is a real NVENC session fed with frames of its own size.
-type resizeRig struct {
+// levelRig is a real encoder fed with frames of its own size.
+type levelRig struct {
 	d    *device
 	s    *Stream
 	conv *converter
@@ -90,13 +65,13 @@ type resizeRig struct {
 	pts  time.Duration
 }
 
-func (r *resizeRig) sink(f encodedFrame) {
+func (r *levelRig) sink(f encodedFrame) {
 	r.mu.Lock()
 	r.out, r.at = append(r.out, f), append(r.at, time.Now())
 	r.mu.Unlock()
 }
 
-func (r *resizeRig) frames(w, h int) error {
+func (r *levelRig) frames(w, h int) error {
 	for i := range r.tex {
 		if r.tex[i] != nil {
 			release(r.tex[i])
@@ -114,7 +89,7 @@ func (r *resizeRig) frames(w, h int) error {
 	return err
 }
 
-func (r *resizeRig) feed(t *testing.T, n int) {
+func (r *levelRig) feed(t *testing.T, n int) {
 	for i := range n {
 		e := r.s.cur()
 		for end := time.Now().Add(time.Second); !e.ready() && time.Now().Before(end); {
@@ -128,13 +103,12 @@ func (r *resizeRig) feed(t *testing.T, n int) {
 	}
 }
 
-// A change of size on the real encoder: the session is kept, the first frame of the new size is a keyframe of that
-// size, and it is out within two frame periods of the last one of the old size (E30-LADDER-1).
-func TestNvencChangesSizeInOneSession(t *testing.T) {
+// A change of size on the real encoder: a new session, whose first frame is a keyframe of the new size and is out
+// within two frame periods of the start of the change (E30-LADDER-1).
+func TestNvencChangeOfSizeCostsNoMoreThanTwoPeriods(t *testing.T) {
 	if err := Available(); err != nil {
 		t.Skip(err)
 	}
-	t.Setenv(ladderSwitch, "1")
 	undo, err := mtaThread()
 	if err != nil {
 		t.Fatal(err)
@@ -148,10 +122,8 @@ func TestNvencChangesSizeInOneSession(t *testing.T) {
 	if d.adapterVendor != nvidiaVendor {
 		t.Skip("no NVIDIA card")
 	}
-	d.encMaxW, d.encMaxH = 1920, 1080
-	r := &resizeRig{d: d, s: &Stream{}}
+	r := &levelRig{d: d, s: &Stream{}}
 	r.s.bitrate.Store(8_000_000)
-	// the stream opens a size down, as it may under a low rate, and still climbs in one session
 	e, err := newEncoder(d, 1280, 720, 60, 8000, 3, r.sink)
 	if err != nil {
 		t.Fatal(err)
@@ -169,28 +141,18 @@ func TestNvencChangesSizeInOneSession(t *testing.T) {
 		before := len(r.out)
 		r.mu.Unlock()
 		took := time.Now()
-		var remade time.Duration
-		reused, err := r.s.switchEncoder(w, h, 60, 8000, 3, func() error {
-			from := time.Now()
-			defer func() { remade = time.Since(from) }()
-			return r.frames(w, h)
-		},
-			func() (frameEncoder, error) { return newEncoder(d, w, h, 60, 8000, 3, r.sink) })
-		if err != nil {
+		if err := r.s.switchEncoder(func() error { return r.frames(w, h) },
+			func() (frameEncoder, error) { return newEncoder(d, w, h, 60, 8000, 3, r.sink) }); err != nil {
 			t.Fatal(err)
 		}
 		r.feed(t, 1)
 		r.s.cur().drain(time.Second)
 		r.mu.Lock()
-		first, firstAt := r.out[before], r.at[before]
+		first, gap := r.out[before], r.at[before].Sub(took)
 		r.mu.Unlock()
-		gap := firstAt.Sub(took)
-		t.Logf("to %dx%d: reused %v, %.1f ms to the first frame, %.1f of it the new frames and converter", w, h, reused, ms(gap), ms(remade))
-		if !reused {
-			t.Fatalf("to %dx%d: the driver did not keep the session", w, h)
-		}
+		t.Logf("to %dx%d: %.1f ms to the first frame of the new session", w, h, ms(gap))
 		if gap > 2*time.Second/60 {
-			t.Fatalf("to %dx%d: %.1f ms without a frame, more than two periods", w, h, ms(gap))
+			t.Errorf("to %dx%d: %.1f ms without a frame, more than two periods", w, h, ms(gap))
 		}
 		if !first.keyframe {
 			t.Fatalf("to %dx%d: the first frame is not a keyframe", w, h)

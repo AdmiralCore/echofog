@@ -91,8 +91,6 @@ type nvEncoder struct {
 	fps           int
 	layers        int
 	live          atomic.Int32 // the count set while the session runs, 0: layers (layers_set_windows.go)
-	levelLayers   int          // the layers of the level a resized session is at, 0: layers (nvenc_resize_windows.go)
-	maxW, maxH    int          // the largest picture the session may be reconfigured to
 
 	fnList nvBuf
 	enc    unsafe.Pointer
@@ -227,9 +225,8 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 	e.events = map[unsafe.Pointer]windows.Handle{}
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_enablePTD, 1)
 	e.initP.ptr(off_NV_ENC_INITIALIZE_PARAMS_encodeConfig, unsafe.Pointer(&e.cfg[0]))
-	e.maxW, e.maxH = max(width, d.encMaxW), max(height, d.encMaxH)
-	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeWidth, uint32(e.maxW))
-	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeHeight, uint32(e.maxH))
+	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeWidth, uint32(width))
+	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_maxEncodeHeight, uint32(height))
 	e.initP.u32(off_NV_ENC_INITIALIZE_PARAMS_tuningInfo, nvTuningLowLat)
 	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncInitializeEncoder), uintptr(e.enc), e.initP.addr())
 	runtime.KeepAlive(e.initP)

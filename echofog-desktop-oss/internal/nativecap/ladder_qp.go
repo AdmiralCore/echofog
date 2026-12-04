@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// ladderSwitch is the switch of E30-LADDER-1: "1" lets the ladder weigh the quantiser besides the bitrate and lets a
-// change of level reconfigure the running encoder session; anything else, or nothing, leaves both as they were.
+// ladderSwitch is the switch of E30-LADDER-1: "1" lets the ladder weigh the quantiser besides the bitrate; anything
+// else, or nothing, leaves the ladder to the bitrate alone.
 const ladderSwitch = "ECHOFOG_STREAM_LADDER"
 
 // The quantiser rule. A level whose frames come out with a high average QP is too large for what the bitrate can
