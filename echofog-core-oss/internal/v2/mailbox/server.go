@@ -90,6 +90,7 @@ func AnchorLimits() Limits {
 	l := DefaultLimits()
 	l.PrivateItems, l.PrivateBytes = 2000, 20<<20
 	l.QueuesPerNode = 256
+	l.QuotaItemsPerDay = 50000 // the author of a big space hands over a letter a member for each event
 	l.MaxWaiters = 50000
 	l.NewSessionsPerSecond = 200
 	l.ItemTTL, l.DedupeTTL = 14*24*time.Hour, 14*24*time.Hour

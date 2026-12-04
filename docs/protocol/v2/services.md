@@ -404,6 +404,8 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
   5000 items and 50 MiB per F node ID, 3 times that per diversity unit. At F, the same per day for each
   sender node ID. A new session or a new handshake does not reset a quota. A large F shares its quota
   among its users; F applies its own per-sender quotas so that one sender cannot exhaust it.
+  An anchor (a server that holds mail) takes 50 000 items per node ID and day by default; its operator
+  may set another number.
 - Codes: 0x100 `pow-invalid`.
 - Later: paid or token-gated deposits (rendezvous tokens, relay payment) in addition to proof of work,
   push notifications.
