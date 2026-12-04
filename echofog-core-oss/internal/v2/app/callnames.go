@@ -20,6 +20,9 @@ func (a *App) CallName(node string) (name string, avatar []byte) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			g := convlog.Group(id)
+			if !l.Participant(g, l.Self()) {
+				continue // a space this node left names nobody any more (as spaceProfile)
+			}
 			for _, m := range l.Members(g) {
 				if m.Pub == ([32]byte{}) || nodeHexOfPub(m.Pub) != node {
 					continue
