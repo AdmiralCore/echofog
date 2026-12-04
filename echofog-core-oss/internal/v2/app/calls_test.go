@@ -198,12 +198,13 @@ func TestJoinGivesTheBridgeOfferAndAdmitsOnlyTheRoom(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestJoinWithABadCoordinatorFallsBackToSelfLikeV1(t *testing.T) {
-	c, _ := newCalls(t)
+func TestJoinWithABadCoordinatorIsRefused(t *testing.T) {
+	c, h := newCalls(t)
 	_, err := c.Join("invite-secret", "not-hex", 0, "")
-	require.NoError(t, err)
-	snap, _ := c.Manager().Snapshot()
-	require.Equal(t, c.Self(), snap.Coordinator)
+	require.ErrorIs(t, err, app.ErrCallForm, "an invitation out of form does not make this node the coordinator")
+	require.Nil(t, h.admitFn())
+	_, ok := c.Manager().Snapshot()
+	require.False(t, ok)
 }
 
 func TestSecondJoinFailsAndKeepsTheRunningCallAdmitted(t *testing.T) {

@@ -83,8 +83,8 @@ func (s *Service) pendingPut(h [32]byte, p pendingLetter) error {
 // Receive handles one incoming envelope (from a DELIVER or from a mailbox) and returns the DELIVERED
 // status. Every refusal is the same status 4: which check failed is not told (AD20).
 func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
-	// a letter of a live session is as new as its arrival: nothing that waits is sent this way but
-	// what the sender still tries to hand over
+	// a letter of a live session is as new as its arrival: the sender hands a call signal over only
+	// within its time (call.go)
 	status, _ := s.receive(ctx, envelope, s.cfg.Now().Unix())
 	return status
 }
@@ -409,7 +409,8 @@ func (s *Service) offer(p pendingLetter) {
 		_ = s.cfg.Store.Delete(pendingKey(h))
 		return
 	}
-	if s.dispatch(p.Node, p.Device, p.ID, pm, p.Stored) != nil {
+	// no stamp: a call that is offered again from the kept text does not ring
+	if s.dispatch(p.Node, p.Device, p.ID, pm, 0) != nil {
 		return
 	}
 	l := &letter{pendingLetter: p, hash: h, pm: pm}

@@ -3,7 +3,8 @@ package chat
 // Call signals (services.md 4.3, CallSignal). A signal is a letter of the outbox like any other, so
 // that it is sealed in the order of the session, but it lies on every anchor of the account at once
 // and is given up after callLife: a ring that arrives later is a missed call, which the invitation
-// that did arrive already says.
+// that did arrive already says. No way takes it later than that, and the invitations of one call all
+// end with the first of them.
 
 import (
 	"context"
@@ -13,8 +14,10 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
-// callLife is how long a call signal is tried.
-const callLife = time.Minute
+// callLife is how long a call signal is tried: as long as a call that nobody answers lasts.
+const callLife = 45 * time.Second
+
+var errCallOver = errors.New("chat: the time of the call signal is over")
 
 // SendCall queues a call signal for the account.
 func (s *Service) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) {
@@ -22,6 +25,63 @@ func (s *Service) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) 
 		return [16]byte{}, errors.New("chat: no call signal")
 	}
 	return s.enqueue(to, &chatpb.PersonalMessageProto{Call: c}, false)
+}
+
+// inviteEnd is when the invitations of the call stop leaving: callLife after the first one.
+// s.mu is held.
+func (s *Service) inviteEnd(callID string, now time.Time) time.Time {
+	for id, end := range s.inviting {
+		if now.Sub(end) > callLife {
+			delete(s.inviting, id)
+		}
+	}
+	end, ok := s.inviting[callID]
+	if !ok {
+		end = now.Add(callLife)
+		s.inviting[callID] = end
+	}
+	return end
+}
+
+// overLocked says whether the item is a call signal whose time is over. s.mu is held.
+func (s *Service) overLocked(it *item) bool {
+	return it.Call && s.cfg.Now().UnixNano() >= it.Until
+}
+
+// spent removes a call signal whose time is over and says whether it did, or was gone already.
+func (s *Service) spent(it *item) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.overLocked(it) {
+		return false
+	}
+	if s.items[it.ID] == it {
+		s.removeLocked(it)
+	}
+	return true
+}
+
+// inTime bounds one try to send the item: that of a call signal ends with its time, and none is
+// made after it.
+func (s *Service) inTime(ctx context.Context, it *item) (context.Context, context.CancelFunc, error) {
+	if !it.Call {
+		return ctx, func() {}, nil
+	}
+	if s.spent(it) {
+		return ctx, func() {}, errCallOver
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Unix(0, it.Until).Sub(s.cfg.Now()))
+	return ctx, cancel, nil
+}
+
+// deliver is Link.Deliver of an item.
+func (s *Service) deliver(ctx context.Context, it *item, device [32]byte, env []byte) (uint32, error) {
+	ctx, cancel, err := s.inTime(ctx, it)
+	defer cancel()
+	if err != nil {
+		return 0, err
+	}
+	return s.cfg.Link.Deliver(ctx, device, env)
 }
 
 // AskAddress asks the account for its current address through its recovery queue, at most once a

@@ -86,7 +86,12 @@ func (s *Service) deposit(ctx context.Context, to [32]byte, it *item, env []byte
 		s.boxed(it, env, s.nextDue(it, next))
 		return true
 	}
-	if err := s.cfg.Mail.Deposit(ctx, to, env); err != nil {
+	ctx, cancel, err := s.inTime(ctx, it)
+	defer cancel()
+	if err == nil {
+		err = s.cfg.Mail.Deposit(ctx, to, env)
+	}
+	if err != nil {
 		s.why(it, err.Error())
 		return false
 	}
@@ -167,7 +172,12 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 	s.tails.Add(1)
 	go func() {
 		defer s.tails.Done()
-		st, err := open.DeliverOpen(ctx, device, env)
+		ctx, cancel, err := s.inTime(ctx, it)
+		defer cancel()
+		var st uint32
+		if err == nil {
+			st, err = open.DeliverOpen(ctx, device, env)
+		}
 		direct <- answer{st, err}
 	}()
 	hedge := time.NewTimer(s.hedge)
@@ -236,7 +246,7 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 	}
 	// neither way took it: there is still the call, which makes a session where there is none or
 	// where the one there is cannot be written to
-	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	status, err := s.deliver(ctx, it, device, env)
 	if s.sent(it, device, env, status, err) {
 		return
 	}
@@ -284,7 +294,7 @@ func (s *Service) runLane(ctx context.Context, to [32]byte) {
 		if s.current(c.it, c.env) {
 			select {
 			case s.calls <- struct{}{}:
-				status, err := s.cfg.Link.Deliver(ctx, c.device, c.env)
+				status, err := s.deliver(ctx, c.it, c.device, c.env)
 				<-s.calls
 				s.sent(c.it, c.device, c.env, status, err)
 			case <-ctx.Done():

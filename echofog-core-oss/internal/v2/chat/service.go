@@ -186,6 +186,8 @@ type Service struct {
 	asked map[[32]byte]time.Time
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
+	// inviting: when the invitations of a call stop leaving, by its ID (call.go)
+	inviting map[string]time.Time
 	// again marks the accounts something became due for while a worker had them (pass.go)
 	again map[[32]byte]bool
 
@@ -262,8 +264,10 @@ type item struct {
 	Why    string     `json:"why,omitempty"`    // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
-	// Call: a call signal: it goes to every anchor at once and lives for callLife only (call.go).
-	Call bool `json:"call,omitempty"`
+	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix
+	// nanoseconds (call.go).
+	Call  bool  `json:"call,omitempty"`
+	Until int64 `json:"until,omitempty"`
 }
 
 const (
@@ -302,7 +306,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -387,6 +391,12 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil}
 	s.mu.Lock()
+	if c := msg.GetCall(); c != nil {
+		it.Until = now.Add(callLife).UnixNano()
+		if c.GetKind() == chatpb.CallKind_CALL_KIND_INVITE {
+			it.Until = s.inviteEnd(c.GetCallId(), now).UnixNano()
+		}
+	}
 	if !s.admitLocked(it) {
 		s.mu.Unlock()
 		return id, ErrOutboxFull
@@ -511,6 +521,9 @@ func (s *Service) retry(it *item, st State) {
 }
 
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	if s.spent(it) {
+		return
+	}
 	s.mu.Lock()
 	it.trying, it.tried, it.way = true, s.ways, s.wayc
 	s.mu.Unlock()
@@ -613,7 +626,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		}
 		return
 	}
-	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	status, err := s.deliver(ctx, it, device, env)
 	if s.sent(it, device, env, status, err) {
 		return
 	}
@@ -1071,7 +1084,7 @@ func (s *Service) Expires(id [16]byte) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	if it.Call {
-		return time.Unix(it.Created, 0).Add(callLife), true
+		return time.Unix(0, it.Until), true
 	}
 	if it.State == StateMailbox {
 		return time.Unix(it.Since, 0).Add(mailboxFor), true

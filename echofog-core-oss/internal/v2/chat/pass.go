@@ -184,7 +184,7 @@ func (s *Service) pick() [][32]byte {
 			}
 		case it.Receipt && now.Sub(time.Unix(it.Created, 0)) > receiptLife:
 			s.removeLocked(it) // a receipt that waited a day is not worth sending any more
-		case it.Call && now.Sub(time.Unix(it.Created, 0)) > callLife:
+		case s.overLocked(it):
 			s.removeLocked(it) // a call signal that did not arrive in time is of no use any more
 		case now.Sub(time.Unix(it.Created, 0)) > outboxLife:
 			failed = append(failed, it)

@@ -138,7 +138,11 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		if second && i == 0 || slices.Contains(gone, t.Queue) {
 			continue
 		}
-		err := qm.DepositTo(ctx, t, env)
+		dctx, cancel, err := s.inTime(ctx, it)
+		if err == nil {
+			err = qm.DepositTo(dctx, t, env)
+		}
+		cancel()
 		if err == nil {
 			if stored < 0 {
 				stored = i
