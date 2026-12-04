@@ -104,6 +104,11 @@ type ServiceConfig struct {
 	Now    func() time.Time
 	Events Events
 	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
+	// Intro is this account's own introduction, carried by the letter that starts a session; nil or
+	// a nil result: none.
+	Intro func() *chatpb.Intro
+	// CardHash names the version of our card in every personal message; nil or a nil result: none.
+	CardHash func() []byte
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
 	// when Mail is a QueueMail.
 	Addresses Addresses
@@ -186,6 +191,8 @@ type Service struct {
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
 	// asked is when the recovery queue of an account was last asked for its address
 	asked map[[32]byte]time.Time
+	// cameWithIntro are the latest letters whose introduction held (TookIntro)
+	cameWithIntro [][32]byte
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
 	// inviting: when the invitations of a call stop leaving, by its ID (call.go)
@@ -235,6 +242,8 @@ type resolveEntry struct {
 
 // item is one outgoing message in the outbox.
 type item struct {
+	Carry     bool     `json:"carry,omitempty"` // it carries our introduction
+	Told      []byte   `json:"told,omitempty"`  // the version of our card in its envelope
 	ID        [16]byte `json:"id"`
 	To        [32]byte `json:"to"`
 	Plain     []byte   `json:"plain,omitempty"`
@@ -385,13 +394,21 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	msg := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	msg.Id = hex.EncodeToString(id[:])
+	if s.cfg.CardHash != nil {
+		msg.CardHash = s.cfg.CardHash()
+	}
 	plain, err := chatpb.PadPersonal(msg)
 	if err != nil {
 		return id, err
 	}
+	if msg.GetControl() == nil && msg.GetMetadata() == "" {
+		if err := s.introduceAhead(to, len(plain)); err != nil {
+			return id, err
+		}
+	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	s.mu.Lock()
 	if c := msg.GetCall(); c != nil {
 		it.Until = now.Add(callLife).UnixNano()
@@ -494,7 +511,11 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
 	_ = s.persist(it)
+	to, told := it.To, it.Told
 	s.mu.Unlock()
+	if st == StateDelivered && len(told) > 0 {
+		_ = s.cfg.Store.Put(toldKey(to), told) // lost, the introduction goes once more
+	}
 	if changed {
 		s.dlState(it, st)
 		s.emitStatus(it.ID, st)
@@ -719,10 +740,13 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 		in.PqxdhInit = init
 		s.report(it.To, pk.DeviceID, ReasonStarted)
 	}
-	raw, err := objects.Marshal(in)
+	raw, told, err := s.marshalInner(it.To, in, it.Carry)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	it.Told = told
+	s.mu.Unlock()
 	ik, err := keys.ParseKind(pk.Body.GetIk(), keys.X25519)
 	if err != nil {
 		return nil, err
@@ -769,7 +793,14 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 
 // dispatch hands an opened letter on. An error means the application did not take it.
 func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
+	s.noteCard(context.Background(), node, pm.GetCardHash())
 	if c := pm.GetControl(); c != nil {
+		if c.GetMailboxes() != nil {
+			return nil // the introduction it came with is read already
+		}
+		if c.GetAddressRequest() != nil {
+			s.answerAddressRequest(node) // and the application hears of it too
+		}
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
 			// ended is ignored

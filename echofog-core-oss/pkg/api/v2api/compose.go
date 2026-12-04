@@ -301,7 +301,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		dialer = cfg.Dialer(rt)
 	}
 	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
-		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry}
+		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry, Intros: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

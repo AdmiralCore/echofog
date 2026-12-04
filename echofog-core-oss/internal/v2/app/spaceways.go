@@ -15,9 +15,13 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -319,7 +323,7 @@ func (a *App) indexWays(spaces []convlog.Conv) {
 			members[pub] = true
 		}
 		for pub, r := range l.Reaches(c) {
-			if pub == self || !members[pub] || r.NotAfter <= now {
+			if pub == self || !members[pub] || r.NotAfter <= now || len(r.Card) == 0 { // mail alone: no way
 				continue
 			}
 			account := convsync.NodeOf(pub)
@@ -368,11 +372,17 @@ func (a *App) refreshSpaces(ctx context.Context) bool {
 	spaces := a.joinedSpaces()
 	a.indexWays(spaces)
 	rt, ok := a.spaceRT()
-	if !ok || !rt.ReachOnly() {
+	if !ok {
+		return true
+	}
+	self := a.cfg.Groups.cfg.Pub
+	if !rt.ReachOnly() { // no way to publish: how letters reach this node is all there is
+		for _, c := range spaces {
+			a.publishMail(ctx, rt, c, self)
+		}
 		return true
 	}
 	a.rotatePending(rt)
-	self := a.cfg.Groups.cfg.Pub
 	done := true
 	for _, c := range spaces {
 		if ctx.Err() != nil {
@@ -429,15 +439,110 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	if !l.Participant(c, l.Self()) {
 		return true
 	}
-	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter {
+	ext, kem := spaceMailOf(rt, c.Group)
+	a.publishMemberKeys(ctx, c, self, kem)
+	body := reachBody(way, ext)
+	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && sameMail(cur, body) {
 		return true
 	}
-	raw, _, err := l.AppendReach(c, convlog.EncodeReachBody(way.Card, way.Secret, way.Relay[:], way.NotAfter))
+	raw, _, err := l.AppendReach(c, body)
 	if err != nil {
 		return true
 	}
 	_ = a.cfg.Convs.Publish(ctx, c, raw)
 	return true
+}
+
+// publishMail writes the record of a member without a way into a space, once all of its mail part
+// is there and the log does not hold it.
+func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, self [32]byte) {
+	ext, kem := spaceMailOf(rt, c.Group)
+	if len(ext.Anchors) == 0 || ext.Queue == nil || len(ext.SealKey) != convlog.SealKeyLen {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	l := a.cfg.Convs.Log()
+	a.spc.pub.Lock()
+	defer a.spc.pub.Unlock()
+	if !l.Participant(c, l.Self()) {
+		return
+	}
+	a.publishMemberKeys(ctx, c, self, kem)
+	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)
+	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && sameMail(cur, body) {
+		return
+	}
+	raw, _, err := l.AppendReach(c, body)
+	if err != nil {
+		return
+	}
+	_ = a.cfg.Convs.Publish(ctx, c, raw)
+}
+
+// spaceMailRuntime is the part of *node.Runtime behind the mail of the spaces.
+type spaceMailRuntime interface {
+	SpaceMail(space string) (anchors []objects.Anchor, queue *chatpb.QueueRef, sealKey, kem []byte)
+	CloseSpaceQueue(space string) error
+}
+
+// spaceMailOf is the mail part of this node's record in a space, and the key that goes apart.
+func spaceMailOf(rt spaceRuntime, group string) (convlog.ReachExt, []byte) {
+	var ext convlog.ReachExt
+	m, ok := rt.(spaceMailRuntime)
+	if !ok {
+		return ext, nil
+	}
+	anchors, q, sealKey, kem := m.SpaceMail(group)
+	for _, an := range anchors {
+		ext.Anchors = append(ext.Anchors, &convlog.ReachAnchor{Node: bytes.Clone(an.Node[:]), Hs: bytes.Clone(an.HS[:])})
+	}
+	if q != nil {
+		ext.Queue = &convlog.ReachQueue{Anchor: q.GetAnchor(), Queue: q.GetQueue(), NotAfter: q.GetNotAfter()}
+	}
+	ext.SealKey = sealKey
+	return ext, kem
+}
+
+// reachBody is the record of a way with its mail part; one that does not fit the bound of a record
+// goes without it.
+func reachBody(way node.GroupWay, ext convlog.ReachExt) []byte {
+	if b := convlog.EncodeReachBodyExt(way.Card, way.Secret, way.Relay[:], way.NotAfter, ext); len(b) <= convlog.MaxReachBody {
+		return b
+	}
+	return convlog.EncodeReachBody(way.Card, way.Secret, way.Relay[:], way.NotAfter)
+}
+
+// sameMail says whether the record kept names the mail part that body does.
+func sameMail(cur convlog.Reach, body []byte) bool {
+	var next convlog.ReachBody
+	if proto.Unmarshal(body, &next) != nil || len(next.Anchors) != len(cur.Anchors) || !bytes.Equal(next.SealKey, cur.SealKey) {
+		return false
+	}
+	for i, an := range next.Anchors {
+		if !bytes.Equal(an.GetNode(), cur.Anchors[i].Node) || !bytes.Equal(an.GetHs(), cur.Anchors[i].HS) {
+			return false
+		}
+	}
+	q := next.SpaceQueue
+	if q == nil || cur.Queue == nil {
+		return q == nil && cur.Queue == nil
+	}
+	return bytes.Equal(q.Queue, cur.Queue.Queue) && bytes.Equal(q.Anchor, cur.Queue.Anchor) && q.NotAfter == cur.Queue.NotAfter
+}
+
+// publishMemberKeys writes the key of this member that does not fit its reach record, when the log
+// of the space does not hold it.
+func (a *App) publishMemberKeys(ctx context.Context, c convlog.Conv, self [32]byte, kem []byte) {
+	l := a.cfg.Convs.Log()
+	if len(kem) != convlog.MemberKEMLen || bytes.Equal(l.MemberKEMKeys(c)[self], kem) {
+		return
+	}
+	raw, _, err := l.AppendMemberKeys(c, convlog.EncodeMemberKeysBody(kem))
+	if err != nil {
+		return
+	}
+	_ = a.cfg.Convs.Publish(ctx, c, raw)
 }
 
 // spaceMemberGone acts on an account that is no member of a space any more. Its sessions by the
@@ -451,6 +556,9 @@ func (a *App) spaceMemberGone(group string, member [32]byte) {
 	}
 	if member == a.cfg.Groups.cfg.Pub {
 		_ = rt.RotateGroupPass(group) // we left: nobody reaches us by the space any more
+		if m, ok := rt.(spaceMailRuntime); ok {
+			_ = m.CloseSpaceQueue(group)
+		}
 		return
 	}
 	account := node.NodeID(convsync.NodeOf(member))

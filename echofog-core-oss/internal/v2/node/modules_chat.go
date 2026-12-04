@@ -213,6 +213,10 @@ func (r *Runtime) registerChat() {
 			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Now: r.clock.Now}
 		}
 	}
+	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
+	if kd, ok := cfg.Dir.(*chat.KnownDir); ok && mailDir != nil {
+		cfg.Addresses = introAddresses{r: r, known: kd, announced: mailDir}
+	}
 	svc, err := chat.NewService(cfg)
 	if err != nil {
 		cr.Close()
@@ -241,6 +245,7 @@ func (r *Runtime) registerChat() {
 			Now:       r.clock.Now,
 			// the letters of one answer together: a call signal among them goes first
 			HandleBatch: mailBatch(svc),
+			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
 			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
 			Limited:     func() bool { return r.Background() == BackgroundLimited },
 			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
@@ -379,7 +384,7 @@ func (r *Runtime) relayHandshakeKey(relay [32]byte, card []byte) ([]byte, error)
 			return c.HsKey.Key(), nil
 		}
 	}
-	return nil, errors.New("node: no card of the mailbox relay")
+	return nil, unknownAnchor(relay)
 }
 
 // anchorTimers keep a session with an anchor: a keepalive every 15 s, and a PING without an answer

@@ -88,8 +88,13 @@ type reachRecord struct {
 // depend on the time: whether the card is good now is for the reader.
 func checkReachBody(body []byte) (*ReachBody, error) {
 	var b ReachBody
-	if len(body) > MaxReachBody || proto.Unmarshal(body, &b) != nil ||
-		len(b.Card) == 0 || len(b.Card) > MaxReachCard || len(b.Secret) != ReachSecretLen || len(b.Relay) != 32 || b.NotAfter == 0 || !validReachMail(&b) {
+	if len(body) > MaxReachBody || proto.Unmarshal(body, &b) != nil || b.NotAfter == 0 || !validReachMail(&b) {
+		return nil, ErrBadBody
+	}
+	way := len(b.Card) > 0 && len(b.Card) <= MaxReachCard && len(b.Secret) == ReachSecretLen && len(b.Relay) == 32
+	// a member without a way names its mail alone, and then all of it (reach-card.md 7.5)
+	mail := len(b.Card)+len(b.Secret)+len(b.Relay) == 0 && len(b.Anchors) > 0 && b.SpaceQueue != nil && len(b.SealKey) == SealKeyLen
+	if !way && !mail {
 		return nil, ErrBadBody
 	}
 	return &b, nil
@@ -134,6 +139,7 @@ type recordHead struct {
 	Reg  Reg    `json:"g"`
 	Card []byte `json:"c,omitempty"`
 	KEM  []byte `json:"x,omitempty"`
+	Seal []byte `json:"k,omitempty"`
 }
 
 // keepLatest stores record under key when e is the latest event of its kind by its author, and
@@ -166,7 +172,7 @@ func (l *Log) keepLatest(t *txn, e *Event, key []byte, ba string, reg Reg, recor
 			strip()
 			return
 		default:
-			if len(cur.Card) != 0 || len(cur.KEM) != 0 {
+			if len(cur.Card) != 0 || len(cur.KEM) != 0 || len(cur.Seal) != 0 {
 				t.strip(eventKey(t.bc, ba, cur.Reg.S))
 			}
 		}
@@ -252,7 +258,7 @@ func (l *Log) Reaches(c Conv) map[[32]byte]Reach {
 	out := map[[32]byte]Reach{}
 	for _, en := range entries {
 		var r reachRecord
-		if json.Unmarshal(en.Value, &r) != nil || len(r.Pub) != authorLen || len(r.Card) == 0 {
+		if json.Unmarshal(en.Value, &r) != nil || len(r.Pub) != authorLen || len(r.Card) == 0 && len(r.SealKey) == 0 {
 			continue
 		}
 		out[[32]byte(r.Pub)] = r.Reach

@@ -119,6 +119,9 @@ func (a *App) Preview(text string) (LinkInfo, error) {
 	return info, err
 }
 
+// linkIntroducer is the optional part of Links that takes the intro of a link (objects.md §10.1).
+type linkIntroducer interface{ Introduce(link string) error }
+
 // AddByLink joins by a link and saves the contact. A link to this node, to a blocked contact or a
 // link that does not open is refused before anything is dialed; the session that comes back must
 // be with the node and the device of the link.
@@ -148,11 +151,17 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 			return Contact{}, ErrTooManyContacts
 		}
 	}
-	peer, err := a.cfg.Links.Redeem(ctx, link)
-	if err != nil {
-		return Contact{}, err
+	introduced := false
+	if i, ok := a.cfg.Links.(linkIntroducer); ok {
+		introduced = i.Introduce(link) == nil
 	}
-	if [32]byte(peer.Node) != node || [32]byte(peer.Device) != device {
+	peer, err := a.cfg.Links.Redeem(ctx, link)
+	switch {
+	case err != nil && introduced && errors.Is(err, links.ErrUnreachable):
+		// the node is away: the contact is saved and written to over the queue of its link
+	case err != nil:
+		return Contact{}, err
+	case [32]byte(peer.Node) != node || [32]byte(peer.Device) != device:
 		return Contact{}, errors.New("app: the session is not with the node of the link")
 	}
 	a.cmu.Lock()

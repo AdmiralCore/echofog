@@ -65,7 +65,10 @@ type Link struct {
 	// Epoch is the exit access generation of the link: 16 opaque bytes, nil when the link carries
 	// none (generation 0, objects.md §10.1). It is a bearer value, not part of the card: a card is
 	// public, so a new generation in it would be readable by the holder of an old link.
-	Epoch  []byte
+	Epoch []byte
+	// Intro is the parameter i as carried (decoded), nil when the link has none: the keys and the
+	// link queue of its owner (chat/pb ParseLinkIntro).
+	Intro  []byte
 	Method byte
 	// Node is the unsigned entry line n= of the link (bootstrap-list.md section 5), empty when the
 	// link has none or a bad one.
@@ -123,6 +126,24 @@ func encodeLink(card, secret, epoch []byte) (string, error) {
 	return s, nil
 }
 
+// MaxLinkIntro bounds the decoded parameter i of a link.
+const MaxLinkIntro = 8192
+
+// EncodeLinkIntro builds a link that also carries an intro (objects.md §10.1).
+func EncodeLinkIntro(card, secret, epoch, intro []byte) (string, error) {
+	if len(intro) == 0 || len(intro) > MaxLinkIntro {
+		return "", badLink("intro of %d bytes", len(intro))
+	}
+	s, err := EncodeLinkEpoch(card, secret, epoch)
+	if err != nil {
+		return "", err
+	}
+	if s += "&i=" + b64.EncodeToString(intro); len(s) > maxLink {
+		return "", badLink("link of %d bytes", len(s))
+	}
+	return s, nil
+}
+
 // WebLink returns the web form of a link: https://<join host>/join/#<link without echofog://>.
 func WebLink(joinHost, link string) string {
 	return "https://" + joinHost + "/join/#" + strings.TrimPrefix(link, "echofog://")
@@ -143,7 +164,7 @@ func WebForm(web, link string) string {
 
 // ParseLink parses a link or its web form. It decodes the card but does not verify it (see
 // Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card,
-// s, e, each at most once.
+// s, e, i, each at most once.
 func ParseLink(s string) (*Link, error) {
 	if len(s) > maxLink {
 		return nil, badLink("link of %d bytes", len(s))
@@ -170,8 +191,8 @@ func ParseLink(s string) (*Link, error) {
 	default:
 		return nil, badLink("not an echofog://join link")
 	}
-	var v, card, secret, epoch, node string
-	var seenV, seenCard, seenS, seenE bool
+	var v, card, secret, epoch, intro, node string
+	var seenV, seenCard, seenS, seenE, seenI bool
 	nodes := 0
 	order := 0
 	for _, kv := range strings.Split(q, "&") {
@@ -198,6 +219,11 @@ func ParseLink(s string) (*Link, error) {
 				return nil, badLink("e twice")
 			}
 			epoch, seenE, rank = val, true, 4
+		case "i":
+			if seenI {
+				return nil, badLink("i twice")
+			}
+			intro, seenI, rank = val, true, 5
 		case "n":
 			// unsigned and optional: a bad one is dropped below, it never refuses the link
 			node, nodes = val, nodes+1
@@ -254,6 +280,13 @@ func ParseLink(s string) (*Link, error) {
 			return nil, badLink("access generation")
 		}
 		l.Epoch = gen
+	}
+	if seenI {
+		in, err := b64.DecodeString(intro)
+		if err != nil || len(in) == 0 || len(in) > MaxLinkIntro {
+			return nil, badLink("intro")
+		}
+		l.Intro = in
 	}
 	if nodes == 1 {
 		l.Node = entryLine(node)

@@ -208,6 +208,10 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, chatpb.StatusDuplicate, false, false
 	}
 
+	if status, transient := s.introduceKeys(l.Node, in.Intro); status != chatpb.StatusOK {
+		return nil, status, transient, false
+	}
+
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node
 	var opened bool // the ratchet opened it: what fails from here on is the disk
@@ -246,8 +250,46 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	if err := s.pendingPut(l.hash, l.pendingLetter); err != nil {
 		return nil, chatpb.StatusRefused, true, false
 	}
+	// the letter opened: it is of this account, and so is what it says of its addresses
+	if in.Intro != nil {
+		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
+			s.rememberIntro(envelope)
+		}
+	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
+}
+
+// introduce hands the intro of a letter to the directory, before anything else of the letter is
+// checked: a stranger's first letter is verified against the keys it brings.
+func (s *Service) introduce(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(Introducer)
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	return s.introduced(node, o.Offer(node, in))
+}
+
+// introduceKeys takes the signed keys of an introduction, before its letter is opened.
+func (s *Service) introduceKeys(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(interface {
+		OfferKeys([32]byte, *chatpb.Intro) error
+	})
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	return s.introduced(node, o.OfferKeys(node, in))
+}
+
+// introduced is what follows an offer of an introduction of node.
+func (s *Service) introduced(node [32]byte, err error) (status uint32, transient bool) {
+	if err != nil {
+		return chatpb.StatusRefused, !errors.Is(err, ErrBadIntro)
+	}
+	s.mu.Lock()
+	delete(s.resolveCache, node) // an answer made before the introduction is out of date
+	s.mu.Unlock()
+	return chatpb.StatusOK, false
 }
 
 // decrypt opens the body of a letter with the session of its device, making the session for an
@@ -327,7 +369,7 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 
 // taken is what follows a letter the application took, with the state of its ratchet saved.
 func (s *Service) taken(l *letter) {
-	confirm := l.pm.GetControl() == nil
+	confirm := confirmed(l.pm)
 	if confirm {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}
@@ -434,7 +476,7 @@ func (s *Service) offer(p pendingLetter) {
 	// to move the ratchet.
 	l.Handed = true
 	_ = s.pendingPut(h, l.pendingLetter)
-	if pm.GetControl() == nil {
+	if confirmed(pm) {
 		s.receipt(p.Node, p.ID)
 	}
 }
