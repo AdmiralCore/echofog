@@ -7,8 +7,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -272,8 +274,25 @@ func LetterStored(ctx context.Context) (time.Time, bool) {
 	return at, ok
 }
 
+// roomAnnouncement says whether metadata is an announcement of a voice room: a call that is under way ("call",
+// "alive") or somebody who enters its channel ("enter"). The keys are read exactly as written.
+func roomAnnouncement(md string) bool {
+	body, ok := strings.CutPrefix(md, "fogcall2:")
+	if !ok || len(body) > maxRoomAnnouncement {
+		return false
+	}
+	var w map[string]json.RawMessage
+	var k, r string
+	if json.Unmarshal([]byte(body), &w) != nil || json.Unmarshal(w["k"], &k) != nil || json.Unmarshal(w["r"], &r) != nil {
+		return false
+	}
+	return r != "" && (k == "call" || k == "alive" || k == "enter")
+}
+
+const maxRoomAnnouncement = 1 << 10
+
 // spaceMail says whether a message is one of those a letter to a member carries: an event of a log, a
-// message of a comparison or a request for an address, alone. A member of a space is no contact.
+// message of a comparison, a request for an address or an announcement of a voice room, alone. A member of a space is no contact.
 func spaceMail(m *chatpb.PersonalMessageProto) bool {
 	parts := 0
 	if len(m.GetConvEvent()) > 0 {
@@ -288,8 +307,15 @@ func spaceMail(m *chatpb.PersonalMessageProto) bool {
 		}
 		parts++
 	}
+	room := roomAnnouncement(m.GetMetadata())
+	if room {
+		parts++
+	}
 	rest := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	rest.Id, rest.Pad, rest.ConvEvent, rest.ConvSync, rest.Control = "", nil, nil, nil, nil
+	if room {
+		rest.Metadata, rest.Timestamp = "", 0
+	}
 	return parts == 1 && proto.Size(rest) == 0
 }
 

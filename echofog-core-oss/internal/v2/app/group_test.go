@@ -54,6 +54,7 @@ type gNode struct {
 type gLetter struct {
 	from, to [32]byte
 	pm       *chatpb.PersonalMessageProto
+	letter   bool // it came into the queue of a member of the space
 }
 
 type gWorld struct {
@@ -73,6 +74,9 @@ type gWorld struct {
 	drop func(gLetter) bool
 	// outbox says where a sent message is, as chat/2 does; nil: it knows of none
 	outbox func([16]byte) (chat.State, bool)
+	// session says whether two nodes hold a session; unseen whether a member has not been heard of
+	session func(a, b [32]byte) bool
+	unseen  func([32]byte) bool
 }
 
 type gPort struct {
@@ -89,7 +93,7 @@ func (p *gPort) Send(_ context.Context, to [32]byte, m *chatpb.PersonalMessagePr
 	if m.GetType() == chatpb.PersonalMessageType_MSG_TYPE_FILE {
 		p.w.fileOffers++
 	}
-	p.w.queue = append(p.w.queue, gLetter{p.self, to, proto.Clone(m).(*chatpb.PersonalMessageProto)})
+	p.w.queue = append(p.w.queue, gLetter{from: p.self, to: to, pm: proto.Clone(m).(*chatpb.PersonalMessageProto)})
 	p.w.sentLog = append(p.w.sentLog, p.w.queue[len(p.w.queue)-1])
 	p.w.toNode[to]++
 	return id, nil
@@ -133,6 +137,10 @@ func (w *gWorld) drain() {
 		drop := w.drop
 		w.mu.Unlock()
 		if dst == nil || (drop != nil && drop(l)) {
+			continue
+		}
+		if l.letter {
+			_ = dst.app.SpaceLetters().TakeMember(context.Background(), w.pubs[l.from], l.pm)
 			continue
 		}
 		dst.app.OnIncoming(context.Background(), l.from, l.pm)

@@ -100,6 +100,10 @@ type callWire struct {
 	// merging of two rooms of one channel. LV says the room is live. Both go in "call" and "alive".
 	AG *uint32 `json:"ag,omitempty"`
 	LV bool    `json:"lv,omitempty"`
+	// NM is how many are in the room by the count of the announcer, NC a nonce of 8 bytes (base64url) that makes
+	// every announcement one of its own: a second copy is dropped. Neither is signed apart, as AG and LV.
+	NM int    `json:"nm,omitempty"`
+	NC string `json:"nc,omitempty"`
 }
 
 // maxRoomAge bounds the age a call announcement may claim, in seconds.
@@ -115,6 +119,13 @@ type gcall struct {
 	heardMod  bool                  // a moderator has announced the room's state since this node knew the call
 	stage     *stageCall            // the stage of the call (stage.go)
 	aliveSent time.Time
+	// born is when a live room began by the count of this node (zero: not a live room); beaconHeard is when
+	// another last announced it as live (roommerge.go).
+	born        time.Time
+	beaconHeard time.Time
+	// mailed is when this node last wrote the live room into queues; byLetter, that it was told of by letter.
+	mailed   time.Time
+	byLetter bool
 }
 
 // callBook is what this node knows of the calls of its groups.
@@ -134,6 +145,7 @@ type callBook struct {
 	stashPost  []func()
 	diceOptOut bool
 	diceAfter  func(d time.Duration, f func()) *time.Timer
+	rooms      roomBook // what is remembered of voice rooms (roommerge.go)
 }
 
 // endedCall remembers a call of a room or a group that was closed, so a keep-alive that crossed the
@@ -250,8 +262,9 @@ func (a *App) callSend(ctx context.Context, to [][32]byte, w callWire) {
 	if err != nil {
 		return
 	}
-	for _, n := range to {
-		_, err := a.cfg.Chat.Send(ctx, n, &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)})
+	pm := &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)}
+	for _, n := range a.routeRoom(ctx, to, w, pm) {
+		_, err := a.cfg.Chat.Send(ctx, n, pm)
 		if w.K == "call" || w.K == "end" || err != nil {
 			dlCall("call send", w.G, w.R, w.C, "kind", w.K, "to", chat.ShortID(n[:]), "result", chat.ErrorClass(err))
 		}
@@ -264,7 +277,7 @@ func (b *callBook) live(key string, now time.Time) *gcall {
 	if !ok {
 		return nil
 	}
-	if now.Sub(time.Unix(g.LastSeen, 0)) > callAliveFor {
+	if now.Sub(time.Unix(g.LastSeen, 0)) > g.lapse() {
 		delete(b.m, key)
 		group, room, _ := strings.Cut(key, "\x00")
 		dlCall("call expired", group, room, g.CallID)
@@ -319,7 +332,7 @@ func (b *callBook) put(key string, g *gcall, now time.Time) bool {
 	}
 	if _, ok := b.m[key]; !ok && len(b.m) >= maxGroupCalls {
 		for k, old := range b.m { // the lapsed go first
-			if now.Sub(time.Unix(old.LastSeen, 0)) > callAliveFor {
+			if now.Sub(time.Unix(old.LastSeen, 0)) > old.lapse() {
 				delete(b.m, k)
 			}
 		}
@@ -359,8 +372,21 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	if err != nil {
 		return GroupCallInfo{}, err
 	}
-	now := a.nowT()
 	key := callKey(group, room)
+	self := a.selfNodeHex()
+	if room != "" {
+		a.gc.mu.Lock()
+		g := a.gc.live(key, a.nowT())
+		if g != nil && g.silent(self, a.nowT(), roomSilent) {
+			delete(a.gc.m, key)
+			g = nil
+		}
+		a.gc.mu.Unlock()
+		if g == nil {
+			a.askRoom(ctx, c, group, room)
+		}
+	}
+	now := a.nowT()
 	a.gc.mu.Lock()
 	if g := a.gc.live(key, now); g != nil {
 		out := g.snapshot()
@@ -368,7 +394,6 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 		dlCall("room found", group, room, out.CallID)
 		return out, nil
 	}
-	self := a.selfNodeHex()
 	owner := cv.Log().Self().String() // the account that owns the call
 	media := a.callPeer().String()    // the call layer's peer that coordinates it
 	g := &gcall{GroupCallInfo: GroupCallInfo{Room: room, CallID: call.NewInviteSecret(), Coordinator: media, From: self,
@@ -379,14 +404,23 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	}
 	g.stg().confirmed = true // this node started the call: the starter is itself
 	g.stg().st.Enter(now)
+	if room != "" {
+		g.born, g.mailed = now, now
+	}
+	first := callWire{V: 1, K: "call", G: group, R: room, C: g.CallID, O: owner, D: media, F: self}
+	g.liveMark(&first, now)
 	out := g.snapshot()
 	sn, sm, sr := a.stageAnnounce(g, key)
 	a.gc.mu.Unlock()
+	if room != "" {
+		a.armBeacons()
+	}
 	sv := a.stageSV(out.CallID)
 	wv, wk := a.whisperAnnounce(out.CallID)
+	first.WV, first.WK, first.SK = wv, wk, a.signAnnounce(out.CallID)
+	first.SV, first.SN, first.SM, first.SR = sv, sn, sm, sr
 	dlCall("room created", group, room, out.CallID)
-	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID),
-		SV: sv, SN: sn, SM: sm, SR: sr})
+	a.callSend(ctx, a.others(c), first)
 	return out, nil
 }
 
@@ -438,6 +472,9 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	}
 	g.LastSeen = now.Unix()
 	if _, was := g.in[self]; !was {
+		if g.mailed.IsZero() {
+			g.mailed = now
+		}
 		g.stg().st.Enter(now) // this node enters the call: the hold of a late entry starts (stage.md §4.3)
 	}
 	g.in[self] = now.Unix()
@@ -446,6 +483,20 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		return nil
 	}
 	g.aliveSent = now
+	wire, finish := a.aliveLocked(cv, c, g, key, group, room, coordinator)
+	a.gc.mu.Unlock()
+	if room != "" {
+		a.armBeacons()
+	}
+	finish(&wire)
+	a.callSend(ctx, a.others(c), wire)
+	return nil
+}
+
+// aliveLocked is the keep-alive of a call this node is in; finish adds, outside the lock, what is asked of the
+// call layer. Call with gc.mu held.
+func (a *App) aliveLocked(cv Convs, c convlog.Conv, g *gcall, key, group, room, coordinator string) (callWire, func(*callWire)) {
+	self, callID := a.selfNodeHex(), g.CallID
 	// the call keeps the starter and the owner it got from the signed start: this sender's own
 	// account is neither, and a member that missed the start must not pin the call on this node.
 	owner, from := g.owner, g.From
@@ -464,16 +515,16 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 		sw = switchesWire(a.gc.switchesOf(key)) // a member who comes late learns the switches from a moderator
 	}
 	sn, sm, sr := a.stageAnnounce(g, key)
-	a.gc.mu.Unlock()
-	sv := a.stageSV(callID)
-	wv, wk := a.whisperAnnounce(callID)
-	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, WV: wv, WK: wk, SK: a.signAnnounce(callID),
-		SV: sv, SN: sn, SM: sm, SR: sr}
+	wire := callWire{V: 1, K: "alive", G: group, R: room, C: callID, O: owner, D: coordinator, F: from, S: sw, SN: sn, SM: sm, SR: sr}
 	if dsl != "" { // a call with a door repeats its salt and version in every keep-alive (services.md 9.4.4)
 		wire.DV, wire.SL = 1, dsl
 	}
-	a.callSend(ctx, a.others(c), wire)
-	return nil
+	g.liveMark(&wire, a.nowT())
+	return wire, func(w *callWire) {
+		w.SV = a.stageSV(callID)
+		w.WV, w.WK = a.whisperAnnounce(callID)
+		w.SK = a.signAnnounce(callID)
+	}
 }
 
 // EndGroupCall ends the call of a group or a room for everybody.
@@ -534,6 +585,7 @@ func (a *App) ForgetGroupCalls() {
 	a.gc.ended = nil
 	a.gc.sw = nil
 	a.gc.limit = nil
+	a.gc.rooms.stop()
 	a.gc.mu.Unlock()
 	for _, id := range ids {
 		a.stageGone(id)
@@ -622,8 +674,14 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	if _, ok := a.cfg.Groups.rec(w.G); !ok {
 		return true
 	}
-	pub, err := a.cfg.PubOf(ctx, from)
-	if err != nil || convsync.NodeOf(pub) != from {
+	pub, byLetter := letterOf(ctx)
+	if !byLetter {
+		var err error
+		if pub, err = a.cfg.PubOf(ctx, from); err != nil {
+			return true
+		}
+	}
+	if convsync.NodeOf(pub) != from {
 		return true
 	}
 	c := convlog.Group(w.G)
@@ -645,6 +703,11 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		return true // a blocked contact does not ring, whatever group it speaks in
 	}
 	now := a.nowT()
+	if w.R != "" && byLetter && (w.K == "call" || w.K == "alive" || w.K == "enter") {
+		if at, ok := roomStored(ctx); ok && now.Sub(at) > roomStale {
+			return true // it lay too long: whatever it says of the room is over
+		}
+	}
 	key := callKey(w.G, w.R)
 	fromHex := hex.EncodeToString(from[:])
 	// Who started the call: the sender of a "call", or the starter a keep-alive carries (only a
@@ -674,6 +737,11 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			a.gc.mu.Unlock()
 			return true // a door id that does not commit to its starter, or one that disagrees with its record
 		}
+		if w.R != "" && w.NC != "" && a.gc.rooms.replayed(w.C, w.NC, now) {
+			a.gc.mu.Unlock()
+			return true
+		}
+		live := w.R != "" && w.AG != nil && w.DV == 0
 		if fresh {
 			if a.gc.justEnded(key, w.C, now) {
 				a.gc.mu.Unlock()
@@ -682,8 +750,22 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			if g != nil {
 				dlCall("room announced: another call of the same channel", w.G, w.R, w.C, "known", dlCallID(g.CallID), "from", chat.ShortID(from[:]))
 			}
-			// a call that is going on changes hands only with who owns it; a new one is spaced out and capped
-			if g != nil && !a.ownsCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) || !a.gc.admit(a, w.G, key, fromHex, now) {
+			merged := false
+			if g != nil && live && !g.born.IsZero() {
+				// two live rooms of one channel: the table of merging decides, whoever the announcer is
+				replace, mev, mpost := a.otherRoom(g, key, &w, fromHex, byLetter, now)
+				if !replace {
+					a.gc.mu.Unlock()
+					for _, ev := range mev {
+						a.emitGroup(ev)
+					}
+					return true
+				}
+				merged = true
+				evs, post = append(evs, mev...), append(post, mpost...)
+			} else if g != nil && !a.ownsCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) ||
+				!(g == nil && a.gc.rooms.asked(key)) && !a.gc.admit(a, w.G, key, fromHex, now) { // an answer we wait for is not spaced out
+				// a call that is going on changes hands only with who owns it; a new one is spaced out and capped
 				a.gc.mu.Unlock()
 				return true
 			}
@@ -691,9 +773,18 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 				owner: w.O, in: map[string]int64{}}
 			g.door = a.doorOf(&w, started)
 			a.confirmStarter(g, &w, fromHex) // only here, when the record is made (U1)
+			if live {
+				g.born = now.Add(-time.Duration(*w.AG) * time.Second)
+				if byLetter && !merged {
+					a.gc.rooms.credible(key+"\x00"+w.C, *w.AG, now)
+				}
+			}
 			if !a.gc.put(key, g, now) {
 				a.gc.mu.Unlock()
 				return true
+			}
+			if w.R != "" {
+				a.gc.rooms.found(key)
 			}
 			kind := "callactive" // a call that is under way, or a room's: never rings
 			if w.K == "call" && w.R == "" {
@@ -701,7 +792,15 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			}
 			dlCall("room announced", w.G, w.R, w.C, "from", chat.ShortID(from[:]), "rings", kind == "call")
 			evs = append(evs, GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R})
+		} else if live && byLetter && !g.born.IsZero() && a.gc.rooms.credible(key+"\x00"+w.C, *w.AG, now) {
+			if born := now.Add(-time.Duration(*w.AG) * time.Second); born.Before(g.born) {
+				g.born = born // the room is as old as the oldest count of those in it
+			}
 		}
+		if w.LV {
+			g.beaconHeard = now
+		}
+		g.byLetter = g.byLetter || byLetter
 		g.LastSeen = now.Unix()
 		a.doorNoteAlive(g, &w, now)
 		a.noteWhisper(g, &w, fromHex, pm.GetTimestamp(), l.RightsIn(c, peer, w.R).Moderate)
@@ -733,6 +832,11 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		// and a moderator's node tells a member who has just come in what the room's switches are
 		if w.R != "" && isNew && fromHex != a.selfNodeHex() && l.RightsIn(c, l.Self(), w.R).Moderate {
 			announce = a.gc.switchesOf(key)
+		}
+	case "enter":
+		if a.answerEnter(g, key, fromHex, now) {
+			id := g.CallID
+			post = append(post, func() { a.roomAnswer(ctx, w.G, w.R, id, from) })
 		}
 	case "leave":
 		if g != nil && g.CallID == w.C {
