@@ -187,12 +187,20 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 func TestAddContactFromSpaceRefusesOneself(t *testing.T) {
 	w, ns, id := team(t, 3)
 	carol := ns[2]
-	if err := carol.app.SetAllowContactFromSpaces(context.Background(), true); err != nil {
+	ctx := context.Background()
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
 	if err := carol.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrSelf) {
-		t.Fatalf("AddContactFromSpace of oneself: %v, want ErrSelf", err)
+		t.Fatalf("with a valid permit of one's own: %v, want ErrSelf", err)
+	}
+	w.clk.off.Add(int64(8 * 24 * time.Hour))
+	if err := carol.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrSelf) {
+		t.Fatalf("with an expired permit of one's own: %v, want ErrSelf", err)
 	}
 	list, err := carol.app.Contacts()
 	if err != nil {
