@@ -5,6 +5,8 @@
   import { draftOf, keepDraft } from '../../stores/drafts.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
+  import { highlight } from '../../mentions.js';
+  import { atNames, mentionPeople, withNames } from '../../stores/mentionPeople.js';
   import { linkify, linkHost } from '../../linkify.js';
   import { t, lang } from '../../i18n/index.js';
   import Avatar from '../../components/ui/Avatar.svelte';
@@ -49,7 +51,7 @@
   export let conv;
 
   const chat = useChat();
-  const { quoteOf, authorName } = chat;
+  const { quoteOf, authorName, nameOf } = chat;
   let composer;
   let text = '';
   let editing = null;
@@ -108,12 +110,14 @@
     if (!outgoing || sending || !$thread) return;
     sending = true;
     const wasEditing = !!editing;
+    const { mentions, mentionAll } = e.detail || {};
     const ok = editing
       ? editing.text === outgoing || (await editMessage(editing.id, outgoing))
-      : await send(outgoing, { threadRoot: $thread.root, metadata });
+      : await send(outgoing, { threadRoot: $thread.root, metadata, mentions, mentionAll });
     if (ok) {
       text = '';
       editing = null;
+      if (!wasEditing) composer?.forgetSent();
       if (!wasEditing) composer?.resetTone(); // only a sent comment takes the tone of the next one
     }
     sending = false;
@@ -153,7 +157,7 @@
           {#if c.deleted}
             <span class="gone-text small">{$t('chats.deletedMsg')}</span>
           {:else}
-            <span class="text">{#each linkify(c.text) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{p.text}</a>{:else}{p.text}{/if}{/each}</span>
+            <span class="text">{#each withNames(highlight(linkify(c.text), c, atNames(c, $nameOf, $mentionPeople[conv.id])), c, $nameOf, $me.id, $t('chats.You')) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{p.text}</a>{:else if p.mention}<span class="at" class:me={c.mentioned}>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
           {/if}
           {#if !c.deleted && c.reactions.length}
             <div class="reactions">
@@ -170,12 +174,14 @@
     {/each}
   </div>
   {#if conv.can.send}
-    <Composer bind:this={composer} bind:text {editing} thread busy={sending} placeholder={$t('chats.writeComment')}
+    <Composer bind:this={composer} {conv} bind:text {editing} thread busy={sending} placeholder={$t('chats.writeComment')}
       on:submit={submit} on:cancel={() => { editing = null; text = ''; }} on:escape={closeThread} on:goto={(e) => chat.goTo(e.detail)} />
   {/if}
 </aside>
 
 <style>
+  .at { font-weight: 700; }
+  .at.me { background: var(--accent-soft); border-radius: 4px; }
   .th-title { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .th-title-form input { padding: 6px 10px; font-size: 14px; }
 </style>

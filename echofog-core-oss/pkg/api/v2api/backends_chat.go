@@ -2,6 +2,7 @@ package v2api
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -125,8 +126,13 @@ func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)
 	if err := b.checkDoodle(ctx, ref, req); err != nil {
 		return ChatMessage{}, Err(err)
 	}
-	m, err := b.app.ChatSend(ctx, AppRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread})
+	m, err := b.app.ChatSend(ctx, AppRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread,
+		Mentions: req.Mentions, MentionAll: req.MentionAll})
 	if err != nil {
+		// somebody named whose key is not known refuses the whole message: say what to take out
+		if m.ID == "" && len(req.Mentions) > 0 && errors.Is(err, app.ErrBadMessage) {
+			return ChatMessage{}, &UserError{Msg: "Не удалось узнать, кто упомянут: уберите упоминание и повторите"}
+		}
 		// the message is written and queued even when the send failed: the UI repeats the sending,
 		// it does not write the message again (the app returns it together with the error)
 		if m.ID != "" {
@@ -178,7 +184,7 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
 		}
 		return ConvCan{Send: rights.Send, Files: rights.Media, Links: rights.Links, Threads: rights.Threads, React: rights.React,
 			Pin: rights.Pin, Manage: rights.Manage, Channels: rights.Manage, Roles: rights.Roles, Invite: rights.Invite,
-			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info}
+			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info, MentionAll: rights.MentionAll}
 	}
 	if e.Request || e.Blocked {
 		return ConvCan{}

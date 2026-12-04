@@ -130,9 +130,11 @@
       ok = editing.text === outgoing || (await editMessage(editing.id, outgoing));
       if (ok) editing = null;
     } else {
-      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata });
+      const { mentions, mentionAll } = e.detail || {};
+      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata, mentions, mentionAll });
       if (ok) {
         replyTo = null;
+        composer?.forgetSent();
         composer?.resetTone(); // only a sent message takes the tone of the next one
       }
     }
@@ -416,7 +418,7 @@
       {#if slowLeft > 0 && !editing}
         <p class="small muted bar slow" transition:fly={{ y: 6, duration: DUR('--dur') }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>
       {/if}
-      <Composer bind:this={composer} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
+      <Composer bind:this={composer} {conv} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
         files={conv.can.files} busy={sending || (!editing && slowLeft > 0)}
         placeholder={conv.kind === 'group' ? $t('chats.writeIn', { name: channelName || $t('chats.mainChannel') }) : $t('chats.writeMessage')}
         on:submit={submit} on:cancel={cancelCompose} on:editlast={editLast} on:attach={() => slowLeft > 0 || pickAndSend(conv, $activeChannel)} on:goto={(e) => list?.goTo(e.detail)} />

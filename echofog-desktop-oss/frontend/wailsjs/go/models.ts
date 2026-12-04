@@ -1584,6 +1584,7 @@ export namespace node {
 	    stream: boolean;
 	    slowFree?: boolean;
 	    info?: boolean;
+	    mentionAll?: boolean;
 	    mutedUntil?: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1606,6 +1607,7 @@ export namespace node {
 	        this.stream = source["stream"];
 	        this.slowFree = source["slowFree"];
 	        this.info = source["info"];
+	        this.mentionAll = source["mentionAll"];
 	        this.mutedUntil = source["mutedUntil"];
 	    }
 	}
@@ -2466,6 +2468,8 @@ export namespace node {
 	    text: string;
 	    replyTo?: string;
 	    thread?: string;
+	    mentions?: string[];
+	    mentionAll?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SendRequest(source);
@@ -2476,6 +2480,8 @@ export namespace node {
 	        this.text = source["text"];
 	        this.replyTo = source["replyTo"];
 	        this.thread = source["thread"];
+	        this.mentions = source["mentions"];
+	        this.mentionAll = source["mentionAll"];
 	    }
 	}
 	export class SettingsDTO {

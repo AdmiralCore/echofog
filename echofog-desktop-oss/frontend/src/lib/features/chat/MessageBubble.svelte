@@ -3,6 +3,8 @@
   import { savedIds } from '../../stores/saved.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
+  import { highlight } from '../../mentions.js';
+  import { atNames, mentionPeople, withNames } from '../../stores/mentionPeople.js';
   import { linkify, mark, linkHost } from '../../linkify.js';
   import { t, lang, tr } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
@@ -210,7 +212,7 @@
     {/if}
   {:else}
     {#if !cardOnly}
-      <span class="text">{#if tone}<ToneText still={reduced} {tone} parts={mark(linkify(m.text), q).map((p) => ({ ...p, title: p.href ? linkHost(p.href) : undefined }))} openLink={(e, href) => chat.openLink(e, href)} />{:else}{#each mark(linkify(m.text), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</span>
+      <span class="text">{#if tone}<ToneText still={reduced} {tone} parts={mark(withNames(highlight(linkify(m.text), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q).map((p) => ({ ...p, title: p.href ? linkHost(p.href) : undefined }))} openLink={(e, href) => chat.openLink(e, href)} />{:else}{#each mark(withNames(highlight(linkify(m.text), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mention}<span class="at" class:me={m.mentioned}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</span>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</span>
     {/if}
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} bind:shown={cardShown} />{/if}
   {/if}
@@ -278,6 +280,9 @@
   }
   .doodle-err { margin: 4px 0 0; color: var(--danger, #e5484d); }
   .doodle-ref { display: inline-flex; align-items: center; gap: 6px; }
+
+  .at { font-weight: 700; }
+  .at.me { background: var(--accent-soft); border-radius: 4px; }
 
   /* ---- combos (docs/protocol/v2/combos.md) -------------------------------------------------- */
   /* over the chat, never in its flow: the feed keeps its height and the scroll its place */

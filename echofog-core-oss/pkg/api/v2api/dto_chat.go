@@ -121,6 +121,8 @@ type ConvCan struct {
 	SlowFree bool `json:"slowFree,omitempty"`
 	// Info: change the group's name and description (manage group).
 	Info bool `json:"info,omitempty"`
+	// MentionAll: write "@all".
+	MentionAll bool `json:"mentionAll,omitempty"`
 	// MutedUntil: I am in a timeout until then (unix seconds; 0 none)
 	MutedUntil int64 `json:"mutedUntil,omitempty"`
 }
@@ -464,6 +466,9 @@ type SendRequest struct {
 	// (docs/protocol/v2/doodles.md), a tone, and so on. It never changes how an older client shows
 	// the message: the text stays the fallback.
 	Metadata string `json:"metadata,omitempty"`
+	// Mentions are the node IDs the message names; MentionAll names everybody (needs the right).
+	Mentions   []string `json:"mentions,omitempty"`
+	MentionAll bool     `json:"mentionAll,omitempty"`
 }
 
 // VoiceMemberDTO is one member present in a voice room.
