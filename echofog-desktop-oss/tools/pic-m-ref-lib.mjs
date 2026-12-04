@@ -54,3 +54,4 @@ export function compareTable(lines) {
     return `| ${l.clip} | ${l.scenario} | ${both(l.ours)} | ${both(l.sunshine)} | ${both(l['obs-ll'])} | ${both(l['obs-default'])} | ${l.spread == null ? '-' : l.spread.toFixed(2)} | ${f(p?.gap.sunshine)} | ${f(p?.gap.obsLL)} | ${f(p?.gap.p5)} | ${f(top)} | ${p ? (p.ok ? 'да' : 'нет') : '-'} |`;
   }).join('\n') + '\n';
 }
+export const pictureStats = () => ({});

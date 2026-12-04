@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PROFILES, refArgs, packetsCSV, parity, compareTable } from './pic-m-ref-lib.mjs';
+import { PROFILES, refArgs, packetsCSV, parity, compareTable, pictureStats } from './pic-m-ref-lib.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
 
 const after = (a, flag) => a[a.indexOf(flag) + 1];
@@ -60,4 +60,24 @@ test('the table names the gap to each reference and the verdict per clip', () =>
   const s = (vmafMean, vmafP5) => ({ vmafMean, vmafP5 });
   const t = compareTable([{ clip: 'cuts', scenario: '1080p60@12', ours: s(72, 57), sunshine: s(75, 60), 'obs-ll': s(74, 61), 'obs-default': s(82, 70), spread: 0.01 }]);
   assert.match(t, /\| cuts \| 1080p60@12 \| 72\.0 \/ 57\.0 \| 75\.0 \/ 60\.0 \| 74\.0 \/ 61\.0 \| 82\.0 \/ 70\.0 \|.*\| -10\.0 \| нет \|/);
+});
+
+test('pictureStats: filler units (type 12) are counted out of the bitrate of the picture', () => {
+  const stream = Buffer.from([
+    0, 0, 0, 1, 0x67, 1, 2, // SPS
+    0, 0, 1, 0x0c, 0xff, 0xff, 0xff, 0x80, // filler, short start code: 8 bytes
+    0, 0, 0, 1, 0x65, 9, 9, // a slice
+    0, 0, 0, 1, 0x0c, 0xff, 0x80, // filler at the end: 7 bytes
+  ]);
+  assert.equal(stream.length, 29);
+  const s = pictureStats(stream, 2, 60);
+  assert.equal(s.fillerBytes, 15);
+  assert.equal(s.pictureMbps, (14 * 8 * 60) / 2 / 1e6);
+});
+
+test('the table names the bitrate of the picture on every side', () => {
+  const s = (pictureMbps) => ({ vmafMean: 90, vmafP5: 80, pictureMbps });
+  const t = compareTable([{ clip: 'game3d', scenario: '1080p60@8', ours: s(7.38), sunshine: s(7.05), 'obs-ll': s(8.55), 'obs-default': s(undefined), spread: 0 }]);
+  assert.match(t.split('\n')[0], /picture Mbit\/s ours \/ Sunshine \/ OBS ll \/ OBS default/);
+  assert.match(t, /\| 7\.38 \/ 7\.05 \/ 8\.55 \/ - \|/);
 });
