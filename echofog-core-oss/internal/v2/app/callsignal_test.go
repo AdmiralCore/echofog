@@ -219,6 +219,9 @@ func TestStrangersPushOutNeitherTheCallOfAFriendNorOurs(t *testing.T) {
 	}
 	<-g.waits
 	for n := range 600 {
+		if n%50 == 49 {
+			g.now = g.now.Add(61 * time.Second) // so that all of them are heard, not only those of one minute
+		}
 		g.r.Handle(stranger(n), signal(fmt.Sprint("call_s", n), chatpb.CallKind_CALL_KIND_INVITE), g.now)
 		g.r.Handle(stranger(n), signal(fmt.Sprint("call_c", n), chatpb.CallKind_CALL_KIND_CANCEL), g.now)
 	}
