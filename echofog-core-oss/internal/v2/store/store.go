@@ -148,11 +148,7 @@ func Open(opts Options) (*Store, error) {
 
 	badgerOpts := badgerOptions(opts)
 
-	// A process killed while it made a memtable or a value log leaves an empty one, which fails the
-	// next open.
-	if err := removeEmptyMemtables(opts.Dir, opts.Log); err != nil {
-		return nil, err
-	}
+	// A process killed while it made a value log leaves an empty one, which fails the next open.
 	if err := removeEmptyValueLog(opts.Dir, opts.Log); err != nil {
 		return nil, err
 	}
@@ -171,6 +167,10 @@ func Open(opts Options) (*Store, error) {
 			opts.Log.Warn("store: migrating", "from", version, "to", Schema, "backup", backup)
 		}
 	}
+
+	// A process killed while it made a memtable leaves an empty one, which fails the next open. A
+	// running one has such a file for a moment too: it goes only under the directory lock.
+	badgerOpts.OnDirectoryLocked = func() error { return removeEmptyMemtables(opts.Dir, opts.Log) }
 
 	db, err := badger.Open(badgerOpts)
 	if err != nil {

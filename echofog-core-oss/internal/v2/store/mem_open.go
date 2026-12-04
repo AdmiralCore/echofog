@@ -15,6 +15,7 @@ const memtableExt = ".mem"
 // removeEmptyMemtables removes the memtable logs of no bytes. A process killed between creating one
 // and giving it its size leaves such a file; badger takes it for one it has just made and fails the
 // open (dgraph-io/badger#2207, #2331). It holds no record. Nothing else is touched.
+// Call it only while holding the directory lock: a running store has such a file for a moment.
 func removeEmptyMemtables(dir string, log *slog.Logger) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
