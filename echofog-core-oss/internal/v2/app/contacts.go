@@ -112,6 +112,14 @@ func (a *App) saveContact(node string, r contactRec) error {
 // IsBlocked says whether the account is a blocked contact.
 func (a *App) IsBlocked(account [32]byte) bool { return errors.Is(a.contactOK(account), ErrBlocked) }
 
+// DMWritable says whether the direct chat with a node takes what I write: a contact that is not blocked.
+func (a *App) DMWritable(node string) bool {
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	r, err := a.loadContact(node)
+	return err == nil && !r.Blocked
+}
+
 // Contacts lists contacts by alias.
 // IsContact says whether the account is one of the contacts and not blocked.
 func (a *App) IsContact(account [32]byte) bool { return a.contactOK(account) == nil }
