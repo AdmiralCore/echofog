@@ -47,15 +47,33 @@ func ErrorClass(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "stopped"
 	case errors.Is(err, mailbox.ErrRefused):
-		return "mailbox-refused"
-	case errors.Is(err, mailbox.ErrUnknownQueue):
+		return "refused-by-anchor"
+	case errors.Is(err, ErrQueueFull):
+		return "quota"
+	case errors.Is(err, ErrAnchorUnknown):
+		return "anchor-unknown"
+	case errors.Is(err, ErrNoRelays):
+		return "no-relays"
+	case errors.Is(err, mailbox.ErrUnknownQueue), errors.Is(err, ErrNoQueue):
 		return "unknown-queue"
 	case errors.Is(err, mailbox.ErrPowInvalid):
 		return "bad-pow"
 	case errors.Is(err, mailbox.ErrNoAnswer), errors.Is(err, ErrNoAnswer):
 		return "no-answer"
+	case errors.Is(err, ErrRelayDial):
+		return "dial"
 	}
 	return "error"
+}
+
+// depositCauses says in words of our own what stands behind a class of a refused deposit.
+var depositCauses = map[string]string{
+	"anchor-unknown":    "no key of the mailbox relay",
+	"no-relays":         "no session with a relay that forwards",
+	"dial":              "no way to the relay",
+	"refused-by-anchor": "the relay refused it",
+	"quota":             "the queue or the relay takes no more for now",
+	"unknown-queue":     "the relay does not know the queue",
 }
 
 func statusName(status uint32) string {
@@ -121,7 +139,12 @@ func (s *Service) fail(it *item, reason string) {
 // dlDeposit writes a mailbox that did not take an item, and returns err as it is.
 func (s *Service) dlDeposit(it *item, err error) error {
 	if err != nil {
-		s.dlOut(it, "deposit-refused", "mailbox", ErrorClass(err))
+		class := ErrorClass(err)
+		var more []any
+		if why := depositCauses[class]; why != "" {
+			more = []any{"why", why}
+		}
+		s.dlOut(it, "deposit-refused", "mailbox", class, more...)
 	}
 	return err
 }
