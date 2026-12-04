@@ -218,7 +218,7 @@ func TestNvencTiming(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if n != total {
-		t.Fatalf("%d frames in, %d out", total, n)
+		t.Fatalf("%d frames in, %d out: %v", total, n, enc.failed())
 	}
 	s := summarizeTiming(rows)
 	t.Logf("TIMING %dx%d@%d load=%d pace=%v: %d frames, out %.1f fps, latency p50 %.1f p95 %.1f max %.1f ms, source p95 %.1f ms, late p95 %.1f ms, found full %d, in flight max %d",
