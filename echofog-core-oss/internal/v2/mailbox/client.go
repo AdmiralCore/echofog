@@ -254,7 +254,7 @@ type Receiver struct {
 	handleMu   sync.Mutex // one blob at a time
 
 	mu     sync.Mutex
-	queues map[[16]byte]*queueState
+	queues map[queueID]*queueState
 	slots  map[slotKey]Slot
 	polls  map[[32]byte]context.CancelFunc // the long polls under way, by anchor
 	woke   chan struct{}                   // closed and replaced by Wake
@@ -269,7 +269,7 @@ func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
 	if cfg.After == nil {
 		cfg.After = time.After
 	}
-	r := &Receiver{cfg: cfg, rnd: cfg.Rand, queues: map[[16]byte]*queueState{}, slots: map[slotKey]Slot{},
+	r := &Receiver{cfg: cfg, rnd: cfg.Rand, queues: map[queueID]*queueState{}, slots: map[slotKey]Slot{},
 		polls: map[[32]byte]context.CancelFunc{}, woke: make(chan struct{}), kick: make(chan struct{}, 1)}
 	if r.rnd == nil {
 		r.rnd = rand.Reader
@@ -280,7 +280,7 @@ func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
 			if q.Role == 0 {
 				q.Role = RolePrivate
 			}
-			r.queues[q.Queue] = &q
+			r.queues[q.id()] = &q
 		}
 	})
 	if err != nil {
@@ -323,7 +323,18 @@ func scanAll(kv store.KV, prefix string, each func([]byte)) error {
 	}
 }
 
-func queueKeyOf(q [16]byte) []byte { return []byte(queuePrefix + hex.EncodeToString(q[:])) }
+// queueID names a stored queue: a logical queue has the same queue ID on both anchors
+// (services.md 4.2.1), and each anchor holds a queue of its own under it.
+type queueID struct {
+	relay [32]byte
+	queue [16]byte
+}
+
+func (q *queueState) id() queueID { return queueID{q.Relay, q.Queue} }
+
+func queueKeyOf(id queueID) []byte {
+	return []byte(queuePrefix + hex.EncodeToString(id.queue[:]) + hex.EncodeToString(id.relay[:]))
+}
 
 func slotKeyOf(k slotKey) []byte { return fmt.Appendf(nil, "%s%d:%s", slotPrefix, k.role, k.name) }
 
@@ -332,10 +343,10 @@ func (r *Receiver) save(q *queueState) error {
 	if err != nil {
 		return err
 	}
-	return r.cfg.Store.Put(queueKeyOf(q.Queue), raw)
+	return r.cfg.Store.Put(queueKeyOf(q.id()), raw)
 }
 
-func (r *Receiver) forgetLocked(id [16]byte) {
+func (r *Receiver) forgetLocked(id queueID) {
 	delete(r.queues, id)
 	_ = r.cfg.Store.Delete(queueKeyOf(id))
 }
@@ -569,6 +580,26 @@ func (r *Receiver) maintain(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// twin returns the current queue of a slot on another anchor, when it is not due: its ID is the ID
+// of the logical queue.
+func (r *Receiver) twin(k slotKey, anchor [32]byte, now time.Time) *queueState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, q := range r.queues {
+		if !q.Old && !q.Left && q.Relay != anchor && q.of(k.role, k.name) && now.Unix() < q.RotateAt {
+			c := *q
+			return &c
+		}
+	}
+	return nil
+}
+
+// served says whether the anchor serves the queue.
+func served(ctx context.Context, conn Conn, req uint64, q queueState) bool {
+	items, err := fetchMany(ctx, conn, req, []QueueAuth{{Queue: q.Queue, Seed: q.Seed}}, 1, 0)
+	return err == nil && len(items.Unknown) == 0
+}
+
 // create makes the new current queue of a slot on an anchor.
 func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 	now := r.cfg.Now()
@@ -578,6 +609,10 @@ func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 		if _, err := io.ReadFull(r.rnd, b); err != nil {
 			return err
 		}
+	}
+	twin := r.twin(slotKey{q.Role, q.Name}, d.anchor, now)
+	if twin != nil {
+		q.Queue, q.Seed = twin.Queue, twin.Seed
 	}
 	days := uint32(MaxQueueDays)
 	switch d.slot.Role {
@@ -594,7 +629,11 @@ func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 	expires, err := conn.CreateQueue(ctx, QueueCreate{Req: r.req.Add(1), Queue: q.Queue[:], AuthKey: signer.Public().Key(),
 		TTL: days, Public: d.slot.Public, PowBits: d.slot.PowBits})
 	if err != nil {
-		return fmt.Errorf("mailbox: creating a queue: %w", err)
+		// an anchor that came back may hold the queue of the twin still
+		if twin == nil || !served(ctx, conn, r.req.Add(1), q) {
+			return fmt.Errorf("mailbox: creating a queue: %w", err)
+		}
+		expires = uint64(twin.Expires)
 	}
 	q.Created, q.Expires = now.Unix(), int64(expires)
 	switch d.slot.Role {
@@ -604,6 +643,9 @@ func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 		q.RotateAt = q.Expires
 	default:
 		q.RotateAt = time.Unix(q.Expires, 0).Add(-renewBelow).Unix()
+	}
+	if twin != nil {
+		q.RotateAt = twin.RotateAt // the two are replaced together
 	}
 	k := slotKey{q.Role, q.Name}
 	r.mu.Lock()
@@ -620,7 +662,7 @@ func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 		cur.replace(now)
 		_ = r.save(cur)
 	}
-	r.queues[q.Queue] = &q
+	r.queues[q.id()] = &q
 	r.cancelPollLocked(d.anchor) // the poll under way does not read the new queue
 	r.mu.Unlock()
 	if r.cfg.Announce != nil {
@@ -711,7 +753,7 @@ func index(chunk []QueueAuth) map[string]*QueueAuth {
 
 // drop forgets the queues the anchor does not serve; the next maintenance makes a current one anew.
 // It returns the others, in a slice of its own.
-func (r *Receiver) drop(chunk []QueueAuth, unknown [][]byte) []QueueAuth {
+func (r *Receiver) drop(anchor [32]byte, chunk []QueueAuth, unknown [][]byte) []QueueAuth {
 	gone := func(q QueueAuth) bool {
 		return slices.ContainsFunc(unknown, func(u []byte) bool { return bytes.Equal(u, q.Queue[:]) })
 	}
@@ -720,7 +762,7 @@ func (r *Receiver) drop(chunk []QueueAuth, unknown [][]byte) []QueueAuth {
 	var kept []QueueAuth
 	for _, q := range chunk {
 		if gone(q) {
-			r.forgetLocked(q.Queue)
+			r.forgetLocked(queueID{anchor, q.Queue})
 		} else {
 			kept = append(kept, q)
 		}
@@ -744,7 +786,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 			}
 			wait = 0 // only the first request of a round waits
 			if len(items.Unknown) > 0 {
-				chunk = r.drop(chunk, items.Unknown)
+				chunk = r.drop(anchor, chunk, items.Unknown)
 				byID = index(chunk)
 				res.lost += len(items.Unknown)
 			}

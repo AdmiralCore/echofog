@@ -218,7 +218,7 @@ func (r *Runtime) MailAnchors() []objects.Anchor {
 		if card == nil {
 			continue
 		}
-		a := objects.Anchor{Node: id, Operator: objects.OperatorOurs}
+		a := objects.Anchor{Node: card.NodeID, Operator: objects.OperatorOurs}
 		copy(a.HS[:], card.HsKey.Key())
 		if masks := card.Body.GetMaskKeys(); len(masks) > 0 {
 			if k, err := keys.ParseKind(masks[0].GetKey(), keys.X25519); err == nil {
