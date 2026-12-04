@@ -148,12 +148,12 @@
   {/if}
   <div class="field" class:withattach={(files || !editing) && !editing}>
     {#if !editing}
-      {#if offers('files')}
       <button type="button" class="attach" title={$t('chats.doodle')} aria-label={$t('chats.doodle')} on:click={() => { drawing = !drawing; doodleError = ''; }}><Icon name="palette" size={18} /></button>
-      {/if}
     {/if}
-    {#if files && !editing}
-      <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
+    {#if offers('files')}
+      {#if files && !editing}
+        <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
+      {/if}
     {/if}
     <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={grow} />
     {#if !editing}
