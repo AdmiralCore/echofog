@@ -263,7 +263,7 @@ const encoderQuality = 33
 var rateBuffer = 100 * time.Millisecond
 
 // bufferBits is the rate buffer, in bits, for a bitrate: rateBuffer of it.
-func bufferBits(bps uint64) uint64 { return bps * uint64(rateBuffer/time.Millisecond) / 1000 }
+func bufferBits(bps uint64) uint64 { return bps * uint64(rateBuffer/time.Microsecond) / 1_000_000 }
 
 // newMFEncoder opens the first hardware H.264 encoder of the device's adapter that takes NV12
 // textures at this size. quality trades speed for picture (CODECAPI_AVEncCommonQualityVsSpeed,

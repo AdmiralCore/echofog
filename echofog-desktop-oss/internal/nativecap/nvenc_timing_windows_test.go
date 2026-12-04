@@ -95,6 +95,7 @@ func TestNvencTiming(t *testing.T) {
 	load := envInt("ECHOFOG_ENC_TIMING_LOAD", 0)
 	pace := os.Getenv("ECHOFOG_ENC_TIMING_PACE") != "0"
 	total := envInt("ECHOFOG_ENC_TIMING_FRAMES", 10*fps)
+	cfg.apply(t, fps) // the same switches as the quality bench (E30-ENC-RC-1)
 
 	undo, err := mtaThread()
 	if err != nil {
