@@ -580,6 +580,7 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 
 // serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
 func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time, reason string) {
+	m.oneViewerLocked(room, now) // a newcomer's layers are set before its key picture is asked for
 	room.keyframeServed[streamID] = now
 	delete(room.keyframeOwed, streamID)
 	m.keyframesServed.Add(1)
@@ -587,7 +588,12 @@ func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role 
 	m.logger.Info("Stream event", "event", "keyframe", "reason", reason, "stream", streamID)
 	m.debugOnce("kf-serve:"+streamID, "Serving keyframe request for our stream", "stream", streamID, "role", role)
 	br, cb, enc := room.Bridge, m.OnKeyframeRequest, m.encoders[role]
+	layers := func() {}
+	if s := room.oneViewer[streamID]; s != nil {
+		layers = s.deliver // the call queued with the decision may not have run yet
+	}
 	m.later(func() {
+		layers()
 		switch {
 		case enc != nil:
 			enc.RequestKeyframe()

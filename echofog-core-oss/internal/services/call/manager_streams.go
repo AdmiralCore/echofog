@@ -318,6 +318,7 @@ func (m *CallManager) subscribeLocked(room *ActiveRoomState, sub signaling.Strea
 		"parent", calllog.Peer(sm.ParentMap[sub.Subscriber]), "subscribers", len(sm.Subscribers), "overflow", len(sm.Overflow))
 	m.floodLocked(room, signaling.ActionStreamTreeUpdate, sm)
 	m.afterStreamTreeChangeLocked(room, sm)
+	m.oneViewerLocked(room, m.now())
 	if sub.Subscriber == m.selfID {
 		m.requestKeyframeLocked(room, sub.StreamID, m.now())
 	}
@@ -331,6 +332,7 @@ func (m *CallManager) unsubscribeLocked(room *ActiveRoomState, streamID string, 
 	}
 	m.treeLog.Info("Stream subscriber detached", "stream", streamID, "subscriber", calllog.Peer(sub), "subscribers", len(sm.Subscribers))
 	m.floodLocked(room, signaling.ActionStreamTreeUpdate, sm)
+	m.oneViewerLocked(room, m.now())
 }
 
 func (m *CallManager) applyStreamManifestLocked(room *ActiveRoomState, sm *tree.StreamManifest) {
@@ -355,6 +357,7 @@ func (m *CallManager) applyStreamManifestLocked(room *ActiveRoomState, sm *tree.
 		m.requestKeyframeLocked(room, sm.StreamID, m.now())
 	}
 	m.afterStreamTreeChangeLocked(room, sm)
+	m.oneViewerLocked(room, m.now())
 }
 
 func (m *CallManager) afterStreamTreeChangeLocked(room *ActiveRoomState, sm *tree.StreamManifest) {
@@ -380,6 +383,7 @@ func (m *CallManager) closeStreamLocalLocked(room *ActiveRoomState, streamID str
 	room.rewind.forget(streamID)
 	delete(room.watching, streamID)
 	delete(room.announces, streamID)
+	delete(room.oneViewer, streamID)
 	if cb := m.OnStreamClosed; cb != nil {
 		m.later(func() { cb(streamID) })
 	}

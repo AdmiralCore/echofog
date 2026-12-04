@@ -132,8 +132,10 @@ type ActiveRoomState struct {
 
 	localStreams map[string]signaling.StreamAnnouncePayload
 	localByRole  map[string]string // bridge capture role ("camera"/"screen") -> local stream ID
-	watching     map[string]bool
-	announces    map[string]signaling.StreamAnnouncePayload
+	// oneViewer holds the layers rule of each of our streams (layers_one.go)
+	oneViewer map[string]*oneViewerState
+	watching  map[string]bool
+	announces map[string]signaling.StreamAnnouncePayload
 	// registeredAt is when we last asked to register each stream of ours, and doubts what the
 	// coordinator's heartbeats say against the streams we hold (streamsync.go)
 	registeredAt map[string]time.Time
@@ -332,6 +334,8 @@ type CallManager struct {
 
 	// encoders are captures encoded outside the webview, by capture role (see SetLocalEncoder)
 	encoders map[string]LocalEncoder
+	// adaptiveLayers: the call sets the temporal layers of an encoder by who watches (layers_one.go)
+	adaptiveLayers bool
 	// preview decides which packets of our own screen the preview takes (preview_gate.go); only the
 	// capture's publish goroutine uses it
 	preview previewGate
@@ -415,18 +419,19 @@ func newCallManager(sender media.FrameSender, signer signaling.Signer, selfID ty
 	cfg := defaultRewindConfig()
 	startupRewindCleanup(cfg)
 	return &CallManager{
-		logger:     slog.Default().With("component", "call"),
-		treeLog:    slog.Default().With("component", "call-tree"),
-		lim:        calllog.New(calllog.Every),
-		selfID:     selfID,
-		sender:     sender,
-		signer:     signer,
-		connecting: make(map[types.PeerID]time.Time),
-		encoders:   make(map[string]LocalEncoder),
-		now:        time.Now,
-		rewindCfg:  cfg,
-		lifeCtx:    life,
-		ownLife:    ownLife,
+		logger:         slog.Default().With("component", "call"),
+		treeLog:        slog.Default().With("component", "call-tree"),
+		lim:            calllog.New(calllog.Every),
+		selfID:         selfID,
+		sender:         sender,
+		signer:         signer,
+		connecting:     make(map[types.PeerID]time.Time),
+		encoders:       make(map[string]LocalEncoder),
+		adaptiveLayers: adaptiveLayersWanted(),
+		now:            time.Now,
+		rewindCfg:      cfg,
+		lifeCtx:        life,
+		ownLife:        ownLife,
 	}
 }
 

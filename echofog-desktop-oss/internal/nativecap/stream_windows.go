@@ -64,8 +64,10 @@ type Stream struct {
 	ended  atomic.Bool // stopped by Stop, not by itself
 
 	wantKey atomic.Bool
-	bitrate atomic.Uint64
-	viewers atomic.Pointer[[]int] // the refresh rates of the viewers' screens
+	// layersWanted is the count of temporal layers asked from outside, 0: all (layers_set_windows.go)
+	layersWanted atomic.Int32
+	bitrate      atomic.Uint64
+	viewers      atomic.Pointer[[]int] // the refresh rates of the viewers' screens
 
 	enc     atomic.Pointer[encRef] // a change of level replaces it
 	encMu   sync.Mutex             // keeps a bitrate change off an encoder being closed
@@ -317,6 +319,7 @@ func (s *Stream) run(ready chan<- error) {
 		s.encMu.Lock()
 		s.enc.Store(&encRef{e})
 		s.noteEncodeMode(e)
+		s.applyLayers(e)
 		// a SetBitrate that came while the encoder was being made went to the old one
 		e.setBitrate(uint32(min(s.bitrate.Load(), 1<<31)))
 		s.encMu.Unlock()
