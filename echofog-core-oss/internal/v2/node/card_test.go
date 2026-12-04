@@ -342,3 +342,18 @@ func TestAPersonalInvitationOfANodeCarriesTheIntroAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// Of an introduction whose letter has not opened only the keys are kept: the queue the account
+// announced is where it is written to.
+func TestAnIntroductionWithoutQueuesLeavesTheAnnouncedOne(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	announced := chat.MailTarget{Relay: [32]byte{1}, NotAfter: time.Now().Add(time.Hour)}
+	got, err := node.AddressesWithKeysAlone(b.rt, [32]byte(a.id.NodeID), a.intro(t), announced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Private) != 1 || got.Private[0].Relay != announced.Relay || len(got.Recovery) != 0 {
+		t.Fatalf("addresses: %+v", got)
+	}
+}
