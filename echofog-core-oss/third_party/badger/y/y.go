@@ -190,6 +190,9 @@ type Throttle struct {
 	ch        chan struct{}
 	errCh     chan error
 	finishErr error
+
+	mu    sync.Mutex
+	first error // kept even when Do has already handed it out
 }
 
 // NewThrottle creates a new throttle with a max number of workers.
@@ -221,7 +224,15 @@ func (t *Throttle) Do() error {
 // pass the error status of work done.
 func (t *Throttle) Done(err error) {
 	if err != nil {
-		t.errCh <- err
+		t.mu.Lock()
+		if t.first == nil {
+			t.first = err
+		}
+		t.mu.Unlock()
+		select {
+		case t.errCh <- err:
+		default: // Finish has the first one
+		}
 	}
 	select {
 	case <-t.ch:
@@ -239,12 +250,9 @@ func (t *Throttle) Finish() error {
 		t.wg.Wait()
 		close(t.ch)
 		close(t.errCh)
-		for err := range t.errCh {
-			if err != nil {
-				t.finishErr = err
-				return
-			}
-		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.finishErr = t.first
 	})
 
 	return t.finishErr

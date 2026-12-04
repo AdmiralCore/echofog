@@ -13,9 +13,15 @@ Test: `internal/v2/store/compaction_loss_test.go`.
 
 ## Changes
 
-- `levels.go`, `subcompact`: `defer inflightBuilders.Done(err)` evaluated `err` at once, while it
-  was still nil, so the error of `table.CreateTable` was dropped. The argument is now read when the
-  goroutine returns.
+Two, each needed on its own:
+
+1. `levels.go`, `subcompact`: `defer inflightBuilders.Done(err)` evaluated `err` at once, while it
+   was still nil, so the error of `table.CreateTable` was dropped. The argument is now read when the
+   goroutine returns.
+2. `y/y.go`, `Throttle`: the error of a finished worker went into a channel that `Do` reads too, at
+   random. `subcompact` drops what `Do` returns, so a compaction with several output tables could
+   still end without an error. `Done` now also remembers the first error and `Finish` returns it;
+   `Done` no longer blocks when more workers fail than the channel holds.
 
 Nothing else differs from upstream. To review, diff this directory against the module cache of
 `github.com/dgraph-io/badger/v4@v4.9.0`.
