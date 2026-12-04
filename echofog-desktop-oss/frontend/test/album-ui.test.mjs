@@ -91,3 +91,38 @@ test('taking a reaction back under the album takes it from the pictures that car
   await press(byClass(bubble.target, 'rx')[0]);
   assert.deepEqual(of('react'), [['react', 'p1', '👍', false]]);
 });
+
+// ---- 2: delete on the album is delete of the album ------------------------------------------------------------
+
+const menuOf = async (m) => {
+  const { default: Menu } = await import('../src/lib/features/chat/MessageMenu.svelte');
+  return mount(Menu, { conv: { id: 'c', kind: 'group' }, m, anchor: null });
+};
+
+test('delete on the bubble of an album removes every picture of it, and says so before', async () => {
+  const gone = photo(1, { deleted: true, file: null });
+  const stranger = photo(2, { id: 'other', mine: false, sender: 'bob' }); // the same id written by somebody else
+  messages.set([photo(0), gone, photo(2), stranger]);
+  const [m] = rules.collapse(get(messages)).list;
+  const { target } = await menuOf(m);
+  await press(byClass(target, 'danger-item')[0]);
+  assert.deepEqual(of('ask'), [['ask', 'chats.confirm.deleteAlbum {"n":2}']]);
+  assert.deepEqual(of('delete'), [['delete', 'p2'], ['delete', 'p0']], 'the one with the caption goes last');
+});
+
+test('delete on the menu of one picture removes that picture', async () => {
+  messages.set([photo(0), photo(1), photo(2)]);
+  const { target } = await menuOf(photo(1));
+  await press(byClass(target, 'danger-item')[0]);
+  assert.deepEqual(of('ask'), [['ask', 'chats.confirm.deleteMsg']]);
+  assert.deepEqual(of('delete'), [['delete', 'p1']]);
+});
+
+test('a deleted picture in the middle does not cut the album in two and is not in its grid', () => {
+  const gone = photo(1, { deleted: true });
+  const { list, shownAs } = rules.collapse([photo(0), gone, photo(2)]);
+  assert.deepEqual(list.map((m) => m.id), ['p0', 'p1']);
+  assert.deepEqual(list[0].album.items.map((x) => x.fid), [fid(1), fid(3)]);
+  assert.ok(list[1].deleted && !list[1].album);
+  assert.equal(shownAs.p2, 'p0');
+});
