@@ -343,6 +343,8 @@ type Items struct {
 	Req   uint64
 	Items []Item
 	More  bool
+	// Unknown are the queues of a FETCH_MANY that the relay does not serve: it names every one.
+	Unknown [][]byte
 }
 
 func (m Items) Append(b []byte) []byte {

@@ -77,3 +77,32 @@ func TestExternalStatusNamesTheThreeRefusals(t *testing.T) {
 		}
 	}
 }
+
+// The answer to FETCH_MANY names every queue the relay does not know, beside the items of the others.
+func TestItemsNameTheUnknownQueues(t *testing.T) {
+	ids := func(n int) (out [][]byte) {
+		for i := range n {
+			out = append(out, bytes.Repeat([]byte{byte(i + 1)}, QueueSize))
+		}
+		return out
+	}
+	in := Items{Req: 3, Items: []Item{{ID: []byte{1}, Blob: []byte("x"), Queue: bytes.Repeat([]byte{200}, QueueSize)}}, Unknown: ids(MaxManyQueues)}
+	got, err := ParseItems(in.Append(nil))
+	if err != nil || len(got.Items) != 1 || len(got.Unknown) != MaxManyQueues || !bytes.Equal(got.Unknown[63], in.Unknown[63]) {
+		t.Fatalf("%d unknown, %v", len(got.Unknown), err)
+	}
+	old, err := ParseItems(Items{Req: 3}.Append(nil))
+	if err != nil || old.Unknown != nil {
+		t.Fatalf("%+v %v", old, err)
+	}
+	for name, u := range map[string][][]byte{
+		"65 queues":      ids(MaxManyQueues + 1),
+		"a short ID":     {make([]byte, QueueSize-1)},
+		"a long ID":      {make([]byte, QueueSize+1)},
+		"the same twice": {ids(1)[0], ids(1)[0]},
+	} {
+		if _, err := ParseItems(Items{Req: 3, Unknown: u}.Append(nil)); !errors.Is(err, ErrBadFrame) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
