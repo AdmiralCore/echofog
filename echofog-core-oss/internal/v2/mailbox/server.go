@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,8 +81,17 @@ type Limits struct {
 // KnownAnchorFactor multiplies the daily quota of a forwarding relay that is a listed anchor.
 const KnownAnchorFactor = 50
 
-// AnchorLimits are the limits of an anchor.
-func AnchorLimits() Limits { return DefaultLimits() }
+// AnchorLimits are the limits of an anchor: a mailbox relay that an account keeps its queues on and
+// that wakes it at once. Items stay 14 days, and what a forwarding replay is remembered as long.
+func AnchorLimits() Limits {
+	l := DefaultLimits()
+	l.PrivateItems, l.PrivateBytes = 2000, 20<<20
+	l.QueuesPerNode = 256
+	l.MaxWaiters = 50000
+	l.NewSessionsPerSecond = 200
+	l.ItemTTL, l.DedupeTTL = 14*24*time.Hour, 14*24*time.Hour
+	return l
+}
 
 // DefaultLimits returns the normative limits of services.md §5.
 func DefaultLimits() Limits {
@@ -102,6 +113,10 @@ func DefaultLimits() Limits {
 		DedupeTTL:        7 * 24 * time.Hour,
 		FetchWait:        MaxWait,
 		FetchItems:       500,
+		MaxWaiters:       MaxWaiters,
+		MaxWaitersPerKey: MaxWaitersPerKey,
+
+		NewSessionsPerSecond: 100,
 	}
 }
 
@@ -117,6 +132,8 @@ func (l Limits) withDefaults() Limits {
 		{&l.QueuesPerNode, d.QueuesPerNode},
 		{&l.QuotaItemsPerDay, d.QuotaItemsPerDay}, {&l.QuotaFactor, d.QuotaFactor},
 		{&l.FetchItems, d.FetchItems},
+		{&l.MaxWaiters, d.MaxWaiters}, {&l.MaxWaitersPerKey, d.MaxWaitersPerKey},
+		{&l.NewSessionsPerSecond, d.NewSessionsPerSecond},
 	} {
 		if *f.dst == 0 {
 			*f.dst = f.v
@@ -251,8 +268,13 @@ type Server struct {
 	// it; a mailbox relay's writes are small and this keeps the quotas exact without a second
 	// consistency mechanism.
 	mu        sync.Mutex
-	waiters   map[string][]chan struct{}
+	waiters   map[string][]*waiter
 	waiterNum int
+
+	// sessions that were admitted to read or create queues, and the tokens left for new ones
+	admitted map[[16]byte]struct{}
+	tokens   float64
+	tokensAt time.Time
 
 	// fwdMu serialises the dedupe check and the deposit of one sealed body.
 	fwdMu sync.Mutex
@@ -262,7 +284,8 @@ type Server struct {
 }
 
 // MaxWaiters bounds the goroutines parked in long-poll FETCH, so a peer cannot hold one per
-// stream indefinitely. Hitting the cap returns an empty ITEMS instead of blocking.
+// stream indefinitely. Hitting the cap returns an empty ITEMS instead of blocking. Both are the
+// defaults of the limits of the same name.
 const (
 	MaxWaiters       = 256
 	MaxWaitersPerKey = 8
@@ -286,8 +309,10 @@ func New(cfg Config) (*Server, error) {
 		rnd:     cfg.Rand,
 		log:     cfg.Log,
 		hs:      cfg.HS,
-		waiters: map[string][]chan struct{}{},
+		waiters: map[string][]*waiter{},
 		dials:   map[[16]byte][]time.Time{},
+
+		admitted: map[[16]byte]struct{}{},
 	}
 	if cfg.Limits != nil {
 		s.lim = cfg.Limits.withDefaults()
@@ -741,6 +766,9 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 		}
 	}
 
+	if !s.admit(p.SID) {
+		return 0, ErrRefused
+	}
 	now := s.now()
 	rec := queueRecord{
 		Public:  m.Public,
@@ -997,6 +1025,9 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 	if err := VerifyAuth(s.authKeyOf(m.Queue), m.Auth, OpFetch, p.SID, m.Queue, m.Req); err != nil {
 		return nil, false, err
 	}
+	if !s.admit(p.SID) {
+		return nil, false, ErrRefused
+	}
 	limit := int(m.Max)
 	if limit == 0 {
 		limit = defaultFetchMax
@@ -1031,7 +1062,7 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 			return items, more, nil
 		}
 
-		ch, ok := s.addWaiter(string(m.Queue))
+		w, ok := s.addWaiter(string(m.Queue))
 		if !ok {
 			return items, more, nil
 		}
@@ -1043,38 +1074,38 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 		s.mu.Lock()
 		if err := s.pruneExpiredLocked(now); err != nil {
 			s.mu.Unlock()
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, err
 		}
 		rec, err = s.loadQueueLocked(m.Queue, now)
 		if err != nil {
 			s.mu.Unlock()
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, err
 		}
 		items, more, err = s.itemsLocked(m.Queue, rec, m.After, limit, now)
 		s.mu.Unlock()
 		if err != nil || len(items) > 0 {
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return items, more, err
 		}
 
 		remaining := deadline.Sub(s.now())
 		if remaining <= 0 {
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, nil
 		}
 		if remaining > s.lim.FetchWait {
 			remaining = s.lim.FetchWait
 		}
 		select {
-		case <-ch:
+		case <-w.ch:
 		case <-s.aft(remaining):
 		case <-ctx.Done():
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, ctx.Err()
 		}
-		s.removeWaiter(string(m.Queue), ch)
+		s.removeWaiter(w)
 	}
 }
 
@@ -1599,6 +1630,12 @@ func (s *Server) applyExpiryDeltasLocked(deltas []*expiryDelta, now time.Time) e
 // itemsLocked returns one page and reaps expired records left by an older layout. Live expiry is
 // handled by pruneExpiredLocked. The caller holds s.mu.
 func (s *Server) itemsLocked(q []byte, rec queueRecord, after []byte, limit int, now time.Time) ([]Item, bool, error) {
+	var used int
+	return s.pageLocked(q, rec, after, limit, now, &used)
+}
+
+// pageLocked is itemsLocked for a page that several queues share: used is what the page holds already.
+func (s *Server) pageLocked(q []byte, rec queueRecord, after []byte, limit int, now time.Time, used *int) ([]Item, bool, error) {
 	if limit <= 0 {
 		return nil, false, nil
 	}
@@ -1610,7 +1647,6 @@ func (s *Server) itemsLocked(q []byte, rec queueRecord, after []byte, limit int,
 
 	items := make([]Item, 0, min(limit, fetchScanChunk))
 	var expiredItems, expiredBytes int64
-	used := 0
 	more := false
 	live := 0
 	want := limit + 1
@@ -1654,11 +1690,11 @@ scan:
 			}
 			// Keep the encoded ITEMS message under its normative maximum (services.md §5.1).
 			// The per-item overhead of the protobuf encoding is well under 64 bytes.
-			if len(items) > 0 && used+len(blob)+maxItemOverhead > MaxItemsBytes {
+			if *used > 0 && *used+len(blob)+maxItemOverhead > MaxItemsBytes {
 				more = true
 				break scan
 			}
-			used += len(blob) + maxItemOverhead
+			*used += len(blob) + maxItemOverhead
 			items = append(items, Item{
 				ID:     append([]byte(nil), id...),
 				Blob:   append([]byte(nil), blob...),
@@ -1749,7 +1785,12 @@ func (s *Server) quotaKeys(p Peer, day uint64) (node, unit []byte) {
 
 func (s *Server) quotaAllowsLocked(now time.Time, p Peer, items, bytes uint64) bool {
 	nodeKey, unitKey := s.quotaKeys(p, uint64(now.Unix()/86400))
+	times := uint64(1)
+	if s.cfg.IsKnownAnchor != nil && s.cfg.IsKnownAnchor(p.Node) {
+		times = KnownAnchorFactor
+	}
 	ok := func(key []byte, factor uint64) bool {
+		factor *= times
 		if key == nil {
 			return true
 		}
@@ -1795,42 +1836,92 @@ func (s *Server) readQuotaLocked(key []byte) (counter, error) {
 
 // ---- long-poll waiters ----------------------------------------------------------------------
 
-func (s *Server) addWaiter(queue string) (chan struct{}, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.waiterNum >= MaxWaiters || len(s.waiters[queue]) >= MaxWaitersPerKey {
-		return nil, false
-	}
-	ch := make(chan struct{})
-	s.waiters[queue] = append(s.waiters[queue], ch)
-	s.waiterNum++
-	return ch, true
+// waiter is one parked long-poll; it waits on every queue of keys.
+type waiter struct {
+	ch   chan struct{} // closed by the deposit that wakes it
+	keys []string
+	gone bool
 }
 
-func (s *Server) removeWaiter(queue string, ch chan struct{}) {
+func (s *Server) addWaiter(queues ...string) (*waiter, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := s.waiters[queue]
-	for i, c := range list {
-		if c == ch {
-			s.waiters[queue] = append(list[:i], list[i+1:]...)
-			s.waiterNum--
-			break
+	if s.waiterNum >= s.lim.MaxWaiters {
+		return nil, false
+	}
+	for _, q := range queues {
+		if len(s.waiters[q]) >= s.lim.MaxWaitersPerKey {
+			return nil, false
 		}
 	}
-	if len(s.waiters[queue]) == 0 {
-		delete(s.waiters, queue)
+	w := &waiter{ch: make(chan struct{}), keys: queues}
+	for _, q := range queues {
+		s.waiters[q] = append(s.waiters[q], w)
+	}
+	s.waiterNum++
+	return w, true
+}
+
+func (s *Server) removeWaiter(w *waiter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeWaiterLocked(w)
+}
+
+func (s *Server) removeWaiterLocked(w *waiter) {
+	if w.gone {
+		return
+	}
+	w.gone = true
+	s.waiterNum--
+	for _, q := range w.keys {
+		if list := slices.DeleteFunc(s.waiters[q], func(o *waiter) bool { return o == w }); len(list) > 0 {
+			s.waiters[q] = list
+		} else {
+			delete(s.waiters, q)
+		}
 	}
 }
 
 func (s *Server) notify(queue string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, ch := range s.waiters[queue] {
-		close(ch)
+	for _, w := range slices.Clone(s.waiters[queue]) {
+		s.removeWaiterLocked(w)
+		close(w.ch)
 	}
-	s.waiterNum -= len(s.waiters[queue])
-	delete(s.waiters, queue)
+}
+
+// ---- admission of new sessions ----------------------------------------------------------------
+
+// maxAdmitted bounds the memory of admitted sessions; a full memory is started over.
+const maxAdmitted = 1 << 17
+
+// admit lets a session read or create queues. A session not seen before costs a token; tokens come
+// at NewSessionsPerSecond, with two seconds' worth kept.
+func (s *Server) admit(sid [16]byte) bool {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.admitted[sid]; ok {
+		return true
+	}
+	rate := float64(s.lim.NewSessionsPerSecond)
+	if s.tokensAt.IsZero() {
+		s.tokens = 2 * rate
+	} else if gone := now.Sub(s.tokensAt); gone > 0 {
+		s.tokens = math.Min(2*rate, s.tokens+gone.Seconds()*rate)
+	}
+	s.tokensAt = now
+	if s.tokens < 1 {
+		return false
+	}
+	s.tokens--
+	if len(s.admitted) >= maxAdmitted {
+		clear(s.admitted)
+	}
+	s.admitted[sid] = struct{}{}
+	return true
 }
 
 // subRecord takes items and bytes off a queue record, clamping at zero and counting a clamp.
@@ -1858,20 +1949,6 @@ func clampSub(v uint32, n uint32) uint32 {
 		return 0
 	}
 	return v - n
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // PrivateItems is how many items the private queues hold (metrics and tests).

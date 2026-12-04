@@ -231,15 +231,19 @@ func (r *Runtime) registerChat() {
 
 	var recv *mailbox.Receiver
 	if r.cfg.MailboxRelays != nil {
+		// the queues of every role on the two anchors of the account, one long poll on each
+		chooser := r.anchorChooser()
 		recv, err = mailbox.NewReceiver(mailbox.ReceiverConfig{
-			Store:    r.cfg.Store.Store("v2/mailbox/client"),
-			Dial:     mailboxDialer{r: r, opts: r.clientDialOpt},
-			Anchors:  r.cfg.MailboxRelays,
-			Now:      r.clock.Now,
-			Handle:   svc.ReceiveItem,
-			Announce: func(q mailbox.QueueRef) { r.announceTo(svc, q) },
-			Limited:  func() bool { return r.Background() == BackgroundLimited },
-			Wait:     r.cfg.MailboxWait,
+			Store:     r.cfg.Store.Store("v2/mailbox/client"),
+			Dial:      mailboxDialer{r: r, opts: r.clientDialOpt},
+			Anchors:   chooser.Choose,
+			Reachable: chooser.Report,
+			Now:       r.clock.Now,
+			Handle:    svc.ReceiveItem,
+			Announce:  func(mailbox.QueueRef) { r.announceQueues() },
+			Limited:   func() bool { return r.Background() == BackgroundLimited },
+			Suspended: func() bool { return r.Background() == BackgroundSuspended },
+			Wait:      r.cfg.MailboxWait,
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)
@@ -251,29 +255,26 @@ func (r *Runtime) registerChat() {
 	}
 
 	if recv != nil {
-		// The fetch loop has its own goroutine: a long-poll takes up to 30 s and must not hold up the
-		// outbox. In background=limited mode it looks only every few minutes, without a long-poll;
-		// WakeMailbox ends a pause.
-		r.wg.Add(1)
+		// The long polls have their own goroutines: they must not hold up the outbox. In
+		// background=limited mode the receiver looks only every few minutes, without a long-poll;
+		// WakeMailbox ends its pauses.
+		r.wg.Add(2)
 		go func() {
 			defer r.wg.Done()
-			var pause time.Duration
+			recv.Run(r.ctx)
+		}()
+		go func() {
+			defer r.wg.Done()
 			for {
-				var failed bool
-				if r.Background() != BackgroundSuspended {
-					if err := recv.Tick(r.ctx); err != nil {
-						failed = true
-						r.log.Debug("node: mailbox fetch", "err", err)
-					}
-					r.announceQueues() // a contact that came after the queue was made
-				}
-				pause = fetchPause(pause, failed, r.Background())
 				select {
 				case <-r.ctx.Done():
 					return
-				case <-time.After(pause):
+				case <-time.After(fetchPause(0, false, r.Background())):
 				case <-r.mailWake:
-					pause = 0 // what made the pauses long may be over
+					recv.Wake()
+				}
+				if r.Background() != BackgroundSuspended {
+					r.announceQueues() // a contact that came after the queue was made
 				}
 			}
 		}()
@@ -299,15 +300,16 @@ func (r *Runtime) registerChat() {
 }
 
 // announceQueues tells the contacts that do not know it yet where this node receives mail while it is
-// away. The queue was announced when it was made, to whoever was a contact then; a contact that came
-// later learns of it here, within a round of the fetch loop.
+// away: the private queue on the preferred anchor. The queue was announced when it was made, to
+// whoever was a contact then; a contact that came later learns of it here. One queue is announced
+// because chat/2 remembers one queue for each contact; the others are told with anchors/1.
 func (r *Runtime) announceQueues() {
 	svc, recv := r.Chat(), r.mailReceiver()
 	if svc == nil || recv == nil {
 		return
 	}
-	for _, q := range recv.Queues() {
-		r.announceTo(svc, q)
+	if q := recv.Queues(); len(q) > 0 {
+		r.announceTo(svc, q[0])
 	}
 }
 
