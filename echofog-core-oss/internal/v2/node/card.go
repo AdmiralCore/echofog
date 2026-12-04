@@ -35,6 +35,10 @@ const (
 	anchorsRenewBefore = 15 * 24 * time.Hour
 	// maxWantedAnchors bounds the anchors of others whose card is being asked for.
 	maxWantedAnchors = 16
+	// linkQueueWait bounds the wait for the queue of a new link; after a wait in vain links go
+	// without one at once for linkQueuePause.
+	linkQueueWait  = 8 * time.Second
+	linkQueuePause = time.Minute
 	// linkPowBits is the proof of work of a public link queue.
 	linkPowBits = 20
 )
@@ -51,6 +55,7 @@ var (
 type cardState struct {
 	mu     sync.Mutex
 	wanted map[[32]byte]bool // anchors of others being asked for
+	vain   time.Time         // when the queue of a link was last waited for in vain
 }
 
 // keptAnchors is the signed anchors of this account as the store keeps them.
@@ -179,8 +184,8 @@ func (r *Runtime) chatCardHash() []byte {
 }
 
 // LinkIntro is the parameter i of a link of this node (objects.md §10.1), over a queue of the
-// link's own that ends at until; a public link asks proof of work of a deposit. ErrNoCard: the
-// queue is not made yet, a moment later it is.
+// link's own that ends at until; a public link asks proof of work of a deposit. The queue of a new
+// link is waited for, a few seconds at most; ErrNoCard: there is none to give.
 func (r *Runtime) LinkIntro(name string, until time.Time, public bool) ([]byte, error) {
 	recv := r.mailReceiver()
 	if recv == nil {
@@ -199,11 +204,37 @@ func (r *Runtime) LinkIntro(name string, until time.Time, public bool) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	q := r.queueRef(mailbox.RoleLink, name, list)
+	q := r.awaitQueue(mailbox.RoleLink, name, list)
 	if q == nil {
 		return nil, ErrNoCard
 	}
 	return proto.Marshal(&chatpb.LinkIntro{Devices: devices, Prekeys: prekeys, Anchors: anchors, Queue: q})
+}
+
+// awaitQueue is queueRef of a slot just opened: the receiver makes the queue in its next round, which
+// the opening asked for.
+func (r *Runtime) awaitQueue(role mailbox.QueueRole, name string, list []objects.Anchor) *chatpb.QueueRef {
+	r.card.mu.Lock()
+	vain := r.card.vain
+	r.card.mu.Unlock()
+	deadline := time.Now().Add(linkQueueWait)
+	for {
+		q := r.queueRef(role, name, list)
+		if q != nil || time.Since(vain) < linkQueuePause || r.Background() == BackgroundSuspended {
+			return q
+		}
+		if time.Now().After(deadline) {
+			r.card.mu.Lock()
+			r.card.vain = time.Now()
+			r.card.mu.Unlock()
+			return nil
+		}
+		select {
+		case <-r.ctx.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // CloseLinkQueue ends the queue of a link that was revoked or used.
@@ -245,7 +276,7 @@ func (a introAddresses) Addresses(peer [32]byte) chat.PeerAddresses {
 		return out
 	}
 	if t, said := a.announced.Get(peer); said {
-		newer := !ok || t.Queue != [16]byte(got.Private.GetQueue()) && t.NotAfter.Unix() > int64(got.Private.GetNotAfter())
+		newer := !ok || got.Private == nil || t.Queue != [16]byte(got.Private.GetQueue()) && t.NotAfter.Unix() > int64(got.Private.GetNotAfter())
 		if newer {
 			out.Private = []chat.MailTarget{t}
 		}

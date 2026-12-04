@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
@@ -246,6 +247,46 @@ func TestAUsedPersonalLinkEndsItsPass(t *testing.T) {
 	for _, in := range list {
 		if in.ID == minted.PassID && in.State == access.Active {
 			t.Fatal("the pass of the used link still lets in")
+		}
+	}
+}
+
+// The first personal invitation of a node already carries the intro: its queue is made while the
+// link is being made, not some rounds later.
+func TestAPersonalInvitationOfANodeCarriesTheIntroAtOnce(t *testing.T) {
+	w := newMailboxWorld(t)
+	a := &mailNode{}
+	var m *access.Manager
+	a.testNode = newTestNodeFull(t, cards.Hidden, false, nil, nil,
+		func(cc *cards.Config) { cc.Listeners = nil },
+		func(cfg *node.Config) {
+			var err error
+			if m, err = access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(m.Close)
+			cfg.Access, cfg.Chat = m, true
+			cfg.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} }
+			cfg.MailboxWait = time.Millisecond
+		})
+	a.start(t)
+	if err := a.rt.IngestPeerCard(w.m.publicCard(t).Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	node.SetMailboxClientOpts(a.rt, w.dialOpts(t))
+	a.intro(t)
+	svc, err := links.New(links.Config{Inviter: m, Intros: a.rt, Clock: a.rt.Clock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		inv, err := svc.Invite(context.Background(), access.MintOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pv, err := svc.Open(inv.URL)
+		if err != nil || pv.Intro == nil {
+			t.Fatalf("the invitation has no intro: %v", err)
 		}
 	}
 }
