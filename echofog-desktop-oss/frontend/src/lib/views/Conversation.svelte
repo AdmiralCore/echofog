@@ -10,6 +10,7 @@
   import { searchText, submitDetail } from '../tones.js';
   import { muteCountdown, muteWhen, watchTimeout } from '../timeout.js';
   import { loadChats } from '../stores/chats.js';
+  import { offers } from '../platform.js';
   import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
   import { closedDefault } from '../door.js';
   import { ask } from '../stores/dialog.js';
@@ -399,7 +400,7 @@
       <div class="typing" aria-live="polite" transition:fadeUp={{ y: 4, duration: DUR('--dur-fast') }}><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{conv.typing.length === 1 ? $t('chats.typing.one', { name: conv.typing[0] }) : $t('chats.typing.many', { names: conv.typing.join(', ') })}</div>
     {/if}
 
-    {#if groupCall && !inThisCall}
+    {#if groupCall && !inThisCall && offers('groupCall')}
       <div class="callbar" transition:fly={{ y: -6, duration: 200 }}>
         <span class="pulse"></span>
         <span class="small">{$t('chats.callActive')}</span>

@@ -169,6 +169,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        CallHost.get().windowShown();
         // here, not in onStart: a window that is already started gets the system's intent without it
         if (askForSettings && accounts == null) {
             askForSettings = false;
@@ -251,6 +252,23 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** The gate's answer about a call of the page, with a text for a refusal. */
+    private CallGate.Waiter waiter(Bridge.Confirmation answer) {
+        return new CallGate.Waiter() {
+            @Override
+            public void ok() {
+                answer.yes();
+            }
+
+            @Override
+            public void no(CallGate.Refusal why) {
+                answer.no(getString(why == CallGate.Refusal.NO_MIC ? R.string.call_no_mic
+                        : why == CallGate.Refusal.HIDDEN ? R.string.call_hidden
+                        : why == CallGate.Refusal.DECLINED ? R.string.call_declined : R.string.call_failed));
+            }
+        };
+    }
+
     /** What the page may ask of the host (Bridge); called on the main thread. */
     private void hostRequest(String name, Bridge.Reply reply) {
         switch (name) {
@@ -265,8 +283,13 @@ public final class MainActivity extends Activity {
                 break;
             case "call.speaker":
             case "call.earpiece":
-                CallHost.get().speaker("call.speaker".equals(name));
-                reply.ok("true");
+                CallHost.get().route("call.speaker".equals(name), reply::ok);
+                break;
+            case "call.route":
+                CallHost.get().route(null, reply::ok);
+                break;
+            case "call.accepted":
+                reply.ok(CallHost.get().accepted());
                 break;
             default:
                 break;
@@ -324,19 +347,18 @@ public final class MainActivity extends Activity {
             }
 
             @Override
-            public void callJoin(String callId, Bridge.Confirmation answer) {
-                CallHost.get().gate().join(callId, new CallGate.Waiter() {
-                    @Override
-                    public void ok() {
-                        answer.yes();
-                    }
+            public void callInvite(String args, Bridge.Confirmation answer) {
+                CallHost.get().gate().invite(args, waiter(answer));
+            }
 
-                    @Override
-                    public void no(CallGate.Refusal why) {
-                        answer.no(getString(why == CallGate.Refusal.NO_MIC ? R.string.call_no_mic
-                                : why == CallGate.Refusal.HIDDEN ? R.string.call_hidden : R.string.call_failed));
-                    }
-                });
+            @Override
+            public void callInvited(String callId) {
+                CallHost.get().gate().invited(callId);
+            }
+
+            @Override
+            public void callJoin(String callId, Bridge.Confirmation answer) {
+                CallHost.get().gate().join(callId, waiter(answer));
             }
 
             @Override

@@ -1069,7 +1069,7 @@ public final class HostTests {
         });
 
         test("a call left before its service ran leaves no service behind", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             Waited join = new Waited();
             c.gate.join("c", join);
             c.gate.left();
@@ -1080,7 +1080,7 @@ public final class HostTests {
         });
 
         test("a join the core refuses ends what was started; a refused second join ends nothing", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.gate.join("c", new Waited());
             c.gate.serviceStarted();
             c.phone.take();
@@ -1096,7 +1096,7 @@ public final class HostTests {
         });
 
         test("a join that comes through after the call ended is left again", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.gate.join("c", new Waited());
             c.gate.serviceStarted();
             c.gate.left();
@@ -1106,7 +1106,7 @@ public final class HostTests {
         });
 
         test("a microphone that no join follows is taken back", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
             c.gate.serviceStarted();
             c.phone.take();

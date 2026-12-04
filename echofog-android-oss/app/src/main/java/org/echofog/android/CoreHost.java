@@ -178,6 +178,7 @@ final class CoreHost implements Bridge.Core {
 
     void start(Context from, StartListener listener) {
         context = from.getApplicationContext();
+        CallHost.get().init(context);
         life.start().whenComplete((ok, e) -> {
             if (e != null) {
                 Log.e(TAG, "the core did not start: " + e.getClass().getSimpleName());
@@ -191,6 +192,14 @@ final class CoreHost implements Bridge.Core {
     public String call(String method, String args) throws Exception {
         life.await(START_WAIT_SECONDS);
         return Mobile.call(method, args);
+    }
+
+    /** An event of the host itself for the page, if one is there. */
+    void tell(String json) {
+        Bridge.Page to = page;
+        if (to != null) {
+            to.post(Bridge.event(json));
+        }
     }
 
     void attach(Bridge.Page next) {

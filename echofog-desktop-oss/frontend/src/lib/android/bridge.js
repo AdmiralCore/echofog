@@ -116,6 +116,13 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     win.__efandroid = {
       connection: () => ask('connection'),
       setConnection: (on) => ask(on ? 'connection.ask' : 'connection.off'),
+      // the phone's side of a call: the ring the user accepted, and where the sound goes. There is no request
+      // that accepts a call or starts one: the user does that on the host's own buttons.
+      call: {
+        accepted: () => ask('call.accepted'),
+        route: () => ask('call.route'),
+        speaker: (on) => ask(on ? 'call.speaker' : 'call.earpiece'),
+      },
     };
   }
 

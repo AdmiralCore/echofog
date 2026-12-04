@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.util.Log;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** The audio of the phone during a call: the mode of a call, the focus and the device. Main thread only. */
 final class CallAudio {
@@ -33,6 +34,7 @@ final class CallAudio {
     private int modeBefore;
     private boolean speakerBefore;
     private boolean speaker; // the user asked for the speaker in this call
+    private AudioRoute.Kind now; // where the sound was sent
 
     CallAudio(Context context, Handler main) {
         this.audio = context.getSystemService(AudioManager.class);
@@ -57,6 +59,11 @@ final class CallAudio {
         audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
         audio.registerAudioDeviceCallback(devices, main);
         route();
+    }
+
+    /** "bluetooth", "wired", "earpiece" or "speaker"; empty outside a call. */
+    String current() {
+        return focus == null || now == null ? "" : now.name().toLowerCase(Locale.ROOT);
     }
 
     /** The speaker, or back to the headset or earpiece. Only during a call. */
@@ -94,7 +101,9 @@ final class CallAudio {
                 AudioRoute.Kind want = AudioRoute.pick(kinds(can), speaker);
                 for (AudioDeviceInfo d : can) {
                     if (want != null && kind(d.getType()) == want) {
-                        audio.setCommunicationDevice(d);
+                        if (audio.setCommunicationDevice(d)) {
+                            now = want;
+                        }
                         return;
                     }
                 }
@@ -105,6 +114,7 @@ final class CallAudio {
                 can.add(d);
             }
             AudioRoute.Kind want = AudioRoute.pick(kinds(can), speaker);
+            now = want;
             if (want == AudioRoute.Kind.BLUETOOTH) {
                 audio.setSpeakerphoneOn(false);
                 audio.startBluetoothSco();

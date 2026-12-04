@@ -29,12 +29,23 @@ public final class CallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && CallHost.get().gate().action(intent.getAction())) {
+            if (!CallHost.get().gate().inCall()) {
+                stopSelf(); // also when the notification outlived its call
+            }
+            return START_NOT_STICKY;
+        }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         Notification shown = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(getString(R.string.call_running))
                 .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, getString(R.string.call_end),
+                        PendingIntent.getService(this, 1,
+                                new Intent(this, CallService.class).setAction(CallGate.HANGUP),
+                                PendingIntent.FLAG_IMMUTABLE))
+                        .build())
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
                 .build();

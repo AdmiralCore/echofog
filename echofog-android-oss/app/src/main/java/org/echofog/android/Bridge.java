@@ -8,6 +8,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -79,6 +80,9 @@ final class Bridge {
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
+    // the first argument, when it is a string with nothing to unescape
+    private static final Pattern FIRST_STRING = Pattern.compile("^\\s*\\[\\s*\"([^\"\\\\]*)\"\\s*[,\\]]");
+    private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
     private static final String HOST = "host\n";
     // what changes how the app reaches the network, or dials a node the caller names and lets it
@@ -89,7 +93,8 @@ final class Bridge {
                     "RevokeContactLink", "LeaveGroup", "RemoveGroupMember");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
-            Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece");
+            Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece",
+                    "call.accepted", "call.route");
 
     private final Core core;
     private final Executor executor;
@@ -119,7 +124,8 @@ final class Bridge {
 
     /** The first argument of a call when it is a plain string, else null. */
     static String firstString(String args) {
-        return null;
+        Matcher m = FIRST_STRING.matcher(args);
+        return m.find() ? m.group(1) : null;
     }
 
     static String event(String json) {
@@ -172,23 +178,28 @@ final class Bridge {
             err(page, id, "the arguments are not a list");
             return;
         }
+        if ("InviteToCall".equals(method)) {
+            // ringing somebody is the user's act: the host asks, whatever in the page called
+            host.callInvite(args, once(page, id, method, args, result -> host.callInvited(callId(result))));
+            return;
+        }
         if ("JoinRoom".equals(method)) {
-            // the host makes the phone ready for a call first: the microphone and its service
-            host.callJoin(null, once(page, id, method, args, host::callJoined));
+            // the host makes the phone ready for a call first: the user's yes, the microphone and its service
+            host.callJoin(firstString(args), once(page, id, method, args, result -> host.callJoined(result != null)));
             return;
         }
         if ("LeaveRoom".equals(method)) {
             host.callLeft(); // whatever the core answers, the page's call is over
         }
         if (!CONFIRMED.contains(method)) {
-            submit(page, id, method, args, ok -> {});
+            submit(page, id, method, args, result -> {});
             return;
         }
-        host.confirm(method, args, once(page, id, method, args, ok -> {}));
+        host.confirm(method, args, once(page, id, method, args, result -> {}));
     }
 
     /** The host's answer about a call of the page: it counts once. */
-    private Confirmation once(Page page, String id, String method, String args, Consumer<Boolean> done) {
+    private Confirmation once(Page page, String id, String method, String args, Consumer<String> done) {
         AtomicBoolean answered = new AtomicBoolean();
         return new Confirmation() {
             @Override
@@ -207,27 +218,32 @@ final class Bridge {
         };
     }
 
-    /** done is told whether the core answered the call without an error. */
-    private void submit(Page page, String id, String method, String args, Consumer<Boolean> done) {
+    private static String callId(String result) {
+        Matcher m = result == null ? null : CALL_ID.matcher(result);
+        return m != null && m.find() ? m.group(1) : null;
+    }
+
+    /** done is given the core's answer, or null when the call failed. */
+    private void submit(Page page, String id, String method, String args, Consumer<String> done) {
         try {
             executor.execute(() -> {
                 String result;
                 try {
                     result = core.call(method, args);
                 } catch (RuntimeException e) {
-                    done.accept(false);
+                    done.accept(null);
                     err(page, id, "the call failed"); // its text may hold anything
                     return;
                 } catch (Exception e) {
-                    done.accept(false);
+                    done.accept(null);
                     err(page, id, String.valueOf(e.getMessage()));
                     return;
                 }
-                done.accept(true);
+                done.accept(String.valueOf(result));
                 ok(page, id, result);
             });
         } catch (RejectedExecutionException e) {
-            done.accept(false);
+            done.accept(null);
             err(page, id, "the app is busy");
         }
     }

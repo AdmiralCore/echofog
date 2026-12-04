@@ -90,6 +90,7 @@ final class CallGate {
 
     private enum State {
         IDLE,
+        CONFIRMING, // the host's question whether a call may start
         ASKING,
         STARTING,
         READY, // the service runs, the core has not joined yet
@@ -100,11 +101,19 @@ final class CallGate {
     private final CoreState.Timer timer;
     private final List<Waiter> waiting = new ArrayList<>();
     private State state = State.IDLE;
-    private boolean refused; // the page's microphone was refused: its join is refused without asking again
+    private Refusal refused; // why the page's microphone was refused: its join is refused so, without asking again
     private Runnable joinWait;
     private Runnable linkWait;
     private Runnable roomLook;
     private int turn; // a delayed step of an earlier call does nothing
+    // the user's yes that no call has used yet: to the call consentCall, or (null) to the next one
+    private boolean consented;
+    private String consentCall;
+    private Runnable consentWait;
+    private String boundCall; // the call the running attempt was allowed for; null: any
+    private int ticket; // of the question on the screen
+    private Waiter inviting; // the invitation that waits for the answer
+    private Runnable hangWait;
 
     CallGate(Phone phone, CoreState.Timer timer) {
         this.phone = phone;
@@ -119,9 +128,9 @@ final class CallGate {
             return;
         }
         if (state == State.IDLE) {
-            refused = false;
+            refused = null;
         }
-        want(new Waiter() {
+        want(null, new Waiter() {
             @Override
             public void ok() {
                 grant.grant(new String[] {AUDIO_CAPTURE});
@@ -129,41 +138,121 @@ final class CallGate {
 
             @Override
             public void no(Refusal why) {
-                refused = why == Refusal.NO_MIC;
+                refused = why == Refusal.NO_MIC || why == Refusal.DECLINED ? why : null;
                 grant.deny();
             }
         });
     }
 
     /** The user said yes outside the page: to one call, or (null) to the next one. */
-    synchronized void consent(String callId) {}
+    synchronized void consent(String callId) {
+        forgetConsent();
+        consented = true;
+        consentCall = callId;
+        consentWait = timer.after(CONSENT_MS, () -> {
+            synchronized (this) {
+                consented = false;
+            }
+        });
+    }
 
-    synchronized void userAnswered(int ticket, boolean yes) {}
+    private void forgetConsent() {
+        consented = false;
+        consentCall = null;
+        consentWait = cancel(consentWait);
+    }
+
+    /** The answer to the host's question; one about an earlier question changes nothing. */
+    synchronized void userAnswered(int asked, boolean yes) {
+        if (state != State.CONFIRMING || asked != ticket) {
+            return;
+        }
+        state = State.IDLE;
+        Waiter invitation = inviting;
+        inviting = null;
+        if (invitation != null) {
+            if (yes) {
+                consent(null);
+                invitation.ok();
+            } else {
+                invitation.no(Refusal.DECLINED);
+            }
+            return;
+        }
+        if (!yes) {
+            boundCall = null;
+            answer(Refusal.DECLINED);
+            return;
+        }
+        proceed();
+    }
 
     /** The page calls somebody; ok lets the invitation reach the core, and invited() must follow it. */
     synchronized void invite(String args, Waiter waiter) {
-        waiter.ok();
+        if (state != State.IDLE) {
+            waiter.no(Refusal.DECLINED); // one call, and one question, at a time
+            return;
+        }
+        if (!phone.windowVisible()) {
+            waiter.no(Refusal.HIDDEN);
+            return;
+        }
+        forgetConsent();
+        refused = null;
+        state = State.CONFIRMING;
+        inviting = waiter;
+        phone.askUser(++ticket, args);
     }
 
     /** The call the invitation opened, or null when the core refused it. */
-    synchronized void invited(String callId) {}
+    synchronized void invited(String callId) {
+        if (callId == null) {
+            forgetConsent();
+        } else if (consented) {
+            consentCall = callId;
+        }
+    }
 
-    /** The user ends the call outside the page. */
-    synchronized void hangUp() {}
+    /** The user ends the call outside the page: the core leaves it and the page is told to. */
+    synchronized void hangUp() {
+        if (state == State.IDLE) {
+            return;
+        }
+        phone.tellPage(PAGE_HANGUP);
+        end(true, false);
+        hangWait = cancel(hangWait);
+        hangWait = timer.after(HANGUP_MS, () -> {
+            synchronized (this) {
+                hangWait = null;
+                phone.dropPage(); // a page that did not leave still holds the microphone
+            }
+        });
+    }
 
     /** An action of the call's notification; false when it is none of the gate's. */
     boolean action(String action) {
-        return false;
+        if (!HANGUP.equals(action)) {
+            return false;
+        }
+        hangUp();
+        return true;
     }
 
     /** The page joins a call; ok lets the join reach the core, and joined() must follow it. */
     synchronized void join(String callId, Waiter waiter) {
-        if (refused) {
-            refused = false;
-            waiter.no(Refusal.NO_MIC);
+        if (refused != null) {
+            Refusal why = refused;
+            refused = null;
+            waiter.no(why);
             return;
         }
-        want(new Waiter() {
+        if (state != State.IDLE && boundCall != null && !boundCall.equals(callId)) {
+            // the user said yes to another call than the one the page joins
+            end(false, false);
+            waiter.no(Refusal.DECLINED);
+            return;
+        }
+        want(callId, new Waiter() {
             @Override
             public void ok() {
                 joinWait = cancel(joinWait); // the core's answer comes now
@@ -177,7 +266,7 @@ final class CallGate {
         });
     }
 
-    private void want(Waiter waiter) {
+    private void want(String callId, Waiter waiter) {
         switch (state) {
             case IDLE:
                 if (!phone.windowVisible()) {
@@ -185,12 +274,23 @@ final class CallGate {
                     return;
                 }
                 waiting.add(waiter);
-                if (phone.micAllowed()) {
-                    begin();
+                boolean said = consented && (callId == null || consentCall == null || consentCall.equals(callId));
+                boundCall = said && consentCall != null ? consentCall : callId;
+                if (said) {
+                    forgetConsent(); // a yes counts for one call
+                    proceed();
                 } else {
-                    state = State.ASKING;
-                    phone.askMic();
+                    // a script of the page asks as a press of a button does: only the host's dialog tells
+                    state = State.CONFIRMING;
+                    phone.askUser(++ticket, null);
                 }
+                break;
+            case CONFIRMING:
+                if (inviting != null) {
+                    waiter.no(Refusal.DECLINED);
+                    break;
+                }
+                waiting.add(waiter);
                 break;
             case ASKING:
             case STARTING:
@@ -199,6 +299,15 @@ final class CallGate {
             default:
                 waiter.ok();
                 break;
+        }
+    }
+
+    private void proceed() {
+        if (phone.micAllowed()) {
+            begin();
+        } else {
+            state = State.ASKING;
+            phone.askMic();
         }
     }
 
@@ -268,13 +377,15 @@ final class CallGate {
 
     /** The page leaves its call. */
     synchronized void left() {
-        refused = false;
+        refused = null;
+        hangWait = cancel(hangWait);
         end(false, false);
     }
 
     /** The page's document is gone, and its media with it. */
     synchronized void pageGone() {
-        refused = false;
+        refused = null;
+        hangWait = cancel(hangWait);
         if (state != State.IDLE) {
             end(true, false);
         }
@@ -300,7 +411,7 @@ final class CallGate {
     }
 
     synchronized boolean inCall() {
-        return state != State.IDLE;
+        return state != State.IDLE && state != State.CONFIRMING;
     }
 
     private void watchRoom() {
@@ -313,6 +424,12 @@ final class CallGate {
     private void end(boolean leave, boolean drop) {
         State was = state;
         state = State.IDLE;
+        boundCall = null;
+        Waiter invitation = inviting;
+        inviting = null;
+        if (invitation != null) {
+            invitation.no(Refusal.DECLINED);
+        }
         turn++;
         joinWait = cancel(joinWait);
         linkWait = cancel(linkWait);
@@ -323,7 +440,7 @@ final class CallGate {
             // its notification showed. serviceStarted() tells it to stop itself.
             phone.stopService();
         }
-        if (was != State.IDLE && was != State.ASKING) {
+        if (was != State.IDLE && was != State.ASKING && was != State.CONFIRMING) {
             phone.keepCore(false);
         }
         answer(Refusal.SERVICE);

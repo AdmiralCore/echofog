@@ -64,4 +64,16 @@
     <string name="call_no_mic">Без доступа к микрофону звонок не начинается. Разрешить доступ можно в настройках приложения.</string>
     <string name="call_hidden">Начать звонок можно только из открытого окна приложения.</string>
     <string name="call_failed">Не получилось начать звонок.</string>
+    <string name="channel_ring">Входящие звонки</string>
+    <string name="ring_incoming">Входящий звонок</string>
+    <string name="ring_unknown">Контакт без имени</string>
+    <string name="ring_accept">Принять</string>
+    <string name="ring_decline">Отклонить</string>
+    <string name="call_end">Завершить</string>
+    <string name="call_ask">Позвонить: %1$s? Включится микрофон.</string>
+    <string name="call_ask_unknown">Начать звонок? Включится микрофон.</string>
+    <string name="call_ask_start">Войти в звонок? Включится микрофон.</string>
+    <string name="call_do">Позвонить</string>
+    <string name="call_start">Войти</string>
+    <string name="call_declined">Звонок не начат.</string>
 </resources>
