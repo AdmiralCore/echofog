@@ -90,3 +90,14 @@ test('an ordinary join after that starts with the microphone on', async () => {
   await inTheRoom();
   assert.deepEqual([get(callState).isMicMuted, get(callState).isDeafened, track.enabled], [false, false, true]);
 });
+
+test('two halves of a group call become one: what was off stays off', async () => {
+  await callService.leaveCall();
+  assert.equal(await store.startCall({ alias: 'a', callId: 'c1', coordinator: 'k', chatId: 'g:g' }), true, get(callState).error);
+  callService.toggleDeafen();
+  joins.length = 0;
+  core.deaf = undefined;
+  await store.convergeGroupCall('g:g', 'c0', 'k');
+  assert.deepEqual(joins, [{ callId: 'c0', enabled: false }]);
+  assert.deepEqual([get(callState).isMicMuted, get(callState).isDeafened, core.deaf], [true, true, true]);
+});
