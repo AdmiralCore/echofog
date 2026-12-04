@@ -1,6 +1,7 @@
 package convsync
 
 import (
+	"bytes"
 	"context"
 	"math/rand/v2"
 	"slices"
@@ -13,15 +14,20 @@ import (
 // The comparisons of the spaces: at the start, after the computer slept, when a space is opened and
 // every RoundEvery, whether the window is shown or not. A round compares each space with a few
 // members, those who answered last first. By the clock only members who are seen in the network are
-// asked: whoever was away catches up by itself when it is back, and nothing is piled into its queue
-// meanwhile. Every QuietEvery those seen within QuietSeen are asked too. One request to a member
+// asked, and of them only those whose last known digest differs from ours: whoever was away catches up
+// by itself when it is back, and nothing is piled into its queue meanwhile. Every QuietEvery those
+// seen within QuietSeen are asked whatever their digest, for what was lost without a trace. A node
+// writes at most DailyAsks requests for a space a day; past them only opening it asks. One request to a member
 // waits for an answer at a time, and any letter of it in the space ends the waiting; opening a space,
 // the start and a wake from sleep start the pauses again.
 const (
 	// RoundEvery is the time between two rounds over the spaces.
-	RoundEvery = 10 * time.Minute
+	RoundEvery = 30 * time.Minute
 	// RoundPeers is how many members of a space one round compares with.
 	RoundPeers = 3
+	// DailyAsks is how many requests for a comparison of one space a node writes into queues in a day;
+	// past them only opening the space asks.
+	DailyAsks = 150
 	// PageWait is how long after the last page of a comparison the rest is asked for once more: a
 	// page in a mailbox can be lost, and the one who asked cannot tell the last page from the others.
 	PageWait = 2 * time.Minute
@@ -59,6 +65,15 @@ type peerKey struct {
 type peerRound struct {
 	answered, asked time.Time
 	silent          int // requests without an answer since the last one
+	// theirs is the digest of the space the member holds, as far as it told: in a comparison, or by
+	// answering that nothing is new; asking is ours at the last request to it
+	theirs, asking []byte
+}
+
+// dayAsks counts the requests for one space written into queues in the day that began at from.
+type dayAsks struct {
+	from time.Time
+	n    int
 }
 
 type pageWait struct {
@@ -77,10 +92,11 @@ type roundState struct {
 	pages           map[convlog.ConvID]pageWait
 	opened          map[convlog.ConvID]time.Time
 	seen            map[[32]byte]time.Time // the last letter of a member stored in our queue
+	asks            map[convlog.ConvID]*dayAsks
 }
 
 func newRoundState() roundState {
-	return roundState{peers: map[peerKey]*peerRound{}, pages: map[convlog.ConvID]pageWait{}, opened: map[convlog.ConvID]time.Time{}, seen: map[[32]byte]time.Time{}}
+	return roundState{peers: map[peerKey]*peerRound{}, pages: map[convlog.ConvID]pageWait{}, opened: map[convlog.ConvID]time.Time{}, seen: map[[32]byte]time.Time{}, asks: map[convlog.ConvID]*dayAsks{}}
 }
 
 func unixTime(s uint64) time.Time { return time.Unix(int64(s), 0) }
@@ -143,7 +159,7 @@ func (e *Engine) roundTick(run uint64) {
 		if !e.seen(w.pub, SeenFor) {
 			continue
 		}
-		if undo, ok := e.mayAsk(w.c, w.pub); ok {
+		if undo, ok := e.mayAsk(w.c, w.pub, false); ok {
 			e.askSync(context.Background(), NodeOf(w.pub), w.c, undo)
 		}
 	}
@@ -157,7 +173,9 @@ func (e *Engine) roundTick(run uint64) {
 
 // SyncSpace compares one space with a few of its members now, as when it is opened; at most once in
 // openGap.
-func (e *Engine) SyncSpace(c convlog.Conv) {
+func (e *Engine) SyncSpace(c convlog.Conv) { e.syncNow(c, roundOpen) }
+
+func (e *Engine) syncNow(c convlog.Conv, kind roundKind) {
 	if c.Kind != convlog.KindGroup {
 		return
 	}
@@ -169,17 +187,19 @@ func (e *Engine) SyncSpace(c convlog.Conv) {
 	}
 	e.rounds.opened[c.ID] = now
 	e.mu.Unlock()
-	e.compareSome(c, roundBack)
+	e.compareSome(c, kind)
 }
 
 // roundKind says whom a round may ask.
 type roundKind int
 
 const (
-	// roundBack: this node was away, or somebody opened the space: whoever a letter or a session
-	// reaches, and the pauses start again.
+	// roundBack: this node was away: whoever a letter or a session reaches, and the pauses start
+	// again.
 	roundBack roundKind = iota
-	// roundClock: only the members seen within SeenFor.
+	// roundOpen: somebody opened the space: as roundBack, and the requests of the day do not bound it.
+	roundOpen
+	// roundClock: only the members seen within SeenFor whose digest differs from ours.
 	roundClock
 	// roundQuiet: those seen within QuietSeen.
 	roundQuiet
@@ -191,10 +211,11 @@ func (e *Engine) compareSome(c convlog.Conv, kind roundKind) {
 	members := slices.Clone(e.recipients(c))
 	switch kind {
 	case roundClock:
-		members = slices.DeleteFunc(members, func(pub [32]byte) bool { return !e.seen(pub, SeenFor) })
+		ours := e.log.Digest(c)
+		members = slices.DeleteFunc(members, func(pub [32]byte) bool { return !e.seen(pub, SeenFor) || e.matches(c, pub, ours) })
 	case roundQuiet:
 		members = slices.DeleteFunc(members, func(pub [32]byte) bool { return !e.seen(pub, QuietSeen) })
-	case roundBack:
+	case roundBack, roundOpen:
 		if e.cfg.Letters == nil {
 			break
 		}
@@ -230,7 +251,7 @@ func (e *Engine) compareSome(c convlog.Conv, kind roundKind) {
 		}
 		return y.answered.Compare(x.answered)
 	})
-	if kind == roundBack {
+	if kind == roundBack || kind == roundOpen {
 		for _, pub := range members {
 			if p := e.rounds.peers[peerKey{c.ID, pub}]; p != nil {
 				p.silent = 0
@@ -243,7 +264,7 @@ func (e *Engine) compareSome(c convlog.Conv, kind roundKind) {
 		if asked == RoundPeers {
 			break
 		}
-		undo, ok := e.mayAsk(c, pub)
+		undo, ok := e.mayAsk(c, pub, kind == roundOpen)
 		if !ok {
 			continue
 		}
@@ -305,12 +326,13 @@ func pause(silent int) time.Duration {
 }
 
 // mayAsk says whether a request for a comparison of c may go to a member now, and notes it as waiting
-// for an answer; undo takes the note back when the request did not leave. Over a session it costs
-// nothing, and nothing waits.
-func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte) (undo func(), ok bool) {
+// for an answer; beyond lets it past the requests of the day. undo takes the note back when the
+// request did not leave. Over a session it costs nothing: nothing waits and nothing is counted.
+func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte, beyond bool) (undo func(), ok bool) {
 	if e.live(NodeOf(pub)) {
 		return nil, true
 	}
+	ours := e.log.Digest(c)
 	now := e.clock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -318,16 +340,34 @@ func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte) (undo func(), ok bool) {
 	if p.silent > 0 && now.Sub(p.asked) < AnswerWait+pause(p.silent) {
 		return nil, false
 	}
+	day := e.rounds.asks[c.ID]
+	if day == nil || now.Sub(day.from) >= 24*time.Hour {
+		day = &dayAsks{from: now}
+		e.rounds.asks[c.ID] = day // one per space this node is in
+	}
+	if day.n >= DailyAsks && !beyond {
+		return nil, false
+	}
+	day.n++
 	asked, silent := p.asked, p.silent
-	p.asked = now
+	p.asked, p.asking = now, ours
 	p.silent++
 	return func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		day.n--
 		if p.asked.Equal(now) && p.silent == silent+1 {
 			p.asked, p.silent = asked, silent
 		}
 	}, true
+}
+
+// matches says whether the member holds, as far as it told, what we hold of c.
+func (e *Engine) matches(c convlog.Conv, pub [32]byte, ours []byte) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.rounds.peers[peerKey{c.ID, pub}]
+	return p != nil && len(p.theirs) > 0 && bytes.Equal(p.theirs, ours)
 }
 
 func (e *Engine) peerLocked(k peerKey) *peerRound {
@@ -353,8 +393,19 @@ func (e *Engine) exchanged(c convlog.Conv, pub [32]byte) {
 
 // heard notes the member a message of a comparison came from.
 func (e *Engine) heard(m *convlog.Sync, pub [32]byte) {
-	if c, ok := e.groupOf(m); ok {
-		e.exchanged(c, pub)
+	c, ok := e.groupOf(m)
+	if !ok {
+		return
+	}
+	e.exchanged(c, pub)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.peerLocked(peerKey{c.ID, pub})
+	switch {
+	case m.GetHello() != nil:
+		p.theirs = bytes.Clone(m.GetHello().GetItems()[0].GetDigest())
+	case m.GetEvents() != nil && len(m.GetEvents().GetEvents()) == 0:
+		p.theirs = p.asking // nothing new in answer to our request
 	}
 }
 

@@ -228,7 +228,7 @@ func (e *Engine) Reach(ctx context.Context, node [32]byte) {
 	}
 	asked := false
 	for _, c := range e.cfg.SharedGroups(pub) {
-		e.SyncSpace(c)
+		e.syncNow(c, roundBack)
 		if to, ok := e.addresses(c)[pub]; ok && !asked {
 			nonce := make([]byte, chatpb.AddressNonceLen)
 			_, _ = rand.Read(nonce) // crypto/rand does not fail
