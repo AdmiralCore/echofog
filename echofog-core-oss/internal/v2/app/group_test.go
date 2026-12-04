@@ -74,6 +74,9 @@ type gWorld struct {
 	drop func(gLetter) bool
 	// outbox says where a sent message is, as chat/2 does; nil: it knows of none
 	outbox func([16]byte) (chat.State, bool)
+	// session says whether two nodes hold a session; unseen whether a member has not been heard of
+	session func(a, b [32]byte) bool
+	unseen  func([32]byte) bool
 }
 
 type gPort struct {

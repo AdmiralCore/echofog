@@ -297,6 +297,9 @@ func (a *App) roomAnnounce(ctx context.Context, group, room, callID string) {
 	a.callSend(ctx, a.others(c), wire)
 }
 
+// roomMailDue makes the letters of the live rooms due.
+func (a *App) roomMailDue() {}
+
 // roomBeacons repeats the announcements of the live rooms this node is in: whoever started a room does, and
 // the others when it has been quiet.
 func (a *App) roomBeacons(ctx context.Context) {

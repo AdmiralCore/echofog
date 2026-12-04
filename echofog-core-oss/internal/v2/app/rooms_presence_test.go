@@ -28,6 +28,15 @@ type roomPost struct {
 	port *gPort
 }
 
+// Presence: no sessions and everybody seen in the network, unless the test says otherwise.
+func (p roomPost) Presence(_ convlog.Conv, node [32]byte) (live, seen, ok bool) {
+	w := p.port.w
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	live, seen = w.session != nil && w.session(p.port.self, node), w.unseen == nil || !w.unseen(node)
+	return live, seen, true
+}
+
 func (p roomPost) SendRoom(_ convlog.Conv, to [32]byte, m *chatpb.PersonalMessageProto, _ func()) bool {
 	w := p.port.w
 	w.mu.Lock()
@@ -146,9 +155,7 @@ func TestThreeWhoEnterAtOnceEndInOneRoom(t *testing.T) {
 		wg.Wait()
 		stop()
 		w.drain()
-		for _, n := range ns {
-			n.app.RoomBeaconsForTest()
-		}
+		mailRound(ns...)
 		w.drain()
 		want := roomOf(t, ns[0], id).CallID
 		for i, n := range ns[1:] {
@@ -183,7 +190,7 @@ func TestTheYoungerRoomMovesToTheOlderOnce(t *testing.T) {
 	b := enterRoom(t, bob, id)
 	w.later(5 * time.Second)
 	w.mend()
-	alice.app.RoomBeaconsForTest()
+	mailRound(alice)
 	w.drain()
 	if got := roomOf(t, bob, id); got.CallID != a.CallID {
 		t.Fatalf("the younger room did not move")
@@ -198,8 +205,7 @@ func TestTheYoungerRoomMovesToTheOlderOnce(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		w.later(20 * time.Second)
 		stay(t, id, map[*gNode]app.GroupCallInfo{alice: a, bob: a})
-		alice.app.RoomBeaconsForTest()
-		bob.app.RoomBeaconsForTest()
+		mailRound(alice, bob)
 		w.drain()
 	}
 	if roomOf(t, alice, id).CallID != a.CallID || roomOf(t, bob, id).CallID != a.CallID || len(ev.of("callmove")) != 1 {
@@ -219,8 +225,7 @@ func TestRoomsMadeAtOnceGoToTheSmallerHash(t *testing.T) {
 	a := enterRoom(t, alice, id)
 	b := enterRoom(t, bob, id)
 	w.mend()
-	alice.app.RoomBeaconsForTest()
-	bob.app.RoomBeaconsForTest()
+	mailRound(alice, bob)
 	w.drain()
 	want := a.CallID
 	if hashLess(b.CallID, a.CallID) {
@@ -246,8 +251,7 @@ func TestTwoOldRoomsStayAndAreToldOf(t *testing.T) {
 	stay(t, id, both)
 	w.mend()
 	for i := 0; i < 2; i++ {
-		alice.app.RoomBeaconsForTest()
-		bob.app.RoomBeaconsForTest()
+		mailRound(alice, bob)
 		w.drain()
 		w.later(20 * time.Second)
 	}
@@ -256,6 +260,14 @@ func TestTwoOldRoomsStayAndAreToldOf(t *testing.T) {
 	}
 	if other := ev.of("callother"); len(other) != 1 || other[0].CallID != a.CallID || other[0].Count != 1 || other[0].Room != "room" {
 		t.Fatalf("events %+v", ev.got)
+	}
+}
+
+// mailRound lets the letters of every five minutes go out now.
+func mailRound(nodes ...*gNode) {
+	for _, n := range nodes {
+		n.app.RoomMailDueForTest()
+		n.app.RoomBeaconsForTest()
 	}
 }
 
@@ -301,7 +313,7 @@ func TestAnAnnouncementOverASessionMergesNothing(t *testing.T) {
 	w.later(25 * time.Second)
 	b := enterRoom(t, bob, id)
 	w.mend()
-	alice.app.RoomBeaconsForTest()
+	mailRound(alice)
 	w.mu.Lock()
 	for i := range w.queue {
 		w.queue[i].letter = false
@@ -318,32 +330,19 @@ func TestARepeatedRoomAnnouncementIsDropped(t *testing.T) {
 	alice, bob := ns[0], ns[1]
 	c := enterRoom(t, alice, id)
 	w.drain()
-	w.mu.Lock()
-	w.sentLog = nil
-	w.mu.Unlock()
-	if err := bob.app.KeepGroupCallAlive(context.Background(), id, "room", c.CallID, c.Coordinator); err != nil {
-		t.Fatal(err)
+	said := func() {
+		sendRoomAlive(t, w, bob, alice, id, c.CallID, 0, "EEEEEEEEEEE")
+		w.drain()
 	}
-	w.mu.Lock()
-	var said []gLetter
-	for _, l := range w.sentLog {
-		if l.to == alice.node && strings.Contains(l.pm.GetMetadata(), `"k":"alive"`) {
-			said = append(said, l)
-		}
-	}
-	w.mu.Unlock()
-	w.drain()
-	if len(said) != 1 || !said[0].letter || len(roomOf(t, alice, id).Members) != 2 {
-		t.Fatalf("said %+v, the room %+v", said, roomOf(t, alice, id))
+	said()
+	if len(roomOf(t, alice, id).Members) != 2 {
+		t.Fatalf("the room %+v", roomOf(t, alice, id))
 	}
 	if err := bob.app.LeaveRoomCall(context.Background(), id, "room", c.CallID); err != nil {
 		t.Fatal(err)
 	}
 	w.drain()
-	w.mu.Lock()
-	w.queue = append(w.queue, said[0])
-	w.mu.Unlock()
-	w.drain()
+	said()
 	if m := roomOf(t, alice, id).Members; len(m) != 1 {
 		t.Fatalf("the repeat put the member back: %v", m)
 	}
@@ -393,5 +392,163 @@ func TestARoomAnswersWhoEntersAtMostOnceInTwoSeconds(t *testing.T) {
 	w.later(2 * time.Second)
 	if third := ask(); third != 1 {
 		t.Fatalf("after two seconds: %d answers", third)
+	}
+}
+
+// sentBy counts what a node sent about calls since the log was cleared: letters and messages of sessions.
+func sentBy(w *gWorld, from *gNode, to ...*gNode) (letters, direct int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, l := range w.sentLog {
+		if l.from != from.node || !strings.HasPrefix(l.pm.GetMetadata(), "fogcall2:") || len(to) > 0 && !slices.ContainsFunc(to, func(n *gNode) bool { return n.node == l.to }) {
+			continue
+		}
+		if l.letter {
+			letters++
+		} else {
+			direct++
+		}
+	}
+	return letters, direct
+}
+
+func (w *gWorld) forgetSent() {
+	w.drain()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sentLog = nil
+}
+
+// twoInARoom is alice and bob in a room of a space of four.
+func twoInARoom(t *testing.T) (*gWorld, []*gNode, string, app.GroupCallInfo) {
+	t.Helper()
+	w, ns, id := roomTeam(t, 4)
+	c := enterRoom(t, ns[0], id)
+	w.drain()
+	w.mu.Lock()
+	w.session = func(a, b [32]byte) bool { return true }
+	w.mu.Unlock()
+	if err := ns[1].app.KeepGroupCallAlive(context.Background(), id, "room", c.CallID, c.Coordinator); err != nil {
+		t.Fatal(err)
+	}
+	w.forgetSent()
+	return w, ns, id, c
+}
+
+func TestTheRepeatsOfARoomGoOverSessionsOnly(t *testing.T) {
+	w, ns, id, c := twoInARoom(t)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	w.later(30 * time.Second)
+	alice.app.RoomBeaconsForTest()
+	if l, d := sentBy(w, alice, bob); l != 0 || d != 1 {
+		t.Fatalf("to who is in the room: %d letters, %d direct", l, d)
+	}
+	if l, d := sentBy(w, alice); l != 0 || d != 1 {
+		t.Fatalf("to all: %d letters, %d direct", l, d)
+	}
+	w.forgetSent()
+	stay(t, id, map[*gNode]app.GroupCallInfo{alice: c})
+	if l, d := sentBy(w, alice); l != 0 || d != 3 {
+		t.Fatalf("the keep-alive over sessions: %d letters, %d direct", l, d)
+	}
+	w.forgetSent()
+	w.mu.Lock()
+	w.session = func(a, b [32]byte) bool { return false }
+	w.mu.Unlock()
+	w.later(30 * time.Second)
+	stay(t, id, map[*gNode]app.GroupCallInfo{alice: c})
+	alice.app.RoomBeaconsForTest()
+	if l, d := sentBy(w, alice, carol, bob); l != 0 || d != 0 {
+		t.Fatalf("without sessions: %d letters, %d direct", l, d)
+	}
+}
+
+func TestEveryFiveMinutesALiveRoomIsWrittenToWhoIsSeenOutside(t *testing.T) {
+	w, ns, id, c := twoInARoom(t)
+	alice, bob, carol, dave := ns[0], ns[1], ns[2], ns[3]
+	w.mu.Lock()
+	w.unseen = func(n [32]byte) bool { return n == dave.node }
+	w.mu.Unlock()
+	for i := 0; i < 15; i++ { // five minutes
+		w.later(20 * time.Second)
+		stay(t, id, map[*gNode]app.GroupCallInfo{alice: c, bob: c})
+		w.drain()
+		alice.app.RoomBeaconsForTest()
+		w.drain()
+	}
+	for n, want := range map[*gNode]int{bob: 0, carol: 1, dave: 0} {
+		if l, _ := sentBy(w, alice, n); l != want {
+			t.Errorf("letters to a member: %d, want %d", l, want)
+		}
+	}
+	// who only hears of the room by those letters still knows it when the next one is due
+	w.mu.Lock()
+	w.session = func(a, b [32]byte) bool { return false }
+	w.mu.Unlock()
+	w.later(6 * time.Minute)
+	if got, ok := carol.app.ActiveGroupCall(id, "room"); !ok || got.CallID != c.CallID {
+		t.Error("the room was forgotten between two letters")
+	}
+	w.later(6 * time.Minute)
+	if _, ok := carol.app.ActiveGroupCall(id, "room"); ok {
+		t.Error("a room nothing is heard of for twelve minutes is still there")
+	}
+}
+
+// Three hours of talk in a space of eight: what one node writes into the queues stays within 300 letters.
+func TestTheLettersOfThreeHoursOfARoom(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		inRoom   int
+		sessions bool
+	}{{"all in the room, sessions", 8, true}, {"all in the room, no sessions", 8, false}, {"two in the room, sessions", 2, true}, {"two in the room, no sessions", 2, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, ns, id := roomTeam(t, 8)
+			w.forgetSent()
+			w.mu.Lock()
+			w.session = func(a, b [32]byte) bool { return tc.sessions }
+			w.mu.Unlock()
+			c := enterRoom(t, ns[0], id)
+			w.drain()
+			in := map[*gNode]app.GroupCallInfo{ns[0]: c}
+			for _, n := range ns[1:tc.inRoom] {
+				n.app.ForgetGroupCalls() // the worst case: who joins has to ask
+				stop := w.pump()
+				got := enterRoom(t, n, id)
+				stop()
+				w.drain()
+				if got.CallID != c.CallID {
+					t.Fatal("a second room")
+				}
+				in[n] = got
+				stay(t, id, map[*gNode]app.GroupCallInfo{n: got})
+				w.drain()
+			}
+			for step := 1; step <= 3*60*3; step++ { // every 20 seconds
+				w.later(20 * time.Second)
+				if step%2 == 0 {
+					stay(t, id, in)
+				}
+				w.drain()
+				for _, n := range ns[:tc.inRoom] {
+					n.app.RoomBeaconsForTest()
+				}
+				w.drain()
+			}
+			var all []int
+			for _, n := range ns {
+				l, _ := sentBy(w, n)
+				all = append(all, l)
+				if l > 300 {
+					t.Errorf("a node wrote %d letters", l)
+				}
+			}
+			t.Logf("letters by node: %v", all)
+			for n := range in {
+				if roomOf(t, n, id).CallID != c.CallID {
+					t.Error("the room was lost")
+				}
+			}
+		})
 	}
 }

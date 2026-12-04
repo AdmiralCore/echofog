@@ -16,3 +16,7 @@ func (e *Engine) SendRoom(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMess
 	}
 	return false
 }
+
+// Presence says what is known of a member of the space c: whether it holds a session, and whether it is seen
+// in the network. ok is false where nothing is written into queues.
+func (e *Engine) Presence(c convlog.Conv, node [32]byte) (live, seen, ok bool) { return false, false, false }
