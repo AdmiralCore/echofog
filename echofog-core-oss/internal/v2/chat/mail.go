@@ -356,7 +356,12 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		return fmt.Errorf("%w: %w", ErrAnchorUnknown, err)
 	}
 	last := ErrNoRelays
+	left := -1 // after a refusal one more relay is tried, and no more
 	for _, via := range m.Via() {
+		if left == 0 {
+			break
+		}
+		left--
 		to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
 		st, err := m.Sender.Deposit(ctx, via, to, envelope)
 		if err == nil && st == mailbox.StatusPowRequired { // a public queue: that of a contact link
@@ -376,8 +381,10 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			return ErrQueueFull
 		case mailbox.StatusTooLarge:
 			return mailbox.ErrTooLarge
-		case mailbox.StatusRefused:
-			return mailbox.ErrRefused
+		case mailbox.StatusRefused: // the next relay was silent to F, or F takes no more from us
+			if last = mailbox.ErrRefused; left < 0 {
+				left = 1
+			}
 		case mailbox.StatusPowRequired:
 			return mailbox.ErrPowInvalid
 		case mailbox.StatusRelayUnreachable:
