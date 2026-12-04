@@ -47,9 +47,9 @@ func (a *App) slowWait(cv Convs, c convlog.Conv, channel string) error {
 	if err != nil {
 		return nil
 	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Mine {
-			if left := time.Duration(slow)*time.Second - a.cfg.Clock.Now().Sub(time.UnixMilli(msgs[i].TS)); left > 0 {
+	for _, m := range msgs { // newest first
+		if m.Mine {
+			if left := time.Duration(slow)*time.Second - a.cfg.Clock.Now().Sub(time.UnixMilli(m.TS)); left > 0 {
 				return &SlowModeError{Secs: int((left + time.Second - 1) / time.Second)} // whole seconds, rounded up
 			}
 			break
