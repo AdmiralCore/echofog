@@ -177,7 +177,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node
-	var unwritten bool
+	var unwritten, written bool
 	persist := func(_, _, plain []byte) error {
 		if have {
 			return nil // the text is on disk already
@@ -190,11 +190,13 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 			unwritten = true
 			return err
 		}
+		written = true
 		return nil
 	}
 	plain, status, transient := s.decrypt(ctx, in, l, persist, have)
 	switch {
-	case unwritten:
+	case unwritten, written && status != chatpb.StatusOK:
+		// the text, or the session after it, did not get to the disk: the copy is needed
 		return nil, chatpb.StatusRefused, true, false
 	case have && !transient:
 		// The text is on disk. The ratchet had to move if it had not; that it cannot again is as it
@@ -221,7 +223,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, persist chatcrypto.PersistFunc, again bool) (plain []byte, status uint32, transient bool) {
 	node, device, id := l.Node, l.Device, l.ID
 	refuse := func() ([]byte, uint32, bool) {
-		if !again {
+		if !again && l.Plain == nil { // a text that opened and was not saved is nobody's fault
 			s.noteUnauthenticated(device, node, id)
 		}
 		return nil, chatpb.StatusRefused, false
