@@ -29,6 +29,7 @@ import (
 var (
 	ErrVoiceFetching = errors.New("the voice message is still being downloaded")
 	ErrVoiceGone     = errors.New("the voice message is not on this device")
+	ErrVoiceFailed   = errors.New("the voice message could not be downloaded")
 )
 
 const (

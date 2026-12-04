@@ -83,6 +83,11 @@ func TestChatVoiceClipGivesTheAudioOrSaysItIsComing(t *testing.T) {
 	if err != nil || !got.Fetching || got.Audio != "" {
 		t.Fatalf("on its way: %+v, %v", got, err)
 	}
+	m.clipErr = app.ErrVoiceFailed
+	got, err = NewMsgBackend(m).ChatVoiceClip(ChatRef{Kind: "dm", ID: "x"}, "m1")
+	if err != nil || !got.Failed || got.Fetching || got.Audio != "" {
+		t.Fatalf("a download that failed: %+v, %v", got, err)
+	}
 	m.clipErr = app.ErrVoiceGone
 	if _, err = NewMsgBackend(m).ChatVoiceClip(ChatRef{Kind: "dm", ID: "x"}, "m1"); err == nil || !strings.Contains(err.Error(), "Голосового сообщения нет") {
 		t.Fatalf("gone: %v", err)

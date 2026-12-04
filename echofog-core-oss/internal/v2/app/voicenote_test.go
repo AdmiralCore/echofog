@@ -423,3 +423,40 @@ func TestWithAutomaticDownloadOffAVoiceNoteWaitsUntilPlayed(t *testing.T) {
 	until(t, "the clip", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
 	plays(t, bob, dm(alice.nodeHex()), got.ID)
 }
+
+// a download that failed for good is said to have failed, and the next play asks for the clip again
+func TestAVoiceNoteWhoseDownloadFailedSaysSoAndIsFetchedAgainWhenAsked(t *testing.T) {
+	var cfgs []app.Config
+	groupWorldConfig = func(c *app.Config) { cfgs = append(cfgs, *c) }
+	t.Cleanup(func() { groupWorldConfig = nil })
+	w, alice, bob := friends(t)
+	net := cfgs[1].FileNet.(*fakeFiles)
+	broken := func(err error) {
+		net.mu.Lock()
+		net.err = err
+		net.mu.Unlock()
+	}
+	broken(errors.New("the disk is broken"))
+	ctx := context.Background()
+	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
+	w.drain()
+	got, ok := noteIn(t, bob, dm(alice.nodeHex()))
+	if !ok {
+		t.Fatal("the message did not arrive")
+	}
+	until(t, "the download to fail", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileFailed })
+	var err error
+	until(t, "the answer", func() bool {
+		_, err = bob.app.VoiceClip(ctx, dm(alice.nodeHex()), got.ID)
+		return !errors.Is(err, app.ErrVoiceFetching)
+	})
+	if !errors.Is(err, app.ErrVoiceFailed) {
+		t.Fatalf("a failed download: %v", err)
+	}
+	broken(nil)
+	if _, err := bob.app.VoiceClip(ctx, dm(alice.nodeHex()), got.ID); !errors.Is(err, app.ErrVoiceFetching) {
+		t.Fatalf("asked again: %v", err)
+	}
+	until(t, "the clip", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
+	plays(t, bob, dm(alice.nodeHex()), got.ID)
+}

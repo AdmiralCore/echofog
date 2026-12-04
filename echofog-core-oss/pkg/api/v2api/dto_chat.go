@@ -478,6 +478,7 @@ type VoiceRequest struct {
 type VoiceClipDTO struct {
 	Audio    string `json:"audio,omitempty"` // base64: Ogg Opus
 	Fetching bool   `json:"fetching,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
 }
 
 // VoiceMemberDTO is one member present in a voice room.
