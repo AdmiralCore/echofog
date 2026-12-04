@@ -116,6 +116,8 @@ type instance struct {
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
 	closed bool
+
+	calls *app.Calls // the calls of two, from start to stop
 }
 
 // countryOf is the GeoIP lookup of the carrier plan. The canary has no database yet (T2.7 data
