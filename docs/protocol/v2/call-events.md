@@ -163,8 +163,9 @@ merging of two rooms that were made in one voice channel.
   - about every 20 seconds over their sessions to those in it, by whoever started it, and by the others
     when 25 seconds passed without an announcement;
   - about every 5 minutes into the queues of the members that are seen in the network (a session, or a
-    letter of theirs stored lately) and are not in it, by whoever started it, and by the others when 5.5
-    minutes passed without an announcement;
+    letter of theirs stored lately) and are not in it: by whoever started it while that one is in it, else by
+    the member in it with the lowest node ID. Each judges by who it knows to be in the room; the
+    announcements heard over sessions do not put the letters off;
   - into the queue of who sent `enter`, at once, at most once in 2 seconds per room and asker.
 - A live room that was told of by letter is kept for 11 minutes without an announcement; any other call for
   150 seconds. A live room that a node is not in counts as gone when it has not been heard of for 60 seconds

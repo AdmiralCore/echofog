@@ -31,9 +31,8 @@ const (
 	roomBeaconEvery = 20 * time.Second
 	roomBeaconQuiet = 25 * time.Second
 	// roomMailEvery is how often a live room is written into the queues of the members who are seen in the
-	// network and are not in it; roomMailQuiet is how long the others leave that to the one who does it.
+	// network and are not in it, by one of those in it (writes).
 	roomMailEvery = 5 * time.Minute
-	roomMailQuiet = roomMailEvery + 30*time.Second
 	// roomLapse is how long a room that was told of by letter is kept without a word: two letters missed.
 	roomLapse = 2*roomMailEvery + time.Minute
 	// roomSilent is how long without a word before who enters a channel asks again about a room it is not in;
@@ -406,6 +405,25 @@ func (a *App) roomMailRound(ctx context.Context, group, room, callID string) {
 	})
 }
 
+// writes says whether it falls to self, who is in the room, to write it into the queues: to whoever started it
+// while that one is in it, else to the one in it with the lowest node ID. Each judges by who it knows to be in
+// the room, so parts of a room that do not hear each other have a writer each. What is heard over sessions does
+// not put the letters off: those it is heard from do not write for it.
+func (g *gcall) writes(self string, now time.Time) bool {
+	if g.From == self {
+		return true
+	}
+	if g.present(g.From, now) {
+		return false
+	}
+	for node := range g.in {
+		if node < self && g.present(node, now) {
+			return false
+		}
+	}
+	return true
+}
+
 // roomMailDue makes the letters of the live rooms due.
 func (a *App) roomMailDue() {
 	a.gc.mu.Lock()
@@ -440,7 +458,7 @@ func (a *App) roomBeacons(ctx context.Context) {
 		if g.mailed.IsZero() {
 			g.mailed = now
 		}
-		if now.Sub(g.mailed) >= roomMailEvery && (g.From == self || now.Sub(g.beaconHeard) > roomMailQuiet) {
+		if now.Sub(g.mailed) >= roomMailEvery && g.writes(self, now) {
 			g.mailed, d.mail = now, true
 		}
 		due = append(due, d)
