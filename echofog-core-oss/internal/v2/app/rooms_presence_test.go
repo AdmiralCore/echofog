@@ -552,3 +552,54 @@ func TestTheLettersOfThreeHoursOfARoom(t *testing.T) {
 		})
 	}
 }
+
+// Whoever started a room may leave it: one of those who stay goes on writing it to who is outside, though
+// they hear each other over their sessions all the time.
+func TestARoomItsStarterLeftIsStillWrittenOutside(t *testing.T) {
+	for _, stayers := range []int{1, 2, 3} {
+		w, ns, id := roomTeam(t, 5)
+		out := ns[4]
+		w.mu.Lock()
+		w.session = func(a, b [32]byte) bool { return a != out.node && b != out.node }
+		w.mu.Unlock()
+		c := enterRoom(t, ns[0], id)
+		w.drain()
+		in := map[*gNode]app.GroupCallInfo{}
+		for _, n := range ns[1 : 1+stayers] {
+			in[n] = c
+		}
+		stay(t, id, in)
+		w.drain()
+		if err := ns[0].app.LeaveRoomCall(context.Background(), id, "room", c.CallID); err != nil {
+			t.Fatal(err)
+		}
+		w.forgetSent()
+		for s := 1; s <= 3*60*3; s++ { // three hours in steps of 20 seconds
+			w.later(20 * time.Second)
+			if s%2 == 0 {
+				stay(t, id, in)
+				w.drain()
+			}
+			for _, n := range ns[1 : 1+stayers] {
+				n.app.RoomBeaconsForTest()
+				w.drain()
+			}
+			if got, ok := out.app.ActiveGroupCall(id, "room"); !ok || got.CallID != c.CallID {
+				t.Fatalf("%d stayed: the live room was forgotten after %d seconds", stayers, 20*s)
+			}
+		}
+		toOut, all := 0, 0
+		for _, n := range ns[1 : 1+stayers] {
+			l, _ := sentBy(w, n, out)
+			toOut += l
+			l, _ = sentBy(w, n)
+			if all = max(all, l); l > 300 {
+				t.Errorf("%d stayed: a node wrote %d letters", stayers, l)
+			}
+		}
+		if toOut > 37 {
+			t.Errorf("%d stayed: %d letters to who is outside, more than one writer", stayers, toOut)
+		}
+		t.Logf("%d stayed: %d letters to the outsider, at most %d letters by a node", stayers, toOut, all)
+	}
+}
