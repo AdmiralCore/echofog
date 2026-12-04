@@ -30,13 +30,21 @@ Two more, taken from dgraph-io/badger#2355 by green-0-rabbit:
 4. `levels.go`, `compactBuildTables`: when a subcompaction cannot start, the ones already started
    are waited for, instead of returning while they run.
 
+One of our own, for the store:
+
+5. `options.go` and `db.go`: `Options.OnDirectoryLocked` runs in `Open` while the directory lock is
+   held and before any file is opened. The store repairs there the half-written tables and removes the empty memtable a killed process
+   left (dgraph-io/badger#2207); done before the lock, that removed the files a running process had
+   just made. Not run for a read-only, in-memory or unguarded open. Test:
+   `internal/v2/store/lock_open_test.go`.
+
 ## Upstream
 
 https://github.com/dgraph-io/badger/pull/2355 by green-0-rabbit (open, read on 2026-12-04 at head
 `9965508`). Changes 1, 3 and 4 are its lines; change 2 is the same behaviour as its change to
 `Throttle`, with other field names and comments. Not taken: `y/error.go`, where `Wrap` keeps the
-error chain (`%+w`). Same license, Apache-2.0; the license headers are as upstream has them, and the two changed files
-carry a note that EchoFog modified them (section 4 (b) of the license).
+error chain (`%+w`). Same license, Apache-2.0; the license headers are as upstream has them, and every changed file
+carries a note that EchoFog modified it (section 4 (b) of the license).
 
 Nothing else differs from upstream. To review, diff this directory against the module cache of
 `github.com/dgraph-io/badger/v4@v4.9.0`.

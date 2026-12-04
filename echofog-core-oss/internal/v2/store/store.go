@@ -119,7 +119,8 @@ func Path(dataDir string) string {
 //
 // A new directory starts at Schema. A store with a higher number is refused untouched. A lower
 // number is migrated forward after a copy of the whole directory is written; a schema with no
-// migration step is refused. Damaged tables left by a crash are repaired before badger opens them.
+// migration step is refused. Under the directory lock and before badger reads the files, damaged
+// tables left by a crash are repaired and empty memtable logs removed.
 //
 // The storage key is checked against the store's verifier before any record is read or written:
 // another key gives ErrWrongStorageKey. A store written before the verifier existed is adopted by
@@ -163,11 +164,6 @@ func Open(opts Options) (*Store, error) {
 	engine := &engineLog{log: opts.Log}
 	badgerOpts.Logger = engine
 
-	// A table left unwritten by a killed process makes badger panic on open in a goroutine that
-	// cannot be recovered; repair first, with the size this store was written with.
-	if err := repairTables(opts.Dir, badgerOpts, opts.Log); err != nil {
-		return nil, err
-	}
 	if version < Schema {
 		backup, err := backupDir(opts.Dir)
 		if err != nil {
@@ -176,6 +172,19 @@ func Open(opts Options) (*Store, error) {
 		if opts.Log != nil {
 			opts.Log.Warn("store: migrating", "from", version, "to", Schema, "backup", backup)
 		}
+	}
+
+	// What a killed process left is cleared once the directory is locked and before badger reads it:
+	// a running one has files that look the same while it writes them.
+	//   - a memtable of no bytes fails the next open;
+	//   - a table left unwritten makes badger panic on open in a goroutine that cannot be recovered;
+	//     it is repaired with the size this store was written with.
+	repairOpts := badgerOpts
+	badgerOpts.OnDirectoryLocked = func() error {
+		if err := removeEmptyMemtables(opts.Dir, opts.Log); err != nil {
+			return err
+		}
+		return repairTables(opts.Dir, repairOpts, opts.Log)
 	}
 
 	db, err := badger.Open(badgerOpts)
