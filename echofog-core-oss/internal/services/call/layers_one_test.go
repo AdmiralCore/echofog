@@ -122,15 +122,19 @@ func TestRoom_OneViewerGetsOneLayer(t *testing.T) {
 
 	mark := len(enc.since(0))
 	require.NoError(t, nodes[2].cm.WatchStream("s"))
-	// A key picture the first viewer asked for may still come before the second one is known here, so
-	// only what follows the layers is looked at; that none the newcomer asks for comes before them is
-	// held by TestRoom_LayersReachTheEncoderBeforeTheKeyPicture.
+	// Key pictures asked for before the second viewer is known here may come before the layers, so
+	// only what follows them is looked at; that none the newcomer asks for comes before them is held
+	// by TestRoom_LayersReachTheEncoderBeforeTheKeyPicture.
+	require.Eventually(t, func() bool { return slices.Contains(enc.since(mark), "layers 0") },
+		testutil.Slow(5*time.Second), 20*time.Millisecond, "second viewer: all layers")
+	mark = len(enc.since(0))
+	// The newcomer's first request may reach us before we know it is our child, and be dropped; with
+	// no media from this encoder nothing would make it ask again, so the test does.
 	if !assert.Eventually(t, func() bool {
-		c := enc.since(mark)
-		i := slices.Index(c, "layers 0")
-		return i >= 0 && slices.Contains(c[i:], "keyframe")
+		nodes[2].cm.RequestKeyframe("s")
+		return slices.Contains(enc.since(mark), "keyframe")
 	}, testutil.Slow(5*time.Second), 20*time.Millisecond) {
-		t.Fatalf("second viewer: all layers, then a key picture; the encoder got %v after %v", enc.since(mark), enc.since(0)[:mark])
+		t.Fatalf("second viewer: no key picture after all layers; the encoder got %v", enc.since(0))
 	}
 
 	require.NoError(t, nodes[2].cm.UnwatchStream("s"))
