@@ -17,17 +17,18 @@ var ErrJoinRefused = errors.New("call: join refused")
 type JoinGuardConfig struct {
 	Now   func() time.Time
 	After func(time.Duration) <-chan time.Time
-	// Window is how far a join's timestamp may be from the local clock. Zero: 60 s.
+	// Window is how far a join's timestamp may be from the local clock. Zero: 10 minutes, since
+	// the clocks of devices that meet directly are not set from one source.
 	Window time.Duration
 	// RefuseDelay is how long every refusal is held before it is sent. Zero: 250 ms.
 	RefuseDelay time.Duration
 	// MaxPending is how many admissions of one device may be in flight. Zero: 4.
 	MaxPending int
-	// MaxSalts bounds the remembered (device, join_salt) pairs. Zero: 4096.
+	// MaxSalts bounds the remembered (device, join_salt) pairs. Zero: 40960.
 	MaxSalts int
-	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 96. Every JOIN
+	// MaxSaltsPerDevice bounds the pairs one device may have remembered. Zero: 960. Every JOIN
 	// attempt of a member that is not admitted yet carries a new salt and is retried about once a
-	// second, so one window holds about 60 pairs; the bound leaves room for the retries in flight
+	// second, so one window holds about 600 pairs; the bound leaves room for the retries in flight
 	// and for a reconnect, and sixteen nodes retrying cannot fill the table of MaxSalts and hold a
 	// newcomer out for two windows.
 	MaxSaltsPerDevice int
@@ -69,7 +70,7 @@ func NewJoinGuard(cfg JoinGuardConfig) *JoinGuard {
 		cfg.After = time.After
 	}
 	if cfg.Window == 0 {
-		cfg.Window = 60 * time.Second
+		cfg.Window = 10 * time.Minute
 	}
 	if cfg.RefuseDelay == 0 {
 		cfg.RefuseDelay = 250 * time.Millisecond
@@ -78,10 +79,10 @@ func NewJoinGuard(cfg JoinGuardConfig) *JoinGuard {
 		cfg.MaxPending = 4
 	}
 	if cfg.MaxSalts == 0 {
-		cfg.MaxSalts = 4096
+		cfg.MaxSalts = 40960
 	}
 	if cfg.MaxSaltsPerDevice == 0 {
-		cfg.MaxSaltsPerDevice = 96
+		cfg.MaxSaltsPerDevice = 960
 	}
 	return &JoinGuard{cfg: cfg, pending: map[[32]byte]int{}, salts: map[saltKey]time.Time{}, perDev: map[[32]byte]int{}}
 }

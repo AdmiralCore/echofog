@@ -81,6 +81,13 @@ type DialOpt struct {
 	// AccessSecret is the 16-byte invitation or personal pass secret for XK to a hidden node
 	// (handshake.md §5). It is copied for the duration of the handshake.
 	AccessSecret []byte
+	// MeetSecret is the meeting secret of the peer's account: a relayed dial then names the ID of
+	// that secret instead of the pass's, with CONNECT.expect, and goes by Anchors first. The pass
+	// still opens the handshake.
+	MeetSecret []byte
+	// Anchors are the relays of the peer's anchors/1 object, verified by the caller. This node needs
+	// no session with them: it dials one when it tries it. Used with MeetSecret only.
+	Anchors []objects.Anchor
 	// Epoch is the exit access generation carried by the exit's link (services.md §7): the exit
 	// refuses a tunnel of another generation. Nil means generation 0. Only ExitClient uses it.
 	Epoch []byte

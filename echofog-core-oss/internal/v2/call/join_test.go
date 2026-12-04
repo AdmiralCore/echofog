@@ -136,8 +136,8 @@ func TestJoinGuardRefusalsAreIndistinguishable(t *testing.T) {
 	}{
 		{"no such call", "other", dev, testJoin(t, 2), now},
 		{"kicked", "room", [32]byte{0xff}, testJoin(t, 3), now},
-		{"stale", "room", dev, testJoin(t, 4), now - int64(10*time.Minute/time.Millisecond)},
-		{"from the future", "room", dev, testJoin(t, 6), now + int64(10*time.Minute/time.Millisecond)},
+		{"stale", "room", dev, testJoin(t, 4), now - int64(11*time.Minute/time.Millisecond)},
+		{"from the future", "room", dev, testJoin(t, 6), now + int64(11*time.Minute/time.Millisecond)},
 		{"bad salt", "room", dev, badSalt, now},
 		{"nil join", "room", dev, nil, now},
 		{"replayed salt", "room", dev, testJoin(t, 1), now},
@@ -242,7 +242,7 @@ func TestJoinGuardFullTableRefusesInsteadOfForgetting(t *testing.T) {
 		t.Fatalf("replay with a full table: %v", err)
 	}
 	// once the pairs are older than the retention, room is made again.
-	c.Advance(3 * time.Minute)
+	c.Advance(21 * time.Minute)
 	if err := g.Admit(context.Background(), "room", [32]byte{99}, saltJoin(t, 99), c.Now().UnixMilli()); err != nil {
 		t.Fatalf("after the retention: %v", err)
 	}
@@ -293,14 +293,14 @@ func TestJoinGuardPerDeviceLimit(t *testing.T) {
 }
 
 // A member that is not admitted retries its join every second; each attempt carries a new salt,
-// and a pair is remembered for one window (Window = 60 s). The default per-device bound must hold
+// and a pair is remembered for one window (Window). The default per-device bound must hold
 // a run twice that long: the pairs of the first window expire while the second one passes, so a
-// member that keeps trying for two minutes is not pushed out by its own retries.
+// member that keeps trying for fifteen minutes is not pushed out by its own retries.
 func TestJoinGuardHoldsEveryRejoinAttemptAcrossAWindow(t *testing.T) {
 	c := newGuardClock()
 	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
 	dev := [32]byte{5}
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 900; i++ {
 		if err := g.Admit(context.Background(), "room", dev, saltJoin(t, i), c.Now().UnixMilli()); err != nil {
 			t.Fatalf("rejoin attempt %d of a device that keeps trying: %v", i, err)
 		}
