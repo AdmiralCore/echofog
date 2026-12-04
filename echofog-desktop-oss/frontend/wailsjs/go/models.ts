@@ -332,6 +332,7 @@ export namespace dto {
 	    fetching?: number;
 	    pinned?: boolean;
 	    cleared?: boolean;
+	    voiceNote?: boolean;
 	    created: number;
 	    updated: number;
 	
@@ -359,6 +360,7 @@ export namespace dto {
 	        this.fetching = source["fetching"];
 	        this.pinned = source["pinned"];
 	        this.cleared = source["cleared"];
+	        this.voiceNote = source["voiceNote"];
 	        this.created = source["created"];
 	        this.updated = source["updated"];
 	    }
@@ -2474,6 +2476,38 @@ export namespace node {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
+	    }
+	}
+	export class VoiceClipDTO {
+	    audio?: string;
+	    fetching?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceClipDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.fetching = source["fetching"];
+	    }
+	}
+	export class VoiceRequest {
+	    audio: string;
+	    levels?: string;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.levels = source["levels"];
 	        this.replyTo = source["replyTo"];
 	        this.thread = source["thread"];
 	    }

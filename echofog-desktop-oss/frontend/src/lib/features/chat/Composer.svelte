@@ -6,6 +6,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Menu from '../../components/ui/Menu.svelte';
   import Doodle from './Doodle.svelte';
+  import VoiceButton from './VoiceButton.svelte';
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
   import { reduced, wow, DUR } from '../../motion.js';
@@ -162,7 +163,11 @@
         </button>
       </Menu>
     {/if}
-    <button class="send" class:ready={text.trim()} class:kick type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
+    {#if !editing && !text.trim()}
+      <VoiceButton replyTo={replyTo ? replyTo.id : ''} threadRoot={thread && $threadStore ? $threadStore.root : ''} disabled={busy} on:sent={() => replyTo && dispatch('cancel')} />
+    {:else}
+      <button class="send" class:ready={text.trim()} class:kick type="submit" title={$t('chats.send')} aria-label={$t('chats.send')} data-silent disabled={busy || !text.trim()}><Icon name="send" size={17} stroke={2} /></button>
+    {/if}
   </div>
 </form>
 

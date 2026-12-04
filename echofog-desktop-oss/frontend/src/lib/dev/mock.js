@@ -547,6 +547,7 @@ const storageMock = (() => {
     OpenDownloadDir: () => { console.info('[mock] open the download folder'); return null; },
   };
 })();
+const voiceClips = new Map(); // recordings of this page, by message id
 const impl = {
   GetProfiles: () => ['demo'],
   AppVersion: () => '0.1.0',
@@ -1696,6 +1697,22 @@ Object.assign(impl, {
     return c.msgs.filter((m) => m.pinned && !m.deleted).sort((a, b) => b.pinnedAt - a.pinnedAt).map((m) => shown(c, m));
   },
   ChatMessage: (ref, id) => { const c = chatOf(ref); return shown(c, find(c, id)); },
+  ChatSendVoice: (ref, req) => {
+    const k = keyOf(ref);
+    const dur = Math.max(1000, atob(req.levels || '').length * 20);
+    const wave = Array.from({ length: 48 }, (_, i) => (atob(req.levels || '') || '@').charCodeAt(Math.floor((i * (atob(req.levels || '') || '@').length) / 48)));
+    const fid = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    const m = lmsg(k, { text: 'Голосовое сообщение', metadata: JSON.stringify({ voice: { fid, dur, wave } }), replyTo: req.replyTo || undefined, thread: req.thread || undefined, channel: ref.channel || undefined, state: ref.kind === 'dm' ? 'sent' : undefined, file: ref.kind === 'group' ? { id: fid, name: 'voice.ogg', size: 4000, mime: 'audio/ogg' } : undefined });
+    const c = chatOf(ref);
+    c.msgs.push(m);
+    voiceClips.set(m.id, req.audio);
+    logChanged(k, m);
+    return shown(c, m);
+  },
+  ChatVoiceClip: (ref, id) => {
+    if (!voiceClips.has(id)) throw new Error('Голосового сообщения нет на этом устройстве');
+    return { audio: voiceClips.get(id) };
+  },
   ChatSend: (ref, req) => {
     const c = chatOf(ref);
     const k = keyOf(ref);
@@ -1945,7 +1962,7 @@ if (BRIDGE) {
   const base = 'http://127.0.0.1:' + BRIDGE;
   const BRIDGED = ['GetMyID', 'GetMyPubKey', 'GetContacts', 'GetBlockedPeers', 'GetMessageRequests', 'AcceptMessageRequest',
     'DismissMessageRequest', 'BlockPeer', 'UnblockPeer', 'ListGroups', 'ListGroupMembers', 'GetGroupInvite', 'SetGroupRole',
-    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatMarkRead',
+    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
     'InviteToCall', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',

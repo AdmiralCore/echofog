@@ -142,8 +142,16 @@ export function ChatReact(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ChatReact'](arg1, arg2, arg3, arg4);
 }
 
+export function ChatSendVoice(arg1, arg2) {
+  return window['go']['main']['App']['ChatSendVoice'](arg1, arg2);
+}
+
 export function ChatSend(arg1, arg2) {
   return window['go']['main']['App']['ChatSend'](arg1, arg2);
+}
+
+export function ChatVoiceClip(arg1, arg2) {
+  return window['go']['main']['App']['ChatVoiceClip'](arg1, arg2);
 }
 
 export function ChatThread(arg1, arg2, arg3, arg4) {

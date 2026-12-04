@@ -50,14 +50,15 @@ const clips = [];
 let clipAnswers = [];
 const stubs = {
   '../../voice.js': voice,
-  '../../stores/chats.js': { sendVoice: async (r) => { sent.push(r); return true; }, voiceClip: async (...a) => { clips.push(a); return clipAnswers.shift() || { audio: btoa('OggS') }; } },
+  '../../stores/chats.js': { openChatId: () => 'd:x', sendVoice: async (r) => { sent.push(r); return true; }, voiceClip: async (...a) => { clips.push(a); return clipAnswers.shift() || { audio: btoa('OggS') }; } },
   '../../i18n/index.js': { t: writable((k) => k), tr: (k) => k },
 };
 globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
 const { default: VoiceButton } = await import('../src/lib/features/chat/VoiceButton.svelte');
 const { default: VoiceNote } = await import('../src/lib/features/chat/VoiceNote.svelte');
 
-const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); flush(); };
+// a Blob is read over a real turn of the loop (setImmediate is not faked)
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); flush(); };
 afterEach(() => { unmountAll(); sent.length = 0; clips.length = 0; clipAnswers = []; players.length = 0; mic.refuse = null; mic.stopped = 0; mic.recorders.length = 0; intervals.clear(); clock.advance(400000); });
 
 const text = (n) => (n.nodeType === 3 ? n.data : n.childNodes.map(text).join(''));
@@ -82,6 +83,7 @@ test('hold and let go: the recording is sent with its loudness, mono, and the mi
   await fire('pointerup');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].audio, btoa('\x1a\x45\xdf\xa3'));
+  assert.equal(sent[0].chat, 'd:x');
   assert.equal(sent[0].replyTo, 'r1');
   assert.equal(sent[0].thread, 't1');
   assert.ok(atob(sent[0].levels).length >= 50 && atob(sent[0].levels).charCodeAt(0) === 128, 'a level per 20 ms');
@@ -118,9 +120,21 @@ test('a lost pointer, Escape and a mere click send nothing', async () => {
   await fire('pointerdown');
   tick(100);
   await fire('pointerup');
+  // the order of a real release: the capture is lost after the pointer is up, and that changes nothing
+  await fire('lostpointercapture');
   assert.equal(sent.length, 0);
   assert.match(shown(), /chats\.voice\.short/);
   assert.equal(mic.stopped, 3);
+});
+
+test('a press whose release never comes (the permission prompt takes the pointer) records nothing', async () => {
+  const { fire } = button();
+  await fire('pointerdown');
+  tick(1500);
+  await fire('lostpointercapture');
+  assert.equal(mic.recorders[0].state, 'inactive');
+  assert.equal(mic.stopped, 1);
+  assert.equal(sent.length, 0);
 });
 
 test('five minutes end the recording and send it', async () => {
