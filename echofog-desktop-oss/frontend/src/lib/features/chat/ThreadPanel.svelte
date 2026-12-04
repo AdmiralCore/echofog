@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { slideXOpen, slideXClose } from '../../motion.js';
   import { thread, closeThread, send, editMessage, react, preview, fetchQuote, setThreadTitle } from '../../stores/chats.js';
-  import { draftOf, keepDraft } from '../../stores/drafts.js';
+  import { draftOf, draftsLoaded, keepDraft, sentDraft } from '../../stores/drafts.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
   import { highlight } from '../../mentions.js';
@@ -77,6 +77,16 @@
     editing = d.editing;
     composer?.resetTone(); // a tone chosen in one thread does not follow into another
   }
+  // drafts that came from the core late fill an empty field
+  $: $draftsLoaded, adopt();
+  function adopt() {
+    if (key && !text && !editing) ({ text, editing } = draftOf(key));
+  }
+  // saved as it is typed (after the switch above, so that the key and the field agree)
+  $: noteDraft(text, editing);
+  function noteDraft(text, editing) {
+    keepDraft(key, { text, editing });
+  }
   // the field takes the cursor once it is there, and again for every other thread opened
   let focusedKey = '';
   $: if (composer && key && key !== focusedKey) {
@@ -111,17 +121,19 @@
     const { text: outgoing, metadata } = submitDetail(e.detail, text);
     if (!outgoing || sending || !$thread) return;
     sending = true;
+    const from = key;
+    const written = text;
     const wasEditing = !!editing;
     const { mentions, mentionAll } = e.detail || {};
     const ok = editing
       ? editing.text === outgoing || (await editMessage(editing.id, outgoing))
       : await send(outgoing, { threadRoot: $thread.root, metadata, mentions, mentionAll });
-    if (ok) {
+    if (ok && !wasEditing) composer?.forgetSent();
+    if (ok && from === key) {
       text = '';
       editing = null;
-      if (!wasEditing) composer?.forgetSent();
       if (!wasEditing) composer?.resetTone(); // only a sent comment takes the tone of the next one
-    }
+    } else if (ok) sentDraft(from, written);
     sending = false;
   }
 </script>

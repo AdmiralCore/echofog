@@ -14,6 +14,7 @@ import (
 
 // parityFake adds the calls of T11.3e-2 to the fake app layer.
 type parityFake struct {
+	drafts []app.Draft
 	*fakeMsg
 	saved   []app.SavedMessage
 	added   [][2]string
@@ -71,6 +72,26 @@ func (p *parityFake) ChatMuteUntil(ref app.ChatRef, until int64) error {
 func (p *parityFake) ChatMutedUntil(ref app.ChatRef) (int64, error) {
 	return p.muted[ref.ID+"/"+ref.Channel], p.fail
 }
+func (p *parityFake) DraftPut(d app.Draft) error {
+	p.drafts = append(p.drafts, d)
+	return p.fail
+}
+func (p *parityFake) Drafts() ([]app.Draft, error) { return p.drafts, p.fail }
+
+func TestV2DraftsGoToTheAppAndBack(t *testing.T) {
+	api, p := newParityApi(t)
+	d := dto.DraftDTO{Key: "g:" + groupID + "/dev", Text: "черновик", ReplyID: "m1", ReplySender: nodeBob, ReplyMine: true}
+	require.NoError(t, api.ChatDraftPut(d))
+	require.Equal(t, []app.Draft{{Key: d.Key, Text: d.Text, ReplyID: "m1", ReplySender: nodeBob, ReplyMine: true}}, p.drafts)
+	got, err := api.ChatDrafts()
+	require.NoError(t, err)
+	require.Equal(t, []dto.DraftDTO{d}, got)
+	p.fail = app.ErrBadDraft
+	require.Error(t, api.ChatDraftPut(d))
+	_, err = api.ChatDrafts()
+	require.Error(t, err)
+}
+
 func (p *parityFake) GroupChannelStats(string) (map[string]app.ChannelStat, error) {
 	return p.stats, p.fail
 }

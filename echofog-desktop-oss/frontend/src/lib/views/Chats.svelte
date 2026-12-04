@@ -21,6 +21,7 @@
   import Saved from './Saved.svelte';
   import { saved, loadSaved, SAVED_ID } from '../stores/saved.js';
   import { loadTransfers } from '../stores/files.js';
+  import { draftLines } from '../stores/drafts.js';
   import QRScan from './QRScan.svelte';
   import { lan, isNearby } from '../stores/lan.js';
   import { decodeQrFile } from '../qrfile.js';
@@ -489,7 +490,11 @@
               {#if c.ts}<span class="time">{when(c.ts, $lang)}</span>{/if}
             </div>
             <div class="row">
-              <span class="grow last">{c.last || (c.kind === 'group' ? $t('chats.members', { n: c.members }) : $t('chats.noMessages'))}</span>
+              {#if $draftLines[c.id]}
+                <span class="grow last"><span class="draft">{$t('chats.draft')}</span> {$draftLines[c.id]}</span>
+              {:else}
+                <span class="grow last">{c.last || (c.kind === 'group' ? $t('chats.members', { n: c.members }) : $t('chats.noMessages'))}</span>
+              {/if}
               {#if c.pending}<span class="tag wait" title={$t('chats.pending.' + c.pending)}><Icon name="clock" size={11} /></span>{/if}
               {#if c.ended}<span class="tag ended" title={$t('chats.ended.' + c.ended)}><Icon name="lock" size={11} /></span>{/if}
               {#if c.requests}<span class="tag reqs" title={$t('chats.req.title', { n: c.requests })}><Icon name="userPlus" size={11} /> {c.requests}</span>{/if}
@@ -558,6 +563,7 @@
 </div>
 
 <style>
+  .draft { color: var(--danger-fg); }
   .chats { display: flex; height: 100%; }
   .chats.resizing { user-select: none; }
   aside {

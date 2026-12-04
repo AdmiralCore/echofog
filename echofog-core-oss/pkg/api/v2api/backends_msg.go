@@ -47,6 +47,8 @@ type Messenger interface {
 	SaveMessage(m app.SavedMessage) (app.SavedMessage, error)
 	UnsaveMessage(id string) error
 	ListSavedMessages() ([]app.SavedMessage, error)
+	DraftPut(d app.Draft) error
+	Drafts() ([]app.Draft, error)
 
 	// groups
 	CreateGroup(ctx context.Context, title, desc, kind string) (app.GroupInfo, error)

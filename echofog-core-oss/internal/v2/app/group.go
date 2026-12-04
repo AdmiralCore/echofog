@@ -439,6 +439,7 @@ func (a *App) LeaveGroup(ctx context.Context, id string) error {
 		// a closed group takes no more events: leaving it is deleting the archive here
 		b.forget(id)
 		a.dropRequests(id)
+		a.dropDrafts("g:" + id)
 		return cv.Log().Drop(c)
 	}
 	self := cv.Log().Self()
@@ -462,6 +463,7 @@ func (a *App) LeaveGroup(ctx context.Context, id string) error {
 	}
 	b.forget(id)
 	a.dropRequests(id)
+	a.dropDrafts("g:" + id)
 	return cv.Log().Drop(c)
 }
 
@@ -477,6 +479,7 @@ func (a *App) ForgetGroup(id string) error {
 	}
 	b.forget(id)
 	a.dropRequests(id)
+	a.dropDrafts("g:" + id)
 	return cv.Log().Drop(c)
 }
 
@@ -1676,11 +1679,13 @@ func (a *App) onGroupChange(ch convlog.Change) {
 			case convlog.MemberRemove:
 				if !l.Participant(ch.Conv, l.Self()) { // a removal we have been let back in after is stale
 					b.markEnded(ch.Conv.Group, "removed")
+					a.dropDrafts("g:" + ch.Conv.Group)
 				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
 			case convlog.MemberBan:
 				if !l.Participant(ch.Conv, l.Self()) {
 					b.markEnded(ch.Conv.Group, "banned")
+					a.dropDrafts("g:" + ch.Conv.Group)
 				}
 				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
 			}

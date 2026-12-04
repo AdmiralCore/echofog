@@ -330,6 +330,15 @@ type FileTransferDTO struct {
 	VoiceNote bool `json:"voiceNote,omitempty"`
 }
 
+// DraftDTO is what is written in one field and not sent, with the message it answers.
+type DraftDTO struct {
+	Key         string `json:"key"` // "d:<peer>" or "g:<group>", then "/<channel>" or "#<thread root>"
+	Text        string `json:"text"`
+	ReplyID     string `json:"replyId,omitempty"`
+	ReplySender string `json:"replySender,omitempty"`
+	ReplyMine   bool   `json:"replyMine,omitempty"`
+}
+
 // SavedMessageDTO is a message the user bookmarked: a copy, so it stays even when the chat goes.
 type SavedMessageDTO struct {
 	ID       string `json:"id"`     // chat ID and message ID: one bookmark per message

@@ -549,6 +549,7 @@ const storageMock = (() => {
   };
 })();
 const voiceClips = new Map(); // recordings of this page, by message id
+const mockDrafts = new Map(); // drafts of this page
 const impl = {
   GetProfiles: () => ['demo'],
   AppVersion: () => '0.1.0',
@@ -1732,6 +1733,8 @@ Object.assign(impl, {
     if (!voiceClips.has(id)) throw new Error('Голосового сообщения нет на этом устройстве');
     return { audio: voiceClips.get(id) };
   },
+  ChatDraftPut: (d) => { if (d.text || d.replyId) mockDrafts.set(d.key, d); else mockDrafts.delete(d.key); },
+  ChatDrafts: () => [...mockDrafts.values()],
   ChatSend: (ref, req) => {
     const c = chatOf(ref);
     const k = keyOf(ref);

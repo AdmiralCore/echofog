@@ -98,6 +98,14 @@ export function ChatDelete(arg1, arg2) {
   return window['go']['main']['App']['ChatDelete'](arg1, arg2);
 }
 
+export function ChatDraftPut(arg1) {
+  return window['go']['main']['App']['ChatDraftPut'](arg1);
+}
+
+export function ChatDrafts() {
+  return window['go']['main']['App']['ChatDrafts']();
+}
+
 export function ChatEdit(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatEdit'](arg1, arg2, arg3);
 }

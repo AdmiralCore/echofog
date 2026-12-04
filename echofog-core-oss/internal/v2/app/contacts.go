@@ -226,8 +226,12 @@ func (a *App) DeleteContact(node string) error {
 		return err
 	}
 	a.cmu.Lock()
-	defer a.cmu.Unlock()
-	return a.cfg.Store.Delete(ckey(node))
+	err := a.cfg.Store.Delete(ckey(node))
+	a.cmu.Unlock()
+	if err == nil {
+		a.dropDrafts("d:" + node)
+	}
+	return err
 }
 
 // Block marks a node blocked, a contact or not: a link to it is not followed and what it sends is dropped.

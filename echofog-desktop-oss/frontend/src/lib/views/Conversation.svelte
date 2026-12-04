@@ -19,7 +19,7 @@
   import { fileError, loadTransfers, pickAndSend } from '../stores/files.js';
   import { savedError } from '../stores/saved.js';
   import { nameOf } from '../stores/people.js';
-  import { draftOf, keepDraft } from '../stores/drafts.js';
+  import { draftOf, draftsLoaded, keepDraft, sentDraft, dropDrafts } from '../stores/drafts.js';
   import { t, intlLocale } from '../i18n/index.js';
   import Icon from '../components/ui/Icon.svelte';
   import ChatHeader from '../features/chat/ChatHeader.svelte';
@@ -127,6 +127,8 @@
     const { text: outgoing, metadata } = submitDetail(e.detail, text);
     if (!outgoing || sending || (!editing && slowLeft > 0)) return;
     sending = true;
+    const from = draftKey();
+    const written = text;
     let ok;
     if (editing) {
       ok = editing.text === outgoing || (await editMessage(editing.id, outgoing));
@@ -134,13 +136,17 @@
     } else {
       const { mentions, mentionAll } = e.detail || {};
       ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata, mentions, mentionAll });
-      if (ok) {
+      if (ok) composer?.forgetSent();
+      if (ok && from === draftKey()) {
         replyTo = null;
-        composer?.forgetSent();
         composer?.resetTone(); // only a sent message takes the tone of the next one
       }
     }
-    if (ok) text = '';
+    if (ok) {
+      // another chat may have been opened meanwhile: what is written there stays
+      if (from === draftKey()) text = '';
+      else sentDraft(from, written);
+    }
     sending = false;
   }
 
@@ -287,6 +293,19 @@
     shownChannel = $activeChannel;
     ({ text, replyTo, editing } = draftOf(draftKey()));
   }
+  // drafts that came from the core after the chat was on screen fill its field, if nothing is written there
+  $: $draftsLoaded, adopt();
+  function adopt() {
+    if (!text && !replyTo && !editing) ({ text, replyTo, editing } = draftOf(draftKey()));
+  }
+  // saved as it is typed (after both switches above, so that the key and the field agree)
+  $: noteDraft(text, replyTo, editing);
+  function noteDraft(text, replyTo, editing) {
+    keepDraft(draftKey(), { text, replyTo, editing });
+  }
+  // an answer brought back from a restart has the message's ID only: the message is shown when it is there
+  $: shownReply = replyTo && ($byId[replyTo.id] || $quotes[replyTo.id] || replyTo);
+  $: if (replyTo && !$byId[replyTo.id]) fetchQuote(replyTo.id);
   $: groupCall = conv.kind === 'group' ? $activeGroupCalls[conv.id] : null;
   $: inThisCall = $isCallActive && $peerInfo.chatId === conv.id;
 
@@ -341,6 +360,7 @@
   async function forgetEnded() {
     try {
       await App.ForgetGroup(conv.groupId);
+      dropDrafts(conv.id);
       await loadChats();
     } catch (err) {
       chatError.set(errText(err));
@@ -429,7 +449,7 @@
       {#if slowLeft > 0 && !editing}
         <p class="small muted bar slow" transition:fly={{ y: 6, duration: DUR('--dur') }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>
       {/if}
-      <Composer bind:this={composer} {conv} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
+      <Composer bind:this={composer} {conv} bind:text replyTo={shownReply} {editing} replyName={shownReply ? $authorName(shownReply) : ''}
         files={conv.can.files} busy={sending || (!editing && slowLeft > 0)}
         placeholder={conv.kind === 'group' ? $t('chats.writeIn', { name: channelName || $t('chats.mainChannel') }) : $t('chats.writeMessage')}
         on:submit={submit} on:cancel={cancelCompose} on:editlast={editLast} on:attach={() => slowLeft > 0 || pickAndSend(conv, $activeChannel)} on:goto={(e) => list?.goTo(e.detail)} />

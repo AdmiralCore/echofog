@@ -56,6 +56,10 @@ export function ChatVoiceRoster(arg1:node.ChatRef,arg2:string):Promise<Array<nod
 
 export function ChatDelete(arg1:node.ChatRef,arg2:string):Promise<void>;
 
+export function ChatDraftPut(arg1:dto.DraftDTO):Promise<void>;
+
+export function ChatDrafts():Promise<Array<dto.DraftDTO>>;
+
 export function ChatEdit(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
 
 export function ChatGroupPhoto(arg1:node.ChatRef,arg2:string):Promise<void>;

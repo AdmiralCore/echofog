@@ -4,6 +4,7 @@ import { tr } from '../i18n/index.js';
 import { log } from '../uilog.js';
 import { loadProtocol } from './protocol.js';
 import { forgetLocalTraces } from '../traces.js';
+import { flushDrafts, forgetDrafts, wipeDrafts } from './drafts.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -104,8 +105,13 @@ async function start() {
   screen.set('app');
 }
 
+// what is half-written is saved while the node still runs; a core that does not answer does not hold the lock back
+const saveDrafts = () => Promise.race([flushDrafts(), new Promise((r) => setTimeout(r, 1500))]);
+
 export async function logout() {
+  await saveDrafts();
   try { await App.Logout(); } catch (_) { /* already stopped */ }
+  wipeDrafts();
   me.set({ id: '', pubKey: '' });
   profile.set('');
   restoredNote.set(false);
@@ -114,6 +120,7 @@ export async function logout() {
 
 /** The Go side locked by itself (SEC-REST-1): the session is gone already; the same profile's password screen comes back. */
 export function lockedByApp() {
+  wipeDrafts();
   me.set({ id: '', pubKey: '' });
   unlockNote.set({ reason: 'autolock' });
   screen.set('login');
@@ -121,13 +128,16 @@ export function lockedByApp() {
 
 /** Lock: the node stops and the same profile's password screen comes back; the remembered unlock stays. */
 export async function lock() {
+  await saveDrafts();
   try { await App.Lock(); } catch (_) { /* already stopped */ }
+  wipeDrafts();
   me.set({ id: '', pubKey: '' });
   screen.set('login');
 }
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
+  forgetDrafts(name);
   forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');

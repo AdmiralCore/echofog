@@ -95,7 +95,11 @@ func (a *App) DismissRequest(node string) error {
 			continue
 		}
 		if c, ok := convOfMeta(m); ok && c.Kind == convlog.KindDM {
-			return cv.Log().Drop(c)
+			if err := cv.Log().Drop(c); err != nil {
+				return err
+			}
+			a.dropDrafts("d:" + node)
+			return nil
 		}
 	}
 	return ErrNoContact
