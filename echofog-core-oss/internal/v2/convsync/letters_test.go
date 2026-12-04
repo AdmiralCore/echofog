@@ -632,6 +632,30 @@ func TestADayOfABusySpaceStaysWithinTheRequests(t *testing.T) {
 	}
 }
 
+// A member who always differs is asked once a round, and a round is half an hour.
+func TestTheClockAsksEveryHalfHour(t *testing.T) {
+	w := newMailWorld(t, 2)
+	w.ms[0].eng.Start()
+	defer w.ms[0].eng.Stop()
+	w.pass(time.Minute)
+	n := new(int)
+	w.lose = func(to int, m *chatpb.PersonalMessageProto) bool {
+		if s, err := convlog.DecodeSync(m.GetConvSync()); err == nil && to == 1 && s.GetWant() != nil {
+			*n++
+		}
+		return false
+	}
+	for i := 0; i < 36; i++ {
+		if _, _, err := w.ms[0].eng.Log().AppendKept(w.group, convlog.Draft{Kind: 200, Body: []byte{byte(i)}}); err != nil {
+			t.Fatal(err)
+		}
+		w.pass(5 * time.Minute)
+	}
+	if *n < 5 || *n > 7 {
+		t.Errorf("%d requests in three hours", *n)
+	}
+}
+
 func TestPastTheDailyRequestsOnlyOpeningAsks(t *testing.T) {
 	w := newMailWorld(t, 2)
 	n := w.requests(1)
