@@ -57,6 +57,7 @@ type Stats struct {
 	EncodeMode    string    `json:"encodeMode"`    // the encoder and its mode: "... · asynchronous", or "... · synchronous: the reason" (CAPTURE-FIX-3c)
 	Superseded    uint64    `json:"superseded"`    // frames overwritten in the newest slot before they were encoded (CAPTURE-FIX-3)
 	Steps         StepStats `json:"steps"`         // the last second's send steps and the loop's busy share (CAPTURE-FIX-3)
+	GPU           *GPUState `json:"gpu,omitempty"` // the graphics card, read once a second; absent when it cannot be read (E30-ENC-LAT-1)
 	Keyframes     uint64    `json:"keyframes"`     // IDR frames made
 	KeyBytes      uint64    `json:"keyBytes"`      // bytes of those IDR frames (PIC-KF-0)
 	KeyMaxBytes   uint64    `json:"keyMaxBytes"`   // the largest of them
@@ -105,6 +106,16 @@ func (s *Stats) noteKeyframe(n int) {
 	s.Keyframes++
 	s.KeyBytes += uint64(n)
 	s.KeyMaxBytes = max(s.KeyMaxBytes, uint64(n))
+}
+
+// GPUState is what the NVIDIA card says about itself: its performance state (0 the highest, 8 idle), its clocks and
+// how busy the video encoder is.
+type GPUState struct {
+	PState   int `json:"pstate"`
+	ClockMHz int `json:"clockMHz"`
+	MemMHz   int `json:"memMHz"`
+	VideoMHz int `json:"videoMHz"` // the clock of the video engines, the encoder among them
+	EncPct   int `json:"encPct"`
 }
 
 // minFrameGap is how long a still picture goes without a frame: a repeat of the last one keeps
