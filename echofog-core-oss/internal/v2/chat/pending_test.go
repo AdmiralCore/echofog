@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -223,5 +225,62 @@ func TestCallSignalsOfABatchAreHandedOverFirst(t *testing.T) {
 	}
 	if len(b.inbox) != 3 || b.inbox[1].Message.GetCall() == nil || b.inbox[2].Message.Text != "two" {
 		t.Fatalf("order: %v", b.texts())
+	}
+}
+
+// dying saves the text and then ends before the session is saved, while die is set: what is left on
+// disk when a process is killed between the two, or when the session cannot be written.
+type dying struct {
+	Crypto
+	die *bool
+}
+
+func (d dying) cut(persist chatcrypto.PersistFunc) chatcrypto.PersistFunc {
+	return func(device, id, plain []byte) error {
+		if err := persist(device, id, plain); err != nil || !*d.die {
+			return err
+		}
+		return errors.New("ended before the session was saved")
+	}
+}
+
+func (d dying) AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, id, init []byte, persist chatcrypto.PersistFunc) ([]byte, error) {
+	return d.Crypto.AcceptPersist(sender, dl, id, init, d.cut(persist))
+}
+
+func TestALetterWhoseSessionWasNotSavedIsOpenedAgainByItsCopy(t *testing.T) {
+	w := newWorld(t)
+	var die bool
+	w.tune = func(sc *ServiceConfig) { sc.Crypto = dying{sc.Crypto, &die} }
+	a, b := w.newPeer(), w.newPeer()
+	id, env := boxedLetter(t, w, a, b, "between the two")
+
+	die = true
+	if b.svc.ReceiveItem(context.Background(), env) {
+		t.Fatal("acknowledged a letter whose session is not saved")
+	}
+	die = false
+	b.restart()
+	w.tick(b)
+	if got := b.texts(); len(got) != 1 || got[0] != "between the two" {
+		t.Fatalf("after the restart b has %v", got)
+	}
+	if !b.svc.ReceiveItem(context.Background(), env) {
+		t.Fatal("the copy is not acknowledged")
+	}
+	if got := b.texts(); len(got) != 1 {
+		t.Fatalf("shown twice: %v", got)
+	}
+	w.tick(b)
+	w.drain(a)
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("status %v, want delivered", st)
+	}
+	// the copy made the session: the next letter opens
+	w.down[b.self.Device] = false
+	w.send(a, b, "next")
+	w.tick(a)
+	if got := b.texts(); len(got) != 2 || got[1] != "next" {
+		t.Fatalf("b has %v", got)
 	}
 }
