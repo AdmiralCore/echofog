@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -1035,11 +1036,15 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		l.mu.Unlock()
 		l.notify(rch)
 		if err != nil {
-			return id, false, err
+			return id, false, fmt.Errorf("%w: %w", ErrStore, err)
 		}
 		return id, false, aerr
 	}
-	err = t.commit(l.marker(e, false), id.String())
+	if err = t.commit(l.marker(e, false), id.String()); err != nil {
+		// not written: the membership history held in memory must not have it either
+		l.forget(t, e, pos{e.Lamport, id.String()})
+		err = fmt.Errorf("%w: %w", ErrStore, err)
+	}
 	l.release(bc)
 	var ch *Change
 	if err == nil {

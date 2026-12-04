@@ -214,7 +214,10 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
 			if a := getApp(); a != nil {
-				a.OnIncoming(context.Background(), in.From, in.Message)
+				// not written down: the error goes back to chat, which does not acknowledge it
+				if _, err := a.TakeIncoming(context.Background(), in.From, in.Message); err != nil {
+					return err
+				}
 			}
 			if host.Message != nil {
 				return host.Message(in)

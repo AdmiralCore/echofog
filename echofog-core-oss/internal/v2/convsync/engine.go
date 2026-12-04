@@ -254,37 +254,40 @@ func (e *Engine) resolver() convlog.Resolver {
 	return func(id convlog.ConvID) (convlog.Conv, bool) { return e.cfg.Groups(id) }
 }
 
-// Take is Receive that also tells when what was taken could not be written down.
-func (e *Engine) Take(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error) {
-	return e.Receive(ctx, from, pm), nil
-}
-
 // Receive takes a message from the account behind node: a log event or a sync message. It reports
 // whether the message was one of those.
 func (e *Engine) Receive(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) bool {
-	switch {
-	case len(pm.GetConvEvent()) > 0:
-		e.onEvent(ctx, from, pm.GetConvEvent())
-		return true
-	case len(pm.GetConvSync()) > 0:
-		e.onSync(ctx, from, pm.GetConvSync())
-		return true
-	}
-	return false
+	taken, _ := e.Take(ctx, from, pm)
+	return taken
 }
 
-func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
+// Take is Receive that also tells when an event could not be written down (convlog.ErrStore): the
+// message is to be handed over again. What the log refuses is done with, and what a sync message
+// brought the next sync brings again.
+func (e *Engine) Take(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error) {
+	switch {
+	case len(pm.GetConvEvent()) > 0:
+		return true, e.onEvent(ctx, from, pm.GetConvEvent())
+	case len(pm.GetConvSync()) > 0:
+		e.onSync(ctx, from, pm.GetConvSync())
+		return true, nil
+	}
+	return false, nil
+}
+
+// onEvent returns an error only for an event that could not be written down.
+func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 	if !e.limit.AllowAt(from, 1, e.now()) {
-		return // too many at once; the sync brings what was dropped
+		return nil // too many at once; the sync brings what was dropped
 	}
 	pub, ok := e.pubOf(ctx, from)
 	if !ok {
-		return
+		return nil
 	}
 	fromID := peerIDOf(pub)
 	cid, ok := convlog.PeekConv(raw)
 	if !ok {
-		return
+		return nil
 	}
 	var c convlog.Conv
 	switch {
@@ -292,13 +295,15 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 		c = convlog.DM(e.self, fromID)
 	case e.cfg.Groups != nil:
 		if c, ok = e.cfg.Groups(cid); !ok || c.Kind != convlog.KindGroup {
-			return
+			return nil
 		}
 	default:
-		return
+		return nil
 	}
 	_, fresh, err := e.log.Ingest(c, raw)
 	switch {
+	case errors.Is(err, convlog.ErrStore):
+		return err
 	case errors.Is(err, convlog.ErrNotParticipant) || errors.Is(err, convlog.ErrForbidden):
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		e.askSync(ctx, from, c)
@@ -306,6 +311,7 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) {
 		e.markActive(c)
 		e.passOn(ctx, c, from, raw)
 	}
+	return nil
 }
 
 // wideBurst is how many changes of the members of one author are carried to everybody in an
