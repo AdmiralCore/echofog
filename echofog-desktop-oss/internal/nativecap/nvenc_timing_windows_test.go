@@ -238,6 +238,8 @@ func TestNvencTiming(t *testing.T) {
 		mu.Unlock()
 	}
 	enc.drain(2 * time.Second)
+	// a buffer is free again before its frame is handed on: closing waits for the output loop, drain alone does not
+	enc.close()
 	mu.Lock()
 	defer mu.Unlock()
 	if n != total {
