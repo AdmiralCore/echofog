@@ -30,8 +30,9 @@ func TestAnErasedNameBecomesTheShortIDAndTheWithdrawnPermitStopsCounting(t *test
 		t.Fatalf("before: name %q, may be added %v", m.Name, m.CanAddContact)
 	}
 
-	// the name is erased and the setting turned off right after it, inside the ten minutes of the last record
-	if err := carol.app.SetOwnProfile(ctx, "", nil); err != nil {
+	// the name is erased (the window still hands the picture) and the setting turned off right after it, inside
+	// the ten minutes of the last record
+	if err := carol.app.SetOwnProfile(ctx, "", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
 	if err := carol.app.SetAllowContactFromSpaces(ctx, false); err != nil {
@@ -51,7 +52,7 @@ func TestAnErasedNameBecomesTheShortIDAndTheWithdrawnPermitStopsCounting(t *test
 
 	// the start hands the empty name again: nothing more is written, so a new name is not held back
 	w.clk.off.Add(int64(11 * time.Minute))
-	if err := carol.app.SetOwnProfile(ctx, "", nil); err != nil {
+	if err := carol.app.SetOwnProfile(ctx, "", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
