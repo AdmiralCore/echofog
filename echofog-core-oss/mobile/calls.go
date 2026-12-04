@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"regexp"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -13,8 +14,9 @@ import (
 )
 
 // Calls of two on the phone (E19-CALL-CORE-1): the backend of the desktop (pkg/api/v2api) over the call layer of
-// this node. The page captures and plays; its media goes over loopback to the bridge in the core. A phone is a leaf
-// of a call tree. Who may ring is the contacts: a stranger's invitation is a message request and nothing more.
+// this node. The page captures and plays; its media goes to the bridge in the core over the addresses of the device
+// that the host reports. A phone is a leaf of a call tree. Who may ring is the contacts: a stranger's invitation is a
+// message request and nothing more.
 //
 // The events carry identifiers and flags only, never a text, a link or an address.
 
@@ -87,11 +89,29 @@ func slotEvent(s dto.CallMediaSlotDTO) string {
 		"peer": s.Peer, "streamId": s.StreamID, "active": s.Active})
 }
 
-// shownSlot is a slot as the page is given it.
-func shownSlot(s dto.CallMediaSlotDTO) dto.CallMediaSlotDTO { return s }
+// The name of a stream is written by whoever coordinates the call or sends the stream: the page is given only
+// one of the form a window makes ("screen_<time>", "camera_<time>").
+var streamName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// shownSlot is a slot as the page is given it: with no name for a stream whose name is none.
+func shownSlot(s dto.CallMediaSlotDTO) dto.CallMediaSlotDTO {
+	if !streamName.MatchString(s.StreamID) {
+		s.StreamID = ""
+	}
+	return s
+}
 
 // shownRoster is a roster as the page is given it.
-func shownRoster(r dto.CallRosterDTO) dto.CallRosterDTO { return r }
+func shownRoster(r dto.CallRosterDTO) dto.CallRosterDTO {
+	var streams []string
+	for _, id := range r.Streams {
+		if streamName.MatchString(id) {
+			streams = append(streams, id)
+		}
+	}
+	r.Streams = streams
+	return r
+}
 
 // rosterEvent leaves out what the others chose for their tiles: the phone does not show it.
 func rosterEvent(r dto.CallRosterDTO) string {
@@ -153,14 +173,18 @@ func (i *instance) callMethods() map[string]any {
 			if err != nil {
 				return nil, err
 			}
-			return b.GetCallSlots(), nil
+			slots := b.GetCallSlots()
+			for n := range slots {
+				slots[n] = shownSlot(slots[n])
+			}
+			return slots, nil
 		},
 		"GetCallRoster": func() (dto.CallRosterDTO, error) {
 			b, err := on()
 			if err != nil {
 				return dto.CallRosterDTO{}, err
 			}
-			return b.GetCallRoster(), nil
+			return shownRoster(b.GetCallRoster()), nil
 		},
 		"RequestCallKeyframe": func(streamID string) (bool, error) {
 			b, err := on()
