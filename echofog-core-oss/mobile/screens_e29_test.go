@@ -69,6 +69,16 @@ func TestOnlyContactsKeepsAStrangerOutOfThePhoneAndForwardingWorks(t *testing.T)
 	must[any](t, "SetPrivacy", privacyView{"contacts", "contacts"})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	theirs, err := host.app.ContactLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostNode := host.account.NodeID()
+	hostHex := hex.EncodeToString(hostNode[:])
+	// the host can only reach a phone over a session the phone opened: the phone adds it and forgets it again,
+	// without a word between them, so it is a stranger
+	must[any](t, "AddContactByKey", theirs.URL, "Хозяин")
+	must[any](t, "DeleteContact", hostHex)
 	if _, err := host.app.AddByLink(ctx, own); err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +92,7 @@ func TestOnlyContactsKeepsAStrangerOutOfThePhoneAndForwardingWorks(t *testing.T)
 		}
 	}
 	must[any](t, "SetPrivacy", privacyView{"everyone", "contacts"})
-	hostNode := host.account.NodeID()
-	ref := map[string]string{"kind": "dm", "id": hex.EncodeToString(hostNode[:])}
+	ref := map[string]string{"kind": "dm", "id": hostHex}
 	if _, err := host.app.ChatSend(ctx, theirRef, app.SendReq{Text: "ещё раз"}); err != nil {
 		t.Fatal(err)
 	}
