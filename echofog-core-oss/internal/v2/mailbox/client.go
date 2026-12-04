@@ -162,10 +162,11 @@ type ReceiverConfig struct {
 	Now   func() time.Time
 	Rand  io.Reader
 	// Handle processes one blob and says whether it may be acknowledged: true once it is handled (or
-	// can never be), false to see it again later. It is called for one blob at a time.
+	// can never be), false to see it again later. It is called for one blob at a time. It is not needed
+	// with HandleBatch.
 	Handle func(ctx context.Context, blob []byte) bool
 	// HandleBatch, when set, is given instead of Handle all the blobs of one answer of an anchor
-	// together and says of each whether it may be acknowledged.
+	// together and says of each whether it may be acknowledged. It is called for one answer at a time.
 	HandleBatch func(ctx context.Context, blobs [][]byte) []bool
 	// Announce is called with each new current queue, so that contacts can be told (services.md 5.2).
 	Announce func(QueueRef)
@@ -266,8 +267,8 @@ type Receiver struct {
 
 // NewReceiver builds a Receiver over its stored queues.
 func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
-	if cfg.Store == nil || cfg.Dial == nil || cfg.Anchors == nil || cfg.Now == nil || cfg.Handle == nil {
-		return nil, fmt.Errorf("%w: Store, Dial, Anchors, Now and Handle are required", ErrBadRequest)
+	if cfg.Store == nil || cfg.Dial == nil || cfg.Anchors == nil || cfg.Now == nil || (cfg.Handle == nil && cfg.HandleBatch == nil) {
+		return nil, fmt.Errorf("%w: Store, Dial, Anchors, Now and a handler are required", ErrBadRequest)
 	}
 	if cfg.After == nil {
 		cfg.After = time.After
@@ -774,6 +775,30 @@ func (r *Receiver) drop(anchor [32]byte, chunk []QueueAuth, unknown [][]byte) []
 	return kept
 }
 
+// fetched is an item of one answer: its queue, its ID and its key among the held ones.
+type fetched struct {
+	queue *QueueAuth
+	id    []byte
+	key   string
+}
+
+// handle passes the blobs of one answer to the handler and returns which may be acknowledged.
+func (r *Receiver) handle(ctx context.Context, blobs [][]byte) []bool {
+	if len(blobs) == 0 {
+		return nil
+	}
+	r.handleMu.Lock()
+	defer r.handleMu.Unlock()
+	if r.cfg.HandleBatch != nil {
+		return r.cfg.HandleBatch(ctx, blobs)
+	}
+	taken := make([]bool, len(blobs))
+	for i, b := range blobs {
+		taken[i] = r.cfg.Handle(ctx, b)
+	}
+	return taken
+}
+
 // round reads every queue of an anchor over conn and acknowledges what the handler took. The first
 // request waits up to wait for something to come; fetching ends with pctx, the handling with ctx.
 // held, when not nil, remembers the blobs not taken, so that they are offered again only later.
@@ -793,7 +818,10 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 				byID = index(chunk)
 				res.lost += len(items.Unknown)
 			}
-			acks := map[*QueueAuth][][]byte{}
+			var (
+				batch []fetched
+				blobs [][]byte
+			)
 			for _, it := range items.Items {
 				q := byID[string(it.Queue)]
 				if q == nil {
@@ -807,20 +835,23 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 					res.left++
 					continue
 				}
-				// An item the handler did not process stays on the relay for a later attempt until its
-				// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
-				r.handleMu.Lock()
-				ok := r.cfg.Handle(ctx, it.Blob)
-				r.handleMu.Unlock()
-				if ok {
-					acks[q] = append(acks[q], it.ID)
+				batch = append(batch, fetched{q, it.ID, key})
+				blobs = append(blobs, it.Blob)
+			}
+			// An item the handler did not process stays on the relay for a later attempt until its
+			// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
+			taken := r.handle(ctx, blobs)
+			acks := map[*QueueAuth][][]byte{}
+			for i, f := range batch {
+				if i < len(taken) && taken[i] {
+					acks[f.queue] = append(acks[f.queue], f.id)
 					res.taken++
-					delete(held, key)
+					delete(held, f.key)
 					continue
 				}
 				res.left++
 				if held != nil {
-					held[key] = r.cfg.Now().Add(holdRetry)
+					held[f.key] = r.cfg.Now().Add(holdRetry)
 				}
 			}
 			for q, ids := range acks {

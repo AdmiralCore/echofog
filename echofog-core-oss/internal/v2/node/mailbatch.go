@@ -7,7 +7,22 @@ type mailTaker interface {
 	ReceiveItem(ctx context.Context, envelope []byte) bool
 }
 
-// mailBatch hands the letters of one answer of an anchor to svc.
+// batchTaker takes the letters of one fetch together and puts the call signals first.
+type batchTaker interface {
+	ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool
+}
+
+// mailBatch hands the letters of one answer of an anchor to svc: all together when it takes them so,
+// one by one otherwise. The answer says of each letter whether it may be acknowledged.
 func mailBatch(svc mailTaker) func(context.Context, [][]byte) []bool {
-	return func(_ context.Context, envelopes [][]byte) []bool { return make([]bool, len(envelopes)) }
+	if b, ok := svc.(batchTaker); ok {
+		return b.ReceiveBatch
+	}
+	return func(ctx context.Context, envelopes [][]byte) []bool {
+		ack := make([]bool, len(envelopes))
+		for i, e := range envelopes {
+			ack[i] = svc.ReceiveItem(ctx, e)
+		}
+		return ack
+	}
 }

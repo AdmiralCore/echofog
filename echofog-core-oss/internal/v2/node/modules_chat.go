@@ -239,11 +239,12 @@ func (r *Runtime) registerChat() {
 			Anchors:   chooser.Choose,
 			Reachable: chooser.Report,
 			Now:       r.clock.Now,
-			Handle:    svc.ReceiveItem,
-			Announce:  func(mailbox.QueueRef) { r.announceQueues() },
-			Limited:   func() bool { return r.Background() == BackgroundLimited },
-			Suspended: func() bool { return r.Background() == BackgroundSuspended },
-			Wait:      r.cfg.MailboxWait,
+			// the letters of one answer together: a call signal among them goes first
+			HandleBatch: mailBatch(svc),
+			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
+			Limited:     func() bool { return r.Background() == BackgroundLimited },
+			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
+			Wait:        r.cfg.MailboxWait,
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)
