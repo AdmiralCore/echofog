@@ -12,6 +12,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/files"
 )
 
 // ---- E29-ALBUM-1: several pictures as one album (docs/protocol/v2/album.md) -----------------------------------------
@@ -214,5 +215,85 @@ func TestAnAlbumInADirectChatIsOffersAndOneMessageNamingThem(t *testing.T) {
 	}
 	if n := len(notesOf(alice)); n != 5 {
 		t.Fatalf("%d offers after a refused album", n)
+	}
+}
+
+// brittle is the holder of shared files that refuses one of them.
+type brittle struct {
+	app.FileHolder
+	adds, refuse int
+}
+
+func (b *brittle) Add(s files.Share) error {
+	if b.adds++; b.adds == b.refuse {
+		return errors.New("no room for another")
+	}
+	return b.FileHolder.Add(s)
+}
+
+func TestAnAlbumOfADirectChatThatCannotBeOfferedWholeLeavesNothing(t *testing.T) {
+	var holders []*brittle
+	groupWorldConfig = func(c *app.Config) {
+		b := &brittle{FileHolder: c.Files, refuse: 3}
+		holders = append(holders, b)
+		c.Files = b
+	}
+	w, ns := newGroupWorld(t, 2)
+	groupWorldConfig = nil
+	alice, bob := ns[0], ns[1]
+	alice.befriend(t, bob)
+	bob.befriend(t, alice)
+	w.drain()
+	cancelAll(t, alice)
+	if _, err := alice.app.SendAlbum(context.Background(), bob.nodeHex(), pictures(t, 3), "с прогулки"); err == nil {
+		t.Fatal("an album with a file that could not be offered went")
+	}
+	for _, tr := range notesOf(alice) {
+		if tr.State == app.FileOffered {
+			t.Fatalf("an offer of the refused album is left: %+v", tr)
+		}
+	}
+	alice.hold.mu.Lock()
+	added, removed := len(alice.hold.added), len(alice.hold.removed)
+	alice.hold.mu.Unlock()
+	if added != 2 || removed < added {
+		t.Fatalf("%d files shared, %d taken back", added, removed)
+	}
+	w.drain()
+	if n := len(filesIn(t, alice, dm(bob.nodeHex()))); n != 0 {
+		t.Fatalf("%d file messages", n)
+	}
+	page, err := alice.app.ChatHistory(context.Background(), dm(bob.nodeHex()), "", 50)
+	if err != nil || len(page.Messages) != 0 {
+		t.Fatalf("the chat holds %d messages (%v)", len(page.Messages), err)
+	}
+}
+
+func TestAnAlbumPostedInAThreadStaysThere(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	cancelAll(t, bob)
+	root, err := alice.app.ChatSend(ctx, gref(id, ""), app.SendReq{Text: "тема"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, err := bob.app.SendGroupAlbum(ctx, id, "", root.ID, pictures(t, 2), ""); err != nil {
+		t.Fatalf("SendGroupAlbum: %v", err)
+	}
+	w.drain()
+	th, err := alice.app.ChatThread(ctx, gref(id, ""), root.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, m := range th.Messages {
+		if m.File != nil && m.Thread == root.ID {
+			n++
+		}
+	}
+	if n != 2 || len(filesIn(t, alice, gref(id, ""))) != 0 {
+		t.Fatalf("%d files in the thread, %d in the channel", n, len(filesIn(t, alice, gref(id, ""))))
 	}
 }
