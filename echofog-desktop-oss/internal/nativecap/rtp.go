@@ -141,6 +141,7 @@ type pacer struct {
 	bitrate atomic.Uint64 // bits per second the encoder targets
 	now     func() time.Time
 	sleep   func(time.Duration)
+	enter   func() func() // takes the goroutine's place before the loop and returns what gives it back; may be nil
 
 	mu     sync.Mutex
 	queue  []*pacedFrame
