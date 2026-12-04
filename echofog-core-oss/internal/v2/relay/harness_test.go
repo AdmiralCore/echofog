@@ -132,15 +132,16 @@ type side struct {
 
 // world is R plus its connected nodes.
 type world struct {
-	t      *testing.T
-	ctx    context.Context
-	r      *tnode
-	rNode  [32]byte
-	srv    *Server
-	mu     sync.Mutex
-	nodes  map[[32]byte]*side
-	silent map[[32]byte]bool // nodes that never answer INCOMING
-	raw    map[[32]byte]func(st *mux.Stream)
+	probeKey keys.AKey
+	t        *testing.T
+	ctx      context.Context
+	r        *tnode
+	rNode    [32]byte
+	srv      *Server
+	mu       sync.Mutex
+	nodes    map[[32]byte]*side
+	silent   map[[32]byte]bool // nodes that never answer INCOMING
+	raw      map[[32]byte]func(st *mux.Stream)
 	// wrapNode and wrapR wrap the carrier of the node's end and of R's end of its session with R.
 	wrapNode, wrapR func(ip string, c mux.Carrier) mux.Carrier
 	// legs, when set, makes the carriers of the session of a node with R instead of memcarrier: the

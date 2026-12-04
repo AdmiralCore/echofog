@@ -126,6 +126,11 @@ type ServerConfig struct {
 	// Incoming, when set, takes the streams whose first frame is INCOMING (R → B); the first frame is
 	// passed on because it was already read.
 	Incoming func(ctx context.Context, p Peer, st *mux.Stream, first frame.Frame)
+	// Self, Reach and Sign serve REACH_PROBE; without Reach the relay refuses it. Reach dials the
+	// asker back, Sign signs the result with the device key of the relay.
+	Self  [32]byte
+	Reach func(ctx context.Context, p Peer, addr netip.AddrPort, nonce [16]byte) bool
+	Sign  func(msg []byte) ([]byte, error)
 	// Probe is what the relay asks of the machine for its metrics (nil: the system's own).
 	Probe SysProbe
 }
