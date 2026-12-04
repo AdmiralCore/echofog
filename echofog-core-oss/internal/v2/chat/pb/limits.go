@@ -20,4 +20,6 @@ const (
 	MaxCallID = 128
 	// MaxMailboxQueues bounds one announcement of queues.
 	MaxMailboxQueues = 8
+	// QueueIDLen is the length of a mailbox queue ID.
+	QueueIDLen = 16
 )

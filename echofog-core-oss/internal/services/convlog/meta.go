@@ -86,6 +86,8 @@ type Meta struct {
 	Unknown map[string]uint32 `json:"unknown,omitempty"`
 	// Reaches counts, per author, the reach events taken (reach.go).
 	Reaches map[string]uint32 `json:"reaches,omitempty"`
+	// MemberKeys counts, per author, the member keys events taken (memberkeys.go).
+	MemberKeys map[string]uint32 `json:"member_keys,omitempty"`
 
 	// Chans: a group's channels other than the main one, where each ends and where its reader is.
 	Chans map[string]*ChanStat `json:"chans,omitempty"`

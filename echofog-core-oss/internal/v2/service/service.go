@@ -82,7 +82,7 @@ var builtin = map[uint64]Spec{
 		FrameType{0x42, "DEPOSIT", 65664, false}, FrameType{0x43, "DEPOSITED", 48, false},
 		FrameType{0x44, "FETCH", 160, false}, FrameType{0x45, "ITEMS", 1048576, false},
 		FrameType{0x46, "ACK", 2048, false}, FrameType{0x47, "FORWARD", 73728, false},
-		FrameType{0x48, "ERROR", 32, false})},
+		FrameType{0x48, "ERROR", 32, false}, FrameType{0x49, "FETCH_MANY", 12288, false})},
 	Relay: {Relay, "relay", v2(
 		FrameType{0x40, "CONNECT", 256, false}, FrameType{0x41, "INCOMING", 128, false},
 		FrameType{0x42, "ACCEPT", 32, false}, FrameType{0x43, "REFUSE", 16, false},

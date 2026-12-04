@@ -351,6 +351,7 @@ func (m Items) Append(b []byte) []byte {
 		body := pbBytes(nil, 1, it.ID)
 		body = pbBytes(body, 2, it.Blob)
 		body = pbUint(body, 3, it.Stored)
+		body = pbBytes(body, 4, it.Queue)
 		b = pbBytes(b, 2, body)
 	}
 	return pbUint(b, 3, pbBool(m.More))
@@ -405,6 +406,11 @@ func parseItem(p []byte) (Item, error) {
 				return malformed("item.stored")
 			}
 			it.Stored = v
+		case 4:
+			if typ != protowire.BytesType || len(s) > QueueSize {
+				return malformed("item.queue")
+			}
+			it.Queue = s
 		}
 		return nil
 	})
