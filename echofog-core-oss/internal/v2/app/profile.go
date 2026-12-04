@@ -377,7 +377,7 @@ func (a *App) SetHidePresence(on bool) error {
 	a.chats.prof.mu.Lock()
 	a.chats.prof.all = true
 	a.chats.prof.mu.Unlock()
-	a.profileChanged()
+	a.contactProfileChanged()
 	return nil
 }
 
