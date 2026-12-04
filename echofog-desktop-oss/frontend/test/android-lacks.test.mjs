@@ -25,7 +25,7 @@ const GATES = [
   ['features/chat/ContactProfile.svelte', 'calls', /\{#if offers\('calls'\)\}\s*<button class="q" title=\{\$t\('chats\.call'\)\}/],
   ['features/chat/ContactProfile.svelte', 'notify', /\{#if offers\('notify'\)\}\s*<NotifyChoice/],
   ['features/chat/ChannelRow.svelte', 'calls', /\{#if !ch\.voice \|\| offers\('calls'\)\}/],
-  ['features/chat/Composer.svelte', 'files', /\{#if offers\('files'\)\}\s*<button type="button" class="attach"/],
+  ['features/chat/Composer.svelte', 'files', /\{#if offers\('files'\)\}\s*\{#if files && !editing\}\s*<button type="button" class="attach" title=\{\$t\('files\.attach'\)\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /!inThread && offers\('saved'\)\}<button class="item" on:click=\{save\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /m\.text && offers\('saved'\)\}<button class="item" on:click=\{saveFile\}/],
   ['views/Chats.svelte', 'saved', /savedRow = offers\('saved'\) &&/],
@@ -53,3 +53,8 @@ for (const [file, what, shape] of GATES) {
     assert.match(s, shape);
   });
 }
+
+// A drawing is an ordinary message and works on the phone: no question stands before its button.
+test('the phone keeps the drawing button', () => {
+  assert.match(src('features/chat/Composer.svelte'), /<div class="field"[^>]*>\s*\{#if !editing\}\s*<button type="button" class="attach" title=\{\$t\('chats\.doodle'\)\}/);
+});
