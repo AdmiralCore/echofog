@@ -239,6 +239,7 @@ Object.assign(stubs, {
   '@wailsjs/go/main/App': {},
   '@wailsjs/runtime/runtime': { EventsOn: (name, fn) => { handlers[name] = fn; } },
   './peers.store.js': {},
+  './callnodes.js': { followCallPeople: () => () => {} },
   '../i18n/index.js': { tr: (k) => k },
   '../call-errors.js': {},
   '../api.js': { App: {} },

@@ -1,5 +1,6 @@
 <script>
   import { accountOf } from '../../stores/callnodes.js';
+  import { peerName, peerAvatar } from '../../stores/peers.store.js';
   import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { activeChannel, openChannel, voiceRoster } from '../../stores/chats.js';
@@ -74,8 +75,9 @@
   <div class="in-room" class:joinable={inRoom === ch.id || (ch.canJoin ?? conv.can.call)} on:click={() => (inRoom === ch.id || (ch.canJoin ?? conv.can.call)) && enterRoom()}>
     {#each members as id (id)}
       <!-- my own row, and a second device of mine, are "You" -->
-      {@const label = id === selfId ? $t('chats.You') : $accountOf(id) === $me.id ? $t('chats.You') : $nameOf(id)}
-      <div class="who-in"><Avatar id={$accountOf(id)} name={label} size={18} /><span class="nm">{label}</span></div>
+      <!-- in the room I am in the people are the call's: named and pictured as its roster does -->
+      {@const label = id === selfId ? $t('chats.You') : $accountOf(id) === $me.id ? $t('chats.You') : inRoom === ch.id ? $peerName(id) : $nameOf(id)}
+      <div class="who-in"><Avatar id={$accountOf(id)} name={label} src={inRoom === ch.id ? $peerAvatar(id) : ''} size={18} /><span class="nm">{label}</span></div>
     {/each}
   </div>
 {/if}

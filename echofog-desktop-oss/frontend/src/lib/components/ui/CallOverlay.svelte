@@ -22,7 +22,7 @@
         endCall,
     } from '../../stores/call.store.js';
     import { callService, callState, videoStreams } from '../../services/call.service.js';
-    import { peerName } from '../../stores/peers.store.js';
+    import { peerName, peerAvatar } from '../../stores/peers.store.js';
     import { view } from '../../stores/nav.js';
     import { activeId, openChat } from '../../stores/chats.js';
     import Avatar from './Avatar.svelte';
@@ -194,7 +194,7 @@
             </div>
             <div class="faces">
                 {#each people as p (p)}
-                    <Avatar id={p} name={$peerName(p)} size={26} speaking={!!s.speaking[p]} className="mini-av rounded-full" />
+                    <Avatar id={p} name={$peerName(p)} src={$peerAvatar(p)} size={26} speaking={!!s.speaking[p]} className="mini-av rounded-full" />
                 {/each}
             </div>
         </div>
