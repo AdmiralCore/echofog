@@ -1,0 +1,157 @@
+package call
+
+import (
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/call/bridge"
+	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// One viewer on a direct path gets one layer; anything more gets all of them at once, and one layer
+// again only after oneLayerBackAfter of a single viewer (E30-LAYERS-1V1-1).
+func TestOneViewerRule(t *testing.T) {
+	at := func(s float64) time.Time { return time.Unix(1000, 0).Add(time.Duration(s * float64(time.Second))) }
+	var r oneViewerRule
+	assert.False(t, r.step(false, false, at(0)), "nobody watches: all layers")
+	assert.True(t, r.step(true, false, at(1)), "the first single viewer: one layer at once")
+	assert.True(t, r.step(false, false, at(2)), "the viewer left: nothing to change")
+	assert.True(t, r.step(true, false, at(3)), "and came back: still one")
+
+	assert.False(t, r.step(false, true, at(4)), "a second viewer or a relay: all layers at once")
+	assert.False(t, r.step(true, false, at(5)), "alone again: not yet")
+	assert.False(t, r.step(true, false, at(34.9)))
+	assert.True(t, r.step(true, false, at(35)), "after 30 s alone: one layer")
+
+	// a second viewer that comes and goes every 5 s never lets the stream fall back to one layer
+	assert.False(t, r.step(false, true, at(40)))
+	for s := 40.0; s < 200; s += 5 {
+		assert.False(t, r.step(true, false, at(s+0.1)), "at %v s", s)
+		assert.False(t, r.step(true, false, at(s+4.9)), "at %v s", s)
+		assert.False(t, r.step(false, true, at(s+5)), "at %v s", s)
+	}
+
+	// time with nobody watching does not count towards the 30 s
+	assert.False(t, r.step(true, false, at(300)))
+	assert.False(t, r.step(true, false, at(320)))
+	assert.False(t, r.step(false, false, at(321)))
+	assert.False(t, r.step(true, false, at(340)))
+	assert.False(t, r.step(true, false, at(369)))
+	assert.True(t, r.step(true, false, at(370)))
+}
+
+func TestWatchersOf(t *testing.T) {
+	self, a, b := types.PeerID{1}, types.PeerID{2}, types.PeerID{3}
+	direct := func(types.PeerID) bool { return false }
+	relayed := func(p types.PeerID) bool { return p == a }
+	for _, c := range []struct {
+		name           string
+		subs, children []types.PeerID
+		relayed        func(types.PeerID) bool
+		single, crowd  bool
+	}{
+		{"nobody", nil, nil, direct, false, false},
+		{"only ourselves", []types.PeerID{self}, nil, direct, false, false},
+		{"one viewer fed by us", []types.PeerID{a}, []types.PeerID{a}, direct, true, false},
+		{"ourselves do not count", []types.PeerID{self, a}, []types.PeerID{a}, direct, true, false},
+		{"one viewer behind a relay circuit", []types.PeerID{a}, []types.PeerID{a}, relayed, false, true},
+		{"one viewer not fed by us", []types.PeerID{a}, nil, direct, false, true},
+		{"one viewer, another node feeds it", []types.PeerID{a}, []types.PeerID{b}, direct, false, true},
+		{"two viewers", []types.PeerID{a, b}, []types.PeerID{a, b}, direct, false, true},
+		{"two viewers in a chain", []types.PeerID{a, b}, []types.PeerID{a}, direct, false, true},
+	} {
+		single, crowd := watchersOf(c.subs, c.children, self, c.relayed)
+		assert.Equal(t, c.single, single, "%s: single", c.name)
+		assert.Equal(t, c.crowd, crowd, "%s: crowd", c.name)
+	}
+}
+
+// layeredFake is an encoder whose layers the call may set; it keeps what it was asked, in order.
+type layeredFake struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *layeredFake) note(s string) {
+	f.mu.Lock()
+	f.calls = append(f.calls, s)
+	f.mu.Unlock()
+}
+
+func (f *layeredFake) SetBitrate(uint64)       {}
+func (f *layeredFake) RequestKeyframe()        { f.note("keyframe") }
+func (f *layeredFake) SetTemporalLayers(n int) { f.note("layers " + strconv.Itoa(n)) }
+
+func (f *layeredFake) since(i int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls[min(i, len(f.calls)):])
+}
+
+func (f *layeredFake) layers() []string {
+	var out []string
+	for _, c := range f.since(0) {
+		if c != "keyframe" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestRoom_OneViewerGetsOneLayer(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 3)
+	b := nodes[1]
+	enc := &layeredFake{}
+	b.cm.mu.Lock()
+	b.cm.adaptiveLayers = true
+	b.cm.mu.Unlock()
+	b.cm.SetLocalEncoder(bridge.RoleScreen, enc)
+	q, _ := tree.QualityByID("720p60")
+	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	require.NoError(t, nodes[0].cm.WatchStream("s"))
+	require.Eventually(t, func() bool { return slices.Equal(enc.layers(), []string{"layers 1"}) },
+		5*time.Second, 20*time.Millisecond, "one viewer: %v", enc.layers())
+
+	mark := len(enc.since(0))
+	require.NoError(t, nodes[2].cm.WatchStream("s"))
+	require.Eventually(t, func() bool {
+		c := enc.since(mark)
+		return slices.Contains(c, "keyframe") && slices.Contains(c, "layers 0")
+	}, 5*time.Second, 20*time.Millisecond, "second viewer: %v", enc.since(mark))
+	after := enc.since(mark)
+	assert.Less(t, slices.Index(after, "layers 0"), slices.Index(after, "keyframe"),
+		"all layers before the newcomer's key picture: %v", after)
+
+	require.NoError(t, nodes[2].cm.UnwatchStream("s"))
+	time.Sleep(2 * rateInterval)
+	assert.Equal(t, []string{"layers 1", "layers 0"}, enc.layers(), "alone again for 2 s: still all layers")
+}
+
+// Without the switch the call leaves the encoder's layers alone.
+func TestRoom_AdaptiveLayersOffByDefault(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	b := nodes[1]
+	enc := &layeredFake{}
+	b.cm.SetLocalEncoder(bridge.RoleScreen, enc)
+	q, _ := tree.QualityByID("720p60")
+	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	require.NoError(t, nodes[0].cm.WatchStream("s"))
+	require.Eventually(t, func() bool { return slices.Contains(enc.since(0), "keyframe") }, 5*time.Second, 20*time.Millisecond)
+	time.Sleep(2 * rateInterval)
+	assert.Empty(t, enc.layers())
+}
+
+func TestAdaptiveLayersSwitch(t *testing.T) {
+	for env, want := range map[string]bool{"": false, "0": false, "1": true} {
+		t.Setenv(adaptiveLayersSwitch, env)
+		assert.Equal(t, want, newCallManager(nil, nil, types.PeerID{1}).adaptiveLayers, "%q", env)
+	}
+}
