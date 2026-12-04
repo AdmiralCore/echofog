@@ -49,6 +49,9 @@ func (r *Runtime) registerMailbox() {
 		if r.cfg.MailboxQuotaItemsPerDay > 0 {
 			l.QuotaItemsPerDay = r.cfg.MailboxQuotaItemsPerDay
 		}
+		if r.cfg.MailboxQuotaBytesPerDay > 0 {
+			l.QuotaBytesPerDay = r.cfg.MailboxQuotaBytesPerDay
+		}
 		limits = &l
 	} else if volunteer != nil {
 		l := mailbox.VolunteerLimits(volunteer.Disk, volunteer.TrafficPerDay)

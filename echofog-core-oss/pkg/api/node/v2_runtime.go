@@ -98,6 +98,7 @@ type v2Settings struct {
 		TotalItems       int   `json:"total_items,omitempty"`
 		TotalBytes       int64 `json:"total_bytes,omitempty"`
 		QuotaItemsPerDay int   `json:"quota_items_per_day,omitempty"`
+		QuotaBytesPerDay int64 `json:"quota_bytes_per_day,omitempty"`
 	} `json:"mailbox,omitzero"`
 }
 
@@ -682,6 +683,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		MailboxTotalItems:       set.Mailbox.TotalItems,
 		MailboxTotalBytes:       set.Mailbox.TotalBytes,
 		MailboxQuotaItemsPerDay: set.Mailbox.QuotaItemsPerDay,
+		MailboxQuotaBytesPerDay: set.Mailbox.QuotaBytesPerDay,
 	}
 	// the access manager keeps the passes of the people who came in by an invitation; it needs the
 	// listener the invitations are answered on (the first noise3 one). A hidden node cannot work without it.
