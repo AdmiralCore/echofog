@@ -17,12 +17,12 @@ func TestTheLastNameOfTwoChangesWithinAMinuteReachesEveryoneAfterTheWindow(t *te
 	if err := alice.app.SetOwnProfile(ctx, "Аня", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	w.clk.off.Add(int64(time.Minute))
 	if err := alice.app.SetOwnProfile(ctx, "Анна", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Аня" {
 		t.Fatalf("within the window bob sees %q, want Аня", m.Name)
 	}
@@ -47,7 +47,7 @@ func TestAPermitWithTwoDaysLeftIsRenewed(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	w.clk.off.Add(int64(6*24*time.Hour + 12*time.Hour))
 	carol.app.MaintainProfiles(ctx)
 	w.drain()
@@ -69,7 +69,7 @@ func TestCreatingAGroupPublishesTheOwnName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, alice, g.ID, alice.nodeHex()); m.Name != "Аня" {
 		t.Fatalf("the creator's own list names it %q, want Аня", m.Name)
 	}

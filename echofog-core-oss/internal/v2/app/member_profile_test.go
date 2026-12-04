@@ -33,7 +33,7 @@ func TestTheProfileOfAMemberReachesTheListOfTheSpace(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "Аня", nil); err != nil {
 		t.Fatalf("set the name: %v", err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Аня" {
 		t.Fatalf("bob's list names alice %q, want Аня", m.Name)
 	}
@@ -48,11 +48,11 @@ func TestASecondNameWithinTenMinutesWaits(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "Аня", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if err := alice.app.SetOwnProfile(ctx, "Анна", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Аня" {
 		t.Fatalf("bob's list names alice %q within ten minutes of the first record, want Аня", m.Name)
 	}
@@ -66,7 +66,7 @@ func TestAnEmptyNameIsNotPublishedAndABadNameIsRefused(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "", nil); err != nil {
 		t.Fatalf("an empty name: %v", err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "" {
 		t.Fatalf("an empty name was published as %q", m.Name)
 	}
@@ -88,7 +88,7 @@ func TestAContactRequestWithAPermitFromASharedSpaceIsAcceptedWithoutAsking(t *te
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if _, err := carol.app.ChatSend(ctx, dmRef(bob), app.SendReq{Text: "здравствуйте"}); err != nil {
 		t.Fatalf("carol writes: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestAnExpiredPermitGivesNoAutoAccept(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	w.clk.off.Add(int64(8 * 24 * time.Hour))
 	if _, err := carol.app.ChatSend(ctx, dmRef(bob), app.SendReq{Text: "после срока"}); err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestTurningTheSettingOffStopsTheAutoAccept(t *testing.T) {
 	if err := carol.app.SetAllowContactFromSpaces(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if _, err := carol.app.ChatSend(ctx, dmRef(bob), app.SendReq{Text: "после выключения"}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if err := bob.app.AddContactFromSpace(id, carol.nodeHex()); err != nil {
 		t.Fatalf("with a valid permit: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestAddContactFromSpaceRefusesOneself(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if err := carol.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrSelf) {
 		t.Fatalf("with a valid permit of one's own: %v, want ErrSelf", err)
 	}

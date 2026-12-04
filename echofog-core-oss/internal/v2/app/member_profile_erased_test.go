@@ -20,12 +20,12 @@ func TestAnErasedNameBecomesTheShortIDAndTheWithdrawnPermitStopsCounting(t *test
 	if err := carol.app.SetOwnProfile(ctx, "Вера", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	w.clk.off.Add(int64(11 * time.Minute))
 	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, node); m.Name != "Вера" || !m.CanAddContact {
 		t.Fatalf("before: name %q, may be added %v", m.Name, m.CanAddContact)
 	}
@@ -57,7 +57,7 @@ func TestAnErasedNameBecomesTheShortIDAndTheWithdrawnPermitStopsCounting(t *test
 	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if got := memberNamed(t, bob, id, node).Name; got != "Вера" {
 		t.Errorf("the name set after a repeated empty one: %q", got)
 	}

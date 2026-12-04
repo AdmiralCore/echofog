@@ -22,7 +22,7 @@ func TestAMessageRequestFromAMemberOfASharedSpaceIsNamed(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if _, err := carol.app.ChatSend(ctx, dmRef(bob), app.SendReq{Text: "здравствуйте"}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAJoinRequestNamesTheApplicantOfASharedSpace(t *testing.T) {
 	if err := bob.app.SetOwnProfile(ctx, "Боб", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	g, err := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestSettingTheSameProfileAgainDoesNotSpendTheTenMinutes(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "Аня", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	w.clk.off.Add(int64(11 * time.Minute))
 	if err := alice.app.SetOwnProfile(ctx, "Аня", profileJPEG); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestSettingTheSameProfileAgainDoesNotSpendTheTenMinutes(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "Анна", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Анна" {
 		t.Fatalf("the change after a repeated start is held: bob sees %q", m.Name)
 	}
@@ -115,7 +115,7 @@ func TestAFormerMemberIsNotNamedByTheSpace(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Вера", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if err := alice.app.GroupRemove(ctx, id, carol.nodeHex(), false); err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +148,13 @@ func TestTheStartWritesTheNameIntoASpaceThatHasAnotherOne(t *testing.T) {
 		if err := alice.app.SetOwnProfile(ctx, name, profileJPEG); err != nil {
 			t.Fatal(err)
 		}
-		w.drain()
+		w.published()
 	}
 	w.clk.off.Add(int64(11 * time.Minute))
 	if err := alice.app.SetOwnProfile(ctx, "Анна", profileJPEG); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if m := memberNamed(t, bob, id, alice.nodeHex()); m.Name != "Анна" {
 		t.Fatalf("bob sees %q after the start, want Анна", m.Name)
 	}

@@ -217,6 +217,7 @@ type App struct {
 	whole     wholeState
 	gc        callBook
 	jr        joinState                       // the repeats of the join messages (groupjoin.go)
+	pt        profileTimers                   // the waits of the own profile (member_profile_window.go)
 	spc       spaceState                      // the ways between members of spaces (spaceways.go)
 	jc        joinCompareState                // the comparisons after our joins (groupcompare.go)
 	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
@@ -281,6 +282,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.running.Store(true)
 	a.startTroubleWatch()
 	a.resumeFiles()
+	a.resumeProfileTimers()
 	a.startJoinRetry()
 	a.startJoinCompare()
 	a.startSpaces()
@@ -297,6 +299,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.running.Store(false)
 	a.stopTroubleWatch()
 	a.stopJoinRetry()
+	a.stopProfileTimers()
 	a.stopJoinCompare()
 	a.stopSpaces()
 	a.stopReads()
