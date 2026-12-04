@@ -15,6 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -25,8 +26,9 @@ import (
 // A space whose members hold no session with each other: everything goes through their space queues.
 
 type boxed struct {
-	to   int
-	blob []byte
+	to     int
+	blob   []byte
+	stored time.Time
 }
 
 type mailWorld struct {
@@ -92,7 +94,7 @@ func (p mailPost) SendMember(_ context.Context, to chat.MemberAddress, m *chatpb
 	}
 	p.w.sent++
 	if p.w.lose == nil || !p.w.lose(i, m) {
-		p.w.mail = append(p.w.mail, boxed{i, env})
+		p.w.mail = append(p.w.mail, boxed{i, env, p.w.now})
 	}
 	return nil
 }
@@ -128,7 +130,8 @@ func (w *mailWorld) deliver() {
 		b := w.mail[0]
 		w.mail = w.mail[1:]
 		w.mu.Unlock()
-		if mine, ack := w.ms[b.to].inbox.Take(context.Background(), b.blob); !mine || !ack {
+		ctx := mailbox.WithStored(context.Background(), [][]byte{b.blob}, []uint64{uint64(b.stored.Unix())})
+		if mine, ack := w.ms[b.to].inbox.Take(ctx, b.blob); !mine || !ack {
 			w.t.Fatalf("letter to member %d: mine %v ack %v", b.to, mine, ack)
 		}
 	}
@@ -382,25 +385,33 @@ func TestALostPageIsAskedForAgain(t *testing.T) {
 }
 
 func TestTheRoundsRunByTheClock(t *testing.T) {
-	w := newMailWorld(t, 5)
+	w := newMailWorld(t, 2)
 	w.ms[1].eng.SetWindowOpen(false)
 	w.ms[1].eng.Start()
 	defer w.ms[1].eng.Stop()
 	w.pass(time.Minute) // the round at the start
-	first := w.sent
-	if first == 0 {
+	if w.sent == 0 {
 		t.Fatal("no round at the start")
 	}
-	w.lagging(1)
-	w.pass(RoundEvery)
-	for n := 0; n < 3 && !w.same(0, 1); n++ {
-		w.pass(RoundEvery)
-	}
-	if !w.same(0, 1) {
-		t.Error("the rounds did not bring the event")
-	}
-	// the computer slept: a round at the wake, not ten minutes later
+	// long after the last letter of member 0 nothing is asked by the clock
+	w.pass(3 * RoundEvery)
 	before := w.sent
+	w.pass(3 * RoundEvery)
+	if w.sent != before {
+		t.Errorf("%d letters to a member who is not seen", w.sent-before)
+	}
+	// member 0 writes: it is in the network, and the next round asks it for the rest
+	w.lagging(1)
+	w.publish(0, convlog.Draft{Kind: 200, Body: []byte("x")})
+	w.deliver()
+	w.lagging(1) // told to nobody
+	w.pass(RoundEvery)
+	if !w.same(0, 1) {
+		t.Error("the round did not bring the event of a member who was seen")
+	}
+	// the computer slept: a round at the wake, which asks whoever there is
+	w.pass(2 * time.Hour)
+	before = w.sent
 	w.mu.Lock()
 	w.now = w.now.Add(5 * time.Minute)
 	w.mu.Unlock()
@@ -408,6 +419,66 @@ func TestTheRoundsRunByTheClock(t *testing.T) {
 	if w.sent == before {
 		t.Error("no round after a sleep")
 	}
+}
+
+// requests counts the requests for a comparison written to a member, which then never arrive.
+func (w *mailWorld) requests(away int) *int {
+	n := new(int)
+	w.lose = func(to int, m *chatpb.PersonalMessageProto) bool {
+		if to != away {
+			return false
+		}
+		if s, err := convlog.DecodeSync(m.GetConvSync()); err == nil && s.GetWant() != nil {
+			*n++
+		}
+		return true
+	}
+	return n
+}
+
+func TestAMemberAwayForADayGetsNoSyncRequest(t *testing.T) {
+	w := newMailWorld(t, 4)
+	w.requests(3)
+	for _, m := range w.ms[:3] {
+		m.eng.Start()
+		defer m.eng.Stop()
+	}
+	w.pass(time.Minute) // the catching up at the start
+	n := w.requests(3)
+	for h := 0; h < 24; h++ {
+		w.publish(0, convlog.Draft{Kind: 200, Body: []byte{byte(h)}})
+		w.pass(time.Hour)
+	}
+	if *n != 0 {
+		t.Errorf("%d requests into the queue of a member away for a day", *n)
+	}
+}
+
+func TestOneRequestWaitsForAnAnswer(t *testing.T) {
+	w := newMailWorld(t, 2)
+	n := w.requests(1)
+	ask := func(after time.Duration, want int) {
+		t.Helper()
+		w.pass(after)
+		w.ms[0].eng.SyncSpace(w.group)
+		w.deliver()
+		if *n != want {
+			t.Fatalf("after %v more: %d requests, want %d", after, *n, want)
+		}
+	}
+	ask(0, 1)
+	ask(30*time.Minute, 1)
+	ask(41*time.Minute, 2)            // an hour of waiting and ten minutes of pause
+	ask(AnswerWait+50*time.Minute, 2) // then an hour of pause
+	ask(11*time.Minute, 3)
+	ask(AnswerWait+5*time.Hour, 3) // then six
+	ask(time.Hour+time.Minute, 4)
+	// an answer ends the waiting
+	w.lose = nil
+	w.publish(1, convlog.Draft{Kind: 200, Body: []byte("back")})
+	w.deliver()
+	n = w.requests(1)
+	ask(openGap+time.Minute, 1)
 }
 
 func TestARoundAsksThreeMembers(t *testing.T) {

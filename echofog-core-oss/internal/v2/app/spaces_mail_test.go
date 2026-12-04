@@ -27,6 +27,9 @@ func TestAGroupPictureAboveTheLimitIsRefused(t *testing.T) {
 	if err := alice.app.GroupPhoto(ctx, g.ID, photo[:app.GroupPhotoMax]); err != nil {
 		t.Errorf("the largest picture: %v", err)
 	}
+	if got := app.UserMessage(app.ErrPhotoTooBig); got != "Фото больше 48 КБ даже после сжатия, выберите меньше" {
+		t.Errorf("the words for a picture too big: %q", got)
+	}
 }
 
 // What a letter of a member carries about a shared space is taken as if it came over a session; from

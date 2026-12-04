@@ -27,6 +27,12 @@ const (
 	sleptAfter = 2 * time.Minute
 	// openGap is the least time between two comparisons that opening one space starts.
 	openGap = 3 * time.Minute
+	// SeenFor is how long after a letter of a member was stored in our queue the member counts as in
+	// the network: only such a member, or one with a session, is asked by the clock.
+	SeenFor = 10 * time.Minute
+	// AnswerWait is how long a request for a comparison waits for an answer; no other one goes to the
+	// member in that space meanwhile.
+	AnswerWait = time.Hour
 	// silentAfter is how many rounds a member may leave unanswered before others go first.
 	silentAfter   = 2
 	letterTimeout = 30 * time.Second
