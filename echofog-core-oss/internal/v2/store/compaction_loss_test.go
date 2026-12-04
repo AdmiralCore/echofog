@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/dgraph-io/badger/v4/y"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -181,5 +182,45 @@ func TestCompactionWithOneFailedTableLosesNothing(t *testing.T) {
 		running, reopened := breakCompaction(t, 1, nil)
 		require.Equal(t, lossKeys, running, "round %d: keys right after the fault", round)
 		require.Equal(t, lossKeys, reopened, "round %d: keys after the next open", round)
+	}
+}
+
+// A compaction with several output tables starts the next builder through Do, which can pick up the
+// error of an earlier one. Finish decides whether the input tables are deleted and must still see it.
+func TestThrottleKeepsAnErrorThatDoHandedOut(t *testing.T) {
+	failed := errors.New("no table")
+	th := y.NewThrottle(2)
+	require.NoError(t, th.Do())
+	th.Done(failed)
+	var handed error
+	for range 1000 { // Do picks at random between a free place and the waiting error
+		if handed = th.Do(); handed != nil {
+			break
+		}
+		th.Done(nil)
+	}
+	require.ErrorIs(t, handed, failed)
+	require.ErrorIs(t, th.Finish(), failed)
+}
+
+// More builders fail than the throttle has places, and nobody reads the errors before Finish.
+func TestThrottleDoesNotBlockOnManyErrors(t *testing.T) {
+	failed := errors.New("no table")
+	th := y.NewThrottle(2)
+	done := make(chan error, 1)
+	go func() {
+		for workers := 0; workers < 100; {
+			if th.Do() == nil { // an error handed out instead of a place: no worker
+				th.Done(failed)
+				workers++
+			}
+		}
+		done <- th.Finish()
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, failed)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the throttle is stuck")
 	}
 }
