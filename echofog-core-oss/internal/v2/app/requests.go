@@ -87,6 +87,9 @@ func (a *App) DismissRequest(node string) error {
 
 // dropRequest forgets the conversation of a message request on this device.
 func (a *App) dropRequest(e ConvEntry) error {
+	if err := a.cfg.Store.Delete([]byte(keyRequestSeen + e.Ref.ID)); err != nil {
+		return err
+	}
 	cv, err := a.convs()
 	if err != nil {
 		return err

@@ -80,6 +80,7 @@
         <option value="nobody">{$t('settings.who.nobody')}</option>
       </select>
     </label>
+    {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.callsContactsOnlyHint')}</p>{/if}
     <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
 
     <div class="sub">

@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,6 +37,9 @@ const (
 	dropUnknown      = "unknown-sender"
 	dropFull         = "request-full"
 	dropEvicted      = "request-evicted"
+
+	// keyRequestSeen + node holds when a request first appeared here, in ms of this device's clock.
+	keyRequestSeen = "app/request-seen/"
 )
 
 type gate struct {
@@ -42,6 +47,7 @@ type gate struct {
 
 	mu    sync.Mutex
 	drops map[string]*dropped
+	last  uint64 // the latest mark given to a request
 }
 
 type dropped struct {
@@ -242,13 +248,43 @@ func withSync(pm *chatpb.PersonalMessageProto, m *convlog.Sync) *chatpb.Personal
 	return out
 }
 
-// trimRequests keeps the newest MaxRequestChats requests; a chat that holds events of this account is no
-// request and is never touched.
+// markRequest keeps when the request of node first appeared: by the clock of this device, never by a date the
+// sender wrote. Marks only grow, so that two of one millisecond keep their order.
+func (a *App) markRequest(node string) {
+	key := []byte(keyRequestSeen + node)
+	if ok, err := a.cfg.Store.Has(key); err != nil || ok {
+		return
+	}
+	a.gate.mu.Lock()
+	a.gate.last = max(a.gate.last+1, uint64(a.cfg.Clock.Now().UnixMilli()))
+	v := binary.BigEndian.AppendUint64(nil, a.gate.last)
+	a.gate.mu.Unlock()
+	if err := a.cfg.Store.Put(key, v); err != nil {
+		slog.Warn("keeping the time of a message request failed", "err", err)
+	}
+}
+
+// requestSeen is the mark of the request of node; 0, the oldest, when there is none.
+func (a *App) requestSeen(node string) uint64 {
+	v, err := a.cfg.Store.Get([]byte(keyRequestSeen + node))
+	if err != nil || len(v) != 8 {
+		return 0
+	}
+	return binary.BigEndian.Uint64(v)
+}
+
+// trimRequests keeps the MaxRequestChats requests that appeared last; a chat that holds events of this account
+// is no request and is never touched.
 func (a *App) trimRequests() {
 	reqs, err := a.Requests()
 	if err != nil || len(reqs) <= MaxRequestChats {
 		return
 	}
+	seen := make(map[string]uint64, len(reqs))
+	for _, e := range reqs {
+		seen[e.Ref.ID] = a.requestSeen(e.Ref.ID)
+	}
+	sort.SliceStable(reqs, func(i, j int) bool { return seen[reqs[i].Ref.ID] > seen[reqs[j].Ref.ID] })
 	for _, e := range reqs[MaxRequestChats:] {
 		if a.dropRequest(e) == nil {
 			a.gate.note(a.cfg.Clock.Now(), dropEvicted)

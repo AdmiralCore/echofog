@@ -67,6 +67,7 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 	}
 	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
 		if fresh {
+			a.markRequest(hex.EncodeToString(from[:]))
 			a.trimRequests()
 		}
 		return true
