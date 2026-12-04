@@ -14,6 +14,7 @@ const NOT_ALLOWED = 'bridge: the method is not allowed';
 const CORE_DOWN = 'the core did not start'; // CoreLifecycle.java
 const NOTICE_ID = 'android-notice';
 const CHANGE = 'conv:change';
+const FILE = 'file:transfer';
 const RESYNC = 'efbridge:resync'; // events were lost: what is shown is read again
 // a change of more messages than this is not read one by one: the screen reads the chat again
 const CHANGE_LIMIT = 50;
@@ -138,8 +139,31 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     const read = again ? [] : await Promise.all(ids.map((id) => App.ChatMessage(ref, id).catch(() => null)));
     dispatch(CHANGE, { ref, conversation, messages: read.filter(Boolean), reload: again, rev });
   }
+  // The phone's event of a changed transfer names it and nothing else: the transfers are read by call. Signals
+  // that come while a read runs share the next one.
+  let wanted = new Set();
+  let every = false;
+  let queued = false;
+  let reads = Promise.resolve();
+  async function readFiles() {
+    const ids = wanted;
+    const all = every;
+    wanted = new Set();
+    every = false;
+    queued = false;
+    if (!listeners.get(FILE)?.size) return;
+    for (const t of (await win.go.main.App.ListFileTransfers('')) || []) if (all || ids.has(t.id)) dispatch(FILE, t);
+  }
+  function fileNews(id) {
+    if (id) wanted.add(id);
+    else every = true;
+    if (queued) return;
+    queued = true;
+    reads = reads.then(readFiles).catch((err) => console.error('file transfers', err));
+  }
   async function readAgain() {
     dispatch('v2:link', {});
+    fileNews();
     if (!listeners.get(CHANGE)?.size) return;
     for (const conversation of (await win.go.main.App.ChatList()) || []) {
       dispatch(CHANGE, { ref: conversation.ref, conversation, messages: [], reload: true, rev: 0 });
@@ -153,6 +177,7 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     // only an event that carries the desktop's name has listeners among the screens
     if (typeof ev?.event !== 'string') return;
     if (ev.event === RESYNC) inTurn(readAgain);
+    else if (ev.event === FILE && ev.data && !ev.data.state) fileNews(ev.data.id);
     else if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
     else if (ev.data?.ref) inTurn(() => chatChange(ev.data));
   });

@@ -5,9 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"strings"
 
 	"github.com/echofog/echofog-core/pkg/dto"
+	"github.com/echofog/echofog-core/pkg/filerisk"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -76,19 +76,8 @@ func (a *App) GetDownloadDir() string {
 	return nodeAPI.DownloadDir()
 }
 
-// riskyExt are files that run code when opened: the UI asks before opening one.
-var riskyExt = map[string]bool{
-	".exe": true, ".msi": true, ".bat": true, ".cmd": true, ".com": true, ".scr": true, ".pif": true, ".cpl": true,
-	".ps1": true, ".psm1": true, ".vbs": true, ".vbe": true, ".js": true, ".jse": true, ".wsf": true, ".wsh": true,
-	".hta": true, ".jar": true, ".lnk": true, ".url": true, ".reg": true, ".dll": true, ".sys": true, ".msc": true,
-	".appx": true, ".msix": true, ".iso": true, ".img": true, ".vhd": true, ".vhdx": true, ".app": true, ".sh": true,
-	".command": true, ".desktop": true, ".dmg": true, ".pkg": true, ".deb": true, ".rpm": true, ".appimage": true,
-}
-
 // IsRiskyFile tells whether opening a file of this name runs a program.
-func (a *App) IsRiskyFile(name string) bool {
-	return riskyExt[strings.ToLower(filepath.Ext(name))]
-}
+func (a *App) IsRiskyFile(name string) bool { return filerisk.IsRisky(name) }
 
 // OpenTransferFile opens a received (or sent) file with the program the system has for it. A file
 // that would run code opens only with allowRisky, after the user confirmed.

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/filexfer"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
@@ -98,6 +99,8 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// outbox is where the host puts the copies of the files to send (files_outbox.go).
+	outbox string
 	// msgs is the shared backend of chats and spaces.
 	msgs *v2api.MsgBackend
 	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
@@ -377,8 +380,7 @@ var onNodeConfig func(*node.Config)
 
 // compose builds the runtime and the app layer over it with the wiring the desktop uses (pkg/api/v2api):
 // the chat events, the access manager of a node without a listener, the country the user chose, links,
-// the group book, the conversation engine. The mobile node runs no files/2 server (a later task), so
-// the app gets none.
+// the group book, the conversation engine, files/2 both ways.
 func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, sources []node.ListenerSource, ss SecretStore) error {
 	i.ev = newPump(i.cb)
 	var amu sync.RWMutex
@@ -409,6 +411,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			LocalInfo:       carrier.LocalInfo{Addrs: local},
 			Country:         countryOf,
 			Events:          sink,
+			Files:           true,
 		},
 		// direct paths: a phone has no listener and punches from a socket of its own; it asks no
 		// router to forward its port (platforms.md §2).
@@ -425,7 +428,9 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		App: app.Config{
 			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
 			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),
+			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
 		},
+		FetchFiles: true,
 	})
 	if err != nil {
 		return fmt.Errorf("mobile: %w", err)
@@ -435,6 +440,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	i.outbox = filepath.Join(cfg.DataDir, "outbox")
 	kv := i.store.Store(mobileNS)
 	i.boot = openEntries(kv, c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
@@ -452,7 +458,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			i.ev.emit(j)
 		}
 	})
-	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) })
+	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) }, i.watchFiles(a))
 	return nil
 }
 

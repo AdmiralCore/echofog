@@ -4,7 +4,8 @@
   import { bytes, duration } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
-  import { failKey } from '../filefail.js';
+  import { failKey, withdrawn } from '../filefail.js';
+  import { offers, onPhone } from '../platform.js';
   import { openLinkDialog } from '../links.js';
 
   export let file; // { fid, name, size, thumb, w, h } from the message
@@ -24,6 +25,8 @@
   $: groupFile = ext.toLowerCase() === 'fogzip';
   // the file was removed from this computer by the cache limit or by clearing the cache: the message stays
   $: cleared = !!xfer?.cleared && !mine;
+  // a phone has no folder to show: its host saves a copy where the user says
+  const reveal = onPhone() ? 'files.saveAs' : 'files.showInFolder';
   let busy = false;
 
   async function run(fn) {
@@ -50,7 +53,7 @@
         {#if state === 'active'}
           {bytes(xfer.done)} / {bytes(size)}{#if xfer.rate}{' · '}{$t('files.rate', { v: bytes(xfer.rate) })}{/if}{#if left}{' · '}{$t('files.left', { time: duration(left) })}{/if}
         {:else}
-          {bytes(size)} · {#if state === 'unknown'}{$t('files.st.unknown')}{:else if shared && state === 'offered'}{$t('files.st.shared')}{:else if state === 'offered'}{mine ? $t('files.st.waitingAccept') : $t('files.st.offered')}{:else}{$t('files.st.' + state)}{/if}
+          {bytes(size)} · {#if withdrawn(xfer, mine)}{$t('files.st.withdrawn')}{:else if state === 'unknown'}{$t('files.st.unknown')}{:else if shared && state === 'offered'}{$t('files.st.shared')}{:else if state === 'offered'}{mine ? $t('files.st.waitingAccept') : $t('files.st.offered')}{:else}{$t('files.st.' + state)}{/if}
         {/if}
       </span>
       {#if shared && xfer.members}
@@ -67,7 +70,7 @@
     </div>
     {#if xfer.stalled}<span class="note">{$t('files.stalled')}</span>{/if}
   {/if}
-  {#if xfer?.error && (state === 'failed')}<span class="note err">{$t(failKey(xfer))}</span>{/if}
+  {#if xfer?.error && state === 'failed' && !withdrawn(xfer, mine)}<span class="note err">{$t(failKey(xfer))}</span>{/if}
 
   <div class="acts">
     {#if state === 'offered' && !mine}
@@ -75,20 +78,22 @@
       <button class="ghost small" disabled={busy} on:click={() => run(() => decline(file.fid))}>{$t('files.decline')}</button>
     {:else if shared && (state === 'active' || state === 'offered')}
       <button class="ghost small" disabled={busy} title={$t('files.stopSharingHint')} on:click={() => run(() => cancel(file.fid))}>{$t('files.stopSharing')}</button>
-      {#if xfer.path}<button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>{/if}
+      {#if xfer.path}<button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t(reveal)}</button>{/if}
     {:else if state === 'active' || (state === 'offered' && mine)}
       <button class="ghost small" disabled={busy} on:click={() => run(() => cancel(file.fid))}>{$t('common.cancel')}</button>
     {:else if state === 'done' && cleared}
       <span class="note">{$t('files.cleared')}</span>
     {:else if state === 'done' && !mine && groupFile && xfer?.path}
       <button class="primary small with-icon" on:click={() => openLinkDialog('', xfer.path)}><Icon name="users" size={14} /> {$t('files.openGroup')}</button>
-      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
+      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t(reveal)}</button>
     {:else if state === 'done' && !mine}
       <button class="small with-icon" on:click={() => openFile(xfer)}><Icon name="external" size={14} /> {$t('files.open')}</button>
-      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
-      <button class="ghost small with-icon" aria-pressed={!!xfer.pinned} disabled={busy} on:click={() => run(() => pin(file.fid, !xfer.pinned))}><Icon name="pin" size={14} /> {xfer.pinned ? $t('files.unpin') : $t('files.pin')}</button>
+      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t(reveal)}</button>
+      {#if offers('fileStore')}
+        <button class="ghost small with-icon" aria-pressed={!!xfer.pinned} disabled={busy} on:click={() => run(() => pin(file.fid, !xfer.pinned))}><Icon name="pin" size={14} /> {xfer.pinned ? $t('files.unpin') : $t('files.pin')}</button>
+      {/if}
     {:else if mine && xfer && xfer.path && state !== 'failed'}
-      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t('files.showInFolder')}</button>
+      <button class="ghost small with-icon" on:click={() => showInFolder(file.fid)}><Icon name="folder" size={14} /> {$t(reveal)}</button>
     {/if}
   </div>
   {#if !mine && !groupFile && (state === 'offered' || state === 'done')}
