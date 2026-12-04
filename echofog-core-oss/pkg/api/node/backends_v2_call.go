@@ -86,6 +86,9 @@ func (b *v2CallBackend) WatchStream(streamID string) error { return b.cm().Watch
 
 func (b *v2CallBackend) UnwatchStream(streamID string) error { return b.cm().UnwatchStream(streamID) }
 
+// CallCatchUpView asks the window to catch up with the live picture on one playback slot.
+func (b *v2CallBackend) CallCatchUpView(slot string) bool { return b.cm().CatchUpView(slot) }
+
 // CallStreamStats returns the counters of one stream of the active call.
 func (b *v2CallBackend) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 	d, ok := b.cm().StreamDiag(streamID)

@@ -129,7 +129,7 @@ class CallService {
     this.camera = null;
     this.audioCtx = null;
     this.audioSlots = new Map(); // slot -> { gain, analyser, el, data }
-    this.pace = createPace({ ctx: () => this.audioCtx, log }); // the picture buffer of watched streams (lib/pace.js)
+    this.pace = createPace({ ctx: () => this.audioCtx, log, catchUp: (slot) => app().CallCatchUpView?.(slot) }); // the picture buffer of watched streams (lib/pace.js)
     this.selfAnalyser = null;
     this.levelTimer = null;
     this.eventsReady = false;
@@ -509,7 +509,7 @@ class CallService {
     ev.track.onended = () => { if (this.pc) log.info('call', 'remote track ended', { slot, kind: ev.track.kind }); };
     const stream = ev.streams?.[0] || new MediaStream([ev.track]);
     const kind = paceKind(slot, ev.track.kind); // our own preview goes at once
-    if (kind) { this.pace.add(ev.receiver, kind); this.pace.start(); }
+    if (kind) { this.pace.add(ev.receiver, kind, slot); this.pace.start(); }
     if (slot === 'w0') {
       this.attachWhisper(stream);
     } else if (ev.track.kind === 'audio') {

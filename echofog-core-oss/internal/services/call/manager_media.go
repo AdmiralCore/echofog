@@ -296,6 +296,12 @@ func (m *CallManager) MediaSlots() []bridge.SlotEvent {
 	return m.activeRoom.Bridge.Slots()
 }
 
+// CatchUpView asks the window to catch up with the live picture on one playback slot (bridge.CatchUp).
+func (m *CallManager) CatchUpView(slot string) bool {
+	br, _ := m.activeBridge()
+	return br != nil && br.CatchUp(slot)
+}
+
 // MediaStats returns media counters of the active room.
 func (m *CallManager) MediaStats() media.DispatcherStats {
 	if d := m.dispatcher(); d != nil {
