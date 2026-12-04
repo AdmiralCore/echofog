@@ -119,6 +119,15 @@ func (p meshPort) SendUnreliableFrame(to types.PeerID, t transport.Kind, payload
 }
 
 func (m *mesh) deliver(from, to types.PeerID, t transport.Kind, payload []byte) error {
+	// counted before the cut is looked at: a frame that passed it just before a node was cut off is on its
+	// way for whoever then waits for the mesh to fall quiet
+	m.inflight.Add(1)
+	scheduled := false
+	defer func() {
+		if !scheduled {
+			m.inflight.Add(-1)
+		}
+	}()
 	m.mu.Lock()
 	target := m.nodes[to]
 	cut := m.dead[from] || m.dead[to]
@@ -152,7 +161,7 @@ func (m *mesh) deliver(from, to types.PeerID, t transport.Kind, payload []byte) 
 			return nil
 		}
 	}
-	m.inflight.Add(1)
+	scheduled = true
 	time.AfterFunc(wait, func() {
 		defer m.inflight.Add(-1)
 		switch t {
