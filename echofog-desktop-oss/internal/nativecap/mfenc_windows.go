@@ -553,6 +553,7 @@ func (e *mfEncoder) eventLoop() {
 		return
 	}
 	defer undo()
+	defer streamThread("Games")()
 	for {
 		var ev unsafe.Pointer
 		if err := comCall(e.events, genGetEvent, 0, uintptr(unsafe.Pointer(&ev))).err("GetEvent"); err != nil {

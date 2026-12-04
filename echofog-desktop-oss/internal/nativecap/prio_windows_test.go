@@ -177,3 +177,11 @@ func TestStreamRunsWithItsPriorities(t *testing.T) {
 		})
 	}
 }
+
+// forgetRefusals lets the next refusal of each kind be told again, and forgets who raised the class.
+func forgetRefusals() {
+	prioRefused.Clear()
+	prioClass.Lock()
+	prioClass.streams, prioClass.was = 0, 0
+	prioClass.Unlock()
+}

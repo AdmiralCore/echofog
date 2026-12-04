@@ -204,6 +204,7 @@ func (s *Stream) run(ready chan<- error) {
 		return
 	}
 	defer undo()
+	defer streamThread("Capture")()
 
 	d, err := newDevice()
 	if err != nil {
@@ -211,6 +212,7 @@ func (s *Stream) run(ready chan<- error) {
 		return
 	}
 	defer d.close()
+	defer raiseStreamGPU(d)()
 	tg, err := target(s.o.Source)
 	if err != nil {
 		endErr = err
@@ -243,6 +245,7 @@ func (s *Stream) run(ready chan<- error) {
 
 	s.pk = newPacketizer(s.o.MTU)
 	s.pacer = newPacer(s.o.Publish, s.bitrate.Load())
+	s.pacer.enter = func() func() { return streamThread("Games") }
 	enc, err := newEncoder(d, outW, outH, fps, int(s.bitrate.Load()/1000), s.temporalLayers(fps), s.onFrame)
 	if err != nil {
 		endErr = fmt.Errorf("encoder: %w", err)

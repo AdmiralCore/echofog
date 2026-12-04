@@ -199,6 +199,9 @@ func (p *pacer) rate(queued int, age time.Duration) float64 {
 // out in one burst.
 func (p *pacer) run() {
 	defer close(p.done)
+	if p.enter != nil {
+		defer p.enter()()
+	}
 	var budget float64
 	last := p.now()
 	for {
