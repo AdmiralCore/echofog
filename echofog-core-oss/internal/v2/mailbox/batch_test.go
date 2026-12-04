@@ -12,7 +12,7 @@ func TestTheLettersOfOneAnswerAreHandledTogether(t *testing.T) {
 	w := newWorld(t)
 	r, _ := w.receiver(t, nil, nil)
 	var batches [][]string
-	r.cfg.HandleBatch = func(_ context.Context, blobs [][]byte) []bool {
+	r.cfg.HandleBatch = func(_ context.Context, blobs [][]byte, _ []uint64) []bool {
 		var got []string
 		ack := make([]bool, len(blobs))
 		for i, b := range blobs {
