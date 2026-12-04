@@ -3,7 +3,7 @@
    *  with its name and size; the viewer, opened by a press, fetches it. */
   import { transfers, progress } from '../../stores/files.js';
   import { openViewer, pictureOf } from '../../stores/album.js';
-  import { isDrawn, isVideo, layout, onDevice, tileTransfer } from '../../album.js';
+  import { groupTag, isDrawn, isVideo, layout, onDevice, tileTransfer } from '../../album.js';
   import { bytes } from '../../format.js';
   import { t } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
@@ -20,10 +20,13 @@
     return { item, x, name, size: item.size || x?.size || 0, picture: onDevice(x) && isDrawn(name) };
   });
 
-  // a tile's own message (a group): its menu acts on that picture; otherwise on the album
+  // a tile's own message (a group): its menu acts on that picture; otherwise on the album. Only the first picture
+  // carries a caption, so the others offer no edit
   function menu(e, item) {
     e.stopPropagation();
-    chat.openMenu(e, item.msg || m);
+    const own = item.msg;
+    if (!own) chat.openMenu(e, m);
+    else chat.openMenu(e, groupTag(own.meta)?.i === 0 ? own : { ...own, can: { ...own.can, edit: false } });
   }
 </script>
 

@@ -146,7 +146,7 @@ test('the arrow up opens the caption of an album, not the text under it', () => 
   const g = rules.lastEditable([photo(0, { text: 'с прогулки' }), photo(1), photo(2)]);
   assert.deepEqual([g.id, g.text], ['p0', 'с прогулки'], 'the message that carries the caption');
   assert.equal(rules.lastEditable([{ id: 'x', can: {} }]), null);
-  const view = readFileSync(new URL('../src/views/Conversation.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/views/Conversation.svelte', import.meta.url), 'utf8');
   assert.ok(view.includes('lastEditable($messages)'));
 });
 

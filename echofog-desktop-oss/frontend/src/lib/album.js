@@ -82,7 +82,8 @@ export function collapse(messages) {
     if (run && m.deleted && sameAuthor(run.first, m)) { list.push(m); continue; }
     close();
     const direct = !m.deleted && !m.file ? dmTag(m.meta) : null;
-    list.push(direct ? { ...m, text: direct.nocap ? '' : m.text, album: { direct: true, items: direct.fids.map((fid) => ({ fid, name: '', size: 0, msg: null })) } } : m);
+    // without a caption the text is a line for clients that know no albums, until an edit writes one
+    list.push(direct ? { ...m, text: direct.nocap && !m.edited ? '' : m.text, album: { direct: true, items: direct.fids.map((fid) => ({ fid, name: '', size: 0, msg: null })) } } : m);
   }
   close();
   return { list, shownAs };
@@ -148,4 +149,4 @@ function sending(parts) {
 }
 
 /** My last message the arrow up opens for editing, as the chat draws it. */
-export const lastEditable = (messages) => [...messages].reverse().find((m) => m.can?.edit) || null;
+export const lastEditable = (messages) => collapse(messages).list.reverse().find((m) => m.can?.edit) || null;
