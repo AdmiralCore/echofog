@@ -225,7 +225,7 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
   init and envelope overheads, every envelope fits in 61440 bytes and so in one mailbox item.
 
 ```
-message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; }
+message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; bool hides_presence = 4; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
 message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
@@ -236,8 +236,9 @@ message AddressRequest { bytes nonce = 1; }               // Control.address_req
 |---|---|
 | `card_hash` | absent or 8 bytes: the first bytes of SHA-256("echofog/card-hash" ‖ devices/2 envelope ‖ anchors/1 envelope) of the sender's card, the envelopes as they travel in its intro; prekeys are left out, they change every week and no address with them |
 | `profile.version` | not zero; the highest one a receiver saw counts |
-| `profile.name` | 1..64 characters, no space at the ends, no control characters, line separators or direction overrides |
+| `profile.name` | absent (none was given), or 1..64 characters, no space at the ends, no control characters, line separators or direction overrides |
 | `profile.avatar` | absent or ≤ 16384 bytes, and a JPEG or a WebP by its first bytes |
+| `profile.hides_presence` | the sender asks its contacts not to show it as online or last seen; the highest version counts, as for the rest of the profile |
 | `call.call_id` | 1..128 bytes of ASCII letters, digits, `.`, `-`, `_` |
 | `call.kind` | 1..5 |
 | `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |

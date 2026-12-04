@@ -532,13 +532,16 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 			e.Blocked = r.Blocked
 			e.Name = r.Alias
 			if p, ok := a.profileOf(ref.ID); ok { // its own name stands while it was given none here
-				if r.Alias == defaultAlias(ref.ID) {
+				if r.Alias == defaultAlias(ref.ID) && p.Name != "" {
 					e.Name = p.Name
 				}
 				e.Avatar = p.Avatar
+				if p.Hides {
+					e.HidesPresence = true
+				}
 			}
 			if node, ok := nodeBytes(ref.ID); ok {
-				e.Online = a.Connected(types.PeerID(node))
+				e.Online = !e.HidesPresence && a.Connected(types.PeerID(node))
 			}
 		} else if name, avatar := a.spaceProfile(c.Peer); name != "" {
 			e.Name, e.Avatar = name, avatar
@@ -606,9 +609,10 @@ func (a *App) emptyDM(ct Contact) (ConvEntry, bool) {
 	if !ok {
 		return ConvEntry{}, false
 	}
+	hides := a.ContactHidesPresence(ct.Node)
 	return ConvEntry{
 		Ref: ChatRef{Kind: KindDM, ID: ct.Node}, Kind: "direct", PeerID: ct.Node, Name: ct.Alias,
-		Online: a.Connected(types.PeerID(node)), Upgraded: true,
+		Online: !hides && a.Connected(types.PeerID(node)), HidesPresence: hides, Upgraded: true,
 	}, true
 }
 

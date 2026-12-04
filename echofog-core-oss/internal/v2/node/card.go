@@ -59,6 +59,7 @@ type cardState struct {
 	vain    time.Time            // when the queue of a link was last waited for in vain
 	onLink  func([32]byte, bool) // told of letters by links
 	fetched map[[32]byte]string  // the link queue of a letter fetched, by its hash
+	order   [][32]byte           // the hashes of fetched, the oldest first
 }
 
 // keptAnchors is the signed anchors of this account as the store keeps them.
@@ -446,10 +447,22 @@ func (r *Runtime) linkFetched(role mailbox.QueueRole, name string, blob []byte) 
 	}
 	r.card.mu.Lock()
 	defer r.card.mu.Unlock()
-	if r.card.fetched == nil || len(r.card.fetched) >= maxFetched {
+	if r.card.fetched == nil {
 		r.card.fetched = map[[32]byte]string{}
 	}
-	r.card.fetched[sha256.Sum256(blob)] = name
+	h := sha256.Sum256(blob)
+	if _, ok := r.card.fetched[h]; !ok {
+		// the order holds the hashes already told of too, until it is gone through
+		for len(r.card.fetched) >= maxFetched {
+			delete(r.card.fetched, r.card.order[0])
+			r.card.order = r.card.order[1:]
+		}
+		if len(r.card.order) >= 2*maxFetched {
+			r.card.order = slices.DeleteFunc(r.card.order, func(o [32]byte) bool { _, ok := r.card.fetched[o]; return !ok })
+		}
+		r.card.order = append(r.card.order, h)
+	}
+	r.card.fetched[h] = name
 }
 
 // linkIntroduced tells of an introduction that held in a letter of a link queue. A personal link is

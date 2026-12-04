@@ -27,17 +27,20 @@ import (
 const NoticeLinkRequest NoticeKind = "link-request"
 
 const (
-	keyByLink     = "app/bylink/"    // + node: it came by the public link
-	keyOwnVersion = "prof/own"       // the version of our profile and the hash it stands for
-	keyProfileTo  = "prof/sent/"     // + node: what of ours was sent, for which record of the contact
-	keyProfileOf  = "prof/in/"       // + node: the profile of a contact
-	profilePause  = 30 * time.Second // edits within it make one letter
+	keyByLink     = "app/bylink/" // + node: it came by the public link
+	keyOwnVersion = "prof/own"    // the version of our profile and the hash it stands for
+	keyProfileTo  = "prof/sent/"  // + node: what of ours was sent, for which record of the contact
+	keyProfileOf  = "prof/in/"    // + node: the profile of a contact
+	// keyHidePresence holds "1" or "0" once the setting was touched
+	keyHidePresence = "prof/hide"
+	profilePause    = 30 * time.Second // edits within it make one letter
 )
 
 // profileState is what the sending of the profile keeps between calls.
 type profileState struct {
 	mu      sync.Mutex // one decision to send at a time
 	pending bool       // a change waits for the pause to end
+	all     bool       // it goes to every contact, not only to those that had a profile
 }
 
 type ownVersion struct {
@@ -49,6 +52,7 @@ type peerProfile struct {
 	V      uint64 `json:"v"`
 	Name   string `json:"n"`
 	Avatar []byte `json:"a,omitempty"`
+	Hides  bool   `json:"h,omitempty"`
 }
 
 // WatchLinks asks the runtime to say who introduced itself by a link. Whoever builds the node calls
@@ -193,18 +197,22 @@ func (a *App) tell(n Notice) {
 	}
 }
 
-// currentProfile is the profile to send with its version; nil when there is no name to give. A
-// picture the message does not take is left out.
+// currentProfile is the profile to send with its version; nil when there is nothing to tell: no name
+// and the presence setting never touched. A picture the message does not take is left out.
 func (a *App) currentProfile() *chatpb.Profile {
 	own := a.ownProfile()
-	p := &chatpb.Profile{Version: 1, Name: own.Name, Avatar: own.Avatar}
+	hide, set := a.hideSetting()
+	if own.Name == "" && !set {
+		return nil
+	}
+	p := &chatpb.Profile{Version: 1, Name: own.Name, Avatar: own.Avatar, HidesPresence: hide}
 	if !validProfile(p) {
 		p.Avatar = nil
 		if !validProfile(p) {
 			return nil
 		}
 	}
-	sum := sha256.Sum256([]byte(p.Name + "\x00" + string(p.Avatar)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%t\x00%s\x00%s", p.HidesPresence, p.Name, p.Avatar)))
 	var v ownVersion
 	if raw, err := a.cfg.Store.Get([]byte(keyOwnVersion)); err == nil {
 		_ = json.Unmarshal(raw, &v)
@@ -288,6 +296,17 @@ func (a *App) profileChanged() {
 		for _, e := range sent {
 			a.sendProfileLocked(strings.TrimPrefix(string(e.Key), keyProfileTo))
 		}
+		if !a.chats.prof.all {
+			return
+		}
+		a.chats.prof.all = false
+		contacts, err := a.Contacts()
+		if err != nil {
+			slog.Warn("telling the contacts of the presence setting failed", "err", err)
+		}
+		for _, c := range contacts {
+			a.sendProfileLocked(c.Node) // one that had it just now is left out there
+		}
 	}
 	if a.cfg.ReadAfter != nil {
 		a.cfg.ReadAfter(profilePause, flush)
@@ -308,7 +327,7 @@ func (a *App) takeProfile(from [32]byte, p *chatpb.Profile) {
 	if old, ok := a.profileOf(node); ok && p.GetVersion() <= old.V {
 		return
 	}
-	raw, err := json.Marshal(peerProfile{V: p.GetVersion(), Name: p.GetName(), Avatar: p.GetAvatar()})
+	raw, err := json.Marshal(peerProfile{V: p.GetVersion(), Name: p.GetName(), Avatar: p.GetAvatar(), Hides: p.GetHidesPresence()})
 	if err == nil {
 		err = a.cfg.Store.Put([]byte(keyProfileOf+node), raw)
 	}
@@ -329,8 +348,41 @@ func (a *App) ContactProfile(node string) (name string, avatar []byte, ok bool) 
 	return p.Name, p.Avatar, ok
 }
 
-// HidePresence reports whether this account asks its contacts not to show when it is online.
-func (a *App) HidePresence() bool { return false }
+// hideSetting is the setting "do not show my presence" and whether it was ever set: from then on the
+// profile goes to the contacts also without a name, so that turning it off reaches them.
+func (a *App) hideSetting() (on, set bool) {
+	v, err := a.cfg.Store.Get([]byte(keyHidePresence))
+	return err == nil && string(v) == "1", err == nil
+}
 
-// SetHidePresence sets that and tells the contacts.
-func (a *App) SetHidePresence(on bool) error { return nil }
+// HidePresence reports whether this account asks its contacts not to show when it is online.
+func (a *App) HidePresence() bool {
+	on, _ := a.hideSetting()
+	return on
+}
+
+// SetHidePresence sets that and tells all contacts with the profile. Delivery receipts go as before,
+// and "read" is told only of what was opened (ChatMarkRead), as always.
+func (a *App) SetHidePresence(on bool) error {
+	if was, set := a.hideSetting(); was == on && (set || !on) {
+		return nil
+	}
+	v := "0"
+	if on {
+		v = "1"
+	}
+	if err := a.cfg.Store.Put([]byte(keyHidePresence), []byte(v)); err != nil {
+		return err
+	}
+	a.chats.prof.mu.Lock()
+	a.chats.prof.all = true
+	a.chats.prof.mu.Unlock()
+	a.profileChanged()
+	return nil
+}
+
+// ContactHidesPresence reports whether a contact asks not to be shown as online or last seen.
+func (a *App) ContactHidesPresence(node string) bool {
+	p, ok := a.profileOf(node)
+	return ok && p.Hides
+}
