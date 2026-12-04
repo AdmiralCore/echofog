@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/binary"
 	"testing"
 	"time"
@@ -70,5 +72,42 @@ func TestRequestsAreNumberedAndOldTimeMarksKeepTheirOrder(t *testing.T) {
 	l, _ := markOf(t, bob, later)
 	if !(third < last && last < h && h < l && l <= app.MaxRequestChats+2) {
 		t.Fatalf("marks are no numbers in the order of appearance: %d %d %d %d", third, last, h, l)
+	}
+}
+
+// A mark lives as long as its request: it goes when the request is removed or accepted, and an account whose
+// first event the conversation did not take leaves none.
+func TestTheMarkOfARequestLivesAsLongAsTheRequest(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	o := crowd(t, w, bob, 1)[0]
+	if _, ok := markOf(t, bob, o); !ok {
+		t.Fatal("a request without a mark")
+	}
+	if err := bob.app.DismissRequest(o.hex()); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := markOf(t, bob, o); ok {
+		t.Fatalf("the mark %d of a dismissed request stayed", v)
+	}
+	p := crowd(t, w, bob, 1)[0]
+	if err := bob.app.AcceptRequest(p.hex(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := markOf(t, bob, p); ok {
+		t.Fatalf("the mark %d of an accepted request stayed", v)
+	}
+	// signed with a key that is not the author's
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := newOutsider(t, w)
+	(&outsider{pub: q.pub, node: q.node, priv: other}).write(t, bob, 1, w.clk.Now().UnixMilli())
+	if got := requests(t, bob); len(got) != 0 {
+		t.Fatalf("a refused event made a request: %+v", got)
+	}
+	if v, ok := markOf(t, bob, q); ok {
+		t.Fatalf("the mark %d of a refused event stayed", v)
 	}
 }
