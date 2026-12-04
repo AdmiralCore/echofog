@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -87,6 +88,14 @@ func TestThePhoneConfirmsWhatItGets(t *testing.T) {
 	say(2)
 	say(3)
 	eventually(t, "the next ones are delivered", func() bool { return allDelivered(3) })
+}
+
+// What the phone wrote and the other side took: the phone's screens are told "delivered" by message:state.
+func TestThePhoneIsToldThatItsMessageArrived(t *testing.T) {
+	_, hostHex, _, cb := pairForReceipts(t)
+	sent := must[msgView](t, "ChatSend", map[string]string{"kind": "dm", "id": hostHex}, map[string]string{"text": "с телефона"})
+	want := messageStateEvent(sent.ID, app.StateDelivered)
+	eventually(t, "the phone's screens are told it arrived", func() bool { return slices.Contains(cb.all(), want) })
 }
 
 // The desktop's window learns that its message arrived from the backend's message:state, not by reading the chat
