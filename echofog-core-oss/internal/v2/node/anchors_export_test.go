@@ -10,3 +10,6 @@ var ListedAnchor = func(r *Runtime, node [32]byte) bool { return r.listedAnchor(
 
 // ClientDialOpt is the dial options of the mailbox client.
 var ClientDialOpt = func(r *Runtime, device [32]byte) DialOpt { return r.clientDialOpt(device) }
+
+// MailBatch is how the letters of one answer reach the chat.
+var MailBatch = mailBatch

@@ -164,6 +164,9 @@ type ReceiverConfig struct {
 	// Handle processes one blob and says whether it may be acknowledged: true once it is handled (or
 	// can never be), false to see it again later. It is called for one blob at a time.
 	Handle func(ctx context.Context, blob []byte) bool
+	// HandleBatch, when set, is given instead of Handle all the blobs of one answer of an anchor
+	// together and says of each whether it may be acknowledged.
+	HandleBatch func(ctx context.Context, blobs [][]byte) []bool
 	// Announce is called with each new current queue, so that contacts can be told (services.md 5.2).
 	Announce func(QueueRef)
 	// Limited says the node is in background=limited mode: no long-poll.
