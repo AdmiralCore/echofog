@@ -158,37 +158,7 @@ func TestStreamSim_Sweep(t *testing.T) {
 		t.Skip("sweep: -streamsim")
 	}
 	secs := *simSweepSeconds
-	var scs []simScenario
-	for _, v := range []int{1, 3, 8} {
-		for _, loss := range []float64{0, 0.005, 0.01, 0.02, 0.03, 0.05} {
-			for _, lim := range []float64{0, 0.5, 0.8, 1.2} {
-				for _, police := range []bool{false, true} {
-					if lim == 0 && police {
-						continue
-					}
-					for _, lag := range []float64{0, 300} {
-						sc := simScenario{Seed: int64(len(scs) + 1), Seconds: secs, Fps: 60, PresetKbps: 12000, Viewers: v, Fanout: 3,
-							Link: simLink{DelayMs: 15, Loss: loss}, ReportLagMs: lag}
-						if lim > 0 {
-							st := sc.Link
-							st.RateKbps, st.Police = lim*12000*float64(min(v, 3)), police
-							sc.Streamer = &st
-							sc.Changes = []simChange{{AtS: secs * 2 / 3, Node: 0, Link: sc.Link}}
-							sc.ReleaseAtS = secs * 2 / 3
-						}
-						sc.Name = fmt.Sprintf("1to%d loss%.1f lim%.1f police=%v lag%.0f", v, 100*loss, lim, police, lag)
-						scs = append(scs, sc)
-					}
-				}
-			}
-		}
-	}
-	for _, v := range []int{3, 8} {
-		sc := simScenario{Seed: int64(len(scs) + 1), Seconds: secs, Fps: 60, PresetKbps: 12000, Viewers: v, Fanout: 3,
-			Link: simLink{DelayMs: 15, GE: &simGE{P: 0.01, R: 0.25, LossBad: 0.7, LossGood: 0.001}}}
-		sc.Name = fmt.Sprintf("1to%d burst(GE)", v)
-		scs = append(scs, sc)
-	}
+	scs := simSweepScenarios(secs)
 	workers := runtime.NumCPU()
 	rigs := make([]*simRig, workers)
 	for i := range rigs {
@@ -227,6 +197,42 @@ func TestStreamSim_Sweep(t *testing.T) {
 	t.Logf("%d scenarios of %.0f virtual s on %d workers in %v; red by the stand's bars: %d", len(scs), secs, workers, took.Round(time.Millisecond), red)
 }
 
+// simSweepScenarios are the cells of the sweep, runs of secs virtual seconds; a cell's seed is its place in the list.
+func simSweepScenarios(secs float64) []simScenario {
+	var scs []simScenario
+	for _, v := range []int{1, 3, 8} {
+		for _, loss := range []float64{0, 0.005, 0.01, 0.02, 0.03, 0.05} {
+			for _, lim := range []float64{0, 0.5, 0.8, 1.2} {
+				for _, police := range []bool{false, true} {
+					if lim == 0 && police {
+						continue
+					}
+					for _, lag := range []float64{0, 300} {
+						sc := simScenario{Seed: int64(len(scs) + 1), Seconds: secs, Fps: 60, PresetKbps: 12000, Viewers: v, Fanout: 3,
+							Link: simLink{DelayMs: 15, Loss: loss}, ReportLagMs: lag}
+						if lim > 0 {
+							st := sc.Link
+							st.RateKbps, st.Police = lim*12000*float64(min(v, 3)), police
+							sc.Streamer = &st
+							sc.Changes = []simChange{{AtS: secs * 2 / 3, Node: 0, Link: sc.Link}}
+							sc.ReleaseAtS = secs * 2 / 3
+						}
+						sc.Name = fmt.Sprintf("1to%d loss%.1f lim%.1f police=%v lag%.0f", v, 100*loss, lim, police, lag)
+						scs = append(scs, sc)
+					}
+				}
+			}
+		}
+	}
+	for _, v := range []int{3, 8} {
+		sc := simScenario{Seed: int64(len(scs) + 1), Seconds: secs, Fps: 60, PresetKbps: 12000, Viewers: v, Fanout: 3,
+			Link: simLink{DelayMs: 15, GE: &simGE{P: 0.01, R: 0.25, LossBad: 0.7, LossGood: 0.001}}}
+		sc.Name = fmt.Sprintf("1to%d burst(GE)", v)
+		scs = append(scs, sc)
+	}
+	return scs
+}
+
 // simJudge is the stand's judge in short: what would turn a cell red.
 func simJudge(sc simScenario, r simResult) string {
 	var why []string
@@ -252,4 +258,12 @@ func simJudge(sc simScenario, r simResult) string {
 		}
 	}
 	return strings.Join(why, ", ")
+}
+
+// simStandQueueFree: the streamer's egress is narrow with a deep queue for 3 s, then free again.
+func simStandQueueFree(seed int64) simScenario {
+	free := simLink{RateKbps: 100000}
+	return simScenario{Name: "queue 3 s then free 1080p60 1to3", Seed: seed, Seconds: 120, Fps: 60, PresetKbps: 12000, Viewers: 3,
+		Streamer: &free, ReleaseAtS: 33,
+		Changes: []simChange{{AtS: 30, Node: 0, Link: simLink{RateKbps: 3000, QueueMs: 3000}}, {AtS: 33, Node: 0, Link: free}}}
 }

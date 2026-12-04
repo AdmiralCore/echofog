@@ -224,6 +224,27 @@ func (s *simRun) pressure() (uint64, int) {
 	return s.res.QueueDrops, 0
 }
 
+// queueDelay is the delay of the broadcaster's send queue as the rate control reads it: with carriers, how long the
+// last datagram queued for every child waits to leave (the least over the children, as the outbox reports it);
+// without them the model has no send queue.
+func (s *simRun) queueDelay() time.Duration {
+	if !s.sc.Carrier || len(s.nodes) == 0 {
+		return 0
+	}
+	nd := s.nodes[0]
+	least := int64(-1)
+	for _, k := range nd.kids {
+		var wait int64
+		if c := nd.cars[k]; c != nil && len(c.deps) > 0 {
+			wait = max(c.deps[len(c.deps)-1]-s.nowUs, 0)
+		}
+		if least < 0 || wait < least {
+			least = wait
+		}
+	}
+	return time.Duration(max(least, 0)) * time.Microsecond
+}
+
 // egressDrops is the bytes the broadcaster's egress dropped (kbit).
 func (r simResult) egressDrops() float64 {
 	var d float64
