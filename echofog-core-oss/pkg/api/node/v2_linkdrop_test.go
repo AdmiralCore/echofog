@@ -95,6 +95,15 @@ func TestCheckedEntryIsListedOnlyForTheUsersOwnLine(t *testing.T) {
 	}
 	_, err = s.entry().CheckedEntry("not an entry")
 	require.Error(t, err)
+	// a line that came with a link keeps its mark: the check gives it no exemption of a user's own
+	linked := "noise3://192.0.2.62:4430?mask=" + mask + "&device=" + strings.Repeat("0a", 32)
+	_, added, err := s.boot.AddFromLink(linked)
+	require.NoError(t, err)
+	require.True(t, added)
+	e, err := s.entry().CheckedEntry(linked)
+	require.NoError(t, err)
+	require.True(t, e.FromLink, "the mark of a link is lost on a check")
+	require.False(t, e.Listed)
 	require.True(t, s.keep.DialsInRuns(), "the keeper of a running stack dials in runs")
 }
 

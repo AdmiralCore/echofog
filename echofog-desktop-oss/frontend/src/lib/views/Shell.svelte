@@ -1,5 +1,6 @@
 <script>
   import { backLayer } from '../back.js';
+  import { entryBanner } from '../entrywait.js';
   import { onMount, onDestroy } from 'svelte';
   import { App, openURL, on } from '../api.js';
   import { openLinkDialog, looksLikeLink } from '../links.js';
@@ -143,7 +144,8 @@
   // does not repeat it
   $: railCard = railCardShown($selfCards);
 
-  // offline for a while after start (there are no built-in nodes): offer to open a link or an invitation, or to add a node by hand
+  // offline: with entry nodes at hand say "Connecting…" at once; after a while offer to open a link or an invitation, or to add a node by hand
+  let entries = null;
   let offlineSince = Date.now();
   let now = Date.now();
   let bannerHidden = false;
@@ -155,7 +157,7 @@
   let outsideSince = Date.now();
   $: if ($lan.state !== 'on' || $lan.outside > 0) outsideSince = now;
   $: showLan = lanBanner($lan, now - outsideSince) && !lanHidden && $view !== 'settings';
-  $: showOffline = !online && !bannerHidden && !showLan && $view !== 'settings' && now - offlineSince > 20000;
+  $: entryState = !bannerHidden && !showLan && $view !== 'settings' ? entryBanner(online, now - offlineSince, entries) : '';
   function addNode() {
     focus.set('bootstrap');
     view.set('settings');
@@ -167,6 +169,9 @@
   async function refresh() {
     ownProfile.tick();
     try { net = await App.GetNetworkStatus(); netStatus.set(net); } catch (_) { /* keep last */ }
+    if (!online) {
+      try { entries = await App.GetBootstrapNodes(); } catch (_) { /* node not started */ }
+    }
   }
 
   let offSounds = () => {};
@@ -394,12 +399,21 @@
         <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => (lanHidden = true)}><Icon name="close" size={15} /></button>
       </div>
     {/if}
-    {#if showOffline}
+    {#if entryState === 'connecting'}
+      <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
+        <span class="off-ic"><span class="spinner"></span></span>
+        <div class="grow off-text">
+          <b>{$t('boot.connectingTitle')}</b>
+          <span>{$t('boot.connectingText')}</span>
+        </div>
+        <button class="small" on:click={() => openLinkDialog('')}>{$t('boot.offlineOpen')}</button>
+      </div>
+    {:else if entryState}
       <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
         <span class="off-ic"><Icon name="globe" size={17} /></span>
         <div class="grow off-text">
           <b>{$t('boot.offlineTitle')}</b>
-          <span>{$t('boot.offlineText')}</span>
+          <span>{$t(entryState === 'unanswered' ? 'boot.unansweredText' : 'boot.offlineText')}</span>
         </div>
         <button class="primary small" on:click={() => openLinkDialog('')}>{$t('boot.offlineOpen')}</button>
         <button class="small" on:click={addNode}>{$t('boot.offlineAction')}</button>

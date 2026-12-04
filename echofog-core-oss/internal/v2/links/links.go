@@ -112,6 +112,10 @@ type Config struct {
 	Clock Clock
 	// JoinHost is the host of the join page for the web form of links ("" = no web form).
 	JoinHost string
+	// EntryLine gives the entry line a minted link carries as n=; nil or empty: none.
+	EntryLine func() string
+	// UseEntry takes the n= line of a link being redeemed, before the dial; nil: the line is ignored.
+	UseEntry func(ctx context.Context, line string)
 	// Log receives the class of a failed redemption (policy, no-answer, timeout, ...), never the
 	// link, the card or an address. Nil keeps the log quiet.
 	Log *slog.Logger
@@ -164,6 +168,13 @@ func New(cfg Config) (*Service, error) {
 	return &Service{cfg: cfg}, nil
 }
 
+func (s *Service) withEntry(link string) string {
+	if s.cfg.EntryLine == nil {
+		return link
+	}
+	return objects.WithEntryNode(link, s.cfg.EntryLine())
+}
+
 func (s *Service) web(link string) string {
 	if s.cfg.JoinHost == "" {
 		return ""
@@ -194,6 +205,7 @@ func (s *Service) ContactLinkEpoch(ctx context.Context, epoch []byte) (*Link, er
 	if err != nil {
 		return nil, err
 	}
+	url = s.withEntry(url)
 	return &Link{URL: url, Web: s.web(url), Expires: time.Unix(int64(ic.NotAfter), 0)}, nil
 }
 
@@ -210,7 +222,8 @@ func (s *Service) Invite(ctx context.Context, opt access.MintOptions) (*Invitati
 	for i := range m.Secret {
 		m.Secret[i] = 0
 	}
-	return &Invitation{PassID: m.PassID, URL: m.Link, Web: s.web(m.Link), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
+	url := s.withEntry(m.Link)
+	return &Invitation{PassID: m.PassID, URL: url, Web: s.web(url), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
 }
 
 // Open parses and verifies a link offline at the service clock.
@@ -303,6 +316,10 @@ func (s *Service) Redeem(ctx context.Context, link string) (node.Peer, error) {
 	}
 	if s.cfg.Dialer == nil {
 		return node.Peer{}, ErrNoDialer
+	}
+	if l.Node != "" && s.cfg.UseEntry != nil {
+		// before the dial: the entry node may be the only way to the owner of the link
+		s.cfg.UseEntry(ctx, l.Node)
 	}
 	secret := l.Secret
 	defer func() {

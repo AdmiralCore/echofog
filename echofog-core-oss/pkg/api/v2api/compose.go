@@ -137,6 +137,10 @@ type ComposeConfig struct {
 	Dialer func(rt *node.Runtime) links.Dialer
 	// Kick runs after a link was redeemed.
 	Kick func()
+	// EntryLine is the entry line a new link carries and UseEntry takes the one of a redeemed link
+	// (bootstrap-list.md section 5); nil: none.
+	EntryLine func() string
+	UseEntry  func(ctx context.Context, line string)
 	// ChatDir replaces the DHT as the place accounts are looked up (tests).
 	ChatDir chat.Directory
 	// Log is for the link service.
@@ -274,7 +278,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if cfg.Dialer != nil {
 		dialer = cfg.Dialer(rt)
 	}
-	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log}
+	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
+		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

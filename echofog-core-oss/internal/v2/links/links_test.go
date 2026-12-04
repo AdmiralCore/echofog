@@ -775,3 +775,44 @@ func mustInvite(t *testing.T, s *links.Service) *links.Invitation {
 	}
 	return inv
 }
+
+// bootstrap-list.md section 5: a minted link carries the entry line of the minter, and redeeming a
+// link hands the line over before the dial.
+func TestLinkCarriesAndHandsOverTheEntryLine(t *testing.T) {
+	r := newRig(t, cards.Visible)
+	line := "noise3://203.0.113.7:443?mask=ab&device=cd"
+	mint, err := links.New(links.Config{Cards: r.builder, Clock: &fakeClock{now: testNow}, JoinHost: joinHost,
+		EntryLine: func() string { return line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := mint.ContactLink(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{l.URL, l.Web} {
+		p, err := objects.ParseLink(s)
+		if err != nil || p.Node != line {
+			t.Fatalf("link without the entry line: %v", err)
+		}
+	}
+	d := &fakeDialer{}
+	var got string
+	dialsAtHandOver := -1
+	join, err := links.New(links.Config{Dialer: d, Clock: &fakeClock{now: testNow},
+		UseEntry: func(_ context.Context, s string) { got, dialsAtHandOver = s, d.count() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := join.Redeem(t.Context(), l.URL); err != nil {
+		t.Fatal(err)
+	}
+	if got != line || dialsAtHandOver != 0 {
+		t.Fatalf("handed over %q after %d dials", got, dialsAtHandOver)
+	}
+	// opening a link offline hands nothing over
+	got = ""
+	if _, err := join.Open(l.URL); err != nil || got != "" {
+		t.Fatalf("open handed over %q, %v", got, err)
+	}
+}
