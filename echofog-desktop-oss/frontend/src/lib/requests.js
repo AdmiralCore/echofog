@@ -10,7 +10,12 @@ export function splitByLink(list) {
   return { fresh, rest };
 }
 
-/** The sections of the chat list. */
-export function listSections() {
-  return [];
+/** The sections of the chat list, the empty ones left out; `title` gives the words of a key. */
+export function listSections({ spaces, people, withSpaces }, title) {
+  const { fresh, rest } = splitByLink(people);
+  return [
+    ...(withSpaces ? [{ key: 'spaces', title: title('chats.sectionSpaces'), list: spaces }] : []),
+    { key: 'bylink', title: title('chats.sectionByLink'), list: fresh },
+    { key: 'people', title: title('chats.sectionPeople'), list: rest },
+  ].filter((s) => s.list.length);
 }

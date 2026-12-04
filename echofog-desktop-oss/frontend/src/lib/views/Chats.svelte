@@ -1,7 +1,7 @@
 <script>
   import { backLayer } from '../back.js';
   import { offers, onPhone } from '../platform.js';
-  import { splitByLink } from '../requests.js';
+  import { listSections } from '../requests.js';
   import { onMount, tick, onDestroy } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
@@ -108,12 +108,7 @@
   $: people = sorted.filter((c) => c.kind !== 'group');
   $: withSpaces = noRail || !!q;
   // those who wrote by the public link and are not added yet stand apart
-  $: byLink = splitByLink(people);
-  $: sections = [
-    ...(withSpaces ? [{ key: 'spaces', title: $t('chats.sectionSpaces'), list: spaces }] : []),
-    { key: 'bylink', title: $t('chats.sectionByLink'), list: byLink.fresh },
-    { key: 'people', title: $t('chats.sectionPeople'), list: byLink.rest },
-  ].filter((s) => s.list.length);
+  $: sections = listSections({ spaces, people, withSpaces }, $t);
 
   // the one "new" button: a menu of what can be started
   let newBtn;
@@ -227,7 +222,7 @@
     preparing = true;
     linkNote = $t('chats.linkPreparing');
     try {
-      // the public link goes with those who wait by it; the phone only has the plain revoke
+      // the public link lets nobody new in, contacts and those waiting stay; the phone only has the plain revoke
       await (onPhone() ? App.RevokeContactLink() : App.RevokePublicLink());
       await loadMyLink();
     } catch (err) {
