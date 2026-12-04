@@ -259,7 +259,7 @@ Store-and-forward with two hops: the sender's **forwarding relay** F is not the 
 | 0x42 | DEPOSIT | `{ uint64 req = 1; bytes queue = 2; bytes blob = 3; uint64 pow = 4; }` blob ≤ 65536 | 65664 |
 | 0x43 | DEPOSITED | `{ uint64 req = 1; uint32 status = 2; bytes item = 3; }` 0 stored, 1 unknown-queue, 2 full, 3 too-large, 4 refused, 5 relay-unreachable, 6 pow-required | 48 |
 | 0x44 | FETCH | `{ uint64 req = 1; bytes queue = 2; bytes after = 3; uint32 max = 4; uint32 wait = 5; bytes auth = 6; }` | 160 |
-| 0x45 | ITEMS | `{ uint64 req = 1; repeated Item items = 2; bool more = 3; }`, `Item { bytes id = 1; bytes blob = 2; uint64 stored = 3; }` | 1048576 |
+| 0x45 | ITEMS | `{ uint64 req = 1; repeated Item items = 2; bool more = 3; repeated bytes unknown = 4; }`, `Item { bytes id = 1; bytes blob = 2; uint64 stored = 3; }` | 1048576 |
 | 0x46 | ACK | `{ uint64 req = 1; bytes queue = 2; repeated bytes ids = 3; bytes auth = 4; }` ≤ 100 IDs | 2048 |
 | 0x47 | FORWARD | `{ uint64 req = 1; bytes relay = 2; bytes relay_card = 3; bytes sealed = 4; }` | 73728 |
 | 0x48 | ERROR | `{ uint64 req = 1; uint32 code = 2; }` | 32 |
@@ -273,6 +273,13 @@ Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `w
 signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
 or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
 128 bytes, a cursor above 16 bytes, or `wait` above 30.
+
+**Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
+relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all
+three). The other queues of the request are served as usual; a relay MUST NOT drop an unknown queue
+silently. With an unknown queue in the request the relay answers without waiting; the owner drops or
+creates that queue before it names it again. At most 64 IDs of 16 bytes, none twice, else the frame is
+malformed. FETCH does not use the field.
 
 **Refusals (AD20).** An **external sender** is one whose identity the relay cannot authenticate: a
 first contact depositing into a public queue, or a sender hidden behind a forwarding relay. It is told

@@ -143,7 +143,14 @@ message Control {
     Receipt delivered = 4;
     MailboxQueue mailbox = 5; // one queue; kept to read older senders
     MailboxQueues mailboxes = 6;
+    AddressRequest address_request = 7;
   }
+}
+
+// AddressRequest asks a contact for its current address, through its recovery queue, when its private
+// queue answers "no such queue". The answer is a message with an intro.
+message AddressRequest {
+  bytes nonce = 1; // 8 bytes, new for every request
 }
 
 // MailboxQueues announces the queues a contact is written to, at most 8.

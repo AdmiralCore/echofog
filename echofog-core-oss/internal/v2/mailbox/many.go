@@ -56,9 +56,9 @@ type Fetcher struct {
 }
 
 // FetchMany reads the queues on the anchor. With nothing to read it waits up to wait for an item in
-// any of them. Every item names its queue.
-func (f *Fetcher) FetchMany(ctx context.Context, anchor [32]byte, queues []QueueAuth, wait time.Duration) ([]Item, error) {
-	return nil, ErrNotImplemented
+// any of them. Every item names its queue; the answer lists the queues the relay does not know.
+func (f *Fetcher) FetchMany(ctx context.Context, anchor [32]byte, queues []QueueAuth, wait time.Duration) (Items, error) {
+	return Items{}, ErrNotImplemented
 }
 
 // QueueProof is one queue of a FETCH_MANY: its ID, the cursor in it and the proof of the right to read.
