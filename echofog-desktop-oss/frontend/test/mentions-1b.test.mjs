@@ -135,3 +135,38 @@ test('the screen reads "@<short ID>" as the name known here; the text of the mes
     assert.match(readFileSync(new URL('../src/lib/' + f, import.meta.url), 'utf8'), /withNames\(highlight\(linkify\(/, f);
   }
 });
+
+// the architect's rule: a pick is forgotten once sent, on Esc, with its words and with the profile
+test('after a message went out its picks are forgotten, even if the same words are pasted back; a failed send keeps them', async () => {
+  const { area, type, key, view } = open();
+  const sent = [];
+  view.component.$on('submit', (e) => sent.push(e.detail));
+  await type('@Ан');
+  await key('Enter');
+  await key('Enter');
+  await key('Enter'); // not sent: the draft stays and still names her
+  assert.deepEqual(sent.at(-1).mentions, [id('a')]);
+  view.component.forgetSent();
+  await type('@Анна опять');
+  await key('Enter');
+  assert.deepEqual(sent.at(-1).mentions, []);
+  for (const f of ['views/Conversation.svelte', 'features/chat/ThreadPanel.svelte']) {
+    assert.match(readFileSync(new URL('../src/lib/' + f, import.meta.url), 'utf8'), /composer\?\.forgetSent\(\)/, f);
+  }
+});
+
+test('Esc on the list forgets the pick of the name it stood over; the same person named elsewhere stays', async () => {
+  const { area, type, key, view } = open();
+  const sent = [];
+  view.component.$on('submit', (e) => sent.push(e.detail));
+  pickedFor('g:1').set('Анна', id('a'));
+  await type('@Анна');
+  await key('Escape');
+  await key('Enter');
+  assert.deepEqual(sent.at(-1).mentions, []);
+  pickedFor('g:1').set('Анна', id('a'));
+  await type('@Анна и @Анна');
+  await key('Escape');
+  await key('Enter');
+  assert.deepEqual(sent.at(-1).mentions, [id('a')]);
+});
