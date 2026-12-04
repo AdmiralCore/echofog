@@ -1289,6 +1289,56 @@ public final class HostTests {
             same(late.phone.take(), "confirm", "a yes of a minute ago");
         });
 
+        // 859: the host reads the call out of the page's arguments; what it cannot read may be any call
+        test("a join or an invitation the host cannot read reaches neither a question nor the core", () -> {
+            List<String> told = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void callJoin(String callId, Bridge.Confirmation answer) {
+                    told.add("join " + callId);
+                }
+
+                @Override
+                public void callInvite(String args, Bridge.Confirmation answer) {
+                    told.add("invite " + args);
+                }
+            };
+            FakeCore core = new FakeCore();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            List<String> bad = new ArrayList<>();
+            for (String args : new String[] {"[\"\u0063\",\"d\"]", "[\"c\",\"\u0064\"]", "[\"c\"]",
+                    "[\"c\",\"d\",\"e\"]", "[1,\"d\"]", "[null,\"d\"]", "[]", "[\"c\",\"d\",]"}) {
+                bad.add("JoinRoom\n" + args);
+            }
+            for (String args : new String[] {"[\"\u006bey\"]", "[\"key\",\"x\"]", "[1]", "[null]", "[]", "[\"\"]"}) {
+                bad.add("InviteToCall\n" + args);
+            }
+            for (String call : bad) {
+                Out out = new Out();
+                bridge.onMessage("1\n" + call, out);
+                check(out.sent.size() == 1 && out.sent.get(0).startsWith("err\n1\n"), "not refused: " + call);
+            }
+            same(told, new ArrayList<String>(), "asked");
+            same(core.calls, new ArrayList<String>(), "the core");
+            bridge.onMessage("2\nJoinRoom\n [ \"c\" , \"d\" ] ", new Out());
+            bridge.onMessage("3\nInviteToCall\n[ \"key\" ]", new Out());
+            same(told, Arrays.asList("join c", "invite [ \"key\" ]"), "what can be read");
+        });
+
+        test("a join of no named call spends no yes", () -> {
+            Calling c = new Calling();
+            c.gate.consent("c");
+            Waited unread = new Waited();
+            c.gate.join(null, unread);
+            same(unread.got, Arrays.asList("no DECLINED"), "the join");
+            same(c.phone.take(), "", "nothing starts, nothing is asked");
+            c.gate.join("c", new Waited());
+            check(!c.phone.take().contains("confirm"), "the yes did not wait for its call");
+        });
+
         test("a yes counts for one call", () -> {
             Calling c = new Calling().inCall();
             c.gate.left();
