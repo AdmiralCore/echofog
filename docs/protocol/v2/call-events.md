@@ -45,6 +45,8 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `sn` | number | the stage epoch this node holds (`alive`; stage.md §4.3) |
 | `sm` | number | the stage mode, `0` or `1` (a host's `call`, `alive`; accepted only from a sender that is a host by the receiver's own copy of the group log; stage.md §4.3, §10) |
 | `sr` | string | the first 8 bytes of SHA-256 of the canonical roster, base64url, 11 characters (`alive`; stage.md §4.3) |
+| `ag` | number | the age of the room in seconds by the count of the announcer, an integer 0..86400 (`call`, `alive`; §2.3) |
+| `lv` | boolean | the room is live (`call`, `alive`; §2.3) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
@@ -134,6 +136,20 @@ own rules here, and §3.1 applies to them as stated:
   the coordinator.
 - **Never in the log.** The three kinds are never written to the conversation log (§7).
 - A refusal of any step is silence (services.md §9.4.8): no answer, no event.
+
+### 2.3 The age of a room (`ag`, `lv`)
+
+`ag` is how long the room has existed, in seconds: a duration counted by whoever announces it, never a
+time of day, so that clocks that differ do not matter. `lv` says that the room is live. They serve the
+merging of two rooms that were made in one voice channel.
+
+- A message with `ag` above 86400, or with `ag` that is not a non-negative integer, or with `lv` that is
+  not a boolean, is dropped whole.
+- An announcement without `ag` is of the old kind: it is read as before and takes no part in merging.
+- Neither member carries a signature of its own. Who may announce a call and change the one that is going
+  on is judged as before: its starter, the account named when it was first announced, or a moderator.
+  Inside a space the authenticity of the sender comes from the letter that carries the announcement
+  ([services.md](services.md) §4.2.2).
 
 ## 3. The registry
 

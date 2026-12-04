@@ -63,6 +63,14 @@ message SealedEnvelope {
   bytes kem = 4; // 1088 bytes; absent in a letter sealed to an account's handshake keys
 }
 
+// MemberLetter is what the box of a letter to a member of a space holds (services.md 4.2.2).
+message MemberLetter {
+  bytes devices = 1; // devices/2 envelope of the sender's account
+  bytes device = 2;  // akey of the sending device key, listed there
+  bytes content = 3; // not parsed before the signature and the membership are checked
+  bytes sig = 4;     // by the device key
+}
+
 // Inner is what the box holds.
 message Inner {
   bytes sender = 1;  // akey of the sender's account key
