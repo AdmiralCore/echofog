@@ -412,3 +412,6 @@ func GroupCardLen(r *Runtime, ctx context.Context, space string) (int, error) {
 	}
 	return len(in.Card), nil
 }
+
+// EndPersonalLink ends the link whose queue has this name, as its first introduction does.
+func EndPersonalLink(r *Runtime, name string) { r.endPersonalLink(name) }

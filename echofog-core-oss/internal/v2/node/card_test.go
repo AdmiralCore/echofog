@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -166,8 +167,9 @@ func TestAPersonalLinkIsWrittenToWhileItsNodeIsAway(t *testing.T) {
 	if q := node.PrivateQueueOf(b.rt, account); !bytes.Equal(q, ia.GetPrivate().GetQueue()) {
 		t.Fatalf("after the answer B writes to %x, not into the private queue of A", q)
 	}
-	if err := a.rt.CloseLinkQueue("pass:test"); err != nil {
-		t.Fatal(err)
+	// the first introduction that came into the queue of a personal link ends it
+	if n := len(a.rt.MailReceiver().Current(mailbox.RoleLink, "pass:test")); n != 0 {
+		t.Fatalf("%d queues of the used link are still read", n)
 	}
 }
 
@@ -215,5 +217,35 @@ func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {
 	}
 	if err := a.rt.CloseSpaceQueue("space-1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A used personal link also ends its pass; the queue of a contact link stays.
+func TestAUsedPersonalLinkEndsItsPass(t *testing.T) {
+	var m *access.Manager
+	n := newTestNodeFull(t, cards.Hidden, false, nil, nil,
+		func(cc *cards.Config) { cc.Listeners = nil },
+		func(cfg *node.Config) {
+			var err error
+			if m, err = access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(m.Close)
+			cfg.Access, cfg.Chat = m, true
+		})
+	n.start(t)
+	minted, err := m.Mint(context.Background(), access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.EndPersonalLink(n.rt, "pass:"+minted.PassID.String())
+	list, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range list {
+		if in.ID == minted.PassID && in.State == access.Active {
+			t.Fatal("the pass of the used link still lets in")
+		}
 	}
 }

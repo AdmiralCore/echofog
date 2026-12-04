@@ -377,3 +377,5 @@ func (r *Runtime) CloseSpaceQueue(space string) error {
 	}
 	return recv.CloseSlot(mailbox.RoleSpace, space)
 }
+
+func (r *Runtime) endPersonalLink(name string) {}
