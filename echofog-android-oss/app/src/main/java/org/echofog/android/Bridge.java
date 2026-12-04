@@ -57,8 +57,16 @@ final class Bridge {
             answer.no("this needs the user's yes");
         }
 
+        /** The page calls somebody: the user is asked first. A host without calls refuses. */
+        default void callInvite(String args, Confirmation answer) {
+            answer.no("calls are not here");
+        }
+
+        /** The call the invitation opened, or null when the core refused it. */
+        default void callInvited(String callId) {}
+
         /** The page joins a call (or accepts one). A host without calls refuses. */
-        default void callJoin(Confirmation answer) {
+        default void callJoin(String callId, Confirmation answer) {
             answer.no("calls are not here");
         }
 
@@ -107,6 +115,11 @@ final class Bridge {
             return;
         }
         host.request(name, json -> ok(page, id, json));
+    }
+
+    /** The first argument of a call when it is a plain string, else null. */
+    static String firstString(String args) {
+        return null;
     }
 
     static String event(String json) {
@@ -161,7 +174,7 @@ final class Bridge {
         }
         if ("JoinRoom".equals(method)) {
             // the host makes the phone ready for a call first: the microphone and its service
-            host.callJoin(once(page, id, method, args, host::callJoined));
+            host.callJoin(null, once(page, id, method, args, host::callJoined));
             return;
         }
         if ("LeaveRoom".equals(method)) {

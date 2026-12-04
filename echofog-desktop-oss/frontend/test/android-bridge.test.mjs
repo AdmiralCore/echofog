@@ -221,6 +221,20 @@ test('the settings can ask the Android host about staying connected, and nothing
   assert.equal(desktop.__efandroid, undefined);
 });
 
+test('the screen of a call asks the host for the accepted ring and for the sound', async () => {
+  const asked = [];
+  const answers = { 'call.accepted': '{"callId":"c","coordinator":"k","from":"f","name":"Аня"}', 'call.route': '{"route":"earpiece"}', 'call.speaker': '{"route":"speaker"}', 'call.earpiece': '{"route":"earpiece"}' };
+  const b = fakeBridge(() => Promise.resolve(''));
+  b.host = (what) => { asked.push(what); return Promise.resolve(answers[what]); };
+  const win = { __efbridge: b };
+  installShim(win, { unavailable: () => 'no' });
+  assert.equal((await win.__efandroid.call.accepted()).callId, 'c');
+  assert.deepEqual(await win.__efandroid.call.route(), { route: 'earpiece' });
+  assert.deepEqual(await win.__efandroid.call.speaker(true), { route: 'speaker' });
+  assert.deepEqual(await win.__efandroid.call.speaker(false), { route: 'earpiece' });
+  assert.deepEqual(asked, ['call.accepted', 'call.route', 'call.speaker', 'call.earpiece']);
+});
+
 test('a host request goes over the port with its own first line', async () => {
   const win = fakeWindow();
   const bridge = createPortBridge(win);

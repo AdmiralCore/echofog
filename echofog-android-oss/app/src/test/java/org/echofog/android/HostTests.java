@@ -58,6 +58,7 @@ public final class HostTests {
         final List<String> calls = new ArrayList<>();
         Exception fail;
         RuntimeException crash;
+        String result = "\"done\"";
 
         @Override
         public String call(String method, String args) throws Exception {
@@ -68,7 +69,7 @@ public final class HostTests {
             if (fail != null) {
                 throw fail;
             }
-            return "\"done\"";
+            return result;
         }
     }
 
@@ -826,6 +827,19 @@ public final class HostTests {
             did.add("ask");
         }
 
+        int ticket;
+
+        @Override
+        public void askUser(int asked, String invite) {
+            ticket = asked;
+            did.add(invite == null ? "confirm" : "confirm " + invite);
+        }
+
+        @Override
+        public void tellPage(String event) {
+            did.add("page " + event);
+        }
+
         @Override
         public void startService() {
             if (refuseService) {
@@ -904,15 +918,54 @@ public final class HostTests {
         final Clockwork clock = new Clockwork();
         final CallGate gate = new CallGate(phone, clock);
 
+        /** The user's yes, as the host's dialog or the ring gives it. */
+        Calling said() {
+            gate.consent(null);
+            return this;
+        }
+
         /** A call that runs: the page opened the microphone and the core joined. */
         Calling inCall() {
+            said();
             gate.microphone(OWN, new String[] {AUDIO}, new Waited());
             gate.serviceStarted();
-            gate.join(new Waited());
+            gate.join("c", new Waited());
             gate.joined(true);
             phone.take();
             return this;
         }
+    }
+
+    private static final class FakeBell implements Ringer.Bell {
+        final List<String> did = new ArrayList<>();
+
+        @Override
+        public void show(Ringer.Ring ring) {
+            did.add("show " + ring.name);
+        }
+
+        @Override
+        public void hide() {
+            did.add("hide");
+        }
+
+        @Override
+        public void tellPage() {
+            did.add("page");
+        }
+
+        String take() {
+            String all = String.join(" ", did);
+            did.clear();
+            return all;
+        }
+    }
+
+    private static final class Ringing {
+        final FakeBell bell = new FakeBell();
+        final Calling calls = new Calling();
+        final Clockwork clock = new Clockwork();
+        final Ringer ringer = new Ringer(bell, calls.gate, clock);
     }
 
     private static void callTests() {
@@ -933,7 +986,7 @@ public final class HostTests {
                 same(w.got, Arrays.asList("deny"), Arrays.toString(asked));
                 same(c.phone.take(), "", "started");
             }
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             Waited w = new Waited();
             c.gate.microphone(OWN, new String[] {VIDEO, AUDIO}, w);
             c.gate.serviceStarted();
@@ -941,7 +994,7 @@ public final class HostTests {
         });
 
         test("the microphone is given once the service of the call runs", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             Waited w = new Waited();
             c.gate.microphone(OWN, new String[] {AUDIO}, w);
             same(c.phone.take(), "core+ service+", "at the request");
@@ -952,7 +1005,7 @@ public final class HostTests {
         });
 
         test("the microphone permission is asked at the call; a no means no call", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.phone.allowed = false;
             Waited mic = new Waited();
             c.gate.microphone(OWN, new String[] {AUDIO}, mic);
@@ -960,19 +1013,19 @@ public final class HostTests {
             c.gate.micAnswered();
             same(mic.got, Arrays.asList("deny"), "the page's microphone");
             Waited join = new Waited();
-            c.gate.join(join); // the page goes on without a microphone
+            c.gate.join("c", join); // the page goes on without a microphone
             same(join.got, Arrays.asList("no NO_MIC"), "the join");
             same(c.phone.take(), "", "no second question, no service");
             check(!c.gate.inCall(), "a call holds on");
-            c.gate.join(new Waited());
+            c.said().gate.join("c", new Waited());
             same(c.phone.take(), "ask", "the next attempt asks again");
         });
 
         test("a yes to the question starts the call", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.phone.allowed = false;
             Waited join = new Waited();
-            c.gate.join(join);
+            c.gate.join("c", join);
             c.phone.allowed = true;
             c.gate.micAnswered();
             c.gate.serviceStarted();
@@ -984,21 +1037,22 @@ public final class HostTests {
             Calling c = new Calling();
             c.phone.visible = false;
             Waited join = new Waited();
-            c.gate.join(join);
+            c.gate.join("c", join);
             same(join.got, Arrays.asList("no HIDDEN"), "the join");
             same(c.phone.take(), "", "started");
         });
 
         test("a service the system refuses means no call and nothing held", () -> {
-            Calling c = new Calling();
+            Calling c = new Calling().said();
             c.phone.refuseService = true;
             Waited join = new Waited();
-            c.gate.join(join);
+            c.gate.join("c", join);
             same(join.got, Arrays.asList("no SERVICE"), "refused at once");
             same(c.phone.take(), "core+ core-", "held");
             c.phone.refuseService = false;
+            c.said();
             Waited again = new Waited();
-            c.gate.join(again);
+            c.gate.join("c", again);
             c.gate.serviceFailed();
             same(again.got, Arrays.asList("no SERVICE"), "refused in the service");
             same(c.phone.take(), "core+ service+ core-", "held");
@@ -1017,7 +1071,7 @@ public final class HostTests {
         test("a call left before its service ran leaves no service behind", () -> {
             Calling c = new Calling();
             Waited join = new Waited();
-            c.gate.join(join);
+            c.gate.join("c", join);
             c.gate.left();
             same(join.got, Arrays.asList("no SERVICE"), "the join");
             // stopping a service that has not shown its notification yet would crash the app
@@ -1027,14 +1081,14 @@ public final class HostTests {
 
         test("a join the core refuses ends what was started; a refused second join ends nothing", () -> {
             Calling c = new Calling();
-            c.gate.join(new Waited());
+            c.gate.join("c", new Waited());
             c.gate.serviceStarted();
             c.phone.take();
             c.gate.joined(false);
             same(c.phone.take(), "audio- service- core-", "the first join failed");
             c = new Calling().inCall();
             Waited second = new Waited();
-            c.gate.join(second);
+            c.gate.join("c", second);
             c.gate.joined(false);
             same(second.got, Arrays.asList("ok"), "the second join reaches the core");
             check(c.gate.inCall(), "the running call ended");
@@ -1043,7 +1097,7 @@ public final class HostTests {
 
         test("a join that comes through after the call ended is left again", () -> {
             Calling c = new Calling();
-            c.gate.join(new Waited());
+            c.gate.join("c", new Waited());
             c.gate.serviceStarted();
             c.gate.left();
             c.phone.take();
@@ -1113,8 +1167,8 @@ public final class HostTests {
                 }
 
                 @Override
-                public void callJoin(Bridge.Confirmation answer) {
-                    told.add("join");
+                public void callJoin(String callId, Bridge.Confirmation answer) {
+                    told.add("join " + callId);
                     asked[0] = answer;
                 }
 
@@ -1143,7 +1197,7 @@ public final class HostTests {
             bridge.onMessage("4\nLeaveRoom\n[]", out);
             bridge.onMessage("host\n5\ncall.speaker", out);
             bridge.onMessage("host\n6\ncall.earpiece", out);
-            same(told, Arrays.asList("join", "joined true", "join", "joined false", "join", "left",
+            same(told, Arrays.asList("join c", "joined true", "join c", "joined false", "join c", "left",
                     "call.speaker", "call.earpiece"), "told");
             same(core.calls, Arrays.asList("JoinRoom [\"c\",\"d\"]", "JoinRoom [\"c\",\"d\"]", "LeaveRoom []"), "calls");
             same(out.sent.get(2), "err\n3\nno microphone", "the refusal");
@@ -1175,6 +1229,225 @@ public final class HostTests {
             same(AudioRoute.pick(all.subList(0, 2), false), AudioRoute.Kind.EARPIECE, "no headset");
             same(AudioRoute.pick(all.subList(0, 1), false), AudioRoute.Kind.SPEAKER, "a tablet");
             same(AudioRoute.pick(new ArrayList<AudioRoute.Kind>(), false), null, "nothing");
+        });
+
+        test("a script of the page starts no call without the user's yes in the host", () -> {
+            Calling c = new Calling();
+            Waited mic = new Waited();
+            c.gate.microphone(OWN, new String[] {AUDIO}, mic);
+            same(c.phone.take(), "confirm", "the host asks");
+            same(mic.got, new ArrayList<String>(), "before the answer");
+            c.gate.userAnswered(c.phone.ticket, false);
+            same(mic.got, Arrays.asList("deny"), "the microphone after a no");
+            same(c.phone.take(), "", "started");
+            Waited join = new Waited();
+            c.gate.join("c", join); // the page goes on without a microphone
+            same(join.got, Arrays.asList("no DECLINED"), "the join");
+            same(c.phone.take(), "", "asked twice");
+            check(!c.gate.inCall(), "a call holds on");
+            Waited direct = new Waited();
+            c.gate.join("c", direct); // a join alone asks too
+            same(c.phone.take(), "confirm", "the question");
+            same(direct.got, new ArrayList<String>(), "before the answer");
+            c.gate.userAnswered(c.phone.ticket, true);
+            c.gate.serviceStarted();
+            same(direct.got, Arrays.asList("ok"), "after the yes");
+        });
+
+        test("an answer to an old question starts nothing", () -> {
+            Calling c = new Calling();
+            c.gate.join("c", new Waited());
+            int old = c.phone.ticket;
+            c.gate.pageGone();
+            Waited join = new Waited();
+            c.gate.join("d", join);
+            c.phone.take();
+            c.gate.userAnswered(old, true);
+            same(join.got, new ArrayList<String>(), "the new question");
+            same(c.phone.take(), "", "started");
+        });
+
+        test("the yes to one call is not a yes to another, nor does it last", () -> {
+            Calling c = new Calling();
+            c.gate.consent("c");
+            Waited other = new Waited();
+            c.gate.join("d", other);
+            same(c.phone.take(), "confirm", "another call is asked about");
+            c.gate.pageGone();
+            c.gate.consent("c");
+            c.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
+            c.gate.serviceStarted();
+            c.phone.take();
+            Waited swapped = new Waited();
+            c.gate.join("d", swapped);
+            same(swapped.got, Arrays.asList("no DECLINED"), "a join of another room");
+            check(!c.gate.inCall(), "the microphone stays after it");
+            Calling late = new Calling();
+            late.gate.consent(null);
+            late.clock.pass();
+            late.gate.join("c", new Waited());
+            same(late.phone.take(), "confirm", "a yes of a minute ago");
+        });
+
+        test("a yes counts for one call", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.left();
+            c.phone.take();
+            c.gate.join("c", new Waited());
+            same(c.phone.take(), "confirm", "the next call is asked about");
+        });
+
+        test("calling somebody is asked about before the invitation leaves, and covers that call only", () -> {
+            Calling c = new Calling();
+            Waited invite = new Waited();
+            c.gate.invite("[\"key\"]", invite);
+            same(c.phone.take(), "confirm [\"key\"]", "the question");
+            same(invite.got, new ArrayList<String>(), "before the answer");
+            c.gate.userAnswered(c.phone.ticket, true);
+            same(invite.got, Arrays.asList("ok"), "after the yes");
+            c.gate.invited("c");
+            c.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
+            same(c.phone.take(), "core+ service+", "no second question");
+            c.gate.serviceStarted();
+            Waited join = new Waited();
+            c.gate.join("c", join);
+            same(join.got, Arrays.asList("ok"), "the join of that call");
+            Calling no = new Calling();
+            Waited refused = new Waited();
+            no.gate.invite("[\"key\"]", refused);
+            no.gate.userAnswered(no.phone.ticket, false);
+            same(refused.got, Arrays.asList("no DECLINED"), "after a no");
+            Calling failed = new Calling();
+            failed.gate.invite("[\"key\"]", new Waited());
+            failed.gate.userAnswered(failed.phone.ticket, true);
+            failed.gate.invited(null);
+            failed.phone.take();
+            failed.gate.join("c", new Waited());
+            same(failed.phone.take(), "confirm", "a yes to an invitation that did not leave");
+        });
+
+        test("hanging up from the notification ends the call", () -> {
+            Calling c = new Calling().inCall();
+            check(!c.gate.action(null) && !c.gate.action("android.intent.action.MAIN"), "another action");
+            check(c.gate.inCall(), "ended by another action");
+            check(c.gate.action(CallGate.HANGUP), "the action is not taken");
+            check(!c.gate.inCall(), "the call goes on");
+            same(c.phone.take(), "page " + CallGate.PAGE_HANGUP + " audio- service- core- leave", "what happened");
+            c.clock.pass();
+            same(c.phone.take(), "drop", "a page that did not leave");
+            Calling left = new Calling().inCall();
+            left.gate.hangUp();
+            left.gate.left();
+            left.phone.take();
+            left.clock.pass();
+            same(left.phone.take(), "", "a page that left");
+        });
+
+        test("a contact rings with its name, never with an identifier", () -> {
+            same(Ringer.name("Аня", "ab12cd34ef56"), "Аня", "a name");
+            for (String none : new String[] {null, "", "  ", "ab12cd34ef56", "AB12CD34EF56AB12", "ab12cd34ef56…",
+                    "ab12cd34ef56..."}) {
+                same(Ringer.name(none, "ab12cd34ef56"), null, "shown for " + none);
+            }
+            same(Ringer.name("ab12", "ab12"), null, "the identifier itself");
+            Ringing r = new Ringing();
+            r.ringer.incoming("c", "k", "ab12cd34ef56", "");
+            same(r.bell.take(), "show null", "a contact without a name");
+        });
+
+        test("an accepted ring is the user's yes to that call, told to the page once", () -> {
+            Ringing r = new Ringing();
+            r.ringer.incoming("c", "k", "f", "Аня");
+            same(r.bell.take(), "show Аня", "it rings");
+            same(r.calls.phone.take(), "", "ringing starts nothing");
+            check(!r.ringer.accept("d"), "another call accepted");
+            check(r.ringer.taken() == null, "told before the yes");
+            check(r.ringer.accept("c"), "not accepted");
+            same(r.bell.take(), "hide page", "after the yes");
+            Ringer.Ring told = r.ringer.taken();
+            check(told != null && "c".equals(told.callId) && "k".equals(told.coordinator) && "f".equals(told.from)
+                    && "Аня".equals(told.name), "the ring told");
+            check(r.ringer.taken() == null, "told twice");
+            r.calls.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
+            same(r.calls.phone.take(), "core+ service+", "no second question");
+        });
+
+        test("a ring that is declined or left alone gives no yes", () -> {
+            Ringing r = new Ringing();
+            r.ringer.incoming("c", "k", "f", "Аня");
+            r.ringer.decline("c");
+            same(r.bell.take(), "show Аня hide", "declined");
+            check(!r.ringer.accept("c"), "accepted after the no");
+            r.calls.gate.join("c", new Waited());
+            same(r.calls.phone.take(), "confirm", "a join after the no");
+            Ringing old = new Ringing();
+            old.ringer.incoming("c", "k", "f", "Аня");
+            old.clock.pass();
+            same(old.bell.take(), "show Аня hide", "nobody answered");
+            check(!old.ringer.accept("c"), "accepted after it stopped");
+            Ringing late = new Ringing();
+            late.ringer.incoming("c", "k", "f", "Аня");
+            late.ringer.accept("c");
+            late.clock.pass();
+            check(late.ringer.taken() == null, "a ring a page asks for a minute later");
+        });
+
+        test("a phone in a call or ringing already does not ring over it", () -> {
+            Ringing r = new Ringing();
+            r.ringer.incoming("c", "k", "f", "Аня");
+            r.ringer.incoming("c", "k", "f", "Аня");
+            r.ringer.incoming("d", "k", "g", "Боб");
+            same(r.bell.take(), "show Аня", "one ring");
+            Ringing busy = new Ringing();
+            busy.calls.inCall();
+            busy.ringer.incoming("d", "k", "g", "Боб");
+            same(busy.bell.take(), "", "during a call");
+        });
+
+        test("the invitation and the join go through the host", () -> {
+            List<String> told = new ArrayList<>();
+            Bridge.Confirmation[] asked = new Bridge.Confirmation[1];
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {
+                    told.add(name);
+                    reply.ok("true");
+                }
+
+                @Override
+                public void callInvite(String args, Bridge.Confirmation answer) {
+                    told.add("invite " + args);
+                    asked[0] = answer;
+                }
+
+                @Override
+                public void callInvited(String callId) {
+                    told.add("invited " + callId);
+                }
+            };
+            FakeCore core = new FakeCore();
+            core.result = "{\"callId\":\"abc\",\"coordinator\":\"k\",\"messageId\":\"m\",\"state\":\"sent\"}";
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nInviteToCall\n[\"key\"]", out);
+            same(core.calls, new ArrayList<String>(), "before the host's yes");
+            asked[0].yes();
+            core.fail = new Exception("no");
+            bridge.onMessage("2\nInviteToCall\n[\"key\"]", out);
+            asked[0].yes();
+            same(told, Arrays.asList("invite [\"key\"]", "invited abc", "invite [\"key\"]", "invited null"), "told");
+            for (String request : new String[] {"call.accepted", "call.route", "call.speaker", "call.earpiece"}) {
+                bridge.onMessage("host\n7\n" + request, out);
+            }
+            same(told.subList(4, told.size()), Arrays.asList("call.accepted", "call.route", "call.speaker",
+                    "call.earpiece"), "the requests of the call screen");
+            same(Bridge.firstString("[\"c1\",\"d\"]"), "c1", "the call of a join");
+            same(Bridge.firstString(" [ \"c1\" ] "), "c1", "with spaces");
+            same(Bridge.firstString("[1]"), null, "not a string");
+            same(Bridge.firstString("[\"a\\\"b\"]"), null, "an escape");
+            Out bare = new Out();
+            new Bridge(new FakeCore(), NOW, url -> {}, NO_HOST).onMessage("1\nInviteToCall\n[\"k\"]", bare);
+            check(bare.sent.get(0).startsWith("err\n1\n"), "a host without calls let an invitation through");
         });
     }
 

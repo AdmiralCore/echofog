@@ -324,8 +324,8 @@ public final class MainActivity extends Activity {
             }
 
             @Override
-            public void callJoin(Bridge.Confirmation answer) {
-                CallHost.get().gate().join(new CallGate.Waiter() {
+            public void callJoin(String callId, Bridge.Confirmation answer) {
+                CallHost.get().gate().join(callId, new CallGate.Waiter() {
                     @Override
                     public void ok() {
                         answer.yes();

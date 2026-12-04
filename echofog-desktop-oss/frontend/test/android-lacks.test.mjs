@@ -21,10 +21,12 @@ test('the phone offers nothing of what it lacks, the desktop offers all', async 
 
 // [component, what it asks about, a line of markup or of code that stands behind the question]
 const GATES = [
-  ['features/chat/ChatHeader.svelte', 'calls', /\{#if offers\('calls'\)\}\s*\{#if calls\}/],
-  ['features/chat/ContactProfile.svelte', 'calls', /\{#if offers\('calls'\)\}\s*<button class="q" title=\{\$t\('chats\.call'\)\}/],
+  ['features/chat/ChatHeader.svelte', 'groupCall', /\{#if calls && \(conv\.kind === 'direct' \|\| offers\('groupCall'\)\)\}/],
+  ['features/chat/ChatHeader.svelte', 'videoCall', /\{#if offers\('videoCall'\)\}\s*<button class="icon" title=\{\$t\('chats\.videoCall'\)\}/],
+  ['features/chat/ContactProfile.svelte', 'videoCall', /\{#if offers\('videoCall'\)\}\s*<button class="q" title=\{\$t\('chats\.videoCall'\)\}/],
+  ['views/Conversation.svelte', 'groupCall', /\{#if groupCall && !inThisCall && offers\('groupCall'\)\}/],
   ['features/chat/ContactProfile.svelte', 'notify', /\{#if offers\('notify'\)\}\s*<NotifyChoice/],
-  ['features/chat/ChannelRow.svelte', 'calls', /\{#if !ch\.voice \|\| offers\('calls'\)\}/],
+  ['features/chat/ChannelRow.svelte', 'groupCall', /\{#if !ch\.voice \|\| offers\('groupCall'\)\}/],
   ['features/chat/Composer.svelte', 'files', /\{#if offers\('files'\)\}\s*\{#if files && !editing\}\s*<button type="button" class="attach" title=\{\$t\('files\.attach'\)\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /!inThread && offers\('saved'\)\}<button class="item" on:click=\{save\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /m\.text && offers\('saved'\)\}<button class="item" on:click=\{saveFile\}/],
@@ -53,6 +55,17 @@ for (const [file, what, shape] of GATES) {
     assert.match(s, shape);
   });
 }
+
+// E19-CALL-RING-UI-1: a voice call of two works on the phone; video, calls of groups and voice rooms do not yet.
+test('the phone offers a voice call of two', async () => {
+  const { offers, NOT_ON_PHONE } = await import('../src/lib/platform.js');
+  assert.deepEqual(NOT_ON_PHONE.filter((n) => /call/i.test(n)), ['videoCall', 'groupCall']);
+  globalThis.window = { __efandroid: {} };
+  assert.equal(offers('calls'), true);
+  delete globalThis.window;
+  assert.doesNotMatch(src('features/chat/ContactProfile.svelte'), /offers\('calls'\)/);
+  assert.doesNotMatch(src('features/chat/ChatHeader.svelte'), /offers\('calls'\)/);
+});
 
 // A drawing is an ordinary message and works on the phone: no question stands before its button.
 test('the phone keeps the drawing button', () => {

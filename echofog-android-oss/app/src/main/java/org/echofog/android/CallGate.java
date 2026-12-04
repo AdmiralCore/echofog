@@ -24,8 +24,18 @@ final class CallGate {
     enum Refusal {
         NO_MIC,
         HIDDEN,
-        SERVICE
+        SERVICE,
+        DECLINED
     }
+
+    /** How long the user's yes waits for the call it was said about. */
+    static final long CONSENT_MS = 60_000;
+    /** How long the page has to leave a call the user hung up outside it. */
+    static final long HANGUP_MS = 3_000;
+    /** The action of the "end" button of the call's notification. */
+    static final String HANGUP = "org.echofog.android.HANGUP";
+    /** What the page is told when the user hung up outside it. */
+    static final String PAGE_HANGUP = "{\"event\":\"call:hangup\"}";
 
     interface Waiter {
         void ok();
@@ -48,6 +58,15 @@ final class CallGate {
 
         /** Asks the user; micAnswered() follows. */
         void askMic();
+
+        /**
+         * Asks the user in the host's own dialog whether a call may start; userAnswered(ticket) follows.
+         * invite holds the arguments of InviteToCall when the page calls somebody, else null.
+         */
+        void askUser(int ticket, String invite);
+
+        /** An event of the host for the page. */
+        void tellPage(String event);
 
         /** Starts the call's service; serviceStarted() or serviceFailed() follows. Throws if refused. */
         void startService();
@@ -116,8 +135,29 @@ final class CallGate {
         });
     }
 
+    /** The user said yes outside the page: to one call, or (null) to the next one. */
+    synchronized void consent(String callId) {}
+
+    synchronized void userAnswered(int ticket, boolean yes) {}
+
+    /** The page calls somebody; ok lets the invitation reach the core, and invited() must follow it. */
+    synchronized void invite(String args, Waiter waiter) {
+        waiter.ok();
+    }
+
+    /** The call the invitation opened, or null when the core refused it. */
+    synchronized void invited(String callId) {}
+
+    /** The user ends the call outside the page. */
+    synchronized void hangUp() {}
+
+    /** An action of the call's notification; false when it is none of the gate's. */
+    boolean action(String action) {
+        return false;
+    }
+
     /** The page joins a call; ok lets the join reach the core, and joined() must follow it. */
-    synchronized void join(Waiter waiter) {
+    synchronized void join(String callId, Waiter waiter) {
         if (refused) {
             refused = false;
             waiter.no(Refusal.NO_MIC);

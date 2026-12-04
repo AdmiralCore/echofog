@@ -107,6 +107,12 @@ final class CallHost implements CallGate.Phone {
     }
 
     @Override
+    public void askUser(int ticket, String invite) {}
+
+    @Override
+    public void tellPage(String event) {}
+
+    @Override
     public void startService() {
         context.startForegroundService(new Intent(context, CallService.class));
     }
