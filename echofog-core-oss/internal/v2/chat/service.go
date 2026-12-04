@@ -695,7 +695,7 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 		in.PqxdhInit = init
 		s.report(it.To, pk.DeviceID, ReasonStarted)
 	}
-	raw, err := objects.Marshal(in)
+	raw, err := s.marshalInner(in)
 	if err != nil {
 		return nil, err
 	}
@@ -714,6 +714,24 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	it.Init = len(in.PqxdhInit) > 0
 	s.mu.Unlock()
 	return env, nil
+}
+
+// marshalInner serialises in; the letter that starts a session carries this account's introduction
+// when it fits the bucket of such a letter (services.md §4.2.1).
+func (s *Service) marshalInner(in *chatpb.Inner) ([]byte, error) {
+	if len(in.PqxdhInit) > 0 && s.cfg.Intro != nil {
+		if in.Intro = s.cfg.Intro(); in.Intro != nil {
+			raw, err := objects.Marshal(in)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := chatpb.ParseInner(raw); err == nil {
+				return raw, nil
+			}
+			in.Intro = nil
+		}
+	}
+	return objects.Marshal(in)
 }
 
 // arriving gives the caller the one place at which a copy of the letter h is worked on, after

@@ -90,9 +90,10 @@ func TestAnIntroWithAForeignSignatureLeavesNothing(t *testing.T) {
 
 func TestTheUnverifiedIntroductionsHaveABudget(t *testing.T) {
 	e := newKenv(t)
+	var contact *peer
+	e.protect = func(n [32]byte) bool { return contact != nil && n == contact.self.Node }
 	a := e.w.newPeer()
-	contact := e.w.newPeer()
-	e.protect = func(n [32]byte) bool { return n == contact.self.Node }
+	contact = e.w.newPeer()
 	d := e.dirFor(a.self.Node)
 	offer := func(p *peer) {
 		t.Helper()
