@@ -3,6 +3,8 @@ package call
 import (
 	"os"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -71,12 +73,20 @@ type oneViewerState struct {
 	rule oneViewerRule
 	enc  LayeredEncoder
 	one  bool
+	want atomic.Int32 // the layers decided last
+	send sync.Mutex   // one call to the encoder at a time
 }
 
-// tell is the call that gives the encoder its layers once the manager's lock is released.
+// tell is the call that gives the encoder its layers once the manager's lock is released. Such calls
+// may run in any order, so each hands over what was decided last.
 func (s *oneViewerState) tell(n int) func() {
+	s.want.Store(int32(n))
 	enc := s.enc
-	return func() { enc.SetTemporalLayers(n) }
+	return func() {
+		s.send.Lock()
+		defer s.send.Unlock()
+		enc.SetTemporalLayers(int(s.want.Load()))
+	}
 }
 
 // oneViewerLocked tells the encoders of our streams how many layers who watches them calls for.
