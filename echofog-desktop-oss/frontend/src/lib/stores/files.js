@@ -1,7 +1,10 @@
-import { writable } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { App, on, errText } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { ask } from './dialog.js';
+import { isV2 } from './protocol.js';
+import { albumDraft, clearAlbums } from './album.js';
+import { makesAlbum } from '../album.js';
 
 /**
  * File transfers by ID: { id, peer, dir: 'in'|'out', name, size, state, error, path, done, rate, stalled, created }.
@@ -66,24 +69,46 @@ function postInGroup(conv, send) {
   });
 }
 
-/** Lets the user pick a file and offers it to the contact, or posts it in the group: in a space, in
- *  the channel shown ('' the main one) or the thread under root. */
-export const pickAndSend = (conv, channel = '', thread = '') =>
-  conv.kind === 'group'
-    ? postInGroup(conv, () => App.PickAndSendGroupFile(conv.groupId, channel, thread))
-    : act(() => App.PickAndSendFile(conv.pubKey));
+const target = (conv) => (conv.kind === 'group' ? ['group', conv.groupId] : ['dm', conv.pubKey]);
+
+/** Lets the user pick files and offers them to the contact, or posts them in the group: in a space, in
+ *  the channel shown ('' the main one) or the thread under root. Protocol 1 picks one file. */
+export async function pickAndSend(conv, channel = '', thread = '') {
+  if (!get(isV2)) {
+    return conv.kind === 'group'
+      ? postInGroup(conv, () => App.PickAndSendGroupFile(conv.groupId, channel, thread))
+      : act(() => App.PickAndSendFile(conv.pubKey));
+  }
+  return sendPicked(conv, await act(() => App.PickFiles(...target(conv))), channel, thread);
+}
+
+// sends chosen files by their tickets: 2 to 10 pictures and videos wait for the caption of an album, anything else goes
+// file by file
+async function sendPicked(conv, picked, channel, thread) {
+  if (get(isV2) && makesAlbum(picked)) {
+    albumDraft.set({ conv, files: picked, channel, thread });
+    return;
+  }
+  for (const f of picked || []) {
+    if (conv.kind === 'group') await postInGroup(conv, () => App.SendPickedGroupFile(conv.groupId, channel, thread, f.token));
+    else await act(() => App.SendPickedFile(conv.pubKey, f.token));
+  }
+}
+
+/** Sends the waiting album with its caption. */
+export async function sendAlbum(caption) {
+  const d = get(albumDraft);
+  if (!d) return;
+  albumDraft.set(null);
+  await act(() => App.SendPickedAlbum(...target(d.conv), d.channel, d.thread, d.files.map((f) => f.token), caption.trim()));
+}
 /** Offers files dropped on the chat (in a group, where pickAndSend posts). The window never sends a path: Go asks the
  *  user in its own dialog and hands back a one-time number per file (SEC-WV-1, app_filetickets.go); a no sends nothing. */
 export async function sendPaths(conv, paths, channel = '', thread = '') {
   if (!paths?.length) return;
   // the dialog names the chat, and the numbers are good for this chat only
-  const picked = await act(() => conv.kind === 'group'
-    ? App.OfferDroppedFiles('group', conv.groupId, paths)
-    : App.OfferDroppedFiles('dm', conv.pubKey, paths));
-  for (const f of picked || []) {
-    if (conv.kind === 'group') await postInGroup(conv, () => App.SendPickedGroupFile(conv.groupId, channel, thread, f.token));
-    else await act(() => App.SendPickedFile(conv.pubKey, f.token));
-  }
+  const picked = await act(() => App.OfferDroppedFiles(...target(conv), paths));
+  await sendPicked(conv, picked, channel, thread);
 }
 export const accept = (id) => act(() => App.AcceptFile(id));
 export const decline = (id) => act(async () => { await App.DeclineFile(id); return refresh(id); });
@@ -107,6 +132,7 @@ async function refresh(id) {
 
 export function clearTransfers() {
   transfers.set({});
+  clearAlbums();
 }
 
 // share of a transfer done, 0..1
@@ -117,5 +143,3 @@ export function eta(t) {
   if (!t || !t.rate || t.state !== 'active') return 0;
   return Math.max(0, Math.round((t.size - t.done) / t.rate));
 }
-
-export async function sendAlbum(_caption) {}

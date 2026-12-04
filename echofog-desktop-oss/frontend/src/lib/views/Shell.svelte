@@ -13,6 +13,8 @@
   import { chats, activeId, listedChats, activeChannel, openChat } from '../stores/chats.js';
   import { sendPaths } from '../stores/files.js';
   import { handleFileDrop } from '../filedrop.js';
+  import AlbumCompose from '../features/chat/AlbumCompose.svelte';
+  import AlbumViewer from '../features/chat/AlbumViewer.svelte';
   import { get } from 'svelte/store';
   import { isCallActive, initCallEvents } from '../stores/call.store.js';
   import { loadPeerDirectory } from '../stores/peers.store.js';
@@ -235,6 +237,8 @@
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
 <OpenLink />
+<AlbumCompose />
+<AlbumViewer />
 <LookHost />
 <ErrorScreen />
 {#if crash && crashOpen}<CrashDialog {crash} on:close={forgetCrash} />{/if}

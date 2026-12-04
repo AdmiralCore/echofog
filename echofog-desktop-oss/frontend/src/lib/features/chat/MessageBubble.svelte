@@ -10,6 +10,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Avatar from '../../components/ui/Avatar.svelte';
   import FileCard from '../../components/FileCard.svelte';
+  import AlbumGrid from './AlbumGrid.svelte';
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import PhoneCard from './PhoneCard.svelte';
@@ -174,6 +175,7 @@
       {/if}
     </button>
   {/if}
+  {#if m.album && !m.deleted}<AlbumGrid {m} {conv} />{/if}
   {#if m.deleted}
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}

@@ -95,54 +95,55 @@ test('only 2 to 10 pictures and videos make an album', () => {
 
 // ---- sending ----------------------------------------------------------------------------------------------------
 
-function bridge() {
-  const calls = [];
-  const names = { picked: [] };
-  globalThis.window = {
-    go: { main: { App: new Proxy({}, { get: (_, k) => (...args) => {
-      calls.push([k, ...args]);
-      if (k === 'PickFiles') return names.picked;
-      if (k === 'OfferDroppedFiles') return names.picked;
-      if (k === 'SendPickedFile' || k === 'PickAndSendFile') return { id: 't' + calls.length };
-      if (k === 'ListFileTransfers') return [];
-      return null;
-    } }) } },
-  };
-  return { calls, names, of: (k) => calls.filter((c) => c[0] === k) };
-}
-
+const calls = [];
+let picks = [];
+const app = new Proxy({}, { get: (_, k) => async (...args) => {
+  calls.push([k, ...args]);
+  if (k === 'PickFiles' || k === 'OfferDroppedFiles') return picks;
+  if (k === 'SendPickedFile' || k === 'PickAndSendFile') return { id: 't' + calls.length };
+  return k === 'ListFileTransfers' ? [] : null;
+} });
+const of = (k) => calls.filter((c) => c[0] === k);
 const picked = (...list) => list.map((name, i) => ({ token: 'k' + i, name, size: 1 }));
 const dm = { id: 'd:bob', kind: 'direct', pubKey: 'bob', peerId: 'bobnode' };
 
 test('several pictures chosen at once wait for one caption and go as one album', async () => {
-  const b = bridge();
-  const files = await import('../src/lib/stores/files.js');
-  const { albumDraft } = await import('../src/lib/stores/album.js');
-  const { isV2 } = await import('../src/lib/stores/protocol.js');
   const { get } = await import('svelte/store');
-  isV2.set(true);
+  const { writable } = await import('svelte/store');
+  const albumDraft = writable(null);
+  const isV2 = writable(true);
+  const stubs = {
+    '../api.js': { App: app, on: () => () => {}, errText: (e) => String(e) },
+    '../i18n/index.js': { tr: (k) => k },
+    './dialog.js': { ask: async () => true },
+    './protocol.js': { isV2 },
+    './album.js': { albumDraft, clearAlbums: () => albumDraft.set(null) },
+    '../album.js': { makesAlbum },
+  };
+  globalThis.__stub = (spec) => stubs[spec] || {};
+  const files = await import('../src/lib/stores/files.js?stubbed');
   for (const send of [() => files.pickAndSend(dm), () => files.sendPaths(dm, ['x', 'y', 'z'])]) {
-    b.calls.length = 0;
-    b.names.picked = picked('a.jpg', 'b.jpg', 'c.mp4');
+    calls.length = 0;
+    picks = picked('a.jpg', 'b.jpg', 'c.mp4');
     await send();
-    assert.equal(b.of('SendPickedFile').length + b.of('SendPickedAlbum').length, 0, 'nothing goes before the caption');
+    assert.equal(of('SendPickedFile').length + of('SendPickedAlbum').length, 0, 'nothing goes before the caption');
     assert.equal(get(albumDraft).files.length, 3);
-    await files.sendAlbum('с прогулки');
-    assert.deepEqual(b.of('SendPickedAlbum'), [['SendPickedAlbum', 'dm', 'bob', '', '', ['k0', 'k1', 'k2'], 'с прогулки']]);
+    await files.sendAlbum(' с прогулки ');
+    assert.deepEqual(of('SendPickedAlbum'), [['SendPickedAlbum', 'dm', 'bob', '', '', ['k0', 'k1', 'k2'], 'с прогулки']]);
     assert.equal(get(albumDraft), null);
   }
   // anything else goes file by file, as before
-  b.calls.length = 0;
-  b.names.picked = picked('a.jpg', 'b.zip');
+  calls.length = 0;
+  picks = picked('a.jpg', 'b.zip');
   await files.pickAndSend(dm);
-  assert.equal(b.of('SendPickedFile').length, 2);
+  assert.equal(of('SendPickedFile').length, 2);
   assert.equal(get(albumDraft), null);
   // protocol 1 keeps its own dialog
   isV2.set(false);
-  b.calls.length = 0;
+  calls.length = 0;
   await files.pickAndSend(dm);
-  assert.equal(b.of('PickAndSendFile').length, 1);
-  assert.equal(b.of('PickFiles').length, 0);
+  assert.equal(of('PickAndSendFile').length, 1);
+  assert.equal(of('PickFiles').length, 0);
 });
 
 test('the chat draws albums, and drawing a grid fetches nothing', () => {

@@ -892,6 +892,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   // a drop: the real core asks in its own dialog and hands back one-time numbers (SEC-WV-1)
   OfferDroppedFiles: (_kind, _id, paths) => (paths || []).map((p) => { const t = 'tk' + Math.random().toString(16).slice(2); dropped[t] = p; return { token: t, name: p.split(/[\/]/).pop(), size: 0 }; }),
   SendPickedFile: (pub, token) => offerFile(pub, takeDropped(token)),
+  PickFiles: () => ['park.jpg', 'lake.jpg', 'dog.mp4'].map((n) => { const t = 'tk' + Math.random().toString(16).slice(2); dropped[t] = 'C:/Users/demo/Pictures/' + n; return { token: t, name: n, size: 240000 }; }),
+  SendPickedAlbum: (kind, id, ch, th, tokens) => { for (const t of tokens) { if (kind === 'dm') offerFile(id, takeDropped(t)); else postGroupFile(id, takeDropped(t), ch, th); } },
+  TransferPicture: () => '',
   PickAndSendGroupFile: (g, ch, th) => new Promise((r) => setTimeout(() => r(postGroupFile(g, 'C:/Users/demo/Documents/roadmap-q4.xlsx', ch, th)), 300)),
   SendPickedGroupFile: (g, ch, th, token) => postGroupFile(g, takeDropped(token), ch, th),
   AcceptFile: (id) => {
