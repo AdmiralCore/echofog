@@ -23,6 +23,18 @@ export function refArgs({ ref, size, fps, kbps, out, profile }) {
     '-g', String(10 * fps), '-forced-idr', '1', '-no-scenecut', '1', '-fps_mode', 'passthrough', '-f', 'h264', out];
 }
 
+const FILLER = 12; // NAL unit type: bytes a constant bitrate is padded with, no part of the picture
+
+/** The filler of an Annex B H.264 stream (the units of type 12, start codes included) and the bitrate without it. */
+export function pictureStats(buf, frames, fps) {
+  const starts = [];
+  for (let i = buf.indexOf(1, 2); i >= 0 && i + 1 < buf.length; i = buf.indexOf(1, i + 1)) {
+    if (buf[i - 1] === 0 && buf[i - 2] === 0) starts.push({ at: i >= 3 && buf[i - 3] === 0 ? i - 3 : i - 2, type: buf[i + 1] & 31 });
+  }
+  const fillerBytes = starts.reduce((n, s, k) => (s.type === FILLER ? n + (starts[k + 1]?.at ?? buf.length) - s.at : n), 0);
+  return { fillerBytes, pictureMbps: ((buf.length - fillerBytes) * 8 * fps) / frames / 1e6 };
+}
+
 /** The frame CSV of vmaf-lib from "ffprobe -show_entries packet=size,flags -of csv=p=0": no QP, layer or time. */
 export function packetsCSV(text) {
   const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
@@ -47,10 +59,11 @@ export function parity(ours, sunshine, obsLL) {
 export function compareTable(lines) {
   const f = (x) => (x == null || Number.isNaN(x) ? '-' : x.toFixed(1));
   const both = (s) => (s ? `${f(s.vmafMean)} / ${f(s.vmafP5)}` : '-');
-  const head = '| clip | scenario | ours mean / p5 | Sunshine | OBS low latency | OBS default | spread | to Sunshine | to OBS ll | p5 gap | to OBS default | on a par |\n|---|---|---|---|---|---|---|---|---|---|---|---|';
+  const head = '| clip | scenario | ours mean / p5 | Sunshine | OBS low latency | OBS default | spread | to Sunshine | to OBS ll | p5 gap | to OBS default | on a par | picture Mbit/s ours / Sunshine / OBS ll / OBS default |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|';
+  const mbps = (s) => (s?.pictureMbps == null ? '-' : s.pictureMbps.toFixed(2));
   return head + '\n' + lines.map((l) => {
     const p = l.ours && l.sunshine && l['obs-ll'] ? parity(l.ours, l.sunshine, l['obs-ll']) : null;
     const top = l.ours && l['obs-default'] ? l.ours.vmafMean - l['obs-default'].vmafMean : null;
-    return `| ${l.clip} | ${l.scenario} | ${both(l.ours)} | ${both(l.sunshine)} | ${both(l['obs-ll'])} | ${both(l['obs-default'])} | ${l.spread == null ? '-' : l.spread.toFixed(2)} | ${f(p?.gap.sunshine)} | ${f(p?.gap.obsLL)} | ${f(p?.gap.p5)} | ${f(top)} | ${p ? (p.ok ? 'да' : 'нет') : '-'} |`;
+    return `| ${l.clip} | ${l.scenario} | ${both(l.ours)} | ${both(l.sunshine)} | ${both(l['obs-ll'])} | ${both(l['obs-default'])} | ${l.spread == null ? '-' : l.spread.toFixed(2)} | ${f(p?.gap.sunshine)} | ${f(p?.gap.obsLL)} | ${f(p?.gap.p5)} | ${f(top)} | ${p ? (p.ok ? 'да' : 'нет') : '-'} | ${[l.ours, l.sunshine, l['obs-ll'], l['obs-default']].map(mbps).join(' / ')} |`;
   }).join('\n') + '\n';
 }

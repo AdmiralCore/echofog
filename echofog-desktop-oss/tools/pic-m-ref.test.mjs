@@ -29,3 +29,19 @@ test('lines put our runs beside the references, the repeats averaged', () => {
     rmSync(refs, { recursive: true, force: true });
   }
 });
+
+test('lines carry the bitrate of the picture, the mean of the repeats', () => {
+  const ours = mkdtempSync(join(tmpdir(), 'ours-'));
+  const refs = mkdtempSync(join(tmpdir(), 'refs-'));
+  try {
+    const put = (dir, name, pictureMbps) => writeFileSync(join(dir, name + '.json'), JSON.stringify({ vmafMean: 80, vmafP5: 70, pictureMbps }));
+    put(ours, 'cuts-1080p60_12-r1', 10);
+    put(refs, 'cuts-1080p60_12-sunshine-r1', 8);
+    put(refs, 'cuts-1080p60_12-sunshine-r2', 9);
+    const [line] = collectLines(ours, refs);
+    assert.deepEqual([line.ours.pictureMbps, line.sunshine.pictureMbps], [10, 8.5]);
+  } finally {
+    rmSync(ours, { recursive: true, force: true });
+    rmSync(refs, { recursive: true, force: true });
+  }
+});

@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIPS, SCENARIOS, selectClips } from './pic-m-sweep.mjs';
 import { score } from './vmaf-compare.mjs';
-import { PROFILES, compareTable, packetsCSV, refArgs } from './pic-m-ref-lib.mjs';
+import { PROFILES, compareTable, packetsCSV, pictureStats, refArgs } from './pic-m-ref-lib.mjs';
 
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 
@@ -22,7 +22,8 @@ function repeatsOf(dir, files, prefix) {
   const rs = files.filter((f) => f.startsWith(prefix + '-r') && f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
   if (!rs.length) return undefined;
   const means = rs.map((r) => r.vmafMean);
-  return { vmafMean: mean(means), vmafP5: mean(rs.map((r) => r.vmafP5)), spread: Math.max(...means) - Math.min(...means) };
+  const pictureMbps = rs.every((r) => r.pictureMbps != null) ? mean(rs.map((r) => r.pictureMbps)) : undefined;
+  return { vmafMean: mean(means), vmafP5: mean(rs.map((r) => r.vmafP5)), pictureMbps, spread: Math.max(...means) - Math.min(...means) };
 }
 
 /** The lines of compareTable: every clip and scenario that has a reference run, ours beside them. */
@@ -78,6 +79,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
             run('ffmpeg', refArgs({ ref, size: s.size, fps: s.fps, kbps: s.kbps, out: h264, profile }));
             writeFileSync(csv, packetsCSV(run('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=size,flags', '-of', 'csv=p=0', h264])));
             const res = score({ ref, h264, csv, size: s.size, fps: s.fps, kbps: s.kbps });
+            Object.assign(res, pictureStats(readFileSync(h264), res.frames, s.fps));
             writeFileSync(join(out, name + '.json'), JSON.stringify(res, null, 2));
             rmSync(h264);
             console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), 'IDR', res.idrCount, res.mbps.toFixed(2), 'Mbit/s');
