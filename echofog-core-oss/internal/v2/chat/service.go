@@ -96,7 +96,7 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
-	Log *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
+	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
