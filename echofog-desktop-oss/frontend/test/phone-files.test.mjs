@@ -106,3 +106,7 @@ test('after lost events every transfer is read again', async () => {
   await s.answer();
   assert.deepEqual(s.got.map((t) => t.id), ['a', 'b', 'c']);
 });
+
+test('on the phone the paper clip asks the host, not the picker of several files of a computer', () => {
+  assert.match(src('stores/files.js'), /if \(!get\(isV2\) \|\| onPhone\(\)\) \{/);
+});
