@@ -37,33 +37,46 @@ func PadPersonal(m *PersonalMessageProto) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	size, pad, ok := bucketOf(len(plain))
+	if !ok {
+		return nil, ErrTooLarge
+	}
+	if pad == 0 {
+		return plain, nil
+	}
+	base.Pad = make([]byte, pad)
+	out, err := objects.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != size {
+		return nil, errors.New("chat/pb: padding miscounted")
+	}
+	return out, nil
+}
+
+// bucketOf is the bucket a serialised message of n bytes without a pad is brought to, and the
+// length of the pad that does it (0: the message is the bucket already).
+func bucketOf(n int) (size, pad int, ok bool) {
 	for _, size := range Buckets {
-		n := size - len(plain)
+		room := size - n
 		switch {
-		case n < 0:
+		case room < 0:
 			continue
-		case n == 0:
-			return plain, nil
+		case room == 0:
+			return size, 0, true
 		}
 		// the pad field costs a tag byte, its length varint and the pad itself; an empty pad is
 		// omitted by the canonical encoding, so it is at least one byte
 		for k := 1; k <= 3; k++ {
-			p := n - 1 - k
+			p := room - 1 - k
 			if p >= 1 && protowire.SizeVarint(uint64(p)) == k {
-				base.Pad = make([]byte, p)
-				out, err := objects.Marshal(base)
-				if err != nil {
-					return nil, err
-				}
-				if len(out) != size {
-					return nil, errors.New("chat/pb: padding miscounted")
-				}
-				return out, nil
+				return size, p, true
 			}
 		}
 		// no pad length gives this size exactly (one byte short of a varint step): next bucket
 	}
-	return nil, ErrTooLarge
+	return 0, 0, false
 }
 
 // ParsePersonal parses a canonical PersonalMessageProto of at most the largest bucket. The control

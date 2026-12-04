@@ -116,6 +116,7 @@ func New(cfg Config) (*Engine, error) {
 	}
 	e.log = convlog.New(&kvStorage{kv: cfg.Store, ids: cfg.IDs}, cfg.Pub[:], cfg.Sign)
 	e.log.SetClock(cfg.Now) // events are dated, and a pushed pixel judged, by the node's clock
+	e.log.SetSizeLimits(carried(fieldConvSync), carried(fieldConvEvent))
 	if cfg.Rules != nil {
 		e.log.SetGroupRules(cfg.Rules)
 	}
@@ -219,7 +220,7 @@ func (e *Engine) sendAll(ctx context.Context, to [][32]byte, pm *chatpb.Personal
 	var last error
 	ok := len(to) == 0
 	for _, pub := range to {
-		if err := e.cfg.Net.Send(ctx, NodeOf(pub), pm); err != nil {
+		if err := e.send(ctx, NodeOf(pub), pm); err != nil {
 			last = err
 			continue
 		}
@@ -406,7 +407,7 @@ func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
 	if err != nil {
 		return
 	}
-	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
+	_ = e.send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 }
 
 // helloGap is the least time between two comparisons that sessions with one member start.
@@ -438,7 +439,7 @@ func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {
 	if err != nil {
 		return
 	}
-	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
+	_ = e.send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 }
 
 func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
@@ -474,7 +475,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		if err != nil {
 			continue
 		}
-		_ = e.cfg.Net.Send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b})
+		_ = e.send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 	}
 }
 
@@ -488,7 +489,7 @@ func (e *Engine) Hello(ctx context.Context, peer [32]byte) error {
 	if err != nil {
 		return err
 	}
-	return e.cfg.Net.Send(ctx, NodeOf(peer), &chatpb.PersonalMessageProto{ConvSync: b})
+	return e.send(ctx, NodeOf(peer), &chatpb.PersonalMessageProto{ConvSync: b})
 }
 
 // Stub is an event of a kind this build does not know: stored, synced and passed on, shown as a stub.

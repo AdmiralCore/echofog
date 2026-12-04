@@ -164,7 +164,7 @@ func (e *Engine) sendNews(k newsKey, msg []byte) {
 }
 
 func (e *Engine) sendSyncBytes(node [32]byte, b []byte) {
-	_ = e.cfg.Net.Send(context.Background(), node, &chatpb.PersonalMessageProto{ConvSync: b})
+	_ = e.send(context.Background(), node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
 }
 
 // ---- hearing -------------------------------------------------------------------------------------------
