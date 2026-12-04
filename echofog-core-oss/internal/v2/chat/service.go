@@ -99,6 +99,9 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
+	// Intro is this account's own introduction, carried by the letter that starts a session; nil or
+	// a nil result: none.
+	Intro func() *chatpb.Intro
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
 	// when Mail is a QueueMail.
 	Addresses Addresses

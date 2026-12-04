@@ -763,3 +763,34 @@ func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error
 		return nil, ctx.Err()
 	}
 }
+
+// Introduction is what an account said of itself in an intro (services.md §4.2.1), after its objects
+// were checked.
+type Introduction struct {
+	Anchors  []objects.Anchor
+	Seq      uint64
+	Private  *chatpb.QueueRef
+	Recovery *chatpb.QueueRef
+	Meet     []byte
+}
+
+const (
+	// maxUnverified bounds the introductions kept of accounts that are not contacts.
+	maxUnverified = 200
+	// unverifiedLife is how long one of them is kept.
+	unverifiedLife = 14 * 24 * time.Hour
+)
+
+// ErrBadIntro is an intro whose objects do not hold for the account that sent it.
+var ErrBadIntro = errors.New("chat: the introduction does not hold")
+
+// Introducer is the optional part of a Directory that takes introductions.
+type Introducer interface {
+	Offer(account [32]byte, in *chatpb.Intro) error
+}
+
+// Offer takes the introduction an account sent.
+func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error { return nil }
+
+// Introduced is the introduction kept of an account.
+func (d *KnownDir) Introduced(account [32]byte) (Introduction, bool) { return Introduction{}, false }
