@@ -93,6 +93,8 @@ func (i *instance) chatMethods() map[string]any {
 		"ChatMessage":           chats.ChatMessage,
 		"ChatSend":              chats.ChatSend,
 		"ChatMarkRead":          chats.ChatMarkRead,
+		"GetReadReceipts":       func() bool { return i.app.ReadReceipts() },
+		"SetReadReceipts":       i.app.SetReadReceipts,
 		"ChatEdit":              chats.ChatEdit,
 		"ChatDelete":            chats.ChatDelete,
 		"ChatReact":             chats.ChatReact,

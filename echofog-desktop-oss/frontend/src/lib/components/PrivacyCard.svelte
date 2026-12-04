@@ -13,6 +13,8 @@
   let busy = '';
   let saved = false;
   let receipts = null; // null: the node has no such setting
+  // the phone has no settings of who may write and call: it does not ask for them
+  const onPhone = typeof window !== 'undefined' && !!window.__efandroid;
 
   async function load() {
     try {
@@ -75,7 +77,7 @@
   }
 
   onMount(() => {
-    load();
+    if (!onPhone) load();
     loadReceipts();
   });
 </script>
@@ -105,15 +107,17 @@
       </select>
     </label>
     <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
+  {/if}
 
-    {#if receipts !== null}
-      <label class="check">
-        <input type="checkbox" role="switch" checked={receipts} disabled={!!busy} on:change={(e) => setReceipts(e.currentTarget.checked)} />
-        <span>{$t('chats.receipts.switch')}</span>
-      </label>
-      <p class="small faint">{$t('chats.receipts.hint')}</p>
-    {/if}
+  {#if receipts !== null}
+    <label class="check">
+      <input type="checkbox" role="switch" checked={receipts} disabled={!!busy} on:change={(e) => setReceipts(e.currentTarget.checked)} />
+      <span>{$t('chats.receipts.switch')}</span>
+    </label>
+    <p class="small faint">{$t('chats.receipts.hint')}</p>
+  {/if}
 
+  {#if privacy}
     <div class="sub">
       <div class="eyebrow">{$t('settings.blocked')}</div>
       {#each blocked as b (b.peer_id)}
@@ -126,7 +130,7 @@
         <p class="small faint">{$t('settings.blockedEmpty')}</p>
       {/each}
     </div>
-  {:else if !error}
+  {:else if !error && !onPhone}
     <p class="small faint row"><span class="spinner"></span> {$t('common.loading')}</p>
   {/if}
 </div>

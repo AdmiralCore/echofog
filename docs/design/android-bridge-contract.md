@@ -32,7 +32,7 @@ in its own dialog first.
 - Contacts: `GetContacts`, `GetContactLink`, `AddContactByKey`*, `DeleteContact`, `SetContactProfile`,
   `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`.
 - Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
-  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`.
+  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
   `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*.
 - Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`*,
