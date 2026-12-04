@@ -78,7 +78,11 @@ func probeLock() error {
 	if err := memcall.TryLock(page); err != nil {
 		return err
 	}
-	return memcall.Unlock(page)
+	if err := memcall.Unlock(page); err != nil {
+		// the library's text carries the address of the page
+		return errors.New("secret: a locked page cannot be unlocked")
+	}
+	return nil
 }
 
 var (
