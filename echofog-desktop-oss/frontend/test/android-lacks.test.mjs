@@ -25,7 +25,7 @@ const GATES = [
   ['features/chat/ContactProfile.svelte', 'calls', /\{#if offers\('calls'\)\}\s*<button class="q" title=\{\$t\('chats\.call'\)\}/],
   ['features/chat/ContactProfile.svelte', 'notify', /\{#if offers\('notify'\)\}\s*<NotifyChoice/],
   ['features/chat/ChannelRow.svelte', 'calls', /\{#if !ch\.voice \|\| offers\('calls'\)\}/],
-  ['features/chat/Composer.svelte', 'files', /\{#if offers\('files'\)\}\s*\{#if files && !editing\}\s*<button type="button" class="attach" title=\{\$t\('files\.attach'\)\}/],
+  ['components/FileCard.svelte', 'fileStore', /\{#if offers\('fileStore'\)\}\s*<button[^>]*aria-pressed=\{!!xfer\.pinned\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /!inThread && offers\('saved'\)\}<button class="item" on:click=\{save\}/],
   ['features/chat/MessageMenu.svelte', 'saved', /m\.text && offers\('saved'\)\}<button class="item" on:click=\{saveFile\}/],
   ['views/Chats.svelte', 'saved', /savedRow = offers\('saved'\) &&/],

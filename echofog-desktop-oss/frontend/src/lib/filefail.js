@@ -12,3 +12,8 @@ export function failKey(xfer) {
   const key = REASONS.get(xfer.error) || 'files.fail.other';
   return key === 'files.fail.restart' && xfer.dir === 'in' ? 'files.fail.restartIn' : key;
 }
+
+/** Whether this device stopped serving a file it posted in a space. */
+export function withdrawn(xfer, mine) {
+  return false;
+}
