@@ -78,12 +78,22 @@ export function collapse(messages) {
       list.push(m);
       continue;
     }
+    // a deleted message of the author stays where it is; the album goes on past it
+    if (run && m.deleted && sameAuthor(run.first, m)) { list.push(m); continue; }
     close();
     const direct = !m.deleted && !m.file ? dmTag(m.meta) : null;
     list.push(direct ? { ...m, text: direct.nocap ? '' : m.text, album: { direct: true, items: direct.fids.map((fid) => ({ fid, name: '', size: 0, msg: null })) } } : m);
   }
   close();
   return { list, shownAs };
+}
+
+/** The messages that make up m as the chat draws it: of an album of a group, every file of it by the same author among
+ *  messages; of anything else, m alone. */
+export function albumMessages(messages, m) {
+  const tag = m.album && !m.album.direct ? groupTag(m.meta) : null;
+  if (!tag) return [m];
+  return messages.filter((x) => !x.deleted && x.file && sameAuthor(m, x) && groupTag(x.meta)?.id === tag.id);
 }
 
 /** How the grid is laid out for n files, how many tiles it draws and how many it only counts. */

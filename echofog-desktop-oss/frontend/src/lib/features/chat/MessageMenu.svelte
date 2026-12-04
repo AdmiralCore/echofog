@@ -1,7 +1,7 @@
 <script>
   import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
-  import { react, pinMessage, deleteMessage } from '../../stores/chats.js';
+  import { messages, react, pinMessage, deleteMessage } from '../../stores/chats.js';
   import { savedIds, toggleSaved, saveAsFile } from '../../stores/saved.js';
   import { copy } from '../../api.js';
   import { bytes } from '../../format.js';
@@ -10,7 +10,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Popover from '../../components/ui/Popover.svelte';
   import { useChat, stateOf } from './context.js';
-  import { reactionTargets } from '../../album.js';
+  import { albumMessages, reactionTargets } from '../../album.js';
 
   /** What can be done with one message; m.can (from the core) says what is allowed. */
   export let conv;
@@ -56,11 +56,17 @@
     pinMessage(m.id, !m.pinned);
   }
   async function remove() {
+    // the bubble of an album stands for all of its pictures; the one with the caption goes last, so that a refusal
+    // half way leaves an album that still says what it is
+    const parts = albumMessages($messages, m).filter((x) => x.can?.delete).reverse();
     close();
-    const msg = m.mine ? $t('chats.confirm.deleteMsg') : $t('chats.confirm.deleteTheirs', { name: $nameOf(m.sender) });
+    const msg = parts.length > 1 ? $t('chats.confirm.deleteAlbum', { n: parts.length })
+      : m.mine ? $t('chats.confirm.deleteMsg') : $t('chats.confirm.deleteTheirs', { name: $nameOf(m.sender) });
     if (!(await ask({ message: msg, confirm: $t('chats.deleteForAll'), danger: true }))) return;
-    chat.dropDraftOf(m.id);
-    deleteMessage(m.id);
+    for (const x of parts) {
+      chat.dropDraftOf(x.id);
+      if (!(await deleteMessage(x.id))) return;
+    }
   }
   function act(fn) {
     close();
