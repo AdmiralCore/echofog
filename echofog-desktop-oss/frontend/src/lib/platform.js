@@ -91,12 +91,12 @@ export const NAMES_NOT_ON_PHONE = split({
     'TakeStartLink',
   later:
     'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
-    'ChatAchievements ChatDrafts ChatForward ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
+    'ChatAchievements ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
     'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText ' +
-    'GetPrivacy GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
+    'GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
     'SetAllowContactFromSpaces SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit SetOwnProfile ' +
-    'SetPrivacy SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
+    'SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
     'TransferPicture WrappedHidden',
 });
 

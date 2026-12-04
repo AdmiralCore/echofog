@@ -98,6 +98,8 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// privacy is the choice of who may write and call (screens_privacy.go).
+	privacy *privacySetting
 	// msgs is the shared backend of chats and spaces.
 	msgs *v2api.MsgBackend
 	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
@@ -436,6 +438,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
 	kv := i.store.Store(mobileNS)
+	i.privacy = openPrivacy(kv)
+	a.SetMessagePolicy(i.privacy.writers)
 	i.boot = openEntries(kv, c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
 	i.cancels = append(i.cancels,
