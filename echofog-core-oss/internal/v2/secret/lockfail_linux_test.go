@@ -157,6 +157,10 @@ func reportedRefusal(t *testing.T) {
 	if st.Level != secret.LevelOrdinary || st.Err == nil || strings.Contains(st.Err.Error(), "abandon") {
 		t.Fatalf("status %v, %v", st.Level, st.Err)
 	}
+	// the node writes this error into its journal with the memory-protection event
+	if msg := st.Err.Error(); strings.Contains(msg, "0x") || !strings.Contains(msg, " bytes") {
+		t.Fatalf("the refusal names more or less than the size and the reason: %q", msg)
+	}
 	deadline := time.Now().Add(time.Second)
 	for secret.Probe().Level != secret.LevelOrdinary {
 		if time.Now().After(deadline) {

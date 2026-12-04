@@ -1,6 +1,8 @@
 package secret_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/awnumar/memcall"
@@ -25,6 +27,10 @@ func TestARegionTooBigToLockIsUsedAndReleased(t *testing.T) {
 	}
 	if refusal == nil {
 		t.Skip("this system locks 64 MiB")
+	}
+	// the error reaches journals: the size and the reason, no address
+	if msg := refusal.Error(); strings.Contains(msg, "0x") || !strings.Contains(msg, fmt.Sprintf("%d bytes", size)) {
+		t.Fatalf("refusal %q", msg)
 	}
 
 	buf := memguard.NewBuffer(size)
