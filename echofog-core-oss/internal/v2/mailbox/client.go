@@ -209,9 +209,9 @@ const (
 )
 
 // reconnectPause is the pause before the next try to reach an anchor after attempt failed ones:
-// 1, 2, 4, 8, then 30 s, each ±30 %.
+// 1, 2, 4, 8, then 23 s, each ±30 %: an anchor that is away is tried every 16 to 30 s.
 func reconnectPause(attempt int) time.Duration {
-	steps := [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 30 * time.Second}
+	steps := [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 23 * time.Second}
 	base := steps[min(max(attempt, 0), len(steps)-1)]
 	return base*7/10 + mrand.N(base*6/10+1)
 }

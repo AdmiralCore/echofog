@@ -428,10 +428,10 @@ func TestRunFetchesWhileItWaits(t *testing.T) {
 }
 
 func TestReconnectPauses(t *testing.T) {
-	for i, base := range []time.Duration{1, 2, 4, 8, 30, 30, 30} {
+	for i, base := range []time.Duration{1, 2, 4, 8, 23, 23, 23} {
 		base *= time.Second
-		for range 50 {
-			if p := reconnectPause(i); p < base*7/10 || p > base*13/10 {
+		for range 200 {
+			if p := reconnectPause(i); p < base*7/10 || p > min(base*13/10, 30*time.Second) {
 				t.Fatalf("attempt %d: %v", i, p)
 			}
 		}

@@ -246,7 +246,7 @@ func (r *Runtime) registerChat() {
 		chooser := r.anchorChooser()
 		recv, err = mailbox.NewReceiver(mailbox.ReceiverConfig{
 			Store:     r.cfg.Store.Store("v2/mailbox/client"),
-			Dial:      mailboxDialer{r: r, opts: r.clientDialOpt},
+			Dial:      r.ownAnchorDialer(),
 			Anchors:   chooser.Choose,
 			Reachable: chooser.Report,
 			Now:       r.clock.Now,
