@@ -90,3 +90,24 @@ func TestAChangeOfTheProfileGoesOnceToEveryContact(t *testing.T) {
 		t.Fatalf("at b: %q", name)
 	}
 }
+
+// The window hands the same profile at every start: nothing is due then, and one that has not shown it
+// has us gets no letter more.
+func TestTheSameProfileSetAgainSendsNothing(t *testing.T) {
+	net, a, b := newChatPair(t)
+	ctx := context.Background()
+	if err := a.app.SetOwnProfile(ctx, "Имя", nil); err != nil {
+		t.Fatal(err)
+	}
+	a.timers.fire()
+	a.befriend(t, b) // b has not added a
+	for range 3 {
+		if err := a.app.SetOwnProfile(ctx, "Имя", nil); err != nil {
+			t.Fatal(err)
+		}
+		a.timers.fire()
+	}
+	if got := net.profiles(a.node); len(got) != 1 {
+		t.Fatalf("%d profile letters", len(got))
+	}
+}
