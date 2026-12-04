@@ -72,12 +72,15 @@ func TestALayerAFileDrawingAVoiceAndAMoveAreNotForwarded(t *testing.T) {
 		"a drawing that is a file": `{"doodle":{"v":1,"layer":0,"ref":{"id":"00","name":"d.fogd","size":1,"root":"00"}}}`,
 		"a drawing that is no one": `{"doodle":"x"}`,
 		"a voice message":          `{"voice":{"ms":1000}}`,
-		"a move of the phone game": `{"phone":{"v":1}}`,
 	} {
 		src := post(t, w, alice, gref(g1, ""), name, md)
 		if _, err := bob.app.ChatForward(ctx, gref(g1, ""), src.ID, gref(g2, "")); !errors.Is(err, app.ErrCannotForward) {
 			t.Errorf("%s: %v, want ErrCannotForward", name, err)
 		}
+	}
+	game := phoneStart(t, w, ns, g1, 3)
+	if _, err := bob.app.ChatForward(ctx, gref(g1, ""), game, gref(g2, "")); !errors.Is(err, app.ErrCannotForward) {
+		t.Errorf("a move of the telephone game: %v, want ErrCannotForward", err)
 	}
 	if n := len(said(t, bob, gref(g2, ""))); n != 0 {
 		t.Fatalf("%d messages after refused forwards", n)
