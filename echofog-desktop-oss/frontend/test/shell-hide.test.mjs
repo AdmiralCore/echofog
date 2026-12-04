@@ -16,6 +16,7 @@ globalThis.requestAnimationFrame = (f) => setTimeout(f, 16);
 
 const { writable } = await import('./svelte-store-stub.mjs');
 const feat = await import('../src/lib/features.js');
+const entrywait = await import('../src/lib/entrywait.js');
 const view = writable('chats');
 const chats = writable([]);
 const App = new Proxy({}, { get: () => () => Promise.resolve(null) });
@@ -41,6 +42,7 @@ const stubs = {
   '../links.js': { openLinkDialog() {}, looksLikeLink: () => false },
   '../stores/peers.store.js': { loadPeerDirectory() {} },
   '../features.js': feat,
+  '../entrywait.js': entrywait,
   '../components/ui/Tooltip.svelte': { default: Slot },
 };
 globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});

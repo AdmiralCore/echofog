@@ -140,10 +140,11 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		}
 		dctx, cancel, err := s.inTime(ctx, it)
 		if err == nil {
-			err = qm.DepositTo(dctx, t, env)
+			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
 		}
 		cancel()
 		if err == nil {
+			s.dlOut(it, "mailbox", "mailbox", "deposited")
 			if stored < 0 {
 				stored = i
 			}

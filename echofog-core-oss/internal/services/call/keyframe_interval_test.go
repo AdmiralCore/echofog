@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,10 +25,15 @@ type kfRig struct {
 func newKFRig(t *testing.T) *kfRig {
 	t.Helper()
 	m := newMesh()
-	nodes, _ := newRoom(t, m, 2)
-	r := &kfRig{b: nodes[1], w: nodes[0], clk: &rwClock{t: time.Now()}}
+	// the clock is the broadcaster's from before it joins, and shows the real time until the room is set up
+	clk := &rwClock{}
+	nodes, _ := newRoomWith(t, m, 2, func(i int, cm *CallManager) {
+		if i == 1 {
+			cm.now = clk.now
+		}
+	})
+	r := &kfRig{b: nodes[1], w: nodes[0], clk: clk}
 	r.enc = &rwEncoder{clk: r.clk.now}
-	r.b.cm.now = r.clk.now
 	r.b.cm.SetLocalEncoder("screen", r.enc)
 	q, _ := tree.QualityByID("1080p60")
 	require.NoError(t, r.b.cm.StartStream("s", "screen", q))
@@ -35,7 +41,12 @@ func newKFRig(t *testing.T) *kfRig {
 	require.Eventually(t, func() bool {
 		sm, ok := r.b.cm.StreamTree("s")
 		return ok && len(sm.DistributionTree[r.b.id]) > 0
-	}, 5*time.Second, 20*time.Millisecond)
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond)
+	// from here on only the test ticks, and the viewer asks only through viewerAsks: the room loops, on the real
+	// clock, would ask for key pictures too, and so would a request of the viewer still going over the mesh
+	m.kill(r.w.id)
+	holdTicks(t, m, nodes...)
+	r.clk.freeze()
 	return r
 }
 

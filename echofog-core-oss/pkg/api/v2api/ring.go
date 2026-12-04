@@ -2,9 +2,11 @@ package v2api
 
 import (
 	"encoding/hex"
+	"regexp"
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/door"
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
@@ -16,12 +18,25 @@ const (
 	// WhoEveryone: the shared package must not import the protocol-1 node; a facade test keeps them equal).
 	WhoNobody   = "nobody"
 	WhoEveryone = "everyone"
+	// WhoContacts is the default answer: whoever is not a message request rings.
+	WhoContacts = "contacts"
 
 	// ringWindow is how old an invitation may be and still ring (generous for clocks that differ).
 	ringWindow = 2 * time.Minute
 	// ringSeen bounds the invitations remembered so that one rings once.
 	ringSeen = 512
 )
+
+var (
+	inviteSecret = regexp.MustCompile(`^call_[0-9a-f]{64}$`) // call.NewInviteSecret
+	inviteNode   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// ringable: an invitation is a message, and a sender may write anything where its two parts belong. Only
+// identifiers ring, so that no text or address of a message becomes a field of an event of a call.
+func ringable(callID, coordinator string) bool {
+	return (inviteSecret.MatchString(callID) || door.ValidID(callID)) && inviteNode.MatchString(coordinator)
+}
 
 // WatchCalls (re)subscribes the ring watcher to the chats.
 func (b *MsgBackend) WatchCalls(cb func(IncomingCall), who func() string) {
@@ -131,7 +146,7 @@ func (r *ringer) change(c app.ConvChange) {
 			continue
 		}
 		id, coord, ok := ParseCallInvite(m.Text)
-		if !ok || !r.first(m.ID) || !r.allowed(c) {
+		if !ok || !ringable(id, coord) || !r.first(m.ID) || !r.allowed(c) {
 			continue
 		}
 		from := r.b.names().of(m.Author)

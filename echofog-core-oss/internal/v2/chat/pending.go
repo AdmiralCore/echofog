@@ -85,7 +85,7 @@ func (s *Service) pendingPut(h [32]byte, p pendingLetter) error {
 func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
 	// a letter of a live session is as new as its arrival: the sender hands a call signal over only
 	// within its time (call.go)
-	status, _ := s.receive(ctx, envelope, s.cfg.Now().Unix())
+	status, _ := s.receive(dlVia(ctx, "direct"), envelope, s.cfg.Now().Unix())
 	return status
 }
 
@@ -93,7 +93,7 @@ func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
 // acknowledged: true once the letter was taken or never can be, false when that failed for a reason
 // that may pass (a lookup, the disk, the application), so that the relay keeps the item.
 func (s *Service) ReceiveItem(ctx context.Context, envelope []byte) bool {
-	_, transient := s.receive(ctx, envelope, 0)
+	_, transient := s.receive(dlVia(ctx, "mailbox"), envelope, 0)
 	return !transient
 }
 
@@ -106,6 +106,7 @@ func (s *Service) ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool {
 // ReceiveFetched is ReceiveBatch with the time each envelope lay down on its relay (unix seconds of
 // the relay; zero or missing: not known).
 func (s *Service) ReceiveFetched(ctx context.Context, envelopes [][]byte, stored []uint64) []bool {
+	ctx = dlVia(ctx, "mailbox")
 	at := func(i int) int64 {
 		if i < len(stored) {
 			return int64(min(stored[i], 1<<62))
@@ -132,7 +133,8 @@ func (s *Service) ReceiveFetched(ctx context.Context, envelopes [][]byte, stored
 	}
 	sort.SliceStable(batch, func(i, j int) bool { return batch[i].l.pm.GetCall() != nil && batch[j].l.pm.GetCall() == nil })
 	for _, o := range batch {
-		_, transient := s.finish(o.l)
+		status, transient := s.finish(o.l)
+		s.dlIn(ctx, o.l.Node[:], o.l.ID[:], status, transient)
 		o.l.done()
 		ack[o.i] = !transient
 	}
@@ -149,7 +151,9 @@ func (s *Service) receive(ctx context.Context, envelope []byte, stored int64) (s
 		return status, transient
 	}
 	defer l.done()
-	return s.finish(l)
+	status, transient = s.finish(l)
+	s.dlIn(ctx, l.Node[:], l.ID[:], status, transient)
+	return status, transient
 }
 
 // open does everything up to handing a letter over: the result is the letter, or the status. With
@@ -160,6 +164,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	}
 	raw, err := s.cfg.Crypto.OpenEnvelope(s.cfg.Self.Node, envelope)
 	if err != nil {
+		s.dlIn(ctx, nil, nil, chatpb.StatusRefused, false) // not for us, or damaged
 		return nil, chatpb.StatusRefused, false, false
 	}
 	in, err := chatpb.ParseInner(raw)
@@ -174,6 +179,13 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	l := &letter{pendingLetter: pendingLetter{Node: senderKey.ID(), Device: deviceKey.ID(), At: s.cfg.Now().UnixNano(), Stored: stored}}
 	copy(l.ID[:], in.Id)
 	l.hash = seenHash(l.Device, in.Id)
+	keep := false
+	// a letter that goes no further is written here, one that is handed over where that ends
+	defer func() {
+		if !keep && !busy {
+			s.dlIn(ctx, l.Node[:], l.ID[:], status, transient)
+		}
+	}()
 
 	// The copies of one letter come in one after the other: the one that waited finds it seen. Two at
 	// once would both pass the check, and the ratchet opens only one of them.
@@ -185,7 +197,6 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	} else if l.done = s.arriving(ctx, l.hash); l.done == nil {
 		return nil, chatpb.StatusRefused, true, false
 	}
-	keep := false
 	defer func() {
 		if !keep {
 			l.done()
@@ -195,6 +206,10 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		_ = s.cfg.Store.Delete(pendingKey(l.hash))
 		s.receiptAgain(l.hash, l.ID)
 		return nil, chatpb.StatusDuplicate, false, false
+	}
+
+	if status, transient := s.introduceKeys(l.Node, in.Intro); status != chatpb.StatusOK {
+		return nil, status, transient, false
 	}
 
 	old, have := s.pendingGet(l.hash)
@@ -235,8 +250,46 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	if err := s.pendingPut(l.hash, l.pendingLetter); err != nil {
 		return nil, chatpb.StatusRefused, true, false
 	}
+	// the letter opened: it is of this account, and so is what it says of its addresses
+	if in.Intro != nil {
+		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
+			s.rememberIntro(envelope)
+		}
+	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
+}
+
+// introduce hands the intro of a letter to the directory, before anything else of the letter is
+// checked: a stranger's first letter is verified against the keys it brings.
+func (s *Service) introduce(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(Introducer)
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	return s.introduced(node, o.Offer(node, in))
+}
+
+// introduceKeys takes the signed keys of an introduction, before its letter is opened.
+func (s *Service) introduceKeys(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(interface {
+		OfferKeys([32]byte, *chatpb.Intro) error
+	})
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	return s.introduced(node, o.OfferKeys(node, in))
+}
+
+// introduced is what follows an offer of an introduction of node.
+func (s *Service) introduced(node [32]byte, err error) (status uint32, transient bool) {
+	if err != nil {
+		return chatpb.StatusRefused, !errors.Is(err, ErrBadIntro)
+	}
+	s.mu.Lock()
+	delete(s.resolveCache, node) // an answer made before the introduction is out of date
+	s.mu.Unlock()
+	return chatpb.StatusOK, false
 }
 
 // decrypt opens the body of a letter with the session of its device, making the session for an
@@ -316,7 +369,7 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 
 // taken is what follows a letter the application took, with the state of its ratchet saved.
 func (s *Service) taken(l *letter) {
-	confirm := l.pm.GetControl() == nil
+	confirm := confirmed(l.pm)
 	if confirm {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}
@@ -330,6 +383,7 @@ func (s *Service) taken(l *letter) {
 // receipt tells the sender its letter arrived: the only confirmation for one that went through a
 // mailbox.
 func (s *Service) receipt(node [32]byte, id [16]byte) {
+	s.dlConfirm(node, id)
 	m := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}
 	_, _ = s.enqueue(node, m, false)
 }
@@ -422,7 +476,7 @@ func (s *Service) offer(p pendingLetter) {
 	// to move the ratchet.
 	l.Handed = true
 	_ = s.pendingPut(h, l.pendingLetter)
-	if pm.GetControl() == nil {
+	if confirmed(pm) {
 		s.receipt(p.Node, p.ID)
 	}
 }

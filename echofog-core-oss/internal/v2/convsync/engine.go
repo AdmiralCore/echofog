@@ -402,10 +402,12 @@ func (e *Engine) Compare(ctx context.Context, c convlog.Conv, pub [32]byte) erro
 
 // greet tells the account behind node the digest of one conversation: it asks for what it lacks.
 func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
-	b, err := convlog.EncodeSync(e.log.Hello([]convlog.Conv{c}))
+	m := e.log.Hello([]convlog.Conv{c})
+	b, err := convlog.EncodeSync(m)
 	if err != nil {
 		return
 	}
+	dlSync("out", node, m, len(b))
 	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
 }
 
@@ -434,10 +436,12 @@ func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
 }
 
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {
-	b, err := convlog.EncodeSync(e.log.Want(c))
+	m := e.log.Want(c)
+	b, err := convlog.EncodeSync(m)
 	if err != nil {
 		return
 	}
+	dlSync("out", node, m, len(b))
 	_ = e.cfg.Net.Send(ctx, node, &chatpb.PersonalMessageProto{ConvSync: b})
 }
 
@@ -450,6 +454,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	if err != nil {
 		return
 	}
+	dlSync("in", from, m, len(raw))
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {
 		e.onNews(from, pub, ih)
@@ -474,6 +479,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		if err != nil {
 			continue
 		}
+		dlSync("out", from, reply, len(b))
 		_ = e.cfg.Net.Send(ctx, from, &chatpb.PersonalMessageProto{ConvSync: b})
 	}
 }
@@ -484,10 +490,12 @@ func (e *Engine) Hello(ctx context.Context, peer [32]byte) error {
 	if e.cfg.SharedGroups != nil {
 		convs = append(convs, e.cfg.SharedGroups(peer)...)
 	}
-	b, err := convlog.EncodeSync(e.log.Hello(convs))
+	m := e.log.Hello(convs)
+	b, err := convlog.EncodeSync(m)
 	if err != nil {
 		return err
 	}
+	dlSync("out", NodeOf(peer), m, len(b))
 	return e.cfg.Net.Send(ctx, NodeOf(peer), &chatpb.PersonalMessageProto{ConvSync: b})
 }
 

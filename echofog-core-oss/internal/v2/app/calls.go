@@ -15,6 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -223,6 +224,7 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 	cache := newMemberCache(c.roster, c.now, admitTTL)
 	c.host.SetCallAdmit(cache.allow)
 	if err := c.cm.JoinRoom(roomID, coord, roomKey, profile); err != nil {
+		chat.Journal(nil, "call not joined", "call", dlCallID(callID), "reason", chat.ErrorClass(err))
 		c.host.SetCallAdmit(nil)
 		return "", err
 	}
@@ -235,6 +237,7 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 	if c.wh != nil {
 		c.wh.enter(callID)
 	}
+	chat.Journal(nil, "call joined", "call", dlCallID(callID))
 	return offer, nil
 }
 
@@ -262,6 +265,7 @@ func (c *Calls) Leave() error {
 	}
 	err := c.cm.LeaveRoom()
 	c.host.SetCallAdmit(nil)
+	chat.Journal(nil, "call left", "result", chat.ErrorClass(err))
 	return err
 }
 

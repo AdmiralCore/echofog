@@ -207,6 +207,10 @@ func TestNvencTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer enc.close()
+	in, err := withLayerSwitches(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	every := cfg.idrEvery(fps)
 	start = time.Now()
 	for i := 0; i < total; i++ {
@@ -231,7 +235,7 @@ func TestNvencTiming(t *testing.T) {
 			}
 		}
 		submit := time.Since(start)
-		if err := enc.encode(tex, due, i == 0 || (every > 0 && i%every == 0)); err != nil {
+		if err := in.encode(tex, due, i == 0 || (every > 0 && i%every == 0)); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()
@@ -244,7 +248,7 @@ func TestNvencTiming(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if n != total {
-		t.Fatalf("%d frames in, %d out", total, n)
+		t.Fatalf("%d frames in, %d out: %v", total, n, enc.failed())
 	}
 	if path := os.Getenv("ECHOFOG_ENC_TIMING_CSV"); path != "" {
 		var b strings.Builder

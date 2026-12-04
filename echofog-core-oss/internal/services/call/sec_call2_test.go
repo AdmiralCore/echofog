@@ -250,8 +250,11 @@ func TestMemberBoundsAnnouncesPerBroadcaster(t *testing.T) {
 
 // A call without a door admits at most maxCallMembers: the next join is dropped and counted.
 func TestCoordinatorBoundsMembersOfACallWithoutADoor(t *testing.T) {
-	nodes, _, _ := signedRoom(t, 1)
+	nodes, _, m := signedRoom(t, 1)
 	coord := nodes[0].cm
+	// those who ask here send no heartbeats: a ticking coordinator would drop the first of them for
+	// silence while the last are still joining
+	holdTicks(t, m, nodes[0])
 	coord.mu.RLock()
 	roomKey := append([]byte(nil), coord.activeRoom.RoomKey...)
 	coord.mu.RUnlock()

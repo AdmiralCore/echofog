@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -42,7 +43,8 @@ func (a *App) ownProfile() ownProfile {
 	return p
 }
 
-// SetOwnProfile sets this account's name and picture in every space it is in. An empty name publishes
+// SetOwnProfile sets this account's name and picture in every space it is in; a change goes out half a
+// minute later, with those that followed it (member_profile_window.go). An empty name publishes
 // nothing in a space that holds no record of this account, and replaces a record that is there
 // (shownProfile); a name or a picture the record does not take is refused. The window hands the same value at
 // every start: it writes a record only into a space whose record says something else.
@@ -63,14 +65,14 @@ func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) err
 		a.publishMissing(ctx)
 		return nil
 	}
-	a.republishProfiles(ctx)
+	a.profileChanged()
 	return nil
 }
 
 // publishMissing writes the profile into the spaces whose record of this account differs from it.
 func (a *App) publishMissing(ctx context.Context) {
 	b, cv, err := a.groupEnv()
-	if err != nil {
+	if err != nil || a.gatheringProfile() {
 		return
 	}
 	l := cv.Log()
@@ -115,7 +117,8 @@ func (a *App) AllowContactFromSpaces() bool {
 	return err == nil && len(raw) == 1 && raw[0] == 1
 }
 
-// SetAllowContactFromSpaces turns the setting on or off; the profile is published again in every space.
+// SetAllowContactFromSpaces turns the setting on or off. A permit that is taken back goes out at once; the
+// rest goes as a change of the profile does.
 func (a *App) SetAllowContactFromSpaces(ctx context.Context, on bool) error {
 	v := []byte{0}
 	if on {
@@ -124,16 +127,29 @@ func (a *App) SetAllowContactFromSpaces(ctx context.Context, on bool) error {
 	if err := a.cfg.Store.Put([]byte(keyAllowSpaces), v); err != nil {
 		return err
 	}
-	a.republishProfiles(ctx)
+	if !on {
+		a.withdrawPermits(ctx)
+	}
+	a.profileChanged()
 	return nil
 }
 
-func (a *App) republishProfiles(ctx context.Context) {
-	b, _, err := a.groupEnv()
+// withdrawPermits writes at once into every space whose record of this account carries a permit.
+func (a *App) withdrawPermits(ctx context.Context) {
+	b, cv, err := a.groupEnv()
 	if err != nil {
 		return
 	}
+	l := cv.Log()
+	var with []string
+	a.pt.write.Lock() // a record that is being written now may be about to carry one
 	for _, id := range b.ids() {
+		if p, ok := l.MemberProfile(convlog.Group(id), l.Self()); ok && p.Permit != nil {
+			with = append(with, id)
+		}
+	}
+	a.pt.write.Unlock()
+	for _, id := range with {
 		a.publishProfile(ctx, id)
 	}
 }
@@ -154,8 +170,8 @@ func (a *App) shownProfile(l *convlog.Log, id string) (ownProfile, bool) {
 
 // publishProfile writes this account's profile into one space it is in (nothing when it has no name and
 // the space holds no record of it). A
-// change that comes within ten minutes of the last record is held: the last value is published once the
-// ten minutes are over (MaintainProfiles).
+// change that comes within ten minutes of the last record is held: a timer publishes the last value once
+// the ten minutes are over.
 func (a *App) publishProfile(ctx context.Context, id string) {
 	_, cv, err := a.groupEnv()
 	if err != nil {
@@ -166,7 +182,10 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	if l.Closed(c) || !l.Participant(c, l.Self()) {
 		return
 	}
-	p, say := a.shownProfile(l, id)
+	a.pt.write.Lock()
+	unlock := sync.OnceFunc(a.pt.write.Unlock)
+	defer unlock()
+	p, say := a.shownProfile(l, id) // under the lock: a writer ahead of this one may have said it
 	if !say {
 		return
 	}
@@ -179,8 +198,9 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	// taking a permit back is never held: the ten minutes do not keep a withdrawn permit alive
 	withdrawal := permit == nil
 	if p, ok := l.MemberProfile(c, l.Self()); !withdrawal || !ok || p.Permit == nil {
-		if last, ok := a.lastPublished(id); ok && now.Sub(last) < profileEvery {
+		if last, ok := a.lastPublished(id); ok && now.Sub(last) < profileEvery+profileSlack {
 			_ = a.cfg.Store.Put(dirtyKey(id), []byte{1})
+			a.holdProfile(id, last.Add(profileEvery+profileSlack).Sub(now))
 			return
 		}
 	}
@@ -190,6 +210,13 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	}
 	_ = a.cfg.Store.Delete(dirtyKey(id))
 	a.noteLastPublished(id, now)
+	// a change made since the value was read found the record not yet written, and its note may have gone
+	// with the line above, or never been made when it goes back to what the record said before
+	if a.profileStale(l, id) {
+		_ = a.cfg.Store.Put(dirtyKey(id), []byte{1})
+		a.holdProfile(id, profileEvery+profileSlack)
+	}
+	unlock() // sending is not part of the one record at a time
 	a.publishGroup(ctx, cv, c, raw)
 }
 
@@ -291,12 +318,12 @@ func (a *App) noteLastPublished(id string, at time.Time) {
 	_ = a.cfg.Store.Put(lastKey(id), b[:])
 }
 
-// MaintainProfiles keeps the profile records fresh: a change held back by the ten-minute rule is published
-// once the ten minutes are over, and a permit that ends within two days is renewed (member-profile.md §4).
-// The background loop calls it.
+// MaintainProfiles keeps the profile records fresh: a change that waits (after a restart: no timer holds it)
+// is published or timed again, and a permit that ends within two days is renewed (member-profile.md §4).
+// The background loop calls it. While changes are being gathered it leaves them alone.
 func (a *App) MaintainProfiles(ctx context.Context) {
 	b, cv, err := a.groupEnv()
-	if err != nil {
+	if err != nil || a.gatheringProfile() {
 		return
 	}
 	now := a.cfg.Clock.Now()
@@ -306,11 +333,7 @@ func (a *App) MaintainProfiles(ctx context.Context) {
 		if !l.Participant(c, l.Self()) {
 			continue
 		}
-		if _, err := a.cfg.Store.Get(dirtyKey(id)); err == nil {
-			if last, ok := a.lastPublished(id); !ok || now.Sub(last) >= profileEvery {
-				a.publishProfile(ctx, id)
-			}
-		}
+		a.publishHeld(ctx, id)
 		if p, ok := l.MemberProfile(c, l.Self()); ok && p.Permit != nil && a.AllowContactFromSpaces() &&
 			p.Permit.Until-now.Unix() < int64((2*24*time.Hour)/time.Second) {
 			a.publishProfile(ctx, id)

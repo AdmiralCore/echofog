@@ -133,6 +133,9 @@ type Config struct {
 	// ReadAfter runs fn after d and returns what cancels it: the pause between two read receipts of a chat
 	// (nil: a timer).
 	ReadAfter func(d time.Duration, fn func()) (stop func())
+	// ProfileAfter runs fn after d and returns what cancels it: the gathering of the changes of the own
+	// profile and the ten minutes between two of its records (nil: a timer).
+	ProfileAfter func(d time.Duration, fn func()) (stop func())
 	// Self is this node's account node ID, to refuse a link to oneself.
 	Self [32]byte
 	// CallPeer is this node's device ID in the call layer: a v2 call names its media coordinator by
@@ -218,6 +221,7 @@ type App struct {
 	whole     wholeState
 	gc        callBook
 	jr        joinState                       // the repeats of the join messages (groupjoin.go)
+	pt        profileTimers                   // the waits of the own profile (member_profile_window.go)
 	spc       spaceState                      // the ways between members of spaces (spaceways.go)
 	jc        joinCompareState                // the comparisons after our joins (groupcompare.go)
 	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
@@ -284,6 +288,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.running.Store(true)
 	a.startTroubleWatch()
 	a.resumeFiles()
+	a.resumeProfileTimers()
 	a.startJoinRetry()
 	a.startJoinCompare()
 	a.startSpaces()
@@ -303,6 +308,7 @@ func (a *App) Stop(ctx context.Context) error {
 	}
 	a.stopTroubleWatch()
 	a.stopJoinRetry()
+	a.stopProfileTimers()
 	a.stopJoinCompare()
 	a.stopSpaces()
 	a.stopReads()

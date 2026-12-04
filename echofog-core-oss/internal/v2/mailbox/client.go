@@ -168,6 +168,8 @@ type ReceiverConfig struct {
 	// HandleBatch, when set, is given instead of Handle all the blobs of one answer of an anchor
 	// together and says of each whether it may be acknowledged. It is called for one answer at a time.
 	HandleBatch func(ctx context.Context, blobs [][]byte, stored []uint64) []bool
+	// Taken, when set, is told of every blob the handler took and the slot of the queue it lay in.
+	Taken func(role QueueRole, name string, blob []byte)
 	// Announce is called with each new current queue, so that contacts can be told (services.md 5.2).
 	Announce func(QueueRef)
 	// Limited says the node is in background=limited mode: no long-poll.
@@ -806,6 +808,29 @@ func (r *Receiver) handle(ctx context.Context, blobs [][]byte, stored []uint64) 
 	return taken
 }
 
+// tellTaken tells Taken of what the handler took.
+func (r *Receiver) tellTaken(anchor [32]byte, batch []fetched, blobs [][]byte, taken []bool) {
+	if r.cfg.Taken == nil {
+		return
+	}
+	for i, f := range batch {
+		if i >= len(taken) || !taken[i] {
+			continue
+		}
+		r.mu.Lock()
+		q := r.queues[queueID{anchor, f.queue.Queue}]
+		var role QueueRole
+		var name string
+		if q != nil {
+			role, name = q.Role, q.Name
+		}
+		r.mu.Unlock()
+		if q != nil {
+			r.cfg.Taken(role, name, blobs[i])
+		}
+	}
+}
+
 // round reads every queue of an anchor over conn and acknowledges what the handler took. The first
 // request waits up to wait for something to come; fetching ends with pctx, the handling with ctx.
 // held, when not nil, remembers the blobs not taken, so that they are offered again only later.
@@ -863,6 +888,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 					held[f.key] = r.cfg.Now().Add(holdRetry)
 				}
 			}
+			defer r.tellTaken(anchor, batch, blobs, taken) // after the acknowledgements
 			for q, ids := range acks {
 				signer, err := keys.NewEd25519Signer(q.Seed[:])
 				if err != nil {

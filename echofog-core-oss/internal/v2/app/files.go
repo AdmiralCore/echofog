@@ -130,6 +130,8 @@ type FileLimits struct {
 	MaxPerSender int           // of them, from one contact
 	MaxTransfers int           // records kept (finished ones go first)
 	OfferTTL     time.Duration // how long an outgoing offer waits for its recipients
+	// GroupOfferTTL is the same for a file posted in a group; zero: OfferTTL
+	GroupOfferTTL time.Duration
 }
 
 // Defaults of FileLimits.
@@ -164,6 +166,9 @@ func (l FileLimits) fill() FileLimits {
 	}
 	if l.OfferTTL <= 0 {
 		l.OfferTTL = defaultOfferTTL
+	}
+	if l.GroupOfferTTL <= 0 {
+		l.GroupOfferTTL = l.OfferTTL
 	}
 	return l
 }
@@ -426,8 +431,12 @@ func (a *App) get(id string) (*xfer, error) {
 // sweepLocked ends the outgoing offers nobody took in time. It returns what changed and the shares to
 // drop; the caller does not hold the lock when it uses them.
 func (a *App) sweepLocked() (changed []Transfer, drop []*xfer) {
-	ttl, now := a.limits().OfferTTL, a.now()
+	lim, now := a.limits(), a.now()
 	for _, x := range a.fx.m {
+		ttl := lim.OfferTTL
+		if x.rec.Group != "" {
+			ttl = lim.GroupOfferTTL
+		}
 		if x.rec.Dir == DirOut && x.rec.State == FileOffered && now.Sub(time.UnixMilli(x.rec.Created)) > ttl {
 			x.rec.State, x.rec.Error = FileFailed, FileErrExpired
 			a.save(x)

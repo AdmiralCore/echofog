@@ -7,14 +7,17 @@
 package links
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
@@ -82,6 +85,8 @@ type Preview struct {
 	NotAfter time.Time
 	// Card is the verified card.
 	Card *objects.Card
+	// Intro is the parameter i of the link, checked against the card; nil when the link has none.
+	Intro *chatpb.LinkIntro
 }
 
 // Clock is the node's corrected clock (AD13).
@@ -108,10 +113,16 @@ type Config struct {
 	Cards   CardSource
 	Inviter Inviter
 	Dialer  Dialer
+	// Intros gives the links their parameter i and takes that of a link opened; nil: neither.
+	Intros Intros
 	// Clock is required.
 	Clock Clock
 	// JoinHost is the host of the join page for the web form of links ("" = no web form).
 	JoinHost string
+	// EntryLine gives the entry line a minted link carries as n=; nil or empty: none.
+	EntryLine func() string
+	// UseEntry takes the n= line of a link being redeemed, before the dial; nil: the line is ignored.
+	UseEntry func(ctx context.Context, line string)
 	// Log receives the class of a failed redemption (policy, no-answer, timeout, ...), never the
 	// link, the card or an address. Nil keeps the log quiet.
 	Log *slog.Logger
@@ -164,6 +175,13 @@ func New(cfg Config) (*Service, error) {
 	return &Service{cfg: cfg}, nil
 }
 
+func (s *Service) withEntry(link string) string {
+	if s.cfg.EntryLine == nil {
+		return link
+	}
+	return objects.WithEntryNode(link, s.cfg.EntryLine())
+}
+
 func (s *Service) web(link string) string {
 	if s.cfg.JoinHost == "" {
 		return ""
@@ -194,6 +212,10 @@ func (s *Service) ContactLinkEpoch(ctx context.Context, epoch []byte) (*Link, er
 	if err != nil {
 		return nil, err
 	}
+	if epoch == nil {
+		url = s.withIntro(url, ic.Envelope, nil, ContactQueue, s.cfg.Clock.Now().Add(contactQueueLife), true)
+	}
+	url = s.withEntry(url)
 	return &Link{URL: url, Web: s.web(url), Expires: time.Unix(int64(ic.NotAfter), 0)}, nil
 }
 
@@ -207,10 +229,15 @@ func (s *Service) Invite(ctx context.Context, opt access.MintOptions) (*Invitati
 	if err != nil {
 		return nil, err
 	}
+	url := m.Link
+	if m.MaxEntries == 1 && len(m.Card) > 0 { // the personal link of one person
+		url = s.withIntro(url, m.Card, m.Secret, PassQueue(m.PassID), m.LinkExpires, false)
+	}
 	for i := range m.Secret {
 		m.Secret[i] = 0
 	}
-	return &Invitation{PassID: m.PassID, URL: m.Link, Web: s.web(m.Link), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
+	url = s.withEntry(url)
+	return &Invitation{PassID: m.PassID, URL: url, Web: s.web(url), Expires: m.LinkExpires, MaxEntries: m.MaxEntries}, nil
 }
 
 // Open parses and verifies a link offline at the service clock.
@@ -286,10 +313,51 @@ func open(text string, now time.Time) (*Preview, *objects.Link, error) {
 	if l.Secret != nil {
 		kind = KindInvitation
 	}
+	var intro *chatpb.LinkIntro
+	if l.Intro != nil {
+		if intro, err = checkIntro(l.Intro, c, now); err != nil {
+			return nil, nil, err
+		}
+	}
 	return &Preview{
 		Kind: kind, Node: c.NodeID, Device: c.DeviceID,
-		NotAfter: time.Unix(int64(c.Env.NotAfter), 0), Card: c,
+		NotAfter: time.Unix(int64(c.Env.NotAfter), 0), Card: c, Intro: intro,
 	}, l, nil
+}
+
+// checkIntro checks the parameter i against the card of its link (objects.md §10.1): every object
+// is of the account of the card, the prekeys are of its device, the queue lies on an anchor.
+func checkIntro(raw []byte, c *objects.Card, now time.Time) (*chatpb.LinkIntro, error) {
+	bad := func(what string, err error) (*chatpb.LinkIntro, error) {
+		if errors.Is(err, objects.ErrExpired) {
+			return nil, ErrExpired
+		}
+		return nil, fmt.Errorf("%w: %s of the link", ErrMismatch, what)
+	}
+	in, err := chatpb.ParseLinkIntro(raw)
+	if err != nil {
+		return bad("intro", err)
+	}
+	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
+	if err != nil || dl.NodeID != c.NodeID {
+		return bad("device list", err)
+	}
+	pk, err := objects.VerifyPrekeys(in.GetPrekeys(), now)
+	if err != nil || pk.DeviceID != c.DeviceID || !pk.VouchedBy(dl) {
+		return bad("prekeys", err)
+	}
+	an, err := objects.VerifyAnchors(in.GetAnchors(), now, 0)
+	if err != nil || an.NodeID != c.NodeID {
+		return bad("anchors", err)
+	}
+	q := in.GetQueue()
+	if !slices.ContainsFunc(an.List, func(a objects.Anchor) bool { return bytes.Equal(a.Node[:], q.GetAnchor()) }) {
+		return bad("queue", nil)
+	}
+	if !now.Before(time.Unix(int64(q.GetNotAfter()), 0)) {
+		return nil, ErrExpired
+	}
+	return in, nil
 }
 
 // Redeem joins by a link: it opens the link, then starts a session to the device of its card, with
@@ -303,6 +371,10 @@ func (s *Service) Redeem(ctx context.Context, link string) (node.Peer, error) {
 	}
 	if s.cfg.Dialer == nil {
 		return node.Peer{}, ErrNoDialer
+	}
+	if l.Node != "" && s.cfg.UseEntry != nil {
+		// before the dial: the entry node may be the only way to the owner of the link
+		s.cfg.UseEntry(ctx, l.Node)
 	}
 	secret := l.Secret
 	defer func() {

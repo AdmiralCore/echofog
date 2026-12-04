@@ -8,6 +8,7 @@
   import { isCallActive } from '../../stores/call.store.js';
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
+  import { messageThumb } from '../../thumb.js';
   import { t, lang } from '../../i18n/index.js';
   import { isV2 } from '../../stores/protocol.js';
   import { ask } from '../../stores/dialog.js';
@@ -79,6 +80,8 @@
     loaded = true;
   }
   onMount(loadAttachments);
+  // the thumbnails are somebody else's bytes: the same rule as in the chat
+  $: media = att.media.map((m) => ({ ...m, thumb: messageThumb(m.metadata || '', m.file).thumb }));
 
   function goTo(m) {
     dispatch('close');
@@ -139,8 +142,8 @@
 
   <div class="quick">
     <button class="q" title={$t('chats.openChat')} aria-label={$t('chats.openChat')} on:click={() => dispatch('close')}><Icon name="message" size={18} /></button>
-    {#if offers('calls')}
     <button class="q" title={$t('chats.call')} aria-label={$t('chats.call')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', false)}><Icon name="phone" size={18} /></button>
+    {#if offers('videoCall')}
     <button class="q" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', true)}><Icon name="video" size={18} /></button>
     {/if}
     <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => toggleMuted(conv.id)}><Icon name="bellOff" size={18} /></button>
@@ -158,11 +161,11 @@
 
   <div class="tab-body">
     {#if tab === 'media'}
-      {#if att.media.length}
+      {#if media.length}
         <div class="grid">
-          {#each att.media as m (m.id)}
-            <button class="tile" class:has={!!m.file.thumb} title={m.file.name} on:click={() => goTo(m)}>
-              {#if m.file.thumb}<img src={'data:image/jpeg;base64,' + m.file.thumb} alt={m.file.name} />
+          {#each media as m (m.id)}
+            <button class="tile" class:has={!!m.thumb} title={m.file.name} on:click={() => goTo(m)}>
+              {#if m.thumb}<img src={m.thumb} alt={m.file.name} />
               {:else}<Icon name="image" size={20} /><span class="tname">{m.file.name}</span>{/if}
             </button>
           {/each}

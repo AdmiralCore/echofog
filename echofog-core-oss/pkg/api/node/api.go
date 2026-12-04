@@ -518,6 +518,11 @@ type StreamStatsDTO struct {
 	StreamMetrics
 }
 
+// CallCatchUpView asks the window to catch up with the live picture on one playback slot.
+func (n *v1CallBackend) CallCatchUpView(slot string) bool {
+	return n.node != nil && n.node.CallManager != nil && n.node.CallManager.CatchUpView(slot)
+}
+
 // CallStreamStats returns the counters of one stream of the active call.
 func (n *v1CallBackend) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 	if n.node == nil || n.node.CallManager == nil {
@@ -587,7 +592,7 @@ func (n *v1CallBackend) SetupCallCallbacks(
 	}
 }
 
-const defaultUploadKbps = 10000
+const defaultUploadKbps = v2api.DefaultUploadKbps
 
 func (n *NodeApi) callUploadKbps() int {
 	if n.uploadKbps > 0 {

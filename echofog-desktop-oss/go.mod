@@ -124,3 +124,6 @@ replace github.com/apernet/quic-go => ../echofog-core-oss/third_party/quic-go
 
 // A refused memory lock must not be fatal: see ../echofog-core-oss/third_party/memcall/README.EchoFog.md.
 replace github.com/awnumar/memcall => ../echofog-core-oss/third_party/memcall
+
+// A failed compaction must not be taken for a finished one: see ../echofog-core-oss/third_party/badger/README.EchoFog.md.
+replace github.com/dgraph-io/badger/v4 => ../echofog-core-oss/third_party/badger

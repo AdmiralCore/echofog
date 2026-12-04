@@ -221,6 +221,20 @@ test('the settings can ask the Android host about staying connected, and nothing
   assert.equal(desktop.__efandroid, undefined);
 });
 
+test('the screen of a call asks the host for the accepted ring and for the sound', async () => {
+  const asked = [];
+  const answers = { 'call.accepted': '{"callId":"c","coordinator":"k","from":"f","name":"Аня"}', 'call.route': '{"route":"earpiece"}', 'call.speaker': '{"route":"speaker"}', 'call.earpiece': '{"route":"earpiece"}' };
+  const b = fakeBridge(() => Promise.resolve(''));
+  b.host = (what) => { asked.push(what); return Promise.resolve(answers[what]); };
+  const win = { __efbridge: b };
+  installShim(win, { unavailable: () => 'no' });
+  assert.equal((await win.__efandroid.call.accepted()).callId, 'c');
+  assert.deepEqual(await win.__efandroid.call.route(), { route: 'earpiece' });
+  assert.deepEqual(await win.__efandroid.call.speaker(true), { route: 'speaker' });
+  assert.deepEqual(await win.__efandroid.call.speaker(false), { route: 'earpiece' });
+  assert.deepEqual(asked, ['call.accepted', 'call.route', 'call.speaker', 'call.earpiece']);
+});
+
 test('a host request goes over the port with its own first line', async () => {
   const win = fakeWindow();
   const bridge = createPortBridge(win);
@@ -324,6 +338,30 @@ test('Android shows the desktop screens: no screen and no calls of its own', asy
   const card = readFileSync(url('lib/components/CountryCard.svelte'), 'utf8');
   assert.match(card, /bind:this=\{select\}/);
   assert.match(card, /select\.value = st\?\.code \|\| ''/);
+});
+
+// E19-CALL-HOST-1: a screen of a call reads its slots and the roster again too.
+test('lost events make the screen of a call read the roster and the slots', async () => {
+  const roster = { callId: 'c', self: 'me', coordinator: 'it', members: ['it', 'me'] };
+  const slots = [{ slot: 'a0', kind: 'audio', peer: 'it', streamId: 'voice', active: true }];
+  const asked = [];
+  const b = fakeBridge(async (name) => {
+    asked.push(name);
+    if (name === 'GetCallRoster') return JSON.stringify(roster);
+    return name === 'GetCallSlots' ? JSON.stringify(slots) : '[]';
+  });
+  const win = { __efbridge: b };
+  installShim(win, opts);
+  const lost = () => b.event(JSON.stringify({ source: 'mobile', kind: 'events.lost', event: 'efbridge:resync', data: {} }));
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  lost();
+  await settled();
+  assert.deepEqual(asked, [], 'no screen of a call: the core is not asked');
+  const got = [];
+  win.runtime.EventsOnMultiple('call:resync', (d) => got.push(d), -1);
+  lost();
+  await settled();
+  assert.deepEqual(got, [{ roster, slots }]);
 });
 
 // E19-2f: after events were lost (a full queue, or a window that slept) the screens read again.

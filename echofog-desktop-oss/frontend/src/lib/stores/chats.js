@@ -1,5 +1,6 @@
 import { writable, get, derived } from 'svelte/store';
 import { dropDrafts, reviveDrafts } from './drafts.js';
+import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
 import { soundFor } from '../notifychoices.js';
@@ -131,8 +132,8 @@ export function norm(m) {
     lookFile: hasLookFile(m),
     file: m.deleted || !m.file ? null : {
       fid: m.file.id, name: m.file.name, size: m.file.size || 0, mime: m.file.mime || '',
-      // a picture's thumbnail, sent with the offer: the chat shows it before the file is fetched
-      thumb: m.file.thumb ? 'data:image/jpeg;base64,' + m.file.thumb : '', w: m.file.w || 0, h: m.file.h || 0,
+      // a picture's thumbnail, sent with the message: the chat shows it before the file is fetched
+      ...messageThumb(m.metadata || '', m.file),
     },
     can: m.can || {},
     state,

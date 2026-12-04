@@ -280,6 +280,7 @@ type Session struct {
 	goingAway    bool
 	noPathSince  time.Time
 	onFailing    atomic.Pointer[func(PathFailure)]
+	onNote       atomic.Pointer[func(PathNote)]
 	// observeSend is a test observer of frame writes (rhythm tests); nil in production.
 	observeSend atomic.Pointer[func(pathID, typ uint64, at time.Time)]
 	// idle padding of the active path (wire.md §6.4, §9): the gap drawn from the shape policy
@@ -1466,9 +1467,14 @@ func (s *Session) tick(now time.Time) {
 		outstanding := pinging || lastSend.After(last)
 		probe := false
 		var report *PathFailure
+		var note *PathNote
 		switch {
 		case (p == active || calling) && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
 			p.failing, p.failingSince = true, now
+			note = &PathNote{SID: s.sid, Kind: p.kind, Failing: true, Trigger: "silence", Silent: silent, Threshold: tm.FailSilence, RTT: p.rtt}
+			if overdue {
+				note.Trigger, note.Threshold = "no-pong", pongDeadline
+			}
 			if next := s.pickActiveLocked(); next != nil {
 				s.active = next
 			}
@@ -1483,6 +1489,7 @@ func (s *Session) tick(now time.Time) {
 			}
 		case p.failing && last.After(p.failingSince):
 			p.failing = false // recovered; it stays a standby path
+			note = &PathNote{SID: s.sid, Kind: p.kind, RTT: p.rtt, After: now.Sub(p.failingSince)}
 		case (p == active || calling) && lastSend.After(last) && !pinging && silent >= probeAfter:
 			// The mux has no acknowledgements: data outstanding is checked with a PING, whose
 			// PONG deadline then decides.
@@ -1497,6 +1504,11 @@ func (s *Session) tick(now time.Time) {
 			probe = true
 		}
 		s.mu.Unlock()
+		if note != nil {
+			if h := s.onNote.Load(); h != nil {
+				(*h)(*note)
+			}
+		}
 		if report != nil {
 			if h := s.onFailing.Load(); h != nil {
 				(*h)(*report)
@@ -1751,6 +1763,28 @@ func (s *Session) SetOnPathFailing(f func(PathFailure)) {
 		return
 	}
 	s.onFailing.Store(&f)
+}
+
+// PathNote is one change of whether a path answers, for a journal.
+type PathNote struct {
+	SID  [16]byte
+	Kind PathKind
+	// Failing: the path was just declared not answering. Otherwise it answers again, After the declaration.
+	Failing bool
+	// Trigger is "no-pong" (a PING stayed without its PONG for Threshold) or "silence" (nothing came for
+	// Threshold with data outstanding).
+	Trigger                string
+	Silent, Threshold, RTT time.Duration
+	After                  time.Duration
+}
+
+// SetOnPathNote registers f, called without session locks for every such change; it must not block.
+func (s *Session) SetOnPathNote(f func(PathNote)) {
+	if f == nil {
+		s.onNote.Store(nil)
+		return
+	}
+	s.onNote.Store(&f)
 }
 
 // Healthy reports whether some path is neither failing nor dead.

@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -55,10 +57,39 @@ final class Bridge {
         default void confirm(String method, String args, Confirmation answer) {
             answer.no("this needs the user's yes");
         }
+
+        /** The page calls somebody: the user is asked first. A host without calls refuses. */
+        default void callInvite(String args, Confirmation answer) {
+            answer.no("calls are not here");
+        }
+
+        /** The call the invitation opened, or null when the core refused it. */
+        default void callInvited(String callId) {}
+
+        /** The page joins a call (or accepts one). A host without calls refuses. */
+        default void callJoin(String callId, Confirmation answer) {
+            answer.no("calls are not here");
+        }
+
+        /** Whether the core joined, after a yes to callJoin. */
+        default void callJoined(boolean ok) {}
+
+        /** The page leaves its call. */
+        default void callLeft() {}
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
+    // the first argument, when it is a string with nothing to unescape
+    private static final Pattern FIRST_STRING = Pattern.compile("^\\s*\\[\\s*\"([^\"\\\\]*)\"\\s*[,\\]]");
+    // The arguments of the calls the host decides about, as the page's adapter writes them. The host has no JSON
+    // parser of its own, so what is not exactly this (an escape, another count) is refused: the core would read
+    // a name the host did not.
+    private static final Pattern ONE_STRING = Pattern.compile("\\s*\\[\\s*\"[^\"\\\\]+\"\\s*]\\s*");
+    private static final Pattern JOIN =
+            Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"[^\"\\\\]*\"\\s*]\\s*");
+    private static final String UNREAD = "the call is not named plainly";
+    private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
     private static final String HOST = "host\n";
     // what changes how the app reaches the network, or dials a node the caller names and lets it
@@ -69,7 +100,8 @@ final class Bridge {
                     "RevokeContactLink", "LeaveGroup", "RemoveGroupMember");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
-            Arrays.asList("connection", "connection.ask", "connection.off");
+            Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece",
+                    "call.accepted", "call.route");
 
     private final Core core;
     private final Executor executor;
@@ -95,6 +127,12 @@ final class Bridge {
             return;
         }
         host.request(name, json -> ok(page, id, json));
+    }
+
+    /** The first argument of a call when it is a plain string, else null. */
+    static String firstString(String args) {
+        Matcher m = FIRST_STRING.matcher(args);
+        return m.find() ? m.group(1) : null;
     }
 
     static String event(String json) {
@@ -147,16 +185,43 @@ final class Bridge {
             err(page, id, "the arguments are not a list");
             return;
         }
-        if (!CONFIRMED.contains(method)) {
-            submit(page, id, method, args);
+        if ("InviteToCall".equals(method)) {
+            // ringing somebody is the user's act: the host asks, whatever in the page called
+            if (!ONE_STRING.matcher(args).matches()) {
+                err(page, id, UNREAD); // the question could not say who is called
+                return;
+            }
+            host.callInvite(args, once(page, id, method, args, result -> host.callInvited(callId(result))));
             return;
         }
+        if ("JoinRoom".equals(method)) {
+            // the host makes the phone ready for a call first: the user's yes, the microphone and its service
+            Matcher join = JOIN.matcher(args);
+            if (!join.matches()) {
+                err(page, id, UNREAD); // the yes said to one call must not go to a call the host cannot name
+                return;
+            }
+            host.callJoin(join.group(1), once(page, id, method, args, result -> host.callJoined(result != null)));
+            return;
+        }
+        if ("LeaveRoom".equals(method)) {
+            host.callLeft(); // whatever the core answers, the page's call is over
+        }
+        if (!CONFIRMED.contains(method)) {
+            submit(page, id, method, args, result -> {});
+            return;
+        }
+        host.confirm(method, args, once(page, id, method, args, result -> {}));
+    }
+
+    /** The host's answer about a call of the page: it counts once. */
+    private Confirmation once(Page page, String id, String method, String args, Consumer<String> done) {
         AtomicBoolean answered = new AtomicBoolean();
-        host.confirm(method, args, new Confirmation() {
+        return new Confirmation() {
             @Override
             public void yes() {
                 if (answered.compareAndSet(false, true)) {
-                    submit(page, id, method, args);
+                    submit(page, id, method, args, done);
                 }
             }
 
@@ -166,25 +231,35 @@ final class Bridge {
                     err(page, id, text);
                 }
             }
-        });
+        };
     }
 
-    private void submit(Page page, String id, String method, String args) {
+    private static String callId(String result) {
+        Matcher m = result == null ? null : CALL_ID.matcher(result);
+        return m != null && m.find() ? m.group(1) : null;
+    }
+
+    /** done is given the core's answer, or null when the call failed. */
+    private void submit(Page page, String id, String method, String args, Consumer<String> done) {
         try {
             executor.execute(() -> {
                 String result;
                 try {
                     result = core.call(method, args);
                 } catch (RuntimeException e) {
+                    done.accept(null);
                     err(page, id, "the call failed"); // its text may hold anything
                     return;
                 } catch (Exception e) {
+                    done.accept(null);
                     err(page, id, String.valueOf(e.getMessage()));
                     return;
                 }
+                done.accept(String.valueOf(result));
                 ok(page, id, result);
             });
         } catch (RejectedExecutionException e) {
+            done.accept(null);
             err(page, id, "the app is busy");
         }
     }

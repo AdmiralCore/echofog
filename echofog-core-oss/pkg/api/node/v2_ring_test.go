@@ -2,6 +2,7 @@ package node
 
 import (
 	"github.com/echofog/echofog-core/pkg/api/v2api"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,7 +30,12 @@ func (r *ringLog) all() []IncomingCall {
 	return append([]IncomingCall(nil), r.got...)
 }
 
-const ringInvite = convlog.CallInvitePrefix + "call_s3cret/coordinator"
+// an invitation rings only when its two parts are identifiers
+var (
+	ringCall   = "call_" + strings.Repeat("5c", 32)
+	ringCoord  = strings.Repeat("c0", 32)
+	ringInvite = convlog.CallInvitePrefix + ringCall + "/" + ringCoord
+)
 
 func fixedNow(t *testing.T) time.Time {
 	t.Helper()
@@ -61,7 +67,7 @@ func TestV2ARecentInvitationFromAContactRings(t *testing.T) {
 	now := fixedNow(t)
 	_, f, l := newRingApi(t)
 	f.push(dmChange(inviteFrom("m1", now.Add(-3*time.Second)), app.ConvEntry{}))
-	require.Equal(t, []IncomingCall{{CallID: "call_s3cret", Coordinator: "coordinator", From: nodeBob,
+	require.Equal(t, []IncomingCall{{CallID: ringCall, Coordinator: ringCoord, From: nodeBob,
 		Timestamp: now.Add(-3 * time.Second).UnixMilli()}}, l.all())
 }
 
@@ -72,7 +78,7 @@ func TestV2AnInvitationThatWaitedIsMissedNotRinging(t *testing.T) {
 	got := l.all()
 	require.Len(t, got, 1)
 	require.True(t, got[0].Missed, "from a relay's mailbox, long after the call: it only shows as missed")
-	require.Equal(t, "call_s3cret", got[0].CallID)
+	require.Equal(t, ringCall, got[0].CallID)
 }
 
 func TestV2TheSameInvitationRingsOnce(t *testing.T) {

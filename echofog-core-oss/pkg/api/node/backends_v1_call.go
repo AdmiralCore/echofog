@@ -27,6 +27,8 @@ func (n *NodeApi) ActiveGroupCall(groupID string) (GroupCall, bool) {
 	return n.callDomain().ActiveGroupCall(groupID)
 }
 
+func (n *NodeApi) CallCatchUpView(slot string) bool { return n.callDomain().CallCatchUpView(slot) }
+
 func (n *NodeApi) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 	return n.callDomain().CallStreamStats(streamID)
 }

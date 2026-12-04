@@ -81,6 +81,7 @@ func cmdRun(args []string) error {
 		log.Warn("could not write the status snapshot", "err", err)
 	}
 	startDatagramEcho(ctx, a.rt)
+	entries = append(openEntryList(a, bootstrap.BuiltinRaw(), bootstrap.ListKeys, log).Entries(), entries...)
 	if *join != "" {
 		go joinCard(ctx, a, *join, log)
 	}

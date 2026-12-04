@@ -13,8 +13,9 @@ contact changes. The core follows the window and the service (foreground, limite
 connected is opt-in: the app asks once; without a yes there is no service, and a scheduled job fetches the
 mailbox about every 15 minutes, with no push service. A new message shows a notification that says only "New
 message"; a stranger's request is quiet.
-**What does not yet:** files, calls and most settings; locking the app with a password; showing the phrase again; a
-phrase with an extra passphrase; an entry list (one entry node is kept, and one given as a link stops working
+**What does not yet:** files and most settings; locking the app with a password; showing the phrase again; a
+phrase with an extra passphrase; video calls, calls of groups and voice rooms (a voice call of two rings and has its
+screen: `Ringer`, `CallGate`; it rings only while the app is connected, there is no push); an entry list (one entry node is kept, and one given as a link stops working
 when the link's card expires); VPN. The core's own texts are Russian in both languages.
 
 ## Test harness

@@ -42,6 +42,8 @@ func newFakeUI(t *testing.T, offer string, settings ...func(*webrtc.SettingEngin
 	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
 		require.NoError(t, me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: sdp.SDESMidURI}, k))
 	}
+	// ... and the playout delay of the picture, as Chromium does
+	require.NoError(t, me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: playoutDelayURI}, webrtc.RTPCodecTypeVideo))
 	se := webrtc.SettingEngine{}
 	for _, f := range settings {
 		f(&se)

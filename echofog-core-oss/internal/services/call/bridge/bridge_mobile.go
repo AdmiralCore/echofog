@@ -1,4 +1,4 @@
-//go:build android || ios
+//go:build ios
 
 package bridge
 
@@ -8,10 +8,8 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/media"
 )
 
-// The WebRTC bridge is a desktop-only piece: it connects the Wails webview to the call
-// media. On mobile the UI is native and the media path is different, while pion would
-// drag cgo-only address helpers (wlynxg/anet) into the gomobile build. This file keeps
-// the package compiling with the same API and no media.
+// The WebRTC bridge feeds the web view of the app. The iOS build has no such screens yet; this file keeps the
+// package compiling with the same API and no media.
 
 // Local capture roles fed by the UI.
 const (
@@ -43,7 +41,7 @@ const (
 var ErrNoSlot = errors.New("all media slots are busy")
 
 // ErrUnsupported reports that the desktop media bridge is not available here.
-var ErrUnsupported = errors.New("the media bridge is not available on mobile")
+var ErrUnsupported = errors.New("the media bridge is not available on iOS")
 
 // SlotEvent tells the UI which remote source a playback track carries.
 type SlotEvent struct {
@@ -93,6 +91,7 @@ func (b *LocalMediaBridge) CreateOffer() (string, error)                 { retur
 func (b *LocalMediaBridge) SetRemoteAnswer(sdpAnswer string) error       { return ErrUnsupported }
 func (b *LocalMediaBridge) RestartOffer() (string, error)                { return "", ErrUnsupported }
 func (b *LocalMediaBridge) Counters() Counters                           { return Counters{} }
+func (b *LocalMediaBridge) CatchUp(slotID string) bool                   { return false }
 
 // WriteWhisper is not available on mobile.
 func (b *LocalMediaBridge) WriteWhisper(opus []byte, seq uint32) error { return ErrUnsupported }

@@ -110,7 +110,7 @@ func TestAForwardKeepsTextAndMetadataAndNamesTheAuthorButNotTheSource(t *testing
 	if err := alice.app.SetOwnProfile(ctx, "Аня", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	src := post(t, w, alice, gref(g1, ""), "привет", `{"tone":"shout","later":{"k":1}}`)
 
 	got, err := bob.app.ChatForward(ctx, gref(g1, ""), src.ID, gref(g2, ""))

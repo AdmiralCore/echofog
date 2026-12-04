@@ -351,6 +351,10 @@ every event, every member may write it, an empty body withdraws it, the latest o
 and the body of every older one is stripped; bounds and the taking of a stripped copy's full one are
 those of kind 14. An older build keeps and forwards it as an unknown kind.
 
+**A record of mail alone.** A member without a way (a node with a listener) leaves `card`, `secret`
+and `relay` out and names `anchors`, `space_queue` and `seal_key`, all three; `not_after` is that of the
+queue. A record with a part of a way, or without a way and without all of its mail, is refused.
+
 ## 8. Security considerations
 
 ### 8.1 What the operator of R learns

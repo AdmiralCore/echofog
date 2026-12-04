@@ -478,17 +478,36 @@ project maintainer holds the three private keys, each on separate offline media.
 ### 10.1 Format
 
 ```
-echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>]
+echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>][&i=<intro64>][&n=<entry64>]
 
 card64   = base64url-nopad( method(u8) ‖ data )
            method 0x00: data = the signed card envelope
            method 0x01: data = raw DEFLATE (RFC 1951) of the signed card envelope
 secret64 = base64url-nopad( S ), S = 16-byte access secret
 gen64    = base64url-nopad( G ), G = 16-byte exit access generation
+intro64  = base64url-nopad( LinkIntro ), at most 8192 bytes after decoding
 ```
 
-- Parameters appear in the order `v`, `card`, `s`, `e`; unknown parameters are ignored; a link with
-  `v` other than 2 is refused with "made by another version".
+```
+message LinkIntro {
+  bytes devices = 1;      // devices/2 envelope, at most 4096
+  bytes prekeys = 2;      // prekeys/2 envelope, at most 4096
+  bytes anchors = 3;      // anchors/1 envelope, at most 640 (§6a)
+  QueueRef queue = 4;     // services.md §4.2.1, role link, not_after set
+}
+```
+
+- `n` is an optional unsigned entry line, the last parameter: `bootstrap-list.md` §5. A bad `n` is
+  dropped and does not break the link.
+- Parameters appear in the order `v`, `card`, `s`, `e`, `i`; unknown parameters are ignored; a link
+  with `v` other than 2 is refused with "made by another version".
+- `i` introduces the owner of the link: the keys to write a first message with and the queue of this
+  link on the anchors, so that the message needs no session with the owner. The link has no signature
+  of its own: every object of `i` is signed, and a reader refuses the whole link unless the device
+  list and the anchors are signed by the account of the card, the prekeys are those of the device of
+  the card and named by the list, the queue has the role link and lies on one of the anchors, and no
+  object or queue has ended. A missing object, another role or a length above its limit refuses the
+  link too. A link without `i` reads as before. The whole link stays at most 16 KiB.
 - `e` is the exit access generation of the link (`services.md` §7). It is a **bearer value**, not a
   field of the card: a card is public, so a new generation written there would be readable by the
   holder of an old link. The exit refuses a tunnel that names another generation. A link without

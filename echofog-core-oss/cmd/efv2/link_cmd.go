@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/links"
 )
 
@@ -90,7 +91,8 @@ func cmdLinkContact(args []string) error {
 		return err
 	}
 	defer a.Close(ctx)
-	svc, err := links.New(links.Config{Cards: a.builder, Clock: a.clock, JoinHost: *joinHost})
+	boot := openEntryList(a, bootstrap.BuiltinRaw(), bootstrap.ListKeys, nil)
+	svc, err := links.New(links.Config{Cards: a.builder, Clock: a.clock, JoinHost: *joinHost, EntryLine: boot.ShareLine})
 	if err != nil {
 		return err
 	}
@@ -128,7 +130,9 @@ func cmdLinkJoin(args []string) error {
 	if err := a.rt.Start(ctx); err != nil {
 		return err
 	}
-	svc, err := links.New(links.Config{Dialer: a.rt, Clock: a.clock})
+	boot := openEntryList(a, bootstrap.BuiltinRaw(), bootstrap.ListKeys, nil)
+	svc, err := links.New(links.Config{Dialer: a.rt, Clock: a.clock,
+		UseEntry: func(ctx context.Context, line string) { useLinkLine(ctx, a, boot, line, nil) }})
 	if err != nil {
 		return err
 	}
