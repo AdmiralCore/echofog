@@ -200,7 +200,7 @@ export function initCallEvents() {
             callState.update((s) => ({ ...s, invite: { ...inv, state: ev.state } }));
         });
         EventsOn('call:incoming', async (ev) => {
-            if (!ev || hostRings(window)) return;
+            if (!ev || hostRings(globalThis.window)) return;
             const st = get(callState);
             if (st.inCall || st.connecting) {
                 const info = get(peerInfo);
@@ -224,7 +224,7 @@ export function initCallEvents() {
             ringUntilAnswered(ev.callId);
         });
         // on the phone the host rings and the user answers there: the page takes the call up
-        if (hostRings(window)) {
+        if (hostRings(globalThis.window)) {
             followHost({
                 host: window.__efandroid.call,
                 on: EventsOn,

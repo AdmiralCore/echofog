@@ -57,7 +57,7 @@ const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'ut
 
 test('the store and the screens of a call follow the host', () => {
   const store = src('stores/call.store.js');
-  assert.match(store, /EventsOn\('call:incoming', async \(ev\) => \{\s*if \(!ev \|\| hostRings\(window\)\) return;/);
+  assert.match(store, /EventsOn\('call:incoming', async \(ev\) => \{\s*if \(!ev \|\| hostRings\(globalThis\.window\)\) return;/);
   assert.match(store, /followHost\(\{/);
   assert.match(store, /export function ringIncoming\([^)]*\) \{\s*if \(!offers\('groupCall'\)\) return;/);
   assert.match(src('services/call.service.js'), /EventsOn\('call:resync'/);
