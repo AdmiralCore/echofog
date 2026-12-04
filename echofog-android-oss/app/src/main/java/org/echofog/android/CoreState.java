@@ -45,6 +45,9 @@ final class CoreState {
         change();
     }
 
+    /** A call runs, or not. */
+    synchronized void call(boolean running) {}
+
     /** The state that holds now: a core is started in it. */
     synchronized String current() {
         return target();

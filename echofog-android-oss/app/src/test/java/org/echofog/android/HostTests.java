@@ -804,7 +804,388 @@ public final class HostTests {
                 check(FetchRun.PERIOD_MS >= TimeUnit.MINUTES.toMillis(15), "less than 15 minutes"));
     }
 
+    // E19-CALL-HOST-1: the microphone, the foreground service and the audio route are held for one call.
+    private static final class FakePhone implements CallGate.Phone {
+        final List<String> did = new ArrayList<>();
+        boolean visible = true;
+        boolean allowed = true;
+        boolean refuseService;
+
+        @Override
+        public boolean windowVisible() {
+            return visible;
+        }
+
+        @Override
+        public boolean micAllowed() {
+            return allowed;
+        }
+
+        @Override
+        public void askMic() {
+            did.add("ask");
+        }
+
+        @Override
+        public void startService() {
+            if (refuseService) {
+                throw new IllegalStateException("not from the background");
+            }
+            did.add("service+");
+        }
+
+        @Override
+        public void stopService() {
+            did.add("service-");
+        }
+
+        @Override
+        public void audio(boolean call) {
+            did.add(call ? "audio+" : "audio-");
+        }
+
+        @Override
+        public void keepCore(boolean call) {
+            did.add(call ? "core+" : "core-");
+        }
+
+        @Override
+        public void leaveCore() {
+            did.add("leave");
+        }
+
+        @Override
+        public void dropPage() {
+            did.add("drop");
+        }
+
+        @Override
+        public void checkRoom() {
+            did.add("room?");
+        }
+
+        String take() {
+            String all = String.join(" ", did);
+            did.clear();
+            return all;
+        }
+    }
+
+    private static final class Waited implements CallGate.Waiter, CallGate.Grant {
+        final List<String> got = new ArrayList<>();
+
+        @Override
+        public void ok() {
+            got.add("ok");
+        }
+
+        @Override
+        public void no(CallGate.Refusal why) {
+            got.add("no " + why);
+        }
+
+        @Override
+        public void grant(String[] resources) {
+            got.add("grant " + String.join(",", resources));
+        }
+
+        @Override
+        public void deny() {
+            got.add("deny");
+        }
+    }
+
+    private static final String AUDIO = "android.webkit.resource.AUDIO_CAPTURE";
+    private static final String VIDEO = "android.webkit.resource.VIDEO_CAPTURE";
+    private static final String OWN = "https://app.echofog.invalid/";
+
+    private static final class Calling {
+        final FakePhone phone = new FakePhone();
+        final Clockwork clock = new Clockwork();
+        final CallGate gate = new CallGate(phone, clock);
+
+        /** A call that runs: the page opened the microphone and the core joined. */
+        Calling inCall() {
+            gate.microphone(OWN, new String[] {AUDIO}, new Waited());
+            gate.serviceStarted();
+            gate.join(new Waited());
+            gate.joined(true);
+            phone.take();
+            return this;
+        }
+    }
+
+    private static void callTests() {
+        test("the microphone goes to the app's own page only, and nothing but the microphone", () -> {
+            for (String origin : new String[] {"https://evil.example/", "http://app.echofog.invalid/",
+                    "https://app.echofog.invalid.evil.example/", "https://app.echofog.invalid:8443/",
+                    "https://user@app.echofog.invalid/", "", null}) {
+                Calling c = new Calling();
+                Waited w = new Waited();
+                c.gate.microphone(origin, new String[] {AUDIO}, w);
+                same(w.got, Arrays.asList("deny"), "origin " + origin);
+                same(c.phone.take(), "", "what " + origin + " started");
+            }
+            for (String[] asked : new String[][] {{VIDEO}, {"android.webkit.resource.PROTECTED_MEDIA_ID"}, {}}) {
+                Calling c = new Calling();
+                Waited w = new Waited();
+                c.gate.microphone(OWN, asked, w);
+                same(w.got, Arrays.asList("deny"), Arrays.toString(asked));
+                same(c.phone.take(), "", "started");
+            }
+            Calling c = new Calling();
+            Waited w = new Waited();
+            c.gate.microphone(OWN, new String[] {VIDEO, AUDIO}, w);
+            c.gate.serviceStarted();
+            same(w.got, Arrays.asList("grant " + AUDIO), "camera and microphone");
+        });
+
+        test("the microphone is given once the service of the call runs", () -> {
+            Calling c = new Calling();
+            Waited w = new Waited();
+            c.gate.microphone(OWN, new String[] {AUDIO}, w);
+            same(c.phone.take(), "core+ service+", "at the request");
+            same(w.got, new ArrayList<String>(), "before the service runs");
+            check(c.gate.serviceStarted(), "the service is not wanted");
+            same(c.phone.take(), "audio+", "once it runs");
+            same(w.got, Arrays.asList("grant " + AUDIO), "answer");
+        });
+
+        test("the microphone permission is asked at the call; a no means no call", () -> {
+            Calling c = new Calling();
+            c.phone.allowed = false;
+            Waited mic = new Waited();
+            c.gate.microphone(OWN, new String[] {AUDIO}, mic);
+            same(c.phone.take(), "ask", "the question");
+            c.gate.micAnswered();
+            same(mic.got, Arrays.asList("deny"), "the page's microphone");
+            Waited join = new Waited();
+            c.gate.join(join); // the page goes on without a microphone
+            same(join.got, Arrays.asList("no NO_MIC"), "the join");
+            same(c.phone.take(), "", "no second question, no service");
+            check(!c.gate.inCall(), "a call holds on");
+            c.gate.join(new Waited());
+            same(c.phone.take(), "ask", "the next attempt asks again");
+        });
+
+        test("a yes to the question starts the call", () -> {
+            Calling c = new Calling();
+            c.phone.allowed = false;
+            Waited join = new Waited();
+            c.gate.join(join);
+            c.phone.allowed = true;
+            c.gate.micAnswered();
+            c.gate.serviceStarted();
+            same(c.phone.take(), "ask core+ service+ audio+", "what happened");
+            same(join.got, Arrays.asList("ok"), "the join");
+        });
+
+        test("a hidden window starts no call", () -> {
+            Calling c = new Calling();
+            c.phone.visible = false;
+            Waited join = new Waited();
+            c.gate.join(join);
+            same(join.got, Arrays.asList("no HIDDEN"), "the join");
+            same(c.phone.take(), "", "started");
+        });
+
+        test("a service the system refuses means no call and nothing held", () -> {
+            Calling c = new Calling();
+            c.phone.refuseService = true;
+            Waited join = new Waited();
+            c.gate.join(join);
+            same(join.got, Arrays.asList("no SERVICE"), "refused at once");
+            same(c.phone.take(), "core+ core-", "held");
+            c.phone.refuseService = false;
+            Waited again = new Waited();
+            c.gate.join(again);
+            c.gate.serviceFailed();
+            same(again.got, Arrays.asList("no SERVICE"), "refused in the service");
+            same(c.phone.take(), "core+ service+ core-", "held");
+        });
+
+        test("the end of the call ends the service, the route and the core's call state", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.left();
+            same(c.phone.take(), "audio- service- core-", "at the end");
+            check(!c.gate.inCall(), "a call holds on");
+            c.clock.pass();
+            same(c.phone.take(), "", "afterwards");
+            check(!c.gate.serviceStarted(), "a late service is wanted");
+        });
+
+        test("a call left before its service ran leaves no service behind", () -> {
+            Calling c = new Calling();
+            Waited join = new Waited();
+            c.gate.join(join);
+            c.gate.left();
+            same(join.got, Arrays.asList("no SERVICE"), "the join");
+            // stopping a service that has not shown its notification yet would crash the app
+            same(c.phone.take(), "core+ service+ core-", "held");
+            check(!c.gate.serviceStarted(), "the service is told to stop itself");
+        });
+
+        test("a join the core refuses ends what was started; a refused second join ends nothing", () -> {
+            Calling c = new Calling();
+            c.gate.join(new Waited());
+            c.gate.serviceStarted();
+            c.phone.take();
+            c.gate.joined(false);
+            same(c.phone.take(), "audio- service- core-", "the first join failed");
+            c = new Calling().inCall();
+            Waited second = new Waited();
+            c.gate.join(second);
+            c.gate.joined(false);
+            same(second.got, Arrays.asList("ok"), "the second join reaches the core");
+            check(c.gate.inCall(), "the running call ended");
+            same(c.phone.take(), "", "touched");
+        });
+
+        test("a join that comes through after the call ended is left again", () -> {
+            Calling c = new Calling();
+            c.gate.join(new Waited());
+            c.gate.serviceStarted();
+            c.gate.left();
+            c.phone.take();
+            c.gate.joined(true);
+            same(c.phone.take(), "leave", "what happened");
+        });
+
+        test("a microphone that no join follows is taken back", () -> {
+            Calling c = new Calling();
+            c.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
+            c.gate.serviceStarted();
+            c.phone.take();
+            same(c.clock.lastDelay, CallGate.JOIN_WAIT_MS, "the wait");
+            c.clock.pass();
+            same(c.phone.take(), "audio- service- core- leave drop", "after it");
+        });
+
+        test("a page that is gone ends its call, in the core too", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.pageGone();
+            same(c.phone.take(), "audio- service- core- leave", "what happened");
+            c.gate.pageGone();
+            same(c.phone.take(), "", "without a call");
+        });
+
+        test("a service the system ends takes the call with it", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.serviceGone();
+            same(c.phone.take(), "audio- service- core- leave drop", "what happened");
+        });
+
+        test("a media link that stays down ends the call; one that comes back does not", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.event(LINK_DOWN);
+            same(c.clock.due.size(), 2, "the look at the room and the wait for the link");
+            c.gate.event(LINK_UP);
+            c.clock.pass();
+            check(c.gate.inCall(), "a link that came back ended the call");
+            c.phone.take();
+            c.gate.event(LINK_DOWN);
+            c.gate.event(LINK_DOWN);
+            c.clock.pass();
+            check(!c.gate.inCall(), "the call outlived its bridge");
+            check(c.phone.take().endsWith("audio- service- core- leave drop"), "what happened");
+        });
+
+        test("a call the core no longer holds ends on the phone", () -> {
+            Calling c = new Calling().inCall();
+            c.clock.pass();
+            same(c.phone.take(), "room?", "the look");
+            c.clock.pass();
+            same(c.phone.take(), "room?", "again");
+            c.gate.roomGone();
+            same(c.phone.take(), "audio- service- core- drop", "gone");
+            c.clock.pass();
+            same(c.phone.take(), "", "afterwards");
+        });
+
+        test("the page's join waits for the host, and its leaving is told", () -> {
+            List<String> told = new ArrayList<>();
+            Bridge.Confirmation[] asked = new Bridge.Confirmation[1];
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {
+                    told.add(name);
+                    reply.ok("true");
+                }
+
+                @Override
+                public void callJoin(Bridge.Confirmation answer) {
+                    told.add("join");
+                    asked[0] = answer;
+                }
+
+                @Override
+                public void callJoined(boolean ok) {
+                    told.add("joined " + ok);
+                }
+
+                @Override
+                public void callLeft() {
+                    told.add("left");
+                }
+            };
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nJoinRoom\n[\"c\",\"d\"]", out);
+            same(core.calls, new ArrayList<String>(), "before the host's yes");
+            asked[0].yes();
+            core.fail = new Exception("no");
+            bridge.onMessage("2\nJoinRoom\n[\"c\",\"d\"]", out);
+            asked[0].yes();
+            bridge.onMessage("3\nJoinRoom\n[\"c\",\"d\"]", out);
+            asked[0].no("no microphone");
+            core.fail = null;
+            bridge.onMessage("4\nLeaveRoom\n[]", out);
+            bridge.onMessage("host\n5\ncall.speaker", out);
+            bridge.onMessage("host\n6\ncall.earpiece", out);
+            same(told, Arrays.asList("join", "joined true", "join", "joined false", "join", "left",
+                    "call.speaker", "call.earpiece"), "told");
+            same(core.calls, Arrays.asList("JoinRoom [\"c\",\"d\"]", "JoinRoom [\"c\",\"d\"]", "LeaveRoom []"), "calls");
+            same(out.sent.get(2), "err\n3\nno microphone", "the refusal");
+            Out bare = new Out();
+            new Bridge(new FakeCore(), NOW, url -> {}, NO_HOST).onMessage("1\nJoinRoom\n[\"c\",\"d\"]", bare);
+            check(bare.sent.get(0).startsWith("err\n1\n"), "a host without calls let a join through");
+        });
+
+        test("the core stays in the foreground while a call runs behind a hidden window", () -> {
+            Clockwork c = new Clockwork();
+            CoreState state = new CoreState(c, c);
+            state.window(true);
+            state.coreStarted("foreground");
+            state.call(true);
+            state.window(false);
+            c.pass();
+            same(c.applied, new ArrayList<String>(), "during the call");
+            state.call(false);
+            c.pass();
+            same(c.applied, Arrays.asList("suspended"), "after it");
+        });
+
+        test("a headset comes before the earpiece, and the speaker only when asked for", () -> {
+            List<AudioRoute.Kind> all = Arrays.asList(AudioRoute.Kind.SPEAKER, AudioRoute.Kind.EARPIECE,
+                    AudioRoute.Kind.WIRED, AudioRoute.Kind.BLUETOOTH);
+            same(AudioRoute.pick(all, false), AudioRoute.Kind.BLUETOOTH, "everything");
+            same(AudioRoute.pick(all, true), AudioRoute.Kind.SPEAKER, "the speaker is asked for");
+            same(AudioRoute.pick(all.subList(0, 3), false), AudioRoute.Kind.WIRED, "no Bluetooth");
+            same(AudioRoute.pick(all.subList(0, 2), false), AudioRoute.Kind.EARPIECE, "no headset");
+            same(AudioRoute.pick(all.subList(0, 1), false), AudioRoute.Kind.SPEAKER, "a tablet");
+            same(AudioRoute.pick(new ArrayList<AudioRoute.Kind>(), false), null, "nothing");
+        });
+    }
+
+    // the events of mobile/calls.go as the binding writes them
+    private static final String LINK_DOWN =
+            "{\"data\":{\"up\":false},\"event\":\"call:media_link\",\"kind\":\"call.link\",\"source\":\"call\"}";
+    private static final String LINK_UP =
+            "{\"data\":{\"up\":true},\"event\":\"call:media_link\",\"kind\":\"call.link\",\"source\":\"call\"}";
+
     public static void main(String[] args) {
+        callTests();
         lifecycleTests();
         stateTests();
         alertTests();

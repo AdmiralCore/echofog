@@ -55,6 +55,17 @@ final class Bridge {
         default void confirm(String method, String args, Confirmation answer) {
             answer.no("this needs the user's yes");
         }
+
+        /** The page joins a call (or accepts one). A host without calls refuses. */
+        default void callJoin(Confirmation answer) {
+            answer.no("calls are not here");
+        }
+
+        /** Whether the core joined, after a yes to callJoin. */
+        default void callJoined(boolean ok) {}
+
+        /** The page leaves its call. */
+        default void callLeft() {}
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");

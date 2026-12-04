@@ -326,6 +326,30 @@ test('Android shows the desktop screens: no screen and no calls of its own', asy
   assert.match(card, /select\.value = st\?\.code \|\| ''/);
 });
 
+// E19-CALL-HOST-1: a screen of a call reads its slots and the roster again too.
+test('lost events make the screen of a call read the roster and the slots', async () => {
+  const roster = { callId: 'c', self: 'me', coordinator: 'it', members: ['it', 'me'] };
+  const slots = [{ slot: 'a0', kind: 'audio', peer: 'it', streamId: 'voice', active: true }];
+  const asked = [];
+  const b = fakeBridge(async (name) => {
+    asked.push(name);
+    if (name === 'GetCallRoster') return JSON.stringify(roster);
+    return name === 'GetCallSlots' ? JSON.stringify(slots) : '[]';
+  });
+  const win = { __efbridge: b };
+  installShim(win, opts);
+  const lost = () => b.event(JSON.stringify({ source: 'mobile', kind: 'events.lost', event: 'efbridge:resync', data: {} }));
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  lost();
+  await settled();
+  assert.deepEqual(asked, [], 'no screen of a call: the core is not asked');
+  const got = [];
+  win.runtime.EventsOnMultiple('call:resync', (d) => got.push(d), -1);
+  lost();
+  await settled();
+  assert.deepEqual(got, [{ roster, slots }]);
+});
+
 // E19-2f: after events were lost (a full queue, or a window that slept) the screens read again.
 test('lost events make the screens read every chat and the way into the network again', async () => {
   const rows = [dmRow, { ref: { kind: 'group', id: 'g' }, name: 'Место' }];
