@@ -313,6 +313,26 @@ export namespace dto {
 	        this.last_seen = source["last_seen"];
 	    }
 	}
+	export class DraftDTO {
+	    key: string;
+	    text: string;
+	    replyId?: string;
+	    replySender?: string;
+	    replyMine?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DraftDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.text = source["text"];
+	        this.replyId = source["replyId"];
+	        this.replySender = source["replySender"];
+	        this.replyMine = source["replyMine"];
+	    }
+	}
 	export class FileTransferDTO {
 	    id: string;
 	    peer: string;
