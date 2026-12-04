@@ -29,7 +29,7 @@
 
     export let tone = '';
     export let text = ''; // the plain text, or
-    export let parts = null; // its pieces: { text, href?, title?, mark? }
+    export let parts = null; // its pieces: { text, href?, title?, mark?, cls? }
     export let video = false; // drawn over a picture: the tone's own colours
     export let still = false; // motion is off: the static look only
     export let watch = true; // move only while on the screen (false where the text is known to be seen)
@@ -51,4 +51,4 @@
     $: look = toneStyleString(tone, video ? 'video' : 'chat');
 </script>
 
-<span bind:this={node} class="tone-text {classes} {video ? 'video' : 'chat'}" data-tone={entry ? tone : null} style={look || null}>{#if entry?.deco === 'flames' && !still && length <= FLAMES_MAX}{@html FLAMES}{/if}{#if glyph && entry}<span class="tg g" style="--i:-1">{@html entry.glyph}</span>{/if}{#each units as p}<svelte:element this={p.href ? 'a' : 'span'} href={p.href || null} title={p.title || null} rel={p.href ? 'noreferrer noopener' : null} on:click={(e) => p.href && openLink?.(e, p.href)}><svelte:element this={p.mark ? 'mark' : 'span'}>{#each p.chunks as c}{#if c.word}<span class="w" style="--i:{c.word[0].i}">{#each c.word as g}<span class="g" class:em={g.emoji} data-ch={g.ch} style="--i:{g.i}">{g.ch}</span>{/each}</span>{:else}{c.space}{/if}{/each}</svelte:element></svelte:element>{/each}{#if entry?.deco === 'hearts'}<span class="tone-hearts" aria-hidden="true">♥</span>{/if}</span>
+<span bind:this={node} class="tone-text {classes} {video ? 'video' : 'chat'}" data-tone={entry ? tone : null} style={look || null}>{#if entry?.deco === 'flames' && !still && length <= FLAMES_MAX}{@html FLAMES}{/if}{#if glyph && entry}<span class="tg g" style="--i:-1">{@html entry.glyph}</span>{/if}{#each units as p}<svelte:element this={p.href ? 'a' : 'span'} href={p.href || null} title={p.title || null} rel={p.href ? 'noreferrer noopener' : null} on:click={(e) => p.href && openLink?.(e, p.href)}><svelte:element this={p.mark ? 'mark' : 'span'} class={p.cls || null}>{#each p.chunks as c}{#if c.word}<span class="w" style="--i:{c.word[0].i}">{#each c.word as g}<span class="g" class:em={g.emoji} data-ch={g.ch} style="--i:{g.i}">{g.ch}</span>{/each}</span>{:else}{c.space}{/if}{/each}</svelte:element></svelte:element>{/each}{#if entry?.deco === 'hearts'}<span class="tone-hearts" aria-hidden="true">♥</span>{/if}</span>

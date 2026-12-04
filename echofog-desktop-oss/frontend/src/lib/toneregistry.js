@@ -180,7 +180,7 @@ export function toneUnits(parts) {
   let i = 0;
   const box = (ch) => ({ ch, emoji: isEmoji(ch), i: i++ });
   return parts.map((p) => {
-    const rest = { href: p.href, title: p.title, mark: p.mark };
+    const rest = { href: p.href, title: p.title, mark: p.mark, ...(p.cls ? { cls: p.cls } : {}) };
     if (total > WORDS_MAX) return { ...rest, chunks: p.text ? [{ word: [{ ch: p.text, emoji: false, i: i++ }] }] : [] };
     const chunks = p.text.split(/(\s+)/u).filter(Boolean).map((s) => {
       if (/^\s+$/u.test(s)) return { space: s };
