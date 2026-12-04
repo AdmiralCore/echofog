@@ -525,7 +525,9 @@ func (a *App) GroupMembers(id string) ([]GroupMember, error) {
 				gm.CanAddContact = p.Permit != nil && permitLive(p.Permit, a.cfg.Clock.Now()) && m.Peer != self
 			}
 			if n, ok := nodeBytes(gm.Node); ok {
-				gm.Online = a.Connected(types.PeerID(n))
+				// only a contact has told it: the profile in the space carries no such flag
+				gm.HidesPresence = a.ContactHidesPresence(gm.Node)
+				gm.Online = !gm.HidesPresence && a.Connected(types.PeerID(n))
 			}
 		}
 		out = append(out, gm)

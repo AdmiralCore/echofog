@@ -242,7 +242,7 @@ func (b *MsgBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) 
 	out := make([]GroupMemberDTO, 0, len(ms))
 	for _, m := range ms {
 		d := GroupMemberDTO{PeerID: m.Node, Role: m.Role, RoleTitle: m.Title, RoleColor: color[m.Role], IsMe: m.Self, Online: m.Online || m.Self,
-			Timeout: m.Timeout, Name: m.Name, CanAddContact: m.CanAddContact, Forked: m.Forked}
+			Timeout: m.Timeout, Name: m.Name, CanAddContact: m.CanAddContact, Forked: m.Forked, HidesPresence: m.HidesPresence}
 		if len(m.Avatar) > 0 {
 			d.Avatar = pictureDataURL(m.Avatar)
 		}

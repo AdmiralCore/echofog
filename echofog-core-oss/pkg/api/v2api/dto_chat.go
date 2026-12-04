@@ -374,6 +374,8 @@ type GroupMemberDTO struct {
 	// Name and Avatar: the member's own profile in this space (member-profile.md); the avatar is a data URL
 	Name   string `json:"name,omitempty"`
 	Avatar string `json:"avatar,omitempty"`
+	// HidesPresence: a contact that asks not to be shown as online or last seen
+	HidesPresence bool `json:"hidesPresence,omitempty"`
 	// CanAddContact: the member allowed the others of the space to add them as a contact (AddContactFromSpace)
 	CanAddContact bool `json:"canAddContact,omitempty"`
 	// what I may do to this member: remove, ban, give one of Roles (its present role included),

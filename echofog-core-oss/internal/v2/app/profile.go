@@ -33,14 +33,15 @@ const (
 	keyProfileOf  = "prof/in/"    // + node: the profile of a contact
 	// keyHidePresence holds "1" or "0" once the setting was touched
 	keyHidePresence = "prof/hide"
-	profilePause    = 30 * time.Second // edits within it make one letter
+	// keyTellAll: a change of the setting still has to go to every contact; kept so that a quit does not lose it
+	keyTellAll   = "prof/all"
+	profilePause = 30 * time.Second // edits within it make one letter
 )
 
 // profileState is what the sending of the profile keeps between calls.
 type profileState struct {
 	mu      sync.Mutex // one decision to send at a time
 	pending bool       // a change waits for the pause to end
-	all     bool       // it goes to every contact, not only to those that had a profile
 }
 
 type ownVersion struct {
@@ -62,6 +63,9 @@ func (a *App) WatchLinks() {
 		OnLinkLetter(func([32]byte, bool))
 	}); ok {
 		rt.OnLinkLetter(a.LinkLetter)
+	}
+	if due, err := a.cfg.Store.Has([]byte(keyTellAll)); err == nil && due {
+		a.profileChanged() // the last run was closed before the pause was over
 	}
 }
 
@@ -296,16 +300,19 @@ func (a *App) profileChanged() {
 		for _, e := range sent {
 			a.sendProfileLocked(strings.TrimPrefix(string(e.Key), keyProfileTo))
 		}
-		if !a.chats.prof.all {
+		if due, err := a.cfg.Store.Has([]byte(keyTellAll)); err != nil || !due {
 			return
 		}
-		a.chats.prof.all = false
 		contacts, err := a.Contacts()
 		if err != nil {
 			slog.Warn("telling the contacts of the presence setting failed", "err", err)
+			return
 		}
 		for _, c := range contacts {
 			a.sendProfileLocked(c.Node) // one that had it just now is left out there
+		}
+		if err := a.cfg.Store.Delete([]byte(keyTellAll)); err != nil {
+			slog.Warn("erasing the mark of a setting to be told failed", "err", err)
 		}
 	}
 	if a.cfg.ReadAfter != nil {
@@ -374,9 +381,9 @@ func (a *App) SetHidePresence(on bool) error {
 	if err := a.cfg.Store.Put([]byte(keyHidePresence), []byte(v)); err != nil {
 		return err
 	}
-	a.chats.prof.mu.Lock()
-	a.chats.prof.all = true
-	a.chats.prof.mu.Unlock()
+	if err := a.cfg.Store.Put([]byte(keyTellAll), []byte{1}); err != nil {
+		return err
+	}
 	a.profileChanged()
 	return nil
 }
