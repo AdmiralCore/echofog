@@ -15,7 +15,7 @@ import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 import { nextState, resendHow } from '../delivery.js';
 import { onPhone } from '../platform.js';
 import { addMissed, seen, unseen } from '../missed.js';
-import { missedBook } from './missed.js';
+import { missedBook, wipeMissed, forgetMissed } from './missed.js';
 
 // states after which a message of mine waits for nothing
 const SETTLED = ['delivered', 'read', 'expired'];
@@ -893,6 +893,7 @@ export async function addContact(key, name) {
 
 export async function deleteContact(conv) {
   await App.DeleteContact(conv.peerId);
+  forgetMissed(conv.peerId);
   dropDrafts(conv.id);
   closeOpen();
   await loadChats();
@@ -908,6 +909,7 @@ export async function acceptRequest(conv, name) {
 /** Removes a request without blocking; the conversation goes until the stranger writes again. */
 export async function dismissRequest(conv) {
   await App.DismissMessageRequest(conv.peerId);
+  forgetMissed(conv.peerId);
   dropDrafts(conv.id);
   closeOpen();
   await loadChats();
@@ -923,11 +925,13 @@ export async function dismissAllRequests() {
 /** Blocks a person: nothing from them arrives any more, and they are not told. */
 export async function blockPeer(conv) {
   await App.BlockPeer(conv.peerId);
+  forgetMissed(conv.peerId);
   await loadChats();
 }
 
 /** Blocks somebody who is no contact: the chat, a request as a rule, closes and leaves the list. */
 export async function blockRequest(conv) {
+  forgetMissed(conv.peerId);
   await App.BlockPeer(conv.peerId);
   closeOpen();
   await loadChats();
@@ -965,6 +969,7 @@ export async function leaveGroup(conv) {
 
 export function closeChats() {
   closeOpen();
+  wipeMissed();
   chats.set([]);
   clearTransfers(); // another profile may log in next
   saved.set([]);

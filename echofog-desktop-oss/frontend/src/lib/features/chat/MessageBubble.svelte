@@ -25,7 +25,7 @@
   import { parseForward } from '../../forward.js';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
-  import { deliveryView, resendHow } from '../../delivery.js';
+  import { deliveryView, deliveryText, resendHow } from '../../delivery.js';
   import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
@@ -58,7 +58,6 @@
   let stShake = false;
   let stTimer = 0;
   $: dlv = deliveryView(stateOf(m), m.reason);
-  const said = (tt, v, key) => tt(key, v.params ? { why: tt(v.params.why) } : undefined);
   let resending = false;
   async function again() {
     resending = true;
@@ -242,8 +241,8 @@
     {#if m.edited && !m.deleted}<span class="edited" title={chat.fullTime(m.editedAt)}>{$t('chats.edited')}</span>{/if}
     <span class="mtime">{time(m.ts, $lang)}</span>
     {#if m.mine && conv.kind === 'direct' && !m.deleted}
-      {#if m.failed}<span class="st err" class:shake={stShake} title={said($t, dlv, dlv.key)}>!</span>
-      {:else}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} class:stale={m.state === 'stale'} class:read={m.state === 'read'} title={$t(dlv.key)}><Icon name={dlv.icon} size={dlv.icon === 'checks' ? 14 : 13} stroke={dlv.icon === 'checks' ? 2.2 : 2.4} /></span>{/if}
+      {#if m.failed}<span class="st err" class:shake={stShake} title={deliveryText($t, stateOf(m), m.reason)}>!</span>
+      {:else}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} class:stale={m.state === 'stale'} class:read={m.state === 'read'} title={deliveryText($t, stateOf(m), m.reason)}><Icon name={dlv.icon} size={dlv.icon === 'checks' ? 14 : 13} stroke={dlv.icon === 'checks' ? 2.2 : 2.4} /></span>{/if}
     {/if}
   </span>
   {#if !m.deleted && m.reactions.length}
@@ -259,7 +258,7 @@
   {/if}
 </div>
 </div>
-{#if m.failed}<div class="fail-note small">{said($t, dlv, dlv.key)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{$t(dlv.note)}</div>{/if}
+{#if m.failed}<div class="fail-note small">{deliveryText($t, stateOf(m), m.reason)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{deliveryText($t, stateOf(m), m.reason, 'note')}</div>{/if}
 
 {#if burst}
   <!-- a burst sits over the chat, not in the feed: no layout, no scroll and no press is touched -->

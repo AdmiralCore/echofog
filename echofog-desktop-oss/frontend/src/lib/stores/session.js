@@ -5,6 +5,7 @@ import { log } from '../uilog.js';
 import { loadProtocol } from './protocol.js';
 import { forgetLocalTraces } from '../traces.js';
 import { flushDrafts, forgetDrafts, wipeDrafts } from './drafts.js';
+import { wipeMissed } from './missed.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -112,6 +113,7 @@ export async function logout() {
   await saveDrafts();
   try { await App.Logout(); } catch (_) { /* already stopped */ }
   wipeDrafts();
+  wipeMissed();
   me.set({ id: '', pubKey: '' });
   profile.set('');
   restoredNote.set(false);
@@ -121,6 +123,7 @@ export async function logout() {
 /** The Go side locked by itself (SEC-REST-1): the session is gone already; the same profile's password screen comes back. */
 export function lockedByApp() {
   wipeDrafts();
+  wipeMissed();
   me.set({ id: '', pubKey: '' });
   unlockNote.set({ reason: 'autolock' });
   screen.set('login');
@@ -131,6 +134,7 @@ export async function lock() {
   await saveDrafts();
   try { await App.Lock(); } catch (_) { /* already stopped */ }
   wipeDrafts();
+  wipeMissed();
   me.set({ id: '', pubKey: '' });
   screen.set('login');
 }
@@ -138,6 +142,7 @@ export async function lock() {
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
   forgetDrafts(name);
+  wipeMissed();
   forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');

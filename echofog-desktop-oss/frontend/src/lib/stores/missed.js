@@ -1,12 +1,16 @@
 import { writable } from 'svelte/store';
 
-// the missed calls are kept by the window: the core tells of each once
-const KEY = 'echofog.missed';
-function load() {
-  try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (_) { return {}; }
-}
+// Who called and when stays in the memory of the window only: the page's storage lies outside the profile and
+// outlives it (SEC-REST-1). The book goes with the session, the profile and the contact.
+export const missedBook = writable({});
 
-export const missedBook = writable(load());
-missedBook.subscribe((book) => {
-  try { localStorage.setItem(KEY, JSON.stringify(book)); } catch (_) { /* private mode, tests */ }
-});
+export const wipeMissed = () => missedBook.set({});
+
+export function forgetMissed(peer) {
+  missedBook.update((book) => {
+    if (!book[peer]) return book;
+    const rest = { ...book };
+    delete rest[peer];
+    return rest;
+  });
+}

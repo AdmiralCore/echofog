@@ -4,7 +4,7 @@ const MARKS = {
   waiting: { icon: 'clock', key: 'chats.dlv.queued' },
   offline: { icon: 'clock', key: 'chats.dlv.queued' },
   keys: { icon: 'clock', key: 'chats.st.keys', note: 'chats.note.keys' },
-  noroute: { icon: 'clock', key: 'chats.st.noroute', note: 'chats.note.noroute' },
+  noroute: { icon: 'clock', key: 'chats.st.noroute' },
   relayed: { icon: 'check', key: 'chats.dlv.server' },
   sent: { icon: 'check', key: 'chats.st.sent', note: 'chats.note.sent' },
   delivered: { icon: 'checks', key: 'chats.dlv.delivered' },
@@ -61,9 +61,13 @@ export function resendHow(m, phone = false) {
   const meta = m.meta || '';
   if (meta.includes('"phone"')) return null; // a move of a game is not repeated
   if (meta.includes('"voice"')) return 'voice';
+  if (m.album && !m.album.direct) return null; // the caption alone would lose the files
   if (m.file) return phone ? null : 'file'; // the phone cannot pass a file on yet
   return m.text ? 'text' : null;
 }
 
 /** The words of a state of an own message ('key' for the mark, 'note' for the line under it). */
-export function deliveryText() { return ''; }
+export function deliveryText(tt, state, reason = '', field = 'key') {
+  const v = deliveryView(state, reason);
+  return tt((field === 'note' && v.note) || v.key, v.params ? { why: tt(v.params.why) } : undefined);
+}

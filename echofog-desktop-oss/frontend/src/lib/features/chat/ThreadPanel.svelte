@@ -15,6 +15,7 @@
   import VoiceNote from './VoiceNote.svelte';
   import { parseVoice } from '../../voice.js';
   import { useChat, stateOf } from './context.js';
+  import { deliveryText } from '../../delivery.js';
   import { submitDetail } from '../../tones.js';
   import { errText } from '../../api.js';
   import { followThread, followedRoots } from '../../chatnotify.js';
@@ -182,7 +183,7 @@
               {/each}
             </div>
           {/if}
-          {#if c.mine && conv.kind === 'direct' && c.pending}<span class="small faint">{$t('chats.note.' + stateOf(c))}</span>{/if}
+          {#if c.mine && conv.kind === 'direct' && c.pending}<span class="small faint">{deliveryText($t, stateOf(c), c.reason, 'note')}</span>{/if}
         </div>
       </div>
     {:else}

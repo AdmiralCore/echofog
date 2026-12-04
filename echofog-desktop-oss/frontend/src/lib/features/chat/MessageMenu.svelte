@@ -11,6 +11,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Popover from '../../components/ui/Popover.svelte';
   import { useChat, stateOf } from './context.js';
+  import { deliveryText } from '../../delivery.js';
   import { canForward } from '../../forward.js';
   import { albumMessages, reactionTargets } from '../../album.js';
 
@@ -87,7 +88,7 @@
         <div><span class="faint small">{$t('chats.det.sent')}</span><span>{chat.fullTime(m.ts)}</span></div>
         <div><span class="faint small">{$t('chats.det.from')}</span><span>{$authorName(m)}</span></div>
         {#if m.edited}<div><span class="faint small">{$t('chats.det.edited')}</span><span>{chat.fullTime(m.editedAt)}</span></div>{/if}
-        {#if m.mine && conv.kind === 'direct'}<div><span class="faint small">{$t('chats.det.state')}</span><span>{$t('chats.st.' + stateOf(m))}</span></div>{/if}
+        {#if m.mine && conv.kind === 'direct'}<div><span class="faint small">{$t('chats.det.state')}</span><span>{deliveryText($t, stateOf(m), m.reason)}</span></div>{/if}
         {#if m.file && !parseVoice(m)}<div><span class="faint small">{$t('chats.det.file')}</span><span>{m.file.name} · {bytes(m.file.size)}</span></div>{/if}
         <div><span class="faint small">{$t('chats.det.id')}</span><span class="mono tiny-id">{m.id}</span></div>
         <p class="small faint">{$t('chats.det.e2e')}</p>
