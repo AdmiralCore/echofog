@@ -137,13 +137,21 @@ test('a press whose release never comes (the permission prompt takes the pointer
   assert.equal(sent.length, 0);
 });
 
-test('five minutes end the recording and send it', async () => {
+// the core refuses anything longer than five minutes, and one Opus frame more than that is 300.06 s: the window ends
+// the recording a second early, so a recording at the limit is never lost
+test('a recording at the limit ends at 299 s and is sent, once; holding on to 300.06 s loses nothing', async () => {
   const { fire } = button();
   await fire('pointerdown');
-  clock.advance(voice.MAX_MS);
+  clock.advance(298900);
   await settle();
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
+  clock.advance(100);
+  await settle();
+  assert.equal(sent.length, 1, 'sent by itself at 299 s');
   assert.equal(mic.recorders[0].state, 'inactive');
+  clock.advance(1060);
+  await fire('pointerup');
+  assert.equal(sent.length, 1);
 });
 
 test('a refused microphone is said in words', async () => {
