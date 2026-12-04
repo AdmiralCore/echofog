@@ -221,7 +221,7 @@ func (e *Engine) onNews(from [32]byte, pub [32]byte, ih *convlog.IHave) {
 		e.mu.Lock()
 		a.last = e.now()
 		e.mu.Unlock()
-		e.askSync(context.Background(), from, c)
+		e.askSync(context.Background(), from, c, nil)
 	})
 }
 

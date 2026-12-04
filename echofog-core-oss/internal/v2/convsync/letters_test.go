@@ -520,7 +520,6 @@ func TestAQuietSpaceIsComparedEverySixHours(t *testing.T) {
 	w.requests(1) // its letters are lost for an hour: it drops out of sight
 	w.pass(time.Hour)
 	w.lose = nil
-	w.lagging(0)
 	raw, _, err := w.ms[1].eng.Log().AppendKept(w.group, convlog.Draft{Kind: 200, Body: []byte("lost")})
 	if err != nil || len(raw) == 0 {
 		t.Fatal(err)

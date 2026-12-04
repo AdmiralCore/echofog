@@ -320,16 +320,20 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		return nil
 	}
 	_, fresh, err := e.log.Ingest(c, raw)
+	if c.Kind == convlog.KindGroup && err == nil {
+		e.exchanged(c, pub) // any letter of a member ends the waiting for its answer
+	}
 	switch {
 	case errors.Is(err, convlog.ErrStore):
 		return err
 	case errors.Is(err, convlog.ErrNotParticipant) || errors.Is(err, convlog.ErrForbidden):
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
-		if c.Kind != convlog.KindGroup || e.mayAsk(c, pub) {
-			e.askSync(ctx, from, c)
+		if c.Kind != convlog.KindGroup {
+			e.askSync(ctx, from, c, nil)
+		} else if undo, ok := e.mayAsk(c, pub); ok {
+			e.askSync(ctx, from, c, undo)
 		}
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
-		e.exchanged(c, pub)
 		e.markActive(c)
 		e.passOn(ctx, c, from, raw)
 	}
@@ -415,11 +419,16 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 // ways: it asks for what this node lacks, and tells its digest, so that the member asks for what it
 // lacks. A member that does not count this node a participant yet answers nothing.
 func (e *Engine) Compare(ctx context.Context, c convlog.Conv, pub [32]byte) error {
+	e.compare(ctx, c, pub, nil)
+	return nil
+}
+
+// compare is Compare; unsent is called when the request did not leave.
+func (e *Engine) compare(ctx context.Context, c convlog.Conv, pub [32]byte, unsent func()) {
 	e.learn(pub)
 	node := NodeOf(pub)
-	e.askSync(ctx, node, c)
+	e.askSync(ctx, node, c, unsent)
 	e.greet(ctx, c, node)
-	return nil
 }
 
 // greet tells the account behind node the digest of one conversation: it asks for what it lacks.
@@ -428,7 +437,7 @@ func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
 	if err != nil {
 		return
 	}
-	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
+	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}, nil) // in the journal
 }
 
 // helloGap is the least time between two comparisons that sessions with one member start.
@@ -455,12 +464,16 @@ func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
 	_ = e.Hello(ctx, peer)
 }
 
-func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv) {
+// askSync asks the account behind node for what we lack in c; unsent, when not nil, is called when
+// the request did not leave.
+func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv, unsent func()) {
 	b, err := convlog.EncodeSync(e.log.Want(c))
-	if err != nil {
-		return
+	if err == nil {
+		err = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}, unsent) // in the journal
 	}
-	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}) // in the journal
+	if err != nil && unsent != nil {
+		unsent()
+	}
 }
 
 func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
@@ -493,14 +506,18 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	}()
 	// the log answers only a participant of the conversation asked about, and says nothing to anybody
 	// else: a conversation we are not in and one the asker is not in look the same
-	for _, reply := range e.log.HandleSync(peerIDOf(pub), m, e.resolver()) {
+	replies := e.log.HandleSync(peerIDOf(pub), m, e.resolver())
+	if same, ok := e.nothingNew(from, pub, m, replies); ok {
+		replies = append(replies, same)
+	}
+	for _, reply := range replies {
 		b, err := convlog.EncodeSync(reply)
 		if err != nil {
 			continue
 		}
 		pm := &chatpb.PersonalMessageProto{ConvSync: b}
 		if c, ok := e.groupOf(reply); ok {
-			_ = e.route(ctx, c, from, pm) // in the journal
+			_ = e.route(ctx, c, from, pm, nil) // in the journal
 		} else {
 			_ = e.send(ctx, from, pm)
 		}

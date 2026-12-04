@@ -87,23 +87,27 @@ func (e *Engine) spawn(f func()) {
 }
 
 // letter sends pm to the queue of a member, aside; what is not taken is written to the journal.
-func (e *Engine) letter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto) {
+func (e *Engine) letter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
 	e.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
 		defer cancel()
 		if err := e.cfg.Letters.SendMember(ctx, to, pm); err != nil {
 			LogUnsent(to.Node, pm, err)
+			if unsent != nil {
+				unsent()
+			}
 		}
 	})
 }
 
 // route sends a message about the group c to the account behind node: over its session while it has
-// one, into its queue for the space while it has none, and by chat/2 when the log names no queue.
-func (e *Engine) route(ctx context.Context, c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto) error {
+// one, into its queue for the space while it has none, and by chat/2 when the log names no queue. A
+// letter is sent aside: unsent, when not nil, is called should no anchor take it.
+func (e *Engine) route(ctx context.Context, c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto, unsent func()) error {
 	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && !e.live(node) {
 		if pub, ok := e.pubOf(ctx, node); ok {
 			if to, ok := e.addresses(c)[pub]; ok {
-				e.letter(to, pm)
+				e.letter(to, pm, unsent)
 				return nil
 			}
 		}
@@ -117,12 +121,25 @@ func (e *Engine) writeAway(c convlog.Conv, members [][32]byte, pm *chatpb.Person
 	var rest [][32]byte
 	for _, pub := range members {
 		if to, ok := book[pub]; ok && !e.live(to.Node) {
-			e.letter(to, pm)
+			e.letter(to, pm, nil)
 		} else {
 			rest = append(rest, pub)
 		}
 	}
 	return rest
+}
+
+// nothingNew is the answer to a request that came by mail and found nothing: an empty page, so that
+// the one who asked does not wait, and knows that we are here. Over a session silence costs nothing.
+func (e *Engine) nothingNew(from, pub [32]byte, m *convlog.Sync, replies []*convlog.Sync) (*convlog.Sync, bool) {
+	if len(replies) > 0 || m.GetWant() == nil || e.cfg.Letters == nil || e.live(from) {
+		return nil, false
+	}
+	c, ok := e.groupOf(m)
+	if !ok || !e.log.Participant(c, peerIDOf(pub)) {
+		return nil, false // a conversation we are not in and one the asker is not in look the same
+	}
+	return &convlog.Sync{M: &convlog.Sync_Events{Events: &convlog.Events{Conv: append([]byte(nil), c.ID[:]...)}}}, true
 }
 
 // groupOf is the group a message of a comparison is about, when it is about one.
@@ -216,7 +233,7 @@ func (e *Engine) Reach(ctx context.Context, node [32]byte) {
 			nonce := make([]byte, chatpb.AddressNonceLen)
 			_, _ = rand.Read(nonce) // crypto/rand does not fail
 			e.letter(to, &chatpb.PersonalMessageProto{Control: &chatpb.Control{
-				Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}})
+				Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}, nil)
 			asked = true
 		}
 	}

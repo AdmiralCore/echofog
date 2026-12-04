@@ -14,7 +14,9 @@ import (
 // every RoundEvery, whether the window is shown or not. A round compares each space with a few
 // members, those who answered last first. By the clock only members who are seen in the network are
 // asked: whoever was away catches up by itself when it is back, and nothing is piled into its queue
-// meanwhile. One request to a member waits for an answer at a time.
+// meanwhile. Every QuietEvery those seen within QuietSeen are asked too. One request to a member
+// waits for an answer at a time, and any letter of it in the space ends the waiting; opening a space,
+// the start and a wake from sleep start the pauses again.
 const (
 	// RoundEvery is the time between two rounds over the spaces.
 	RoundEvery = 10 * time.Minute
@@ -31,8 +33,9 @@ const (
 	// openGap is the least time between two comparisons that opening one space starts.
 	openGap = 3 * time.Minute
 	// SeenFor is how long after a letter of a member was stored in our queue the member counts as in
-	// the network: only such a member, or one with a session, is asked by the clock.
-	SeenFor = 10 * time.Minute
+	// the network: only such a member, or one with a session, is asked by the clock. It spans two
+	// rounds, so that a round and its answers keep the next one going.
+	SeenFor = 2*RoundEvery + time.Minute
 	// AnswerWait is how long a request for a comparison waits for an answer; no other one goes to the
 	// member in that space meanwhile.
 	AnswerWait = time.Hour
@@ -69,6 +72,7 @@ type roundState struct {
 	running         bool
 	run             uint64 // which Start the ticks belong to
 	ticked, rounded time.Time
+	quieted         time.Time // the last round that asked those seen within QuietSeen
 	peers           map[peerKey]*peerRound
 	pages           map[convlog.ConvID]pageWait
 	opened          map[convlog.ConvID]time.Time
@@ -116,6 +120,13 @@ func (e *Engine) roundTick(run uint64) {
 	// at the start and after a sleep this node is the one that was away: it asks whoever there is
 	back := r.rounded.IsZero() || now.Sub(r.ticked) > sleptAfter
 	due := back || now.Sub(r.rounded) >= RoundEvery
+	kind := roundClock
+	switch {
+	case back:
+		kind, r.quieted = roundBack, now
+	case due && now.Sub(r.quieted) >= QuietEvery:
+		kind, r.quieted = roundQuiet, now
+	}
 	r.ticked = now
 	if due {
 		r.rounded = now
@@ -129,13 +140,16 @@ func (e *Engine) roundTick(run uint64) {
 	}
 	e.mu.Unlock()
 	for _, w := range again {
-		if e.seen(w.pub) && e.mayAsk(w.c, w.pub) {
-			e.askSync(context.Background(), NodeOf(w.pub), w.c)
+		if !e.seen(w.pub, SeenFor) {
+			continue
+		}
+		if undo, ok := e.mayAsk(w.c, w.pub); ok {
+			e.askSync(context.Background(), NodeOf(w.pub), w.c, undo)
 		}
 	}
 	if due && e.cfg.Joined != nil {
 		for _, c := range e.cfg.Joined() {
-			e.compareSome(c, !back)
+			e.compareSome(c, kind)
 		}
 	}
 	e.after(roundTick, func() { e.roundTick(run) })
@@ -155,17 +169,35 @@ func (e *Engine) SyncSpace(c convlog.Conv) {
 	}
 	e.rounds.opened[c.ID] = now
 	e.mu.Unlock()
-	e.compareSome(c, false)
+	e.compareSome(c, roundBack)
 }
 
-// compareSome compares c with RoundPeers of its members: among those a letter or a session reaches,
-// the ones who answered last first, those who stay silent after everybody else. byClock takes only
-// the members who are seen in the network.
-func (e *Engine) compareSome(c convlog.Conv, byClock bool) {
-	members := e.recipients(c)
-	if byClock {
-		members = slices.DeleteFunc(slices.Clone(members), func(pub [32]byte) bool { return !e.seen(pub) })
-	} else if e.cfg.Letters != nil {
+// roundKind says whom a round may ask.
+type roundKind int
+
+const (
+	// roundBack: this node was away, or somebody opened the space: whoever a letter or a session
+	// reaches, and the pauses start again.
+	roundBack roundKind = iota
+	// roundClock: only the members seen within SeenFor.
+	roundClock
+	// roundQuiet: those seen within QuietSeen.
+	roundQuiet
+)
+
+// compareSome compares c with RoundPeers of the members kind allows, the ones who answered last
+// first, those who stay silent after everybody else.
+func (e *Engine) compareSome(c convlog.Conv, kind roundKind) {
+	members := slices.Clone(e.recipients(c))
+	switch kind {
+	case roundClock:
+		members = slices.DeleteFunc(members, func(pub [32]byte) bool { return !e.seen(pub, SeenFor) })
+	case roundQuiet:
+		members = slices.DeleteFunc(members, func(pub [32]byte) bool { return !e.seen(pub, QuietSeen) })
+	case roundBack:
+		if e.cfg.Letters == nil {
+			break
+		}
 		book := e.addresses(c)
 		var reached [][32]byte
 		for _, pub := range members {
@@ -177,7 +209,6 @@ func (e *Engine) compareSome(c convlog.Conv, byClock bool) {
 			members = reached
 		}
 	}
-	members = slices.Clone(members)
 	rand.Shuffle(len(members), func(i, j int) { members[i], members[j] = members[j], members[i] })
 	e.mu.Lock()
 	of := func(pub [32]byte) peerRound {
@@ -199,25 +230,33 @@ func (e *Engine) compareSome(c convlog.Conv, byClock bool) {
 		}
 		return y.answered.Compare(x.answered)
 	})
+	if kind == roundBack {
+		for _, pub := range members {
+			if p := e.rounds.peers[peerKey{c.ID, pub}]; p != nil {
+				p.silent = 0
+			}
+		}
+	}
 	e.mu.Unlock()
 	asked := 0
 	for _, pub := range members {
 		if asked == RoundPeers {
 			break
 		}
-		if !e.mayAsk(c, pub) {
+		undo, ok := e.mayAsk(c, pub)
+		if !ok {
 			continue
 		}
 		asked++
 		ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
-		_ = e.Compare(ctx, c, pub)
+		e.compare(ctx, c, pub, undo)
 		cancel()
 	}
 }
 
 // seen says whether a member is in the network: a session is up, or a letter of it was stored in our
-// queue no longer than SeenFor ago.
-func (e *Engine) seen(pub [32]byte) bool {
+// queue within the last span, as far as the clock of the anchor agrees with ours.
+func (e *Engine) seen(pub [32]byte, span time.Duration) bool {
 	if e.live(NodeOf(pub)) {
 		return true
 	}
@@ -225,14 +264,23 @@ func (e *Engine) seen(pub [32]byte) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	at, ok := e.rounds.seen[pub]
-	return ok && now.Sub(at) <= SeenFor
+	return ok && now.Sub(at) <= span+ClockSkew
 }
 
-// Heard notes a letter of a member that is being taken with ctx.
+// Heard notes a letter of a member that is being taken with ctx. The time it was stored is by the
+// clock of the anchor, which an answer does not name: up to ClockSkew ahead of ours it counts as now,
+// further ahead it says nothing.
 func (e *Engine) Heard(ctx context.Context, pub [32]byte) {
 	at, ok := chat.LetterStored(ctx)
 	if !ok {
 		return
+	}
+	now := e.clock()
+	if at.After(now.Add(ClockSkew)) {
+		return
+	}
+	if at.After(now) {
+		at = now
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -257,21 +305,29 @@ func pause(silent int) time.Duration {
 }
 
 // mayAsk says whether a request for a comparison of c may go to a member now, and notes it as waiting
-// for an answer. Over a session it costs nothing, and nothing waits.
-func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte) bool {
+// for an answer; undo takes the note back when the request did not leave. Over a session it costs
+// nothing, and nothing waits.
+func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte) (undo func(), ok bool) {
 	if e.live(NodeOf(pub)) {
-		return true
+		return nil, true
 	}
 	now := e.clock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.peerLocked(peerKey{c.ID, pub})
 	if p.silent > 0 && now.Sub(p.asked) < AnswerWait+pause(p.silent) {
-		return false
+		return nil, false
 	}
+	asked, silent := p.asked, p.silent
 	p.asked = now
 	p.silent++
-	return true
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if p.asked.Equal(now) && p.silent == silent+1 {
+			p.asked, p.silent = asked, silent
+		}
+	}, true
 }
 
 func (e *Engine) peerLocked(k peerKey) *peerRound {
