@@ -1,5 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { installDom, fakeClock, mount, unmountAll, all, byClass, byTag, flush } from './ui-harness.mjs';
 import { moduleOf } from './hide-stubs.mjs';
 import * as rules from '../src/lib/album.js';
@@ -66,6 +67,17 @@ test('what is not such a picture is dropped without a word', () => {
   };
   for (const [name, t] of Object.entries(bad)) assert.equal(thumbOf(t, GROUP_THUMB), null, name);
   for (const t of [null, 'x', 7, []]) assert.equal(thumbOf(t, GROUP_THUMB), null);
+});
+
+test('a frame hidden behind FF 00 is not read past: the checker sees what a decoder would draw', () => {
+  // 4888 bytes: after "FF 00" and a length, which a decoder does not skip, lies a frame of 12000 x 12000; a comment of
+  // that frame covers the frame of 192 x 128 a reader of lengths would find
+  const t = { m: 'image/jpeg', w: 192, h: 128, b: readFileSync(new URL('./fixtures/thumb-hidden-frame.b64', import.meta.url), 'utf8').trim() };
+  assert.ok(Buffer.from(t.b, 'base64').length <= GROUP_THUMB);
+  assert.equal(thumbOf(t, GROUP_THUMB), null);
+  // and no marker below the frames is a segment with a length
+  for (const mark of [0x00, 0x02, 0x4f, 0xbf]) assert.equal(thumbOf(tag(jpg(10, 10, { before: [0xff, mark, 0, 2] }), 10, 10), GROUP_THUMB), null, mark.toString(16));
+  assert.ok(thumbOf(tag(jpg(10, 10, { before: [0xff, 0xff] }), 10, 10), GROUP_THUMB), 'fill bytes before a marker');
 });
 
 test('a thumbnail over the bound is dropped before it is decoded', () => {
