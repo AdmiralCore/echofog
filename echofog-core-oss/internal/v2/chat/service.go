@@ -58,6 +58,8 @@ const (
 	StateDelivered
 	// StateFailed: it cannot be sent (too large).
 	StateFailed
+	// StateStale: no known address of the recipient takes it any more.
+	StateStale
 )
 
 // Incoming is a received message.
@@ -97,6 +99,11 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
+	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
+	// when Mail is a QueueMail.
+	Addresses Addresses
+	// Reach is asked for a newer address of an account none of whose queues takes mail; may be nil.
+	Reach Reacher
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
