@@ -1,0 +1,44 @@
+package mailbox
+
+import (
+	"context"
+	"slices"
+	"testing"
+)
+
+// The letters of one answer of an anchor are handed over together, and each is acknowledged by its own
+// answer.
+func TestTheLettersOfOneAnswerAreHandledTogether(t *testing.T) {
+	w := newWorld(t)
+	r, _ := w.receiver(t, nil, nil)
+	var batches [][]string
+	r.cfg.HandleBatch = func(_ context.Context, blobs [][]byte) []bool {
+		var got []string
+		ack := make([]bool, len(blobs))
+		for i, b := range blobs {
+			got = append(got, string(b))
+			ack[i] = string(b) != "later"
+		}
+		slices.Sort(got)
+		batches = append(batches, got)
+		return ack
+	}
+	if err := r.Open(Slot{Role: RoleSpace, Name: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.deposit(t, r.Queues()[0], "text")
+	w.deposit(t, r.Queues()[0], "later")
+	w.deposit(t, r.Current(RoleSpace, "s")[0], "ring")
+	for range 2 {
+		if err := r.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := [][]string{{"later", "ring", "text"}, {"later"}}
+	if !slices.EqualFunc(batches, want, slices.Equal) {
+		t.Fatalf("batches %q, want %q", batches, want)
+	}
+}
