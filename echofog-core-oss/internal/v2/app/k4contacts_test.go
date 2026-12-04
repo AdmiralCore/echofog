@@ -212,3 +212,34 @@ func TestAnOlderOrOversizedProfileIsDropped(t *testing.T) {
 		t.Fatalf("the profile: %q %v", name, ok)
 	}
 }
+
+// "Only contacts may write" does not shut out the one who came by a link of ours.
+func TestOnlyContactsLetsInTheFirstLetterByALink(t *testing.T) {
+	for name, public := range map[string]bool{"personal": false, "public": true, "none": false} {
+		t.Run(name, func(t *testing.T) {
+			net, a, b := newChatPair(t)
+			b.app.SetMessagePolicy(func() string { return app.WritersContacts })
+			a.befriend(t, b)
+			if _, err := a.app.ChatSend(context.Background(), dm(b.nodeHex()), app.SendReq{Text: "hello"}); err != nil {
+				t.Fatal(err)
+			}
+			if name != "none" {
+				b.app.LinkLetter(a.node, public)
+			}
+			net.run(t)
+			list, err := b.app.Conversations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(list) == 1 && list[0].Last != nil; got != (name != "none") {
+				t.Fatalf("the letter arrived: %v (%+v)", got, list)
+			}
+			if cs, _ := b.app.Contacts(); len(cs) != 0 != (name == "personal") {
+				t.Fatalf("contacts: %+v", cs)
+			}
+			if l, _ := b.app.LinkRequests(); len(l) != 0 != public {
+				t.Fatalf("new by link: %+v", l)
+			}
+		})
+	}
+}

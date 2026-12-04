@@ -183,9 +183,11 @@ func TestALinkLetterIsToldWithItsKindAndARevokedQueueIsNotRead(t *testing.T) {
 	b.intro(t)
 	var mu sync.Mutex
 	var told []bool
+	var late bool
 	a.rt.OnLinkLetter(func(from [32]byte, public bool) {
 		mu.Lock()
 		defer mu.Unlock()
+		late = late || a.got("by the public link")
 		if from == [32]byte(b.id.NodeID) {
 			told = append(told, public)
 		}
@@ -218,6 +220,11 @@ func TestALinkLetterIsToldWithItsKindAndARevokedQueueIsNotRead(t *testing.T) {
 	if !told[0] {
 		t.Fatal("told as a personal link")
 	}
+	mu.Lock()
+	if late {
+		t.Fatal("told after the letter was handed to the application, too late to let it in")
+	}
+	mu.Unlock()
 	if err := a.rt.CloseLinkQueue("contact"); err != nil {
 		t.Fatal(err)
 	}
