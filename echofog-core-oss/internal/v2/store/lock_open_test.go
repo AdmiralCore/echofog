@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"os"
@@ -98,5 +99,34 @@ func TestARefusedOpenCostsTheRunningStoreNoRecord(t *testing.T) {
 		v, err := after.Store("t").Get(fmt.Appendf(nil, "k%05d", i))
 		require.NoError(t, err, "record %d", i)
 		require.Equal(t, fmt.Sprintf("record %d", i), string(v))
+	}
+}
+
+// A table a running store is still writing looks like one a killed process left: zeros, or blocks
+// with no index yet. The repair of such tables, too, belongs to the holder of the lock.
+func TestASecondOpenOfARunningStoreLeavesItsTables(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string][]byte{
+		"nothing written yet": make([]byte, 4096),
+		"no index yet":        append(bytes.Repeat([]byte{7}, 4096), make([]byte, 4096)...),
+	}
+	seed := byte(65)
+	for name, table := range cases {
+		_, opts := runningStore(t, seed, 50)
+		seed++
+		require.NoError(t, os.WriteFile(filepath.Join(opts.Dir, "000999.sst"), table, 0o600))
+		var out lockedBuffer
+		opts.Log = slog.New(slog.NewTextHandler(&out, nil))
+		before := filesOf(t, opts.Dir)
+
+		second, err := Open(opts)
+		if err == nil {
+			_ = second.Close()
+		}
+		assert.ErrorContains(t, err, "Another process is using this Badger database", name)
+		assert.Equal(t, before, filesOf(t, opts.Dir), name)
+		assert.Empty(t, backupsOf(t, opts.Dir), name)
+		assert.Empty(t, out.String(), name)
 	}
 }
