@@ -179,6 +179,10 @@ func TestNvencTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer enc.close()
+	in, err := withLayerSwitches(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	every := cfg.idrEvery(fps)
 	start = time.Now()
 	for i := 0; i < total; i++ {
@@ -203,7 +207,7 @@ func TestNvencTiming(t *testing.T) {
 			}
 		}
 		submit := time.Since(start)
-		if err := enc.encode(tex, due, i == 0 || (every > 0 && i%every == 0)); err != nil {
+		if err := in.encode(tex, due, i == 0 || (every > 0 && i%every == 0)); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()

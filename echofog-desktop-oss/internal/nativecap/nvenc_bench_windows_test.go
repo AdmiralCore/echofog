@@ -304,7 +304,7 @@ func TestNvencQualityBench(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return e, nil
+		return withLayerSwitches(e)
 	}
 	n, wall, err := encodeClipWith(src, w, h, fps, cfg.idrEvery(fps), os.Getenv("ECHOFOG_ENC_BENCH_PACE") != "0", mk, func(f encodedFrame) {
 		_, _ = out.Write(f.data)
