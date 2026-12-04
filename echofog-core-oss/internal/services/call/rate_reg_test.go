@@ -1,6 +1,7 @@
 package call
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -142,4 +143,22 @@ func TestRateReg_NoProbeWithoutAStall(t *testing.T) {
 		r.kbps = r.step(12000, 600, pathClean, 0)
 	}
 	assert.Less(t, r.kbps, 1800.0)
+}
+
+// Cells of the sweep with a link that stays at half the stream: nothing stalled there, so nothing may be probed.
+// The first probe of E30-REG-1 (any rate far below the one the cuts began at, no way back at the first trouble) sat
+// above such a link and turned these cells red.
+func TestRateRegSim_NarrowLinkIsNotProbed(t *testing.T) {
+	cells := []string{"1to1 loss0.0 lim0.5 police=true lag0"}
+	found := 0
+	for _, sc := range simSweepScenarios(60) {
+		if !slices.Contains(cells, sc.Name) {
+			continue
+		}
+		found++
+		r := runSim(newSimRig(t), sc)
+		t.Logf("%s | %s", sc.Name, r.row())
+		assert.Empty(t, simJudge(sc, r), "%s | %s", sc.Name, r.row())
+	}
+	assert.Equal(t, len(cells), found, "a cell of the sweep was renamed")
 }
