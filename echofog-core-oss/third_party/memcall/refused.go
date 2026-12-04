@@ -1,0 +1,80 @@
+// This file is not part of upstream memcall: see README.EchoFog.md.
+
+package memcall
+
+import (
+	"log/slog"
+	"sync"
+)
+
+var (
+	refusedMu sync.Mutex
+	refused   = map[*byte]struct{}{} // regions that were handed out unlocked
+	refusal   error                  // the first refusal of the process
+	watchers  []func(error)
+)
+
+// start names a region by the address of its first byte.
+func start(b []byte) *byte {
+	if len(b) == 0 {
+		return nil
+	}
+	return &b[0]
+}
+
+// TryLock locks the pages of b and reports a refusal to the caller. It is for finding out whether
+// locking works; Lock is what holds secrets.
+func TryLock(b []byte) error {
+	return lockPages(b)
+}
+
+// Lock locks the pages of b where the system allows it. A refusal is not an error: the region
+// stays in ordinary memory, the process says so once in the log, and the functions registered with
+// OnRefused are told. memguard panics on an error from here and, under its own locks, never
+// returns from that panic.
+func Lock(b []byte) error {
+	err := lockPages(b)
+
+	refusedMu.Lock()
+	defer refusedMu.Unlock()
+	if err == nil {
+		delete(refused, start(b))
+		return nil
+	}
+	refused[start(b)] = struct{}{}
+	if refusal == nil {
+		refusal = err
+		slog.Warn("блокировка памяти недоступна")
+		// the caller may hold locks of its own: the watchers run apart from it
+		for _, fn := range watchers {
+			go fn(err)
+		}
+		watchers = nil
+	}
+	return nil
+}
+
+// Unlock unlocks the pages of b. For a region that Lock could not lock, a failure to unlock is not
+// an error either.
+func Unlock(b []byte) error {
+	err := unlockPages(b)
+
+	refusedMu.Lock()
+	defer refusedMu.Unlock()
+	if _, was := refused[start(b)]; was {
+		delete(refused, start(b))
+		return nil
+	}
+	return err
+}
+
+// OnRefused calls fn, in its own goroutine, once Lock has been refused; at once if it already was.
+func OnRefused(fn func(error)) {
+	refusedMu.Lock()
+	defer refusedMu.Unlock()
+	if refusal != nil {
+		go fn(refusal)
+		return
+	}
+	watchers = append(watchers, fn)
+}

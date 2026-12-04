@@ -7,3 +7,6 @@ package secret
 func lockLimit() (uint64, bool) { return 0, false }
 
 func checkLockBudget(uint64, bool) error { return nil }
+
+// raiseLockLimit has nothing to raise here.
+func raiseLockLimit() {}

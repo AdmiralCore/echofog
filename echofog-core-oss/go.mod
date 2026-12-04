@@ -120,3 +120,6 @@ require (
 // The copy under third_party/ is the upstream module at the version above plus those changes, so it
 // can be diffed against upstream. See third_party/quic-go/ECHOFOG-PATCH.md.
 replace github.com/apernet/quic-go => ./third_party/quic-go
+
+// A refused memory lock must not be fatal: see third_party/memcall/README.EchoFog.md.
+replace github.com/awnumar/memcall => ./third_party/memcall

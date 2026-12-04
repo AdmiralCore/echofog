@@ -86,6 +86,24 @@ func TestObserveAfterProbe(t *testing.T) {
 	}
 }
 
+func TestALaterRefusalLowersTheLevelAndTellsTheObservers(t *testing.T) {
+	useProbe(t, nil)
+	var told []Status
+	Observe(func(st Status) { told = append(told, st) })
+	if st := Probe(); st.Level != LevelLocked {
+		t.Fatalf("probe %+v", st)
+	}
+	refusal := errors.New("no more locks")
+	lockRefused(refusal)
+	lockRefused(refusal)
+	if len(told) != 1 || told[0].Level != LevelOrdinary || !errors.Is(told[0].Err, refusal) {
+		t.Fatalf("observers told %+v", told)
+	}
+	if st := Probe(); st.Level != LevelOrdinary {
+		t.Fatalf("level after the refusal: %+v", st)
+	}
+}
+
 func TestObserveNotCalledWhenLocked(t *testing.T) {
 	useProbe(t, nil)
 	called := false
@@ -95,8 +113,13 @@ func TestObserveNotCalledWhenLocked(t *testing.T) {
 	if called {
 		t.Fatal("reduced-protection observer called with locked memory")
 	}
-	if len(observers) != 0 {
-		t.Fatalf("observers kept after a locked probe: %d", len(observers))
+	// they wait for a later refusal, and only so many of them
+	for range 3 * maxWaiting {
+		Observe(func(Status) { called = true })
+		Probe()
+	}
+	if len(observers) != maxWaiting || called {
+		t.Fatalf("%d observers waiting, called %v", len(observers), called)
 	}
 }
 

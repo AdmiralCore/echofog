@@ -1,10 +1,14 @@
 // Package secret keeps the private key material of protocol v2 in memory.
 //
 // A secret is held in pages locked with mlock/VirtualLock (github.com/awnumar/memguard) where the
-// platform allows it. Locking is probed once, before the first secret is created: memguard panics
-// when a lock fails, and on Android RLIMIT_MEMLOCK is often 64 KiB, so it must not be reached
-// where the kernel refuses. Without locking the bytes live in ordinary memory, are never turned
-// into strings, and are wiped when the value is destroyed (platforms.md §1.2).
+// platform allows it. Locking is probed once, before the first secret is created: on Android
+// RLIMIT_MEMLOCK is often 64 KiB, too little to rely on. Without locking the bytes live in
+// ordinary memory, are never turned into strings, and are wiped when the value is destroyed
+// (platforms.md §1.2).
+//
+// The budget can also run out after the probe, in this package or in code that calls memguard
+// itself. The local copy of memcall (third_party/memcall) keeps that from being fatal: the pages
+// stay unlocked, and this package lowers its level and tells the observers.
 //
 // The reduction of protection is reported once through Observe, so the app can tell the user that
 // memory protection is reduced.
@@ -71,7 +75,7 @@ func probeLock() error {
 		return err
 	}
 	defer memcall.Free(page)
-	if err := memcall.Lock(page); err != nil {
+	if err := memcall.TryLock(page); err != nil {
 		return err
 	}
 	return memcall.Unlock(page)
@@ -101,7 +105,7 @@ func Probe() Status {
 	probeMu.Lock()
 	st := probeRes
 	var obs []func(Status)
-	if decided {
+	if decided && st.Level != LevelLocked {
 		obs, observers = observers, nil
 	}
 	probeMu.Unlock()
@@ -114,24 +118,52 @@ func Probe() Status {
 	return st
 }
 
+// maxWaiting bounds the observers kept while pages can be locked: each node of a process registers
+// one, and only the latest matter.
+const maxWaiting = 8
+
 // Observe registers fn to be called when memory protection is reduced. It is meant for startup:
-// if the probe has already run and the level is ordinary, fn is called before Observe returns.
-// When pages can be locked, fn is never called.
+// if the level is already ordinary, fn is called before Observe returns. While pages can be
+// locked, fn is not called; it is if the system refuses a lock later.
 func Observe(fn func(Status)) {
 	if fn == nil {
 		return
 	}
 	probeMu.Lock()
-	if decided {
+	if decided && probeRes.Level != LevelLocked {
 		st := probeRes
 		probeMu.Unlock()
-		if st.Level != LevelLocked {
-			fn(st)
-		}
+		fn(st)
 		return
 	}
 	observers = append(observers, fn)
+	if len(observers) > maxWaiting {
+		observers = append(observers[:0], observers[len(observers)-maxWaiting:]...)
+	}
 	probeMu.Unlock()
+}
+
+func init() {
+	raiseLockLimit()
+	memcall.OnRefused(lockRefused)
+}
+
+// lockRefused lowers the level after the system refused a lock that the probe expected to work.
+// A refusal before the probe is left to the probe.
+func lockRefused(err error) {
+	probeMu.Lock()
+	if !decided || probeRes.Level != LevelLocked {
+		probeMu.Unlock()
+		return
+	}
+	st := Status{Level: LevelOrdinary, Err: err}
+	probeRes = st
+	obs := observers
+	observers = nil
+	probeMu.Unlock()
+	for _, fn := range obs {
+		fn(st)
+	}
 }
 
 // resetForTest makes the next Probe run again. Only tests use it.
