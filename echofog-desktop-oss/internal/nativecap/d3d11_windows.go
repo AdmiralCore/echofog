@@ -88,6 +88,8 @@ type device struct {
 	adapterName   string
 	adapterLUID   uint64
 	adapterVendor uint32
+	// the largest picture an encoder session on this device may be reconfigured to; 0: the size it opens at
+	encMaxW, encMaxH int
 }
 
 // newDevice creates the D3D11 device the whole pipeline shares (capture, conversion, encoder), with

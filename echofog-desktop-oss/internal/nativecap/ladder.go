@@ -51,6 +51,7 @@ type ladder struct {
 	climbed time.Time     // when the stream last climbed
 	since   time.Time     // since when a heavier level fits; zero while none does
 	wait    time.Duration // how long a heavier level must fit
+	quality bool          // the quantiser is weighed too (ladder_qp.go)
 }
 
 // newLadder takes the chosen preset and the presets under it (any order; heavier or larger ones
