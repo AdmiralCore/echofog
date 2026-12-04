@@ -1,6 +1,7 @@
 <script>
   import { offers } from '../../platform.js';
-  import { createEventDispatcher, tick } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { watchWidth } from '../../autogrow.js';
   import { slide } from 'svelte/transition';
   import { activeChannel, preview, send, thread as threadStore } from '../../stores/chats.js';
   import { t, tr } from '../../i18n/index.js';
@@ -162,6 +163,8 @@
     sendTimer = setTimeout(() => { squeeze = false; kick = false; }, DUR('--dur-fast'));
   }
   $: text, tick().then(grow);
+  // a box measured while the chat is still being laid out is measured again once it has its width
+  onMount(() => watchWidth(input, grow));
 
   /** Takes the tone of the next message back: the chat calls it once the message has gone out. */
   export function resetTone() {
