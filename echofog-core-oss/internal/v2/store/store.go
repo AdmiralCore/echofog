@@ -106,7 +106,7 @@ func Path(dataDir string) string {
 // A new directory starts at Schema. A store with a higher number is refused untouched. A lower
 // number is migrated forward after a copy of the whole directory is written; a schema with no
 // migration step is refused. Damaged tables left by a crash are repaired before badger opens them,
-// and empty memtable logs removed.
+// and empty memtable and value logs removed.
 //
 // The storage key is checked against the store's verifier before any record is read or written:
 // another key gives ErrWrongStorageKey. A store written before the verifier existed is adopted by
@@ -148,8 +148,12 @@ func Open(opts Options) (*Store, error) {
 
 	badgerOpts := badgerOptions(opts)
 
-	// A process killed while it made a memtable leaves an empty one, which fails the next open.
+	// A process killed while it made a memtable or a value log leaves an empty one, which fails the
+	// next open.
 	if err := removeEmptyMemtables(opts.Dir, opts.Log); err != nil {
+		return nil, err
+	}
+	if err := removeEmptyValueLog(opts.Dir, opts.Log); err != nil {
 		return nil, err
 	}
 
