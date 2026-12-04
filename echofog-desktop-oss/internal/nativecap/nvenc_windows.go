@@ -193,7 +193,7 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 		preset = nvGuidP7
 	}
 	pc := newNvBuf(size_NV_ENC_PRESET_CONFIG, ver_PRESET)
-	pc.u32(8+off_NV_ENC_CONFIG_version, ver_CONFIG) // presetCfg is aligned to 8
+	pc.u32(off_NV_ENC_PRESET_CONFIG_presetCfg+off_NV_ENC_CONFIG_version, ver_CONFIG)
 	codec, pr := nvGuidH264, preset
 	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodePresetConfigEx), uintptr(e.enc),
 		uintptr(unsafe.Pointer(&codec)), uintptr(unsafe.Pointer(&pr)), nvTuningLowLat, pc.addr())
@@ -202,7 +202,7 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 		return fail(e.nvErr("GetEncodePresetConfigEx", st))
 	}
 	e.cfg = make(nvBuf, size_NV_ENC_CONFIG)
-	copy(e.cfg, pc[8:8+size_NV_ENC_CONFIG])
+	copy(e.cfg, pc[off_NV_ENC_PRESET_CONFIG_presetCfg:off_NV_ENC_PRESET_CONFIG_presetCfg+size_NV_ENC_CONFIG])
 	e.cfg.u32(off_NV_ENC_CONFIG_version, ver_CONFIG)
 	e.layers = e.configure(layers, bitrateKbps)
 
