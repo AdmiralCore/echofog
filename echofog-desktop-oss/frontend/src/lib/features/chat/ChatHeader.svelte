@@ -4,6 +4,8 @@
   import { isCallActive, stageExpanded, peerInfo } from '../../stores/call.store.js';
   import { t } from '../../i18n/index.js';
   import { lan, nearKind } from '../../stores/lan.js';
+  import { presenceView } from '../../delivery.js';
+  import { minute } from '../../stores/minute.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
 
@@ -25,6 +27,8 @@
   $: space = conv.kind === 'group';
   // calls are the one-to-one (or plain group) surface; in a space they are started from a voice room
   $: calls = !space;
+
+  $: around = presenceView(conv, $minute);
 </script>
 
 <header class:indent>
@@ -45,11 +49,11 @@
     <button class="who" on:click={() => dispatch('info')} title={$t('chats.chatInfo')}>
       <div class="av">
         <Avatar id={conv.peerId || conv.id} name={conv.name} src={conv.avatar || ''} size={40} />
-        <span class="presence" class:on={conv.online}></span>
+        {#if around}<span class="presence" class:on={around.on}></span>{/if}
       </div>
       <div class="title">
         <h3>{conv.name}</h3>
-        <p class="small" class:online={conv.online}>{#if nearKind($lan, conv.peerId, conv.online) === 'lan'}{$t('lan.via')}{:else if nearKind($lan, conv.peerId, conv.online) === 'near'}{$t('lan.seen')}{:else}{conv.online ? $t('common.online') : $t('common.offline')}{/if}</p>
+        <p class="small" class:online={around?.on}>{#if nearKind($lan, conv.peerId, conv.online) === 'lan'}{$t('lan.via')}{:else if nearKind($lan, conv.peerId, conv.online) === 'near'}{$t('lan.seen')}{:else if around}{$t(around.key, around.params)}{/if}</p>
       </div>
     </button>
   {/if}

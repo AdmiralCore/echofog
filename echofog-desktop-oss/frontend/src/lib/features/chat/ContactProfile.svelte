@@ -13,6 +13,8 @@
   import { ask } from '../../stores/dialog.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
+  import { presenceView } from '../../delivery.js';
+  import { minute } from '../../stores/minute.js';
   import { useChat } from './context.js';
   import NotifyChoice from './NotifyChoice.svelte';
 
@@ -106,6 +108,8 @@
     if (!(await ask({ message: $t('chats.confirm.deleteContact', { name: conv.name }), confirm: $t('common.delete'), danger: true }))) return;
     run(() => deleteContact(conv));
   }
+
+  $: around = presenceView(conv, $minute);
 </script>
 
 <aside class="info contact" in:slideXOpen={{ x: 40 }} out:slideXClose={{ x: 40 }}>
@@ -129,7 +133,7 @@
         <h2>{conv.name}</h2>{#if !conv.request}<Icon name="edit" size={15} />{/if}
       </button>
     {/if}
-    <p class="small muted">{short(conv.peerId, 4)} · {conv.online ? $t('common.online') : $t('common.offline')}</p>
+    <p class="small muted">{short(conv.peerId, 4)}{#if around}{' · '}{$t(around.key, around.params)}{/if}</p>
     {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(conv.name, '')}>{$t('chats.removePicture')}</button>{/if}
   </div>
 

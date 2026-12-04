@@ -193,6 +193,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	var ap *app.App
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
 	states := app.NewChatStatesKV(st.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
+	states.Why = LazyChat{ref}.Why
 
 	// A node without a listener keeps the passes of the contacts who may come in through its entry node
 	// and makes the contact link (drafts/reach-card.md §2); a node with one has the manager of its
@@ -217,6 +218,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
 			a := getApp()
+			noteHeard(a, in.From, in.Stored) // before the chat changes: its row carries the time
 			if s := in.Message.GetCall(); s != nil {
 				// a call rings or is missed by the time the relay got it
 				if a != nil {

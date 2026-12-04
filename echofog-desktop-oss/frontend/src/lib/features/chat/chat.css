@@ -186,6 +186,7 @@
 .chat-screen .msg.gone { opacity: 0.85; }
 .chat-screen .edited { font-style: italic; margin-right: 2px; }
 .chat-screen .st.relayed { opacity: 0.65; }
+.chat-screen .st.stale { color: var(--danger-fg); }
 /* LOOK-12b: lines of a file card in a bubble, and on an own bubble the small text takes the text colour of the bubble */
 .chat-screen .msg .sub, .chat-screen .msg .note { color: var(--text-sub); }
 .chat-screen .mrow.mine .msg .quote b, .chat-screen .mrow.mine .msg .meta, .chat-screen .mrow.mine .msg .edited, .chat-screen .mrow.mine .msg .sub, .chat-screen .mrow.mine .msg .note { color: var(--bubble-out-text-chat, var(--bubble-out-text)); }

@@ -68,6 +68,15 @@ func (l LazyChat) Status(id [16]byte) (chat.State, bool) {
 	return rt.Chat().Status(id)
 }
 
+// Why says why a message of ours is stale or given up, "" when not known.
+func (l LazyChat) Why(id [16]byte) string {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		_, why, _ := rt.Chat().Detail(id)
+		return why
+	}
+	return ""
+}
+
 // LazyFiles adds shares to the files/2 server of the runtime once it runs.
 type LazyFiles struct{ Ref *RuntimeRef }
 

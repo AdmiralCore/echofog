@@ -11,6 +11,9 @@ import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
 import { clockText, parseVoice } from '../voice.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
+import { nextState } from '../delivery.js';
+import { addMissed, seen, unseen } from '../missed.js';
+import { missedBook } from './missed.js';
 
 // states after which a message of mine waits for nothing
 const SETTLED = ['delivered', 'read', 'expired'];
@@ -101,15 +104,17 @@ const chatIdOf = (ref) => (ref.kind === 'group' ? 'g:' : 'd:') + ref.id;
 // the furthest state each message of mine was reported in, for the messages the report beat to
 // the screen (a fast confirmation comes before ChatSend returns)
 const reported = new Map();
-function report(id, state) {
-  reported.set(id, furthest(reported.get(id) || '', state));
-  if (reported.size > 500) reported.delete(reported.keys().next().value);
+const reasons = new Map(); // id -> why it is stale or given up
+function report(id, state, reason) {
+  reported.set(id, nextState(reported.get(id) || '', state));
+  if (reason) reasons.set(id, reason); else reasons.delete(id);
+  for (const m of [reported, reasons]) if (m.size > 500) m.delete(m.keys().next().value);
 }
 
 /** A message as the screen shows it, from the core's ChatMessage. */
 export function norm(m) {
   const call = m.kind === 'call';
-  const state = m.mine ? furthest(m.state || '', reported.get(m.id) || '') : '';
+  const state = m.mine ? nextState(m.state || '', reported.get(m.id) || '') : '';
   return {
     id: m.id,
     lamport: m.lamport || 0,
@@ -131,6 +136,7 @@ export function norm(m) {
     },
     can: m.can || {},
     state,
+    reason: reasons.get(m.id) || '',
     pending: !!state && !SETTLED.includes(state),
     failed: state === 'expired',
     replyTo: m.replyTo || '',
@@ -168,10 +174,6 @@ function beforeInThread(a, b) {
   return a.lamport - b.lamport || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-// How far a message of mine got. A state never goes back: the events can cross (a retry that went
-// out as the confirmation came in, or ChatSend's answer arriving after the confirmation).
-const REACHED = { keys: 1, offline: 1, relayed: 2, sent: 3, delivered: 4, read: 5, expired: 6 };
-const furthest = (a, b) => ((REACHED[b] || 0) >= (REACHED[a] || 0) ? b : a);
 const withState = (m, state) => ({ ...m, state, pending: !!state && !SETTLED.includes(state), failed: state === 'expired' });
 
 // puts m in place in list (by id), or in order; one older than all of list belongs to a page not
@@ -180,7 +182,7 @@ function upsert(list, m, cmp, olderUnloaded) {
   const i = list.findIndex((x) => x.id === m.id);
   if (i >= 0) {
     const next = list.slice();
-    next[i] = list[i].state && m.state ? withState(m, furthest(list[i].state, m.state)) : m;
+    next[i] = list[i].state && m.state ? withState({ ...m, reason: m.reason || list[i].reason }, nextState(list[i].state, m.state)) : m;
     return next;
   }
   if (olderUnloaded && list.length && cmp(m, list[0]) < 0) return list;
@@ -200,6 +202,8 @@ export function avatarSrc(b64) {
   return `data:image/${type};base64,${b64}`;
 }
 
+const seeMissed = (peer) => missedBook.update((book) => seen(book, peer));
+
 // a chat-list row from the core's entry
 function rowOf(d) {
   const can = d.can || {};
@@ -207,11 +211,11 @@ function rowOf(d) {
   return {
     id: chatIdOf(d.ref), kind: group ? 'group' : 'direct', groupKind: d.kind === 'channel' ? 'channel' : 'group', ref: d.ref,
     name: d.name || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
-    online: !!d.online, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
+    online: !!d.online, lastSeen: d.lastSeen || 0, presenceHidden: !!d.presenceHidden, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
     can, readOnly: !can.send,
-    last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: d.unread || 0,
+    last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: (d.unread || 0) + (group ? 0 : unseen(get(missedBook), d.ref.id)),
     upgraded: !!d.upgraded,
     pending: d.pending || '', pendingExpired: !!d.pendingExpired, requests: d.requests || 0, ended: d.ended || '',
     closed: !!d.closed,
@@ -282,7 +286,9 @@ async function changed(ev) {
   // a reply in a thread the user follows sounds too (WIRE-CHAT-NOTIFY-1d): follow is what the user asked for
   const replies = msgs.filter((m) => m.thread && !m.mine && !m.system && !(arrived && m.id === d.last.id));
   if (replies.length && !get(muted).has(id)) followedReplySound(ev.ref, replies);
-  patch(id, (c) => ({ ...c, ...rowOf(d), unread: open && get(focused) ? 0 : d.unread || 0 }));
+  const line = rowOf(d);
+  if (open && get(focused)) seeMissed(line.peerId);
+  patch(id, (c) => ({ ...c, ...line, unread: open && get(focused) ? 0 : line.unread }));
   if (!open) return;
   if (ev.reload) {
     // the chat was computed again (who may do what changed): read it afresh
@@ -339,8 +345,8 @@ function listen() {
   // a message of ours moved on: handed to a relay, taken by the recipient's device, confirmed, or given up
   on('message:state', (ev) => {
     if (!ev || !ev.id) return;
-    report(ev.id, ev.state);
-    const set = (m) => (m.id === ev.id ? withState(m, furthest(m.state, ev.state)) : m);
+    report(ev.id, ev.state, ev.reason);
+    const set = (m) => (m.id === ev.id ? withState({ ...m, reason: ev.reason || '' }, nextState(m.state, ev.state)) : m);
     messages.update((list) => list.map(set));
     thread.update((th) => (th ? { ...th, messages: th.messages.map(set) } : th));
   });
@@ -348,6 +354,15 @@ function listen() {
   // an invitation that took too long to arrive (from a relay's mailbox): it does not ring
   on('call:missed', (ev) => {
     if (!ev) return;
+    // a call that was taken back, or answered elsewhere, stops ringing
+    if (get(incomingCall)?.callId === ev.callId) declineIncomingCall();
+    const was = get(missedBook);
+    const book = addMissed(was, ev);
+    if (book === was) return;
+    missedBook.set(book);
+    const id = 'd:' + ev.from;
+    if (get(activeId) === id && get(focused)) seeMissed(ev.from);
+    else patch(id, (c) => ({ ...c, unread: (c.unread || 0) + 1 }));
     chatNote.set(tr('chats.note.missedFrom', { name: nameOfPeer(ev.from) }));
   });
 
@@ -444,6 +459,11 @@ export async function openChat(id) {
   mainChannel.set({});
   activeId.set(id);
   chatNote.set('');
+  if (id.startsWith('d:')) {
+    const missed = unseen(get(missedBook), id.slice(2));
+    seeMissed(id.slice(2));
+    if (missed) patch(id, (c) => ({ ...c, unread: Math.max((c.unread || 0) - missed, 0) }));
+  }
   await reload();
   loadPins();
   await loadChannels();
@@ -831,6 +851,7 @@ export async function markRead(id) {
   const conv = openConv();
   if (!conv || !id) return;
   patch(conv.id, (c) => ({ ...c, unread: 0 }));
+  if (conv.kind === 'direct') seeMissed(conv.peerId);
   try { await App.ChatMarkRead(openRef(conv), id); } catch (_) { /* counted again next time */ }
   loadChannels();
 }

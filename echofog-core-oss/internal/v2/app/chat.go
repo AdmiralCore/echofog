@@ -138,6 +138,7 @@ const maxTracked = 8192
 type ChatStates struct {
 	// Why, when set, tells why a chat/2 message is stale or given up.
 	Why func(msg [16]byte) string
+	why map[string]string // event id -> why it is stale or given up
 
 	mu    sync.Mutex
 	byMsg map[[16]byte]string   // chat/2 message id -> event id
@@ -259,6 +260,7 @@ func (s *ChatStates) addLocked(event, state string) {
 		}
 		delete(s.msgs, old)
 		delete(s.state, old)
+		delete(s.why, old)
 		s.forgetLocked(old)
 	}
 }
@@ -306,12 +308,20 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 
 // OnStatus takes a status change of a chat/2 message. A delivered message never goes back.
 func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
+	why := ""
+	if s.Why != nil && (st == chat.StateStale || st == chat.StateFailed) {
+		why = s.Why(id) // asks the chat service: before our lock
+	}
 	s.mu.Lock()
 	ev, v, changed := s.statusLocked(id, st)
 	if !changed {
 		s.mu.Unlock()
 		return
 	}
+	if s.why == nil {
+		s.why = map[string]string{}
+	}
+	s.why[ev] = why
 	tell := s.tellLocked(s.to[id], ev, v)
 	s.mu.Unlock()
 	tell()
@@ -332,6 +342,8 @@ func (s *ChatStates) statusLocked(id [16]byte, st chat.State) (ev, v string, cha
 		v = StateDelivered
 	case chat.StateFailed:
 		v = StateExpired
+	case chat.StateStale:
+		v = StateStale
 	default:
 		return
 	}

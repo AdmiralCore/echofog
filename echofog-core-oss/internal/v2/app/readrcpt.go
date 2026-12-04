@@ -338,5 +338,13 @@ func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) {
 	if !ok {
 		return func() {}
 	}
-	return st.listen(func(peer [32]byte, id, state string) { fn(MessageState{Peer: peer, ID: id, State: state}) })
+	return st.listen(func(peer [32]byte, id, state string) {
+		m := MessageState{Peer: peer, ID: id, State: state}
+		if state == StateStale || state == StateExpired {
+			st.mu.Lock()
+			m.Reason = st.why[id]
+			st.mu.Unlock()
+		}
+		fn(m)
+	})
 }

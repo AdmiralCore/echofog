@@ -1,4 +1,6 @@
 <script>
+  import { presenceView } from '../../delivery.js';
+  import { minute } from '../../stores/minute.js';
   import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { dropDrafts } from '../../stores/drafts.js';
@@ -230,6 +232,8 @@
   let fileQuery = '';
   $: fq = fileQuery.trim().toLowerCase();
   $: shownFiles = !allFiles ? chatFiles.slice(0, FILES_SHOWN) : fq ? chatFiles.filter((f) => (f.name || '').toLowerCase().includes(fq)) : chatFiles;
+
+  $: around = presenceView(conv, $minute);
 </script>
 
 <Modal on={windowed} wide width={560} label={$t('chats.spaceSettings')} on:close={() => dispatch('close')}>
@@ -268,7 +272,7 @@
         <button class="with-icon small" on:click={startEdit}><Icon name="edit" size={14} /> {$t('chats.meta.edit')}</button>
       {/if}
     {/if}
-    <p class="small muted">{#if conv.kind === 'direct'}{conv.online ? $t('common.online') : $t('common.offline')}{:else}{$t('chats.members', { n: conv.members })}{#if conv.myRole}{' · '}{$t('chats.youAre', { role: roleLabel(conv.myRole) })}{/if}{/if}</p>
+    <p class="small muted">{#if conv.kind === 'direct'}{#if around}{$t(around.key, around.params)}{/if}{:else}{$t('chats.members', { n: conv.members })}{#if conv.myRole}{' · '}{$t('chats.youAre', { role: roleLabel(conv.myRole) })}{/if}{/if}</p>
   </div>
 
   <div class="facts">
