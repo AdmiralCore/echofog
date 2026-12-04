@@ -1,7 +1,7 @@
 <script>
   // Settings → Storage: what the app keeps on this computer (history, files, voice messages, database, logs),
   // the ten chats with the most files, the media cache with its limit and a button that clears it, and the size
-  // under which pictures and video from contacts download by themselves.
+  // under which pictures and video from contacts download by themselves, with a switch of its own for voice messages.
   import { onMount } from 'svelte';
   import { App, errText } from '../api.js';
   import { chats } from '../stores/chats.js';
@@ -11,6 +11,7 @@
   import Icon from './ui/Icon.svelte';
   import Button from './ui/Button.svelte';
   import Select from './ui/Select.svelte';
+  import Toggle from './ui/Toggle.svelte';
 
   let u = null; // what the core says (StorageUsageDTO)
   let error = '';
@@ -50,6 +51,7 @@
 
   const setLimit = (e) => run(() => App.SetMediaLimit(Number(e.target.value)));
   const setAuto = (e) => run(() => App.SetAutoDownload(Number(e.target.value)));
+  const setVoiceAuto = (e) => run(() => App.SetVoiceAutoDownload(e.detail));
 
   async function clear() {
     confirming = false;
@@ -107,6 +109,7 @@
         <div class="pick"><Select label={$t('storage.limit')} value={String(u.mediaLimit)} options={limitOptions} disabled={busy} on:change={setLimit} /></div>
         <div class="pick"><Select label={$t('storage.auto')} hint={$t('storage.autoHint')} value={String(u.autoDownloadMax)} options={autoOptions} disabled={busy} on:change={setAuto} /></div>
       </div>
+      <Toggle checked={u.voiceAutoDownload} label={$t('storage.voiceAuto')} hint={$t('storage.voiceAutoHint')} disabled={busy} on:change={setVoiceAuto} />
       <div class="row wrap">
         {#if confirming}
           <span class="small">{$t('storage.clearConfirm')}</span>

@@ -64,6 +64,7 @@ const DefaultMediaLimit int64 = 2 << 30
 const (
 	limitKey = "st/limit"
 	autoKey  = "st/auto"
+	voiceKey = "st/voiceauto" // 0: voice messages are not fetched by themselves; absent: they are
 	topChats = 10
 )
 
@@ -75,6 +76,7 @@ type storageState struct {
 	loaded bool
 	limit  int64
 	auto   int64
+	voice  bool
 }
 
 // loadStorage reads the two settings once; the caller holds st.mu.
@@ -85,6 +87,10 @@ func (a *App) loadStorage() {
 	}
 	s.loaded = true
 	s.limit = DefaultMediaLimit
+	s.voice = true
+	if v, err := a.cfg.Store.Get([]byte(voiceKey)); err == nil && len(v) == 8 {
+		s.voice = binary.BigEndian.Uint64(v) != 0
+	}
 	if v, err := a.cfg.Store.Get([]byte(limitKey)); err == nil && len(v) == 8 {
 		if n := int64(binary.BigEndian.Uint64(v)); n >= 0 {
 			s.limit = n
@@ -131,11 +137,30 @@ func (a *App) SetMediaLimit(bytes int64) error {
 	return nil
 }
 
-// VoiceAutoDownload reports whether the clips of voice messages are fetched without asking.
-func (a *App) VoiceAutoDownload() bool { return false }
+// VoiceAutoDownload reports whether the clips of voice messages are fetched without asking. It is on unless turned
+// off, and does not depend on AutoDownload.
+func (a *App) VoiceAutoDownload() bool {
+	a.st.mu.Lock()
+	defer a.st.mu.Unlock()
+	a.loadStorage()
+	return a.st.voice
+}
 
 // SetVoiceAutoDownload turns that on or off.
-func (a *App) SetVoiceAutoDownload(on bool) error { return nil }
+func (a *App) SetVoiceAutoDownload(on bool) error {
+	a.st.mu.Lock()
+	defer a.st.mu.Unlock()
+	a.loadStorage()
+	var n int64
+	if on {
+		n = 1
+	}
+	if err := a.putInt(voiceKey, n); err != nil {
+		return err
+	}
+	a.st.voice = on
+	return nil
+}
 
 // AutoDownload is the size in bytes up to which a picture or a video from a contact is fetched without asking; zero:
 // never.
@@ -337,7 +362,8 @@ func (a *App) touchLocked(x *xfer) {
 
 // StorageUsage adds up what the app keeps on this device.
 func (a *App) StorageUsage() (StorageUsage, error) {
-	u := StorageUsage{DownloadDir: a.cfg.FileDir, MediaLimit: a.MediaLimit(), AutoDownloadMax: a.AutoDownload()}
+	u := StorageUsage{DownloadDir: a.cfg.FileDir, MediaLimit: a.MediaLimit(), AutoDownloadMax: a.AutoDownload(),
+		VoiceAutoDownload: a.VoiceAutoDownload()}
 	for _, d := range a.cfg.StorageDirs {
 		n := dirSize(d.Path)
 		switch d.Kind {

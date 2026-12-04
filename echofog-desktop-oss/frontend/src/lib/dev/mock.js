@@ -524,7 +524,7 @@ const storageMock = (() => {
   const empty = new URLSearchParams(location.search).get('storage') === 'empty';
   const st = {
     media: empty ? 0 : 1710 * MBx, history: empty ? 0 : 214 * MBx, voice: empty ? 0 : 38 * MBx, db: empty ? 12 * MBx : 96 * MBx, logs: 5 * MBx,
-    limit: 2 * 1024 * MBx, auto: 0,
+    limit: 2 * 1024 * MBx, auto: 0, voiceAuto: true,
     chats: empty ? [] : [['d:' + ALICE, 612 * MBx, 9], ['g:demo-group', 540 * MBx, 21], ['d:' + BOB, 322 * MBx, 4], ['d:' + CAROL, 150 * MBx, 6], ['d:' + DAVE, 86 * MBx, 2]],
   };
   const total = () => st.media + st.history + st.voice + st.db + st.logs;
@@ -533,7 +533,7 @@ const storageMock = (() => {
       history: st.history, media: st.media, voice: st.voice, logs: st.logs, db: st.db, total: total(),
       mediaFiles: st.chats.reduce((n, c) => n + c[2], 0),
       chats: st.chats.map(([chatId, bytes, files]) => ({ chatId, bytes, files })),
-      downloadDir: 'C:/Users/demo/Downloads/EchoFog', mediaLimit: st.limit, autoDownloadMax: st.auto,
+      downloadDir: 'C:/Users/demo/Downloads/EchoFog', mediaLimit: st.limit, autoDownloadMax: st.auto, voiceAutoDownload: st.voiceAuto,
     }),
     SetMediaLimit: (n) => {
       st.limit = n;
@@ -542,6 +542,7 @@ const storageMock = (() => {
       return null;
     },
     SetAutoDownload: (n) => { st.auto = n; return null; },
+    SetVoiceAutoDownload: (on) => { st.voiceAuto = on; return null; },
     ClearMediaCache: () => { const r = { files: st.chats.reduce((n, c) => n + c[2], 0), bytes: st.media }; st.media = 0; st.chats = []; return r; },
     PinFile: () => null,
     OpenDownloadDir: () => { console.info('[mock] open the download folder'); return null; },

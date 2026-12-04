@@ -137,9 +137,9 @@ func (a *App) markNote(r noteRef) bool {
 
 // takeNote fetches the clip of a voice note of a direct chat without asking: the sender is a contact that is not
 // blocked (a stranger's message request brings no file at all). A group's clip waits until it is played, and so does
-// every clip while automatic download is off.
+// every clip while the automatic download of voice messages is off.
 func (a *App) takeNote(r noteRef) {
-	if !a.markNote(r) || r.Group != "" || r.Sender != r.Peer || a.AutoDownload() <= 0 {
+	if !a.markNote(r) || r.Group != "" || r.Sender != r.Peer || !a.VoiceAutoDownload() {
 		return
 	}
 	from, ok := nodeOfHex(r.Sender)

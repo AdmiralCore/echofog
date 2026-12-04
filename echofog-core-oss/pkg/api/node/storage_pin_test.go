@@ -16,6 +16,7 @@ func (pinFileApp) ClearMediaCache() (app.CacheCleared, error) { return app.Cache
 func (pinFileApp) SetMediaLimit(int64) error                  { return nil }
 func (pinFileApp) SetAutoDownload(int64) error                { return nil }
 func (pinFileApp) PinFile(string, bool) error                 { return app.ErrBadState }
+func (pinFileApp) SetVoiceAutoDownload(bool) error            { return nil }
 
 type voiceSettingApp struct {
 	pinFileApp

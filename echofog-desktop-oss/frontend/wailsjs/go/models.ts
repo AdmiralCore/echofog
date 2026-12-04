@@ -407,6 +407,7 @@ export namespace dto {
 	    downloadDir: string;
 	    mediaLimit: number;
 	    autoDownloadMax: number;
+	    voiceAutoDownload: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new StorageUsageDTO(source);
@@ -425,6 +426,7 @@ export namespace dto {
 	        this.downloadDir = source["downloadDir"];
 	        this.mediaLimit = source["mediaLimit"];
 	        this.autoDownloadMax = source["autoDownloadMax"];
+	        this.voiceAutoDownload = source["voiceAutoDownload"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

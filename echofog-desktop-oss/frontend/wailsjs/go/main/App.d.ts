@@ -472,6 +472,8 @@ export function SetVADState(arg1:boolean,arg2:number):Promise<void>;
 
 export function SetVPNAutoSwitch(arg1:boolean):Promise<void>;
 
+export function SetVoiceAutoDownload(arg1:boolean):Promise<void>;
+
 export function SetWholeComputer(arg1:boolean):Promise<void>;
 
 export function SetWindowOpen(arg1:boolean):Promise<void>;

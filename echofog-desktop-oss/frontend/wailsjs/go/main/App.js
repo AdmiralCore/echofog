@@ -938,6 +938,10 @@ export function SetVPNAutoSwitch(arg1) {
   return window['go']['main']['App']['SetVPNAutoSwitch'](arg1);
 }
 
+export function SetVoiceAutoDownload(arg1) {
+  return window['go']['main']['App']['SetVoiceAutoDownload'](arg1);
+}
+
 export function SetWholeComputer(arg1) {
   return window['go']['main']['App']['SetWholeComputer'](arg1);
 }
