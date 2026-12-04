@@ -49,35 +49,39 @@ func toldKey(node [32]byte) []byte { return []byte(toldPrefix + hex.EncodeToStri
 // starts a session, in one asked to carry it (carry), and once in a letter to an account that
 // introduced itself and does not have this version of our card yet. One that does not fit the bucket
 // of such a letter waits for a shorter one.
-func (s *Service) marshalInner(node [32]byte, in *chatpb.Inner, carry bool) ([]byte, error) {
+// told is the version of the card the letter carries, nil without one: it counts as told when the
+// letter is delivered.
+func (s *Service) marshalInner(node [32]byte, in *chatpb.Inner, carry bool) (raw, told []byte, err error) {
+	plain := func() ([]byte, []byte, error) {
+		raw, err := objects.Marshal(in)
+		return raw, nil, err
+	}
 	own := s.ownIntro()
 	if own == nil {
-		return objects.Marshal(in)
+		return plain()
 	}
 	hash := chatpb.CardHash(own.GetDevices(), own.GetAnchors())
 	if len(in.PqxdhInit) == 0 && !carry {
 		k, ok := s.cfg.Dir.(introKeeper)
 		if !ok {
-			return objects.Marshal(in)
+			return plain()
 		}
 		if _, introduced := k.Introduced(node); !introduced {
-			return objects.Marshal(in)
+			return plain()
 		}
-		if told, err := s.cfg.Store.Get(toldKey(node)); err == nil && bytes.Equal(told, hash) {
-			return objects.Marshal(in)
+		if had, err := s.cfg.Store.Get(toldKey(node)); err == nil && bytes.Equal(had, hash) {
+			return plain()
 		}
 	}
 	in.Intro = own
-	raw, err := objects.Marshal(in)
-	if err != nil {
-		return nil, err
+	if raw, err = objects.Marshal(in); err != nil {
+		return nil, nil, err
 	}
 	if _, err := chatpb.ParseInner(raw); err != nil {
 		in.Intro = nil
-		return objects.Marshal(in)
+		return plain()
 	}
-	_ = s.cfg.Store.Put(toldKey(node), hash) // lost, the introduction goes once more
-	return raw, nil
+	return raw, hash, nil
 }
 
 func (s *Service) ownIntro() *chatpb.Intro {

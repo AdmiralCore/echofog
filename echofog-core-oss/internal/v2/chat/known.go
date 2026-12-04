@@ -804,11 +804,22 @@ type Introducer interface {
 	Offer(account [32]byte, in *chatpb.Intro) error
 }
 
+// OfferKeys takes of an introduction what its account signed, so that the letter that carries it can
+// be opened: the device list and the prekeys. The queues and the meeting secret are signed by nobody
+// and are taken with Offer only, once a letter of the account has opened.
+func (d *KnownDir) OfferKeys(account [32]byte, in *chatpb.Intro) error {
+	return d.offer(account, in, false)
+}
+
 // Offer takes the introduction an account sent: every object is checked against that account before
 // anything is kept, then the keys go the way of a bundle (keep). An intro with older anchors than the
 // ones kept changes nothing and is no fault: letters overtake each other. ErrBadIntro is final, any
 // other error is the store.
 func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
+	return d.offer(account, in, true)
+}
+
+func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) error {
 	now := d.cfg.Now()
 	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
 	if err != nil || dl.NodeID != account {
@@ -832,6 +843,14 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	}
 	if !d.keep(account, pk, in.GetPrekeys(), false) {
 		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
+	}
+	if !addresses {
+		if ok {
+			return nil // what is kept stays until a letter opens
+		}
+		// kept without addresses, so that it counts in the budget of the unverified
+		in = &chatpb.Intro{Devices: in.GetDevices(), Prekeys: in.GetPrekeys(), Anchors: in.GetAnchors()}
+		got.Private, got.Recovery, got.Meet = nil, nil, nil
 	}
 	raw, err := objects.Marshal(in)
 	if err != nil {
@@ -864,8 +883,8 @@ func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introducti
 		return Introduction{}, fmt.Errorf("%w: anchors", ErrBadIntro)
 	}
 	for _, q := range []*chatpb.QueueRef{in.GetPrivate(), in.GetRecovery()} {
-		if q == nil && in.GetRecovery() == nil && in.GetPrivate() != nil {
-			continue // the intro of a link has one queue
+		if q == nil && in.GetRecovery() == nil {
+			continue // the intro of a link has one queue; one kept before its letter opened has none
 		}
 		if !slices.ContainsFunc(an.List, func(a objects.Anchor) bool { return bytes.Equal(a.Node[:], q.GetAnchor()) }) {
 			return Introduction{}, fmt.Errorf("%w: a queue on a relay that is not an anchor", ErrBadIntro)

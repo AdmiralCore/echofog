@@ -179,11 +179,8 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 		return nil, chatpb.StatusDuplicate, false, false
 	}
 
-	if status, transient := s.introduce(l.Node, in.Intro); status != chatpb.StatusOK {
+	if status, transient := s.introduceKeys(l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
-	}
-	if in.Intro != nil {
-		s.rememberIntro(envelope)
 	}
 
 	old, have := s.pendingGet(l.hash)
@@ -224,6 +221,12 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	if err := s.pendingPut(l.hash, l.pendingLetter); err != nil {
 		return nil, chatpb.StatusRefused, true, false
 	}
+	// the letter opened: it is of this account, and so is what it says of its addresses
+	if in.Intro != nil {
+		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
+			s.rememberIntro(envelope)
+		}
+	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
 }
@@ -235,7 +238,23 @@ func (s *Service) introduce(node [32]byte, in *chatpb.Intro) (status uint32, tra
 	if in == nil || !ok {
 		return chatpb.StatusOK, false
 	}
-	if err := o.Offer(node, in); err != nil {
+	return s.introduced(node, o.Offer(node, in))
+}
+
+// introduceKeys takes the signed keys of an introduction, before its letter is opened.
+func (s *Service) introduceKeys(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(interface {
+		OfferKeys([32]byte, *chatpb.Intro) error
+	})
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	return s.introduced(node, o.OfferKeys(node, in))
+}
+
+// introduced is what follows an offer of an introduction of node.
+func (s *Service) introduced(node [32]byte, err error) (status uint32, transient bool) {
+	if err != nil {
 		return chatpb.StatusRefused, !errors.Is(err, ErrBadIntro)
 	}
 	s.mu.Lock()

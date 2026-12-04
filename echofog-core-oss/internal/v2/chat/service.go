@@ -236,6 +236,7 @@ type resolveEntry struct {
 // item is one outgoing message in the outbox.
 type item struct {
 	Carry     bool     `json:"carry,omitempty"` // it carries our introduction
+	Told      []byte   `json:"told,omitempty"`  // the version of our card in its envelope
 	ID        [16]byte `json:"id"`
 	To        [32]byte `json:"to"`
 	Plain     []byte   `json:"plain,omitempty"`
@@ -492,7 +493,11 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
 	_ = s.persist(it)
+	to, told := it.To, it.Told
 	s.mu.Unlock()
+	if st == StateDelivered && len(told) > 0 {
+		_ = s.cfg.Store.Put(toldKey(to), told) // lost, the introduction goes once more
+	}
 	if changed {
 		s.emitStatus(it.ID, st)
 	}
@@ -708,10 +713,13 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 		in.PqxdhInit = init
 		s.report(it.To, pk.DeviceID, ReasonStarted)
 	}
-	raw, err := s.marshalInner(it.To, in, it.Carry)
+	raw, told, err := s.marshalInner(it.To, in, it.Carry)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	it.Told = told
+	s.mu.Unlock()
 	ik, err := keys.ParseKind(pk.Body.GetIk(), keys.X25519)
 	if err != nil {
 		return nil, err
@@ -764,8 +772,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 			return nil // the introduction it came with is read already
 		}
 		if c.GetAddressRequest() != nil {
-			s.answerAddressRequest(node)
-			return nil
+			s.answerAddressRequest(node) // and the application hears of it too
 		}
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
