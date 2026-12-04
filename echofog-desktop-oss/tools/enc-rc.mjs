@@ -4,7 +4,7 @@
 // tools/lock.sh heavy, never in the owner's call. Runs already in <out> are skipped; --max-minutes ends a batch (exit 3
 // while runs are left).
 //
-//   node tools/enc-rc.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/enc-rc/runs [--ids id,id] [--repeat 1] [--keyscale 1,4] [--max-minutes 33]
+//   node tools/enc-rc.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/enc-rc/runs [--ids id,id] [--repeat 1] [--keyscale 1,4] [--scale 1.1] [--max-minutes 33]
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -13,7 +13,7 @@ import { SCENARIOS } from './pic-m-sweep.mjs';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
 import { pictureStats } from './pic-m-ref-lib.mjs';
-import { CELLS, TODAY, benchEnv, configId, matrix, ordered, parseTiming, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, configId, matrix, ordered, parseTiming, runName, summaryRow } from './enc-rc-lib.mjs';
 
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
@@ -25,6 +25,7 @@ const repeat = +arg('repeat', 1);
 const minutes = +arg('max-minutes', 33);
 const ids = arg('ids', '');
 const scales = arg('keyscale', '');
+const scale = +arg('scale', 1);
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cwd = join(pkg, 'internal', 'nativecap');
 
@@ -44,12 +45,13 @@ let failed = 0;
 for (const c of configs) {
   for (const cell of CELLS) {
     const s = SCENARIOS.find((x) => x.name === cell.scenario);
-    const name = `${c.id}__${cell.clip}-${s.name.replace('@', '_')}-r${repeat}`;
+    const name = runName(c.id, cell.clip, s.name, repeat, scale);
+    const kbps = Math.round(s.kbps * scale);
     const result = join(out, name + '.json');
     if (existsSync(result)) continue;
     if (Date.now() - start > minutes * 60000) { console.log('batch over'); process.exit(3); }
     const ref = join(clips, `${cell.clip}-${s.master}.mkv`);
-    const env = { ...process.env, ...benchEnv(c), ECHOFOG_ENC_BENCH_SIZE: s.size, ECHOFOG_ENC_BENCH_FPS: String(s.fps), ECHOFOG_ENC_BENCH_KBPS: String(s.kbps) };
+    const env = { ...process.env, ...benchEnv(c), ECHOFOG_ENC_BENCH_SIZE: s.size, ECHOFOG_ENC_BENCH_FPS: String(s.fps), ECHOFOG_ENC_BENCH_KBPS: String(kbps) };
     let res = null;
     let why = '';
     for (let attempt = 1; attempt <= 3 && !res; attempt++) {
@@ -59,8 +61,8 @@ for (const c of configs) {
       const rows = parseFrameCSV(readFileSync(join(out, name + '.csv'), 'utf8'));
       const empty = rows.filter((x) => x.bytes === 0).length;
       if (empty) { why = `quality: ${empty} empty frames`; continue; }
-      res = score({ ref, h264: join(out, name + '.h264'), csv: join(out, name + '.csv'), size: s.size, fps: s.fps, kbps: s.kbps });
-      Object.assign(res, summaryRow(rows, s.kbps, s.fps), pictureStats(readFileSync(join(out, name + '.h264')), res.frames, s.fps), { attempts: attempt, kbps: s.kbps, fps: s.fps });
+      res = score({ ref, h264: join(out, name + '.h264'), csv: join(out, name + '.csv'), size: s.size, fps: s.fps, kbps });
+      Object.assign(res, summaryRow(rows, kbps, s.fps), pictureStats(readFileSync(join(out, name + '.h264')), res.frames, s.fps), { attempts: attempt, kbps, fps: s.fps, scale });
     }
     let timing = null;
     for (let attempt = 1; attempt <= 3 && res && !timing; attempt++) {

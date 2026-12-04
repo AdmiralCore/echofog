@@ -86,5 +86,20 @@ export function ordered(configs) {
     return i < 0 ? 0 : x[i] < y[i] ? -1 : 1;
   });
 }
-export const p5At = () => undefined;
-export const runName = () => undefined;
+
+/** The name of a run; scale is the bitrate asked for over the scenario's. */
+export const runName = (id, clip, scenario, repeat, scale) => `${id}__${clip}-${scenario.replace('@', '_')}${scale === 1 ? '' : '-s' + Math.round(scale * 100)}-r${repeat}`;
+
+/**
+ * The p5 at `mbps` of picture, on the line through the two runs of a configuration furthest apart in bitrate (p5 against
+ * the logarithm of the bitrate); per10 is what 10 % more bitrate buys on that line. null without two bitrates.
+ */
+export function p5At(points, mbps) {
+  const s = [...points].sort((a, b) => a.pictureMbps - b.pictureMbps);
+  const lo = s[0];
+  const hi = s[s.length - 1];
+  if (!hi || hi.pictureMbps <= lo.pictureMbps) return null;
+  const slope = (hi.vmafP5 - lo.vmafP5) / Math.log(hi.pictureMbps / lo.pictureMbps);
+  const eps = 1e-9;
+  return { p5: lo.vmafP5 + slope * Math.log(mbps / lo.pictureMbps), per10: slope * Math.log(1.1), extrapolated: mbps < lo.pictureMbps - eps || mbps > hi.pictureMbps + eps };
+}
