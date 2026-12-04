@@ -162,3 +162,27 @@ func TestProfileService_IsRegistered_Default(t *testing.T) {
 		t.Error("expected non-existent profile to not be registered")
 	}
 }
+
+// E29-DRAFT-1b: the drafts are in the profile's database, and deleting the profile takes all of it.
+func TestProfileService_DeleteProfile_TakesTheV2Store(t *testing.T) {
+	tmp := t.TempDir()
+	profile := filepath.Join(tmp, ".echofog", "profiles", "gone")
+	for _, d := range []string{"db", "v2"} {
+		if err := os.MkdirAll(filepath.Join(profile, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(profile, d, "data"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &defaultProfileService{
+		home:   func() (string, error) { return tmp, nil },
+		verify: func(string, string) error { return nil },
+	}
+	if err := svc.DeleteProfile("gone", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Errorf("the profile directory is still there: %v", err)
+	}
+}
