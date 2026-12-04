@@ -4,6 +4,7 @@ package nativecap
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,5 +225,58 @@ func checkSize(t *testing.T, stream []byte, w, h int) {
 	}
 	if got, want := strings.TrimSpace(string(out)), strings.Join([]string{strconv.Itoa(w), strconv.Itoa(h), "30"}, ","); got != want {
 		t.Fatalf("decoded %q, want %q", got, want)
+	}
+}
+
+// The running stream: the rate falls, the ladder takes it from 1080p60 to 720p30 (another size, frame rate and
+// count of layers) and back, and frames keep coming, with the switch and without it.
+func TestStreamLivesThroughChangesOfLevel(t *testing.T) {
+	if err := Available(); err != nil {
+		t.Skip(err)
+	}
+	for _, env := range []string{"1", ""} {
+		t.Run("switch="+env, func(t *testing.T) {
+			t.Setenv(ladderSwitch, env)
+			changes := make(chan string, 16)
+			s, err := Start(Options{Source: "monitor:0", Width: 1920, Height: 1080, FPS: 60, BitrateKbps: 12000, Levels: testPresets,
+				Publish: func([]byte) {},
+				OnEnd:   func(err error) { t.Errorf("the stream ended by itself: %v", err) },
+				OnLevel: func(l Level, why string) { changes <- fmt.Sprintf("%dx%d@%d %s", l.Width, l.Height, l.FPS, why) }})
+			if err != nil {
+				t.Skip(err)
+			}
+			defer s.Stop()
+			if !strings.Contains(s.Stats().Encoder, "NVENC") {
+				t.Skip("no NVENC: " + s.Stats().Encoder)
+			}
+			change := func(kbps int, size string, within time.Duration) {
+				t.Helper()
+				s.SetBitrate(uint64(kbps) * 1000)
+				select {
+				case got := <-changes:
+					t.Log(got)
+					if !strings.HasPrefix(got, size) {
+						t.Fatalf("changed to %q, want %s", got, size)
+					}
+				case <-time.After(within):
+					t.Fatalf("no change to %s within %v: %+v", size, within, s.Stats())
+				}
+				encoded := s.Stats().Encoded
+				time.Sleep(1500 * time.Millisecond)
+				st := s.Stats()
+				if st.Encoded <= encoded+3 {
+					time.Sleep(100 * time.Millisecond) // OnEnd runs on its own goroutine
+					t.Fatalf("after the change to %s: %d frames then, now %+v", size, encoded, st)
+				}
+				select {
+				case <-s.Done():
+					t.Fatal("the stream ended")
+				default:
+				}
+			}
+			time.Sleep(3 * time.Second)
+			change(3000, "1280x720@30", 6*time.Second)
+			change(12000, "1920x1080@60", 20*time.Second)
+		})
 	}
 }
