@@ -121,6 +121,11 @@ type instance struct {
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
 	closed bool
+
+	// calls and callb are the calls of two, from start to stop; callEnd ends them (calls.go).
+	calls   *app.Calls
+	callb   *v2api.CallBackend
+	callEnd func()
 }
 
 // countryOf is the GeoIP lookup of the carrier plan. The canary has no database yet (T2.7 data
@@ -178,6 +183,7 @@ func (i *instance) start(ctx context.Context) error {
 	if err := i.app.Start(ctx); err != nil {
 		return err
 	}
+	i.startCalls()
 	i.startKeeper()
 	return nil
 }
@@ -212,6 +218,7 @@ func (i *instance) stop() error {
 	i.closed = true
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	i.stopCalls()
 	err := i.app.Stop(ctx)
 	i.close()
 	return err
@@ -463,6 +470,10 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		}
 	})
 	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) }, i.watchFiles(a))
+	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) })
+	// who may call a phone is the contacts, until the phone has the setting
+	i.msgs.WatchCalls(i.ring, func() string { return v2api.WhoContacts })
+	i.cancels = append(i.cancels, func() { i.msgs.WatchCalls(nil, nil) })
 	return nil
 }
 
@@ -470,6 +481,7 @@ func (i *instance) close() {
 	if i == nil {
 		return
 	}
+	i.stopCalls()
 	for _, c := range i.cancels {
 		c()
 	}

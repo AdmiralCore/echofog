@@ -32,7 +32,7 @@ func (m *CallManager) RebuildBridgeOffer() (string, error) {
 	old := room.Bridge
 	room.Bridge = b
 	if room.rewind != nil {
-		room.rewind.sink = b
+		room.rewind.setSink(b)
 	}
 	var streams []string
 	for id := range room.localStreams {

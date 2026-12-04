@@ -31,6 +31,7 @@ func (n *NodeApi) AttachV2GroupCalls(g v2GroupCalls) {
 		b.mu.Lock()
 		b.gc = g
 		b.mu.Unlock()
+		b.SetSender(g)
 	}
 }
 

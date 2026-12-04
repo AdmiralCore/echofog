@@ -446,8 +446,14 @@ func (m *CallManager) OnLocalAudio(packet *media.MediaPacket) {
 	if tap != nil {
 		tap(packet)
 	}
-	if room != nil && room.Bridge != nil {
-		_ = room.Bridge.PushRemoteAudio(packet) // the bridge logs failures, rate limited
+	if room == nil {
+		return
+	}
+	m.mu.RLock()
+	br := room.Bridge // a rebuild replaces it in the running call
+	m.mu.RUnlock()
+	if br != nil {
+		_ = br.PushRemoteAudio(packet) // the bridge logs failures, rate limited
 	}
 }
 

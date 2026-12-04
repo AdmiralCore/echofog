@@ -7,14 +7,11 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
 var errCallsUnavailable = errors.New("call manager not initialized")
-
-func slotDTO(ev bridge.SlotEvent) dto.CallMediaSlotDTO {
-	return dto.CallMediaSlotDTO{Slot: ev.Slot, Kind: ev.Kind, Peer: ev.Peer, StreamID: ev.StreamID, Active: ev.Active}
-}
 
 // SetupCallMediaCallbacks wires per-source playback slots and moderation events to the UI.
 func (n *v1CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
@@ -23,7 +20,7 @@ func (n *v1CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO
 	}
 	cm := n.node.CallManager
 	if onSlot != nil {
-		cm.OnMediaSlot = func(ev bridge.SlotEvent) { onSlot(slotDTO(ev)) }
+		cm.OnMediaSlot = func(ev bridge.SlotEvent) { onSlot(v2api.SlotDTO(ev)) }
 	}
 	if onKicked != nil {
 		cm.OnKicked = onKicked
@@ -37,7 +34,7 @@ func (n *v1CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
 	}
 	out := []dto.CallMediaSlotDTO{}
 	for _, ev := range n.node.CallManager.MediaSlots() {
-		out = append(out, slotDTO(ev))
+		out = append(out, v2api.SlotDTO(ev))
 	}
 	return out
 }

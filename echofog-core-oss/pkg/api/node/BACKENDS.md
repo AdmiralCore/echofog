@@ -327,7 +327,8 @@ DHT/relay/выхода; нет — если работает только с л�
 
 `NodeApi.AttachV2Calls(calls)` подключает `app.Calls` (`internal/v2/app/calls.go`): менеджер звонка v1
 (деревья, слои, мост WebRTC в webview) над транспортом звонка поверх сессий v2. Бэкенд звонков
-становится `v2CallBackend` (`backends_v2_call.go`). Работают: вход и выход (`JoinCall` отдаёт SDP-offer
+становится `v2CallBackend` (`backends_v2_call.go`); сам звонок (приглашение, комната, мост, состав, слоты, жалобы,
+фон) — общий с телефоном `v2api.CallBackend` (`pkg/api/v2api/calls.go`), фасад добавляет экран, группы и путь. Работают: вход и выход (`JoinCall` отдаёт SDP-offer
 моста, `SubmitCallAnswer`, `LeaveCall`), состав и слоты, стримы (`StartStream`, `StartScreenShare`,
 `WatchStream`, качество, статистика), голос (`SetVADState`), фон плитки, жалобы, `SetCaptureEncoder`,
 `PublishCaptureRTP` и `CaptureRTPBudget` — через них десктоп ведёт нативный захват (`nativecap`) без

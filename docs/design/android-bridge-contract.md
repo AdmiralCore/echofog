@@ -48,7 +48,10 @@ in its own dialog first.
 - Channels and threads: `ChatChannels`, `ChatChannelSave`, `ChatChannelRemove`, `ChatChannelMove`,
   `ChatChannelPlace`, `ChatCategoriesSetup`, `ChatMainChannel`, `ChatMainChannelSave`, `ChatGroupPhoto`,
   `ChatThreads`, `ChatThread`, `ChatThreadTitle`, `ChatFollow`, `ChatFollowing`, `ChatAttachments`.
-  Not listed: `DeleteGroup` (it takes the app password), files and paths, calls and voice rooms.
+  Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
+- Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
+  `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
+  a leaf of a call tree. The microphone and camera of the page are the host's to allow (not done yet).
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
@@ -56,7 +59,16 @@ nothing. `message:state` (`id`, `state`) comes when a message of ours moves on; 
 `online`) is looked up every 3 s while the app is in front; `group:event` carries `kind` (`requests`,
 `members`, `added`, `removed`, `history`, `look`), `groupId` and, for `removed`, `reason`. `efbridge:resync`
 says events may have been lost (the queue overflowed, or the app came back to the front): the adapter reads
-every chat of `ChatList` again.
+every chat of `ChatList` again. A screen of a call has to read `GetCallSlots` and `GetCallRoster` after it too (not
+done yet).
+
+Events of calls carry identifiers and flags only, never a text or an address: `call:incoming` and `call:missed`
+(`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,
+`streamId`, `active`), `call:roster` (`callId`, `self`, `coordinator`, `members`, `streams`), `call:media_link`
+(`up`). `from` is the person of the chat; `coordinator`, `self`, `members` and `peer` name the devices in the call, as
+in the desktop. What a sender writes is checked: an invitation rings only when `callId` is `call_` and 64 hex or the id
+of a voice room's door and `coordinator` is 64 hex, and the name of a stream (`streamId`, `streams`) reaches the page
+only as 1–64 of `A-Z a-z 0-9 _ -`.
 
 ## A. A protocol 2 domain backend implements it (moves with the extraction)
 

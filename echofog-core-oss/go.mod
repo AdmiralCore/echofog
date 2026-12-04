@@ -126,3 +126,6 @@ replace github.com/awnumar/memcall => ./third_party/memcall
 
 // A failed compaction must not be taken for a finished one: see third_party/badger/README.EchoFog.md.
 replace github.com/dgraph-io/badger/v4 => ./third_party/badger
+
+// anet reads the zone cache of package net by linkname; the stand-in does not (third_party/anet/README.md).
+replace github.com/wlynxg/anet => ./third_party/anet
