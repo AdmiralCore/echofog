@@ -96,8 +96,7 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
-	// Log receives the delivery journal (deliverylog.go); nil means slog.Default.
-	Log *slog.Logger
+	Log *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
@@ -875,6 +874,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 	}
 	// tell the sender it arrived: the only confirmation for a message that went through a mailbox
 	receipt := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}
+	s.dlConfirm(node, id)
 	_, _ = s.enqueue(node, receipt, false)
 }
 

@@ -108,6 +108,11 @@ func (s *Service) dlDeposit(it *item, err error) error {
 	return err
 }
 
+// dlConfirm writes that the message id from node is being confirmed to it.
+func (s *Service) dlConfirm(node [32]byte, id [16]byte) {
+	Journal(s.cfg.Log, "in", "state", "confirming", "msg", ShortID(id[:]), "from", ShortID(node[:]))
+}
+
 type dlPathKey struct{}
 
 // dlVia marks the way an envelope came in by.
