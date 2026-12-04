@@ -4,7 +4,7 @@
 // tools/lock.sh heavy, never in the owner's call. Runs already in <out> are skipped; --max-minutes ends a batch (exit 3
 // while runs are left).
 //
-//   node tools/enc-rc.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/enc-rc/runs [--ids id,id] [--repeat 1] [--keyscale 1,4] [--scale 1.1] [--max-minutes 33]
+//   node tools/enc-rc.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/enc-rc/runs [--ids id,id] [--repeat 1] [--layers 2] [--keyscale 1,4] [--scale 1.1] [--max-minutes 33]
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -13,7 +13,7 @@ import { SCENARIOS } from './pic-m-sweep.mjs';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
 import { pictureStats } from './pic-m-ref-lib.mjs';
-import { CELLS, TODAY, benchEnv, configId, matrix, ordered, parseTiming, runName, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, matrix, ordered, parseTiming, runName, summaryRow, variants } from './enc-rc-lib.mjs';
 
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
@@ -25,6 +25,7 @@ const repeat = +arg('repeat', 1);
 const minutes = +arg('max-minutes', 33);
 const ids = arg('ids', '');
 const scales = arg('keyscale', '');
+const layers = arg('layers', '');
 const scale = +arg('scale', 1);
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cwd = join(pkg, 'internal', 'nativecap');
@@ -36,7 +37,8 @@ if (b.status !== 0) { console.error(b.stderr); process.exit(1); }
 
 let configs = matrix();
 if (ids) configs = ids.split(',').map((id) => configs.find((c) => c.id === id) ?? (() => { throw new Error('unknown id ' + id); })());
-if (scales) configs = configs.flatMap((c) => scales.split(',').map((k) => ({ ...c, keyScale: +k, id: configId({ ...c, keyScale: +k }) })));
+if (layers) configs = variants(configs, 'layers', layers.split(',').map(Number));
+if (scales) configs = variants(configs, 'keyScale', scales.split(',').map(Number));
 configs = ordered(configs);
 
 const bench = (test, env) => spawnSync(exe, ['-test.run', `^${test}$`, '-test.v', '-test.count=1'], { cwd, env, encoding: 'utf8', timeout: 180000 });

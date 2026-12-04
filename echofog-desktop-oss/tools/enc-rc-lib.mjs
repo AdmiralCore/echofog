@@ -25,6 +25,9 @@ export function matrix() {
 /** The stream as it is: 100 ms (6 frames at 60 fps), no second pass, 3 layers, P4. */
 export const TODAY = configId({ vbv: '6f', multipass: 0, layers: 3, preset: 'p4' });
 
+/** Each configuration with each of the values of one setting (a value the matrix does not hold). */
+export const variants = (configs, key, values) => configs.flatMap((c) => values.map((v) => ({ ...c, [key]: v, id: configId({ ...c, [key]: v }) })));
+
 /** The environment of the Go benches for a configuration. */
 export const benchEnv = (c) => ({
   ECHOFOG_ENC_BENCH_BUFFER: c.vbv,
