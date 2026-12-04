@@ -63,12 +63,20 @@ func (b *MsgBackend) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
 
 // SendAlbum sends 2 to 10 pictures or videos to a contact as one album.
 func (b *MsgBackend) SendAlbum(pubKeyHex string, paths []string, caption string) error {
-	return ErrNotBuilt
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(AsContact(pubKeyHex, func(node string) error {
+		_, err := b.app.SendAlbum(ctx, node, paths, caption)
+		return err
+	}))
 }
 
 // SendGroupAlbum posts an album in a group, to the channel and the thread the caller names.
 func (b *MsgBackend) SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error {
-	return ErrNotBuilt
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, err := b.app.SendGroupAlbum(ctx, groupID, channel, thread, paths, caption)
+	return Err(err)
 }
 
 // SendFile offers a file to a contact. The argument is the contact's node ID (the key of its account

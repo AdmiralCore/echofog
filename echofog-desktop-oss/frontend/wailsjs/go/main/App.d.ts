@@ -138,7 +138,11 @@ export function GetReadReceipts():Promise<boolean>;
 
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
+export function PickFiles(arg1:string,arg2:string):Promise<Array<main.PickedFile>>;
+
 export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SendPickedAlbum(arg1:string,arg2:string,arg3:string,arg4:string,arg5:Array<string>,arg6:string):Promise<void>;
 
 export function SetGroupLook(arg1:string,arg2:string,arg3:string):Promise<void>;
 
@@ -376,6 +380,8 @@ export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 export function SetReadReceipts(arg1:boolean):Promise<void>;
+
+export function TransferPicture(arg1:string):Promise<string>;
 
 export function UnbanGroupMember(arg1:string,arg2:string):Promise<void>;
 export function GroupBans(arg1:string):Promise<Array<string>>;

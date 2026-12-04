@@ -366,6 +366,10 @@ func UserMessage(err error) string {
 		return "Файл не найден или не читается"
 	case errors.Is(err, ErrFileTooLarge):
 		return "Файл слишком большой"
+	case errors.Is(err, ErrAlbumSize):
+		return "В альбоме от 2 до 10 фото или видео"
+	case errors.Is(err, ErrAlbumKind):
+		return "В альбом входят только фото и видео"
 	case errors.Is(err, ErrTooManyTransfers):
 		return "Слишком много передач: дождитесь завершения текущих"
 	case errors.Is(err, links.ErrNotLink), errors.Is(err, links.ErrOtherVersion), errors.Is(err, links.ErrMismatch),

@@ -29,14 +29,16 @@ func (n *NodeApi) files() (*filexfer.Service, error) {
 	return n.node.Files, nil
 }
 
+var errAlbumProtocol = errors.New("альбомы доступны только в протоколе 2")
+
 // SendAlbum: albums are a feature of protocol 2.
 func (n *v1FileBackend) SendAlbum(pubKeyHex string, paths []string, caption string) error {
-	return nil
+	return errAlbumProtocol
 }
 
 // SendGroupAlbum: albums are a feature of protocol 2.
 func (n *v1FileBackend) SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error {
-	return nil
+	return errAlbumProtocol
 }
 
 // SendFile offers a file to the contact with this public key. It shows in the chat at once; its
