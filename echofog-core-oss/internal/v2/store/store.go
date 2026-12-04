@@ -161,7 +161,7 @@ func Open(opts Options) (*Store, error) {
 	}
 
 	badgerOpts := badgerOptions(opts)
-	engine := &engineLog{log: opts.Log}
+	engine := &engineLog{log: opts.Log, compaction: badgerOpts.Logger}
 	badgerOpts.Logger = engine
 
 	if version < Schema {
