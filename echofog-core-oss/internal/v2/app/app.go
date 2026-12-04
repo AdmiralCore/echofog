@@ -220,6 +220,7 @@ type App struct {
 	dr        doorRuntime                     // the door of a voice room (groupdoor.go)
 	vmu       sync.Mutex                      // the saved exits and the history
 	svmu      sync.Mutex                      // the saved messages and their count
+	drmu      sync.Mutex                      // the drafts (drafts.go)
 	svn       int
 	svCounted bool
 	seen      seenSet // messages already told as new

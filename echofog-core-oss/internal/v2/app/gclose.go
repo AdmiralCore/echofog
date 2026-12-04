@@ -46,5 +46,6 @@ func (a *App) noteClosed(c convlog.Conv, self bool) {
 	if told || self {
 		return
 	}
+	a.dropDrafts("g:" + c.Group)
 	a.emitGroup(GroupEvent{Kind: "removed", Group: c.Group, Reason: "deleted"})
 }
