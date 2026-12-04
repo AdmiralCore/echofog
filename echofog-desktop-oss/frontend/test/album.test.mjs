@@ -132,6 +132,13 @@ test('several pictures chosen at once wait for one caption and go as one album',
     assert.deepEqual(of('SendPickedAlbum'), [['SendPickedAlbum', 'dm', 'bob', '', '', ['k0', 'k1', 'k2'], 'с прогулки']]);
     assert.equal(get(albumDraft), null);
   }
+  // an album of a channel or a thread goes there
+  calls.length = 0;
+  picks = picked('a.jpg', 'b.jpg');
+  await files.pickAndSend({ id: 'g:1', kind: 'group', groupId: 'g1' }, 'chan', 'root');
+  await files.sendAlbum('');
+  assert.deepEqual(of('PickFiles'), [['PickFiles', 'group', 'g1']]);
+  assert.deepEqual(of('SendPickedAlbum'), [['SendPickedAlbum', 'group', 'g1', 'chan', 'root', ['k0', 'k1'], '']]);
   // anything else goes file by file, as before
   calls.length = 0;
   picks = picked('a.jpg', 'b.zip');

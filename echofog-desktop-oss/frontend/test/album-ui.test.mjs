@@ -50,7 +50,7 @@ const stubs = {
   '../../format.js': { bytes: String, time: () => '' },
   '../../platform.js': { offers: () => false },
   '../../api.js': { copy: async () => true },
-  './context.js': { useChat: () => chat, stateOf: () => 'sent' },
+  './context.js': { useChat: () => chat, stateOf: () => 'sent', sameGroup: () => false, dayKey: (ts) => String(ts) },
   '../../components/ui/Popover.svelte': { default: Slot },
 };
 globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
@@ -157,4 +157,68 @@ test('the menu of a picture other than the first offers no edit: its text is sho
   const tiles = byClass(target, 'tile');
   for (const tile of tiles) for (const f of tile.handlers.contextmenu) f({ stopPropagation() {}, preventDefault() {} });
   assert.deepEqual(opened.map((x) => [x.id, x.can.edit, x.can.delete]), [['p0', true, true], ['p1', false, true], ['p2', false, true]]);
+});
+
+// ---- the grid's own files, the viewer, jumps ------------------------------------------------------------------
+
+test('the grid of a direct chat takes only offers of this chat and of the side of the message', () => {
+  const conv = { peerId: 'bobnode' };
+  const m = { mine: false, album: { direct: true } };
+  const item = { fid: fid(1) };
+  const x = { id: fid(1), dir: 'in', peer: 'bobnode', state: 'offered' };
+  assert.equal(rules.tileTransfer({ [x.id]: x }, item, m, conv), x);
+  for (const [name, other] of Object.entries({ peer: { peer: 'carolnode' }, side: { dir: 'out' }, group: { group: 'g' } })) {
+    assert.equal(rules.tileTransfer({ [x.id]: { ...x, ...other } }, item, m, conv), null, name);
+  }
+  const posted = { ...x, group: 'g', peer: '' };
+  assert.equal(rules.tileTransfer({ [x.id]: posted }, item, { mine: false, album: { direct: false } }, conv), posted);
+});
+
+test('a file is on this computer once it is here: mine with its path, theirs when fetched and not cleared', () => {
+  assert.ok(rules.onDevice({ dir: 'out', path: 'C:/a.jpg' }));
+  assert.ok(!rules.onDevice({ dir: 'out', path: '' }), 'posted from another device');
+  assert.ok(rules.onDevice({ dir: 'in', state: 'done' }));
+  assert.ok(!rules.onDevice({ dir: 'in', state: 'done', cleared: true }));
+  assert.ok(!rules.onDevice({ dir: 'in', state: 'offered' }));
+  assert.ok(!rules.onDevice(null));
+});
+
+test('opening a picture fetches it, and paging fetches the next', async () => {
+  const keys = [];
+  window.addEventListener = (ev, fn) => { if (ev === 'keydown') keys.push(fn); };
+  const [m] = rules.collapse([photo(0, { mine: false }), photo(1, { mine: false }), photo(2, { mine: false })]).list;
+  transfers.set(Object.fromEntries([1, 2, 3].map((k) => [fid(k), { id: fid(k), dir: 'in', group: 'g', state: 'offered', name: 'p.jpg', size: 1 }])));
+  const { default: Viewer } = await import('../src/lib/features/chat/AlbumViewer.svelte');
+  const { target } = mount(Viewer);
+  assert.equal(of('accept').length, 0);
+  viewer.set({ conv: { id: 'c', kind: 'group' }, m, index: 0 });
+  await settle();
+  assert.deepEqual(of('accept'), [['accept', fid(1)]]);
+  const nav = (label) => all(target, (e) => e.attrs['aria-label'] === label)[0];
+  await press(nav('chats.album.next'));
+  assert.equal(get(viewer).index, 1);
+  assert.deepEqual(of('accept').map((c) => c[1]), [fid(1), fid(2)]);
+  const key = async (k) => { for (const f of keys) f({ key: k, preventDefault() {}, stopPropagation() {} }); await settle(); };
+  await key('ArrowRight');
+  assert.equal(get(viewer).index, 2);
+  await key('ArrowRight');
+  assert.equal(get(viewer).index, 2, 'the end');
+  await key('ArrowLeft');
+  assert.equal(get(viewer).index, 1);
+  await press(nav('chats.album.prev'));
+  assert.equal(get(viewer).index, 0);
+  await key('Escape');
+  assert.equal(get(viewer), null);
+});
+
+test('a jump to a picture hidden in a grid lands on the grid', async () => {
+  globalThis.CSS = { escape: (s) => s };
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  messages.set([photo(0), photo(1), photo(2)]);
+  const { default: List } = await import('../src/lib/features/chat/MessageList.svelte');
+  const { target, component } = mount(List, { conv: { id: 'c', kind: 'group', unread: 0 } });
+  const asked = [];
+  for (const el of all(target, () => true)) el.querySelector = (sel) => { asked.push(sel); return null; };
+  await component.reveal('p2', false);
+  assert.deepEqual(asked, ['[data-mid="p0"]']);
 });
