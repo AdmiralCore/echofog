@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CELLS, benchEnv, matrix, pacerPeriods, rank, summaryRow } from './enc-rc-lib.mjs';
+
+const base = { vbv: '6f', multipass: 0, layers: 3, preset: 'p4' };
+
+test('matrix: every buffer x second pass x layers x preset once, the stream of today among them', () => {
+  const m = matrix();
+  assert.equal(m.length, 4 * 3 * 2 * 3);
+  assert.equal(new Set(m.map((c) => c.id)).size, m.length);
+  assert.ok(m.some((c) => c.vbv === '6f' && c.multipass === 0 && c.layers === 3 && c.preset === 'p4'));
+  assert.deepEqual(CELLS.map((c) => c.clip + ' ' + c.scenario), ['game3d 1080p60@8', 'game3d 1440p60@20', 'cuts 1080p60@8', 'cuts 1440p60@20']);
+});
+
+test('benchEnv: the choices as the Go bench reads them, a keyframe every 10 s', () => {
+  const e = benchEnv({ vbv: '200', multipass: 2, layers: 1, preset: 'p5', keyScale: 3 });
+  assert.equal(e.ECHOFOG_ENC_BENCH_BUFFER, '200');
+  assert.equal(e.ECHOFOG_ENC_BENCH_MULTIPASS, '2');
+  assert.equal(e.ECHOFOG_ENC_BENCH_LAYERS, '1');
+  assert.equal(e.ECHOFOG_NV_PRESET, 'p5');
+  assert.equal(e.ECHOFOG_ENC_BENCH_KEYSCALE, '3');
+  assert.equal(e.ECHOFOG_ENC_BENCH_IDR, '10s');
+  assert.equal(benchEnv(base).ECHOFOG_ENC_BENCH_KEYSCALE, '');
+});
+
+test('pacerPeriods: a frame of 2.5 average frames takes the pacer one frame period', () => {
+  // 12 Mbit/s at 60 fps: an average frame is 25000 bytes; the pacer sends at 2.5 times the bitrate
+  assert.equal(pacerPeriods(62500, 12000, 60), 1);
+  assert.equal(pacerPeriods(125000, 12000, 60), 2);
+});
+
+test('summaryRow: p99 of the frame sizes without the first keyframe, the largest frame beside it', () => {
+  const rows = Array.from({ length: 200 }, (_, i) => ({ frame: i, bytes: i === 0 ? 1_000_000 : i < 4 ? 125000 : 25000 }));
+  const s = summaryRow(rows, 12000, 60);
+  assert.equal(s.p99Periods, 2);
+  assert.equal(s.maxPeriods, 2);
+});
+
+test('rank: p5 gain over today counts, but not what spends over the target, falls behind in time or sends too large frames', () => {
+  const cell = (p5, o = {}) => ({ vmafP5: p5, vmafMean: 90, mbps: 8, kbps: 8000, p99Periods: 1.5, latP95: 8, fps: 60, ...o });
+  const runs = {
+    today: [cell(60), cell(70)],
+    good: [cell(66), cell(74)],
+    small: [cell(62), cell(72)],
+    greedy: [cell(80, { mbps: 9 }), cell(90)],
+    slow: [cell(80, { latP95: 20 }), cell(90)],
+    bursty: [cell(80, { p99Periods: 2.4 }), cell(90)],
+  };
+  const r = rank(runs, 'today');
+  assert.deepEqual(r.filter((x) => x.ok).map((x) => x.id), ['good', 'small', 'today']);
+  assert.equal(r[0].gain, 5);
+  assert.equal(r[0].worst, 4);
+  assert.deepEqual(r.filter((x) => !x.ok).map((x) => x.why).sort(), ['bitrate', 'frame size', 'latency']);
+});

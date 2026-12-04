@@ -130,6 +130,8 @@ type benchConfig struct {
 	MultiPass  int
 	MinQP      int
 	BufferMs   int
+	BufferF    int // the rate buffer in frames, instead of BufferMs
+	KeyScale   int // lowDelayKeyFrameScale, 0 the preset's own
 	Layers     int
 	IDR        string // "first", "10s", "2s"
 }
@@ -196,6 +198,12 @@ func parseBenchConfig(get func(string) string) (benchConfig, error) {
 	}
 	return c, nil
 }
+
+// buffer is the rate buffer of a run at fps.
+func (c benchConfig) buffer(fps int) time.Duration { return 0 }
+
+// apply puts the run's choices into the encoder's switches, until the test ends.
+func (c benchConfig) apply(t *testing.T, fps int) {}
 
 // idrEvery is the keyframe distance in frames; 0: only the first frame is one.
 func (c benchConfig) idrEvery(fps int) int {
@@ -360,5 +368,60 @@ func TestParseBenchConfigSecondPassAndFloor(t *testing.T) {
 	env["ECHOFOG_ENC_BENCH_MULTIPASS"] = "5"
 	if _, err = parseBenchConfig(func(k string) string { return env[k] }); err == nil {
 		t.Fatal("multipass 5 must be an error")
+	}
+}
+
+func TestParseBenchConfigBufferInFramesAndKeyScale(t *testing.T) {
+	env := map[string]string{"ECHOFOG_ENC_BENCH_BUFFER": "2f", "ECHOFOG_ENC_BENCH_KEYSCALE": "3"}
+	c, err := parseBenchConfig(func(k string) string { return env[k] })
+	if err != nil || c.BufferF != 2 || c.KeyScale != 3 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if got := c.buffer(60); got != time.Second/30 {
+		t.Fatalf("two frames at 60 fps: %v", got)
+	}
+	env = map[string]string{"ECHOFOG_ENC_BENCH_BUFFER": "200"}
+	if c, _ = parseBenchConfig(func(k string) string { return env[k] }); c.buffer(60) != 200*time.Millisecond {
+		t.Fatalf("200 ms: %v", c.buffer(60))
+	}
+	for _, bad := range []map[string]string{{"ECHOFOG_ENC_BENCH_BUFFER": "0f"}, {"ECHOFOG_ENC_BENCH_KEYSCALE": "300"}} {
+		if _, err = parseBenchConfig(func(k string) string { return bad[k] }); err == nil {
+			t.Fatalf("%v must be an error", bad)
+		}
+	}
+}
+
+func TestBenchConfigApplies(t *testing.T) {
+	defer func(b time.Duration, tune nvTuning) { rateBuffer, nvTune = b, tune }(rateBuffer, nvTune)
+	c := benchConfig{Preset: "p3", MultiPass: 2, KeyScale: 4, BufferF: 1}
+	c.apply(t, 60)
+	if rateBuffer != time.Second/60 || nvTune.multiPass != 2 || nvTune.keyScale != 4 || os.Getenv("ECHOFOG_NV_PRESET") != "p3" {
+		t.Fatalf("buffer %v tune %+v preset %q", rateBuffer, nvTune, os.Getenv("ECHOFOG_NV_PRESET"))
+	}
+}
+
+func TestRateBufferOfOneFrameIsNotCutToWholeMilliseconds(t *testing.T) {
+	defer func(b time.Duration) { rateBuffer = b }(rateBuffer)
+	rateBuffer = time.Second / 60
+	if got := bufferBits(12_000_000); got < 199_999 || got > 200_000 {
+		t.Fatalf("one frame of 12 Mbit/s at 60 fps = %d bits, want 200000", got)
+	}
+}
+
+func TestConfigureKeyFrameScale(t *testing.T) {
+	defer func() { nvTune = nvTuning{} }()
+	at := off_NV_ENC_CONFIG_rcParams + off_NV_ENC_RC_PARAMS_lowDelayKeyFrameScale
+	nvTune = nvTuning{}
+	e := newCfgOnly()
+	e.cfg[at] = 1 // the preset's own
+	e.configure(1, 12000)
+	if e.cfg[at] != 1 {
+		t.Fatalf("the preset's key frame scale was touched: %d", e.cfg[at])
+	}
+	nvTune = nvTuning{keyScale: 3}
+	e = newCfgOnly()
+	e.configure(1, 12000)
+	if e.cfg[at] != 3 {
+		t.Fatalf("key frame scale = %d, want 3", e.cfg[at])
 	}
 }
