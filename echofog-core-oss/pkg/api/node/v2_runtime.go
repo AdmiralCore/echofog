@@ -475,17 +475,6 @@ func ownDeviceList(kv store.KV, account *identity.Account, device *identity.Devi
 	return raw, nil
 }
 
-// v2CallSigner signs call signals with the device key.
-type v2CallSigner struct{ dev *identity.Device }
-
-func (c v2CallSigner) CreateSignature(data []byte) ([]byte, error) { return c.dev.Sign(data) }
-
-func (c v2CallSigner) GetMyPubKey() types.PeerPublicKey {
-	var k types.PeerPublicKey
-	copy(k[:], c.dev.Public()[1:])
-	return k
-}
-
 func zero(b []byte) {
 	for i := range b {
 		b[i] = 0
@@ -752,7 +741,7 @@ func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 	if s.rt == nil || s.device == nil {
 		return
 	}
-	c, err := app.NewCalls(app.CallsConfig{Host: s.rt, Signer: v2CallSigner{s.device}, Self: types.PeerID(s.device.ID())})
+	c, err := app.NewCalls(app.CallsConfig{Host: s.rt, Signer: v2api.DeviceSigner(s.device), Self: types.PeerID(s.device.ID())})
 	if err != nil {
 		if log != nil {
 			log.Warn("v2 calls are off", "err", err)

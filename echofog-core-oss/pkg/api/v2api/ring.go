@@ -15,6 +15,8 @@ const (
 	// WhoEveryone: the shared package must not import the protocol-1 node; a facade test keeps them equal).
 	WhoNobody   = "nobody"
 	WhoEveryone = "everyone"
+	// WhoContacts is the default answer: whoever is not a message request rings.
+	WhoContacts = "contacts"
 
 	// ringWindow is how old an invitation may be and still ring (generous for clocks that differ).
 	ringWindow = 2 * time.Minute

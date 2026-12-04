@@ -583,7 +583,7 @@ func (n *v1CallBackend) SetupCallCallbacks(
 	}
 }
 
-const defaultUploadKbps = 10000
+const defaultUploadKbps = v2api.DefaultUploadKbps
 
 func (n *NodeApi) callUploadKbps() int {
 	if n.uploadKbps > 0 {
