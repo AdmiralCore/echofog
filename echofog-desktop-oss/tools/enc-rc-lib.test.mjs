@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CELLS, TODAY, benchEnv, matrix, ordered, pacerPeriods, parseTiming, rank, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, matrix, ordered, p5At, pacerPeriods, parseTiming, rank, runName, summaryRow } from './enc-rc-lib.mjs';
 
 const base = { vbv: '6f', multipass: 0, layers: 3, preset: 'p4' };
 
@@ -73,4 +73,19 @@ test('ordered: the stream of today, its one-layer twin, then 1 against 3 layers 
   const first = o.slice(0, 8);
   assert.ok(first.every((c) => c.preset === 'p4' && c.multipass === 0));
   for (let i = 0; i < 8; i += 2) assert.deepEqual([first[i].vbv, first[i].layers + first[i + 1].layers], [first[i + 1].vbv, 4]);
+});
+
+test('p5At: the p5 of a configuration at a bitrate of the picture, between its runs on a logarithmic scale', () => {
+  const points = [{ pictureMbps: 8.8, vmafP5: 72 }, { pictureMbps: 8, vmafP5: 70 }];
+  const mid = p5At(points, Math.sqrt(8 * 8.8));
+  assert.ok(Math.abs(mid.p5 - 71) < 1e-9 && !mid.extrapolated);
+  const below = p5At(points, 8 / 1.1);
+  assert.ok(Math.abs(below.p5 - 68) < 1e-9 && below.extrapolated);
+  assert.ok(Math.abs(below.per10 - 2) < 1e-9, 'what +10 % of bitrate buys');
+  assert.equal(p5At([points[0]], 8), null);
+});
+
+test('runName: a run at another bitrate has a name of its own', () => {
+  assert.equal(runName('v6f-mp0-l1-p4', 'cuts', '1080p60@8', 2, 1), 'v6f-mp0-l1-p4__cuts-1080p60_8-r2');
+  assert.equal(runName('v6f-mp0-l1-p4', 'cuts', '1080p60@8', 1, 1.1), 'v6f-mp0-l1-p4__cuts-1080p60_8-s110-r1');
 });

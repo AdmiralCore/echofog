@@ -86,3 +86,5 @@ export function ordered(configs) {
     return i < 0 ? 0 : x[i] < y[i] ? -1 : 1;
   });
 }
+export const p5At = () => undefined;
+export const runName = () => undefined;
