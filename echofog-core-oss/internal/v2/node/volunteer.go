@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/portmap"
 	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -287,7 +289,85 @@ func (r *Runtime) watchVolunteers(book *VolunteerBook) {
 	}
 }
 
-// VolunteerSelfCheck runs the self-check of this node.
+// maxReachAsked is how many anchors one self-check asks to reach the node.
+const maxReachAsked = 3
+
+// VolunteerSelfCheck runs the self-check of this node: its public address, its noise3 port, whether
+// an anchor of ours reaches it there, and the word of its owner that the computer stays on.
 func (r *Runtime) VolunteerSelfCheck(ctx context.Context, alwaysOn bool) SelfCheckResult {
-	return SelfCheckResult{}
+	public, _ := r.PublicAddr()
+	public = public.Unmap()
+	port := r.listenedPort()
+	reach := ErrNotReached
+	if public.IsValid() && port != 0 {
+		var ours []AnchorCandidate
+		pool := r.anchorPool(func() (out []AnchorCandidate) {
+			if r.cfg.MailboxRelays != nil {
+				for _, id := range r.cfg.MailboxRelays() {
+					out = append(out, AnchorCandidate{ID: id})
+				}
+			}
+			return out
+		})
+		ours = pool()
+		for _, a := range ours[:min(len(ours), maxReachAsked)] {
+			if reach = r.ProbeReach(ctx, DeviceID(a.ID), netip.AddrPortFrom(public, port), r.clientDialOpt(a.ID)); reach == nil {
+				break
+			}
+		}
+	}
+	return SelfCheck(ctx, SelfCheckInput{Public: public, AlwaysOn: alwaysOn,
+		PortOpen: port != 0 && (reach == nil || localAddr(public) || r.mappedExternal(port)),
+		Outside:  func(context.Context) error { return reach },
+	})
+}
+
+// listenedPort is the noise3 port the node's cards name, 0 when it listens nowhere.
+func (r *Runtime) listenedPort() uint16 {
+	if len(r.cfg.Listeners)+len(r.cfg.ListenerSources) == 0 {
+		return 0
+	}
+	ic, err := r.cfg.Cards.Current(r.ctx, objects.ScopePeer)
+	if err != nil {
+		return 0
+	}
+	card, err := objects.VerifyCard(ic.Envelope, r.clock.Now())
+	if err != nil {
+		return 0
+	}
+	for _, a := range card.Body.GetAddrs() {
+		if a.GetSuite() == objects.SuiteNoise3 {
+			return uint16(a.GetPort())
+		}
+	}
+	return 0
+}
+
+// localAddr says that the address is one of this machine: no router is in the way.
+func localAddr(ip netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if own, ok := netip.AddrFromSlice(n.IP); ok && own.Unmap() == ip {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mappedExternal says that the router forwards this UDP port.
+func (r *Runtime) mappedExternal(port uint16) bool {
+	if r.pm == nil {
+		return false
+	}
+	for _, c := range r.pm.Candidates() {
+		if c.Proto == portmap.UDP && c.External.Port() == port {
+			return true
+		}
+	}
+	return false
 }
