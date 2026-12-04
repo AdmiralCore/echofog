@@ -96,7 +96,7 @@ func newRelay(t *testing.T, clock *testClock, mutate func(*Config)) *relayNode {
 	fx := newFixture(t, func(c *Config) {
 		c.Now = clock.Now
 		c.After = func(d time.Duration) <-chan time.Time { // a long-poll that times out: the clock moves on
-			if d == ForwardTimeout {
+			if d == ForwardWait {
 				return make(chan time.Time) // never: the forwarder answers
 			}
 			clock.Advance(d)

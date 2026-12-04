@@ -385,6 +385,7 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
    back as `DEPOSITED` through F. M applies the external-sender rule of §5.1 to a forwarded deposit.
    F returns 0, 1, 2, 3 and 6 unchanged and maps everything else to 4 (`refused`), including F's own
    `relay-unreachable` (5) (§5.1).
+   F waits 15 s for M, short of the sender's 20 s, and answers 4 (`refused`) when M has said nothing by then.
 3. M keeps `SHA-256(sealed)` for 7 days; a repeated `sealed` is answered `stored` without storing a
    second copy (replays by F or an on-path party add nothing).
 4. The recipient fetches with `FETCH` (long-poll: `wait` ≤ 60 s) and deletes with `ACK` only after it

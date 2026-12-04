@@ -1238,8 +1238,11 @@ func (s *Server) isSelf(relay []byte) bool {
 const (
 	// MaxDialsPerMinute is how many new connections F makes for one sender session in a minute.
 	MaxDialsPerMinute = 10
-	// ForwardTimeout is the time F gives a forwarded deposit (services.md 5.1).
+	// ForwardTimeout is the time the sender gives a FORWARD (services.md 5.1).
 	ForwardTimeout = 20 * time.Second
+	// ForwardWait is the time F gives the next relay, short of the sender's, so that a silent one
+	// is told to the sender as a refusal (services.md 5.3).
+	ForwardWait = 15 * time.Second
 )
 
 // forwardOn is the role F: pass a FORWARD on to the mailbox relay it names. F cannot read the sealed
@@ -1307,8 +1310,9 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 			return StatusRefused, nil
 		}
 		return ExternalStatus(r.st), nil
-	case <-s.aft(ForwardTimeout):
+	case <-s.aft(ForwardWait):
 		cancel()
+		s.log.Info("delivery: forward refused", "reason", "no answer of the next anchor", "relay", fmt.Sprintf("%x", m.Relay[:4]))
 		return StatusRefused, nil
 	case <-ctx.Done():
 		return StatusRefused, nil
