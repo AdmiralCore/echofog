@@ -59,6 +59,11 @@ function places(text, labels) {
   return taken.sort((a, b) => a.start - b.start);
 }
 
+/** Forgets the picks whose words are gone from the field: the same name typed by hand later names nobody. */
+export function prune(text, picked) {
+  for (const label of [...picked.keys()]) if (!places(String(text || ''), [label]).length) picked.delete(label);
+}
+
 /** Whom the text names of those picked (a Map label -> node ID, or EVERYBODY). */
 export function collect(text, picked) {
   const ids = places(String(text || ''), [...picked.keys()]).map((p) => picked.get(p.label));

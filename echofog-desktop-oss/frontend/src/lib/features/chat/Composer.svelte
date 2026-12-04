@@ -9,7 +9,7 @@
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
   import { reduced, wow, DUR } from '../../motion.js';
-  import { canPick, collect, findQuery, insert, keyAction, matches } from '../../mentions.js';
+  import { canPick, collect, findQuery, insert, keyAction, matches, prune } from '../../mentions.js';
   import { loadPeople, mentionPeople, pickedFor } from '../../stores/mentionPeople.js';
   import { isV2 } from '../../stores/protocol.js';
   import { useChat } from './context.js';
@@ -57,6 +57,10 @@
   $: typed = query ? query.start + ':' + query.query : '';
   $: typed, ((index = 0), (limitNote = false));
   const track = () => (caret = input.selectionStart);
+  // only what the person types forgets a pick: the text also changes when another chat's draft comes in
+  function typedIn() {
+    if (conv && $isV2) prune(input.value, pickedFor(conv.id));
+  }
   const named = (body) => (conv && $isV2 ? collect(body, pickedFor(conv.id)) : { mentions: [], mentionAll: false });
 
   async function pick(row) {
@@ -217,7 +221,7 @@
     {#if files && !editing}
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
     {/if}
-    <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={() => { grow(); track(); }}
+    <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={() => { grow(); track(); typedIn(); }}
       on:keyup={track} on:click={track} on:focus={() => (focused = true)} on:blur={() => (focused = false)} />
     {#if !editing}
       <Menu items={toneItems} align="end" label={$t('chats.tone')} on:select={(e) => (tone = e.detail)}>

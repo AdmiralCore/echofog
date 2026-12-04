@@ -6,7 +6,7 @@
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
   import { highlight } from '../../mentions.js';
-  import { atNames, mentionPeople } from '../../stores/mentionPeople.js';
+  import { atNames, mentionPeople, withNames } from '../../stores/mentionPeople.js';
   import { linkify, linkHost } from '../../linkify.js';
   import { t, lang } from '../../i18n/index.js';
   import Avatar from '../../components/ui/Avatar.svelte';
@@ -156,7 +156,7 @@
           {#if c.deleted}
             <span class="gone-text small">{$t('chats.deletedMsg')}</span>
           {:else}
-            <span class="text">{#each highlight(linkify(c.text), c, atNames(c, $nameOf, $mentionPeople[conv.id])) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{p.text}</a>{:else if p.mention}<span class="at" class:me={c.mentioned}>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
+            <span class="text">{#each withNames(highlight(linkify(c.text), c, atNames(c, $nameOf, $mentionPeople[conv.id])), c, $nameOf, $me.id, $t('chats.You')) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{p.text}</a>{:else if p.mention}<span class="at" class:me={c.mentioned}>{p.text}</span>{:else}{p.text}{/if}{/each}</span>
           {/if}
           {#if !c.deleted && c.reactions.length}
             <div class="reactions">

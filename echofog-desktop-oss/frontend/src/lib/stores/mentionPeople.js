@@ -3,6 +3,7 @@ import { writable } from 'svelte/store';
 import { App } from '../api.js';
 import { short } from '../format.js';
 import { peopleOf } from '../mentions.js';
+import { me } from './session.js';
 
 export const mentionPeople = writable({}); // conversation id -> [{ id, show, label }]
 
@@ -11,6 +12,15 @@ export function pickedFor(convId) {
   if (!picks.has(convId)) picks.set(convId, new Map());
   return picks.get(convId);
 }
+
+// another profile (or none) starts with nothing picked and no lists
+let profile = '';
+me.subscribe((v) => {
+  if (v.id === profile) return;
+  profile = v.id;
+  picks.clear();
+  mentionPeople.set({});
+});
 
 const loading = new Set();
 export async function loadPeople(conv, nameOf) {
@@ -36,4 +46,16 @@ export function atNames(msg, nameOf, people) {
   return [...ids.map(nameOf), ...(people || []).filter((p) => ids.includes(p.id)).map((p) => p.label), ...ids.map((i) => short(i))];
 }
 
-export const withNames = (parts) => parts;
+/**
+ * The parts of a message as this screen reads them: "@<short ID>" of one named becomes the name known here, and
+ * mine becomes you. Only the view changes: a name only I gave is never written into a message.
+ */
+export function withNames(parts, msg, nameOf, mine, you) {
+  const names = new Map();
+  for (const id of msg.mentions || []) {
+    const name = id === mine ? you : nameOf(id);
+    // a contact without a name is called by a cut of the ID: that is no better than what is written
+    if (name && name !== short(id, 4) && name !== id.slice(0, 8)) names.set('@' + short(id), '@' + name);
+  }
+  return names.size ? parts.map((p) => (p.mention && names.has(p.text) ? { ...p, text: names.get(p.text) } : p)) : parts;
+}
