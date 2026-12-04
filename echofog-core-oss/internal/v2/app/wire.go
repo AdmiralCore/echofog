@@ -163,7 +163,7 @@ func (a *App) groupOfSender(ctx context.Context, node [32]byte) string {
 // ChatEvents is what the runtime hands to chat.ServiceConfig.Events: messages go to OnIncoming, the
 // status of an own message to the tracker st (it may be nil), knocks and their answers to OnControl.
 func (a *App) ChatEvents(st *ChatStates) chat.Events {
-	a.watchLinks()
+	a.WatchLinks()
 	return chat.Events{
 		Message: func(in chat.Incoming) error {
 			_, err := a.TakeIncoming(context.Background(), in.From, in.Message)

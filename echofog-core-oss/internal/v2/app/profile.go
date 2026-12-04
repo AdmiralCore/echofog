@@ -51,8 +51,9 @@ type peerProfile struct {
 	Avatar []byte `json:"a,omitempty"`
 }
 
-// watchLinks asks the runtime to say who introduced itself by a link.
-func (a *App) watchLinks() {
+// WatchLinks asks the runtime to say who introduced itself by a link. Whoever builds the node calls
+// it once the app is there.
+func (a *App) WatchLinks() {
 	if rt, ok := a.cfg.Runtime.(interface {
 		OnLinkLetter(func([32]byte, bool))
 	}); ok {
