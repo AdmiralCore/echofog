@@ -17,6 +17,7 @@ import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
 
 export const SCENARIOS = [
+  { name: '1080p60@8', size: '1920x1080', fps: 60, kbps: 8000, master: '2160p60' },
   { name: '1080p60@12', size: '1920x1080', fps: 60, kbps: 12000, master: '2160p60' },
   { name: '1440p60@20', size: '2560x1440', fps: 60, kbps: 20000, master: '2160p60' },
   { name: '1440p144@38', size: '2560x1440', fps: 144, kbps: 38000, master: '1440p144' },
