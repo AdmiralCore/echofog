@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/files"
 	"github.com/echofog/echofog-core/internal/v2/voice"
 )
 
@@ -349,4 +351,43 @@ func TestAThirdContactNamingAnothersClipErasesNothing(t *testing.T) {
 		}
 	}
 	plays(t, bob, dm(alice.nodeHex()), got.ID)
+}
+
+// what comes by itself is small: a file past the size of a clip waits, whatever it is called and whoever names it
+func TestAFileTooBigForAClipIsNotFetchedByItself(t *testing.T) {
+	w, alice, bob := friends(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "voice.ogg")
+	if err := os.WriteFile(path, make([]byte, 3<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// whoever offers a file writes its type: this one says it is audio/ogg
+	w.drop = func(l gLetter) bool {
+		if l.pm.GetType() == chatpb.PersonalMessageType_MSG_TYPE_FILE {
+			o, err := files.OfferFrom(l.pm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Mime = voice.MIME
+			l.pm.Metadata = o.Message().Metadata
+		}
+		return false
+	}
+	big, err := alice.app.SendFile(ctx, bob.nodeHex(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = alice.app.CancelFile(big.ID) })
+	w.drain()
+	if _, err := alice.app.ChatSend(ctx, dm(bob.nodeHex()), app.SendReq{Text: "x", Metadata: `{"voice":{"fid":"` + big.ID + `","dur":1000,"wave":[1]}}`}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	tr, err := bob.app.GetFileTransfer(big.ID)
+	if err != nil || tr.Name != "voice.ogg" || tr.Mime != "audio/ogg" {
+		t.Fatalf("the file must look like a clip in all but its size: %+v %v", tr, err)
+	}
+	if tr.State != app.FileOffered || tr.VoiceNote {
+		t.Fatalf("it was taken for a clip: %+v", tr)
+	}
 }
