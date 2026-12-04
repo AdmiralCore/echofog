@@ -162,6 +162,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		r.noteEntrySession(est.SID)
 	}
 	r.rememberCard(est, card, opt.Explicit)
+	r.keepAnchorCard(est, card)
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
 	return est, r.peerOf(est), nil

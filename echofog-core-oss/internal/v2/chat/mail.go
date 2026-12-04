@@ -353,9 +353,9 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	hs, err := m.HS(t.Relay, t.RelayCard)
 	if err != nil {
-		return fmt.Errorf("chat: key of the mailbox relay: %w", err)
+		return fmt.Errorf("%w: %w", ErrAnchorUnknown, err)
 	}
-	last := errors.New("chat: no forwarding relay")
+	last := ErrNoRelays
 	for _, via := range m.Via() {
 		to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
 		st, err := m.Sender.Deposit(ctx, via, to, envelope)
@@ -381,7 +381,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		case mailbox.StatusPowRequired:
 			return mailbox.ErrPowInvalid
 		case mailbox.StatusRelayUnreachable:
-			last = fmt.Errorf("chat: relay unreachable through %x", via[:4])
+			last = fmt.Errorf("%w through %x", ErrRelayDial, via[:4])
 		default:
 			return fmt.Errorf("chat: the mailbox answered %d", st)
 		}
@@ -389,18 +389,22 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	return last
 }
 
-// named gives an ERROR frame of a relay the name of what it says, so that the journal and the reason
-// of a letter tell the refusals apart.
+// named gives the error of a deposit through F the name of what it says, so that the journal and the
+// reason of a letter tell the refusals apart: an ERROR frame by its code, and anything else but a
+// silence or an end of our own time as a relay that was not reached.
 func named(err error) error {
 	var re *mailbox.RemoteError
 	if !errors.As(err, &re) {
-		return err
+		if errors.Is(err, mailbox.ErrNoAnswer) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrRelayDial, err)
 	}
 	switch re.Code {
 	case mailbox.CodePowInvalid:
 		return fmt.Errorf("%w: %w", mailbox.ErrPowInvalid, err)
-	case uint32(frame.CodeRefused):
-		return fmt.Errorf("%w: %w", mailbox.ErrRefused, err)
+	case uint32(frame.CodeOverloaded):
+		return fmt.Errorf("%w: %w", ErrQueueFull, err)
 	}
-	return err
+	return fmt.Errorf("%w: %w", mailbox.ErrRefused, err)
 }
