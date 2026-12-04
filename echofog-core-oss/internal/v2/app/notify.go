@@ -210,6 +210,8 @@ type GroupEvent struct {
 	Epoch    uint32
 	Speakers []string
 	Up       bool
+	// callother: how many are in the other room of the voice channel
+	Count int
 }
 
 // groupEvents holds the subscribers of group events.

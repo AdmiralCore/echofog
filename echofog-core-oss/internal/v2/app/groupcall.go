@@ -99,6 +99,10 @@ type callWire struct {
 	// merging of two rooms of one channel. LV says the room is live. Both go in "call" and "alive".
 	AG *uint32 `json:"ag,omitempty"`
 	LV bool    `json:"lv,omitempty"`
+	// NM is how many are in the room by the count of the announcer, NC a nonce of 8 bytes (base64url) that makes
+	// every announcement one of its own: a second copy is dropped. Neither is signed apart, as AG and LV.
+	NM int    `json:"nm,omitempty"`
+	NC string `json:"nc,omitempty"`
 }
 
 // maxRoomAge bounds the age a call announcement may claim, in seconds.
