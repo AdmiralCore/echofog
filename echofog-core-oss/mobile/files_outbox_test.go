@@ -30,6 +30,7 @@ func TestOnlyAPlainFileOfTheOutboxIsSent(t *testing.T) {
 	writeIn(t, filepath.Join(i.outbox, "a1", "plans.bin"), []byte("plans"))
 	writeIn(t, filepath.Join(i.outbox, "a1", "deeper", "x.bin"), []byte("x"))
 	writeIn(t, filepath.Join(i.outbox, "loose.bin"), []byte("x"))
+	writeIn(t, filepath.Join(data, "key.txt"), []byte("key"))
 
 	got, err := i.outboxFile("a1/plans.bin")
 	if err != nil || got != filepath.Join(i.outbox, "a1", "plans.bin") {
@@ -37,7 +38,7 @@ func TestOnlyAPlainFileOfTheOutboxIsSent(t *testing.T) {
 	}
 	bad := []string{"", "a1", "a1/", "/plans.bin", "loose.bin", "../files/secret.txt", "a1/../../files/secret.txt",
 		"a1/deeper/x.bin", "a1/deeper", "a1/..", "a1/.", "./plans.bin", "../outbox", `a1\plans.bin`, `a1/..\..\files\secret.txt`,
-		secret, got, "a1/nothing.bin", "a 1/plans.bin", "a1/plans.bin\x00"}
+		secret, got, "a1/nothing.bin", "../key.txt", "./loose.bin", "a 1/plans.bin", "a1/plans.bin\x00"}
 	if err := os.Symlink(secret, filepath.Join(i.outbox, "a1", "link.txt")); err == nil {
 		if err := os.Symlink(filepath.Dir(secret), filepath.Join(i.outbox, "b2")); err != nil {
 			t.Fatal(err)
