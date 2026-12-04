@@ -30,8 +30,6 @@ const (
 	MaxRequestChats    = 100
 	MaxRequestMessages = 50
 
-	// requestBytes is more than the events of a full request take, so that all of them are counted.
-	requestBytes = 4 << 20
 	// dropEvery is how often at most the log says that messages of one kind of refusal were dropped.
 	dropEvery = time.Minute
 
@@ -141,7 +139,7 @@ func (a *App) admit(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessa
 		if l.AuthorSeq(dm, l.Self()) > 0 {
 			return pm, nil
 		}
-		held = len(l.Export(dm, requestBytes))
+		held = l.Kept(dm)
 	}
 	closed := a.contactsOnly() && !(known && a.allowedBySpace(l, pub))
 	space := func(id []byte) bool {
