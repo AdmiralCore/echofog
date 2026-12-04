@@ -82,12 +82,28 @@ func (s *Service) introduceAhead(to [32]byte, size int) error {
 	return err
 }
 
-// answerAddressRequest sends node our introduction again: it asked for our address.
+// confirmed says whether a letter that was taken is answered with a receipt: the letter of a person,
+// and the one that only introduces its sender (it lies in a mailbox until it is confirmed).
+func confirmed(pm *chatpb.PersonalMessageProto) bool {
+	c := pm.GetControl()
+	return c == nil || c.GetMailboxes() != nil
+}
+
+// answerAddressRequest sends node our introduction again: it asked for our address. One answer is
+// on its way at a time, however often it asks.
 func (s *Service) answerAddressRequest(node [32]byte) {
 	own := s.ownIntro()
 	if own == nil {
 		return
 	}
+	s.mu.Lock()
+	for _, it := range s.items {
+		if it.To == node && it.Carry && it.active() {
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.mu.Unlock()
 	_ = s.cfg.Store.Delete(toldKey(node))
 	_, _ = s.put(node, introLetter(own), false, false)
 }

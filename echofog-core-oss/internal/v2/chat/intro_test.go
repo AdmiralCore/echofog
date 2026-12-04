@@ -69,14 +69,15 @@ func TestALongFirstLetterIsPrecededByTheIntroduction(t *testing.T) {
 			b.svc.receive(context.Background(), env)
 			seen++
 		}
+		open := 0
 		b.svc.mu.Lock()
-		defer b.svc.mu.Unlock()
 		for _, it := range b.svc.items {
 			if it.active() && !it.Receipt {
-				return false
+				open++
 			}
 		}
-		return status(b, id) == StateDelivered
+		b.svc.mu.Unlock()
+		return open == 0 && status(b, id) == StateDelivered
 	})
 }
 
@@ -138,8 +139,10 @@ func TestAnotherCardHashAsksForTheAddressAndARequestIsAnswered(t *testing.T) {
 		return n
 	}
 	req := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: make([]byte, 16)}}}}
-	if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2}, req); err != nil {
-		t.Fatal(err)
+	for i := range 3 {
+		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2, byte(i)}, req); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if carried() != 1 {
 		t.Fatalf("%d letters carry the introduction in answer", carried())
