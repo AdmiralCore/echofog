@@ -838,6 +838,8 @@ func (s *levelsController) subcompact(it y.Iterator, kr keyRange, cd compactDef,
 		numBuilds++
 		if err := inflightBuilders.Do(); err != nil {
 			// Can't return from here, until I decrRef all the tables that I built so far.
+			builder.Done()
+			builder.Close()
 			break
 		}
 		go func(builder *table.Builder, fileID uint64) {
@@ -913,8 +915,9 @@ func (s *levelsController) compactBuildTables(
 	for _, kr := range cd.splits {
 		// Initiate Do here so we can register the goroutines for buildTables too.
 		if err := inflightBuilders.Do(); err != nil {
+			// Finish below waits for the subcompactions already started, and returns err.
 			s.kv.opt.Errorf("cannot start subcompaction: %+v", err)
-			return nil, nil, err
+			break
 		}
 		go func(kr keyRange) {
 			defer inflightBuilders.Done(nil)
