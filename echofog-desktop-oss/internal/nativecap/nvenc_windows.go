@@ -424,6 +424,7 @@ func (e *nvEncoder) outputLoop() {
 		return
 	}
 	defer undo()
+	defer streamThread("Games")()
 	for j := range e.jobs {
 		if !e.awaitCompletion(j.bs) { // the bitstream is ready when its event is set; a stopping encoder gives up the frame
 			e.fail(errors.New("encoder stopped before a frame was ready"))

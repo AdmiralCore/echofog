@@ -141,6 +141,7 @@ type pacer struct {
 	bitrate atomic.Uint64 // bits per second the encoder targets
 	now     func() time.Time
 	sleep   func(time.Duration)
+	enter   func() func() // takes the goroutine's place before the loop and returns what gives it back; may be nil
 
 	mu     sync.Mutex
 	queue  []*pacedFrame
@@ -198,6 +199,9 @@ func (p *pacer) rate(queued int, age time.Duration) float64 {
 // out in one burst.
 func (p *pacer) run() {
 	defer close(p.done)
+	if p.enter != nil {
+		defer p.enter()()
+	}
 	var budget float64
 	last := p.now()
 	for {

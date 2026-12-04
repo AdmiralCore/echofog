@@ -11,22 +11,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var iidIDXGIDevicePriority = guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c") // IDXGIDevice
-
-const (
-	dxgiDevSetGPUThreadPriority = 10
-	dxgiDevGetGPUThreadPriority = 11
-
-	kmtPriorityHigh = 4 // D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH
-)
-
 // raisePriority asks for a higher GPU priority in a way a process may without administrator rights and without
 // touching the driver's settings, and says what came of it: dxgi is this device's GPU thread priority, kmt the
 // process's scheduling priority class.
 func raisePriority(d *device, how string) string {
 	switch how {
 	case "dxgi":
-		dev, err := queryInterface(d.dev, &iidIDXGIDevicePriority, "IDXGIDevice")
+		dev, err := queryInterface(d.dev, &iidIDXGIDevice, "IDXGIDevice")
 		if err != nil {
 			return err.Error()
 		}
