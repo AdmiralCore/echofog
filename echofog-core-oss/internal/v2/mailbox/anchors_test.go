@@ -251,6 +251,10 @@ func TestOneAnchorDownTheOtherStillDelivers(t *testing.T) {
 	if len(private) != 2 || len(recovery) != 2 || private[0].Relay != w.m.device || private[1].Relay != w.f.device {
 		t.Fatalf("private %v, recovery %v", private, recovery)
 	}
+	// one logical queue has one ID on both anchors (services.md 4.2.1)
+	if private[0].Queue != private[1].Queue || recovery[0].Queue != recovery[1].Queue || private[0].Queue == recovery[0].Queue {
+		t.Fatalf("private %x %x, recovery %x %x", private[0].Queue, private[1].Queue, recovery[0].Queue, recovery[1].Queue)
+	}
 	w.n.failing[w.m.device] = true
 	w.deposit(t, private[1], "by the second anchor")
 	w.deposit(t, recovery[1], "and its recovery queue")
@@ -431,5 +435,26 @@ func TestReconnectPauses(t *testing.T) {
 				t.Fatalf("attempt %d: %v", i, p)
 			}
 		}
+	}
+}
+
+// An anchor that comes back after its records here were forgotten still holds the queue of the slot.
+func TestAReturningAnchorKeepsTheQueueItHolds(t *testing.T) {
+	w, r, rec, anchors := twoAnchors(t, nil)
+	_ = r.Tick(context.Background())
+	*anchors = [][32]byte{w.f.device}
+	_ = r.Tick(context.Background())
+	w.clock.Advance(8 * 24 * time.Hour) // the records of the former anchor are gone; its recovery queue lives
+	_ = r.Tick(context.Background())
+	*anchors = [][32]byte{w.f.device, w.m.device}
+	_ = r.Tick(context.Background())
+	q := r.Current(RoleRecovery, "")
+	if len(q) != 2 || q[0].Queue != q[1].Queue {
+		t.Fatalf("%v", q)
+	}
+	w.deposit(t, q[1], "to the anchor that came back")
+	_ = r.Tick(context.Background())
+	if rec.count() != 1 {
+		t.Fatal("not read")
 	}
 }
