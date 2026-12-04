@@ -127,6 +127,7 @@ func knows(t *testing.T, n *mailNode, w *mailboxWorld) {
 // sendAway sends from a to b, which has told a where it receives mail and then went away.
 func sendAway(t *testing.T, a, b *mailNode) [16]byte {
 	t.Helper()
+	a.intro(t) // the letter names A to B: without a session B learns A from it
 	if err := node.OfferIntro(a.rt, [32]byte(b.id.NodeID), b.intro(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +168,8 @@ func TestALetterToAnAbsentContactLiesDownOnAnEntryAnchor(t *testing.T) {
 	if err := b.rt.SetBackground(node.BackgroundForeground); err != nil {
 		t.Fatal(err)
 	}
+	// the sessions ended with the suspension: B dials its anchors anew, here over memory
+	node.SetMailboxClientOpts(b.rt, w.dialOpts(t))
 	b.fetch(t, "the letter of A", func() bool { return b.got("are you there") })
 }
 
@@ -174,7 +177,8 @@ func TestALetterToAnAbsentContactLiesDownOnAnEntryAnchor(t *testing.T) {
 func TestAClientJoinedThroughItsEntryNodesNamesThemAsItsAnchors(t *testing.T) {
 	w := newEntryWorld(t)
 	n := entryClient(t, w)
-	if got := len(n.intro(t).GetAnchors()); got != 2 {
+	n.intro(t)
+	if got := len(n.rt.MailAnchors()); got != 2 {
 		t.Fatalf("anchors in the account card: %d, want 2", got)
 	}
 }
