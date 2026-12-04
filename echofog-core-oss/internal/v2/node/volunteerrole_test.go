@@ -14,8 +14,9 @@ import (
 // A voluntary anchor is reached without masking: it is only ever the second of the two.
 func TestAVolunteerNeverTakesTheFirstPlace(t *testing.T) {
 	for account := byte(1); account < 20; account++ {
-		w := &anchorWorld{now: newAnchorWorld(0, each).now,
-			vols: []node.AnchorCandidate{volunteer(1, "x", "a", "a1"), volunteer(2, "y", "b", "b1")}}
+		unmasked := []node.AnchorCandidate{volunteer(1, "x", "a", "a1"), volunteer(2, "y", "b", "b1")}
+		unmasked[0].Unmasked, unmasked[1].Unmasked = true, true
+		w := &anchorWorld{now: newAnchorWorld(0, each).now, vols: unmasked}
 		c := w.chooser(account)
 		if got := c.Choose(); len(got) != 0 {
 			t.Fatalf("none of ours yet: %x", got)
@@ -31,6 +32,7 @@ func TestAVolunteerNeverTakesTheFirstPlace(t *testing.T) {
 func TestNoUnmaskedAnchorsInTheStrictMode(t *testing.T) {
 	for _, strict := range []bool{false, true} {
 		n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
+			c.Chat = true
 			c.MailboxRelays = func() [][32]byte { return nil }
 			c.NoUnmaskedAnchors = strict
 		})

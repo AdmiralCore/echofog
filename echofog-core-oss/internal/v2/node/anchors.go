@@ -33,6 +33,8 @@ const AnchorNamespace = "v2/mailbox/anchors"
 type AnchorCandidate struct {
 	ID        [32]byte
 	Volunteer bool
+	// Unmasked: reached without camouflage, so taken only as the second of the two.
+	Unmasked bool
 	// Provider names who hosts it (an autonomous system or an operator); empty: not known.
 	Provider string
 	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
@@ -173,7 +175,17 @@ func (c *AnchorChooser) Choose() [][32]byte {
 		}
 		return false
 	}
-	for _, id := range c.current {
+	kept := slices.Clone(c.current) // the unmasked last: they may only join another
+	slices.SortStableFunc(kept, func(a, b [32]byte) int {
+		rank := func(id [32]byte) int {
+			if byID[id].Unmasked {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Compare(rank(a), rank(b))
+	})
+	for _, id := range kept {
 		if a, ok := byID[id]; ok && !gone(id) && fits(next, a, true, alone) && (fits(next, a, false, alone) || !another()) {
 			next = append(next, a)
 		}
@@ -204,7 +216,7 @@ func (c *AnchorChooser) Choose() [][32]byte {
 		}
 	}
 	// nothing to put in the place of an anchor out of reach: it stays
-	for _, id := range c.current {
+	for _, id := range kept {
 		if a, ok := byID[id]; ok && len(next) < AnchorCount && fits(next, a, true, alone) {
 			next = append(next, a)
 		}
@@ -223,10 +235,14 @@ func (c *AnchorChooser) Choose() [][32]byte {
 }
 
 // fits says whether a may join chosen: not there yet and, unless anyProvider, no second anchor of
-// one provider. With a voluntary anchor among the two they share no owner, provider or /24, and
-// both are voluntary only with twoVolunteers.
+// one provider. An anchor reached without masking is the first only while ours are gone
+// (twoVolunteers). With a voluntary one among the two they share no owner, provider or /24, and both
+// are voluntary only with twoVolunteers.
 func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider, twoVolunteers bool) bool {
 	same := func(x, y string) bool { return x != "" && x == y }
+	if a.Unmasked && len(chosen) == 0 && !twoVolunteers {
+		return false
+	}
 	for _, c := range chosen {
 		if c.ID == a.ID || !anyProvider && same(c.Provider, a.Provider) {
 			return false
@@ -268,12 +284,36 @@ func configuredAnchors(list func() [][32]byte, now func() time.Time) func() []An
 }
 
 func (r *Runtime) anchorChooser() *AnchorChooser {
-	return NewAnchorChooser(AnchorChooserConfig{
+	cfg := AnchorChooserConfig{
 		Account: [32]byte(r.identity.NodeID),
 		Pool:    r.anchorPool(configuredAnchors(r.cfg.MailboxRelays, r.clock.Now)),
 		Now:     r.clock.Now,
 		KV:      r.cfg.Store.Store(AnchorNamespace),
+	}
+	if r.cfg.NoUnmaskedAnchors {
+		return NewAnchorChooser(cfg)
+	}
+	var chooser *AnchorChooser
+	ours := cfg.Pool
+	book := NewVolunteerBook(VolunteerBookConfig{
+		Now:   r.clock.Now,
+		KV:    r.cfg.Store.Store(AnchorNamespace),
+		Found: r.volunteersFound,
+		Ours: func() (out [][32]byte) {
+			for _, a := range ours() {
+				out = append(out, a.ID)
+			}
+			return out
+		},
+		Alive:  r.anchorAlive,
+		Report: func(id [32]byte, ok bool) { chooser.Report(id, ok) },
 	})
+	cfg.Volunteers = book.Pool
+	chooser = NewAnchorChooser(cfg)
+	r.volunteerBook = book
+	r.wg.Add(1)
+	go r.watchVolunteers(book)
+	return chooser
 }
 
 // SignedAnchor is one anchor of the signed list.

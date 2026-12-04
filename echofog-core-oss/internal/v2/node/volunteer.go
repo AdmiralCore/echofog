@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -203,4 +204,44 @@ type VolunteerRole struct {
 	Disk, TrafficPerDay int64
 	// Draining: the role was turned off, the queues held live to their term and no new one is taken.
 	Draining bool
+}
+
+// volunteerFirstCheck is how long after the start the first round of the book waits.
+const volunteerFirstCheck = time.Minute
+
+// volunteerAnswerTimeout bounds one question of a round.
+const volunteerAnswerTimeout = 20 * time.Second
+
+// volunteersFound are the voluntary anchors whose record the node holds. None yet: no card says
+// that a node is one (the public card of a volunteer is not decided).
+func (r *Runtime) volunteersFound() []AnchorCandidate { return nil }
+
+// anchorAlive asks an anchor for its mailbox.
+func (r *Runtime) anchorAlive(ctx context.Context, id [32]byte) bool {
+	ctx, cancel := context.WithTimeout(ctx, volunteerAnswerTimeout)
+	defer cancel()
+	_, st, err := r.Open(ctx, DeviceID(id), service.Mailbox, r.clientDialOpt(id))
+	if err != nil {
+		return false
+	}
+	st.Close()
+	return true
+}
+
+// watchVolunteers runs the rounds of the book until the node ends. Without a candidate nobody is
+// asked: ours are polled for their mail anyway.
+func (r *Runtime) watchVolunteers(book *VolunteerBook) {
+	defer r.wg.Done()
+	wait := volunteerFirstCheck
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = VolunteerCheckEvery
+		if r.Background() != BackgroundSuspended && len(r.volunteersFound()) > 0 {
+			book.Check(r.ctx)
+		}
+	}
 }
