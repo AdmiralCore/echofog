@@ -31,9 +31,12 @@ in its own dialog first.
 - Network: `GetNetworkStatus`, `GetAccessStatus`, `ParseInvite`, `JoinInvite`*.
 - Contacts: `GetContacts`, `GetContactLink`, `AddContactByKey`*, `DeleteContact`, `SetContactProfile`,
   `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`,
-  `DismissAllMessageRequests`.
+  `DismissAllMessageRequests`, `GetPrivacy`, `SetPrivacy` (who may write is kept in the phone's sealed store
+  and applied to what comes in; the choice about calls is kept for the page).
 - Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
-  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`.
+  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`, `ChatForward` (text
+  and metadata: a phone holds no files), `ChatDraftPut`, `ChatDrafts`. There is no search name: the window
+  searches the history it has loaded.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
   `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*.
 - Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`*,

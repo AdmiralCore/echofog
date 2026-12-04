@@ -5,25 +5,26 @@
   import { short, when } from '../format.js';
   import { loadChats } from '../stores/chats.js';
   import { isV2 } from '../stores/protocol.js';
+  import { offers } from '../platform.js';
   import Toggle from './ui/Toggle.svelte';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
 
   let privacy = null;
-  let fromSpaces = false;
+  let fromSpaces = null; // null: the node has no such setting
   let blocked = [];
   let error = '';
   let busy = '';
   let saved = false;
   let receipts = null; // null: the node has no such setting
-  // the phone has no settings of who may write and call: it does not ask for them
-  const onPhone = typeof window !== 'undefined' && !!window.__efandroid;
+  // a node that takes no calls has nothing to choose about them; the choice it keeps is sent back as it was
+  const takesCalls = offers('calls');
 
   async function load() {
     try {
       privacy = await App.GetPrivacy();
       blocked = (await App.GetBlockedPeers()) || [];
-      try { fromSpaces = !!(await App.AllowContactFromSpaces()); } catch (_) { /* protocol 1: no spaces profiles */ }
+      try { fromSpaces = !!(await App.AllowContactFromSpaces()); } catch (_) { fromSpaces = null; }
       error = '';
     } catch (err) {
       error = errText(err);
@@ -94,7 +95,7 @@
   }
 
   onMount(() => {
-    if (!onPhone) load();
+    load();
     loadReceipts();
   });
 </script>
@@ -104,7 +105,7 @@
     <span class="ico"><Icon name="lock" size={19} /></span>
     <div class="grow">
       <h2>{$t('settings.privacy')}</h2>
-      <p class="small muted">{$t('settings.privacyHint')}</p>
+      <p class="small muted">{$t(takesCalls ? 'settings.privacyHint' : 'settings.privacyHintMessages')}</p>
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
@@ -117,15 +118,19 @@
       </select>
     </label>
     {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.contactsOnlyHint')}</p>{/if}
-    <label>{$t('settings.whoCalls')}
-      <select value={privacy.calls} disabled={!!busy} on:change={(e) => set({ calls: e.currentTarget.value })}>
-        <option value="contacts">{$t('settings.who.contacts')}</option>
-        <option value="everyone">{$t('settings.who.everyone')}</option>
-        <option value="nobody">{$t('settings.who.nobody')}</option>
-      </select>
-    </label>
-    {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.callsContactsOnlyHint')}</p>{/if}
-    <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
+    {#if takesCalls}
+      <label>{$t('settings.whoCalls')}
+        <select value={privacy.calls} disabled={!!busy} on:change={(e) => set({ calls: e.currentTarget.value })}>
+          <option value="contacts">{$t('settings.who.contacts')}</option>
+          <option value="everyone">{$t('settings.who.everyone')}</option>
+          <option value="nobody">{$t('settings.who.nobody')}</option>
+        </select>
+      </label>
+      {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.callsContactsOnlyHint')}</p>{/if}
+      <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
+    {:else if saved}
+      <p class="small ok">{$t('settings.savedNow')}</p>
+    {/if}
   {/if}
 
   {#if receipts !== null}
@@ -137,7 +142,7 @@
   {/if}
 
   {#if privacy}
-    {#if $isV2}
+    {#if $isV2 && fromSpaces !== null}
       <div class="card-head">
         <div class="grow">
           <p>{$t('settings.allowFromSpaces')}</p>
@@ -159,7 +164,7 @@
         <p class="small faint">{$t('settings.blockedEmpty')}</p>
       {/each}
     </div>
-  {:else if !error && !onPhone}
+  {:else if !error}
     <p class="small faint row"><span class="spinner"></span> {$t('common.loading')}</p>
   {/if}
 </div>

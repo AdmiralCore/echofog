@@ -1,6 +1,8 @@
 // Forwarding in the window (docs/protocol/v2/forward.md): the mark of a message, what may be passed on and
 // where to. The core does the forwarding and decides every right.
 
+import { offers } from './platform.js';
+
 const MAX_NAME = 64;
 
 /** The name of the "forwarded from" mark in a message's metadata; '' without a valid one. */
@@ -30,8 +32,9 @@ function metaTravels(meta) {
   return !!d && typeof d === 'object' && !('ref' in d) && (d.layer ?? 0) === 0;
 }
 
-/** Whether a message is offered for forwarding. */
-export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && (!m.meta || metaTravels(m.meta));
+/** Whether a message is offered for forwarding. A file travels only from where files are held. */
+export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && (!m.file || offers('files')) &&
+  (!m.meta || metaTravels(m.meta));
 
 /** The chats a message (a file one when needFiles) may be forwarded to, narrowed by the name typed. */
 export function forwardTargets(list, needFiles, query) {
