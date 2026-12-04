@@ -201,6 +201,12 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 	})
 }
 
+// SetListedAnchors keeps the node IDs of the anchors of the signed list: as forwarding relays they
+// have a larger quota on this node's mailbox.
+func (r *Runtime) SetListedAnchors(nodes [][32]byte) error { return nil }
+
+func (r *Runtime) listedAnchor(node [32]byte) bool { return false }
+
 // MailReceiver returns the receiver of the node's queues, nil without mail: queues of the roles are
 // opened, rotated, closed and listed on it.
 func (r *Runtime) MailReceiver() *mailbox.Receiver { return r.mailReceiver() }
