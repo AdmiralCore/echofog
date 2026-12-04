@@ -29,7 +29,7 @@ var (
 // maxName bounds a cleaned name in bytes: a file system takes 255, and a download adds its own endings.
 const (
 	maxName = 200
-	maxExt  = 16
+	maxExt  = 64
 )
 
 // plain is name without the marks nobody sees and without the dots and blanks a system drops at its end.
@@ -76,25 +76,41 @@ func CleanName(name string) string {
 	if name == "" {
 		return "file"
 	}
-	stem, ext := split(name)
+	if len(name) > maxName {
+		name = shorten(name)
+	}
+	// judged after the cut: it may bring a harmless extension right before that of a program
 	if IsRisky(name) {
+		stem, ext := split(name)
 		if _, before := split(stem); harmless[strings.ToLower(strings.TrimSpace(before))] {
-			stem = strings.ReplaceAll(stem, ".", "_")
-			name = stem + "." + ext
+			name = strings.ReplaceAll(stem, ".", "_") + "." + ext
 		}
 	}
-	if len(name) <= maxName {
-		return name
+	return name
+}
+
+// shorten cuts a name to maxName bytes. The extension stays and the stem gives way, so that the cut makes no
+// extension of its own. Only one longer than maxExt is cut too, and what is left of it is still longer than that
+// of any program, or ends in a mark no program has.
+func shorten(name string) string {
+	stem, ext := split(name)
+	if ext == "" {
+		return plain(cut(name, maxName))
 	}
-	tail := ""
-	if ext != "" && len(ext) <= maxExt {
-		tail = "." + ext
-	} else {
-		stem = name
+	ext = cut(ext, maxExt)
+	if e := strings.TrimRight(ext, " "); e != ext {
+		ext = e + "_"
 	}
-	n := maxName - len(tail)
-	for n > 0 && !utf8.RuneStart(stem[n]) {
+	return plain(cut(stem, maxName-len(ext)-1)) + "." + ext
+}
+
+// cut is the first n bytes of s at most, on a whole letter.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return plain(stem[:n]) + tail
+	return s[:n]
 }
