@@ -189,6 +189,8 @@ type Config struct {
 
 // App is the application layer of one node. It is safe for concurrent use.
 type App struct {
+	ring *Ring // the one-to-one calls (callring.go)
+
 	gate gate // who may write, and the bounds of message requests (gate.go)
 
 	cfg Config
@@ -263,6 +265,7 @@ func New(cfg Config) (*App, error) {
 		cfg.Convs.Log().OnChange(a.onLogChange)
 	}
 	a.attachSpaces()
+	a.ring = a.newRing()
 	return a, nil
 }
 
@@ -295,6 +298,9 @@ func (a *App) Stop(ctx context.Context) error {
 		return nil
 	}
 	a.running.Store(false)
+	if a.ring != nil {
+		a.ring.HangUpAll()
+	}
 	a.stopTroubleWatch()
 	a.stopJoinRetry()
 	a.stopJoinCompare()

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/hex"
 	"errors"
 	"sort"
 	"sync"
@@ -10,7 +11,6 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
-	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -86,6 +86,9 @@ func (b *v2CallBackend) JoinCall(callID string, coordPeerID string) (string, err
 	b.mu.Unlock()
 	offer, err := b.calls.Join(callID, coordPeerID, b.uploadKbps(), backdrop)
 	if err == nil {
+		if r := b.ring(); r != nil {
+			_, _ = r.Accept(callID) // answers the call that rings; anything else is not one
+		}
 		b.knockAfterJoin(callID, coordPeerID) // a call with a door: the room waits for an opener's ticket
 	}
 	return offer, err
@@ -96,7 +99,13 @@ func (b *v2CallBackend) SubmitCallAnswer(sdpAnswer string) error {
 	return b.cm().SubmitBridgeAnswer(sdpAnswer)
 }
 
-func (b *v2CallBackend) LeaveCall() error { return b.calls.Leave() }
+// LeaveCall leaves the call and takes back the calls of ours nobody answered.
+func (b *v2CallBackend) LeaveCall() error {
+	if r := b.ring(); r != nil {
+		r.HangUpAll()
+	}
+	return b.calls.Leave()
+}
 
 func (b *v2CallBackend) StartScreenShare(streamID string, bitrate int) error {
 	return b.cm().StartScreenShare(streamID, "screen", bitrate)
@@ -237,28 +246,39 @@ func (b *v2CallBackend) GetCallRelays() []CallRelay {
 	return out
 }
 
-// InviteToCall invites a contact to a call: a message of the chat that carries the secret of the call
-// and who coordinates it, the invitation of v1 (the chat shows it as a call, convlog.CallInvitePrefix).
-// It is part of the one-to-one path, so it never answers the not-built error.
+// InviteToCall calls a contact: a call signal of its own, sent to the contact until it says it rings
+// (app.Ring), no message of the chat. It is part of the one-to-one path, so it never answers the
+// not-built error. The caller coordinates the call and joins it by JoinCall.
 func (b *v2CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
-	g, err := b.groupCalls()
-	if err != nil {
-		return CallInvite{}, err
+	r := b.ring()
+	if r == nil {
+		return CallInvite{}, errCallLayerOff
 	}
-	ctx, cancel := v2Ctx()
-	defer cancel()
-	id := call.NewInviteSecret()
-	coord := b.calls.Self().String()
-	text := convlog.CallInvitePrefix + id + "/" + coord
-	var m convlog.Message
-	err = asContact(pubKeyHex, func(node string) (err error) {
-		m, err = g.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
+	var id string
+	err := asContact(pubKeyHex, func(node string) error {
+		to, err := hex.DecodeString(node)
+		if err != nil || len(to) != 32 {
+			return app.ErrCallForm
+		}
+		id, err = r.Start([32]byte(to))
 		return err
 	})
-	if err != nil && m.ID == "" {
+	if err != nil {
 		return CallInvite{}, v2Err(err)
 	}
-	return CallInvite{CallID: id, Coordinator: coord, MessageID: m.ID, State: m.State}, v2Err(err)
+	return CallInvite{CallID: id, Coordinator: b.calls.Self().String()}, nil
+}
+
+// ring is the keeper of the one-to-one calls, nil until the app is attached or when it has none.
+func (b *v2CallBackend) ring() *app.Ring {
+	g, err := b.groupCalls()
+	if err != nil {
+		return nil
+	}
+	if r, ok := g.(interface{ Ring() *app.Ring }); ok {
+		return r.Ring()
+	}
+	return nil
 }
 
 // GetCallRoster lists the members of the active call (empty when not in a call).

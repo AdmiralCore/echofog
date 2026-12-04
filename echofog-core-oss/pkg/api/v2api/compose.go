@@ -216,7 +216,13 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	host := cfg.ChatEvents
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
-			if a := getApp(); a != nil {
+			a := getApp()
+			if s := in.Message.GetCall(); s != nil {
+				// a call rings or is missed by the time the relay got it
+				if a != nil {
+					a.OnCallSignal(in.From, s, in.Stored)
+				}
+			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(context.Background(), in.From, in.Message); err != nil {
 					return err
@@ -280,6 +286,11 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		rt.SetCountry(cfg.Country)
 	}
 	ref.Set(rt)
+	rt.OnMeetStale(func(contact node.NodeID) {
+		if a := getApp(); a != nil {
+			a.OnMeetStale([32]byte(contact))
+		}
+	})
 
 	var dialer links.Dialer = rt
 	if cfg.Dialer != nil {

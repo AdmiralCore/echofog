@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -42,6 +43,11 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 func (a *App) TakeIncoming(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error) {
 	if pm == nil {
 		return false, nil
+	}
+	if s := pm.GetCall(); s != nil {
+		// a call signal that came without the time of its relay: it can be a missed call only
+		a.OnCallSignal(from, s, time.Time{})
+		return true, nil
 	}
 	blocked := a.blockedNode(from)
 	switch pm.GetType() {

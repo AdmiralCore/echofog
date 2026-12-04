@@ -43,6 +43,22 @@ func (l LazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// SendCall queues a call signal through the runtime's chat service.
+func (l LazyChat) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) {
+	rt := l.Ref.Get()
+	if rt == nil || rt.Chat() == nil {
+		return [16]byte{}, errors.New("chat is not running")
+	}
+	return rt.Chat().SendCall(to, c)
+}
+
+// AskAddress asks an account for its current address through its recovery queue.
+func (l LazyChat) AskAddress(ctx context.Context, to [32]byte) {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		rt.Chat().AskAddress(ctx, to)
+	}
+}
+
 // Status says where a message of ours is: the app does not queue a copy of one that still waits.
 func (l LazyChat) Status(id [16]byte) (chat.State, bool) {
 	rt := l.Ref.Get()

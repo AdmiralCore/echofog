@@ -68,6 +68,9 @@ type Incoming struct {
 	From    [32]byte // account node ID
 	Device  [32]byte
 	Message *chatpb.PersonalMessageProto
+	// Stored is when the letter lay down on the mailbox relay, by the relay's clock; for one that came
+	// over a session, when it came. Zero: not known.
+	Stored time.Time
 }
 
 // Events receives what happens; any field may be nil.
@@ -259,6 +262,8 @@ type item struct {
 	Why    string     `json:"why,omitempty"`    // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
+	// Call: a call signal: it goes to every anchor at once and lives for callLife only (call.go).
+	Call bool `json:"call,omitempty"`
 }
 
 const (
@@ -380,7 +385,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil}
 	s.mu.Lock()
 	if !s.admitLocked(it) {
 		s.mu.Unlock()
@@ -741,7 +746,7 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 }
 
 // dispatch hands an opened letter on. An error means the application did not take it.
-func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) error {
+func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
 	if c := pm.GetControl(); c != nil {
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
@@ -791,7 +796,11 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		return f(Incoming{ID: id, From: node, Device: device, Message: pm})
+		in := Incoming{ID: id, From: node, Device: device, Message: pm}
+		if stored > 0 {
+			in.Stored = time.Unix(stored, 0)
+		}
+		return f(in)
 	}
 	return nil
 }
@@ -1060,6 +1069,9 @@ func (s *Service) Expires(id [16]byte) (time.Time, bool) {
 	it, ok := s.items[id]
 	if !ok || !it.active() {
 		return time.Time{}, false
+	}
+	if it.Call {
+		return time.Unix(it.Created, 0).Add(callLife), true
 	}
 	if it.State == StateMailbox {
 		return time.Unix(it.Since, 0).Add(mailboxFor), true

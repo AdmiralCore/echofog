@@ -56,6 +56,9 @@ type relayClient struct {
 	// answered circuits still open on an invitation: in all, and of each caller
 	live       map[access.PassID]int
 	liveCaller map[circuitCaller]int
+	// live circuits that came by the meeting ID of the account, by their caller
+	meet  map[[32]byte]int
+	meetN int
 }
 
 // punchState is what the node keeps for the punching of one relayed session.
@@ -80,7 +83,8 @@ func newRelayClient(r *Runtime) *relayClient {
 		held:        map[*mux.Session]map[[32]byte]bool{},
 		shaking:     map[[32]byte]int{},
 		live:        map[access.PassID]int{},
-		liveCaller:  map[circuitCaller]int{}}
+		liveCaller:  map[circuitCaller]int{},
+		meet:        map[[32]byte]int{}}
 }
 
 // kickRegister asks the register loop to run now.
@@ -454,6 +458,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	}
 	if err != nil {
 		if atAnchor != nil && atAnchor.Reason != relay.ReasonLimit {
+			if f := r.reach.stale.Load(); f != nil {
+				(*f)(NodeID(card.NodeID))
+			}
 			r.events.Emit(Event{Kind: EventMeetSecretStale, At: r.clock.Now(), Contact: NodeID(card.NodeID),
 				Message: "a contact was not found at its anchor by its meeting secret: a fresh one may be needed"})
 		}
@@ -548,6 +555,10 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 			if found.Kind == access.Invitation {
 				inv = &found.ID
 			}
+			if byMeet {
+				ok, shaken, closed = c.takeMeet([32]byte(in.Target), in.Source)
+				return ok
+			}
 			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), inv, in.Source)
 			return ok
 		},
@@ -598,6 +609,45 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 	}
 	in.Stream.SetRelayDevice(est.Peer.DeviceID)
 	r.serveCarrierAs(ctx, in.Stream, mux.PathRelay, in.PeerAddr)
+}
+
+// maxMeetCircuits bounds the live circuits answered by the meeting secret of the account.
+const maxMeetCircuits = 32
+
+// takeMeet is takeCircuit for a circuit by the meeting ID, which every contact holds: one caller has
+// one such circuit at a time, and all of them together at most maxMeetCircuits. A caller the relay
+// does not name counts against the total only.
+func (c *relayClient) takeMeet(id [32]byte, source []byte) (ok bool, shaken, closed func()) {
+	var who [32]byte
+	named := len(source) == len(who)
+	copy(who[:], source)
+	c.mu.Lock()
+	if c.meetN >= maxMeetCircuits || named && c.meet[who] > 0 {
+		c.mu.Unlock()
+		return false, nil, nil
+	}
+	c.meetN++
+	if named {
+		c.meet[who]++
+	}
+	c.mu.Unlock()
+	var once sync.Once
+	free := func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.meetN--
+			if named {
+				freeSlot(c.meet, who)
+			}
+		})
+	}
+	ok, shaken, _ = c.takeCircuit(id, nil, nil)
+	if !ok {
+		free()
+		return false, nil, nil
+	}
+	return true, shaken, free
 }
 
 // notePeerAddr remembers the PEER_ADDR of the newest circuit of a session, also of one that only

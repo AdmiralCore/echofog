@@ -1,0 +1,404 @@
+package app
+
+// The signals of a one-to-one call (services.md 4.3, CallSignal): the caller invites until the other
+// side says it rings, and the called side rings only for a call that is fresh and from a mutual
+// contact. The media of a call is joined by Calls.
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/call"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+)
+
+// CallState is what happened to a call.
+type CallState string
+
+const (
+	CallIncoming   CallState = "incoming"   // somebody calls: ring
+	CallMissed     CallState = "missed"     // a call that did not or does not ring any more
+	CallRinging    CallState = "ringing"    // the called side rings
+	CallAccepted   CallState = "accepted"   // it answered
+	CallDeclined   CallState = "declined"   // it refused
+	CallUnanswered CallState = "unanswered" // it did not answer in callTries
+)
+
+// CallEvent is one change of a call.
+type CallEvent struct {
+	State       CallState
+	CallID      string
+	Coordinator string   // the device ID of the media coordinator, hex
+	Peer        [32]byte // the account node ID of the other side
+	At          time.Time
+}
+
+const (
+	// callEvery is how often an invitation is sent again, callTries how many go out in all: 45 s.
+	callEvery = 3 * time.Second
+	callTries = 15
+	// ringFresh is how long ago, by the clock of the relay it lay on, an invitation may have been
+	// stored and still ring.
+	ringFresh = 60 * time.Second
+	// maxCalls bounds the calls remembered.
+	maxCalls = 512
+	// whoNobody is the "who may call me" setting that silences everybody.
+	whoNobody = "nobody"
+)
+
+// ErrNoSuchCall reports an answer to a call that does not ring.
+var ErrNoSuchCall = errors.New("app: no such call")
+
+// RingConfig configures a Ring.
+type RingConfig struct {
+	// Send queues a call signal for an account.
+	Send func(to [32]byte, c *chatpb.CallSignal) error
+	// Coordinator is the device ID of this node in the call layer.
+	Coordinator [32]byte
+	Now         func() time.Time
+	After       func(time.Duration) <-chan time.Time
+	// Mutual says whether the account is a contact of this node that has it as one too: only those
+	// ring. Blocked accounts are not heard at all.
+	Mutual, Blocked func(node [32]byte) bool
+	// Chain, when set, builds the way to the account while the invitations go (a relayed path
+	// through its anchor).
+	Chain func(ctx context.Context, to [32]byte)
+}
+
+type ringCall struct {
+	peer        [32]byte
+	coordinator string
+	out         bool
+	state       CallState
+	stale       bool          // missed only because the invitation was old: a fresh one may still ring
+	answered    chan struct{} // the other side rang: no more invitations
+	end         context.CancelFunc
+}
+
+// mayRing says whether a call counted as missed may still ring: it was missed for its age alone.
+func (c *ringCall) mayRing() bool { return c.stale }
+
+// Ring keeps the calls of this node, both ways.
+type Ring struct {
+	cfg RingConfig
+
+	mu    sync.Mutex
+	who   func() string
+	calls map[string]*ringCall
+	order []string
+	subs  map[int]func(CallEvent)
+	next  int
+	wg    sync.WaitGroup
+	done  bool
+}
+
+// NewRing returns a Ring.
+func NewRing(cfg RingConfig) *Ring {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.After == nil {
+		cfg.After = time.After
+	}
+	return &Ring{cfg: cfg, calls: map[string]*ringCall{}, subs: map[int]func(CallEvent){}}
+}
+
+// SetWho gives the Ring the user's choice of who may call.
+func (r *Ring) SetWho(f func() string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.who = f
+}
+
+// Subscribe calls cb for every change of a call until cancel is called.
+func (r *Ring) Subscribe(cb func(CallEvent)) (cancel func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	n := r.next
+	r.subs[n] = cb
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.subs, n)
+	}
+}
+
+func (r *Ring) emit(id string, c *ringCall, state CallState) {
+	r.mu.Lock()
+	e := CallEvent{State: state, CallID: id, Coordinator: c.coordinator, Peer: c.peer, At: r.cfg.Now()}
+	subs := make([]func(CallEvent), 0, len(r.subs))
+	for _, f := range r.subs {
+		subs = append(subs, f)
+	}
+	r.mu.Unlock()
+	for _, f := range subs {
+		f(e)
+	}
+}
+
+// addLocked remembers a call, forgetting the oldest one when there are too many.
+func (r *Ring) addLocked(id string, c *ringCall) {
+	r.calls[id] = c
+	r.order = append(r.order, id)
+	if len(r.order) > maxCalls {
+		if old := r.calls[r.order[0]]; old != nil && old.end != nil {
+			old.end()
+		}
+		delete(r.calls, r.order[0])
+		r.order = r.order[1:]
+	}
+}
+
+func (r *Ring) send(to [32]byte, id string, kind chatpb.CallKind) error {
+	s := &chatpb.CallSignal{CallId: id, Kind: kind}
+	if kind == chatpb.CallKind_CALL_KIND_INVITE || kind == chatpb.CallKind_CALL_KIND_ACCEPT {
+		s.Coordinator = append([]byte(nil), r.cfg.Coordinator[:]...)
+	}
+	return r.cfg.Send(to, s)
+}
+
+// Start calls an account: it invites at once and again every callEvery until the other side rings,
+// answers or refuses, and gives up after callTries. The caller coordinates the call.
+func (r *Ring) Start(to [32]byte) (string, error) {
+	id := call.NewInviteSecret()
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &ringCall{peer: to, coordinator: hex.EncodeToString(r.cfg.Coordinator[:]), out: true,
+		answered: make(chan struct{}), end: cancel}
+	r.mu.Lock()
+	if r.done {
+		r.mu.Unlock()
+		cancel()
+		return "", ErrNoSuchCall
+	}
+	r.addLocked(id, c)
+	r.mu.Unlock()
+	if err := r.send(to, id, chatpb.CallKind_CALL_KIND_INVITE); err != nil {
+		r.finish(id, c, "")
+		return "", err
+	}
+	if r.cfg.Chain != nil {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.cfg.Chain(ctx, to)
+		}()
+	}
+	r.wg.Add(1)
+	go r.invite(ctx, id, c)
+	return id, nil
+}
+
+func (r *Ring) invite(ctx context.Context, id string, c *ringCall) {
+	defer r.wg.Done()
+	rang := false
+	for n := 1; ; n++ {
+		tick := r.cfg.After(callEvery)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+		}
+		if n >= callTries {
+			break
+		}
+		select {
+		case <-c.answered:
+			rang = true
+		default:
+		}
+		if !rang {
+			_ = r.send(c.peer, id, chatpb.CallKind_CALL_KIND_INVITE)
+		}
+	}
+	if r.finish(id, c, CallUnanswered) {
+		_ = r.send(c.peer, id, chatpb.CallKind_CALL_KIND_CANCEL)
+		r.emit(id, c, CallUnanswered)
+	}
+}
+
+// finish ends a call that has not ended yet, and says whether it did.
+func (r *Ring) finish(id string, c *ringCall, state CallState) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c.state == CallAccepted || c.state == CallDeclined || c.state == CallUnanswered || c.state == CallMissed {
+		return false
+	}
+	if state == "" {
+		state = CallMissed
+	}
+	c.state = state
+	if c.end != nil {
+		c.end()
+	}
+	return true
+}
+
+// HangUp takes back a call of ours that is not answered yet.
+func (r *Ring) HangUp(id string) {
+	r.mu.Lock()
+	c := r.calls[id]
+	r.mu.Unlock()
+	if c != nil && c.out && r.finish(id, c, CallMissed) {
+		_ = r.send(c.peer, id, chatpb.CallKind_CALL_KIND_CANCEL)
+	}
+}
+
+// HangUpAll takes back every call of ours that is not answered yet.
+func (r *Ring) HangUpAll() {
+	r.mu.Lock()
+	var ids []string
+	for id, c := range r.calls {
+		if c.out {
+			ids = append(ids, id)
+		}
+	}
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.HangUp(id)
+	}
+}
+
+// Accept answers a ringing call; the result is the device ID of its coordinator, to join it by.
+func (r *Ring) Accept(id string) (string, error) {
+	return r.answer(id, CallAccepted, chatpb.CallKind_CALL_KIND_ACCEPT)
+}
+
+// Decline refuses a ringing call.
+func (r *Ring) Decline(id string) error {
+	_, err := r.answer(id, CallDeclined, chatpb.CallKind_CALL_KIND_DECLINE)
+	return err
+}
+
+func (r *Ring) answer(id string, state CallState, kind chatpb.CallKind) (string, error) {
+	r.mu.Lock()
+	c := r.calls[id]
+	if c == nil || c.out || c.state != CallIncoming {
+		r.mu.Unlock()
+		return "", ErrNoSuchCall
+	}
+	c.state = state
+	r.mu.Unlock()
+	return c.coordinator, r.send(c.peer, id, kind)
+}
+
+// Handle takes a call signal of an authenticated sender. stored is when it lay down on the relay it
+// came from (or when it came over a session); zero when that is not known.
+func (r *Ring) Handle(from [32]byte, s *chatpb.CallSignal, stored time.Time) {
+	if s == nil || r.cfg.Blocked != nil && r.cfg.Blocked(from) {
+		return
+	}
+	id := s.GetCallId()
+	switch s.GetKind() {
+	case chatpb.CallKind_CALL_KIND_INVITE:
+		r.invited(from, id, hex.EncodeToString(s.GetCoordinator()), stored)
+	case chatpb.CallKind_CALL_KIND_CANCEL:
+		r.cancelled(from, id)
+	default:
+		r.replied(from, id, s.GetKind())
+	}
+}
+
+func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) {
+	fresh := !stored.IsZero() && r.cfg.Now().Sub(stored) <= ringFresh
+	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
+	r.mu.Lock()
+	who := r.who
+	r.mu.Unlock()
+	rings := fresh && mutual && (who == nil || who() != whoNobody)
+
+	r.mu.Lock()
+	c := r.calls[id]
+	switch {
+	case c == nil:
+		c = &ringCall{peer: from, coordinator: coordinator}
+		r.addLocked(id, c)
+	case c.out || c.peer != from:
+		r.mu.Unlock()
+		return
+	case c.state == CallIncoming:
+		r.mu.Unlock()
+		return // a repeat of the call that rings
+	case c.state != CallMissed || !c.mayRing() || !rings:
+		r.mu.Unlock()
+		return
+	}
+	state := CallMissed
+	if rings {
+		state = CallIncoming
+	}
+	c.state, c.stale = state, !fresh
+	r.mu.Unlock()
+	if rings {
+		_ = r.send(from, id, chatpb.CallKind_CALL_KIND_RINGING)
+	}
+	r.emit(id, c, state)
+}
+
+func (r *Ring) cancelled(from [32]byte, id string) {
+	r.mu.Lock()
+	c := r.calls[id]
+	switch {
+	case c == nil: // the cancel got here first: the invitation will find the call over
+		c = &ringCall{peer: from}
+		r.addLocked(id, c)
+	case c.out || c.peer != from || c.state != CallIncoming && !(c.state == CallMissed && c.stale):
+		r.mu.Unlock()
+		return
+	}
+	rang := c.state == CallIncoming || c.state == ""
+	c.state, c.stale = CallMissed, false
+	r.mu.Unlock()
+	if rang {
+		r.emit(id, c, CallMissed)
+	}
+}
+
+// replied takes what the called side says about a call of ours.
+func (r *Ring) replied(from [32]byte, id string, kind chatpb.CallKind) {
+	r.mu.Lock()
+	c := r.calls[id]
+	if c == nil || !c.out || c.peer != from || c.state != "" && c.state != CallRinging {
+		r.mu.Unlock()
+		return
+	}
+	var state CallState
+	switch kind {
+	case chatpb.CallKind_CALL_KIND_RINGING:
+		if c.state == CallRinging {
+			r.mu.Unlock()
+			return
+		}
+		state = CallRinging
+		close(c.answered)
+	case chatpb.CallKind_CALL_KIND_ACCEPT:
+		state = CallAccepted
+	case chatpb.CallKind_CALL_KIND_DECLINE:
+		state = CallDeclined
+	default:
+		r.mu.Unlock()
+		return
+	}
+	c.state = state
+	if state != CallRinging && c.end != nil {
+		c.end()
+	}
+	r.mu.Unlock()
+	r.emit(id, c, state)
+}
+
+// Close ends the invitations that still go.
+func (r *Ring) Close() {
+	r.mu.Lock()
+	r.done = true
+	for _, c := range r.calls {
+		if c.end != nil {
+			c.end()
+		}
+	}
+	r.mu.Unlock()
+	r.wg.Wait()
+}

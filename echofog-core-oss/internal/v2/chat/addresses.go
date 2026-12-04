@@ -140,7 +140,12 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		}
 		err := qm.DepositTo(ctx, t, env)
 		if err == nil {
-			stored = i
+			if stored < 0 {
+				stored = i
+			}
+			if it.Call {
+				continue // a call goes to every anchor at once
+			}
 			break
 		}
 		if errors.Is(err, ErrNoQueue) {
@@ -161,7 +166,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 			it.Why = whyStale
 		}
 	case fresh:
-		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0, envMark(env)
+		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
 	default:
 		it.Second = true
