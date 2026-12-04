@@ -34,6 +34,10 @@ const (
 	nvmlClockVideo    = 3
 )
 
+// nvmlCall calls a query of the library. The arguments are often addresses of the caller's variables: the directive
+// moves them to the heap, so that a growing stack cannot leave the library writing to where they were.
+//
+//go:uintptrescapes
 func nvmlCall(p *windows.LazyProc, args ...uintptr) error {
 	if err := p.Find(); err != nil {
 		return err
