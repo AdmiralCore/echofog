@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/v2/voice"
@@ -109,6 +110,31 @@ func TestRemuxRefusesWhatIsNotAMonoOpusRecording(t *testing.T) {
 	}
 	if _, err := Remux(make([]byte, MaxInput+1)); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("oversize: %v, want ErrTooLarge", err)
+	}
+}
+
+// a recording has one track: the second is refused where it stands, so that a file full of empty track entries costs
+// nothing
+func TestRemuxRefusesASecondTrackAtOnce(t *testing.T) {
+	whole := clip(t)
+	at := bytes.Index(whole, []byte{0x16, 0x54, 0xae, 0x6b}) // Tracks
+	if at < 0 {
+		t.Fatal("no Tracks in the clip")
+	}
+	// Tracks of unstated length, then nothing but empty track entries
+	in := append(append([]byte{}, whole[:at+4]...), 0x40, 0x02, 0xae, 0x80)
+	for len(in)+2 <= MaxInput {
+		in = append(in, 0xae, 0x80)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Remux(in)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrWebM) {
+		t.Fatalf("%v, want ErrWebM", err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+		t.Fatalf("%d bytes allocated for a file of empty tracks", got)
 	}
 }
 
