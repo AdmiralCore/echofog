@@ -182,7 +182,8 @@ func copyDir(src, dst string) error {
 		return err
 	}
 	for _, e := range entries {
-		if e.IsDir() {
+		// LOCK holds no data, and Windows lets nobody read it while the database is locked
+		if e.IsDir() || e.Name() == "LOCK" {
 			continue
 		}
 		if err := copyFile(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
