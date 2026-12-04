@@ -126,6 +126,7 @@ message Inner {
     bytes pqxdh_init = 4; // X3DHInit (v1 message, with KEM fields), first message of a session
     bytes ratchet = 5;    // SecureMessage (v1 message)
   }
+  Intro intro = 7;        // §4.2.1
 }
 ```
 
@@ -133,15 +134,122 @@ message Inner {
 ephemeral key and the size (K7). The receiver checks that `sender` matches the identity bound by the
 PQXDH init or by the ratchet session; a mismatch drops the message.
 
+#### 4.2.1 Intro
+
+The first message of a new conversation introduces its sender: its card parts and where to answer. The
+anchor never sees it.
+
+```
+message Intro {
+  bytes devices = 1;      // devices/2 envelope
+  bytes prekeys = 2;      // prekeys/2 envelope
+  bytes anchors = 3;      // anchors/1 envelope, ≤ 640 (objects.md §6a)
+  QueueRef private = 4;   // role private
+  QueueRef recovery = 5;  // role recovery
+  bytes meet_secret = 6;  // 16 bytes: the meeting secret of the account
+}
+enum QueueRole { QUEUE_ROLE_NONE = 0; LINK = 1; PRIVATE = 2; RECOVERY = 3; SPACE = 4; }
+message QueueRef {
+  bytes anchor = 1;       // node ID of the mailbox relay (32)
+  bytes queue = 2;        // 16-byte queue ID
+  QueueRole role = 3;
+  uint64 not_after = 4;   // unix seconds the queue ends, not zero
+}
+```
+
+The parser refuses the whole `Inner` when: `intro` is longer than **4096** bytes as sent; an object is
+missing, or `anchors` is above 640; a queue is missing, has another role than its field says, an anchor
+or a queue ID of a wrong length, or no end; the meeting secret is not 16 bytes.
+
+**A message with an intro lies in a plaintext bucket of at most 16384** (§4.3): with `intro` set, the
+body must parse and its ciphertext be at most 16384 + 40 bytes, else the `Inner` is refused. A sender
+whose first message is longer sends the intro in an envelope of its own before it.
+
+Parsing checks the shape only. The signatures of the objects and their binding to `sender` are checked
+by the receiver before it keeps anything from an intro.
+
+A queue that is used on two anchors has the same queue ID on both; its `QueueRef` names the first, and
+the second is the other anchor of `anchors/1`.
+
+#### 4.2.2 Letters to a member of a space
+
+A member of a space who is not a contact is written to without a ratchet, to the keys of its log
+records (`ReachBody.seal_key` and `MemberKeysBody.kem`, drafts/reach-card.md §7.5). The envelope
+carries a fourth field:
+
+```
+  bytes kem = 4;          // SealedEnvelope: ML-KEM-768 ciphertext, 1088 bytes; else absent
+k = HKDF-SHA256(ikm = X25519(eph_sk, seal_key) ‖ ss_kem, salt = empty,
+                info = "echofog/chat2/member-seal" ‖ eph(32) ‖ seal_key(32) ‖ SHA-256(kem), L = 32)
+box = ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph ‖ kem, content)
+```
+
+A parser refuses a `kem` of any other length. The content of such a box is a `MemberLetter`; the
+anchor that holds the envelope learns nothing of the sender from it.
+
+```
+message MemberLetter {
+  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6)
+  bytes device = 2;       // akey of the sending device key, named by that list
+  bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
+  bytes sig = 4;          // Ed25519 by the device key
+}
+sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
+         ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
+```
+
+| Field | Limit | A letter that breaks it |
+|---|---|---|
+| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `device` | an Ed25519 akey that the list names | is refused whole |
+| `content` | 1..49152 bytes | is refused whole |
+| `sig` | verifies over the bytes above | is refused whole |
+
+A receiver checks the list, the device, the signature and then the membership, and reads nothing of
+`content` before all four pass. The letter is taken only if the account of the list is a member of the
+space by the receiver's own copy of the space log and, when the receiver holds a newer device list of
+that account, only if that list names the device too. The account, the recipient and the box are under
+the signature, so a letter cannot be moved to another recipient or box, nor claimed by another account
+that lists the same device. This signature is what authenticates the sender of whatever a letter
+carries, a room announcement included.
+
 ### 4.3 Plaintext
 
 The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
 
 - `Control control = 11` — knock, reset, read receipt and delivery receipt become typed fields instead
   of text prefixes (`fogknock1:`, `fogreset1:`, `fogack1:` are retired; K3);
+- `Profile profile = 12`, `CallSignal call = 13`, `bytes card_hash = 14` (below);
 - `bytes pad = 15` — the serialised plaintext is padded to the next of 256, 1024, 4096, 16384 or 57344
   bytes (K7). A message that would exceed 57344 bytes is sent as a file (files/2). With ratchet,
   init and envelope overheads, every envelope fits in 61440 bytes and so in one mailbox item.
+
+```
+message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; }
+enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
+message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
+message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
+message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
+```
+
+| Field | Limit |
+|---|---|
+| `card_hash` | absent or 8 bytes: the first bytes of the hash of the version of the sender's card |
+| `profile.version` | not zero; the highest one a receiver saw counts |
+| `profile.name` | 1..64 characters, no space at the ends, no control characters, line separators or direction overrides |
+| `profile.avatar` | absent or ≤ 16384 bytes, and a JPEG or a WebP by its first bytes |
+| `call.call_id` | 1..128 bytes of ASCII letters, digits, `.`, `-`, `_` |
+| `call.kind` | 1..5 |
+| `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |
+| `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
+| `control.address_request.nonce` | exactly 8 bytes, random |
+
+At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
+`Control.mailbox = 5` (one queue) is still read.
+
+`control.address_request` asks a contact for a fresh address. It is sent to the contact's recovery
+queue when the contact's private queue answers "no such queue". The contact answers with an ordinary
+message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 
 ### 4.4 Rules
 
@@ -183,33 +291,50 @@ Store-and-forward with two hops: the sender's **forwarding relay** F is not the 
 | 0x42 | DEPOSIT | `{ uint64 req = 1; bytes queue = 2; bytes blob = 3; uint64 pow = 4; }` blob ≤ 65536 | 65664 |
 | 0x43 | DEPOSITED | `{ uint64 req = 1; uint32 status = 2; bytes item = 3; }` 0 stored, 1 unknown-queue, 2 full, 3 too-large, 4 refused, 5 relay-unreachable, 6 pow-required | 48 |
 | 0x44 | FETCH | `{ uint64 req = 1; bytes queue = 2; bytes after = 3; uint32 max = 4; uint32 wait = 5; bytes auth = 6; }` | 160 |
-| 0x45 | ITEMS | `{ uint64 req = 1; repeated Item items = 2; bool more = 3; }`, `Item { bytes id = 1; bytes blob = 2; uint64 stored = 3; }` | 1048576 |
+| 0x45 | ITEMS | `{ uint64 req = 1; repeated Item items = 2; bool more = 3; repeated bytes unknown = 4; }`, `Item { bytes id = 1; bytes blob = 2; uint64 stored = 3; }` | 1048576 |
 | 0x46 | ACK | `{ uint64 req = 1; bytes queue = 2; repeated bytes ids = 3; bytes auth = 4; }` ≤ 100 IDs | 2048 |
 | 0x47 | FORWARD | `{ uint64 req = 1; bytes relay = 2; bytes relay_card = 3; bytes sealed = 4; }` | 73728 |
 | 0x48 | ERROR | `{ uint64 req = 1; uint32 code = 2; }` | 32 |
+| 0x49 | FETCH_MANY | `{ uint64 req = 1; repeated QueueProof queues = 2; uint32 max = 3; uint32 wait = 4; }`, `QueueProof { bytes queue = 1; bytes after = 2; bytes auth = 3; }` | 12288 |
 
-Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH `wait` + 5 s, ACK 10 s.
+Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `wait` + 5 s, ACK 10 s.
+
+**FETCH_MANY** reads up to **64** queues with one request and is answered with ITEMS, in which every
+`Item` names its queue: `Item.queue = 4` (16 bytes; absent in the answer to FETCH). `wait` is at most
+**30** s; a waiting request wakes on an item in any of its queues. `auth` of each queue is the FETCH
+signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
+or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
+128 bytes, a cursor above 16 bytes, or `wait` above 30.
+
+**Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
+relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all
+three). The other queues of the request are served as usual; a relay MUST NOT drop an unknown queue
+silently. With an unknown queue in the request the relay answers without waiting; the owner drops or
+creates that queue before it names it again. At most 64 IDs of 16 bytes, none twice, else the frame is
+malformed. FETCH does not use the field.
 
 **Refusals (AD20).** An **external sender** is one whose identity the relay cannot authenticate: a
-first contact depositing into a public queue, or a sender hidden behind a forwarding relay. To an
-external sender, "no such queue", "queue full" and "queue policy" are one and the same answer:
-`DEPOSITED{status = 4}` (`refused`), with the same timing. The other values are reserved for such a
-sender: a relay MUST NOT send 1, 2, 5 or 6 to one, and a sender that receives one treats it as 4
-`refused`. Status 3 (`too-large`) may be sent because the sender already knows the size of its own
-blob. Inside an authenticated path the values keep their meaning. A proof of work below the threshold
-is `ERROR{0x100 pow-invalid}` only on an authenticated path; an external sender gets the same
-`refused`.
+first contact depositing into a public queue, or a sender hidden behind a forwarding relay. It is told
+three refusals apart, so that a sender can act: `unknown-queue` (1: the address is gone), `full` (2:
+wait and repeat) and a bad proof of work (6: missing or below the threshold; compute a new one).
+Everything else is `DEPOSITED{status = 4}` (`refused`). This leaks nothing new: a queue ID is a random
+16-byte value known only to those it was given to, and only they can ask about it. Status 3
+(`too-large`) may be sent because the sender already knows the size of its own blob. `ERROR{0x100
+pow-invalid}` stays on authenticated paths only.
 
 | Condition | Wire status | External sender sees |
 |---|---|---|
 | stored | 0 `stored` | 0 |
-| no such queue | 1 `unknown-queue` | 4 `refused` |
-| queue full or over quota | 2 `full` | 4 `refused` |
+| no such queue | 1 `unknown-queue` | 1 |
+| queue full or over its quota | 2 `full` | 2 |
 | blob over the limit | 3 `too-large` | 3 |
 | policy or bad queue auth | 4 `refused` | 4 `refused` |
-| proof of work below the threshold | `ERROR{0x100 pow-invalid}` | 4 `refused` |
+| proof of work below the threshold | `ERROR{0x100 pow-invalid}` | 6 |
 | forwarding relay cannot reach the mailbox relay | 5 `relay-unreachable` | 4 `refused` |
-| proof of work required but absent | 6 `pow-required` | 4 `refused` |
+| proof of work required but absent | 6 `pow-required` | 6 |
+
+A relay of an earlier build answers 4 for all of them; a sender of an earlier build reads 1, 2 and 6 as
+`refused`.
 
 ### 5.2 Queues
 
@@ -249,9 +374,8 @@ is `ERROR{0x100 pow-invalid}` only on an authenticated path; an external sender 
    new dials per minute for one sender session. F opens mailbox/2 on its session with M and sends the
    same `FORWARD`. M recognises `relay = self`, opens `sealed`, and stores the deposit. The result flows
    back as `DEPOSITED` through F. M applies the external-sender rule of §5.1 to a forwarded deposit.
-   F returns 0 (`stored`) and 3 (`too-large`) unchanged and maps 1, 2, 5 and 6 to 4 (`refused`),
-   including F's own `relay-unreachable` (5). An external sender therefore sees the same `refused` for
-   no queue, full, policy, a relay it cannot reach and a missing proof of work.
+   F returns 0, 1, 2, 3 and 6 unchanged and maps everything else to 4 (`refused`), including F's own
+   `relay-unreachable` (5) (§5.1).
 3. M keeps `SHA-256(sealed)` for 7 days; a repeated `sealed` is answered `stored` without storing a
    second copy (replays by F or an on-path party add nothing).
 4. The recipient fetches with `FETCH` (long-poll: `wait` ≤ 60 s) and deletes with `ACK` only after it

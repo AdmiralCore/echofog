@@ -570,6 +570,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 		case KindReach:
 			// infrastructure: every member writes it, whatever it may post
 			err = l.applyReach(t, e, author, own, mode, &store)
+		case KindMemberKeys:
+			err = l.applyMemberKeys(t, e, author, own, mode, &store)
 		default:
 			// a kind this build cannot read is held to what a message is: it takes the right to
 			// write (and no timeout, see above), and an announcements channel is for managers
@@ -1111,8 +1113,8 @@ func (l *Log) marker(e *Event, rejected bool) []byte {
 // the message has been deleted since: it takes the stored one's place and the conversation is
 // computed again, so it is weighed exactly as if it had come first.
 func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byte) *Change {
-	if e.Kind == KindReach && !Stripped(e) && len(e.Body) != 0 {
-		return l.upgradeReach(c, bc, e, raw)
+	if (e.Kind == KindReach || e.Kind == KindMemberKeys) && !Stripped(e) && len(e.Body) != 0 {
+		return l.upgradeRecord(c, bc, e, raw)
 	}
 	if (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(e) {
 		return nil
@@ -1599,7 +1601,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxLink, pfxTip, pfxNext, pfxMemProf} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err

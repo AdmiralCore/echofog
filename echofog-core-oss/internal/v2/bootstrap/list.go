@@ -65,6 +65,11 @@ type SignedList struct {
 
 // SealList signs text with a release key. seq and not_after are the list's own sequence and term.
 func SealList(s *keys.Signer, seq, notAfter uint64, text string) ([]byte, error) {
+	return sealSigned(listMagic, s, seq, notAfter, text)
+}
+
+// sealSigned wraps a text in the signed envelope of the list kind magic names.
+func sealSigned(magic string, s *keys.Signer, seq, notAfter uint64, text string) ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("bootstrap: no signer")
 	}
@@ -79,8 +84,8 @@ func SealList(s *keys.Signer, seq, notAfter uint64, text string) ([]byte, error)
 		return nil, fmt.Errorf("bootstrap: release key: %w", err)
 	}
 	body := []byte(text)
-	out := make([]byte, 0, len(listMagic)+8+8+1+len(pub)+4+len(body)+listSigLen)
-	out = append(out, listMagic...)
+	out := make([]byte, 0, len(magic)+8+8+1+len(pub)+4+len(body)+listSigLen)
+	out = append(out, magic...)
 	out = binary.BigEndian.AppendUint64(out, seq)
 	out = binary.BigEndian.AppendUint64(out, notAfter)
 	out = append(out, byte(len(pub)))
@@ -96,14 +101,11 @@ func SealList(s *keys.Signer, seq, notAfter uint64, text string) ([]byte, error)
 
 // OpenList verifies raw against the release key set and parses its entries.
 func OpenList(raw []byte, release []keys.AKey, now time.Time) (*SignedList, error) {
-	l, body, err := verifyList(raw, release)
+	l, text, err := openSigned(listMagic, raw, release, now)
 	if err != nil {
 		return nil, err
 	}
-	if l.expired(now) {
-		return nil, ErrListExpired
-	}
-	if l.Entries, err = Parse(string(body), now); err != nil {
+	if l.Entries, err = Parse(text, now); err != nil {
 		return nil, err
 	}
 	return l, nil
@@ -113,34 +115,51 @@ func (l *SignedList) expired(now time.Time) bool {
 	return l.NotAfter == 0 || uint64(now.Unix()) >= l.NotAfter+clockSkew
 }
 
-// verifyList checks the layout, the signer and the signature of a list, not its term: the seq of an
-// expired list still counts. The entries of the result are not read.
-func verifyList(raw []byte, release []keys.AKey) (*SignedList, []byte, error) {
+// verifyList checks the layout, the signer and the signature of a list of entry nodes, not its term:
+// the seq of an expired list still counts. The entries of the result are not read.
+func verifyList(raw []byte, release []keys.AKey) (*SignedList, string, error) {
+	return verifySigned(listMagic, raw, release)
+}
+
+// openSigned checks the envelope and the term of the list kind magic names and returns it and its text.
+func openSigned(magic string, raw []byte, release []keys.AKey, now time.Time) (*SignedList, string, error) {
+	l, text, err := verifySigned(magic, raw, release)
+	if err != nil {
+		return nil, "", err
+	}
+	if l.expired(now) {
+		return nil, "", ErrListExpired
+	}
+	return l, text, nil
+}
+
+// verifySigned checks the envelope of the list kind magic names, not its term.
+func verifySigned(magic string, raw []byte, release []keys.AKey) (*SignedList, string, error) {
 	const head = len(listMagic) + 8 + 8 + 1
 	if len(raw) < head+listKeyLen+4+listSigLen || len(raw) > ListMaxBytes {
-		return nil, nil, fmt.Errorf("%w: %d bytes", ErrList, len(raw))
+		return nil, "", fmt.Errorf("%w: %d bytes", ErrList, len(raw))
 	}
-	if string(raw[:len(listMagic)]) != listMagic {
-		return nil, nil, fmt.Errorf("%w: not a signed list", ErrList)
+	if string(raw[:len(magic)]) != magic {
+		return nil, "", fmt.Errorf("%w: not a signed list", ErrList)
 	}
-	p := len(listMagic)
+	p := len(magic)
 	seq := binary.BigEndian.Uint64(raw[p:])
 	notAfter := binary.BigEndian.Uint64(raw[p+8:])
 	p += 16
 	kl := int(raw[p])
 	p++
 	if kl != listKeyLen || len(raw) < p+kl+4 {
-		return nil, nil, fmt.Errorf("%w: signer key", ErrList)
+		return nil, "", fmt.Errorf("%w: signer key", ErrList)
 	}
 	signer, err := keys.ParseKind(raw[p:p+kl], keys.Ed25519)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: signer key: %v", ErrList, err)
+		return nil, "", fmt.Errorf("%w: signer key: %v", ErrList, err)
 	}
 	p += kl
 	bl := int(binary.BigEndian.Uint32(raw[p:]))
 	p += 4
 	if bl > ListMaxBytes || len(raw) != p+bl+listSigLen {
-		return nil, nil, fmt.Errorf("%w: lengths", ErrList)
+		return nil, "", fmt.Errorf("%w: lengths", ErrList)
 	}
 	body := raw[p : p+bl]
 	sig := raw[p+bl:]
@@ -152,12 +171,12 @@ func verifyList(raw []byte, release []keys.AKey) (*SignedList, []byte, error) {
 		}
 	}
 	if !trusted {
-		return nil, nil, fmt.Errorf("%w: signer is not a release key", ErrListSignature)
+		return nil, "", fmt.Errorf("%w: signer is not a release key", ErrListSignature)
 	}
 	if err := keys.Verify(signer, raw[:len(raw)-listSigLen], sig); err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrListSignature, err)
+		return nil, "", fmt.Errorf("%w: %v", ErrListSignature, err)
 	}
-	return &SignedList{Seq: seq, NotAfter: notAfter, Signer: signer, Raw: append([]byte(nil), raw...)}, body, nil
+	return &SignedList{Seq: seq, NotAfter: notAfter, Signer: signer, Raw: append([]byte(nil), raw...)}, string(body), nil
 }
 
 // clockSkew is the expiry tolerance, the same as in objects.

@@ -331,6 +331,34 @@ signer knows it issued (none on a new or restored profile). Receivers keep the l
 `seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
 device's; a counter that starts again does not.
 
+## 6a. Anchors (`echofog/anchors/1`)
+
+The mailbox relays (anchors) an account receives mail on.
+
+```
+message Anchors {
+  repeated Anchor anchors = 1;          // 1..2
+}
+message Anchor {
+  bytes node = 1;                       // node ID (32), not zero
+  bytes hs_key = 2;                     // akey (x25519): the Noise static key
+  repeated Addr addrs = 3;              // 1..4, as in the card (§3.1)
+  bytes mask_key = 4;                   // akey (x25519); every address has mask = 1 and means this key
+  uint32 operator = 5;                  // 1 ours, 2 volunteer
+}
+```
+
+Signed by the account key; `seq` and `not_after` are those of the envelope; lifetime ≤ 30 days.
+Envelope ≤ **640** bytes (body ≤ 508). It is not stored in the DHT: it travels in the intro of a first
+message ([services.md](services.md) §4.3).
+
+A reader refuses the whole object when: the signature or the term fails; there are 0 or more than 2
+anchors, or the same node twice; a node ID, a key or the operator class is missing or unknown; an anchor
+has 0 or more than 4 addresses; an address has no suite, not exactly one of host and url, a host above
+253 bytes, a host without a port, or a mask other than 1; or `seq` is below the highest one the reader
+knows for that account (equal is the same object). The reader also checks that the signer is the account
+it asked about.
+
 ## 7. Mailbox hint (`echofog/mailbox-hint/2`)
 
 A person's public first-contact queues ([services.md](services.md) §5). Contacts get private queues

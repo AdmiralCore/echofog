@@ -143,7 +143,10 @@ func newChatWorld(t *testing.T, n int) (*chatWorld, []*chatPeer) {
 		p.svc, err = chat.NewService(chat.ServiceConfig{
 			Self: self, Crypto: cr, Dir: wDir{w}, Link: wLink{w}, Store: st.Store("v2/chat/outbox"),
 			Now: w.clock.Now, NoJitter: true,
-			Events: chat.Events{Message: func(in chat.Incoming) { p.eng.Receive(context.Background(), in.From, in.Message) }},
+			Events: chat.Events{Message: func(in chat.Incoming) error {
+				p.eng.Receive(context.Background(), in.From, in.Message)
+				return nil
+			}},
 		})
 		if err != nil {
 			t.Fatal(err)

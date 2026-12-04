@@ -132,6 +132,20 @@ message Device {
 }
 
 // ---------------------------------------------------------------------------------------------
+// echofog/anchors/1: the mailbox relays an account receives mail on. Signed by the account key.
+
+message Anchors {
+  repeated Anchor anchors = 1;          // 1..2
+}
+message Anchor {
+  bytes node = 1;                       // node ID (32 bytes)
+  bytes hs_key = 2;                     // akey (x25519): the Noise static key
+  repeated Addr addrs = 3;              // 1..4
+  bytes mask_key = 4;                   // akey (x25519); the addresses' mask index 1 names it
+  uint32 operator = 5;                  // 1 ours, 2 volunteer
+}
+
+// ---------------------------------------------------------------------------------------------
 // echofog/mailbox-hint/2 (objects.md §7)
 
 message MailboxHint {

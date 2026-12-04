@@ -34,10 +34,11 @@ type relayTrio struct {
 	got map[string]time.Time
 }
 
-func (s *relayTrio) hear(in chat.Incoming) {
+func (s *relayTrio) hear(in chat.Incoming) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got[in.Message.Text] = time.Now()
+	return nil
 }
 
 func (s *relayTrio) waitHeard(text string, within time.Duration) (time.Time, bool) {

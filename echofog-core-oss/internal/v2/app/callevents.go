@@ -475,7 +475,7 @@ func parseCallWire(md string) (callWire, *eventType, bool) {
 		return w, nil, false
 	}
 	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID ||
-		!callPeerHex(w.D) || !callNodeHex(w.F) {
+		!callPeerHex(w.D) || !callNodeHex(w.F) || w.AG != nil && *w.AG > maxRoomAge {
 		return w, nil, false
 	}
 	switch w.K {

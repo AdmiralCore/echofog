@@ -116,7 +116,12 @@ func (p *peer) open() {
 		Self: p.self, Crypto: cr, Dir: (*dirFake)(p.w), Link: &linkFake{w: p.w, from: p}, Mail: &mailFake{w: p.w},
 		Store: st.Store("v2/chat/outbox"), Now: p.w.clock.Now, NoJitter: true,
 		Events: Events{
-			Message: func(in Incoming) { p.evMu.Lock(); p.inbox = append(p.inbox, in); p.evMu.Unlock() },
+			Message: func(in Incoming) error {
+				p.evMu.Lock()
+				p.inbox = append(p.inbox, in)
+				p.evMu.Unlock()
+				return nil
+			},
 			Status:  func(id [16]byte, s State) { p.evMu.Lock(); p.status[id] = s; p.evMu.Unlock() },
 			Control: func(from [32]byte, c *chatpb.Control) { p.evMu.Lock(); p.ctrl = append(p.ctrl, c); p.evMu.Unlock() },
 		},

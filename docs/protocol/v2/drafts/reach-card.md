@@ -328,6 +328,29 @@ R allows 16 circuits per session, counted for both ends, and 200 in total. A mem
 hold a session to every member. Sessions to members are opened on demand, closed when idle, and group
 sync keeps at most 8 member sessions at once (proposed).
 
+### 7.5 Mail part of a record, and member keys
+
+`ReachBody` (kind 14) gains the way letters reach the author. Its limit stays **1152** bytes.
+
+```
+  repeated ReachAnchor anchors = 5;  // ≤ 2, different nodes
+  ReachQueue space_queue = 6;        // the author's queue for this space
+  bytes seal_key = 7;                // X25519 key, 32 bytes
+message ReachAnchor { bytes node = 1; bytes hs = 2; }                       // 32 and 32 bytes
+message ReachQueue  { bytes anchor = 1; bytes queue = 2; uint64 not_after = 3; }
+```
+
+Each part may be absent; a record without them reads as before. A record is refused when it is above
+1152 bytes, has more than 2 anchors or the same twice, a node or key of a wrong length, a queue that is
+not 16 bytes, has no end or lies on a node that is not among the anchors, or a sealing key that is not
+32 bytes. The queue has the same ID on both anchors.
+
+**Member keys** (group log kind **18**, body `MemberKeysBody { bytes kem = 1; }`) carries the author's
+ML-KEM-768 encapsulation key, exactly **1184** bytes; it does not fit a reach record. It is signed like
+every event, every member may write it, an empty body withdraws it, the latest one of an author counts
+and the body of every older one is stripped; bounds and the taking of a stripped copy's full one are
+those of kind 14. An older build keeps and forwards it as an unknown kind.
+
 ## 8. Security considerations
 
 ### 8.1 What the operator of R learns

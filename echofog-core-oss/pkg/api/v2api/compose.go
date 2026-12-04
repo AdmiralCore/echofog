@@ -216,13 +216,14 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.Chat = true
 	host := cfg.ChatEvents
 	ncfg.ChatEvents = chat.Events{
-		Message: func(in chat.Incoming) {
+		Message: func(in chat.Incoming) error {
 			if a := getApp(); a != nil {
 				a.OnIncoming(context.Background(), in.From, in.Message)
 			}
 			if host.Message != nil {
-				host.Message(in)
+				return host.Message(in)
 			}
+			return nil
 		},
 		Status: func(id [16]byte, state chat.State) {
 			states.OnStatus(id, state)

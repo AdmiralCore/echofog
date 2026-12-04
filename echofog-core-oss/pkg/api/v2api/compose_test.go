@@ -231,7 +231,7 @@ func TestComposeCallsTheHostsChatEvents(t *testing.T) {
 	h := newHost(t, nil)
 	var msg, status, control int
 	h.cfg.ChatEvents = chat.Events{
-		Message: func(chat.Incoming) { msg++ },
+		Message: func(chat.Incoming) error { msg++; return nil },
 		Status:  func([16]byte, chat.State) { status++ },
 		Control: func([32]byte, *chatpb.Control) { control++ },
 	}

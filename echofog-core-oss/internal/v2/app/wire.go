@@ -131,7 +131,10 @@ func (a *App) groupOfSender(ctx context.Context, node [32]byte) string {
 // status of an own message to the tracker st (it may be nil), knocks and their answers to OnControl.
 func (a *App) ChatEvents(st *ChatStates) chat.Events {
 	return chat.Events{
-		Message: func(in chat.Incoming) { a.OnIncoming(context.Background(), in.From, in.Message) },
+		Message: func(in chat.Incoming) error {
+			a.OnIncoming(context.Background(), in.From, in.Message)
+			return nil
+		},
 		Status: func(id [16]byte, s chat.State) {
 			if st != nil {
 				st.OnStatus(id, s)
