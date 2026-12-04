@@ -120,3 +120,6 @@ require (
 // The copy under third_party/ is the upstream module at the version above plus those changes, so it
 // can be diffed against upstream. See third_party/quic-go/ECHOFOG-PATCH.md.
 replace github.com/apernet/quic-go => ./third_party/quic-go
+
+// A failed compaction must not be taken for a finished one: see third_party/badger/README.EchoFog.md.
+replace github.com/dgraph-io/badger/v4 => ./third_party/badger
