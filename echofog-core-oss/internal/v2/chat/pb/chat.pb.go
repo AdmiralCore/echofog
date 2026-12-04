@@ -593,6 +593,75 @@ func (x *SealedEnvelope) GetKem() []byte {
 	return nil
 }
 
+// MemberLetter is what the box of a letter to a member of a space holds (services.md 4.2.2).
+type MemberLetter struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Devices       []byte                 `protobuf:"bytes,1,opt,name=devices,proto3" json:"devices,omitempty"` // devices/2 envelope of the sender's account
+	Device        []byte                 `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`   // akey of the sending device key, listed there
+	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"` // not parsed before the signature and the membership are checked
+	Sig           []byte                 `protobuf:"bytes,4,opt,name=sig,proto3" json:"sig,omitempty"`         // by the device key
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemberLetter) Reset() {
+	*x = MemberLetter{}
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemberLetter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemberLetter) ProtoMessage() {}
+
+func (x *MemberLetter) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemberLetter.ProtoReflect.Descriptor instead.
+func (*MemberLetter) Descriptor() ([]byte, []int) {
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *MemberLetter) GetDevices() []byte {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+func (x *MemberLetter) GetDevice() []byte {
+	if x != nil {
+		return x.Device
+	}
+	return nil
+}
+
+func (x *MemberLetter) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *MemberLetter) GetSig() []byte {
+	if x != nil {
+		return x.Sig
+	}
+	return nil
+}
+
 // Inner is what the box holds.
 type Inner struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -612,7 +681,7 @@ type Inner struct {
 
 func (x *Inner) Reset() {
 	*x = Inner{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[6]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -624,7 +693,7 @@ func (x *Inner) String() string {
 func (*Inner) ProtoMessage() {}
 
 func (x *Inner) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[6]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -637,7 +706,7 @@ func (x *Inner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Inner.ProtoReflect.Descriptor instead.
 func (*Inner) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{6}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Inner) GetSender() []byte {
@@ -702,7 +771,7 @@ type QueueRef struct {
 
 func (x *QueueRef) Reset() {
 	*x = QueueRef{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[7]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -714,7 +783,7 @@ func (x *QueueRef) String() string {
 func (*QueueRef) ProtoMessage() {}
 
 func (x *QueueRef) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[7]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -727,7 +796,7 @@ func (x *QueueRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueRef.ProtoReflect.Descriptor instead.
 func (*QueueRef) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{7}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *QueueRef) GetAnchor() []byte {
@@ -773,7 +842,7 @@ type Intro struct {
 
 func (x *Intro) Reset() {
 	*x = Intro{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[8]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -785,7 +854,7 @@ func (x *Intro) String() string {
 func (*Intro) ProtoMessage() {}
 
 func (x *Intro) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[8]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -798,7 +867,7 @@ func (x *Intro) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Intro.ProtoReflect.Descriptor instead.
 func (*Intro) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{8}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Intro) GetDevices() []byte {
@@ -866,7 +935,7 @@ type PersonalMessageProto struct {
 
 func (x *PersonalMessageProto) Reset() {
 	*x = PersonalMessageProto{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[9]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +947,7 @@ func (x *PersonalMessageProto) String() string {
 func (*PersonalMessageProto) ProtoMessage() {}
 
 func (x *PersonalMessageProto) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[9]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +960,7 @@ func (x *PersonalMessageProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersonalMessageProto.ProtoReflect.Descriptor instead.
 func (*PersonalMessageProto) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{9}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PersonalMessageProto) GetId() string {
@@ -1018,7 +1087,7 @@ type Control struct {
 
 func (x *Control) Reset() {
 	*x = Control{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[10]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1030,7 +1099,7 @@ func (x *Control) String() string {
 func (*Control) ProtoMessage() {}
 
 func (x *Control) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[10]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1043,7 +1112,7 @@ func (x *Control) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Control.ProtoReflect.Descriptor instead.
 func (*Control) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{10}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Control) GetKind() isControl_Kind {
@@ -1173,7 +1242,7 @@ type AddressRequest struct {
 
 func (x *AddressRequest) Reset() {
 	*x = AddressRequest{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[11]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1185,7 +1254,7 @@ func (x *AddressRequest) String() string {
 func (*AddressRequest) ProtoMessage() {}
 
 func (x *AddressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[11]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1198,7 +1267,7 @@ func (x *AddressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddressRequest.ProtoReflect.Descriptor instead.
 func (*AddressRequest) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{11}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AddressRequest) GetNonce() []byte {
@@ -1218,7 +1287,7 @@ type MailboxQueues struct {
 
 func (x *MailboxQueues) Reset() {
 	*x = MailboxQueues{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[12]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1299,7 @@ func (x *MailboxQueues) String() string {
 func (*MailboxQueues) ProtoMessage() {}
 
 func (x *MailboxQueues) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[12]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1312,7 @@ func (x *MailboxQueues) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxQueues.ProtoReflect.Descriptor instead.
 func (*MailboxQueues) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{12}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *MailboxQueues) GetQueues() []*QueueRef {
@@ -1265,7 +1334,7 @@ type Profile struct {
 
 func (x *Profile) Reset() {
 	*x = Profile{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[13]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1277,7 +1346,7 @@ func (x *Profile) String() string {
 func (*Profile) ProtoMessage() {}
 
 func (x *Profile) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[13]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1290,7 +1359,7 @@ func (x *Profile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Profile.ProtoReflect.Descriptor instead.
 func (*Profile) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{13}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Profile) GetVersion() uint64 {
@@ -1326,7 +1395,7 @@ type CallSignal struct {
 
 func (x *CallSignal) Reset() {
 	*x = CallSignal{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[14]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1407,7 @@ func (x *CallSignal) String() string {
 func (*CallSignal) ProtoMessage() {}
 
 func (x *CallSignal) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[14]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1420,7 @@ func (x *CallSignal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallSignal.ProtoReflect.Descriptor instead.
 func (*CallSignal) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{14}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CallSignal) GetCallId() string {
@@ -1390,7 +1459,7 @@ type MailboxQueue struct {
 
 func (x *MailboxQueue) Reset() {
 	*x = MailboxQueue{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[15]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1402,7 +1471,7 @@ func (x *MailboxQueue) String() string {
 func (*MailboxQueue) ProtoMessage() {}
 
 func (x *MailboxQueue) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[15]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1415,7 +1484,7 @@ func (x *MailboxQueue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxQueue.ProtoReflect.Descriptor instead.
 func (*MailboxQueue) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{15}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MailboxQueue) GetRelay() []byte {
@@ -1457,7 +1526,7 @@ type Knock struct {
 
 func (x *Knock) Reset() {
 	*x = Knock{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[16]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1469,7 +1538,7 @@ func (x *Knock) String() string {
 func (*Knock) ProtoMessage() {}
 
 func (x *Knock) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[16]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1482,7 +1551,7 @@ func (x *Knock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Knock.ProtoReflect.Descriptor instead.
 func (*Knock) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{16}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Knock) GetAsk() bool {
@@ -1508,7 +1577,7 @@ type Reset struct {
 
 func (x *Reset) Reset() {
 	*x = Reset{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[17]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1520,7 +1589,7 @@ func (x *Reset) String() string {
 func (*Reset) ProtoMessage() {}
 
 func (x *Reset) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[17]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1533,7 +1602,7 @@ func (x *Reset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reset.ProtoReflect.Descriptor instead.
 func (*Reset) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{17}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{18}
 }
 
 // Receipt names the messages it confirms.
@@ -1546,7 +1615,7 @@ type Receipt struct {
 
 func (x *Receipt) Reset() {
 	*x = Receipt{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[18]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +1627,7 @@ func (x *Receipt) String() string {
 func (*Receipt) ProtoMessage() {}
 
 func (x *Receipt) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[18]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +1640,7 @@ func (x *Receipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Receipt.ProtoReflect.Descriptor instead.
 func (*Receipt) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{18}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Receipt) GetIds() [][]byte {
@@ -1592,7 +1661,7 @@ type Deliver struct {
 
 func (x *Deliver) Reset() {
 	*x = Deliver{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[19]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +1673,7 @@ func (x *Deliver) String() string {
 func (*Deliver) ProtoMessage() {}
 
 func (x *Deliver) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[19]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +1686,7 @@ func (x *Deliver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Deliver.ProtoReflect.Descriptor instead.
 func (*Deliver) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{19}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Deliver) GetReq() uint64 {
@@ -1645,7 +1714,7 @@ type Delivered struct {
 
 func (x *Delivered) Reset() {
 	*x = Delivered{}
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[20]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1657,7 +1726,7 @@ func (x *Delivered) String() string {
 func (*Delivered) ProtoMessage() {}
 
 func (x *Delivered) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[20]
+	mi := &file_internal_v2_chat_pb_chat_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1670,7 +1739,7 @@ func (x *Delivered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Delivered.ProtoReflect.Descriptor instead.
 func (*Delivered) Descriptor() ([]byte, []int) {
-	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{20}
+	return file_internal_v2_chat_pb_chat_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Delivered) GetReq() uint64 {
@@ -1721,7 +1790,12 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\x02to\x18\x01 \x01(\fR\x02to\x12\x10\n" +
 	"\x03eph\x18\x02 \x01(\fR\x03eph\x12\x10\n" +
 	"\x03box\x18\x03 \x01(\fR\x03box\x12\x10\n" +
-	"\x03kem\x18\x04 \x01(\fR\x03kem\"\xc2\x01\n" +
+	"\x03kem\x18\x04 \x01(\fR\x03kem\"l\n" +
+	"\fMemberLetter\x12\x18\n" +
+	"\adevices\x18\x01 \x01(\fR\adevices\x12\x16\n" +
+	"\x06device\x18\x02 \x01(\fR\x06device\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\x12\x10\n" +
+	"\x03sig\x18\x04 \x01(\fR\x03sig\"\xc2\x01\n" +
 	"\x05Inner\x12\x16\n" +
 	"\x06sender\x18\x01 \x01(\fR\x06sender\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\fR\x02id\x12\x12\n" +
@@ -1836,7 +1910,7 @@ func file_internal_v2_chat_pb_chat_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_v2_chat_pb_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_internal_v2_chat_pb_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_internal_v2_chat_pb_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_internal_v2_chat_pb_chat_proto_goTypes = []any{
 	(QueueRole)(0),               // 0: echofog.v2.chat.QueueRole
 	(PersonalMessageType)(0),     // 1: echofog.v2.chat.PersonalMessageType
@@ -1847,41 +1921,42 @@ var file_internal_v2_chat_pb_chat_proto_goTypes = []any{
 	(*BundleGet)(nil),            // 6: echofog.v2.chat.BundleGet
 	(*Bundle)(nil),               // 7: echofog.v2.chat.Bundle
 	(*SealedEnvelope)(nil),       // 8: echofog.v2.chat.SealedEnvelope
-	(*Inner)(nil),                // 9: echofog.v2.chat.Inner
-	(*QueueRef)(nil),             // 10: echofog.v2.chat.QueueRef
-	(*Intro)(nil),                // 11: echofog.v2.chat.Intro
-	(*PersonalMessageProto)(nil), // 12: echofog.v2.chat.PersonalMessageProto
-	(*Control)(nil),              // 13: echofog.v2.chat.Control
-	(*AddressRequest)(nil),       // 14: echofog.v2.chat.AddressRequest
-	(*MailboxQueues)(nil),        // 15: echofog.v2.chat.MailboxQueues
-	(*Profile)(nil),              // 16: echofog.v2.chat.Profile
-	(*CallSignal)(nil),           // 17: echofog.v2.chat.CallSignal
-	(*MailboxQueue)(nil),         // 18: echofog.v2.chat.MailboxQueue
-	(*Knock)(nil),                // 19: echofog.v2.chat.Knock
-	(*Reset)(nil),                // 20: echofog.v2.chat.Reset
-	(*Receipt)(nil),              // 21: echofog.v2.chat.Receipt
-	(*Deliver)(nil),              // 22: echofog.v2.chat.Deliver
-	(*Delivered)(nil),            // 23: echofog.v2.chat.Delivered
+	(*MemberLetter)(nil),         // 9: echofog.v2.chat.MemberLetter
+	(*Inner)(nil),                // 10: echofog.v2.chat.Inner
+	(*QueueRef)(nil),             // 11: echofog.v2.chat.QueueRef
+	(*Intro)(nil),                // 12: echofog.v2.chat.Intro
+	(*PersonalMessageProto)(nil), // 13: echofog.v2.chat.PersonalMessageProto
+	(*Control)(nil),              // 14: echofog.v2.chat.Control
+	(*AddressRequest)(nil),       // 15: echofog.v2.chat.AddressRequest
+	(*MailboxQueues)(nil),        // 16: echofog.v2.chat.MailboxQueues
+	(*Profile)(nil),              // 17: echofog.v2.chat.Profile
+	(*CallSignal)(nil),           // 18: echofog.v2.chat.CallSignal
+	(*MailboxQueue)(nil),         // 19: echofog.v2.chat.MailboxQueue
+	(*Knock)(nil),                // 20: echofog.v2.chat.Knock
+	(*Reset)(nil),                // 21: echofog.v2.chat.Reset
+	(*Receipt)(nil),              // 22: echofog.v2.chat.Receipt
+	(*Deliver)(nil),              // 23: echofog.v2.chat.Deliver
+	(*Delivered)(nil),            // 24: echofog.v2.chat.Delivered
 }
 var file_internal_v2_chat_pb_chat_proto_depIdxs = []int32{
 	3,  // 0: echofog.v2.chat.SecureMessage.header:type_name -> echofog.v2.chat.RatchetHeader
 	4,  // 1: echofog.v2.chat.X3DHInit.initial_ciphertext:type_name -> echofog.v2.chat.SecureMessage
-	11, // 2: echofog.v2.chat.Inner.intro:type_name -> echofog.v2.chat.Intro
+	12, // 2: echofog.v2.chat.Inner.intro:type_name -> echofog.v2.chat.Intro
 	0,  // 3: echofog.v2.chat.QueueRef.role:type_name -> echofog.v2.chat.QueueRole
-	10, // 4: echofog.v2.chat.Intro.private:type_name -> echofog.v2.chat.QueueRef
-	10, // 5: echofog.v2.chat.Intro.recovery:type_name -> echofog.v2.chat.QueueRef
+	11, // 4: echofog.v2.chat.Intro.private:type_name -> echofog.v2.chat.QueueRef
+	11, // 5: echofog.v2.chat.Intro.recovery:type_name -> echofog.v2.chat.QueueRef
 	1,  // 6: echofog.v2.chat.PersonalMessageProto.type:type_name -> echofog.v2.chat.PersonalMessageType
-	13, // 7: echofog.v2.chat.PersonalMessageProto.control:type_name -> echofog.v2.chat.Control
-	16, // 8: echofog.v2.chat.PersonalMessageProto.profile:type_name -> echofog.v2.chat.Profile
-	17, // 9: echofog.v2.chat.PersonalMessageProto.call:type_name -> echofog.v2.chat.CallSignal
-	19, // 10: echofog.v2.chat.Control.knock:type_name -> echofog.v2.chat.Knock
-	20, // 11: echofog.v2.chat.Control.reset:type_name -> echofog.v2.chat.Reset
-	21, // 12: echofog.v2.chat.Control.read:type_name -> echofog.v2.chat.Receipt
-	21, // 13: echofog.v2.chat.Control.delivered:type_name -> echofog.v2.chat.Receipt
-	18, // 14: echofog.v2.chat.Control.mailbox:type_name -> echofog.v2.chat.MailboxQueue
-	15, // 15: echofog.v2.chat.Control.mailboxes:type_name -> echofog.v2.chat.MailboxQueues
-	14, // 16: echofog.v2.chat.Control.address_request:type_name -> echofog.v2.chat.AddressRequest
-	10, // 17: echofog.v2.chat.MailboxQueues.queues:type_name -> echofog.v2.chat.QueueRef
+	14, // 7: echofog.v2.chat.PersonalMessageProto.control:type_name -> echofog.v2.chat.Control
+	17, // 8: echofog.v2.chat.PersonalMessageProto.profile:type_name -> echofog.v2.chat.Profile
+	18, // 9: echofog.v2.chat.PersonalMessageProto.call:type_name -> echofog.v2.chat.CallSignal
+	20, // 10: echofog.v2.chat.Control.knock:type_name -> echofog.v2.chat.Knock
+	21, // 11: echofog.v2.chat.Control.reset:type_name -> echofog.v2.chat.Reset
+	22, // 12: echofog.v2.chat.Control.read:type_name -> echofog.v2.chat.Receipt
+	22, // 13: echofog.v2.chat.Control.delivered:type_name -> echofog.v2.chat.Receipt
+	19, // 14: echofog.v2.chat.Control.mailbox:type_name -> echofog.v2.chat.MailboxQueue
+	16, // 15: echofog.v2.chat.Control.mailboxes:type_name -> echofog.v2.chat.MailboxQueues
+	15, // 16: echofog.v2.chat.Control.address_request:type_name -> echofog.v2.chat.AddressRequest
+	11, // 17: echofog.v2.chat.MailboxQueues.queues:type_name -> echofog.v2.chat.QueueRef
 	2,  // 18: echofog.v2.chat.CallSignal.kind:type_name -> echofog.v2.chat.CallKind
 	19, // [19:19] is the sub-list for method output_type
 	19, // [19:19] is the sub-list for method input_type
@@ -1895,7 +1970,7 @@ func file_internal_v2_chat_pb_chat_proto_init() {
 	if File_internal_v2_chat_pb_chat_proto != nil {
 		return
 	}
-	file_internal_v2_chat_pb_chat_proto_msgTypes[10].OneofWrappers = []any{
+	file_internal_v2_chat_pb_chat_proto_msgTypes[11].OneofWrappers = []any{
 		(*Control_Knock)(nil),
 		(*Control_Reset_)(nil),
 		(*Control_Read)(nil),
@@ -1910,7 +1985,7 @@ func file_internal_v2_chat_pb_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_chat_pb_chat_proto_rawDesc), len(file_internal_v2_chat_pb_chat_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
