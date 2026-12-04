@@ -15,8 +15,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
+import { pictureStats } from './pic-m-ref-lib.mjs';
 
 export const SCENARIOS = [
+  { name: '1080p60@8', size: '1920x1080', fps: 60, kbps: 8000, master: '2160p60' },
   { name: '1080p60@12', size: '1920x1080', fps: 60, kbps: 12000, master: '2160p60' },
   { name: '1440p60@20', size: '2560x1440', fps: 60, kbps: 20000, master: '2160p60' },
   { name: '1440p144@38', size: '2560x1440', fps: 144, kbps: 38000, master: '1440p144' },
@@ -115,6 +117,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
           writeFileSync(join(out, name + '.empty-' + attempt + '.txt'), empty.join(',') + String.fromCharCode(10));
           if (attempt >= 4) { console.error(name, 'empty frames in 4 runs'); process.exit(1); }
         }
+        Object.assign(res, pictureStats(readFileSync(join(out, name + '.h264')), res.frames, s.fps));
         writeFileSync(join(out, name + '.json'), JSON.stringify(res, null, 2));
         results[key].push(res);
         console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), 'min1s', res.vmafMinSec.toFixed(1), 'QP', res.qpMean?.toFixed(1), res.mbps.toFixed(2), 'Mbit/s');
