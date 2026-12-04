@@ -103,3 +103,25 @@ func TestAFailedWriteIsAnErrorOfTheChatEventAndARefusalIsNot(t *testing.T) {
 		t.Fatalf("%d transfers, %v", len(got), err)
 	}
 }
+
+// An offer that could not be written down is taken as new when it comes again: it is there after a
+// restart.
+func TestAnOfferThatWasNotWrittenIsTakenAgain(t *testing.T) {
+	a, b := pair(t, app.FileLimits{})
+	var off bool
+	b.appKV = failKV{b.rig.kv, "", &off}
+	b.restart()
+	offer := offerOf(t, a.node, 1)
+	off = true
+	if err := b.app.OnFileOffer(a.node, offer); !errors.Is(err, convlog.ErrStore) {
+		t.Fatalf("an offer that was not written: %v", err)
+	}
+	off = false
+	if err := b.app.OnFileOffer(a.node, offer); err != nil {
+		t.Fatalf("the same offer again: %v", err)
+	}
+	b.restart()
+	if got, err := b.app.ListFileTransfers(""); err != nil || len(got) != 1 {
+		t.Fatalf("after the restart %d transfers, %v", len(got), err)
+	}
+}
