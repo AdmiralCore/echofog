@@ -127,6 +127,8 @@ type FileLimits struct {
 	MaxPerSender int           // of them, from one contact
 	MaxTransfers int           // records kept (finished ones go first)
 	OfferTTL     time.Duration // how long an outgoing offer waits for its recipients
+	// GroupOfferTTL is the same for a file posted in a group; zero: OfferTTL
+	GroupOfferTTL time.Duration
 }
 
 // Defaults of FileLimits.

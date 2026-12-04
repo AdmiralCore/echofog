@@ -98,6 +98,8 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// outbox is where the host puts the copies of the files to send (files_outbox.go).
+	outbox string
 	// msgs is the shared backend of chats and spaces.
 	msgs *v2api.MsgBackend
 	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
