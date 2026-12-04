@@ -198,6 +198,10 @@ export function CheckSites(arg1, arg2) {
   return window['go']['main']['App']['CheckSites'](arg1, arg2);
 }
 
+export function CheckVolunteer(arg1) {
+  return window['go']['main']['App']['CheckVolunteer'](arg1);
+}
+
 export function ClearVPNHistory() {
   return window['go']['main']['App']['ClearVPNHistory']();
 }
@@ -280,6 +284,10 @@ export function GetLANDiscovery() {
 
 export function GetReadReceipts() {
   return window['go']['main']['App']['GetReadReceipts']();
+}
+
+export function GetVolunteer() {
+  return window['go']['main']['App']['GetVolunteer']();
 }
 
 export function OfferDroppedFiles(arg1, arg2, arg3) {
@@ -772,6 +780,10 @@ export function RemoveGroupMember(arg1, arg2, arg3) {
 
 export function SetReadReceipts(arg1) {
   return window['go']['main']['App']['SetReadReceipts'](arg1);
+}
+
+export function SetVolunteer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetVolunteer'](arg1, arg2, arg3);
 }
 
 export function TransferPicture(arg1) {

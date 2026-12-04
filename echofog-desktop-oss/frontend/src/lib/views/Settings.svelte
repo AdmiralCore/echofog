@@ -34,6 +34,7 @@
   import { protocolKnown } from '../stores/protocol.js';
   import BootstrapCard from '../components/BootstrapCard.svelte';
   import CountryCard from '../components/CountryCard.svelte';
+  import VolunteerCard from '../components/VolunteerCard.svelte';
   import GuardCard from '../components/GuardCard.svelte';
   import ProxyCard from '../components/ProxyCard.svelte';
   import AnonymityCard from '../components/AnonymityCard.svelte';
@@ -106,6 +107,7 @@
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
+    { id: 'volunteer', g: 'network', lacks: 'volunteer', kw: ['volunteer.title', 'volunteer.hint', 'volunteer.alwaysOn'] },
     { id: 'anon', g: 'network', lacks: 'anon', kw: ['anon.title'] },
     { id: 'lan', g: 'network', lacks: 'lan', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
     { id: 'guard', g: 'network', kw: ['guard.title'], v1: true },
@@ -444,6 +446,7 @@
       {#if shown('anon')}<div id="s-anon"><AnonymityCard /></div>{/if}
       {#if shown('lan')}<div id="s-lan"><LanCard /></div>{/if}
       {#if shown('country')}<div id="s-country"><CountryCard /></div>{/if}
+      {#if $isV2 && shown('volunteer')}<div id="s-volunteer"><VolunteerCard /></div>{/if}
       {#if !$isV2 && shown('guard')}<div id="s-guard"><GuardCard /></div>{/if}
       {#if shown('proxy')}<div id="s-proxy"><ProxyCard /></div>{/if}
       {#if shown('protocol')}<div id="s-protocol"><ProtocolCard /></div>{/if}

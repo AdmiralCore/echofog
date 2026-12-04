@@ -2903,5 +2903,35 @@ export namespace node {
 		}
 	}
 
+	export class VolunteerStatus {
+	    protocol: number;
+	    enabled: boolean;
+	    alwaysOn: boolean;
+	    checked: boolean;
+	    offer: boolean;
+	    failed: string[];
+	    diskMB: number;
+	    trafficMB: number;
+	    published: boolean;
+	    drainUntil: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new VolunteerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.protocol = source["protocol"];
+	        this.enabled = source["enabled"];
+	        this.alwaysOn = source["alwaysOn"];
+	        this.checked = source["checked"];
+	        this.offer = source["offer"];
+	        this.failed = source["failed"];
+	        this.diskMB = source["diskMB"];
+	        this.trafficMB = source["trafficMB"];
+	        this.published = source["published"];
+	        this.drainUntil = source["drainUntil"];
+	    }
+	}
 }
 

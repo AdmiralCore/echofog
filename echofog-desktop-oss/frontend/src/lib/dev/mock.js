@@ -653,6 +653,16 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found };
   },
   SetCountry(c) { this.countryChoice = c || ''; },
+  volunteerMock: { protocol: 2, enabled: false, alwaysOn: false, checked: false, offer: false, failed: [], diskMB: 200, trafficMB: 1024, published: false, drainUntil: 0 },
+  GetVolunteer() { return { ...this.volunteerMock, checked: false, offer: false, failed: [] }; },
+  CheckVolunteer(alwaysOn) {
+    this.volunteerMock.alwaysOn = alwaysOn;
+    return { ...this.volunteerMock, checked: true, offer: alwaysOn, failed: alwaysOn ? [] : ['always-on'] };
+  },
+  SetVolunteer(on, diskMB, trafficMB) {
+    Object.assign(this.volunteerMock, { enabled: on, diskMB: diskMB || this.volunteerMock.diskMB, trafficMB: trafficMB || this.volunteerMock.trafficMB, drainUntil: on ? 0 : Math.floor(Date.now() / 1000) + 30 * 86400 });
+    return this.GetVolunteer();
+  },
   guardMock: undefined,
   pinnedMock: [],
   GetGuardStatus() {

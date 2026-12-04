@@ -15,6 +15,7 @@ export const NOT_ON_PHONE = [
   'protocol', // choosing the protocol version: the phone speaks 2 only
   'anon', // the anonymous mode
   'proxy', // a proxy or Tor
+  'volunteer', // a mail server for others: a phone holds none
 ];
 
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */
@@ -61,6 +62,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'GroupFileSave',
   saveCard:
     'SaveAchievementCard',
+  volunteer:
+    'GetVolunteer CheckVolunteer SetVolunteer',
   lan:
     'GetLANDiscovery SetLANDiscovery',
   protocol:
