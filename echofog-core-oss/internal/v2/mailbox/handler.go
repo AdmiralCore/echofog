@@ -30,13 +30,13 @@ loop:
 		if err != nil {
 			break
 		}
-		if f.Type != FrameFetch {
+		if f.Type != FrameFetch && f.Type != FrameFetchMany {
 			// Everything except a long-poll FETCH is short: handling it inline keeps the
 			// order a client sees on one stream (in particular ACK before the next FETCH).
 			s.handleFrame(ctx, p, st, &wmu, f)
 			continue
 		}
-		// A long-poll FETCH waits up to 60 s. It must not stop the stream from carrying a
+		// A long-poll FETCH or FETCH_MANY waits up to 60 s. It must not stop the stream from carrying a
 		// DEPOSIT, ACK or another request (services.md §1: answers may come out of order).
 		select {
 		case sem <- struct{}{}:
@@ -99,6 +99,19 @@ func (s *Server) handleFrame(ctx context.Context, p Peer, st *mux.Stream, wmu *s
 			return
 		}
 		s.write(wmu, st, FrameItems, Items{Req: m.Req, Items: items, More: more}.Append(nil))
+
+	case FrameFetchMany:
+		m, err := ParseFetchMany(f.Payload)
+		if err != nil {
+			s.fail(st, frame.CodeProtocolViolation)
+			return
+		}
+		items, err := s.FetchMany(ctx, p, m)
+		if err != nil {
+			s.respondErr(st, wmu, m.Req, err)
+			return
+		}
+		s.write(wmu, st, FrameItems, items.Append(nil))
 
 	case FrameAck:
 		m, err := ParseAck(f.Payload)

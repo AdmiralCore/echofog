@@ -321,12 +321,3 @@ func (s *Server) readMany(reads []QueueProof, limit int) (out []Item, more bool,
 	}
 	return out, more, ended, nil
 }
-
-// FetchMany sends FETCH_MANY; the answer is ITEMS.
-func (c *StreamConn) FetchMany(ctx context.Context, m FetchManyFrame) (Items, error) {
-	f, err := c.call(ctx, FrameFetchMany, m.Append(nil), m.Req, FrameItems, time.Duration(m.Wait)*time.Second+FetchGrace)
-	if err != nil {
-		return Items{}, err
-	}
-	return ParseItems(f.Payload)
-}

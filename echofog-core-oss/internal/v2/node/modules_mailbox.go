@@ -31,15 +31,23 @@ func (r *Runtime) registerMailbox() {
 		})
 		return
 	}
+	// a relay on a server is an anchor
+	var limits *mailbox.Limits
+	if r.cfg.Profile.Platform == PlatformServer {
+		l := mailbox.AnchorLimits()
+		limits = &l
+	}
 	srv, err := mailbox.New(mailbox.Config{
-		Self:       [32]byte(r.identity.NodeID),
-		SelfDevice: [32]byte(r.identity.DeviceID),
-		HS:         r.cfg.Device.Handshake(),
-		Store:      r.cfg.Store.Store(MailboxNamespace),
-		Now:        r.clock.Now,
-		Log:        r.log,
-		Metered:    r.cfg.Profile.Metered,
-		Forwarder:  mailboxForwarder{r: r},
+		Limits:        limits,
+		IsKnownAnchor: r.listedAnchor,
+		Self:          [32]byte(r.identity.NodeID),
+		SelfDevice:    [32]byte(r.identity.DeviceID),
+		HS:            r.cfg.Device.Handshake(),
+		Store:         r.cfg.Store.Store(MailboxNamespace),
+		Now:           r.clock.Now,
+		Log:           r.log,
+		Metered:       r.cfg.Profile.Metered,
+		Forwarder:     mailboxForwarder{r: r},
 	})
 	if err != nil {
 		r.log.Warn("node: mailbox relay", "err", err)

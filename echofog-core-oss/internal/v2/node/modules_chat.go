@@ -377,16 +377,22 @@ func (r *Runtime) relayHandshakeKey(relay [32]byte, card []byte) ([]byte, error)
 	return nil, errors.New("node: no card of the mailbox relay")
 }
 
-// clientDialOpt is the dial options of the mailbox client; production leaves them empty (the card
-// book decides), a test sets them (in-memory carriers).
+// anchorTimers keep a session with an anchor: a keepalive every 15 s, and a PING without an answer
+// for max(3 s, 3 × RTT) gives the path up.
+var anchorTimers = mux.Timers{KeepaliveMin: 15 * time.Second, KeepaliveMax: 15 * time.Second, PongMin: 3 * time.Second}
+
+// clientDialOpt is the dial options of the mailbox client: the timers of a session with an anchor;
+// the rest is left empty in production (the card book decides), a test sets it (in-memory carriers).
 func (r *Runtime) clientDialOpt(device [32]byte) DialOpt {
 	r.mu.Lock()
 	f := r.mailboxClientOpts
 	r.mu.Unlock()
+	var opt DialOpt
 	if f != nil {
-		return f(device)
+		opt = f(device)
 	}
-	return DialOpt{}
+	opt.Timers = anchorTimers
+	return opt
 }
 
 // nextFetchPause is the pause after a round of the fetch loop: a second after a success, doubling after

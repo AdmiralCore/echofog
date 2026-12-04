@@ -56,7 +56,7 @@ type AnchorChooser struct {
 	down    map[[32]byte]time.Time // since when an anchor has not answered
 }
 
-var chosenKey = []byte("chosen")
+var chosenKey, listedKey = []byte("chosen"), []byte("listed")
 
 // NewAnchorChooser builds a chooser.
 func NewAnchorChooser(cfg AnchorChooserConfig) *AnchorChooser {
@@ -203,9 +203,26 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 
 // SetListedAnchors keeps the node IDs of the anchors of the signed list: as forwarding relays they
 // have a larger quota on this node's mailbox.
-func (r *Runtime) SetListedAnchors(nodes [][32]byte) error { return nil }
+func (r *Runtime) SetListedAnchors(nodes [][32]byte) error {
+	var raw []byte
+	for _, n := range nodes {
+		raw = append(raw, n[:]...)
+	}
+	return r.cfg.Store.Store(AnchorNamespace).Put(listedKey, raw)
+}
 
-func (r *Runtime) listedAnchor(node [32]byte) bool { return false }
+func (r *Runtime) listedAnchor(node [32]byte) bool {
+	raw, err := r.cfg.Store.Store(AnchorNamespace).Get(listedKey)
+	if err != nil {
+		return false
+	}
+	for ; len(raw) >= len(node); raw = raw[len(node):] {
+		if bytes.Equal(raw[:len(node)], node[:]) {
+			return true
+		}
+	}
+	return false
+}
 
 // MailReceiver returns the receiver of the node's queues, nil without mail: queues of the roles are
 // opened, rotated, closed and listed on it.

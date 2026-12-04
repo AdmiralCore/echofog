@@ -1226,8 +1226,8 @@ const (
 // forwardOn is the role F: pass a FORWARD on to the mailbox relay it names. F cannot read the sealed
 // deposit. The sender's quota per day (node ID and unit) is checked first and spent whatever M
 // answers; a new connection costs one of ten dials a minute for the sender's session. The caller is
-// the external sender, so F keeps only stored and too-large and maps every other status, including
-// its own relay-unreachable, to refused (services.md 5.3, AD20).
+// the external sender, so what M answered goes back through ExternalStatus, and F's own
+// relay-unreachable is refused (services.md 5.3).
 func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, error) {
 	if s.cfg.Forwarder == nil || len(m.Relay) != 32 {
 		return StatusRefused, nil

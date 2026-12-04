@@ -390,9 +390,9 @@ func TestSenderDepositsThroughF(t *testing.T) {
 func TestSenderReportsWhatMAnswered(t *testing.T) {
 	w := newWorld(t)
 	s := &Sender{Dial: w.n}
-	// a queue that does not exist is refused to the external sender (services.md 5.1, AD20)
-	if st, err := s.Deposit(context.Background(), w.f.device, w.target(w.m.fx.queue), []byte("x")); err != nil || st != StatusRefused {
-		t.Fatalf("unknown queue: %d %v, want refused", st, err)
+	// the external sender is told that a queue is gone (services.md 5.1)
+	if st, err := s.Deposit(context.Background(), w.f.device, w.target(w.m.fx.queue), []byte("x")); err != nil || st != StatusUnknownQueue {
+		t.Fatalf("unknown queue: %d %v", st, err)
 	}
 	// a blob above 64 KiB never leaves
 	if _, err := s.Deposit(context.Background(), w.f.device, w.target(w.m.fx.queue), make([]byte, MaxBlob+1)); !errors.Is(err, ErrTooLarge) {
@@ -403,11 +403,11 @@ func TestSenderReportsWhatMAnswered(t *testing.T) {
 	if _, err := s.Deposit(context.Background(), w.f.device, w.target(w.m.fx.queue), []byte("x")); err == nil {
 		t.Fatal("an unreachable F was not an error")
 	}
-	// a full queue is also refused to the external sender
+	// and that it is full
 	w.n.failing[w.f.device] = false
 	w.m.fx.srv.lim.PrivateItems = 1
 	w.m.fx.create(t, w.m.fx.peer(1), 2, false, 0)
-	for i, want := range []uint32{StatusStored, StatusRefused} {
+	for i, want := range []uint32{StatusStored, StatusFull} {
 		if st, err := s.Deposit(context.Background(), w.f.device, w.target(w.m.fx.queue), []byte(fmt.Sprint("m", i))); err != nil || st != want {
 			t.Fatalf("deposit %d: %d %v, want %d", i, st, err, want)
 		}
