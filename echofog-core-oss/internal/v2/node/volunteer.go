@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -211,6 +212,9 @@ const volunteerFirstCheck = time.Minute
 
 // volunteerAnswerTimeout bounds one question of a round.
 const volunteerAnswerTimeout = 20 * time.Second
+
+// volunteerCandidate reads a volunteer's anchor out of a public card.
+func volunteerCandidate(c *objects.Card) (AnchorCandidate, bool) { return AnchorCandidate{}, false }
 
 // volunteersFound are the voluntary anchors whose record the node holds. None yet: no card says
 // that a node is one (the public card of a volunteer is not decided).

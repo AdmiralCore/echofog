@@ -101,11 +101,11 @@ type Config struct {
 	MailboxRelays func() [][32]byte
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
 	Volunteer *VolunteerRole
-	// NoUnmaskedAnchors keeps the node's own mail off anchors reached without masking: the strict
-	// mode of the anti-blocking settings.
-	NoUnmaskedAnchors bool
-	MailboxVia        func() [][32]byte
-	ChatContacts      func() [][32]byte
+	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the
+	// strict mode of the anti-blocking settings.
+	NoVolunteerAnchors bool
+	MailboxVia         func() [][32]byte
+	ChatContacts       func() [][32]byte
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 

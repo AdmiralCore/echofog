@@ -33,8 +33,9 @@ const AnchorNamespace = "v2/mailbox/anchors"
 type AnchorCandidate struct {
 	ID        [32]byte
 	Volunteer bool
-	// Unmasked: reached without camouflage, so taken only as the second of the two.
-	Unmasked bool
+	// SecondOnly: taken only as the second of the two while ours are there (a volunteer whose
+	// record this node found itself).
+	SecondOnly bool
 	// Provider names who hosts it (an autonomous system or an operator); empty: not known.
 	Provider string
 	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
@@ -175,10 +176,10 @@ func (c *AnchorChooser) Choose() [][32]byte {
 		}
 		return false
 	}
-	kept := slices.Clone(c.current) // the unmasked last: they may only join another
+	kept := slices.Clone(c.current) // those that may only join another go last
 	slices.SortStableFunc(kept, func(a, b [32]byte) int {
 		rank := func(id [32]byte) int {
-			if byID[id].Unmasked {
+			if byID[id].SecondOnly {
 				return 1
 			}
 			return 0
@@ -235,12 +236,12 @@ func (c *AnchorChooser) Choose() [][32]byte {
 }
 
 // fits says whether a may join chosen: not there yet and, unless anyProvider, no second anchor of
-// one provider. An anchor reached without masking is the first only while ours are gone
+// one provider. An anchor that is SecondOnly is the first only while ours are gone
 // (twoVolunteers). With a voluntary one among the two they share no owner, provider or /24, and both
 // are voluntary only with twoVolunteers.
 func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider, twoVolunteers bool) bool {
 	same := func(x, y string) bool { return x != "" && x == y }
-	if a.Unmasked && len(chosen) == 0 && !twoVolunteers {
+	if a.SecondOnly && len(chosen) == 0 && !twoVolunteers {
 		return false
 	}
 	for _, c := range chosen {
@@ -290,7 +291,7 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 		Now:     r.clock.Now,
 		KV:      r.cfg.Store.Store(AnchorNamespace),
 	}
-	if r.cfg.NoUnmaskedAnchors {
+	if r.cfg.NoVolunteerAnchors {
 		return NewAnchorChooser(cfg)
 	}
 	var chooser *AnchorChooser

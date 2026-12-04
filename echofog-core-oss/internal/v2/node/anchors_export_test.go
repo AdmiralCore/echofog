@@ -37,3 +37,20 @@ var WatchesVolunteers = func(r *Runtime) bool { return r.volunteerBook != nil }
 
 // MailServer is the node's mailbox relay.
 var MailServer = func(r *Runtime) *mailbox.Server { return r.mailSrv }
+
+// VolunteerCandidateOf reads a volunteer's anchor out of a card.
+var VolunteerCandidateOf = volunteerCandidate
+
+// VolunteersFound are the volunteers among the cards of the node.
+var VolunteersFound = func(r *Runtime) []AnchorCandidate { return r.volunteersFound() }
+
+// AnchorPoolOf are the anchors the node may choose when these relays are configured.
+var AnchorPoolOf = func(r *Runtime, ids ...[32]byte) []AnchorCandidate {
+	return r.anchorPool(func() []AnchorCandidate {
+		var out []AnchorCandidate
+		for _, id := range ids {
+			out = append(out, AnchorCandidate{ID: id})
+		}
+		return out
+	})()
+}
