@@ -26,6 +26,8 @@ type Crypto interface {
 	Accept(sender *objects.Prekeys, dl *objects.DeviceList, init []byte) ([]byte, error)
 	Encrypt(device [32]byte, plain []byte) ([]byte, error)
 	Decrypt(device [32]byte, msg []byte) ([]byte, error)
+	AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, id, init []byte, persist chatcrypto.PersistFunc) ([]byte, error)
+	DecryptPersist(device [32]byte, id, msg []byte, persist chatcrypto.PersistFunc) ([]byte, error)
 	Peer(device [32]byte) ([32]byte, bool)
 	OpenEnvelope(self [32]byte, env []byte) ([]byte, error)
 }
@@ -70,7 +72,9 @@ type Incoming struct {
 
 // Events receives what happens; any field may be nil.
 type Events struct {
-	Message func(Incoming)
+	// Message hands a received message over. An error means it was not taken for good: the letter
+	// is to be seen again.
+	Message func(Incoming) error
 	Status  func(id [16]byte, st State)
 	// Control is a knock, a reset or a read receipt (a delivery confirmation updates the status of the
 	// message instead).
@@ -858,7 +862,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		f(Incoming{ID: id, From: node, Device: device, Message: pm})
+		_ = f(Incoming{ID: id, From: node, Device: device, Message: pm})
 	}
 	// tell the sender it arrived: the only confirmation for a message that went through a mailbox
 	receipt := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}

@@ -333,6 +333,8 @@ type Item struct {
 	ID     []byte
 	Blob   []byte
 	Stored uint64
+	// Queue is the queue the item lies in; set in the answer to FETCH_MANY only.
+	Queue []byte
 }
 
 // Items is ITEMS (0x45).

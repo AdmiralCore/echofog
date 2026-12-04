@@ -138,10 +138,11 @@ func newReturnPair(t *testing.T) *returnPair {
 	return p
 }
 
-func (p *returnPair) hear(in chat.Incoming) {
+func (p *returnPair) hear(in chat.Incoming) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.got[in.Message.Text] = time.Now()
+	return nil
 }
 
 // session dials the node unless a session that carries a stream is there, as the keeper of the

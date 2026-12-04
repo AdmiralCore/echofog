@@ -38,10 +38,11 @@ func TestChatReachesAContactWithoutTheDHT(t *testing.T) {
 	a := chatNode(t, cards.Hidden, nil)
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) {
 		c.Chat = true
-		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) {
+		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) error {
 			mu.Lock()
 			got = append(got, in.Message.Text)
 			mu.Unlock()
+			return nil
 		}}
 	})
 	b.start(t)
@@ -204,10 +205,11 @@ func TestALetterOverALiveSessionDoesNotWaitForTheTick(t *testing.T) {
 	a := chatNode(t, cards.Hidden, nil)
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) {
 		c.Chat = true
-		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) {
+		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) error {
 			mu.Lock()
 			arrived[in.Message.Text] = time.Now()
 			mu.Unlock()
+			return nil
 		}}
 	})
 	b.start(t)

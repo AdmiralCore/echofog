@@ -72,6 +72,34 @@ message Inner {
   bytes pqxdh_init = 4; // an X3DHInit message
   bytes ratchet = 5;    // a SecureMessage
   bytes device = 6;  // akey of the sending device key
+  Intro intro = 7;   // who the sender is and where to answer; in the first message of a conversation
+}
+
+// QueueRole says what a mailbox queue is for (services.md 5).
+enum QueueRole {
+  QUEUE_ROLE_NONE = 0;
+  QUEUE_ROLE_LINK = 1;     // the queue of one invitation link
+  QUEUE_ROLE_PRIVATE = 2;  // known to contacts
+  QUEUE_ROLE_RECOVERY = 3; // long lived, for "send me your current address"
+  QUEUE_ROLE_SPACE = 4;    // known to the members of one space
+}
+
+// QueueRef names a queue on an anchor.
+message QueueRef {
+  bytes anchor = 1;     // node ID of the mailbox relay (32 bytes)
+  bytes queue = 2;      // 16-byte queue ID
+  QueueRole role = 3;
+  uint64 not_after = 4; // unix seconds the queue ends
+}
+
+// Intro introduces the sender of a first message: its card parts and where to answer.
+message Intro {
+  bytes devices = 1;     // devices/2 envelope
+  bytes prekeys = 2;     // prekeys/2 envelope
+  bytes anchors = 3;     // anchors/1 envelope
+  QueueRef private = 4;  // role private
+  QueueRef recovery = 5; // role recovery
+  bytes meet_secret = 6; // 16-byte meeting secret of the account
 }
 
 // PersonalMessageType, PersonalMessageProto: copies of v1's messenger/personal_messages.proto with
@@ -98,6 +126,9 @@ message PersonalMessageProto {
   bytes conv_event = 9;
   bytes conv_sync = 10;
   Control control = 11;
+  Profile profile = 12;
+  CallSignal call = 13;
+  bytes card_hash = 14; // first 8 bytes of the hash of the sender's account card version
   bytes pad = 15;
 }
 
@@ -108,8 +139,38 @@ message Control {
     Reset reset = 2;
     Receipt read = 3;
     Receipt delivered = 4;
-    MailboxQueue mailbox = 5;
+    MailboxQueue mailbox = 5; // one queue; kept to read older senders
+    MailboxQueues mailboxes = 6;
   }
+}
+
+// MailboxQueues announces the queues a contact is written to, at most 8.
+message MailboxQueues {
+  repeated QueueRef queues = 1;
+}
+
+// Profile is how the sender shows itself to a contact; the highest version counts.
+message Profile {
+  uint64 version = 1;
+  string name = 2;
+  bytes avatar = 3; // JPEG or WebP
+}
+
+// CallKind says what a CallSignal means.
+enum CallKind {
+  CALL_KIND_NONE = 0;
+  CALL_KIND_INVITE = 1;
+  CALL_KIND_RINGING = 2;
+  CALL_KIND_ACCEPT = 3;
+  CALL_KIND_DECLINE = 4;
+  CALL_KIND_CANCEL = 5;
+}
+
+// CallSignal rings, answers and ends a personal call.
+message CallSignal {
+  string call_id = 1;
+  CallKind kind = 2;
+  bytes coordinator = 3; // device ID of the media coordinator (32 bytes)
 }
 
 // MailboxQueue tells a contact where the sender receives mail while away: a private queue on a mailbox
