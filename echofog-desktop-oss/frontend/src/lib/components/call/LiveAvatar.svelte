@@ -5,11 +5,12 @@
     import Avatar from '../ui/Avatar.svelte';
     import { liveAvatarsOn, avatarSets, ensureAvatarSets } from '../../stores/avatarlive.js';
     import { peerInfo } from '../../stores/call.store.js';
+    import { accountOf } from '../../stores/callnodes.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { shownSet, isLive, pickSlot, poseGate, fadeMs } from '../../avatarlive.js';
     import { POSE_HOLD } from '../../avatarlive.js';
 
-    /** the member (the node id the call knows them by) and what the ordinary avatar needs */
+    /** the member as the call knows them (a device on protocol 2) and what the ordinary avatar needs */
     export let peer = '';
     export let name = '';
     export let src = '';
@@ -22,7 +23,9 @@
 
     $: group = ($peerInfo.chatId || '').startsWith('g:') ? $peerInfo.chatId.slice(2) : '';
     $: ensureAvatarSets(group);
-    $: set = shownSet($avatarSets[group]?.[peer] || null, $liveAvatarsOn);
+    // the sets are stored under node IDs
+    $: node = $accountOf(peer);
+    $: set = shownSet($avatarSets[group]?.[node] || null, $liveAvatarsOn);
     $: reduced = motionReduced(reducedMotionPreferred(), $reduceMotionPref);
     $: fade = fadeMs(reduced);
 
@@ -48,7 +51,7 @@
         {/each}
     </div>
 {:else if !corner}
-    <Avatar id={peer} {name} {src} {size} />
+    <Avatar id={node} {name} {src} {size} />
 {/if}
 
 <style>
