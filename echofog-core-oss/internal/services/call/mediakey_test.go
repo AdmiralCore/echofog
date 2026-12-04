@@ -209,28 +209,25 @@ func TestRoom_AKeyFromAClaimantExpires(t *testing.T) {
 	m := newMesh()
 	nodes, _ := newRoom(t, m, 2)
 	coord, b := nodes[0], nodes[1]
-	// b must still lead when the keys reach it: cut off, so that neither its claim nor a pulse of the
-	// coordinator, which has the larger half and would win the call back, gets through
-	m.kill(b.id)
-	holdTicks(t, m, nodes...)
-	b.cm.mu.Lock()
-	broom := b.cm.activeRoom
-	b.cm.becomeCoordinatorLocked(broom, b.cm.now())
-	b.cm.unlockAndFlush()
+	bID := b.id
 
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	coord.cm.mu.Lock()
 	croom := coord.cm.activeRoom
-	bKX := croom.memberKX[b.id]
+	bKX := croom.memberKX[bID]
 	epoch := croom.keyEpoch + 1
 	require.Len(t, bKX, 32, "the coordinator never learnt b's key exchange key")
-	mk, err := sealMediaKey(key, bKX, croom.CallID, b.id, epoch)
+	mk, err := sealMediaKey(key, bKX, croom.CallID, bID, epoch)
 	require.NoError(t, err)
 	coord.cm.unlockAndFlush()
 
+	// One hold of b's lock from the takeover to the last look: the coordinator is alive and has the larger
+	// half, so b yields to it as soon as it hears from it, and then takes the key instead of keeping it.
 	now := b.cm.now()
 	b.cm.mu.Lock()
+	broom := b.cm.activeRoom
+	b.cm.becomeCoordinatorLocked(broom, now)
 	b.cm.takeMediaKeyLocked(broom, coord.id, mk, now)
 	kept := len(broom.pendingKeys)
 	// a later key from another claimant prunes the one that has waited too long

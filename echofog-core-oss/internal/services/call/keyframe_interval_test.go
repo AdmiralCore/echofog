@@ -42,7 +42,9 @@ func newKFRig(t *testing.T) *kfRig {
 		sm, ok := r.b.cm.StreamTree("s")
 		return ok && len(sm.DistributionTree[r.b.id]) > 0
 	}, testutil.Slow(5*time.Second), 20*time.Millisecond)
-	// from here on only the test ticks: the room loops, on the real clock, would ask for key pictures too
+	// from here on only the test ticks, and the viewer asks only through viewerAsks: the room loops, on the real
+	// clock, would ask for key pictures too, and so would a request of the viewer still going over the mesh
+	m.kill(r.w.id)
 	holdTicks(t, m, nodes...)
 	r.clk.freeze()
 	return r
