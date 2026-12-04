@@ -179,6 +179,7 @@ type encodedFrame struct {
 	layered  bool          // the encoder makes temporal layers: layer says this frame's
 	layer    frameLayer
 	qp       int // the frame's average quantiser, 0 when the encoder does not say
+	depth    int // frames inside the encoder right after this one went in, 0 when it does not say
 }
 
 // frameEncoder is what the stream needs of an encoder: Media Foundation's (mfEncoder) or the NVIDIA

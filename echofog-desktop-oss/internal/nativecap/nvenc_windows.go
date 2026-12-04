@@ -82,6 +82,7 @@ type nvJob struct {
 	bs, mapped unsafe.Pointer
 	pts        time.Duration
 	at         time.Time
+	depth      int // frames inside right after this one went in
 }
 
 // nvEncoder is one NVENC session on the stream's device.
@@ -407,7 +408,7 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 		return e.nvErr("EncodePicture", st)
 	}
 	e.mu.Unlock()
-	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now()}
+	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now(), depth: nvOutputBuffers - len(e.free)}
 	return nil
 }
 
@@ -445,7 +446,7 @@ func (e *nvEncoder) outputLoop() {
 		qp := lockFrameQP(lk)
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnlockBitstream), uintptr(e.enc), uintptr(j.bs))
 		e.release(j)
-		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at), ready: ready, qp: qp}
+		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at), ready: ready, qp: qp, depth: j.depth}
 		f.keyframe = f.keyframe || hasIDR(f.data)
 		if e.layers > 1 {
 			f.layered = true

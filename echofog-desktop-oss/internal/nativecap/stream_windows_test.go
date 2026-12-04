@@ -160,6 +160,13 @@ func TestStreamBench(t *testing.T) {
 		t.Logf("captured %3d encoded %3d sent %3d skipped %2d | %5.1f Mbit/s | encode %4.1f ms | keyframes %d | pacer %4.1f ms | rate %d kbps | %dx%d %d fps %s",
 			cur.Captured-prev.Captured, enc, cur.Sent-prev.Sent, cur.Skipped-prev.Skipped, float64(cur.Bytes-prev.Bytes)*8/1e6, ms,
 			cur.Keyframes, cur.PacerDelayMs, cur.BitrateKbps, cur.Width, cur.Height, cur.FPS, cur.Lowered)
+		// the same figures as the stream log's cap.enc* and gpu.* columns (E30-ENC-LAT-1)
+		card := "card not read"
+		if g := cur.GPU; g != nil {
+			card = fmt.Sprintf("P%d %d/%d/%d MHz enc %d%%", g.PState, g.ClockMHz, g.MemMHz, g.VideoMHz, g.EncPct)
+		}
+		t.Logf("LIVE %d: ready p95 %.1f max %.1f ms, taken max %.1f ms, depth %d | %s",
+			sec, cur.Steps.ReadyP95Ms, cur.Steps.ReadyMaxMs, cur.Steps.TakenMaxMs, cur.Steps.DepthMax, card)
 		prev = cur
 		if sec == seconds/2 {
 			keyAt = cur.Keyframes

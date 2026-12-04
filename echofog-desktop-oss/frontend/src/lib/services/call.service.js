@@ -1325,7 +1325,7 @@ class CallService {
         // the app's own capture: its totals in the shape of the browser's
         const n = await app().NativeScreenStats?.();
         if (n?.active) {
-          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, keyframes: n.keyframes, keyBytes: n.keyBytes, qpAvg: n.qpAvg, qpMax: n.qpMax, steps: n.steps, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
+          out.browser = { captured: n.captured, repeats: n.repeats, superseded: n.superseded, keyframes: n.keyframes, keyBytes: n.keyBytes, qpAvg: n.qpAvg, qpMax: n.qpMax, steps: n.steps, gpu: n.gpu, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
             width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encodeMode || n.encoder, hw: n.hardware, limit: nativeLimit(n.lowered) };
           // how long the last frame waited in the pacer (the desktop's capture, not the core's counters)
           out.pacerMs = typeof n.pacerDelayMs === 'number' ? n.pacerDelayMs : null;
