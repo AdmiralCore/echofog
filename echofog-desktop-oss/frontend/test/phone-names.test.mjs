@@ -31,7 +31,7 @@ export function calledNames(source) {
 function phoneNames() {
   const names = new Set();
   for (const f of readdirSync(mobileDir)) {
-    if (!/^screens.*\.go$/.test(f) || f.endsWith('_test.go')) continue;
+    if (!/^(screens.*|calls).go$/.test(f) || f.endsWith('_test.go')) continue;
     for (const m of readFileSync(new URL(f, mobileDir), 'utf8').matchAll(/"([A-Z]\w*)"\s*:/g)) names.add(m[1]);
   }
   return names;

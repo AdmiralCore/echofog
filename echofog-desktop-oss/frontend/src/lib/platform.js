@@ -32,19 +32,17 @@ export const offers = (what) => typeof window === 'undefined' || !window.__efand
  * "not available on Android yet". Take a name out when the phone learns it.
  */
 export const NAMES_NOT_ON_PHONE = split({
-  calls:
-    'ActiveGroupCall CallStreamStats ChatVoiceRoster ClipChunk DiscardClip DoorAdmit DoorDismiss ' +
-    'DoorKnockCancel DoorWaiting EndGroupCall EndRoomCall ExportStreamClip GetCallPath GetCallRelays ' +
-    'GetCallRoster GetCallSlots GetScreenPreviews GetStreamQualities GroupAvatarPose GroupAvatars ' +
-    'InviteToCall JoinRoom KeepGroupCallAlive KeepRoomCallAlive LeaveRoom LeaveRoomCall ' +
-    'ListScreenSources NativeScreenAvailable NativeScreenStats RebuildCallBridge ReportCallMember ' +
-    'RequestCallKeyframe RequestRelayChange RestartCallBridge ReturnStreamLive RewindStreamBack ' +
-    'RollDice SaveStreamLog SendClipToChat SendRoomDanmaku SendRoomScrawl SetCallBackdrop ' +
-    'SetDiceParticipation SetRoomSwitch SetRoomThrows SetUploadCapacity SetVADState SetWhisperLine ' +
+  videoCall:
+    'CallCatchUpView CallStreamStats ClipChunk DiscardClip ExportStreamClip GetScreenPreviews ' +
+    'GetStreamQualities ListScreenSources NativeScreenAvailable NativeScreenStats ReturnStreamLive ' +
+    'RewindStreamBack SaveStreamLog SendClipToChat StartNativeScreen StartNativeScreenAudio StartStream ' +
+    'StopScreenShare StreamRewindStatus UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream',
+  groupCall:
+    'ActiveGroupCall DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting EndGroupCall EndRoomCall ' +
+    'GroupAvatarPose GroupAvatars KeepGroupCallAlive KeepRoomCallAlive LeaveRoomCall RollDice ' +
+    'SendRoomDanmaku SendRoomScrawl SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine ' +
     'SetWhisperReceiveState StageGive StageHand StageInfo StageSetMode StageTake StartDoorRoomCall ' +
-    'StartGroupCall StartNativeScreen StartNativeScreenAudio StartRoomCall StartStream StartWhisper ' +
-    'StopScreenShare StopWhisper StreamRewindStatus SubmitCallAnswer SwitchCallRelay ThrowRoomReaction ' +
-    'UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream WhisperActive',
+    'StartGroupCall StartRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive',
   fileStore:
     'PinFile',
   saved:
@@ -96,6 +94,7 @@ export const NAMES_NOT_ON_PHONE = split({
     // files dropped on the window
     'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
+    'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
     'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
     'ChatAchievements ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
     'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +

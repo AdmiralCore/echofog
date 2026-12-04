@@ -1,7 +1,7 @@
 // Forwarding in the window (docs/protocol/v2/forward.md): the mark of a message, what may be passed on and
 // where to. The core does the forwarding and decides every right.
 
-import { offers } from './platform.js';
+import { onPhone } from './platform.js';
 
 const MAX_NAME = 64;
 
@@ -32,8 +32,8 @@ function metaTravels(meta) {
   return !!d && typeof d === 'object' && !('ref' in d) && (d.layer ?? 0) === 0;
 }
 
-/** Whether a message is offered for forwarding. A file travels only from where files are held. */
-export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && (!m.file || offers('files')) &&
+/** Whether a message is offered for forwarding. A file is not forwarded from the phone yet. */
+export const canForward = (m) => !!m && !m.deleted && !m.withheld && !m.system && (!m.file || !onPhone()) &&
   (!m.meta || metaTravels(m.meta));
 
 /** The chats a message (a file one when needFiles) may be forwarded to, narrowed by the name typed. */
