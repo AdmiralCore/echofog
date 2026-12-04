@@ -209,6 +209,10 @@ func TestRoom_AKeyFromAClaimantExpires(t *testing.T) {
 	m := newMesh()
 	nodes, _ := newRoom(t, m, 2)
 	coord, b := nodes[0], nodes[1]
+	// b must still lead when the keys reach it: cut off, so that neither its claim nor a pulse of the
+	// coordinator, which has the larger half and would win the call back, gets through
+	m.kill(b.id)
+	holdTicks(t, m, nodes...)
 	b.cm.mu.Lock()
 	broom := b.cm.activeRoom
 	b.cm.becomeCoordinatorLocked(broom, b.cm.now())

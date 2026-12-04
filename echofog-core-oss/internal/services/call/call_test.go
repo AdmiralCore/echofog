@@ -46,14 +46,15 @@ func (s *testSigner) id() types.PeerID                 { return types.PeerPubKey
 
 // mesh is an in-memory network: every frame is delivered asynchronously, nodes can be cut off.
 type mesh struct {
-	mu    sync.Mutex
-	nodes map[types.PeerID]*CallManager
-	dead  map[types.PeerID]bool
-	sent  atomic.Uint64
-	drop  func(t transport.Kind, payload []byte) bool                   // simulated packet loss
-	links map[[2]types.PeerID]*shaper                                   // bottlenecks, by (from, to)
-	tap   func(from, to types.PeerID, t transport.Kind, payload []byte) // sees every frame sent
-	block func(from, to types.PeerID, t transport.Kind) bool            // a link that swallows frames
+	inflight atomic.Int64 // deliveries scheduled and not yet handled
+	mu       sync.Mutex
+	nodes    map[types.PeerID]*CallManager
+	dead     map[types.PeerID]bool
+	sent     atomic.Uint64
+	drop     func(t transport.Kind, payload []byte) bool                   // simulated packet loss
+	links    map[[2]types.PeerID]*shaper                                   // bottlenecks, by (from, to)
+	tap      func(from, to types.PeerID, t transport.Kind, payload []byte) // sees every frame sent
+	block    func(from, to types.PeerID, t transport.Kind) bool            // a link that swallows frames
 	// dropTo loses a frame on one direction of one link, by what it carries: a test can lose one
 	// signal without cutting the link.
 	dropTo func(from, to types.PeerID, t transport.Kind, payload []byte) bool
@@ -151,7 +152,9 @@ func (m *mesh) deliver(from, to types.PeerID, t transport.Kind, payload []byte) 
 			return nil
 		}
 	}
+	m.inflight.Add(1)
 	time.AfterFunc(wait, func() {
+		defer m.inflight.Add(-1)
 		switch t {
 		case transport.Signal, transport.SignalLossy:
 			_ = target.handleIncomingSignaling(data, from)
@@ -225,6 +228,25 @@ type testNode struct {
 
 func newRoom(t *testing.T, m *mesh, n int) ([]*testNode, []byte) {
 	t.Helper()
+	return newRoomWith(t, m, n, nil)
+}
+
+// holdTicks stops the room loops of nodes and waits until nothing is on its way through the mesh:
+// from then on the nodes do only what the test makes them do. Call it after the room is made: the
+// loops are let go again before the nodes leave.
+func holdTicks(t *testing.T, m *mesh, nodes ...*testNode) {
+	t.Helper()
+	for _, nd := range nodes {
+		gate := &nd.cm.tickGate
+		gate.Lock()
+		t.Cleanup(gate.Unlock)
+	}
+	require.Eventually(t, func() bool { return m.inflight.Load() == 0 }, testutil.Slow(10*time.Second), time.Millisecond, "the mesh did not fall quiet")
+}
+
+// newRoomWith is newRoom with a chance to set each manager up before it joins.
+func newRoomWith(t *testing.T, m *mesh, n int, setup func(i int, cm *CallManager)) ([]*testNode, []byte) {
+	t.Helper()
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 
@@ -234,6 +256,9 @@ func newRoom(t *testing.T, m *mesh, n int) ([]*testNode, []byte) {
 		cm := newCallManager(meshPort{m, s.id()}, s, s.id())
 		log := &mediaLog{units: make(map[string]map[uint32]bool)}
 		cm.OnMedia = log.tap
+		if setup != nil {
+			setup(i, cm)
+		}
 		nodes[i] = &testNode{cm: cm, id: s.id(), log: log}
 		m.mu.Lock()
 		m.nodes[s.id()] = cm

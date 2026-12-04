@@ -327,6 +327,9 @@ type CallManager struct {
 	// control. Everything that schedules from an event goes through it; the room ticker
 	// still uses the real ticker time.
 	now func() time.Time
+	// tickGate is held for the length of one tick of the room loop, what the tick sends included; a test
+	// that drives time itself keeps it, and the loop waits.
+	tickGate sync.Mutex
 
 	pending []func()
 
