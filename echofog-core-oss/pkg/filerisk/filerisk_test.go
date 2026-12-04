@@ -67,3 +67,45 @@ func TestANameIsMadeCleanBeforeItIsKept(t *testing.T) {
 		t.Errorf("a long name became %d bytes: %q", len(got), got)
 	}
 }
+
+// A name is cut to fit before it is judged, and the cut keeps its extension: it makes no new one.
+func TestShorteningAName(t *testing.T) {
+	a := func(n int) string { return strings.Repeat("a", n) }
+	x := strings.Repeat("x", 20)
+	for in, want := range map[string]string{
+		// a long name with a double extension: the program stays seen as one
+		a(300) + ".jpg.exe": a(196) + ".exe",
+		// a cut at the 200th byte would end right after ".jpg.exe"
+		a(192) + ".jpg.exe" + x: a(176) + ".exe" + x,
+		// a name that runs nothing must not become a program
+		a(196) + ".exe" + x: a(176) + ".exe" + x,
+		// the cut of the stem brings ".jpg" right before the extension of a program
+		a(192) + ".jpg" + strings.Repeat("y", 30) + ".apk": a(192) + "_jpg.apk",
+		// an extension no name has room for is cut, and stays far longer than that of any program
+		"b.exe" + strings.Repeat("x", 300):       "b.exe" + strings.Repeat("x", 61),
+		"b.exe" + strings.Repeat(" ", 300) + "x": "b.exe_",
+	} {
+		if got := filerisk.CleanName(in); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, tail := range []string{".jpg.exe", ".jpg.exe" + x, ".exe" + x, ".exe." + x, ".jpg" + x + ".apk", ".jpg.cmd" + x, " .exe" + x,
+		".exe " + x, ".exe.cmd" + x, ".photo.png.scr", "ы.jpg.exe" + x, ".exe" + strings.Repeat("ы", 90), ".exe" + strings.Repeat(" ", 70) + "x"} {
+		for n := 1; n <= 260; n++ {
+			in := a(n) + tail
+			got := filerisk.CleanName(in)
+			if len(got) > 200 || !utf8.ValidString(got) {
+				t.Fatalf("CleanName(%d a + %q) became %d bytes: %q", n, tail, len(got), got)
+			}
+			if again := filerisk.CleanName(got); again != got {
+				t.Fatalf("CleanName(%d a + %q) is not stable: %q then %q", n, tail, got, again)
+			}
+			if filerisk.IsRisky(got) != filerisk.IsRisky(in) {
+				t.Fatalf("CleanName(%d a + %q) changed whether it runs a program: %q", n, tail, got)
+			}
+			if filerisk.IsRisky(got) && strings.Contains(got, ".jpg.") {
+				t.Fatalf("CleanName(%d a + %q) leaves a program dressed up: %q", n, tail, got)
+			}
+		}
+	}
+}
