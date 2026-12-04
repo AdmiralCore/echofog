@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -311,4 +312,41 @@ func TestAVoiceNoteThatIsNotAClipIsNotSent(t *testing.T) {
 	if es, _ := os.ReadDir(alice.fileDir); len(es) != 0 {
 		t.Fatal("something was left on disk")
 	}
+}
+
+// the sender of a clip is part of what makes it one: a third contact who names another's clip in a message of their own
+// and deletes it erases nothing
+func TestAThirdContactNamingAnothersClipErasesNothing(t *testing.T) {
+	w, ns := newGroupWorld(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	for _, other := range []*gNode{alice, carol} {
+		other.befriend(t, bob)
+		bob.befriend(t, other)
+	}
+	w.drain()
+	ctx := context.Background()
+	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
+	w.drain()
+	until(t, "the clip", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
+	got, ok := noteIn(t, bob, dm(alice.nodeHex()))
+	if !ok {
+		t.Fatal("the message did not arrive")
+	}
+	m, err := carol.app.ChatSend(ctx, dm(bob.nodeHex()), app.SendReq{Text: "x", Metadata: `{"voice":{"fid":"` + fid + `","dur":1000,"wave":[1]}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := carol.app.ChatDelete(ctx, dm(bob.nodeHex()), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	tr, _ := bob.app.GetFileTransfer(fid)
+	// the erase runs apart from the delete: give a wrong one the time to happen
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if !exists(tr.Path) {
+			t.Fatal("the clip was erased by someone who did not send it")
+		}
+	}
+	plays(t, bob, dm(alice.nodeHex()), got.ID)
 }
