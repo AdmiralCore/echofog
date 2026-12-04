@@ -150,6 +150,8 @@ export function GetAccessStatus():Promise<node.AccessStatus>;
 
 export function GetLANDiscovery():Promise<node.LANStatus>;
 
+export function GetHidePresence():Promise<boolean>;
+
 export function GetReadReceipts():Promise<boolean>;
 
 export function GetVolunteer():Promise<node.VolunteerStatus>;
@@ -397,6 +399,10 @@ export function RememberUnlock(arg1:string,arg2:boolean):Promise<void>;
 export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+export function RevokePublicLink():Promise<void>;
+
+export function SetHidePresence(arg1:boolean):Promise<void>;
+
 export function SetReadReceipts(arg1:boolean):Promise<void>;
 
 export function SetVolunteer(arg1:boolean,arg2:number,arg3:number):Promise<node.VolunteerStatus>;

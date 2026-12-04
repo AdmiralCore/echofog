@@ -359,6 +359,10 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 	if ask != nil {
 		who = ask()
 	}
+	// one that waits among the new ones by link leaves a missed call unless nobody may call; it never rings
+	if !mutual && who != whoNobody && r.cfg.ByLink != nil && r.cfg.ByLink(from) {
+		who = whoEveryone
+	}
 	rings := fresh && mutual && who != whoNobody
 
 	r.mu.Lock()

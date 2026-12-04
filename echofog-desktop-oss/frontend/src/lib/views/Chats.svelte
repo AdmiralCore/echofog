@@ -1,6 +1,7 @@
 <script>
   import { backLayer } from '../back.js';
-  import { offers } from '../platform.js';
+  import { offers, onPhone } from '../platform.js';
+  import { splitByLink } from '../requests.js';
   import { onMount, tick, onDestroy } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
@@ -106,9 +107,12 @@
   $: spaces = sorted.filter((c) => c.kind === 'group');
   $: people = sorted.filter((c) => c.kind !== 'group');
   $: withSpaces = noRail || !!q;
+  // those who wrote by the public link and are not added yet stand apart
+  $: byLink = splitByLink(people);
   $: sections = [
     ...(withSpaces ? [{ key: 'spaces', title: $t('chats.sectionSpaces'), list: spaces }] : []),
-    { key: 'people', title: $t('chats.sectionPeople'), list: people },
+    { key: 'bylink', title: $t('chats.sectionByLink'), list: byLink.fresh },
+    { key: 'people', title: $t('chats.sectionPeople'), list: byLink.rest },
   ].filter((s) => s.list.length);
 
   // the one "new" button: a menu of what can be started
@@ -223,7 +227,8 @@
     preparing = true;
     linkNote = $t('chats.linkPreparing');
     try {
-      await App.RevokeContactLink();
+      // the public link goes with those who wait by it; the phone only has the plain revoke
+      await (onPhone() ? App.RevokeContactLink() : App.RevokePublicLink());
       await loadMyLink();
     } catch (err) {
       // the revoke did not happen: the old link still works, so it comes back
@@ -486,7 +491,7 @@
         </button>
       {/if}
       {#each sections as sec (sec.key)}
-      {#if sections.length > 1}<div class="section">{sec.title}<span class="cnt">{sec.list.length}</span></div>{/if}
+      {#if sections.length > 1 || sec.key === 'bylink'}<div class="section">{sec.title}<span class="cnt">{sec.list.length}</span></div>{/if}
       {#each sec.list as c (c.id)}
         <button class="conv" data-drop-chat={c.id} class:sel={c.id === $activeId} class:unread={c.unread} animate:rowMove={{ on: armed }} in:rowIn={{ on: armed }} on:click={() => openChat(c.id)}>
           <div class="avatar">

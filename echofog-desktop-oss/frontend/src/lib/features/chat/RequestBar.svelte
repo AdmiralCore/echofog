@@ -30,11 +30,11 @@
   </div>
 {:else if conv.request && (!$isV2 || conv.asks)}
   <div class="reqbar">
-    <p class="small"><b>{$t('chats.requestHead')}</b> {$t($isV2 ? 'chats.requestNoteV2' : 'chats.requestNote')}</p>
+    <p class="small"><b>{$t(conv.byLink ? 'chats.byLinkHead' : 'chats.requestHead')}</b> {$t(conv.byLink ? 'chats.byLinkNote' : $isV2 ? 'chats.requestNoteV2' : 'chats.requestNote')}</p>
     <div class="row wrap">
       <input class="grow" bind:value={name} placeholder={$t('chats.requestName')} maxlength="64" />
-      <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t('chats.acceptRequest')}</button>
-      <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t('chats.dismissRequest')}</button>
+      <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t(conv.byLink ? 'chats.byLinkAdd' : 'chats.acceptRequest')}</button>
+      <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t(conv.byLink ? 'chats.byLinkReject' : 'chats.dismissRequest')}</button>
       <button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>
     </div>
     {#if error}<p class="small error">{error}</p>{/if}

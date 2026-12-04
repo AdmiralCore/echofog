@@ -286,6 +286,10 @@ export function GetLANDiscovery() {
   return window['go']['main']['App']['GetLANDiscovery']();
 }
 
+export function GetHidePresence() {
+  return window['go']['main']['App']['GetHidePresence']();
+}
+
 export function GetReadReceipts() {
   return window['go']['main']['App']['GetReadReceipts']();
 }
@@ -780,6 +784,14 @@ export function RemoveBootstrapNode(arg1) {
 
 export function RemoveGroupMember(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveGroupMember'](arg1, arg2, arg3);
+}
+
+export function RevokePublicLink() {
+  return window['go']['main']['App']['RevokePublicLink']();
+}
+
+export function SetHidePresence(arg1) {
+  return window['go']['main']['App']['SetHidePresence'](arg1);
 }
 
 export function SetReadReceipts(arg1) {

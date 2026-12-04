@@ -5,5 +5,7 @@ export function waitingRequests(chats, v2) {
 
 /** The chat list with those who wrote by the public link apart. */
 export function splitByLink(list) {
-  return { fresh: [], rest: list || [] };
+  const fresh = [], rest = [];
+  for (const c of list || []) (c.byLink && c.request && !c.blocked ? fresh : rest).push(c);
+  return { fresh, rest };
 }
