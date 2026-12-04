@@ -38,6 +38,23 @@ type Reach struct {
 	Relay    []byte `json:"r"`
 	NotAfter uint64 `json:"e"`
 	Reg      Reg    `json:"g"`
+	// The mail part, absent from records of members that name none.
+	Anchors []ReachMail `json:"m,omitempty"`
+	Queue   *ReachBox   `json:"q,omitempty"`
+	SealKey []byte      `json:"k,omitempty"`
+}
+
+// ReachMail is an anchor of a member.
+type ReachMail struct {
+	Node []byte `json:"n"`
+	HS   []byte `json:"h"`
+}
+
+// ReachBox is the queue of a member for the group.
+type ReachBox struct {
+	Anchor   []byte `json:"a"`
+	Queue    []byte `json:"q"`
+	NotAfter uint64 `json:"e"`
 }
 
 // EncodeReachBody builds the body of a reach event.

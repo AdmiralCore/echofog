@@ -291,4 +291,26 @@ message ReachBody {
   bytes  secret    = 2; // S_g, the 16-byte secret of the author's group pass
   bytes  relay     = 3; // node ID (32 bytes) of the entry node the author registered at
   uint64 not_after = 4; // unix seconds
+  repeated ReachAnchor anchors = 5; // <= 2: the mailbox relays of the author
+  ReachQueue space_queue = 6;       // the author's queue for this group, on one of the anchors
+  bytes seal_key = 7;               // X25519 key (32 bytes) letters to the author are sealed to
+}
+
+// ReachAnchor is one anchor of a member, compactly: enough to forward a deposit to it.
+message ReachAnchor {
+  bytes node = 1; // node ID (32 bytes)
+  bytes hs = 2;   // Noise static key (32 bytes)
+}
+
+// ReachQueue is the queue of a member for one group.
+message ReachQueue {
+  bytes anchor = 1; // node ID (32 bytes)
+  bytes queue = 2;  // 16 bytes
+  uint64 not_after = 3;
+}
+
+// MemberKeysBody (kind 18) carries the ML-KEM-768 key of a member, which does not fit a reach record.
+// Letters to a member are sealed to this key together with ReachBody.seal_key. An empty body withdraws it.
+message MemberKeysBody {
+  bytes kem = 1; // ML-KEM-768 encapsulation key, 1184 bytes
 }

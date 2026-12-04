@@ -14,6 +14,9 @@ var ErrNotImplemented = errors.New("objects: not implemented")
 // LabelAnchors is the label of the anchors object.
 const LabelAnchors = "echofog/anchors/1"
 
+// ErrOldSeq reports an anchors object older than the one already known.
+var ErrOldSeq = errors.New("objects: older than the known object")
+
 // Operator classes of an anchor.
 const (
 	OperatorOurs      uint32 = 1

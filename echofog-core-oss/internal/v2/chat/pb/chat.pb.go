@@ -523,12 +523,14 @@ func (x *Bundle) GetPrekeys() []byte {
 }
 
 // SealedEnvelope is the DELIVER payload (services.md 4.2): the recipient's node ID, an ephemeral
-// X25519 key and the box that holds an Inner. Nothing else is in the serialised envelope.
+// X25519 key, the box that holds an Inner and, for a letter to a member of a space, an ML-KEM-768
+// ciphertext. Nothing else is in the serialised envelope.
 type SealedEnvelope struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	To            []byte                 `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	Eph           []byte                 `protobuf:"bytes,2,opt,name=eph,proto3" json:"eph,omitempty"`
 	Box           []byte                 `protobuf:"bytes,3,opt,name=box,proto3" json:"box,omitempty"`
+	Kem           []byte                 `protobuf:"bytes,4,opt,name=kem,proto3" json:"kem,omitempty"` // 1088 bytes; absent in a letter sealed to an account's handshake keys
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -580,6 +582,13 @@ func (x *SealedEnvelope) GetEph() []byte {
 func (x *SealedEnvelope) GetBox() []byte {
 	if x != nil {
 		return x.Box
+	}
+	return nil
+}
+
+func (x *SealedEnvelope) GetKem() []byte {
+	if x != nil {
+		return x.Kem
 	}
 	return nil
 }
@@ -1645,11 +1654,12 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\x03req\x18\x01 \x01(\x04R\x03req\"4\n" +
 	"\x06Bundle\x12\x10\n" +
 	"\x03req\x18\x01 \x01(\x04R\x03req\x12\x18\n" +
-	"\aprekeys\x18\x02 \x01(\fR\aprekeys\"D\n" +
+	"\aprekeys\x18\x02 \x01(\fR\aprekeys\"V\n" +
 	"\x0eSealedEnvelope\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\fR\x02to\x12\x10\n" +
 	"\x03eph\x18\x02 \x01(\fR\x03eph\x12\x10\n" +
-	"\x03box\x18\x03 \x01(\fR\x03box\"\xc2\x01\n" +
+	"\x03box\x18\x03 \x01(\fR\x03box\x12\x10\n" +
+	"\x03kem\x18\x04 \x01(\fR\x03kem\"\xc2\x01\n" +
 	"\x05Inner\x12\x16\n" +
 	"\x06sender\x18\x01 \x01(\fR\x06sender\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\fR\x02id\x12\x12\n" +

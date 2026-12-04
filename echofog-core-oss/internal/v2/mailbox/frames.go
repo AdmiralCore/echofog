@@ -28,6 +28,7 @@ const (
 	FrameAck         uint64 = 0x46
 	FrameForward     uint64 = 0x47
 	FrameError       uint64 = 0x48
+	FrameFetchMany   uint64 = 0x49
 )
 
 // DEPOSITED status values (services.md §5).

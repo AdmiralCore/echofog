@@ -54,11 +54,13 @@ message Bundle {
 // ---- delivery (T7.2) ----------------------------------------------------------------------
 
 // SealedEnvelope is the DELIVER payload (services.md 4.2): the recipient's node ID, an ephemeral
-// X25519 key and the box that holds an Inner. Nothing else is in the serialised envelope.
+// X25519 key, the box that holds an Inner and, for a letter to a member of a space, an ML-KEM-768
+// ciphertext. Nothing else is in the serialised envelope.
 message SealedEnvelope {
   bytes to = 1;
   bytes eph = 2;
   bytes box = 3;
+  bytes kem = 4; // 1088 bytes; absent in a letter sealed to an account's handshake keys
 }
 
 // Inner is what the box holds.

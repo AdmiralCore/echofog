@@ -57,3 +57,30 @@ type Fetcher struct {
 func (f *Fetcher) FetchMany(ctx context.Context, anchor [32]byte, queues []QueueAuth, wait time.Duration) ([]Item, error) {
 	return nil, ErrNotImplemented
 }
+
+// QueueProof is one queue of a FETCH_MANY: its ID, the cursor in it and the proof of the right to read.
+type QueueProof struct {
+	Queue []byte
+	After []byte
+	Auth  []byte
+}
+
+// FetchManyFrame is FETCH_MANY (0x49). The answer is ITEMS, each item naming its queue.
+type FetchManyFrame struct {
+	Req    uint64
+	Queues []QueueProof
+	Max    uint32
+	Wait   uint32
+}
+
+// Append encodes the frame body.
+func (m FetchManyFrame) Append(b []byte) []byte { return b }
+
+// ParseFetchMany parses a FETCH_MANY body.
+func ParseFetchMany(p []byte) (FetchManyFrame, error) { return FetchManyFrame{}, ErrNotImplemented }
+
+// StatusBadPow is what an external sender hears of a missing or insufficient proof of work.
+const StatusBadPow = StatusPowRequired
+
+// ExternalStatus is the DEPOSITED status an external sender may see for a mailbox answer.
+func ExternalStatus(status uint32) uint32 { return StatusRefused }
