@@ -58,3 +58,9 @@ test('parseTiming: the latency, the rate out and the full-encoder count of a tim
   assert.deepEqual(t, { outFps: 59.9, latP50: 7.2, latP95: 7.5, latMax: 9, blocked: 2 });
   assert.equal(parseTiming('FAIL'), null);
 });
+
+test('rank: the bitrate that counts is that of the picture, filler left out', () => {
+  const cell = (p5, mbps, pictureMbps) => ({ vmafP5: p5, mbps, pictureMbps, kbps: 8000, p99Periods: 1, latP95: 8, fps: 60 });
+  const r = rank({ today: [cell(60, 8, 7.4)], padded: [cell(65, 9, 8.0)], greedy: [cell(70, 9, 9)] }, 'today');
+  assert.deepEqual(r.map((x) => [x.id, x.ok]), [['padded', true], ['today', true], ['greedy', false]]);
+});
