@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -31,27 +32,13 @@ func (a *App) SendGroupFile(ctx context.Context, group, channel, thread, path st
 // the group's look): it counts as no unread message and is not the last one. The log honours the mark only from an
 // author who may publish the look.
 func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path string, silent bool) (Transfer, error) {
-	if a.cfg.Files == nil {
-		return Transfer{}, ErrFilesOff
-	}
-	_, cv, c, _, err := a.grp(group)
+	gate, err := a.groupFileGate(group, channel, thread)
 	if err != nil {
 		return Transfer{}, err
-	}
-	l := cv.Log()
-	root, err := parseEvent(thread)
-	if err != nil {
-		return Transfer{}, err
-	}
-	if l.Closed(c) {
-		return Transfer{}, ErrGroupClosed
-	}
-	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
-		return Transfer{}, ErrNoRight
 	}
 	// a file is a message too: the channel's slow mode holds it back the way it holds a message back
-	if root.IsZero() {
-		if err := a.slowWait(cv, c, channel); err != nil {
+	if gate.root.IsZero() {
+		if err := a.slowWait(gate.cv, gate.c, channel); err != nil {
 			return Transfer{}, err
 		}
 	}
@@ -60,19 +47,66 @@ func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path st
 	if err != nil {
 		return Transfer{}, err
 	}
+	return a.postGroupFile(ctx, gate, groupFile{path: path, sh: sh, src: src, text: sh.Offer.Name, silent: silent})
+}
+
+// fileGate is a place in a group where this node may post a file now (slow mode apart).
+type fileGate struct {
+	cv                     Convs
+	c                      convlog.Conv
+	root                   convlog.EventID
+	group, channel, thread string
+}
+
+func (a *App) groupFileGate(group, channel, thread string) (fileGate, error) {
+	if a.cfg.Files == nil {
+		return fileGate{}, ErrFilesOff
+	}
+	_, cv, c, _, err := a.grp(group)
+	if err != nil {
+		return fileGate{}, err
+	}
+	l := cv.Log()
+	root, err := parseEvent(thread)
+	if err != nil {
+		return fileGate{}, err
+	}
+	if l.Closed(c) {
+		return fileGate{}, ErrGroupClosed
+	}
+	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
+		return fileGate{}, ErrNoRight
+	}
+	return fileGate{cv: cv, c: c, root: root, group: group, channel: channel, thread: thread}, nil
+}
+
+// groupFile is a prepared file and the message that is to carry it.
+type groupFile struct {
+	path       string
+	sh         files.Share
+	src        io.Closer
+	text, meta string
+	silent     bool
+}
+
+// postGroupFile writes the message that carries a prepared file, shares the file and sends the message to the
+// members. It owns f.src from here on.
+func (a *App) postGroupFile(ctx context.Context, g fileGate, f groupFile) (Transfer, error) {
+	sh, l := f.sh, g.cv.Log()
 	fid := sh.Offer.FID
 	sh.Authorize = a.fileAuth(fid)
 	att := &convlog.Attachment{Fid: fid[:], Size: sh.Offer.Size, MerkleRoot: sh.Offer.Root[:], Name: sh.Offer.Name, Mime: sh.Offer.Mime}
 	// the message is made first: a file the log would refuse is never shared
 	var raw []byte
-	if silent {
-		raw, _, err = l.AppendSilentAttachment(c, channel, att, sh.Offer.Name)
+	var err error
+	if f.silent {
+		raw, _, err = l.AppendSilentAttachment(g.c, g.channel, att, f.text)
 	} else {
-		raw, _, err = l.AppendAttachment(c, channel, att, sh.Offer.Name, convlog.EventID{}, root)
+		raw, _, err = l.AppendAttachmentMeta(g.c, g.channel, att, f.text, f.meta, convlog.EventID{}, g.root)
 	}
 	if err != nil {
-		if src != nil {
-			_ = src.Close()
+		if f.src != nil {
+			_ = f.src.Close()
 		}
 		switch {
 		case errors.Is(err, convlog.ErrClosed):
@@ -82,11 +116,11 @@ func (a *App) sendGroupFile(ctx context.Context, group, channel, thread, path st
 		}
 		return Transfer{}, rightErr(err)
 	}
-	t, err := a.publish(ctx, sh, src, path, "", group, false, nil, channel, thread)
+	t, err := a.publish(ctx, sh, f.src, f.path, "", g.group, false, nil, g.channel, g.thread)
 	if err != nil {
 		return Transfer{}, err
 	}
-	a.publishGroup(ctx, cv, c, raw)
+	a.publishGroup(ctx, g.cv, g.c, raw)
 	return t, nil
 }
 

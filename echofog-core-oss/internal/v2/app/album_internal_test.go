@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,7 +39,9 @@ func TestAnAlbumIsOpenOnlyWhileItIsTheLatestRunYoungAndNotFull(t *testing.T) {
 		{"another album", []convlog.Message{item("bb", 0, time.Second)}, false},
 		{"nothing", nil, false},
 	} {
-		if got := albumOpen(c.msgs, "aa", now); got != c.want {
+		newestFirst := slices.Clone(c.msgs) // the cases are written in the order of writing; the log pages backwards
+		slices.Reverse(newestFirst)
+		if got := albumOpen(newestFirst, "aa", now); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

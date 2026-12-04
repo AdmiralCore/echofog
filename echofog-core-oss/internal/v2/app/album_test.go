@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -67,7 +68,7 @@ func filesIn(t *testing.T, n *gNode, ref app.ChatRef) (out []convlog.Message) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range page.Messages {
+	for _, m := range slices.Backward(page.Messages) { // the page is newest first
 		if m.File != nil {
 			out = append(out, m)
 		}
