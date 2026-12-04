@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -38,8 +40,11 @@ const (
 	dropFull         = "request-full"
 	dropEvicted      = "request-evicted"
 
-	// keyRequestSeen + node holds when a request first appeared here, in ms of this device's clock.
+	// keyRequestSeen + node holds the number of the request of node: requests are numbered as they appear here.
 	keyRequestSeen = "app/request-seen/"
+	// keyRequestSeq holds the last number given. A store without it holds the marks of an older build, which
+	// are times of this device's clock.
+	keyRequestSeq = "app/request-seq"
 )
 
 type gate struct {
@@ -47,7 +52,6 @@ type gate struct {
 
 	mu    sync.Mutex
 	drops map[string]*dropped
-	last  uint64 // the latest mark given to a request
 }
 
 type dropped struct {
@@ -248,20 +252,62 @@ func withSync(pm *chatpb.PersonalMessageProto, m *convlog.Sync) *chatpb.Personal
 	return out
 }
 
-// markRequest keeps when the request of node first appeared: by the clock of this device, never by a date the
-// sender wrote. Marks only grow, so that two of one millisecond keep their order.
+// markRequest numbers the request of node when it first appears: neither a date the sender wrote nor the clock
+// of this device, which may be set back, decides the order.
 func (a *App) markRequest(node string) {
+	a.gate.mu.Lock()
+	defer a.gate.mu.Unlock()
+	if err := a.putMark(node); err != nil {
+		slog.Warn("keeping the order of a message request failed", "err", err)
+	}
+}
+
+// putMark gives the request of node the next number, unless it has one. Call with gate.mu held.
+func (a *App) putMark(node string) error {
 	key := []byte(keyRequestSeen + node)
 	if ok, err := a.cfg.Store.Has(key); err != nil || ok {
-		return
+		return err
 	}
-	a.gate.mu.Lock()
-	a.gate.last = max(a.gate.last+1, uint64(a.cfg.Clock.Now().UnixMilli()))
-	v := binary.BigEndian.AppendUint64(nil, a.gate.last)
-	a.gate.mu.Unlock()
-	if err := a.cfg.Store.Put(key, v); err != nil {
-		slog.Warn("keeping the time of a message request failed", "err", err)
+	last, err := a.lastMark()
+	if err != nil {
+		return err
 	}
+	v := binary.BigEndian.AppendUint64(nil, last+1)
+	if err := a.cfg.Store.Put([]byte(keyRequestSeq), v); err != nil {
+		return err
+	}
+	return a.cfg.Store.Put(key, v)
+}
+
+// lastMark is the last number given. In a store that has no counter yet the marks are numbered first, in
+// their order. Call with gate.mu held.
+func (a *App) lastMark() (uint64, error) {
+	if v, err := a.cfg.Store.Get([]byte(keyRequestSeq)); err == nil && len(v) == 8 {
+		return binary.BigEndian.Uint64(v), nil
+	}
+	var marks []store.Entry
+	for start := []byte(nil); ; {
+		page, err := a.cfg.Store.ScanFrom([]byte(keyRequestSeen), start, store.MaxScanLimit)
+		if err != nil {
+			return 0, err
+		}
+		marks = append(marks, page...)
+		if len(page) < store.MaxScanLimit {
+			break
+		}
+		start = page[len(page)-1].Key
+	}
+	// 8 bytes, big-endian: the order of the bytes is the order of the numbers
+	sort.SliceStable(marks, func(i, j int) bool { return bytes.Compare(marks[i].Value, marks[j].Value) < 0 })
+	// written from the lowest up: cut short, the ones not written yet are still above the numbers, and the
+	// next run finds the same order
+	for i, m := range marks {
+		if err := a.cfg.Store.Put(m.Key, binary.BigEndian.AppendUint64(nil, uint64(i+1))); err != nil {
+			return 0, err
+		}
+	}
+	n := uint64(len(marks))
+	return n, a.cfg.Store.Put([]byte(keyRequestSeq), binary.BigEndian.AppendUint64(nil, n))
 }
 
 // requestSeen is the mark of the request of node; 0, the oldest, when there is none.
