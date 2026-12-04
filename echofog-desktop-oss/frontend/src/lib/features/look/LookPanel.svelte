@@ -4,6 +4,7 @@
    * to its title bar when it opens and back to the button that opened it when it closes. The tabs are components of their own
    * (ThemesTab, later the message look and the windows), each its own file.
    */
+  import { backLayer } from '../../back.js';
   import { onMount, onDestroy } from 'svelte';
   import IconButton from '../../components/ui/IconButton.svelte';
   import Tabs from '../../components/ui/Tabs.svelte';
@@ -39,6 +40,10 @@
   });
 
   $: items = LOOK_TABS.map((id) => ({ id, label: $t('look.tab.' + id) }));
+
+  const back = backLayer(closeLook);
+  back.set(true);
+  onDestroy(back.destroy);
 </script>
 
 <aside class="look" role="dialog" aria-label={$t('look.title')} bind:this={panel} transition:slideX={{ x: 24 }}>

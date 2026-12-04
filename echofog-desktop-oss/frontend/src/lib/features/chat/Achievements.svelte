@@ -1,6 +1,7 @@
 <script>
+  import { backLayer } from '../../back.js';
   import { offers } from '../../platform.js';
-  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onMount, tick, onDestroy } from 'svelte';
   import { App } from '../../api.js';
   import { t } from '../../i18n/index.js';
   import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
@@ -115,6 +116,10 @@
     if (line) lines.push(line);
     return lines;
   }
+
+  const back = backLayer(closeScreen);
+  back.set(true);
+  onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={onKey} />

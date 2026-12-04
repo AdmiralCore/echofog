@@ -3,6 +3,7 @@
      * A menu that opens above (or below) an anchor element. It lives in <body>, above everything,
      * so no parent clips it or covers it, and its height follows the room there is: it scrolls.
      */
+    import { backLayer } from '../../back.js';
     import { onMount, onDestroy, createEventDispatcher, tick } from 'svelte';
     import { originOf } from '../../motion.js';
     import { placeAt } from '../../menupos.js';
@@ -59,6 +60,10 @@
         window.addEventListener('resize', place);
     });
     onDestroy(() => window.removeEventListener('resize', place));
+
+    const back = backLayer(close);
+    back.set(true);
+    onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={onKey} />

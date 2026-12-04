@@ -15,7 +15,16 @@ final class Back {
 
     private Back() {}
 
+    /** page is null while there is none to ask (the account screens, a web view that is being made again). */
     static void press(Page page, Runnable leave) {
-        leave.run();
+        if (page == null) {
+            leave.run();
+            return;
+        }
+        page.ask(ASK, value -> {
+            if (!"true".equals(value)) {
+                leave.run();
+            }
+        });
     }
 }

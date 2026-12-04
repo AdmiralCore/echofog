@@ -1,6 +1,7 @@
 <script>
+  import { backLayer } from '../back.js';
   import { offers } from '../platform.js';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, onDestroy } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
   import { me, profile, restoredNote } from '../stores/session.js';
@@ -343,6 +344,15 @@
   let firstText = '';
   let firstSkipped = firstLinkSkipped();
   function openFirst() { const v = firstText.trim(); firstText = ''; openLinkDialog(v); }
+
+  // the phone's Back: the scanner, then a form of the list, and an open chat gives the list back
+  const chatBack = backLayer(() => activeId.set(''));
+  const formBack = backLayer(() => toggle(panel));
+  const scanBack = backLayer(() => (scanning = false));
+  $: chatBack.set(narrow && opened);
+  $: formBack.set(!!panel);
+  $: scanBack.set(scanning);
+  onDestroy(() => [chatBack, formBack, scanBack].forEach((l) => l.destroy()));
 </script>
 
 <svelte:window on:mousemove={onResize} on:mouseup={endResize} on:keydown={onKey} bind:innerWidth={winW} />

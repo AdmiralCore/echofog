@@ -2,6 +2,8 @@
   // A full-screen error of a failed action (T11.5): a link made by another version, a server
   // without a cover, the free volume of the day used up. The core names it by code; the words are
   // the app's own (lib/i18n/ns/errscreen.js), the core's Russian text stands in for an unknown code.
+  import { backLayer } from '../back.js';
+  import { onDestroy } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../motion.js';
   import { errorScreen, screenKeys } from '../errscreen.js';
   import { t } from '../i18n/index.js';
@@ -11,6 +13,10 @@
 
   $: keys = $errorScreen ? screenKeys($errorScreen.code) : null;
   const close = () => errorScreen.set(null);
+
+  const back = backLayer(close);
+  $: back.set(!!$errorScreen);
+  onDestroy(back.destroy);
 </script>
 
 {#if $errorScreen}
