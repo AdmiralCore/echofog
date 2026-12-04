@@ -7,8 +7,8 @@
 //	"EFBL2\0" | seq u64be | not_after u64be | key_len u8 | signer akey | body_len u32be | body | sig
 //
 // The signature covers every byte before it. A list is accepted only when the signer is a current
-// release key, the signature verifies, the term has not passed and the seq is newer than the one
-// already applied. Anything else is refused and nothing changes.
+// release key, the signature verifies, the term has not passed and the seq is newer than that of
+// every list verified before, an expired one included. Anything else is refused and nothing changes.
 package bootstrap
 
 import (
@@ -96,12 +96,32 @@ func SealList(s *keys.Signer, seq, notAfter uint64, text string) ([]byte, error)
 
 // OpenList verifies raw against the release key set and parses its entries.
 func OpenList(raw []byte, release []keys.AKey, now time.Time) (*SignedList, error) {
+	l, body, err := verifyList(raw, release)
+	if err != nil {
+		return nil, err
+	}
+	if l.expired(now) {
+		return nil, ErrListExpired
+	}
+	if l.Entries, err = Parse(string(body), now); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *SignedList) expired(now time.Time) bool {
+	return l.NotAfter == 0 || uint64(now.Unix()) >= l.NotAfter+clockSkew
+}
+
+// verifyList checks the layout, the signer and the signature of a list, not its term: the seq of an
+// expired list still counts. The entries of the result are not read.
+func verifyList(raw []byte, release []keys.AKey) (*SignedList, []byte, error) {
 	const head = len(listMagic) + 8 + 8 + 1
 	if len(raw) < head+listKeyLen+4+listSigLen || len(raw) > ListMaxBytes {
-		return nil, fmt.Errorf("%w: %d bytes", ErrList, len(raw))
+		return nil, nil, fmt.Errorf("%w: %d bytes", ErrList, len(raw))
 	}
 	if string(raw[:len(listMagic)]) != listMagic {
-		return nil, fmt.Errorf("%w: not a signed list", ErrList)
+		return nil, nil, fmt.Errorf("%w: not a signed list", ErrList)
 	}
 	p := len(listMagic)
 	seq := binary.BigEndian.Uint64(raw[p:])
@@ -110,17 +130,17 @@ func OpenList(raw []byte, release []keys.AKey, now time.Time) (*SignedList, erro
 	kl := int(raw[p])
 	p++
 	if kl != listKeyLen || len(raw) < p+kl+4 {
-		return nil, fmt.Errorf("%w: signer key", ErrList)
+		return nil, nil, fmt.Errorf("%w: signer key", ErrList)
 	}
 	signer, err := keys.ParseKind(raw[p:p+kl], keys.Ed25519)
 	if err != nil {
-		return nil, fmt.Errorf("%w: signer key: %v", ErrList, err)
+		return nil, nil, fmt.Errorf("%w: signer key: %v", ErrList, err)
 	}
 	p += kl
 	bl := int(binary.BigEndian.Uint32(raw[p:]))
 	p += 4
 	if bl > ListMaxBytes || len(raw) != p+bl+listSigLen {
-		return nil, fmt.Errorf("%w: lengths", ErrList)
+		return nil, nil, fmt.Errorf("%w: lengths", ErrList)
 	}
 	body := raw[p : p+bl]
 	sig := raw[p+bl:]
@@ -132,19 +152,12 @@ func OpenList(raw []byte, release []keys.AKey, now time.Time) (*SignedList, erro
 		}
 	}
 	if !trusted {
-		return nil, fmt.Errorf("%w: signer is not a release key", ErrListSignature)
+		return nil, nil, fmt.Errorf("%w: signer is not a release key", ErrListSignature)
 	}
 	if err := keys.Verify(signer, raw[:len(raw)-listSigLen], sig); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrListSignature, err)
+		return nil, nil, fmt.Errorf("%w: %v", ErrListSignature, err)
 	}
-	if notAfter == 0 || uint64(now.Unix()) >= notAfter+clockSkew {
-		return nil, ErrListExpired
-	}
-	entries, err := Parse(string(body), now)
-	if err != nil {
-		return nil, err
-	}
-	return &SignedList{Seq: seq, NotAfter: notAfter, Signer: signer, Entries: entries, Raw: append([]byte(nil), raw...)}, nil
+	return &SignedList{Seq: seq, NotAfter: notAfter, Signer: signer, Raw: append([]byte(nil), raw...)}, body, nil
 }
 
 // clockSkew is the expiry tolerance, the same as in objects.
@@ -190,8 +203,10 @@ type Manager struct {
 	cfg     ManagerConfig
 	builtin *SignedList
 	stored  *SignedList
-	custom  []Entry
-	lines   []string
+	// floor is the highest seq of every verified list, expired ones too: only a newer one is taken.
+	floor  uint64
+	custom []Entry
+	lines  []string
 	// linked are the nodes that came with links, oldest first.
 	linked []Entry
 	// disabled are the saved records this build does not use: a line it cannot read, or one over
@@ -209,6 +224,7 @@ func OpenManager(cfg ManagerConfig) *Manager {
 	m := &Manager{cfg: cfg, off: map[[32]byte]bool{}}
 	now := cfg.Now()
 	if len(cfg.Builtin) > 0 {
+		m.raiseFloor(cfg.Builtin, cfg.Keys)
 		l, err := OpenList(cfg.Builtin, cfg.Keys, now)
 		if err != nil {
 			m.err = err
@@ -219,11 +235,14 @@ func OpenManager(cfg ManagerConfig) *Manager {
 	}
 	if cfg.KV != nil {
 		if raw, err := cfg.KV.Get(listKey); err == nil {
-			if l, lerr := OpenList(raw, m.manifestKeys(), now); lerr == nil && m.newer(l) {
+			// in use only if nothing verified is newer than it, and the list of the build is not as new
+			if l, lerr := OpenList(raw, m.manifestKeys(), now); lerr == nil && l.Seq >= m.floor &&
+				(m.builtin == nil || l.Seq > m.builtin.Seq) {
 				m.stored = l
 			} else if lerr != nil {
 				m.warn("bootstrap: the stored list is not usable", "err", lerr)
 			}
+			m.raiseFloor(raw, m.manifestKeys())
 		} else if !errors.Is(err, store.ErrNotFound) {
 			m.warn("bootstrap: reading the stored list", "err", err)
 		}
@@ -275,18 +294,27 @@ func (m *Manager) warn(msg string, args ...any) {
 	}
 }
 
-// effective is the official list in force: the stored update when it is newer than the build's.
-func (m *Manager) effective() *SignedList {
-	if m.stored != nil && (m.builtin == nil || m.stored.Seq > m.builtin.Seq) {
-		return m.stored
+// raiseFloor counts the seq of a list that verifies, whatever its term.
+func (m *Manager) raiseFloor(raw []byte, trusted []keys.AKey) {
+	if l, _, err := verifyList(raw, trusted); err == nil {
+		m.floor = max(m.floor, l.Seq)
 	}
-	return m.builtin
 }
 
-func (m *Manager) newer(l *SignedList) bool {
-	cur := m.effective()
-	return cur == nil || l.Seq > cur.Seq
+// effective is the official list in force: the stored update when it is newer than the build's, of
+// those whose term has not passed.
+func (m *Manager) effective() *SignedList {
+	now := m.cfg.Now()
+	if m.stored != nil && !m.stored.expired(now) {
+		return m.stored
+	}
+	if m.builtin != nil && !m.builtin.expired(now) {
+		return m.builtin
+	}
+	return nil
 }
+
+func (m *Manager) newer(l *SignedList) bool { return l.Seq > m.floor }
 
 func (m *Manager) currentSeq() uint64 {
 	if l := m.effective(); l != nil {
@@ -339,6 +367,14 @@ func (m *Manager) Custom() []Origin {
 		out = append(out, Origin{Entry: Entry{Line: line}})
 	}
 	return out
+}
+
+// CameFromLink reports whether line is one of the nodes that came with links.
+func (m *Manager) CameFromLink(line string) bool {
+	line = strings.TrimSpace(line)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(m.linked, func(e Entry) bool { return strings.EqualFold(e.Line, line) })
 }
 
 // Listed reports whether line is an enabled entry of the user's own list.
@@ -530,7 +566,7 @@ func (m *Manager) checkLocked(raw []byte, trusted []keys.AKey) (*SignedList, err
 		return nil, err
 	}
 	if !m.newer(l) {
-		return nil, fmt.Errorf("%w: %d after %d", ErrListStale, l.Seq, m.currentSeq())
+		return nil, fmt.Errorf("%w: %d after %d", ErrListStale, l.Seq, m.floor)
 	}
 	return l, nil
 }
@@ -551,7 +587,7 @@ func (m *Manager) apply(raw []byte, trusted []keys.AKey) error {
 			return fmt.Errorf("bootstrap: saving the list: %w", err)
 		}
 	}
-	m.stored = l
+	m.stored, m.floor = l, l.Seq
 	return nil
 }
 

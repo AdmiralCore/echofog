@@ -22,8 +22,11 @@ is a list of entry lines (one per line, `#` comments). Region and weight are not
 in comment lines, which every reader skips.
 
 A list is accepted only if all of these hold, otherwise nothing changes: the length and layout are exact; the signer is a
-current **list key** (§3 names the one exception); the signature verifies; `now < not_after + 60 s`; `seq` is greater than that of the list in force
-(the newer of the embedded one and the stored one). The accepted bytes are stored and checked again at every start.
+current **list key** (§3 names the one exception); the signature verifies; `now < not_after + 60 s`; `seq` is greater than the **highest `seq` of every list verified by
+signature** (the embedded one, the stored one, the one applied last), whether its term has passed or not. The accepted
+bytes are stored and checked again at every start. The entries of an expired list are not used (then the embedded list
+serves, if its term has not passed), but its `seq` is remembered: a short list issued over a long one does not let the
+long one come back.
 
 ## 3. List keys
 
@@ -56,11 +59,14 @@ for (the host name is visible in TLS). A hostile site or mirror can withhold the
 `echofog://join?v=2&card=…[&s=…][&e=…][&n=<base64url-nopad of one entry line>]`. `n` is last; older readers ignore it.
 
 - The line is at most 512 bytes of printable ASCII, one of `noise3`, `reality2-quic`, `reality2-tcp`, **with `device=`**,
-  and passes the list parser. A literal IP must be a public unicast address; a name needs a dot, a last label that starts with a letter, and is neither `localhost` nor `.local`. Names are not resolved at the check.
+  and passes the list parser. A literal IP must be a public unicast address: private, loopback, link-local and multicast ones are refused, and so are
+  `0.0.0.0/8`, `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, `::/96`, `64:ff9b::/96`, `2002::/16` and
+  `fec0::/10`. A name needs a dot, a last label that starts with a letter, does not begin with `localhost.`, and does not
+  end in `.local`, `.localhost`, `.internal`, `.lan` or `.home.arpa`. Names are not resolved at the check.
 - An `n` that fails any rule, or appears twice, is dropped and never stored; the link itself still works.
 - The line is used when the user redeems the link. It is added beside the signed list and the user's entries (at most 8
   such lines, the oldest leaves), and is dialed without the exemption of a user's own entry: the country rules apply.
-- Settings show it as "from a link" and remove it with one button.
+- Settings show it as "from a link" and remove it with one button. The "check" button keeps the mark.
 - In anonymous mode `n` is not read, not stored, not dialed and not put into new links.
 - A node that mints a link may put in the first enabled entry of its official list that satisfies the rules; never one of
   the user's own entries, never its own address.

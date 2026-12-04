@@ -378,6 +378,8 @@ func (e *Entry) CheckedEntry(line string) (bootstrap.Entry, error) {
 	}
 	en := es[0]
 	en.Listed = e.boot != nil && e.boot.Listed(en.Line)
+	// the line is read anew: a node that came with a link stays marked, and gets no exemption
+	en.FromLink = e.boot != nil && !en.Listed && e.boot.CameFromLink(en.Line)
 	return en, nil
 }
 

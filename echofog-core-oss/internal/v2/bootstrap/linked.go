@@ -17,8 +17,22 @@ const (
 	LinkedMax   = 8
 )
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-var thisNet = netip.MustParsePrefix("0.0.0.0/8")
+// notPublic are the ranges a line of a link may not name, beside what netip already calls private,
+// loopback, link-local or multicast: reserved space, and IPv6 forms that carry an IPv4 address.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),     // this network
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier NAT
+	netip.MustParsePrefix("192.0.0.0/24"),  // protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved, and broadcast
+	netip.MustParsePrefix("::/96"),         // IPv4-compatible
+	netip.MustParsePrefix("64:ff9b::/96"),  // NAT64
+	netip.MustParsePrefix("2002::/16"),     // 6to4
+	netip.MustParsePrefix("fec0::/10"),     // site-local
+}
+
+// localNames are the endings of names that mean something only inside a local network.
+var localNames = []string{".local", ".localhost", ".internal", ".lan", ".home.arpa"}
 
 // LinkLine checks the entry line of a join link: nobody signed it, so only a short device entry of
 // a public host passes.
@@ -53,11 +67,13 @@ func publicHost(host string) bool {
 			return false
 		}
 		a = a.Unmap()
-		return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a) && !thisNet.Contains(a)
+		return a.IsGlobalUnicast() && !a.IsPrivate() &&
+			!slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(a) })
 	}
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	dot := strings.LastIndexByte(h, '.')
-	if dot <= 0 || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".localhost") {
+	if dot <= 0 || h == "home.arpa" || strings.HasPrefix(h, "localhost.") ||
+		slices.ContainsFunc(localNames, func(end string) bool { return strings.HasSuffix(h, end) }) {
 		return false
 	}
 	for _, c := range h {
