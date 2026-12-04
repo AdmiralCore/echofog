@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { SCENARIOS } from './pic-m-sweep.mjs';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
+import { pictureStats } from './pic-m-ref-lib.mjs';
 import { CELLS, TODAY, benchEnv, configId, matrix, parseTiming, summaryRow } from './enc-rc-lib.mjs';
 
 const arg = (name, def) => {
@@ -59,7 +60,7 @@ for (const c of configs) {
       const empty = rows.filter((x) => x.bytes === 0).length;
       if (empty) { why = `quality: ${empty} empty frames`; continue; }
       res = score({ ref, h264: join(out, name + '.h264'), csv: join(out, name + '.csv'), size: s.size, fps: s.fps, kbps: s.kbps });
-      Object.assign(res, summaryRow(rows, s.kbps, s.fps), { attempts: attempt, kbps: s.kbps, fps: s.fps });
+      Object.assign(res, summaryRow(rows, s.kbps, s.fps), pictureStats(readFileSync(join(out, name + '.h264')), res.frames, s.fps), { attempts: attempt, kbps: s.kbps, fps: s.fps });
     }
     let timing = null;
     for (let attempt = 1; attempt <= 3 && res && !timing; attempt++) {
@@ -71,7 +72,7 @@ for (const c of configs) {
     Object.assign(res, timing);
     writeFileSync(result, JSON.stringify(res, null, 2));
     if (!(c.id === TODAY)) rmSync(join(out, name + '.h264'));
-    console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), res.mbps.toFixed(2), 'Mbit/s p99', res.p99Periods.toFixed(2), 'lat95', res.latP95);
+    console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), res.pictureMbps.toFixed(2), 'Mbit/s picture, p99', res.p99Periods.toFixed(2), 'lat95', res.latP95);
   }
 }
 process.exit(failed ? 1 : 0);

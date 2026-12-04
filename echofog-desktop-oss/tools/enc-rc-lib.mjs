@@ -47,7 +47,7 @@ export function summaryRow(rows, kbps, fps) {
 
 /** What rules a configuration out, in one cell. */
 function fault(c) {
-  if (c.mbps * 1000 > c.kbps * BITRATE_SLACK) return 'bitrate';
+  if ((c.pictureMbps ?? c.mbps) * 1000 > c.kbps * BITRATE_SLACK) return 'bitrate';
   if (c.latP95 != null && c.latP95 > 1000 / c.fps) return 'latency';
   if (c.p99Periods > P99_PERIODS) return 'frame size';
   return null;
