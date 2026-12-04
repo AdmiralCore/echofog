@@ -396,9 +396,15 @@ type Runtime struct {
 	mailboxDialHook func(*objects.Card) DialOpt
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
-	anchorBook     anchorBook
-	anchorKick     chan struct{} // a new anchor list: its cards are asked for at once
-	modules        sync.Once
+	// reachWaiting holds the nonces of the reachability probes of this node. The hooks give a test
+	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
+	reachWaiting    sync.Map
+	reachRemoteHook netip.AddrPort
+	reachDialHook   func(netip.AddrPort) DialOpt
+	reachSignHook   func([]byte) ([]byte, error)
+	anchorBook      anchorBook
+	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once
+	modules         sync.Once
 	// exitMu guards exitIdents, the per-exit client identities loaded in this run (T10.2).
 	exitMu     sync.Mutex
 	exitIdents map[DeviceID]*exitIdent

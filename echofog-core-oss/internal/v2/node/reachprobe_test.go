@@ -22,7 +22,7 @@ func reachWorld(t *testing.T, open bool) (anchor, client *testNode, probe func(a
 	anchor = newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qA}, nil, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 	})
-	client = newTestNode(t, cards.Hidden, false, []carrier.Listener{qC}, nil)
+	client = newTestNode(t, cards.Visible, false, []carrier.Listener{qC}, nil)
 	anchor.start(t)
 	client.start(t)
 	node.SetReachHooks(anchor.rt, netip.MustParseAddrPort("198.51.100.7:50000"), func(netip.AddrPort) node.DialOpt {

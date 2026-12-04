@@ -249,3 +249,34 @@ func (s *Server) handleProbe(ctx context.Context, p Peer, st *mux.Stream, r Reac
 	_ = st.WriteFrame(TypeReachResult, 0, res.Append(nil))
 	_ = st.Close()
 }
+
+// SendEcho is R's side of the dial back: it sends the nonce on st and waits for it to come back.
+func SendEcho(ctx context.Context, st *mux.Stream, nonce [16]byte) error {
+	st.SetLimiter(limiter())
+	stop := context.AfterFunc(ctx, func() { st.Reset(frame.CodeTimeout) })
+	defer stop()
+	defer func() { _ = st.Close() }()
+	if err := st.WriteFrame(TypeReachEcho, 0, ReachEcho{nonce}.Append(nil)); err != nil {
+		return err
+	}
+	f, err := readFrameTimeout(st, ProbeDialTimeout)
+	if err != nil {
+		return err
+	}
+	e, err := ParseReachEcho(f.Payload)
+	if f.Type != TypeReachEcho || err != nil || e.Nonce != nonce {
+		return ErrProtocol
+	}
+	return nil
+}
+
+// AnswerEcho is A's side: it returns the nonce of a probe of its own that waits, and no other.
+func AnswerEcho(st *mux.Stream, first frame.Frame, waiting func([16]byte) bool) {
+	e, err := ParseReachEcho(first.Payload)
+	if err != nil || !waiting(e.Nonce) {
+		st.Reset(frame.CodeRefused)
+		return
+	}
+	_ = st.WriteFrame(TypeReachEcho, 0, e.Append(nil))
+	_ = st.Close()
+}

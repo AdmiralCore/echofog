@@ -25,7 +25,9 @@ var AnchorPool = func(r *Runtime) []AnchorCandidate { return r.anchorPool(func()
 var MailBatch = mailBatch
 
 // SetReachHooks gives an anchor the address it sees a prober at and the way it dials back.
-var SetReachHooks = func(r *Runtime, remote netip.AddrPort, dial func(netip.AddrPort) DialOpt) {}
+var SetReachHooks = func(r *Runtime, remote netip.AddrPort, dial func(netip.AddrPort) DialOpt) {
+	r.reachRemoteHook, r.reachDialHook = remote, dial
+}
 
 // SetReachSigner replaces the key an anchor signs its results with.
-var SetReachSigner = func(r *Runtime, f func([]byte) ([]byte, error)) {}
+var SetReachSigner = func(r *Runtime, f func([]byte) ([]byte, error)) { r.reachSignHook = f }

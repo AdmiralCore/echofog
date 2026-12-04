@@ -38,8 +38,13 @@ func (r *Runtime) registerRelay() {
 	if v := r.cfg.RelayServerLimits.PerCircuit; v != 0 {
 		limits.PerCircuit = v
 	}
-	srv := relay.NewServer(relay.ServerConfig{Directory: relayDirectory{r}, Limits: limits,
-		Refuse: !serves, Incoming: r.relayc.onIncoming})
+	cfg := relay.ServerConfig{Directory: relayDirectory{r}, Limits: limits,
+		Refuse: !serves, Incoming: r.relayc.onIncoming, Echo: r.answerReach}
+	if serves && r.cfg.Profile.Platform == PlatformServer {
+		// a server that relays tells a node whether it is reached from outside (K10)
+		cfg.Self, cfg.Reach, cfg.Sign = [32]byte(r.identity.NodeID), r.reachBack, r.signReach
+	}
+	srv := relay.NewServer(cfg)
 	r.relaySrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
 		// A stream waits for a running forgetRelayNode: nothing a new session of the node
@@ -65,6 +70,13 @@ func (r *Runtime) registerRelay() {
 		}
 	}()
 	r.logRelayMetrics(srv)
+}
+
+func (r *Runtime) signReach(msg []byte) ([]byte, error) {
+	if r.reachSignHook != nil {
+		return r.reachSignHook(msg)
+	}
+	return r.cfg.Device.Sign(msg)
 }
 
 // relayMetricsEvery is how often a node that serves relays writes what its circuits carry.
@@ -124,6 +136,9 @@ func (r *Runtime) forgetRelayNode(ended *session.Established) {
 
 // relayPeer describes the authenticated session of the sender; nothing in it comes from a frame.
 func (r *Runtime) relayPeer(p Peer, send func(uint64, []byte) error) relay.Peer {
+	if r.reachRemoteHook.IsValid() {
+		p.Remote = r.reachRemoteHook
+	}
 	if send == nil {
 		send = r.sendDatagramTo(p.SID)
 	}
