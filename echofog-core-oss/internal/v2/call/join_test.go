@@ -370,3 +370,35 @@ func TestForgedSignalOnRealStreamThenValidOneArrives(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A joiner whose clock is five minutes ahead is admitted, and its join cannot be sent again.
+func TestJoinGuardAdmitsAClockFiveMinutesAheadOnce(t *testing.T) {
+	c := newGuardClock()
+	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
+	dev := [32]byte{1}
+	j := testJoin(t, 1)
+	ts := c.Now().Add(5 * time.Minute).UnixMilli()
+	if err := g.Admit(context.Background(), "room", dev, j, ts); err != nil {
+		t.Fatalf("a clock five minutes ahead: %v", err)
+	}
+	// the pair is remembered as long as its timestamp is acceptable: fourteen minutes from now
+	c.Advance(14 * time.Minute)
+	if err := g.Admit(context.Background(), "room", dev, j, ts); !errors.Is(err, ErrJoinRefused) {
+		t.Fatalf("replayed join: %v, want ErrJoinRefused", err)
+	}
+}
+
+// A window of ten minutes holds ten times the joins of one minute, per device and in all.
+func TestJoinGuardHoldsAWindowOfRetries(t *testing.T) {
+	c := newGuardClock()
+	g := NewJoinGuard(JoinGuardConfig{Now: c.Now, After: instantAfter})
+	for d := 0; d < 16; d++ {
+		for i := 0; i < 900; i++ {
+			j := testJoin(t, 1)
+			j.JoinSalt[0], j.JoinSalt[1], j.JoinSalt[2] = byte(d), byte(i), byte(i>>8)
+			if err := g.Admit(context.Background(), "room", [32]byte{byte(d + 1)}, j, c.Now().UnixMilli()); err != nil {
+				t.Fatalf("device %d, join %d: %v", d, i, err)
+			}
+		}
+	}
+}
