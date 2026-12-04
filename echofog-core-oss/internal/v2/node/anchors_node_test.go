@@ -53,16 +53,21 @@ func TestAServerMailboxHasTheLimitsOfAnAnchorAndKnowsTheListed(t *testing.T) {
 	if node.ListedAnchor(server.rt, a) {
 		t.Fatal("listed before any list")
 	}
-	if err := server.rt.SetListedAnchors([][32]byte{a}); err != nil {
+	if err := listNodes(server.rt, 1, a); err != nil {
 		t.Fatal(err)
 	}
 	if !node.ListedAnchor(server.rt, a) || node.ListedAnchor(server.rt, b) {
 		t.Fatal("the list is not what was set")
 	}
-	if err := server.rt.SetListedAnchors([][32]byte{b}); err != nil {
+	if err := listNodes(server.rt, 2, b); err != nil {
 		t.Fatal(err)
 	}
 	if node.ListedAnchor(server.rt, a) || !node.ListedAnchor(server.rt, b) {
 		t.Fatal("a new list does not replace the old one")
 	}
+}
+
+func listNodes(rt *node.Runtime, seq uint64, n [32]byte) error {
+	_, err := rt.ApplyAnchorList(seq, []node.SignedAnchor{{Node: n}})
+	return err
 }

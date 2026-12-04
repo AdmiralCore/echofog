@@ -11,5 +11,11 @@ var ListedAnchor = func(r *Runtime, node [32]byte) bool { return r.listedAnchor(
 // ClientDialOpt is the dial options of the mailbox client.
 var ClientDialOpt = func(r *Runtime, device [32]byte) DialOpt { return r.clientDialOpt(device) }
 
+// SetAnchorDialHook lets a test choose the dial options of the address of a listed anchor.
+var SetAnchorDialHook = func(r *Runtime, f func(BootstrapTarget) DialOpt) { r.anchorDialHook = f }
+
+// AnchorPool are the anchors the node may choose now.
+var AnchorPool = func(r *Runtime) []AnchorCandidate { return r.anchorPool(func() []AnchorCandidate { return nil })() }
+
 // MailBatch is how the letters of one answer reach the chat.
 var MailBatch = mailBatch

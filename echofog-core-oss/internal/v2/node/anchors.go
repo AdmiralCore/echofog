@@ -201,14 +201,21 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 	})
 }
 
-// SetListedAnchors keeps the node IDs of the anchors of the signed list: as forwarding relays they
-// have a larger quota on this node's mailbox.
-func (r *Runtime) SetListedAnchors(nodes [][32]byte) error {
-	var raw []byte
-	for _, n := range nodes {
-		raw = append(raw, n[:]...)
-	}
-	return r.cfg.Store.Store(AnchorNamespace).Put(listedKey, raw)
+// SignedAnchor is one anchor of the signed list.
+type SignedAnchor struct {
+	Node     [32]byte
+	HS       [32]byte
+	Operator string
+	ASN      uint32
+	// Addrs are where its card may be asked for.
+	Addrs []BootstrapTarget
+}
+
+// ApplyAnchorList takes the anchors of a signed list that the caller has verified.
+func (r *Runtime) ApplyAnchorList(seq uint64, list []SignedAnchor) (bool, error) { return false, nil }
+
+func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []AnchorCandidate {
+	return configured
 }
 
 func (r *Runtime) listedAnchor(node [32]byte) bool {
