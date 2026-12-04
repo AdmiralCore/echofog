@@ -333,6 +333,7 @@ func TestNothingOvertakesTheLetterThatStartsTheSession(t *testing.T) {
 	w, a, b, l := racing(t)
 	w.send(a, b, "one")
 	w.pass(a, 5*time.Second) // no session: "one" is in the box
+	a.svc.Wait()             // its direct try may outlast the pass: it must not find the session below
 	l.mu.Lock()
 	l.open[b.self.Device] = true // a session appears
 	l.mu.Unlock()

@@ -198,10 +198,15 @@ func TestJoinsGoThroughTheGuard(t *testing.T) {
 	if d, ok := r.take(t); ok {
 		t.Fatalf("a heartbeat admitted a member without a join: %+v", d)
 	}
-	// a stale join is refused
-	r.inbound(t, pid(7), joinSignal(pid(7), pb.Action_ACTION_JOIN, 4, ts-10*60*1000))
+	// a stale join is refused: older than the join window of ten minutes
+	r.inbound(t, pid(7), joinSignal(pid(7), pb.Action_ACTION_JOIN, 4, ts-11*60*1000))
 	if d, ok := r.take(t); ok {
 		t.Fatalf("a stale join was delivered: %+v", d)
+	}
+	// one within the window passes
+	r.inbound(t, pid(8), joinSignal(pid(8), pb.Action_ACTION_JOIN, 5, ts-9*60*1000))
+	if _, ok := r.take(t); !ok {
+		t.Fatal("a join nine minutes old was refused")
 	}
 }
 
