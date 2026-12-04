@@ -7,6 +7,7 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
+	pb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -163,6 +165,9 @@ func (s *reachStore) forgetNode(node [32]byte) error {
 
 // reachState is what the runtime keeps about grants.
 type reachState struct {
+	// meet orders the making and replacing of the meeting secret.
+	meet sync.Mutex
+
 	// grants orders every grant, taken or given, against ForgetReach: none slips in beside the
 	// revocation of a contact. It is held before mu and the access manager's lock.
 	grants sync.Mutex
@@ -596,9 +601,71 @@ func ownRendezvous(passes []access.Info, target []byte, now time.Time) (access.I
 	return access.Info{}, false
 }
 
-// answerable is ownRendezvous over the passes active now.
+// answerable is ownRendezvous over the passes active now and the meeting secret of the account. A
+// circuit by the meeting secret has no pass: the result is of no Kind, and the handshake on the
+// circuit still admits by a pass.
 func (r *Runtime) answerable(target []byte) (access.Info, bool) {
-	return ownRendezvous(r.accessMgr.Reachable(), target, r.clock.Now())
+	now := r.clock.Now()
+	if in, ok := ownRendezvous(r.accessMgr.Reachable(), target, now); ok {
+		return in, true
+	}
+	meet, err := r.MeetSecret()
+	if err != nil || !ownMeeting(meet, target, now) {
+		return access.Info{}, false
+	}
+	return access.Info{State: access.Active, Secret: meet}, true
+}
+
+// ownMeeting says whether the target is an ID of the meeting secret that is answered now.
+func ownMeeting(secret, target []byte, now time.Time) bool {
+	_, ok := ownRendezvous([]access.Info{{State: access.Active, Secret: secret}}, target, now)
+	return ok
+}
+
+// ---- the meeting secret of the account -------------------------------------------------------------
+
+// MeetSecretTTL is how long a meeting secret lives before the next one replaces it. A contact that
+// still has the old one asks for the new one (EventMeetSecretStale).
+const MeetSecretTTL = 30 * 24 * time.Hour
+
+var meetKey = []byte("m/secret")
+
+// MeetSecret is the 16-byte meeting secret of this account, which contacts get in an introduction:
+// a node without a listener is found at its anchors under the IDs of this secret. It is made on the
+// first use and replaced after MeetSecretTTL.
+func (r *Runtime) MeetSecret() ([]byte, error) {
+	if r.reach.store == nil {
+		return nil, ErrClosed
+	}
+	r.reach.meet.Lock()
+	defer r.reach.meet.Unlock()
+	return meetSecretIn(r.reach.store.kv, r.clock.Now())
+}
+
+// meetSecretIn reads the meeting secret from the store, making a new one when there is none or it
+// is older than MeetSecretTTL (or dated that far ahead: the clock was wrong when it was made).
+func meetSecretIn(kv store.KV, now time.Time) ([]byte, error) {
+	v, err := kv.Get(meetKey)
+	switch {
+	case err == nil:
+		if len(v) == 8+pb.MeetSecretLen {
+			age := now.Sub(time.Unix(int64(binary.BigEndian.Uint64(v)), 0))
+			if age < MeetSecretTTL && age > -MeetSecretTTL {
+				return append([]byte(nil), v[8:]...), nil
+			}
+		}
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, fmt.Errorf("node: meeting secret: %w", err)
+	}
+	v = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
+	v = append(v, make([]byte, pb.MeetSecretLen)...)
+	if _, err := rand.Read(v[8:]); err != nil {
+		return nil, fmt.Errorf("node: meeting secret: %w", err)
+	}
+	if err := kv.Put(meetKey, v); err != nil {
+		return nil, fmt.Errorf("node: meeting secret: %w", err)
+	}
+	return append([]byte(nil), v[8:]...), nil
 }
 
 // answersByPassOnly: a hidden or unlisted node with an access manager answers circuits on the
