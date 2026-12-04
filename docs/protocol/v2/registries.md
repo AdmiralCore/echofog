@@ -106,7 +106,7 @@ uniqueness. A type without a stated maximum does not exist.
 | dht/2 | 0x40 FIND_NODE, 0x41 NODES, 0x42 FIND_VALUE, 0x43 VALUE, 0x44 STORE, 0x45 STORED, 0x46 ERROR |
 | pex/2 | 0x40 GET, 0x41 CARDS |
 | chat/2 | 0x40 DELIVER, 0x41 DELIVERED, 0x42 BUNDLE_GET, 0x43 BUNDLE |
-| mailbox/2 | 0x40 QUEUE_CREATE, 0x41 QUEUE_OK, 0x42 DEPOSIT, 0x43 DEPOSITED, 0x44 FETCH, 0x45 ITEMS, 0x46 ACK, 0x47 FORWARD, 0x48 ERROR |
+| mailbox/2 | 0x40 QUEUE_CREATE, 0x41 QUEUE_OK, 0x42 DEPOSIT, 0x43 DEPOSITED, 0x44 FETCH, 0x45 ITEMS, 0x46 ACK, 0x47 FORWARD, 0x48 ERROR, 0x49 FETCH_MANY |
 | relay/2 | 0x40 CONNECT, 0x41 INCOMING, 0x42 ACCEPT, 0x43 REFUSE, 0x44 CONNECTED, 0x45 REFUSED, 0x46 REGISTER, 0x47 REGISTERED, 0x48 PEER_ADDR |
 | exit/2 | 0x40 TCP_CONNECT, 0x41 RESULT, 0x42 DATA, 0x43 UDP_OPEN, 0x44 UDP_OK, 0x45 UDP_PKT, 0x46 ACCOUNT_GET, 0x47 ACCOUNT, 0x48 VOUCHER, 0x49 VOUCHER_RESULT, 0x4a PASS, 0x4b PASS_RESULT |
 | files/2 | 0x40 WANT, 0x41 CHUNK, 0x42 CANCEL, 0x43 DONE |
@@ -200,6 +200,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/card/2` | node card | 3800 bytes (envelope ≤ 4096) | 7 days for scopes public and peer, 30 days for scope invite (by the `scope` field) | objects.md §3 |
 | `echofog/prekeys/2` | chat prekey bundle (PQXDH) | 6144 | 30 days | objects.md §5 |
 | `echofog/devices/2` | device list (multi-device, later use) | 4096 | 30 days | objects.md §6 |
+| `echofog/anchors/1` | the anchors an account receives mail on | 508 (envelope ≤ 640) | 30 days | objects.md §6a |
 | `echofog/mailbox-hint/2` | mailbox rendezvous hint | 6144 (envelope ≤ 6400) | 6 hours | objects.md §7 |
 | `echofog/name/2` | crypto-username binding (format only; not stored in the v2 DHT) | 512 (envelope ≤ 768) | 30 days | objects.md §8 |
 | `echofog/release/2` | release manifest with co-signatures | 20000 | 400 days | objects.md §9 |
@@ -257,6 +258,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/mailbox2/forward` | sealing of a forwarded deposit to the mailbox relay | services.md §5 |
 | `echofog/mailbox2/fetch-auth` | signature input prefix of FETCH and ACK | services.md §5 |
 | `echofog/chat2/seal` | sealed-sender envelope key | services.md §4 |
+| `echofog/chat2/member-seal` | envelope key of a letter to a member of a space | services.md §4.2.2 |
 | `echofog/call2/sender-key` | per-sender media key | services.md §9 |
 | `echofog/call2/signal` | signature input prefix of forwarded call signals | services.md §9 |
 | `echofog/call2/epoch` | call epoch secret chain | services.md §9 |
@@ -439,3 +441,4 @@ least 3 answers and a strict majority agreeing within 2 s.
 | 15 | GROUP META (name and description) | [group-meta.md](group-meta.md) |
 | 16 | MEMBER PROFILE (name, avatar, contact permit) | [member-profile.md](member-profile.md) |
 | 17 | GROUP LOOK (the preset of a group's look, a file of the group; its media message is a `MSG` with `silent` = field 7, §5a) | [group-look.md](group-look.md) |
+| 18 | MEMBER KEYS (the ML-KEM key of a member) | [drafts/reach-card.md](drafts/reach-card.md) §7.5 |

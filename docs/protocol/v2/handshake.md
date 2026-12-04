@@ -565,3 +565,26 @@ reproduced them; the transcripts were then regenerated with application-valid in
 implementations MUST reproduce the current file before L1 is final. The generator's `-crosscheck`
 option recomputes any implementation's transcript file from its inputs and compares every
 initialisation step, every message's bytes and steps, and the final values listed above.
+
+## 13. Signed lists of the release keys
+
+The list of entry nodes is `"EFBL2" 0x00 | seq u64be | not_after u64be | key_len u8 | signer akey |
+body_len u32be | body | sig`, signed by a release key over every byte before the signature; ≤ 64 KiB.
+
+**Anchor list.** The same envelope with the magic `"EFAL2" 0x00`. It is a list of its own because an
+older build refuses a list of entry nodes with a line it does not know. Lines (empty ones and `#` are
+skipped):
+
+```
+anchor NODE_HEX64 HS_HEX64 OPERATOR ASN ADDRESS [ADDRESS [ADDRESS [ADDRESS]]]
+```
+
+`OPERATOR` is 1..32 bytes of `a-z 0-9 -`; `ASN` is the network number of the hosting provider, 1..2^32−1;
+an `ADDRESS` is a bare address line of the list of entry nodes (with `mask`, without `device`). At most
+**256** anchors. One bad line, an anchor named twice or too many anchors refuse the whole list; a reader
+applies only a `seq` above the one it applied.
+
+**Rotation of a release key.** `"EFRK2" 0x00 | seq u64be | old akey (33) | new akey (33) | sig_old (64) |
+sig_new (64)`; both signatures cover the bytes before them. It is accepted only when the old key is a
+current release key, both signatures verify, the keys are different Ed25519 keys and `seq` is not zero
+and above the applied rotation. Anything else, including a wrong length, changes nothing.
