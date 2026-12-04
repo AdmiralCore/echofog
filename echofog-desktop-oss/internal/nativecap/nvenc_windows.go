@@ -90,6 +90,7 @@ type nvEncoder struct {
 	width, height int
 	fps           int
 	layers        int
+	live          atomic.Int32 // the count set while the session runs, 0: layers (layers_set_windows.go)
 
 	fnList nvBuf
 	enc    unsafe.Pointer
@@ -349,7 +350,12 @@ func (e *nvEncoder) ready() bool                { return len(e.free) > 0 && e.er
 func (e *nvEncoder) askedChan() <-chan struct{} { return e.asked }
 func (e *nvEncoder) rateBps() uint64            { return e.bitrate.Load() }
 func (e *nvEncoder) label() string              { return e.name }
-func (e *nvEncoder) layerCount() int            { return e.layers }
+func (e *nvEncoder) layerCount() int {
+	if n := e.live.Load(); n > 0 {
+		return int(n)
+	}
+	return e.layers
+}
 
 func (e *nvEncoder) fail(err error) { e.err.CompareAndSwap(nil, &err) }
 func (e *nvEncoder) failed() error {
