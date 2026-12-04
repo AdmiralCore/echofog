@@ -3,6 +3,9 @@ package chatpb
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +33,17 @@ func deviceListFor(t *testing.T, account *keys.Signer, device keys.AKey) []byte 
 		t.Fatal(err)
 	}
 	return b
+}
+
+// Every label that a letter to a member of a space is bound to is in the registry.
+func TestMemberLetterLabelIsRegistered(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "docs", "protocol", "v2", "registries.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "| `"+MemberLetterLabel+"` |") {
+		t.Errorf("registries.md does not list %s", MemberLetterLabel)
+	}
 }
 
 func TestMemberLetter(t *testing.T) {
