@@ -23,6 +23,7 @@ var ErrPhotoTooBig = fmt.Errorf("%w: the picture of a group takes at most %d KiB
 type spaceMail interface {
 	Member(pub [32]byte) bool
 	Admits(pub [32]byte, m *chatpb.PersonalMessageProto) bool
+	Heard(ctx context.Context, pub [32]byte)
 	Reach(ctx context.Context, node [32]byte)
 	SyncSpace(c convlog.Conv)
 	Start()
@@ -53,6 +54,7 @@ func (l SpaceLetters) TakeMember(ctx context.Context, pub [32]byte, pm *chatpb.P
 	if !ok || !m.Admits(pub, pm) {
 		return nil
 	}
+	m.Heard(ctx, pub)
 	_, err := l.a.TakeIncoming(ctx, keys.New(keys.Ed25519, pub[:]).ID(), pm)
 	return err
 }

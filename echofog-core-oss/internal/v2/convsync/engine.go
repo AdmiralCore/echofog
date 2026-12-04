@@ -325,7 +325,9 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		return err
 	case errors.Is(err, convlog.ErrNotParticipant) || errors.Is(err, convlog.ErrForbidden):
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
-		e.askSync(ctx, from, c)
+		if c.Kind != convlog.KindGroup || e.mayAsk(c, pub) {
+			e.askSync(ctx, from, c)
+		}
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
 		e.exchanged(c, pub)
 		e.markActive(c)

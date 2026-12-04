@@ -828,6 +828,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 			var (
 				batch []fetched
 				blobs [][]byte
+				at    []uint64
 			)
 			for _, it := range items.Items {
 				q := byID[string(it.Queue)]
@@ -844,10 +845,11 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 				}
 				batch = append(batch, fetched{q, it.ID, key})
 				blobs = append(blobs, it.Blob)
+				at = append(at, it.Stored)
 			}
 			// An item the handler did not process stays on the relay for a later attempt until its
 			// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
-			taken := r.handle(ctx, blobs)
+			taken := r.handle(WithStored(ctx, blobs, at), blobs)
 			acks := map[*QueueAuth][][]byte{}
 			for i, f := range batch {
 				if i < len(taken) && taken[i] {

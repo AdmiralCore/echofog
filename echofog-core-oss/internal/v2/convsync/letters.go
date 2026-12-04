@@ -197,6 +197,7 @@ func (e *Engine) TakeMember(ctx context.Context, pub [32]byte, m *chatpb.Persona
 	if !e.Admits(pub, m) {
 		return nil
 	}
+	e.Heard(ctx, pub)
 	_, err := e.Take(ctx, NodeOf(pub), m)
 	return err
 }

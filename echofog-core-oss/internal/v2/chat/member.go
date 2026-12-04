@@ -14,6 +14,7 @@ import (
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -248,12 +249,27 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 		if b.Control != nil {
 			b.Control(node, c)
 		}
-	} else if err := b.Handler.TakeMember(ctx, pub, pm); err != nil {
+	} else if err := b.Handler.TakeMember(withLetterStored(ctx, envelope), pub, pm); err != nil {
 		return true, false
 	}
 	// should this not be written, the letter may be taken again, which the log makes harmless
 	_ = b.Seen.PutTTL(seen, []byte{1}, memberSeenFor)
 	return true, true
+}
+
+type letterStoredKey struct{}
+
+func withLetterStored(ctx context.Context, envelope []byte) context.Context {
+	if at, ok := mailbox.StoredAt(ctx, envelope); ok {
+		return context.WithValue(ctx, letterStoredKey{}, at)
+	}
+	return ctx
+}
+
+// LetterStored is when the anchor stored the letter of a member that is being taken with ctx.
+func LetterStored(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(letterStoredKey{}).(time.Time)
+	return at, ok
 }
 
 // spaceMail says whether a message is one of those a letter to a member carries: an event of a log, a
