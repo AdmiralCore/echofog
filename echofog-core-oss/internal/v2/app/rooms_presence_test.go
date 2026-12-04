@@ -603,3 +603,36 @@ func TestARoomItsStarterLeftIsStillWrittenOutside(t *testing.T) {
 		t.Logf("%d stayed: %d letters to the outsider, at most %d letters by a node", stayers, toOut, all)
 	}
 }
+
+// While whoever started a room is in it, nobody else writes it into queues, one with a lower ID included.
+func TestWhileItsStarterIsInARoomTheOthersWriteNothingOfIt(t *testing.T) {
+	w, ns, id := roomTeam(t, 3)
+	byID := slices.Clone(ns)
+	slices.SortFunc(byID, func(a, b *gNode) int { return slices.Compare(a.node[:], b.node[:]) })
+	low, out, starter := byID[0], byID[1], byID[2]
+	w.mu.Lock()
+	w.session = func(a, b [32]byte) bool { return a != out.node && b != out.node }
+	w.mu.Unlock()
+	c := enterRoom(t, starter, id)
+	w.drain()
+	in := map[*gNode]app.GroupCallInfo{starter: c, low: c}
+	stay(t, id, in)
+	w.forgetSent()
+	for s := 1; s <= 90; s++ { // half an hour in steps of 20 seconds
+		w.later(20 * time.Second)
+		if s%2 == 0 {
+			stay(t, id, in)
+			w.drain()
+		}
+		for _, n := range []*gNode{low, starter} {
+			n.app.RoomBeaconsForTest()
+			w.drain()
+		}
+	}
+	if l, _ := sentBy(w, low, out); l != 0 {
+		t.Errorf("one who stays wrote %d letters beside the starter", l)
+	}
+	if l, _ := sentBy(w, starter, out); l < 5 {
+		t.Errorf("the starter wrote %d letters", l)
+	}
+}
