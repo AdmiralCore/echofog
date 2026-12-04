@@ -804,6 +804,29 @@ public final class HostTests {
                 check(FetchRun.PERIOD_MS >= TimeUnit.MINUTES.toMillis(15), "less than 15 minutes"));
     }
 
+    private static void backTests() {
+        test("back asks the page and stays while it closed something", () -> {
+            List<String> asked = new ArrayList<>();
+            int[] left = new int[1];
+            Back.press((script, answer) -> {
+                asked.add(script);
+                answer.got("true");
+            }, () -> left[0]++);
+            same(asked, Collections.singletonList(Back.ASK), "the question");
+            same(left[0], 0, "left the app");
+        });
+        test("back leaves when the page has nothing to close or no page", () -> {
+            for (String value : new String[] {"false", "null", "", null}) {
+                int[] left = new int[1];
+                Back.press((script, answer) -> answer.got(value), () -> left[0]++);
+                same(left[0], 1, "answer " + value);
+            }
+            int[] left = new int[1];
+            Back.press(null, () -> left[0]++);
+            same(left[0], 1, "no page");
+        });
+    }
+
     public static void main(String[] args) {
         lifecycleTests();
         stateTests();
@@ -818,6 +841,7 @@ public final class HostTests {
         sealingTests();
         assetTests();
         blobTests();
+        backTests();
         System.out.println(failures == 0 ? "OK" : failures + " failure(s)");
         System.exit(failures == 0 ? 0 : 1);
     }

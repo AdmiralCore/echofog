@@ -1,7 +1,8 @@
 <script>
   // The one dialog the app shows for confirmations (see stores/dialog.js). Enter confirms,
   // Escape or a click outside cancels; focus starts on the safe answer for destructive actions.
-  import { tick } from 'svelte';
+  import { backLayer } from '../../back.js';
+  import { tick, onDestroy } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../../motion.js';
   import { dialog, answer } from '../../stores/dialog.js';
   import Icon from './Icon.svelte';
@@ -20,6 +21,10 @@
     if (e.key === 'Escape') { e.preventDefault(); answer(false); }
     if (e.key === 'Enter' && document.activeElement !== cancelBtn) { e.preventDefault(); answer(true); }
   }
+
+  const back = backLayer(() => answer(false));
+  $: back.set(!!$dialog);
+  onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={onKey} />

@@ -8,7 +8,8 @@
      * replaces the label and the hint of a row.
      * Keys: arrows move, Home/End jump, Enter or Space pick, Escape closes and returns focus.
      */
-    import { createEventDispatcher, tick } from 'svelte';
+    import { backLayer } from '../../back.js';
+    import { createEventDispatcher, tick, onDestroy } from 'svelte';
     import Icon from './Icon.svelte';
     import { originOf, menuDelay } from '../../motion.js';
 
@@ -71,6 +72,10 @@
         else if (e.key === 'End') { e.preventDefault(); btns[btns.length - 1]?.focus(); }
         else if (e.key === 'Tab') { close(false); }
     }
+
+    const back = backLayer(() => close());
+    $: back.set(open);
+    onDestroy(back.destroy);
 </script>
 
 <svelte:window on:resize={() => open && place()} />
