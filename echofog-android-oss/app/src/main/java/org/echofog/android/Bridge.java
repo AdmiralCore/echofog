@@ -82,6 +82,13 @@ final class Bridge {
     private static final Pattern METHOD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     // the first argument, when it is a string with nothing to unescape
     private static final Pattern FIRST_STRING = Pattern.compile("^\\s*\\[\\s*\"([^\"\\\\]*)\"\\s*[,\\]]");
+    // The arguments of the calls the host decides about, as the page's adapter writes them. The host has no JSON
+    // parser of its own, so what is not exactly this (an escape, another count) is refused: the core would read
+    // a name the host did not.
+    private static final Pattern ONE_STRING = Pattern.compile("\\s*\\[\\s*\"[^\"\\\\]+\"\\s*]\\s*");
+    private static final Pattern JOIN =
+            Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"[^\"\\\\]*\"\\s*]\\s*");
+    private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
     private static final String HOST = "host\n";
@@ -180,12 +187,21 @@ final class Bridge {
         }
         if ("InviteToCall".equals(method)) {
             // ringing somebody is the user's act: the host asks, whatever in the page called
+            if (!ONE_STRING.matcher(args).matches()) {
+                err(page, id, UNREAD); // the question could not say who is called
+                return;
+            }
             host.callInvite(args, once(page, id, method, args, result -> host.callInvited(callId(result))));
             return;
         }
         if ("JoinRoom".equals(method)) {
             // the host makes the phone ready for a call first: the user's yes, the microphone and its service
-            host.callJoin(firstString(args), once(page, id, method, args, result -> host.callJoined(result != null)));
+            Matcher join = JOIN.matcher(args);
+            if (!join.matches()) {
+                err(page, id, UNREAD); // the yes said to one call must not go to a call the host cannot name
+                return;
+            }
+            host.callJoin(join.group(1), once(page, id, method, args, result -> host.callJoined(result != null)));
             return;
         }
         if ("LeaveRoom".equals(method)) {

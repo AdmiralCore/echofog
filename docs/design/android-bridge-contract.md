@@ -50,7 +50,9 @@ in its own dialog first.
   a leaf of a call tree. No call starts without the user's yes on a button of the host: `InviteToCall` is held until
   the host's dialog is answered; the page's microphone and `JoinRoom` are covered by that yes, by "accept" of an
   incoming call, or are asked about in a dialog of their own. A yes counts for one call (the one it was said about)
-  and for a minute. The host then holds `JoinRoom` until the phone is ready: the microphone permission (asked at the
+  and for a minute. The host reads the arguments of the two itself and refuses what is not exactly the plain strings
+  the adapter writes (two for `JoinRoom`, one for `InviteToCall`; no escapes), so that a yes is never spent on a call
+  the host could not name. The host then holds `JoinRoom` until the phone is ready: the microphone permission (asked at the
   call) and the service of the call; it ends both with `LeaveRoom`, with the page, with the call in the core, with
   "end" in its notification, or when the media link stays down for a minute. The page gets the microphone only, never
   the camera yet.

@@ -240,6 +240,10 @@ final class CallGate {
 
     /** The page joins a call; ok lets the join reach the core, and joined() must follow it. */
     synchronized void join(String callId, Waiter waiter) {
+        if (callId == null) {
+            waiter.no(Refusal.DECLINED); // no yes is about a call nobody named
+            return;
+        }
         if (refused != null) {
             Refusal why = refused;
             refused = null;
@@ -274,6 +278,8 @@ final class CallGate {
                     return;
                 }
                 waiting.add(waiter);
+                // callId is null for the microphone only, which the page asks for before its join; that join
+                // names its call and is held to the one the yes was about (boundCall)
                 boolean said = consented && (callId == null || consentCall == null || consentCall.equals(callId));
                 boundCall = said && consentCall != null ? consentCall : callId;
                 if (said) {
