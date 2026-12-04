@@ -73,6 +73,12 @@ type oneViewerState struct {
 	one  bool
 }
 
+// tell is the call that gives the encoder its layers once the manager's lock is released.
+func (s *oneViewerState) tell(n int) func() {
+	enc := s.enc
+	return func() { enc.SetTemporalLayers(n) }
+}
+
 // oneViewerLocked tells the encoders of our streams how many layers who watches them calls for.
 // It runs on every change of a stream's tree, before a viewer's key picture is asked for, and with
 // the rate loop (a path that turns relayed, the end of the wait). m.mu must be held.
@@ -112,6 +118,6 @@ func (m *CallManager) oneViewerLocked(room *ActiveRoomState, now time.Time) {
 		}
 		m.logger.Info("Temporal layers of our stream follow who watches", "stream", id, "one_layer", one,
 			"subscribers", len(sm.Subscribers))
-		m.later(func() { enc.SetTemporalLayers(n) })
+		m.later(s.tell(n))
 	}
 }

@@ -134,6 +134,20 @@ func TestRoom_OneViewerGetsOneLayer(t *testing.T) {
 	assert.Equal(t, []string{"layers 1", "layers 0"}, enc.layers(), "alone again for 2 s: still all layers")
 }
 
+// The calls to the encoder run after the manager's lock is released, so two of them may run in the
+// other order: what the encoder keeps must still be the latest decision.
+func TestOneViewerTellsTheLatest(t *testing.T) {
+	enc := &layeredFake{}
+	s := &oneViewerState{enc: enc}
+	one := s.tell(1)
+	all := s.tell(0)
+	all()
+	one()
+	got := enc.layers()
+	require.NotEmpty(t, got)
+	assert.Equal(t, "layers 0", got[len(got)-1], "%v", got)
+}
+
 // Without the switch the call leaves the encoder's layers alone.
 func TestRoom_AdaptiveLayersOffByDefault(t *testing.T) {
 	m := newMesh()
