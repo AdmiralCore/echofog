@@ -265,6 +265,9 @@ type Server struct {
 	// clamped, but each one means an item was deducted without being found (AD19).
 	underflows atomic.Uint64
 
+	// draining is the end of the mail role (SetDraining).
+	draining atomic.Bool
+
 	salt [32]byte
 
 	// mu serialises queue accounting, quota counters and the waiter set. Store I/O happens under
@@ -769,7 +772,7 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 		}
 	}
 
-	if !s.admit(p.SID) {
+	if s.draining.Load() || !s.admit(p.SID) {
 		return 0, ErrRefused
 	}
 	now := s.now()
@@ -902,6 +905,10 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 		s.mu.Unlock()
 		return StatusFull, nil, nil
 	}
+	if !s.trafficAllowsLocked(now, uint64(len(m.Blob))) {
+		s.mu.Unlock()
+		return StatusFull, nil, nil
+	}
 	if !s.quotaAllowsLocked(now, p, 1, uint64(len(m.Blob))) {
 		s.mu.Unlock()
 		return StatusRefused, nil, nil
@@ -1003,6 +1010,7 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 		s.mu.Unlock()
 		return 0, nil, err
 	}
+	s.trafficAddLocked(now, uint64(len(m.Blob)))
 	s.mu.Unlock()
 
 	s.notify(string(m.Queue))
@@ -1243,14 +1251,14 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 	if s.cfg.Forwarder == nil || len(m.Relay) != 32 {
 		return StatusRefused, nil
 	}
-	if s.cfg.Metered {
+	if s.cfg.Metered || s.draining.Load() {
 		return StatusRefused, nil
 	}
 	now := s.now()
 	connected := s.cfg.Forwarder.Connected(m.Relay)
 
 	s.mu.Lock()
-	if !s.quotaAllowsLocked(now, p, 1, uint64(len(m.Sealed))) {
+	if !s.trafficAllowsLocked(now, uint64(len(m.Sealed))) || !s.quotaAllowsLocked(now, p, 1, uint64(len(m.Sealed))) {
 		s.mu.Unlock()
 		return StatusRefused, nil
 	}
@@ -1279,6 +1287,7 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 		s.mu.Unlock()
 		return 0, err
 	}
+	s.trafficAddLocked(now, uint64(len(m.Sealed)))
 	s.mu.Unlock()
 
 	fctx, cancel := context.WithCancel(ctx)
@@ -1713,6 +1722,11 @@ scan:
 			return nil, false, err
 		}
 	}
+	var given uint64
+	for _, it := range items {
+		given += uint64(len(it.Blob))
+	}
+	s.trafficAddLocked(now, given)
 	return items, more, nil
 }
 
