@@ -105,3 +105,6 @@ export function tileTransfer(transfers, item, m, conv) {
 
 /** Is the file of a transfer on this computer? */
 export const onDevice = (x) => !!x && (x.dir === 'out' ? !!x.path : x.state === 'done' && !x.cleared);
+
+/** The messages a reaction put under m (on) or taken back from it goes to. */
+export const reactionTargets = (m, emoji, on) => [m.id];

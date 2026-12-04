@@ -1,0 +1,93 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { installDom, fakeClock, mount, unmountAll, all, byClass, flush } from './ui-harness.mjs';
+import { moduleOf, Slot } from './hide-stubs.mjs';
+import * as rules from '../src/lib/album.js';
+
+// The album's bubble, menu, grid and viewer on a fake DOM.
+
+installDom();
+fakeClock();
+
+const { writable, get } = await import('./svelte-store-stub.mjs');
+
+const ID = 'a'.repeat(32);
+const fid = (k) => String(k).repeat(32).slice(0, 32);
+const CAN = { react: true, reply: true, edit: true, delete: true, pin: false };
+const photo = (i, extra = {}) => ({
+  id: 'p' + i, mine: true, sender: '', ts: 1000 + i, deleted: false, reactions: [], can: CAN, meta: JSON.stringify({ album: { id: ID, i, n: 3 } }),
+  file: { fid: fid(i + 1), name: `p${i}.jpg`, size: 10 + i, mime: '' }, text: `p${i}.jpg`, ...extra,
+});
+
+const calls = [];
+const messages = writable([]);
+const transfers = writable({});
+const viewer = writable(null);
+const opened = [];
+const chat = {
+  nameOf: writable(() => ''), quoteOf: writable(() => null), authorName: writable(() => 'я'),
+  openMenu: (_e, m) => opened.push(m), startReply() {}, startEdit() {}, showThread() {}, goTo() {}, dropDraftOf() {}, fullTime: () => '', openLink() {},
+};
+const t = writable((k, p) => (p ? k + ' ' + JSON.stringify(p) : k));
+const chats = {
+  messages,
+  react: async (...a) => { calls.push(['react', ...a]); return true; },
+  deleteMessage: async (...a) => { calls.push(['delete', ...a]); return true; },
+  pinMessage: async () => true,
+  preview: () => '',
+  send: async () => true,
+};
+const stubs = {
+  '../../i18n/index.js': { t, lang: writable('ru'), tr: (k) => k, intlLocale: () => 'ru' },
+  '../../stores/chats.js': chats,
+  '../../stores/session.js': { me: writable({ id: 'me' }) },
+  '../../stores/saved.js': { savedIds: writable(new Set()), toggleSaved: async () => null, saveAsFile: async () => {}, jumpTo: writable(null) },
+  '../../stores/dialog.js': { ask: async (q) => { calls.push(['ask', q.message]); return true; } },
+  '../../stores/files.js': { transfers, accept: (id) => calls.push(['accept', id]), openFile: () => {}, progress: () => 0 },
+  '../../stores/album.js': { viewer, closeViewer: () => viewer.set(null), openViewer: (...a) => opened.push(a), pictureOf: async () => '' },
+  '../../album.js': rules,
+  '../../format.js': { bytes: String, time: () => '' },
+  '../../platform.js': { offers: () => false },
+  '../../api.js': { copy: async () => true },
+  './context.js': { useChat: () => chat, stateOf: () => 'sent' },
+  '../../components/ui/Popover.svelte': { default: Slot },
+};
+globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
+
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); flush(); };
+const press = async (el) => { for (const f of el.handlers.click || []) f({ stopPropagation() {}, preventDefault() {}, currentTarget: el, target: el }); await settle(); };
+const of = (k) => calls.filter((c) => c[0] === k);
+
+afterEach(() => { unmountAll(); calls.length = 0; opened.length = 0; viewer.set(null); transfers.set({}); });
+
+// ---- 1: reactions and the state of every picture show on the album ----------------------------------------------
+
+const liked = () => [
+  photo(0, { reactions: [{ emoji: '👍', count: 1, mine: false, by: ['bob'] }] }),
+  photo(1, { reactions: [{ emoji: '👍', count: 2, mine: true, by: ['bob', 'me'] }, { emoji: '🔥', count: 1, mine: false, by: ['carol'] }] }),
+  photo(2, { pending: true, state: 'queued' }),
+];
+
+test('a reaction to any picture of an album shows under the album, each person once', () => {
+  const [m] = rules.collapse(liked()).list;
+  assert.deepEqual(m.reactions.map((r) => [r.emoji, r.count, r.mine, r.by]), [['👍', 2, true, ['bob', 'me']], ['🔥', 1, false, ['carol']]]);
+  assert.ok(m.pending, 'one picture still on its way');
+  assert.equal(m.state, 'queued');
+  const failed = rules.collapse([photo(0), photo(1, { failed: true, state: 'expired' }), photo(2, { pending: true, state: 'queued' })]).list[0];
+  assert.ok(failed.failed, 'one picture did not go');
+});
+
+test('taking a reaction back under the album takes it from the pictures that carry it', async () => {
+  const [m] = rules.collapse(liked()).list;
+  assert.deepEqual(rules.reactionTargets(m, '👍', false), ['p1']);
+  assert.deepEqual(rules.reactionTargets(m, '😂', true), ['p0'], 'a new one goes on the first');
+  const { default: Menu } = await import('../src/lib/features/chat/MessageMenu.svelte');
+  const { target } = mount(Menu, { conv: { id: 'c', kind: 'group' }, m, anchor: null });
+  await press(all(target, (e) => e.attrs.title === '👍')[0]);
+  assert.deepEqual(of('react'), [['react', 'p1', '👍', false]]);
+  const { default: Bubble } = await import('../src/lib/features/chat/MessageBubble.svelte');
+  calls.length = 0;
+  const bubble = mount(Bubble, { m, conv: { id: 'c', kind: 'group' } });
+  await press(byClass(bubble.target, 'rx')[0]);
+  assert.deepEqual(of('react'), [['react', 'p1', '👍', false]]);
+});
