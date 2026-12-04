@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,6 +70,27 @@ type Limits struct {
 	// One FETCH long-poll (services.md §5.3) and its page.
 	FetchWait  time.Duration
 	FetchItems int
+	// MaxWaiters bounds the long-polls parked on the relay, MaxWaitersPerKey those on one queue.
+	MaxWaiters       int
+	MaxWaitersPerKey int
+	// NewSessionsPerSecond bounds how fast sessions the relay has not seen start to read or create
+	// queues, so that a restart of an anchor is not met by all its recipients at once.
+	NewSessionsPerSecond int
+}
+
+// KnownAnchorFactor multiplies the daily quota of a forwarding relay that is a listed anchor.
+const KnownAnchorFactor = 50
+
+// AnchorLimits are the limits of an anchor: a mailbox relay that an account keeps its queues on and
+// that wakes it at once. Items stay 14 days, and what a forwarding replay is remembered as long.
+func AnchorLimits() Limits {
+	l := DefaultLimits()
+	l.PrivateItems, l.PrivateBytes = 2000, 20<<20
+	l.QueuesPerNode = 256
+	l.MaxWaiters = 50000
+	l.NewSessionsPerSecond = 200
+	l.ItemTTL, l.DedupeTTL = 14*24*time.Hour, 14*24*time.Hour
+	return l
 }
 
 // DefaultLimits returns the normative limits of services.md §5.
@@ -90,6 +113,10 @@ func DefaultLimits() Limits {
 		DedupeTTL:        7 * 24 * time.Hour,
 		FetchWait:        MaxWait,
 		FetchItems:       500,
+		MaxWaiters:       MaxWaiters,
+		MaxWaitersPerKey: MaxWaitersPerKey,
+
+		NewSessionsPerSecond: 100,
 	}
 }
 
@@ -105,6 +132,8 @@ func (l Limits) withDefaults() Limits {
 		{&l.QueuesPerNode, d.QueuesPerNode},
 		{&l.QuotaItemsPerDay, d.QuotaItemsPerDay}, {&l.QuotaFactor, d.QuotaFactor},
 		{&l.FetchItems, d.FetchItems},
+		{&l.MaxWaiters, d.MaxWaiters}, {&l.MaxWaitersPerKey, d.MaxWaitersPerKey},
+		{&l.NewSessionsPerSecond, d.NewSessionsPerSecond},
 	} {
 		if *f.dst == 0 {
 			*f.dst = f.v
@@ -205,6 +234,9 @@ type Config struct {
 	// Forwarder makes this node a forwarding relay F (services.md 5.3): a FORWARD for another relay
 	// is passed on. Nil: such a FORWARD is answered relay-unreachable.
 	Forwarder Forwarder
+	// IsKnownAnchor says that a node is an anchor of the signed list: its quota as F is
+	// KnownAnchorFactor times larger. It is called with the server locked and must not call it.
+	IsKnownAnchor func(node [32]byte) bool
 }
 
 // Forwarder carries a FORWARD to the mailbox relay it names, over a session of this node.
@@ -236,8 +268,13 @@ type Server struct {
 	// it; a mailbox relay's writes are small and this keeps the quotas exact without a second
 	// consistency mechanism.
 	mu        sync.Mutex
-	waiters   map[string][]chan struct{}
+	waiters   map[string][]*waiter
 	waiterNum int
+
+	// sessions that were admitted to read or create queues, and the tokens left for new ones
+	admitted map[[16]byte]struct{}
+	tokens   float64
+	tokensAt time.Time
 
 	// fwdMu serialises the dedupe check and the deposit of one sealed body.
 	fwdMu sync.Mutex
@@ -247,7 +284,8 @@ type Server struct {
 }
 
 // MaxWaiters bounds the goroutines parked in long-poll FETCH, so a peer cannot hold one per
-// stream indefinitely. Hitting the cap returns an empty ITEMS instead of blocking.
+// stream indefinitely. Hitting the cap returns an empty ITEMS instead of blocking. Both are the
+// defaults of the limits of the same name.
 const (
 	MaxWaiters       = 256
 	MaxWaitersPerKey = 8
@@ -271,8 +309,10 @@ func New(cfg Config) (*Server, error) {
 		rnd:     cfg.Rand,
 		log:     cfg.Log,
 		hs:      cfg.HS,
-		waiters: map[string][]chan struct{}{},
+		waiters: map[string][]*waiter{},
 		dials:   map[[16]byte][]time.Time{},
+
+		admitted: map[[16]byte]struct{}{},
 	}
 	if cfg.Limits != nil {
 		s.lim = cfg.Limits.withDefaults()
@@ -726,6 +766,9 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 		}
 	}
 
+	if !s.admit(p.SID) {
+		return 0, ErrRefused
+	}
 	now := s.now()
 	rec := queueRecord{
 		Public:  m.Public,
@@ -764,10 +807,10 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 }
 
 // Deposit stores one blob in a queue. It returns the DEPOSITED status and, when stored, the item
-// id. A sender that is not the queue owner is external: "no queue", "full", a missing proof and a
-// bad proof all answer one StatusRefused, so the relay is not an oracle for whether a public queue
-// exists or how full it is (AD20, services.md 5.1). The owner is on the authenticated path and keeps
-// the real codes; its bad proof is ErrPowInvalid (ERROR{0x100} in handler.go). A direct deposit into
+// id. A sender that is not the queue owner is external: it hears apart "no queue", "full" and a
+// missing or bad proof (StatusBadPow), which only somebody who was given the queue ID can ask about,
+// and nothing else (AD20, services.md 5.1). The owner is on the authenticated path; its bad proof is
+// ErrPowInvalid (ERROR{0x100} in handler.go). A direct deposit into
 // a public queue is deduplicated by the envelope, so one proof of work buys one slot (services.md 5.2).
 func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if len(m.Queue) != QueueSize {
@@ -787,8 +830,7 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if err != nil {
 		s.mu.Unlock()
 		if errors.Is(err, ErrUnknownQueue) {
-			// Without a record there is no owner to authenticate, so every sender is external here.
-			return StatusRefused, nil, nil
+			return StatusUnknownQueue, nil, nil
 		}
 		return 0, nil, err
 	}
@@ -802,7 +844,7 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if rec.Public && !ValidPow(m.Queue, m.Blob, m.Pow, rec.PowBits) {
 		s.mu.Unlock()
 		if external {
-			return StatusRefused, nil, nil
+			return StatusBadPow, nil, nil
 		}
 		if m.Pow == 0 {
 			return StatusPowRequired, nil, nil
@@ -846,9 +888,6 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	items, bytes := s.queueLimits(rec)
 	if int(rec.Count)+1 > items || rec.Bytes+int64(len(m.Blob)) > bytes {
 		s.mu.Unlock()
-		if external {
-			return StatusRefused, nil, nil
-		}
 		return StatusFull, nil, nil
 	}
 	total, err := s.totalLocked(rec.Public)
@@ -858,9 +897,6 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	}
 	if int(total.Items)+1 > s.lim.TotalItems || total.Bytes+uint64(len(m.Blob)) > uint64(s.lim.TotalBytes) {
 		s.mu.Unlock()
-		if external {
-			return StatusRefused, nil, nil
-		}
 		return StatusFull, nil, nil
 	}
 	if !s.quotaAllowsLocked(now, p, 1, uint64(len(m.Blob))) {
@@ -979,8 +1015,15 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 	if len(m.After) != 0 && len(m.After) != ItemSize {
 		return nil, false, ErrBadRequest
 	}
-	if err := VerifyAuth(s.authKeyOf(m.Queue), m.Auth, OpFetch, p.SID, m.Queue, m.Req); err != nil {
+	key, err := s.authKeyOf(m.Queue)
+	if err != nil {
 		return nil, false, err
+	}
+	if err := VerifyAuth(key, m.Auth, OpFetch, p.SID, m.Queue, m.Req); err != nil {
+		return nil, false, err
+	}
+	if !s.admit(p.SID) {
+		return nil, false, ErrRefused
 	}
 	limit := int(m.Max)
 	if limit == 0 {
@@ -1016,7 +1059,7 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 			return items, more, nil
 		}
 
-		ch, ok := s.addWaiter(string(m.Queue))
+		w, ok := s.addWaiter(string(m.Queue))
 		if !ok {
 			return items, more, nil
 		}
@@ -1028,38 +1071,38 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 		s.mu.Lock()
 		if err := s.pruneExpiredLocked(now); err != nil {
 			s.mu.Unlock()
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, err
 		}
 		rec, err = s.loadQueueLocked(m.Queue, now)
 		if err != nil {
 			s.mu.Unlock()
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, err
 		}
 		items, more, err = s.itemsLocked(m.Queue, rec, m.After, limit, now)
 		s.mu.Unlock()
 		if err != nil || len(items) > 0 {
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return items, more, err
 		}
 
 		remaining := deadline.Sub(s.now())
 		if remaining <= 0 {
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, nil
 		}
 		if remaining > s.lim.FetchWait {
 			remaining = s.lim.FetchWait
 		}
 		select {
-		case <-ch:
+		case <-w.ch:
 		case <-s.aft(remaining):
 		case <-ctx.Done():
-			s.removeWaiter(string(m.Queue), ch)
+			s.removeWaiter(w)
 			return nil, false, ctx.Err()
 		}
-		s.removeWaiter(string(m.Queue), ch)
+		s.removeWaiter(w)
 	}
 }
 
@@ -1069,7 +1112,11 @@ func (s *Server) Ack(p Peer, m Ack) error {
 	if len(m.Queue) != QueueSize {
 		return ErrBadRequest
 	}
-	if err := VerifyAuth(s.authKeyOf(m.Queue), m.Auth, OpAck, p.SID, m.Queue, m.Req); err != nil {
+	key, err := s.authKeyOf(m.Queue)
+	if err != nil {
+		return err
+	}
+	if err := VerifyAuth(key, m.Auth, OpAck, p.SID, m.Queue, m.Req); err != nil {
 		return err
 	}
 	if len(m.IDs) > MaxAckIDs {
@@ -1187,8 +1234,8 @@ const (
 // forwardOn is the role F: pass a FORWARD on to the mailbox relay it names. F cannot read the sealed
 // deposit. The sender's quota per day (node ID and unit) is checked first and spent whatever M
 // answers; a new connection costs one of ten dials a minute for the sender's session. The caller is
-// the external sender, so F keeps only stored and too-large and maps every other status, including
-// its own relay-unreachable, to refused (services.md 5.3, AD20).
+// the external sender, so what M answered goes back through ExternalStatus, and F's own
+// relay-unreachable is refused (services.md 5.3).
 func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, error) {
 	if s.cfg.Forwarder == nil || len(m.Relay) != 32 {
 		return StatusRefused, nil
@@ -1247,23 +1294,12 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 		if r.err != nil {
 			return StatusRefused, nil
 		}
-		return externalStatus(r.st), nil
+		return ExternalStatus(r.st), nil
 	case <-s.aft(ForwardTimeout):
 		cancel()
 		return StatusRefused, nil
 	case <-ctx.Done():
 		return StatusRefused, nil
-	}
-}
-
-// externalStatus is what an external sender may see of a mailbox answer (services.md 5.1, 5.3): only
-// stored and too-large keep their meaning; 1, 2, 4, 5 and 6 all collapse into refused.
-func externalStatus(st uint32) uint32 {
-	switch st {
-	case StatusStored, StatusTooLarge:
-		return st
-	default:
-		return StatusRefused
 	}
 }
 
@@ -1337,16 +1373,21 @@ func (s *Server) openAuthKey(queue []byte, rec queueRecord) []byte {
 	return nil
 }
 
-func (s *Server) authKeyOf(queue []byte) []byte {
+// authKeyOf returns the key of a queue, nil when there is none. A read of the store that failed is an
+// error: nothing is known of the queue then, and the recipient must not take it for gone.
+func (s *Server) authKeyOf(queue []byte) ([]byte, error) {
 	raw, err := s.cfg.Store.Get(queueKey(queue))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("mailbox: reading a queue: %w", err)
 	}
 	rec, err := parseQueueRecord(raw)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return s.openAuthKey(queue, rec)
+	return s.openAuthKey(queue, rec), nil
 }
 
 func (s *Server) queueLimits(rec queueRecord) (int, int64) {
@@ -1584,6 +1625,12 @@ func (s *Server) applyExpiryDeltasLocked(deltas []*expiryDelta, now time.Time) e
 // itemsLocked returns one page and reaps expired records left by an older layout. Live expiry is
 // handled by pruneExpiredLocked. The caller holds s.mu.
 func (s *Server) itemsLocked(q []byte, rec queueRecord, after []byte, limit int, now time.Time) ([]Item, bool, error) {
+	var used int
+	return s.pageLocked(q, rec, after, limit, now, &used)
+}
+
+// pageLocked is itemsLocked for a page that several queues share: used is what the page holds already.
+func (s *Server) pageLocked(q []byte, rec queueRecord, after []byte, limit int, now time.Time, used *int) ([]Item, bool, error) {
 	if limit <= 0 {
 		return nil, false, nil
 	}
@@ -1595,7 +1642,6 @@ func (s *Server) itemsLocked(q []byte, rec queueRecord, after []byte, limit int,
 
 	items := make([]Item, 0, min(limit, fetchScanChunk))
 	var expiredItems, expiredBytes int64
-	used := 0
 	more := false
 	live := 0
 	want := limit + 1
@@ -1639,11 +1685,11 @@ scan:
 			}
 			// Keep the encoded ITEMS message under its normative maximum (services.md §5.1).
 			// The per-item overhead of the protobuf encoding is well under 64 bytes.
-			if len(items) > 0 && used+len(blob)+maxItemOverhead > MaxItemsBytes {
+			if *used > 0 && *used+len(blob)+maxItemOverhead > MaxItemsBytes {
 				more = true
 				break scan
 			}
-			used += len(blob) + maxItemOverhead
+			*used += len(blob) + maxItemOverhead
 			items = append(items, Item{
 				ID:     append([]byte(nil), id...),
 				Blob:   append([]byte(nil), blob...),
@@ -1734,7 +1780,12 @@ func (s *Server) quotaKeys(p Peer, day uint64) (node, unit []byte) {
 
 func (s *Server) quotaAllowsLocked(now time.Time, p Peer, items, bytes uint64) bool {
 	nodeKey, unitKey := s.quotaKeys(p, uint64(now.Unix()/86400))
+	times := uint64(1)
+	if s.cfg.IsKnownAnchor != nil && s.cfg.IsKnownAnchor(p.Node) {
+		times = KnownAnchorFactor
+	}
 	ok := func(key []byte, factor uint64) bool {
+		factor *= times
 		if key == nil {
 			return true
 		}
@@ -1780,42 +1831,92 @@ func (s *Server) readQuotaLocked(key []byte) (counter, error) {
 
 // ---- long-poll waiters ----------------------------------------------------------------------
 
-func (s *Server) addWaiter(queue string) (chan struct{}, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.waiterNum >= MaxWaiters || len(s.waiters[queue]) >= MaxWaitersPerKey {
-		return nil, false
-	}
-	ch := make(chan struct{})
-	s.waiters[queue] = append(s.waiters[queue], ch)
-	s.waiterNum++
-	return ch, true
+// waiter is one parked long-poll; it waits on every queue of keys.
+type waiter struct {
+	ch   chan struct{} // closed by the deposit that wakes it
+	keys []string
+	gone bool
 }
 
-func (s *Server) removeWaiter(queue string, ch chan struct{}) {
+func (s *Server) addWaiter(queues ...string) (*waiter, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := s.waiters[queue]
-	for i, c := range list {
-		if c == ch {
-			s.waiters[queue] = append(list[:i], list[i+1:]...)
-			s.waiterNum--
-			break
+	if s.waiterNum >= s.lim.MaxWaiters {
+		return nil, false
+	}
+	for _, q := range queues {
+		if len(s.waiters[q]) >= s.lim.MaxWaitersPerKey {
+			return nil, false
 		}
 	}
-	if len(s.waiters[queue]) == 0 {
-		delete(s.waiters, queue)
+	w := &waiter{ch: make(chan struct{}), keys: queues}
+	for _, q := range queues {
+		s.waiters[q] = append(s.waiters[q], w)
+	}
+	s.waiterNum++
+	return w, true
+}
+
+func (s *Server) removeWaiter(w *waiter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeWaiterLocked(w)
+}
+
+func (s *Server) removeWaiterLocked(w *waiter) {
+	if w.gone {
+		return
+	}
+	w.gone = true
+	s.waiterNum--
+	for _, q := range w.keys {
+		if list := slices.DeleteFunc(s.waiters[q], func(o *waiter) bool { return o == w }); len(list) > 0 {
+			s.waiters[q] = list
+		} else {
+			delete(s.waiters, q)
+		}
 	}
 }
 
 func (s *Server) notify(queue string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, ch := range s.waiters[queue] {
-		close(ch)
+	for _, w := range slices.Clone(s.waiters[queue]) {
+		s.removeWaiterLocked(w)
+		close(w.ch)
 	}
-	s.waiterNum -= len(s.waiters[queue])
-	delete(s.waiters, queue)
+}
+
+// ---- admission of new sessions ----------------------------------------------------------------
+
+// maxAdmitted bounds the memory of admitted sessions; a full memory is started over.
+const maxAdmitted = 1 << 17
+
+// admit lets a session read or create queues. A session not seen before costs a token; tokens come
+// at NewSessionsPerSecond, with two seconds' worth kept.
+func (s *Server) admit(sid [16]byte) bool {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.admitted[sid]; ok {
+		return true
+	}
+	rate := float64(s.lim.NewSessionsPerSecond)
+	if s.tokensAt.IsZero() {
+		s.tokens = 2 * rate
+	} else if gone := now.Sub(s.tokensAt); gone > 0 {
+		s.tokens = math.Min(2*rate, s.tokens+gone.Seconds()*rate)
+	}
+	s.tokensAt = now
+	if s.tokens < 1 {
+		return false
+	}
+	s.tokens--
+	if len(s.admitted) >= maxAdmitted {
+		clear(s.admitted)
+	}
+	s.admitted[sid] = struct{}{}
+	return true
 }
 
 // subRecord takes items and bytes off a queue record, clamping at zero and counting a clamp.
@@ -1843,20 +1944,6 @@ func clampSub(v uint32, n uint32) uint32 {
 		return 0
 	}
 	return v - n
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // PrivateItems is how many items the private queues hold (metrics and tests).
