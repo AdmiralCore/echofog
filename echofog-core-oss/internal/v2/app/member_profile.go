@@ -141,10 +141,16 @@ func (a *App) withdrawPermits(ctx context.Context) {
 		return
 	}
 	l := cv.Log()
+	var with []string
+	a.pt.write.Lock() // a record that is being written now may be about to carry one
 	for _, id := range b.ids() {
 		if p, ok := l.MemberProfile(convlog.Group(id), l.Self()); ok && p.Permit != nil {
-			a.publishProfile(ctx, id)
+			with = append(with, id)
 		}
+	}
+	a.pt.write.Unlock()
+	for _, id := range with {
+		a.publishProfile(ctx, id)
 	}
 }
 
@@ -176,13 +182,13 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	if l.Closed(c) || !l.Participant(c, l.Self()) {
 		return
 	}
-	p, say := a.shownProfile(l, id)
-	if !say {
-		return
-	}
 	a.pt.write.Lock()
 	unlock := sync.OnceFunc(a.pt.write.Unlock)
 	defer unlock()
+	p, say := a.shownProfile(l, id) // under the lock: a writer ahead of this one may have said it
+	if !say {
+		return
+	}
 	now := a.cfg.Clock.Now()
 	var permit *convlog.ContactPermit
 	if a.AllowContactFromSpaces() {
@@ -204,6 +210,12 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	}
 	_ = a.cfg.Store.Delete(dirtyKey(id))
 	a.noteLastPublished(id, now)
+	// a change made since the value was read found the record not yet written, and its note may have gone
+	// with the line above, or never been made when it goes back to what the record said before
+	if a.profileStale(l, id) {
+		_ = a.cfg.Store.Put(dirtyKey(id), []byte{1})
+		a.holdProfile(id, profileEvery+profileSlack)
+	}
 	unlock() // sending is not part of the one record at a time
 	a.publishGroup(ctx, cv, c, raw)
 }
