@@ -191,3 +191,14 @@ func TestJoinRefusesACallOutOfForm(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSameCallOverTheSessionAndOutOfTheMailboxRingsOnce(t *testing.T) {
+	g := newRingRig(t)
+	invite := signal("call_both", chatpb.CallKind_CALL_KIND_INVITE)
+	g.r.Handle(friend, invite, g.now)                     // over the session
+	g.r.Handle(friend, invite, g.now.Add(-5*time.Second)) // out of the mailbox
+	g.r.Handle(friend, invite, time.Time{})
+	if got := g.states(); got != "incoming" {
+		t.Fatalf("%q", got)
+	}
+}
