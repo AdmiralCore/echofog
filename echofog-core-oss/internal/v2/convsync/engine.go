@@ -330,7 +330,7 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		if c.Kind != convlog.KindGroup {
 			e.askSync(ctx, from, c, nil)
-		} else if undo, ok := e.mayAsk(c, pub); ok {
+		} else if undo, ok := e.mayAsk(c, pub, false); ok {
 			e.askSync(ctx, from, c, undo)
 		}
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
