@@ -20,12 +20,17 @@ import (
 
 // ---- E29-VOICE-1: a voice message is a chat message with its clip as a file -----------------------------------------
 
-// friends makes two nodes that are contacts of each other, with an open direct chat.
+// friends makes two nodes that are contacts of each other, with an open direct chat and automatic download on.
 func friends(t *testing.T) (*gWorld, *gNode, *gNode) {
 	t.Helper()
 	w, ns := newGroupWorld(t, 2)
 	ns[0].befriend(t, ns[1])
 	ns[1].befriend(t, ns[0])
+	for _, n := range ns {
+		if err := n.app.SetAutoDownload(1 << 20); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.drain()
 	return w, ns[0], ns[1]
 }
@@ -325,6 +330,9 @@ func TestAThirdContactNamingAnothersClipErasesNothing(t *testing.T) {
 		other.befriend(t, bob)
 		bob.befriend(t, other)
 	}
+	if err := bob.app.SetAutoDownload(1 << 20); err != nil {
+		t.Fatal(err)
+	}
 	w.drain()
 	ctx := context.Background()
 	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
@@ -390,4 +398,28 @@ func TestAFileTooBigForAClipIsNotFetchedByItself(t *testing.T) {
 	if tr.State != app.FileOffered || tr.VoiceNote {
 		t.Fatalf("it was taken for a clip: %+v", tr)
 	}
+}
+
+// whoever turned automatic download off gets nothing by itself: the clip comes when it is played
+func TestWithAutomaticDownloadOffAVoiceNoteWaitsUntilPlayed(t *testing.T) {
+	w, alice, bob := friends(t)
+	if err := bob.app.SetAutoDownload(0); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
+	w.drain()
+	got, ok := noteIn(t, bob, dm(alice.nodeHex()))
+	if !ok {
+		t.Fatal("the message did not arrive")
+	}
+	tr, err := bob.app.GetFileTransfer(fid)
+	if err != nil || tr.State != app.FileOffered || !tr.VoiceNote {
+		t.Fatalf("before playing: %+v %v", tr, err)
+	}
+	if _, err := bob.app.VoiceClip(ctx, dm(alice.nodeHex()), got.ID); !errors.Is(err, app.ErrVoiceFetching) {
+		t.Fatalf("the first play: %v", err)
+	}
+	until(t, "the clip", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
+	plays(t, bob, dm(alice.nodeHex()), got.ID)
 }
