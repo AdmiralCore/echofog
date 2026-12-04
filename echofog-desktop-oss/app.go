@@ -670,6 +670,13 @@ func (a *App) WatchStream(streamID string) error {
 	return nodeAPI.WatchStream(streamID)
 }
 
+// CallCatchUpView asks the call to catch up with the live picture on one playback slot of the window (does nothing
+// unless ECHOFOG_VIEW_CATCHUP=1).
+func (a *App) CallCatchUpView(slot string) bool {
+	nodeAPI := a.getAPI()
+	return nodeAPI != nil && nodeAPI.CallCatchUpView(slot)
+}
+
 // CallStreamStats returns what one stream of the active call does on this node (totals).
 func (a *App) CallStreamStats(streamID string) (api.StreamStatsDTO, error) {
 	nodeAPI := a.getAPI()

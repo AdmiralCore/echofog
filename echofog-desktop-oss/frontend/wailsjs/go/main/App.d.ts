@@ -32,6 +32,8 @@ export function AutoUnlock():Promise<main.AutoUnlockDTO>;
 
 export function BlockPeer(arg1:string):Promise<void>;
 
+export function CallCatchUpView(arg1:string):Promise<boolean>;
+
 export function CallStreamStats(arg1:string):Promise<node.StreamStatsDTO>;
 
 export function CancelFile(arg1:string):Promise<void>;

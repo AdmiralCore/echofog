@@ -206,6 +206,7 @@ type fileBackend interface {
 // callBackend is the calls and streams domain.
 type callBackend interface {
 	ActiveGroupCall(groupID string) (GroupCall, bool)
+	CallCatchUpView(slot string) bool
 	CallStreamStats(streamID string) (StreamStatsDTO, error)
 	CaptureRTPBudget(streamID string) int
 	EndGroupCall(groupID, callID string) error

@@ -112,7 +112,7 @@ test('the call service routes its tracks through the loop and stops it with the 
   const src = read('services/call.service.js');
   assert.match(src, /from '\.\.\/pace-loop\.js'/);
   assert.match(src, /paceKind\(slot, ev\.track\.kind\)/);
-  assert.match(src, /this\.pace\.add\(ev\.receiver, kind\)/);
+  assert.match(src, /this\.pace\.add\(ev\.receiver, kind, slot\)/);
   assert.match(src, /this\.pace\.stop\(\);\s*\n\s*try \{ this\.pc\.close\(\); \}/, 'stopped before the connection closes');
   assert.doesNotMatch(src, /paceTick|paceRx|setPlayout/, 'no second copy of the loop is left in the service');
 });

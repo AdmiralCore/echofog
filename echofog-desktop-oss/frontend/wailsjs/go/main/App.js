@@ -50,6 +50,10 @@ export function BlockPeer(arg1) {
   return window['go']['main']['App']['BlockPeer'](arg1);
 }
 
+export function CallCatchUpView(arg1) {
+  return window['go']['main']['App']['CallCatchUpView'](arg1);
+}
+
 export function CallStreamStats(arg1) {
   return window['go']['main']['App']['CallStreamStats'](arg1);
 }

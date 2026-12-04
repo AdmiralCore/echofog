@@ -13,6 +13,8 @@ func (v2PendingCall) ActiveGroupCall(groupID string) (GroupCall, bool) {
 	return GroupCall{}, false
 }
 
+func (v2PendingCall) CallCatchUpView(slot string) bool { return false }
+
 func (v2PendingCall) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 	return StreamStatsDTO{}, ErrV2NotBuilt
 }
