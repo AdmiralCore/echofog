@@ -300,6 +300,15 @@ func (d *KVMailDirectory) Prune(now time.Time) {
 // ErrNoMailbox is a contact whose queue is not known (or ended): the message waits.
 var ErrNoMailbox = errors.New("chat: no mailbox queue of the contact")
 
+var (
+	// ErrAnchorUnknown is a mailbox relay whose handshake key is not known here.
+	ErrAnchorUnknown = errors.New("chat: the key of the mailbox relay is not known")
+	// ErrNoRelays is a deposit with no forwarding relay to hand it to.
+	ErrNoRelays = errors.New("chat: no forwarding relay")
+	// ErrRelayDial is a forwarding relay that was not reached, or that did not reach the mailbox relay.
+	ErrRelayDial = errors.New("chat: relay unreachable")
+)
+
 // Depositor puts a blob into a queue through a forwarding relay; *mailbox.Sender satisfies it.
 type Depositor interface {
 	Deposit(ctx context.Context, via [32]byte, t mailbox.Target, blob []byte) (uint32, error)

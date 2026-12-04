@@ -2,7 +2,9 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
 
@@ -108,13 +111,60 @@ func TestAFailedLetterIsWrittenWithTheReasonItFailedFor(t *testing.T) {
 
 func TestAMailboxThatRefusesAndOneThatIsSilentAreToldApart(t *testing.T) {
 	for want, err := range map[string]error{
-		"mailbox-refused": mailbox.ErrRefused,
-		"unknown-queue":   mailbox.ErrUnknownQueue,
-		"bad-pow":         mailbox.ErrPowInvalid,
-		"no-answer":       fmt.Errorf("deposit: %w", mailbox.ErrNoAnswer),
+		"refused-by-anchor": mailbox.ErrRefused,
+		"unknown-queue":     mailbox.ErrUnknownQueue,
+		"bad-pow":           mailbox.ErrPowInvalid,
+		"no-answer":         fmt.Errorf("deposit: %w", mailbox.ErrNoAnswer),
 	} {
 		if got := ErrorClass(err); got != want {
 			t.Errorf("%v: %q, want %q", err, got, want)
 		}
+	}
+}
+
+// A deposit that fails before or at the relays names which of them it was: with every one of these a
+// bare "error" the journal of a run could not tell why not one letter lay down.
+func TestADepositThatFailsNamesItsClass(t *testing.T) {
+	m, f, _, c := newMail(t)
+	to := target(7, c.Now().Add(time.Hour))
+	hs, via := m.HS, m.Via
+	class := func(what, want string) {
+		t.Helper()
+		err := m.DepositTo(context.Background(), to, []byte("e"))
+		if got := ErrorClass(err); got != want {
+			t.Errorf("%s: %v is %q, want %q", what, err, got, want)
+		}
+	}
+	m.HS = func([32]byte, []byte) ([]byte, error) { return nil, errors.New("no card") }
+	class("no key of the relay", "anchor-unknown")
+	m.HS, m.Via = hs, func() [][32]byte { return nil }
+	class("no forwarding relay", "no-relays")
+	m.Via = via
+	both := func(st uint32, err error) {
+		for _, v := range [][32]byte{{1}, {2}} {
+			f.status[v], f.err[v] = st, err
+		}
+	}
+	both(0, errors.New("node: open service 4: nothing there"))
+	class("a relay that is not reached", "dial")
+	both(mailbox.StatusRelayUnreachable, nil)
+	class("a mailbox relay F does not reach", "dial")
+	both(mailbox.StatusRefused, nil)
+	class("refused", "refused-by-anchor")
+	both(0, &mailbox.RemoteError{Code: uint32(frame.CodeRefused)})
+	class("refused as an error", "refused-by-anchor")
+	both(mailbox.StatusFull, nil)
+	class("a full queue", "quota")
+	both(0, &mailbox.RemoteError{Code: uint32(frame.CodeOverloaded)})
+	class("an overloaded relay", "quota")
+}
+
+// The line of a refused deposit says in words of our own why, and nothing the error itself holds.
+func TestTheLineOfARefusedDepositSaysWhy(t *testing.T) {
+	out := &lines{}
+	s := &Service{cfg: ServiceConfig{Log: slog.New(slog.NewTextHandler(out, nil))}}
+	_ = s.dlDeposit(&item{}, fmt.Errorf("%w: secret-address 10.1.2.3", ErrAnchorUnknown))
+	if got := out.String(); !strings.Contains(got, `reason=anchor-unknown why="no key of the mailbox relay"`) || strings.Contains(got, "10.1.2.3") {
+		t.Fatalf("%s", got)
 	}
 }
