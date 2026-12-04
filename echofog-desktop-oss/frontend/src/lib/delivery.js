@@ -56,4 +56,11 @@ export function presenceView(conv, now = Date.now()) {
 }
 
 /** How a message that was given up can be sent again; null: it cannot. */
-export function resendHow() { return null; }
+export function resendHow(m, phone = false) {
+  if (!m || !m.mine || !m.failed || m.deleted || m.withheld || m.system) return null;
+  const meta = m.meta || '';
+  if (meta.includes('"phone"')) return null; // a move of a game is not repeated
+  if (meta.includes('"voice"')) return 'voice';
+  if (m.file) return phone ? null : 'file'; // the phone cannot pass a file on yet
+  return m.text ? 'text' : null;
+}

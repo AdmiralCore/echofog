@@ -12,7 +12,8 @@ import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
 import { clockText, parseVoice } from '../voice.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
-import { nextState } from '../delivery.js';
+import { nextState, resendHow } from '../delivery.js';
+import { onPhone } from '../platform.js';
 import { addMissed, seen, unseen } from '../missed.js';
 import { missedBook } from './missed.js';
 
@@ -762,7 +763,23 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '',
 }
 
 /** Sends a message that was given up once more, as a new one; the old one keeps its mark. */
-export async function sendAgain() { return false; }
+export async function sendAgain(m) {
+  const conv = openConv();
+  const how = conv && resendHow(m, onPhone());
+  if (how === 'text') {
+    return send(m.text, { replyTo: m.replyTo, threadRoot: m.thread, metadata: m.meta, mentions: m.mentions, mentionAll: m.mentionsAll });
+  }
+  // the copy of the file on this device goes out anew (it carries the "forwarded from" mark)
+  if (how === 'file') return op((ref) => App.ChatForward(ref, m.id, ref), 'chats.err.notSent');
+  const voice = how === 'voice' && parseVoice(m);
+  if (!voice) return false;
+  const clip = await voiceClip(conv, m);
+  if (!clip?.audio) {
+    chatError.set(clip?.error || tr('chats.voice.noplay'));
+    return false;
+  }
+  return sendVoice({ chat: conv.id, audio: clip.audio, levels: btoa(String.fromCharCode(...voice.wave)), replyTo: m.replyTo, thread: m.thread });
+}
 
 /** The chat open now: a recording is sent where it began. */
 export const openChatId = () => get(activeId);

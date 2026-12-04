@@ -88,6 +88,8 @@
 .chat-screen .st.err { font-weight: 800; color: var(--danger-fg); }
 .chat-screen .fail-note { align-self: flex-end; color: var(--danger); font-size: var(--fs-2xs); margin: 2px 4px 0; }
 .chat-screen .fail-note.pend { color: var(--text-sub); }
+.chat-screen .fail-note .again { margin-left: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.chat-screen .fail-note .again:disabled { opacity: 0.5; cursor: default; }
 .chat-screen .system { align-self: center; padding: 3px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); margin: 12px 0 4px; font-size: var(--fs-xs); }
 .chat-screen .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; animation: chat-msg-in var(--dur-slow) var(--ease); }
 .chat-screen .bar { padding: 6px 20px; }

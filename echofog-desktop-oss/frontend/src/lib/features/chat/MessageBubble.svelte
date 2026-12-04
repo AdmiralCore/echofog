@@ -1,5 +1,6 @@
 <script>
-  import { react, preview, messages, send } from '../../stores/chats.js';
+  import { react, preview, messages, send, sendAgain } from '../../stores/chats.js';
+  import { onPhone } from '../../platform.js';
   import { savedIds } from '../../stores/saved.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
@@ -24,7 +25,7 @@
   import { parseForward } from '../../forward.js';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
-  import { deliveryView } from '../../delivery.js';
+  import { deliveryView, resendHow } from '../../delivery.js';
   import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
@@ -58,6 +59,11 @@
   let stTimer = 0;
   $: dlv = deliveryView(stateOf(m), m.reason);
   const said = (tt, v, key) => tt(key, v.params ? { why: tt(v.params.why) } : undefined);
+  let resending = false;
+  async function again() {
+    resending = true;
+    try { await sendAgain(m); } finally { resending = false; }
+  }
   $: stKey = m.failed ? 'failed' : m.pending ? 'p:' + m.state : 'done';
   $: stChanged(stKey);
   function stChanged(k) {
@@ -253,7 +259,7 @@
   {/if}
 </div>
 </div>
-{#if m.failed}<div class="fail-note small">{said($t, dlv, dlv.key)}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{$t(dlv.note)}</div>{/if}
+{#if m.failed}<div class="fail-note small">{said($t, dlv, dlv.key)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{$t(dlv.note)}</div>{/if}
 
 {#if burst}
   <!-- a burst sits over the chat, not in the feed: no layout, no scroll and no press is touched -->
