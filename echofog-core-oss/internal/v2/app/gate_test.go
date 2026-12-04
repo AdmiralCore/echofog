@@ -246,6 +246,9 @@ func TestTheHundredAndFirstRequestPushesOutTheOldestAndNeverAnAnsweredChat(t *te
 	bob.befriend(t, alice)
 	alice.befriend(t, bob)
 	gatePost(t, w, bob, dmOf(alice.node), "своё", "")
+	w.drain()
+	gatePost(t, w, alice, dmOf(bob.node), "ответ", "") // both have written: only the own events keep it
+	w.drain()
 	if err := bob.app.DeleteContact(alice.nodeHex()); err != nil {
 		t.Fatal(err)
 	}
