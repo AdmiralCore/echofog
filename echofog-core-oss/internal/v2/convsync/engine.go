@@ -78,6 +78,12 @@ type Config struct {
 	Now  func() time.Time
 	// After runs f once d has passed (the announcements and the check wait); nil: the real clock.
 	After func(d time.Duration, f func())
+	// Letters writes to the members who are away, into their space queues; nil: only Net.
+	Letters Letters
+	// Joined lists the groups this node is a member of: the rounds go over them.
+	Joined func() []convlog.Conv
+	// Spawn runs a piece of sending aside; nil: a goroutine.
+	Spawn func(f func())
 }
 
 // Engine moves the events of one account's conversation log.
