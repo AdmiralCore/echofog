@@ -64,6 +64,22 @@ func TestLinkLineRules(t *testing.T) {
 		"mdns":        linkLine("router.local", 443),
 		"number host": linkLine("2130706433", 443),
 		"non ascii":   linkLine("узел.example", 443),
+		// reserved and non-unicast ranges
+		"class e":            linkLine("240.0.0.1", 443),
+		"broadcast":          linkLine("255.255.255.255", 443),
+		"benchmarking":       linkLine("198.18.0.1", 443),
+		"benchmarking upper": linkLine("198.19.255.1", 443),
+		"ietf":               linkLine("192.0.0.8", 443),
+		"site local":         linkLine("[fec0::1]", 443),
+		"v4 compatible":      linkLine("[::7f00:1]", 443),
+		"6to4":               linkLine("[2002:7f00:1::]", 443),
+		"nat64":              linkLine("[64:ff9b::7f00:1]", 443),
+		// names of a local network
+		"internal":      linkLine("foo.internal", 443),
+		"lan":           linkLine("router.lan", 443),
+		"home arpa":     linkLine("x.home.arpa", 443),
+		"home arpa dot": linkLine("X.Home.Arpa.", 443),
+		"localhost dom": linkLine("localhost.localdomain", 443),
 	} {
 		if _, err := bootstrap.LinkLine(bad); err == nil {
 			t.Errorf("%s accepted: %q", name, bad)
