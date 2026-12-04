@@ -223,8 +223,8 @@ test('a clip that failed to come says so and offers to try again', async () => {
 // the item of a voice message copies its text, not the name of its clip: the label says the same
 test('the menu of a voice message offers to copy its text', () => {
   const menu = readFileSync(new URL('../src/lib/features/chat/MessageMenu.svelte', import.meta.url), 'utf8');
-  assert.match(menu, /m.file && !parseVoice(m) ? $t('chats.copyName') : $t('chats.copyText')/);
-  assert.match(menu, /copy(m.file && !parseVoice(m) ? m.file.name : m.text)/);
+  assert.ok(menu.includes("{m.file && !parseVoice(m) ? $t('chats.copyName') : $t('chats.copyText')}"), 'the label');
+  assert.ok(menu.includes('copy(m.file && !parseVoice(m) ? m.file.name : m.text)'), 'what is copied');
 });
 
 test('the window is wired: the button where the field is empty, the bubble, no second file card', () => {
