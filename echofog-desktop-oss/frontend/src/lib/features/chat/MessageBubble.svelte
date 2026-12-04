@@ -21,6 +21,7 @@
   import ToneText from '../../components/ToneText.svelte';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
+  import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
 
@@ -77,7 +78,7 @@
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => { flashEmoji = ''; }, DUR('--dur-slow'));
     }
-    react(m.id, r.emoji, !r.mine);
+    for (const id of reactionTargets(m, r.emoji, !r.mine)) react(id, r.emoji, !r.mine);
   }
   onDestroy(() => { clearTimeout(stTimer); clearTimeout(flashTimer); });
 

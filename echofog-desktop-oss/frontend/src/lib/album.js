@@ -54,8 +54,11 @@ export function collapse(messages) {
     if (!run) return;
     const parts = [...run.places.entries()].sort((a, b) => a[0] - b[0]);
     const zero = run.places.get(0);
+    const all = parts.map(([, m]) => m);
     list[run.at] = {
       ...run.first,
+      ...sending(all),
+      reactions: together(all),
       file: null,
       text: zero && zero.text !== zero.file.name ? zero.text : '',
       album: { direct: false, items: parts.map(([, m]) => ({ fid: m.file.fid, name: m.file.name, size: m.file.size, msg: m })) },
@@ -106,5 +109,30 @@ export function tileTransfer(transfers, item, m, conv) {
 /** Is the file of a transfer on this computer? */
 export const onDevice = (x) => !!x && (x.dir === 'out' ? !!x.path : x.state === 'done' && !x.cleared);
 
-/** The messages a reaction put under m (on) or taken back from it goes to. */
-export const reactionTargets = (m, emoji, on) => [m.id];
+/** The messages a reaction put under m (on) or taken back from it goes to: what is taken back under an album is taken
+ *  from the pictures that carry it. */
+export function reactionTargets(m, emoji, on) {
+  const carried = on ? null : (m.reactions || []).find((r) => r.emoji === emoji)?.on;
+  return carried?.length ? carried : [m.id];
+}
+
+// the reactions under the pictures of an album as one row: a person counts once for an emoji
+function together(parts) {
+  const rows = new Map(); // emoji -> { by, count, on }
+  for (const m of parts) {
+    for (const r of m.reactions || []) {
+      let row = rows.get(r.emoji);
+      if (!row) rows.set(r.emoji, (row = { by: new Set(), count: 0, mine: false, on: [] }));
+      for (const p of r.by || []) row.by.add(p);
+      row.count = Math.max(row.count, r.count || 0);
+      if (r.mine) { row.mine = true; row.on.push(m.id); }
+    }
+  }
+  return [...rows].map(([emoji, r]) => ({ emoji, count: r.by.size || r.count, mine: r.mine, by: [...r.by], on: r.on }));
+}
+
+// how far the sending of an album got: as far as its picture that got least far
+function sending(parts) {
+  const bad = parts.find((m) => m.failed) || parts.find((m) => m.pending);
+  return bad ? { state: bad.state, failed: !!bad.failed, pending: !!bad.pending } : {};
+}

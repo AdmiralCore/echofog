@@ -10,6 +10,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Popover from '../../components/ui/Popover.svelte';
   import { useChat, stateOf } from './context.js';
+  import { reactionTargets } from '../../album.js';
 
   /** What can be done with one message; m.can (from the core) says what is allowed. */
   export let conv;
@@ -29,8 +30,9 @@
 
   const reacted = (emoji) => m.reactions.some((r) => r.emoji === emoji && r.mine);
   function toggleReaction(emoji) {
+    const on = !reacted(emoji);
     close();
-    react(m.id, emoji, !reacted(emoji));
+    for (const id of reactionTargets(m, emoji, on)) react(id, emoji, on);
   }
   async function doCopy() {
     if (await copy(m.file ? m.file.name : m.text)) {
