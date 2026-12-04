@@ -894,6 +894,9 @@ func (s *Server) Start(ctx context.Context) error {
 	if len(s.cfg.Bootstrap) > 0 {
 		s.dialBootstrap(ctx)
 	}
+	if err := bootstrap.ApplyAnchorLists(s.rt, bootstrap.ReleaseKeys, s.rt.Clock().Now(), bootstrap.BuiltinAnchorsRaw(), s.cfg.AnchorList); err != nil {
+		s.log.Warn("anchors: a list is not usable", "err", err)
+	}
 	ln, err := net.Listen("tcp", s.cfg.Operator.Addr)
 	if err != nil {
 		return fmt.Errorf("operator API: %w", err)

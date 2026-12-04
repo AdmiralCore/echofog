@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -58,7 +59,36 @@ type Fetcher struct {
 // FetchMany reads the queues on the anchor. With nothing to read it waits up to wait for an item in
 // any of them. Every item names its queue; the answer lists the queues the relay does not know.
 func (f *Fetcher) FetchMany(ctx context.Context, anchor [32]byte, queues []QueueAuth, wait time.Duration) (Items, error) {
-	return Items{}, ErrNotImplemented
+	conn, err := f.Dial.Dial(ctx, anchor)
+	if err != nil {
+		return Items{}, err
+	}
+	defer conn.Close()
+	return fetchMany(ctx, conn, 1, queues, 0, wait)
+}
+
+// ErrNoFetchMany is a connection that cannot read many queues at once.
+var ErrNoFetchMany = errors.New("mailbox: the connection has no FETCH_MANY")
+
+// fetchMany signs the queues for the session of conn and asks for one page of them.
+func fetchMany(ctx context.Context, conn Conn, req uint64, queues []QueueAuth, limit uint32, wait time.Duration) (Items, error) {
+	mc, ok := conn.(ManyConn)
+	if !ok {
+		return Items{}, ErrNoFetchMany
+	}
+	if len(queues) == 0 || len(queues) > MaxManyQueues {
+		return Items{}, ErrBadRequest
+	}
+	m := FetchManyFrame{Req: req, Max: limit, Wait: uint32(min(wait, MaxManyWait) / time.Second)}
+	for _, q := range queues {
+		signer, err := keys.NewEd25519Signer(q.Seed[:])
+		if err != nil {
+			return Items{}, err
+		}
+		m.Queues = append(m.Queues, QueueProof{Queue: q.Queue[:], After: q.After,
+			Auth: signer.Sign(AuthInput(OpFetch, conn.SID(), q.Queue[:], req))})
+	}
+	return mc.FetchMany(ctx, m)
 }
 
 // QueueProof is one queue of a FETCH_MANY: its ID, the cursor in it and the proof of the right to read.
@@ -179,4 +209,119 @@ func ExternalStatus(status uint32) uint32 {
 		return status
 	}
 	return StatusRefused
+}
+
+// ManyConn is a Conn that can read many queues with one request.
+type ManyConn interface {
+	Conn
+	FetchMany(ctx context.Context, m FetchManyFrame) (Items, error)
+}
+
+// FetchMany reads many queues at once. With nothing to read it parks one waiter on all of them and
+// answers with the first deposit into any. A queue the relay does not serve (it does not exist, has
+// ended or its proof does not verify: one answer for all three) is named in unknown, and with one in
+// the request the answer does not wait (services.md 5.1).
+func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items, error) {
+	out := Items{Req: m.Req}
+	if len(m.Queues) == 0 || len(m.Queues) > MaxManyQueues {
+		return out, ErrBadRequest
+	}
+	reads := make([]QueueProof, 0, len(m.Queues))
+	keys := make([]string, 0, len(m.Queues))
+	seen := map[string]bool{}
+	for _, q := range m.Queues {
+		if len(q.Queue) != QueueSize || len(q.After) != 0 && len(q.After) != ItemSize || seen[string(q.Queue)] {
+			return out, ErrBadRequest
+		}
+		seen[string(q.Queue)] = true
+		key, err := s.authKeyOf(q.Queue)
+		if err != nil {
+			return Items{Req: m.Req}, err
+		}
+		if VerifyAuth(key, q.Auth, OpFetch, p.SID, q.Queue, m.Req) != nil {
+			out.Unknown = append(out.Unknown, q.Queue)
+			continue
+		}
+		reads = append(reads, q)
+		keys = append(keys, string(q.Queue))
+	}
+	if !s.admit(p.SID) {
+		return out, ErrRefused
+	}
+	limit := int(m.Max)
+	if limit == 0 {
+		limit = defaultFetchMax
+	}
+	limit = min(limit, s.lim.FetchItems)
+	wait := min(time.Duration(m.Wait)*time.Second, MaxManyWait, s.lim.FetchWait)
+	if len(reads) == 0 {
+		wait = 0
+	}
+	deadline := s.now().Add(wait)
+	for {
+		items, more, ended, err := s.readMany(reads, limit)
+		if err != nil {
+			return out, err
+		}
+		out.Items, out.More = items, more
+		if len(ended) > 0 {
+			out.Unknown = append(out.Unknown, ended...)
+		}
+		if len(items) > 0 || len(out.Unknown) > 0 || wait <= 0 || !s.now().Before(deadline) {
+			return out, nil
+		}
+		w, ok := s.addWaiter(keys...)
+		if !ok {
+			return out, nil
+		}
+		// a deposit between the read above and the waiter is seen here
+		items, more, ended, err = s.readMany(reads, limit)
+		if err != nil || len(items) > 0 || len(ended) > 0 {
+			s.removeWaiter(w)
+			out.Items, out.More, out.Unknown = items, more, ended
+			return out, err
+		}
+		select {
+		case <-w.ch:
+		case <-s.aft(min(max(deadline.Sub(s.now()), 0), wait)):
+		case <-ctx.Done():
+			s.removeWaiter(w)
+			return out, ctx.Err()
+		}
+		s.removeWaiter(w)
+	}
+}
+
+// readMany fills one page from the queues, in their order; ended are those that are no more.
+func (s *Server) readMany(reads []QueueProof, limit int) (out []Item, more bool, ended [][]byte, err error) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.pruneExpiredLocked(now); err != nil {
+		return nil, false, nil, err
+	}
+	var used int
+	for _, q := range reads {
+		rec, err := s.loadQueueLocked(q.Queue, now)
+		if errors.Is(err, ErrUnknownQueue) {
+			ended = append(ended, q.Queue)
+			continue
+		}
+		if err != nil {
+			return nil, false, nil, err
+		}
+		if len(out) >= limit {
+			more = more || rec.Count > 0
+			continue
+		}
+		items, left, err := s.pageLocked(q.Queue, rec, q.After, limit-len(out), now, &used)
+		if err != nil {
+			return nil, false, nil, err
+		}
+		for i := range items {
+			items[i].Queue = append([]byte(nil), q.Queue...)
+		}
+		out, more = append(out, items...), more || left
+	}
+	return out, more, ended, nil
 }

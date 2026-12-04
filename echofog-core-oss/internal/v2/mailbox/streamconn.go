@@ -176,6 +176,15 @@ func (c *StreamConn) Fetch(ctx context.Context, m Fetch) (Items, error) {
 	return ParseItems(f.Payload)
 }
 
+// FetchMany sends FETCH_MANY; the answer is ITEMS.
+func (c *StreamConn) FetchMany(ctx context.Context, m FetchManyFrame) (Items, error) {
+	f, err := c.call(ctx, FrameFetchMany, m.Append(nil), m.Req, FrameItems, time.Duration(m.Wait)*time.Second+FetchGrace)
+	if err != nil {
+		return Items{}, err
+	}
+	return ParseItems(f.Payload)
+}
+
 // Ack sends ACK, which has no answer (decisions.md T7.3). Later calls on the stream are handled after
 // it, and an error of the relay ends the stream, which the next call reports.
 func (c *StreamConn) Ack(ctx context.Context, m Ack) error {
