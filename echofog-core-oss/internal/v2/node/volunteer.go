@@ -60,6 +60,8 @@ type SelfCheckInput struct {
 type SelfCheckResult struct {
 	Offer  bool
 	Failed []string
+	// RetryIn is set when no anchor would probe yet: how long until one does.
+	RetryIn time.Duration
 }
 
 var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")

@@ -39,6 +39,8 @@ type VolunteerStatus struct {
 	Published bool `json:"published"`
 	// DrainUntil, unix seconds, is set while a role turned off still gives out its mail.
 	DrainUntil int64 `json:"drainUntil"`
+	// RetryMinutes: no anchor would probe yet; the check can be repeated after so many minutes.
+	RetryMinutes int `json:"retryMinutes,omitempty"`
 }
 
 // v2PublishVolunteers lets the card of a volunteer offer mail. It is off: other nodes find a
@@ -104,6 +106,10 @@ func (n *NodeApi) updateVolunteer(fn func(*volunteerSetting)) error {
 		fn(s.Volunteer)
 	})
 }
+
+func retryMinutes(time.Duration) int { return 0 }
+
+func volunteerRefusal(VolunteerStatus) error { return nil }
 
 // CheckVolunteer saves the person's word that the computer stays on and runs the self-check.
 func (n *NodeApi) CheckVolunteer(alwaysOn bool) (VolunteerStatus, error) {

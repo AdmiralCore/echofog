@@ -65,3 +65,12 @@ func TestV2VolunteerRoleOfAProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotZero(t, st.DrainUntil, "kept over the restart")
 }
+
+// A refusal for the rate of the anchor is told as a wait, in whole minutes, not as a failed check.
+func TestV2VolunteerRefusalSaysWhenToAskAgain(t *testing.T) {
+	assert.Equal(t, 0, retryMinutes(0))
+	assert.Equal(t, 1, retryMinutes(time.Second))
+	assert.Equal(t, 10, retryMinutes(9*time.Minute+time.Second))
+	assert.EqualError(t, volunteerRefusal(VolunteerStatus{RetryMinutes: 7}), "Самопроверку можно повторить через 7 мин: сервер не включён")
+	assert.EqualError(t, volunteerRefusal(VolunteerStatus{}), "Самопроверка не пройдена: сервер не включён")
+}

@@ -36,3 +36,10 @@ test('the card is in the settings and says that others do not find the server ye
   }
   assert.deepEqual(Object.keys(strings.ru).sort(), Object.keys(strings.en).sort());
 });
+
+test('an anchor that will not probe yet is a wait, not a closed port', () => {
+  const lines = checkLines({ protocol: 2, checked: true, offer: false, retryMinutes: 7, failed: ['port', 'outside'] });
+  assert.deepEqual(lines.map((l) => l.key), [
+    'volunteer.step.public-ip.ok', 'volunteer.step.port.wait', 'volunteer.step.outside.wait', 'volunteer.step.always-on.ok',
+  ]);
+});
