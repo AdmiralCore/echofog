@@ -13,6 +13,14 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
+// changeFile puts other bytes where a shared file was.
+func changeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("другое содержимое"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // two makes a team of three in a private space and a second space of its first two members.
 func two(t *testing.T) (*gWorld, []*gNode, string, string) {
 	t.Helper()
@@ -115,7 +123,7 @@ func TestAForwardKeepsTextAndMetadataAndNamesTheAuthorButNotTheSource(t *testing
 		t.Fatalf("at the other member: %+v, forwarded %+v", there, got)
 	}
 	m := meta(t, there.Metadata)
-	if string(m["tone"]) != `"shout"` || string(m["later"]) != `{"k":1}` {
+	if string(m["tone"]) != `"shout"` || m["later"] != nil {
 		t.Fatalf("the metadata is not kept: %q", there.Metadata)
 	}
 	if from := fromOf(t, there.Metadata); from != "Аня" {
@@ -200,7 +208,8 @@ func TestWhatCannotBeForwardedIsRefused(t *testing.T) {
 	call := post(t, w, alice, gref(g1, ""), "звонок", "fogcall2:{}")
 	odd := post(t, w, alice, gref(g1, ""), "не объект", `[1]`)
 	// a drawing that fills its budget leaves no room for the mark: refused, never sent as bare text
-	full := post(t, w, alice, gref(g1, ""), "Рисунок", `{"doodle":"`+strings.Repeat("a", 4080)+`"}`)
+	full := post(t, w, alice, gref(g1, ""), "Рисунок",
+		`{"doodle":{"v":1,"layer":0,"strokes":["`+strings.Repeat("a", 4040)+`"]}}`)
 	w.drain()
 	before := len(said(t, bob, gref(g2, "")))
 	for name, c := range map[string]struct {
@@ -263,9 +272,7 @@ func TestAForwardedFileIsSentFromTheLocalCopy(t *testing.T) {
 	}
 
 	// the author's own source changed on disk: other bytes never go out under the old message
-	if err := os.WriteFile(path, []byte("другое содержимое"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	changeFile(t, path)
 	own := lastSaid(t, alice, gref(g1, ""), "план.bin")
 	if _, err := alice.app.ChatForward(ctx, gref(g1, ""), own.ID, gref(g2, "")); !errors.Is(err, app.ErrForwardNotLocal) {
 		t.Fatalf("a changed source: %v", err)

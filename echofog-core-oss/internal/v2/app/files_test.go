@@ -45,11 +45,21 @@ type holder struct {
 	mu      sync.Mutex
 	added   []files.Share
 	removed [][16]byte
+	fail    error // Add answers with it
+}
+
+func (h *holder) failWith(err error) {
+	h.mu.Lock()
+	h.fail = err
+	h.mu.Unlock()
 }
 
 func (h *holder) Add(s files.Share) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.fail != nil {
+		return h.fail
+	}
 	h.added = append(h.added, s)
 	return nil
 }

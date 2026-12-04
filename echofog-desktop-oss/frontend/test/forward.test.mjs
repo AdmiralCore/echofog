@@ -86,3 +86,13 @@ test('the menu offers forwarding, the picker is mounted and the bubble names the
   assert.match(src('features/chat/MessageBubble.svelte'), /parseForward\(m\.meta\)/);
   assert.match(src('features/chat/MessageBubble.svelte'), /chats\.forwardedFrom/);
 });
+
+test('a layer of a drawing, a drawing that is a file and a voice message are not offered', () => {
+  const meta = (m) => ({ text: 'x', meta: JSON.stringify(m) });
+  assert.equal(canForward(meta({ doodle: { v: 1, layer: 0, strokes: [] }, tone: 'shout' })), true);
+  assert.equal(canForward(meta({ tone: 'voice' })), true, 'a word in a value is not a member');
+  for (const m of [{ doodle: { v: 1, layer: 1, base: 'a' } }, { doodle: { v: 1, layer: 0, ref: { id: 'a' } } }, { doodle: 'x' },
+    { voice: { ms: 1 } }, { phone: {} }]) {
+    assert.equal(canForward(meta(m)), false, JSON.stringify(m));
+  }
+});
