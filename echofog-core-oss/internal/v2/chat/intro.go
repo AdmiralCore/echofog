@@ -17,8 +17,8 @@ import (
 // maxTookIntro bounds the letters remembered as having come with an introduction.
 const maxTookIntro = 64
 
-func (s *Service) rememberIntro(envelope []byte) {
-	h := sha256.Sum256(envelope)
+func (s *Service) rememberIntro(from [32]byte, envelope []byte) {
+	h := tookIntro{sha256.Sum256(envelope), from}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.cameWithIntro) >= maxTookIntro {
@@ -29,15 +29,34 @@ func (s *Service) rememberIntro(envelope []byte) {
 
 // TookIntro says, once, whether this letter came with an introduction that held.
 func (s *Service) TookIntro(envelope []byte) bool {
+	_, ok := s.TookIntroFrom(envelope)
+	return ok
+}
+
+// TookIntroFrom is TookIntro that also names the account the introduction is of.
+func (s *Service) TookIntroFrom(envelope []byte) (from [32]byte, ok bool) {
 	h := sha256.Sum256(envelope)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := slices.Index(s.cameWithIntro, h)
+	i := slices.IndexFunc(s.cameWithIntro, func(t tookIntro) bool { return t.envelope == h })
 	if i < 0 {
-		return false
+		return from, false
 	}
+	from = s.cameWithIntro[i].from
 	s.cameWithIntro = slices.Delete(s.cameWithIntro, i, i+1)
-	return true
+	return from, true
+}
+
+type tookIntro struct{ envelope, from [32]byte }
+
+// ForgetIntro drops how node introduced itself: its queues are written to no more.
+func (s *Service) ForgetIntro(node [32]byte) {
+	if d, ok := s.cfg.Dir.(*KnownDir); ok {
+		d.mu.Lock()
+		delete(d.intros, node)
+		d.mu.Unlock()
+		_ = d.cfg.KV.Delete(introKey(node))
+	}
 }
 
 // toldPrefix keys the version of our card an account was last sent.

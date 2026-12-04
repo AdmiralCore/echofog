@@ -118,7 +118,7 @@ func TestRevokingThePublicLinkClosesItsQueueAndKeepsTheNewOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := again.RevokeContactLink(context.Background()); err != nil {
+	if err := again.RevokePublicLink(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(closedQ, []string{"contact"}) {

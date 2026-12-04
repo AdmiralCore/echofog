@@ -224,7 +224,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	// the letter opened: it is of this account, and so is what it says of its addresses
 	if in.Intro != nil {
 		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
-			s.rememberIntro(envelope)
+			s.rememberIntro(l.Node, envelope)
 		}
 	}
 	keep = true

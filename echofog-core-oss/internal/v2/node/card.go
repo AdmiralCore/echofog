@@ -54,8 +54,9 @@ var (
 // cardState is what the account card of a node needs between calls.
 type cardState struct {
 	mu     sync.Mutex
-	wanted map[[32]byte]bool // anchors of others being asked for
-	vain   time.Time         // when the queue of a link was last waited for in vain
+	wanted map[[32]byte]bool    // anchors of others being asked for
+	vain   time.Time            // when the queue of a link was last waited for in vain
+	onLink func([32]byte, bool) // told of letters by links
 }
 
 // keptAnchors is the signed anchors of this account as the store keeps them.
@@ -414,7 +415,11 @@ func (r *Runtime) CloseSpaceQueue(space string) error {
 
 // OnLinkLetter sets who is told that an account introduced itself in the queue of a link; public:
 // the standing link of the node, otherwise a personal one.
-func (r *Runtime) OnLinkLetter(fn func(account [32]byte, public bool)) {}
+func (r *Runtime) OnLinkLetter(fn func(account [32]byte, public bool)) {
+	r.card.mu.Lock()
+	r.card.onLink = fn
+	r.card.mu.Unlock()
+}
 
 // PersonalLinkPrefix starts the name of the queue of a personal link; the pass of its invitation, in
 // hex, follows.
@@ -423,8 +428,22 @@ const PersonalLinkPrefix = "pass:"
 // linkTaken ends a personal link with the first introduction that came into its queue.
 func (r *Runtime) linkTaken(svc *chat.Service) func(mailbox.QueueRole, string, []byte) {
 	return func(role mailbox.QueueRole, name string, blob []byte) {
-		if role == mailbox.RoleLink && strings.HasPrefix(name, PersonalLinkPrefix) && svc.TookIntro(blob) {
+		if role != mailbox.RoleLink {
+			return
+		}
+		from, ok := svc.TookIntroFrom(blob)
+		if !ok {
+			return
+		}
+		public := !strings.HasPrefix(name, PersonalLinkPrefix)
+		if !public {
 			r.endPersonalLink(name)
+		}
+		r.card.mu.Lock()
+		told := r.card.onLink
+		r.card.mu.Unlock()
+		if told != nil {
+			told(from, public)
 		}
 	}
 }
