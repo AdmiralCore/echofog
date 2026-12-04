@@ -19,3 +19,6 @@ export const NOT_ON_PHONE = [
 
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */
 export const offers = (what) => typeof window === 'undefined' || !window.__efandroid || !NOT_ON_PHONE.includes(what);
+
+/** Backend names the window calls and the phone does not answer. */
+export const NAMES_NOT_ON_PHONE = {};
