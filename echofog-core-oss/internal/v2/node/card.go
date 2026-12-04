@@ -1,0 +1,331 @@
+package node
+
+// The account card of this node (devices/2, prekeys/2, anchors/1, its queues) and the addresses of
+// the accounts that introduced themselves to it: objects.md §6a and §10.1, services.md §4.2.1.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+const (
+	// ownCardNamespace is the store namespace of the signed anchors of this account.
+	ownCardNamespace = "v2/card"
+	ownAnchorsKey    = "anchors"
+	anchorsLife      = 30 * 24 * time.Hour
+	// anchorsRenewBefore is how long the signed anchors must still last to be served again.
+	anchorsRenewBefore = 15 * 24 * time.Hour
+	// maxWantedAnchors bounds the anchors of others whose card is being asked for.
+	maxWantedAnchors = 16
+	// linkPowBits is the proof of work of a public link queue.
+	linkPowBits = 20
+)
+
+var (
+	// ErrNoCard is an account card that cannot be made yet: no anchor with a queue.
+	ErrNoCard = errors.New("node: the account card is not ready: no anchor with a queue yet")
+	// ErrAnchorUnknown is an anchor whose card the node does not hold yet; it is asked for, and a
+	// later try finds it.
+	ErrAnchorUnknown = errors.New("node: the anchor is not known yet")
+)
+
+// cardState is what the account card of a node needs between calls.
+type cardState struct {
+	mu     sync.Mutex
+	wanted map[[32]byte]bool // anchors of others being asked for
+}
+
+// keptAnchors is the signed anchors of this account as the store keeps them.
+type keptAnchors struct {
+	Mark []byte `json:"mark"` // of what was signed
+	Env  []byte `json:"env"`
+}
+
+// ownAnchors returns the anchors/1 object of list: the kept one while it says the same and lasts,
+// otherwise a new one with a higher seq (the clock, never below the kept one plus one).
+func (r *Runtime) ownAnchors(list []objects.Anchor) ([]byte, error) {
+	h := sha256.New()
+	for _, a := range list {
+		h.Write(a.Node[:])
+		h.Write(a.HS[:])
+		h.Write(a.MaskKey[:])
+		h.Write([]byte{byte(a.Operator), byte(len(a.Addrs))})
+		for _, d := range a.Addrs {
+			b, err := proto.MarshalOptions{Deterministic: true}.Marshal(d)
+			if err != nil {
+				return nil, err
+			}
+			h.Write(b)
+		}
+	}
+	mark := h.Sum(nil)
+	now := r.clock.Now()
+	kv := r.cfg.Store.Store(ownCardNamespace)
+	r.card.mu.Lock()
+	defer r.card.mu.Unlock()
+	var kept keptAnchors
+	var seq uint64
+	if raw, err := kv.Get([]byte(ownAnchorsKey)); err == nil && json.Unmarshal(raw, &kept) == nil {
+		if e, err := objects.Parse(kept.Env); err == nil {
+			seq = e.Seq
+			if bytes.Equal(kept.Mark, mark) && time.Unix(int64(e.NotAfter), 0).Sub(now) >= anchorsRenewBefore {
+				return kept.Env, nil
+			}
+		}
+	}
+	seq = max(uint64(now.Unix()), seq+1)
+	var env []byte
+	err := r.cfg.Account.WithSigner(func(s *keys.Signer) (err error) {
+		env, err = objects.SealAnchors(s, seq, uint64(now.Add(anchorsLife).Unix()), list)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(keptAnchors{Mark: mark, Env: env})
+	if err != nil {
+		return nil, err
+	}
+	if err := kv.Put([]byte(ownAnchorsKey), raw); err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+// cardParts is the account card as others take it, with the anchors it names.
+func (r *Runtime) cardParts() (devices, prekeys, anchors []byte, list []objects.Anchor, err error) {
+	if list = r.MailAnchors(); len(list) == 0 {
+		return nil, nil, nil, nil, ErrNoCard
+	}
+	if devices, err = r.currentDeviceList(r.clock.Now()); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if prekeys = r.chatPrekeys(); prekeys == nil {
+		return nil, nil, nil, nil, ErrNoCard
+	}
+	anchors, err = r.ownAnchors(list)
+	return devices, prekeys, anchors, list, err
+}
+
+// queueRef names the first current queue of a slot that lies on an anchor of list. A queue has the
+// same ID on both anchors; its reference names the anchor by its node ID.
+func (r *Runtime) queueRef(role mailbox.QueueRole, name string, list []objects.Anchor) *chatpb.QueueRef {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return nil
+	}
+	for _, q := range recv.Current(role, name) {
+		c := r.cardBook.Latest(q.Relay)
+		if c == nil || !slices.ContainsFunc(list, func(a objects.Anchor) bool { return a.Node == c.NodeID }) {
+			continue
+		}
+		return &chatpb.QueueRef{Anchor: c.NodeID[:], Queue: q.Queue[:], Role: chatpb.QueueRole(role), NotAfter: uint64(q.Expires.Unix())}
+	}
+	return nil
+}
+
+// AccountIntro is the introduction of this account (services.md §4.2.1).
+func (r *Runtime) AccountIntro() (*chatpb.Intro, error) {
+	devices, prekeys, anchors, list, err := r.cardParts()
+	if err != nil {
+		return nil, err
+	}
+	private, recovery := r.queueRef(mailbox.RolePrivate, "", list), r.queueRef(mailbox.RoleRecovery, "", list)
+	if private == nil || recovery == nil {
+		return nil, ErrNoCard
+	}
+	meet, err := r.MeetSecret()
+	if err != nil {
+		return nil, err
+	}
+	return &chatpb.Intro{Devices: devices, Prekeys: prekeys, Anchors: anchors, Private: private, Recovery: recovery, MeetSecret: meet}, nil
+}
+
+// chatIntro is AccountIntro for chat/2: nil while there is none.
+func (r *Runtime) chatIntro() *chatpb.Intro {
+	in, err := r.AccountIntro()
+	if err != nil {
+		return nil
+	}
+	return in
+}
+
+// chatCardHash names the version of the account card in every personal message; nil while there is
+// no card.
+func (r *Runtime) chatCardHash() []byte {
+	devices, _, anchors, _, err := r.cardParts()
+	if err != nil {
+		return nil
+	}
+	return chatpb.CardHash(devices, anchors)
+}
+
+// LinkIntro is the parameter i of a link of this node (objects.md §10.1), over a queue of the
+// link's own that ends at until; a public link asks proof of work of a deposit. ErrNoCard: the
+// queue is not made yet, a moment later it is.
+func (r *Runtime) LinkIntro(name string, until time.Time, public bool) ([]byte, error) {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return nil, ErrNoCard
+	}
+	slot := mailbox.Slot{Role: mailbox.RoleLink, Name: name, Until: until, Public: public}
+	if public {
+		slot.PowBits = linkPowBits
+	}
+	if len(recv.Current(mailbox.RoleLink, name)) == 0 {
+		if err := recv.Open(slot); err != nil {
+			return nil, err
+		}
+	}
+	devices, prekeys, anchors, list, err := r.cardParts()
+	if err != nil {
+		return nil, err
+	}
+	q := r.queueRef(mailbox.RoleLink, name, list)
+	if q == nil {
+		return nil, ErrNoCard
+	}
+	return proto.Marshal(&chatpb.LinkIntro{Devices: devices, Prekeys: prekeys, Anchors: anchors, Queue: q})
+}
+
+// CloseLinkQueue ends the queue of a link that was revoked or used.
+func (r *Runtime) CloseLinkQueue(name string) error {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return nil
+	}
+	return recv.CloseSlot(mailbox.RoleLink, name)
+}
+
+// OpenSpaceQueue asks for the queue of this account in a space; the next round of the receiver
+// makes it.
+func (r *Runtime) OpenSpaceQueue(space string) error {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return ErrNoCard
+	}
+	return recv.Open(mailbox.Slot{Role: mailbox.RoleSpace, Name: space})
+}
+
+// introAddresses is where letters reach an account: what it introduced itself with, and a newer
+// private queue it announced since.
+type introAddresses struct {
+	r         *Runtime
+	known     *chat.KnownDir
+	announced chat.MailDirectory // nil: none
+}
+
+// Addresses implements chat.Addresses.
+func (a introAddresses) Addresses(peer [32]byte) chat.PeerAddresses {
+	var out chat.PeerAddresses
+	got, ok := a.known.Introduced(peer)
+	if ok {
+		out.Private = a.r.targets(got.Private, got.Anchors)
+		out.Recovery = a.r.targets(got.Recovery, got.Anchors)
+	}
+	if a.announced == nil {
+		return out
+	}
+	if t, said := a.announced.Get(peer); said {
+		newer := !ok || t.Queue != [16]byte(got.Private.GetQueue()) && t.NotAfter.Unix() > int64(got.Private.GetNotAfter())
+		if newer {
+			out.Private = []chat.MailTarget{t}
+		}
+	}
+	return out
+}
+
+// targets is a queue on each anchor of its account, the anchor the reference names first. An anchor
+// whose card the node lacks is asked for and named by its node ID: a deposit into it fails with
+// ErrAnchorUnknown and is tried again.
+func (r *Runtime) targets(q *chatpb.QueueRef, list []objects.Anchor) []chat.MailTarget {
+	var out []chat.MailTarget
+	cs := r.cardBook.LatestCards(0)
+	for _, a := range list {
+		t := chat.MailTarget{Relay: a.Node, NotAfter: time.Unix(int64(q.GetNotAfter()), 0)}
+		copy(t.Queue[:], q.GetQueue())
+		if c := cardOfListed(cs, SignedAnchor{Node: a.Node, HS: a.HS}); c != nil {
+			t.Relay, t.RelayCard = c.DeviceID, c.Env.Raw
+		} else {
+			r.wantAnchor(a)
+		}
+		if bytes.Equal(a.Node[:], q.GetAnchor()) {
+			out = slices.Insert(out, 0, t)
+		} else {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// wantAnchor asks an anchor of somebody else for its card at the addresses its account signed, and
+// takes only the card of that node and handshake key. One request per anchor at a time.
+func (r *Runtime) wantAnchor(a objects.Anchor) {
+	r.card.mu.Lock()
+	if r.card.wanted == nil {
+		r.card.wanted = map[[32]byte]bool{}
+	}
+	busy := r.card.wanted[a.Node] || len(r.card.wanted) >= maxWantedAnchors
+	if !busy {
+		r.card.wanted[a.Node] = true
+	}
+	r.card.mu.Unlock()
+	if busy || r.ctx.Err() != nil || r.Background() == BackgroundSuspended {
+		if !busy {
+			r.doneWanting(a.Node)
+		}
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer r.doneWanting(a.Node)
+		if r.fetchAnchorCard(r.ctx, a) {
+			r.RetryChat(nil)
+		}
+	}()
+}
+
+func (r *Runtime) doneWanting(node [32]byte) {
+	r.card.mu.Lock()
+	delete(r.card.wanted, node)
+	r.card.mu.Unlock()
+}
+
+func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	for _, addr := range a.Addrs {
+		t := BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}
+		var opt DialOpt
+		if r.anchorDialHook != nil {
+			opt = r.anchorDialHook(t)
+		}
+		dctx, cancel := context.WithTimeout(ctx, anchorCardTimeout)
+		res, err := r.DialBootstrap(dctx, t, opt)
+		cancel()
+		if err != nil || res.Card == nil || cardOfListed([]*objects.Card{res.Card}, SignedAnchor{Node: a.Node, HS: a.HS}) == nil {
+			continue
+		}
+		if r.IngestPeerCard(res.Card.Env.Raw) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownAnchor is the error of a mailbox relay without a card.
+func unknownAnchor(relay [32]byte) error { return fmt.Errorf("%w (%x)", ErrAnchorUnknown, relay[:4]) }

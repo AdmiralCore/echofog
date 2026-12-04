@@ -780,6 +780,8 @@ type Introduction struct {
 	Recovery *chatpb.QueueRef
 	Meet     []byte
 	until    time.Time // the end of the anchors object
+	// Hash names the version of the card (chatpb.CardHash).
+	Hash []byte
 }
 
 const (
@@ -791,6 +793,11 @@ const (
 
 // ErrBadIntro is an intro whose objects do not hold for the account that sent it.
 var ErrBadIntro = errors.New("chat: the introduction does not hold")
+
+// introKeeper is a Directory that says what it keeps of introductions.
+type introKeeper interface {
+	Introduced(account [32]byte) (Introduction, bool)
+}
 
 // Introducer is the optional part of a Directory that takes introductions.
 type Introducer interface {
@@ -855,7 +862,7 @@ func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introducti
 		}
 	}
 	return Introduction{Anchors: an.List, Seq: an.Seq, Private: in.GetPrivate(), Recovery: in.GetRecovery(),
-		Meet: slices.Clone(in.GetMeetSecret()), until: time.Unix(int64(an.NotAfter), 0)}, nil
+		Meet: slices.Clone(in.GetMeetSecret()), until: time.Unix(int64(an.NotAfter), 0), Hash: chatpb.CardHash(in.GetDevices(), in.GetAnchors())}, nil
 }
 
 type introduced struct {

@@ -1,0 +1,113 @@
+package chat
+
+// Introductions on the way out: who is owed ours, and what keeps the card of a peer fresh
+// (services.md 4.2.1, 4.3).
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+// toldPrefix keys the version of our card an account was last sent.
+const toldPrefix = "told:"
+
+func toldKey(node [32]byte) []byte { return []byte(toldPrefix + hex.EncodeToString(node[:])) }
+
+// marshalInner serialises the Inner of a letter to node. Our introduction goes in the letter that
+// starts a session, in one asked to carry it (carry), and once in a letter to an account that
+// introduced itself and does not have this version of our card yet. One that does not fit the bucket
+// of such a letter waits for a shorter one.
+func (s *Service) marshalInner(node [32]byte, in *chatpb.Inner, carry bool) ([]byte, error) {
+	own := s.ownIntro()
+	if own == nil {
+		return objects.Marshal(in)
+	}
+	hash := chatpb.CardHash(own.GetDevices(), own.GetAnchors())
+	if len(in.PqxdhInit) == 0 && !carry {
+		k, ok := s.cfg.Dir.(introKeeper)
+		if !ok {
+			return objects.Marshal(in)
+		}
+		if _, introduced := k.Introduced(node); !introduced {
+			return objects.Marshal(in)
+		}
+		if told, err := s.cfg.Store.Get(toldKey(node)); err == nil && bytes.Equal(told, hash) {
+			return objects.Marshal(in)
+		}
+	}
+	in.Intro = own
+	raw, err := objects.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := chatpb.ParseInner(raw); err != nil {
+		in.Intro = nil
+		return objects.Marshal(in)
+	}
+	_ = s.cfg.Store.Put(toldKey(node), hash) // lost, the introduction goes once more
+	return raw, nil
+}
+
+func (s *Service) ownIntro() *chatpb.Intro {
+	if s.cfg.Intro == nil {
+		return nil
+	}
+	return s.cfg.Intro()
+}
+
+// introLetter is a letter that says where to write to us and carries our introduction.
+func introLetter(in *chatpb.Intro) *chatpb.PersonalMessageProto {
+	return &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Mailboxes{
+		Mailboxes: &chatpb.MailboxQueues{Queues: []*chatpb.QueueRef{in.GetPrivate(), in.GetRecovery()}}}}}
+}
+
+// introduceAhead sends our introduction in a letter of its own before a first message too long to
+// carry it.
+func (s *Service) introduceAhead(to [32]byte, size int) error {
+	if size <= chatpb.MaxIntroBucket {
+		return nil
+	}
+	s.mu.Lock()
+	_, talked := s.talked[to]
+	s.mu.Unlock()
+	own := s.ownIntro()
+	if talked || own == nil {
+		return nil
+	}
+	_, err := s.put(to, introLetter(own), false, false)
+	return err
+}
+
+// answerAddressRequest sends node our introduction again: it asked for our address.
+func (s *Service) answerAddressRequest(node [32]byte) {
+	own := s.ownIntro()
+	if own == nil {
+		return
+	}
+	_ = s.cfg.Store.Delete(toldKey(node))
+	_, _ = s.put(node, introLetter(own), false, false)
+}
+
+// noteCard asks node for its address again when a letter names another version of its card than the
+// one we keep (at most once in askEvery, through its recovery queue).
+func (s *Service) noteCard(ctx context.Context, node [32]byte, hash []byte) {
+	k, ok := s.cfg.Dir.(introKeeper)
+	if len(hash) != chatpb.CardHashLen || !ok {
+		return
+	}
+	got, introduced := k.Introduced(node)
+	if !introduced || bytes.Equal(got.Hash, hash) {
+		return
+	}
+	_, book, ok := s.queues()
+	if !ok {
+		return
+	}
+	if all := book.Addresses(node); len(live(all.Recovery, s.cfg.Now())) > 0 {
+		s.recover(ctx, all, node)
+	}
+}

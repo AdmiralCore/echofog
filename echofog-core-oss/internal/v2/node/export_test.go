@@ -6,6 +6,8 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
@@ -387,3 +389,8 @@ func (r *Runtime) HeldDatagramCircuits() int {
 
 // MayHoldDatagrams says whether the node would accept a datagram circuit offered for a source node.
 func (r *Runtime) MayHoldDatagrams(source []byte) bool { return r.relayc.mayHoldDatagrams(source) }
+
+// OfferIntro hands the chat directory of a node an introduction, as a link or a letter would.
+func OfferIntro(r *Runtime, account [32]byte, in *chatpb.Intro) error {
+	return r.chatDirectory().(chat.Introducer).Offer(account, in)
+}
