@@ -343,3 +343,37 @@ func (r *Runtime) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
 	}
 	return kd.OfferLink(account, in)
 }
+
+// SpaceMail is how letters reach this node in a space, for its records in the log of the space: the
+// anchors (at most two), its queue there, and the keys letters to it as a member are sealed to. A
+// part that is not there yet is nil; the queue is asked for and made by the next round of the receiver.
+func (r *Runtime) SpaceMail(space string) (anchors []objects.Anchor, queue *chatpb.QueueRef, sealKey, kem []byte) {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return nil, nil, nil, nil
+	}
+	if keeper, ok := any(r.Chat()).(interface {
+		MemberPublic() ([]byte, []byte, error)
+	}); ok {
+		if s, k, err := keeper.MemberPublic(); err == nil {
+			sealKey, kem = s, k
+		}
+	}
+	if len(recv.Current(mailbox.RoleSpace, space)) == 0 {
+		if err := r.OpenSpaceQueue(space); err != nil {
+			r.log.Debug("node: space queue", "err", err)
+		}
+	}
+	list := r.MailAnchors()
+	list = list[:min(len(list), 2)]
+	return list, r.queueRef(mailbox.RoleSpace, space, list), sealKey, kem
+}
+
+// CloseSpaceQueue ends the queue of a space this node left.
+func (r *Runtime) CloseSpaceQueue(space string) error {
+	recv := r.mailReceiver()
+	if recv == nil {
+		return nil
+	}
+	return recv.CloseSlot(mailbox.RoleSpace, space)
+}

@@ -403,3 +403,12 @@ func PrivateQueueOf(r *Runtime, account [32]byte) []byte {
 	}
 	return got.Private.GetQueue()
 }
+
+// GroupCardLen is the length of the card of the group pass of a space.
+func GroupCardLen(r *Runtime, ctx context.Context, space string) (int, error) {
+	in, err := r.accessMgr.GroupPass(ctx, space)
+	if err != nil {
+		return 0, err
+	}
+	return len(in.Card), nil
+}

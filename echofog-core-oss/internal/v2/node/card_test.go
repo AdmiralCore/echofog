@@ -8,11 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 type mailNode struct {
@@ -164,6 +167,53 @@ func TestAPersonalLinkIsWrittenToWhileItsNodeIsAway(t *testing.T) {
 		t.Fatalf("after the answer B writes to %x, not into the private queue of A", q)
 	}
 	if err := a.rt.CloseLinkQueue("pass:test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The queue of a space comes with the anchors of this node, and the real card of a group pass leaves
+// room for them in a record.
+func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {
+	w := newMailboxWorld(t)
+	a := &mailNode{}
+	a.testNode = newTestNodeFull(t, cards.Hidden, false, nil, nil,
+		func(cc *cards.Config) { cc.Listeners = nil },
+		func(cfg *node.Config) {
+			m, err := access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(m.Close)
+			cfg.Access, cfg.Chat = m, true
+			cfg.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} }
+			cfg.MailboxWait = time.Millisecond
+		})
+	a.start(t)
+	if err := a.rt.IngestPeerCard(w.m.publicCard(t).Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	node.SetMailboxClientOpts(a.rt, w.dialOpts(t))
+	var q *chatpb.QueueRef
+	var anchors []objects.Anchor
+	a.fetch(t, "the queue of the space", func() bool {
+		anchors, q, _, _ = a.rt.SpaceMail("space-1")
+		return q != nil
+	})
+	n, err := node.GroupCardLen(a.rt, context.Background(), "space-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := convlog.ReachExt{SealKey: make([]byte, 32), Queue: &convlog.ReachQueue{Anchor: q.Anchor, Queue: q.Queue, NotAfter: q.NotAfter}}
+	for range 2 { // as with two anchors
+		x := anchors[0]
+		ext.Anchors = append(ext.Anchors, &convlog.ReachAnchor{Node: x.Node[:], Hs: x.HS[:]})
+	}
+	body := convlog.EncodeReachBodyExt(make([]byte, n), make([]byte, 16), make([]byte, 32), q.NotAfter, ext)
+	t.Logf("card %d, record %d", n, len(body))
+	if len(body) > convlog.MaxReachBody {
+		t.Fatalf("a record of %d bytes with a card of %d", len(body), n)
+	}
+	if err := a.rt.CloseSpaceQueue("space-1"); err != nil {
 		t.Fatal(err)
 	}
 }
