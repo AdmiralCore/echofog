@@ -325,8 +325,8 @@ func TestTheComputerCallsThePhone(t *testing.T) {
 	checkCallEvents(t, cb, "127.0.0.1")
 }
 
-// Who may call the phone is "contacts": the invitation of one who is no longer among them is a message request
-// and rings nothing. The computer is a contact first, so that its messages are known to arrive.
+// Who may call the phone is "contacts": the invitation of one who is no longer among them rings nothing and
+// leaves nothing, it is only counted. The computer is a contact first, so that the way is known to work.
 func TestAStrangerDoesNotRingThePhone(t *testing.T) {
 	host, cb, phone, computer := phoneAndComputer(t, true)
 	ref := map[string]string{"kind": "dm", "id": computer}
@@ -338,18 +338,10 @@ func TestAStrangerDoesNotRingThePhone(t *testing.T) {
 		return err == nil && len(p.Messages) > 0
 	})
 	must[any](t, "DeleteContact", computer)
-	sent := hostCall[map[string]any](t, host, "InviteToCall", phone)
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("sent: %v; the phone got: %v", sent["state"], cb.all())
-		}
-	})
-	eventually(t, "the invitation arrives", func() bool {
-		return slices.ContainsFunc(must[pageView](t, "ChatHistory", ref, "", 20).Messages, func(m msgView) bool {
-			return !m.Mine && strings.HasPrefix(m.Text, "fogcall://")
-		})
-	})
-	time.Sleep(time.Second) // a ring would follow the change at once
+	before := cur.app.Ring().Strangers()
+	hostCall[inviteView](t, host, "InviteToCall", phone) // a call signal, no message of the chat
+	eventually(t, "the invitation arrives", func() bool { return cur.app.Ring().Strangers() > before })
+	time.Sleep(time.Second) // a ring would follow at once
 	for _, name := range []string{"call:incoming", "call:missed"} {
 		if got := callEvents(cb, name); len(got) != 0 {
 			t.Fatalf("a stranger rang: %s %v", name, got)
