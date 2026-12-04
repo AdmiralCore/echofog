@@ -218,6 +218,124 @@ public final class HostTests {
         });
     }
 
+    private static final byte[] JPEG = {(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+    private static final class FakeChooser implements AvatarPick.Chooser {
+        int opened;
+        boolean can = true;
+
+        @Override
+        public boolean open() {
+            opened++;
+            return can;
+        }
+    }
+
+    private static AvatarPick.Source bytes(byte[] b) {
+        return () -> new java.io.ByteArrayInputStream(b);
+    }
+
+    private static String picture(byte[] b) {
+        return "{\"data\":\"" + java.util.Base64.getEncoder().encodeToString(b) + "\"}";
+    }
+
+    // 863: the picture of the own profile comes from the system's picker through the host
+    private static void avatarTests() {
+        String uri = "content://media/picker/0/secret-folder/photo-of-home.jpg";
+        test("the page gets the bytes of the picked picture and nothing else", () -> {
+            FakeChooser chooser = new FakeChooser();
+            AvatarPick pick = new AvatarPick(chooser, "org.echofog.android");
+            List<String> got = new ArrayList<>();
+            pick.request(got::add);
+            same(chooser.opened, 1, "pickers");
+            pick.picked(uri, bytes(JPEG));
+            same(got, Arrays.asList(picture(JPEG)), "the answer");
+            pick.picked(uri, bytes(JPEG));
+            same(got.size(), 1, "answers");
+        });
+
+        test("only a file the picker lends is read", () -> {
+            for (String bad : new String[] {"file:///data/data/org.echofog.android/files/secret",
+                    "content://org.echofog.android.files/secret", "content://10%40org.echofog.android/secret",
+                    "/data/secret", "content:secret"}) {
+                AvatarPick pick = new AvatarPick(new FakeChooser(), "org.echofog.android");
+                List<String> got = new ArrayList<>();
+                pick.request(got::add);
+                int[] opened = {0};
+                pick.picked(bad, () -> {
+                    opened[0]++;
+                    return new java.io.ByteArrayInputStream(JPEG);
+                });
+                same(got, Arrays.asList("{\"error\":\"unreadable\"}"), "the answer for " + bad);
+                same(opened[0], 0, "reads of " + bad);
+            }
+        });
+
+        test("what is no picture, too large or unreadable is said by a word", () -> {
+            byte[] large = Arrays.copyOf(JPEG, AvatarPick.MAX_BYTES + 1);
+            AvatarPick.Source[] sources = {bytes("GIF89a-secret".getBytes()), bytes(large), () -> {
+                throw new java.io.IOException("no access to " + uri);
+            }};
+            String[] words = {"badType", "tooBig", "unreadable"};
+            for (int i = 0; i < words.length; i++) {
+                AvatarPick pick = new AvatarPick(new FakeChooser(), "org.echofog.android");
+                List<String> got = new ArrayList<>();
+                pick.request(got::add);
+                pick.picked(uri, sources[i]);
+                same(got, Arrays.asList("{\"error\":\"" + words[i] + "\"}"), "the answer");
+            }
+        });
+
+        test("one picker at a time, and a closed or missing one answers", () -> {
+            FakeChooser chooser = new FakeChooser();
+            AvatarPick pick = new AvatarPick(chooser, "org.echofog.android");
+            List<String> first = new ArrayList<>();
+            List<String> second = new ArrayList<>();
+            pick.request(first::add);
+            pick.request(second::add);
+            same(chooser.opened, 1, "pickers");
+            same(second, Arrays.asList("{\"cancelled\":true}"), "the second");
+            pick.picked(null, null);
+            same(first, Arrays.asList("{\"cancelled\":true}"), "nothing picked");
+            chooser.can = false;
+            List<String> third = new ArrayList<>();
+            pick.request(third::add);
+            same(third, Arrays.asList("{\"error\":\"unreadable\"}"), "no picker");
+            chooser.can = true;
+            List<String> gone = new ArrayList<>();
+            pick.request(gone::add);
+            pick.drop();
+            pick.picked(uri, bytes(JPEG));
+            same(gone, new ArrayList<String>(), "a page that is gone");
+        });
+
+        test("the page may ask the host for a picture", () -> {
+            List<String> asked = new ArrayList<>();
+            Out out = new Out();
+            new Bridge(new FakeCore(), NOW, url -> {}, (name, reply) -> {
+                asked.add(name);
+                reply.ok("{\"cancelled\":true}");
+            }).onMessage("host\n4\navatar.pick", out);
+            same(asked, Arrays.asList("avatar.pick"), "asked");
+            same(out.sent, Arrays.asList("ok\n4\n{\"cancelled\":true}"), "answer");
+        });
+
+        test("letting the spaces add this account waits for the host's yes, closing it does not", () -> {
+            for (String args : new String[] {"[true]", " [ true ] ", "[false,true]", "[\"x\"]"}) {
+                FakeCore core = new FakeCore();
+                AskingHost host = new AskingHost();
+                new Bridge(core, NOW, url -> {}, host).onMessage("5\nSetAllowContactFromSpaces\n" + args, new Out());
+                same(host.asked.size(), 1, "asked for " + args);
+                same(core.calls, new ArrayList<String>(), "calls before the answer");
+            }
+            FakeCore core = new FakeCore();
+            AskingHost host = new AskingHost();
+            new Bridge(core, NOW, url -> {}, host).onMessage("6\nSetAllowContactFromSpaces\n[false]", new Out());
+            same(host.asked, new ArrayList<String>(), "asked");
+            same(core.calls, Arrays.asList("SetAllowContactFromSpaces [false]"), "calls");
+        });
+    }
+
     // a host that records what it is asked to confirm and answers when the test says so
     private static final class AskingHost implements Bridge.Host {
         final List<String> asked = new ArrayList<>();
@@ -282,7 +400,7 @@ public final class HostTests {
             for (String method : new String[] {"SetCountry", "AddBootstrapNode", "RemoveBootstrapNode",
                     "AddContactByKey", "JoinInvite", "AcceptMessageRequest",
                     "JoinGroup", "TransferGroupOwnership", "RevokeContactLink",
-                    "LeaveGroup", "RemoveGroupMember"}) {
+                    "LeaveGroup", "RemoveGroupMember", "AddContactFromSpace"}) {
                 FakeCore core = new FakeCore();
                 Out out = new Out();
                 AskingHost host = new AskingHost();
@@ -1547,6 +1665,7 @@ public final class HostTests {
         jobTests();
         bridgeTests();
         confirmTests();
+        avatarTests();
         quizTests();
         phraseTests();
         sealingTests();

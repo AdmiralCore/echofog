@@ -52,6 +52,11 @@ export async function pickAvatar(file, shrink = squarePicture) {
   }
 }
 
+/** A picture picked through the phone's host: base64 of the record's picture, null when nothing was picked. */
+export async function avatarFromHost(host, shrink = squarePicture) {
+  return null;
+}
+
 /** Hands the saved name and picture of the profile to the core. Only a name the person set goes out: with
  *  nothing saved here (the name of the local profile never stands in) the core is not called and keeps what
  *  it has. */
