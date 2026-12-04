@@ -339,3 +339,57 @@ func TestDismissingAllRequestsKeepsAnsweredChats(t *testing.T) {
 	}
 	gateHas(t, bob, dmOf(alice.node), "своё")
 }
+
+// Requests are ordered by when they appeared here: the date a sender writes into an event decides nothing.
+func TestRequestsDatedAheadDoNotShutOutAnHonestStranger(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	ahead := w.clk.Now().AddDate(10, 0, 0).UnixMilli()
+	var first *outsider
+	for i := 0; i < app.MaxRequestChats; i++ {
+		o := newOutsider(t, w)
+		if first == nil {
+			first = o
+		}
+		o.write(t, bob, 1, ahead+int64(i))
+	}
+	honest := newOutsider(t, w)
+	honest.write(t, bob, 1, w.clk.Now().UnixMilli())
+	got := requests(t, bob)
+	if len(got) != app.MaxRequestChats {
+		t.Fatalf("%d requests, want %d", len(got), app.MaxRequestChats)
+	}
+	if _, ok := got[honest.hex()]; !ok {
+		t.Fatal("the honest request is gone")
+	}
+	if _, ok := got[first.hex()]; ok {
+		t.Fatal("the request that appeared first stayed")
+	}
+}
+
+// With contacts only, a stranger whose request was there before gets no answer to what they announce or ask for.
+func TestContactsOnlyAnswersNoIHaveAndNoWantOfAStranger(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	ctx := context.Background()
+	o := newOutsider(t, w)
+	o.write(t, bob, 1, w.clk.Now().UnixMilli())
+	w.drain()
+	contactsOnly(bob)
+	cid := o.conv(bob).ID
+	before := sentTo(w, bob.node, o.node)
+	for _, m := range []*convlog.Sync{
+		{M: &convlog.Sync_Ihave{Ihave: &convlog.IHave{Conv: cid[:], Have: []*convlog.Have{{Author: o.pub[:], Seq: 9}}}}},
+		{M: &convlog.Sync_Want{Want: &convlog.Want{Conv: cid[:], Have: []*convlog.Have{{Author: o.pub[:], Seq: 0}}}}},
+	} {
+		b, err := convlog.EncodeSync(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bob.app.OnIncoming(ctx, o.node, &chatpb.PersonalMessageProto{ConvSync: b})
+		w.drain()
+		if n := sentTo(w, bob.node, o.node) - before; n != 0 {
+			t.Fatalf("%T: %d letters went to the stranger", m.M, n)
+		}
+	}
+}

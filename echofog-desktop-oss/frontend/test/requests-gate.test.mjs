@@ -61,3 +61,12 @@ test('the list offers "dismiss all" behind a question, and the choice of contact
   const i18n = src('i18n/ns/settings.js');
   assert.equal(i18n.match(/'settings\.contactsOnlyHint'/g).length, 2);
 });
+
+test('the hints say who of the shared spaces may still write and that a stranger will not get through by call', () => {
+  const card = src('components/PrivacyCard.svelte');
+  assert.match(card, /settings\.whoCalls[\s\S]*<\/select>[\s\S]{0,300}privacy\.messages === 'contacts'[\s\S]{0,200}settings\.callsContactsOnlyHint/);
+  const i18n = src('i18n/ns/settings.js');
+  assert.equal(i18n.match(/'settings\.callsContactsOnlyHint'/g).length, 2);
+  assert.match(i18n, /'settings\.contactsOnlyHint': '[^']*общих пространств[^']*из пространств/);
+  assert.match(i18n, /'settings\.contactsOnlyHint': '[^']*shared spaces[^']*from spaces/);
+});
