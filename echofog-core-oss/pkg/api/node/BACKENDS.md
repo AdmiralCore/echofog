@@ -19,7 +19,7 @@
 сетевой домен (VPN) до T11.1e по-прежнему сам проверяет режим (`NodeApi.v2Unavailable`) и после
 переноса станет таким же делегатом.
 
-Всего экспортированных методов: **237**. В их телах обращений `.node.*`: **282**, из них к `.node.Swarm`: **42**. По всему пакету `pkg/api/node` (329 методов `NodeApi`, включая неэкспортированные помощники; без `_test.go`): **438** обращений `.node.*`, из них **87** к `.node.Swarm` (с `_test.go` — 449 и 88; в задаче указаны 417/88 — расхождение в подсчёте, см. примечание 5).
+Всего экспортированных методов: **240**. В их телах обращений `.node.*`: **282**, из них к `.node.Swarm`: **42**. По всему пакету `pkg/api/node` (329 методов `NodeApi`, включая неэкспортированные помощники; без `_test.go`): **438** обращений `.node.*`, из них **87** к `.node.Swarm` (с `_test.go` — 449 и 88; в задаче указаны 417/88 — расхождение в подсчёте, см. примечание 5).
 
 Обозначения: «сеть v1» — да, если метод доходит до v1 swarm/транспорта/служб/доступа/
 DHT/relay/выхода; нет — если работает только с локальным хранилищем. Кошелёк ходит в TON
@@ -112,6 +112,9 @@ DHT/relay/выхода; нет — если работает только с л�
 | `SendFile` | файлы | v1FileBackend | да | 1 | 0 |
 | `SendGroupFile` | файлы | v1FileBackend | да | 0 | 0 |
 | `AddGroupMember` | группы и каналы | v1GroupBackend | да | 0 | 0 |
+| `AllowContactFromSpaces` | группы и каналы | v1GroupBackend | нет | 0 | 0 |
+| `SetAllowContactFromSpaces` | группы и каналы | v1GroupBackend | нет | 0 | 0 |
+| `SetOwnProfile` | группы и каналы | v1GroupBackend | нет | 0 | 0 |
 | `ChatCategoriesSetup` | группы и каналы | v1GroupBackend | да | 0 | 0 |
 | `ChatChannelMove` | группы и каналы | v1GroupBackend | да | 0 | 0 |
 | `ChatChannelPlace` | группы и каналы | v1GroupBackend | да | 0 | 0 |
@@ -333,8 +336,9 @@ DHT/relay/выхода; нет — если работает только с л�
 `NodeApi.AttachV2Messenger(app)` (после `AttachV2`) подставляет `v2MsgBackend` (`backends_v2_chat.go`, `_group.go`, `_file.go`) на
 место `chat`, `group` и `file`. DTO — те же, что у v1 (`ChatMessage`, `ConversationDTO`, `ConvChange`, `GroupDTO`, `GroupMemberDTO`,
 `GroupInviteDTO`, `GroupRoleDTO`, `ChannelDTO`, `GroupEvent`, `dto.FileTransferDTO`); события десктоп отдаёт прежними именами:
-`conv:change` (`SubscribeConversations`), `group:event` (`SubscribeGroupEvents`), `file:transfer` (`OnFileTransfer`), `new_message` и
-`message:state` в v2 молчат (статус сообщения и новое сообщение приходят в `conv:change`). Подписки, сделанные до `AttachV2Messenger`,
+`conv:change` (`SubscribeConversations`), `group:event` (`SubscribeGroupEvents`), `file:transfer` (`OnFileTransfer`), `message:state`
+(`OnMessageState`: новое состояние своего сообщения — `offline`, `relayed`, `delivered`, `read`, `expired`). `new_message` в v2
+молчит (новое сообщение приходит в `conv:change`). Подписки, сделанные до `AttachV2Messenger`,
 запоминаются и повторяются при подключении; новая подписка заменяет прежнюю (`SubscribeConversations`, `SubscribeGroupEvents`).
 
 - **Имена людей.** Сообщение называет автора peer ID v1 (хеш ключа), а контакты и участники — node ID. Бэкенд переводит `Author`,

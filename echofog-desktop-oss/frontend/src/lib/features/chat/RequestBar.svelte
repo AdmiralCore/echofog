@@ -1,5 +1,5 @@
 <script>
-  import { acceptRequest, dismissRequest, blockPeer, unblockPeer } from '../../stores/chats.js';
+  import { acceptRequest, dismissRequest, blockRequest, unblockPeer } from '../../stores/chats.js';
   import { errText } from '../../api.js';
   import { t } from '../../i18n/index.js';
   import { isV2 } from '../../stores/protocol.js';
@@ -19,7 +19,7 @@
   }
   async function block() {
     if (!(await ask({ message: $t('chats.confirm.block', { name: conv.name }), confirm: $t('chats.block'), danger: true }))) return;
-    await run(() => blockPeer(conv));
+    await run(() => blockRequest(conv));
   }
 </script>
 
@@ -35,8 +35,7 @@
       <input class="grow" bind:value={name} placeholder={$t('chats.requestName')} maxlength="64" />
       <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t('chats.acceptRequest')}</button>
       <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t('chats.dismissRequest')}</button>
-      <!-- protocol 2 blocks contacts only: blocking a stranger is not built there -->
-      {#if !$isV2}<button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>{/if}
+      <button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>
     </div>
     {#if error}<p class="small error">{error}</p>{/if}
   </div>

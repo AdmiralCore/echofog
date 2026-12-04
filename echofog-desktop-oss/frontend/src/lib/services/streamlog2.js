@@ -32,6 +32,17 @@ export const COLS = [
     C('cap.encodeAvgMs', (r) => round(r.encodeAvgMs)),
     C('cap.encodeMaxMs', (r) => round(r.encodeMaxMs)),
     C('cap.loopBusyPct', (r) => round(r.loopBusyPct)),
+    // the encoder's latency of the second: submitted to ready (95th percentile, largest), to taken, the deepest queue
+    C('cap.encReadyP95Ms', (r) => round(r.encReadyP95Ms)),
+    C('cap.encReadyMaxMs', (r) => round(r.encReadyMaxMs)),
+    C('cap.encTakenMaxMs', (r) => round(r.encTakenMaxMs)),
+    C('cap.encDepthMax', (r) => num(r.encDepthMax)),
+    // the graphics card, next to the frames: performance state (0 highest, 8 idle), clocks, encoder busy
+    C('gpu.pstate', (r) => num(r.gpuPState)),
+    C('gpu.clockMHz', (r) => num(r.gpuClockMHz)),
+    C('gpu.memMHz', (r) => num(r.gpuMemMHz)),
+    C('gpu.videoMHz', (r) => num(r.gpuVideoMHz)),
+    C('gpu.encPct', (r) => num(r.gpuEncPct)),
     // encoder: the bridge's counters, and the core's output and target
     C('bridge.enc.fps', (r) => round(r.encodedFps)),
     C('bridge.enc.codecMs', (r) => round(r.codecMs)),

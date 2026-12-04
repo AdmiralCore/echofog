@@ -8,6 +8,7 @@
   import { reactionSoundSettings } from '../stores/soundreact.js';
   import { callService, callState } from '../services/call.service.js';
   import { displayName } from '../contact.js';
+  import { ownAvatar, loadAvatar, saveAvatar, pickAvatar, publishProfile } from '../ownprofile.js';
   import { theme } from '../stores/theme.js';
   import { backdropSettings } from '../stores/backdrops.js';
   import { selfId } from '../stores/peers.store.js';
@@ -44,11 +45,33 @@
   import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
+  import { offers } from '../platform.js';
   import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
   import Logs from './Logs.svelte';
   import { t, locale, LANGUAGES } from '../i18n/index.js';
+
+  // the name and the picture the members of the spaces see
+  let avatarInput;
+  let profileError = '';
+  $: loadAvatar($profile);
+  $: avatarSrc = $ownAvatar ? 'data:image/jpeg;base64,' + $ownAvatar : '';
+  async function saveProfile() {
+    profileError = '';
+    try { await publishProfile(App, $profile); } catch (err) { profileError = errText(err); }
+  }
+  async function chooseAvatar(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    try { saveAvatar($profile, await pickAvatar(file)); } catch (err) { profileError = $t(err.message); return; }
+    await saveProfile();
+  }
+  function dropAvatar() {
+    saveAvatar($profile, '');
+    saveProfile();
+  }
 
   const THEMES = [
     { id: 'system', label: 'settings.themeSystem', icon: 'monitor' },
@@ -75,7 +98,7 @@
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
     { id: 'avatars', g: 'calls', kw: ['avatarLive.title', 'avatarLive.hint', 'avatarLive.switch', 'avatarLive.overStream'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
-    { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked'] },
+    { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked', 'chats.receipts.switch'] },
     { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
@@ -83,11 +106,11 @@
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
-    { id: 'anon', g: 'network', kw: ['anon.title'] },
-    { id: 'lan', g: 'network', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
+    { id: 'anon', g: 'network', lacks: 'anon', kw: ['anon.title'] },
+    { id: 'lan', g: 'network', lacks: 'lan', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
     { id: 'guard', g: 'network', kw: ['guard.title'], v1: true },
-    { id: 'proxy', g: 'network', kw: ['netproxy.title'] },
-    { id: 'protocol', g: 'network', kw: ['protocol.title', 'protocol.hint'] },
+    { id: 'proxy', g: 'network', lacks: 'proxy', kw: ['netproxy.title'] },
+    { id: 'protocol', g: 'network', lacks: 'protocol', kw: ['protocol.title', 'protocol.hint'] },
     { id: 'boot', g: 'network', kw: ['boot.title'] },
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
@@ -104,8 +127,9 @@
   let query = '';
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
-  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
-  $: shown = (id) => (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
+  const there = (id) => { const x = SECTIONS.find((s) => s.id === id); return !x.lacks || offers(x.lacks); };
+  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && there(x.id) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
+  $: shown = (id) => there(id) && (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
   $: anyShown = hits.size > 0;
   function pick(id) { query = ''; active = id; }
 
@@ -193,14 +217,21 @@
       {#if shown('profile')}
         <section class="card stack" id="s-profile">
           <div class="idrow">
-            <Avatar id={$profile} name={($displayName || '').trim() || $profile} size={48} />
+            <Avatar id={$profile} name={($displayName || '').trim() || $profile} src={avatarSrc} size={48} />
             <div class="grow">
               <h2>{($displayName || '').trim() || $profile}</h2>
               <p class="small muted">{$t('settings.profileNamed', { name: $profile })}</p>
             </div>
             <Button icon="logout" on:click={signOut}>{$t('settings.signOut')}</Button>
           </div>
-          <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" />
+          <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" on:change={saveProfile} />
+          <div>
+            <input bind:this={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden on:change={chooseAvatar} />
+            <Button on:click={() => avatarInput.click()}>{$t('settings.avatar.pick')}</Button>
+            {#if $ownAvatar}<Button on:click={dropAvatar}>{$t('settings.avatar.remove')}</Button>{/if}
+            <p class="small faint">{$t('settings.profileSpaces')}</p>
+            {#if profileError}<p class="small error" role="alert">{profileError}</p>{/if}
+          </div>
           <div>
             <div class="lbl">{$t($protocolKnown && !$isV2 ? 'settings.yourKey' : 'settings.yourKeyV2')}</div>
             <div class="copybox">

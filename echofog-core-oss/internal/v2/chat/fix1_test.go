@@ -450,3 +450,18 @@ func TestServiceUnderConcurrency(t *testing.T) {
 		t.Fatalf("maintained %+v, counted %+v", got, want)
 	}
 }
+
+// Read receipts count against the same bound as delivery receipts.
+func TestReadReceiptsOfAnAccountAreBounded(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.newPeer(), w.newPeer()
+	w.down[b.self.Device] = true
+	w.mailDown = true
+	read := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Read{Read: &chatpb.Receipt{Ids: [][]byte{make([]byte, 16)}}}}}
+	for i := 0; i < 2*MaxReceiptsPerPeer; i++ {
+		_, _ = a.svc.Send(context.Background(), b.self.Node, read)
+	}
+	if n := a.svc.Stats().PerPeer[b.self.Node]; n != MaxReceiptsPerPeer {
+		t.Fatalf("%d read receipts queued for one account, the limit is %d", n, MaxReceiptsPerPeer)
+	}
+}

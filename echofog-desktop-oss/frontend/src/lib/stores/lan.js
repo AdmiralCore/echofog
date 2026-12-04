@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { App, on } from '../api.js';
+import { offers } from '../platform.js';
 import { lanAvailable, lanChecked, isNearby, nearKind, lanBanner } from '../lan.js';
 
 export { lanAvailable, lanChecked, isNearby, nearKind, lanBanner };
@@ -27,6 +28,7 @@ export async function setLanOn(on_) {
 let stop = null;
 /** Starts following the core: an event of a contact appearing or leaving, and a slow re-read for the state. */
 export function startLan() {
+  if (!offers('lan')) return () => {};
   if (stop) return stop;
   refreshLan();
   const off = on('lan:nearby', () => refreshLan());

@@ -254,6 +254,10 @@ export function GetLANDiscovery() {
   return window['go']['main']['App']['GetLANDiscovery']();
 }
 
+export function GetReadReceipts() {
+  return window['go']['main']['App']['GetReadReceipts']();
+}
+
 export function OfferDroppedFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
@@ -734,6 +738,10 @@ export function RemoveGroupMember(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveGroupMember'](arg1, arg2, arg3);
 }
 
+export function SetReadReceipts(arg1) {
+  return window['go']['main']['App']['SetReadReceipts'](arg1);
+}
+
 export function UnbanGroupMember(arg1, arg2) {
   return window['go']['main']['App']['UnbanGroupMember'](arg1, arg2);
 }
@@ -1168,4 +1176,20 @@ export function SetAutoDownload(arg1) {
 
 export function SetMediaLimit(arg1) {
   return window['go']['main']['App']['SetMediaLimit'](arg1);
+}
+
+export function SetOwnProfile(arg1, arg2) {
+  return window['go']['main']['App']['SetOwnProfile'](arg1, arg2);
+}
+
+export function AllowContactFromSpaces() {
+  return window['go']['main']['App']['AllowContactFromSpaces']();
+}
+
+export function SetAllowContactFromSpaces(arg1) {
+  return window['go']['main']['App']['SetAllowContactFromSpaces'](arg1);
+}
+
+export function AddContactFromSpace(arg1, arg2) {
+  return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
 }

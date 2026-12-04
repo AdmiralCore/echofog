@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -29,28 +31,30 @@ var (
 type fakeMsg struct {
 	v2Messenger
 
-	mu       sync.Mutex
-	calls    []string
-	sent     app.SendReq
-	sentRef  app.ChatRef
-	entries  []app.ConvEntry
-	msgs     []convlog.Message
-	groups   []app.GroupInfo
-	members  []app.GroupMember
-	roles    []app.GroupRole
-	rights   convlog.Rights
-	fail     error
-	noNext   bool
-	room     *app.GroupCallInfo
-	mod      []convlog.ModEntry
-	chatSubs []func(app.ConvChange)
-	grpSubs  []func(app.GroupEvent)
-	fileCb   func(app.Transfer)
-	transfer app.Transfer
-	filePeer string
-	fileGrp  string
-	fileCh   string
-	fileTh   string
+	mu        sync.Mutex
+	calls     []string
+	sent      app.SendReq
+	sentRef   app.ChatRef
+	entries   []app.ConvEntry
+	msgs      []convlog.Message
+	groups    []app.GroupInfo
+	members   []app.GroupMember
+	roles     []app.GroupRole
+	rights    convlog.Rights
+	fail      error
+	noNext    bool
+	room      *app.GroupCallInfo
+	mod       []convlog.ModEntry
+	chatSubs  []func(app.ConvChange)
+	stateSubs []func(app.MessageState)
+	grpSubs   []func(app.GroupEvent)
+	fileCb    func(app.Transfer)
+	transfer  app.Transfer
+	filePeer  string
+	fileGrp   string
+	fileCh    string
+	fileTh    string
+	joins     []app.JoinRequest
 }
 
 func (f *fakeMsg) note(s string) {
@@ -81,6 +85,7 @@ func (f *fakeMsg) NodeOfPeer(p string) (string, bool) {
 }
 
 func (f *fakeMsg) Conversations() ([]app.ConvEntry, error) { return f.entries, f.fail }
+func (f *fakeMsg) DMWritable(string) bool                  { return false }
 func (f *fakeMsg) ChatHistory(_ context.Context, ref app.ChatRef, cursor string, limit int) (app.ChatPage, error) {
 	f.note("history:" + ref.Kind + ":" + ref.ID + ":" + ref.Channel + ":" + cursor)
 	next := "next"
@@ -142,6 +147,27 @@ func (f *fakeMsg) SubscribeChats(fn func(app.ConvChange)) func() {
 		f.mu.Unlock()
 	}
 }
+func (f *fakeMsg) SubscribeStates(fn func(app.MessageState)) func() {
+	f.mu.Lock()
+	f.stateSubs = append(f.stateSubs, fn)
+	n := len(f.stateSubs) - 1
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.stateSubs[n] = nil
+		f.mu.Unlock()
+	}
+}
+func (f *fakeMsg) pushState(s app.MessageState) {
+	f.mu.Lock()
+	subs := append([]func(app.MessageState){}, f.stateSubs...)
+	f.mu.Unlock()
+	for _, fn := range subs {
+		if fn != nil {
+			fn(s)
+		}
+	}
+}
 func (f *fakeMsg) push(ch app.ConvChange) {
 	f.mu.Lock()
 	subs := append([]func(app.ConvChange){}, f.chatSubs...)
@@ -183,7 +209,16 @@ func (f *fakeMsg) CreateGroup(_ context.Context, title, desc, kind string) (app.
 func (f *fakeMsg) GroupMembers(id string) ([]app.GroupMember, error) { return f.members, f.fail }
 
 func (f *fakeMsg) AddContactFromSpace(groupID, node string) error { return f.fail }
-func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error)  { return f.roles, f.fail }
+func (f *fakeMsg) SetOwnProfile(_ context.Context, name string, avatar []byte) error {
+	f.note("SetOwnProfile:" + name + ":" + hex.EncodeToString(avatar))
+	return f.fail
+}
+func (f *fakeMsg) AllowContactFromSpaces() bool { return f.called("SetAllowContactFromSpaces:true") }
+func (f *fakeMsg) SetAllowContactFromSpaces(_ context.Context, on bool) error {
+	f.note(fmt.Sprintf("SetAllowContactFromSpaces:%t", on))
+	return f.fail
+}
+func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error) { return f.roles, f.fail }
 func (f *fakeMsg) GroupRights(id, channel string) (convlog.Rights, error) {
 	return f.rights, f.fail
 }
@@ -244,6 +279,9 @@ func (f *fakeMsg) RetryPendingJoins(context.Context) int {
 	return 3
 }
 func (f *fakeMsg) GroupJoinRequests(id string) ([]app.JoinRequest, error) {
+	if f.joins != nil {
+		return f.joins, f.fail
+	}
 	return []app.JoinRequest{{Node: nodeBob, TS: 7, Invite: "n1"}}, f.fail
 }
 func (f *fakeMsg) GroupJoinDecide(_ context.Context, id, node string, accept bool) error {
@@ -935,3 +973,5 @@ func (f *fakeMsg) ActiveGroupCall(group, room string) (app.GroupCallInfo, bool) 
 
 // the news of the channels: none unless a test brings them
 func (f *fakeMsg) GroupChannelStats(string) (map[string]app.ChannelStat, error) { return nil, nil }
+
+func (f *fakeMsg) GroupTimeoutUntil(string) (int64, error) { return 0, nil }

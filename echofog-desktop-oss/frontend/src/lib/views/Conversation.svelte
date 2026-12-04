@@ -6,8 +6,9 @@
   import { refreshLook } from '../stores/look.js';
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
-  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel } from '../stores/chats.js';
+  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel, loadChannels } from '../stores/chats.js';
   import { searchText, submitDetail } from '../tones.js';
+  import { muteCountdown, muteWhen, watchTimeout } from '../timeout.js';
   import { loadChats } from '../stores/chats.js';
   import { isCallActive, startCall, endCall, peerInfo, startDoorRoom } from '../stores/call.store.js';
   import { closedDefault } from '../door.js';
@@ -130,9 +131,11 @@
       ok = editing.text === outgoing || (await editMessage(editing.id, outgoing));
       if (ok) editing = null;
     } else {
-      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata });
+      const { mentions, mentionAll } = e.detail || {};
+      ok = await send(outgoing, { replyTo: replyTo ? replyTo.id : '', metadata, mentions, mentionAll });
       if (ok) {
         replyTo = null;
+        composer?.forgetSent();
         composer?.resetTone(); // only a sent message takes the tone of the next one
       }
     }
@@ -237,6 +240,15 @@
     // in a channel only managers post to, the others comment; a channel's overrides can also let a
   // role post there that may not elsewhere, or keep it from posting
   $: mutedUntil = conv.can?.mutedUntil || 0;
+  // my timeout: the seconds left of it; when it runs out nothing arrives from the core, so the rights are read again
+  let muteSecs = 0;
+  let stopMute = () => {};
+  function watchMute(until) {
+    stopMute();
+    stopMute = watchTimeout(until, (s) => (muteSecs = s), () => { loadChats(); loadChannels(); });
+  }
+  $: watchMute(mutedUntil);
+  onDestroy(() => stopMute());
   // a narrow chat area: a space's column of channels slides out over the chat when asked for, and
   // goes once a channel is picked
   let screenW = 1200;
@@ -408,15 +420,15 @@
       <p class="small muted bar ro"><Icon name="lock" size={14} /> {$t('chats.ended.' + conv.ended)}</p>
     {:else if conv.kind === 'group' && conv.pending}
       <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.pending.short')}</p>
-    {:else if mutedUntil * 1000 > Date.now()}
-      <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.to.mine', { when: new Date(mutedUntil * 1000).toLocaleString(intlLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })}</p>
+    {:else if muteSecs > 0}
+      <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.to.mine', { when: muteWhen(mutedUntil, Date.now(), intlLocale()), left: muteCountdown(muteSecs) })}</p>
     {:else if !canPost}
       <p class="small muted bar ro"><Icon name="lock" size={14} /> {conv.can.send ? $t('chats.readOnlyChannelNote') : $t('chats.readOnly')}</p>
     {:else}
       {#if slowLeft > 0 && !editing}
         <p class="small muted bar slow" transition:fly={{ y: 6, duration: DUR('--dur') }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>
       {/if}
-      <Composer bind:this={composer} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
+      <Composer bind:this={composer} {conv} bind:text {replyTo} {editing} replyName={replyTo ? $authorName(replyTo) : ''}
         files={conv.can.files} busy={sending || (!editing && slowLeft > 0)}
         placeholder={conv.kind === 'group' ? $t('chats.writeIn', { name: channelName || $t('chats.mainChannel') }) : $t('chats.writeMessage')}
         on:submit={submit} on:cancel={cancelCompose} on:editlast={editLast} on:attach={() => slowLeft > 0 || pickAndSend(conv, $activeChannel)} on:goto={(e) => list?.goTo(e.detail)} />

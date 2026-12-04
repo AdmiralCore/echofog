@@ -82,6 +82,7 @@ type nvJob struct {
 	bs, mapped unsafe.Pointer
 	pts        time.Duration
 	at         time.Time
+	depth      int // frames inside right after this one went in
 }
 
 // nvEncoder is one NVENC session on the stream's device.
@@ -193,7 +194,7 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 		preset = nvGuidP7
 	}
 	pc := newNvBuf(size_NV_ENC_PRESET_CONFIG, ver_PRESET)
-	pc.u32(8+off_NV_ENC_CONFIG_version, ver_CONFIG) // presetCfg is aligned to 8
+	pc.u32(off_NV_ENC_PRESET_CONFIG_presetCfg+off_NV_ENC_CONFIG_version, ver_CONFIG)
 	codec, pr := nvGuidH264, preset
 	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodePresetConfigEx), uintptr(e.enc),
 		uintptr(unsafe.Pointer(&codec)), uintptr(unsafe.Pointer(&pr)), nvTuningLowLat, pc.addr())
@@ -202,7 +203,7 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 		return fail(e.nvErr("GetEncodePresetConfigEx", st))
 	}
 	e.cfg = make(nvBuf, size_NV_ENC_CONFIG)
-	copy(e.cfg, pc[8:8+size_NV_ENC_CONFIG])
+	copy(e.cfg, pc[off_NV_ENC_PRESET_CONFIG_presetCfg:off_NV_ENC_PRESET_CONFIG_presetCfg+size_NV_ENC_CONFIG])
 	e.cfg.u32(off_NV_ENC_CONFIG_version, ver_CONFIG)
 	e.layers = e.configure(layers, bitrateKbps)
 
@@ -407,7 +408,7 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 		return e.nvErr("EncodePicture", st)
 	}
 	e.mu.Unlock()
-	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now()}
+	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now(), depth: nvOutputBuffers - len(e.free)}
 	return nil
 }
 
@@ -426,6 +427,10 @@ func (e *nvEncoder) outputLoop() {
 			e.release(j)
 			continue
 		}
+		var ready time.Duration
+		if e.async {
+			ready = time.Since(j.at)
+		}
 		lk := newNvBuf(size_NV_ENC_LOCK_BITSTREAM, ver_LOCK)
 		lk.ptr(off_NV_ENC_LOCK_BITSTREAM_outputBitstream, j.bs)
 		st := nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncLockBitstream), uintptr(e.enc), lk.addr())
@@ -441,7 +446,7 @@ func (e *nvEncoder) outputLoop() {
 		qp := lockFrameQP(lk)
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnlockBitstream), uintptr(e.enc), uintptr(j.bs))
 		e.release(j)
-		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at), qp: qp}
+		f := encodedFrame{data: au, keyframe: picType == nvPicTypeIDR, pts: j.pts, took: time.Since(j.at), ready: ready, qp: qp, depth: j.depth}
 		f.keyframe = f.keyframe || hasIDR(f.data)
 		if e.layers > 1 {
 			f.layered = true

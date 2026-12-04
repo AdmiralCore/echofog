@@ -1,9 +1,10 @@
 <script>
+  import { offers } from '../../platform.js';
   import { squarePicture } from '../../picture.js';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { slideXOpen, slideXClose } from '../../motion.js';
   import { App, errText, copy, openURL } from '../../api.js';
-  import { loadChats, deleteContact, blockPeer, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
+  import { loadChats, deleteContact, blockPeer, blockRequest, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
   import { isCallActive } from '../../stores/call.store.js';
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
@@ -98,7 +99,8 @@
   }
   async function block() {
     if (!(await ask({ message: $t('chats.confirm.block', { name: conv.name }), confirm: $t('chats.block'), danger: true }))) return;
-    run(() => blockPeer(conv));
+    // on protocol 2 whoever one cannot write to is no contact: such a chat leaves the list
+    run(() => ($isV2 && !conv.can.send ? blockRequest(conv) : blockPeer(conv)));
   }
   async function removeContact() {
     if (!(await ask({ message: $t('chats.confirm.deleteContact', { name: conv.name }), confirm: $t('common.delete'), danger: true }))) return;
@@ -133,12 +135,16 @@
 
   <div class="quick">
     <button class="q" title={$t('chats.openChat')} aria-label={$t('chats.openChat')} on:click={() => dispatch('close')}><Icon name="message" size={18} /></button>
+    {#if offers('calls')}
     <button class="q" title={$t('chats.call')} aria-label={$t('chats.call')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', false)}><Icon name="phone" size={18} /></button>
     <button class="q" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', true)}><Icon name="video" size={18} /></button>
+    {/if}
     <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => toggleMuted(conv.id)}><Icon name="bellOff" size={18} /></button>
   </div>
 
-  <NotifyChoice {conv} />
+  {#if offers('notify')}
+    <NotifyChoice {conv} />
+  {/if}
 
   <div class="tabs" role="tablist">
     <button role="tab" class:on={tab === 'media'} aria-selected={tab === 'media'} on:click={() => (tab = 'media')}>{$t('chats.tabMedia')}</button>
@@ -194,8 +200,7 @@
       </div>
       {#if conv.blocked}
         <button class="with-icon wide" on:click={() => run(() => unblockPeer(conv))} disabled={busy}><Icon name="lockOpen" size={16} /> {$t('chats.unblock')}</button>
-      {:else if !($isV2 && !conv.can.send)}
-        <!-- protocol 2 blocks contacts only: whoever one cannot write to is not one -->
+      {:else}
         <button class="danger with-icon wide" on:click={block} disabled={busy}><Icon name="lock" size={16} /> {$t('chats.block')}</button>
         <p class="small faint">{$t('chats.blockHint')}</p>
       {/if}

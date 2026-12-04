@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -42,11 +43,15 @@ func (a *App) ownProfile() ownProfile {
 }
 
 // SetOwnProfile sets this account's name and picture in every space it is in. An empty name publishes
-// nothing; a name or a picture the record does not take is refused.
+// nothing in a space that holds no record of this account, and replaces a record that is there
+// (shownProfile); a name or a picture the record does not take is refused. The window hands the same value at
+// every start: it writes a record only into a space whose record says something else.
 func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) error {
 	if name != "" && !convlog.ValidMemberProfile(name, avatar, nil) {
 		return ErrBadProfile
 	}
+	old := a.ownProfile()
+	same := old.Name == name && bytes.Equal(old.Avatar, avatar)
 	raw, err := json.Marshal(ownProfile{Name: name, Avatar: avatar})
 	if err != nil {
 		return err
@@ -54,8 +59,53 @@ func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) err
 	if err := a.cfg.Store.Put([]byte(keyOwnProfile), raw); err != nil {
 		return err
 	}
+	if same {
+		a.publishMissing(ctx)
+		return nil
+	}
 	a.republishProfiles(ctx)
 	return nil
+}
+
+// publishMissing writes the profile into the spaces whose record of this account differs from it.
+func (a *App) publishMissing(ctx context.Context) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	l := cv.Log()
+	for _, id := range b.ids() {
+		want, say := a.shownProfile(l, id)
+		if !say {
+			continue
+		}
+		p, ok := l.MemberProfile(convlog.Group(id), l.Self())
+		if !ok || p.Name != want.Name || !bytes.Equal(p.Avatar, want.Avatar) {
+			a.publishProfile(ctx, id)
+		}
+	}
+}
+
+// spaceProfile is the name and the picture a node published in a space this account is in too (the
+// first by the space id); empty when there is none. It names a stranger who writes or asks to join.
+func (a *App) spaceProfile(peer types.PeerID) (string, []byte) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return "", nil
+	}
+	l := cv.Log()
+	ids := b.ids()
+	sort.Strings(ids)
+	for _, id := range ids {
+		g := convlog.Group(id)
+		if !l.Participant(g, l.Self()) || !l.Participant(g, peer) {
+			continue
+		}
+		if p, ok := l.MemberProfile(g, peer); ok && p.Name != "" {
+			return p.Name, p.Avatar
+		}
+	}
+	return "", nil
 }
 
 // AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact
@@ -88,14 +138,25 @@ func (a *App) republishProfiles(ctx context.Context) {
 	}
 }
 
-// publishProfile writes this account's profile into one space it is in (nothing when it has no name). A
+// shownProfile is what the record of this account in the space id should say; false: nothing is to be
+// written. A record cannot hold an empty name (member-profile.md §2), so once one is there and the name
+// is erased, it says what a list shows for a member without a name, the short ID, with no picture.
+func (a *App) shownProfile(l *convlog.Log, id string) (ownProfile, bool) {
+	if p := a.ownProfile(); p.Name != "" {
+		return p, true
+	}
+	if _, ok := l.MemberProfile(convlog.Group(id), l.Self()); !ok {
+		return ownProfile{}, false
+	}
+	node := a.selfNodeHex()
+	return ownProfile{Name: node[:4] + "…" + node[len(node)-4:]}, true
+}
+
+// publishProfile writes this account's profile into one space it is in (nothing when it has no name and
+// the space holds no record of it). A
 // change that comes within ten minutes of the last record is held: the last value is published once the
 // ten minutes are over (MaintainProfiles).
 func (a *App) publishProfile(ctx context.Context, id string) {
-	p := a.ownProfile()
-	if p.Name == "" {
-		return
-	}
 	_, cv, err := a.groupEnv()
 	if err != nil {
 		return
@@ -103,6 +164,10 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	c := convlog.Group(id)
 	l := cv.Log()
 	if l.Closed(c) || !l.Participant(c, l.Self()) {
+		return
+	}
+	p, say := a.shownProfile(l, id)
+	if !say {
 		return
 	}
 	now := a.cfg.Clock.Now()
@@ -176,6 +241,9 @@ func (a *App) AddContactFromSpace(groupID, node string) error {
 	m, err := a.memberOf(cv, c, node)
 	if err != nil {
 		return err
+	}
+	if m.Pub == a.cfg.Groups.cfg.Pub {
+		return ErrSelf // whatever the permit says
 	}
 	p, ok := cv.Log().MemberProfile(c, types.PeerPubKeyToID(types.PeerPublicKey(m.Pub)))
 	if !ok || p.Permit == nil || p.Permit.Group != groupID || !bytes.Equal(p.Permit.Key, m.Pub[:]) || !permitLive(p.Permit, a.cfg.Clock.Now()) {

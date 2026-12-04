@@ -58,6 +58,9 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 			return a.isJoin(pm) // a join request is the blocked contact's own business with us
 		}
 	}
+	if !blocked {
+		a.noteCarrier(from, pm) // before it shows: it may be read at once
+	}
 	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
 		return true
 	}

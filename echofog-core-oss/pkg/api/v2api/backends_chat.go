@@ -2,6 +2,8 @@ package v2api
 
 import (
 	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -76,23 +78,25 @@ func (p *peerNames) msgs(in []convlog.Message) []ChatMessage {
 	return out
 }
 
-func (b *MsgBackend) page(p app.ChatPage, err error) (ChatPage, error) {
+func (b *MsgBackend) page(ref ChatRef, p app.ChatPage, err error) (ChatPage, error) {
 	if err != nil {
 		return ChatPage{}, Err(err)
 	}
-	return ChatPage{Messages: b.names().msgs(p.Messages), Next: p.Next}, nil
+	return ChatPage{Messages: b.fillCan(AppRef(ref), b.names().msgs(p.Messages)), Next: p.Next}, nil
 }
 
 func (b *MsgBackend) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatHistory(ctx, AppRef(ref), cursor, limit))
+	p, err := b.app.ChatHistory(ctx, AppRef(ref), cursor, limit)
+	return b.page(ref, p, err)
 }
 
 func (b *MsgBackend) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return b.page(b.app.ChatThread(ctx, AppRef(ref), root, cursor, limit))
+	p, err := b.app.ChatThread(ctx, AppRef(ref), root, cursor, limit)
+	return b.page(ref, p, err)
 }
 
 func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
@@ -102,7 +106,7 @@ func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	if err != nil {
 		return nil, Err(err)
 	}
-	return b.names().msgs(ms), nil
+	return b.fillCan(AppRef(ref), b.names().msgs(ms)), nil
 }
 
 func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
@@ -112,7 +116,7 @@ func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
 	if err != nil {
 		return ChatMessage{}, Err(err)
 	}
-	return b.names().msg(m), nil
+	return b.one(AppRef(ref), m), nil
 }
 
 func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
@@ -123,16 +127,21 @@ func (b *MsgBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)
 	if err := b.checkDoodle(ctx, ref, req); err != nil {
 		return ChatMessage{}, Err(err)
 	}
-	m, err := b.app.ChatSend(ctx, AppRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread})
+	m, err := b.app.ChatSend(ctx, AppRef(ref), app.SendReq{Text: req.Text, Metadata: req.Metadata, ReplyTo: req.ReplyTo, Thread: req.Thread,
+		Mentions: req.Mentions, MentionAll: req.MentionAll})
 	if err != nil {
+		// somebody named whose key is not known refuses the whole message: say what to take out
+		if m.ID == "" && len(req.Mentions) > 0 && errors.Is(err, app.ErrBadMessage) {
+			return ChatMessage{}, &UserError{Msg: "Не удалось узнать, кто упомянут: уберите упоминание и повторите"}
+		}
 		// the message is written and queued even when the send failed: the UI repeats the sending,
 		// it does not write the message again (the app returns it together with the error)
 		if m.ID != "" {
-			return b.names().msg(m), Err(err)
+			return b.one(AppRef(ref), m), Err(err)
 		}
 		return ChatMessage{}, Err(err)
 	}
-	return b.names().msg(m), nil
+	return b.one(AppRef(ref), m), nil
 }
 
 func (b *MsgBackend) ChatEdit(ref ChatRef, id, text string) error {
@@ -169,14 +178,14 @@ func (b *MsgBackend) ChatMarkRead(ref ChatRef, id string) error {
 
 // canOf is what I may do in a chat. A stranger's chat and a blocked contact's are read only; a group
 // that has not let me in is too.
-func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
+func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool, mutedUntil int64) ConvCan {
 	if e.Ref.Kind == app.KindGroup {
 		if !hasRights {
 			return ConvCan{}
 		}
 		return ConvCan{Send: rights.Send, Files: rights.Media, Links: rights.Links, Threads: rights.Threads, React: rights.React,
 			Pin: rights.Pin, Manage: rights.Manage, Channels: rights.Manage, Roles: rights.Roles, Invite: rights.Invite,
-			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info}
+			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info, MentionAll: rights.MentionAll, MutedUntil: mutedUntil}
 	}
 	if e.Request || e.Blocked {
 		return ConvCan{}
@@ -188,17 +197,24 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
 func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) ConversationDTO {
 	out := ConversationDTO{Ref: chatRef(e.Ref), Conv: e.Conv, LastTS: e.LastTS, Unread: e.Unread, MutedUntil: e.MutedUntil, Request: e.Request, Asks: e.Asks,
 		Upgraded: e.Upgraded, Kind: e.Kind, Name: e.Name, PeerID: e.PeerID, PubKey: e.PeerID, Online: e.Online, Blocked: e.Blocked}
+	if len(e.Avatar) > 0 {
+		out.Avatar = base64.StdEncoding.EncodeToString(e.Avatar)
+	}
 	if e.Last != nil {
 		m := p.msg(*e.Last)
 		out.Last = &m
 	}
 	if e.Ref.Kind != app.KindGroup {
-		out.Can = canOf(e, convlog.Rights{}, false)
+		out.Can = canOf(e, convlog.Rights{}, false, 0)
+		if out.Last != nil && !e.Request && !e.Blocked {
+			out.Last.Can = msgCan(*out.Last, convlog.DMRights)
+		}
 		return out
 	}
 	out.PeerID, out.PubKey = "", ""
 	var rights convlog.Rights
 	var have bool
+	var mutedUntil int64
 	out.Description = e.Description
 	if len(e.Photo) > 0 {
 		out.Avatar = base64.StdEncoding.EncodeToString(e.Photo) // the group's picture, the same for all
@@ -211,12 +227,21 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 			out.Pending, out.PendingUntil, out.PendingExpired = "admission", info.PendingUntil, info.PendingExpired
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {
 			rights, have = r, true
+			if until, err := b.app.GroupTimeoutUntil(e.Ref.ID); err == nil {
+				mutedUntil = until
+			}
 			if reqs, err := b.app.GroupJoinRequests(e.Ref.ID); err == nil {
 				out.Requests = len(reqs)
 			}
 		}
 	}
-	out.Can = canOf(e, rights, have)
+	out.Can = canOf(e, rights, have, mutedUntil)
+	if out.Last != nil && have && !out.Closed {
+		if out.Last.Channel != "" {
+			rights = b.chatRights(e.Ref, out.Last.Channel)
+		}
+		out.Last.Can = msgCan(*out.Last, rights)
+	}
 	return out
 }
 
@@ -267,7 +292,7 @@ func (b *MsgBackend) convChange(c app.ConvChange) ConvChange {
 			info = &g
 		}
 	}
-	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: p.msgs(c.Messages),
+	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: b.fillCan(c.Ref, p.msgs(c.Messages)),
 		Reload: c.Reload, Rev: c.Rev}
 }
 
@@ -308,8 +333,26 @@ func (b *MsgBackend) MessageHandler() <-chan *dto.MessageDTO {
 	return ClosedChannel[*dto.MessageDTO]()
 }
 
-// OnMessageState has nothing to say: the state of a message is part of the chat message itself.
-func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {}
+// OnMessageState tells every new state of an own message, so that its ticks move without the chat being
+// read again; a later subscription replaces the earlier one, nil stops it.
+func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancelState != nil {
+		b.cancelState()
+		b.cancelState = nil
+	}
+	if cb == nil {
+		return
+	}
+	b.cancelState = b.app.SubscribeStates(func(s app.MessageState) {
+		d := MessageStateDTO{ID: s.ID, State: s.State}
+		if s.Peer != [32]byte{} {
+			d.PeerID = hex.EncodeToString(s.Peer[:])
+		}
+		cb(d)
+	})
+}
 
 // ---- attachments -----------------------------------------------------------------------------------------------
 

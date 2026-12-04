@@ -1,4 +1,6 @@
 <script>
+  import { accountOf } from '../../stores/callnodes.js';
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { activeChannel, openChannel, voiceRoster } from '../../stores/chats.js';
   import { me } from '../../stores/session.js';
@@ -47,6 +49,7 @@
   }
 </script>
 
+{#if !ch.voice || offers('calls')}
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="chan-row" class:over draggable={manage} on:dragstart on:dragover on:dragleave on:drop on:contextmenu={(e) => dispatch('edit', e)}>
   {#if ch.voice}
@@ -70,7 +73,11 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div class="in-room" class:joinable={inRoom === ch.id || (ch.canJoin ?? conv.can.call)} on:click={() => (inRoom === ch.id || (ch.canJoin ?? conv.can.call)) && enterRoom()}>
     {#each members as id (id)}
-      <div class="who-in"><Avatar {id} name={id === selfId ? $t('chats.You') : $nameOf(id)} size={18} /><span class="nm">{id === selfId ? $t('chats.You') : $nameOf(id)}</span></div>
+      <!-- my own row, and a second device of mine, are "You" -->
+      {@const label = id === selfId ? $t('chats.You') : $accountOf(id) === $me.id ? $t('chats.You') : $nameOf(id)}
+      <div class="who-in"><Avatar id={$accountOf(id)} name={label} size={18} /><span class="nm">{label}</span></div>
     {/each}
   </div>
 {/if}
+{/if}
+

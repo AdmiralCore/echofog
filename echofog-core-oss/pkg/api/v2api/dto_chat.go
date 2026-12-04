@@ -121,6 +121,8 @@ type ConvCan struct {
 	SlowFree bool `json:"slowFree,omitempty"`
 	// Info: change the group's name and description (manage group).
 	Info bool `json:"info,omitempty"`
+	// MentionAll: write "@all".
+	MentionAll bool `json:"mentionAll,omitempty"`
 	// MutedUntil: I am in a timeout until then (unix seconds; 0 none)
 	MutedUntil int64 `json:"mutedUntil,omitempty"`
 }
@@ -344,6 +346,9 @@ type GroupJoinRequestDTO struct {
 	PeerID string `json:"peerId"`
 	TS     int64  `json:"ts"`
 	Invite string `json:"invite,omitempty"` // the invitation's note
+	// Name and Avatar: the newcomer's profile in a space both are in; the avatar is a data URL
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // GroupLookDTO is the look a group has (protocol 2, docs/protocol/v2/group-look.md): the preset the screen parses
@@ -433,7 +438,8 @@ type IncomingCall struct {
 }
 
 // MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient
-// ("delivered") or given up ("expired").
+// ("delivered") or given up ("expired"). Protocol 2 tells "offline", "relayed", "delivered", "read" and
+// "expired".
 type MessageStateDTO struct {
 	PeerID string `json:"peer_id"`
 	ID     string `json:"id"`
@@ -464,6 +470,9 @@ type SendRequest struct {
 	// (docs/protocol/v2/doodles.md), a tone, and so on. It never changes how an older client shows
 	// the message: the text stays the fallback.
 	Metadata string `json:"metadata,omitempty"`
+	// Mentions are the node IDs the message names; MentionAll names everybody (needs the right).
+	Mentions   []string `json:"mentions,omitempty"`
+	MentionAll bool     `json:"mentionAll,omitempty"`
 }
 
 // VoiceMemberDTO is one member present in a voice room.

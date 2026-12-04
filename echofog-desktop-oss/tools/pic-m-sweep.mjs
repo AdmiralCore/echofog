@@ -3,7 +3,8 @@
 // path (TestNvencQualityBench, so run it under tools/lock.sh heavy, one at a time, never in the owner's call) and scored
 // by vmaf-compare. Results go to <out>/<clip>-<scenario>-r<k>.json and the table to <out>/table.md.
 //
-//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips --out D:/echofog-clips/results/as-is [--repeats 3] [--only desk]
+//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips --out D:/echofog-clips/results/as-is [--repeats 3] [--only desk,dark]
+//   node tools/pic-m-sweep.mjs --clips D:/echofog-clips/real --out D:/echofog-clips/results/real --only game3d,chat,video,cuts,dark
 //
 // The clip files are <clip>-2160p60.mkv and <clip>-1440p144.mkv (see D:/echofog-clips/gen-clips.sh). The matrix of the
 // encoder (preset, AQ, buffer, layers, IDR) comes from the environment, as TestNvencQualityBench reads it; with nothing
@@ -14,14 +15,25 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
+import { pictureStats } from './pic-m-ref-lib.mjs';
 
 export const SCENARIOS = [
+  { name: '1080p60@8', size: '1920x1080', fps: 60, kbps: 8000, master: '2160p60' },
   { name: '1080p60@12', size: '1920x1080', fps: 60, kbps: 12000, master: '2160p60' },
   { name: '1440p60@20', size: '2560x1440', fps: 60, kbps: 20000, master: '2160p60' },
   { name: '1440p144@38', size: '2560x1440', fps: 144, kbps: 38000, master: '1440p144' },
   { name: '2160p60@35', size: '3840x2160', fps: 60, kbps: 35000, master: '2160p60' },
 ];
-export const CLIPS = ['desk', 'game', 'cuts', 'dark'];
+export const CLIPS = ['desk', 'game', 'game3d', 'chat', 'video', 'cuts', 'dark'];
+
+/** The clips --only names (a comma list; empty: all), in the order of CLIPS. */
+export function selectClips(only) {
+  if (!only) return CLIPS;
+  const want = only.split(',');
+  const unknown = want.find((c) => !CLIPS.includes(c));
+  if (unknown) throw new Error('unknown clip ' + unknown);
+  return CLIPS.filter((c) => want.includes(c));
+}
 
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
@@ -75,7 +87,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const b = spawnSync('go', ['test', '-c', '-o', exe, './internal/nativecap/'], { cwd: pkg, env: { ...process.env, GOWORK: 'off' }, encoding: 'utf8' });
   if (b.status !== 0) { console.error(b.stderr); process.exit(1); }
   const results = {};
-  for (const clip of CLIPS.filter((c) => !only || c === only)) {
+  for (const clip of selectClips(only)) {
     for (const s of SCENARIOS.filter((x) => !scn || x.name === scn)) {
       const ref = join(clips, `${clip}-${s.master}.mkv`);
       if (!existsSync(ref)) { console.error('missing', ref); process.exit(1); }
@@ -105,6 +117,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
           writeFileSync(join(out, name + '.empty-' + attempt + '.txt'), empty.join(',') + String.fromCharCode(10));
           if (attempt >= 4) { console.error(name, 'empty frames in 4 runs'); process.exit(1); }
         }
+        Object.assign(res, pictureStats(readFileSync(join(out, name + '.h264')), res.frames, s.fps));
         writeFileSync(join(out, name + '.json'), JSON.stringify(res, null, 2));
         results[key].push(res);
         console.log(name, 'VMAF', res.vmafMean.toFixed(2), 'p5', res.vmafP5.toFixed(1), 'min1s', res.vmafMinSec.toFixed(1), 'QP', res.qpMean?.toFixed(1), res.mbps.toFixed(2), 'Mbit/s');

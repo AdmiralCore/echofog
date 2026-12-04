@@ -837,6 +837,10 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupTimeout: (_g, id, min) => { const m = groupMembers.find((x) => x.peerId === id); if (m) m.timeout = min ? sec(Date.now()) + min * 60 : 0; modLog.unshift({ ts: Date.now(), actor: SELF, action: min ? 'timeout' : 'timeoutLifted', target: id, until: m?.timeout || 0 }); return null; },
   GroupModerationLog: () => modLog,
   GroupJoinRequests: () => joinRequests,
+  SetOwnProfile: () => null,
+  AllowContactFromSpaces: () => false,
+  SetAllowContactFromSpaces: () => null,
+  AddContactFromSpace: () => null,
   GroupJoinDecide: (_g, id, accept) => {
     const i = joinRequests.findIndex((r) => r.peerId === id);
     if (i < 0) throw new Error('no such request (somebody may have decided already)');
@@ -851,6 +855,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupInviteRevoke: (gid, n) => { const i = (groupInvites[gid] || []).find((x) => x.n === n); if (i) i.revoked = true; return null; },
   GetContacts: () => contacts,
   GetPrivacy: () => ({ ...privacyMock.privacy }),
+  GetReadReceipts: () => privacyMock.receipts !== false,
+  SetReadReceipts: (on) => { privacyMock.receipts = !!on; return null; },
   SetPrivacy: (p) => {
     if (!['everyone', 'contacts'].includes(p.messages) || !['everyone', 'contacts', 'nobody'].includes(p.calls)) throw new Error('messages: everyone or contacts; calls: everyone, contacts or nobody');
     privacyMock.privacy = { messages: p.messages, calls: p.calls };
@@ -1720,6 +1726,8 @@ Object.assign(impl, {
     logChanged(k, m, ...(root ? [root] : []));
     if (ref.kind === 'dm' && !offline) {
       setTimeout(() => { m.state = 'delivered'; emit('message:state', { peer_id: ref.id, id: m.id, state: 'delivered' }); logChanged(k, m); }, 900);
+      // Alice reads at once
+      if (ref.id === ALICE) setTimeout(() => { if (privacyMock.receipts !== false) { m.state = 'read'; logChanged(k, m); } }, 2500);
     }
     if (m.thread && (req.metadata || '').includes('"phone"')) phoneBots(k, c, m.thread);
     if (ref.id === ALICE && !m.thread) {

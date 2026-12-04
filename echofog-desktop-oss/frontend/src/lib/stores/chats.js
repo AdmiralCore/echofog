@@ -10,6 +10,9 @@ import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 
+// states after which a message of mine waits for nothing
+const SETTLED = ['delivered', 'read', 'expired'];
+
 const inCall = () => get(callState).inCall;
 
 // Chats run on the core's conversation log (ChatList, ChatHistory, ChatSend… and the conv:change
@@ -126,10 +129,13 @@ export function norm(m) {
     },
     can: m.can || {},
     state,
-    pending: !!state && state !== 'delivered' && state !== 'expired',
+    pending: !!state && !SETTLED.includes(state),
     failed: state === 'expired',
     replyTo: m.replyTo || '',
     thread: m.thread || '',
+    mentions: m.deleted ? [] : m.mentions || [],
+    mentionsAll: !m.deleted && !!m.mentionsAll,
+    mentioned: !!m.mentioned,
     channel: m.channel || '',
     edited: !!m.edited,
     editedAt: m.editedAt || 0,
@@ -161,9 +167,9 @@ function beforeInThread(a, b) {
 
 // How far a message of mine got. A state never goes back: the events can cross (a retry that went
 // out as the confirmation came in, or ChatSend's answer arriving after the confirmation).
-const REACHED = { keys: 1, offline: 1, relayed: 2, sent: 3, delivered: 4, expired: 5 };
+const REACHED = { keys: 1, offline: 1, relayed: 2, sent: 3, delivered: 4, read: 5, expired: 6 };
 const furthest = (a, b) => ((REACHED[b] || 0) >= (REACHED[a] || 0) ? b : a);
-const withState = (m, state) => ({ ...m, state, pending: !!state && state !== 'delivered' && state !== 'expired', failed: state === 'expired' });
+const withState = (m, state) => ({ ...m, state, pending: !!state && !SETTLED.includes(state), failed: state === 'expired' });
 
 // puts m in place in list (by id), or in order; one older than all of list belongs to a page not
 // loaded yet when there is one, and is left out
@@ -706,7 +712,7 @@ export const closeThread = () => thread.set(null);
 
 /** Sends a message to the open chat: plain, an answer (replyTo) or a comment (threadRoot). The
  *  optional metadata is a JSON block the core validates and carries unchanged (a drawing). */
-export async function send(text, { replyTo = '', threadRoot = '', metadata = '' } = {}) {
+export async function send(text, { replyTo = '', threadRoot = '', metadata = '', mentions = [], mentionAll = false } = {}) {
   text = text.trim();
   const conv = openConv();
   if (!text || !conv) return false;
@@ -715,7 +721,7 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '' 
   try {
     // answering a request accepts it: the stranger becomes a contact
     if (conv.kind === 'direct' && conv.request) await acceptRequest(conv, '');
-    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot, metadata }));
+    const m = norm(await App.ChatSend(openRef(conv), { text, replyTo, thread: threadRoot, metadata, mentions, mentionAll }));
     // shown at once; the core's change event follows with the same message
     if (get(activeId) === conv.id && m.id) {
       if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
@@ -812,6 +818,13 @@ export async function dismissRequest(conv) {
 /** Blocks a person: nothing from them arrives any more, and they are not told. */
 export async function blockPeer(conv) {
   await App.BlockPeer(conv.peerId);
+  await loadChats();
+}
+
+/** Blocks somebody who is no contact: the chat, a request as a rule, closes and leaves the list. */
+export async function blockRequest(conv) {
+  await App.BlockPeer(conv.peerId);
+  closeOpen();
   await loadChats();
 }
 

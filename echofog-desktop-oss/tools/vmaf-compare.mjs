@@ -20,11 +20,16 @@ function args(argv) {
   return a;
 }
 
+// The bench hands the encoder the clip's planes as they are, and the encoder tags its stream bt709 while a clip carries no
+// colour tags: left like that, ffmpeg converts one side's matrix before libvmaf and the score measures that, not the
+// encoder. Both sides are given one set of tags, which relabels and converts nothing.
+const SAME_TAGS = 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709';
+
 /** The ffmpeg arguments that write the per-frame VMAF json to logName (relative to ffmpeg's cwd). */
 export function ffmpegArgs({ ref, h264, w, h, fps, model, logName }) {
   const graph =
-    `[0:v]format=yuv420p,setpts=N/(${fps}*TB)[d];` +
-    `[1:v]scale=${w}:${h}:flags=bicubic,format=yuv420p,setpts=N/(${fps}*TB)[r];` +
+    `[0:v]${SAME_TAGS},format=yuv420p,setpts=N/(${fps}*TB)[d];` +
+    `[1:v]${SAME_TAGS},scale=${w}:${h}:flags=bicubic,format=yuv420p,setpts=N/(${fps}*TB)[r];` +
     `[d][r]libvmaf=log_fmt=json:log_path=${logName}:n_threads=8:model=version=${model}`;
   return ['-v', 'error', '-framerate', String(fps), '-i', h264, '-i', ref, '-filter_complex', graph, '-f', 'null', '-'];
 }

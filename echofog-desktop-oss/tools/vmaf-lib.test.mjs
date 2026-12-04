@@ -66,8 +66,8 @@ test('ffmpegArgs: rate on the raw stream, reference scaled bicubic to the encodi
   const a = ffmpegArgs({ ref: 'r.mkv', h264: 'x.h264', w: 2560, h: 1440, fps: 144, model: 'vmaf_v0.6.1', logName: 'log.json' });
   assert.deepEqual(a.slice(0, 5), ['-v', 'error', '-framerate', '144', '-i']);
   const g = a[a.indexOf('-filter_complex') + 1];
-  assert.match(g, /\[1:v\]scale=2560:1440:flags=bicubic,format=yuv420p,setpts=N\/\(144\*TB\)\[r\]/);
-  assert.match(g, /\[0:v\]format=yuv420p,setpts=N\/\(144\*TB\)\[d\]/);
+  assert.match(g, /\[1:v\]setparams=[^,]*,scale=2560:1440:flags=bicubic,format=yuv420p,setpts=N\/\(144\*TB\)\[r\]/);
+  assert.match(g, /\[0:v\]setparams=[^,]*,format=yuv420p,setpts=N\/\(144\*TB\)\[d\]/);
   assert.match(g, /libvmaf=log_fmt=json:log_path=log\.json:n_threads=8:model=version=vmaf_v0\.6\.1/);
 });
 
@@ -78,4 +78,13 @@ test('summarize counts the frames the encoder gave empty: a lost frame shifts a 
     { frame: 2, bytes: 500, type: 'P', layer: 0, qp: 31, tookMs: 1 },
   ];
   assert.equal(summarize({ vmaf: [90, 90, 90], fps: 60, rows, kbps: 1000 }).emptyFrames, 1);
+});
+
+test('ffmpegArgs: both sides get the same colour tags before anything else, so ffmpeg compares the planes and converts nothing', async () => {
+  const { ffmpegArgs } = await import('./vmaf-compare.mjs');
+  const a = ffmpegArgs({ ref: 'r.mkv', h264: 'x.h264', w: 1920, h: 1080, fps: 60, model: 'vmaf_v0.6.1', logName: 'log.json' });
+  const graph = a[a.indexOf('-filter_complex') + 1];
+  const tags = 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,';
+  assert.ok(graph.startsWith('[0:v]' + tags), graph);
+  assert.ok(graph.includes('[1:v]' + tags), graph);
 });

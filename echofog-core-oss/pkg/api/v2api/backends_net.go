@@ -28,6 +28,7 @@ type AppLayer interface {
 	SetAlias(node, alias string) error
 	DeleteContact(node string) error
 	Block(node string) error
+	BlockedList() ([]app.BlockedEntry, error)
 	Unblock(node string) error
 	Requests() ([]app.ConvEntry, error)
 	AcceptRequest(node, alias string) error
@@ -396,15 +397,17 @@ func (b *ContactBackend) BlockPeer(peerID string) error   { return Err(b.app.Blo
 func (b *ContactBackend) UnblockPeer(peerID string) error { return Err(b.app.Unblock(peerID)) }
 
 func (b *ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
-	list, err := b.app.Contacts()
+	list, err := b.app.BlockedList()
 	if err != nil {
 		return nil, Err(err)
 	}
 	out := []contacts.Blocked{}
 	for _, c := range list {
-		if c.Blocked {
-			out = append(out, contacts.Blocked{PeerID: c.Node, Alias: c.Alias, At: c.Added.Unix()})
+		e := contacts.Blocked{PeerID: c.Node, Alias: c.Alias}
+		if !c.At.IsZero() {
+			e.At = c.At.Unix()
 		}
+		out = append(out, e)
 	}
 	return out, nil
 }

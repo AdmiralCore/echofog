@@ -83,6 +83,9 @@ given only when the author turns the setting on: `settings.spaces.allowContactFr
 - On joining a group and on creating one (the author's name and avatar as in the account).
 - On a change of the author's own name or avatar in the account.
 - The permit is included only while the setting is on (§4).
+- When the name is erased and a record is already in the group, the author publishes one whose `name` is
+  its own short ID (the first and the last 4 hex characters of the node ID around `…`), with no `avatar`
+  and the permit as the setting says. With no record in the group nothing is published.
 
 ## 6. Older builds
 

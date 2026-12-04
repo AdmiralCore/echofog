@@ -1584,6 +1584,7 @@ export namespace node {
 	    stream: boolean;
 	    slowFree?: boolean;
 	    info?: boolean;
+	    mentionAll?: boolean;
 	    mutedUntil?: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1606,6 +1607,7 @@ export namespace node {
 	        this.stream = source["stream"];
 	        this.slowFree = source["slowFree"];
 	        this.info = source["info"];
+	        this.mentionAll = source["mentionAll"];
 	        this.mutedUntil = source["mutedUntil"];
 	    }
 	}
@@ -1998,6 +2000,8 @@ export namespace node {
 	    peerId: string;
 	    ts: number;
 	    invite?: string;
+	    name?: string;
+	    avatar?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupJoinRequestDTO(source);
@@ -2008,6 +2012,8 @@ export namespace node {
 	        this.peerId = source["peerId"];
 	        this.ts = source["ts"];
 	        this.invite = source["invite"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
 	    }
 	}
 	export class GroupMemberDTO {
@@ -2024,6 +2030,9 @@ export namespace node {
 	    canTransfer: boolean;
 	    timeout?: number;
 	    canTimeout: boolean;
+	    name?: string;
+	    avatar?: string;
+	    canAddContact?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupMemberDTO(source);
@@ -2044,6 +2053,9 @@ export namespace node {
 	        this.canTransfer = source["canTransfer"];
 	        this.timeout = source["timeout"];
 	        this.canTimeout = source["canTimeout"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
+	        this.canAddContact = source["canAddContact"];
 	    }
 	}
 	export class GroupMessageDTO {
@@ -2466,6 +2478,8 @@ export namespace node {
 	    text: string;
 	    replyTo?: string;
 	    thread?: string;
+	    mentions?: string[];
+	    mentionAll?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SendRequest(source);
@@ -2476,6 +2490,8 @@ export namespace node {
 	        this.text = source["text"];
 	        this.replyTo = source["replyTo"];
 	        this.thread = source["thread"];
+	        this.mentions = source["mentions"];
+	        this.mentionAll = source["mentionAll"];
 	    }
 	}
 	export class SettingsDTO {

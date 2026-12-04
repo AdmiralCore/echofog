@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,6 +248,14 @@ func (n *NodeApi) startV2Locked() error {
 	n.AttachV2Messenger(s.ap)
 	if s.calls != nil {
 		n.AttachV2Calls(s.calls)
+		own, rt := s.calls.Self(), s.rt
+		n.AttachV2CallNodes(func(d types.PeerID) (string, bool) {
+			if d == own {
+				return n.GetMyID(), true
+			}
+			account, ok := rt.NodeOfDevice([32]byte(d))
+			return hex.EncodeToString(account[:]), ok
+		})
 		n.AttachV2GroupCalls(s.ap)
 		s.attachDoor()
 		n.AttachClipGate() // the room's switch "clips" gates the export in the call layer (MSG-REWIND-1b)

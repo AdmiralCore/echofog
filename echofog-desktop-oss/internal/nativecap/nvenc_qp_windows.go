@@ -2,13 +2,13 @@
 
 package nativecap
 
-// The values below are not from the generator (nvEncodeAPI.h is not on the machine this was written on): the layout is
-// the header's 12.1 one, pictureType, pictureStruct, frameAvgQP, frameSatd one after another, and TestNvencQualityBench
-// checks the value it reads against the bitrate (a lower rate gives a higher QP). enableTemporalAQ is bit 8 and
-// aqStrength bits 12-15 of the rate-control flag word, next to the enableAQ (bit 3) the generator lists.
+// The values below are checked against nvEncodeAPI.h 12.1 with the rest (testdata/nvenc_12_1.txt, nvgen).
 //
 // off_NV_ENC_LOCK_BITSTREAM_frameAvgQP: frameAvgQP follows pictureStruct (68), which follows pictureType (64).
-const off_NV_ENC_LOCK_BITSTREAM_frameAvgQP = 72
+const (
+	off_NV_ENC_LOCK_BITSTREAM_frameAvgQP = 72
+	off_NV_ENC_PRESET_CONFIG_presetCfg   = 8
+)
 
 // lockFrameQP is the average quantiser of the frame a LockBitstream describes.
 func lockFrameQP(lk nvBuf) int { return int(lk.get32(off_NV_ENC_LOCK_BITSTREAM_frameAvgQP)) }

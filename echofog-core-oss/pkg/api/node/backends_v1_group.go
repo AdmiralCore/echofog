@@ -177,6 +177,22 @@ func (n *NodeApi) LeaveGroup(groupID string) error {
 	return n.groupDomain().LeaveGroup(groupID)
 }
 
+// SetOwnProfile sets the name and picture of this account in the spaces it is in; avatarBase64 is a
+// JPEG or WebP of at most 16 KiB, "" for none (v2 only).
+func (n *NodeApi) SetOwnProfile(name, avatarBase64 string) error {
+	return n.groupDomain().SetOwnProfile(name, avatarBase64)
+}
+
+// AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact.
+func (n *NodeApi) AllowContactFromSpaces() (bool, error) {
+	return n.groupDomain().AllowContactFromSpaces()
+}
+
+// SetAllowContactFromSpaces turns that setting on or off.
+func (n *NodeApi) SetAllowContactFromSpaces(on bool) error {
+	return n.groupDomain().SetAllowContactFromSpaces(on)
+}
+
 // AddContactFromSpace adds a member of a space as a contact when the member allowed it (v2 only).
 func (n *NodeApi) AddContactFromSpace(groupID, node string) error {
 	return n.groupDomain().AddContactFromSpace(groupID, node)

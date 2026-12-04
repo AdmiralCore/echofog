@@ -227,6 +227,14 @@ type CallRosterDTO struct {
 	Streams     []string `json:"streams"`
 	// Backdrops: member -> the animated tile background it chose (absent: the plain one)
 	Backdrops map[string]string `json:"backdrops,omitempty"`
+	// People says whose account a member is, where the call names members by device (protocol 2).
+	People []CallMemberDTO `json:"people,omitempty"`
+}
+
+// CallMemberDTO is a call member as the call names it and the account behind it.
+type CallMemberDTO struct {
+	Peer string `json:"peer"` // the member ID of the call (protocol 2: a device)
+	Node string `json:"node"` // the node ID of its account
 }
 
 // TonWalletDTO describes the built-in TON wallet.

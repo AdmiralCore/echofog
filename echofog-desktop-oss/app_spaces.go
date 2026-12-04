@@ -171,3 +171,40 @@ func (a *App) ChatCategoriesSetup(ref api.ChatRef, textName, voiceName string) (
 	}
 	return n.ChatCategoriesSetup(ref, textName, voiceName)
 }
+
+// SetOwnProfile hands the core the name and the picture of this account (base64 of a JPEG or WebP of at most
+// 16 KiB, "" for none); the members of the spaces see them.
+func (a *App) SetOwnProfile(name, avatarBase64 string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetOwnProfile(name, avatarBase64)
+}
+
+// AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact.
+func (a *App) AllowContactFromSpaces() (bool, error) {
+	n := a.getAPI()
+	if n == nil {
+		return false, errNodeNotStarted
+	}
+	return n.AllowContactFromSpaces()
+}
+
+// SetAllowContactFromSpaces turns that setting on or off.
+func (a *App) SetAllowContactFromSpaces(on bool) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetAllowContactFromSpaces(on)
+}
+
+// AddContactFromSpace adds a member of a space as a contact, when the member allowed it.
+func (a *App) AddContactFromSpace(groupID, node string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.AddContactFromSpace(groupID, node)
+}

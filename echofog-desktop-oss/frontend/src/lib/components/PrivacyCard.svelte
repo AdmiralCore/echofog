@@ -4,22 +4,50 @@
   import { App, errText } from '../api.js';
   import { short, when } from '../format.js';
   import { loadChats } from '../stores/chats.js';
+  import { isV2 } from '../stores/protocol.js';
+  import Toggle from './ui/Toggle.svelte';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
 
   let privacy = null;
+  let fromSpaces = false;
   let blocked = [];
   let error = '';
   let busy = '';
   let saved = false;
+  let receipts = null; // null: the node has no such setting
+  // the phone has no settings of who may write and call: it does not ask for them
+  const onPhone = typeof window !== 'undefined' && !!window.__efandroid;
 
   async function load() {
     try {
       privacy = await App.GetPrivacy();
       blocked = (await App.GetBlockedPeers()) || [];
+      try { fromSpaces = !!(await App.AllowContactFromSpaces()); } catch (_) { /* protocol 1: no spaces profiles */ }
       error = '';
     } catch (err) {
       error = errText(err);
+    }
+  }
+
+  async function loadReceipts() {
+    try {
+      receipts = await App.GetReadReceipts();
+    } catch (_) {
+      receipts = null;
+    }
+  }
+
+  async function setReceipts(on) {
+    busy = 'save';
+    error = '';
+    try {
+      await App.SetReadReceipts(on);
+    } catch (err) {
+      error = errText(err);
+    } finally {
+      await loadReceipts();
+      busy = '';
     }
   }
 
@@ -32,6 +60,19 @@
       privacy = { ...privacy, ...patch };
       saved = true;
       setTimeout(() => (saved = false), 1500);
+    } catch (err) {
+      error = errText(err);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function setFromSpaces(on) {
+    busy = 'save';
+    error = '';
+    try {
+      await App.SetAllowContactFromSpaces(on);
+      fromSpaces = on;
     } catch (err) {
       error = errText(err);
     } finally {
@@ -52,7 +93,10 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    if (!onPhone) load();
+    loadReceipts();
+  });
 </script>
 
 <div class="card stack">
@@ -80,20 +124,40 @@
       </select>
     </label>
     <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
+  {/if}
+
+  {#if receipts !== null}
+    <label class="check">
+      <input type="checkbox" role="switch" checked={receipts} disabled={!!busy} on:change={(e) => setReceipts(e.currentTarget.checked)} />
+      <span>{$t('chats.receipts.switch')}</span>
+    </label>
+    <p class="small faint">{$t('chats.receipts.hint')}</p>
+  {/if}
+
+  {#if privacy}
+    {#if $isV2}
+      <div class="card-head">
+        <div class="grow">
+          <p>{$t('settings.allowFromSpaces')}</p>
+          <p class="small faint">{$t('settings.allowFromSpacesHint')}</p>
+        </div>
+        <Toggle label={$t('settings.allowFromSpaces')} checked={fromSpaces} on:change={(e) => setFromSpaces(e.detail)} />
+      </div>
+    {/if}
 
     <div class="sub">
       <div class="eyebrow">{$t('settings.blocked')}</div>
       {#each blocked as b (b.peer_id)}
         <div class="peer-row">
           <span class="grow">{#if b.alias}{b.alias} <span class="faint mono">· {short(b.peer_id)}</span>{:else}<span class="mono">{short(b.peer_id)}</span>{/if}
-            <span class="small faint">· {when(b.at, $lang)}</span></span>
+            {#if b.at}<span class="small faint">· {when(b.at, $lang)}</span>{/if}</span>
           <button class="small" disabled={!!busy} on:click={() => unblock(b.peer_id)}>{$t('chats.unblock')}</button>
         </div>
       {:else}
         <p class="small faint">{$t('settings.blockedEmpty')}</p>
       {/each}
     </div>
-  {:else if !error}
+  {:else if !error && !onPhone}
     <p class="small faint row"><span class="spinner"></span> {$t('common.loading')}</p>
   {/if}
 </div>

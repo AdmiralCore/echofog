@@ -207,9 +207,13 @@ func (n *v1NetBackend) GetPeers() []dto.PeerDTO {
 
 }
 
+// GetMyID is the ID others know this account by: the peer ID on protocol 1, the node ID on protocol 2.
 func (n *NodeApi) GetMyID() string {
 	if n.node.ID == (types.PeerID{}) {
 		return ""
+	}
+	if n.node.Cfg != nil && n.node.Cfg.IsV2() && n.node.PubKey != (types.PeerPublicKey{}) {
+		return myNodeID(n.node.PubKey)
 	}
 	return hex.EncodeToString(n.node.ID[:])
 }

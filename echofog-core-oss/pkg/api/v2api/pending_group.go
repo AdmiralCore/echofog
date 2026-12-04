@@ -173,6 +173,12 @@ func (PendingGroup) TransferGroupOwnership(groupID, memberID string) error {
 	return ErrNotBuilt
 }
 
+func (PendingGroup) SetOwnProfile(name, avatarBase64 string) error { return ErrNotBuilt }
+
+func (PendingGroup) AllowContactFromSpaces() (bool, error) { return false, ErrNotBuilt }
+
+func (PendingGroup) SetAllowContactFromSpaces(on bool) error { return ErrNotBuilt }
+
 func (PendingGroup) AddContactFromSpace(groupID, node string) error {
 	return ErrNotBuilt
 }

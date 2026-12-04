@@ -32,6 +32,8 @@ const stubs = {
   './StageOverlay.svelte': { default: Spy('overlay') },
   './RewindBar.svelte': { default: Spy('rewind') },
   './CameraPip.svelte': { default: Spy('pip') },
+  // the account behind a member of a call: 'bob-phone' is a device of bob, everybody else is their own
+  '../../stores/callnodes.js': { accountOf: writable((id) => (id === 'bob-phone' ? 'bob' : id)) },
   '../../stores/call.store.js': { peerInfo, whisperers: writable([]), roomSwitches: writable({ whisper: false }) },
   '../../services/call.service.js': { callState, speakLevels, videoStreams: writable({}), callService: { streamFor: () => null, soundSlotOf: () => null } },
   '../../callevents.js': { callBus: { on: () => () => {} } },
@@ -97,6 +99,13 @@ test('LiveAvatar: silent shows the first pose, a voice shows the other poses by 
   clock.advance(400);
   m.set({ speaking: false });
   assert.equal(shown(m.target), 0, 'silent again: slot 0');
+});
+
+test('LiveAvatar: a member named by a device gets the set of the account behind it', async () => {
+  group(3);
+  const m = mount(LiveAvatar, { peer: 'bob-phone', name: 'Bob', speaking: false, level: 0 });
+  await settle();
+  assert.equal(shown(m.target), 0);
 });
 
 test('LiveAvatar: no set shows the ordinary avatar; a set of one pose does not move', async () => {

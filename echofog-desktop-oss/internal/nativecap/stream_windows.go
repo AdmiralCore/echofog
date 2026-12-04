@@ -264,6 +264,9 @@ func (s *Stream) run(ready chan<- error) {
 	s.mu.Unlock()
 	started = true
 	ready <- nil
+	gpuStop := make(chan struct{})
+	defer close(gpuStop)
+	go s.watchGPU(gpuStop)
 
 	start := time.Now()
 	s.base = qpcNow()
@@ -592,6 +595,7 @@ func (s *Stream) onFrame(f encodedFrame) {
 
 // account counts a finished frame.
 func (s *Stream) account(f encodedFrame, now time.Time) {
+	s.timing.addOut(f.ready, f.took, f.depth)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.Encoded++

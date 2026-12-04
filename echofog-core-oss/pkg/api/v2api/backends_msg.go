@@ -25,7 +25,9 @@ type Messenger interface {
 	ChatPin(ctx context.Context, ref app.ChatRef, id string, on bool) error
 	ChatMarkRead(ctx context.Context, ref app.ChatRef, id string) error
 	SubscribeChats(fn func(app.ConvChange)) (cancel func())
+	SubscribeStates(fn func(app.MessageState)) (cancel func())
 	NodeOfPeer(peer string) (string, bool)
+	DMWritable(node string) bool
 	ChatNotify(ref app.ChatRef) (string, error)
 	SetChatNotify(ref app.ChatRef, mode string) error
 	ChatFollow(ref app.ChatRef, root string, on bool) error
@@ -51,6 +53,9 @@ type Messenger interface {
 	LeaveGroup(ctx context.Context, id string) error
 	GroupMembers(id string) ([]app.GroupMember, error)
 	AddContactFromSpace(groupID, node string) error
+	SetOwnProfile(ctx context.Context, name string, avatar []byte) error
+	AllowContactFromSpaces() bool
+	SetAllowContactFromSpaces(ctx context.Context, on bool) error
 	GroupSetRole(ctx context.Context, id, node, role string) error
 	GroupTransfer(ctx context.Context, id, node string) error
 	GroupRemove(ctx context.Context, id, node string, ban bool) error
@@ -62,6 +67,7 @@ type Messenger interface {
 	GroupRoleSave(ctx context.Context, id string, r app.GroupRole) (app.GroupRole, error)
 	GroupRoleRemove(ctx context.Context, id, role string) error
 	GroupRights(id, channel string) (convlog.Rights, error)
+	GroupTimeoutUntil(id string) (int64, error)
 	GroupModerationLog(id string) ([]convlog.ModEntry, error)
 	GroupChannels(id string) ([]convlog.Channel, error)
 	GroupChannelSave(ctx context.Context, id string, s convlog.ChannelSpec) (convlog.Channel, error)
@@ -131,6 +137,7 @@ type MsgBackend struct {
 
 	mu          sync.Mutex
 	cancelConv  func()
+	cancelState func()
 	cancelGroup func()
 	cancelFile  func()
 	cancelRing  func()

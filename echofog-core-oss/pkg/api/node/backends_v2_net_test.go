@@ -20,6 +20,7 @@ type stubV2App struct {
 	joinErr    error
 	previewErr error
 	contacts   []app.Contact
+	blocked    []app.BlockedEntry
 	invited    app.InviteRequest
 	revoked    []string
 }
@@ -41,7 +42,8 @@ func (s *stubV2App) AddByLink(context.Context, string) (app.Contact, error) {
 	}
 	return app.Contact{Node: "n1"}, nil
 }
-func (s *stubV2App) Contacts() ([]app.Contact, error) { return s.contacts, nil }
+func (s *stubV2App) Contacts() ([]app.Contact, error)         { return s.contacts, nil }
+func (s *stubV2App) BlockedList() ([]app.BlockedEntry, error) { return s.blocked, nil }
 func (s *stubV2App) Invite(_ context.Context, r app.InviteRequest) (app.Invitation, error) {
 	s.invited = r
 	return app.Invitation{Pass: "0102", Link: "echofog://join?v=2&card=Y&s=Z", Entries: r.Entries, Expires: time.Unix(100, 0)}, nil
@@ -158,14 +160,14 @@ func TestV2PassesShowTheLinkOnlyAtCreation(t *testing.T) {
 
 func TestV2ContactsAndBlocklist(t *testing.T) {
 	api := newFacadeNode(t, config.ProtocolV2)
-	api.AttachV2(&stubV2App{contacts: []app.Contact{{Node: "a", Alias: "Аня"}, {Node: "b", Alias: "Борис", Blocked: true, Added: time.Unix(7, 0)}}})
+	api.AttachV2(&stubV2App{contacts: []app.Contact{{Node: "a", Alias: "Аня"}, {Node: "b", Alias: "Борис", Blocked: true, Added: time.Unix(7, 0)}},
+		blocked: []app.BlockedEntry{{Node: "c", At: time.Unix(20, 0)}, {Node: "b", Alias: "Борис"}}})
 	got, err := api.GetContacts()
 	require.NoError(t, err)
 	require.Equal(t, []dto.ContactDTO{{PeerID: "a", PubKey: "a", Alias: "Аня"}}, got)
 	bl, err := api.GetBlockedPeers()
 	require.NoError(t, err)
-	require.Len(t, bl, 1)
-	require.Equal(t, "b", bl[0].PeerID)
+	require.Equal(t, []BlockedDTO{{PeerID: "c", At: 20}, {PeerID: "b", Alias: "Борис"}}, bl)
 }
 
 func TestV2NetworkStatusHasNoAddresses(t *testing.T) {

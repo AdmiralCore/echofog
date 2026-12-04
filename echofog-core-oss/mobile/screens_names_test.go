@@ -34,6 +34,8 @@ var screenNames = map[string]int{
 	// chats
 	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
 	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1,
+	// read receipts, the window's setting
+	"GetReadReceipts": 0, "SetReadReceipts": 1,
 	// the way into the network
 	"GetCountry": 0, "SetCountry": 1, "GetBootstrapNodes": 0, "AddBootstrapNode": 1, "RemoveBootstrapNode": 1,
 	"CheckBootstrapNode": 1,

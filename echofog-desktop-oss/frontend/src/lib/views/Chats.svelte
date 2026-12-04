@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../platform.js';
   import { onMount, tick } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
@@ -117,7 +118,7 @@
   $: active = $chats.find((c) => c.id === $activeId);
   $: showSaved = $activeId === SAVED_ID;
   $: opened = !!active || showSaved;
-  $: savedRow = !q || $t('saved.title').toLowerCase().includes(q);
+  $: savedRow = offers('saved') && (!q || $t('saved.title').toLowerCase().includes(q));
   $: showCall = $isCallActive && !!active && $peerInfo.chatId === $activeId && $stageExpanded;
   let maximized = false; // "theatre": the stage takes the whole window beside the rail
   $: if (!showCall) maximized = false;
@@ -510,7 +511,7 @@
           {:else}
             <span class="empty-ic"><Icon name="message" size={22} /></span>
             <p class="small muted">{$t('chats.empty')}</p>
-            {#if $isV2}<p class="small faint">{$t('chats.emptyMoved')}</p>{/if}
+            {#if $isV2}<p class="small faint" hidden={!offers('protocol')}>{$t('chats.emptyMoved')}</p>{/if}
             {#if needsFirstLink($chats, $netStatus, firstSkipped)}
               <div class="firstlink">
                 <b class="small">{$t('links.first.title')}</b>

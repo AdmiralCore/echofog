@@ -92,7 +92,7 @@ export function mount(Comp, props = {}) {
   const c = new Comp({ target, props });
   mounted.push(c);
   flush();
-  return { target, set: (p) => { c.$set(p); flush(); }, destroy: () => c.$destroy() };
+  return { target, component: c, set: (p) => { c.$set(p); flush(); }, destroy: () => c.$destroy() };
 }
 /** Takes every mounted component down, so that one test does not hear the stores of the next. */
 export function unmountAll() { while (mounted.length) mounted.pop().$destroy(); }

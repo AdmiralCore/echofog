@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { slideXOpen, slideXClose, still } from '../../motion.js';
   import { App, errText } from '../../api.js';
@@ -23,6 +24,9 @@
   import { mayOpenBans } from '../../rights.js';
   import { squarePicture } from '../../picture.js';
   import { useChat } from './context.js';
+  import { aliasOf } from '../../stores/people.js';
+  import { memberName } from '../../ownprofile.js';
+  import { short } from '../../format.js';
   import Wrapped from './Wrapped.svelte';
   import NotifyChoice from './NotifyChoice.svelte';
 
@@ -83,7 +87,11 @@
       busy = '';
     }
   }
-  const nameOfMember = (m) => (m.isMe ? $t('common.you') : $nameOf(m.peerId));
+  $: nameOfMember = (m) => (m.isMe ? $t('common.you') : memberName(m, $aliasOf(m.peerId), (id) => short(id, 4)));
+  async function addContact(m) {
+    await memberAction(m.peerId, () => App.AddContactFromSpace(conv.groupId, m.peerId));
+    await loadChats();
+  }
   const setRole = (m, role) => memberAction(m.peerId, () => App.SetGroupRole(conv.groupId, m.peerId, role));
   // a timeout: minutes, 0 lifts it
   const TIMEOUTS = [10, 60, 24 * 60, 7 * 24 * 60];
@@ -95,7 +103,7 @@
   }
   const untilText = (s) => new Date(s * 1000).toLocaleString(intlLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   async function kick(m, ban) {
-    if (!(await ask({ message: $t(ban ? 'chats.confirm.ban' : 'chats.confirm.remove', { name: $nameOf(m.peerId) }), confirm: $t('common.remove'), danger: true }))) return;
+    if (!(await ask({ message: $t(ban ? 'chats.confirm.ban' : 'chats.confirm.remove', { name: nameOfMember(m) }), confirm: $t('common.remove'), danger: true }))) return;
     memberAction(m.peerId, () => App.RemoveGroupMember(conv.groupId, m.peerId, ban));
   }
   // the banned accounts: asked for only where the members list says this person may ban (the core
@@ -314,7 +322,7 @@
           <div class="member">
             <div class="row">
               <span class="av" title={m.online ? $t('common.online') : $t('common.offline')}>
-                <Avatar id={m.peerId} name={nameOfMember(m)} size={30} />
+                <Avatar id={m.peerId} name={nameOfMember(m)} src={m.avatar || ''} size={30} />
                 <span class="presence" class:on={m.online}></span>
               </span>
               <span class="grow nm">{nameOfMember(m)}</span>
@@ -329,6 +337,11 @@
                 <span class="chip" style:color={roleColor(m.role) || null}>{roleLabel(m.role, m.roleTitle)}</span>
               {/if}
             </div>
+            {#if m.canAddContact && !$aliasOf(m.peerId)}
+              <div class="row m-acts">
+                <button class="ghost small" disabled={busy === m.peerId} on:click={() => addContact(m)}>{$t('chats.addToContacts')}</button>
+              </div>
+            {/if}
             {#if m.canKick || m.canBan || m.canTimeout}
               <div class="row m-acts">
                 {#if m.canTimeout}
@@ -373,16 +386,20 @@
         <p class="small faint">{$t('chats.addHint')}</p>
       </div>
     {/if}
+    {#if offers('notify')}
     <NotifyChoice {conv} />
-    {#if group}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
-    {#if group && conv.can.send !== false}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
+    {/if}
+    {#if group && offers('wall')}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
+    {#if group && conv.can.send !== false && offers('phoneGame')}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}
     {#if group && (conv.can.manage || conv.can.roles)}<ModLog {conv} {roles} />{/if}
-    {#if group && conv.can.manage}<SoundPack {conv} />{/if}
+    {#if group && conv.can.manage && offers('sounds')}<SoundPack {conv} />{/if}
     {#if group}<GroupLookCard {conv} />{/if}
     {#if conv.myRole !== 'owner'}
       <button class="danger with-icon wide" on:click={leave}><Icon name="logout" size={16} /> {$t('chats.leaveGroup')}</button>
     {:else}
+      {#if offers('deleteSpace')}
       <button class="danger with-icon wide" on:click={() => (deleting = { name: '', pass: '', error: '', busy: false })}><Icon name="trash" size={16} /> {$t('chats.deleteGroup')}</button>
+      {/if}
       <p class="small faint">{$t('chats.ownerLeaveHint')}</p>
     {/if}
   {#if error}<p class="error small">{error}</p>{/if}
