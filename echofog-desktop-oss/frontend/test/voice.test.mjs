@@ -204,6 +204,29 @@ test('the bubble asks for the audio only when played, waits while it comes, and 
   assert.ok(Math.abs(players[0].currentTime - 6.2) < 0.01, String(players[0].currentTime));
 });
 
+test('a clip that failed to come says so and offers to try again', async () => {
+  clipAnswers = [{ failed: true }, { audio: btoa('OggS') }];
+  const view = mount(VoiceNote, { m: { id: 'm1', meta, channel: '' }, conv: direct });
+  const click = async (b) => { for (const f of b.handlers.click) f.call(b, { preventDefault() {}, stopPropagation() {} }); await settle(); };
+  await click(byTag(view.target, 'button')[0]);
+  assert.match(text(view.target), /chats.voice.loadfail/);
+  const retry = byTag(view.target, 'button').find((b) => /chats.voice.retry/.test(text(b)));
+  assert.ok(retry, 'a button to try again');
+  await click(retry);
+  assert.equal(clips.length, 2);
+  assert.equal(players.length, 1);
+  assert.doesNotMatch(text(view.target), /chats.voice.loadfail/);
+  const words = readFileSync(new URL('../src/lib/i18n/ns/chats.js', import.meta.url), 'utf8');
+  for (const k of ['loadfail', 'retry']) assert.equal((words.match(new RegExp(`'chats\.voice\.${k}':`, 'g')) || []).length, 2, k);
+});
+
+// the item of a voice message copies its text, not the name of its clip: the label says the same
+test('the menu of a voice message offers to copy its text', () => {
+  const menu = readFileSync(new URL('../src/lib/features/chat/MessageMenu.svelte', import.meta.url), 'utf8');
+  assert.match(menu, /m.file && !parseVoice(m) ? $t('chats.copyName') : $t('chats.copyText')/);
+  assert.match(menu, /copy(m.file && !parseVoice(m) ? m.file.name : m.text)/);
+});
+
 test('the window is wired: the button where the field is empty, the bubble, no second file card', () => {
   const src = (f) => readFileSync(new URL('../src/lib/' + f, import.meta.url), 'utf8');
   assert.match(src('features/chat/Composer.svelte'), /!editing && !text\.trim\(\)[^]*?<VoiceButton/);
