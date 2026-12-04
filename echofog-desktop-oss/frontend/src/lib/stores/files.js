@@ -117,3 +117,5 @@ export function eta(t) {
   if (!t || !t.rate || t.state !== 'active') return 0;
   return Math.max(0, Math.round((t.size - t.done) / t.rate));
 }
+
+export async function sendAlbum(_caption) {}
