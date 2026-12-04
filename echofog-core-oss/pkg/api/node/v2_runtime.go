@@ -92,6 +92,11 @@ type v2Settings struct {
 	NetClass string `json:"net_class,omitempty"`
 	// Volunteer is the voluntary mail server (K10); nil: never turned on.
 	Volunteer *volunteerSetting `json:"volunteer,omitempty"`
+	// Mailbox is what a server that holds mail takes in all; a zero field keeps the anchor's default.
+	Mailbox struct {
+		TotalItems int   `json:"total_items,omitempty"`
+		TotalBytes int64 `json:"total_bytes,omitempty"`
+	} `json:"mailbox,omitzero"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -671,6 +676,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		// the voluntary mail server (K10), and whose servers may hold the own mail
 		Volunteer:          volunteerRole(set.Volunteer, time.Now()),
 		NoVolunteerAnchors: noVolunteerAnchors(n.node.Cfg),
+		MailboxTotalItems:  set.Mailbox.TotalItems,
+		MailboxTotalBytes:  set.Mailbox.TotalBytes,
 	}
 	// the access manager keeps the passes of the people who came in by an invitation; it needs the
 	// listener the invitations are answered on (the first noise3 one). A hidden node cannot work without it.
