@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +32,7 @@ const (
 	keyProfileOf  = "prof/in/"    // + node: the profile of a contact
 	// keyHidePresence holds "1" or "0" once the setting was touched
 	keyHidePresence = "prof/hide"
-	// keyTellAll: a change of the setting still has to go to every contact; kept so that a quit does not lose it
+	// keyTellAll: a change of the profile still has to go to every contact; kept so that a quit does not lose it
 	keyTellAll   = "prof/all"
 	profilePause = 30 * time.Second // edits within it make one letter
 )
@@ -125,6 +124,14 @@ func (a *App) nowContact(node string) {
 	a.sendProfile(node)
 }
 
+// addedByHand gives the profile to a contact this account added itself. The other side may not have
+// added us yet and then drops it, so it is not noted as sent: its first letter gets it again.
+func (a *App) addedByHand(node string) {
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
+	a.sendProfileLocked(node, false)
+}
+
 func (a *App) byLink(node string) bool {
 	ok, err := a.cfg.Store.Has([]byte(keyByLink + node))
 	return err == nil && ok
@@ -152,13 +159,22 @@ func (a *App) LinkRequests() ([]ConvEntry, error) {
 	return out, nil
 }
 
-// answerByLink makes the one who came by the public link a contact before the answer to it is written.
-func (a *App) answerByLink(ref ChatRef) {
-	if ref.Kind == KindDM && a.byLink(ref.ID) {
-		if err := a.AcceptRequest(ref.ID, ""); err != nil && !errors.Is(err, ErrNoContact) {
-			slog.Warn("adding the one that is answered failed", "err", err)
-		}
+// answerRequest accepts the message request that is being answered, whichever way it came: the
+// answer makes the contact mutual (delivery v3 §5). A dismissed one has no request any more.
+func (a *App) answerRequest(ref ChatRef) error {
+	if ref.Kind != KindDM {
+		return nil
 	}
+	a.cmu.Lock()
+	_, err := a.loadContact(ref.ID)
+	a.cmu.Unlock()
+	if !errors.Is(err, ErrNoContact) {
+		return nil
+	}
+	if err := a.AcceptRequest(ref.ID, ""); !errors.Is(err, ErrNoContact) {
+		return err
+	}
+	return nil
 }
 
 // forgetRequest drops what is kept of how to reach a dismissed stranger.
@@ -242,8 +258,9 @@ func validProfile(p *chatpb.Profile) bool {
 	return err == nil
 }
 
-// sendProfile gives the contact node the profile, unless it has this version already. One that has
-// had a profile waits while a change is being gathered; a new one gets it at once.
+// sendProfile gives the contact node, that has written or taken us, the profile, unless it has this
+// version already. One that has had a profile waits while a change is being gathered; a new one gets
+// it at once.
 func (a *App) sendProfile(node string) {
 	a.chats.prof.mu.Lock()
 	defer a.chats.prof.mu.Unlock()
@@ -252,10 +269,11 @@ func (a *App) sendProfile(node string) {
 			return
 		}
 	}
-	a.sendProfileLocked(node)
+	a.sendProfileLocked(node, true)
 }
 
-func (a *App) sendProfileLocked(node string) {
+// sendProfileLocked sends it; note remembers the version as one the contact has.
+func (a *App) sendProfileLocked(node string, note bool) {
 	id, ok := nodeBytes(node)
 	if !ok || a.cfg.Chat == nil {
 		return
@@ -277,14 +295,19 @@ func (a *App) sendProfileLocked(node string) {
 	if _, err := a.cfg.Chat.Send(context.Background(), id, &chatpb.PersonalMessageProto{Profile: p}); err != nil {
 		return // the next letter of the contact tries again
 	}
-	_ = a.cfg.Store.Put(key, []byte(want))
+	if note {
+		_ = a.cfg.Store.Put(key, []byte(want))
+	}
 }
 
-// contactProfileChanged gathers the edits of profilePause into one letter to every contact that has had the
-// profile; the others get it with the next letter they send.
+// contactProfileChanged gathers the edits of profilePause into one letter to every contact. That it is
+// due is kept, so that a quit within the pause does not lose it.
 func (a *App) contactProfileChanged() {
 	a.chats.prof.mu.Lock()
 	defer a.chats.prof.mu.Unlock()
+	if err := a.cfg.Store.Put([]byte(keyTellAll), []byte{1}); err != nil {
+		slog.Warn("noting that the profile is to be told failed", "err", err)
+	}
 	if a.chats.prof.pending {
 		return
 	}
@@ -293,26 +316,18 @@ func (a *App) contactProfileChanged() {
 		a.chats.prof.mu.Lock()
 		defer a.chats.prof.mu.Unlock()
 		a.chats.prof.pending = false
-		sent, err := a.scanPrefix(keyProfileTo, a.maxContacts())
-		if err != nil {
-			slog.Warn("sending the changed profile failed", "err", err)
-		}
-		for _, e := range sent {
-			a.sendProfileLocked(strings.TrimPrefix(string(e.Key), keyProfileTo))
-		}
-		if due, err := a.cfg.Store.Has([]byte(keyTellAll)); err != nil || !due {
-			return
-		}
 		contacts, err := a.Contacts()
 		if err != nil {
-			slog.Warn("telling the contacts of the presence setting failed", "err", err)
+			slog.Warn("sending the changed profile failed", "err", err)
 			return
 		}
 		for _, c := range contacts {
-			a.sendProfileLocked(c.Node) // one that had it just now is left out there
+			// one that never showed it has us is sent it without a note: see addedByHand
+			had, err := a.cfg.Store.Has([]byte(keyProfileTo + c.Node))
+			a.sendProfileLocked(c.Node, err == nil && had)
 		}
 		if err := a.cfg.Store.Delete([]byte(keyTellAll)); err != nil {
-			slog.Warn("erasing the mark of a setting to be told failed", "err", err)
+			slog.Warn("erasing the mark of a profile to be told failed", "err", err)
 		}
 	}
 	if a.cfg.ReadAfter != nil {

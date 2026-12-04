@@ -719,7 +719,9 @@ func (a *App) ChatMessage(ctx context.Context, ref ChatRef, id string) (convlog.
 // ChatSend sends a message: plain, an answer to another (ReplyTo) or a comment in a thread.
 func (a *App) ChatSend(ctx context.Context, ref ChatRef, req SendReq) (convlog.Message, error) {
 	if strings.TrimSpace(req.Text) != "" && len(req.Text) <= MaxMessageText {
-		a.answerByLink(ref)
+		if err := a.answerRequest(ref); err != nil {
+			return convlog.Message{}, err
+		}
 	}
 	c, err := a.resolve(ctx, ref, true)
 	if err != nil {
