@@ -162,3 +162,5 @@ func TestEveryWayAMessageReachesTheWindowCarriesCan(t *testing.T) {
 	require.NotNil(t, got.Conversation.Last)
 	require.Equal(t, canFull, got.Conversation.Last.Can, "the last message of the row")
 }
+
+func (m canMessenger) GroupTimeoutUntil(string) (int64, error) { return 0, nil }

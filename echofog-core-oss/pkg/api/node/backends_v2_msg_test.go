@@ -973,3 +973,5 @@ func (f *fakeMsg) ActiveGroupCall(group, room string) (app.GroupCallInfo, bool) 
 
 // the news of the channels: none unless a test brings them
 func (f *fakeMsg) GroupChannelStats(string) (map[string]app.ChannelStat, error) { return nil, nil }
+
+func (f *fakeMsg) GroupTimeoutUntil(string) (int64, error) { return 0, nil }
