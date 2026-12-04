@@ -119,3 +119,29 @@ func TestJournalSaysTheRepairClosedASessionThatStoppedAnswering(t *testing.T) {
 	line := journalLine(t, journal, "node: session closed")
 	wantAttrs(t, line, "session=1 ", "class=closed ", "by=local ", "closer=repair")
 }
+
+// The threshold of a session of the node reaches the journal: its path falls silent, and the line
+// with RTT and threshold appears.
+func TestJournalSaysAPathOfASessionFellQuiet(t *testing.T) {
+	qb := newCarrierQueue()
+	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qb}, nil, nil)
+	journal := &lockedBuffer{}
+	a := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
+		c.Log = slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	})
+	b.start(t)
+	a.start(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	p := memcarrier.NewQUIC()
+	qb.push(p.Server)
+	if _, _, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: b.peerCard(t), Carrier: p.Client}); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	journalLine(t, journal, "node: session open")
+	p.SetLatency(time.Hour) // nothing crosses any more, and nothing says the carrier is broken
+	waitFor(t, 45*time.Second, "the journal says the path is quiet", func() bool {
+		return strings.Contains(journal.String(), `msg="node: session path quiet"`)
+	})
+	wantAttrs(t, journalLine(t, journal, "node: session path quiet"), "session=1 ", "trigger=", "rtt_ms=", "threshold_ms=")
+}

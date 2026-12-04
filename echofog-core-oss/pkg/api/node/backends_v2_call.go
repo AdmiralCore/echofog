@@ -2,15 +2,12 @@ package node
 
 import (
 	"errors"
-	"sort"
 	"sync"
 
 	"github.com/echofog/echofog-core/internal/services/call"
-	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
-	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -18,14 +15,11 @@ import (
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
-var errCallLayerOff = errors.New("the call layer is not attached")
+var errCallLayerOff = v2api.ErrCallLayerOff
 
 // v2Calls is the part of *app.Calls the protocol 2 calls backend uses (T9.4).
 type v2Calls interface {
-	Manager() *call.CallManager
-	Self() types.PeerID
-	Join(callID, coordinator string, uploadKbps int, backdrop string) (string, error)
-	Leave() error
+	v2api.Calls
 	NetDrops() (out, in uint64)
 	Path() app.CallPath
 	Relays() []app.CallRelay
@@ -34,26 +28,34 @@ type v2Calls interface {
 
 var _ v2Calls = (*app.Calls)(nil)
 
-// v2CallBackend is the protocol 2 calls and streams backend. The call manager, the trees, the layers
-// and the WebRTC bridge are the v1 ones (the format of the media inside the sealed sessions is
-// v1's for 0.3.0); only the way they reach the other members differs, and it is the app layer's.
-// Group and room calls, the call path and the relay choice stay pending: they need the v2 chat and
-// relay layers.
+// v2CallBackend is the protocol 2 calls and streams backend. A call itself (the invitation, the room, the
+// bridge to the window) is the backend the phone has too (v2api.CallBackend); the screen, the calls of groups and
+// the path of a call are added here. The call manager, the trees, the layers and the WebRTC bridge are the v1 ones
+// (the format of the media inside the sealed sessions is v1's for 0.3.0); only the way they reach the other members
+// differs, and it is the app layer's.
 type v2CallBackend struct {
-	v2PendingCall
+	v2CallRest
+	*v2api.CallBackend
 	calls v2Calls
-	gc    v2GroupCalls // the calls of groups, once attached (backends_v2_groupcall.go)
 
-	mu       sync.Mutex
-	upload   int    // declared upstream bandwidth used to size call streams
-	backdrop string // the animated background the others see on our call tile
-	// node names the account of a call member (AttachV2CallNodes); nil: the roster carries none
-	node func(types.PeerID) (string, bool)
+	mu sync.Mutex
+	gc v2GroupCalls // the calls of groups, once attached (backends_v2_groupcall.go)
 	// names says how this device shows an account (AttachV2CallNames, v2_callnames.go)
 	names func(node string) (string, []byte)
 }
 
+// v2CallRest answers what no layer of v2 answers yet; it sits one level deeper than the shared backend, whose
+// methods win.
+type v2CallRest struct{ v2PendingCall }
+
 var _ callBackend = (*v2CallBackend)(nil)
+
+func newV2CallBackend(c v2Calls) *v2CallBackend {
+	b := &v2CallBackend{CallBackend: v2api.NewCallBackend(c), calls: c}
+	b.AfterJoin = b.knockAfterJoin // a call with a door: the room waits for an opener's ticket
+	b.OnCoordinator = b.announceDoorCoordinator
+	return b
+}
 
 // AttachV2Calls gives the facade the v2 call layer: calls, streams and the capture of the screen
 // answer from it from now on. At protocol 1 it does nothing.
@@ -61,42 +63,12 @@ func (n *NodeApi) AttachV2Calls(c v2Calls) {
 	if c == nil || n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return
 	}
-	n.backends.call = &v2CallBackend{calls: c}
+	n.backends.call = newV2CallBackend(c)
 }
 
 var errV2NoCall = errors.New("not in a call")
 
 func (b *v2CallBackend) cm() *call.CallManager { return b.calls.Manager() }
-
-func (b *v2CallBackend) uploadKbps() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.upload > 0 {
-		return b.upload
-	}
-	return defaultUploadKbps
-}
-
-func (b *v2CallBackend) GetCallManager() *call.CallManager { return b.cm() }
-
-// JoinCall enters the room of an invite and returns the SDP offer of the loopback bridge.
-func (b *v2CallBackend) JoinCall(callID string, coordPeerID string) (string, error) {
-	b.mu.Lock()
-	backdrop := b.backdrop
-	b.mu.Unlock()
-	offer, err := b.calls.Join(callID, coordPeerID, b.uploadKbps(), backdrop)
-	if err == nil {
-		b.knockAfterJoin(callID, coordPeerID) // a call with a door: the room waits for an opener's ticket
-	}
-	return offer, err
-}
-
-// SubmitCallAnswer delivers the frontend WebRTC SDP answer to the Go loopback bridge.
-func (b *v2CallBackend) SubmitCallAnswer(sdpAnswer string) error {
-	return b.cm().SubmitBridgeAnswer(sdpAnswer)
-}
-
-func (b *v2CallBackend) LeaveCall() error { return b.calls.Leave() }
 
 func (b *v2CallBackend) StartScreenShare(streamID string, bitrate int) error {
 	return b.cm().StartScreenShare(streamID, "screen", bitrate)
@@ -112,9 +84,8 @@ func (b *v2CallBackend) WatchStream(streamID string) error { return b.cm().Watch
 
 func (b *v2CallBackend) UnwatchStream(streamID string) error { return b.cm().UnwatchStream(streamID) }
 
-func (b *v2CallBackend) SetVADState(speaking bool, audioDb float64) {
-	b.cm().SetVADState(speaking, float32(audioDb))
-}
+// CallCatchUpView asks the window to catch up with the live picture on one playback slot.
+func (b *v2CallBackend) CallCatchUpView(slot string) bool { return b.cm().CatchUpView(slot) }
 
 // CallStreamStats returns the counters of one stream of the active call.
 func (b *v2CallBackend) CallStreamStats(streamID string) (StreamStatsDTO, error) {
@@ -146,49 +117,7 @@ func (b *v2CallBackend) SetupCallCallbacks(
 	if onStreamClosed != nil {
 		cm.OnStreamClosed = func(streamID string) { onStreamClosed(streamID) }
 	}
-	if onTopologyUpdated != nil {
-		cm.OnTopologyUpdated = func(manifest *tree.TreeManifest) {
-			if manifest != nil {
-				onTopologyUpdated(manifest.Epoch, manifest.Coordinator.String())
-			}
-		}
-		cm.OnCoordinatorChanged = func(newCoordinator types.PeerID, epoch uint64) {
-			b.announceDoorCoordinator(newCoordinator)
-			onTopologyUpdated(epoch, newCoordinator.String())
-		}
-	}
-}
-
-func (b *v2CallBackend) RestartCallBridge() (string, error) { return b.cm().RestartBridgeOffer() }
-
-func (b *v2CallBackend) RebuildCallBridge() (string, error) { return b.cm().RebuildBridgeOffer() }
-
-func (b *v2CallBackend) RequestCallKeyframe(streamID string) bool {
-	return b.cm().RequestKeyframe(streamID)
-}
-
-func (b *v2CallBackend) SetupCallLinkCallback(onLink func(up bool)) {
-	if onLink != nil {
-		b.cm().OnMediaLink = onLink
-	}
-}
-
-func (b *v2CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
-	cm := b.cm()
-	if onSlot != nil {
-		cm.OnMediaSlot = func(ev bridge.SlotEvent) { onSlot(slotDTO(ev)) }
-	}
-	if onKicked != nil {
-		cm.OnKicked = onKicked
-	}
-}
-
-func (b *v2CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
-	out := []dto.CallMediaSlotDTO{}
-	for _, ev := range b.cm().MediaSlots() {
-		out = append(out, slotDTO(ev))
-	}
-	return out
+	b.SetupTopologyCallback(onTopologyUpdated)
 }
 
 func (b *v2CallBackend) GetCallPath() CallPath { return v2CallPath(b.calls.Path()) }
@@ -237,97 +166,23 @@ func (b *v2CallBackend) GetCallRelays() []CallRelay {
 	return out
 }
 
-// InviteToCall invites a contact to a call: a message of the chat that carries the secret of the call
-// and who coordinates it, the invitation of v1 (the chat shows it as a call, convlog.CallInvitePrefix).
-// It is part of the one-to-one path, so it never answers the not-built error.
-func (b *v2CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
-	g, err := b.groupCalls()
-	if err != nil {
-		return CallInvite{}, err
-	}
-	ctx, cancel := v2Ctx()
-	defer cancel()
-	id := call.NewInviteSecret()
-	coord := b.calls.Self().String()
-	text := convlog.CallInvitePrefix + id + "/" + coord
-	var m convlog.Message
-	err = asContact(pubKeyHex, func(node string) (err error) {
-		m, err = g.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
-		return err
-	})
-	if err != nil && m.ID == "" {
-		return CallInvite{}, v2Err(err)
-	}
-	return CallInvite{CallID: id, Coordinator: coord, MessageID: m.ID, State: m.State}, v2Err(err)
-}
-
-// GetCallRoster lists the members of the active call (empty when not in a call).
+// GetCallRoster is the roster of the shared backend with how this device names the accounts in it.
 func (b *v2CallBackend) GetCallRoster() dto.CallRosterDTO {
-	s, ok := b.cm().Snapshot()
-	if !ok {
-		return dto.CallRosterDTO{}
-	}
-	r := dto.CallRosterDTO{CallID: s.CallID, Self: b.calls.Self().String(), Coordinator: s.Coordinator.String(), Streams: s.Streams}
-	for _, m := range s.Members {
-		r.Members = append(r.Members, m.String())
-	}
-	sort.Strings(r.Members)
+	r := b.CallBackend.GetCallRoster()
 	b.mu.Lock()
-	node, names := b.node, b.names
+	names := b.names
 	b.mu.Unlock()
-	r.People = callPeople(append([]types.PeerID{b.calls.Self(), s.Coordinator}, s.Members...), node)
-	if node != nil {
-		v2api.NameCallPeople(&r, names)
-	}
-	for p, bd := range s.Backdrops {
-		if r.Backdrops == nil {
-			r.Backdrops = make(map[string]string, len(s.Backdrops))
-		}
-		r.Backdrops[p.String()] = bd
-	}
+	v2api.NameCallPeople(&r, names)
 	return r
-}
-
-// SetCallBackdrop picks the animated background the others see on this node's call tile ("" for
-// the plain one). It is kept for the calls joined later too.
-func (b *v2CallBackend) SetCallBackdrop(name string) error {
-	if tree.CleanBackdrop(name) != name {
-		return errors.New("a backdrop name is lowercase letters, digits and dashes")
-	}
-	b.mu.Lock()
-	b.backdrop = name
-	b.mu.Unlock()
-	b.cm().SetBackdrop(name)
-	return nil
-}
-
-func (b *v2CallBackend) ReportCallMember(peerHex, reason string) error {
-	var id types.PeerID
-	if err := id.UnmarshalText([]byte(peerHex)); err != nil {
-		return err
-	}
-	return b.cm().ReportMember(id, reason)
 }
 
 func (b *v2CallBackend) RequestRelayChange(streamID string) error {
 	return b.cm().RequestRelayChange(streamID)
 }
 
-// SetUploadCapacity declares the local upstream bandwidth (kbps) used to validate stream quality.
-func (b *v2CallBackend) SetUploadCapacity(kbps int) error {
-	if kbps <= 0 {
-		return errors.New("upload capacity must be positive")
-	}
-	b.mu.Lock()
-	b.upload = kbps
-	b.mu.Unlock()
-	b.cm().SetUploadCapacity(kbps)
-	return nil
-}
-
 // ListStreamQualities returns every broadcast preset and whether the current upload capacity sustains it.
 func (b *v2CallBackend) ListStreamQualities() []dto.StreamQualityDTO {
-	upload := b.uploadKbps()
+	upload := b.UploadKbps()
 	out := make([]dto.StreamQualityDTO, 0, len(tree.QualityPresets))
 	for _, q := range tree.QualityPresets {
 		out = append(out, dto.StreamQualityDTO{
@@ -341,7 +196,7 @@ func (b *v2CallBackend) ListStreamQualities() []dto.StreamQualityDTO {
 // allowQuality honours the user's choice of a preset above the declared upload (as v1 does): the
 // declared capacity is raised to what the preset needs.
 func (b *v2CallBackend) allowQuality(q tree.StreamQuality) {
-	if !q.FitsUpload(b.uploadKbps()) {
+	if !q.FitsUpload(b.UploadKbps()) {
 		_ = b.SetUploadCapacity(q.BitrateKbps)
 	}
 }

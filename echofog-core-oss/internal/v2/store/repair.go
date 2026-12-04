@@ -9,7 +9,7 @@ import (
 )
 
 // repairTables finds the tables a crash left half-written and repairs them before badger opens
-// them. Both v1 repairs take the table size as a parameter (platforms.md §1.2), so the same tools
+// them. It runs under the directory lock only (Open). Both v1 repairs take the table size as a parameter (platforms.md §1.2), so the same tools
 // serve the mobile options: the table was written at mobileBaseTableSize.
 func repairTables(dir string, opts badger.Options, log *slog.Logger) error {
 	ids, backup, err := v1storage.RepairUnwrittenTables(dir)

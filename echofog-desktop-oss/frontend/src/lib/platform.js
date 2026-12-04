@@ -1,8 +1,9 @@
 // What the Android app cannot do yet is not offered there: a button that could only answer "not available on
 // Android yet" is not shown (E19-5). Take a name out of the list when the phone learns it.
 export const NOT_ON_PHONE = [
-  'calls', // calls and voice rooms
-  'files', // sending a file
+  'videoCall', // a call with the camera
+  'groupCall', // calls of groups and voice rooms
+  'fileStore', // keeping a received file out of the clean-up
   'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat
   'sounds', // the sound pack of a space
@@ -17,6 +18,9 @@ export const NOT_ON_PHONE = [
   'proxy', // a proxy or Tor
 ];
 
+/** True in the Android app. */
+export const onPhone = () => typeof window !== 'undefined' && !!window.__efandroid;
+
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */
 export const offers = (what) => typeof window === 'undefined' || !window.__efandroid || !NOT_ON_PHONE.includes(what);
 
@@ -28,23 +32,19 @@ export const offers = (what) => typeof window === 'undefined' || !window.__efand
  * "not available on Android yet". Take a name out when the phone learns it.
  */
 export const NAMES_NOT_ON_PHONE = split({
-  calls:
-    'ActiveGroupCall CallStreamStats ChatVoiceRoster ClipChunk DiscardClip DoorAdmit DoorDismiss ' +
-    'DoorKnockCancel DoorWaiting EndGroupCall EndRoomCall ExportStreamClip GetCallPath GetCallRelays ' +
-    'GetCallRoster GetCallSlots GetScreenPreviews GetStreamQualities GroupAvatarPose GroupAvatars ' +
-    'InviteToCall JoinRoom KeepGroupCallAlive KeepRoomCallAlive LeaveRoom LeaveRoomCall ' +
-    'ListScreenSources NativeScreenAvailable NativeScreenStats RebuildCallBridge ReportCallMember ' +
-    'RequestCallKeyframe RequestRelayChange RestartCallBridge ReturnStreamLive RewindStreamBack ' +
-    'RollDice SaveStreamLog SendClipToChat SendRoomDanmaku SendRoomScrawl SetCallBackdrop ' +
-    'SetDiceParticipation SetRoomSwitch SetRoomThrows SetUploadCapacity SetVADState SetWhisperLine ' +
+  videoCall:
+    'CallCatchUpView CallStreamStats ClipChunk DiscardClip ExportStreamClip GetScreenPreviews ' +
+    'GetStreamQualities ListScreenSources NativeScreenAvailable NativeScreenStats ReturnStreamLive ' +
+    'RewindStreamBack SaveStreamLog SendClipToChat StartNativeScreen StartNativeScreenAudio StartStream ' +
+    'StopScreenShare StreamRewindStatus UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream',
+  groupCall:
+    'ActiveGroupCall DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting EndGroupCall EndRoomCall ' +
+    'GroupAvatarPose GroupAvatars KeepGroupCallAlive KeepRoomCallAlive LeaveRoomCall RollDice ' +
+    'SendRoomDanmaku SendRoomScrawl SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine ' +
     'SetWhisperReceiveState StageGive StageHand StageInfo StageSetMode StageTake StartDoorRoomCall ' +
-    'StartGroupCall StartNativeScreen StartNativeScreenAudio StartRoomCall StartStream StartWhisper ' +
-    'StopScreenShare StopWhisper StreamRewindStatus SubmitCallAnswer SwitchCallRelay ThrowRoomReaction ' +
-    'UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream WhisperActive',
-  files:
-    'AcceptFile CancelFile DeclineFile IsRiskyFile ListFileTransfers OfferDroppedFiles ' +
-    'OpenTransferFile PickAndSendFile PickAndSendGroupFile PickFiles PinFile SendPickedAlbum SendPickedFile ' +
-    'SendPickedGroupFile ShowTransferFile',
+    'StartGroupCall StartRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive',
+  fileStore:
+    'PinFile',
   saved:
     'ListSavedMessages SaveMessage SaveTextFile UnsaveMessage',
   notify:
@@ -84,19 +84,24 @@ export const NAMES_NOT_ON_PHONE = split({
     'VaultExecuteWithdraw VaultRequestWithdraw',
   host:
     'ChangePassword CheckRecoveryPhrase DeleteProfile ForgetUnlock GetRememberedUnlock Lock Login ' +
-    'Logout Recover Register RememberUnlock TriggerPanicButton',
+    'Logout Recover Register RememberUnlock TriggerPanicButton ' +
+    // choosing, opening and saving a file: the host's own dialogs (E19-PHONE-FILES-1b)
+    'OpenTransferFile PickAndSendFile PickAndSendGroupFile ShowTransferFile',
   desktop:
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
-    'TakeStartLink',
+    'TakeStartLink ' +
+    // files dropped on the window
+    'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
+    'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
     'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
-    'ChatAchievements ChatDrafts ChatForward ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
-    'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText ' +
-    'GetPrivacy GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
+    'ChatAchievements ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
+    'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +
+    'GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
     'SetAllowContactFromSpaces SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit SetOwnProfile ' +
-    'SetPrivacy SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
+    'SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
     'TransferPicture WrappedHidden',
 });
 

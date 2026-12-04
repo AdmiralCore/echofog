@@ -433,10 +433,12 @@ func (e *Engine) compare(ctx context.Context, c convlog.Conv, pub [32]byte, unse
 
 // greet tells the account behind node the digest of one conversation: it asks for what it lacks.
 func (e *Engine) greet(ctx context.Context, c convlog.Conv, node [32]byte) {
-	b, err := convlog.EncodeSync(e.log.Hello([]convlog.Conv{c}))
+	m := e.log.Hello([]convlog.Conv{c})
+	b, err := convlog.EncodeSync(m)
 	if err != nil {
 		return
 	}
+	dlSync("out", node, m, len(b))
 	_ = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}, nil) // in the journal
 }
 
@@ -467,8 +469,10 @@ func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
 // askSync asks the account behind node for what we lack in c; unsent, when not nil, is called when
 // the request did not leave.
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv, unsent func()) {
-	b, err := convlog.EncodeSync(e.log.Want(c))
+	m := e.log.Want(c)
+	b, err := convlog.EncodeSync(m)
 	if err == nil {
+		dlSync("out", node, m, len(b))
 		err = e.route(ctx, c, node, &chatpb.PersonalMessageProto{ConvSync: b}, unsent) // in the journal
 	}
 	if err != nil && unsent != nil {
@@ -485,6 +489,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 	if err != nil {
 		return
 	}
+	dlSync("in", from, m, len(raw))
 	e.heard(m, pub)
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {
@@ -515,6 +520,7 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		if err != nil {
 			continue
 		}
+		dlSync("out", from, reply, len(b))
 		pm := &chatpb.PersonalMessageProto{ConvSync: b}
 		if c, ok := e.groupOf(reply); ok {
 			_ = e.route(ctx, c, from, pm, nil) // in the journal
@@ -530,10 +536,12 @@ func (e *Engine) Hello(ctx context.Context, peer [32]byte) error {
 	if e.cfg.SharedGroups != nil {
 		convs = append(convs, e.cfg.SharedGroups(peer)...)
 	}
-	b, err := convlog.EncodeSync(e.log.Hello(convs))
+	m := e.log.Hello(convs)
+	b, err := convlog.EncodeSync(m)
 	if err != nil {
 		return err
 	}
+	dlSync("out", NodeOf(peer), m, len(b))
 	return e.send(ctx, NodeOf(peer), &chatpb.PersonalMessageProto{ConvSync: b})
 }
 

@@ -8,7 +8,7 @@ written, **[check]** needs a device or an emulator (first runs on an emulator: A
 | Layer | What it is | State |
 |---|---|---|
 | Core | Go, `echofog-core-oss/internal/v2/…`, the same code as the desktop | [code] |
-| Binding | `echofog-core-oss/mobile` (gomobile bind): `Start`, `Stop`, `Call`, `NetworkChanged`, `Background`, `Callbacks`, `SecretStore`. One facade; no second one | [code] |
+| Binding | `echofog-core-oss/mobile` (gomobile bind): `Start`, `Stop`, `Call`, `NetworkChanged`, `Background`, `Callbacks`, `SecretStore`. One facade; no second one. Calls of two are in it: the media bridge (pion) is part of the build, with `third_party/anet` instead of the module that needs `linkname` | [code] |
 | Host | `echofog-android-oss`: Activity with WebView, native account screens, foreground service, Keystore, message notifications; Java, built without Gradle; link intents to come | [code], run on an emulator |
 | UI | the Svelte frontend of `echofog-desktop-oss/frontend`, the same build, assets inside the APK; `src/lib/android` stands in for the Wails runtime | [code] |
 

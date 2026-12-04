@@ -1,4 +1,4 @@
-//go:build !android && !ios
+//go:build !ios
 
 package bridge
 
@@ -105,10 +105,15 @@ type SlotEvent struct {
 type LocalRTPHandler func(role string, payload []byte)
 
 type slot struct {
-	id    string
-	kind  string
-	clock uint32
-	track *webrtc.TrackLocalStaticRTP
+	id     string
+	kind   string
+	clock  uint32
+	track  *webrtc.TrackLocalStaticRTP
+	sender *webrtc.RTPSender
+
+	// the catch-up pulse (catchup.go): the id of the playout-delay extension on this line, 0 until a first pulse
+	playoutID uint8
+	pulsedAt  time.Time
 
 	owner    string // audio: peer hex; video: stream ID
 	peer     string
@@ -128,6 +133,8 @@ type slot struct {
 // LocalMediaBridge is the WebRTC loopback between the Wails UI (browser engine) and the Go core.
 // It uses Pure Go Pion WebRTC without any CGO dependencies.
 type LocalMediaBridge struct {
+	catchUp bool // ECHOFOG_VIEW_CATCHUP, read when the link was made
+
 	mu sync.Mutex
 
 	peerConnection *webrtc.PeerConnection
@@ -195,6 +202,14 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		}
 	}
 
+	catchUp := catchUpWanted()
+	if catchUp {
+		if err := registerPlayoutDelay(mediaEngine); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+
 	// Without receiver reports and transport-cc feedback the browser's bandwidth estimate never
 	// leaves its low start value and the encoder smears every moving frame. The real network cap
 	// comes separately, as REMB from SetSendBitrate.
@@ -233,6 +248,7 @@ func NewLocalMediaBridge(opts Options) (*LocalMediaBridge, error) {
 		now:               time.Now,
 		log:               slog.Default().With("component", "call-bridge"),
 		lim:               calllog.New(calllog.Every),
+		catchUp:           catchUp,
 	}
 	fail := func(err error) (*LocalMediaBridge, error) {
 		cancel()
@@ -419,7 +435,7 @@ func (b *LocalMediaBridge) addSlot(id, kind string, capability webrtc.RTPCodecCa
 	if err != nil {
 		return nil, err
 	}
-	s := &slot{id: id, kind: kind, clock: clock, track: track}
+	s := &slot{id: id, kind: kind, clock: clock, track: track, sender: t.Sender()}
 	go b.readSlotRTCP(s, t.Sender())
 	return s, nil
 }
@@ -556,6 +572,7 @@ func (b *LocalMediaBridge) push(pool []*slot, owner, peer, streamID string, unit
 		return ErrNoSlot
 	}
 	s.rewrite(&p, now)
+	s.playout(&p, now)
 	track := s.track
 	b.mu.Unlock()
 

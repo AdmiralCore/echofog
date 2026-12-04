@@ -167,7 +167,7 @@ type ReceiverConfig struct {
 	Handle func(ctx context.Context, blob []byte) bool
 	// HandleBatch, when set, is given instead of Handle all the blobs of one answer of an anchor
 	// together and says of each whether it may be acknowledged. It is called for one answer at a time.
-	HandleBatch func(ctx context.Context, blobs [][]byte) []bool
+	HandleBatch func(ctx context.Context, blobs [][]byte, stored []uint64) []bool
 	// Taken, when set, is told of every blob the handler took and the slot of the queue it lay in.
 	Taken func(role QueueRole, name string, blob []byte)
 	// Announce is called with each new current queue, so that contacts can be told (services.md 5.2).
@@ -792,14 +792,14 @@ type fetched struct {
 }
 
 // handle passes the blobs of one answer to the handler and returns which may be acknowledged.
-func (r *Receiver) handle(ctx context.Context, blobs [][]byte) []bool {
+func (r *Receiver) handle(ctx context.Context, blobs [][]byte, stored []uint64) []bool {
 	if len(blobs) == 0 {
 		return nil
 	}
 	r.handleMu.Lock()
 	defer r.handleMu.Unlock()
 	if r.cfg.HandleBatch != nil {
-		return r.cfg.HandleBatch(ctx, blobs)
+		return r.cfg.HandleBatch(ctx, blobs, stored)
 	}
 	taken := make([]bool, len(blobs))
 	for i, b := range blobs {
@@ -851,9 +851,9 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 				res.lost += len(items.Unknown)
 			}
 			var (
-				batch []fetched
-				blobs [][]byte
-				at    []uint64
+				batch  []fetched
+				blobs  [][]byte
+				stored []uint64 // when each lay down on the anchor
 			)
 			for _, it := range items.Items {
 				q := byID[string(it.Queue)]
@@ -870,11 +870,11 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 				}
 				batch = append(batch, fetched{q, it.ID, key})
 				blobs = append(blobs, it.Blob)
-				at = append(at, it.Stored)
+				stored = append(stored, it.Stored)
 			}
 			// An item the handler did not process stays on the relay for a later attempt until its
 			// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
-			taken := r.handle(WithStored(ctx, blobs, at), blobs)
+			taken := r.handle(WithStored(ctx, blobs, stored), blobs, stored)
 			acks := map[*QueueAuth][][]byte{}
 			for i, f := range batch {
 				if i < len(taken) && taken[i] {

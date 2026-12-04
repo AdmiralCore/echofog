@@ -163,7 +163,7 @@ func TestAFirstLetterWithAnIntroIsReadWithoutADirectory(t *testing.T) {
 	if len(envs) == 0 {
 		t.Fatal("nothing was deposited")
 	}
-	if code, _ := a.svc.receive(context.Background(), envs[0]); code != chatpb.StatusOK {
+	if code, _ := a.svc.receive(context.Background(), envs[0], 0); code != chatpb.StatusOK {
 		t.Fatalf("the first letter: status %d", code)
 	}
 	if _, ok := e.dirFor(a.self.Node).Introduced(b.self.Node); !ok {
@@ -187,7 +187,7 @@ func TestAFirstLetterWithAnIntroIsReadWithoutADirectory(t *testing.T) {
 		t.Fatal("nothing was deposited for d")
 	}
 	{
-		if d.svc.receive(context.Background(), plain[0]); d.svc.TookIntro(plain[0]) {
+		if d.svc.receive(context.Background(), plain[0], 0); d.svc.TookIntro(plain[0]) {
 			t.Fatal("a letter without an introduction is told of")
 		}
 	}

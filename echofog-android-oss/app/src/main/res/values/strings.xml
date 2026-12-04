@@ -59,4 +59,21 @@
     <string name="confirm_yes">Yes</string>
     <string name="confirm_no">Cancel</string>
     <string name="confirm_cancelled">Cancelled</string>
+    <string name="channel_call">Call</string>
+    <string name="call_running">Call in progress</string>
+    <string name="call_no_mic">A call does not start without access to the microphone. It can be allowed in the settings of the app.</string>
+    <string name="call_hidden">A call can be started only from the open window of the app.</string>
+    <string name="call_failed">The call could not be started.</string>
+    <string name="channel_ring">Incoming calls</string>
+    <string name="ring_incoming">Incoming call</string>
+    <string name="ring_unknown">A contact without a name</string>
+    <string name="ring_accept">Accept</string>
+    <string name="ring_decline">Decline</string>
+    <string name="call_end">End</string>
+    <string name="call_ask">Call %1$s? The microphone will be switched on.</string>
+    <string name="call_ask_unknown">Start a call? The microphone will be switched on.</string>
+    <string name="call_ask_start">Join a call? The microphone will be switched on.</string>
+    <string name="call_do">Call</string>
+    <string name="call_start">Join</string>
+    <string name="call_declined">The call was not started.</string>
 </resources>

@@ -478,7 +478,7 @@ project maintainer holds the three private keys, each on separate offline media.
 ### 10.1 Format
 
 ```
-echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>][&i=<intro64>]
+echofog://join?v=2&card=<card64>[&s=<secret64>][&e=<gen64>][&i=<intro64>][&n=<entry64>]
 
 card64   = base64url-nopad( method(u8) ‖ data )
            method 0x00: data = the signed card envelope
@@ -497,6 +497,8 @@ message LinkIntro {
 }
 ```
 
+- `n` is an optional unsigned entry line, the last parameter: `bootstrap-list.md` §5. A bad `n` is
+  dropped and does not break the link.
 - Parameters appear in the order `v`, `card`, `s`, `e`, `i`; unknown parameters are ignored; a link
   with `v` other than 2 is refused with "made by another version".
 - `i` introduces the owner of the link: the keys to write a first message with and the queue of this

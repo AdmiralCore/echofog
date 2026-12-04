@@ -2,12 +2,14 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +24,13 @@ type fakeGC struct {
 	fail  error
 	sent  app.SendReq
 	ref   app.ChatRef
+
+	ring    *app.Ring
+	signals []*chatpb.CallSignal
+	to      [32]byte
 }
+
+func (f *fakeGC) Ring() *app.Ring { return f.ring }
 
 func (f *fakeGC) note(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
 
@@ -73,6 +81,13 @@ func newGCApi(t *testing.T) (*NodeApi, *fakeGC) {
 	api, _ := newV2CallApi(t)
 	f := &fakeGC{info: app.GroupCallInfo{CallID: "call_abc", Coordinator: strings.Repeat("c1", 32), From: strings.Repeat("a2", 32),
 		Members: []string{strings.Repeat("a2", 32)}, StartedAt: 100, LastSeen: 120}, have: true}
+	f.ring = app.NewRing(app.RingConfig{Send: func(to [32]byte, c *chatpb.CallSignal) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.to, f.signals = to, append(f.signals, c)
+		return nil
+	}})
+	t.Cleanup(f.ring.Close)
 	api.AttachV2GroupCalls(f)
 	return api, f
 }
@@ -121,18 +136,23 @@ func TestV2GroupCallErrorsAreUserTexts(t *testing.T) {
 	require.NotContains(t, err.Error(), "app:")
 }
 
-func TestV2InviteToCallIsAChatMessageWithTheSecretOfTheCall(t *testing.T) {
+func TestV2InviteToCallIsACallSignalAndHangingUpTakesItBack(t *testing.T) {
 	api, f := newGCApi(t)
 	node := strings.Repeat("b2", 32)
 	inv, err := api.InviteToCall(node)
 	require.NoError(t, err)
-	require.Equal(t, app.ChatRef{Kind: "dm", ID: node}, f.ref)
-	require.True(t, strings.HasPrefix(f.sent.Text, convlog.CallInvitePrefix+"call_"), f.sent.Text)
-	require.Equal(t, "m-call", inv.MessageID)
-	require.Equal(t, "offline", inv.State)
 	require.True(t, strings.HasPrefix(inv.CallID, "call_"))
 	require.NotEmpty(t, inv.Coordinator)
-	require.Equal(t, convlog.CallInvitePrefix+inv.CallID+"/"+inv.Coordinator, f.sent.Text, "the invitation of v1: secret and coordinator")
+	require.Empty(t, inv.MessageID, "no message of the chat")
+	require.Empty(t, f.sent.Text)
+	require.NoError(t, api.LeaveCall())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	require.Equal(t, node, hex.EncodeToString(f.to[:]))
+	require.Len(t, f.signals, 2)
+	require.Equal(t, chatpb.CallKind_CALL_KIND_INVITE, f.signals[0].GetKind())
+	require.Equal(t, inv.CallID, f.signals[0].GetCallId())
+	require.Equal(t, chatpb.CallKind_CALL_KIND_CANCEL, f.signals[1].GetKind())
 }
 
 func TestV2GroupEventsOfCalls(t *testing.T) {

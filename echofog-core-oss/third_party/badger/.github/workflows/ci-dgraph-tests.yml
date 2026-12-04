@@ -1,0 +1,71 @@
+name: ci-dgraph-tests
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - docs/**
+      - images/**
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  dgraph-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Dgraph repo
+        uses: actions/checkout@v5
+        with:
+          repository: dgraph-io/dgraph
+          ref: main
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@latest
+      - name: Fetch latest Badger version
+        run: |
+          go get github.com/dgraph-io/badger/v4@main
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 16 || 22
+      - name: Install protobuf-compiler
+        run: sudo apt update && sudo apt install -y protobuf-compiler
+      - name: Check protobuf
+        run: |
+          cd ./protos
+          go mod tidy
+          make regenerate
+          git diff --exit-code -- .
+      - name: Make Linux Build and Docker Image
+        run: make docker-image
+      - name: Build Test Binary
+        run: |
+          #!/bin/bash
+          # build the test binary
+          cd t; go build .
+      - name: Clean Up Environment
+        run: |
+          #!/bin/bash
+          # clean cache
+          go clean -testcache
+          # clean up docker containers before test execution
+          cd t; ./t -r
+      - name: Run Unit Tests
+        run: |
+          #!/bin/bash
+          # go env settings
+          export GOPATH=~/go
+          # move the binary
+          cp dgraph/dgraph ~/go/bin/dgraph
+          # run the tests
+          cd t; ./t --pkg=edgraph,posting,worker,query
+          # clean up docker containers after test execution
+          ./t -r
+          # sleep
+          sleep 5

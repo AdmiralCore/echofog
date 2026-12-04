@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	mrand "math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -69,6 +70,9 @@ type Incoming struct {
 	From    [32]byte // account node ID
 	Device  [32]byte
 	Message *chatpb.PersonalMessageProto
+	// Stored is when the letter lay down on the mailbox relay, by the relay's clock; for one that came
+	// over a session, when it came. Zero: not known.
+	Stored time.Time
 }
 
 // Events receives what happens; any field may be nil.
@@ -100,6 +104,7 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
+	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// Intro is this account's own introduction, carried by the letter that starts a session; nil or
 	// a nil result: none.
 	Intro func() *chatpb.Intro
@@ -195,6 +200,8 @@ type Service struct {
 	cameWithIntro [][32]byte
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
+	// inviting: when the invitations of a call stop leaving, by its ID (call.go)
+	inviting map[string]time.Time
 	// again marks the accounts something became due for while a worker had them (pass.go)
 	again map[[32]byte]bool
 
@@ -273,6 +280,10 @@ type item struct {
 	Why    string     `json:"why,omitempty"`    // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
+	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix
+	// nanoseconds (call.go).
+	Call  bool  `json:"call,omitempty"`
+	Until int64 `json:"until,omitempty"`
 }
 
 const (
@@ -311,7 +322,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -402,8 +413,14 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Carry: msg.GetControl().GetMailboxes() != nil}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	s.mu.Lock()
+	if c := msg.GetCall(); c != nil {
+		it.Until = now.Add(callLife).UnixNano()
+		if c.GetKind() == chatpb.CallKind_CALL_KIND_INVITE {
+			it.Until = s.inviteEnd(c.GetCallId(), now).UnixNano()
+		}
+	}
 	if !s.admitLocked(it) {
 		s.mu.Unlock()
 		return id, ErrOutboxFull
@@ -421,6 +438,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 		s.talkLocked(to)
 	}
 	s.mu.Unlock()
+	s.dlOut(it, "queued", "", "")
 	s.emitStatus(id, StateWaiting)
 	s.notifyAccount(to) // due now: not at the next tick
 	return id, nil
@@ -504,6 +522,7 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		_ = s.cfg.Store.Put(toldKey(to), told) // lost, the introduction goes once more
 	}
 	if changed {
+		s.dlState(it, st)
 		s.emitStatus(it.ID, st)
 	}
 }
@@ -528,10 +547,14 @@ func (s *Service) retry(it *item, st State) {
 	if !s.cfg.NoJitter {
 		pause = time.Duration(float64(pause) * (0.8 + 0.4*mrand.Float64())) // +-20 % (AD13)
 	}
+	s.dlOut(it, "retry", "", "", "attempt", n+1)
 	s.set(it, st, s.cfg.Now().Add(pause))
 }
 
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	if s.spent(it) {
+		return
+	}
 	s.mu.Lock()
 	it.trying, it.tried, it.way = true, s.ways, s.wayc
 	s.mu.Unlock()
@@ -559,12 +582,14 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	res, err := l.res, l.err
 	if err != nil || res == nil || res.Devices == nil {
 		s.why(it, whyNotFound)
+		s.dlOut(it, "not-sent", "", "no-directory-answer")
 		s.retry(it, s.keepState(it))
 		return
 	}
 	pk := pickPrekeys(res)
 	if pk == nil {
 		s.why(it, whyNotFound)
+		s.dlOut(it, "not-sent", "", "no-prekeys")
 		s.retry(it, s.keepState(it))
 		return
 	}
@@ -582,9 +607,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		if err != nil {
 			if errors.Is(err, errTooLarge) {
 				s.why(it, whyTooLarge)
-				s.set(it, StateFailed, time.Time{})
+				s.fail(it, "too-large")
 				return
 			}
+			s.dlOut(it, "not-sent", "", "build")
 			s.retry(it, s.keepState(it))
 			return
 		}
@@ -634,7 +660,8 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		}
 		return
 	}
-	status, err := s.cfg.Link.Deliver(ctx, device, env)
+	s.dlOut(it, "sent", "direct", "call")
+	status, err := s.deliver(ctx, it, device, env)
 	if s.sent(it, device, env, status, err) {
 		return
 	}
@@ -770,7 +797,7 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 }
 
 // dispatch hands an opened letter on. An error means the application did not take it.
-func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto) error {
+func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
 	s.noteCard(context.Background(), node, pm.GetCardHash())
 	if c := pm.GetControl(); c != nil {
 		if c.GetMailboxes() != nil {
@@ -806,6 +833,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				confirmed := ok && it.To == node && it.State != StateFailed
 				s.mu.Unlock()
 				if confirmed {
+					s.dlOut(it, "receipt", "", "")
 					s.set(it, StateDelivered, time.Time{})
 				}
 			}
@@ -827,7 +855,11 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		return f(Incoming{ID: id, From: node, Device: device, Message: pm})
+		in := Incoming{ID: id, From: node, Device: device, Message: pm}
+		if stored > 0 {
+			in.Stored = time.Unix(stored, 0)
+		}
+		return f(in)
 	}
 	return nil
 }
@@ -1096,6 +1128,9 @@ func (s *Service) Expires(id [16]byte) (time.Time, bool) {
 	it, ok := s.items[id]
 	if !ok || !it.active() {
 		return time.Time{}, false
+	}
+	if it.Call {
+		return time.Unix(0, it.Until), true
 	}
 	if it.State == StateMailbox {
 		return time.Unix(it.Since, 0).Add(mailboxFor), true

@@ -19,10 +19,9 @@ import (
 )
 
 // openV2Bootstrap builds the entry-list manager of the profile: the signed list of the build, the
-// applied update and the user's entries from node.json and its T5.5 file. keys is the release key
-// set of the profile (settings, else the build's): the list is checked against the same trust root
-// as the manifest that carries it.
-func openV2Bootstrap(dir string, set bootstrapSetting, keys []keys.AKey, kv store.KV, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
+// applied update, the nodes from links and the user's entries from node.json and its T5.5 file.
+// keys is the list key set (bootstrap-list.md section 3); release also signs the list of a manifest.
+func openV2Bootstrap(dir string, set bootstrapSetting, keys, release []keys.AKey, kv store.KV, anonymous bool, now func() time.Time, log *slog.Logger) *bootstrap.Manager {
 	custom := append([]string(nil), set.Entries...)
 	if set.Path != "" {
 		path := set.Path
@@ -44,7 +43,7 @@ func openV2Bootstrap(dir string, set bootstrapSetting, keys []keys.AKey, kv stor
 		}
 	}
 	return bootstrap.OpenManager(bootstrap.ManagerConfig{
-		Builtin: bootstrap.BuiltinRaw(), Keys: keys, Custom: custom, KV: kv,
+		Builtin: bootstrap.BuiltinRaw(), Keys: keys, ReleaseKeys: release, Custom: custom, KV: kv, Anonymous: anonymous,
 		Now: now, Log: log,
 		SaveCustom: func(lines []string) error { return saveV2Bootstrap(dir, lines) },
 	})
@@ -104,7 +103,7 @@ func (n *NodeApi) v2SessionDevices() map[[32]byte]bool {
 // for the screen; it never goes to the log.
 func bootstrapNodeOf(o bootstrap.Origin, connected map[[32]byte]bool) BootstrapNode {
 	e := o.Entry
-	n := BootstrapNode{Link: e.Line, Builtin: o.Builtin, Index: o.Index, Enabled: o.Enabled}
+	n := BootstrapNode{Link: e.Line, Builtin: o.Builtin, Index: o.Index, Enabled: o.Enabled, FromLink: o.FromLink}
 	switch e.Kind {
 	case bootstrap.KindCard:
 		n.Kind = "card"
@@ -230,7 +229,7 @@ func (e v2DesktopEntries) BootstrapNodes(peers int) (BootstrapStatus, error) {
 	for _, o := range m.Builtin() {
 		st.BuiltIn = append(st.BuiltIn, bootstrapNodeOf(o, connected))
 	}
-	for _, o := range m.Custom() {
+	for _, o := range append(m.Custom(), m.Linked()...) {
 		st.Custom = append(st.Custom, bootstrapNodeOf(o, connected))
 	}
 	st.Peers = peers

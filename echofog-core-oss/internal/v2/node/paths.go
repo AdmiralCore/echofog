@@ -34,6 +34,7 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.liveMu.Unlock()
 		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
+		s.SetOnPathNote(r.tracePathNote)
 		go func() {
 			<-s.Done()
 			r.traceEnd(s)

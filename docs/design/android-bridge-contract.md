@@ -31,9 +31,12 @@ in its own dialog first.
 - Network: `GetNetworkStatus`, `GetAccessStatus`, `ParseInvite`, `JoinInvite`*.
 - Contacts: `GetContacts`, `GetContactLink`, `AddContactByKey`*, `DeleteContact`, `SetContactProfile`,
   `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`,
-  `DismissAllMessageRequests`.
+  `DismissAllMessageRequests`, `GetPrivacy`, `SetPrivacy` (who may write is kept in the phone's sealed store
+  and applied to what comes in; the choice about calls is kept for the page).
 - Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
-  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`.
+  `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`, `ChatForward` (text
+  and metadata: a phone holds no files), `ChatDraftPut`, `ChatDrafts`. There is no search name: the window
+  searches the history it has loaded.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
   `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*.
 - Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`*,
@@ -45,7 +48,24 @@ in its own dialog first.
 - Channels and threads: `ChatChannels`, `ChatChannelSave`, `ChatChannelRemove`, `ChatChannelMove`,
   `ChatChannelPlace`, `ChatCategoriesSetup`, `ChatMainChannel`, `ChatMainChannelSave`, `ChatGroupPhoto`,
   `ChatThreads`, `ChatThread`, `ChatThreadTitle`, `ChatFollow`, `ChatFollowing`, `ChatAttachments`.
-  Not listed: `DeleteGroup` (it takes the app password), files and paths, calls and voice rooms.
+  Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
+- Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
+  `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
+  a leaf of a call tree. No call starts without the user's yes on a button of the host: `InviteToCall` is held until
+  the host's dialog is answered; the page's microphone and `JoinRoom` are covered by that yes, by "accept" of an
+  incoming call, or are asked about in a dialog of their own. A yes counts for one call (the one it was said about)
+  and for a minute. The host reads the arguments of the two itself and refuses what is not exactly the plain strings
+  the adapter writes (two for `JoinRoom`, one for `InviteToCall`; no escapes), so that a yes is never spent on a call
+  the host could not name. The host then holds `JoinRoom` until the phone is ready: the microphone permission (asked at the
+  call) and the service of the call; it ends both with `LeaveRoom`, with the page, with the call in the core, with
+  "end" in its notification, or when the media link stays down for a minute. The page gets the microphone only, never
+  the camera yet.
+- The phone rings by itself (a notification with "accept" and "decline" and the host's own screen), while the user
+  stays connected or the window is in front; the page does not ring there. Host requests: `call.accepted` takes the
+  accepted ring once (`callId`, `coordinator`, `from`, `name`, or `null`); `call.route`, `call.speaker` and
+  `call.earpiece` answer `route` (`bluetooth`, `wired`, `earpiece`, `speaker`, or empty outside a call), the last two
+  after moving the sound. There is no request that accepts or starts a call. Events of the host: `call:accept` (ask
+  for `call.accepted`) and `call:hangup` (the user ended the call outside the page: leave it).
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
@@ -53,7 +73,16 @@ nothing. `message:state` (`id`, `state`) comes when a message of ours moves on; 
 `online`) is looked up every 3 s while the app is in front; `group:event` carries `kind` (`requests`,
 `members`, `added`, `removed`, `history`, `look`), `groupId` and, for `removed`, `reason`. `efbridge:resync`
 says events may have been lost (the queue overflowed, or the app came back to the front): the adapter reads
-every chat of `ChatList` again.
+every chat of `ChatList` again, and a screen that listens to `call:resync` gets `roster` (`GetCallRoster`) and `slots`
+(`GetCallSlots`, all that are taken: a slot not among them is free).
+
+Events of calls carry identifiers and flags only, never a text or an address: `call:incoming` and `call:missed`
+(`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,
+`streamId`, `active`), `call:roster` (`callId`, `self`, `coordinator`, `members`, `streams`), `call:media_link`
+(`up`). `from` is the person of the chat; `coordinator`, `self`, `members` and `peer` name the devices in the call, as
+in the desktop. What a sender writes is checked: an invitation rings only when `callId` is `call_` and 64 hex or the id
+of a voice room's door and `coordinator` is 64 hex, and the name of a stream (`streamId`, `streams`) reaches the page
+only as 1–64 of `A-Z a-z 0-9 _ -`.
 
 ## A. A protocol 2 domain backend implements it (moves with the extraction)
 

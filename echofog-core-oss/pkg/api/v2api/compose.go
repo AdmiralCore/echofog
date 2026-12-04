@@ -141,6 +141,10 @@ type ComposeConfig struct {
 	Dialer func(rt *node.Runtime) links.Dialer
 	// Kick runs after a link was redeemed.
 	Kick func()
+	// EntryLine is the entry line a new link carries and UseEntry takes the one of a redeemed link
+	// (bootstrap-list.md section 5); nil: none.
+	EntryLine func() string
+	UseEntry  func(ctx context.Context, line string)
 	// ChatDir replaces the DHT as the place accounts are looked up (tests).
 	ChatDir chat.Directory
 	// Log is for the link service.
@@ -217,7 +221,13 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	host := cfg.ChatEvents
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
-			if a := getApp(); a != nil {
+			a := getApp()
+			if s := in.Message.GetCall(); s != nil {
+				// a call rings or is missed by the time the relay got it
+				if a != nil {
+					a.OnCallSignal(in.From, s, in.Stored)
+				}
+			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(context.Background(), in.From, in.Message); err != nil {
 					return err
@@ -282,12 +292,18 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		rt.SetCountry(cfg.Country)
 	}
 	ref.Set(rt)
+	rt.OnMeetStale(func(contact node.NodeID) {
+		if a := getApp(); a != nil {
+			a.OnMeetStale([32]byte(contact))
+		}
+	})
 
 	var dialer links.Dialer = rt
 	if cfg.Dialer != nil {
 		dialer = cfg.Dialer(rt)
 	}
-	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log, Intros: rt}
+	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
+		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry, Intros: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

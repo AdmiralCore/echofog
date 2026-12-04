@@ -118,3 +118,19 @@ func TestMeetWithoutTheSecretBuildsNoChain(t *testing.T) {
 		t.Fatal("no event about a stale meeting secret")
 	}
 }
+
+// The card read at an address of an anchor is taken only if it is the node and the key named.
+func TestMeetTakesNoOtherNodeAtTheAddressOfAnAnchor(t *testing.T) {
+	g := newMeetRig(t)
+	good := g.anchor
+	for name, bad := range map[string]func(*objects.Anchor){
+		"node": func(a *objects.Anchor) { a.Node[0] ^= 1 },
+		"key":  func(a *objects.Anchor) { a.HS[0] ^= 1 },
+	} {
+		g.anchor = good
+		bad(&g.anchor)
+		if err := g.dial(g.meet); err == nil {
+			t.Fatalf("a card of another %s was dialed as the anchor", name)
+		}
+	}
+}

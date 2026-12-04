@@ -51,7 +51,7 @@ func TestALongFirstLetterIsPrecededByTheIntroduction(t *testing.T) {
 		return len(mailOf(a)) >= 2
 	})
 	for i, env := range mailOf(a)[:2] {
-		if code, _ := a.svc.receive(context.Background(), env); code != chatpb.StatusOK {
+		if code, _ := a.svc.receive(context.Background(), env, 0); code != chatpb.StatusOK {
 			t.Fatalf("letter %d: status %d", i, code)
 		}
 	}
@@ -66,7 +66,7 @@ func TestALongFirstLetterIsPrecededByTheIntroduction(t *testing.T) {
 		e.w.pass(a, 5*time.Second)
 		e.w.clock.Add(time.Second)
 		for _, env := range mailOf(b)[seen:] {
-			b.svc.receive(context.Background(), env)
+			b.svc.receive(context.Background(), env, 0)
 			seen++
 		}
 		open := 0
@@ -114,7 +114,7 @@ func TestAnotherCardHashAsksForTheAddressAndARequestIsAnswered(t *testing.T) {
 	got, _ := e.dirFor(a.self.Node).Introduced(b.self.Node)
 	letter := func(hash []byte) {
 		t.Helper()
-		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "hi", CardHash: hash}); err != nil {
+		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "hi", CardHash: hash}, 0); err != nil {
 			t.Fatal(err)
 		}
 		e.w.pass(a, 5*time.Second)
@@ -140,7 +140,7 @@ func TestAnotherCardHashAsksForTheAddressAndARequestIsAnswered(t *testing.T) {
 	}
 	req := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: make([]byte, 16)}}}}
 	for i := range 3 {
-		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2, byte(i)}, req); err != nil {
+		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2, byte(i)}, req, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -36,7 +36,7 @@ func TestALetterThatDoesNotOpenChangesNoAddress(t *testing.T) {
 		t.Fatalf("the stand is wrong: %v", err)
 	}
 	env := sealRaw(t, a, a.self.Node, raw)
-	if code, _ := a.svc.receive(context.Background(), env); code == chatpb.StatusOK {
+	if code, _ := a.svc.receive(context.Background(), env, 0); code == chatpb.StatusOK {
 		t.Fatal("the stand is wrong: the forged letter opens")
 	}
 	got, ok := d.Introduced(b.self.Node)

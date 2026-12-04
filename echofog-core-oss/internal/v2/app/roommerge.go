@@ -6,9 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -172,16 +170,6 @@ func (g *gcall) roomAge(now time.Time) uint32 {
 func (g *gcall) silent(self string, now time.Time) bool {
 	_, in := g.in[self]
 	return !g.born.IsZero() && !in && now.Sub(time.Unix(g.LastSeen, 0)) > roomSilent
-}
-
-// shortCall names a call in the journal: the ID of a call makes the key of its media, so only a hash goes there.
-func shortCall(id string) string {
-	h := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(h[:4])
-}
-
-func roomLog(what, why, group, callID string) {
-	slog.Info("voice room", "what", what, "why", why, "group", group[:min(len(group), 8)], "call", shortCall(callID))
 }
 
 func newRoomNonce() string {
@@ -401,7 +389,7 @@ func (a *App) otherRoom(g *gcall, key string, w *callWire, from string, byLetter
 		return false, nil, nil
 	}
 	note(&r.left, key+"\x00"+g.CallID, now, roomSeenFor, maxRoomsSeen)
-	roomLog("moved", why, w.G, w.C)
+	dlCall("room moved", w.G, w.R, w.C, "from room", dlCallID(g.CallID), "why", why)
 	if in {
 		old, group, room := g.CallID, w.G, w.R
 		a.stageGoneLater(new([]string), g)

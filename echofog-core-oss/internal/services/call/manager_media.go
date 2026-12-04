@@ -296,6 +296,12 @@ func (m *CallManager) MediaSlots() []bridge.SlotEvent {
 	return m.activeRoom.Bridge.Slots()
 }
 
+// CatchUpView asks the window to catch up with the live picture on one playback slot (bridge.CatchUp).
+func (m *CallManager) CatchUpView(slot string) bool {
+	br, _ := m.activeBridge()
+	return br != nil && br.CatchUp(slot)
+}
+
 // MediaStats returns media counters of the active room.
 func (m *CallManager) MediaStats() media.DispatcherStats {
 	if d := m.dispatcher(); d != nil {
@@ -446,8 +452,14 @@ func (m *CallManager) OnLocalAudio(packet *media.MediaPacket) {
 	if tap != nil {
 		tap(packet)
 	}
-	if room != nil && room.Bridge != nil {
-		_ = room.Bridge.PushRemoteAudio(packet) // the bridge logs failures, rate limited
+	if room == nil {
+		return
+	}
+	m.mu.RLock()
+	br := room.Bridge // a rebuild replaces it in the running call
+	m.mu.RUnlock()
+	if br != nil {
+		_ = br.PushRemoteAudio(packet) // the bridge logs failures, rate limited
 	}
 }
 

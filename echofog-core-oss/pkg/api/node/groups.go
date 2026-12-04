@@ -860,15 +860,8 @@ func (n *v1GroupBackend) GetGroupMessages(groupID string, limit int) ([]GroupMes
 	return f.Messages(groupID, limit)
 }
 
-// CallInvite is what InviteToCall sent: the call to join, and the invitation message with its
-// state, so the caller can tell whether the other side has been reached at all (see
-// MessageDTO.State; OnMessageState reports when it changes).
-type CallInvite struct {
-	CallID      string `json:"callId"`
-	Coordinator string `json:"coordinator"`
-	MessageID   string `json:"messageId"`
-	State       string `json:"state"`
-}
+// CallInvite is a sent invitation to a call (the shared backend of protocol 2 answers it too).
+type CallInvite = v2api.CallInvite
 
 func (n *v1CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	pub, derr := hex.DecodeString(strings.TrimSpace(pubKeyHex))

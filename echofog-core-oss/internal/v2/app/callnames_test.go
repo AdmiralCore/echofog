@@ -17,7 +17,7 @@ func TestCallNameIsTheAliasThenTheSpaceProfileThenNothing(t *testing.T) {
 	if err := alice.app.SetOwnProfile(ctx, "Аня", face); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 
 	name, avatar := bob.app.CallName(alice.nodeHex())
 	if name != "Аня" || !bytes.Equal(avatar, face) {
@@ -52,7 +52,7 @@ func TestCallNameTakesNothingFromASpaceThisNodeHasLeft(t *testing.T) {
 	if err := carol.app.SetOwnProfile(ctx, "Каро", nil); err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
+	w.published()
 	if name, _ := bob.app.CallName(carol.nodeHex()); name != "Каро" {
 		t.Fatalf("while both are in the space: %q", name)
 	}

@@ -43,3 +43,17 @@ func TestLinkCarriesAnIntro(t *testing.T) {
 		}
 	}
 }
+
+// A link may name both the intro of its owner and an entry line: the entry line stays last.
+func TestLinkCarriesAnIntroAndAnEntryNode(t *testing.T) {
+	card, intro := []byte{0x01}, []byte{4, 5, 6}
+	link, err := EncodeLinkIntro(card, nil, nil, intro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "noise3://203.0.113.7:443?mask=ab&device=cd"
+	got, err := ParseLink(WithEntryNode(link, line))
+	if err != nil || !bytes.Equal(got.Intro, intro) || got.Node != line {
+		t.Fatalf("parse: %v", err)
+	}
+}

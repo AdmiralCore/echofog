@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/dgraph-io/badger/v4"
 )
 
 // defaultCloseTimeout is how long Close waits for the database.
@@ -81,10 +83,11 @@ func (s *Store) shutdown(at func(string)) error {
 	return nil
 }
 
-// engineLog is badger's logger: errors are kept for the close report and reach the log now and
-// then; the rest is dropped.
+// engineLog is badger's logger: errors are kept for the close report and their cause reaches the
+// log now and then; a failed compaction has its own line (compaction); the rest is dropped.
 type engineLog struct {
-	log *slog.Logger
+	log        *slog.Logger
+	compaction badger.Logger // nil without a log
 
 	mu     sync.Mutex
 	last   string
@@ -101,13 +104,18 @@ func (e *engineLog) Errorf(format string, args ...any) {
 	}
 	e.mu.Unlock()
 	if say {
-		e.log.Warn("store: engine error", "err", msg)
+		e.log.Warn("store: engine error", "cause", failureCause(msg)) // the text names paths and keys
 	}
 }
 
-func (e *engineLog) Warningf(string, ...any) {}
-func (e *engineLog) Infof(string, ...any)    {}
-func (e *engineLog) Debugf(string, ...any)   {}
+func (e *engineLog) Warningf(format string, args ...any) {
+	if e.compaction != nil {
+		e.compaction.Warningf(format, args...)
+	}
+}
+
+func (e *engineLog) Infof(string, ...any)  {}
+func (e *engineLog) Debugf(string, ...any) {}
 
 func (e *engineLog) lastError() string {
 	e.mu.Lock()

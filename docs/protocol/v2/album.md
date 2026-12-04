@@ -44,10 +44,46 @@ The sender offers each file over files/2 as any file (services.md), then writes 
   A block that is not of this form (fewer than 2 or more than 10 ids, a malformed or repeated id) is ignored and the
   message shown as text.
 
-## 3. Pictures are not fetched to draw the grid
+## 3. Thumbnails: the `thumb` key of `metadata`
 
-There are no thumbnails on the wire (a later task). A file that is not on the device is a tile with its name and size;
-it is downloaded when the tile is opened, or by the user's own automatic download of pictures and video.
+A picture is drawn before it is fetched from a thumbnail that travels in the `metadata` of the message. Nothing else
+on the wire changes: no field, frame or code. A receiver that does not know the key ignores it.
+
+One thumbnail is
+
+```json
+{"m":"image/jpeg","w":192,"h":128,"b":"<base64, standard alphabet, padded>"}
+```
+
+- `m`: `image/jpeg` or `image/webp`, the type of the bytes in `b`;
+- `w`, `h`: the size of that picture in pixels, each from 1 to 192.
+
+**Where.**
+
+- A message of a group that carries one picture or video, in an album or alone: `"thumb"` is one thumbnail, at most
+  **6 KiB** of picture bytes. It stands beside any other key (`album`).
+- The album message of a direct chat: `"thumb"` is a list with one place for each id of `album.fids`, in the same
+  order; a place without a thumbnail is `null`. At most **3 KiB** each and **30 KiB** together. The metadata of a
+  message holds 16 KiB (conversation-log), so this sender shares 11 KiB among the pictures.
+- A single file of a direct chat has no message in the chat that could carry one: it has none.
+
+**Sender.** The thumbnail is always made anew on the sending device: the picture is decoded, scaled down, turned
+upright and encoded again, so that no EXIF or other data of the original travels with it. The bytes of the original
+are never copied. This sender makes JPEG, from JPEG, PNG and GIF pictures of at most 24 million pixels and 60 MiB; any
+other file goes without. A thumbnail that would not fit the metadata is left out and the message goes without it.
+
+**Receiver.** The key is the bytes of somebody else. In this order: the length of `b` is checked against the bound
+before it is decoded; `m` is one of the two types and the bytes have that signature (nothing else, SVG and HTML
+included, is ever drawn); the size is read from the picture's own header, must be 1 to 192 on each side and equal to
+`w` and `h`. A JPEG has exactly one frame header before its first scan; a WebP is a still picture with one image chunk,
+and a canvas, if it names one, of the same size. Only a message whose file is a picture or a video shows one. What
+fails is dropped without a word and the tile is drawn as without it. A thumbnail is drawn only as the source of an
+image element (a `data:` or `blob:` URL), never as markup. The older keys of a file's thumbnail (`custom.thumb`,
+`group_file.thumb`) are held to the same rule with their own bound of 16 KiB.
+
+**The grid.** Every picture of an album has a tile. A file that is on the device is drawn from itself (its thumbnail
+until it is read); any other from its thumbnail, or as a tile with its name and size. Drawing fetches nothing: a file
+is downloaded when its tile is opened, or by the user's own automatic download of pictures and video.
 
 ## 4. What an older app shows
 

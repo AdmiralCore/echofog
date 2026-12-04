@@ -7,13 +7,13 @@ export async function resolve(specifier, context, next) {
     if (specifier === './session.js') return { url: new URL('./soundreact-session-stub.mjs', import.meta.url).href, shortCircuit: true };
   }
   // the layers of the themes (LOOK-8) live by onMount and onDestroy: the DOM build of the lifecycle, not the server one
-  if (specifier === 'svelte' && (context.parentURL?.endsWith('/ThemeLayers.svelte') || context.parentURL?.endsWith('/ToneText.svelte'))) return next('svelte/internal', context);
+  if (specifier === 'svelte' && (context.parentURL?.endsWith('/ThemeLayers.svelte') || context.parentURL?.endsWith('/ToneText.svelte') || context.parentURL?.endsWith('/ContactProfile.svelte') || context.parentURL?.endsWith('/PrivacyCard.svelte'))) return next('svelte/internal', context);
   return next(specifier, context);
 }
 
 // Components under test (MSG-AVA-1 wiring tests): a .svelte file is compiled here, and the modules a component or
 // the store under test must not pull in (the whole app) are replaced by what the test puts in globalThis.__stub.
-const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /^(\.\.\/)+booth\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/, /(^|\/)AccentPicker\.svelte$/, /(^|\/)stage\.js$/, /(^|\/)features\.js$/, /(^|\/)voice\.js$/, /(^|\/)drafts\.js$/];
+const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /^(\.\.\/)+booth\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/, /(^|\/)AccentPicker\.svelte$/, /(^|\/)stage\.js$/, /(^|\/)features\.js$/, /(^|\/)voice\.js$/, /(^|\/)drafts\.js$/, /^\.\.\/thumb\.js$/, /(^|\/)platform\.js$/, /(^|\/)phonecall\.js$/];
 
 function stubImports(code) {
   let k = 0;

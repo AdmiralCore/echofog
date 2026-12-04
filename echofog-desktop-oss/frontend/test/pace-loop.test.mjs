@@ -112,7 +112,44 @@ test('the call service routes its tracks through the loop and stops it with the 
   const src = read('services/call.service.js');
   assert.match(src, /from '\.\.\/pace-loop\.js'/);
   assert.match(src, /paceKind\(slot, ev\.track\.kind\)/);
-  assert.match(src, /this\.pace\.add\(ev\.receiver, kind\)/);
+  assert.match(src, /this\.pace\.add\(ev\.receiver, kind, slot\)/);
   assert.match(src, /this\.pace\.stop\(\);\s*\n\s*try \{ this\.pc\.close\(\); \}/, 'stopped before the connection closes');
   assert.doesNotMatch(src, /paceTick|paceRx|setPlayout/, 'no second copy of the loop is left in the service');
+});
+
+// a watched picture whose buffer is read as the browser counts it: running sums over the frames shown
+function buffered() {
+  const sum = { jitterBufferDelay: 0, jitterBufferEmittedCount: 0, jitterBufferTargetDelay: 0 };
+  const v = {
+    kind: 'video', track: { readyState: 'live' }, jitterBufferTarget: null,
+    jbMs: 12,
+    getStats: async () => {
+      sum.jitterBufferEmittedCount += 120;
+      sum.jitterBufferDelay += (120 * v.jbMs) / 1000;
+      sum.jitterBufferTargetDelay += (120 * 12) / 1000;
+      return new Map([['x', { type: 'inbound-rtp', kind: 'video', jitter: 0.001, ...sum }]]);
+    },
+  };
+  return v;
+}
+
+test('a watched picture that stays behind its target is reported by its slot, a healthy one is not', async () => {
+  const asked = [];
+  let now = 0;
+  const { p } = mk({ now: () => now, catchUp: (slot) => asked.push(slot) });
+  const behind = buffered(), fine = buffered();
+  p.add(behind, 'video', 'v1');
+  p.add(fine, 'video', 'v0');
+  const run = async (n) => { for (let i = 0; i < n; i++) { now += 2000; await p.tick(); } };
+  await run(8);
+  assert.deepEqual(asked, []);
+  behind.jbMs = 40;
+  await run(8);
+  assert.deepEqual(asked, ['v1']);
+});
+
+test('the call service asks the app to catch up, by the slot of the track', () => {
+  const s = read('services/call.service.js');
+  assert.match(s, /catchUp: \(slot\) => app\(\)\.CallCatchUpView\?\.\(slot\)/);
+  assert.match(s, /this\.pace\.add\(ev\.receiver, kind, slot\)/);
 });

@@ -1154,6 +1154,7 @@ export namespace node {
 	    index?: number;
 	    enabled: boolean;
 	    kind?: string;
+	    fromLink?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BootstrapNode(source);
@@ -1169,6 +1170,7 @@ export namespace node {
 	        this.index = source["index"];
 	        this.enabled = source["enabled"];
 	        this.kind = source["kind"];
+	        this.fromLink = source["fromLink"];
 	    }
 	}
 	export class BootstrapStatus {

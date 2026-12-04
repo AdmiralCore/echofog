@@ -50,7 +50,7 @@
   }
 </script>
 
-{#if !ch.voice || offers('calls')}
+{#if !ch.voice || offers('groupCall')}
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="chan-row" class:over draggable={manage} on:dragstart on:dragover on:dragleave on:drop on:contextmenu={(e) => dispatch('edit', e)}>
   {#if ch.voice}

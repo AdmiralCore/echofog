@@ -15,6 +15,8 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -53,7 +55,10 @@ type CallsConfig struct {
 	RelayCapacity func() int
 	// RelayOnly marks a node reachable only through relays.
 	RelayOnly func() bool
-	Now       func() time.Time
+	// Meet, when set, gives the meeting secret and the anchors of the account of a device, as its
+	// introduction named them; nil results for a device they are not known of.
+	Meet func(peer node.DeviceID) ([]byte, []objects.Anchor)
+	Now  func() time.Time
 }
 
 // Calls owns the call manager of a v2 node (T9.4): the v1 call layer (trees, layers, bridge to the
@@ -152,14 +157,45 @@ func (c *Calls) Self() types.PeerID { return c.cfg.Self }
 // dial is explicit: a person was named for this call, so the country policy leaves it alone (the
 // same as an invitation; V2-FIELD-1).
 func (c *Calls) connect(ctx context.Context, id types.PeerID) error {
-	_, _, err := c.host.Session(ctx, node.DeviceID(id), node.DialOpt{Explicit: true})
+	opt := node.DialOpt{Explicit: true}
+	if c.cfg.Meet != nil {
+		// the way through the anchor of the peer, when what finds it there is known
+		opt.MeetSecret, opt.Anchors = c.cfg.Meet(node.DeviceID(id))
+	}
+	_, _, err := c.host.Session(ctx, node.DeviceID(id), opt)
 	return err
 }
 
+// ErrCallForm reports a call ID or a coordinator that is not in the form of the protocol.
+var ErrCallForm = errors.New("app: not a call")
+
+// checkCall holds what names a call to the bounds of CallSignal (services.md 4.3): the ID of 1..128
+// ASCII letters, digits, ".", "-" and "_"; the coordinator a device ID in hex, or none for a call
+// this node coordinates.
+func checkCall(callID, coordinator string) error {
+	if len(callID) < 1 || len(callID) > chatpb.MaxCallID {
+		return ErrCallForm
+	}
+	for _, b := range []byte(callID) {
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '-' || b == '_') {
+			return ErrCallForm
+		}
+	}
+	if coordinator != "" {
+		if b, err := hex.DecodeString(coordinator); err != nil || len(b) != len(types.PeerID{}) {
+			return ErrCallForm
+		}
+	}
+	return nil
+}
+
 // Join enters the room of an invite and returns the SDP offer of the local WebRTC bridge. The
-// invite is the room secret; only its hash goes on the wire. An empty or malformed coordinator
-// means this node coordinates, as in v1.
+// invite is the room secret; only its hash goes on the wire. An empty coordinator means this node
+// coordinates, as in v1.
 func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string) (string, error) {
+	if err := checkCall(callID, coordinator); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, in := c.cm.Snapshot(); in {
@@ -188,6 +224,7 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 	cache := newMemberCache(c.roster, c.now, admitTTL)
 	c.host.SetCallAdmit(cache.allow)
 	if err := c.cm.JoinRoom(roomID, coord, roomKey, profile); err != nil {
+		chat.Journal(nil, "call not joined", "call", dlCallID(callID), "reason", chat.ErrorClass(err))
 		c.host.SetCallAdmit(nil)
 		return "", err
 	}
@@ -200,6 +237,7 @@ func (c *Calls) Join(callID, coordinator string, uploadKbps int, backdrop string
 	if c.wh != nil {
 		c.wh.enter(callID)
 	}
+	chat.Journal(nil, "call joined", "call", dlCallID(callID))
 	return offer, nil
 }
 
@@ -227,6 +265,7 @@ func (c *Calls) Leave() error {
 	}
 	err := c.cm.LeaveRoom()
 	c.host.SetCallAdmit(nil)
+	chat.Journal(nil, "call left", "result", chat.ErrorClass(err))
 	return err
 }
 

@@ -50,6 +50,13 @@ var screenNames = map[string]int{
 	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
 	"ChatThreads": 1, "ChatThread": 4, "ChatThreadTitle": 3, "ChatFollow": 3, "ChatFollowing": 1,
 	"ChatAttachments": 1, "RevokeContactLink": 0,
+	// files (E19-PHONE-FILES-1a); choosing, opening and saving are the host's, not the page's
+	"AcceptFile": 1, "DeclineFile": 1, "CancelFile": 1, "ListFileTransfers": 1, "IsRiskyFile": 1,
+	// forwarding, drafts, who may write (E19-PHONE-E29-1)
+	"ChatForward": 3, "ChatDraftPut": 1, "ChatDrafts": 0, "GetPrivacy": 0, "SetPrivacy": 1,
+	// calls of two (E19-CALL-CORE-1)
+	"InviteToCall": 1, "JoinRoom": 2, "SubmitCallAnswer": 1, "LeaveRoom": 0, "GetCallSlots": 0, "GetCallRoster": 0,
+	"RequestCallKeyframe": 1, "RestartCallBridge": 0, "RebuildCallBridge": 0,
 }
 
 func TestTheAllowListIsTheDesktopNames(t *testing.T) {

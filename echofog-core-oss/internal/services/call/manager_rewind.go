@@ -83,6 +83,13 @@ func newRewindHub(now func() time.Time, cfg rewindConfig) *rewindHub {
 		streams: map[string]*rewindStream{}, forbidden: map[string]bool{}, off: map[string]bool{}, gate: cfg.gate}
 }
 
+// setSink gives the hub the tracks of a new bridge.
+func (h *rewindHub) setSink(s rewindSink) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sink = s
+}
+
 func (h *rewindHub) closed() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

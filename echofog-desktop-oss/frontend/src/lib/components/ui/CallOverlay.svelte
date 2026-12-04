@@ -30,6 +30,8 @@
     import IconButton from './IconButton.svelte';
     import Badge from './Badge.svelte';
     import VideoView from '../call/VideoView.svelte';
+    import PhoneCall from '../call/PhoneCall.svelte';
+    import { hostRings } from '../../phonecall.js';
     import { t } from '../../i18n/index.js';
 
     // the card rests in one of the corners and never covers the message input. In a chat the corners
@@ -79,7 +81,9 @@
 
     $: s = $callState;
     $: stageVisible = $view === 'chats' && $activeId === $peerInfo.chatId && $stageExpanded;
-    $: showMini = $isCallActive && !stageVisible;
+    // the phone has one screen for its call, over everything
+    const onPhone = hostRings(window);
+    $: showMini = $isCallActive && !stageVisible && !onPhone;
     $: focusStream = s.activeStreams.find((st) => st.streamId === (s.focusedStreamId || s.watching[0]) && st.mediaType !== 'camera');
     $: preview = focusStream ? callService.streamFor(focusStream.streamId, s, $videoStreams) : null;
     $: people = (s.members.length ? s.members : [s.self]).filter(Boolean).slice(0, 6);
@@ -150,6 +154,10 @@
             </div>
         </div>
     </div>
+{/if}
+
+{#if onPhone && $isCallActive}
+    <PhoneCall />
 {/if}
 
 {#if $callEnded && !$isCallActive && !$callError}

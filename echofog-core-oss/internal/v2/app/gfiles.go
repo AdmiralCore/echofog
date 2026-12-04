@@ -78,7 +78,11 @@ func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path s
 	case text == "" || o.silent:
 		text = sh.Offer.Name
 	}
-	return a.postGroupFile(ctx, gate, groupFile{path: path, sh: sh, src: src, text: text, meta: meta, reply: o.reply, silent: o.silent})
+	file := groupFile{path: path, sh: sh, src: src, text: text, meta: meta, reply: o.reply, silent: o.silent}
+	if !o.silent && o.as == nil { // a forwarded message keeps the metadata it had
+		file.thumb = thumbOfFile(path, GroupThumbBytes)
+	}
+	return a.postGroupFile(ctx, gate, file)
 }
 
 // fileGate is a place in a group where this node may post a file now (slow mode apart).
@@ -119,6 +123,7 @@ type groupFile struct {
 	text, meta string
 	reply      convlog.EventID
 	silent     bool
+	thumb      *thumbTag // goes into the metadata of the message
 }
 
 // postGroupFile writes the message that carries a prepared file, shares the file and sends the message to the
@@ -129,6 +134,9 @@ func (a *App) postGroupFile(ctx context.Context, g fileGate, f groupFile) (Trans
 	fid := sh.Offer.FID
 	sh.Authorize = a.fileAuth(fid)
 	att := &convlog.Attachment{Fid: fid[:], Size: sh.Offer.Size, MerkleRoot: sh.Offer.Root[:], Name: sh.Offer.Name, Mime: sh.Offer.Mime}
+	if f.thumb != nil {
+		f.meta = withThumb(f.meta, f.thumb)
+	}
 	// the message is made first: a file the log would refuse is never shared
 	var raw []byte
 	var err error

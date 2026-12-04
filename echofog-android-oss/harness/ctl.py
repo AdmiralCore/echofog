@@ -6,6 +6,7 @@
     python ctl.py call self               # one named command of the binding
     python ctl.py call chat_send '{"ref":{"kind":"dm","id":"..."},"text":"hi"}'
     python ctl.py join                    # join by the entry line of the links file
+    python ctl.py dial <card>             # a session with the node of a signed card (base64)
     python ctl.py seal-vector             # a clean install holds the public RESTORE-ID-1 phrase
     python ctl.py down
 
@@ -94,6 +95,8 @@ def main(argv):
         answer = call(rest[0], rest[1] if len(rest) > 1 else "{}")
     elif op == "join":
         answer = call("entry_join", json.dumps({"entry": entry_line()}))
+    elif op == "dial":
+        answer = ask({"op": "dial", "card": rest[0]})
     elif op == "seal-vector":
         answer = ask({"op": "seal", "phrase": VECTOR})
     else:

@@ -138,9 +138,19 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		if second && i == 0 || slices.Contains(gone, t.Queue) {
 			continue
 		}
-		err := qm.DepositTo(ctx, t, env)
+		dctx, cancel, err := s.inTime(ctx, it)
 		if err == nil {
-			stored = i
+			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
+		}
+		cancel()
+		if err == nil {
+			s.dlOut(it, "mailbox", "mailbox", "deposited")
+			if stored < 0 {
+				stored = i
+			}
+			if it.Call {
+				continue // a call goes to every anchor at once
+			}
 			break
 		}
 		if errors.Is(err, ErrNoQueue) {
@@ -161,7 +171,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 			it.Why = whyStale
 		}
 	case fresh:
-		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0, envMark(env)
+		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
 	default:
 		it.Second = true

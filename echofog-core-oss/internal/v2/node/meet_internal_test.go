@@ -86,3 +86,41 @@ func TestMeetIDKeepsAPlaceAmongThePasses(t *testing.T) {
 		t.Fatalf("%d today and %d tomorrow", len(set.Today), len(set.Tomorrow))
 	}
 }
+
+// Every contact holds the meeting secret: one caller has one circuit on it at a time, and all of
+// them together a bounded number.
+func TestMeetCircuitsOnePerCallerAndBoundedPerSecret(t *testing.T) {
+	c := newRelayClient(nil)
+	id := [32]byte{1}
+	source := func(n int) []byte { return bytes.Repeat([]byte{byte(n)}, 32) }
+	ok, shaken, closed := c.takeMeet(id, source(1))
+	if !ok {
+		t.Fatal("the first circuit")
+	}
+	shaken()
+	if ok, _, _ := c.takeMeet(id, source(1)); ok {
+		t.Fatal("a second circuit of one caller")
+	}
+	if ok, shaken, _ := c.takeMeet(id, source(2)); !ok {
+		t.Fatal("another caller is kept out")
+	} else {
+		shaken()
+	}
+	closed()
+	closed()
+	if ok, shaken, _ := c.takeMeet(id, source(1)); !ok {
+		t.Fatal("a closed circuit frees the place of its caller")
+	} else {
+		shaken()
+	}
+	for n := 3; n <= maxMeetCircuits; n++ {
+		ok, shaken, _ := c.takeMeet(id, source(n))
+		if !ok {
+			t.Fatalf("caller %d of %d", n, maxMeetCircuits)
+		}
+		shaken()
+	}
+	if ok, _, _ := c.takeMeet([32]byte{2}, source(100)); ok {
+		t.Fatal("more circuits on one secret than its bound")
+	}
+}

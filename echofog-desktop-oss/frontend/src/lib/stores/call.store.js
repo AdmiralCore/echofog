@@ -7,6 +7,8 @@ import { loadPeerDirectory } from './peers.store.js';
 import { followCallPeople } from './callnodes.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
+import { offers } from '../platform.js';
+import { hostRings, followHost } from '../phonecall.js';
 import { App } from '../api.js';
 import { reduceWhisperers } from '../whisper.js';
 import { reduceRolls, dropRoll, showFor, validSides } from '../dice.js';
@@ -200,7 +202,7 @@ export function initCallEvents() {
             callState.update((s) => ({ ...s, invite: { ...inv, state: ev.state } }));
         });
         EventsOn('call:incoming', async (ev) => {
-            if (!ev) return;
+            if (!ev || hostRings(globalThis.window)) return;
             const st = get(callState);
             if (st.inCall || st.connecting) {
                 const info = get(peerInfo);
@@ -223,6 +225,18 @@ export function initCallEvents() {
             startRingtone();
             ringUntilAnswered(ev.callId);
         });
+        // on the phone the host rings and the user answers there: the page takes the call up
+        if (hostRings(globalThis.window)) {
+            followHost({
+                host: window.__efandroid.call,
+                on: EventsOn,
+                accept: (ring) => {
+                    incomingCall.set({ callId: ring.callId, coordinator: ring.coordinator, from: ring.from, alias: ring.name || '' });
+                    return acceptIncomingCall(false);
+                },
+                end: () => endCall(),
+            });
+        }
         // the ephemeral events of the call (CALL-EVENTS-1): the ones of this room enter the one bus the
         // effects subscribe to; the throw is drawn only by a screen that is in the call
         EventsOn('group:event', (ev) => {
@@ -480,6 +494,7 @@ export async function setThrows(allowed) {
 
 /** A call somebody else started (a group call): rings like a direct one. */
 export function ringIncoming({ callId, coordinator, from, alias, chatId }) {
+    if (!offers('groupCall')) return; // a group call cannot be answered here
     if (get(incomingCall)) return;
     incomingCall.set({ callId, coordinator, from, alias, chatId, timestamp: Date.now() });
     startRingtone();

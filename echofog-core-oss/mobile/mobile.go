@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/filexfer"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
@@ -98,6 +99,10 @@ type instance struct {
 	cb      Callbacks
 	ids     *store.IDs
 	cancels []func()
+	// outbox is where the host puts the copies of the files to send (files_outbox.go).
+	outbox string
+	// privacy is the choice of who may write and call (screens_privacy.go).
+	privacy *privacySetting
 	// msgs is the shared backend of chats and spaces.
 	msgs *v2api.MsgBackend
 	// methods is the allow list of the generic call (Call with a JSON array): the screens of a first
@@ -116,6 +121,11 @@ type instance struct {
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
 	closed bool
+
+	// calls and callb are the calls of two, from start to stop; callEnd ends them (calls.go).
+	calls   *app.Calls
+	callb   *v2api.CallBackend
+	callEnd func()
 }
 
 // countryOf is the GeoIP lookup of the carrier plan. The canary has no database yet (T2.7 data
@@ -173,6 +183,7 @@ func (i *instance) start(ctx context.Context) error {
 	if err := i.app.Start(ctx); err != nil {
 		return err
 	}
+	i.startCalls()
 	i.startKeeper()
 	return nil
 }
@@ -207,6 +218,7 @@ func (i *instance) stop() error {
 	i.closed = true
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	i.stopCalls()
 	err := i.app.Stop(ctx)
 	i.close()
 	return err
@@ -377,8 +389,7 @@ var onNodeConfig func(*node.Config)
 
 // compose builds the runtime and the app layer over it with the wiring the desktop uses (pkg/api/v2api):
 // the chat events, the access manager of a node without a listener, the country the user chose, links,
-// the group book, the conversation engine. The mobile node runs no files/2 server (a later task), so
-// the app gets none.
+// the group book, the conversation engine, files/2 both ways.
 func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, sources []node.ListenerSource, ss SecretStore) error {
 	i.ev = newPump(i.cb)
 	var amu sync.RWMutex
@@ -409,6 +420,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			LocalInfo:       carrier.LocalInfo{Addrs: local},
 			Country:         countryOf,
 			Events:          sink,
+			Files:           true,
 		},
 		// direct paths: a phone has no listener and punches from a socket of its own; it asks no
 		// router to forward its port (platforms.md §2).
@@ -425,7 +437,9 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		App: app.Config{
 			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
 			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),
+			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
 		},
+		FetchFiles: true,
 	})
 	if err != nil {
 		return fmt.Errorf("mobile: %w", err)
@@ -435,7 +449,10 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	i.outbox = filepath.Join(cfg.DataDir, "outbox")
 	kv := i.store.Store(mobileNS)
+	i.privacy = openPrivacy(kv)
+	a.SetMessagePolicy(i.privacy.writers)
 	i.boot = openEntries(kv, c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
 	i.cancels = append(i.cancels,
@@ -452,7 +469,11 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			i.ev.emit(j)
 		}
 	})
+	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) }, i.watchFiles(a))
 	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) })
+	// who may call a phone is the contacts, until the phone has the setting
+	i.msgs.WatchCalls(i.ring, func() string { return v2api.WhoContacts })
+	i.cancels = append(i.cancels, func() { i.msgs.WatchCalls(nil, nil) })
 	return nil
 }
 
@@ -460,6 +481,7 @@ func (i *instance) close() {
 	if i == nil {
 		return
 	}
+	i.stopCalls()
 	for _, c := range i.cancels {
 		c()
 	}
