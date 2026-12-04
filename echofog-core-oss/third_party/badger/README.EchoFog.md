@@ -33,7 +33,8 @@ Two more, taken from dgraph-io/badger#2355 by green-0-rabbit:
 One of our own, for the store:
 
 5. `options.go` and `db.go`: `Options.OnDirectoryLocked` runs in `Open` while the directory lock is
-   held and before any file is opened. The store repairs there the half-written tables and removes the empty memtable a killed process
+   held and before any file is opened. The store repairs there the half-written tables and removes
+   the empty memtable and value log a killed process
    left (dgraph-io/badger#2207); done before the lock, that removed the files a running process had
    just made. Not run for a read-only, in-memory or unguarded open. Test:
    `internal/v2/store/lock_open_test.go`.

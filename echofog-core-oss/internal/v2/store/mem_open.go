@@ -39,3 +39,39 @@ func removeEmptyMemtables(dir string, log *slog.Logger) error {
 	}
 	return nil
 }
+
+// valueLogExt is the extension of badger's value logs, named by their number.
+const valueLogExt = ".vlog"
+
+// removeEmptyValueLog removes the last value log when it holds no bytes: the same defect as with a
+// memtable, a process killed between creating the file and giving it its size. badger makes a new
+// value log only after the last one is done with, so only the last one can be left so.
+// As with a memtable, call it only while holding the directory lock.
+func removeEmptyValueLog(dir string, log *slog.Logger) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("store: reading %s: %w", dir, err)
+	}
+	var last os.DirEntry
+	var number uint64
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), valueLogExt)
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if n, err := strconv.ParseUint(id, 10, 32); err == nil && (last == nil || n > number) {
+			last, number = e, n
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	if info, err := last.Info(); err != nil || info.Size() > 0 {
+		return nil
+	}
+	// as with a memtable, a file that cannot be removed is left to badger
+	if os.Remove(filepath.Join(dir, last.Name())) == nil && log != nil {
+		log.Warn("store: removed an empty value log a killed process left", "file", last.Name())
+	}
+	return nil
+}

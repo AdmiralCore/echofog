@@ -12,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A running store creates a memtable with no bytes and gives it its size a moment later. Only the holder of the directory lock may take such a file for the remains of a killed one.
+// A running store creates a memtable or a value log with no bytes and gives it its size a moment
+// later. Only the holder of the directory lock may take such a file for the remains of a killed one.
 
 // emptyFiles are the files of no bytes a running store has for a moment while it makes them.
-var emptyFiles = []string{"00099.mem"}
+var emptyFiles = []string{"00099.mem", "000099.vlog"}
 
-// runningStore is an open store with records, with the empty file it would have in that moment.
+// runningStore is an open store with records, with the empty files it would have in that moment.
 func runningStore(t *testing.T, seed byte, records int) (*Store, Options) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "v2")
