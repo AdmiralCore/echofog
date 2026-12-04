@@ -1,6 +1,8 @@
 // Voice messages in the window (E29-VOICE-1): what a message says about its clip, and the recorder.
 
 export const MAX_MS = 300000; // five minutes, the core's limit
+// the recorder stops a second early: it ends on a whole Opus frame, and one past the limit makes the core refuse it all
+const REC_MS = MAX_MS - 1000;
 export const MIN_MS = 700; // shorter than this was a click, not a hold
 const STEP_MS = 20; // one loudness level per step, as the core counts them
 const MIME = 'audio/webm;codecs=opus';
@@ -44,7 +46,7 @@ export const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)
 
 /**
  * Starts recording the microphone in mono Opus. Resolves to { ms(), stop(), cancel() }; stop() resolves to
- * { audio, levels } in base64. onTick runs with every level, onLimit once at five minutes.
+ * { audio, levels } in base64. onTick runs with every level, onLimit once, just short of five minutes.
  */
 export async function startRecording({ onTick, onLimit } = {}, env = globalThis) {
   const media = env.navigator && env.navigator.mediaDevices;
@@ -83,15 +85,15 @@ export async function startRecording({ onTick, onLimit } = {}, env = globalThis)
   const levels = [];
   const wave = new Uint8Array(1024);
   const began = performance.now();
-  const ms = () => Math.min(MAX_MS, performance.now() - began);
+  const ms = () => Math.min(REC_MS, performance.now() - began);
   const sample = setInterval(() => {
     analyser.getByteTimeDomainData(wave);
     let peak = 0;
     for (const v of wave) peak = Math.max(peak, Math.abs(v - 128));
-    if (levels.length < MAX_MS / STEP_MS) levels.push(Math.min(255, peak * 2));
+    if (levels.length < REC_MS / STEP_MS) levels.push(Math.min(255, peak * 2));
     if (onTick) onTick(ms());
   }, STEP_MS);
-  const limit = setTimeout(() => { if (onLimit) onLimit(); }, MAX_MS);
+  const limit = setTimeout(() => { if (onLimit) onLimit(); }, REC_MS);
   let done = false;
   const finish = () => {
     done = true;
