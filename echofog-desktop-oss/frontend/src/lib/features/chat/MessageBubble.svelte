@@ -1,5 +1,6 @@
 <script>
-  import { react, preview, messages, send } from '../../stores/chats.js';
+  import { react, preview, messages, send, sendAgain } from '../../stores/chats.js';
+  import { onPhone } from '../../platform.js';
   import { savedIds } from '../../stores/saved.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
@@ -24,6 +25,7 @@
   import { parseForward } from '../../forward.js';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
+  import { deliveryView, deliveryText, resendHow } from '../../delivery.js';
   import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
@@ -55,6 +57,12 @@
   let stSwap = false;
   let stShake = false;
   let stTimer = 0;
+  $: dlv = deliveryView(stateOf(m), m.reason);
+  let resending = false;
+  async function again() {
+    resending = true;
+    try { await sendAgain(m); } finally { resending = false; }
+  }
   $: stKey = m.failed ? 'failed' : m.pending ? 'p:' + m.state : 'done';
   $: stChanged(stKey);
   function stChanged(k) {
@@ -233,9 +241,8 @@
     {#if m.edited && !m.deleted}<span class="edited" title={chat.fullTime(m.editedAt)}>{$t('chats.edited')}</span>{/if}
     <span class="mtime">{time(m.ts, $lang)}</span>
     {#if m.mine && conv.kind === 'direct' && !m.deleted}
-      {#if m.failed}<span class="st err" class:shake={stShake} title={$t('chats.st.notSent')}>!</span>
-      {:else if m.pending}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} title={$t('chats.st.' + stateOf(m))}><Icon name={m.state === 'sent' || m.state === 'relayed' ? 'check' : 'clock'} size={13} stroke={2.4} /></span>
-      {:else}<span class="st" class:swap={stSwap} class:read={m.state === 'read'} title={$t('chats.st.' + stateOf(m))}><Icon name="checks" size={14} stroke={2.2} /></span>{/if}
+      {#if m.failed}<span class="st err" class:shake={stShake} title={deliveryText($t, stateOf(m), m.reason)}>!</span>
+      {:else}<span class="st" class:swap={stSwap} class:relayed={m.state === 'relayed'} class:stale={m.state === 'stale'} class:read={m.state === 'read'} title={deliveryText($t, stateOf(m), m.reason)}><Icon name={dlv.icon} size={dlv.icon === 'checks' ? 14 : 13} stroke={dlv.icon === 'checks' ? 2.2 : 2.4} /></span>{/if}
     {/if}
   </span>
   {#if !m.deleted && m.reactions.length}
@@ -251,7 +258,7 @@
   {/if}
 </div>
 </div>
-{#if m.failed}<div class="fail-note small">{$t('chats.note.notSent')}</div>{:else if m.pending && last}<div class="fail-note small pend">{$t('chats.note.' + stateOf(m))}</div>{/if}
+{#if m.failed}<div class="fail-note small">{deliveryText($t, stateOf(m), m.reason)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{deliveryText($t, stateOf(m), m.reason, 'note')}</div>{/if}
 
 {#if burst}
   <!-- a burst sits over the chat, not in the feed: no layout, no scroll and no press is touched -->

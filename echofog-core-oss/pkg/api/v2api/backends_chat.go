@@ -221,6 +221,7 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 	}
 	if e.Ref.Kind != app.KindGroup {
 		out.Can = canOf(e, convlog.Rights{}, false, 0)
+		out.LastSeen = lastSeen(b.app, e)
 		if out.Last != nil && !e.Request && !e.Blocked {
 			out.Last.Can = msgCan(*out.Last, convlog.DMRights)
 		}
@@ -361,7 +362,7 @@ func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {
 		return
 	}
 	b.cancelState = b.app.SubscribeStates(func(s app.MessageState) {
-		d := MessageStateDTO{ID: s.ID, State: s.State}
+		d := MessageStateDTO{ID: s.ID, State: s.State, Reason: s.Reason}
 		if s.Peer != [32]byte{} {
 			d.PeerID = hex.EncodeToString(s.Peer[:])
 		}

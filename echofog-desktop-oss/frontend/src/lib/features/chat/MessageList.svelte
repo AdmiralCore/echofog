@@ -10,6 +10,8 @@
   import { reduced, pop, enterPlan, deletedNow, planFlip, unseenBelow, cssToken, DUR } from '../../motion.js';
   import MessageBubble from './MessageBubble.svelte';
   import { collapse } from '../../album.js';
+  import { withMissed } from '../../missed.js';
+  import { missedBook } from '../../stores/missed.js';
   import { sameGroup, dayKey } from './context.js';
 
   /** The main history: days, message groups, scrolling, older pages, and the read point. */
@@ -21,6 +23,10 @@
   let scroller;
   // an album is drawn as one message (docs/protocol/v2/album.md)
   $: feed = collapse($messages);
+  // the missed calls stand among the messages; those older than the loaded page wait for it
+  $: rows = conv.kind === 'direct'
+    ? withMissed(feed.list, $missedBook, conv.peerId, $t('chats.missedLine')).filter((m, i, all) => !$hasOlder || !m.id.startsWith('missed:') || all.slice(0, i).some((x) => !x.id.startsWith('missed:')))
+    : feed.list;
 
   // ---- scrolling ---------------------------------------------------------------------------------
   // The end of the chat stays in view while I am there; scrolling to the top loads older messages
@@ -218,16 +224,16 @@
 
 <div class="messages" data-feed={feedMode($feedPref, conv.kind === 'group' ? conv.members || 0 : 0)} bind:this={scroller} on:scroll={onScroll}>
   {#if $hasOlder}<div class="older small faint">{$t('chats.loadingOlder')}</div>{/if}
-  {#each feed.list as m, i (m.id)}
-    {#if i === 0 || dayKey(feed.list[i - 1].ts) !== dayKey(m.ts)}
+  {#each rows as m, i (m.id)}
+    {#if i === 0 || dayKey(rows[i - 1].ts) !== dayKey(m.ts)}
       <div class="day"><span>{dayLabel(m.ts, $lang)}</span></div>
     {/if}
     {#if m.system}
       <div class="system small" data-mid={m.id}>{m.text} · {time(m.ts, $lang)}</div>
     {:else}
       <MessageBubble {m} {conv} {q}
-        first={!sameGroup(feed.list[i - 1], m) || dayKey(feed.list[i - 1].ts) !== dayKey(m.ts)}
-        last={!sameGroup(m, feed.list[i + 1]) || dayKey(feed.list[i + 1].ts) !== dayKey(m.ts)}
+        first={!sameGroup(rows[i - 1], m) || dayKey(rows[i - 1].ts) !== dayKey(m.ts)}
+        last={!sameGroup(m, rows[i + 1]) || dayKey(rows[i + 1].ts) !== dayKey(m.ts)}
         hit={!!q && matches.some((id) => (feed.shownAs[id] || id) === m.id)} current={m.id === (feed.shownAs[currentMatch] || currentMatch)} flash={m.id === flashId}
         enter={plan.get(m.id) || null} collapsing={collapsing.has(m.id)} />
     {/if}

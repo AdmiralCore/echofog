@@ -327,6 +327,8 @@ func (a *App) showStates(c convlog.Conv, msgs []convlog.Message) {
 type MessageState struct {
 	Peer      [32]byte
 	ID, State string
+	// Reason is why a message is stale or given up, "" when not known.
+	Reason string
 }
 
 // SubscribeStates calls fn whenever the delivery state of an own message changes, until cancel is called.
@@ -336,5 +338,13 @@ func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) {
 	if !ok {
 		return func() {}
 	}
-	return st.listen(func(peer [32]byte, id, state string) { fn(MessageState{Peer: peer, ID: id, State: state}) })
+	return st.listen(func(peer [32]byte, id, state string) {
+		m := MessageState{Peer: peer, ID: id, State: state}
+		if state == StateStale || state == StateExpired {
+			st.mu.Lock()
+			m.Reason = st.why[id]
+			st.mu.Unlock()
+		}
+		fn(m)
+	})
 }

@@ -165,11 +165,13 @@ type ConversationDTO struct {
 	// Description: a group's description (protocol 2).
 	Description string `json:"description,omitempty"`
 	// a direct chat: the other side, whether it is connected, whether I blocked it
-	PeerID  string `json:"peerId,omitempty"`
-	PubKey  string `json:"pubKey,omitempty"`
-	Avatar  string `json:"avatar,omitempty"` // the picture I set for the contact (base64)
-	Online  bool   `json:"online"`
-	Blocked bool   `json:"blocked"`
+	PeerID string `json:"peerId,omitempty"`
+	PubKey string `json:"pubKey,omitempty"`
+	Avatar string `json:"avatar,omitempty"` // the picture I set for the contact (base64)
+	Online bool   `json:"online"`
+	// LastSeen is when a mutual contact was last heard from, unix ms; zero when not known.
+	LastSeen int64 `json:"lastSeen,omitempty"`
+	Blocked  bool  `json:"blocked"`
 	// a group: my role and how many are in it
 	Role    string `json:"role,omitempty"`
 	Members int    `json:"members,omitempty"`
@@ -446,6 +448,7 @@ type MessageStateDTO struct {
 	PeerID string `json:"peer_id"`
 	ID     string `json:"id"`
 	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"` // why it is "stale" or "expired"
 }
 
 // ScrawlDTO is a scrawl segment a screen draws; the colour is the sender's, chosen by the receiving node.
