@@ -63,6 +63,7 @@ type Messenger interface {
 	GroupRoleSave(ctx context.Context, id string, r app.GroupRole) (app.GroupRole, error)
 	GroupRoleRemove(ctx context.Context, id, role string) error
 	GroupRights(id, channel string) (convlog.Rights, error)
+	GroupTimeoutUntil(id string) (int64, error)
 	GroupModerationLog(id string) ([]convlog.ModEntry, error)
 	GroupChannels(id string) ([]convlog.Channel, error)
 	GroupChannelSave(ctx context.Context, id string, s convlog.ChannelSpec) (convlog.Channel, error)

@@ -177,14 +177,14 @@ func (b *MsgBackend) ChatMarkRead(ref ChatRef, id string) error {
 
 // canOf is what I may do in a chat. A stranger's chat and a blocked contact's are read only; a group
 // that has not let me in is too.
-func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool) ConvCan {
+func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool, mutedUntil int64) ConvCan {
 	if e.Ref.Kind == app.KindGroup {
 		if !hasRights {
 			return ConvCan{}
 		}
 		return ConvCan{Send: rights.Send, Files: rights.Media, Links: rights.Links, Threads: rights.Threads, React: rights.React,
 			Pin: rights.Pin, Manage: rights.Manage, Channels: rights.Manage, Roles: rights.Roles, Invite: rights.Invite,
-			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info, MentionAll: rights.MentionAll}
+			Call: rights.Voice, Stream: rights.Stream, SlowFree: rights.Moderate || rights.Manage, Info: rights.Info, MentionAll: rights.MentionAll, MutedUntil: mutedUntil}
 	}
 	if e.Request || e.Blocked {
 		return ConvCan{}
@@ -201,7 +201,7 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 		out.Last = &m
 	}
 	if e.Ref.Kind != app.KindGroup {
-		out.Can = canOf(e, convlog.Rights{}, false)
+		out.Can = canOf(e, convlog.Rights{}, false, 0)
 		if out.Last != nil && !e.Request && !e.Blocked {
 			out.Last.Can = msgCan(*out.Last, convlog.DMRights)
 		}
@@ -210,6 +210,7 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 	out.PeerID, out.PubKey = "", ""
 	var rights convlog.Rights
 	var have bool
+	var mutedUntil int64
 	out.Description = e.Description
 	if len(e.Photo) > 0 {
 		out.Avatar = base64.StdEncoding.EncodeToString(e.Photo) // the group's picture, the same for all
@@ -222,12 +223,15 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 			out.Pending, out.PendingUntil, out.PendingExpired = "admission", info.PendingUntil, info.PendingExpired
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {
 			rights, have = r, true
+			if until, err := b.app.GroupTimeoutUntil(e.Ref.ID); err == nil {
+				mutedUntil = until
+			}
 			if reqs, err := b.app.GroupJoinRequests(e.Ref.ID); err == nil {
 				out.Requests = len(reqs)
 			}
 		}
 	}
-	out.Can = canOf(e, rights, have)
+	out.Can = canOf(e, rights, have, mutedUntil)
 	if out.Last != nil && have && !out.Closed {
 		if out.Last.Channel != "" {
 			rights = b.chatRights(e.Ref, out.Last.Channel)
