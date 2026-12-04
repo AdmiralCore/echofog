@@ -1,5 +1,6 @@
 <script>
   import { parseVoice } from '../voice.js';
+  import { backLayer } from '../back.js';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { derived, writable } from 'svelte/store';
   import { fade, fly } from 'svelte/transition';
@@ -366,6 +367,22 @@
       chatError.set(errText(err));
     }
   }
+
+  // the phone's Back closes what this chat has open before the chat itself. A space's settings are a
+  // window (ui/Modal) and the menu of a message is a popover: they answer for themselves
+  const profileBack = backLayer(toggleInfo);
+  const findBack = backLayer(closeSearch);
+  const listBack = backLayer(() => (threadsOpen = false));
+  const threadBack = backLayer(closeThread);
+  const channelsBack = backLayer(() => (chansOpen = false));
+  const membersBack = backLayer(toggleMembers);
+  $: profileBack.set(info && conv.kind === 'direct');
+  $: findBack.set(searching);
+  $: listBack.set(threadsOpen && !info && !$thread);
+  $: threadBack.set(!!$thread && !info);
+  $: channelsBack.set(compact && chansOpen);
+  $: membersBack.set(conv.kind === 'group' && membersOpen && screenW < 1000 && !info && !$thread && !threadsOpen);
+  onDestroy(() => [profileBack, findBack, listBack, threadBack, channelsBack, membersBack].forEach((l) => l.destroy()));
 </script>
 
 <svelte:window on:keydown={windowKey} />

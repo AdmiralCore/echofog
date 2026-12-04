@@ -121,7 +121,16 @@ public final class MainActivity extends Activity {
         if (accounts != null && accounts.back()) {
             return;
         }
-        super.onBackPressed();
+        WebView shown = accounts == null && portSent ? web : null;
+        Back.press(shown == null ? null : (script, answer) -> shown.evaluateJavascript(script, answer::got), this::leave);
+    }
+
+    /** Back with nothing left to close; the answer of the page may come after the window is gone. */
+    @SuppressWarnings("deprecation")
+    private void leave() {
+        if (!isFinishing() && !isDestroyed()) {
+            super.onBackPressed();
+        }
     }
 
     @Override

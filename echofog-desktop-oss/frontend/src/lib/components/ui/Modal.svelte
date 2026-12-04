@@ -6,6 +6,7 @@
 <script>
   // A window over the app for a panel of its own (a group's settings, a confirmation that asks for
   // more than yes or no). Escape or a click outside closes it.
+  import { backLayer } from '../../back.js';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../../motion.js';
 
@@ -25,6 +26,10 @@
   function onKey(e) {
     if (e.key === 'Escape' && open[open.length - 1] === me) { e.preventDefault(); close(); }
   }
+
+  const back = backLayer(close);
+  $: back.set(on);
+  onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={(e) => on && onKey(e)} />

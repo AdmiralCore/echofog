@@ -1,6 +1,7 @@
 <script>
+  import { backLayer } from '../back.js';
   import { offers } from '../platform.js';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, onDestroy } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
   import QRCode from 'qrcode';
   import { me, profile, restoredNote } from '../stores/session.js';
@@ -345,6 +346,15 @@
   let firstText = '';
   let firstSkipped = firstLinkSkipped();
   function openFirst() { const v = firstText.trim(); firstText = ''; openLinkDialog(v); }
+
+  // the phone's Back: the scanner, then a form of the list, and an open chat gives the list back
+  const chatBack = backLayer(() => activeId.set(''));
+  const formBack = backLayer(() => toggle(panel));
+  const scanBack = backLayer(() => (scanning = false));
+  $: chatBack.set(narrow && opened);
+  $: formBack.set(!!panel);
+  $: scanBack.set(scanning);
+  onDestroy(() => [chatBack, formBack, scanBack].forEach((l) => l.destroy()));
 </script>
 
 <svelte:window on:mousemove={onResize} on:mouseup={endResize} on:keydown={onKey} bind:innerWidth={winW} />
@@ -569,6 +579,8 @@
   .draft { color: var(--danger-fg); }
   .chats { display: flex; height: 100%; }
   .chats.resizing { user-select: none; }
+  /* a panel sliding in from the side must not widen a phone's window */
+  .chats.narrow { overflow: hidden; }
   aside {
     position: relative; flex: none; display: flex; flex-direction: column; min-height: 0;
     border-right: 1px solid var(--border); background: var(--surface-1);
@@ -585,7 +597,8 @@
   .section { display: flex; align-items: center; gap: 6px; padding: 12px 10px 4px; font-size: var(--fs-2xs); font-weight: var(--fw-bold); color: var(--faint); letter-spacing: 0.05em; text-transform: uppercase; }
   .section .cnt { font-weight: var(--fw-medium); letter-spacing: 0; }
 
-  .sheet { padding: 0 12px 8px; overflow: hidden; }
+  /* a form taller than a phone leaves room for scrolls inside what is left */
+  .sheet { padding: 0 12px 8px; overflow: hidden auto; min-height: 0; }
   .sheet-in { padding: 12px; border-radius: var(--r-xl); background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
   .sheet-in textarea, .sheet-in input { background: var(--surface-1); }
   .sheet-head { margin: -2px -4px -2px 2px; }
@@ -612,6 +625,7 @@
   .qr { width: 176px; height: 176px; border-radius: var(--r-xl); align-self: center; padding: 8px; background: #fff; box-shadow: var(--shadow-sm); }
 
   .search {
+    flex: none;
     display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 0 4px 0 10px; height: var(--ctl-md);
     border-radius: var(--r-md); background: var(--surface-2); color: var(--faint); border: 1px solid transparent;
     transition: border-color var(--dur), box-shadow var(--dur), background var(--dur), color var(--dur);

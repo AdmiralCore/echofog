@@ -2,7 +2,8 @@
   // "Open an EchoFog link": takes any link the app knows (see lib/links.js), says what it is and
   // offers what can be done with it. Opened with Ctrl+L, by pasting a link anywhere outside a text
   // field, from the menus, or by a clicked echofog:// link that started or reached the app.
-  import { tick } from 'svelte';
+  import { backLayer } from '../back.js';
+  import { tick, onDestroy } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../motion.js';
   import { App, errText } from '../api.js';
   import { openLink, classifyLink, linkCard, linkProblem } from '../links.js';
@@ -114,6 +115,10 @@
   const short = (id) => (id ? id.slice(0, 8) + '…' + id.slice(-4) : '');
   // the host and port of a node line: the key in it (mask=) is never shown
   const entryHost = (s) => { try { return new URL(s).host; } catch (_) { return ''; } };
+
+  const back = backLayer(close);
+  $: back.set(!!$openLink);
+  onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={onKey} />

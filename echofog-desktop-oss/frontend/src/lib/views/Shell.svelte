@@ -1,4 +1,5 @@
 <script>
+  import { backLayer } from '../back.js';
   import { onMount, onDestroy } from 'svelte';
   import { App, openURL, on } from '../api.js';
   import { openLinkDialog, looksLikeLink } from '../links.js';
@@ -233,6 +234,10 @@
   onDestroy(() => window.runtime?.OnFileDropOff?.());
 
   onDestroy(() => { clearInterval(poll); clearInterval(countryPoll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
+
+  const sectionBack = backLayer(() => view.set('chats'));
+  $: sectionBack.set($view !== 'chats');
+  onDestroy(sectionBack.destroy);
 </script>
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
