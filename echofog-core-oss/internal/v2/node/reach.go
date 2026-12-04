@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
@@ -166,7 +167,8 @@ func (s *reachStore) forgetNode(node [32]byte) error {
 // reachState is what the runtime keeps about grants.
 type reachState struct {
 	// meet orders the making and replacing of the meeting secret.
-	meet sync.Mutex
+	meet  sync.Mutex
+	stale atomic.Pointer[func(NodeID)]
 
 	// grants orders every grant, taken or given, against ForgetReach: none slips in beside the
 	// revocation of a contact. It is held before mu and the access manager's lock.
@@ -503,6 +505,10 @@ func (r *Runtime) cutSessions(node [32]byte) {
 		}
 	}
 }
+
+// OnMeetStale calls f when a contact was not found at its anchor by its meeting secret
+// (EventMeetSecretStale); a later call replaces the earlier one.
+func (r *Runtime) OnMeetStale(f func(contact NodeID)) { r.reach.stale.Store(&f) }
 
 // ForgetReach ends what a contact and this node can do to reach each other: the pass sessions with
 // it end, its entry of the reach store goes and the passes issued to it are revoked

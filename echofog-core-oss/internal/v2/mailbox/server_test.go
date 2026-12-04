@@ -392,20 +392,20 @@ func TestPublicQueueRequiresProofOfWork(t *testing.T) {
 	}
 }
 
-// TestDepositRefusalDependsOnQueueOwnership covers the AD20 table of services.md 5.1: an external
-// sender (not rec.Owner) sees one refused for "no such queue", "full", "no proof" and "bad proof";
-// the owner keeps the real codes and ERROR{0x100}. Status 3 (too-large) is the only exception.
+// TestDepositRefusalDependsOnQueueOwnership covers the table of services.md 5.1: an external sender
+// (not rec.Owner) hears apart "no such queue", "full" and a missing or bad proof; the owner is told
+// the missing proof and the bad one apart, as ERROR{0x100}.
 func TestDepositRefusalDependsOnQueueOwnership(t *testing.T) {
 	t.Run("public", func(t *testing.T) {
 		f := newFixture(t, func(c *Config) { c.Limits = &Limits{PublicItems: 2} })
 		owner, external := f.peer(1), f.otherPeer(2)
 		f.create(t, owner, 0, true, 1)
 
-		// No queue record means no owner can be authenticated: refused to both.
+		// No queue record: the queue is gone, for both.
 		unknown := bytes.Repeat([]byte{0x7a}, QueueSize)
 		for _, p := range []Peer{external, owner} {
-			if st, _, err := f.srv.Deposit(p, Deposit{Req: 1, Queue: unknown, Blob: []byte("x")}); err != nil || st != StatusRefused {
-				t.Fatalf("unknown queue for node %x: status %d err %v, want refused", p.Node[:2], st, err)
+			if st, _, err := f.srv.Deposit(p, Deposit{Req: 1, Queue: unknown, Blob: []byte("x")}); err != nil || st != StatusUnknownQueue {
+				t.Fatalf("unknown queue for node %x: status %d err %v", p.Node[:2], st, err)
 			}
 		}
 
@@ -414,9 +414,9 @@ func TestDepositRefusalDependsOnQueueOwnership(t *testing.T) {
 		for ValidPow(f.queue, blob, 0, 1) {
 			blob = append(blob, 'x')
 		}
-		// Missing proof: the owner is told to compute one, the external sender only sees refused.
-		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: blob}); err != nil || st != StatusRefused {
-			t.Fatalf("external without pow: status %d err %v, want refused", st, err)
+		// Missing proof: both are told to compute one.
+		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: blob}); err != nil || st != StatusBadPow {
+			t.Fatalf("external without pow: status %d err %v", st, err)
 		}
 		if st, _, err := f.srv.Deposit(owner, Deposit{Req: 1, Queue: f.queue, Blob: blob}); err != nil || st != StatusPowRequired {
 			t.Fatalf("owner without pow: status %d err %v, want %d", st, err, StatusPowRequired)
@@ -424,8 +424,8 @@ func TestDepositRefusalDependsOnQueueOwnership(t *testing.T) {
 
 		// Bad proof: the service code only on the authenticated path (handler.go maps it to 0x100).
 		bad := invalidPow(t, f.queue, blob, 1)
-		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: blob, Pow: bad}); err != nil || st != StatusRefused {
-			t.Fatalf("external with a bad pow: status %d err %v, want refused", st, err)
+		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: blob, Pow: bad}); err != nil || st != StatusBadPow {
+			t.Fatalf("external with a bad pow: status %d err %v", st, err)
 		}
 		if _, _, err := f.srv.Deposit(owner, Deposit{Req: 1, Queue: f.queue, Blob: blob, Pow: bad}); !errors.Is(err, ErrPowInvalid) {
 			t.Fatalf("owner with a bad pow: err %v, want %v", err, ErrPowInvalid)
@@ -442,14 +442,14 @@ func TestDepositRefusalDependsOnQueueOwnership(t *testing.T) {
 			}
 		}
 
-		// Full: the owner keeps 2, the external sender still sees 4.
+		// Full: both are told so.
 		ownerBlob := []byte("owner over the limit")
 		if st, _, err := f.srv.Deposit(owner, Deposit{Req: 1, Queue: f.queue, Blob: ownerBlob, Pow: goodPow(t, f.queue, ownerBlob, 1)}); err != nil || st != StatusFull {
 			t.Fatalf("full queue for the owner: status %d err %v, want %d", st, err, StatusFull)
 		}
 		externalBlob := []byte("external over the limit")
-		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: externalBlob, Pow: goodPow(t, f.queue, externalBlob, 1)}); err != nil || st != StatusRefused {
-			t.Fatalf("full queue for the external sender: status %d err %v, want refused", st, err)
+		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: externalBlob, Pow: goodPow(t, f.queue, externalBlob, 1)}); err != nil || st != StatusFull {
+			t.Fatalf("full queue for the external sender: status %d err %v", st, err)
 		}
 	})
 
@@ -463,8 +463,8 @@ func TestDepositRefusalDependsOnQueueOwnership(t *testing.T) {
 		if st, _ := f.deposit(t, owner, []byte("over the limit"), 0); st != StatusFull {
 			t.Fatalf("full queue for the owner: status %d, want %d", st, StatusFull)
 		}
-		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: []byte("over the limit")}); err != nil || st != StatusRefused {
-			t.Fatalf("full queue for the external sender: status %d err %v, want refused", st, err)
+		if st, _, err := f.srv.Deposit(external, Deposit{Req: 1, Queue: f.queue, Blob: []byte("over the limit")}); err != nil || st != StatusFull {
+			t.Fatalf("full queue for the external sender: status %d err %v", st, err)
 		}
 	})
 }
@@ -573,10 +573,8 @@ func TestPrivateQueueLimits(t *testing.T) {
 func TestDepositRejections(t *testing.T) {
 	f := newFixture(t, nil)
 	p := f.peer(1)
-	// Without a queue record there is no owner to authenticate, so even the creator of the queue
-	// sees the external refusal: it must not become an oracle for whether a queue exists.
-	if st, _ := f.deposit(t, p, []byte("x"), 0); st != StatusRefused {
-		t.Fatalf("deposit to an unknown queue: %d, want refused", st)
+	if st, _ := f.deposit(t, p, []byte("x"), 0); st != StatusUnknownQueue {
+		t.Fatalf("deposit to an unknown queue: %d", st)
 	}
 	f.create(t, p, 0, false, 0)
 	if st, _ := f.deposit(t, p, bytes.Repeat([]byte{1}, MaxBlob+1), 0); st != StatusTooLarge {
@@ -699,8 +697,8 @@ func (f *forwarderFake) Forward(context.Context, Forward) (uint32, error) {
 	return f.status, f.err
 }
 
-// F passes on what M answered, but the caller is the external sender: only stored and too-large keep
-// their meaning; 1, 2, 4, 5 and 6 all become refused (services.md 5.3, AD20).
+// F passes on what M answered, but the caller is the external sender: stored, unknown-queue, full,
+// too-large and bad proof keep their meaning; everything else becomes refused (services.md 5.3).
 func TestForwarderMapsTheExternalRefusals(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -710,10 +708,10 @@ func TestForwarderMapsTheExternalRefusals(t *testing.T) {
 	}{
 		{"stored", StatusStored, nil, StatusStored},
 		{"too-large", StatusTooLarge, nil, StatusTooLarge},
-		{"unknown-queue", StatusUnknownQueue, nil, StatusRefused},
-		{"full", StatusFull, nil, StatusRefused},
+		{"unknown-queue", StatusUnknownQueue, nil, StatusUnknownQueue},
+		{"full", StatusFull, nil, StatusFull},
 		{"relay-unreachable", StatusRelayUnreachable, nil, StatusRefused},
-		{"pow-required", StatusPowRequired, nil, StatusRefused},
+		{"pow-required", StatusPowRequired, nil, StatusBadPow},
 		{"refused", StatusRefused, nil, StatusRefused},
 		{"dial error", 0, errors.New("no route"), StatusRefused},
 	}

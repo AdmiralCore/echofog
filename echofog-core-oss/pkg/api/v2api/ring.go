@@ -1,6 +1,7 @@
 package v2api
 
 import (
+	"encoding/hex"
 	"regexp"
 	"sync"
 	"time"
@@ -49,7 +50,51 @@ func (b *MsgBackend) WatchCalls(cb func(IncomingCall), who func() string) {
 		return
 	}
 	r := &ringer{b: b, cb: cb, who: who, seen: map[string]bool{}}
-	b.cancelRing = b.app.SubscribeChats(r.change)
+	chats := b.app.SubscribeChats(r.change) // the invitations of older senders, as chat text
+	calls := func() {}
+	if ring := b.ring(); ring != nil {
+		ring.SetWho(who)
+		calls = ring.Subscribe(r.call)
+	}
+	b.cancelRing = func() { chats(); calls() }
+}
+
+// ring is the calls of the app, nil for a messenger without them.
+func (b *MsgBackend) ring() *app.Ring {
+	if r, ok := b.app.(interface{ Ring() *app.Ring }); ok {
+		return r.Ring()
+	}
+	return nil
+}
+
+// call turns what the Ring says of an incoming call into the event of the screen.
+func (r *ringer) call(e app.CallEvent) {
+	if e.State != app.CallIncoming && e.State != app.CallMissed {
+		return
+	}
+	r.cb(IncomingCall{CallID: e.CallID, Coordinator: e.Coordinator, From: hex.EncodeToString(e.Peer[:]),
+		Timestamp: e.At.UnixMilli(), Missed: e.State == app.CallMissed})
+}
+
+// CallStateDTO is what the called side said about a call of ours: "ringing", "accepted", "declined"
+// or "unanswered".
+type CallStateDTO struct {
+	CallID string `json:"callId"`
+	Peer   string `json:"peer"` // node ID
+	State  string `json:"state"`
+}
+
+// WatchCallStates calls cb with the states of the calls this node makes, until cancel is called.
+func (b *MsgBackend) WatchCallStates(cb func(CallStateDTO)) (cancel func()) {
+	ring := b.ring()
+	if ring == nil || cb == nil {
+		return func() {}
+	}
+	return ring.Subscribe(func(e app.CallEvent) {
+		if e.State != app.CallIncoming && e.State != app.CallMissed {
+			cb(CallStateDTO{CallID: e.CallID, Peer: hex.EncodeToString(e.Peer[:]), State: string(e.State)})
+		}
+	})
 }
 
 type ringer struct {

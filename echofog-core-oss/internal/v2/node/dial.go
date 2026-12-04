@@ -129,6 +129,9 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		if opt.space {
 			r.trimSpaceSessions()
 		}
+		if opt.Timers != (mux.Timers{}) {
+			extra = append(extra, session.WithTimers(opt.Timers))
+		}
 		if opt.ViaRelay && opt.Carrier == nil && opt.CarrierFunc == nil {
 			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
 			note(est, err)

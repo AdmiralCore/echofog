@@ -11,6 +11,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
@@ -131,6 +132,8 @@ type ComposeConfig struct {
 	Access *access.Manager
 	// ReachOnly: the node has no listener of its own.
 	ReachOnly bool
+	// AnchorList is a signed anchor list the user has set, beside the one of the build; empty: none.
+	AnchorList []byte
 	// Country is the user's choice kept by the host: "" automatic, "none", or a two-letter code.
 	Country string
 	// Dialer wraps the runtime for the link service; nil: the runtime dials.
@@ -217,7 +220,13 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	host := cfg.ChatEvents
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
-			if a := getApp(); a != nil {
+			a := getApp()
+			if s := in.Message.GetCall(); s != nil {
+				// a call rings or is missed by the time the relay got it
+				if a != nil {
+					a.OnCallSignal(in.From, s, in.Stored)
+				}
+			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(context.Background(), in.From, in.Message); err != nil {
 					return err
@@ -272,11 +281,20 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
+	// the signed anchor lists of the build and of the settings; the newest good one counts
+	if err := bootstrap.ApplyAnchorLists(rt, bootstrap.ReleaseKeys, rt.Clock().Now(), bootstrap.BuiltinAnchorsRaw(), cfg.AnchorList); err != nil && cfg.Log != nil {
+		cfg.Log.Warn("anchors: a list is not usable", "err", err)
+	}
 	// The user's country choice outranks GeoIP. "none" leaves the policy on the unknown row.
 	if cfg.Country != "" {
 		rt.SetCountry(cfg.Country)
 	}
 	ref.Set(rt)
+	rt.OnMeetStale(func(contact node.NodeID) {
+		if a := getApp(); a != nil {
+			a.OnMeetStale([32]byte(contact))
+		}
+	})
 
 	var dialer links.Dialer = rt
 	if cfg.Dialer != nil {

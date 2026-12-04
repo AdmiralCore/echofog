@@ -1,7 +1,7 @@
 package v2api
 
 import (
-	"context"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"sync"
@@ -10,7 +10,6 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
-	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -31,9 +30,10 @@ type Calls interface {
 
 var _ Calls = (*app.Calls)(nil)
 
-// CallSender sends the invitation to a call: a message of the chat with the person.
+// CallSender is the messenger the calls of two go through; its Ring is nil when its chat cannot send call
+// signals.
 type CallSender interface {
-	ChatSend(ctx context.Context, ref app.ChatRef, req app.SendReq) (convlog.Message, error)
+	Ring() *app.Ring
 }
 
 // DeviceSigner signs call signals with the device key.
@@ -55,8 +55,8 @@ var ErrCallLayerOff = errors.New("the call layer is not attached")
 // DefaultUploadKbps is the upstream bandwidth a call assumes until it is declared.
 const DefaultUploadKbps = 10000
 
-// CallInvite is a sent invitation: what both sides need to join the room, and the chat message that carries it,
-// with its state, so the caller can tell whether the other side has been reached at all.
+// CallInvite is a sent invitation: what both sides need to join the room. MessageID and State are those of
+// the chat message of an older invitation; a call signal is no message and leaves them empty.
 type CallInvite struct {
 	CallID      string `json:"callId"`
 	Coordinator string `json:"coordinator"`
@@ -92,7 +92,7 @@ func (b *CallBackend) SetMemberNodes(node func(types.PeerID) (string, bool)) {
 // NewCallBackend builds the backend over the call layer.
 func NewCallBackend(c Calls) *CallBackend { return &CallBackend{calls: c} }
 
-// SetSender gives the backend the chats the invitations travel in.
+// SetSender gives the backend the messenger the invitations go through.
 func (b *CallBackend) SetSender(s CallSender) {
 	b.mu.Lock()
 	b.sender = s
@@ -111,29 +111,37 @@ func (b *CallBackend) UploadKbps() int {
 	return DefaultUploadKbps
 }
 
-// InviteToCall invites a contact to a call: a message of the chat that carries the secret of the call and who
-// coordinates it, the invitation of v1 (the chat shows it as a call, convlog.CallInvitePrefix).
+// InviteToCall calls a contact: a call signal of its own, sent to the contact until it says it rings
+// (app.Ring), no message of the chat. The caller coordinates the call and joins it by JoinCall.
 func (b *CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
+	r := b.ring()
+	if r == nil {
+		return CallInvite{}, ErrCallLayerOff
+	}
+	var id string
+	err := AsContact(pubKeyHex, func(node string) error {
+		to, err := hex.DecodeString(node)
+		if err != nil || len(to) != 32 {
+			return app.ErrCallForm
+		}
+		id, err = r.Start([32]byte(to))
+		return err
+	})
+	if err != nil {
+		return CallInvite{}, Err(err)
+	}
+	return CallInvite{CallID: id, Coordinator: b.calls.Self().String()}, nil
+}
+
+// ring is the keeper of the one-to-one calls, nil until the messenger is given or when it has none.
+func (b *CallBackend) ring() *app.Ring {
 	b.mu.Lock()
 	g := b.sender
 	b.mu.Unlock()
 	if g == nil {
-		return CallInvite{}, ErrCallLayerOff
+		return nil
 	}
-	ctx, cancel := Ctx()
-	defer cancel()
-	id := call.NewInviteSecret()
-	coord := b.calls.Self().String()
-	text := convlog.CallInvitePrefix + id + "/" + coord
-	var m convlog.Message
-	err := AsContact(pubKeyHex, func(node string) (err error) {
-		m, err = g.ChatSend(ctx, app.ChatRef{Kind: app.KindDM, ID: node}, app.SendReq{Text: text})
-		return err
-	})
-	if err != nil && m.ID == "" {
-		return CallInvite{}, Err(err)
-	}
-	return CallInvite{CallID: id, Coordinator: coord, MessageID: m.ID, State: m.State}, Err(err)
+	return g.Ring()
 }
 
 func (b *CallBackend) GetCallManager() *call.CallManager { return b.cm() }
@@ -144,8 +152,13 @@ func (b *CallBackend) JoinCall(callID string, coordPeerID string) (string, error
 	backdrop := b.backdrop
 	b.mu.Unlock()
 	offer, err := b.calls.Join(callID, coordPeerID, b.UploadKbps(), backdrop)
-	if err == nil && b.AfterJoin != nil {
-		b.AfterJoin(callID, coordPeerID)
+	if err == nil {
+		if r := b.ring(); r != nil {
+			_, _ = r.Accept(callID) // answers the call that rings; anything else is not one
+		}
+		if b.AfterJoin != nil {
+			b.AfterJoin(callID, coordPeerID)
+		}
 	}
 	return offer, err
 }
@@ -155,7 +168,13 @@ func (b *CallBackend) SubmitCallAnswer(sdpAnswer string) error {
 	return b.cm().SubmitBridgeAnswer(sdpAnswer)
 }
 
-func (b *CallBackend) LeaveCall() error { return b.calls.Leave() }
+// LeaveCall leaves the call and takes back the calls of ours nobody answered.
+func (b *CallBackend) LeaveCall() error {
+	if r := b.ring(); r != nil {
+		r.HangUpAll()
+	}
+	return b.calls.Leave()
+}
 
 func (b *CallBackend) SetVADState(speaking bool, audioDb float64) {
 	b.cm().SetVADState(speaking, float32(audioDb))

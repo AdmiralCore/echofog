@@ -42,6 +42,9 @@ type pendingLetter struct {
 	ID     [16]byte `json:"id"`
 	Plain  []byte   `json:"plain"`
 	At     int64    `json:"at"` // unix nanoseconds
+	// Stored is when the letter lay down on the relay it was fetched from, unix seconds of that relay;
+	// the time of receipt for one that came over a session; zero when neither is known.
+	Stored int64 `json:"stored,omitempty"`
 	// Saved: the ratchet state that opened the letter is on disk too.
 	Saved bool `json:"saved,omitempty"`
 	// Handed: the application took it, but the state may not be saved: the copy that comes again
@@ -80,7 +83,9 @@ func (s *Service) pendingPut(h [32]byte, p pendingLetter) error {
 // Receive handles one incoming envelope (from a DELIVER or from a mailbox) and returns the DELIVERED
 // status. Every refusal is the same status 4: which check failed is not told (AD20).
 func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
-	status, _ := s.receive(dlVia(ctx, "direct"), envelope)
+	// a letter of a live session is as new as its arrival: the sender hands a call signal over only
+	// within its time (call.go)
+	status, _ := s.receive(dlVia(ctx, "direct"), envelope, s.cfg.Now().Unix())
 	return status
 }
 
@@ -88,14 +93,26 @@ func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
 // acknowledged: true once the letter was taken or never can be, false when that failed for a reason
 // that may pass (a lookup, the disk, the application), so that the relay keeps the item.
 func (s *Service) ReceiveItem(ctx context.Context, envelope []byte) bool {
-	_, transient := s.receive(dlVia(ctx, "mailbox"), envelope)
+	_, transient := s.receive(dlVia(ctx, "mailbox"), envelope, 0)
 	return !transient
 }
 
 // ReceiveBatch is ReceiveItem for the envelopes of one fetch: all are opened first, and the call
 // signals among them are handed over before the rest, which keep their order.
 func (s *Service) ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool {
+	return s.ReceiveFetched(ctx, envelopes, nil)
+}
+
+// ReceiveFetched is ReceiveBatch with the time each envelope lay down on its relay (unix seconds of
+// the relay; zero or missing: not known).
+func (s *Service) ReceiveFetched(ctx context.Context, envelopes [][]byte, stored []uint64) []bool {
 	ctx = dlVia(ctx, "mailbox")
+	at := func(i int) int64 {
+		if i < len(stored) {
+			return int64(min(stored[i], 1<<62))
+		}
+		return 0
+	}
 	ack := make([]bool, len(envelopes))
 	type opened struct {
 		i int
@@ -104,7 +121,7 @@ func (s *Service) ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool {
 	var batch []opened
 	var later []int // a copy of a letter that is being worked on, in this batch or elsewhere
 	for i, e := range envelopes {
-		l, _, transient, busy := s.open(ctx, e, false)
+		l, _, transient, busy := s.open(ctx, e, false, at(i))
 		switch {
 		case busy:
 			later = append(later, i)
@@ -122,13 +139,14 @@ func (s *Service) ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool {
 		ack[o.i] = !transient
 	}
 	for _, i := range later {
-		ack[i] = s.ReceiveItem(ctx, envelopes[i])
+		_, transient := s.receive(ctx, envelopes[i], at(i))
+		ack[i] = !transient
 	}
 	return ack
 }
 
-func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, transient bool) {
-	l, status, transient, _ := s.open(ctx, envelope, true)
+func (s *Service) receive(ctx context.Context, envelope []byte, stored int64) (status uint32, transient bool) {
+	l, status, transient, _ := s.open(ctx, envelope, true, stored)
 	if l == nil {
 		return status, transient
 	}
@@ -140,7 +158,7 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 
 // open does everything up to handing a letter over: the result is the letter, or the status. With
 // wait false, a letter somebody else is working on is reported busy.
-func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *letter, status uint32, transient, busy bool) {
+func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored int64) (_ *letter, status uint32, transient, busy bool) {
 	if len(envelope) > chatpb.MaxEnvelope {
 		return nil, chatpb.StatusTooLarge, false, false
 	}
@@ -158,7 +176,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	if err1 != nil || err2 != nil {
 		return nil, chatpb.StatusRefused, false, false
 	}
-	l := &letter{pendingLetter: pendingLetter{Node: senderKey.ID(), Device: deviceKey.ID(), At: s.cfg.Now().UnixNano()}}
+	l := &letter{pendingLetter: pendingLetter{Node: senderKey.ID(), Device: deviceKey.ID(), At: s.cfg.Now().UnixNano(), Stored: stored}}
 	copy(l.ID[:], in.Id)
 	l.hash = seenHash(l.Device, in.Id)
 	keep := false
@@ -299,7 +317,7 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 // queues the receipt and forgets the text.
 func (s *Service) finish(l *letter) (status uint32, transient bool) {
 	if !l.Handed {
-		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm); err != nil {
+		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored); err != nil {
 			return chatpb.StatusRefused, true
 		}
 	}
@@ -403,7 +421,8 @@ func (s *Service) offer(p pendingLetter) {
 		_ = s.cfg.Store.Delete(pendingKey(h))
 		return
 	}
-	if s.dispatch(p.Node, p.Device, p.ID, pm) != nil {
+	// no stamp: a call that is offered again from the kept text does not ring
+	if s.dispatch(p.Node, p.Device, p.ID, pm, 0) != nil {
 		return
 	}
 	l := &letter{pendingLetter: p, hash: h, pm: pm}

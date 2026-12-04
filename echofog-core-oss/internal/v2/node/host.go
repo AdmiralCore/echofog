@@ -113,6 +113,9 @@ type DialOpt struct {
 	// EntryNode marks a dial of a node the user's own entry list names (T5.5). A carrier pair that
 	// held such a session is backed off only briefly after it drops.
 	EntryNode bool
+	// Timers replaces mux session timers of a session this call dials (session.WithTimers); zero
+	// fields keep the defaults. A session that exists already is taken as it is.
+	Timers mux.Timers
 }
 
 // PeerStore is Host.Peers(): the new/tried candidate table of pex/2 (services.md §3). A candidate

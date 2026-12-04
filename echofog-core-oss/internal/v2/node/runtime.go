@@ -394,7 +394,11 @@ type Runtime struct {
 	dhtDialHook func(*objects.Card) DialOpt
 	// mailboxDialHook is the same for the dials of the forwarding relay F.
 	mailboxDialHook func(*objects.Card) DialOpt
-	modules         sync.Once
+	// anchorDialHook is the same for the addresses of the listed anchors.
+	anchorDialHook func(BootstrapTarget) DialOpt
+	anchorBook     anchorBook
+	anchorKick     chan struct{} // a new anchor list: its cards are asked for at once
+	modules        sync.Once
 	// exitMu guards exitIdents, the per-exit client identities loaded in this run (T10.2).
 	exitMu     sync.Mutex
 	exitIdents map[DeviceID]*exitIdent
@@ -491,6 +495,7 @@ func New(cfg Config) (*Runtime, error) {
 
 	r := &Runtime{
 		mailWake:     make(chan struct{}, 1),
+		anchorKick:   make(chan struct{}, 1),
 		egress:       egress,
 		cfg:          cfg,
 		log:          log,
