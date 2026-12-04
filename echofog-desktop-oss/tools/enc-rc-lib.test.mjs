@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CELLS, benchEnv, matrix, pacerPeriods, rank, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, benchEnv, matrix, pacerPeriods, parseTiming, rank, summaryRow } from './enc-rc-lib.mjs';
 
 const base = { vbv: '6f', multipass: 0, layers: 3, preset: 'p4' };
 
@@ -51,4 +51,10 @@ test('rank: p5 gain over today counts, but not what spends over the target, fall
   assert.equal(r[0].gain, 5);
   assert.equal(r[0].worst, 4);
   assert.deepEqual(r.filter((x) => !x.ok).map((x) => x.why).sort(), ['bitrate', 'frame size', 'latency']);
+});
+
+test('parseTiming: the latency, the rate out and the full-encoder count of a timing run', () => {
+  const t = parseTiming('    x.go:9: TIMING 1920x1080@60 load=32 pace=true: 300 frames, out 59.9 fps, latency p50 7.2 p95 7.5 max 9.0 ms, source p95 0.1 ms, late p95 0.0 ms, found full 2, in flight max 3');
+  assert.deepEqual(t, { outFps: 59.9, latP50: 7.2, latP95: 7.5, latMax: 9, blocked: 2 });
+  assert.equal(parseTiming('FAIL'), null);
 });

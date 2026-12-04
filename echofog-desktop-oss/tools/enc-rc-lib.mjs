@@ -67,3 +67,4 @@ export function rank(runs, today = TODAY) {
     })
     .sort((a, b) => b.ok - a.ok || b.gain - a.gain || a.id.localeCompare(b.id));
 }
+export const parseTiming = () => undefined;
