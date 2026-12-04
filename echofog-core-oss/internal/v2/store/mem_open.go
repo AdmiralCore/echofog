@@ -46,6 +46,7 @@ const valueLogExt = ".vlog"
 // removeEmptyValueLog removes the last value log when it holds no bytes: the same defect as with a
 // memtable, a process killed between creating the file and giving it its size. badger makes a new
 // value log only after the last one is done with, so only the last one can be left so.
+// As with a memtable, call it only while holding the directory lock.
 func removeEmptyValueLog(dir string, log *slog.Logger) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
