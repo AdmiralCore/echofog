@@ -135,3 +135,6 @@ export function forgetDrafts(profile) {
 
 // a window closed within the half second still saves
 globalThis.window?.addEventListener?.('pagehide', flushDrafts);
+
+export const draftsLoaded = writable(0);
+export function wipeDrafts() {}
