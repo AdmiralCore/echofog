@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CELLS, TODAY, benchEnv, matrix, ordered, p5At, pacerPeriods, parseTiming, rank, runName, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, matrix, ordered, p5At, pacerPeriods, parseTiming, rank, runName, summaryRow, variants } from './enc-rc-lib.mjs';
 
 const base = { vbv: '6f', multipass: 0, layers: 3, preset: 'p4' };
 
@@ -88,4 +88,10 @@ test('p5At: the p5 of a configuration at a bitrate of the picture, between its r
 test('runName: a run at another bitrate has a name of its own', () => {
   assert.equal(runName('v6f-mp0-l1-p4', 'cuts', '1080p60@8', 2, 1), 'v6f-mp0-l1-p4__cuts-1080p60_8-r2');
   assert.equal(runName('v6f-mp0-l1-p4', 'cuts', '1080p60@8', 1, 1.1), 'v6f-mp0-l1-p4__cuts-1080p60_8-s110-r1');
+});
+
+test('variants: each configuration with each value of a setting, under an id that says it', () => {
+  const v = variants([{ ...base, id: 'x' }], 'layers', [2]);
+  assert.deepEqual(v.map((c) => [c.id, c.layers]), [['v6f-mp0-l2-p4', 2]]);
+  assert.deepEqual(variants([{ ...base, id: 'x' }], 'keyScale', [1, 4]).map((c) => c.id), ['v6f-mp0-l3-p4-k1', 'v6f-mp0-l3-p4-k4']);
 });
