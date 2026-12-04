@@ -99,6 +99,9 @@ type Config struct {
 	// (T5.6): a card link or reality2-*/noise3 address. The server does not trust a line until the
 	// runtime verifies it.
 	Bootstrap []string `json:"bootstrap,omitempty"`
+	// AnchorList is a signed anchor list (base64 in the file) beside the one of the build: its
+	// anchors have a larger quota on this server's mailbox.
+	AnchorList []byte `json:"anchor_list,omitempty"`
 }
 
 var allRoles = map[string]bool{"relay": true, "exit": true, "mailbox": true, "dht-server": true}

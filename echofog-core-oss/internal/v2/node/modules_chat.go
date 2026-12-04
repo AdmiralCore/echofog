@@ -259,10 +259,14 @@ func (r *Runtime) registerChat() {
 		// The long polls have their own goroutines: they must not hold up the outbox. In
 		// background=limited mode the receiver looks only every few minutes, without a long-poll;
 		// WakeMailbox ends its pauses.
-		r.wg.Add(2)
+		r.wg.Add(3)
 		go func() {
 			defer r.wg.Done()
 			recv.Run(r.ctx)
+		}()
+		go func() {
+			defer r.wg.Done()
+			r.keepAnchorCards(recv)
 		}()
 		go func() {
 			defer r.wg.Done()

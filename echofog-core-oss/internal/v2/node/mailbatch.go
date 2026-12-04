@@ -1,6 +1,10 @@
 package node
 
-import "context"
+import (
+	"context"
+
+	"github.com/echofog/echofog-core/internal/v2/chat"
+)
 
 // mailTaker is what takes the letters fetched from a mailbox.
 type mailTaker interface {
@@ -11,6 +15,9 @@ type mailTaker interface {
 type batchTaker interface {
 	ReceiveBatch(ctx context.Context, envelopes [][]byte) []bool
 }
+
+// the chat takes batches: a change of the signature of ReceiveBatch must not pass unnoticed
+var _ batchTaker = (*chat.Service)(nil)
 
 // mailBatch hands the letters of one answer of an anchor to svc: all together when it takes them so,
 // one by one otherwise. The answer says of each letter whether it may be acknowledged.

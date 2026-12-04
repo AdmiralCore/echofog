@@ -553,33 +553,39 @@ func (r *Receiver) maintain(ctx context.Context) error {
 	r.mu.Lock()
 	due := r.sweepLocked(anchors, r.cfg.Now())
 	r.mu.Unlock()
-	conns := map[[32]byte]Conn{}
-	failed := map[[32]byte]bool{}
-	defer func() {
-		for _, c := range conns {
-			c.Close()
-		}
-	}()
-	var errs []error
+	byAnchor := map[[32]byte][]dueQueue{}
 	for _, d := range due {
-		if failed[d.anchor] {
+		byAnchor[d.anchor] = append(byAnchor[d.anchor], d)
+	}
+	// the anchors are dialed at once and served as they answer; the queues are made one by one, so
+	// that a queue on the second anchor takes the ID of its twin
+	type dialed struct {
+		anchor [32]byte
+		conn   Conn
+		err    error
+	}
+	answers := make(chan dialed, len(byAnchor))
+	for anchor := range byAnchor {
+		go func() {
+			conn, err := r.cfg.Dial.Dial(ctx, anchor)
+			answers <- dialed{anchor, conn, err}
+		}()
+	}
+	var errs []error
+	for range byAnchor {
+		a := <-answers
+		if a.err != nil {
+			r.reachable(a.anchor, false)
+			errs = append(errs, fmt.Errorf("mailbox: anchor %x: %w", a.anchor[:4], a.err))
 			continue
 		}
-		conn := conns[d.anchor]
-		if conn == nil {
-			var err error
-			if conn, err = r.cfg.Dial.Dial(ctx, d.anchor); err != nil {
-				failed[d.anchor] = true
-				r.reachable(d.anchor, false)
-				errs = append(errs, fmt.Errorf("mailbox: anchor %x: %w", d.anchor[:4], err))
-				continue
+		for _, d := range byAnchor[a.anchor] {
+			if err := r.create(ctx, a.conn, d); err != nil {
+				errs = append(errs, err)
+				break
 			}
-			conns[d.anchor] = conn
 		}
-		if err := r.create(ctx, conn, d); err != nil {
-			failed[d.anchor] = true
-			errs = append(errs, err)
-		}
+		a.conn.Close()
 	}
 	return errors.Join(errs...)
 }
@@ -668,6 +674,7 @@ func (r *Receiver) create(ctx context.Context, conn Conn, d dueQueue) error {
 	}
 	r.queues[q.id()] = &q
 	r.cancelPollLocked(d.anchor) // the poll under way does not read the new queue
+	r.kickRun()                  // an anchor that had no queue has no poll yet
 	r.mu.Unlock()
 	if r.cfg.Announce != nil {
 		r.cfg.Announce(q.ref())
@@ -907,12 +914,23 @@ func (r *Receiver) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	running := map[[32]byte]chan struct{}{} // closed when the loop of the anchor has ended
+	maintaining := make(chan struct{}, 1)   // held while queues are made
 	for ctx.Err() == nil {
 		r.mu.Lock()
 		woke := r.woke
 		r.mu.Unlock()
 		if !r.suspended() {
-			_ = r.maintain(ctx) // an anchor that failed is reported through Reachable and tried again
+			// beside the polls: an anchor that does not answer must not hold up the letters of another
+			select {
+			case maintaining <- struct{}{}:
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-maintaining }()
+					_ = r.maintain(ctx) // an anchor that failed is reported through Reachable and tried again
+				}()
+			default:
+			}
 			for _, anchor := range r.fetched() {
 				if done := running[anchor]; done != nil {
 					select {

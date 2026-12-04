@@ -234,7 +234,11 @@ func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items
 			return out, ErrBadRequest
 		}
 		seen[string(q.Queue)] = true
-		if VerifyAuth(s.authKeyOf(q.Queue), q.Auth, OpFetch, p.SID, q.Queue, m.Req) != nil {
+		key, err := s.authKeyOf(q.Queue)
+		if err != nil {
+			return Items{Req: m.Req}, err
+		}
+		if VerifyAuth(key, q.Auth, OpFetch, p.SID, q.Queue, m.Req) != nil {
 			out.Unknown = append(out.Unknown, q.Queue)
 			continue
 		}

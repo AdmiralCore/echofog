@@ -1015,7 +1015,11 @@ func (s *Server) Fetch(ctx context.Context, p Peer, m Fetch) ([]Item, bool, erro
 	if len(m.After) != 0 && len(m.After) != ItemSize {
 		return nil, false, ErrBadRequest
 	}
-	if err := VerifyAuth(s.authKeyOf(m.Queue), m.Auth, OpFetch, p.SID, m.Queue, m.Req); err != nil {
+	key, err := s.authKeyOf(m.Queue)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := VerifyAuth(key, m.Auth, OpFetch, p.SID, m.Queue, m.Req); err != nil {
 		return nil, false, err
 	}
 	if !s.admit(p.SID) {
@@ -1108,7 +1112,11 @@ func (s *Server) Ack(p Peer, m Ack) error {
 	if len(m.Queue) != QueueSize {
 		return ErrBadRequest
 	}
-	if err := VerifyAuth(s.authKeyOf(m.Queue), m.Auth, OpAck, p.SID, m.Queue, m.Req); err != nil {
+	key, err := s.authKeyOf(m.Queue)
+	if err != nil {
+		return err
+	}
+	if err := VerifyAuth(key, m.Auth, OpAck, p.SID, m.Queue, m.Req); err != nil {
 		return err
 	}
 	if len(m.IDs) > MaxAckIDs {
@@ -1365,16 +1373,21 @@ func (s *Server) openAuthKey(queue []byte, rec queueRecord) []byte {
 	return nil
 }
 
-func (s *Server) authKeyOf(queue []byte) []byte {
+// authKeyOf returns the key of a queue, nil when there is none. A read of the store that failed is an
+// error: nothing is known of the queue then, and the recipient must not take it for gone.
+func (s *Server) authKeyOf(queue []byte) ([]byte, error) {
 	raw, err := s.cfg.Store.Get(queueKey(queue))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("mailbox: reading a queue: %w", err)
 	}
 	rec, err := parseQueueRecord(raw)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return s.openAuthKey(queue, rec)
+	return s.openAuthKey(queue, rec), nil
 }
 
 func (s *Server) queueLimits(rec queueRecord) (int, int64) {

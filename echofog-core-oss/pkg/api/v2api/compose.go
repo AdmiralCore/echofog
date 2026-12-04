@@ -11,6 +11,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
@@ -131,6 +132,8 @@ type ComposeConfig struct {
 	Access *access.Manager
 	// ReachOnly: the node has no listener of its own.
 	ReachOnly bool
+	// AnchorList is a signed anchor list the user has set, beside the one of the build; empty: none.
+	AnchorList []byte
 	// Country is the user's choice kept by the host: "" automatic, "none", or a two-letter code.
 	Country string
 	// Dialer wraps the runtime for the link service; nil: the runtime dials.
@@ -267,6 +270,10 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	rt, err := node.New(ncfg)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
+	}
+	// the signed anchor lists of the build and of the settings; the newest good one counts
+	if err := bootstrap.ApplyAnchorLists(rt, bootstrap.ReleaseKeys, rt.Clock().Now(), bootstrap.BuiltinAnchorsRaw(), cfg.AnchorList); err != nil && cfg.Log != nil {
+		cfg.Log.Warn("anchors: a list is not usable", "err", err)
 	}
 	// The user's country choice outranks GeoIP. "none" leaves the policy on the unknown row.
 	if cfg.Country != "" {
