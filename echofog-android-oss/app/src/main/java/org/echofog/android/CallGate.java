@@ -113,6 +113,7 @@ final class CallGate {
     private String boundCall; // the call the running attempt was allowed for; null: any
     private int ticket; // of the question on the screen
     private Waiter inviting; // the invitation that waits for the answer
+    private boolean invitationOut; // allowed by the user, and not answered by the core yet
     private Runnable hangWait;
 
     CallGate(Phone phone, CoreState.Timer timer) {
@@ -172,7 +173,7 @@ final class CallGate {
         inviting = null;
         if (invitation != null) {
             if (yes) {
-                consent(null);
+                invitationOut = true; // the yes waits for the call the core opens
                 invitation.ok();
             } else {
                 invitation.no(Refusal.DECLINED);
@@ -206,11 +207,10 @@ final class CallGate {
 
     /** The call the invitation opened, or null when the core refused it. */
     synchronized void invited(String callId) {
-        if (callId == null) {
-            forgetConsent();
-        } else if (consented) {
-            consentCall = callId;
+        if (invitationOut && callId != null) {
+            consent(callId);
         }
+        invitationOut = false;
     }
 
     /** The user ends the call outside the page: the core leaves it and the page is told to. */
@@ -385,6 +385,7 @@ final class CallGate {
     /** The page's document is gone, and its media with it. */
     synchronized void pageGone() {
         refused = null;
+        invitationOut = false;
         hangWait = cancel(hangWait);
         if (state != State.IDLE) {
             end(true, false);

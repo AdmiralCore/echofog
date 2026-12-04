@@ -24,6 +24,7 @@ public final class RingActivity extends Activity {
 
     private String callId;
     private Runnable closed;
+    private boolean accepting; // "accept" was pressed in the notification: taken up once the screen shows
 
     static Intent intent(Context context, String action, String callId) {
         return new Intent(context, RingActivity.class)
@@ -65,8 +66,15 @@ public final class RingActivity extends Activity {
         }
         CallHost.get().ringScreen(closed);
         show(ring);
-        if (ACCEPT.equals(intent.getAction())) {
-            accept();
+        accepting = ACCEPT.equals(intent.getAction());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (accepting) {
+            accepting = false;
+            accept(); // the system unlocks for a screen that is shown
         }
     }
 
