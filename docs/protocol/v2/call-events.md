@@ -47,6 +47,8 @@ whose `metadata` is the text `fogcall2:` followed by one JSON object:
 | `sr` | string | the first 8 bytes of SHA-256 of the canonical roster, base64url, 11 characters (`alive`; stage.md §4.3) |
 | `ag` | number | the age of the room in seconds by the count of the announcer, an integer 0..86400 (`call`, `alive`; §2.3) |
 | `lv` | boolean | the room is live (`call`, `alive`; §2.3) |
+| `nm` | number | how many are in the room by the count of the announcer, an integer 0..256 (`call`, `alive`; §2.3) |
+| `nc` | string | a nonce of 8 random bytes, base64url without padding, 11 characters, canonical (`call`, `alive`; §2.3) |
 
 - The whole `metadata` MUST NOT exceed 1024 bytes, and a type MAY set a smaller limit (§3). A
   longer message is dropped before it is parsed.
@@ -68,6 +70,14 @@ events and are not part of the registry; they are listed here because the regist
   announced for 150 seconds is over. The set of members *in the call* is the set of accounts that
   announced it, `call` and `alive` included, and did not `leave`.
 - `call` and `alive` MAY carry `s` (§5).
+- `enter` says that the sender enters a voice channel: `g` and `r`, and no `c` (a message with `c`, or
+  without `r`, is dropped). A member that is in a call of that room answers with an `alive` at once, at
+  most once in 2 seconds per room. Who enters waits up to 1.5 seconds for a room before it makes one
+  (§2.4).
+- The `call`, `alive` and `enter` of a room go into the queue of each member for the space, as a letter to
+  a member ([services.md](services.md) §4.2.2); to a member whose log records name no queue, and when no
+  anchor takes the letter, they go over chat/2.
+- A letter about a room that its anchor stored more than 60 seconds ago is dropped.
 
 ### 2.2 The signing key of a member (`sk`)
 
@@ -137,7 +147,7 @@ own rules here, and §3.1 applies to them as stated:
 - **Never in the log.** The three kinds are never written to the conversation log (§7).
 - A refusal of any step is silence (services.md §9.4.8): no answer, no event.
 
-### 2.3 The age of a room (`ag`, `lv`)
+### 2.3 A live room (`ag`, `lv`, `nm`, `nc`)
 
 `ag` is how long the room has existed, in seconds: a duration counted by whoever announces it, never a
 time of day, so that clocks that differ do not matter. `lv` says that the room is live. They serve the
@@ -146,10 +156,30 @@ merging of two rooms that were made in one voice channel.
 - A message with `ag` above 86400, or with `ag` that is not a non-negative integer, or with `lv` that is
   not a boolean, is dropped whole.
 - An announcement without `ag` is of the old kind: it is read as before and takes no part in merging.
-- Neither member carries a signature of its own. Who may announce a call and change the one that is going
-  on is judged as before: its starter, the account named when it was first announced, or a moderator.
-  Inside a space the authenticity of the sender comes from the letter that carries the announcement
-  ([services.md](services.md) §4.2.2).
+- `nm` above 256, below 0 or not an integer, and `nc` of another form, drop the message whole. An
+  announcement of a room with a `nc` that was already seen with the same `c` is dropped.
+- A live room is announced about every 20 seconds, with a new `nc` each time: by whoever started it, and by
+  the others in it when 25 seconds passed without such an announcement. A live room that a node is not in and
+  has not heard of for 60 seconds counts as over when that node enters the channel or hears of another room.
+- No member carries a signature of its own. Inside a space the authenticity of the sender comes from the
+  letter that carries the announcement ([services.md](services.md) §4.2.2).
+- A room with a door takes no part in merging.
+
+### 2.4 Two rooms of one channel
+
+An announcement of a second live room of a channel is judged only when it came in the letter of a member;
+over chat/2 it changes nothing. The announcer needs no right over the room that is going on: it is a member
+with the voice right that is in the room it announces. A room that was heard of before cannot have aged
+faster than the receiver's clock: a claim above the age first heard plus the time since, plus 30 seconds, is
+not counted. The first claim is believed.
+
+| Ours and theirs | Result |
+|---|---|
+| both older than 120 s | nobody moves; who is in ours is told of the other |
+| ages differ by more than 10 s | the younger moves to the older |
+| otherwise | the room whose SHA-256 of `c` is greater moves to the other |
+
+A node that moved out of a room does not move back into it.
 
 ## 3. The registry
 

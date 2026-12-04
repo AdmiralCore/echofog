@@ -137,7 +137,7 @@ func TestThreeWhoEnterAtOnceEndInOneRoom(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				time.Sleep(time.Duration(i) * 300 * time.Millisecond)
+				time.Sleep(time.Duration(i*(rep%2)) * 400 * time.Millisecond)
 				if _, err := n.app.StartRoomCall(context.Background(), id, "room"); err != nil {
 					t.Error(err)
 				}
@@ -193,7 +193,7 @@ func TestTheYoungerRoomMovesToTheOlderOnce(t *testing.T) {
 		t.Fatalf("events %+v", ev.got)
 	}
 	// what is still said of the room that was left does not call back
-	sendRoomAlive(t, w, alice, bob, id, b.CallID, 2000, "BBBBBBBBBBB")
+	sendRoomAlive(t, w, alice, bob, id, b.CallID, 2000, "MMMMMMMMMMM")
 	w.drain()
 	for i := 0; i < 5; i++ {
 		w.later(20 * time.Second)
@@ -280,13 +280,13 @@ func TestAnAgeThatGrewTooFastIsNotBelieved(t *testing.T) {
 	sendRoomAlive(t, w, alice, bob, id, "call_young", 0, "AAAAAAAAAAA")
 	w.drain()
 	w.later(5 * time.Second)
-	sendRoomAlive(t, w, alice, bob, id, "call_young", 100, "CCCCCCCCCCC")
+	sendRoomAlive(t, w, alice, bob, id, "call_young", 100, "EEEEEEEEEEE")
 	w.drain()
 	if roomOf(t, bob, id).CallID != b.CallID {
 		t.Fatal("a room that aged a hundred seconds in five took the place of another")
 	}
 	// the first word of a room is believed: a member of the space is trusted that far
-	sendRoomAlive(t, w, alice, bob, id, "call_older", 100, "DDDDDDDDDDD")
+	sendRoomAlive(t, w, alice, bob, id, "call_older", 100, "IIIIIIIIIII")
 	w.drain()
 	if roomOf(t, bob, id).CallID != "call_older" {
 		t.Fatal("an older room was not moved to")

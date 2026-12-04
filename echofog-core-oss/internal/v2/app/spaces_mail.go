@@ -51,6 +51,13 @@ func (l SpaceLetters) Member(pub [32]byte) bool {
 // TakeMember takes what a letter to this node as a member carries; an error asks for it again.
 func (l SpaceLetters) TakeMember(ctx context.Context, pub [32]byte, pm *chatpb.PersonalMessageProto) error {
 	m, ok := l.a.spaceMail()
+	if ok && l.a.isCallWire(pm) {
+		if m.Member(pub) {
+			m.Heard(ctx, pub)
+			l.a.takeRoomLetter(ctx, pub, pm)
+		}
+		return nil
+	}
 	if !ok || !m.Admits(pub, pm) {
 		return nil
 	}
