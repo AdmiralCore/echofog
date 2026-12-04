@@ -108,6 +108,8 @@ export function CheckRecoveryPhrase(arg1:string):Promise<string>;
 
 export function CheckSites(arg1:string,arg2:Array<string>):Promise<Array<node.SiteCheck>>;
 
+export function CheckVolunteer(arg1:boolean):Promise<node.VolunteerStatus>;
+
 export function ClearVPNHistory():Promise<void>;
 
 export function ConnectLastExit():Promise<void>;
@@ -149,6 +151,8 @@ export function GetAccessStatus():Promise<node.AccessStatus>;
 export function GetLANDiscovery():Promise<node.LANStatus>;
 
 export function GetReadReceipts():Promise<boolean>;
+
+export function GetVolunteer():Promise<node.VolunteerStatus>;
 
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
@@ -394,6 +398,8 @@ export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 export function SetReadReceipts(arg1:boolean):Promise<void>;
+
+export function SetVolunteer(arg1:boolean,arg2:number,arg3:number):Promise<node.VolunteerStatus>;
 
 export function TransferPicture(arg1:string):Promise<string>;
 

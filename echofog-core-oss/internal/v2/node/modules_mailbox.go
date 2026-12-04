@@ -25,7 +25,12 @@ func (r *Runtime) registerMailbox() {
 	if !ok {
 		return
 	}
-	if !profileHasRole(r.cfg.Profile.Roles, RoleMailbox) {
+	// a volunteer's desktop holds mail too, and one whose role is over still gives out what it holds
+	volunteer := r.cfg.Volunteer
+	if r.cfg.Profile.Mobile() || r.cfg.Profile.Platform == PlatformServer {
+		volunteer = nil
+	}
+	if !profileHasRole(r.cfg.Profile.Roles, RoleMailbox) && volunteer == nil {
 		r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
 			st.Reset(frame.CodeServiceUnsupported)
 		})
@@ -35,6 +40,9 @@ func (r *Runtime) registerMailbox() {
 	var limits *mailbox.Limits
 	if r.cfg.Profile.Platform == PlatformServer {
 		l := mailbox.AnchorLimits()
+		limits = &l
+	} else if volunteer != nil {
+		l := mailbox.VolunteerLimits(volunteer.Disk, volunteer.TrafficPerDay)
 		limits = &l
 	}
 	srv, err := mailbox.New(mailbox.Config{
@@ -53,6 +61,7 @@ func (r *Runtime) registerMailbox() {
 		r.log.Warn("node: mailbox relay", "err", err)
 		return
 	}
+	srv.SetDraining(volunteer != nil && volunteer.Draining)
 	r.mailSrv = srv
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
 		srv.Handle(ctx, mailbox.Peer{

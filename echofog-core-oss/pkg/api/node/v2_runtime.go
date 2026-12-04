@@ -90,6 +90,8 @@ type v2Settings struct {
 	// NetClass is the user's network class (SURV-8b): "" automatic (the platform report, else wired),
 	// "wired" or "mobile". It outranks the platform report.
 	NetClass string `json:"net_class,omitempty"`
+	// Volunteer is the voluntary mail server (K10); nil: never turned on.
+	Volunteer *volunteerSetting `json:"volunteer,omitempty"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -545,6 +547,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	prof := node.DefaultProfile(node.PlatformDesktop)
 	prof.Roles = n.v2h.Roles
 	cardFlags := v2api.CardFlags(prof.Roles)
+	if v2PublishVolunteers && set.Volunteer != nil && set.Volunteer.On {
+		cardFlags |= objects.FlagMailbox
+	}
 	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
@@ -663,6 +668,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		HTTP:             httpClient,
 		ReleaseBootstrap: s.applyBootstrapList,
 		Files:            true,
+		// the voluntary mail server (K10), and whose servers may hold the own mail
+		Volunteer:          volunteerRole(set.Volunteer, time.Now()),
+		NoVolunteerAnchors: noVolunteerAnchors(n.node.Cfg),
 	}
 	// the access manager keeps the passes of the people who came in by an invitation; it needs the
 	// listener the invitations are answered on (the first noise3 one). A hidden node cannot work without it.

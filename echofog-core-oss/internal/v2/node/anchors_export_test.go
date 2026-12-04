@@ -1,6 +1,10 @@
 package node
 
-import "github.com/echofog/echofog-core/internal/v2/mailbox"
+import (
+	"net/netip"
+
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
+)
 
 // MailboxLimits are the limits of the node's mailbox relay.
 var MailboxLimits = func(r *Runtime) mailbox.Limits { return r.mailSrv.Limits() }
@@ -19,3 +23,34 @@ var AnchorPool = func(r *Runtime) []AnchorCandidate { return r.anchorPool(func()
 
 // MailBatch is how the letters of one answer reach the chat.
 var MailBatch = mailBatch
+
+// SetReachHooks gives an anchor the address it sees a prober at and the way it dials back.
+var SetReachHooks = func(r *Runtime, remote netip.AddrPort, dial func(netip.AddrPort) DialOpt) {
+	r.reachRemoteHook, r.reachDialHook = remote, dial
+}
+
+// SetReachSigner replaces the key an anchor signs its results with.
+var SetReachSigner = func(r *Runtime, f func([]byte) ([]byte, error)) { r.reachSignHook = f }
+
+// WatchesVolunteers says whether the node keeps a book of volunteers.
+var WatchesVolunteers = func(r *Runtime) bool { return r.volunteerBook != nil }
+
+// MailServer is the node's mailbox relay.
+var MailServer = func(r *Runtime) *mailbox.Server { return r.mailSrv }
+
+// VolunteerCandidateOf reads a volunteer's anchor out of a card.
+var VolunteerCandidateOf = volunteerCandidate
+
+// VolunteersFound are the volunteers among the cards of the node.
+var VolunteersFound = func(r *Runtime) []AnchorCandidate { return r.volunteersFound() }
+
+// AnchorPoolOf are the anchors the node may choose when these relays are configured.
+var AnchorPoolOf = func(r *Runtime, ids ...[32]byte) []AnchorCandidate {
+	return r.anchorPool(func() []AnchorCandidate {
+		var out []AnchorCandidate
+		for _, id := range ids {
+			out = append(out, AnchorCandidate{ID: id})
+		}
+		return out
+	})()
+}

@@ -417,6 +417,9 @@ A and B run their own end-to-end handshake (XK, A holds B's card), so R carries 
 | 0x46 | REGISTER | B → R | `{ uint64 req = 1; repeated bytes ids = 2; uint32 day = 3; }` ≤ 256 IDs | 8320 |
 | 0x47 | REGISTERED | R → B | `{ uint64 req = 1; uint32 count = 2; }` | 32 |
 | 0x48 | PEER_ADDR | R → A, B | `{ uint64 cid = 1; bytes addr = 2; }` family(1) ‖ ip ‖ port(2) | 32 |
+| 0x49 | REACH_PROBE | A → R | `{ bytes addr = 1; bytes nonce = 2; }` addr as in PEER_ADDR, nonce 16 | 64 |
+| 0x4a | REACH_ECHO | R → A, A → R | `{ bytes nonce = 1; }` | 32 |
+| 0x4b | REACH_RESULT | R → A | `{ bytes node = 1; bytes addr = 2; bytes nonce = 3; bool ok = 4; uint64 time = 5; bytes sig = 6; }` | 192 |
 
 Timeouts: CONNECT 8 s, REGISTER 5 s.
 
@@ -675,6 +678,27 @@ against the sender's rate bucket (50 Mbit/s), the per-circuit and the per-day by
 is dropped, not queued. The hub of a node queues at most 256 datagrams per circuit and counts drops.
 
 Later: relay as a QUIC-level path ("relay is a path"), multi-hop circuits, paid relaying.
+
+### 6.6 Reachability probe
+
+A node asks a relay it holds a session with whether it can be reached from outside (OBSERVED_ADDR,
+[wire.md](wire.md) §7.2, tells it its address, not whether the port is open).
+
+1. A sends `REACH_PROBE{addr, nonce}` on a stream of its own, nonce random.
+2. R refuses (stream reset, `refused`) unless addr is a public address with a port and its IP equals
+   the IP R sees A at on this session. It refuses with `overloaded` when it has probed A in the last
+   10 minutes or serves 4 probes at once: A may ask again later, and learns nothing of its address.
+   A keeps a probe that passed for 15 minutes and asks nobody again about the same address in that
+   time. R MUST NOT dial any other address: the probe is not a way to make a relay send packets
+   to third parties or into its own network.
+3. R opens a new session to A's device at addr over noise3, keyed by the card of A's session, sends
+   `REACH_ECHO{nonce}` on a stream of that session and waits for A to return it; 10 s in all. A
+   answers only a nonce of a probe of its own that is waiting.
+4. R answers `REACH_RESULT{node, addr, nonce, ok, time}` on the stream of step 1, signed with R's
+   device key (the key of R's card) over `"echofog/relay2/reach-result" || 0x00 ||` fields 1–5 as
+   encoded. A accepts it only with a valid signature, its own addr and nonce, and a time within the
+   clock tolerance.
+
 
 ## 7. exit/2 (service 6)
 

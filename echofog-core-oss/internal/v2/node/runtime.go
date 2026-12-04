@@ -101,8 +101,13 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
-	MailboxVia    func() [][32]byte
-	ChatContacts  func() [][32]byte
+	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
+	Volunteer *VolunteerRole
+	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the
+	// strict mode of the anti-blocking settings.
+	NoVolunteerAnchors bool
+	MailboxVia         func() [][32]byte
+	ChatContacts       func() [][32]byte
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 
@@ -399,9 +404,17 @@ type Runtime struct {
 	card            cardState // the account card (card.go)
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
-	anchorBook     anchorBook
-	anchorKick     chan struct{} // a new anchor list: its cards are asked for at once
-	modules        sync.Once
+	// reachWaiting holds the nonces of the reachability probes of this node. The hooks give a test
+	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
+	volunteerBook   *VolunteerBook
+	reachWaiting    sync.Map
+	reachSeen       reachMemo
+	reachRemoteHook netip.AddrPort
+	reachDialHook   func(netip.AddrPort) DialOpt
+	reachSignHook   func([]byte) ([]byte, error)
+	anchorBook      anchorBook
+	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once
+	modules         sync.Once
 	// exitMu guards exitIdents, the per-exit client identities loaded in this run (T10.2).
 	exitMu     sync.Mutex
 	exitIdents map[DeviceID]*exitIdent

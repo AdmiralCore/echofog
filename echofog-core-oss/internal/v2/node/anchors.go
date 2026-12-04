@@ -33,8 +33,13 @@ const AnchorNamespace = "v2/mailbox/anchors"
 type AnchorCandidate struct {
 	ID        [32]byte
 	Volunteer bool
+	// SecondOnly: taken only as the second of the two while ours are there (a volunteer whose
+	// record this node found itself).
+	SecondOnly bool
 	// Provider names who hosts it (an autonomous system or an operator); empty: not known.
 	Provider string
+	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
+	Owner, Net24 string
 }
 
 // AnchorChooserConfig configures an AnchorChooser.
@@ -50,7 +55,7 @@ type AnchorChooserConfig struct {
 }
 
 // AnchorChooser keeps the choice of the account's anchors: by rendezvous hashing of the account and
-// the anchor, of different providers, at most one of them voluntary, and kept until an anchor leaves
+// the anchor, of different providers, at most one of them voluntary (two while ours are gone), and kept until an anchor leaves
 // the list or is out of reach for AnchorHysteresis.
 type AnchorChooser struct {
 	cfg AnchorChooserConfig
@@ -62,6 +67,10 @@ type AnchorChooser struct {
 	// for AnchorHysteresis after started, while the relays are still being found.
 	unnamed map[[32]byte]bool
 	started time.Time
+	// volunteers are the voluntary anchors of the last choice. Ours are out of reach since
+	// oursSilent (one failed and none answered since), and none of ours is known since noOurs.
+	volunteers         map[[32]byte]bool
+	oursSilent, noOurs time.Time
 }
 
 var chosenKey, listKey = []byte("chosen"), []byte("list")
@@ -87,6 +96,13 @@ func NewAnchorChooser(cfg AnchorChooserConfig) *AnchorChooser {
 func (c *AnchorChooser) Report(id [32]byte, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.volunteers[id] {
+		if ok {
+			c.oursSilent = time.Time{}
+		} else if c.oursSilent.IsZero() {
+			c.oursSilent = c.cfg.Now()
+		}
+	}
 	if ok {
 		delete(c.down, id)
 	} else if _, known := c.down[id]; !known {
@@ -133,19 +149,45 @@ func (c *AnchorChooser) Choose() [][32]byte {
 		since, ok := c.down[id]
 		return ok && now.Sub(since) >= AnchorHysteresis
 	}
+	c.volunteers = map[[32]byte]bool{}
+	known := false
+	for id, a := range byID {
+		if a.Volunteer {
+			c.volunteers[id] = true
+		} else {
+			known = true
+		}
+	}
+	if known {
+		c.noOurs = time.Time{}
+	} else if c.noOurs.IsZero() {
+		c.noOurs = now
+	}
+	long := func(since time.Time) bool { return !since.IsZero() && now.Sub(since) >= AnchorHysteresis }
+	alone := long(c.oursSilent) || long(c.noOurs) // two volunteers may be chosen
 	// the kept ones stay while they are in the list and within reach, and follow the rules of a
-	// choice: never two volunteers, and one provider only while there is no other
+	// choice: two volunteers only while ours are gone, and one provider only while there is no other
 	var next []AnchorCandidate
 	another := func() bool {
 		for id, a := range byID {
-			if _, silent := c.down[id]; !silent && !slices.Contains(c.current, id) && fits(next, a, false) {
+			if _, silent := c.down[id]; !silent && !slices.Contains(c.current, id) && fits(next, a, false, alone) {
 				return true
 			}
 		}
 		return false
 	}
-	for _, id := range c.current {
-		if a, ok := byID[id]; ok && !gone(id) && fits(next, a, true) && (fits(next, a, false) || !another()) {
+	kept := slices.Clone(c.current) // those that may only join another go last
+	slices.SortStableFunc(kept, func(a, b [32]byte) int {
+		rank := func(id [32]byte) int {
+			if byID[id].SecondOnly {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Compare(rank(a), rank(b))
+	})
+	for _, id := range kept {
+		if a, ok := byID[id]; ok && !gone(id) && fits(next, a, true, alone) && (fits(next, a, false, alone) || !another()) {
 			next = append(next, a)
 		}
 	}
@@ -164,16 +206,19 @@ func (c *AnchorChooser) Choose() [][32]byte {
 	slices.SortFunc(rest, func(a, b AnchorCandidate) int {
 		return cmp.Or(cmp.Compare(silent(a), silent(b)), bytes.Compare(score(b), score(a)))
 	})
-	for _, anyProvider := range []bool{false, true} {
-		for _, a := range rest {
-			if len(next) < AnchorCount && !gone(a.ID) && fits(next, a, anyProvider) {
-				next = append(next, a)
+	// a second volunteer only when nothing else fills the place
+	for _, two := range []bool{false, alone} {
+		for _, anyProvider := range []bool{false, true} {
+			for _, a := range rest {
+				if len(next) < AnchorCount && !gone(a.ID) && fits(next, a, anyProvider, two) {
+					next = append(next, a)
+				}
 			}
 		}
 	}
 	// nothing to put in the place of an anchor out of reach: it stays
-	for _, id := range c.current {
-		if a, ok := byID[id]; ok && len(next) < AnchorCount && fits(next, a, true) {
+	for _, id := range kept {
+		if a, ok := byID[id]; ok && len(next) < AnchorCount && fits(next, a, true, alone) {
 			next = append(next, a)
 		}
 	}
@@ -190,11 +235,24 @@ func (c *AnchorChooser) Choose() [][32]byte {
 	return slices.Clone(ids)
 }
 
-// fits says whether a may join chosen: not there yet, no second voluntary anchor and, unless
-// anyProvider, no second anchor of one provider.
-func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider bool) bool {
+// fits says whether a may join chosen: not there yet and, unless anyProvider, no second anchor of
+// one provider. An anchor that is SecondOnly is the first only while ours are gone
+// (twoVolunteers). With a voluntary one among the two they share no owner, provider or /24, and both
+// are voluntary only with twoVolunteers.
+func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider, twoVolunteers bool) bool {
+	same := func(x, y string) bool { return x != "" && x == y }
+	if a.SecondOnly && len(chosen) == 0 && !twoVolunteers {
+		return false
+	}
 	for _, c := range chosen {
-		if c.ID == a.ID || c.Volunteer && a.Volunteer || !anyProvider && a.Provider != "" && c.Provider == a.Provider {
+		if c.ID == a.ID || !anyProvider && same(c.Provider, a.Provider) {
+			return false
+		}
+		if !c.Volunteer && !a.Volunteer {
+			continue
+		}
+		if c.Volunteer && a.Volunteer && !twoVolunteers ||
+			same(c.Owner, a.Owner) || same(c.Provider, a.Provider) || same(c.Net24, a.Net24) {
 			return false
 		}
 	}
@@ -227,12 +285,36 @@ func configuredAnchors(list func() [][32]byte, now func() time.Time) func() []An
 }
 
 func (r *Runtime) anchorChooser() *AnchorChooser {
-	return NewAnchorChooser(AnchorChooserConfig{
+	cfg := AnchorChooserConfig{
 		Account: [32]byte(r.identity.NodeID),
 		Pool:    r.anchorPool(configuredAnchors(r.cfg.MailboxRelays, r.clock.Now)),
 		Now:     r.clock.Now,
 		KV:      r.cfg.Store.Store(AnchorNamespace),
+	}
+	if r.cfg.NoVolunteerAnchors {
+		return NewAnchorChooser(cfg)
+	}
+	var chooser *AnchorChooser
+	ours := cfg.Pool
+	book := NewVolunteerBook(VolunteerBookConfig{
+		Now:   r.clock.Now,
+		KV:    r.cfg.Store.Store(AnchorNamespace),
+		Found: r.volunteersFound,
+		Ours: func() (out [][32]byte) {
+			for _, a := range ours() {
+				out = append(out, a.ID)
+			}
+			return out
+		},
+		Alive:  r.anchorAlive,
+		Report: func(id [32]byte, ok bool) { chooser.Report(id, ok) },
 	})
+	cfg.Volunteers = book.Pool
+	chooser = NewAnchorChooser(cfg)
+	r.volunteerBook = book
+	r.wg.Add(1)
+	go r.watchVolunteers(book)
+	return chooser
 }
 
 // SignedAnchor is one anchor of the signed list.
@@ -351,6 +433,9 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 			return out
 		}
 		for _, o := range own {
+			if _, volunteer := r.volunteerOf(o.ID); volunteer {
+				continue // chosen from by the rules of volunteers only
+			}
 			if !slices.ContainsFunc(out, func(a AnchorCandidate) bool { return a.ID == o.ID }) {
 				out = append(out, o)
 			}
