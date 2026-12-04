@@ -6,6 +6,8 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
@@ -387,3 +389,29 @@ func (r *Runtime) HeldDatagramCircuits() int {
 
 // MayHoldDatagrams says whether the node would accept a datagram circuit offered for a source node.
 func (r *Runtime) MayHoldDatagrams(source []byte) bool { return r.relayc.mayHoldDatagrams(source) }
+
+// OfferIntro hands the chat directory of a node an introduction, as a link or a letter would.
+func OfferIntro(r *Runtime, account [32]byte, in *chatpb.Intro) error {
+	return r.chatDirectory().(chat.Introducer).Offer(account, in)
+}
+
+// PrivateQueueOf is the queue this node writes to account into.
+func PrivateQueueOf(r *Runtime, account [32]byte) []byte {
+	got, ok := r.chatDirectory().(*chat.KnownDir).Introduced(account)
+	if !ok {
+		return nil
+	}
+	return got.Private.GetQueue()
+}
+
+// GroupCardLen is the length of the card of the group pass of a space.
+func GroupCardLen(r *Runtime, ctx context.Context, space string) (int, error) {
+	in, err := r.accessMgr.GroupPass(ctx, space)
+	if err != nil {
+		return 0, err
+	}
+	return len(in.Card), nil
+}
+
+// EndPersonalLink ends the link whose queue has this name, as its first introduction does.
+func EndPersonalLink(r *Runtime, name string) { r.endPersonalLink(name) }

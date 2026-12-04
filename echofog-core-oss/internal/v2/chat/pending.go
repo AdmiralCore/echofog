@@ -189,6 +189,9 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	if status, transient := s.introduce(l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
 	}
+	if in.Intro != nil {
+		s.rememberIntro(envelope)
+	}
 
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node
@@ -325,7 +328,7 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 
 // taken is what follows a letter the application took, with the state of its ratchet saved.
 func (s *Service) taken(l *letter) {
-	confirm := l.pm.GetControl() == nil
+	confirm := confirmed(l.pm)
 	if confirm {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}
@@ -430,7 +433,7 @@ func (s *Service) offer(p pendingLetter) {
 	// to move the ratchet.
 	l.Handed = true
 	_ = s.pendingPut(h, l.pendingLetter)
-	if pm.GetControl() == nil {
+	if confirmed(pm) {
 		s.receipt(p.Node, p.ID)
 	}
 }

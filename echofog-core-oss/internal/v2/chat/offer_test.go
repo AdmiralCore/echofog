@@ -169,4 +169,26 @@ func TestAFirstLetterWithAnIntroIsReadWithoutADirectory(t *testing.T) {
 	if _, ok := e.dirFor(a.self.Node).Introduced(b.self.Node); !ok {
 		t.Fatal("the introduction was not kept")
 	}
+	if !a.svc.TookIntro(envs[0]) || a.svc.TookIntro(envs[0]) {
+		t.Fatal("the letter that came with an introduction is told of once")
+	}
+	// a letter without one is not
+	c, d := e.w.newPeer(), e.w.newPeer()
+	e.dhtDown = false
+	e.w.mu.Lock()
+	e.w.down[d.self.Device] = true
+	e.w.mu.Unlock()
+	e.w.send(c, d, "plain")
+	e.w.pass(c, 5*time.Second)
+	e.w.mu.Lock()
+	plain := e.w.mail[d.self.Node]
+	e.w.mu.Unlock()
+	if len(plain) == 0 {
+		t.Fatal("nothing was deposited for d")
+	}
+	{
+		if d.svc.receive(context.Background(), plain[0]); d.svc.TookIntro(plain[0]) {
+			t.Fatal("a letter without an introduction is told of")
+		}
+	}
 }

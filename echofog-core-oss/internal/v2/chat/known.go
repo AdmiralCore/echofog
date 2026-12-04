@@ -780,6 +780,8 @@ type Introduction struct {
 	Recovery *chatpb.QueueRef
 	Meet     []byte
 	until    time.Time // the end of the anchors object
+	// Hash names the version of the card (chatpb.CardHash).
+	Hash []byte
 }
 
 const (
@@ -791,6 +793,11 @@ const (
 
 // ErrBadIntro is an intro whose objects do not hold for the account that sent it.
 var ErrBadIntro = errors.New("chat: the introduction does not hold")
+
+// introKeeper is a Directory that says what it keeps of introductions.
+type introKeeper interface {
+	Introduced(account [32]byte) (Introduction, bool)
+}
 
 // Introducer is the optional part of a Directory that takes introductions.
 type Introducer interface {
@@ -815,8 +822,9 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	if err != nil {
 		return err
 	}
-	if old, ok := d.Introduced(account); ok && got.Seq < old.Seq {
-		return nil
+	old, ok := d.Introduced(account)
+	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
+		return nil // older, or a link where the account itself has spoken
 	}
 	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
 	if kept := d.cfg.Book.DeviceList(account); kept == nil || !pk.VouchedBy(kept) {
@@ -843,6 +851,12 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	return nil
 }
 
+// OfferLink takes the intro of a link of account that was opened here: until the account introduces
+// itself, letters go into the queue of the link.
+func (d *KnownDir) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
+	return d.Offer(account, &chatpb.Intro{Devices: in.GetDevices(), Prekeys: in.GetPrekeys(), Anchors: in.GetAnchors(), Private: in.GetQueue()})
+}
+
 // introduction checks the address part of an intro of account.
 func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introduction, error) {
 	an, err := objects.VerifyAnchors(in.GetAnchors(), now, 0)
@@ -850,12 +864,15 @@ func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introducti
 		return Introduction{}, fmt.Errorf("%w: anchors", ErrBadIntro)
 	}
 	for _, q := range []*chatpb.QueueRef{in.GetPrivate(), in.GetRecovery()} {
+		if q == nil && in.GetRecovery() == nil && in.GetPrivate() != nil {
+			continue // the intro of a link has one queue
+		}
 		if !slices.ContainsFunc(an.List, func(a objects.Anchor) bool { return bytes.Equal(a.Node[:], q.GetAnchor()) }) {
 			return Introduction{}, fmt.Errorf("%w: a queue on a relay that is not an anchor", ErrBadIntro)
 		}
 	}
 	return Introduction{Anchors: an.List, Seq: an.Seq, Private: in.GetPrivate(), Recovery: in.GetRecovery(),
-		Meet: slices.Clone(in.GetMeetSecret()), until: time.Unix(int64(an.NotAfter), 0)}, nil
+		Meet: slices.Clone(in.GetMeetSecret()), until: time.Unix(int64(an.NotAfter), 0), Hash: chatpb.CardHash(in.GetDevices(), in.GetAnchors())}, nil
 }
 
 type introduced struct {

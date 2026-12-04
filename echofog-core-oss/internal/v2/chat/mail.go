@@ -348,7 +348,12 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	last := errors.New("chat: no forwarding relay")
 	for _, via := range m.Via() {
-		st, err := m.Sender.Deposit(ctx, via, mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}, envelope)
+		to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
+		st, err := m.Sender.Deposit(ctx, via, to, envelope)
+		if err == nil && st == mailbox.StatusPowRequired { // a public queue: that of a contact link
+			to.Public, to.PowBits = true, mailbox.DefaultPowBits
+			st, err = m.Sender.Deposit(ctx, via, to, envelope)
+		}
 		if err != nil {
 			last = named(err)
 			continue

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/files"
 )
 
@@ -44,4 +45,9 @@ func SetBanAnswerWait(t testing.TB, d time.Duration) {
 	old := banAnswerWait
 	banAnswerWait = d
 	t.Cleanup(func() { banAnswerWait = old })
+}
+
+// PublishMailAlone writes the record of a node without a way into a group, with a made-up mail part.
+func PublishMailAlone(a *App, group string) {
+	a.publishMail(context.Background(), mailRT{}, convlog.Group(group), a.cfg.Groups.cfg.Pub)
 }

@@ -396,6 +396,7 @@ type Runtime struct {
 	dhtDialHook func(*objects.Card) DialOpt
 	// mailboxDialHook is the same for the dials of the forwarding relay F.
 	mailboxDialHook func(*objects.Card) DialOpt
+	card            cardState // the account card (card.go)
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
 	anchorBook     anchorBook
