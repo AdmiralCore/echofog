@@ -152,6 +152,8 @@ type ConversationDTO struct {
 	Request    bool  `json:"request"` // a stranger's chat: shown among the message requests
 	// Asks: a message request waits for a decision (protocol 2; a former contact's chat is a stranger's and asks nothing)
 	Asks bool `json:"asks,omitempty"`
+	// ByLink: the request came by the public link
+	ByLink bool `json:"byLink,omitempty"`
 	// HidesPresence: the contact asks not to be shown as online or last seen
 	HidesPresence bool `json:"hidesPresence,omitempty"`
 	// Upgraded: the chat runs on the log, so replies, threads, edits, deletes, reactions and pins
@@ -277,6 +279,8 @@ type GroupEvent struct {
 	ClipSeconds int    `json:"clipSeconds,omitempty"`
 	// callsnap: somebody in the call took a snapshot of this many tiles (MSG-BOOTH-1)
 	SnapTiles int `json:"snapTiles,omitempty"`
+	// callother: how many are in the other room of the voice channel
+	Count int `json:"count,omitempty"`
 	// calldice: a roll of fair dice or a coin among the people of the call
 	Dice *DiceDTO `json:"dice,omitempty"`
 	// callstage: the mode, the epoch and the speakers (call peers, hex); callhand: From raised (Up) or lowered a hand

@@ -78,6 +78,8 @@ type RingConfig struct {
 	// Mutual says whether the account is a contact of this node that has it as one too: only those
 	// ring. Blocked accounts are not heard at all.
 	Mutual, Blocked func(node [32]byte) bool
+	// ByLink says whether the account wrote by the public link and waits among the new ones.
+	ByLink func(node [32]byte) bool
 	// Chain, when set, builds the way to the account while the invitations go (a relayed path
 	// through its anchor).
 	Chain func(ctx context.Context, to [32]byte)
