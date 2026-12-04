@@ -182,3 +182,20 @@ func TestRequestsArrivingTogetherLoseNoneOfTheNewest(t *testing.T) {
 		}
 	}
 }
+
+// The room of a request counts the messages held, whatever numbers their author gave them.
+func TestNumbersWithGapsDoNotShrinkTheRoomOfARequest(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	o := newOutsider(t, w)
+	for s := uint64(0); s < app.MaxRequestMessages+3; s++ {
+		o.write(t, bob, 1000+2*s, int64(1000+s))
+	}
+	p, err := bob.app.ChatHistory(context.Background(), dmOf(o.node), "", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Messages) != app.MaxRequestMessages {
+		t.Fatalf("%d messages in a request, want %d", len(p.Messages), app.MaxRequestMessages)
+	}
+}

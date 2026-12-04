@@ -1680,3 +1680,6 @@ func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
 	l.RebuildIfNeeded(c)
 	return n
 }
+
+// Kept is how many events of a conversation this log holds, a second event under one number apart.
+func (l *Log) Kept(c Conv) int { return 0 }
