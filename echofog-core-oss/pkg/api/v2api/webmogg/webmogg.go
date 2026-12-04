@@ -102,6 +102,9 @@ func parse(b []byte) ([]byte, [][]byte, error) {
 		case idTracks, idBlockGroup:
 			continue
 		case idTrackEntry:
+			if len(tracks) != 0 {
+				return nil, nil, bad("a second track")
+			}
 			tracks = append(tracks, track{})
 			continue
 		}
