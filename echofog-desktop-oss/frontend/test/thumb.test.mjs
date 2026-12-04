@@ -106,16 +106,22 @@ test('the metadata of a group file and of a direct album name their thumbnails',
 // ---- the window -------------------------------------------------------------------------------------------------
 
 const calls = [];
+let attachments = async () => ({ media: [], files: [], links: [] });
 const transfers = writable({});
 let picture = () => new Promise(() => {});
 const stubs = {
-  '../../i18n/index.js': { t: writable((k) => k), tr: (k) => k },
+  '../../i18n/index.js': { t: writable((k) => k), lang: writable('ru'), tr: (k) => k },
   '../../stores/files.js': { transfers, accept: (id) => calls.push(['accept', id]), openFile: () => {}, progress: () => 0 },
   '../../stores/album.js': { openViewer: () => {}, pictureOf: (id) => { calls.push(['picture', id]); return picture(id); } },
   '../../album.js': rules,
   '../../thumb.js': { DM_THUMB, DM_THUMBS, GROUP_THUMB, dmThumbs, fileThumb, thumbOf },
-  '../../format.js': { bytes: String },
+  '../../format.js': { bytes: String, short: String, when: String },
   './context.js': { useChat: () => ({ openMenu() {} }) },
+  '../../api.js': { App: new Proxy({}, { get: (_, k) => async (...a) => (k === 'ChatAttachments' ? attachments(...a) : null) }), errText: String, copy: async () => true, openURL() {} },
+  '../../platform.js': { offers: () => false },
+  '../../stores/chats.js': { muted: writable(new Set()), loadChats: async () => {}, toggleMuted() {}, deleteContact() {}, blockPeer() {}, blockRequest() {}, unblockPeer() {} },
+  '../../stores/call.store.js': { isCallActive: writable(false) },
+  '../../stores/protocol.js': { isV2: writable(true) },
 };
 const chatStubs = {
   '../api.js': { App: new Proxy({}, { get: () => async () => [] }), on: () => () => {}, errText: (e, f) => f },
@@ -177,6 +183,23 @@ test('a single file of a group shows the thumbnail of its metadata, and only a p
   // the older keys of a file are held to the same rule
   const old = chats.norm({ id: 'm', author: 'a', text: 'p.jpg', file: { id: fid(1), name: 'p.jpg', size: 9, thumb: Buffer.from('<svg/>').toString('base64'), w: 5, h: 5 } }).file;
   assert.equal(old.thumb, '');
+});
+
+test('the media tab of a profile holds its thumbnails to the same rule', async () => {
+  const svg = Buffer.from('<svg/>').toString('base64');
+  const row = (id, extra) => ({ id, ts: 1, file: { id: fid(1), name: id + '.jpg', size: 9 }, ...extra });
+  const media = [
+    row('new', { metadata: JSON.stringify({ thumb: good }) }),
+    row('older', { file: { id: fid(2), name: 'older.jpg', size: 9, thumb: thumbs[1].b, w: 64, h: 64 } }),
+    row('bad', { file: { id: fid(3), name: 'bad.jpg', size: 9, thumb: svg, w: 5, h: 5 } }),
+    row('huge', { file: { id: fid(4), name: 'huge.jpg', size: 9, thumb: Buffer.from(jpg(4000, 3000)).toString('base64'), w: 192, h: 128 } }),
+  ];
+  attachments = async () => ({ media, files: [], links: [] });
+  const { default: Profile } = await import('../src/lib/features/chat/ContactProfile.svelte');
+  const { target } = mount(Profile, { conv: { id: 'c', kind: 'direct', ref: {}, peerId: 'bobnode', pubKey: 'bob', name: 'Боб', avatar: '', can: {}, request: false } });
+  await settle();
+  assert.deepEqual(shown(target), [urlOf(good), urlOf(thumbs[1])]);
+  assert.equal(byClass(target, 'tile').length, 4, 'one without a thumbnail keeps its tile');
 });
 
 // ---- the layout -------------------------------------------------------------------------------------------------
