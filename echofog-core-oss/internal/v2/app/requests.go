@@ -82,6 +82,11 @@ func (a *App) DismissRequest(node string) error {
 	if err != nil {
 		return err
 	}
+	return a.dropRequest(e)
+}
+
+// dropRequest forgets the conversation of a message request on this device.
+func (a *App) dropRequest(e ConvEntry) error {
 	cv, err := a.convs()
 	if err != nil {
 		return err

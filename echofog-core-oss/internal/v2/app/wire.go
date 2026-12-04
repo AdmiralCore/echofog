@@ -58,7 +58,17 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 			return a.isJoin(pm) // a join request is the blocked contact's own business with us
 		}
 	}
+	fresh := false
+	if !blocked {
+		// who may write, and the bounds of message requests (gate.go)
+		if pm, fresh = a.admit(ctx, from, pm); pm == nil {
+			return true
+		}
+	}
 	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
+		if fresh {
+			a.trimRequests()
+		}
 		return true
 	}
 	return a.OnGroupMessage(ctx, from, pm)
