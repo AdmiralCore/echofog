@@ -67,6 +67,15 @@ func (a *App) AcceptMessageRequest(peerID, alias string) error {
 	return n.AcceptMessageRequest(peerID, alias)
 }
 
+// DismissAllMessageRequests removes every message request and reports how many.
+func (a *App) DismissAllMessageRequests() (int, error) {
+	n := a.getAPI()
+	if n == nil {
+		return 0, errNodeNotStarted
+	}
+	return n.DismissAllMessageRequests()
+}
+
 // DismissMessageRequest removes a request without blocking.
 func (a *App) DismissMessageRequest(peerID string) error {
 	n := a.getAPI()

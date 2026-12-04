@@ -189,6 +189,8 @@ type Config struct {
 
 // App is the application layer of one node. It is safe for concurrent use.
 type App struct {
+	gate gate // who may write, and the bounds of message requests (gate.go)
+
 	cfg Config
 
 	lc        sync.Mutex // serializes Start and Stop

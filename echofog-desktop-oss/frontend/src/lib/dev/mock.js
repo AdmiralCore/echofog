@@ -881,6 +881,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     privacyMock.requests = privacyMock.requests.filter((x) => x.peer_id !== id);
     return null;
   },
+  DismissAllMessageRequests: () => { const n = privacyMock.requests.length; privacyMock.requests = []; return n; },
   DismissMessageRequest: (id) => { privacyMock.requests = privacyMock.requests.filter((x) => x.peer_id !== id); return null; },
   GetChatHistory: (peer) => [...(history[peer] || [])].reverse(),
   SendMessage: (pub, text) => {
@@ -1985,7 +1986,7 @@ if (!BRIDGE) setTimeout(() => logArrived('d:' + BOB, lmsg('d:' + BOB, { author: 
 if (BRIDGE) {
   const base = 'http://127.0.0.1:' + BRIDGE;
   const BRIDGED = ['GetMyID', 'GetMyPubKey', 'GetContacts', 'GetBlockedPeers', 'GetMessageRequests', 'AcceptMessageRequest',
-    'DismissMessageRequest', 'BlockPeer', 'UnblockPeer', 'ListGroups', 'ListGroupMembers', 'GetGroupInvite', 'SetGroupRole',
+    'DismissMessageRequest', 'DismissAllMessageRequests', 'BlockPeer', 'UnblockPeer', 'ListGroups', 'ListGroupMembers', 'GetGroupInvite', 'SetGroupRole',
     'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge

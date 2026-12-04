@@ -230,6 +230,10 @@ export function DeleteProfile(arg1, arg2) {
   return window['go']['main']['App']['DeleteProfile'](arg1, arg2);
 }
 
+export function DismissAllMessageRequests() {
+  return window['go']['main']['App']['DismissAllMessageRequests']();
+}
+
 export function DismissMessageRequest(arg1) {
   return window['go']['main']['App']['DismissMessageRequest'](arg1);
 }

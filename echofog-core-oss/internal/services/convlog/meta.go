@@ -90,13 +90,18 @@ type Meta struct {
 	// Chans: a group's channels other than the main one, where each ends and where its reader is.
 	Chans map[string]*ChanStat `json:"chans,omitempty"`
 
+	// Kept counts the events stored under their author and number (forks apart). Counted says it is whole: a
+	// state an older build wrote has neither, and Log.Kept makes the count once.
+	Kept    int  `json:"kept,omitempty"`
+	Counted bool `json:"counted,omitempty"`
+
 	// Clean is metaClean once the stored events hold no bodyless copy that an older build kept (see
 	// Log.heal).
 	Clean int `json:"clean,omitempty"`
 }
 
 func newMeta(c Conv) *Meta {
-	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen, Clean: metaClean}
+	m := &Meta{Conv: c.ID.String(), Kind: c.Kind, VV: map[string]uint64{}, Max: map[string]uint64{}, Gen: applyGen, Clean: metaClean, Counted: true}
 	switch c.Kind {
 	case KindDM:
 		m.Peer = peerHex(c.Peer)

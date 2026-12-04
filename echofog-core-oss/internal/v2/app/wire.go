@@ -58,10 +58,26 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 			return a.isJoin(pm) // a join request is the blocked contact's own business with us
 		}
 	}
+	var fresh *convlog.Conv // the direct chat of a request this message may begin
 	if !blocked {
+		// who may write, and the bounds of message requests (gate.go)
+		if pm, fresh = a.admit(ctx, from, pm); pm == nil {
+			return true
+		}
 		a.noteCarrier(from, pm) // before it shows: it may be read at once
 	}
-	if r, ok := a.cfg.Convs.(Receiver); ok && r.Receive(ctx, from, pm) {
+	node := ""
+	if fresh != nil {
+		node = hex.EncodeToString(from[:])
+		a.holdRequest(node)
+	}
+	r, ok := a.cfg.Convs.(Receiver)
+	taken := ok && r.Receive(ctx, from, pm)
+	if fresh != nil {
+		a.settleRequest(node, *fresh)
+		a.trimRequests()
+	}
+	if taken {
 		return true
 	}
 	return a.OnGroupMessage(ctx, from, pm)

@@ -116,6 +116,7 @@
         <option value="contacts">{$t('settings.who.contacts')}</option>
       </select>
     </label>
+    {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.contactsOnlyHint')}</p>{/if}
     <label>{$t('settings.whoCalls')}
       <select value={privacy.calls} disabled={!!busy} on:change={(e) => set({ calls: e.currentTarget.value })}>
         <option value="contacts">{$t('settings.who.contacts')}</option>
@@ -123,6 +124,7 @@
         <option value="nobody">{$t('settings.who.nobody')}</option>
       </select>
     </label>
+    {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.callsContactsOnlyHint')}</p>{/if}
     <p class="small faint">{$t('settings.groupCallsNote')}{#if saved} <span class="ok">{$t('settings.savedNow')}</span>{/if}</p>
   {/if}
 

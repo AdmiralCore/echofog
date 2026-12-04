@@ -655,6 +655,7 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 	}
 	switch mode {
 	case modeReplay:
+		t.meta.Kept++
 		if !bytes.Equal(store, raw) {
 			t.put(ekey, store)
 		}
@@ -672,6 +673,7 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 			return
 		}
 		t.head = append(t.head, storage.Entry{Key: ekey, Value: store})
+		t.meta.Kept++
 	}
 	if e.Seq > t.meta.Max[author] {
 		t.meta.Max[author] = e.Seq
@@ -1679,4 +1681,26 @@ func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
 	}
 	l.RebuildIfNeeded(c)
 	return n
+}
+
+// Kept is how many events of a conversation this log holds, a second event under one number apart. The state
+// of the conversation tells it; only one an older build wrote is counted, once.
+func (l *Log) Kept(c Conv) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	bc := l.bc(c.ID)
+	if !l.st.Exists(metaKey(bc)) {
+		return 0
+	}
+	m := l.loadMeta(bc, c)
+	if m.Counted {
+		return m.Kept
+	}
+	entries, err := l.st.FindValues(bs(pfxEvent+bc+"/"), 0)
+	if err != nil {
+		return m.Kept
+	}
+	m.Kept, m.Counted = len(entries), true
+	_ = l.saveMeta(bc, m) // not kept: counted again next time
+	return m.Kept
 }

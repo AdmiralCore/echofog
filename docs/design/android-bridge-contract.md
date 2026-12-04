@@ -30,7 +30,8 @@ in its own dialog first.
   and `Register`, `Recover`, `Login`, `Lock` and `Logout` are not listed.
 - Network: `GetNetworkStatus`, `GetAccessStatus`, `ParseInvite`, `JoinInvite`*.
 - Contacts: `GetContacts`, `GetContactLink`, `AddContactByKey`*, `DeleteContact`, `SetContactProfile`,
-  `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`.
+  `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`,
+  `DismissAllMessageRequests`.
 - Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
   `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
@@ -76,7 +77,8 @@ every chat of `ChatList` again.
   SetGroupRole, TransferGroupOwnership
 - `backends_v2_groupcall.go`: ActiveGroupCall, EndGroupCall, EndRoomCall, KeepGroupCallAlive, KeepRoomCallAlive,
   LeaveRoomCall, StartGroupCall, StartRoomCall
-- `backends_v2_net.go`: AcceptMessageRequest, BlockPeer, DeleteContact, DismissMessageRequest, GetAccessStatus,
+- `backends_v2_net.go`: AcceptMessageRequest, BlockPeer, DeleteContact, DismissAllMessageRequests,
+  DismissMessageRequest, GetAccessStatus,
   GetBlockedPeers, GetContacts, GetGuardStatus, GetNetworkStatus→GetNetworkStats, JoinInvite, ParseInvite,
   RemoveJoinedPeer, RotateAccessSecret, SetAccessMode, SetContactProfile, UnblockPeer
 - `backends_v2_vpn.go`: StartVPNVia

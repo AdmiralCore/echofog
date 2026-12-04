@@ -124,6 +124,24 @@ func (n *v1ContactBackend) DismissMessageRequest(peerID string) error {
 	return c.DismissRequest(peerID)
 }
 
+// DismissAllMessageRequests removes every request, as DismissMessageRequest does one, and reports how many.
+func (n *v1ContactBackend) DismissAllMessageRequests() (int, error) {
+	c, err := n.contactsReady()
+	if err != nil {
+		return 0, err
+	}
+	list, err := c.Requests()
+	if err != nil {
+		return 0, err
+	}
+	for i, r := range list {
+		if err := c.DismissRequest(r.PeerID); err != nil {
+			return i, err
+		}
+	}
+	return len(list), nil
+}
+
 // CanRing reports whether a direct call from peer may ring (blocked peers and, by default,
 // strangers may not).
 func (n *v1ContactBackend) CanRing(peerID string) bool {

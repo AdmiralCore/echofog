@@ -856,6 +856,13 @@ export async function dismissRequest(conv) {
   await loadChats();
 }
 
+/** Removes every message request at once. */
+export async function dismissAllRequests() {
+  await App.DismissAllMessageRequests();
+  if (get(chats).find((c) => c.id === get(activeId))?.request) closeOpen();
+  await loadChats();
+}
+
 /** Blocks a person: nothing from them arrives any more, and they are not told. */
 export async function blockPeer(conv) {
   await App.BlockPeer(conv.peerId);
