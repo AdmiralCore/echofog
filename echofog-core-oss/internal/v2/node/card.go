@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -53,10 +54,11 @@ var (
 
 // cardState is what the account card of a node needs between calls.
 type cardState struct {
-	mu     sync.Mutex
-	wanted map[[32]byte]bool    // anchors of others being asked for
-	vain   time.Time            // when the queue of a link was last waited for in vain
-	onLink func([32]byte, bool) // told of letters by links
+	mu      sync.Mutex
+	wanted  map[[32]byte]bool    // anchors of others being asked for
+	vain    time.Time            // when the queue of a link was last waited for in vain
+	onLink  func([32]byte, bool) // told of letters by links
+	fetched map[[32]byte]string  // the link queue of a letter fetched, by its hash
 }
 
 // keptAnchors is the signed anchors of this account as the store keeps them.
@@ -428,18 +430,42 @@ const PersonalLinkPrefix = "pass:"
 // linkTaken ends a personal link with the first introduction that came into its queue.
 func (r *Runtime) linkTaken(svc *chat.Service) func(mailbox.QueueRole, string, []byte) {
 	return func(role mailbox.QueueRole, name string, blob []byte) {
-		if role != mailbox.RoleLink {
-			return
-		}
-		from, ok := svc.TookIntroFrom(blob)
-		if !ok {
-			return
-		}
-		public := !strings.HasPrefix(name, PersonalLinkPrefix)
-		if !public {
+		if role == mailbox.RoleLink && strings.HasPrefix(name, PersonalLinkPrefix) && svc.TookIntro(blob) {
 			r.endPersonalLink(name)
 		}
-		r.TellLinkLetter(from, public)
+	}
+}
+
+// maxFetched bounds the letters of link queues remembered until they are opened.
+const maxFetched = 256
+
+// linkFetched remembers the queue of a letter fetched from the queue of a link.
+func (r *Runtime) linkFetched(role mailbox.QueueRole, name string, blob []byte) {
+	if role != mailbox.RoleLink {
+		return
+	}
+	r.card.mu.Lock()
+	defer r.card.mu.Unlock()
+	if r.card.fetched == nil || len(r.card.fetched) >= maxFetched {
+		r.card.fetched = map[[32]byte]string{}
+	}
+	r.card.fetched[sha256.Sum256(blob)] = name
+}
+
+// linkIntroduced tells of an introduction that held in a letter of a link queue. A personal link is
+// told of once: the other letters fetched from its queue are those of a stranger.
+func (r *Runtime) linkIntroduced(account [32]byte, envelope []byte) {
+	h := sha256.Sum256(envelope)
+	r.card.mu.Lock()
+	name, ok := r.card.fetched[h]
+	delete(r.card.fetched, h)
+	public := !strings.HasPrefix(name, PersonalLinkPrefix)
+	if ok && !public {
+		maps.DeleteFunc(r.card.fetched, func(_ [32]byte, n string) bool { return n == name })
+	}
+	r.card.mu.Unlock()
+	if ok {
+		r.TellLinkLetter(account, public)
 	}
 }
 

@@ -214,6 +214,7 @@ func (r *Runtime) registerChat() {
 		}
 	}
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
+	cfg.Introducing = r.linkIntroduced
 	if kd, ok := cfg.Dir.(*chat.KnownDir); ok && mailDir != nil {
 		cfg.Addresses = introAddresses{r: r, known: kd, announced: mailDir}
 	}
@@ -245,6 +246,7 @@ func (r *Runtime) registerChat() {
 			Now:       r.clock.Now,
 			// the letters of one answer together: a call signal among them goes first
 			HandleBatch: mailBatch(svc),
+			Handling:    r.linkFetched,
 			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
 			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
 			Limited:     func() bool { return r.Background() == BackgroundLimited },

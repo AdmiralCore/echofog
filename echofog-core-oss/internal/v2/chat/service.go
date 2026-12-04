@@ -104,6 +104,8 @@ type ServiceConfig struct {
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
+	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
 	// when Mail is a QueueMail.
 	Addresses Addresses
@@ -187,7 +189,7 @@ type Service struct {
 	// asked is when the recovery queue of an account was last asked for its address
 	asked map[[32]byte]time.Time
 	// cameWithIntro are the latest letters whose introduction held (TookIntro)
-	cameWithIntro []tookIntro
+	cameWithIntro [][32]byte
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
 	// again marks the accounts something became due for while a worker had them (pass.go)
