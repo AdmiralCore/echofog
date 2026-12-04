@@ -61,9 +61,16 @@ func TestItemsNameTheirQueue(t *testing.T) {
 	if err != nil || old.Items[0].Queue != nil {
 		t.Fatalf("%+v %v", old, err)
 	}
-	long := Items{Req: 1, Items: []Item{{ID: []byte{1}, Queue: make([]byte, QueueSize+1)}}}.Append(nil)
-	if _, err := ParseItems(long); !errors.Is(err, ErrBadFrame) {
-		t.Fatalf("long queue: %v", err)
+	for _, n := range []int{1, 5, QueueSize - 1, QueueSize + 1} {
+		raw := Items{Req: 1, Items: []Item{{ID: []byte{1}, Queue: make([]byte, n)}}}.Append(nil)
+		if _, err := ParseItems(raw); !errors.Is(err, ErrBadFrame) {
+			t.Errorf("a queue of %d bytes: %v", n, err)
+		}
+	}
+	// the field may be absent, not present and empty
+	empty := pbBytes(pbUint(nil, 1, 1), 2, append(pbBytes(nil, 1, []byte{1}), 0x22, 0x00))
+	if _, err := ParseItems(empty); !errors.Is(err, ErrBadFrame) {
+		t.Errorf("an empty queue field: %v", err)
 	}
 }
 
