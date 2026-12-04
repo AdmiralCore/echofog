@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +105,7 @@ func TestAnOldCallOrOneWithoutAStampIsAMissedOne(t *testing.T) {
 
 func TestOnlyAMutualContactRings(t *testing.T) {
 	g := newRingRig(t)
+	g.who = "everyone"
 	g.r.Handle(asking, signal("call_p", chatpb.CallKind_CALL_KIND_INVITE), g.now)
 	g.r.Handle(barred, signal("call_b", chatpb.CallKind_CALL_KIND_INVITE), g.now)
 	if got := g.states(); got != "missed" || g.kinds() != "" {
@@ -200,5 +202,66 @@ func TestTheSameCallOverTheSessionAndOutOfTheMailboxRingsOnce(t *testing.T) {
 	g.r.Handle(friend, invite, time.Time{})
 	if got := g.states(); got != "incoming" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// stranger is the n-th account nobody here knows.
+func stranger(n int) [32]byte { return [32]byte{0xee, byte(n), byte(n >> 8)} }
+
+// Whatever strangers send, the call of a friend still rings and ours is still ours.
+func TestStrangersPushOutNeitherTheCallOfAFriendNorOurs(t *testing.T) {
+	g := newRingRig(t)
+	g.who = "everyone"
+	g.r.Handle(friend, signal("call_f", chatpb.CallKind_CALL_KIND_INVITE), g.now)
+	ours, err := g.r.Start(friend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-g.waits
+	for n := range 600 {
+		g.r.Handle(stranger(n), signal(fmt.Sprint("call_s", n), chatpb.CallKind_CALL_KIND_INVITE), g.now)
+		g.r.Handle(stranger(n), signal(fmt.Sprint("call_c", n), chatpb.CallKind_CALL_KIND_CANCEL), g.now)
+	}
+	if _, err := g.r.Accept("call_f"); err != nil {
+		t.Fatalf("the call of the friend: %v", err)
+	}
+	g.r.HangUp(ours)
+	if got := g.kinds(); !strings.HasSuffix(got, "cancel") {
+		t.Fatalf("our call was forgotten: %q", got)
+	}
+}
+
+// A stranger leaves one missed call a minute, and a cancel of a call nobody heard of leaves none.
+func TestAStrangerIsHeardOnceAMinute(t *testing.T) {
+	g := newRingRig(t)
+	g.who = "everyone"
+	g.r.Handle(asking, signal("call_lone", chatpb.CallKind_CALL_KIND_CANCEL), g.now)
+	for n := range 5 {
+		g.r.Handle(asking, signal(fmt.Sprint("call_", n), chatpb.CallKind_CALL_KIND_INVITE), g.now)
+	}
+	if got := g.states(); got != "missed" {
+		t.Fatalf("five calls and a lone cancel: %q", got)
+	}
+	g.now = g.now.Add(61 * time.Second)
+	g.r.Handle(asking, signal("call_later", chatpb.CallKind_CALL_KIND_INVITE), g.now)
+	if got := g.states(); got != "missed,missed" {
+		t.Fatalf("a minute later: %q", got)
+	}
+}
+
+// With calls of contacts only (the default) or of nobody, a stranger is counted and nothing else.
+func TestWithContactsOnlyAStrangerIsOnlyCounted(t *testing.T) {
+	g := newRingRig(t)
+	for n, who := range []string{"", "contacts", "nobody"} {
+		g.who = who
+		g.r.Handle(stranger(n), signal(fmt.Sprint("call_", n), chatpb.CallKind_CALL_KIND_INVITE), g.now)
+		g.r.Handle(stranger(n), signal(fmt.Sprint("call_", n), chatpb.CallKind_CALL_KIND_CANCEL), g.now)
+	}
+	if g.states() != "" || g.kinds() != "" {
+		t.Fatalf("%q, answered %q", g.states(), g.kinds())
+	}
+	c, ok := any(g.r).(interface{ Strangers() uint64 })
+	if !ok || c.Strangers() != 3 {
+		t.Fatal("the calls of strangers are not counted")
 	}
 }
