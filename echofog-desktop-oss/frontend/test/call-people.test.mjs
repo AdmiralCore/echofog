@@ -55,7 +55,7 @@ test('a device of no known account is an unknown participant with a short ID, un
 });
 
 test('the roster is read again while a call lasts, and no longer after it', async () => {
-  await load();
+  const peers = await load();
   const state = writable({ inCall: false });
   let tick = null, cleared = 0, reads = 0;
   const timers = { set: (f) => { tick = f; return 7; }, clear: () => { cleared++; tick = null; } };
@@ -65,6 +65,7 @@ test('the roster is read again while a call lasts, and no longer after it', asyn
   state.set({ inCall: true, isMicMuted: true });
   await tick();
   assert.equal(reads, 1);
+  assert.equal(get(peers.peerName)(ANN_DEV), 'Яна', 'what the roster says now shows');
   state.set({ inCall: false });
   assert.equal(cleared, 1);
   assert.equal(tick, null);
