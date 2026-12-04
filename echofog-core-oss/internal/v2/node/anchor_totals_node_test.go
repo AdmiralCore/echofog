@@ -17,13 +17,14 @@ func TestTheTotalsOfAnAnchorComeFromTheConfigurationOfTheNode(t *testing.T) {
 			c.Profile = node.Profile{Platform: p, Roles: []node.Role{node.RoleMailbox}}
 			c.MailboxTotalItems, c.MailboxTotalBytes = 150_000, 150<<20
 			c.MailboxQuotaItemsPerDay = 70_000
+			c.MailboxQuotaBytesPerDay = 300 << 20
 		})
 		n.start(t)
 		return n
 	}
 	want := mailbox.AnchorLimits()
 	want.TotalItems, want.TotalBytes = 150_000, 150<<20
-	want.QuotaItemsPerDay = 70_000
+	want.QuotaItemsPerDay, want.QuotaBytesPerDay = 70_000, 300<<20
 	if got := node.MailboxLimits(relayOn(node.PlatformServer).rt); got != want {
 		t.Fatalf("a server: %+v", got)
 	}
