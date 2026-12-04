@@ -1,6 +1,7 @@
 package chatpb
 
 import (
+	"crypto/sha256"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -26,12 +27,61 @@ type Letter struct {
 	Content []byte
 }
 
-// SignMemberLetter builds a letter for the box sealed to the node to with eph and kem.
-func SignMemberLetter(device *keys.Signer, devices []byte, to, eph [32]byte, kem, content []byte) ([]byte, error) {
-	return nil, invalid("member letters are not implemented")
+// letterSigned is what the device key signs; every part before the content has a fixed length.
+func letterSigned(account, device keys.AKey, to, eph [32]byte, kem, content []byte) []byte {
+	sum := sha256.Sum256(kem)
+	b := append([]byte(MemberLetterLabel), account...)
+	b = append(b, device...)
+	b = append(b, to[:]...)
+	b = append(b, eph[:]...)
+	b = append(b, sum[:]...)
+	return append(b, content...)
 }
 
-// OpenMemberLetter checks a letter taken from a box.
+// SignMemberLetter builds a letter for the box sealed to the node to with eph and kem.
+func SignMemberLetter(device *keys.Signer, devices []byte, to, eph [32]byte, kem, content []byte) ([]byte, error) {
+	if n := len(content); n < 1 || n > MaxLetterContent {
+		return nil, invalid("letter content of %d bytes", n)
+	}
+	if len(kem) != KEMCiphertextLen {
+		return nil, invalid("kem ciphertext of %d bytes", len(kem))
+	}
+	dl, err := objects.VerifyDeviceList(devices, time.Now())
+	if err != nil || !dl.Contains(device.Public()) {
+		return nil, invalid("the device list does not name the signing device")
+	}
+	sig := device.Sign(letterSigned(dl.Account, device.Public(), to, eph, kem, content))
+	return objects.Marshal(&MemberLetter{Devices: devices, Device: device.Public(), Content: content, Sig: sig})
+}
+
+// OpenMemberLetter checks a letter taken from the box that was sealed to the node to with eph and
+// kem. member says, by the receiver's copy of the space log, whether the account of the device list
+// is a member that may still use the device. The content is returned only after every check, and
+// nothing of it is read here.
 func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, member func(*objects.DeviceList) bool) (*Letter, error) {
-	return nil, invalid("member letters are not implemented")
+	if len(b) > MaxEnvelope || len(kem) != KEMCiphertextLen {
+		return nil, invalid("member letter of a wrong size")
+	}
+	m := &MemberLetter{}
+	if err := parse(b, m); err != nil {
+		return nil, err
+	}
+	if n := len(m.GetContent()); n < 1 || n > MaxLetterContent || len(m.GetDevices()) > maxLetterDevices {
+		return nil, invalid("member letter with parts of a wrong size")
+	}
+	dl, err := objects.VerifyDeviceList(m.GetDevices(), now)
+	if err != nil {
+		return nil, invalid("member letter: %v", err)
+	}
+	device, err := keys.ParseKind(m.GetDevice(), keys.Ed25519)
+	if err != nil || !dl.Contains(device) {
+		return nil, invalid("member letter from a device the list does not name")
+	}
+	if err := keys.Verify(device, letterSigned(dl.Account, device, to, eph, kem, m.GetContent()), m.GetSig()); err != nil {
+		return nil, invalid("member letter signature")
+	}
+	if member == nil || !member(dl) {
+		return nil, invalid("member letter of an account that is not a member")
+	}
+	return &Letter{Devices: dl, Device: device, Content: m.GetContent()}, nil
 }

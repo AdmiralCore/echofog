@@ -184,8 +184,34 @@ k = HKDF-SHA256(ikm = X25519(eph_sk, seal_key) ‖ ss_kem, salt = empty,
 box = ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph ‖ kem, content)
 ```
 
-A parser refuses a `kem` of any other length. The content of such a box and how it authenticates its
-sender are defined with the delivery of space mail; this version defines the keys and the envelope.
+A parser refuses a `kem` of any other length. The content of such a box is a `MemberLetter`; the
+anchor that holds the envelope learns nothing of the sender from it.
+
+```
+message MemberLetter {
+  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6)
+  bytes device = 2;       // akey of the sending device key, named by that list
+  bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
+  bytes sig = 4;          // Ed25519 by the device key
+}
+sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
+         ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
+```
+
+| Field | Limit | A letter that breaks it |
+|---|---|---|
+| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `device` | an Ed25519 akey that the list names | is refused whole |
+| `content` | 1..49152 bytes | is refused whole |
+| `sig` | verifies over the bytes above | is refused whole |
+
+A receiver checks the list, the device, the signature and then the membership, and reads nothing of
+`content` before all four pass. The letter is taken only if the account of the list is a member of the
+space by the receiver's own copy of the space log and, when the receiver holds a newer device list of
+that account, only if that list names the device too. The account, the recipient and the box are under
+the signature, so a letter cannot be moved to another recipient or box, nor claimed by another account
+that lists the same device. This signature is what authenticates the sender of whatever a letter
+carries, a room announcement included.
 
 ### 4.3 Plaintext
 
