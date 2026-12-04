@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	mrand "math/rand/v2"
 	"sync"
 	"time"
@@ -99,6 +100,7 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
+	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
@@ -376,6 +378,7 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 		s.talkLocked(to)
 	}
 	s.mu.Unlock()
+	s.dlOut(it, "queued", "", "")
 	s.emitStatus(id, StateWaiting)
 	s.notifyAccount(to) // due now: not at the next tick
 	return id, nil
@@ -455,6 +458,7 @@ func (s *Service) set(it *item, st State, next time.Time) {
 	_ = s.persist(it)
 	s.mu.Unlock()
 	if changed {
+		s.dlState(it, st)
 		s.emitStatus(it.ID, st)
 	}
 }
@@ -479,6 +483,7 @@ func (s *Service) retry(it *item, st State) {
 	if !s.cfg.NoJitter {
 		pause = time.Duration(float64(pause) * (0.8 + 0.4*mrand.Float64())) // +-20 % (AD13)
 	}
+	s.dlOut(it, "retry", "", "", "attempt", n+1)
 	s.set(it, st, s.cfg.Now().Add(pause))
 }
 
@@ -509,11 +514,13 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	}
 	res, err := l.res, l.err
 	if err != nil || res == nil || res.Devices == nil {
+		s.dlOut(it, "not-sent", "", "no-directory-answer")
 		s.retry(it, s.keepState(it))
 		return
 	}
 	pk := pickPrekeys(res)
 	if pk == nil {
+		s.dlOut(it, "not-sent", "", "no-prekeys")
 		s.retry(it, s.keepState(it))
 		return
 	}
@@ -530,9 +537,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		env, err := s.build(it, pk, res.Devices)
 		if err != nil {
 			if errors.Is(err, errTooLarge) {
-				s.set(it, StateFailed, time.Time{})
+				s.fail(it, "too-large")
 				return
 			}
+			s.dlOut(it, "not-sent", "", "build")
 			s.retry(it, s.keepState(it))
 			return
 		}
@@ -578,6 +586,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		}
 		return
 	}
+	s.dlOut(it, "sent", "direct", "call")
 	status, err := s.cfg.Link.Deliver(ctx, device, env)
 	if s.sent(it, device, env, status, err) {
 		return
@@ -676,7 +685,7 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 // Receive handles one incoming envelope (from a DELIVER or from a mailbox) and returns the DELIVERED
 // status. Every refusal is the same status 4: which check failed is not told (AD20).
 func (s *Service) Receive(ctx context.Context, envelope []byte) uint32 {
-	status, _ := s.receive(ctx, envelope)
+	status, _ := s.receive(dlVia(ctx, "direct"), envelope)
 	return status
 }
 
@@ -688,6 +697,7 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	}
 	raw, err := s.cfg.Crypto.OpenEnvelope(s.cfg.Self.Node, envelope)
 	if err != nil {
+		s.dlIn(ctx, nil, nil, chatpb.StatusRefused, false) // not for us, or damaged
 		return chatpb.StatusRefused, false
 	}
 	in, err := chatpb.ParseInner(raw)
@@ -702,6 +712,7 @@ func (s *Service) receive(ctx context.Context, envelope []byte) (status uint32, 
 	node, device := senderKey.ID(), deviceKey.ID()
 	var id [16]byte
 	copy(id[:], in.Id)
+	defer func() { s.dlIn(ctx, node[:], id[:], status, transient) }()
 
 	// The copies of one letter come in one after the other: the one that waited finds it seen. Two at
 	// once would both pass the check, and the ratchet opens only one of them.
@@ -841,6 +852,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				confirmed := ok && it.To == node && it.State != StateFailed
 				s.mu.Unlock()
 				if confirmed {
+					s.dlOut(it, "receipt", "", "")
 					s.set(it, StateDelivered, time.Time{})
 				}
 			}
@@ -866,6 +878,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 	}
 	// tell the sender it arrived: the only confirmation for a message that went through a mailbox
 	receipt := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}
+	s.dlConfirm(node, id)
 	_, _ = s.enqueue(node, receipt, false)
 }
 
@@ -1129,7 +1142,7 @@ func (s *Service) AnnounceQueue(to [32]byte, q mailbox.QueueRef, card []byte) er
 // acknowledged: true once the envelope was handled or can never be, false when handling failed for a
 // reason that may pass (a lookup that failed), so that the relay keeps the item.
 func (s *Service) ReceiveItem(ctx context.Context, envelope []byte) bool {
-	_, transient := s.receive(ctx, envelope)
+	_, transient := s.receive(dlVia(ctx, "mailbox"), envelope)
 	return !transient
 }
 

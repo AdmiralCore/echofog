@@ -71,7 +71,7 @@ func (s *Service) startingLocked(it *item) *item {
 // deposit hands the envelope to the mailbox and reports whether it took it. The item then waits
 // there and is due again after next.
 func (s *Service) deposit(ctx context.Context, to [32]byte, it *item, env []byte, next time.Duration) bool {
-	if s.cfg.Mail == nil || len(env) == 0 || s.cfg.Mail.Deposit(ctx, to, env) != nil {
+	if s.cfg.Mail == nil || len(env) == 0 || s.dlDeposit(it, s.cfg.Mail.Deposit(ctx, to, env)) != nil {
 		return false
 	}
 	s.boxed(it, env, s.cfg.Now().Add(next))
@@ -88,11 +88,13 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
 	s.mu.Unlock()
+	s.dlOut(it, "mailbox", "mailbox", "deposited")
 	s.emitStatus(it.ID, StateMailbox)
 }
 
 // answered takes the DELIVERED status the device gave for env.
 func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32) {
+	s.dlOut(it, "answer", "direct", statusName(status))
 	switch status {
 	case chatpb.StatusOK, chatpb.StatusDuplicate:
 		s.set(it, StateDelivered, time.Time{})
@@ -108,7 +110,7 @@ func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32)
 		s.mu.Unlock()
 		s.retry(it, StateWaiting)
 	case chatpb.StatusTooLarge:
-		s.set(it, StateFailed, time.Time{})
+		s.fail(it, "too-large")
 	default:
 		if status == chatpb.StatusRefused {
 			s.report(it.To, device, ReasonRefused)
@@ -128,6 +130,7 @@ func (s *Service) current(it *item, env []byte) bool {
 // was an answer.
 func (s *Service) sent(it *item, device [32]byte, env []byte, status uint32, err error) bool {
 	if err != nil {
+		s.dlOut(it, "no-answer", "direct", ErrorClass(err))
 		if errors.Is(err, ErrKeyMismatch) {
 			s.report(it.To, device, ReasonKeyMismatch)
 		}
@@ -147,6 +150,7 @@ type answer struct {
 // is still on the way ends by itself and counts when it succeeds (Wait waits for it).
 func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device [32]byte, env []byte) {
 	direct := make(chan answer, 1)
+	s.dlOut(it, "sent", "direct", "open-session")
 	s.tails.Add(1)
 	go func() {
 		defer s.tails.Done()
@@ -264,6 +268,7 @@ func (s *Service) runLane(ctx context.Context, to [32]byte) {
 		if s.current(c.it, c.env) {
 			select {
 			case s.calls <- struct{}{}:
+				s.dlOut(c.it, "sent", "direct", "call")
 				status, err := s.cfg.Link.Deliver(ctx, c.device, c.env)
 				<-s.calls
 				s.sent(c.it, c.device, c.env, status, err)
