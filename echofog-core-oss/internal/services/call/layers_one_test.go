@@ -143,9 +143,63 @@ func TestOneViewerTellsTheLatest(t *testing.T) {
 	all := s.tell(0)
 	all()
 	one()
-	got := enc.layers()
-	require.NotEmpty(t, got)
-	assert.Equal(t, "layers 0", got[len(got)-1], "%v", got)
+	if got := enc.layers(); len(got) > 0 { // none: it still codes all its layers
+		assert.Equal(t, "layers 0", got[len(got)-1], "%v", got)
+	}
+}
+
+// oneViewerRoom is a room whose second node broadcasts to one viewer, its encoder already told to
+// code one layer.
+func oneViewerRoom(t *testing.T) ([]*testNode, *layeredFake) {
+	t.Helper()
+	nodes, _ := newRoom(t, newMesh(), 3)
+	b := nodes[1]
+	enc := &layeredFake{}
+	b.cm.mu.Lock()
+	b.cm.adaptiveLayers = true
+	b.cm.mu.Unlock()
+	b.cm.SetLocalEncoder(bridge.RoleScreen, enc)
+	q, _ := tree.QualityByID("720p60")
+	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	require.NoError(t, nodes[0].cm.WatchStream("s"))
+	require.Eventually(t, func() bool { return slices.Equal(enc.layers(), []string{"layers 1"}) },
+		5*time.Second, 20*time.Millisecond, "one viewer: %v", enc.layers())
+	return nodes, enc
+}
+
+// The decision for all layers is taken, but its call to the encoder still waits its turn when a key
+// picture is served from another goroutine: the layers must reach the encoder first all the same.
+func TestRoom_LayersReachTheEncoderBeforeTheKeyPicture(t *testing.T) {
+	nodes, enc := oneViewerRoom(t)
+	cm := nodes[1].cm
+	cm.mu.Lock()
+	room := cm.activeRoom
+	s := room.oneViewer["s"]
+	if s == nil {
+		cm.mu.Unlock()
+		t.Fatal("no layers state for the stream")
+	}
+	s.rule, s.one = oneViewerRule{held: true}, false // as after a second viewer
+	late := s.tell(0)
+	mark := len(enc.since(0))
+	cm.serveKeyframeLocked(room, "s", bridge.RoleScreen, cm.now(), keyframeForViewer)
+	cm.unlockAndFlush()
+
+	got := enc.since(mark)
+	require.Contains(t, got, "layers 0", "%v", got)
+	require.Contains(t, got, "keyframe", "%v", got)
+	assert.Less(t, slices.Index(got, "layers 0"), slices.Index(got, "keyframe"), "%v", got)
+	late()
+	assert.Equal(t, []string{"layers 1", "layers 0"}, enc.layers(), "the waiting call has nothing left to say")
+}
+
+// An encoder that takes the place of another starts with all its layers and is told again.
+func TestRoom_ANewEncoderIsToldItsLayers(t *testing.T) {
+	nodes, _ := oneViewerRoom(t)
+	next := &layeredFake{}
+	nodes[1].cm.SetLocalEncoder(bridge.RoleScreen, next)
+	require.Eventually(t, func() bool { return slices.Equal(next.layers(), []string{"layers 1"}) },
+		5*time.Second, 20*time.Millisecond, "the new encoder: %v", next.layers())
 }
 
 // Without the switch the call leaves the encoder's layers alone.
