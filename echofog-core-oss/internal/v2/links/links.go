@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
@@ -82,6 +83,8 @@ type Preview struct {
 	NotAfter time.Time
 	// Card is the verified card.
 	Card *objects.Card
+	// Intro is the parameter i of the link, checked against the card; nil when the link has none.
+	Intro *chatpb.LinkIntro
 }
 
 // Clock is the node's corrected clock (AD13).

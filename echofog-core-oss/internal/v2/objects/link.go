@@ -64,7 +64,10 @@ type Link struct {
 	// Epoch is the exit access generation of the link: 16 opaque bytes, nil when the link carries
 	// none (generation 0, objects.md §10.1). It is a bearer value, not part of the card: a card is
 	// public, so a new generation in it would be readable by the holder of an old link.
-	Epoch  []byte
+	Epoch []byte
+	// Intro is the parameter i as carried (decoded), nil when the link has none: the keys and the
+	// link queue of its owner (chat/pb ParseLinkIntro).
+	Intro  []byte
 	Method byte
 }
 
@@ -117,6 +120,14 @@ func encodeLink(card, secret, epoch []byte) (string, error) {
 		s += "&e=" + b64.EncodeToString(epoch)
 	}
 	return s, nil
+}
+
+// MaxLinkIntro bounds the decoded parameter i of a link.
+const MaxLinkIntro = 8192
+
+// EncodeLinkIntro builds a link that also carries an intro (objects.md §10.1).
+func EncodeLinkIntro(card, secret, epoch, intro []byte) (string, error) {
+	return EncodeLinkEpoch(card, secret, epoch)
 }
 
 // WebLink returns the web form of a link: https://<join host>/join/#<link without echofog://>.

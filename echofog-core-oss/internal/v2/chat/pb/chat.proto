@@ -112,6 +112,14 @@ message Intro {
   bytes meet_secret = 6; // 16-byte meeting secret of the account
 }
 
+// LinkIntro is what a link carries beside its card, in the parameter i (objects.md 10.1).
+message LinkIntro {
+  bytes devices = 1;  // devices/2 envelope
+  bytes prekeys = 2;  // prekeys/2 envelope
+  bytes anchors = 3;  // anchors/1 envelope
+  QueueRef queue = 4; // the queue of this link, role link
+}
+
 // PersonalMessageType, PersonalMessageProto: copies of v1's messenger/personal_messages.proto with
 // the same numbers (checked against bytes made by v1), plus control (11) and pad (15)
 // (services.md 4.3). The serialised plaintext is padded to a bucket with pad.
