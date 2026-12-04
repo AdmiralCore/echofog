@@ -14,6 +14,7 @@ const (
 	LabelMailboxHint = "echofog/mailbox-hint/2"
 	LabelName        = "echofog/name/2"
 	LabelRelease     = "echofog/release/2"
+	LabelAnchors     = "echofog/anchors/1"
 )
 
 const (
@@ -56,6 +57,7 @@ var labels = map[string]LabelInfo{
 	LabelMailboxHint: {6144, 6400, 6 * hour},
 	LabelName:        {512, 768, 30 * day},
 	LabelRelease:     {20000, 20480, 400 * day},
+	LabelAnchors:     {508, MaxAnchorsObject, 30 * day},
 }
 
 // Limits returns the limits of a known label.

@@ -807,10 +807,10 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 }
 
 // Deposit stores one blob in a queue. It returns the DEPOSITED status and, when stored, the item
-// id. A sender that is not the queue owner is external: "no queue", "full", a missing proof and a
-// bad proof all answer one StatusRefused, so the relay is not an oracle for whether a public queue
-// exists or how full it is (AD20, services.md 5.1). The owner is on the authenticated path and keeps
-// the real codes; its bad proof is ErrPowInvalid (ERROR{0x100} in handler.go). A direct deposit into
+// id. A sender that is not the queue owner is external: it hears apart "no queue", "full" and a
+// missing or bad proof (StatusBadPow), which only somebody who was given the queue ID can ask about,
+// and nothing else (AD20, services.md 5.1). The owner is on the authenticated path; its bad proof is
+// ErrPowInvalid (ERROR{0x100} in handler.go). A direct deposit into
 // a public queue is deduplicated by the envelope, so one proof of work buys one slot (services.md 5.2).
 func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if len(m.Queue) != QueueSize {
@@ -830,8 +830,7 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if err != nil {
 		s.mu.Unlock()
 		if errors.Is(err, ErrUnknownQueue) {
-			// Without a record there is no owner to authenticate, so every sender is external here.
-			return StatusRefused, nil, nil
+			return StatusUnknownQueue, nil, nil
 		}
 		return 0, nil, err
 	}
@@ -845,7 +844,7 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	if rec.Public && !ValidPow(m.Queue, m.Blob, m.Pow, rec.PowBits) {
 		s.mu.Unlock()
 		if external {
-			return StatusRefused, nil, nil
+			return StatusBadPow, nil, nil
 		}
 		if m.Pow == 0 {
 			return StatusPowRequired, nil, nil
@@ -889,9 +888,6 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	items, bytes := s.queueLimits(rec)
 	if int(rec.Count)+1 > items || rec.Bytes+int64(len(m.Blob)) > bytes {
 		s.mu.Unlock()
-		if external {
-			return StatusRefused, nil, nil
-		}
 		return StatusFull, nil, nil
 	}
 	total, err := s.totalLocked(rec.Public)
@@ -901,9 +897,6 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 	}
 	if int(total.Items)+1 > s.lim.TotalItems || total.Bytes+uint64(len(m.Blob)) > uint64(s.lim.TotalBytes) {
 		s.mu.Unlock()
-		if external {
-			return StatusRefused, nil, nil
-		}
 		return StatusFull, nil, nil
 	}
 	if !s.quotaAllowsLocked(now, p, 1, uint64(len(m.Blob))) {
@@ -1293,23 +1286,12 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 		if r.err != nil {
 			return StatusRefused, nil
 		}
-		return externalStatus(r.st), nil
+		return ExternalStatus(r.st), nil
 	case <-s.aft(ForwardTimeout):
 		cancel()
 		return StatusRefused, nil
 	case <-ctx.Done():
 		return StatusRefused, nil
-	}
-}
-
-// externalStatus is what an external sender may see of a mailbox answer (services.md 5.1, 5.3): only
-// stored and too-large keep their meaning; 1, 2, 4, 5 and 6 all collapse into refused.
-func externalStatus(st uint32) uint32 {
-	switch st {
-	case StatusStored, StatusTooLarge:
-		return st
-	default:
-		return StatusRefused
 	}
 }
 

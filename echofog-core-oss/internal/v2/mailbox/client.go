@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -697,7 +698,36 @@ func (r *Receiver) queuesOn(anchor [32]byte) []QueueAuth {
 	return out
 }
 
-type roundResult struct{ taken, left int }
+// roundResult counts the blobs taken and left, and the queues the anchor turned out not to serve.
+type roundResult struct{ taken, left, lost int }
+
+func index(chunk []QueueAuth) map[string]*QueueAuth {
+	byID := map[string]*QueueAuth{}
+	for i := range chunk {
+		byID[string(chunk[i].Queue[:])] = &chunk[i]
+	}
+	return byID
+}
+
+// drop forgets the queues the anchor does not serve; the next maintenance makes a current one anew.
+// It returns the others, in a slice of its own.
+func (r *Receiver) drop(chunk []QueueAuth, unknown [][]byte) []QueueAuth {
+	gone := func(q QueueAuth) bool {
+		return slices.ContainsFunc(unknown, func(u []byte) bool { return bytes.Equal(u, q.Queue[:]) })
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var kept []QueueAuth
+	for _, q := range chunk {
+		if gone(q) {
+			r.forgetLocked(q.Queue)
+		} else {
+			kept = append(kept, q)
+		}
+	}
+	r.kickRun()
+	return kept
+}
 
 // round reads every queue of an anchor over conn and acknowledges what the handler took. The first
 // request waits up to wait for something to come; fetching ends with pctx, the handling with ctx.
@@ -706,16 +736,18 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 	var res roundResult
 	all := r.queuesOn(anchor)
 	for chunk := range slices.Chunk(all, MaxManyQueues) {
-		byID := map[string]*QueueAuth{}
-		for i := range chunk {
-			byID[string(chunk[i].Queue[:])] = &chunk[i]
-		}
+		byID := index(chunk)
 		for page := 0; page < maxPollPages; page++ {
 			items, err := fetchMany(pctx, conn, r.req.Add(1), chunk, fetchPage, wait)
 			if err != nil {
 				return res, fmt.Errorf("mailbox: fetch: %w", err)
 			}
 			wait = 0 // only the first request of a round waits
+			if len(items.Unknown) > 0 {
+				chunk = r.drop(chunk, items.Unknown)
+				byID = index(chunk)
+				res.lost += len(items.Unknown)
+			}
 			acks := map[*QueueAuth][][]byte{}
 			for _, it := range items.Items {
 				q := byID[string(it.Queue)]
@@ -757,7 +789,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 					return res, fmt.Errorf("mailbox: ack: %w", err)
 				}
 			}
-			if !items.More || len(items.Items) == 0 {
+			if !items.More || len(items.Items) == 0 || len(chunk) == 0 {
 				break
 			}
 		}

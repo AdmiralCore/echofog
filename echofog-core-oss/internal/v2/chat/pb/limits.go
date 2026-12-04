@@ -20,4 +20,8 @@ const (
 	MaxCallID = 128
 	// MaxMailboxQueues bounds one announcement of queues.
 	MaxMailboxQueues = 8
+	// AddressNonceLen is the length of the nonce of an address request.
+	AddressNonceLen = 8
+	// QueueIDLen is the length of a mailbox queue ID.
+	QueueIDLen = 16
 )

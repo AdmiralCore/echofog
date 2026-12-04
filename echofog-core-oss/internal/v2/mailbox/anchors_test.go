@@ -15,8 +15,7 @@ func (c *directConn) FetchMany(ctx context.Context, m FetchManyFrame) (Items, er
 	c.waits = append(c.waits, m.Wait)
 	c.many = append(c.many, len(m.Queues))
 	c.mu.Unlock()
-	items, more, err := c.srv.FetchMany(ctx, c.peer, m)
-	return Items{Req: m.Req, Items: items, More: more}, err
+	return c.srv.FetchMany(ctx, c.peer, m)
 }
 
 func parked(s *Server) int {
@@ -145,8 +144,8 @@ func TestOneLongPollOverTwentyQueuesWakesFromAny(t *testing.T) {
 	}
 	got := make(chan answer, 1)
 	go func() {
-		items, _, err := f.srv.FetchMany(context.Background(), p, m)
-		got <- answer{items, err}
+		out, err := f.srv.FetchMany(context.Background(), p, m)
+		got <- answer{out.Items, err}
 	}()
 	waitFor(t, "the long-poll parks", func() bool { return parked(f.srv) > 0 })
 	if n := parked(f.srv); n != 1 {
@@ -168,26 +167,53 @@ func TestOneLongPollOverTwentyQueuesWakesFromAny(t *testing.T) {
 	}
 }
 
-func TestFetchManySkipsAQueueItDoesNotKnowAndRefusesABadProof(t *testing.T) {
+// A queue the relay does not serve is named, whether it is gone or the proof is wrong, and the answer
+// does not wait; the other queues are served.
+func TestFetchManyNamesTheQueuesItDoesNotServe(t *testing.T) {
 	f := newFixture(t, nil)
 	p := f.peer(1)
 	f.create(t, p, 0, false, 0)
-	q := append([]byte(nil), f.queue...)
-	if _, _, err := f.srv.Deposit(p, Deposit{Req: 1, Queue: q, Blob: []byte("x")}); err != nil {
-		t.Fatal(err)
-	}
-	gone := make([]byte, QueueSize)
-	m := FetchManyFrame{Req: 5, Queues: []QueueProof{
+	q := f.queue
+	gone := bytes.Repeat([]byte{7}, QueueSize)
+	m := FetchManyFrame{Req: 5, Wait: 30, Queues: []QueueProof{
 		{Queue: gone, Auth: signFor(t, f.signer, OpFetch, p.SID, gone, 5)},
 		{Queue: q, Auth: signFor(t, f.signer, OpFetch, p.SID, q, 5)},
 	}}
-	items, _, err := f.srv.FetchMany(context.Background(), p, m)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("%d items, %v", len(items), err)
+	out, err := f.srv.FetchMany(context.Background(), p, m)
+	if err != nil || len(out.Items) != 0 || len(out.Unknown) != 1 || !bytes.Equal(out.Unknown[0], gone) {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if _, _, err := f.srv.Deposit(p, Deposit{Req: 1, Queue: q, Blob: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = f.srv.FetchMany(context.Background(), p, m); err != nil || len(out.Items) != 1 {
+		t.Fatalf("%+v %v", out, err)
 	}
 	m.Queues[1].Auth = signFor(t, f.signer, OpFetch, p.SID, q, 6)
-	if _, _, err := f.srv.FetchMany(context.Background(), p, m); !errors.Is(err, ErrAuth) {
-		t.Fatalf("a bad proof: %v", err)
+	if out, err = f.srv.FetchMany(context.Background(), p, m); err != nil || len(out.Items) != 0 || len(out.Unknown) != 2 {
+		t.Fatalf("a bad proof: %+v %v", out, err)
+	}
+}
+
+// An anchor that lost a queue says so, and the recipient makes a new one.
+func TestReceiverMakesAQueueTheAnchorLostAnew(t *testing.T) {
+	w, r, rec, anchors := twoAnchors(t, nil)
+	*anchors = [][32]byte{w.m.device}
+	_ = r.Tick(context.Background())
+	lost := r.Queues()[0]
+	if err := w.m.fx.srv.cfg.Store.Delete(queueKey(lost.Queue[:])); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Tick(context.Background()) // the anchor names it
+	_ = r.Tick(context.Background())
+	now := r.Queues()
+	if len(now) != 1 || now[0].Queue == lost.Queue {
+		t.Fatalf("%v", now)
+	}
+	w.deposit(t, now[0], "to the new queue")
+	_ = r.Tick(context.Background())
+	if rec.count() != 1 {
+		t.Fatal("the new queue is not read")
 	}
 }
 

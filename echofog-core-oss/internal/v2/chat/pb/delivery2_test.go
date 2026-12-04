@@ -201,3 +201,22 @@ func TestParseSealedEnvelopeKEM(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePersonalAddressRequest(t *testing.T) {
+	ask := func(n int) []byte {
+		b, err := PadPersonal(&PersonalMessageProto{Id: "x", Control: &Control{Kind: &Control_AddressRequest{AddressRequest: &AddressRequest{Nonce: fill(n, 7)}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	m, err := ParsePersonal(ask(AddressNonceLen))
+	if err != nil || len(m.GetControl().GetAddressRequest().GetNonce()) != 8 {
+		t.Fatalf("%v %v", m, err)
+	}
+	for _, n := range []int{0, AddressNonceLen - 1, AddressNonceLen + 1} {
+		if _, err := ParsePersonal(ask(n)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("nonce of %d bytes: %v", n, err)
+		}
+	}
+}
