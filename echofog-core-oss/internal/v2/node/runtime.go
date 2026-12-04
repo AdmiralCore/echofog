@@ -309,6 +309,8 @@ type Runtime struct {
 	ifaceAt    time.Time
 	ifaceCache []netip.Addr
 
+	anchorLost sync.Map // own anchor that does not answer -> what the last try met (anchors.go)
+
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
 	abuse    *session.AbuseLog

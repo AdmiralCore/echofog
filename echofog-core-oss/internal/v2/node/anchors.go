@@ -14,9 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/session"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -28,6 +31,73 @@ const AnchorCount = objects.MaxAnchors
 
 // AnchorNamespace is the store namespace of the chosen anchors.
 const AnchorNamespace = "v2/mailbox/anchors"
+
+const (
+	// ownAnchorPause is the longest pause of a carrier pair of an anchor the node receives mail on:
+	// shorter than the receiver's own pause between tries, so no try of it meets a closed pair. Other
+	// nodes keep the ordinary backoff (H15).
+	ownAnchorPause = 15 * time.Second
+	// ownAnchorHold is how long a pair stays so after the last try of the receiver: an anchor that is
+	// the node's no more is not tried, and its pairs fall back to the ordinary backoff.
+	ownAnchorHold = 2 * time.Minute
+)
+
+func (r *Runtime) holdAnchorPairs(attempts []carrier.Attempt) {
+	for _, a := range attempts {
+		if a.Kind == carrier.AttemptCarrier && a.Addr != nil {
+			r.policy.HoldShort(pairOfAttempt(a), ownAnchorPause, ownAnchorHold)
+		}
+	}
+}
+
+// ownAnchorDialer reaches the anchors this node receives mail on.
+func (r *Runtime) ownAnchorDialer() mailbox.Dialer {
+	return anchorDialer{r: r, dial: mailboxDialer{r: r, opts: func(device [32]byte) DialOpt {
+		opt := r.clientDialOpt(device)
+		opt.ownAnchor = true
+		return opt
+	}}}
+}
+
+// anchorDialer writes in the journal how the node gets back to an anchor.
+type anchorDialer struct {
+	r    *Runtime
+	dial mailbox.Dialer
+}
+
+func (d anchorDialer) Dial(ctx context.Context, device [32]byte) (mailbox.Conn, error) {
+	conn, err := d.dial.Dial(ctx, device)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		d.r.noteAnchorDial(device, err)
+	}
+	return conn, err
+}
+
+// noteAnchorDial writes one line when an anchor is lost, when what the tries meet changes and when it
+// answers again; the line names no address and only the start of the device.
+func (r *Runtime) noteAnchorDial(device [32]byte, err error) {
+	if err == nil {
+		if reason, lost := r.anchorLost.LoadAndDelete(device); lost {
+			r.log.Info("anchor: reconnect", "anchor", chat.ShortID(device[:]), "reason", reason, "ok", true)
+		}
+		return
+	}
+	var backoff *session.PathBackoffError
+	reason := "failed"
+	switch {
+	case errors.As(err, &backoff):
+		reason = "paused"
+	case errors.Is(err, ErrNoPeerCard):
+		reason = "no-card"
+	case errors.Is(err, errCarrierDial):
+		reason = "unreachable"
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "timeout"
+	}
+	if prev, lost := r.anchorLost.Swap(device, reason); !lost || prev != reason {
+		r.log.Info("anchor: reconnect", "anchor", chat.ShortID(device[:]), "reason", reason, "ok", false)
+	}
+}
 
 // AnchorCandidate is an anchor the account may choose.
 type AnchorCandidate struct {

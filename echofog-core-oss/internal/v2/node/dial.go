@@ -289,6 +289,9 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		// the H11 policy: it is not a TLS dial to the card's address.
 	default:
 		var rerr error
+		if opt.ownAnchor {
+			r.holdAnchorPairs(attempts) // before the reservation: a long window open already must end
+		}
 		if attempts, taken, rerr = run.admit(attempts); rerr != nil {
 			return nil, rerr
 		}

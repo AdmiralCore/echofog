@@ -413,11 +413,6 @@ func (r *Runtime) clientDialOpt(device [32]byte) DialOpt {
 	return opt
 }
 
-// ownAnchorDialer reaches the anchors this node receives mail on.
-func (r *Runtime) ownAnchorDialer() mailbox.Dialer {
-	return mailboxDialer{r: r, opts: r.clientDialOpt}
-}
-
 // nextFetchPause is the pause after a round of the fetch loop: a second after a success, doubling after
 // each failure up to five minutes, and five minutes in background=limited mode.
 func nextFetchPause(prev time.Duration, failed, limited bool) time.Duration {

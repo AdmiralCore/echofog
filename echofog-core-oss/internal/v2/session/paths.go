@@ -115,6 +115,10 @@ type pairState struct {
 	out      int  // attempts that are out: taken and not yet resolved
 	spent    bool // the attempt out took the pass of the last lifting
 	refunded bool // an abandoned attempt gave the pass of the last lifting back
+
+	punished time.Time     // when the last window was opened
+	held     time.Duration // the longest pause while heldTill is ahead (HoldShort)
+	heldTill time.Time
 }
 
 // PathPolicyConfig configures a PathPolicy. Zero values select the policy defaults.
@@ -270,8 +274,11 @@ func (p *PathPolicy) PenalizeReleased(pair Pair, afterDrop bool) time.Time {
 func (p *PathPolicy) punish(st *pairState, afterDrop bool) time.Time {
 	st.failures++
 	st.failed = true
+	now := p.clock.Now()
+	st.punished = now
 	if !afterDrop {
-		st.until = p.clock.Now().Add(p.delay(st.failures))
+		st.until = now.Add(p.delay(st.failures))
+		st.trim(now)
 		return st.until
 	}
 	var d time.Duration
@@ -280,10 +287,21 @@ func (p *PathPolicy) punish(st *pairState, afterDrop bool) time.Time {
 	} else {
 		d = p.delay(st.failures - dropPauses)
 	}
-	if until := p.clock.Now().Add(d); until.After(st.until) {
+	if until := now.Add(d); until.After(st.until) {
 		st.until = until
 	}
+	st.trim(now)
 	return st.until
+}
+
+// trim cuts the window of a pair that is held short.
+func (st *pairState) trim(now time.Time) {
+	if !st.heldTill.After(now) {
+		return
+	}
+	if end := st.punished.Add(st.held); st.until.After(end) {
+		st.until = end
+	}
 }
 
 func (st *pairState) release() {
@@ -320,7 +338,14 @@ const (
 
 // HoldShort keeps the pauses of a pair at most limit long for the next lasts: the window it is in
 // and those that open meanwhile end no later than limit after the failure.
-func (p *PathPolicy) HoldShort(pair Pair, limit, lasts time.Duration) {}
+func (p *PathPolicy) HoldShort(pair Pair, limit, lasts time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state(pair)
+	now := p.clock.Now()
+	st.held, st.heldTill = limit, now.Add(lasts)
+	st.trim(now)
+}
 
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
