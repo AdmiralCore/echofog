@@ -2,58 +2,197 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"net/netip"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
-// VolunteerCheckEvery is the time between two checks of a candidate.
-const VolunteerCheckEvery = 30 * time.Minute
+// The voluntary anchors (K10): the check a node passes before it is offered the role, and the watch
+// a node keeps over the volunteers it may receive its mail on.
+
+const (
+	// VolunteerCheckEvery is the time between two checks of a candidate.
+	VolunteerCheckEvery = 30 * time.Minute
+	// volunteerProbation is how long a record must have been known before it is chosen from.
+	volunteerProbation = 7 * 24 * time.Hour
+	// volunteerMinChecks: a share of fewer checks says nothing (a day of a node that runs).
+	volunteerMinChecks = 48
+	// volunteerAlivePercent of the checks a candidate answers.
+	volunteerAlivePercent = 95
+	// volunteerWindow is how many of the last checks count: two weeks of a node that runs.
+	volunteerWindow = 672
+	// maxVolunteers bounds the candidates watched; volunteerForget drops those no longer found.
+	maxVolunteers   = 64
+	volunteerForget = 30 * 24 * time.Hour
+)
+
+var volunteersKey = []byte("volunteers")
 
 // The steps of the self-check.
 const (
-	CheckPublicIP = "public-ip"
-	CheckPort     = "port"
-	CheckOutside  = "outside"
-	CheckAlwaysOn = "always-on"
+	CheckPublicIP = "public-ip" // a public address of its own
+	CheckPort     = "port"      // the UDP port is open, by itself or mapped on the router
+	CheckOutside  = "outside"   // a node of ours reached it from outside
+	CheckAlwaysOn = "always-on" // the person says the computer stays on
 )
 
 // SelfCheckInput is what the self-check looks at.
 type SelfCheckInput struct {
 	Public   netip.Addr
 	PortOpen bool
+	// Outside asks a node of ours to reach this one and checks its signed answer; nil: nothing
+	// can ask, and the check fails.
 	Outside  func(context.Context) error
 	AlwaysOn bool
 }
 
-// SelfCheckResult is its answer.
+// SelfCheckResult is its answer: Failed names the steps that did not pass, in their order.
 type SelfCheckResult struct {
 	Offer  bool
 	Failed []string
 }
 
-// SelfCheck says whether the volunteer role may be offered.
-func SelfCheck(context.Context, SelfCheckInput) SelfCheckResult { return SelfCheckResult{} }
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+// SelfCheck says whether the volunteer role may be offered: only when every step passes.
+func SelfCheck(ctx context.Context, in SelfCheckInput) SelfCheckResult {
+	var res SelfCheckResult
+	step := func(name string, ok bool) {
+		if !ok {
+			res.Failed = append(res.Failed, name)
+		}
+	}
+	ip := in.Public.Unmap()
+	step(CheckPublicIP, ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierNAT.Contains(ip))
+	step(CheckPort, in.PortOpen)
+	step(CheckOutside, in.Outside != nil && in.Outside(ctx) == nil)
+	step(CheckAlwaysOn, in.AlwaysOn)
+	res.Offer = len(res.Failed) == 0
+	return res
+}
 
 // VolunteerBookConfig configures a VolunteerBook.
 type VolunteerBookConfig struct {
-	Now    func() time.Time
-	KV     store.KV
-	Found  func() []AnchorCandidate
-	Ours   func() [][32]byte
-	Alive  func(context.Context, [32]byte) bool
+	Now func() time.Time
+	// KV keeps what was seen over a restart; nil: it is not kept.
+	KV store.KV
+	// Found are the voluntary anchors whose record is known now.
+	Found func() []AnchorCandidate
+	// Ours are the anchors of the signed list; nil: not asked.
+	Ours func() [][32]byte
+	// Alive asks an anchor whether it answers.
+	Alive func(context.Context, [32]byte) bool
+	// Report hears about ours (AnchorChooser.Report): with two volunteers chosen nothing else
+	// polls them.
 	Report func([32]byte, bool)
 }
 
-// VolunteerBook watches the candidates.
-type VolunteerBook struct{ cfg VolunteerBookConfig }
+// watched is what a node itself has seen of a candidate.
+type watched struct {
+	First, Last int64  // the first sight of its record and the last check, unix seconds
+	Checks      string // the last checks, '1' answered
+}
 
-// NewVolunteerBook builds a book.
-func NewVolunteerBook(cfg VolunteerBookConfig) *VolunteerBook { return &VolunteerBook{cfg: cfg} }
+// VolunteerBook watches the candidates: Check is run every VolunteerCheckEvery.
+type VolunteerBook struct {
+	cfg VolunteerBookConfig
 
-// Check runs one round.
-func (b *VolunteerBook) Check(context.Context) {}
+	mu   sync.Mutex
+	seen map[string]watched // by the hex of the ID
+}
 
-// Pool are the candidates that may be chosen from.
-func (b *VolunteerBook) Pool() []AnchorCandidate { return nil }
+// NewVolunteerBook builds a book from what the store holds.
+func NewVolunteerBook(cfg VolunteerBookConfig) *VolunteerBook {
+	b := &VolunteerBook{cfg: cfg}
+	if cfg.KV != nil {
+		if raw, err := cfg.KV.Get(volunteersKey); err == nil {
+			_ = json.Unmarshal(raw, &b.seen)
+		}
+	}
+	if b.seen == nil {
+		b.seen = map[string]watched{}
+	}
+	return b
+}
+
+// Check runs one round: ours are asked and told to Report, every candidate due is asked and the
+// answer kept.
+func (b *VolunteerBook) Check(ctx context.Context) {
+	if b.cfg.Ours != nil && b.cfg.Report != nil {
+		for _, id := range b.cfg.Ours() {
+			ok := b.cfg.Alive(ctx, id)
+			if ctx.Err() != nil {
+				return
+			}
+			b.cfg.Report(id, ok)
+		}
+	}
+	for _, c := range b.cfg.Found() {
+		key, now := hex.EncodeToString(c.ID[:]), b.cfg.Now()
+		b.mu.Lock()
+		w, known := b.seen[key]
+		full := !known && len(b.seen) >= maxVolunteers
+		b.mu.Unlock()
+		if full || known && now.Sub(time.Unix(w.Last, 0)) < VolunteerCheckEvery {
+			continue
+		}
+		answer := "0"
+		if b.cfg.Alive(ctx, c.ID) {
+			answer = "1"
+		}
+		if ctx.Err() != nil {
+			return // cut short: not a failure of the candidate
+		}
+		if !known {
+			w.First = now.Unix()
+		}
+		w.Last, w.Checks = now.Unix(), w.Checks+answer
+		w.Checks = w.Checks[max(0, len(w.Checks)-volunteerWindow):]
+		b.mu.Lock()
+		b.seen[key] = w
+		b.mu.Unlock()
+	}
+	b.save()
+}
+
+func (b *VolunteerBook) save() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.cfg.Now()
+	for key, w := range b.seen {
+		if now.Sub(time.Unix(w.Last, 0)) > volunteerForget {
+			delete(b.seen, key)
+		}
+	}
+	if b.cfg.KV == nil {
+		return
+	}
+	if raw, err := json.Marshal(b.seen); err == nil {
+		_ = b.cfg.KV.Put(volunteersKey, raw) // lost, the probation starts over
+	}
+}
+
+// Pool are the candidates that served their probation; it is the Volunteers of an AnchorChooser.
+func (b *VolunteerBook) Pool() []AnchorCandidate {
+	found := b.cfg.Found()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []AnchorCandidate
+	for _, c := range found {
+		w, ok := b.seen[hex.EncodeToString(c.ID[:])]
+		if !ok || b.cfg.Now().Sub(time.Unix(w.First, 0)) < volunteerProbation || len(w.Checks) < volunteerMinChecks {
+			continue
+		}
+		if strings.Count(w.Checks, "1")*100 < volunteerAlivePercent*len(w.Checks) {
+			continue
+		}
+		c.Volunteer = true
+		out = append(out, c)
+	}
+	return out
+}
