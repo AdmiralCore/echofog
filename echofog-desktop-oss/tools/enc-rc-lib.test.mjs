@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CELLS, benchEnv, matrix, pacerPeriods, parseTiming, rank, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, matrix, ordered, pacerPeriods, parseTiming, rank, summaryRow } from './enc-rc-lib.mjs';
 
 const base = { vbv: '6f', multipass: 0, layers: 3, preset: 'p4' };
 
@@ -63,4 +63,14 @@ test('rank: the bitrate that counts is that of the picture, filler left out', ()
   const cell = (p5, mbps, pictureMbps) => ({ vmafP5: p5, mbps, pictureMbps, kbps: 8000, p99Periods: 1, latP95: 8, fps: 60 });
   const r = rank({ today: [cell(60, 8, 7.4)], padded: [cell(65, 9, 8.0)], greedy: [cell(70, 9, 9)] }, 'today');
   assert.deepEqual(r.map((x) => [x.id, x.ok]), [['padded', true], ['today', true], ['greedy', false]]);
+});
+
+test('ordered: the stream of today, its one-layer twin, then 1 against 3 layers at every rate buffer before anything else', () => {
+  const o = ordered(matrix());
+  assert.equal(o.length, matrix().length);
+  assert.equal(o[0].id, TODAY);
+  assert.deepEqual([o[1].layers, o[1].vbv, o[1].multipass, o[1].preset], [1, '6f', 0, 'p4']);
+  const first = o.slice(0, 8);
+  assert.ok(first.every((c) => c.preset === 'p4' && c.multipass === 0));
+  for (let i = 0; i < 8; i += 2) assert.deepEqual([first[i].vbv, first[i].layers + first[i + 1].layers], [first[i + 1].vbv, 4]);
 });

@@ -73,3 +73,4 @@ export function parseTiming(log) {
   const m = log.match(/TIMING .*?out ([\d.]+) fps, latency p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms.*?found full (\d+)/);
   return m ? { outFps: +m[1], latP50: +m[2], latP95: +m[3], latMax: +m[4], blocked: +m[5] } : null;
 }
+export const ordered = (c) => c;
