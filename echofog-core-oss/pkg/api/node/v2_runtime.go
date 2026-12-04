@@ -233,6 +233,8 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	ctx, cancel := context.WithCancel(n.node.Ctx)
 	s.ctx, s.cancel = ctx, cancel
+	// "who can write to me", as the window saves it, read for every message of a stranger
+	s.ap.SetMessagePolicy(func() string { return n.node.GetPrivacy().Messages })
 	if err := s.ap.Start(ctx); err != nil {
 		cancel()
 		s.close()

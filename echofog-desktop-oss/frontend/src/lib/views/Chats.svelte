@@ -28,6 +28,7 @@
   import Popover from '../components/ui/Popover.svelte';
   import Skeleton from '../components/ui/Skeleton.svelte';
   import SelfCard from '../features/chat/SelfCard.svelte';
+  import DismissAllBar from '../features/chat/DismissAllBar.svelte';
   import { chatsAction, view } from '../stores/nav.js';
   import { panelHidden, togglePanel, setSelfCard, personalCardOnScreen } from '../stores/panels.js';
   import PanelHost from '../features/chat/PanelHost.svelte';
@@ -459,6 +460,8 @@
       <input placeholder={$t('common.search')} bind:value={query} spellcheck="false" />
       {#if query}<button class="icon tiny" aria-label={$t('chats.clearSearch')} on:click={() => (query = '')}><Icon name="close" size={13} stroke={2.2} /></button>{/if}
     </div>
+
+    <DismissAllBar />
 
     <div class="list">
       {#if savedRow}

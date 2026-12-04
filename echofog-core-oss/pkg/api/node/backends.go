@@ -95,6 +95,7 @@ type contactBackend interface {
 	BlockPeer(peerID string) error
 	CanRing(peerID string) bool
 	DeleteContact(peerID string) error
+	DismissAllMessageRequests() (int, error)
 	DismissMessageRequest(peerID string) error
 	GetBlockedPeers() ([]contacts.Blocked, error)
 	GetContacts() ([]dto.ContactDTO, error)

@@ -29,6 +29,10 @@ func (PendingContact) DeleteContact(peerID string) error {
 	return ErrNotBuilt
 }
 
+func (PendingContact) DismissAllMessageRequests() (int, error) {
+	return 0, ErrNotBuilt
+}
+
 func (PendingContact) DismissMessageRequest(peerID string) error {
 	return ErrNotBuilt
 }

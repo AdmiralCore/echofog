@@ -33,6 +33,9 @@ const stubs = {
   './feed.js': { reactionGate: () => true },
 };
 globalThis.__stub = (spec) => stubs[spec] || {};
+// reading the list starts the periodic reads of the store: they must not keep the test process alive
+const every = globalThis.setInterval;
+globalThis.setInterval = (...a) => { const h = every(...a); h.unref?.(); return h; };
 const store = await import('../src/lib/stores/chats.js?stubbed');
 
 test('dismissing all asks the core once, leaves an open request and reads the list again', async () => {

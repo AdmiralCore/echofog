@@ -42,6 +42,10 @@ func (n *NodeApi) DeleteContact(peerID string) error {
 	return n.contactDomain().DeleteContact(peerID)
 }
 
+func (n *NodeApi) DismissAllMessageRequests() (int, error) {
+	return n.contactDomain().DismissAllMessageRequests()
+}
+
 func (n *NodeApi) DismissMessageRequest(peerID string) error {
 	return n.contactDomain().DismissMessageRequest(peerID)
 }

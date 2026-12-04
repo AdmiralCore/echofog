@@ -72,6 +72,7 @@
         <option value="contacts">{$t('settings.who.contacts')}</option>
       </select>
     </label>
+    {#if privacy.messages === 'contacts'}<p class="small faint">{$t('settings.contactsOnlyHint')}</p>{/if}
     <label>{$t('settings.whoCalls')}
       <select value={privacy.calls} disabled={!!busy} on:change={(e) => set({ calls: e.currentTarget.value })}>
         <option value="contacts">{$t('settings.who.contacts')}</option>

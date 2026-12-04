@@ -32,6 +32,7 @@ type AppLayer interface {
 	Requests() ([]app.ConvEntry, error)
 	AcceptRequest(node, alias string) error
 	DismissRequest(node string) error
+	DismissRequests() (int, error)
 	NetStatus() app.NetStatus
 	Report() string
 	Subscribe(fn func(app.Notice)) (cancel func())
@@ -434,6 +435,12 @@ func (b *ContactBackend) AcceptMessageRequest(peerID, alias string) error {
 // DismissMessageRequest removes a request without blocking.
 func (b *ContactBackend) DismissMessageRequest(peerID string) error {
 	return Err(b.app.DismissRequest(peerID))
+}
+
+// DismissAllMessageRequests removes every request and reports how many.
+func (b *ContactBackend) DismissAllMessageRequests() (int, error) {
+	n, err := b.app.DismissRequests()
+	return n, Err(err)
 }
 
 // GetBootstrapNodes is the entry-node screen of the settings.

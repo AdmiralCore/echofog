@@ -95,6 +95,7 @@ var bridged = map[string]string{
 	"GetMyID": "GetMyID", "GetMyPubKey": "GetMyPubKey", "GetContacts": "GetContacts",
 	"GetBlockedPeers": "GetBlockedPeers", "GetMessageRequests": "GetMessageRequests",
 	"AcceptMessageRequest": "AcceptMessageRequest", "DismissMessageRequest": "DismissMessageRequest",
+	"DismissAllMessageRequests": "DismissAllMessageRequests",
 	"BlockPeer": "BlockPeer", "UnblockPeer": "UnblockPeer",
 	"ListGroups": "ListGroups", "ListGroupMembers": "ListGroupMembers", "GetGroupInvite": "GetGroupInvite",
 	"SetGroupRole": "SetGroupRole",
