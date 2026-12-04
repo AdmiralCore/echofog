@@ -9,6 +9,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/internal/testutil"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,17 +118,20 @@ func TestRoom_OneViewerGetsOneLayer(t *testing.T) {
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
 	require.NoError(t, nodes[0].cm.WatchStream("s"))
 	require.Eventually(t, func() bool { return slices.Equal(enc.layers(), []string{"layers 1"}) },
-		5*time.Second, 20*time.Millisecond, "one viewer: %v", enc.layers())
+		5*time.Second, 20*time.Millisecond, "one viewer: one layer")
 
 	mark := len(enc.since(0))
 	require.NoError(t, nodes[2].cm.WatchStream("s"))
-	require.Eventually(t, func() bool {
+	// A key picture the first viewer asked for may still come before the second one is known here, so
+	// only what follows the layers is looked at; that none the newcomer asks for comes before them is
+	// held by TestRoom_LayersReachTheEncoderBeforeTheKeyPicture.
+	if !assert.Eventually(t, func() bool {
 		c := enc.since(mark)
-		return slices.Contains(c, "keyframe") && slices.Contains(c, "layers 0")
-	}, 5*time.Second, 20*time.Millisecond, "second viewer: %v", enc.since(mark))
-	after := enc.since(mark)
-	assert.Less(t, slices.Index(after, "layers 0"), slices.Index(after, "keyframe"),
-		"all layers before the newcomer's key picture: %v", after)
+		i := slices.Index(c, "layers 0")
+		return i >= 0 && slices.Contains(c[i:], "keyframe")
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond) {
+		t.Fatalf("second viewer: all layers, then a key picture; the encoder got %v after %v", enc.since(mark), enc.since(0)[:mark])
+	}
 
 	require.NoError(t, nodes[2].cm.UnwatchStream("s"))
 	time.Sleep(2 * rateInterval)
@@ -163,7 +167,7 @@ func oneViewerRoom(t *testing.T) ([]*testNode, *layeredFake) {
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
 	require.NoError(t, nodes[0].cm.WatchStream("s"))
 	require.Eventually(t, func() bool { return slices.Equal(enc.layers(), []string{"layers 1"}) },
-		5*time.Second, 20*time.Millisecond, "one viewer: %v", enc.layers())
+		5*time.Second, 20*time.Millisecond, "one viewer: one layer")
 	return nodes, enc
 }
 
@@ -199,7 +203,7 @@ func TestRoom_ANewEncoderIsToldItsLayers(t *testing.T) {
 	next := &layeredFake{}
 	nodes[1].cm.SetLocalEncoder(bridge.RoleScreen, next)
 	require.Eventually(t, func() bool { return slices.Equal(next.layers(), []string{"layers 1"}) },
-		5*time.Second, 20*time.Millisecond, "the new encoder: %v", next.layers())
+		5*time.Second, 20*time.Millisecond, "the new encoder is told one layer")
 }
 
 // Without the switch the call leaves the encoder's layers alone.
