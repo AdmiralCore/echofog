@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -80,7 +81,7 @@ final class Bridge {
                     "RevokeContactLink", "LeaveGroup", "RemoveGroupMember");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
-            Arrays.asList("connection", "connection.ask", "connection.off");
+            Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece");
 
     private final Core core;
     private final Executor executor;
@@ -158,16 +159,29 @@ final class Bridge {
             err(page, id, "the arguments are not a list");
             return;
         }
-        if (!CONFIRMED.contains(method)) {
-            submit(page, id, method, args);
+        if ("JoinRoom".equals(method)) {
+            // the host makes the phone ready for a call first: the microphone and its service
+            host.callJoin(once(page, id, method, args, host::callJoined));
             return;
         }
+        if ("LeaveRoom".equals(method)) {
+            host.callLeft(); // whatever the core answers, the page's call is over
+        }
+        if (!CONFIRMED.contains(method)) {
+            submit(page, id, method, args, ok -> {});
+            return;
+        }
+        host.confirm(method, args, once(page, id, method, args, ok -> {}));
+    }
+
+    /** The host's answer about a call of the page: it counts once. */
+    private Confirmation once(Page page, String id, String method, String args, Consumer<Boolean> done) {
         AtomicBoolean answered = new AtomicBoolean();
-        host.confirm(method, args, new Confirmation() {
+        return new Confirmation() {
             @Override
             public void yes() {
                 if (answered.compareAndSet(false, true)) {
-                    submit(page, id, method, args);
+                    submit(page, id, method, args, done);
                 }
             }
 
@@ -177,25 +191,30 @@ final class Bridge {
                     err(page, id, text);
                 }
             }
-        });
+        };
     }
 
-    private void submit(Page page, String id, String method, String args) {
+    /** done is told whether the core answered the call without an error. */
+    private void submit(Page page, String id, String method, String args, Consumer<Boolean> done) {
         try {
             executor.execute(() -> {
                 String result;
                 try {
                     result = core.call(method, args);
                 } catch (RuntimeException e) {
+                    done.accept(false);
                     err(page, id, "the call failed"); // its text may hold anything
                     return;
                 } catch (Exception e) {
+                    done.accept(false);
                     err(page, id, String.valueOf(e.getMessage()));
                     return;
                 }
+                done.accept(true);
                 ok(page, id, result);
             });
         } catch (RejectedExecutionException e) {
+            done.accept(false);
             err(page, id, "the app is busy");
         }
     }

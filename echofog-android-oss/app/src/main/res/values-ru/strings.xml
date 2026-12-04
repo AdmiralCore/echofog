@@ -59,4 +59,9 @@
     <string name="confirm_yes">Да</string>
     <string name="confirm_no">Отмена</string>
     <string name="confirm_cancelled">Отменено</string>
+    <string name="channel_call">Звонок</string>
+    <string name="call_running">Идёт звонок</string>
+    <string name="call_no_mic">Без доступа к микрофону звонок не начинается. Разрешить доступ можно в настройках приложения.</string>
+    <string name="call_hidden">Начать звонок можно только из открытого окна приложения.</string>
+    <string name="call_failed">Не получилось начать звонок.</string>
 </resources>

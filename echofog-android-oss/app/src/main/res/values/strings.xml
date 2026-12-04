@@ -59,4 +59,9 @@
     <string name="confirm_yes">Yes</string>
     <string name="confirm_no">Cancel</string>
     <string name="confirm_cancelled">Cancelled</string>
+    <string name="channel_call">Call</string>
+    <string name="call_running">Call in progress</string>
+    <string name="call_no_mic">A call does not start without access to the microphone. It can be allowed in the settings of the app.</string>
+    <string name="call_hidden">A call can be started only from the open window of the app.</string>
+    <string name="call_failed">The call could not be started.</string>
 </resources>

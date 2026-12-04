@@ -47,7 +47,10 @@ in its own dialog first.
   Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
 - Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
   `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
-  a leaf of a call tree. The microphone and camera of the page are the host's to allow (not done yet).
+  a leaf of a call tree. The host holds `JoinRoom` until the phone is ready: the microphone permission (asked at the
+  call) and the service of the call; it ends both with `LeaveRoom`, with the page, with the call in the core, or when
+  the media link stays down for a minute. The page gets the microphone only, never the camera yet. Host requests
+  `call.speaker` and `call.earpiece` move the sound.
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
@@ -55,8 +58,8 @@ nothing. `message:state` (`id`, `state`) comes when a message of ours moves on; 
 `online`) is looked up every 3 s while the app is in front; `group:event` carries `kind` (`requests`,
 `members`, `added`, `removed`, `history`, `look`), `groupId` and, for `removed`, `reason`. `efbridge:resync`
 says events may have been lost (the queue overflowed, or the app came back to the front): the adapter reads
-every chat of `ChatList` again. A screen of a call has to read `GetCallSlots` and `GetCallRoster` after it too (not
-done yet).
+every chat of `ChatList` again, and a screen that listens to `call:resync` gets `roster` (`GetCallRoster`) and `slots`
+(`GetCallSlots`, all that are taken: a slot not among them is free).
 
 Events of calls carry identifiers and flags only, never a text or an address: `call:incoming` and `call:missed`
 (`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,

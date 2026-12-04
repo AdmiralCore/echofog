@@ -83,7 +83,25 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                request.deny(); // calls are not in this build
+                // the microphone, to the app's own page, for a call; nothing else, to nobody else
+                CallHost.get().gate().microphone(String.valueOf(request.getOrigin()), request.getResources(),
+                        new CallGate.Grant() {
+                            @Override
+                            public void grant(String[] resources) {
+                                request.grant(resources);
+                            }
+
+                            @Override
+                            public void deny() {
+                                request.deny();
+                            }
+                        });
+            }
+        });
+
+        CallHost.get().attach(this, () -> {
+            if (web != null) {
+                web.reload();
             }
         });
 
@@ -185,6 +203,13 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == CallHost.REQUEST_PERMISSIONS) {
+            CallHost.get().gate().micAnswered();
+            if (CoreHost.choice(this).granted()) {
+                applyConnection(); // the question may have allowed notifying too
+            }
+            return;
+        }
         // the system dropped the service's notification, posted while notifying was not allowed:
         // starting the running service again shows it
         if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) {
@@ -238,6 +263,11 @@ public final class MainActivity extends Activity {
             case "connection.off":
                 choose(false, reply);
                 break;
+            case "call.speaker":
+            case "call.earpiece":
+                CallHost.get().speaker("call.speaker".equals(name));
+                reply.ok("true");
+                break;
             default:
                 break;
         }
@@ -261,6 +291,7 @@ public final class MainActivity extends Activity {
             accounts.close();
         }
         closePort();
+        CallHost.get().detach(this);
         if (web != null) {
             web.destroy();
         }
@@ -273,6 +304,7 @@ public final class MainActivity extends Activity {
             CoreHost.get().detach(page);
             page.close();
             page = null;
+            CallHost.get().gate().pageGone(); // the media of a call lives in the page that is gone
         }
         portSent = false;
     }
@@ -289,6 +321,32 @@ public final class MainActivity extends Activity {
             @Override
             public void confirm(String method, String args, Bridge.Confirmation answer) {
                 confirmCall(method, args, answer);
+            }
+
+            @Override
+            public void callJoin(Bridge.Confirmation answer) {
+                CallHost.get().gate().join(new CallGate.Waiter() {
+                    @Override
+                    public void ok() {
+                        answer.yes();
+                    }
+
+                    @Override
+                    public void no(CallGate.Refusal why) {
+                        answer.no(getString(why == CallGate.Refusal.NO_MIC ? R.string.call_no_mic
+                                : why == CallGate.Refusal.HIDDEN ? R.string.call_hidden : R.string.call_failed));
+                    }
+                });
+            }
+
+            @Override
+            public void callJoined(boolean ok) {
+                CallHost.get().gate().joined(ok);
+            }
+
+            @Override
+            public void callLeft() {
+                CallHost.get().gate().left();
             }
         });
         ends[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {

@@ -2,7 +2,8 @@ package org.echofog.android;
 
 /**
  * Which lifecycle state the core is told (docs/design/android-client.md §3): the window in front is
- * "foreground"; a hidden window with the foreground service is "limited"; neither is "suspended".
+ * "foreground"; a hidden window with the foreground service is "limited"; neither is "suspended". While a
+ * call runs the core stays in the foreground, whatever the window does: a step down closes sessions.
  *
  * <p>Foreground is told at once. A step down waits a grace time: a user who switches away for a
  * moment must not lose the sessions, which "limited" and "suspended" close.
@@ -26,6 +27,7 @@ final class CoreState {
     private final Timer timer;
     private boolean visible;
     private boolean service;
+    private boolean call;
     private String told = FOREGROUND; // a core starts in the foreground state
     private Runnable cancel;
     private int turn; // a delayed step of an earlier turn that still runs does nothing
@@ -46,7 +48,10 @@ final class CoreState {
     }
 
     /** A call runs, or not. */
-    synchronized void call(boolean running) {}
+    synchronized void call(boolean running) {
+        call = running;
+        change();
+    }
 
     /** The state that holds now: a core is started in it. */
     synchronized String current() {
@@ -69,7 +74,7 @@ final class CoreState {
     }
 
     private String target() {
-        if (visible) {
+        if (visible || call) {
             return FOREGROUND;
         }
         return service ? LIMITED : SUSPENDED;
