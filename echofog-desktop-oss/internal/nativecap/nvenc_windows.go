@@ -269,6 +269,9 @@ func (e *nvEncoder) configure(layers, kbps int) int {
 	e.setRate(uint64(kbps) * 1000)
 	rc := off_NV_ENC_CONFIG_rcParams
 	c.u32(rc+off_NV_ENC_RC_PARAMS_multiPass, uint32(nvTune.multiPass))
+	if nvTune.keyScale > 0 {
+		c[rc+off_NV_ENC_RC_PARAMS_lowDelayKeyFrameScale] = byte(nvTune.keyScale)
+	}
 	// zero reorder delay on; automatic non-reference P-frames off (the layers are made on purpose)
 	bits := c.get32(rc + off_NV_ENC_RC_PARAMS_vbvInitialDelay + 4)
 	bits |= bits_RC_zeroReorderDelay

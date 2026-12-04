@@ -571,12 +571,12 @@ func (s *Stream) rollSteps(now time.Time) {
 }
 
 // temporalLayers is how many temporal layers an encoder at fps is asked for: Options.TemporalLayers,
-// or by the frame rate (temporalLayersFor).
+// or by the frame rate and the switch (streamLayers).
 func (s *Stream) temporalLayers(fps int) int {
 	if s.o.TemporalLayers > 0 {
 		return s.o.TemporalLayers
 	}
-	return temporalLayersFor(fps)
+	return streamLayers(fps)
 }
 
 // onFrame runs on the encoder's goroutine for every frame that comes out.

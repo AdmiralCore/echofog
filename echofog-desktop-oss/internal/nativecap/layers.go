@@ -1,5 +1,10 @@
 package nativecap
 
+import (
+	"os"
+	"strconv"
+)
+
 // Temporal layers. With them the encoder codes base frames (layer 0) from base frames only, a
 // middle layer from the base, and the top layer, every other frame, from either but never for
 // another frame to refer to. A relay of the stream's tree then leaves the upper layers out for a
@@ -21,6 +26,21 @@ func temporalLayersFor(fps int) int {
 		return 2
 	}
 	return 1
+}
+
+// layersSwitch names the environment variable that asks a stream for fewer temporal layers: 1, 2 or
+// 3 at most. Without it, or with anything else, the frame rate decides (temporalLayersFor). One
+// layer codes a better picture at the same bitrate but leaves a relay nothing to leave out for a
+// child whose path cannot carry the whole stream.
+const layersSwitch = "ECHOFOG_STREAM_LAYERS"
+
+// streamLayers is how many temporal layers a stream at fps asks for when its caller names none.
+func streamLayers(fps int) int {
+	n := temporalLayersFor(fps)
+	if v, err := strconv.Atoi(os.Getenv(layersSwitch)); err == nil && v >= 1 && v <= 3 {
+		return min(v, n)
+	}
+	return n
 }
 
 // frameLayer is what a frame says of its layer.

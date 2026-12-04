@@ -20,6 +20,7 @@ type nvTuning struct {
 	temporalAQ int // 0 the preset's own, 1 off, 2 on
 	multiPass  int // 0 off (as the stream sets it), 1 quarter resolution, 2 full resolution
 	minQP      int // 0 none, else the lowest QP of every frame type
+	keyScale   int // 0 the preset's own, else lowDelayKeyFrameScale: how much larger than a P frame a keyframe may be
 }
 
 var nvTune nvTuning
