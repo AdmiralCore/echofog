@@ -184,8 +184,34 @@ k = HKDF-SHA256(ikm = X25519(eph_sk, seal_key) ‖ ss_kem, salt = empty,
 box = ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph ‖ kem, content)
 ```
 
-A parser refuses a `kem` of any other length. The content of such a box and how it authenticates its
-sender are defined with the delivery of space mail; this version defines the keys and the envelope.
+A parser refuses a `kem` of any other length. The content of such a box is a `MemberLetter`; the
+anchor that holds the envelope learns nothing of the sender from it.
+
+```
+message MemberLetter {
+  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6)
+  bytes device = 2;       // akey of the sending device key, named by that list
+  bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
+  bytes sig = 4;          // Ed25519 by the device key
+}
+sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
+         ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
+```
+
+| Field | Limit | A letter that breaks it |
+|---|---|---|
+| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `device` | an Ed25519 akey that the list names | is refused whole |
+| `content` | 1..49152 bytes | is refused whole |
+| `sig` | verifies over the bytes above | is refused whole |
+
+A receiver checks the list, the device, the signature and then the membership, and reads nothing of
+`content` before all four pass. The letter is taken only if the account of the list is a member of the
+space by the receiver's own copy of the space log and, when the receiver holds a newer device list of
+that account, only if that list names the device too. The account, the recipient and the box are under
+the signature, so a letter cannot be moved to another recipient or box, nor claimed by another account
+that lists the same device. This signature is what authenticates the sender of whatever a letter
+carries, a room announcement included.
 
 ### 4.3 Plaintext
 
@@ -203,6 +229,7 @@ message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
 message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
+message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
 ```
 
 | Field | Limit |
@@ -215,9 +242,14 @@ message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes =
 | `call.kind` | 1..5 |
 | `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |
 | `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
+| `control.address_request.nonce` | exactly 8 bytes, random |
 
 At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
 `Control.mailbox = 5` (one queue) is still read.
+
+`control.address_request` asks a contact for a fresh address. It is sent to the contact's recovery
+queue when the contact's private queue answers "no such queue". The contact answers with an ordinary
+message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 
 ### 4.4 Rules
 

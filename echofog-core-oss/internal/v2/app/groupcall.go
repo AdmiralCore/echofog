@@ -94,7 +94,15 @@ type callWire struct {
 	SN uint32 `json:"sn,omitempty"`
 	SM *int   `json:"sm,omitempty"`
 	SR string `json:"sr,omitempty"`
+	// AG is how many seconds the room has existed by the count of whoever announces it: a duration, so
+	// clocks do not matter. An announcement without it is one of the old kind and takes no part in the
+	// merging of two rooms of one channel. LV says the room is live. Both go in "call" and "alive".
+	AG *uint32 `json:"ag,omitempty"`
+	LV bool    `json:"lv,omitempty"`
 }
+
+// maxRoomAge bounds the age a call announcement may claim, in seconds.
+const maxRoomAge = 86400
 
 type gcall struct {
 	GroupCallInfo
