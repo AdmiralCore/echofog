@@ -240,6 +240,9 @@ func (a *App) RevokePass(ctx context.Context, id string) (PassView, error) {
 	if err != nil {
 		return PassView{}, passErr(err)
 	}
+	if l, ok := a.cfg.Links.(interface{ Revoke(access.PassID) error }); ok {
+		_ = l.Revoke(p) // the queue of the link; it ends with the link anyway
+	}
 	return passView(res.Pass), nil
 }
 

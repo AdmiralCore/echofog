@@ -7,15 +7,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -378,4 +381,31 @@ func (r *Runtime) CloseSpaceQueue(space string) error {
 	return recv.CloseSlot(mailbox.RoleSpace, space)
 }
 
-func (r *Runtime) endPersonalLink(name string) {}
+// PersonalLinkPrefix starts the name of the queue of a personal link; the pass of its invitation, in
+// hex, follows.
+const PersonalLinkPrefix = "pass:"
+
+// linkTaken ends a personal link with the first introduction that came into its queue.
+func (r *Runtime) linkTaken(svc *chat.Service) func(mailbox.QueueRole, string, []byte) {
+	return func(role mailbox.QueueRole, name string, blob []byte) {
+		if role == mailbox.RoleLink && strings.HasPrefix(name, PersonalLinkPrefix) && svc.TookIntro(blob) {
+			r.endPersonalLink(name)
+		}
+	}
+}
+
+// endPersonalLink closes the queue of a personal link and revokes its pass.
+func (r *Runtime) endPersonalLink(name string) {
+	if err := r.CloseLinkQueue(name); err != nil {
+		r.log.Warn("node: the queue of a used link", "err", err)
+	}
+	var id access.PassID
+	b, err := hex.DecodeString(strings.TrimPrefix(name, PersonalLinkPrefix))
+	if err != nil || len(b) != len(id) || r.accessMgr == nil {
+		return
+	}
+	copy(id[:], b)
+	if _, err := r.RevokeAccess(r.ctx, id); err != nil && !errors.Is(err, access.ErrNotFound) {
+		r.log.Warn("node: the pass of a used link", "err", err)
+	}
+}

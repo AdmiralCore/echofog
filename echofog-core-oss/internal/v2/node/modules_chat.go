@@ -245,6 +245,7 @@ func (r *Runtime) registerChat() {
 			Now:       r.clock.Now,
 			// the letters of one answer together: a call signal among them goes first
 			HandleBatch: mailBatch(svc),
+			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
 			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
 			Limited:     func() bool { return r.Background() == BackgroundLimited },
 			Suspended:   func() bool { return r.Background() == BackgroundSuspended },

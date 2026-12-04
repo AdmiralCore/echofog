@@ -182,6 +182,9 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	if status, transient := s.introduce(l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
 	}
+	if in.Intro != nil {
+		s.rememberIntro(envelope)
+	}
 
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node

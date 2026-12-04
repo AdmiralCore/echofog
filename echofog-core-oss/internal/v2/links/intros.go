@@ -10,6 +10,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/access"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -21,7 +22,7 @@ const (
 )
 
 // PassQueue names the queue of the link of an invitation.
-func PassQueue(id access.PassID) string { return "pass:" + id.String() }
+func PassQueue(id access.PassID) string { return node.PersonalLinkPrefix + id.String() }
 
 // Intros is the account card behind the links. *node.Runtime satisfies it.
 type Intros interface {

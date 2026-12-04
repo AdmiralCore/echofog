@@ -323,7 +323,7 @@ func (a *App) indexWays(spaces []convlog.Conv) {
 			members[pub] = true
 		}
 		for pub, r := range l.Reaches(c) {
-			if pub == self || !members[pub] || r.NotAfter <= now {
+			if pub == self || !members[pub] || r.NotAfter <= now || len(r.Card) == 0 { // mail alone: no way
 				continue
 			}
 			account := convsync.NodeOf(pub)
@@ -372,11 +372,17 @@ func (a *App) refreshSpaces(ctx context.Context) bool {
 	spaces := a.joinedSpaces()
 	a.indexWays(spaces)
 	rt, ok := a.spaceRT()
-	if !ok || !rt.ReachOnly() {
+	if !ok {
+		return true
+	}
+	self := a.cfg.Groups.cfg.Pub
+	if !rt.ReachOnly() { // no way to publish: how letters reach this node is all there is
+		for _, c := range spaces {
+			a.publishMail(ctx, rt, c, self)
+		}
 		return true
 	}
 	a.rotatePending(rt)
-	self := a.cfg.Groups.cfg.Pub
 	done := true
 	for _, c := range spaces {
 		if ctx.Err() != nil {
@@ -445,6 +451,33 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	}
 	_ = a.cfg.Convs.Publish(ctx, c, raw)
 	return true
+}
+
+// publishMail writes the record of a member without a way into a space, once all of its mail part
+// is there and the log does not hold it.
+func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, self [32]byte) {
+	ext, kem := spaceMailOf(rt, c.Group)
+	if len(ext.Anchors) == 0 || ext.Queue == nil || len(ext.SealKey) != convlog.SealKeyLen {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	l := a.cfg.Convs.Log()
+	a.spc.pub.Lock()
+	defer a.spc.pub.Unlock()
+	if !l.Participant(c, l.Self()) {
+		return
+	}
+	a.publishMemberKeys(ctx, c, self, kem)
+	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)
+	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && sameMail(cur, body) {
+		return
+	}
+	raw, _, err := l.AppendReach(c, body)
+	if err != nil {
+		return
+	}
+	_ = a.cfg.Convs.Publish(ctx, c, raw)
 }
 
 // spaceMailRuntime is the part of *node.Runtime behind the mail of the spaces.

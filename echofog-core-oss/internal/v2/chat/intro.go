@@ -6,11 +6,39 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
+
+// maxTookIntro bounds the letters remembered as having come with an introduction.
+const maxTookIntro = 64
+
+func (s *Service) rememberIntro(envelope []byte) {
+	h := sha256.Sum256(envelope)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.cameWithIntro) >= maxTookIntro {
+		s.cameWithIntro = s.cameWithIntro[1:]
+	}
+	s.cameWithIntro = append(s.cameWithIntro, h)
+}
+
+// TookIntro says, once, whether this letter came with an introduction that held.
+func (s *Service) TookIntro(envelope []byte) bool {
+	h := sha256.Sum256(envelope)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.Index(s.cameWithIntro, h)
+	if i < 0 {
+		return false
+	}
+	s.cameWithIntro = slices.Delete(s.cameWithIntro, i, i+1)
+	return true
+}
 
 // toldPrefix keys the version of our card an account was last sent.
 const toldPrefix = "told:"

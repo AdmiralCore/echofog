@@ -186,6 +186,8 @@ type Service struct {
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
 	// asked is when the recovery queue of an account was last asked for its address
 	asked map[[32]byte]time.Time
+	// cameWithIntro are the latest letters whose introduction held (TookIntro)
+	cameWithIntro [][32]byte
 	// announced is the queue each contact was told of (AnnounceQueueTo)
 	announced map[[32]byte][16]byte
 	// again marks the accounts something became due for while a worker had them (pass.go)
