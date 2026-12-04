@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Modified by EchoFog: Options.OnDirectoryLocked (README.EchoFog.md, change 5).
+
 package badger
 
 import (
@@ -89,6 +91,12 @@ type Options struct {
 	// guard can cause data corruption if multiple badger instances are using
 	// the same directory. Use this options with caution.
 	BypassLockGuard bool
+
+	// OnDirectoryLocked, when set, runs in Open once the directory is locked for writing and before
+	// any file of the database is opened: what a killed process left may be cleared there, and no
+	// running one loses a file to it. It does not run in memory, read-only or without the lock
+	// guard. Its error ends Open. (EchoFog)
+	OnDirectoryLocked func() error
 
 	// ChecksumVerificationMode decides when db should verify checksums for SSTable blocks.
 	ChecksumVerificationMode options.ChecksumVerificationMode

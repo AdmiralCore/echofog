@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Modified by EchoFog: Options.OnDirectoryLocked (README.EchoFog.md, change 5).
+
 package badger
 
 import (
@@ -216,6 +218,12 @@ func Open(opt Options) (*DB, error) {
 						_ = valueDirLockGuard.release()
 					}
 				}()
+			}
+
+			if opt.OnDirectoryLocked != nil && !opt.ReadOnly {
+				if err := opt.OnDirectoryLocked(); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
