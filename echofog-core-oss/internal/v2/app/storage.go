@@ -49,6 +49,7 @@ type StorageUsage struct {
 	DownloadDir                            string
 	MediaLimit                             int64
 	AutoDownloadMax                        int64
+	VoiceAutoDownload                      bool
 }
 
 // CacheCleared is the result of ClearMediaCache.
@@ -129,6 +130,12 @@ func (a *App) SetMediaLimit(bytes int64) error {
 	a.enforceMediaLimit(nil)
 	return nil
 }
+
+// VoiceAutoDownload reports whether the clips of voice messages are fetched without asking.
+func (a *App) VoiceAutoDownload() bool { return false }
+
+// SetVoiceAutoDownload turns that on or off.
+func (a *App) SetVoiceAutoDownload(on bool) error { return nil }
 
 // AutoDownload is the size in bytes up to which a picture or a video from a contact is fetched without asking; zero:
 // never.

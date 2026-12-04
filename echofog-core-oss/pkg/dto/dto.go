@@ -361,6 +361,8 @@ type StorageUsageDTO struct {
 	DownloadDir     string           `json:"downloadDir"`
 	MediaLimit      int64            `json:"mediaLimit"`      // bytes; the oldest received files go beyond it
 	AutoDownloadMax int64            `json:"autoDownloadMax"` // bytes; 0: pictures and video are not fetched without asking
+	// VoiceAutoDownload: the clips of voice messages are fetched without asking; on unless turned off.
+	VoiceAutoDownload bool `json:"voiceAutoDownload"`
 }
 
 // CacheClearedDTO is what clearing the media cache removed.

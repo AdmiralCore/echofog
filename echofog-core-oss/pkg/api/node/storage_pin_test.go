@@ -17,6 +17,25 @@ func (pinFileApp) SetMediaLimit(int64) error                  { return nil }
 func (pinFileApp) SetAutoDownload(int64) error                { return nil }
 func (pinFileApp) PinFile(string, bool) error                 { return app.ErrBadState }
 
+type voiceSettingApp struct {
+	pinFileApp
+	set *[]bool
+}
+
+func (a voiceSettingApp) SetVoiceAutoDownload(on bool) error { *a.set = append(*a.set, on); return nil }
+
+func TestTheVoiceDownloadSettingReachesTheAppAndTheScreen(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	var set []bool
+	api.AttachV2Messenger(voiceSettingApp{pinFileApp{&fakeMsg{}}, &set})
+	if err := api.SetVoiceAutoDownload(false); err != nil || len(set) != 1 || set[0] {
+		t.Fatalf("set: %v %v", set, err)
+	}
+	if !storageUsageDTO(app.StorageUsage{VoiceAutoDownload: true}).VoiceAutoDownload {
+		t.Fatal("the screen is not told the setting")
+	}
+}
+
 // The window gets the readable sentence for the reason, not the app's English error text.
 func TestPinFileHandsTheWindowAReadableText(t *testing.T) {
 	api := newFacadeNode(t, config.ProtocolV2)

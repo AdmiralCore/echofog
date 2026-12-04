@@ -20,17 +20,12 @@ import (
 
 // ---- E29-VOICE-1: a voice message is a chat message with its clip as a file -----------------------------------------
 
-// friends makes two nodes that are contacts of each other, with an open direct chat and automatic download on.
+// friends makes two nodes that are contacts of each other, with an open direct chat.
 func friends(t *testing.T) (*gWorld, *gNode, *gNode) {
 	t.Helper()
 	w, ns := newGroupWorld(t, 2)
 	ns[0].befriend(t, ns[1])
 	ns[1].befriend(t, ns[0])
-	for _, n := range ns {
-		if err := n.app.SetAutoDownload(1 << 20); err != nil {
-			t.Fatal(err)
-		}
-	}
 	w.drain()
 	return w, ns[0], ns[1]
 }
@@ -330,9 +325,6 @@ func TestAThirdContactNamingAnothersClipErasesNothing(t *testing.T) {
 		other.befriend(t, bob)
 		bob.befriend(t, other)
 	}
-	if err := bob.app.SetAutoDownload(1 << 20); err != nil {
-		t.Fatal(err)
-	}
 	w.drain()
 	ctx := context.Background()
 	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
@@ -400,11 +392,18 @@ func TestAFileTooBigForAClipIsNotFetchedByItself(t *testing.T) {
 	}
 }
 
-// whoever turned automatic download off gets nothing by itself: the clip comes when it is played
-func TestWithAutomaticDownloadOffAVoiceNoteWaitsUntilPlayed(t *testing.T) {
+// whoever turned the setting of voice messages off gets nothing by itself, however much other files come: the clip
+// comes when it is played
+func TestWithVoiceDownloadOffAVoiceNoteWaitsUntilPlayed(t *testing.T) {
 	w, alice, bob := friends(t)
-	if err := bob.app.SetAutoDownload(0); err != nil {
+	if err := bob.app.SetAutoDownload(1 << 30); err != nil {
 		t.Fatal(err)
+	}
+	if err := bob.app.SetVoiceAutoDownload(false); err != nil {
+		t.Fatal(err)
+	}
+	if bob.app.VoiceAutoDownload() {
+		t.Fatal("the setting did not turn off")
 	}
 	ctx := context.Background()
 	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
@@ -459,4 +458,27 @@ func TestAVoiceNoteWhoseDownloadFailedSaysSoAndIsFetchedAgainWhenAsked(t *testin
 	}
 	until(t, "the clip", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
 	plays(t, bob, dm(alice.nodeHex()), got.ID)
+}
+
+// voice messages have a setting of their own, on from the start: with pictures and video on "ask every time" a voice
+// note of a direct chat still comes by itself
+func TestByDefaultAVoiceNoteInADirectChatComesByItself(t *testing.T) {
+	w, alice, bob := friends(t)
+	if got := bob.app.AutoDownload(); got != 0 {
+		t.Fatalf("pictures and video: %d by default", got)
+	}
+	if u, err := bob.app.StorageUsage(); err != nil || !u.VoiceAutoDownload || !bob.app.VoiceAutoDownload() {
+		t.Fatalf("voice messages are not fetched by default: %+v %v", u, err)
+	}
+	fid := tagOf(t, sendNote(t, alice, dm(bob.nodeHex())).Metadata).Voice.Fid
+	w.drain()
+	until(t, "the clip to come by itself", func() bool { tr, err := bob.app.GetFileTransfer(fid); return err == nil && tr.State == app.FileDone })
+	for _, on := range []bool{false, true} {
+		if err := bob.app.SetVoiceAutoDownload(on); err != nil {
+			t.Fatal(err)
+		}
+		if u, err := bob.app.StorageUsage(); err != nil || u.VoiceAutoDownload != on || bob.app.VoiceAutoDownload() != on {
+			t.Fatalf("set to %v: %+v %v", on, u, err)
+		}
+	}
 }

@@ -88,6 +88,9 @@ func (n *NodeApi) SetAutoDownload(maxBytes int64) error {
 	return s.SetAutoDownload(maxBytes)
 }
 
+// SetVoiceAutoDownload turns the automatic download of voice messages on or off.
+func (n *NodeApi) SetVoiceAutoDownload(on bool) error { return nil }
+
 // PinFile keeps a received file out of the media cache clean-up (or lets it go).
 func (n *NodeApi) PinFile(id string, pin bool) error {
 	s, err := n.storageApp()
