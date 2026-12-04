@@ -199,7 +199,7 @@ func (s *Service) pick() [][32]byte {
 	}
 	s.mu.Unlock()
 	for _, it := range failed {
-		s.set(it, StateFailed, time.Time{})
+		s.fail(it, "expired")
 	}
 	return order
 }

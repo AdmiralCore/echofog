@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
@@ -45,6 +46,14 @@ func ErrorClass(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "stopped"
+	case errors.Is(err, mailbox.ErrRefused):
+		return "mailbox-refused"
+	case errors.Is(err, mailbox.ErrUnknownQueue):
+		return "unknown-queue"
+	case errors.Is(err, mailbox.ErrPowInvalid):
+		return "bad-pow"
+	case errors.Is(err, mailbox.ErrNoAnswer), errors.Is(err, ErrNoAnswer):
+		return "no-answer"
 	}
 	return "error"
 }
@@ -95,8 +104,17 @@ func (s *Service) dlState(it *item, st State) {
 		s.dlOut(it, "mailbox", "mailbox", "")
 	case StateDelivered:
 		s.dlOut(it, "delivered", "", "")
-	case StateFailed:
-		s.dlOut(it, "failed", "", "too-large")
+	}
+}
+
+// fail gives an item up, and writes why: only the caller knows it.
+func (s *Service) fail(it *item, reason string) {
+	s.mu.Lock()
+	was := it.State
+	s.mu.Unlock()
+	s.set(it, StateFailed, time.Time{})
+	if was != StateFailed {
+		s.dlOut(it, "failed", "", reason)
 	}
 }
 

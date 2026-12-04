@@ -533,7 +533,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		env, err := s.build(it, pk, res.Devices)
 		if err != nil {
 			if errors.Is(err, errTooLarge) {
-				s.set(it, StateFailed, time.Time{})
+				s.fail(it, "too-large")
 				return
 			}
 			s.dlOut(it, "not-sent", "", "build")

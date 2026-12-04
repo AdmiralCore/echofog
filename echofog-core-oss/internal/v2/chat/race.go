@@ -110,7 +110,7 @@ func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32)
 		s.mu.Unlock()
 		s.retry(it, StateWaiting)
 	case chatpb.StatusTooLarge:
-		s.set(it, StateFailed, time.Time{})
+		s.fail(it, "too-large")
 	default:
 		if status == chatpb.StatusRefused {
 			s.report(it.To, device, ReasonRefused)
