@@ -1,13 +1,17 @@
 package app_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // E29-PRIVACY-GATE-1c: the marks that order message requests.
@@ -109,5 +113,72 @@ func TestTheMarkOfARequestLivesAsLongAsTheRequest(t *testing.T) {
 	}
 	if v, ok := markOf(t, bob, q); ok {
 		t.Fatalf("the mark %d of a refused event stayed", v)
+	}
+}
+
+// A request is numbered before anybody can see it: one that arrives while another is being taken in trims by the
+// marks, and must not find the newer one without its own.
+func TestAnArrivalInTheMiddleOfAnotherNeverCostsTheNewerRequest(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	spam := crowd(t, w, bob, app.MaxRequestChats)
+	honest, next := newOutsider(t, w), newOutsider(t, w)
+	arrived := false
+	bob.eng.Log().OnChange(func(c convlog.Change) {
+		if !arrived && c.Conv.ID == honest.conv(bob).ID {
+			arrived = true
+			next.write(t, bob, 1, w.clk.Now().UnixMilli()) // the chat of honest is there, its OnIncoming has not returned
+		}
+	})
+	honest.write(t, bob, 1, w.clk.Now().UnixMilli())
+	if !arrived {
+		t.Fatal("the second request never arrived")
+	}
+	got := requests(t, bob)
+	if _, ok := got[honest.hex()]; !ok {
+		t.Fatal("the request that was being taken in is gone")
+	}
+	if _, ok := got[next.hex()]; !ok {
+		t.Fatal("the request that arrived meanwhile is gone")
+	}
+	for i := 0; i < 2; i++ {
+		if _, ok := got[spam[i].hex()]; ok {
+			t.Fatalf("old request %d stayed", i)
+		}
+	}
+}
+
+func TestRequestsArrivingTogetherLoseNoneOfTheNewest(t *testing.T) {
+	w, ns, _ := team(t, 2)
+	bob := ns[1]
+	crowd(t, w, bob, app.MaxRequestChats)
+	const n = 30
+	var all []*outsider
+	var letters []*chatpb.PersonalMessageProto
+	for i := 0; i < n; i++ {
+		o := newOutsider(t, w)
+		all = append(all, o)
+		letters = append(letters, &chatpb.PersonalMessageProto{ConvEvent: o.event(t, bob, 1, w.clk.Now().UnixMilli())})
+	}
+	var wg sync.WaitGroup
+	for i := range all {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bob.app.OnIncoming(context.Background(), all[i].node, letters[i])
+		}()
+	}
+	wg.Wait()
+	got := requests(t, bob)
+	if len(got) != app.MaxRequestChats {
+		t.Fatalf("%d requests, want %d", len(got), app.MaxRequestChats)
+	}
+	for i, o := range all {
+		if _, ok := got[o.hex()]; !ok {
+			t.Fatalf("request %d of the %d that came together is gone", i, n)
+		}
+		if _, ok := markOf(t, bob, o); !ok {
+			t.Fatalf("request %d has no mark", i)
+		}
 	}
 }
