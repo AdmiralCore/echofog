@@ -1309,11 +1309,11 @@ public final class HostTests {
             FakeCore core = new FakeCore();
             Bridge bridge = new Bridge(core, NOW, url -> {}, host);
             List<String> bad = new ArrayList<>();
-            for (String args : new String[] {"[\"\u0063\",\"d\"]", "[\"c\",\"\u0064\"]", "[\"c\"]",
+            for (String args : new String[] {"[\"\\u0063\",\"d\"]", "[\"c\",\"\\u0064\"]", "[\"c\"]",
                     "[\"c\",\"d\",\"e\"]", "[1,\"d\"]", "[null,\"d\"]", "[]", "[\"c\",\"d\",]"}) {
                 bad.add("JoinRoom\n" + args);
             }
-            for (String args : new String[] {"[\"\u006bey\"]", "[\"key\",\"x\"]", "[1]", "[null]", "[]", "[\"\"]"}) {
+            for (String args : new String[] {"[\"\\u006bey\"]", "[\"key\",\"x\"]", "[1]", "[null]", "[]", "[\"\"]"}) {
                 bad.add("InviteToCall\n" + args);
             }
             for (String call : bad) {
