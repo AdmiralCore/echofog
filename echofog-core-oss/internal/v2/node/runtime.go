@@ -99,8 +99,13 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
-	MailboxVia    func() [][32]byte
-	ChatContacts  func() [][32]byte
+	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
+	Volunteer *VolunteerRole
+	// NoUnmaskedAnchors keeps the node's own mail off anchors reached without masking: the strict
+	// mode of the anti-blocking settings.
+	NoUnmaskedAnchors bool
+	MailboxVia        func() [][32]byte
+	ChatContacts      func() [][32]byte
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 
@@ -398,6 +403,7 @@ type Runtime struct {
 	anchorDialHook func(BootstrapTarget) DialOpt
 	// reachWaiting holds the nonces of the reachability probes of this node. The hooks give a test
 	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
+	volunteerBook   *VolunteerBook
 	reachWaiting    sync.Map
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt

@@ -31,3 +31,9 @@ var SetReachHooks = func(r *Runtime, remote netip.AddrPort, dial func(netip.Addr
 
 // SetReachSigner replaces the key an anchor signs its results with.
 var SetReachSigner = func(r *Runtime, f func([]byte) ([]byte, error)) { r.reachSignHook = f }
+
+// WatchesVolunteers says whether the node keeps a book of volunteers.
+var WatchesVolunteers = func(r *Runtime) bool { return r.volunteerBook != nil }
+
+// MailServer is the node's mailbox relay.
+var MailServer = func(r *Runtime) *mailbox.Server { return r.mailSrv }

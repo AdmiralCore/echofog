@@ -196,3 +196,11 @@ func (b *VolunteerBook) Pool() []AnchorCandidate {
 	}
 	return out
 }
+
+// VolunteerRole is the mail server of a volunteer: what it may take, and whether the role is over.
+type VolunteerRole struct {
+	// Disk and TrafficPerDay are the owner's caps in bytes; 0 is the default one.
+	Disk, TrafficPerDay int64
+	// Draining: the role was turned off, the queues held live to their term and no new one is taken.
+	Draining bool
+}
