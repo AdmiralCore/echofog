@@ -100,7 +100,7 @@ every chat of `ChatList` again.
 - `pixelwall.go`: PixelClear, PixelExport, PixelHistory, PixelPlace, PixelSetup, PixelWall
 - `report.go`: ConnectionReport
 - `sharing_v2.go`: SharingApprove, SharingCloseOpen, SharingOpenFor, SharingReject, SharingRevoke
-- `storage.go`: ClearMediaCache, GetStorageUsage→StorageUsage, PinFile, SetAutoDownload, SetMediaLimit
+- `storage.go`: ClearMediaCache, GetStorageUsage→StorageUsage, PinFile, SetAutoDownload, SetMediaLimit, SetVoiceAutoDownload
 - `tun.go`: SetKillSwitch, SetWholeComputer
 - `v2_bootstrap.go`: CheckBootstrapNode, SetBootstrapNodeEnabled
 - `v2_country.go`: GetCountry, SetCountry

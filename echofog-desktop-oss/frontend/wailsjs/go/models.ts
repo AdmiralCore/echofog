@@ -332,6 +332,7 @@ export namespace dto {
 	    fetching?: number;
 	    pinned?: boolean;
 	    cleared?: boolean;
+	    voiceNote?: boolean;
 	    created: number;
 	    updated: number;
 	
@@ -359,6 +360,7 @@ export namespace dto {
 	        this.fetching = source["fetching"];
 	        this.pinned = source["pinned"];
 	        this.cleared = source["cleared"];
+	        this.voiceNote = source["voiceNote"];
 	        this.created = source["created"];
 	        this.updated = source["updated"];
 	    }
@@ -405,6 +407,7 @@ export namespace dto {
 	    downloadDir: string;
 	    mediaLimit: number;
 	    autoDownloadMax: number;
+	    voiceAutoDownload: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new StorageUsageDTO(source);
@@ -423,6 +426,7 @@ export namespace dto {
 	        this.downloadDir = source["downloadDir"];
 	        this.mediaLimit = source["mediaLimit"];
 	        this.autoDownloadMax = source["autoDownloadMax"];
+	        this.voiceAutoDownload = source["voiceAutoDownload"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2492,6 +2496,40 @@ export namespace node {
 	        this.thread = source["thread"];
 	        this.mentions = source["mentions"];
 	        this.mentionAll = source["mentionAll"];
+	    }
+	}
+	export class VoiceClipDTO {
+	    audio?: string;
+	    fetching?: boolean;
+	    failed?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceClipDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.fetching = source["fetching"];
+	        this.failed = source["failed"];
+	    }
+	}
+	export class VoiceRequest {
+	    audio: string;
+	    levels?: string;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.levels = source["levels"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
 	    }
 	}
 	export class SettingsDTO {

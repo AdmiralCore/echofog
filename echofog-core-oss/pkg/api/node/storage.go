@@ -18,6 +18,7 @@ type storageApp interface {
 	ClearMediaCache() (app.CacheCleared, error)
 	SetMediaLimit(bytes int64) error
 	SetAutoDownload(maxBytes int64) error
+	SetVoiceAutoDownload(on bool) error
 	PinFile(id string, pin bool) error
 }
 
@@ -40,7 +41,7 @@ func chatIDOf(r app.ChatRef) string {
 func storageUsageDTO(u app.StorageUsage) dto.StorageUsageDTO {
 	out := dto.StorageUsageDTO{History: u.History, Media: u.Media, Voice: u.Voice, Logs: u.Logs, DB: u.DB, Total: u.Total,
 		MediaFiles: u.MediaFiles, Chats: make([]dto.StorageChatDTO, 0, len(u.Chats)), DownloadDir: u.DownloadDir,
-		MediaLimit: u.MediaLimit, AutoDownloadMax: u.AutoDownloadMax}
+		MediaLimit: u.MediaLimit, AutoDownloadMax: u.AutoDownloadMax, VoiceAutoDownload: u.VoiceAutoDownload}
 	for _, c := range u.Chats {
 		out.Chats = append(out.Chats, dto.StorageChatDTO{ChatID: chatIDOf(c.Ref), Bytes: c.Bytes, Files: c.Files})
 	}
@@ -86,6 +87,15 @@ func (n *NodeApi) SetAutoDownload(maxBytes int64) error {
 		return err
 	}
 	return s.SetAutoDownload(maxBytes)
+}
+
+// SetVoiceAutoDownload turns the automatic download of voice messages on or off.
+func (n *NodeApi) SetVoiceAutoDownload(on bool) error {
+	s, err := n.storageApp()
+	if err != nil {
+		return err
+	}
+	return s.SetVoiceAutoDownload(on)
 }
 
 // PinFile keeps a received file out of the media cache clean-up (or lets it go).

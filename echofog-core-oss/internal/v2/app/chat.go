@@ -848,6 +848,7 @@ func (a *App) onLogChange(ch convlog.Change) {
 		}
 	}
 	a.forgetDeletedFiles(ch)
+	a.onVoiceNotes(ch)
 	a.onChatChange(ch, fresh)
 }
 

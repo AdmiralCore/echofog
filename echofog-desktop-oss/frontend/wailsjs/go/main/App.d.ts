@@ -80,6 +80,10 @@ export function ChatReact(arg1:node.ChatRef,arg2:string,arg3:string,arg4:boolean
 
 export function ChatSend(arg1:node.ChatRef,arg2:node.SendRequest):Promise<convlog.Message>;
 
+export function ChatSendVoice(arg1:node.ChatRef,arg2:node.VoiceRequest):Promise<convlog.Message>;
+
+export function ChatVoiceClip(arg1:node.ChatRef,arg2:string):Promise<node.VoiceClipDTO>;
+
 export function ChatThread(arg1:node.ChatRef,arg2:string,arg3:string,arg4:number):Promise<node.ChatPage>;
 
 export function ChatThreadTitle(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
@@ -477,6 +481,8 @@ export function SetUploadCapacity(arg1:number):Promise<void>;
 export function SetVADState(arg1:boolean,arg2:number):Promise<void>;
 
 export function SetVPNAutoSwitch(arg1:boolean):Promise<void>;
+
+export function SetVoiceAutoDownload(arg1:boolean):Promise<void>;
 
 export function SetWholeComputer(arg1:boolean):Promise<void>;
 

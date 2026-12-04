@@ -74,6 +74,15 @@ func (a *App) SetAutoDownload(maxBytes int64) error {
 	return nodeAPI.SetAutoDownload(maxBytes)
 }
 
+// SetVoiceAutoDownload turns the automatic download of voice messages on or off.
+func (a *App) SetVoiceAutoDownload(on bool) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errors.New("node not started")
+	}
+	return nodeAPI.SetVoiceAutoDownload(on)
+}
+
 // PinFile keeps a received file out of the clean-up of the media cache, or lets it go.
 func (a *App) PinFile(id string, pin bool) error {
 	nodeAPI := a.getAPI()

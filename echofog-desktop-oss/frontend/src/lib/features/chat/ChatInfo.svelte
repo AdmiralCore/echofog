@@ -220,7 +220,7 @@
   $: msgCount = $messages.filter((m) => !m.system && !m.deleted).length;
   const sinceDate = (ts) => (ts ? new Date(ts).toLocaleDateString(intlLocale(), { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—');
   $: chatFiles = Object.values($transfers)
-    .filter((x) => (group ? x.group === conv.groupId : x.peer === conv.peerId && !x.group))
+    .filter((x) => !x.voiceNote && (group ? x.group === conv.groupId : x.peer === conv.peerId && !x.group))
     .sort((a, b) => b.created - a.created);
   // the newest few; all of them (and a search by name) on request, not a list to scroll through
   const FILES_SHOWN = 5;

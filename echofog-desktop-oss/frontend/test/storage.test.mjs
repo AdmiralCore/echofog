@@ -71,6 +71,13 @@ test('the card is in Settings, found by its words, and the file card shows what 
   assert.match(card, /pin\(file\.fid/);
   const sc = read('../src/lib/components/StorageCard.svelte');
   for (const call of ['GetStorageUsage', 'ClearMediaCache', 'SetMediaLimit', 'SetAutoDownload']) assert.match(sc, new RegExp(call));
+  // voice messages have a setting of their own beside that of pictures and video
+  assert.ok(sc.includes('checked={u.voiceAutoDownload}'), 'the switch shows the setting');
+  assert.ok(sc.includes('App.SetVoiceAutoDownload(e.detail)'), 'and sets it');
+  const words = read('../src/lib/i18n/ns/storage.js');
+  assert.ok(words.includes("'storage.voiceAuto': 'Голосовые загружать сразу'"), 'in words');
+  assert.equal(words.split("'storage.voiceAuto':").length, 3, 'both languages');
+  assert.ok(!words.includes('Голосовые сообщения загружаются всегда'), 'the old promise is gone');
   // clearing asks first
   assert.match(sc, /confirming/);
 });

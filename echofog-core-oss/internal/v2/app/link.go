@@ -17,6 +17,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/tun"
+	"github.com/echofog/echofog-core/internal/v2/voice"
 )
 
 const (
@@ -224,6 +225,12 @@ func UserMessage(err error) string {
 		return "Роль не сохранена: название — до 32 байт, цвет и права — в допустимых пределах"
 	case errors.Is(err, ErrSoundRequest):
 		return "Звук не сохранён: файл или реакция не подходят, проверьте размер и формат"
+	case errors.Is(err, ErrVoiceGone):
+		return "Голосового сообщения нет на этом устройстве"
+	case errors.Is(err, voice.ErrTooLong), errors.Is(err, voice.ErrTooLarge):
+		return "Запись слишком длинная: голосовое сообщение — не дольше пяти минут"
+	case errors.Is(err, voice.ErrOgg), errors.Is(err, voice.ErrEmpty):
+		return "Эту запись не получилось обработать: попробуйте записать ещё раз"
 	case errors.Is(err, ErrLookFile):
 		return "Файл оформления группы недоступен"
 	case errors.Is(err, ErrBadState):

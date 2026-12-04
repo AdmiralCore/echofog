@@ -45,6 +45,7 @@ type gNode struct {
 	book      *app.GroupBook
 	rig       *rig
 	hold      *holder // the files this node shares
+	fileDir   string
 	bookStore *memKV
 	world     *gWorld
 	sent      int // letters sent to the node
@@ -171,6 +172,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		g.book = book
 		g.rig = rg
 		g.hold = &holder{}
+		g.fileDir = t.TempDir()
 		eng, err := convsync.New(convsync.Config{
 			Pub: g.pub, Sign: sign, Store: newKV(), IDs: ids, Net: engNet{port}, Dir: w,
 			Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
@@ -184,7 +186,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 			Runtime: rg.rt, Links: rg.ln, Store: rg.kv, Clock: w.clk, Self: g.node, CallPeer: types.PeerPubKeyToID(types.PeerPublicKey(g.pub)),
 			Mode: app.ModePublic, Version: "0.3.0",
 			Convs: eng, Groups: book, Chat: port, DoorSign: sign, DoorPub: g.pub,
-			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: t.TempDir(),
+			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: g.fileDir,
 			Prefs: convsync.NewPrefs(newKV()),
 			PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) },
 		}

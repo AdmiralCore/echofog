@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
@@ -68,6 +69,26 @@ func (n *NodeApi) ChatRows() ([]ConversationDTO, error) {
 
 func (n *NodeApi) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
 	return n.chatDomain().ChatSend(ref, req)
+}
+
+// ChatSendVoice sends a recording as a voice message (protocol 2 only).
+func (n *NodeApi) ChatSendVoice(ref ChatRef, req VoiceRequest) (ChatMessage, error) {
+	return n.chatDomain().ChatSendVoice(ref, req)
+}
+
+// ChatVoiceClip is the audio of a voice message (protocol 2 only).
+func (n *NodeApi) ChatVoiceClip(ref ChatRef, id string) (VoiceClipDTO, error) {
+	return n.chatDomain().ChatVoiceClip(ref, id)
+}
+
+var errVoiceV1 = errors.New("Голосовые сообщения работают только с протоколом 2")
+
+func (n *v1ChatBackend) ChatSendVoice(ChatRef, VoiceRequest) (ChatMessage, error) {
+	return ChatMessage{}, errVoiceV1
+}
+
+func (n *v1ChatBackend) ChatVoiceClip(ChatRef, string) (VoiceClipDTO, error) {
+	return VoiceClipDTO{}, errVoiceV1
 }
 
 func (n *NodeApi) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {

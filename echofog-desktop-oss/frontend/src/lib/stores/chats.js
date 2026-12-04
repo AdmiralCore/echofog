@@ -8,6 +8,7 @@ import { tr } from '../i18n/index.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
+import { clockText, parseVoice } from '../voice.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 
 // states after which a message of mine waits for nothing
@@ -152,7 +153,8 @@ export function norm(m) {
 /** The messages the screens show: the attachment of a group look is not one of them. */
 export const shown = withoutLookFiles;
 
-export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : m.file ? tr('files.lastFile', { name: m.file.name }) : m.text);
+const voiceLine = (v) => tr('chats.voice.preview', { t: clockText(v.dur) });
+export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : m.text);
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;
 // then by id, the larger first. Comments in a thread: by clock, then by id.
@@ -732,6 +734,40 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '',
   } catch (err) {
     chatError.set(opError(err, 'chats.err.notSent'));
     return false;
+  }
+}
+
+/** The chat open now: a recording is sent where it began. */
+export const openChatId = () => get(activeId);
+
+/** Sends a recording ({ audio, levels } in base64) to the chat it began in. */
+export async function sendVoice({ chat, audio, levels, replyTo = '', thread: root = '' }) {
+  const open = openConv();
+  const conv = !chat || (open && open.id === chat) ? open : get(chats).find((c) => c.id === chat);
+  if (!conv) return false;
+  chatError.set('');
+  try {
+    if (conv.kind === 'direct' && conv.request) await acceptRequest(conv, '');
+    const here = open && conv.id === open.id;
+    const m = norm(await App.ChatSendVoice(here ? openRef(conv) : conv.ref, { audio, levels, replyTo, thread: root }));
+    if (get(activeId) === conv.id && m.id) {
+      if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
+      else messages.update((list) => upsert(list, m, before, false));
+    }
+    play('send', { quiet: inCall() });
+    return true;
+  } catch (err) {
+    chatError.set(opError(err, 'chats.err.notSent'));
+    return false;
+  }
+}
+
+/** The clip of a voice message: { audio } in base64, { fetching } while it comes, { failed }, or { error } in words. */
+export async function voiceClip(conv, m) {
+  try {
+    return await App.ChatVoiceClip(m.channel ? { ...conv.ref, channel: m.channel } : conv.ref, m.id);
+  } catch (err) {
+    return { error: errText(err, tr('chats.voice.noplay')) };
   }
 }
 

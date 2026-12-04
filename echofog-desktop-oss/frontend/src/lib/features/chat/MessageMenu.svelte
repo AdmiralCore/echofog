@@ -1,5 +1,6 @@
 <script>
   import { offers } from '../../platform.js';
+  import { parseVoice } from '../../voice.js';
   import { createEventDispatcher } from 'svelte';
   import { react, pinMessage, deleteMessage } from '../../stores/chats.js';
   import { savedIds, toggleSaved, saveAsFile } from '../../stores/saved.js';
@@ -33,7 +34,7 @@
     react(m.id, emoji, !reacted(emoji));
   }
   async function doCopy() {
-    if (await copy(m.file ? m.file.name : m.text)) {
+    if (await copy(m.file && !parseVoice(m) ? m.file.name : m.text)) {
       note = $t('common.copied');
       setTimeout(close, 600);
     }
@@ -74,7 +75,7 @@
         <div><span class="faint small">{$t('chats.det.from')}</span><span>{$authorName(m)}</span></div>
         {#if m.edited}<div><span class="faint small">{$t('chats.det.edited')}</span><span>{chat.fullTime(m.editedAt)}</span></div>{/if}
         {#if m.mine && conv.kind === 'direct'}<div><span class="faint small">{$t('chats.det.state')}</span><span>{$t('chats.st.' + stateOf(m))}</span></div>{/if}
-        {#if m.file}<div><span class="faint small">{$t('chats.det.file')}</span><span>{m.file.name} · {bytes(m.file.size)}</span></div>{/if}
+        {#if m.file && !parseVoice(m)}<div><span class="faint small">{$t('chats.det.file')}</span><span>{m.file.name} · {bytes(m.file.size)}</span></div>{/if}
         <div><span class="faint small">{$t('chats.det.id')}</span><span class="mono tiny-id">{m.id}</span></div>
         <p class="small faint">{$t('chats.det.e2e')}</p>
       </div>
@@ -88,10 +89,10 @@
       {/if}
       {#if m.can.reply && !inThread}<button class="item" on:click={() => act(chat.startReply)}><Icon name="reply" size={16} /> {$t('chats.reply')}</button>{/if}
       {#if m.can.reply && !inThread}<button class="item" on:click={() => act(chat.showThread)}><Icon name="message" size={16} /> {m.replies ? $t('chats.comments', { n: m.replies }) : $t('chats.comment')}</button>{/if}
-      {#if m.can.edit}<button class="item" on:click={() => act(chat.startEdit)}><Icon name="edit" size={16} /> {$t('chats.edit')}</button>{/if}
+      {#if m.can.edit && !parseVoice(m)}<button class="item" on:click={() => act(chat.startEdit)}><Icon name="edit" size={16} /> {$t('chats.edit')}</button>{/if}
       {#if m.can.pin}<button class="item" on:click={pin}><Icon name="pin" size={16} /> {m.pinned ? $t('chats.unpin') : $t('chats.pin')}</button>{/if}
       {#if !m.deleted}
-        <button class="item" on:click={doCopy}><Icon name="copy" size={16} /> {m.file ? $t('chats.copyName') : $t('chats.copyText')}</button>
+        <button class="item" on:click={doCopy}><Icon name="copy" size={16} /> {m.file && !parseVoice(m) ? $t('chats.copyName') : $t('chats.copyText')}</button>
         {#if !inThread && offers('saved')}<button class="item" on:click={save}><Icon name="bookmark" size={16} /> {$savedIds.has(conv.id + '/' + m.id) ? $t('saved.remove') : $t('saved.add')}</button>{/if}
         {#if !m.file && m.text && offers('saved')}<button class="item" on:click={saveFile}><Icon name="download" size={16} /> {$t('chats.saveAsFile')}</button>{/if}
       {/if}

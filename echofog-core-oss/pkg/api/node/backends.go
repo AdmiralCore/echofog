@@ -118,6 +118,8 @@ type chatBackend interface {
 	ChatReact(ref ChatRef, id, emoji string, on bool) error
 	ChatRows() ([]ConversationDTO, error)
 	ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)
+	ChatSendVoice(ref ChatRef, req VoiceRequest) (ChatMessage, error)
+	ChatVoiceClip(ref ChatRef, id string) (VoiceClipDTO, error)
 	ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error)
 	Conversations() ([]ConversationDTO, error)
 	GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error)

@@ -13,6 +13,8 @@
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import PhoneCard from './PhoneCard.svelte';
+  import VoiceNote from './VoiceNote.svelte';
+  import { parseVoice } from '../../voice.js';
   import { parsePhone } from '../../telephone.js';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
   import { doodleLayers, doodleNextLayer, autoPlayAllowed, reducedMotionPreferred, reduceMotionPref, motionReduced, pastBurstKey, liveBurst, markBurstSeen } from '../../stores/feed.js';
@@ -178,6 +180,8 @@
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}
     <span class="text gone-text">{$t('chats.withheld')}</span>
+  {:else if parseVoice(m)}
+    <VoiceNote {m} {conv} />
   {:else if m.file}
     <FileCard file={m.file} mine={m.mine} />
   {:else if phone && phone.k === 'start'}
