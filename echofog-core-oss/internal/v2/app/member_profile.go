@@ -43,7 +43,8 @@ func (a *App) ownProfile() ownProfile {
 }
 
 // SetOwnProfile sets this account's name and picture in every space it is in. An empty name publishes
-// nothing; a name or a picture the record does not take is refused. The window hands the same value at
+// nothing in a space that holds no record of this account, and replaces a record that is there
+// (shownProfile); a name or a picture the record does not take is refused. The window hands the same value at
 // every start: it writes a record only into a space whose record says something else.
 func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) error {
 	if name != "" && !convlog.ValidMemberProfile(name, avatar, nil) {
@@ -72,10 +73,14 @@ func (a *App) publishMissing(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	own, l := a.ownProfile(), cv.Log()
+	l := cv.Log()
 	for _, id := range b.ids() {
+		want, say := a.shownProfile(l, id)
+		if !say {
+			continue
+		}
 		p, ok := l.MemberProfile(convlog.Group(id), l.Self())
-		if !ok || p.Name != own.Name || !bytes.Equal(p.Avatar, own.Avatar) {
+		if !ok || p.Name != want.Name || !bytes.Equal(p.Avatar, want.Avatar) {
 			a.publishProfile(ctx, id)
 		}
 	}
@@ -133,14 +138,25 @@ func (a *App) republishProfiles(ctx context.Context) {
 	}
 }
 
-// publishProfile writes this account's profile into one space it is in (nothing when it has no name). A
+// shownProfile is what the record of this account in the space id should say; false: nothing is to be
+// written. A record cannot hold an empty name (member-profile.md §2), so once one is there and the name
+// is erased, it says what a list shows for a member without a name, the short ID, with no picture.
+func (a *App) shownProfile(l *convlog.Log, id string) (ownProfile, bool) {
+	if p := a.ownProfile(); p.Name != "" {
+		return p, true
+	}
+	if _, ok := l.MemberProfile(convlog.Group(id), l.Self()); !ok {
+		return ownProfile{}, false
+	}
+	node := a.selfNodeHex()
+	return ownProfile{Name: node[:4] + "…" + node[len(node)-4:]}, true
+}
+
+// publishProfile writes this account's profile into one space it is in (nothing when it has no name and
+// the space holds no record of it). A
 // change that comes within ten minutes of the last record is held: the last value is published once the
 // ten minutes are over (MaintainProfiles).
 func (a *App) publishProfile(ctx context.Context, id string) {
-	p := a.ownProfile()
-	if p.Name == "" {
-		return
-	}
 	_, cv, err := a.groupEnv()
 	if err != nil {
 		return
@@ -148,6 +164,10 @@ func (a *App) publishProfile(ctx context.Context, id string) {
 	c := convlog.Group(id)
 	l := cv.Log()
 	if l.Closed(c) || !l.Participant(c, l.Self()) {
+		return
+	}
+	p, say := a.shownProfile(l, id)
+	if !say {
 		return
 	}
 	now := a.cfg.Clock.Now()
