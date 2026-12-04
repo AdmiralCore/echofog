@@ -1,5 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { installDom, fakeClock, mount, unmountAll, all, byClass, flush } from './ui-harness.mjs';
 import { moduleOf, Slot } from './hide-stubs.mjs';
 import * as rules from '../src/lib/album.js';
@@ -125,4 +126,35 @@ test('a deleted picture in the middle does not cut the album in two and is not i
   assert.deepEqual(list[0].album.items.map((x) => x.fid), [fid(1), fid(3)]);
   assert.ok(list[1].deleted && !list[1].album);
   assert.equal(shownAs.p2, 'p0');
+});
+
+// ---- 3: the caption of an album, edited ---------------------------------------------------------------------
+
+const direct = (extra = {}) => ({
+  id: 'd', mine: true, deleted: false, reactions: [], can: CAN, file: null, text: 'Альбом: 2',
+  meta: JSON.stringify({ album: { fids: [fid(1), fid(2)], nocap: true } }), ...extra,
+});
+
+test('a caption an edit gave to an album of a direct chat is shown', () => {
+  assert.equal(rules.collapse([direct()]).list[0].text, '');
+  assert.equal(rules.collapse([direct({ edited: true, text: 'новая подпись' })]).list[0].text, 'новая подпись');
+});
+
+test('the arrow up opens the caption of an album, not the text under it', () => {
+  const d = rules.lastEditable([photo(0), direct()]);
+  assert.deepEqual([d.id, d.text], ['d', '']);
+  const g = rules.lastEditable([photo(0, { text: 'с прогулки' }), photo(1), photo(2)]);
+  assert.deepEqual([g.id, g.text], ['p0', 'с прогулки'], 'the message that carries the caption');
+  assert.equal(rules.lastEditable([{ id: 'x', can: {} }]), null);
+  const view = readFileSync(new URL('../src/views/Conversation.svelte', import.meta.url), 'utf8');
+  assert.ok(view.includes('lastEditable($messages)'));
+});
+
+test('the menu of a picture other than the first offers no edit: its text is shown nowhere', async () => {
+  const [m] = rules.collapse([photo(0), photo(1), photo(2)]).list;
+  const { default: Grid } = await import('../src/lib/features/chat/AlbumGrid.svelte');
+  const { target } = mount(Grid, { m, conv: { id: 'c', kind: 'group' } });
+  const tiles = byClass(target, 'tile');
+  for (const tile of tiles) for (const f of tile.handlers.contextmenu) f({ stopPropagation() {}, preventDefault() {} });
+  assert.deepEqual(opened.map((x) => [x.id, x.can.edit, x.can.delete]), [['p0', true, true], ['p1', false, true], ['p2', false, true]]);
 });

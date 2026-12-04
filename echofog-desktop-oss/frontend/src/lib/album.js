@@ -146,3 +146,6 @@ function sending(parts) {
   const bad = parts.find((m) => m.failed) || parts.find((m) => m.pending);
   return bad ? { state: bad.state, failed: !!bad.failed, pending: !!bad.pending } : {};
 }
+
+/** My last message the arrow up opens for editing, as the chat draws it. */
+export const lastEditable = (messages) => [...messages].reverse().find((m) => m.can?.edit) || null;
