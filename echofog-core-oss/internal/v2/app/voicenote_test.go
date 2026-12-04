@@ -20,8 +20,8 @@ import (
 
 // ---- E29-VOICE-1: a voice message is a chat message with its clip as a file -----------------------------------------
 
-// friends makes two nodes that are contacts of each other, with an open direct chat.
-func friends(t *testing.T) (*gWorld, *gNode, *gNode) {
+// voiceFriends makes two nodes that are contacts of each other, with an open direct chat.
+func voiceFriends(t *testing.T) (*gWorld, *gNode, *gNode) {
 	t.Helper()
 	w, ns := newGroupWorld(t, 2)
 	ns[0].befriend(t, ns[1])
@@ -100,7 +100,7 @@ func notes(n *gNode) []app.Transfer {
 }
 
 func TestAVoiceNoteInADirectChatArrivesByItselfPlaysAndDiesWithItsMessage(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	ctx := context.Background()
 	sent := sendNote(t, alice, dm(bob.nodeHex()))
 	if sent.Text != "Голосовое сообщение, 0:05" && sent.Text != "Голосовое сообщение, 0:04" {
@@ -143,7 +143,7 @@ func TestAVoiceNoteInADirectChatArrivesByItselfPlaysAndDiesWithItsMessage(t *tes
 
 // the offer and the message travel by two ways: either may come first
 func TestTheOfferThatComesAfterItsMessageIsTakenToo(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	var offer *chatpb.PersonalMessageProto
 	w.drop = func(l gLetter) bool {
 		if l.pm.GetType() == chatpb.PersonalMessageType_MSG_TYPE_FILE {
@@ -162,7 +162,7 @@ func TestTheOfferThatComesAfterItsMessageIsTakenToo(t *testing.T) {
 }
 
 func TestDeletingAVoiceNoteNotYetDownloadedCancelsIt(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	var offer *chatpb.PersonalMessageProto
 	w.drop = func(l gLetter) bool {
 		if l.pm.GetType() == chatpb.PersonalMessageType_MSG_TYPE_FILE {
@@ -217,7 +217,7 @@ func TestAVoiceNoteIsNotFetchedFromABlockedPersonOrAStranger(t *testing.T) {
 
 // only an offer that a voice message of its sender names, and that looks like a clip, comes by itself
 func TestOtherOffersStillWaitAndNobodyErasesWhatIsNotTheirs(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	ctx := context.Background()
 	path, _ := writeTemp(t, 1500)
 	plain, err := alice.app.SendFile(ctx, bob.nodeHex(), path)
@@ -302,7 +302,7 @@ func TestAVoiceNoteInAGroupIsAnAttachmentWithItsTag(t *testing.T) {
 }
 
 func TestAVoiceNoteThatIsNotAClipIsNotSent(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	_, err := alice.app.SendVoiceNote(context.Background(), dm(bob.nodeHex()), []byte("not ogg"), nil, "", "")
 	if !errors.Is(err, voice.ErrOgg) {
 		t.Fatalf("error %v", err)
@@ -355,7 +355,7 @@ func TestAThirdContactNamingAnothersClipErasesNothing(t *testing.T) {
 
 // what comes by itself is small: a file past the size of a clip waits, whatever it is called and whoever names it
 func TestAFileTooBigForAClipIsNotFetchedByItself(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "voice.ogg")
 	if err := os.WriteFile(path, make([]byte, 3<<20), 0o600); err != nil {
@@ -395,7 +395,7 @@ func TestAFileTooBigForAClipIsNotFetchedByItself(t *testing.T) {
 // whoever turned the setting of voice messages off gets nothing by itself, however much other files come: the clip
 // comes when it is played
 func TestWithVoiceDownloadOffAVoiceNoteWaitsUntilPlayed(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	if err := bob.app.SetAutoDownload(1 << 30); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestAVoiceNoteWhoseDownloadFailedSaysSoAndIsFetchedAgainWhenAsked(t *testin
 	var cfgs []app.Config
 	groupWorldConfig = func(c *app.Config) { cfgs = append(cfgs, *c) }
 	t.Cleanup(func() { groupWorldConfig = nil })
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	net := cfgs[1].FileNet.(*fakeFiles)
 	broken := func(err error) {
 		net.mu.Lock()
@@ -463,7 +463,7 @@ func TestAVoiceNoteWhoseDownloadFailedSaysSoAndIsFetchedAgainWhenAsked(t *testin
 // voice messages have a setting of their own, on from the start: with pictures and video on "ask every time" a voice
 // note of a direct chat still comes by itself
 func TestByDefaultAVoiceNoteInADirectChatComesByItself(t *testing.T) {
-	w, alice, bob := friends(t)
+	w, alice, bob := voiceFriends(t)
 	if got := bob.app.AutoDownload(); got != 0 {
 		t.Fatalf("pictures and video: %d by default", got)
 	}
