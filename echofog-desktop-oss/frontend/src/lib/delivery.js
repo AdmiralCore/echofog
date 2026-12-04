@@ -64,3 +64,6 @@ export function resendHow(m, phone = false) {
   if (m.file) return phone ? null : 'file'; // the phone cannot pass a file on yet
   return m.text ? 'text' : null;
 }
+
+/** The words of a state of an own message ('key' for the mark, 'note' for the line under it). */
+export function deliveryText() { return ''; }
