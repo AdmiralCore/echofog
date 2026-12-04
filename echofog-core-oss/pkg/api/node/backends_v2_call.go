@@ -40,8 +40,6 @@ type v2CallBackend struct {
 
 	mu sync.Mutex
 	gc v2GroupCalls // the calls of groups, once attached (backends_v2_groupcall.go)
-	// node names the account of a call member (AttachV2CallNodes); nil: the roster carries none
-	node func(types.PeerID) (string, bool)
 	// names says how this device shows an account (AttachV2CallNames, v2_callnames.go)
 	names func(node string) (string, []byte)
 }
@@ -168,20 +166,13 @@ func (b *v2CallBackend) GetCallRelays() []CallRelay {
 	return out
 }
 
-// GetCallRoster is the roster of the shared backend with the account of each member and how this device names it.
+// GetCallRoster is the roster of the shared backend with how this device names the accounts in it.
 func (b *v2CallBackend) GetCallRoster() dto.CallRosterDTO {
 	r := b.CallBackend.GetCallRoster()
-	s, ok := b.cm().Snapshot()
-	if !ok {
-		return r
-	}
 	b.mu.Lock()
-	node, names := b.node, b.names
+	names := b.names
 	b.mu.Unlock()
-	r.People = callPeople(append([]types.PeerID{b.calls.Self(), s.Coordinator}, s.Members...), node)
-	if node != nil {
-		v2api.NameCallPeople(&r, names)
-	}
+	v2api.NameCallPeople(&r, names)
 	return r
 }
 
