@@ -131,6 +131,8 @@ type ServerConfig struct {
 	Self  [32]byte
 	Reach func(ctx context.Context, p Peer, addr netip.AddrPort, nonce [16]byte) bool
 	Sign  func(msg []byte) ([]byte, error)
+	// Echo, when set, takes the streams whose first frame is REACH_ECHO (R → A, on a dial back).
+	Echo func(ctx context.Context, p Peer, st *mux.Stream, first frame.Frame)
 	// Probe is what the relay asks of the machine for its metrics (nil: the system's own).
 	Probe SysProbe
 }
@@ -211,6 +213,9 @@ type Server struct {
 	stats Stats
 	// tap, set by tests only, sees (and may change) every chunk R copies.
 	tap func(cid uint64, sender [32]byte, b []byte)
+	// probers are the nodes dialled back in the last ProbeEvery, probing the dials back at once.
+	probers map[[32]byte]time.Time
+	probing int
 }
 
 type regKey struct{ node, rid [32]byte }
@@ -311,7 +316,11 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		s.cfg.Incoming(ctx, p, st, f)
 		return
 	}
-	if s.cfg.Refuse && (f.Type == TypeConnect || f.Type == TypeRegister) {
+	if f.Type == TypeReachEcho && s.cfg.Echo != nil {
+		s.cfg.Echo(ctx, p, st, f)
+		return
+	}
+	if s.cfg.Refuse && (f.Type == TypeConnect || f.Type == TypeRegister) || s.cfg.Reach == nil && f.Type == TypeReachProbe {
 		st.Reset(frame.CodeServiceUnsupported)
 		return
 	}
@@ -330,6 +339,13 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 			return
 		}
 		s.handleRegister(p, st, r)
+	case TypeReachProbe:
+		r, err := ParseReachProbe(f.Payload)
+		if err != nil {
+			s.violation(st, "reach probe")
+			return
+		}
+		s.handleProbe(ctx, p, st, r)
 	default:
 		// Everything else is only valid on a stream R opened itself.
 		s.violation(st, "unexpected frame")
