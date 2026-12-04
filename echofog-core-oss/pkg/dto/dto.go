@@ -229,12 +229,18 @@ type CallRosterDTO struct {
 	Backdrops map[string]string `json:"backdrops,omitempty"`
 	// People says whose account a member is, where the call names members by device (protocol 2).
 	People []CallMemberDTO `json:"people,omitempty"`
+	// Unknown: the members whose account nobody can tell (protocol 2); the call itself names them nothing.
+	Unknown []string `json:"unknown,omitempty"`
 }
 
 // CallMemberDTO is a call member as the call names it and the account behind it.
 type CallMemberDTO struct {
 	Peer string `json:"peer"` // the member ID of the call (protocol 2: a device)
 	Node string `json:"node"` // the node ID of its account
+	// Name and Avatar: how this device names the account (the alias of the contact, else the profile
+	// published in a shared space); the avatar is a data URL. Empty: the window shows a short ID.
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // TonWalletDTO describes the built-in TON wallet.
