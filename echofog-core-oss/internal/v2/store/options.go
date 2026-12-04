@@ -39,7 +39,7 @@ const (
 // cache (INV-6B-VPS); everything else keeps the v1 desktop values.
 func badgerOptions(opts Options) badger.Options {
 	o := badger.DefaultOptions(opts.Dir)
-	o.Logger = nil
+	o.Logger = newEngineFailureLog(opts.Log)
 	o.ValueLogFileSize = valueLogFileSize
 	o.MemTableSize = desktopMemTableSize
 	o.BaseTableSize = desktopBaseTableSize

@@ -123,3 +123,6 @@ replace github.com/apernet/quic-go => ./third_party/quic-go
 
 // A refused memory lock must not be fatal: see third_party/memcall/README.EchoFog.md.
 replace github.com/awnumar/memcall => ./third_party/memcall
+
+// A failed compaction must not be taken for a finished one: see third_party/badger/README.EchoFog.md.
+replace github.com/dgraph-io/badger/v4 => ./third_party/badger
