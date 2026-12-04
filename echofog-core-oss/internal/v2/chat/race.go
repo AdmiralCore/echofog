@@ -1,8 +1,8 @@
 package chat
 
 // A letter goes two ways and the first success counts: over a session that is open, and through the
-// mailbox of the contact, where it lies from the start. A receipt goes to the mailbox only when the
-// session does not answer. Nothing waits for a call to the device before the mailbox has the letter
+// mailbox of the contact, where it lies from the start. A receipt and a sync of conversations go to
+// the mailbox only when the session does not answer. Nothing waits for a call to the device before the mailbox has the letter
 // (services.md 5.3). The recipient takes one copy and answers "duplicate" to the other.
 
 import (
@@ -16,14 +16,14 @@ import (
 )
 
 const (
-	// DirectHedge is how long a DELIVER over an open session has a receipt to itself. With no
+	// DirectHedge is how long a DELIVER over an open session has a receipt or a sync to itself. With no
 	// answer by then, or an error, it goes to the mailbox as well; with a session that answers,
 	// nothing is deposited and no quota is spent.
 	DirectHedge = 300 * time.Millisecond
 	// CallAfter is how long after a deposit a letter with no receipt gets one attempt that calls
 	// the device; the attempts after it keep the pace of the mailbox.
 	CallAfter = 10 * time.Second
-	// raceMax is the largest receipt that goes two ways.
+	// raceMax is the largest receipt or sync that goes two ways.
 	raceMax = 16 << 10
 	// callLanes bounds the accounts that are called for letters in the mailbox at once.
 	callLanes = passWorkers
@@ -51,12 +51,12 @@ func (s *Service) boxedLocked(it *item) bool {
 }
 
 // letter says whether the item is the letter of a person: it always goes to the mailbox.
-func (it *item) letter() bool { return !it.Wire && !it.Control }
+func (it *item) letter() bool { return !it.Wire && !it.Control && !it.Sync }
 
-// races says whether the item may go two ways: the letter of a person, or a receipt that is not too
-// large.
+// races says whether the item may go two ways: the letter of a person, or a receipt or a sync that
+// is not too large.
 func (it *item) races() bool {
-	return it.letter() || !it.Wire && it.Receipt && len(it.Plain) <= raceMax
+	return it.letter() || !it.Wire && (it.Receipt || it.Sync) && len(it.Plain) <= raceMax
 }
 
 // startingLocked returns another letter to the same device that starts the chat session and is not

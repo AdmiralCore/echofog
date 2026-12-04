@@ -240,6 +240,7 @@ type item struct {
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
 	Wire      bool     `json:"wire,omitempty"`  // the wire of another service, not a letter of a person
+	Sync      bool     `json:"sync,omitempty"`  // a sync of conversations: no letter of a person either
 	Created   int64    `json:"created"`         // unix seconds
 	Seq       uint64   `json:"seq"`             // order of sending, so that messages made in one instant keep it
 	Init      bool     `json:"init,omitempty"`  // its envelope starts the chat session with the device
@@ -379,7 +380,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Created: now.Unix(), Recovery: recovery}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery}
 	s.mu.Lock()
 	if !s.admitLocked(it) {
 		s.mu.Unlock()

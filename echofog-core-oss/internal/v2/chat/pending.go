@@ -22,13 +22,17 @@ import (
 
 const (
 	// pendingPrefix: pend:<hash of device and ID> -> the text of a letter the application has not
-	// taken. It has no lifetime: the text goes only when the application took it.
+	// taken. The text goes when the application took it; one that was shown and still waits for its
+	// copy goes after handedLife.
 	pendingPrefix = "pend:"
 	// receiptPrefix: rcpt:<hash> -> the account a remembered letter is receipted to, for as long as
 	// the ID is remembered. A copy that comes again is receipted again.
 	receiptPrefix = "rcpt:"
 	// replayEvery is how often the letters the application did not take are offered again.
 	replayEvery = time.Minute
+	// handedLife is how long the text of a letter that was shown waits for the copy that moves the
+	// ratchet.
+	handedLife = 7 * 24 * time.Hour
 )
 
 // pendingLetter is the record under pendingPrefix.
@@ -177,8 +181,9 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node
-	var unwritten, written bool
+	var opened bool // the ratchet opened it: what fails from here on is the disk
 	persist := func(_, _, plain []byte) error {
+		opened = true
 		if have {
 			return nil // the text is on disk already
 		}
@@ -187,15 +192,13 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 		}
 		l.Plain = plain
 		if err := s.pendingPut(l.hash, l.pendingLetter); err != nil {
-			unwritten = true
 			return err
 		}
-		written = true
 		return nil
 	}
 	plain, status, transient := s.decrypt(ctx, in, l, persist, have)
 	switch {
-	case unwritten, written && status != chatpb.StatusOK:
+	case opened && status != chatpb.StatusOK:
 		// the text, or the session after it, did not get to the disk: the copy is needed
 		return nil, chatpb.StatusRefused, true, false
 	case have && !transient:
@@ -348,12 +351,20 @@ func (s *Service) replay(ctx context.Context) {
 	}
 	s.replayAt = now.Add(replayEvery)
 	var left []pendingLetter
+	var old [][]byte // shown long ago, their copy never came: the text is not kept
 	_ = s.scan(pendingPrefix, func(e store.Entry) {
 		var p pendingLetter
-		if json.Unmarshal(e.Value, &p) == nil && !p.Handed {
+		switch {
+		case json.Unmarshal(e.Value, &p) != nil:
+		case !p.Handed:
 			left = append(left, p)
+		case now.Sub(time.Unix(0, p.At)) > handedLife:
+			old = append(old, append([]byte(nil), e.Key...))
 		}
 	})
+	for _, k := range old {
+		_ = s.cfg.Store.Delete(k)
+	}
 	sort.SliceStable(left, func(i, j int) bool { return left[i].At < left[j].At })
 	for _, p := range left {
 		if ctx.Err() != nil {
