@@ -69,7 +69,7 @@ test('in a chat the card stands in place of a bare invitation, once the card has
   assert.match(src('features/chat/InviteCard.svelte'), /\$: shown = !!info;/);
   const bubble = src('features/chat/MessageBubble.svelte');
   assert.match(bubble, /\$: cardOnly = !!groupLink && cardShown && onlyGroupLink\(m\.text\);/);
-  assert.match(bubble, /\{#if !cardOnly\}\s*<span class="text /);
+  assert.match(bubble, /\{#if !cardOnly\}\s*<span class="text[ "]/);
   assert.match(bubble, /<InviteCard link=\{groupLink\} mine=\{m\.mine\} bind:shown=\{cardShown\} \/>/);
 });
 
