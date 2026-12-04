@@ -84,3 +84,10 @@ test('a name the core did not take is said in the log, and tried again when the 
   assert.equal(said.length, 1);
   assert.match(src('views/Shell.svelte'), /ownProfile\.tick\(/);
 });
+
+// on 360 px a title of its own beside a labelled switch is squeezed into one word a line
+test('the spaces setting is one switch with its title and hint, and no second title beside it', () => {
+  const card = src('components/PrivacyCard.svelte');
+  assert.match(card, /<Toggle label=\{\$t\('settings\.allowFromSpaces'\)\} hint=\{\$t\('settings\.allowFromSpacesHint'\)\}/);
+  assert.doesNotMatch(card, /<p>\{\$t\('settings\.allowFromSpaces'\)\}<\/p>/);
+});
