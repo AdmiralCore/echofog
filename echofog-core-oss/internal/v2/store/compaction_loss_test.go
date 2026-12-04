@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,14 +75,19 @@ func countKeys(t *testing.T, db *badger.DB) (n int) {
 }
 
 // threeTables writes lossKeys keys into three tables of level 0 and leaves the database closed.
+// The values do not compress: one compaction has to build several tables, as it does with the
+// encrypted values of a profile.
 func threeTables(t *testing.T, dir string) {
 	t.Helper()
+	random := rand.NewChaCha8([32]byte{})
+	value := make([]byte, lossValue)
 	for r := range lossRounds {
 		db, err := badger.Open(lossOptions(dir, 50, nil))
 		require.NoError(t, err)
 		for i := range lossPerRound {
+			_, _ = random.Read(value) // never fails
 			require.NoError(t, db.Update(func(tx *badger.Txn) error {
-				return tx.Set(fmt.Appendf(nil, "secretkey-r%d-%04d", r, i), bytes.Repeat([]byte{7}, lossValue))
+				return tx.Set(fmt.Appendf(nil, "secretkey-r%d-%04d", r, i), value)
 			}))
 		}
 		require.NoError(t, db.Close())
