@@ -565,8 +565,10 @@ export async function convergeGroupCall(chatId, callId, coordinator) {
     const video = st.isCameraOn;
     const mine = st.callId;
     try { await EndGroupCall(chatId.slice(2), mine); } catch (_) { /* best effort */ }
+    // what is off now stays off in the other half: nobody is made heard by the merge
+    const { isMicMuted: muted, isDeafened: deaf } = get(callState);
     await callService.leaveCall();
-    await startCall({ alias: info.alias, callId, coordinator, chatId }, video);
+    await startCall({ alias: info.alias, callId, coordinator, chatId }, video, { muted, deaf });
 }
 
 export async function startCall(peer, withVideo = false, sound = null) {

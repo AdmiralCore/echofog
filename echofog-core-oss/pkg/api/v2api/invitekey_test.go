@@ -3,7 +3,6 @@ package v2api
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -65,7 +64,7 @@ func TestAnInvitationByKeyOrByNodeReachesTheContactAndAnUnknownNameIsRefused(t *
 		arg  [32]byte
 		want error
 	}{"a name nobody has": {[32]byte{0x99}, app.ErrNoContact}, "a blocked one": {blocked, app.ErrBlocked}} {
-		if inv, err := b.InviteToCall(hex.EncodeToString(c.arg[:])); !errors.Is(err, c.want) {
+		if inv, err := b.InviteToCall(hex.EncodeToString(c.arg[:])); err == nil || err.Error() != Err(c.want).Error() { // the screen gets the words, not the error
 			t.Errorf("%s: %+v, %v", what, inv, err)
 		}
 	}

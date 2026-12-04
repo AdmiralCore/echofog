@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	dialplan "github.com/echofog/echofog-core/internal/v2/carrier"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/exit"
 	"github.com/echofog/echofog-core/internal/v2/links"
@@ -157,8 +158,9 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 	}
 	peer, err := a.cfg.Links.Redeem(ctx, link)
 	switch {
-	case err != nil && introduced && errors.Is(err, links.ErrUnreachable):
-		// the node is away: the contact is saved and written to over the queue of its link
+	case err != nil && introduced && (errors.Is(err, links.ErrUnreachable) || errors.Is(err, dialplan.ErrNeedRelay)):
+		// the node is away, or only a relay could reach it just now: the contact is saved and written to
+		// over the queue of its link
 	case err != nil:
 		return Contact{}, err
 	case [32]byte(peer.Node) != node || [32]byte(peer.Device) != device:
