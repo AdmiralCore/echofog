@@ -75,17 +75,23 @@ type oneViewerState struct {
 	one  bool
 	want atomic.Int32 // the layers decided last
 	send sync.Mutex   // one call to the encoder at a time
+	sent int32        // what the encoder was given, under send; 0, all layers, is how it starts
 }
 
-// tell is the call that gives the encoder its layers once the manager's lock is released. Such calls
-// may run in any order, so each hands over what was decided last.
+// tell is the call that gives the encoder its layers once the manager's lock is released.
 func (s *oneViewerState) tell(n int) func() {
 	s.want.Store(int32(n))
-	enc := s.enc
-	return func() {
-		s.send.Lock()
-		defer s.send.Unlock()
-		enc.SetTemporalLayers(int(s.want.Load()))
+	return s.deliver
+}
+
+// deliver hands the encoder what was decided last, if it does not have it yet. The calls queued under
+// the manager's lock may run in any order, and a key picture's may run before them: each delivers.
+func (s *oneViewerState) deliver() {
+	s.send.Lock()
+	defer s.send.Unlock()
+	if n := s.want.Load(); n != s.sent {
+		s.sent = n
+		s.enc.SetTemporalLayers(int(n))
 	}
 }
 
@@ -115,8 +121,9 @@ func (m *CallManager) oneViewerLocked(room *ActiveRoomState, now time.Time) {
 		}
 		single, crowd := watchersOf(sm.Subscribers, room.StreamEngine.GetDownstream(id, m.selfID), m.selfID, m.relayedLocked)
 		one := s.rule.step(single, crowd, now)
-		if s.enc != enc {
-			s.enc, s.one = enc, false // a new encoder starts with all its layers
+		if s.enc != enc { // a new encoder starts with all its layers and has been told nothing
+			s = &oneViewerState{rule: s.rule, enc: enc}
+			room.oneViewer[id] = s
 		}
 		if one == s.one {
 			continue
