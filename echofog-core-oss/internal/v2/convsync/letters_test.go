@@ -393,18 +393,18 @@ func TestALostPageIsAskedForAgain(t *testing.T) {
 func TestTheRoundsRunByTheClock(t *testing.T) {
 	w := newMailWorld(t, 2)
 	w.ms[1].eng.SetWindowOpen(false)
-	w.ms[1].eng.Start()
-	defer w.ms[1].eng.Stop()
+	for _, m := range w.ms {
+		m.eng.Start()
+		defer m.eng.Stop()
+	}
 	w.pass(time.Minute) // the round at the start
 	if w.sent == 0 {
 		t.Fatal("no round at the start")
 	}
-	// member 0 answers "nothing new", and so stays in sight: round after round asks it
-	w.pass(3 * RoundEvery)
-	w.lagging(1) // told to nobody
-	w.pass(RoundEvery + time.Minute)
+	w.lagging(1) // told to nobody: member 0 finds that they differ, and its digest tells member 1
+	w.pass(2*RoundEvery + time.Minute)
 	if !w.same(0, 1) {
-		t.Error("the rounds did not bring the event of a member who answers")
+		t.Error("the rounds did not bring the event")
 	}
 	// the computer slept: a round at the wake, which asks whoever there is
 	w.pass(2 * time.Hour)
@@ -546,11 +546,120 @@ func TestTheClockOfAnAnchorMayBeAFewMinutesOff(t *testing.T) {
 		if _, _, err := w.ms[1].eng.Log().AppendKept(w.group, convlog.Draft{Kind: 200, Body: []byte("new")}); err != nil {
 			t.Fatal(err)
 		}
+		w.lagging(1) // member 0 knows that they differ
 		w.pass(RoundEvery)
 		w.ms[0].eng.Stop()
 		if w.same(0, 1) != c.seen {
 			t.Errorf("anchor clock off by %v: compared %v, want %v", c.skew, w.same(0, 1), c.seen)
 		}
+	}
+}
+
+// wants counts the requests for a comparison that are written, by anybody to anybody.
+func (w *mailWorld) wants() *int {
+	n := new(int)
+	w.lose = func(_ int, m *chatpb.PersonalMessageProto) bool {
+		if s, err := convlog.DecodeSync(m.GetConvSync()); err == nil && s.GetWant() != nil {
+			*n++
+		}
+		return false
+	}
+	return n
+}
+
+func TestAMemberWhoMatchesIsNotAskedByTheClock(t *testing.T) {
+	w := newMailWorld(t, 2)
+	for _, m := range w.ms {
+		m.eng.Start()
+		defer m.eng.Stop()
+	}
+	w.pass(time.Minute)
+	n := w.wants()
+	w.pass(QuietEvery - time.Hour)
+	if *n != 0 {
+		t.Errorf("%d requests between two members who match", *n)
+	}
+}
+
+func TestADayOfASpaceWithEverybodyInTheNetwork(t *testing.T) {
+	for _, size := range []int{2, 4, 8} {
+		w := newMailWorld(t, size)
+		for _, m := range w.ms {
+			m.eng.Start()
+		}
+		w.pass(time.Minute)
+		before := w.sent
+		n := w.wants()
+		w.pass(24 * time.Hour)
+		for _, m := range w.ms {
+			m.eng.Stop()
+		}
+		per := (w.sent - before) / size
+		t.Logf("%d members, quiet: %d letters and %d requests a day by one node", size, per, *n/size)
+		if per > DailyAsks {
+			t.Errorf("%d members: %d letters a day by one node", size, per)
+		}
+	}
+}
+
+// A space where somebody writes every ten minutes: the digests keep changing.
+func TestADayOfABusySpaceStaysWithinTheRequests(t *testing.T) {
+	w := newMailWorld(t, 8)
+	for _, m := range w.ms {
+		m.eng.Start()
+		defer m.eng.Stop()
+	}
+	w.pass(time.Minute)
+	by := map[int]int{}
+	w.lose = func(to int, m *chatpb.PersonalMessageProto) bool {
+		if s, err := convlog.DecodeSync(m.GetConvSync()); err == nil && s.GetWant() != nil {
+			by[to]++
+		}
+		return false
+	}
+	before := w.sent
+	for i := 0; i < 144; i++ {
+		w.publish(i%8, convlog.Draft{Kind: 200, Body: []byte{byte(i)}})
+		w.pass(10 * time.Minute)
+	}
+	total := 0
+	for _, n := range by {
+		total += n
+	}
+	t.Logf("busy: %d letters, of them %d events, and %d requests a day by one node", (w.sent-before)/8, 144*7/8, total/8)
+	if total/8 > DailyAsks {
+		t.Errorf("%d requests a day by one node", total/8)
+	}
+}
+
+func TestPastTheDailyRequestsOnlyOpeningAsks(t *testing.T) {
+	w := newMailWorld(t, 2)
+	n := w.requests(1)
+	w.ms[0].eng.Start()
+	defer w.ms[0].eng.Stop()
+	w.pass(time.Minute)
+	wake := func(times int) {
+		for i := 0; i < times; i++ {
+			w.mu.Lock()
+			w.now = w.now.Add(3 * time.Minute)
+			w.mu.Unlock()
+			w.pass(time.Minute)
+		}
+	}
+	wake(200)
+	if *n != DailyAsks {
+		t.Fatalf("%d requests by 200 wakes", *n)
+	}
+	w.ms[0].eng.SyncSpace(w.group)
+	w.deliver()
+	if *n != DailyAsks+1 {
+		t.Errorf("opening the space: %d requests", *n)
+	}
+	w.pass(24 * time.Hour)
+	before := *n
+	wake(1)
+	if *n != before+1 {
+		t.Errorf("the next day: %d requests by a wake", *n-before)
 	}
 }
 

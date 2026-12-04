@@ -22,6 +22,9 @@ const (
 	RoundEvery = 10 * time.Minute
 	// RoundPeers is how many members of a space one round compares with.
 	RoundPeers = 3
+	// DailyAsks is how many requests for a comparison of one space a node writes into queues in a day;
+	// past them only opening the space asks.
+	DailyAsks = 150
 	// PageWait is how long after the last page of a comparison the rest is asked for once more: a
 	// page in a mailbox can be lost, and the one who asked cannot tell the last page from the others.
 	PageWait = 2 * time.Minute
