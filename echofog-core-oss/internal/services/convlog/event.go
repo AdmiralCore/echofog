@@ -230,7 +230,7 @@ func check(e *Event) error {
 // KnownKind reports whether this build has a view of events of kind k.
 func KnownKind(k uint32) bool {
 	switch k {
-	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindGroupMeta, KindMemberProfile, KindGroupLook:
+	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook:
 		return true
 	}
 	return false

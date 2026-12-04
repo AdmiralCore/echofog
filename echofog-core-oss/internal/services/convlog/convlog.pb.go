@@ -2308,10 +2308,13 @@ func (x *SoundBody) GetAudio() []byte {
 // encrypted log: a group file export leaves it out. An empty body withdraws the author's record.
 type ReachBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Card          []byte                 `protobuf:"bytes,1,opt,name=card,proto3" json:"card,omitempty"`                          // an invitation card of the author's device: no addresses, at most 1024 bytes
-	Secret        []byte                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`                      // S_g, the 16-byte secret of the author's group pass
-	Relay         []byte                 `protobuf:"bytes,3,opt,name=relay,proto3" json:"relay,omitempty"`                        // node ID (32 bytes) of the entry node the author registered at
-	NotAfter      uint64                 `protobuf:"varint,4,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"` // unix seconds
+	Card          []byte                 `protobuf:"bytes,1,opt,name=card,proto3" json:"card,omitempty"`                               // an invitation card of the author's device: no addresses, at most 1024 bytes
+	Secret        []byte                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`                           // S_g, the 16-byte secret of the author's group pass
+	Relay         []byte                 `protobuf:"bytes,3,opt,name=relay,proto3" json:"relay,omitempty"`                             // node ID (32 bytes) of the entry node the author registered at
+	NotAfter      uint64                 `protobuf:"varint,4,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`      // unix seconds
+	Anchors       []*ReachAnchor         `protobuf:"bytes,5,rep,name=anchors,proto3" json:"anchors,omitempty"`                         // <= 2: the mailbox relays of the author
+	SpaceQueue    *ReachQueue            `protobuf:"bytes,6,opt,name=space_queue,json=spaceQueue,proto3" json:"space_queue,omitempty"` // the author's queue for this group, on one of the anchors
+	SealKey       []byte                 `protobuf:"bytes,7,opt,name=seal_key,json=sealKey,proto3" json:"seal_key,omitempty"`          // X25519 key (32 bytes) letters to the author are sealed to
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2372,6 +2375,187 @@ func (x *ReachBody) GetNotAfter() uint64 {
 		return x.NotAfter
 	}
 	return 0
+}
+
+func (x *ReachBody) GetAnchors() []*ReachAnchor {
+	if x != nil {
+		return x.Anchors
+	}
+	return nil
+}
+
+func (x *ReachBody) GetSpaceQueue() *ReachQueue {
+	if x != nil {
+		return x.SpaceQueue
+	}
+	return nil
+}
+
+func (x *ReachBody) GetSealKey() []byte {
+	if x != nil {
+		return x.SealKey
+	}
+	return nil
+}
+
+// ReachAnchor is one anchor of a member, compactly: enough to forward a deposit to it.
+type ReachAnchor struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Node          []byte                 `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"` // node ID (32 bytes)
+	Hs            []byte                 `protobuf:"bytes,2,opt,name=hs,proto3" json:"hs,omitempty"`     // Noise static key (32 bytes)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReachAnchor) Reset() {
+	*x = ReachAnchor{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReachAnchor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReachAnchor) ProtoMessage() {}
+
+func (x *ReachAnchor) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReachAnchor.ProtoReflect.Descriptor instead.
+func (*ReachAnchor) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *ReachAnchor) GetNode() []byte {
+	if x != nil {
+		return x.Node
+	}
+	return nil
+}
+
+func (x *ReachAnchor) GetHs() []byte {
+	if x != nil {
+		return x.Hs
+	}
+	return nil
+}
+
+// ReachQueue is the queue of a member for one group.
+type ReachQueue struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Anchor        []byte                 `protobuf:"bytes,1,opt,name=anchor,proto3" json:"anchor,omitempty"` // node ID (32 bytes)
+	Queue         []byte                 `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`   // 16 bytes
+	NotAfter      uint64                 `protobuf:"varint,3,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReachQueue) Reset() {
+	*x = ReachQueue{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReachQueue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReachQueue) ProtoMessage() {}
+
+func (x *ReachQueue) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReachQueue.ProtoReflect.Descriptor instead.
+func (*ReachQueue) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ReachQueue) GetAnchor() []byte {
+	if x != nil {
+		return x.Anchor
+	}
+	return nil
+}
+
+func (x *ReachQueue) GetQueue() []byte {
+	if x != nil {
+		return x.Queue
+	}
+	return nil
+}
+
+func (x *ReachQueue) GetNotAfter() uint64 {
+	if x != nil {
+		return x.NotAfter
+	}
+	return 0
+}
+
+// MemberKeysBody (kind 18) carries the ML-KEM-768 key of a member, which does not fit a reach record.
+// Letters to a member are sealed to this key together with ReachBody.seal_key. An empty body withdraws it.
+type MemberKeysBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kem           []byte                 `protobuf:"bytes,1,opt,name=kem,proto3" json:"kem,omitempty"` // ML-KEM-768 encapsulation key, 1184 bytes
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemberKeysBody) Reset() {
+	*x = MemberKeysBody{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemberKeysBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemberKeysBody) ProtoMessage() {}
+
+func (x *MemberKeysBody) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemberKeysBody.ProtoReflect.Descriptor instead.
+func (*MemberKeysBody) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *MemberKeysBody) GetKem() []byte {
+	if x != nil {
+		return x.Kem
+	}
+	return nil
 }
 
 var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
@@ -2540,12 +2724,26 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecs\"7\n" +
 	"\tSoundBody\x12\x14\n" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x14\n" +
-	"\x05audio\x18\x02 \x01(\fR\x05audio\"j\n" +
+	"\x05audio\x18\x02 \x01(\fR\x05audio\"\xeb\x01\n" +
 	"\tReachBody\x12\x12\n" +
 	"\x04card\x18\x01 \x01(\fR\x04card\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\fR\x06secret\x12\x14\n" +
 	"\x05relay\x18\x03 \x01(\fR\x05relay\x12\x1b\n" +
-	"\tnot_after\x18\x04 \x01(\x04R\bnotAfterBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
+	"\tnot_after\x18\x04 \x01(\x04R\bnotAfter\x12.\n" +
+	"\aanchors\x18\x05 \x03(\v2\x14.convlog.ReachAnchorR\aanchors\x124\n" +
+	"\vspace_queue\x18\x06 \x01(\v2\x13.convlog.ReachQueueR\n" +
+	"spaceQueue\x12\x19\n" +
+	"\bseal_key\x18\a \x01(\fR\asealKey\"1\n" +
+	"\vReachAnchor\x12\x12\n" +
+	"\x04node\x18\x01 \x01(\fR\x04node\x12\x0e\n" +
+	"\x02hs\x18\x02 \x01(\fR\x02hs\"W\n" +
+	"\n" +
+	"ReachQueue\x12\x16\n" +
+	"\x06anchor\x18\x01 \x01(\fR\x06anchor\x12\x14\n" +
+	"\x05queue\x18\x02 \x01(\fR\x05queue\x12\x1b\n" +
+	"\tnot_after\x18\x03 \x01(\x04R\bnotAfter\"\"\n" +
+	"\x0eMemberKeysBody\x12\x10\n" +
+	"\x03kem\x18\x01 \x01(\fR\x03kemBCZAgithub.com/echofog/echofog-core/internal/services/convlog;convlogb\x06proto3"
 
 var (
 	file_internal_services_convlog_convlog_proto_rawDescOnce sync.Once
@@ -2559,7 +2757,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),             // 0: convlog.Event
 	(*MsgBody)(nil),           // 1: convlog.MsgBody
@@ -2595,6 +2793,9 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*PixelCfg)(nil),          // 31: convlog.PixelCfg
 	(*SoundBody)(nil),         // 32: convlog.SoundBody
 	(*ReachBody)(nil),         // 33: convlog.ReachBody
+	(*ReachAnchor)(nil),       // 34: convlog.ReachAnchor
+	(*ReachQueue)(nil),        // 35: convlog.ReachQueue
+	(*MemberKeysBody)(nil),    // 36: convlog.MemberKeysBody
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	2,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -2614,11 +2815,13 @@ var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	29, // 14: convlog.PixelBody.set:type_name -> convlog.PixelSet
 	31, // 15: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
 	30, // 16: convlog.PixelBody.clear:type_name -> convlog.PixelClear
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	34, // 17: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
+	35, // 18: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_internal_services_convlog_convlog_proto_init() }
@@ -2643,7 +2846,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

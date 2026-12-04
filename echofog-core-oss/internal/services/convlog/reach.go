@@ -38,6 +38,23 @@ type Reach struct {
 	Relay    []byte `json:"r"`
 	NotAfter uint64 `json:"e"`
 	Reg      Reg    `json:"g"`
+	// The mail part, absent from records of members that name none.
+	Anchors []ReachMail `json:"m,omitempty"`
+	Queue   *ReachBox   `json:"q,omitempty"`
+	SealKey []byte      `json:"k,omitempty"`
+}
+
+// ReachMail is an anchor of a member.
+type ReachMail struct {
+	Node []byte `json:"n"`
+	HS   []byte `json:"h"`
+}
+
+// ReachBox is the queue of a member for the group.
+type ReachBox struct {
+	Anchor   []byte `json:"a"`
+	Queue    []byte `json:"q"`
+	NotAfter uint64 `json:"e"`
 }
 
 // EncodeReachBody builds the body of a reach event.
@@ -72,7 +89,7 @@ type reachRecord struct {
 func checkReachBody(body []byte) (*ReachBody, error) {
 	var b ReachBody
 	if len(body) > MaxReachBody || proto.Unmarshal(body, &b) != nil ||
-		len(b.Card) == 0 || len(b.Card) > MaxReachCard || len(b.Secret) != ReachSecretLen || len(b.Relay) != 32 || b.NotAfter == 0 {
+		len(b.Card) == 0 || len(b.Card) > MaxReachCard || len(b.Secret) != ReachSecretLen || len(b.Relay) != 32 || b.NotAfter == 0 || !validReachMail(&b) {
 		return nil, ErrBadBody
 	}
 	return &b, nil
@@ -94,58 +111,90 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 			return err
 		}
 		next.Card, next.Secret, next.Relay, next.NotAfter = b.Card, b.Secret, b.Relay, b.NotAfter
-	}
-	if mode == modeNew && !own {
-		if t.meta.Reaches[author] >= MaxReachPerAuthor {
-			// Past the bound an event is kept without its body and counts no more: refusing it would
-			// stop the author's version vector, and everything they write after it.
-			if len(e.Body) != 0 {
-				if out, err := Encode(Strip(e)); err == nil {
-					*store = out
-				}
-			}
-			return nil
+		for _, a := range b.Anchors {
+			next.Anchors = append(next.Anchors, ReachMail{Node: a.Node, HS: a.Hs})
 		}
-		if t.meta.Reaches == nil {
-			t.meta.Reaches = map[string]uint32{}
+		if q := b.SpaceQueue; q != nil {
+			next.Queue = &ReachBox{Anchor: q.Anchor, Queue: q.Queue, NotAfter: q.NotAfter}
 		}
-		t.meta.Reaches[author]++
-	}
-	ba := l.ba(author)
-	key := reachKey(t.bc, ba)
-	if cur, ok := t.reach(key); ok {
-		switch {
-		case cur.Reg.S == next.Reg.S && cur.Reg.A == next.Reg.A && cur.Reg.L == next.Reg.L:
-			return nil // the same event again (a rebuild)
-		case !next.Reg.after(cur.Reg):
-			if len(e.Body) != 0 {
-				if out, err := Encode(Strip(e)); err == nil {
-					*store = out
-				}
-			}
-			return nil
-		default:
-			if len(cur.Card) != 0 {
-				t.strip(eventKey(t.bc, ba, cur.Reg.S))
-			}
-		}
+		next.SealKey = b.SealKey
 	}
 	raw, err := json.Marshal(reachRecord{Pub: e.Author, Reach: next})
 	if err != nil {
 		return err
 	}
-	t.put(key, raw)
+	ba := l.ba(author)
+	l.keepLatest(t, e, reachKey(t.bc, ba), ba, next.Reg, raw, &t.meta.Reaches, author, own, mode, store)
 	return nil
 }
 
-// upgradeReach takes the full copy of a reach event whose stripped copy came first: whoever passes
-// events on could otherwise hide the record of another member for good. It counts when it is not
-// older than the record kept.
-func (l *Log) upgradeReach(c Conv, bc string, e *Event, raw []byte) *Change {
-	if _, err := checkReachBody(e.Body); err != nil {
+// recordHead is what the stored records of the kinds with one record per author share: the place in
+// the log and whether the record has a body (a reach card, the keys of a member).
+type recordHead struct {
+	Reg  Reg    `json:"g"`
+	Card []byte `json:"c,omitempty"`
+	KEM  []byte `json:"x,omitempty"`
+}
+
+// keepLatest stores record under key when e is the latest event of its kind by its author, and
+// strips the body of every other one. counts bounds the events of the kind taken from one author.
+func (l *Log) keepLatest(t *txn, e *Event, key []byte, ba string, reg Reg, record []byte, counts *map[string]uint32, author string, own bool, mode applyMode, store *[]byte) {
+	strip := func() {
+		if len(e.Body) != 0 {
+			if out, err := Encode(Strip(e)); err == nil {
+				*store = out
+			}
+		}
+	}
+	if mode == modeNew && !own {
+		if (*counts)[author] >= MaxReachPerAuthor {
+			// Past the bound an event is kept without its body and counts no more: refusing it would
+			// stop the author's version vector, and everything they write after it.
+			strip()
+			return
+		}
+		if *counts == nil {
+			*counts = map[string]uint32{}
+		}
+		(*counts)[author]++
+	}
+	if cur, ok := t.record(key); ok {
+		switch {
+		case cur.Reg.S == reg.S && cur.Reg.A == reg.A && cur.Reg.L == reg.L:
+			return // the same event again (a rebuild)
+		case !reg.after(cur.Reg):
+			strip()
+			return
+		default:
+			if len(cur.Card) != 0 || len(cur.KEM) != 0 {
+				t.strip(eventKey(t.bc, ba, cur.Reg.S))
+			}
+		}
+	}
+	t.put(key, record)
+}
+
+// upgradeRecord takes the full copy of a reach or member keys event whose stripped copy came first:
+// whoever passes events on could otherwise hide the record of another member for good. It counts when
+// it is not older than the record kept.
+func (l *Log) upgradeRecord(c Conv, bc string, e *Event, raw []byte) *Change {
+	author := peerHex(AuthorID(e))
+	var key []byte
+	var apply func(*txn, *Event, string, bool, applyMode, *[]byte) error
+	switch e.Kind {
+	case KindReach:
+		if _, err := checkReachBody(e.Body); err != nil {
+			return nil
+		}
+		key, apply = reachKey(bc, l.ba(author)), l.applyReach
+	case KindMemberKeys:
+		if _, err := checkMemberKeysBody(e.Body); err != nil {
+			return nil
+		}
+		key, apply = memberKeysKey(bc, l.ba(author)), l.applyMemberKeys
+	default:
 		return nil
 	}
-	author := peerHex(AuthorID(e))
 	ekey := eventKey(bc, l.ba(author), e.Seq)
 	kept, err := l.st.Get(ekey)
 	if err != nil {
@@ -156,11 +205,11 @@ func (l *Log) upgradeReach(c Conv, bc string, e *Event, raw []byte) *Change {
 		return nil
 	}
 	t := l.newTxn(c, bc, l.loadMeta(bc, c))
-	if cur, ok := t.reach(reachKey(bc, l.ba(author))); ok && cur.Reg.after(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}) {
+	if cur, ok := t.record(key); ok && cur.Reg.after(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}) {
 		return nil // a newer record counts: the body of this one stays out
 	}
 	store := raw
-	if l.applyReach(t, e, author, false, modeReplay, &store) != nil {
+	if apply(t, e, author, false, modeReplay, &store) != nil {
 		return nil
 	}
 	t.head = append(t.head, storage.Entry{Key: ekey, Value: store})
@@ -170,16 +219,19 @@ func (l *Log) upgradeReach(c Conv, bc string, e *Event, raw []byte) *Change {
 	return t.change()
 }
 
-// reach is the stored record under key as this transaction sees it.
-func (t *txn) reach(key []byte) (reachRecord, bool) {
-	var cur reachRecord
+// record is the stored record under key as this transaction sees it.
+func (t *txn) record(key []byte) (recordHead, bool) {
+	var cur recordHead
 	known := false
 	if raw, err := t.l.st.Get(key); err == nil && json.Unmarshal(raw, &cur) == nil {
 		known = true
 	}
 	for _, s := range t.sets {
-		if strings.Compare(string(s.Key), string(key)) == 0 && json.Unmarshal(s.Value, &cur) == nil {
-			known = true
+		if strings.Compare(string(s.Key), string(key)) == 0 {
+			var next recordHead
+			if json.Unmarshal(s.Value, &next) == nil {
+				cur, known = next, true
+			}
 		}
 	}
 	return cur, known

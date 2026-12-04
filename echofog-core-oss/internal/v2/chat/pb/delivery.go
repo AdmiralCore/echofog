@@ -92,12 +92,25 @@ func ParsePersonal(b []byte) (*PersonalMessageProto, error) {
 				return nil, err
 			}
 		case *Control_Mailbox:
-			if q := k.Mailbox; len(q.GetRelay()) != KeyLen || len(q.GetQueue()) != 16 || len(q.GetRelayCard()) > 4096 || q.GetNotAfter() == 0 {
+			if q := k.Mailbox; len(q.GetRelay()) != KeyLen || len(q.GetQueue()) != QueueIDLen || len(q.GetRelayCard()) > 4096 || q.GetNotAfter() == 0 {
 				return nil, invalid("mailbox queue of a wrong shape")
+			}
+		case *Control_Mailboxes:
+			l := k.Mailboxes.GetQueues()
+			if len(l) < 1 || len(l) > MaxMailboxQueues {
+				return nil, invalid("%d mailbox queues", len(l))
+			}
+			for _, q := range l {
+				if err := checkQueueRef(q, q.GetRole()); err != nil {
+					return nil, err
+				}
 			}
 		default:
 			return nil, invalid("control without a kind")
 		}
+	}
+	if err := checkPersonalParts(m); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -127,6 +140,11 @@ func ParseInner(b []byte) (*Inner, error) {
 	if (len(m.GetPqxdhInit()) == 0) == (len(m.GetRatchet()) == 0) {
 		return nil, invalid("not exactly one body")
 	}
+	if m.GetIntro() != nil {
+		if err := checkIntro(b, m); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }
 
@@ -142,6 +160,9 @@ func ParseSealedEnvelope(b []byte) (*SealedEnvelope, error) {
 	}
 	if len(m.GetTo()) != KeyLen || len(m.GetEph()) != KeyLen || len(m.GetBox()) < BoxTag {
 		return nil, invalid("to, eph or box of a wrong length")
+	}
+	if n := len(m.GetKem()); n != 0 && n != KEMCiphertextLen {
+		return nil, invalid("kem ciphertext of %d bytes", n)
 	}
 	return m, nil
 }

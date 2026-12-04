@@ -17,7 +17,7 @@ import (
 // body off without breaking the signature, so such a copy is not an event the log may keep. Kept,
 // even refused, it would fill its author's number and sync would never bring the full one.
 func strippable(kind uint32) bool {
-	return kind == KindMsg || kind == KindEdit || kind == KindReach
+	return kind == KindMsg || kind == KindEdit || kind == KindReach || kind == KindMemberKeys
 }
 
 // metaClean marks a conversation whose stored events hold no bodyless copy of another kind.
