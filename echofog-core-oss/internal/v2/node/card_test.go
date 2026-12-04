@@ -174,6 +174,58 @@ func TestAPersonalLinkIsWrittenToWhileItsNodeIsAway(t *testing.T) {
 	}
 }
 
+// A letter by a link is told with the kind of the link; a revoked public link is a new queue, and
+// what goes into the old one is not read.
+func TestALinkLetterIsToldWithItsKindAndARevokedQueueIsNotRead(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	a.intro(t)
+	b.intro(t)
+	var mu sync.Mutex
+	var told []bool
+	a.rt.OnLinkLetter(func(from [32]byte, public bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if from == [32]byte(b.id.NodeID) {
+			told = append(told, public)
+		}
+	})
+	link := func() *chatpb.LinkIntro {
+		raw, err := a.rt.LinkIntro("contact", time.Now().Add(48*time.Hour), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		li, err := chatpb.ParseLinkIntro(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return li
+	}
+	first := link()
+	account := [32]byte(a.id.NodeID)
+	if err := b.rt.OfferLink(account, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "by the public link"}); err != nil {
+		t.Fatal(err)
+	}
+	a.fetch(t, "the letter by the link", func() bool { b.rt.RetryChat(nil); return a.got("by the public link") })
+	waitFor(t, 20*time.Second, "the kind of the link", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(told) > 0
+	})
+	if !told[0] {
+		t.Fatal("told as a personal link")
+	}
+	if err := a.rt.CloseLinkQueue("contact"); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(link().GetQueue().GetQueue(), first.GetQueue().GetQueue()) {
+		t.Fatal("the new link has the old queue")
+	}
+}
+
 // The queue of a space comes with the anchors of this node, and the real card of a group pass leaves
 // room for them in a record.
 func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {

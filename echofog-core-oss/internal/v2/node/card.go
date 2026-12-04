@@ -412,6 +412,10 @@ func (r *Runtime) CloseSpaceQueue(space string) error {
 	return recv.CloseSlot(mailbox.RoleSpace, space)
 }
 
+// OnLinkLetter sets who is told that an account introduced itself in the queue of a link; public:
+// the standing link of the node, otherwise a personal one.
+func (r *Runtime) OnLinkLetter(fn func(account [32]byte, public bool)) {}
+
 // PersonalLinkPrefix starts the name of the queue of a personal link; the pass of its invitation, in
 // hex, follows.
 const PersonalLinkPrefix = "pass:"

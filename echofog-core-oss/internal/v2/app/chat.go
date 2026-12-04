@@ -65,6 +65,7 @@ type ConvEntry struct {
 	Mentions   int   // unread messages that name me (apart from Unread)
 	Request    bool  // a stranger's chat
 	Asks       bool  // a message request waits (see asks)
+	ByLink     bool  // it came by the public link
 	Upgraded   bool
 	Kind       string // "direct" or "group"
 	Name       string
