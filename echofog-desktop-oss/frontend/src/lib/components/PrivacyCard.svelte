@@ -17,6 +17,7 @@
   let busy = '';
   let saved = false;
   let receipts = null; // null: the node has no such setting
+  let hidden = null; // "do not show my presence"; null: the node has no such setting
   // the phone rings for contacts only and has no choice of it yet: the choice it keeps is sent back as it was
   const takesCalls = !onPhone();
 
@@ -48,6 +49,27 @@
       error = errText(err);
     } finally {
       await loadReceipts();
+      busy = '';
+    }
+  }
+
+  async function loadHidden() {
+    try {
+      hidden = await App.GetHidePresence();
+    } catch (_) {
+      hidden = null;
+    }
+  }
+
+  async function setHidden(on) {
+    busy = 'save';
+    error = '';
+    try {
+      await App.SetHidePresence(on);
+    } catch (err) {
+      error = errText(err);
+    } finally {
+      await loadHidden();
       busy = '';
     }
   }
@@ -97,6 +119,7 @@
   onMount(() => {
     load();
     loadReceipts();
+    loadHidden();
   });
 </script>
 
@@ -139,6 +162,14 @@
       <span>{$t('chats.receipts.switch')}</span>
     </label>
     <p class="small faint">{$t('chats.receipts.hint')}</p>
+  {/if}
+
+  {#if hidden !== null}
+    <label class="check">
+      <input type="checkbox" role="switch" checked={hidden} disabled={!!busy} on:change={(e) => setHidden(e.currentTarget.checked)} />
+      <span>{$t('chats.hidePresence')}</span>
+    </label>
+    <p class="small faint">{$t('chats.hidePresenceNote')}</p>
   {/if}
 
   {#if privacy}

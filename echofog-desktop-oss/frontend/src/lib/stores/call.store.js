@@ -569,7 +569,7 @@ export async function convergeGroupCall(chatId, callId, coordinator) {
     await startCall({ alias: info.alias, callId, coordinator, chatId }, video);
 }
 
-export async function startCall(peer, withVideo = false) {
+export async function startCall(peer, withVideo = false, sound = null) {
     if (get(callState).inCall || get(callState).connecting) return false;
     joinCoordinator = peer.coordinator || '';
     peerInfo.set({ alias: peer.alias || '', avatar: peer.avatar || '', peerId: peer.peerId || '', chatId: peer.chatId || '', room: peer.room || '' });
@@ -591,7 +591,7 @@ export async function startCall(peer, withVideo = false) {
         // a door call: who did not start it knocks, the node does that on joining and tells with events
         const door = isDoorCall(callId) ? newDoor({ group: (peer.chatId || '').slice(2), room: peer.room || '', callId, peer: peer.opener ? null : { ...peer, opener: false } }) : null;
         roomDoor.set(door);
-        await callService.joinCall(callId, coordinator);
+        await callService.joinCall(callId, coordinator, sound);
         if (withVideo) await callService.startCamera();
         if (door) loadDoorWaiting(door.group, door.room);
         return true;
@@ -648,9 +648,14 @@ export async function endCall() {
         } catch (_) { /* the group may be gone */ }
     }
     await callService.leaveCall();
+    forgetRoom();
+    callState.update((s) => ({ ...s, error: null }));
+}
+
+/** What the window holds of the room it was in: its door, its whisperers, its switches, its dice. */
+export function forgetRoom() {
     resetRoomDoor();
     resetWhisperers();
-    callState.update((s) => ({ ...s, error: null }));
     roomSwitches.set({});
     throwsAllowed.set(true);
     clearDice();

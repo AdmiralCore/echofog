@@ -38,6 +38,7 @@
   import ChatInfo from '../features/chat/ChatInfo.svelte';
   import ContactProfile from '../features/chat/ContactProfile.svelte';
   import ChannelBar from '../features/chat/ChannelBar.svelte';
+  import OtherRoomBar from '../features/chat/OtherRoomBar.svelte';
   import PanelHost from '../features/chat/PanelHost.svelte';
   import ThreadsList from '../features/chat/ThreadsList.svelte';
   import MembersPanel from '../features/chat/MembersPanel.svelte';
@@ -404,6 +405,7 @@
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
     <div class="chan-scrim" transition:fade={{ duration: 150 }} on:click={() => (chansOpen = false)}></div>
   {/if}
+  <OtherRoomBar {conv} />
   {#if stage}<div class="stage-slot"><slot {compact} toggleChannels={() => (chansOpen = !chansOpen)} /></div>{/if}
   <div class="main" data-drop-here>
     <ChatHeader {conv} {back} channelsButton={compact} on:channels={() => (chansOpen = !chansOpen)} {searching} info={conv.kind === 'group' ? membersOpen : info} {threadsOpen} channel={shownChan} on:back={() => dispatch('back')} on:info={() => (conv.kind === 'group' ? toggleMembers() : toggleInfo())} on:threads={toggleThreads}

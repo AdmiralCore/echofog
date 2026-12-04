@@ -699,7 +699,7 @@ func (b *MsgBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, er
 func (b *MsgBackend) groupEventHandler(cb func(GroupEvent)) func(app.GroupEvent) {
 	return func(ev app.GroupEvent) {
 		switch ev.Kind {
-		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "avatar", "look":
+		case "requests", "added", "removed", "history", "call", "callactive", "callend", "callthrow", "callcfg", "callscrawl", "calldanmaku", "calldice", "pixel", "calldoor", "callclip", "callsnap", "callother", "callmove", "avatar", "look":
 		case "callstage", "callhand", "callyou":
 			if StageEventKind(ev.Kind) {
 				cb(StageGroupEvent(ev))
@@ -714,7 +714,7 @@ func (b *MsgBackend) groupEventHandler(cb func(GroupEvent)) func(app.GroupEvent)
 				title = g.Title
 			}
 		}
-		cb(GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Title: title, From: ev.From, Reason: ev.Reason, CallID: ev.CallID, Coordinator: ev.Coordinator, Room: ev.Room,
+		cb(GroupEvent{Kind: ev.Kind, GroupID: ev.Group, Title: title, From: ev.From, Reason: ev.Reason, CallID: ev.CallID, Coordinator: ev.Coordinator, Room: ev.Room, Count: ev.Count,
 			Throw: ev.Throw, Target: ev.Target, Throws: ev.Throws, Switches: ev.Switches, Scrawl: ScrawlFrom(ev.Scrawl), Danmaku: DanmakuFrom(ev.Danmaku), Dice: DiceFrom(ev.Dice), Phase: ev.Phase, ClipStream: ClipStream(ev.Clip), ClipSeconds: ClipSeconds(ev.Clip), SnapTiles: SnapTiles(ev.Snap)})
 	}
 }

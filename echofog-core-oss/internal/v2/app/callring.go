@@ -25,6 +25,7 @@ func (a *App) newRing() *Ring {
 		Send:    func(to [32]byte, c *chatpb.CallSignal) error { _, err := cc.SendCall(to, c); return err },
 		Mutual:  a.IsContact,
 		Blocked: a.IsBlocked,
+		ByLink:  func(n [32]byte) bool { return a.byLink(hex.EncodeToString(n[:])) },
 	}
 	cfg.Coordinator = a.cfg.Self
 	if b, err := hex.DecodeString(a.callPeer().String()); err == nil && len(b) == 32 {

@@ -1,6 +1,11 @@
 /* The chat screen (views/Conversation.svelte and features/chat/*), scoped by its .chat-screen root. */
 .chat-screen { flex: 1; min-height: 0; display: flex; position: relative; }
 .chat-screen .main { flex: 1; min-width: 0; display: flex; flex-direction: column; --wails-drop-target: drop; }
+.chat-screen > .other-room {
+    position: absolute; z-index: 6; top: 64px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px);
+    display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;
+    background: var(--surface-1); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  }
 .chat-screen header {
     display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 16px; min-height: 56px;
     border-bottom: 1px solid var(--border); background: var(--surface-1);

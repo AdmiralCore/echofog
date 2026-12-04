@@ -151,9 +151,11 @@ class CallService {
 
   // --- lifecycle -------------------------------------------------------------------------
 
-  async joinCall(callId, coordPeerId = '') {
+  /** `sound` is what was off in the call we come from ({ muted, deaf }): it stays off in this one. */
+  async joinCall(callId, coordPeerId = '', sound = null) {
     if (this.pc) return true;
-    callState.update((s) => ({ ...freshState(s), connecting: true, callId }));
+    const muted = !!sound?.muted, deaf = !!sound?.deaf;
+    callState.update((s) => ({ ...freshState(s), connecting: true, callId, isMicMuted: muted, isDeafened: deaf }));
     this.ensureEvents();
     log.info('call', 'joining the call', { callId, coordinator: short(coordPeerId) });
     try {
@@ -162,7 +164,9 @@ class CallService {
         log.warn('call', 'microphone did not open, joining without it', errAttrs(e, { device: get(callState).micDeviceId ? 'chosen' : 'default' }));
         return null;
       });
-      callState.update((s) => ({ ...s, hasMic: !!this.mic, isMicMuted: !this.mic }));
+      // off before the track is on the connection: not a sample of it reaches the room
+      if (muted) this.mic?.getAudioTracks().forEach((t) => { t.enabled = false; });
+      callState.update((s) => ({ ...s, hasMic: !!this.mic, isMicMuted: !this.mic || muted }));
 
       const pc = new RTCPeerConnection({ iceServers: [] });
       this.pc = pc;
@@ -208,6 +212,8 @@ class CallService {
       this.startStatsLog();
       log.info('call', 'joined the call', { callId, mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
       callState.update((s) => ({ ...s, inCall: true, connecting: false }));
+      if (muted) app().SetVADState?.(false, 0);
+      if (deaf) this.reportWhisperState();
       this.refreshDevices();
       this.loadQualities();
       this.checkNativeScreen();

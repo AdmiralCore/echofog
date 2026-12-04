@@ -16,6 +16,7 @@ import { nextState, resendHow } from '../delivery.js';
 import { onPhone } from '../platform.js';
 import { addMissed, seen, unseen } from '../missed.js';
 import { missedBook, wipeMissed, forgetMissed } from './missed.js';
+import { otherRoomSeen, followMove, otherRoomEnded } from './rooms.js';
 
 // states after which a message of mine waits for nothing
 const SETTLED = ['delivered', 'read', 'expired'];
@@ -213,7 +214,7 @@ function rowOf(d) {
   return {
     id: chatIdOf(d.ref), kind: group ? 'group' : 'direct', groupKind: d.kind === 'channel' ? 'channel' : 'group', ref: d.ref,
     name: d.name || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
-    online: !!d.online, lastSeen: d.lastSeen || 0, presenceHidden: !!d.presenceHidden, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
+    online: !!d.online, lastSeen: d.lastSeen || 0, presenceHidden: !!d.hidesPresence, byLink: !!d.byLink, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
     can, readOnly: !can.send,
@@ -397,7 +398,14 @@ function listen() {
         // earlier messages came in at once (joining a group): read the newest page again
         if (get(activeId) === id) await reload();
         break;
+      case 'callother': // the voice channel we talk in has one more room
+        otherRoomSeen(ev);
+        break;
+      case 'callmove': // the node has moved us into the common room
+        if (await followMove(ev)) chatNote.set(tr('chats.note.movedRoom'));
+        break;
       case 'callend':
+        otherRoomEnded(ev.callId);
         if (ev.room) { if (get(activeId) === id) loadChannels(); break; } // a voice room's call
         if (get(activeGroupCalls)[id]?.callId === ev.callId) setGroupCall(id, null);
         // the call is over: if it was still ringing here, stop

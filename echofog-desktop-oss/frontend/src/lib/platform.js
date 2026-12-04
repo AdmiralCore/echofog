@@ -94,6 +94,7 @@ export const NAMES_NOT_ON_PHONE = split({
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
     'TakeStartLink ' +
+    'GetHidePresence RevokePublicLink SetHidePresence ' +
     // files dropped on the window
     'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
