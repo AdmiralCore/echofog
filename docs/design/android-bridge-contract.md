@@ -55,12 +55,14 @@ nothing. `message:state` (`id`, `state`) comes when a message of ours moves on; 
 `online`) is looked up every 3 s while the app is in front; `group:event` carries `kind` (`requests`,
 `members`, `added`, `removed`, `history`, `look`), `groupId` and, for `removed`, `reason`. `efbridge:resync`
 says events may have been lost (the queue overflowed, or the app came back to the front): the adapter reads
-every chat of `ChatList` again; in a call it reads `GetCallSlots` and `GetCallRoster` too.
+every chat of `ChatList` again. A screen of a call has to read `GetCallSlots` and `GetCallRoster` after it too (not
+done yet).
 
 Events of calls carry identifiers and flags only, never a text or an address: `call:incoming` and `call:missed`
 (`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,
 `streamId`, `active`), `call:roster` (`callId`, `self`, `coordinator`, `members`, `streams`), `call:media_link`
-(`up`).
+(`up`). `from` is the person of the chat; `coordinator`, `self`, `members` and `peer` name the devices in the call, as
+in the desktop.
 
 ## A. A protocol 2 domain backend implements it (moves with the extraction)
 

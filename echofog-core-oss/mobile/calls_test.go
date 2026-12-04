@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
@@ -251,13 +252,15 @@ func phoneAndComputer(t *testing.T, contact bool) (host *instance, cb *appCallba
 // No sound: the packets only stand for it.
 func TestTheComputerCallsThePhone(t *testing.T) {
 	host, cb, phone, computer := phoneAndComputer(t, true)
+	// In a call a person is named by the device that is in it; the chat names the person.
+	device, ownDevice := host.calls.Self().String(), cur.calls.Self().String()
 	inv := hostCall[inviteView](t, host, "InviteToCall", phone)
-	if inv.CallID == "" || inv.Coordinator != computer {
-		t.Fatalf("InviteToCall = %+v, the computer is %s", inv, computer)
+	if inv.CallID == "" || inv.Coordinator != device {
+		t.Fatalf("InviteToCall = %+v, the computer calls as %s", inv, device)
 	}
 	eventually(t, "the phone rings", func() bool { return len(callEvents(cb, "call:incoming")) > 0 })
 	ring := callEvents(cb, "call:incoming")[0]
-	if ring["callId"] != inv.CallID || ring["coordinator"] != computer || ring["from"] != computer {
+	if ring["callId"] != inv.CallID || ring["coordinator"] != device || ring["from"] != computer {
 		t.Fatalf("call:incoming = %v", ring)
 	}
 
@@ -275,11 +278,11 @@ func TestTheComputerCallsThePhone(t *testing.T) {
 
 	eventually(t, "both are in the call", func() bool {
 		r := must[rosterView](t, "GetCallRoster")
-		return r.CallID != "" && slices.Contains(r.Members, computer) && len(r.Members) == 2
+		return r.CallID != "" && slices.Contains(r.Members, device) && r.Self == ownDevice && len(r.Members) == 2
 	})
 	eventually(t, "the page is told who is in the call", func() bool {
 		for _, r := range callEvents(cb, "call:roster") {
-			if m, _ := r["members"].([]any); slices.Contains(m, any(computer)) {
+			if m, _ := r["members"].([]any); slices.Contains(m, any(device)) {
 				return true
 			}
 		}
@@ -287,12 +290,12 @@ func TestTheComputerCallsThePhone(t *testing.T) {
 	})
 	eventually(t, "the computer is heard on a slot", func() bool {
 		return slices.ContainsFunc(must[[]slotView](t, "GetCallSlots"), func(s slotView) bool {
-			return s.Kind == "audio" && s.Peer == computer && s.Active
+			return s.Kind == "audio" && s.Peer == device && s.Active
 		})
 	})
 	eventually(t, "the page is told of the slot", func() bool {
 		return slices.ContainsFunc(callEvents(cb, "call:media_slot"), func(s map[string]any) bool {
-			return s["peer"] == computer && s["active"] == true
+			return s["peer"] == device && s["active"] == true
 		})
 	})
 	eventually(t, "the computer's packets reach the phone's page", func() bool { return ui.heard() > 10 })
@@ -300,8 +303,8 @@ func TestTheComputerCallsThePhone(t *testing.T) {
 	eventually(t, "the page is told the link is up", func() bool {
 		return slices.ContainsFunc(callEvents(cb, "call:media_link"), func(s map[string]any) bool { return s["up"] == true })
 	})
-	if must[bool](t, "RequestCallKeyframe", "no-such-stream") {
-		t.Fatal("a key picture of a stream that is not there was asked")
+	if !must[bool](t, "RequestCallKeyframe", "no-such-stream") {
+		t.Fatal("a key picture was not asked in a call")
 	}
 	for _, name := range []string{"RestartCallBridge", "RebuildCallBridge"} {
 		next := must[string](t, name)
@@ -313,17 +316,39 @@ func TestTheComputerCallsThePhone(t *testing.T) {
 	if r := must[rosterView](t, "GetCallRoster"); r.CallID != "" {
 		t.Fatalf("still in the call: %+v", r)
 	}
+	if must[bool](t, "RequestCallKeyframe", "another-stream") {
+		t.Fatal("a key picture was asked outside a call")
+	}
 	eventually(t, "the computer sees the phone gone", func() bool {
-		return !slices.Contains(hostCall[rosterView](t, host, "GetCallRoster").Members, phone)
+		return !slices.Contains(hostCall[rosterView](t, host, "GetCallRoster").Members, ownDevice)
 	})
 	checkCallEvents(t, cb, "127.0.0.1")
 }
 
-// Who may call the phone is "contacts": the invitation of a stranger is a message request and rings nothing.
+// Who may call the phone is "contacts": the invitation of one who is no longer among them is a message request
+// and rings nothing. The computer is a contact first, so that its messages are known to arrive.
 func TestAStrangerDoesNotRingThePhone(t *testing.T) {
-	host, cb, phone, _ := phoneAndComputer(t, false)
-	hostCall[inviteView](t, host, "InviteToCall", phone)
-	eventually(t, "the stranger's invitation arrives", func() bool { return len(must[[]rowView](t, "ChatList")) > 0 })
+	host, cb, phone, computer := phoneAndComputer(t, true)
+	ref := map[string]string{"kind": "dm", "id": computer}
+	must[msgView](t, "ChatSend", ref, map[string]string{"text": "с телефона"})
+	eventually(t, "the phone's message arrives", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		p, err := host.app.ChatHistory(ctx, app.ChatRef{Kind: "dm", ID: phone}, "", 20)
+		return err == nil && len(p.Messages) > 0
+	})
+	must[any](t, "DeleteContact", computer)
+	sent := hostCall[map[string]any](t, host, "InviteToCall", phone)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("sent: %v; the phone got: %v", sent["state"], cb.all())
+		}
+	})
+	eventually(t, "the invitation arrives", func() bool {
+		return slices.ContainsFunc(must[pageView](t, "ChatHistory", ref, "", 20).Messages, func(m msgView) bool {
+			return !m.Mine && strings.HasPrefix(m.Text, "fogcall://")
+		})
+	})
 	time.Sleep(time.Second) // a ring would follow the change at once
 	for _, name := range []string{"call:incoming", "call:missed"} {
 		if got := callEvents(cb, name); len(got) != 0 {
