@@ -105,7 +105,7 @@
     <span class="ico"><Icon name="lock" size={19} /></span>
     <div class="grow">
       <h2>{$t('settings.privacy')}</h2>
-      <p class="small muted">{$t('settings.privacyHint')}</p>
+      <p class="small muted">{$t(takesCalls ? 'settings.privacyHint' : 'settings.privacyHintMessages')}</p>
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
