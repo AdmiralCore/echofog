@@ -3,7 +3,7 @@
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { slideXOpen, slideXClose } from '../../motion.js';
   import { App, errText, copy, openURL } from '../../api.js';
-  import { loadChats, deleteContact, blockPeer, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
+  import { loadChats, deleteContact, blockPeer, blockRequest, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
   import { isCallActive } from '../../stores/call.store.js';
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
@@ -98,7 +98,8 @@
   }
   async function block() {
     if (!(await ask({ message: $t('chats.confirm.block', { name: conv.name }), confirm: $t('chats.block'), danger: true }))) return;
-    run(() => blockPeer(conv));
+    // on protocol 2 whoever one cannot write to is no contact: such a chat leaves the list
+    run(() => ($isV2 && !conv.can.send ? blockRequest(conv) : blockPeer(conv)));
   }
   async function removeContact() {
     if (!(await ask({ message: $t('chats.confirm.deleteContact', { name: conv.name }), confirm: $t('common.delete'), danger: true }))) return;
@@ -194,8 +195,7 @@
       </div>
       {#if conv.blocked}
         <button class="with-icon wide" on:click={() => run(() => unblockPeer(conv))} disabled={busy}><Icon name="lockOpen" size={16} /> {$t('chats.unblock')}</button>
-      {:else if !($isV2 && !conv.can.send)}
-        <!-- protocol 2 blocks contacts only: whoever one cannot write to is not one -->
+      {:else}
         <button class="danger with-icon wide" on:click={block} disabled={busy}><Icon name="lock" size={16} /> {$t('chats.block')}</button>
         <p class="small faint">{$t('chats.blockHint')}</p>
       {/if}

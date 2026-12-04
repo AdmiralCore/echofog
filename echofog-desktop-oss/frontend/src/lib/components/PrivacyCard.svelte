@@ -123,7 +123,7 @@
       {#each blocked as b (b.peer_id)}
         <div class="peer-row">
           <span class="grow">{#if b.alias}{b.alias} <span class="faint mono">· {short(b.peer_id)}</span>{:else}<span class="mono">{short(b.peer_id)}</span>{/if}
-            <span class="small faint">· {when(b.at, $lang)}</span></span>
+            {#if b.at}<span class="small faint">· {when(b.at, $lang)}</span>{/if}</span>
           <button class="small" disabled={!!busy} on:click={() => unblock(b.peer_id)}>{$t('chats.unblock')}</button>
         </div>
       {:else}
