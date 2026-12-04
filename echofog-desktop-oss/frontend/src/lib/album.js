@@ -1,4 +1,4 @@
-// Albums (docs/protocol/v2/album.md): the pure rules of the window. An album adds nothing to the protocol — in a group
+// Albums (docs/protocol/v2/album.md): the pure rules of the window. An album adds no field or frame to the protocol — in a group
 // it is neighbouring file messages under one id in their metadata, in a direct chat one message that names its files.
 
 export const MAX_ALBUM = 10;
@@ -97,11 +97,14 @@ export function albumMessages(messages, m) {
   return messages.filter((x) => !x.deleted && x.file && sameAuthor(m, x) && groupTag(x.meta)?.id === tag.id);
 }
 
-/** How the grid is laid out for n files, how many tiles it draws and how many it only counts. */
+/** How the grid is laid out for n files: the width of each tile in sixths of the grid. One fills it, two and four go
+ *  in pairs, three is one large over two; from five on rows of three, with one large or two halves first. */
 export function layout(n) {
-  const kind = ['', 'one', 'two', 'three'][n] || 'four';
-  const shown = Math.min(n, 4);
-  return { kind, shown, more: n - shown };
+  if (n === 1) return [6];
+  if (n === 3) return [6, 3, 3];
+  if (n === 2 || n === 4) return new Array(n).fill(3);
+  const first = [[], [6], [3, 3]][n % 3];
+  return [...first, ...new Array(n - first.length).fill(2)];
 }
 
 /** The place the viewer goes to, delta away from index among n. */

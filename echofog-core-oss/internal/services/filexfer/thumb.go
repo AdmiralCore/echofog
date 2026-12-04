@@ -22,13 +22,19 @@ const (
 	thumbSide     = 192       // the longer side, in pixels
 	thumbMaxBytes = 6 << 10   // the encoded JPEG, at most
 	thumbMaxFile  = 60 << 20  // pictures larger than this get no thumbnail
-	thumbMaxPix   = 60 << 20  // nor do pictures of more pixels than this (decoding would be costly)
+	thumbMaxPix   = 24000000  // nor do pictures of more pixels than this (decoding would hold too much)
 	exifScan      = 128 << 10 // where the orientation tag is looked for in a JPEG
 )
 
 // Thumbnail makes the thumbnail of the picture at path: base64 JPEG and its size. ok is false for
 // anything that is not a JPEG, PNG or GIF picture, or one too large to be worth it.
 func Thumbnail(path string) (b64 string, w, h int, ok bool) {
+	return ThumbnailWithin(path, thumbMaxBytes)
+}
+
+// ThumbnailWithin is Thumbnail with a bound of the caller's on the bytes of the JPEG. The picture is decoded and
+// encoded anew, turned upright: nothing else of the file, EXIF included, is in the result.
+func ThumbnailWithin(path string, maxBytes int) (b64 string, w, h int, ok bool) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg", ".png", ".gif":
 	default:
@@ -59,14 +65,14 @@ func Thumbnail(path string) (b64 string, w, h int, ok bool) {
 	if err != nil {
 		return "", 0, 0, false
 	}
-	for side := thumbSide; side >= 64; side = side * 3 / 4 {
+	for side := thumbSide; side >= 48; side = side * 3 / 4 {
 		small := orient.apply(downscale(img, side))
-		for q := 72; q >= 40; q -= 8 {
+		for q := 72; q >= 32; q -= 8 {
 			var buf bytes.Buffer
 			if jpeg.Encode(&buf, small, &jpeg.Options{Quality: q}) != nil {
 				return "", 0, 0, false
 			}
-			if buf.Len() <= thumbMaxBytes {
+			if buf.Len() <= maxBytes {
 				b := small.Bounds()
 				return base64.StdEncoding.EncodeToString(buf.Bytes()), b.Dx(), b.Dy(), true
 			}
@@ -188,9 +194,4 @@ func tiffOrientation(t []byte) orientation {
 		}
 	}
 	return 1
-}
-
-// ThumbnailWithin is Thumbnail with a bound of the caller's on the bytes of the JPEG.
-func ThumbnailWithin(path string, maxBytes int) (b64 string, w, h int, ok bool) {
-	return "", 0, 0, false
 }

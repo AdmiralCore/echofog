@@ -132,6 +132,11 @@ func (a *App) SendGroupAlbum(ctx context.Context, group, channel, thread string,
 		return nil, err
 	}
 	id := hex.EncodeToString(raw[:])
+	// made before the first message, as the hashes are: the window past slow mode covers only the writing
+	thumbs := make([]*thumbTag, len(paths))
+	for i, path := range paths {
+		thumbs[i] = thumbOfFile(path, GroupThumbBytes)
+	}
 	var sent []Transfer
 	for i, p := range ps {
 		text := p.sh.Offer.Name
@@ -139,7 +144,7 @@ func (a *App) SendGroupAlbum(ctx context.Context, group, channel, thread string,
 			text = caption
 		}
 		t, err := a.postAlbumItem(ctx, g, groupFile{path: paths[i], sh: p.sh, src: p.src, text: text,
-			meta: albumMetadata(groupAlbumTag{ID: id, I: i, N: len(ps)})}, id)
+			meta: albumMetadata(groupAlbumTag{ID: id, I: i, N: len(ps)}), thumb: thumbs[i]}, id)
 		if err != nil {
 			closeAll(ps[i+1:])
 			return sent, err
@@ -171,7 +176,7 @@ func (a *App) sendAlbumItem(ctx context.Context, group, channel, path, albumID s
 		return err
 	}
 	_, err = a.postAlbumItem(ctx, g, groupFile{path: path, sh: sh, src: src, text: sh.Offer.Name,
-		meta: albumMetadata(groupAlbumTag{ID: albumID, I: i, N: n})}, albumID)
+		meta: albumMetadata(groupAlbumTag{ID: albumID, I: i, N: n}), thumb: thumbOfFile(path, GroupThumbBytes)}, albumID)
 	return err
 }
 
@@ -199,6 +204,7 @@ func (a *App) SendAlbum(ctx context.Context, peerHex string, paths []string, cap
 	if err != nil {
 		return convlog.Message{}, err
 	}
+	thumbs := directThumbs(paths)
 	var tag dmAlbumTag
 	takeBack := func() {
 		for _, fid := range tag.Fids {
@@ -218,7 +224,11 @@ func (a *App) SendAlbum(ctx context.Context, peerHex string, paths []string, cap
 	if text == "" {
 		text, tag.NoCap = fmt.Sprintf("Альбом: %d", len(ps)), true
 	}
-	m, err := a.ChatSend(ctx, ref, SendReq{Text: text, Metadata: albumMetadata(tag)})
+	metadata := albumMetadata(tag)
+	if thumbs != nil {
+		metadata = withThumb(metadata, thumbs)
+	}
+	m, err := a.ChatSend(ctx, ref, SendReq{Text: text, Metadata: metadata})
 	if err != nil && m.ID == "" {
 		takeBack()
 	}
