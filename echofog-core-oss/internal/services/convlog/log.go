@@ -86,6 +86,8 @@ type Log struct {
 	// after mu, never the other way round.
 	views     sync.RWMutex
 	rules     atomic.Value // rulesBox
+	limits    atomic.Value // sizeLimits
+	oversize  atomic.Uint64
 	listeners []func(Change)
 
 	pixMu   sync.Mutex
@@ -1307,6 +1309,11 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 		return nil, EventID{}, err
 	}
 	id := idOf(e)
+	if !l.writable(c, raw) {
+		l.mu.Unlock()
+		l.oversized(c, raw, "an event fits no message, it is not written")
+		return nil, EventID{}, ErrTooBig
+	}
 	t := l.newTxn(c, bc, meta)
 	t.writing = true
 	if err := l.apply(t, e, id, raw, true, modeNew); err != nil {

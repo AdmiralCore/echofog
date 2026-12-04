@@ -244,6 +244,8 @@ func UserMessage(err error) string {
 		return "Файл оформления группы недоступен"
 	case errors.Is(err, ErrBadState):
 		return "Действие с файлом сейчас недоступно: передача в другом состоянии, попробуйте позже"
+	case errors.Is(err, ErrPhotoTooBig): // before ErrRequest, which it wraps
+		return "Фото больше 48 КБ даже после сжатия, выберите меньше"
 	case errors.Is(err, ErrRequest):
 		return "Неверные параметры: проверьте сроки и число входов"
 	case errors.Is(err, ErrTooManyInvites):

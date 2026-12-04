@@ -584,8 +584,12 @@ func (a *App) GroupRemove(ctx context.Context, id, node string, ban bool) error 
 
 // sendEvent hands one log event to one account.
 func (a *App) sendEvent(ctx context.Context, pub [32]byte, raw []byte) {
-	if a.cfg.Chat != nil {
-		_, _ = a.cfg.Chat.Send(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{ConvEvent: raw})
+	if a.cfg.Chat == nil {
+		return
+	}
+	node, pm := convsync.NodeOf(pub), &chatpb.PersonalMessageProto{ConvEvent: raw}
+	if _, err := a.cfg.Chat.Send(ctx, node, pm); err != nil {
+		convsync.LogUnsent(node, pm, err)
 	}
 }
 
@@ -936,6 +940,9 @@ func (a *App) GroupMainChannelSave(ctx context.Context, id string, s convlog.Cha
 
 // GroupPhoto sets the group's picture.
 func (a *App) GroupPhoto(ctx context.Context, id string, photo []byte) error {
+	if len(photo) > GroupPhotoMax {
+		return ErrPhotoTooBig
+	}
 	_, cv, c, _, err := a.grp(id)
 	if err != nil {
 		return err
@@ -1346,7 +1353,7 @@ func (a *App) handOver(ctx context.Context, cv Convs, c convlog.Conv, pub [32]by
 		return
 	}
 	for _, raw := range cv.Log().Export(c, handOverBytes) {
-		_, _ = a.cfg.Chat.Send(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{ConvEvent: raw})
+		a.sendEvent(ctx, pub, raw)
 	}
 	a.hello(ctx, cv, pub)
 }

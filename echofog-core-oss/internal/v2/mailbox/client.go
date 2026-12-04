@@ -874,7 +874,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 			}
 			// An item the handler did not process stays on the relay for a later attempt until its
 			// expiry (services.md 5.3.4, K9). Only a processed item is acknowledged.
-			taken := r.handle(ctx, blobs, stored)
+			taken := r.handle(WithStored(ctx, blobs, stored), blobs, stored)
 			acks := map[*QueueAuth][][]byte{}
 			for i, f := range batch {
 				if i < len(taken) && taken[i] {

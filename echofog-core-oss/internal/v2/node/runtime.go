@@ -85,6 +85,8 @@ type Config struct {
 	// mailbox client for recipients that are away (mailbox/2 client, T7.4; nil until then).
 	Chat       bool
 	ChatEvents chat.Events
+	// ChatMembers takes the letters of the members of spaces and is asked about them; nil: none.
+	ChatMembers chat.MemberHandler
 	// ChatDir finds the devices, cards and prekeys of an account for chat/2 and files/2. Nil: the DHT. A
 	// host without a DHT network of its own (a test of two runtimes in one process) supplies its own.
 	ChatDir  chat.Directory

@@ -271,8 +271,8 @@ func (s *Service) ask(ctx context.Context, it *item, to [32]byte, env []byte) {
 // lost asks the shared spaces for a newer address and marks the letters of the account: until one
 // is learnt its address is stale.
 func (s *Service) lost(ctx context.Context, to [32]byte) {
-	if s.cfg.Reach != nil {
-		s.cfg.Reach.Reach(ctx, to)
+	if r := s.reacher(); r != nil {
+		r.Reach(ctx, to)
 	}
 	var told [][16]byte
 	s.mu.Lock()

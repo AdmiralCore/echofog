@@ -94,7 +94,7 @@ func (d wPubs) Pub(ctx context.Context, node [32]byte) ([32]byte, error) {
 	return [32]byte{}, errors.New("unknown")
 }
 
-func newChatWorld(t *testing.T, n int) (*chatWorld, []*chatPeer) {
+func newChatWorld(t *testing.T, n int, others ...[32]byte) (*chatWorld, []*chatPeer) {
 	t.Helper()
 	t.Cleanup(memguard.Purge)
 	w := &chatWorld{t: t, clock: &clk{t: time.Unix(1_800_000_000, 0)}, peers: map[[32]byte]*chatPeer{}, byDev: map[[32]byte]*chatPeer{}, down: map[[32]byte]bool{}}
@@ -122,6 +122,7 @@ func newChatWorld(t *testing.T, n int) (*chatWorld, []*chatPeer) {
 		w.peers[tw.Account.NodeID()] = p
 		w.byDev[tw.Device.ID()] = p
 	}
+	pubs = append(pubs, others...)
 	founder := types.PeerPubKeyToID(types.PeerPublicKey(pubs[0]))
 	for _, p := range all {
 		p := p

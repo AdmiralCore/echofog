@@ -6,12 +6,13 @@ import (
 	"math/rand/v2"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
 const (
-	// syncPageBytes bounds one Events message (it travels as one chat message, possibly through
-	// a relay mailbox, whose items are capped at 1 MB).
+	// syncPageBytes bounds the events of one Events message of a log that was told no limit of its
+	// transport (SetSizeLimits).
 	syncPageBytes = 200 << 10
 	// syncAnswerBytes bounds the answer to one Want; the asker asks again for the rest (More).
 	// A Want is ~50 bytes: at 2 MiB, 40 of them in 10 s made a member pull 80 MiB out of another.
@@ -194,7 +195,8 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 
 	var out []*Sync
 	page := &Events{Conv: append([]byte(nil), c.ID[:]...)}
-	size, total := 0, 0
+	fits := l.sizes().sync
+	size, total := 0, 0 // the events of the page, as they are encoded in it
 	flush := func() {
 		if len(page.Events) > 0 {
 			out = append(out, &Sync{M: &Sync_Events{Events: page}})
@@ -206,11 +208,20 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		if total+len(raw) > syncAnswerBytes {
 			return false
 		}
-		if size+len(raw) > syncPageBytes {
+		n := eventBytes(len(raw))
+		switch {
+		case fits == nil:
+			if size+len(raw) > syncPageBytes {
+				flush()
+			}
+		case !fitsPage(fits, eventBytes(len(raw))):
+			l.oversized(c, raw, "an event fits no message, a comparison leaves it out")
+			return true
+		case !fitsPage(fits, size+n):
 			flush()
 		}
 		page.Events = append(page.Events, raw)
-		size += len(raw)
+		size += n
 		total += len(raw)
 		return true
 	}
@@ -268,6 +279,18 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		out[len(out)-1].GetEvents().More = true
 	}
 	return out
+}
+
+// eventBytes is what an event of n bytes takes in an Events message.
+func eventBytes(n int) int { return protowire.SizeTag(2) + protowire.SizeBytes(n) }
+
+// fitsPage says whether a page whose events take n bytes travels, with the mark that more follows
+// and without it.
+func fitsPage(fits func(int) bool, n int) bool {
+	events := protowire.SizeTag(1) + protowire.SizeBytes(convIDLen) + n
+	more := protowire.SizeTag(3) + 1
+	whole := func(m int) int { return protowire.SizeTag(3) + protowire.SizeBytes(m) } // as the field of a Sync
+	return fits(whole(events)) && fits(whole(events+more))
 }
 
 // answerTips sends what the numbers above do not reach: the events asked for by hash, and for an

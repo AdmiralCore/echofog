@@ -627,6 +627,9 @@ func (a *App) ChatHistory(ctx context.Context, ref ChatRef, cursor string, limit
 	if err != nil {
 		return ChatPage{}, a.pendingErr(ref, err)
 	}
+	if cursor == "" {
+		a.spaceOpened(c)
+	}
 	cv, _ := a.convs()
 	msgs, next, err := cv.Log().HistoryIn(c, ref.Channel, cursor, limit)
 	if err != nil {

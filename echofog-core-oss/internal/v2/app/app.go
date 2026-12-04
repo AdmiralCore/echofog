@@ -292,6 +292,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startJoinRetry()
 	a.startJoinCompare()
 	a.startSpaces()
+	a.startSpaceRounds()
 	return nil
 }
 
@@ -311,6 +312,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopProfileTimers()
 	a.stopJoinCompare()
 	a.stopSpaces()
+	a.stopSpaceRounds()
 	a.stopReads()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)

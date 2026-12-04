@@ -3,7 +3,9 @@ package convsync
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -257,7 +259,7 @@ func (v *VoiceRoster) broadcast(ctx context.Context, c convlog.Conv, payload []b
 		others = pick(others, MaxRosterFanout)
 	}
 	for _, m := range others {
-		_ = v.cfg.Net.SendLive(ctx, NodeOf(m), payload)
+		v.sendLive(ctx, NodeOf(m), payload)
 	}
 }
 
@@ -319,9 +321,18 @@ func (v *VoiceRoster) Receive(ctx context.Context, from [32]byte, payload []byte
 	}
 	v.mu.Unlock()
 	if reply != nil && v.cfg.Net != nil {
-		_ = v.cfg.Net.SendLive(ctx, from, reply) // the newcomer learns who is here
+		v.sendLive(ctx, from, reply) // the newcomer learns who is here
 	}
 	return true
+}
+
+// sendLive sends a roster message. One that does not go is normal (no session with the member, who
+// hears the next one), so it is a line of the detailed journal only.
+func (v *VoiceRoster) sendLive(ctx context.Context, node [32]byte, payload []byte) {
+	if err := v.cfg.Net.SendLive(ctx, node, payload); err != nil {
+		slog.Debug("convsync: a message was not sent", "kind", "voice", "bytes", len(payload), "err", err,
+			"node", hex.EncodeToString(node[:4]))
+	}
 }
 
 // roomsOf counts the rooms pub is listed in. Call with v.mu held.
