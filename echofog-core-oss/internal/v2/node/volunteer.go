@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -300,28 +301,56 @@ func (r *Runtime) VolunteerSelfCheck(ctx context.Context, alwaysOn bool) SelfChe
 	public, _ := r.PublicAddr()
 	public = public.Unmap()
 	port := r.listenedPort()
-	reach := ErrNotReached
+	reach, wait := ErrNotReached, time.Duration(0)
 	if public.IsValid() && port != 0 {
-		var ours []AnchorCandidate
-		pool := r.anchorPool(func() (out []AnchorCandidate) {
-			if r.cfg.MailboxRelays != nil {
-				for _, id := range r.cfg.MailboxRelays() {
-					out = append(out, AnchorCandidate{ID: id})
-				}
-			}
-			return out
-		})
-		ours = pool()
-		for _, a := range ours[:min(len(ours), maxReachAsked)] {
-			if reach = r.ProbeReach(ctx, DeviceID(a.ID), netip.AddrPortFrom(public, port), r.clientDialOpt(a.ID)); reach == nil {
-				break
-			}
-		}
+		reach, wait = r.reachedByAnAnchor(ctx, netip.AddrPortFrom(public, port))
 	}
-	return SelfCheck(ctx, SelfCheckInput{Public: public, AlwaysOn: alwaysOn,
+	res := SelfCheck(ctx, SelfCheckInput{Public: public, AlwaysOn: alwaysOn,
 		PortOpen: port != 0 && (reach == nil || localAddr(public) || r.mappedExternal(port)),
 		Outside:  func(context.Context) error { return reach },
 	})
+	res.RetryIn = wait
+	return res
+}
+
+// reachedByAnAnchor asks the anchors of ours to reach the node at addr, unless one did a short
+// while ago. wait is set when none said anything of the address because it is too early to ask.
+func (r *Runtime) reachedByAnAnchor(ctx context.Context, addr netip.AddrPort) (reach error, wait time.Duration) {
+	if r.reachSeen.stillPassed(addr, r.clock.Now()) {
+		return nil, 0
+	}
+	pool := r.anchorPool(func() (out []AnchorCandidate) {
+		if r.cfg.MailboxRelays != nil {
+			for _, id := range r.cfg.MailboxRelays() {
+				out = append(out, AnchorCandidate{ID: id})
+			}
+		}
+		return out
+	})
+	ours := pool()
+	reach = ErrNotReached
+	said := false // an anchor did try the address
+	for _, a := range ours[:min(len(ours), maxReachAsked)] {
+		err := r.ProbeReach(ctx, DeviceID(a.ID), addr, r.clientDialOpt(a.ID))
+		if err == nil {
+			r.reachSeen.pass(addr, r.clock.Now())
+			return nil, 0
+		}
+		reach = err
+		var later *ProbeLater
+		switch {
+		case errors.As(err, &later):
+			if wait == 0 || later.Wait < wait {
+				wait = later.Wait
+			}
+		case errors.Is(err, ErrNotReached):
+			said = true
+		}
+	}
+	if said {
+		wait = 0
+	}
+	return reach, wait
 }
 
 // listenedPort is the noise3 port the node's cards name, 0 when it listens nowhere.

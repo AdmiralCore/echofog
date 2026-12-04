@@ -685,9 +685,11 @@ A node asks a relay it holds a session with whether it can be reached from outsi
 [wire.md](wire.md) §7.2, tells it its address, not whether the port is open).
 
 1. A sends `REACH_PROBE{addr, nonce}` on a stream of its own, nonce random.
-2. R refuses (stream reset) unless addr is a public address with a port, its IP equals the IP R sees
-   A at on this session, and R has not probed A in the last 10 minutes. R serves at most 4 probes
-   at once. R MUST NOT dial any other address: the probe is not a way to make a relay send packets
+2. R refuses (stream reset, `refused`) unless addr is a public address with a port and its IP equals
+   the IP R sees A at on this session. It refuses with `overloaded` when it has probed A in the last
+   10 minutes or serves 4 probes at once: A may ask again later, and learns nothing of its address.
+   A keeps a probe that passed for 15 minutes and asks nobody again about the same address in that
+   time. R MUST NOT dial any other address: the probe is not a way to make a relay send packets
    to third parties or into its own network.
 3. R opens a new session to A's device at addr over noise3, keyed by the card of A's session, sends
    `REACH_ECHO{nonce}` on a stream of that session and waits for A to return it; 10 s in all. A

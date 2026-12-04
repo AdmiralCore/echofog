@@ -67,7 +67,7 @@
     {/if}
     {#if lines.length}
       <ul class="steps">
-        {#each lines as l (l.id)}<li class:no={!l.ok}><span aria-hidden="true">{l.ok ? '✓' : '✗'}</span> {$t(l.key)}</li>{/each}
+        {#each lines as l (l.id)}<li class:no={!l.ok}><span aria-hidden="true">{l.ok ? '✓' : '✗'}</span> {$t(l.key, { n: st.retryMinutes })}</li>{/each}
       </ul>
       <p class="small" role="status">{$t(st.offer ? 'volunteer.passed' : 'volunteer.failed')}</p>
     {/if}

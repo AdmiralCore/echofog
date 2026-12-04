@@ -405,6 +405,7 @@ type Runtime struct {
 	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
 	volunteerBook   *VolunteerBook
 	reachWaiting    sync.Map
+	reachSeen       reachMemo
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt
 	reachSignHook   func([]byte) ([]byte, error)

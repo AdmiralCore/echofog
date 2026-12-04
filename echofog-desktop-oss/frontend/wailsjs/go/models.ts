@@ -2914,6 +2914,7 @@ export namespace node {
 	    trafficMB: number;
 	    published: boolean;
 	    drainUntil: number;
+	    retryMinutes?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new VolunteerStatus(source);
@@ -2931,6 +2932,7 @@ export namespace node {
 	        this.trafficMB = source["trafficMB"];
 	        this.published = source["published"];
 	        this.drainUntil = source["drainUntil"];
+	        this.retryMinutes = source["retryMinutes"];
 	    }
 	}
 }

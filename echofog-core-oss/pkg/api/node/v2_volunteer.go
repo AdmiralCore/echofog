@@ -107,9 +107,16 @@ func (n *NodeApi) updateVolunteer(fn func(*volunteerSetting)) error {
 	})
 }
 
-func retryMinutes(time.Duration) int { return 0 }
+// retryMinutes rounds the pause up to whole minutes.
+func retryMinutes(d time.Duration) int { return int((d + time.Minute - 1) / time.Minute) }
 
-func volunteerRefusal(VolunteerStatus) error { return nil }
+// volunteerRefusal is why the role is not turned on after a check that did not pass.
+func volunteerRefusal(st VolunteerStatus) error {
+	if st.RetryMinutes > 0 {
+		return &v2UserError{Msg: fmt.Sprintf("Самопроверку можно повторить через %d мин: сервер не включён", st.RetryMinutes)}
+	}
+	return &v2UserError{Msg: "Самопроверка не пройдена: сервер не включён"}
+}
 
 // CheckVolunteer saves the person's word that the computer stays on and runs the self-check.
 func (n *NodeApi) CheckVolunteer(alwaysOn bool) (VolunteerStatus, error) {
@@ -136,6 +143,7 @@ func (n *NodeApi) CheckVolunteer(alwaysOn bool) (VolunteerStatus, error) {
 		return st, err
 	}
 	st.Checked, st.Offer = true, res.Offer
+	st.RetryMinutes = retryMinutes(res.RetryIn)
 	st.Failed = append(st.Failed, res.Failed...)
 	return st, nil
 }
@@ -162,7 +170,7 @@ func (n *NodeApi) SetVolunteer(on bool, diskMB, trafficMB int) (VolunteerStatus,
 			return st, err
 		}
 		if !st.Offer {
-			return st, &v2UserError{Msg: "Самопроверка не пройдена: сервер не включён"}
+			return st, volunteerRefusal(st)
 		}
 	}
 	if !on && !was.Enabled {

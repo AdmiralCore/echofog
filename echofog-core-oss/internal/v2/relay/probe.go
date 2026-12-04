@@ -232,7 +232,7 @@ func (s *Server) handleProbe(ctx context.Context, p Peer, st *mux.Stream, r Reac
 	}
 	done, ok := s.admitProbe(p.Node)
 	if !ok {
-		st.Reset(frame.CodeRefused)
+		st.Reset(frame.CodeOverloaded) // not yet: the asker may ask again later
 		return
 	}
 	defer done()

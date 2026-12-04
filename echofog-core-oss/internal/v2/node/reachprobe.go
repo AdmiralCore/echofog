@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
@@ -28,6 +29,64 @@ var ErrNotReached = errors.New("node: the node is not reached from outside")
 // errBadReachResult is a result that does not carry the signature of the anchor asked, or is old.
 var errBadReachResult = errors.New("node: the answer to the reachability probe does not verify")
 
+// reachKeep is how long a probe that passed counts for the self-check without another one: turning
+// the role on checks again, and an anchor probes a node once in relay.ProbeEvery.
+const reachKeep = relay.ProbeEvery + 5*time.Minute
+
+// ProbeLater is the answer of an anchor that will not probe this node yet.
+type ProbeLater struct{ Wait time.Duration }
+
+func (e *ProbeLater) Error() string {
+	return fmt.Sprintf("node: the anchor probes again in %s", e.Wait.Round(time.Second))
+}
+
+// reachMemo is what a node remembers of its probes.
+type reachMemo struct {
+	mu       sync.Mutex
+	passed   netip.AddrPort // the address the last passed self-check was reached at
+	passedAt time.Time
+	asked    map[DeviceID]time.Time // when an anchor last answered a probe
+}
+
+func (m *reachMemo) pass(addr netip.AddrPort, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.passed, m.passedAt = addr, now
+}
+
+func (m *reachMemo) stillPassed(addr netip.AddrPort, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.passed == addr && now.Sub(m.passedAt) < reachKeep
+}
+
+func (m *reachMemo) answered(anchor DeviceID, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.asked == nil {
+		m.asked = map[DeviceID]time.Time{}
+	}
+	for a, at := range m.asked {
+		if now.Sub(at) >= relay.ProbeEvery {
+			delete(m.asked, a)
+		}
+	}
+	m.asked[anchor] = now
+}
+
+// wait is how long until the anchor probes again; the whole pause when the node does not remember
+// asking it (it was restarted).
+func (m *reachMemo) wait(anchor DeviceID, now time.Time) time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if at, ok := m.asked[anchor]; ok {
+		if left := relay.ProbeEvery - now.Sub(at); left > 0 {
+			return left
+		}
+	}
+	return relay.ProbeEvery
+}
+
 // ProbeReach asks the anchor to dial this node back at addr, a public address of its own, and
 // takes the answer only with the signature of that anchor.
 func (r *Runtime) ProbeReach(ctx context.Context, anchor DeviceID, addr netip.AddrPort, opt DialOpt) error {
@@ -42,6 +101,10 @@ func (r *Runtime) ProbeReach(ctx context.Context, anchor DeviceID, addr netip.Ad
 		return st, err
 	}, relay.ReachProbe{Addr: addr, Nonce: nonce})
 	if err != nil {
+		var reset *mux.ResetError
+		if errors.As(err, &reset) && reset.Remote && reset.Code == frame.CodeOverloaded {
+			return &ProbeLater{Wait: r.reachSeen.wait(anchor, r.clock.Now())}
+		}
 		return fmt.Errorf("node: reachability probe: %w", err)
 	}
 	if card == nil || res.Node != card.NodeID || res.Verify(card.DeviceKey) != nil {
@@ -50,6 +113,7 @@ func (r *Runtime) ProbeReach(ctx context.Context, anchor DeviceID, addr netip.Ad
 	if age := r.clock.Now().Sub(time.Unix(int64(res.Time), 0)); age.Abs() > objects.ClockSkew*time.Second {
 		return errBadReachResult
 	}
+	r.reachSeen.answered(anchor, r.clock.Now())
 	if !res.OK {
 		return ErrNotReached
 	}
