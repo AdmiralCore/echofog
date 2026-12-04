@@ -474,8 +474,15 @@ func parseCallWire(md string) (callWire, *eventType, bool) {
 	if !door.ExactKeys(md) { // Go reads keys without regard to case: a registry member under another spelling is dropped whole
 		return w, nil, false
 	}
-	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || w.C == "" || len(w.C) > maxCallID || len(w.O) > maxCallID ||
-		!callPeerHex(w.D) || !callNodeHex(w.F) || w.AG != nil && *w.AG > maxRoomAge {
+	if json.Unmarshal([]byte(md[len(callPrefix):]), &w) != nil || w.V != 1 || len(w.C) > maxCallID || len(w.O) > maxCallID ||
+		!callPeerHex(w.D) || !callNodeHex(w.F) || w.AG != nil && *w.AG > maxRoomAge || w.NM < 0 || w.NM > maxInCall || !validRoomNonce(w.NC) {
+		return w, nil, false
+	}
+	// who enters a voice room names no call: there may be none yet
+	if w.K == "enter" {
+		return w, nil, w.R != "" && w.C == ""
+	}
+	if w.C == "" {
 		return w, nil, false
 	}
 	switch w.K {

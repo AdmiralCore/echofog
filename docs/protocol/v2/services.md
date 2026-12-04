@@ -213,6 +213,14 @@ the signature, so a letter cannot be moved to another recipient or box, nor clai
 that lists the same device. This signature is what authenticates the sender of whatever a letter
 carries, a room announcement included.
 
+`content` is a `PersonalMessageProto` that, besides `id` and `pad`, has exactly one of: `conv_event`;
+`conv_sync`; `control` with `address_request`; or the announcement of a voice room: `metadata` that is
+`fogcall2:` and a JSON object of at most 1024 bytes whose `k` is `call`, `alive` or `enter` and whose
+`r` is not empty ([call-events.md](call-events.md) §2), the keys written exactly so, with at most a
+`timestamp` beside it. Anything else is refused whole. An announcement is taken only from a member of a
+space by the receiver's own log, with the checks of call-events.md; the member is the account that signed
+the letter.
+
 ### 4.3 Plaintext
 
 The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
