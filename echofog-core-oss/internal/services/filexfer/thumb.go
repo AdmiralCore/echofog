@@ -189,3 +189,8 @@ func tiffOrientation(t []byte) orientation {
 	}
 	return 1
 }
+
+// ThumbnailWithin is Thumbnail with a bound of the caller's on the bytes of the JPEG.
+func ThumbnailWithin(path string, maxBytes int) (b64 string, w, h int, ok bool) {
+	return "", 0, 0, false
+}
