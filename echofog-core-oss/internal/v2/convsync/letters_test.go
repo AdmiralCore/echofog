@@ -41,9 +41,12 @@ type mailWorld struct {
 	sent, direct int
 	lose         func(to int, m *chatpb.PersonalMessageProto) bool
 	live         bool
-	timers       []mailTimer
-	ms           []*mailMember
-	group        convlog.Conv
+	// down: nothing leaves this machine; skew: how far the clock of the anchor is from ours
+	down   bool
+	skew   time.Duration
+	timers []mailTimer
+	ms     []*mailMember
+	group  convlog.Conv
 }
 
 type mailTimer struct {
@@ -88,6 +91,9 @@ func (p mailPost) SendMember(_ context.Context, to chat.MemberAddress, m *chatpb
 	}
 	p.w.mu.Lock()
 	defer p.w.mu.Unlock()
+	if p.w.down {
+		return fmt.Errorf("no network")
+	}
 	i, ok := p.w.queue[to.Queues[0].Queue]
 	if !ok {
 		return fmt.Errorf("unknown queue")
@@ -130,7 +136,7 @@ func (w *mailWorld) deliver() {
 		b := w.mail[0]
 		w.mail = w.mail[1:]
 		w.mu.Unlock()
-		ctx := mailbox.WithStored(context.Background(), [][]byte{b.blob}, []uint64{uint64(b.stored.Unix())})
+		ctx := mailbox.WithStored(context.Background(), [][]byte{b.blob}, []uint64{uint64(b.stored.Add(w.skew).Unix())})
 		if mine, ack := w.ms[b.to].inbox.Take(ctx, b.blob); !mine || !ack {
 			w.t.Fatalf("letter to member %d: mine %v ack %v", b.to, mine, ack)
 		}
@@ -393,25 +399,16 @@ func TestTheRoundsRunByTheClock(t *testing.T) {
 	if w.sent == 0 {
 		t.Fatal("no round at the start")
 	}
-	// long after the last letter of member 0 nothing is asked by the clock
+	// member 0 answers "nothing new", and so stays in sight: round after round asks it
 	w.pass(3 * RoundEvery)
-	before := w.sent
-	w.pass(3 * RoundEvery)
-	if w.sent != before {
-		t.Errorf("%d letters to a member who is not seen", w.sent-before)
-	}
-	// member 0 writes: it is in the network, and the next round asks it for the rest
-	w.lagging(1)
-	w.publish(0, convlog.Draft{Kind: 200, Body: []byte("x")})
-	w.deliver()
 	w.lagging(1) // told to nobody
-	w.pass(RoundEvery)
+	w.pass(RoundEvery + time.Minute)
 	if !w.same(0, 1) {
-		t.Error("the round did not bring the event of a member who was seen")
+		t.Error("the rounds did not bring the event of a member who answers")
 	}
 	// the computer slept: a round at the wake, which asks whoever there is
 	w.pass(2 * time.Hour)
-	before = w.sent
+	before := w.sent
 	w.mu.Lock()
 	w.now = w.now.Add(5 * time.Minute)
 	w.mu.Unlock()
@@ -457,28 +454,105 @@ func TestAMemberAwayForADayGetsNoSyncRequest(t *testing.T) {
 func TestOneRequestWaitsForAnAnswer(t *testing.T) {
 	w := newMailWorld(t, 2)
 	n := w.requests(1)
-	ask := func(after time.Duration, want int) {
-		t.Helper()
-		w.pass(after)
+	w.ms[0].eng.Start()
+	defer w.ms[0].eng.Stop()
+	w.pass(time.Minute)
+	w.publish(1, convlog.Draft{Kind: 200, Body: []byte("here")}) // seen, and nothing waits any more
+	w.deliver()
+	w.pass(SeenFor)
+	if *n != 2 {
+		t.Errorf("%d requests: one at the start and one after its letter", *n)
+	}
+}
+
+func TestAMemberWithNothingNewSaysSo(t *testing.T) {
+	w := newMailWorld(t, 2)
+	same := 0
+	w.lose = func(to int, m *chatpb.PersonalMessageProto) bool {
+		if s, err := convlog.DecodeSync(m.GetConvSync()); err == nil && to == 0 && s.GetEvents() != nil && len(s.GetEvents().GetEvents()) == 0 {
+			same++
+		}
+		return false
+	}
+	w.ms[0].eng.SyncSpace(w.group)
+	w.deliver()
+	if same != 1 {
+		t.Errorf("%d answers that nothing is new", same)
+	}
+}
+
+func TestOpeningASpaceStartsThePausesAgain(t *testing.T) {
+	w := newMailWorld(t, 2)
+	n := w.requests(1)
+	for i := 1; i <= 4; i++ {
 		w.ms[0].eng.SyncSpace(w.group)
+		w.ms[0].eng.SyncSpace(w.group) // within openGap
 		w.deliver()
-		if *n != want {
-			t.Fatalf("after %v more: %d requests, want %d", after, *n, want)
+		if *n != i {
+			t.Fatalf("opening %d: %d requests", i, *n)
+		}
+		w.pass(openGap + time.Second)
+	}
+}
+
+func TestARequestThatDidNotLeaveDoesNotWait(t *testing.T) {
+	w := newMailWorld(t, 2)
+	w.ms[0].eng.Start()
+	defer w.ms[0].eng.Stop()
+	w.pass(time.Minute)
+	w.publish(1, convlog.Draft{Kind: 200, Body: []byte("here")})
+	w.deliver()
+	w.down = true
+	w.pass(RoundEvery) // the request of this round goes nowhere
+	w.down = false
+	n := w.requests(1)
+	w.pass(RoundEvery)
+	if *n != 1 {
+		t.Errorf("%d requests in the round after the network came back", *n)
+	}
+}
+
+func TestAQuietSpaceIsComparedEverySixHours(t *testing.T) {
+	w := newMailWorld(t, 2)
+	w.ms[0].eng.Start()
+	defer w.ms[0].eng.Stop()
+	w.pass(time.Minute)
+	w.requests(1) // its letters are lost for an hour: it drops out of sight
+	w.pass(time.Hour)
+	w.lose = nil
+	w.lagging(0)
+	raw, _, err := w.ms[1].eng.Log().AppendKept(w.group, convlog.Draft{Kind: 200, Body: []byte("lost")})
+	if err != nil || len(raw) == 0 {
+		t.Fatal(err)
+	}
+	w.pass(3 * time.Hour)
+	if w.same(0, 1) {
+		t.Fatal("asked a member out of sight before the quiet round")
+	}
+	w.pass(3 * time.Hour)
+	if !w.same(0, 1) {
+		t.Error("the quiet round did not compare")
+	}
+}
+
+func TestTheClockOfAnAnchorMayBeAFewMinutesOff(t *testing.T) {
+	for _, c := range []struct {
+		skew time.Duration
+		seen bool
+	}{{5 * time.Minute, true}, {-(SeenFor + 5*time.Minute - RoundEvery), true}, {-(SeenFor + ClockSkew + 5*time.Minute), false}, {time.Hour, false}} {
+		w := newMailWorld(t, 2)
+		w.skew = c.skew
+		w.ms[0].eng.Start()
+		w.pass(time.Minute)
+		if _, _, err := w.ms[1].eng.Log().AppendKept(w.group, convlog.Draft{Kind: 200, Body: []byte("new")}); err != nil {
+			t.Fatal(err)
+		}
+		w.pass(RoundEvery)
+		w.ms[0].eng.Stop()
+		if w.same(0, 1) != c.seen {
+			t.Errorf("anchor clock off by %v: compared %v, want %v", c.skew, w.same(0, 1), c.seen)
 		}
 	}
-	ask(0, 1)
-	ask(30*time.Minute, 1)
-	ask(41*time.Minute, 2)            // an hour of waiting and ten minutes of pause
-	ask(AnswerWait+50*time.Minute, 2) // then an hour of pause
-	ask(11*time.Minute, 3)
-	ask(AnswerWait+5*time.Hour, 3) // then six
-	ask(time.Hour+time.Minute, 4)
-	// an answer ends the waiting
-	w.lose = nil
-	w.publish(1, convlog.Draft{Kind: 200, Body: []byte("back")})
-	w.deliver()
-	n = w.requests(1)
-	ask(openGap+time.Minute, 1)
 }
 
 func TestARoundAsksThreeMembers(t *testing.T) {

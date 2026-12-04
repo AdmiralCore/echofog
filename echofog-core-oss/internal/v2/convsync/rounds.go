@@ -36,6 +36,12 @@ const (
 	// AnswerWait is how long a request for a comparison waits for an answer; no other one goes to the
 	// member in that space meanwhile.
 	AnswerWait = time.Hour
+	// QuietEvery is the time between the rounds that also ask the members seen within QuietSeen, so
+	// that a space nobody writes to is still compared.
+	QuietEvery = 6 * time.Hour
+	QuietSeen  = 24 * time.Hour
+	// ClockSkew is how far the clock of an anchor, by which a letter was stored, may be from ours.
+	ClockSkew = 10 * time.Minute
 	// silentAfter is how many rounds a member may leave unanswered before others go first.
 	silentAfter   = 2
 	letterTimeout = 30 * time.Second
