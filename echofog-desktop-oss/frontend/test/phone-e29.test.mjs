@@ -5,6 +5,7 @@ import { installDom, fakeClock, mount, unmountAll, all, byTag, flush } from './u
 import { moduleOf } from './hide-stubs.mjs';
 import * as platform from '../src/lib/platform.js';
 import * as rules from '../src/lib/forward.js';
+import settings from '../src/lib/i18n/ns/settings.js';
 
 // E19-PHONE-E29-1: forwarding, who may write, drafts on the phone.
 
@@ -68,6 +69,8 @@ test('on the phone the card shows who may write and the blocked people, and noth
   const selects = byTag(target, 'select');
   assert.equal(selects.length, 1, 'only who may write');
   assert.match(text(target), /settings\.whoMessages/);
+  // the hint does not promise a choice about calls
+  assert.match(text(target), /settings\.privacyHintMessages/);
   assert.doesNotMatch(text(target), /settings\.whoCalls|settings\.groupCallsNote|not available/);
   assert.match(text(target), /settings\.blocked[\s\S]*Кто-то/);
   // a name the phone lacks takes its own switch away, not the whole section
@@ -93,4 +96,15 @@ test('a message with a file is not offered for forwarding on a phone that holds 
   window.__efandroid = true;
   assert.ok(rules.canForward(plain));
   assert.ok(!rules.canForward(file));
+});
+
+// on the 360 px emulator the chosen option was cut in the middle of a word: a native select does not wrap
+test('the choices of who may write are short enough for a narrow screen', () => {
+  for (const lang of ['en', 'ru']) {
+    for (const key of ['settings.who.everyoneRequests', 'settings.who.contacts']) {
+      const label = settings[lang][key];
+      assert.ok(label.length <= 24, `${lang} ${key}: ${label.length} letters`);
+    }
+    assert.ok(settings[lang]['settings.privacyHintMessages'], lang);
+  }
 });
