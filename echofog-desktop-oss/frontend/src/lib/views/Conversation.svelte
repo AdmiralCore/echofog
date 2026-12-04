@@ -1,5 +1,4 @@
 <script>
-  import { parseVoice } from '../voice.js';
   import { backLayer } from '../back.js';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { derived, writable } from 'svelte/store';
@@ -180,7 +179,7 @@
   }
 
   function editLast(e) {
-    const mine = lastEditable($messages.filter((m) => !parseVoice(m))); // the words of a voice message are not edited
+    const mine = lastEditable($messages);
     if (mine) {
       e.detail.preventDefault();
       startEdit(mine);

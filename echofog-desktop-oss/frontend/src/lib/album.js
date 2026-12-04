@@ -1,6 +1,8 @@
 // Albums (docs/protocol/v2/album.md): the pure rules of the window. An album adds nothing to the protocol — in a group
 // it is neighbouring file messages under one id in their metadata, in a direct chat one message that names its files.
 
+import { parseVoice } from './voice.js';
+
 export const MAX_ALBUM = 10;
 
 const DRAWN = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
@@ -149,4 +151,4 @@ function sending(parts) {
 }
 
 /** My last message the arrow up opens for editing, as the chat draws it. */
-export const lastEditable = (messages) => collapse(messages).list.reverse().find((m) => m.can?.edit) || null;
+export const lastEditable = (messages) => collapse(messages).list.reverse().find((m) => m.can?.edit && !parseVoice(m)) || null; // the words of a voice message are not edited

@@ -43,8 +43,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream WhisperActive',
   files:
     'AcceptFile CancelFile DeclineFile IsRiskyFile ListFileTransfers OfferDroppedFiles ' +
-    'OpenTransferFile PickAndSendFile PickAndSendGroupFile PinFile SendPickedFile SendPickedGroupFile ' +
-    'ShowTransferFile',
+    'OpenTransferFile PickAndSendFile PickAndSendGroupFile PickFiles PinFile SendPickedAlbum SendPickedFile ' +
+    'SendPickedGroupFile ShowTransferFile',
   saved:
     'ListSavedMessages SaveMessage SaveTextFile UnsaveMessage',
   notify:
@@ -91,11 +91,13 @@ export const NAMES_NOT_ON_PHONE = split({
     'TakeStartLink',
   later:
     'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
-    'ChatAchievements ChatWrapped ClearMediaCache ConnectionReport ExportLogs GetLogs GetLogsText ' +
+    'ChatAchievements ChatDrafts ChatForward ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
+    'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText ' +
     'GetPrivacy GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
     'SetAllowContactFromSpaces SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit SetOwnProfile ' +
-    'SetPrivacy SetRelaySettings SetSettings SetWrappedHidden ShowDevReport WrappedHidden',
+    'SetPrivacy SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
+    'TransferPicture WrappedHidden',
 });
 
 function split(groups) {
