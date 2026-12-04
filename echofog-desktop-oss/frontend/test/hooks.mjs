@@ -13,7 +13,7 @@ export async function resolve(specifier, context, next) {
 
 // Components under test (MSG-AVA-1 wiring tests): a .svelte file is compiled here, and the modules a component or
 // the store under test must not pull in (the whole app) are replaced by what the test puts in globalThis.__stub.
-const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /^(\.\.\/)+booth\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/, /(^|\/)AccentPicker\.svelte$/, /(^|\/)stage\.js$/, /(^|\/)features\.js$/];
+const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /^(\.\.\/)+booth\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/, /(^|\/)AccentPicker\.svelte$/, /(^|\/)stage\.js$/, /(^|\/)features\.js$/, /(^|\/)platform\.js$/, /(^|\/)phonecall\.js$/];
 
 function stubImports(code) {
   let k = 0;
