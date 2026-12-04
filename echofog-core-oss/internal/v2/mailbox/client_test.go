@@ -25,6 +25,7 @@ type directConn struct {
 	// waits records the wait of every FETCH
 	mu    sync.Mutex
 	waits []uint32
+	many  []int
 	acks  int
 }
 
@@ -313,6 +314,11 @@ func (w *world) target(queue []byte) Target {
 
 func (w *world) receiver(t *testing.T, handle func(blob []byte) bool, limited func() bool) (*Receiver, *recorder) {
 	t.Helper()
+	return w.receiverWith(t, handle, limited, func() [][32]byte { return [][32]byte{w.m.device} })
+}
+
+func (w *world) receiverWith(t *testing.T, handle func(blob []byte) bool, limited func() bool, anchors func() [][32]byte) (*Receiver, *recorder) {
+	t.Helper()
 	tw, err := identity.NewThrowaway()
 	if err != nil {
 		t.Fatal(err)
@@ -326,8 +332,8 @@ func (w *world) receiver(t *testing.T, handle func(blob []byte) bool, limited fu
 	rec := &recorder{}
 	r, err := NewReceiver(ReceiverConfig{
 		Store: st.Store("v2/mailbox/client"), Dial: w.n,
-		Relays: func() [][32]byte { return [][32]byte{w.m.device} },
-		Now:    w.clock.Now, Wait: time.Second,
+		Anchors: anchors,
+		Now:     w.clock.Now, Wait: time.Second,
 		Handle: func(ctx context.Context, blob []byte) bool {
 			rec.add(blob)
 			return handle == nil || handle(blob)
@@ -439,7 +445,7 @@ func TestReceiverCreatesFetchesAndAcknowledges(t *testing.T) {
 		t.Fatalf("first Tick: %v", err)
 	}
 	qs := r.Queues()
-	if len(qs) != 1 || qs[0].Relay != w.m.device || len(rec.announce_) != 1 {
+	if len(qs) != 1 || qs[0].Relay != w.m.device || len(rec.announce_) != 2 {
 		t.Fatalf("queues %v, announced %d", qs, len(rec.announce_))
 	}
 	s := &Sender{Dial: w.n}
@@ -501,13 +507,13 @@ func TestReceiverRotatesQueues(t *testing.T) {
 	}
 	w.clock.Advance(19 * time.Hour)
 	_ = r.Tick(context.Background())
-	if r.Queues()[0].Queue != first.Queue || len(rec.announce_) != 1 {
+	if r.Queues()[0].Queue != first.Queue || len(rec.announce_) != 2 {
 		t.Fatal("rotated before 20 hours")
 	}
 	w.clock.Advance(10 * time.Hour) // 29 h: past uniform(20, 28)
 	_ = r.Tick(context.Background())
 	second := r.Queues()[0]
-	if second.Queue == first.Queue || len(rec.announce_) != 2 {
+	if second.Queue == first.Queue || len(rec.announce_) != 3 {
 		t.Fatalf("no new queue after 29 hours: %d announcements", len(rec.announce_))
 	}
 	// the old queue is still read: the message sent to it arrives
@@ -535,7 +541,7 @@ func TestReceiverRotatesQueues(t *testing.T) {
 			queues++
 		}
 	}
-	if queues > 2 { // the current one and at most one more rotated meanwhile
+	if queues > 3 { // the recovery queue, the current private one and at most one more rotated meanwhile
 		t.Fatalf("%d queue records kept", queues)
 	}
 }
@@ -581,7 +587,7 @@ func TestReceiverSurvivesARestartAndAnUnreachableRelay(t *testing.T) {
 	w.n.failing[w.m.device] = false
 	// a restart over the same store reuses the queue
 	r2, err := NewReceiver(ReceiverConfig{
-		Store: rec.cfgStore, Dial: w.n, Relays: func() [][32]byte { return [][32]byte{w.m.device} },
+		Store: rec.cfgStore, Dial: w.n, Anchors: func() [][32]byte { return [][32]byte{w.m.device} },
 		Now: w.clock.Now, Wait: time.Second, Handle: func(context.Context, []byte) bool { return true },
 	})
 	if err != nil {

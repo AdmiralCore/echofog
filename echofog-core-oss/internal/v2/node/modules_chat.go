@@ -234,7 +234,7 @@ func (r *Runtime) registerChat() {
 		recv, err = mailbox.NewReceiver(mailbox.ReceiverConfig{
 			Store:    r.cfg.Store.Store("v2/mailbox/client"),
 			Dial:     mailboxDialer{r: r, opts: r.clientDialOpt},
-			Relays:   r.cfg.MailboxRelays,
+			Anchors:  r.cfg.MailboxRelays,
 			Now:      r.clock.Now,
 			Handle:   svc.ReceiveItem,
 			Announce: func(q mailbox.QueueRef) { r.announceTo(svc, q) },

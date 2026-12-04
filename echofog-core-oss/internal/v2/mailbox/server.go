@@ -68,7 +68,19 @@ type Limits struct {
 	// One FETCH long-poll (services.md §5.3) and its page.
 	FetchWait  time.Duration
 	FetchItems int
+	// MaxWaiters bounds the long-polls parked on the relay, MaxWaitersPerKey those on one queue.
+	MaxWaiters       int
+	MaxWaitersPerKey int
+	// NewSessionsPerSecond bounds how fast sessions the relay has not seen start to read or create
+	// queues, so that a restart of an anchor is not met by all its recipients at once.
+	NewSessionsPerSecond int
 }
+
+// KnownAnchorFactor multiplies the daily quota of a forwarding relay that is a listed anchor.
+const KnownAnchorFactor = 50
+
+// AnchorLimits are the limits of an anchor.
+func AnchorLimits() Limits { return DefaultLimits() }
 
 // DefaultLimits returns the normative limits of services.md §5.
 func DefaultLimits() Limits {
@@ -205,6 +217,9 @@ type Config struct {
 	// Forwarder makes this node a forwarding relay F (services.md 5.3): a FORWARD for another relay
 	// is passed on. Nil: such a FORWARD is answered relay-unreachable.
 	Forwarder Forwarder
+	// IsKnownAnchor says that a node is an anchor of the signed list: its quota as F is
+	// KnownAnchorFactor times larger. It is called with the server locked and must not call it.
+	IsKnownAnchor func(node [32]byte) bool
 }
 
 // Forwarder carries a FORWARD to the mailbox relay it names, over a session of this node.

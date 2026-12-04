@@ -84,3 +84,15 @@ const StatusBadPow = StatusPowRequired
 
 // ExternalStatus is the DEPOSITED status an external sender may see for a mailbox answer.
 func ExternalStatus(status uint32) uint32 { return StatusRefused }
+
+// ManyConn is a Conn that can read many queues with one request.
+type ManyConn interface {
+	Conn
+	FetchMany(ctx context.Context, m FetchManyFrame) (Items, error)
+}
+
+// FetchMany reads many queues at once, waiting for an item in any of them. A queue the relay does
+// not know is skipped.
+func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) ([]Item, bool, error) {
+	return nil, false, ErrNotImplemented
+}

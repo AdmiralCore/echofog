@@ -124,16 +124,37 @@ type QueueRef struct {
 	Relay   [32]byte
 	Queue   [QueueSize]byte
 	Expires time.Time
+	Role    QueueRole
+	// Name tells queues of one role apart: the space or the link; empty for private and recovery.
+	Name string
+}
+
+// Slot is a queue the recipient wants on each of its anchors, besides the private and the recovery
+// queue that it always keeps.
+type Slot struct {
+	Role QueueRole
+	Name string
+	// Public queues take deposits with proof of work of PowBits.
+	Public  bool
+	PowBits uint32
+	// Until ends a link queue with its link.
+	Until time.Time
 }
 
 // ReceiverConfig configures a Receiver.
 type ReceiverConfig struct {
 	Store store.KV
 	Dial  Dialer
-	// Relays are the mailbox relays the recipient may use, in order of preference.
-	Relays func() [][32]byte
-	Now    func() time.Time
-	Rand   io.Reader
+	// Anchors are the anchors the account receives mail on now, the first one preferred.
+	Anchors func() [][32]byte
+	// Reachable is told after each round with an anchor whether it answered.
+	Reachable func(anchor [32]byte, ok bool)
+	// Suspended says nothing is to be fetched.
+	Suspended func() bool
+	// After supplies the pauses of Run; nil means time.After.
+	After func(time.Duration) <-chan time.Time
+	Now   func() time.Time
+	Rand  io.Reader
 	// Handle processes one blob and says whether it may be acknowledged: true once it is handled (or
 	// can never be), false to see it again at the next poll.
 	Handle func(ctx context.Context, blob []byte) bool
@@ -181,8 +202,8 @@ type Receiver struct {
 
 // NewReceiver builds a Receiver over its stored queues.
 func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
-	if cfg.Store == nil || cfg.Dial == nil || cfg.Relays == nil || cfg.Now == nil || cfg.Handle == nil {
-		return nil, fmt.Errorf("%w: Store, Dial, Relays, Now and Handle are required", ErrBadRequest)
+	if cfg.Store == nil || cfg.Dial == nil || cfg.Anchors == nil || cfg.Now == nil || cfg.Handle == nil {
+		return nil, fmt.Errorf("%w: Store, Dial, Anchors, Now and Handle are required", ErrBadRequest)
 	}
 	r := &Receiver{cfg: cfg, rnd: cfg.Rand, queues: map[[16]byte]*queueState{}}
 	if r.rnd == nil {
@@ -300,7 +321,7 @@ func (r *Receiver) Tick(ctx context.Context) error {
 
 // rotate makes a new current queue on the preferred relay and replaces cur.
 func (r *Receiver) rotate(ctx context.Context, cur *queueState, now time.Time) error {
-	relays := r.cfg.Relays()
+	relays := r.cfg.Anchors()
 	if len(relays) == 0 {
 		return nil
 	}
@@ -408,3 +429,22 @@ const (
 	// maxPollPages bounds one poll: a queue holds at most 500 items, 100 to a page.
 	maxPollPages = 10
 )
+
+// Open asks for a queue of s on each anchor.
+func (r *Receiver) Open(s Slot) error { return ErrNotImplemented }
+
+// CloseSlot ends the queues of a slot: they are not read any more.
+func (r *Receiver) CloseSlot(role QueueRole, name string) error { return ErrNotImplemented }
+
+// Rotate replaces the current queues of a slot at the next round.
+func (r *Receiver) Rotate(role QueueRole, name string) error { return ErrNotImplemented }
+
+// Current returns the current queues of a slot, in the order of the anchors.
+func (r *Receiver) Current(role QueueRole, name string) []QueueRef { return nil }
+
+// Run keeps a long poll on every anchor until ctx ends.
+func (r *Receiver) Run(ctx context.Context) {}
+
+// Wake ends the pauses of Run.
+func (r *Receiver) Wake()                      {}
+func reconnectPause(attempt int) time.Duration { return 0 }

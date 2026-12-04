@@ -102,15 +102,15 @@ func TestReceiverDropsAnExpiredQueue(t *testing.T) {
 		t.Fatalf("no new queue after the old one ended: %v", now)
 	}
 	entries, _ := rec.cfgStore.Scan([]byte("q:"), 100)
-	if len(entries) != 1 {
-		t.Fatalf("%d queue records kept, want only the current one", len(entries))
+	if len(entries) != 2 {
+		t.Fatalf("%d queue records kept, want only the current private and recovery ones", len(entries))
 	}
 	w.clock.Advance(72 * 24 * time.Hour)
 	if err := r.Tick(context.Background()); err != nil {
 		t.Fatalf("Tick after 72 more days: %v", err)
 	}
 	entries, _ = rec.cfgStore.Scan([]byte("q:"), 100)
-	if len(entries) != 1 {
+	if len(entries) != 2 {
 		t.Fatalf("%d queue records after a longer break", len(entries))
 	}
 }

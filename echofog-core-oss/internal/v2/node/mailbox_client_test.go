@@ -83,7 +83,7 @@ func newClientReceiver(t *testing.T, w *mailboxWorld, got *[][]byte, mu *sync.Mu
 	r, err := mailbox.NewReceiver(mailbox.ReceiverConfig{
 		Store: w.r.store.Store("v2/mailbox/client"),
 		Dial:  w.r.rt.MailboxDialer(w.dialOpts(t)),
-		Relays: func() [][32]byte {
+		Anchors: func() [][32]byte {
 			return [][32]byte{[32]byte(w.m.id.DeviceID)}
 		},
 		Now: time.Now, Wait: time.Second,
