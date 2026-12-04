@@ -67,7 +67,7 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 	n.backends.chat, n.backends.group, n.backends.file = b, b, b
 	n.v2m.mu.Lock()
 	n.v2m.b = b
-	conv, group, file, ring := n.v2m.conv, n.v2m.group, n.v2m.file, n.v2m.ring
+	conv, group, file, ring, state := n.v2m.conv, n.v2m.group, n.v2m.file, n.v2m.ring, n.v2m.state
 	n.v2m.mu.Unlock()
 	if conv != nil {
 		b.SubscribeConversations(conv)
@@ -77,6 +77,9 @@ func (n *NodeApi) AttachV2Messenger(m v2Messenger) {
 	}
 	if file != nil {
 		b.OnFileTransfer(file)
+	}
+	if state != nil {
+		b.OnMessageState(state)
 	}
 	if ring != nil {
 		b.WatchCalls(ring, n.callsWho)

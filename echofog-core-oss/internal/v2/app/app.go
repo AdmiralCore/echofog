@@ -128,6 +128,9 @@ type Config struct {
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.
 	States StateSource
+	// ReadAfter runs fn after d and returns what cancels it: the pause between two read receipts of a chat
+	// (nil: a timer).
+	ReadAfter func(d time.Duration, fn func()) (stop func())
 	// Self is this node's account node ID, to refuse a link to oneself.
 	Self [32]byte
 	// CallPeer is this node's device ID in the call layer: a v2 call names its media coordinator by
@@ -194,7 +197,8 @@ type App struct {
 	asked     map[[32]byte]time.Time // knocks sent and not yet answered, by contact
 	ntc       notices                // notices for the UI (notice.go)
 	chats     chatState
-	hmu       sync.Mutex // history handed to newcomers: when, per group and key
+	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
+	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
 	handed    map[string]time.Time
 	handRate  map[string]*handBucket // per group, under hmu
 	reqMu     sync.Mutex             // a join request: the limits counted and the request written
@@ -290,6 +294,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopJoinRetry()
 	a.stopJoinCompare()
 	a.stopSpaces()
+	a.stopReads()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

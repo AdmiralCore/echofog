@@ -83,6 +83,8 @@
   }
 .chat-screen .saved-mark { display: inline-flex; color: var(--accent-fg); }
 .chat-screen .st { display: inline-flex; }
+/* read: the double tick stands out; delivered keeps the quiet colour of the time beside it */
+.chat-screen .st.read { color: #3db8ff; }
 .chat-screen .st.err { font-weight: 800; color: var(--danger-fg); }
 .chat-screen .fail-note { align-self: flex-end; color: var(--danger); font-size: var(--fs-2xs); margin: 2px 4px 0; }
 .chat-screen .fail-note.pend { color: var(--text-sub); }

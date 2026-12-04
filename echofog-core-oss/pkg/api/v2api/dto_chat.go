@@ -435,7 +435,8 @@ type IncomingCall struct {
 }
 
 // MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient
-// ("delivered") or given up ("expired").
+// ("delivered") or given up ("expired"). Protocol 2 tells "offline", "relayed", "delivered", "read" and
+// "expired".
 type MessageStateDTO struct {
 	PeerID string `json:"peer_id"`
 	ID     string `json:"id"`

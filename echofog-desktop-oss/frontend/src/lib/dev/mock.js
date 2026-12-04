@@ -851,6 +851,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupInviteRevoke: (gid, n) => { const i = (groupInvites[gid] || []).find((x) => x.n === n); if (i) i.revoked = true; return null; },
   GetContacts: () => contacts,
   GetPrivacy: () => ({ ...privacyMock.privacy }),
+  GetReadReceipts: () => privacyMock.receipts !== false,
+  SetReadReceipts: (on) => { privacyMock.receipts = !!on; return null; },
   SetPrivacy: (p) => {
     if (!['everyone', 'contacts'].includes(p.messages) || !['everyone', 'contacts', 'nobody'].includes(p.calls)) throw new Error('messages: everyone or contacts; calls: everyone, contacts or nobody');
     privacyMock.privacy = { messages: p.messages, calls: p.calls };
@@ -1720,6 +1722,8 @@ Object.assign(impl, {
     logChanged(k, m, ...(root ? [root] : []));
     if (ref.kind === 'dm' && !offline) {
       setTimeout(() => { m.state = 'delivered'; emit('message:state', { peer_id: ref.id, id: m.id, state: 'delivered' }); logChanged(k, m); }, 900);
+      // Alice reads at once
+      if (ref.id === ALICE) setTimeout(() => { if (privacyMock.receipts !== false) { m.state = 'read'; logChanged(k, m); } }, 2500);
     }
     if (m.thread && (req.metadata || '').includes('"phone"')) phoneBots(k, c, m.thread);
     if (ref.id === ALICE && !m.thread) {

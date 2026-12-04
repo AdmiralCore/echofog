@@ -2,6 +2,7 @@ package v2api
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strings"
 
@@ -329,8 +330,26 @@ func (b *MsgBackend) MessageHandler() <-chan *dto.MessageDTO {
 	return ClosedChannel[*dto.MessageDTO]()
 }
 
-// OnMessageState has nothing to say: the state of a message is part of the chat message itself.
-func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {}
+// OnMessageState tells every new state of an own message, so that its ticks move without the chat being
+// read again; a later subscription replaces the earlier one, nil stops it.
+func (b *MsgBackend) OnMessageState(cb func(MessageStateDTO)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancelState != nil {
+		b.cancelState()
+		b.cancelState = nil
+	}
+	if cb == nil {
+		return
+	}
+	b.cancelState = b.app.SubscribeStates(func(s app.MessageState) {
+		d := MessageStateDTO{ID: s.ID, State: s.State}
+		if s.Peer != [32]byte{} {
+			d.PeerID = hex.EncodeToString(s.Peer[:])
+		}
+		cb(d)
+	})
+}
 
 // ---- attachments -----------------------------------------------------------------------------------------------
 

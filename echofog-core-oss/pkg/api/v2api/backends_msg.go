@@ -25,6 +25,7 @@ type Messenger interface {
 	ChatPin(ctx context.Context, ref app.ChatRef, id string, on bool) error
 	ChatMarkRead(ctx context.Context, ref app.ChatRef, id string) error
 	SubscribeChats(fn func(app.ConvChange)) (cancel func())
+	SubscribeStates(fn func(app.MessageState)) (cancel func())
 	NodeOfPeer(peer string) (string, bool)
 	DMWritable(node string) bool
 	ChatNotify(ref app.ChatRef) (string, error)
@@ -133,6 +134,7 @@ type MsgBackend struct {
 
 	mu          sync.Mutex
 	cancelConv  func()
+	cancelState func()
 	cancelGroup func()
 	cancelFile  func()
 	cancelRing  func()
