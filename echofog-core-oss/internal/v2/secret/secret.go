@@ -89,6 +89,10 @@ var (
 	observers []func(Status)
 )
 
+// refusedFunc tells whether the system has already refused a lock. It is a variable so tests can
+// set aside what earlier tests of the process met.
+var refusedFunc = memcall.Refused
+
 // Probe reports how this process can keep secrets, checking once. The check allocates one page
 // and tries to lock it, which exercises the same limit memguard hits later.
 func Probe() Status {
@@ -98,6 +102,13 @@ func Probe() Status {
 			st = Status{Level: LevelOrdinary, Err: err}
 		}
 		probeMu.Lock()
+		// a refusal met before this point counts even though the probe succeeded; one met after it
+		// reaches lockRefused, which waits for this lock and finds the level decided
+		if st.Level == LevelLocked {
+			if err := refusedFunc(); err != nil {
+				st = Status{Level: LevelOrdinary, Err: err}
+			}
+		}
 		probeRes, decided = st, true
 		probeMu.Unlock()
 	})
@@ -149,7 +160,7 @@ func init() {
 }
 
 // lockRefused lowers the level after the system refused a lock that the probe expected to work.
-// A refusal before the probe is left to the probe.
+// A refusal before the probe is left to the probe, which asks for it.
 func lockRefused(err error) {
 	probeMu.Lock()
 	if !decided || probeRes.Level != LevelLocked {

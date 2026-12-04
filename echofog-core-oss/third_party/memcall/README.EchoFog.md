@@ -13,7 +13,7 @@ already wiped every enclave of the process. Systems with a small locked-memory b
 
 - In every `memcall_<platform>.go`, `Lock` and `Unlock` are renamed to `lockPages` and
   `unlockPages`; their bodies are unchanged.
-- `refused.go` (new) provides `Lock`, `Unlock`, `TryLock` and `OnRefused`. A refused region stays
+- `refused.go` (new) provides `Lock`, `Unlock`, `TryLock`, `Refused` and `OnRefused`. A refused region stays
   in ordinary pages: allocation, guard pages, canary and wiping work as before. The log gets one
   line per process, without values or addresses.
 

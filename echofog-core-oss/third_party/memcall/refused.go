@@ -68,6 +68,13 @@ func Unlock(b []byte) error {
 	return err
 }
 
+// Refused returns the first refusal Lock has met, or nil.
+func Refused() error {
+	refusedMu.Lock()
+	defer refusedMu.Unlock()
+	return refusal
+}
+
 // OnRefused calls fn, in its own goroutine, once Lock has been refused; at once if it already was.
 func OnRefused(fn func(error)) {
 	refusedMu.Lock()
