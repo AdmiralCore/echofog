@@ -3,6 +3,7 @@ package convsync
 import (
 	"context"
 	"testing"
+	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )

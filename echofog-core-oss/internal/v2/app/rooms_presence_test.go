@@ -498,7 +498,7 @@ func TestEveryFiveMinutesALiveRoomIsWrittenToWhoIsSeenOutside(t *testing.T) {
 // Three hours of talk in a space of eight: what one node writes into the queues stays within 300 letters.
 func TestTheLettersOfThreeHoursOfARoom(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
+		name     string
 		inRoom   int
 		sessions bool
 	}{{"all in the room, sessions", 8, true}, {"all in the room, no sessions", 8, false}, {"two in the room, sessions", 2, true}, {"two in the room, no sessions", 2, false}} {

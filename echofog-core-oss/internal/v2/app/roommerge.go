@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -25,12 +26,20 @@ import (
 const (
 	// roomEnterWait is how long who enters a channel waits for a live room to answer.
 	roomEnterWait = 1500 * time.Millisecond
-	// roomBeaconEvery is how often a live room is announced; roomBeaconQuiet is how long the others in it leave
-	// that to whoever started it, or to one another.
+	// roomBeaconEvery is how often a live room is announced over the sessions to those in it; roomBeaconQuiet is
+	// how long the others leave that to whoever started it, or to one another.
 	roomBeaconEvery = 20 * time.Second
 	roomBeaconQuiet = 25 * time.Second
-	// roomSilent is when a live room that this node is not in counts as gone: three beacons missed.
+	// roomMailEvery is how often a live room is written into the queues of the members who are seen in the
+	// network and are not in it; roomMailQuiet is how long the others leave that to the one who does it.
+	roomMailEvery = 5 * time.Minute
+	roomMailQuiet = roomMailEvery + 30*time.Second
+	// roomLapse is how long a room that was told of by letter is kept without a word: two letters missed.
+	roomLapse = 2*roomMailEvery + time.Minute
+	// roomSilent is how long without a word before who enters a channel asks again about a room it is not in;
+	// roomGone is when such a room gives way to another one that is announced: a letter missed.
 	roomSilent = time.Minute
+	roomGone   = roomMailEvery + time.Minute
 	// roomPresent is how long this node announces a room since the UI last said it is in it.
 	roomPresent = 2 * callAliveEvery
 	// roomAnswerEvery spaces the answers of one room to those who enter.
@@ -53,9 +62,10 @@ const (
 // roomStored is when the anchor stored the letter an announcement came in.
 var roomStored = chat.LetterStored
 
-// roomMail writes into the queue of a member for a space; *convsync.Engine does.
+// roomMail writes into the queue of a member for a space and knows who is there; *convsync.Engine does.
 type roomMail interface {
 	SendRoom(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto, unsent func()) bool
+	Presence(c convlog.Conv, node [32]byte) (live, seen, ok bool)
 }
 
 type memberLetterKey struct{}
@@ -77,7 +87,7 @@ type roomBook struct {
 	first    map[string]firstWord // channel key and call ID -> the first age heard
 	left     map[string]time.Time // channel key and call ID -> when this node moved out of it
 	told     map[string]time.Time // channel key and call ID -> when the other room was told of
-	answered map[string]time.Time // channel key -> when an enter was last answered
+	answered map[string]time.Time // channel key and asker -> when an enter was last answered
 	waiting  map[string][]chan struct{}
 	timer    *time.Timer
 }
@@ -166,10 +176,24 @@ func (g *gcall) roomAge(now time.Time) uint32 {
 	return uint32(min(max(s, 0), maxRoomAge))
 }
 
-// silent says whether a live room that self is not in has not been heard of for too long.
-func (g *gcall) silent(self string, now time.Time) bool {
+// silent says whether a live room that self is not in has not been heard of for longer than d.
+func (g *gcall) silent(self string, now time.Time, d time.Duration) bool {
 	_, in := g.in[self]
-	return !g.born.IsZero() && !in && now.Sub(time.Unix(g.LastSeen, 0)) > roomSilent
+	return !g.born.IsZero() && !in && now.Sub(time.Unix(g.LastSeen, 0)) > d
+}
+
+// lapse is how long the call is kept without an announcement.
+func (g *gcall) lapse() time.Duration {
+	if g.byLetter && !g.born.IsZero() {
+		return roomLapse
+	}
+	return callAliveFor
+}
+
+// present says whether the member announced itself lately enough to count as in the call.
+func (g *gcall) present(node string, now time.Time) bool {
+	at, ok := g.in[node]
+	return ok && now.Sub(time.Unix(at, 0)) <= callAliveFor
 }
 
 func newRoomNonce() string {
@@ -200,12 +224,29 @@ func (w *callWire) inLetters() bool {
 	return w.R != "" && (w.K == "call" || w.K == "alive" || w.K == "enter")
 }
 
-// roomSend puts an announcement of a room into the queues of the members and returns those who have none.
-func (a *App) roomSend(ctx context.Context, to [][32]byte, w callWire, pm *chatpb.PersonalMessageProto) [][32]byte {
+// routeRoom sends an announcement the way of its kind and returns those it is still to be sent to over chat/2.
+// That a channel is entered and that a room was made go into the queues of the members. The repeats of a live
+// room go over sessions alone: the queues get theirs every roomMailEvery (roomMailRound).
+func (a *App) routeRoom(ctx context.Context, to [][32]byte, w callWire, pm *chatpb.PersonalMessageProto) [][32]byte {
 	m, ok := a.cfg.Convs.(roomMail)
-	if !ok || !w.inLetters() {
-		return to
+	switch {
+	case !ok || w.R == "":
+	case w.K == "call" || w.K == "enter":
+		return a.roomLetters(ctx, m, to, w, pm)
+	case w.K == "alive" && w.LV:
+		var live [][32]byte
+		for _, n := range to {
+			if session, _, known := m.Presence(convlog.Group(w.G), n); session || !known {
+				live = append(live, n)
+			}
+		}
+		return live
 	}
+	return to
+}
+
+// roomLetters puts an announcement of a room into the queues of the members and returns those who have none.
+func (a *App) roomLetters(ctx context.Context, m roomMail, to [][32]byte, w callWire, pm *chatpb.PersonalMessageProto) [][32]byte {
 	var rest [][32]byte
 	for _, n := range to {
 		n := n
@@ -216,6 +257,56 @@ func (a *App) roomSend(ctx context.Context, to [][32]byte, w callWire, pm *chatp
 		}
 	}
 	return rest
+}
+
+// writeRoom writes a live room this node is in into the queues of those of the members that want picks.
+func (a *App) writeRoom(ctx context.Context, group, room, callID string, want func(m roomMail, c convlog.Conv, g *gcall, node [32]byte) bool) {
+	m, ok := a.cfg.Convs.(roomMail)
+	if !ok || a.cfg.Chat == nil {
+		return
+	}
+	wire, c, ok := a.roomWire(group, room, callID)
+	if !ok {
+		return
+	}
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		return
+	}
+	var to [][32]byte
+	others := a.others(c)
+	a.gc.mu.Lock()
+	if g := a.gc.live(callKey(group, room), a.nowT()); g != nil {
+		for _, n := range others {
+			if want(m, c, g, n) {
+				to = append(to, n)
+			}
+		}
+	}
+	a.gc.mu.Unlock()
+	pm := &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)}
+	for _, n := range a.roomLetters(ctx, m, to, wire, pm) {
+		_, _ = a.cfg.Chat.Send(ctx, n, pm)
+	}
+}
+
+// roomWire is an announcement of the room this node is in, ready to be sent.
+func (a *App) roomWire(group, room, callID string) (callWire, convlog.Conv, bool) {
+	cv, c, err := a.callEnv(group, room)
+	if err != nil {
+		return callWire{}, c, false
+	}
+	key := callKey(group, room)
+	a.gc.mu.Lock()
+	g := a.gc.live(key, a.nowT())
+	if g == nil || g.CallID != callID {
+		a.gc.mu.Unlock()
+		return callWire{}, c, false
+	}
+	wire, finish := a.aliveLocked(cv, c, g, key, group, room, g.Coordinator)
+	a.gc.mu.Unlock()
+	finish(&wire)
+	return wire, c, true
 }
 
 // roomWait registers a wait for a room of key. Call with mu held.
@@ -263,47 +354,75 @@ func (a *App) askRoom(ctx context.Context, c convlog.Conv, group, room string) {
 	a.gc.rooms.waiting[key] = slices.DeleteFunc(a.gc.rooms.waiting[key], func(x chan struct{}) bool { return x == ch })
 }
 
-// answerEnter says whether a room this node is in answers somebody who enters its channel now. Call with mu held.
-func (a *App) answerEnter(g *gcall, key string, now time.Time) bool {
+// answerEnter says whether a room this node is in answers this one who enters its channel now. Call with mu held.
+func (a *App) answerEnter(g *gcall, key, asker string, now time.Time) bool {
 	if g == nil {
 		return false
 	}
 	if _, in := g.in[a.selfNodeHex()]; !in {
 		return false
 	}
-	if at, ok := a.gc.rooms.answered[key]; ok && now.Sub(at) < roomAnswerEvery && !now.Before(at) {
+	k := key + "\x00" + asker
+	if at, ok := a.gc.rooms.answered[k]; ok && now.Sub(at) < roomAnswerEvery && !now.Before(at) {
 		return false
 	}
-	note(&a.gc.rooms.answered, key, now, roomAnswerEvery, maxGroupCalls)
+	note(&a.gc.rooms.answered, k, now, roomAnswerEvery, maxRoomsSeen)
 	return true
 }
 
-// roomAnnounce tells the members of a live room this node is in.
-func (a *App) roomAnnounce(ctx context.Context, group, room, callID string) {
-	cv, c, err := a.callEnv(group, room)
-	if err != nil {
+// roomAnswer writes the room into the queue of who entered its channel.
+func (a *App) roomAnswer(ctx context.Context, group, room, callID string, asker [32]byte) {
+	a.writeRoom(ctx, group, room, callID, func(_ roomMail, _ convlog.Conv, _ *gcall, n [32]byte) bool { return n == asker })
+}
+
+// roomBeat tells those in a live room, over their sessions, that it goes on.
+func (a *App) roomBeat(ctx context.Context, group, room, callID string) {
+	wire, c, ok := a.roomWire(group, room, callID)
+	if !ok {
 		return
 	}
-	key := callKey(group, room)
+	var to [][32]byte
+	others := a.others(c)
 	a.gc.mu.Lock()
-	g := a.gc.live(key, a.nowT())
-	if g == nil || g.CallID != callID {
-		a.gc.mu.Unlock()
-		return
+	if g := a.gc.live(callKey(group, room), a.nowT()); g != nil {
+		for _, n := range others {
+			if g.present(hex.EncodeToString(n[:]), a.nowT()) {
+				to = append(to, n)
+			}
+		}
 	}
-	wire, finish := a.aliveLocked(cv, c, g, key, group, room, g.Coordinator)
 	a.gc.mu.Unlock()
-	finish(&wire)
-	a.callSend(ctx, a.others(c), wire)
+	a.callSend(ctx, to, wire)
+}
+
+// roomMailRound writes a live room to those who are seen in the network and are not in it.
+func (a *App) roomMailRound(ctx context.Context, group, room, callID string) {
+	a.writeRoom(ctx, group, room, callID, func(m roomMail, c convlog.Conv, g *gcall, n [32]byte) bool {
+		if g.present(hex.EncodeToString(n[:]), a.nowT()) {
+			return false
+		}
+		_, seen, _ := m.Presence(c, n)
+		return seen
+	})
 }
 
 // roomMailDue makes the letters of the live rooms due.
-func (a *App) roomMailDue() {}
+func (a *App) roomMailDue() {
+	a.gc.mu.Lock()
+	defer a.gc.mu.Unlock()
+	for _, g := range a.gc.m {
+		g.mailed = a.nowT().Add(-roomMailEvery)
+		g.beaconHeard = time.Time{}
+	}
+}
 
-// roomBeacons repeats the announcements of the live rooms this node is in: whoever started a room does, and
-// the others when it has been quiet.
+// roomBeacons repeats the announcements of the live rooms this node is in, over sessions and, when it is time,
+// into queues: whoever started a room does, and the others when it has been quiet.
 func (a *App) roomBeacons(ctx context.Context) {
-	type room struct{ group, room, id string }
+	type room struct {
+		group, room, id string
+		beat, mail      bool
+	}
 	var due []room
 	self, now := a.selfNodeHex(), a.nowT()
 	a.gc.mu.Lock()
@@ -313,17 +432,27 @@ func (a *App) roomBeacons(ctx context.Context) {
 			continue
 		}
 		at, in := g.in[self]
-		if !in || now.Sub(time.Unix(at, 0)) > roomPresent || g.From != self && now.Sub(g.beaconHeard) <= roomBeaconQuiet {
+		group, r, ok := strings.Cut(key, "\x00")
+		if !ok || !in || now.Sub(time.Unix(at, 0)) > roomPresent {
 			continue
 		}
-		group, r, ok := strings.Cut(key, "\x00")
-		if ok {
-			due = append(due, room{group, r, g.CallID})
+		d := room{group: group, room: r, id: g.CallID, beat: g.From == self || now.Sub(g.beaconHeard) > roomBeaconQuiet}
+		if g.mailed.IsZero() {
+			g.mailed = now
 		}
+		if now.Sub(g.mailed) >= roomMailEvery && (g.From == self || now.Sub(g.beaconHeard) > roomMailQuiet) {
+			g.mailed, d.mail = now, true
+		}
+		due = append(due, d)
 	}
 	a.gc.mu.Unlock()
 	for _, d := range due {
-		a.roomAnnounce(ctx, d.group, d.room, d.id)
+		if d.beat {
+			a.roomBeat(ctx, d.group, d.room, d.id)
+		}
+		if d.mail {
+			a.roomMailRound(ctx, d.group, d.room, d.id)
+		}
 	}
 }
 
@@ -375,7 +504,7 @@ func (a *App) otherRoom(g *gcall, key string, w *callWire, from string, byLetter
 	self := a.selfNodeHex()
 	_, in := g.in[self]
 	why := "ours fell silent"
-	if !g.silent(self, now) {
+	if !g.silent(self, now, roomGone) {
 		switch mergeRooms(int64(g.roomAge(now)), *w.AG, g.CallID, w.C) {
 		case keepRoom:
 			return false, nil, nil

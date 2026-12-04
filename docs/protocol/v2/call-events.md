@@ -71,12 +71,13 @@ events and are not part of the registry; they are listed here because the regist
   announced it, `call` and `alive` included, and did not `leave`.
 - `call` and `alive` MAY carry `s` (§5).
 - `enter` says that the sender enters a voice channel: `g` and `r`, and no `c` (a message with `c`, or
-  without `r`, is dropped). A member that is in a call of that room answers with an `alive` at once, at
-  most once in 2 seconds per room. Who enters waits up to 1.5 seconds for a room before it makes one
+  without `r`, is dropped). A member that is in a call of that room answers with an `alive` at once
+  (§2.3). Who enters waits up to 1.5 seconds for a room before it makes one
   (§2.4).
-- The `call`, `alive` and `enter` of a room go into the queue of each member for the space, as a letter to
+- The `call` that makes a room and `enter` go into the queue of each member for the space, as a letter to
   a member ([services.md](services.md) §4.2.2); to a member whose log records name no queue, and when no
-  anchor takes the letter, they go over chat/2.
+  anchor takes the letter, they go over chat/2. The `alive` of a live room (`lv`) goes only to members that
+  hold a session with the sender; into queues it goes as §2.3 says.
 - A letter about a room that its anchor stored more than 60 seconds ago is dropped.
 
 ### 2.2 The signing key of a member (`sk`)
@@ -158,9 +159,16 @@ merging of two rooms that were made in one voice channel.
 - An announcement without `ag` is of the old kind: it is read as before and takes no part in merging.
 - `nm` above 256, below 0 or not an integer, and `nc` of another form, drop the message whole. An
   announcement of a room with a `nc` that was already seen with the same `c` is dropped.
-- A live room is announced about every 20 seconds, with a new `nc` each time: by whoever started it, and by
-  the others in it when 25 seconds passed without such an announcement. A live room that a node is not in and
-  has not heard of for 60 seconds counts as over when that node enters the channel or hears of another room.
+- A live room is announced with a new `nc` each time:
+  - about every 20 seconds over their sessions to those in it, by whoever started it, and by the others
+    when 25 seconds passed without an announcement;
+  - about every 5 minutes into the queues of the members that are seen in the network (a session, or a
+    letter of theirs stored lately) and are not in it, by whoever started it, and by the others when 5.5
+    minutes passed without an announcement;
+  - into the queue of who sent `enter`, at once, at most once in 2 seconds per room and asker.
+- A live room that was told of by letter is kept for 11 minutes without an announcement; any other call for
+  150 seconds. A live room that a node is not in counts as gone when it has not been heard of for 60 seconds
+  and that node enters the channel (it asks again), or for 6 minutes and another room is announced.
 - No member carries a signature of its own. Inside a space the authenticity of the sender comes from the
   letter that carries the announcement ([services.md](services.md) §4.2.2).
 - A room with a door takes no part in merging.

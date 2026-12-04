@@ -123,6 +123,9 @@ type gcall struct {
 	// another last announced it as live (roommerge.go).
 	born        time.Time
 	beaconHeard time.Time
+	// mailed is when this node last wrote the live room into queues; byLetter, that it was told of by letter.
+	mailed   time.Time
+	byLetter bool
 }
 
 // callBook is what this node knows of the calls of its groups.
@@ -260,7 +263,7 @@ func (a *App) callSend(ctx context.Context, to [][32]byte, w callWire) {
 		return
 	}
 	pm := &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)}
-	for _, n := range a.roomSend(ctx, to, w, pm) {
+	for _, n := range a.routeRoom(ctx, to, w, pm) {
 		_, err := a.cfg.Chat.Send(ctx, n, pm)
 		if w.K == "call" || w.K == "end" || err != nil {
 			dlCall("call send", w.G, w.R, w.C, "kind", w.K, "to", chat.ShortID(n[:]), "result", chat.ErrorClass(err))
@@ -274,7 +277,7 @@ func (b *callBook) live(key string, now time.Time) *gcall {
 	if !ok {
 		return nil
 	}
-	if now.Sub(time.Unix(g.LastSeen, 0)) > callAliveFor {
+	if now.Sub(time.Unix(g.LastSeen, 0)) > g.lapse() {
 		delete(b.m, key)
 		group, room, _ := strings.Cut(key, "\x00")
 		dlCall("call expired", group, room, g.CallID)
@@ -329,7 +332,7 @@ func (b *callBook) put(key string, g *gcall, now time.Time) bool {
 	}
 	if _, ok := b.m[key]; !ok && len(b.m) >= maxGroupCalls {
 		for k, old := range b.m { // the lapsed go first
-			if now.Sub(time.Unix(old.LastSeen, 0)) > callAliveFor {
+			if now.Sub(time.Unix(old.LastSeen, 0)) > old.lapse() {
 				delete(b.m, k)
 			}
 		}
@@ -374,7 +377,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	if room != "" {
 		a.gc.mu.Lock()
 		g := a.gc.live(key, a.nowT())
-		if g != nil && g.silent(self, a.nowT()) {
+		if g != nil && g.silent(self, a.nowT(), roomSilent) {
 			delete(a.gc.m, key)
 			g = nil
 		}
@@ -402,7 +405,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	g.stg().confirmed = true // this node started the call: the starter is itself
 	g.stg().st.Enter(now)
 	if room != "" {
-		g.born = now
+		g.born, g.mailed = now, now
 	}
 	first := callWire{V: 1, K: "call", G: group, R: room, C: g.CallID, O: owner, D: media, F: self}
 	g.liveMark(&first, now)
@@ -469,6 +472,9 @@ func (a *App) KeepGroupCallAlive(ctx context.Context, group, room, callID, coord
 	}
 	g.LastSeen = now.Unix()
 	if _, was := g.in[self]; !was {
+		if g.mailed.IsZero() {
+			g.mailed = now
+		}
 		g.stg().st.Enter(now) // this node enters the call: the hold of a late entry starts (stage.md §4.3)
 	}
 	g.in[self] = now.Unix()
@@ -794,6 +800,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		if w.LV {
 			g.beaconHeard = now
 		}
+		g.byLetter = g.byLetter || byLetter
 		g.LastSeen = now.Unix()
 		a.doorNoteAlive(g, &w, now)
 		a.noteWhisper(g, &w, fromHex, pm.GetTimestamp(), l.RightsIn(c, peer, w.R).Moderate)
@@ -827,9 +834,9 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			announce = a.gc.switchesOf(key)
 		}
 	case "enter":
-		if a.answerEnter(g, key, now) {
+		if a.answerEnter(g, key, fromHex, now) {
 			id := g.CallID
-			post = append(post, func() { a.roomAnnounce(ctx, w.G, w.R, id) })
+			post = append(post, func() { a.roomAnswer(ctx, w.G, w.R, id, from) })
 		}
 	case "leave":
 		if g != nil && g.CallID == w.C {
