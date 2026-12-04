@@ -78,6 +78,9 @@ type RingConfig struct {
 	// Mutual says whether the account is a contact of this node that has it as one too: only those
 	// ring. Blocked accounts are not heard at all.
 	Mutual, Blocked func(node [32]byte) bool
+	// Known, when set, says why the account cannot be called (nil: it can): an invitation to an
+	// account nobody added would go into the void.
+	Known func(node [32]byte) error
 	// ByLink says whether the account wrote by the public link and waits among the new ones.
 	ByLink func(node [32]byte) bool
 	// Chain, when set, builds the way to the account while the invitations go (a relayed path
@@ -211,6 +214,11 @@ func (r *Ring) send(to [32]byte, id string, kind chatpb.CallKind) error {
 // Start calls an account: it invites at once and again every callEvery until the other side rings,
 // answers or refuses, and gives up after callTries. The caller coordinates the call.
 func (r *Ring) Start(to [32]byte) (string, error) {
+	if r.cfg.Known != nil {
+		if err := r.cfg.Known(to); err != nil {
+			return "", err
+		}
+	}
 	id := call.NewInviteSecret()
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &ringCall{peer: to, coordinator: hex.EncodeToString(r.cfg.Coordinator[:]), out: true, place: ownCalls,
