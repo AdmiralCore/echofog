@@ -7,9 +7,11 @@
 package mailbox
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -356,7 +358,11 @@ func (m Items) Append(b []byte) []byte {
 		body = pbBytes(body, 4, it.Queue)
 		b = pbBytes(b, 2, body)
 	}
-	return pbUint(b, 3, pbBool(m.More))
+	b = pbUint(b, 3, pbBool(m.More))
+	for _, q := range m.Unknown {
+		b = pbBytes(b, 4, q)
+	}
+	return b
 }
 
 func ParseItems(p []byte) (Items, error) {
@@ -383,6 +389,12 @@ func ParseItems(p []byte) (Items, error) {
 				return malformed("items.more")
 			}
 			m.More = b
+		case 4:
+			if typ != protowire.BytesType || len(s) != QueueSize || len(m.Unknown) >= MaxManyQueues ||
+				slices.ContainsFunc(m.Unknown, func(q []byte) bool { return bytes.Equal(q, s) }) {
+				return malformed("items.unknown")
+			}
+			m.Unknown = append(m.Unknown, s)
 		}
 		return nil
 	})
