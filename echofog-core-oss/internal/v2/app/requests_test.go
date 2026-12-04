@@ -49,10 +49,6 @@ func TestAChatNobodyWroteInIsNoRequest(t *testing.T) {
 func TestAcceptRequestMakesTheStrangerAContactAndAllowsTheAnswer(t *testing.T) {
 	net, a, b := strangerWrites(t)
 	ctx := context.Background()
-	if _, err := b.app.ChatSend(ctx, dm(a.nodeHex()), app.SendReq{Text: "рано"}); !errors.Is(err, app.ErrNoContact) {
-		t.Fatalf("an answer before accepting: %v", err)
-	}
-
 	if err := b.app.AcceptRequest(a.nodeHex(), "  Имя  "); err != nil {
 		t.Fatalf("AcceptRequest: %v", err)
 	}

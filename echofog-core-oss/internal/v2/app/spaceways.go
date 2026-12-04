@@ -690,6 +690,7 @@ func (a *App) AddByKey(ctx context.Context, key string) (Contact, error) {
 	if rt, ok := a.spaceRT(); ok {
 		rt.GreetContact(node.NodeID(account))
 	}
+	a.addedByHand(id)
 	return rec.contact(id), nil
 }
 

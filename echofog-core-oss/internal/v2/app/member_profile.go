@@ -277,6 +277,12 @@ func (a *App) AddContactFromSpace(groupID, node string) error {
 	if !ok || p.Permit == nil || p.Permit.Group != groupID || !bytes.Equal(p.Permit.Key, m.Pub[:]) || !permitLive(p.Permit, a.cfg.Clock.Now()) {
 		return ErrNoPermit
 	}
+	added := false
+	defer func() { // runs once cmu is free
+		if added {
+			a.addedByHand(node)
+		}
+	}()
 	a.cmu.Lock()
 	defer a.cmu.Unlock()
 	if _, err := a.loadContact(node); !errors.Is(err, ErrNoContact) {
@@ -295,7 +301,9 @@ func (a *App) AddContactFromSpace(groupID, node string) error {
 	if err != nil {
 		return err
 	}
-	return a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+	err = a.saveContact(node, contactRec{Alias: alias, Added: a.cfg.Clock.Now().Unix()})
+	added = err == nil
+	return err
 }
 
 // lastKey remembers when this account last published its profile in a space (the ten minutes).

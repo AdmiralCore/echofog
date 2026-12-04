@@ -166,6 +166,12 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 	case [32]byte(peer.Node) != node || [32]byte(peer.Device) != device:
 		return Contact{}, errors.New("app: the session is not with the node of the link")
 	}
+	added := false
+	defer func() { // runs once cmu is free
+		if added {
+			a.addedByHand(info.Node)
+		}
+	}()
 	a.cmu.Lock()
 	defer a.cmu.Unlock()
 	rec, err := a.loadContact(info.Node)
@@ -186,6 +192,7 @@ func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
 	if err := a.saveContact(info.Node, rec); err != nil {
 		return Contact{}, err
 	}
+	added = true
 	return rec.contact(info.Node), nil
 }
 
