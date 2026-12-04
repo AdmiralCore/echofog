@@ -287,21 +287,24 @@ func (a *App) onRead(ctx context.Context, from [32]byte, ids [][]byte) {
 	if len(named) == 0 {
 		return // not a message: an edit or a reaction
 	}
-	var changed []convlog.Message
+	var read []convlog.Message // newest first
 	walkBack(cv.Log(), c, func(m convlog.Message) bool {
 		if !m.Mine || m.Legacy || m.Lamport > upTo {
 			return false
 		}
-		if s, ok := st.StateOf(m.ID); ok && (named[m.ID] || s == StateDelivered) && st.markRead(m.ID) {
-			changed = append(changed, m)
+		if s, ok := st.StateOf(m.ID); ok && (named[m.ID] || s == StateDelivered) {
+			read = append(read, m)
 		}
 		return false
 	})
+	var changed []convlog.Message
+	for i := len(read) - 1; i >= 0; i-- { // the listeners hear the oldest first
+		if st.markRead(read[i].ID, from) {
+			changed = append(changed, read[i])
+		}
+	}
 	if len(changed) == 0 {
 		return
-	}
-	for i := len(changed) - 1; i >= 0; i-- { // oldest first
-		a.publishState(from, changed[i].ID, StateRead)
 	}
 	a.showStates(c, changed)
 }
@@ -327,31 +330,11 @@ type MessageState struct {
 }
 
 // SubscribeStates calls fn whenever the delivery state of an own message changes, until cancel is called.
+// It listens to the tracker, the same list ChatStates.Watch adds to.
 func (a *App) SubscribeStates(fn func(MessageState)) (cancel func()) {
-	a.chats.mu.Lock()
-	defer a.chats.mu.Unlock()
-	if a.chats.states == nil {
-		a.chats.states = map[int]func(MessageState){}
+	st, ok := a.cfg.States.(*ChatStates)
+	if !ok {
+		return func() {}
 	}
-	a.chats.next++
-	id := a.chats.next
-	a.chats.states[id] = fn
-	return func() {
-		a.chats.mu.Lock()
-		defer a.chats.mu.Unlock()
-		delete(a.chats.states, id)
-	}
-}
-
-// publishState gives a new state of an own message to the subscribers.
-func (a *App) publishState(peer [32]byte, id, state string) {
-	a.chats.mu.Lock()
-	subs := make([]func(MessageState), 0, len(a.chats.states))
-	for _, f := range a.chats.states {
-		subs = append(subs, f)
-	}
-	a.chats.mu.Unlock()
-	for _, f := range subs {
-		f(MessageState{Peer: peer, ID: id, State: state})
-	}
+	return st.listen(func(peer [32]byte, id, state string) { fn(MessageState{Peer: peer, ID: id, State: state}) })
 }

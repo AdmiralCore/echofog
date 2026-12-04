@@ -137,21 +137,29 @@ type ChatStates struct {
 	msgs  map[string][][16]byte // event id -> the chat/2 messages that carried it
 	state map[string]string     // event id -> state
 	order []string
-	// tell hears of every new state a status brings, outside mu; nil: nobody listens
-	tell  func(peer [32]byte, event, state string)
 	kv    store.KV // the marks outlive the process (chatstates_store.go); nil: memory only
 	seq   uint64
-	watch map[int]func(event, state string)
+	// watch are the listeners of the states, one list for all: the window and the phone
+	watch map[int]stateListener
 	next  int
 }
 
-// Watch calls fn when the state of an event this node sent moves on. fn runs on the goroutine that brought the
-// status and must not block.
+// stateListener hears of a new state of an own event and of the account the event went to.
+type stateListener func(peer [32]byte, event, state string)
+
+// Watch calls fn when the state of an event this node sent moves on, "read" included (with read receipts
+// turned off none is taken, so none is told). fn runs on the goroutine that brought the news and must not
+// block.
 func (s *ChatStates) Watch(fn func(event, state string)) (cancel func()) {
+	return s.listen(func(_ [32]byte, event, state string) { fn(event, state) })
+}
+
+// listen is Watch with the account the event went to.
+func (s *ChatStates) listen(fn stateListener) (cancel func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.watch == nil {
-		s.watch = map[int]func(string, string){}
+		s.watch = map[int]stateListener{}
 	}
 	s.next++
 	id := s.next
@@ -160,6 +168,19 @@ func (s *ChatStates) Watch(fn func(event, state string)) (cancel func()) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.watch, id)
+	}
+}
+
+// tellLocked returns the call that gives a new state to the listeners; make it after mu is released.
+func (s *ChatStates) tellLocked(peer [32]byte, event, state string) (tell func()) {
+	fns := make([]stateListener, 0, len(s.watch))
+	for _, f := range s.watch {
+		fns = append(fns, f)
+	}
+	return func() {
+		for _, f := range fns {
+			f(peer, event, state)
+		}
 	}
 }
 
@@ -206,12 +227,6 @@ func (s *ChatStates) sent(msg [16]byte, to [32]byte, event string) {
 	s.persistSentLocked(msg, to, event)
 }
 
-func (s *ChatStates) listen(fn func(peer [32]byte, event, state string)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.tell = fn
-}
-
 func (s *ChatStates) noteLocked(msg [16]byte, event string) {
 	if _, seen := s.state[event]; !seen {
 		s.addLocked(event, StateOffline)
@@ -254,12 +269,12 @@ func (s *ChatStates) eventOf(msg [16]byte) (string, bool) {
 	return ev, ok
 }
 
-// markRead records that the peer read an event; false: nothing changed.
-func (s *ChatStates) markRead(event string) bool {
+// markRead records that peer read an event and tells the listeners; false: nothing changed.
+func (s *ChatStates) markRead(event string, peer [32]byte) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cur, ok := s.state[event]
 	if !ok || cur == StateRead {
+		s.mu.Unlock()
 		return false
 	}
 	if cur != StateDelivered {
@@ -267,6 +282,9 @@ func (s *ChatStates) markRead(event string) bool {
 	}
 	s.state[event] = StateRead
 	s.persistReadLocked(event)
+	tell := s.tellLocked(peer, event, StateRead)
+	s.mu.Unlock()
+	tell()
 	return true
 }
 
@@ -282,23 +300,13 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 func (s *ChatStates) OnStatus(id [16]byte, st chat.State) {
 	s.mu.Lock()
 	ev, v, changed := s.statusLocked(id, st)
-	tell, peer := s.tell, s.to[id]
-	var watch []func(event, state string)
-	if changed {
-		for _, f := range s.watch {
-			watch = append(watch, f)
-		}
-	}
-	s.mu.Unlock()
 	if !changed {
+		s.mu.Unlock()
 		return
 	}
-	if tell != nil {
-		tell(peer, ev, v)
-	}
-	for _, f := range watch {
-		f(ev, v)
-	}
+	tell := s.tellLocked(s.to[id], ev, v)
+	s.mu.Unlock()
+	tell()
 }
 
 // statusLocked applies a status to the event of a message; changed: the event has a new state v.
@@ -330,12 +338,11 @@ func (s *ChatStates) statusLocked(id [16]byte, st chat.State) (ev, v string, cha
 	return ev, v, true
 }
 
-// chatState holds the subscribers of chat changes and of message states.
+// chatState holds the subscribers of chat changes.
 type chatState struct {
-	mu     sync.Mutex
-	subs   map[int]func(ConvChange)
-	states map[int]func(MessageState)
-	next   int
+	mu   sync.Mutex
+	subs map[int]func(ConvChange)
+	next int
 }
 
 func (a *App) convs() (Convs, error) {
