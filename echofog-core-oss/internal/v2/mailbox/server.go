@@ -59,6 +59,9 @@ type Limits struct {
 	QuotaItemsPerDay int
 	QuotaBytesPerDay int64
 	QuotaFactor      int
+	// TrafficBytesPerDay caps the mail the relay takes and gives in one day; 0 is no cap. Above
+	// it nothing new is taken; mail it holds is still given out.
+	TrafficBytesPerDay int64
 	// DedupeItems bounds the memories of direct DEPOSITs into public queues (p/) across the whole
 	// relay. They outlive the acknowledged item by design, so they are not part of TotalItems and
 	// need their own cap; the oldest are evicted first when it is reached.
