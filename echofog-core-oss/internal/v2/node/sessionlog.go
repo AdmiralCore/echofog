@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -72,10 +73,59 @@ func (r *Runtime) tracePathLost(f mux.PathFailure) {
 	r.journal("node: session path lost", attrs...)
 }
 
-func (r *Runtime) tracePathNote(n mux.PathNote) {}
+// tracePathNote writes every time our threshold declares a path not answering, with what it was held
+// against, and every time such a path answers after all: a threshold that is too short shows as pairs
+// of these lines a moment apart.
+func (r *Runtime) tracePathNote(n mux.PathNote) {
+	t := r.traceOf(n.SID, func(t *sessionTrace) {
+		if t.quiet = nil; n.Failing {
+			t.quiet = &n
+		}
+	})
+	if t.number == 0 {
+		return
+	}
+	if n.Failing {
+		r.journal("node: session path quiet", append([]any{"session", t.number, "kind", pathKindName(n.Kind)}, quietAttrs(n)...)...)
+		return
+	}
+	r.journal("node: session path answers again", "session", t.number, "kind", pathKindName(n.Kind), "after_ms", n.After.Milliseconds(), "rtt_ms", n.RTT.Milliseconds())
+}
+
+func quietAttrs(n mux.PathNote) []any {
+	return []any{"trigger", n.Trigger, "rtt_ms", n.RTT.Milliseconds(), "threshold_ms", n.Threshold.Milliseconds(), "silent_ms", n.Silent.Milliseconds()}
+}
 
 // sessionWhy names the reason a session ended in the words of the journal.
-func sessionWhy(err error, t sessionTrace) string { return "" }
+// peer, local (we closed it: a repair, a replacement, a limit, a shutdown), path-threshold (a repair
+// after our "not answering" threshold, the path still quiet), keepalive-lost (nothing came for the time
+// after which a path is dead) or network (a read or a write failed).
+func sessionWhy(err error, t sessionTrace) string {
+	var (
+		goAway   *mux.GoAwayError
+		rejected *mux.RejectError
+	)
+	ours := errors.As(err, &goAway) && !goAway.Remote
+	switch {
+	case goAway != nil && goAway.Remote, errors.As(err, &rejected):
+		return "peer"
+	case ours && strings.HasPrefix(goAway.Reason, "replaced"):
+		return "local"
+	case t.closer == "repair" && t.quiet != nil:
+		return "path-threshold"
+	case ours, t.closer != "", errors.Is(err, mux.ErrSessionClosed):
+		return "local"
+	case t.lastPath == "silent":
+		return "keepalive-lost"
+	case strings.HasPrefix(t.lastPath, "carrier-"):
+		return "network"
+	case t.lastBy == "peer":
+		return "peer"
+	case t.quiet != nil:
+		return "path-threshold"
+	}
+	return "local"
+}
 
 // traceCloser notes which part of this node is about to close a session.
 func (r *Runtime) traceCloser(sid [16]byte, who string) {
@@ -105,6 +155,10 @@ func (r *Runtime) traceEnd(s *mux.Session) {
 	}
 	if t.closer != "" {
 		attrs = append(attrs, "closer", t.closer)
+	}
+	attrs = append(attrs, "why", sessionWhy(err, t))
+	if t.quiet != nil {
+		attrs = append(attrs, quietAttrs(*t.quiet)...)
 	}
 	r.journal("node: session closed", attrs...)
 }

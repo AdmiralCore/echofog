@@ -11,6 +11,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/call"
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -242,7 +243,10 @@ func (a *App) callSend(ctx context.Context, to [][32]byte, w callWire) {
 		return
 	}
 	for _, n := range to {
-		_, _ = a.cfg.Chat.Send(ctx, n, &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)})
+		_, err := a.cfg.Chat.Send(ctx, n, &chatpb.PersonalMessageProto{Metadata: callPrefix + string(raw)})
+		if w.K == "call" || w.K == "end" || err != nil {
+			dlCall("call send", w.G, w.R, w.C, "kind", w.K, "to", chat.ShortID(n[:]), "result", chat.ErrorClass(err))
+		}
 	}
 }
 
@@ -254,6 +258,8 @@ func (b *callBook) live(key string, now time.Time) *gcall {
 	}
 	if now.Sub(time.Unix(g.LastSeen, 0)) > callAliveFor {
 		delete(b.m, key)
+		group, room, _ := strings.Cut(key, "\x00")
+		dlCall("call expired", group, room, g.CallID)
 		return nil
 	}
 	return g
@@ -351,6 +357,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	if g := a.gc.live(key, now); g != nil {
 		out := g.snapshot()
 		a.gc.mu.Unlock()
+		dlCall("room found", group, room, out.CallID)
 		return out, nil
 	}
 	self := a.selfNodeHex()
@@ -369,6 +376,7 @@ func (a *App) startCall(ctx context.Context, group, room string) (GroupCallInfo,
 	a.gc.mu.Unlock()
 	sv := a.stageSV(out.CallID)
 	wv, wk := a.whisperAnnounce(out.CallID)
+	dlCall("room created", group, room, out.CallID)
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "call", G: group, R: room, C: out.CallID, O: owner, D: media, F: self, WV: wv, WK: wk, SK: a.signAnnounce(out.CallID),
 		SV: sv, SN: sn, SM: sm, SR: sr})
 	return out, nil
@@ -478,6 +486,7 @@ func (a *App) EndGroupCall(ctx context.Context, group, room, callID string) erro
 	a.gc.markEnded(key, id, a.nowT())
 	a.gc.mu.Unlock()
 	a.stageGone(id)
+	dlCall("call ended here", group, room, id)
 	a.callSend(ctx, a.others(c), callWire{V: 1, K: "end", G: group, R: room, C: id})
 	return nil
 }
@@ -662,6 +671,9 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 				a.gc.mu.Unlock()
 				return true // an announcement that crossed the end of this call on the wire
 			}
+			if g != nil {
+				dlCall("room announced: another call of the same channel", w.G, w.R, w.C, "known", dlCallID(g.CallID), "from", chat.ShortID(from[:]))
+			}
 			// a call that is going on changes hands only with who owns it; a new one is spaced out and capped
 			if g != nil && !a.ownsCall(g, fromHex, peer, l.RightsIn(c, peer, w.R).Moderate) || !a.gc.admit(a, w.G, key, fromHex, now) {
 				a.gc.mu.Unlock()
@@ -679,6 +691,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			if w.K == "call" && w.R == "" {
 				kind = "call"
 			}
+			dlCall("room announced", w.G, w.R, w.C, "from", chat.ShortID(from[:]), "rings", kind == "call")
 			evs = append(evs, GroupEvent{Kind: kind, Group: w.G, From: started, CallID: w.C, Coordinator: media, Room: w.R})
 		}
 		g.LastSeen = now.Unix()
@@ -737,6 +750,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 				delete(a.gc.dice, key)
 			}
 			a.gc.markEnded(key, w.C, now)
+			dlCall("call ended by announcement", w.G, w.R, w.C, "from", chat.ShortID(from[:]))
 			delete(a.gc.last, g.From) // who started it may start the next one at once
 			delete(a.gc.last, fromHex)
 			evs = append(evs, GroupEvent{Kind: "callend", Group: w.G, From: fromHex, CallID: w.C, Room: w.R})
