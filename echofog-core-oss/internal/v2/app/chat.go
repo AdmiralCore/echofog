@@ -38,6 +38,7 @@ const (
 	StateRelayed   = "relayed"   // a mailbox took it
 	StateDelivered = "delivered" // the recipient's device confirmed it
 	StateExpired   = "expired"   // given up
+	StateStale     = "stale"     // no known address of the recipient takes it
 )
 
 // Chat kinds of a ChatRef.
@@ -135,6 +136,9 @@ const maxTracked = 8192
 // ChatStates keeps the delivery state of the events this node sent through chat/2. It is bounded:
 // the oldest records go first.
 type ChatStates struct {
+	// Why, when set, tells why a chat/2 message is stale or given up.
+	Why func(msg [16]byte) string
+
 	mu    sync.Mutex
 	byMsg map[[16]byte]string   // chat/2 message id -> event id
 	to    map[[16]byte][32]byte // chat/2 message id -> the account it went to
