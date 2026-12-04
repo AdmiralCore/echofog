@@ -182,3 +182,33 @@ func TestAddContactFromSpaceNeedsAValidPermit(t *testing.T) {
 		t.Fatalf("with an expired permit: %v, want ErrNoPermit", err)
 	}
 }
+
+// A member's own permit adds nobody: a contact with oneself would be a chat with oneself.
+func TestAddContactFromSpaceRefusesOneself(t *testing.T) {
+	w, ns, id := team(t, 3)
+	carol := ns[2]
+	ctx := context.Background()
+	if err := carol.app.SetAllowContactFromSpaces(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := carol.app.SetOwnProfile(ctx, "Вера", nil); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := carol.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrSelf) {
+		t.Fatalf("with a valid permit of one's own: %v, want ErrSelf", err)
+	}
+	w.clk.off.Add(int64(8 * 24 * time.Hour))
+	if err := carol.app.AddContactFromSpace(id, carol.nodeHex()); !errors.Is(err, app.ErrSelf) {
+		t.Fatalf("with an expired permit of one's own: %v, want ErrSelf", err)
+	}
+	list, err := carol.app.Contacts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list {
+		if c.Node == carol.nodeHex() {
+			t.Fatalf("a contact with oneself: %+v", c)
+		}
+	}
+}

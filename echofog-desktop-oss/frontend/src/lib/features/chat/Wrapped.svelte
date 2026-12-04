@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher, onMount } from 'svelte';
   import { App } from '../../api.js';
   import { t, lang } from '../../i18n/index.js';
@@ -144,7 +145,7 @@
               {#if it.id === 'voice'}<p class="small faint">{$t('wrapped.thisDevice')}</p>{/if}
               {#if it.mine}<p class="mine">{$t('wrapped.mine')}</p>{/if}
             </div>
-            <button class="ghost small" on:click={() => saveCard(it)}>{savedId === it.id ? $t('wrapped.saved') : $t('wrapped.saveCard')}</button>
+            {#if offers('saveCard')}<button class="ghost small" on:click={() => saveCard(it)}>{savedId === it.id ? $t('wrapped.saved') : $t('wrapped.saveCard')}</button>{/if}
           </li>
         {/each}
       </ul>

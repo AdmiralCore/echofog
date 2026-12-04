@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { App } from '../../api.js';
   import { t } from '../../i18n/index.js';
@@ -158,7 +159,7 @@
               <p class="small state">{a.unlocked ? $t('ach.unlocked') : $t('ach.progress', { done: a.progress, goal: a.goal })}</p>
             </div>
             {#if a.unlocked}
-              <button class="small" on:click={() => saveCard(a)}>{savedId === a.id ? $t('ach.saved') : $t('ach.saveCard')}</button>
+              {#if offers('saveCard')}<button class="small" on:click={() => saveCard(a)}>{savedId === a.id ? $t('ach.saved') : $t('ach.saveCard')}</button>{/if}
             {/if}
           </article>
         {/each}
@@ -177,7 +178,7 @@
             <p class="small state">{a.unlocked ? $t('ach.unlocked') : $t('ach.progress', { done: a.progress, goal: a.goal })}</p>
           </div>
           {#if a.unlocked}
-            <button class="small" on:click={() => saveCard(a)}>{savedId === a.id ? $t('ach.saved') : $t('ach.saveCard')}</button>
+            {#if offers('saveCard')}<button class="small" on:click={() => saveCard(a)}>{savedId === a.id ? $t('ach.saved') : $t('ach.saveCard')}</button>{/if}
           {/if}
         </article>
       {/each}

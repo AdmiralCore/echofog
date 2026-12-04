@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher, tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { activeChannel, preview, send, thread as threadStore } from '../../stores/chats.js';
@@ -241,8 +242,10 @@
     {#if !editing}
       <button type="button" class="attach" title={$t('chats.doodle')} aria-label={$t('chats.doodle')} on:click={() => { drawing = !drawing; doodleError = ''; }}><Icon name="palette" size={18} /></button>
     {/if}
-    {#if files && !editing}
-      <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
+    {#if offers('files')}
+      {#if files && !editing}
+        <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>
+      {/if}
     {/if}
     <textarea bind:this={input} class:squeeze rows="1" {placeholder} bind:value={text} on:keydown={keydown} on:input={() => { grow(); track(); typedIn(); }}
       on:keyup={track} on:click={track} on:focus={() => (focused = true)} on:blur={() => (focused = false)} />

@@ -45,6 +45,7 @@
   import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
+  import { offers } from '../platform.js';
   import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
@@ -105,11 +106,11 @@
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
     { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
-    { id: 'anon', g: 'network', kw: ['anon.title'] },
-    { id: 'lan', g: 'network', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
+    { id: 'anon', g: 'network', lacks: 'anon', kw: ['anon.title'] },
+    { id: 'lan', g: 'network', lacks: 'lan', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
     { id: 'guard', g: 'network', kw: ['guard.title'], v1: true },
-    { id: 'proxy', g: 'network', kw: ['netproxy.title'] },
-    { id: 'protocol', g: 'network', kw: ['protocol.title', 'protocol.hint'] },
+    { id: 'proxy', g: 'network', lacks: 'proxy', kw: ['netproxy.title'] },
+    { id: 'protocol', g: 'network', lacks: 'protocol', kw: ['protocol.title', 'protocol.hint'] },
     { id: 'boot', g: 'network', kw: ['boot.title'] },
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
@@ -126,8 +127,9 @@
   let query = '';
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
-  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
-  $: shown = (id) => (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
+  const there = (id) => { const x = SECTIONS.find((s) => s.id === id); return !x.lacks || offers(x.lacks); };
+  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && there(x.id) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
+  $: shown = (id) => there(id) && (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
   $: anyShown = hits.size > 0;
   function pick(id) { query = ''; active = id; }
 

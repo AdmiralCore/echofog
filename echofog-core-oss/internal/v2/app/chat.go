@@ -810,6 +810,18 @@ func (a *App) ChatMarkRead(ctx context.Context, ref ChatRef, id string) error {
 	return nil
 }
 
+// WatchMessageState calls fn when an own message moves on (handed to a mailbox, confirmed, given up) until
+// cancel is called. A change of state is no change of the log: SubscribeChats does not tell of it.
+func (a *App) WatchMessageState(fn func(event, state string)) (cancel func()) {
+	w, ok := a.cfg.States.(interface {
+		Watch(func(event, state string)) func()
+	})
+	if !ok {
+		return func() {}
+	}
+	return w.Watch(fn)
+}
+
 // SubscribeChats calls fn for every change of a chat until cancel is called.
 func (a *App) SubscribeChats(fn func(ConvChange)) (cancel func()) {
 	a.chats.mu.Lock()

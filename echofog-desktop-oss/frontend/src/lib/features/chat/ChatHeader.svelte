@@ -1,4 +1,5 @@
 <script>
+  import { offers } from '../../platform.js';
   import { createEventDispatcher } from 'svelte';
   import { isCallActive, stageExpanded, peerInfo } from '../../stores/call.store.js';
   import { t } from '../../i18n/index.js';
@@ -56,9 +57,11 @@
     <button class="primary small with-icon" on:click={() => stageExpanded.set(true)}><Icon name="phone" size={14} /> {$t('chats.showCall')}</button>
   {/if}
   <div class="tools">
+    {#if offers('calls')}
     {#if calls}
       <button class="icon" title={$t('chats.call')} aria-label={$t('chats.call')} on:click={() => dispatch('call', false)} disabled={$isCallActive || !conv.can.call}><Icon name="phone" size={18} /></button>
       <button class="icon" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} on:click={() => dispatch('call', true)} disabled={$isCallActive || !conv.can.call}><Icon name="video" size={19} /></button>
+    {/if}
     {/if}
     <button class="icon" title={$t('ach.open')} aria-label={$t('ach.open')} on:click={() => dispatch('achievements')}><Icon name="trophy" size={18} /></button>
     <button class="icon" class:on={searching} title={$t('chats.searchChat')} aria-label={$t('chats.searchChat')} on:click={() => dispatch('search')}><Icon name="search" size={18} /></button>
