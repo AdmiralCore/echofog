@@ -69,6 +69,9 @@ type ConvEntry struct {
 	Kind       string // "direct" or "group"
 	Name       string
 	PeerID     string
+	// Avatar is the picture of the other side of a direct chat that is not a contact yet: its profile in a
+	// space both are in (member-profile.md).
+	Avatar []byte
 	// Description and Photo are a group's: the current ones of its log.
 	Description string
 	Photo       []byte
@@ -526,6 +529,8 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 			if node, ok := nodeBytes(ref.ID); ok {
 				e.Online = a.Connected(types.PeerID(node))
 			}
+		} else if name, avatar := a.spaceProfile(c.Peer); name != "" {
+			e.Name, e.Avatar = name, avatar
 		}
 	} else {
 		e.Kind = "group"

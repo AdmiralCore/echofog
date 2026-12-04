@@ -740,6 +740,15 @@ func (n *v1GroupBackend) AddGroupMember(groupID, pubKeyHex string) error {
 	return f.AddMember(groupID, pubKeyHex)
 }
 
+// SetOwnProfile does nothing on protocol 1: the v1 groups have no profiles.
+func (n *v1GroupBackend) SetOwnProfile(name, avatarBase64 string) error { return nil }
+
+// AllowContactFromSpaces is off on protocol 1.
+func (n *v1GroupBackend) AllowContactFromSpaces() (bool, error) { return false, nil }
+
+// SetAllowContactFromSpaces is a v2 feature: the v1 groups have no profiles.
+func (n *v1GroupBackend) SetAllowContactFromSpaces(on bool) error { return ErrV2NotBuilt }
+
 // AddContactFromSpace is a v2 feature: the v1 groups have no profiles.
 func (n *v1GroupBackend) AddContactFromSpace(groupID, node string) error {
 	return ErrV2NotBuilt

@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +54,7 @@ type fakeMsg struct {
 	fileGrp   string
 	fileCh    string
 	fileTh    string
+	joins     []app.JoinRequest
 }
 
 func (f *fakeMsg) note(s string) {
@@ -206,7 +209,16 @@ func (f *fakeMsg) CreateGroup(_ context.Context, title, desc, kind string) (app.
 func (f *fakeMsg) GroupMembers(id string) ([]app.GroupMember, error) { return f.members, f.fail }
 
 func (f *fakeMsg) AddContactFromSpace(groupID, node string) error { return f.fail }
-func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error)  { return f.roles, f.fail }
+func (f *fakeMsg) SetOwnProfile(_ context.Context, name string, avatar []byte) error {
+	f.note("SetOwnProfile:" + name + ":" + hex.EncodeToString(avatar))
+	return f.fail
+}
+func (f *fakeMsg) AllowContactFromSpaces() bool { return f.called("SetAllowContactFromSpaces:true") }
+func (f *fakeMsg) SetAllowContactFromSpaces(_ context.Context, on bool) error {
+	f.note(fmt.Sprintf("SetAllowContactFromSpaces:%t", on))
+	return f.fail
+}
+func (f *fakeMsg) GroupRoles(id string) ([]app.GroupRole, error) { return f.roles, f.fail }
 func (f *fakeMsg) GroupRights(id, channel string) (convlog.Rights, error) {
 	return f.rights, f.fail
 }
@@ -267,6 +279,9 @@ func (f *fakeMsg) RetryPendingJoins(context.Context) int {
 	return 3
 }
 func (f *fakeMsg) GroupJoinRequests(id string) ([]app.JoinRequest, error) {
+	if f.joins != nil {
+		return f.joins, f.fail
+	}
 	return []app.JoinRequest{{Node: nodeBob, TS: 7, Invite: "n1"}}, f.fail
 }
 func (f *fakeMsg) GroupJoinDecide(_ context.Context, id, node string, accept bool) error {

@@ -591,3 +591,11 @@ export function PinFile(arg1:string,arg2:boolean):Promise<void>;
 export function SetAutoDownload(arg1:number):Promise<void>;
 
 export function SetMediaLimit(arg1:number):Promise<void>;
+
+export function SetOwnProfile(arg1:string,arg2:string):Promise<void>;
+
+export function AllowContactFromSpaces():Promise<boolean>;
+
+export function SetAllowContactFromSpaces(arg1:boolean):Promise<void>;
+
+export function AddContactFromSpace(arg1:string,arg2:string):Promise<void>;

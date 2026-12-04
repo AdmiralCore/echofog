@@ -9,6 +9,7 @@
   import CountryAsk from '../components/CountryAsk.svelte';
   import { needCountry, refreshCountry } from '../stores/country.js';
   import { profile } from '../stores/session.js';
+  import { publisher } from '../ownprofile.js';
   import { chats, activeId, listedChats, activeChannel, openChat } from '../stores/chats.js';
   import { sendPaths } from '../stores/files.js';
   import { handleFileDrop } from '../filedrop.js';
@@ -25,7 +26,7 @@
   import { fly, slide } from 'svelte/transition';
   import { netStatus, netState, netText } from '../stores/net.js';
   import { resolvedTheme, toggleTheme } from '../stores/theme.js';
-  import { displayName } from '../contact.js';
+  import { displayName, useDisplayName } from '../contact.js';
   import { bindSounds } from '../soundsBind.js';
   import { bindReactionSounds } from '../stores/soundreact.js';
   import CallOverlay from '../components/ui/CallOverlay.svelte';
@@ -129,6 +130,7 @@
   }
   $: rail = !bottom && !(wideNav && width >= 980);
   $: showSpaces = !bottom;
+  $: useDisplayName($profile);
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
   $: unread = $listedChats.reduce((n, c) => n + (c.unread || 0), 0);
   $: online = netState(net) === 'connected' && net.peerCount > 0;
@@ -155,7 +157,10 @@
   }
   $: statusText = netText(net, $t);
 
+  // the members of the spaces see my name and picture: handed over once the core takes them
+  const ownProfile = publisher(App, () => $profile);
   async function refresh() {
+    ownProfile.tick();
     try { net = await App.GetNetworkStatus(); netStatus.set(net); } catch (_) { /* keep last */ }
   }
 

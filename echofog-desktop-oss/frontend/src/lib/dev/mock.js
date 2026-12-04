@@ -837,6 +837,10 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupTimeout: (_g, id, min) => { const m = groupMembers.find((x) => x.peerId === id); if (m) m.timeout = min ? sec(Date.now()) + min * 60 : 0; modLog.unshift({ ts: Date.now(), actor: SELF, action: min ? 'timeout' : 'timeoutLifted', target: id, until: m?.timeout || 0 }); return null; },
   GroupModerationLog: () => modLog,
   GroupJoinRequests: () => joinRequests,
+  SetOwnProfile: () => null,
+  AllowContactFromSpaces: () => false,
+  SetAllowContactFromSpaces: () => null,
+  AddContactFromSpace: () => null,
   GroupJoinDecide: (_g, id, accept) => {
     const i = joinRequests.findIndex((r) => r.peerId === id);
     if (i < 0) throw new Error('no such request (somebody may have decided already)');

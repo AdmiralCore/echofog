@@ -1177,3 +1177,19 @@ export function SetAutoDownload(arg1) {
 export function SetMediaLimit(arg1) {
   return window['go']['main']['App']['SetMediaLimit'](arg1);
 }
+
+export function SetOwnProfile(arg1, arg2) {
+  return window['go']['main']['App']['SetOwnProfile'](arg1, arg2);
+}
+
+export function AllowContactFromSpaces() {
+  return window['go']['main']['App']['AllowContactFromSpaces']();
+}
+
+export function SetAllowContactFromSpaces(arg1) {
+  return window['go']['main']['App']['SetAllowContactFromSpaces'](arg1);
+}
+
+export function AddContactFromSpace(arg1, arg2) {
+  return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
+}

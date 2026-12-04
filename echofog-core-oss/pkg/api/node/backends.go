@@ -135,6 +135,9 @@ type chatBackend interface {
 type groupBackend interface {
 	AddGroupMember(groupID, pubKeyHex string) error
 	AddContactFromSpace(groupID, node string) error
+	SetOwnProfile(name, avatarBase64 string) error
+	AllowContactFromSpaces() (bool, error)
+	SetAllowContactFromSpaces(on bool) error
 	ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error)
 	ChatChannelMove(ref ChatRef, id string, index int) error
 	ChatChannelPlace(ref ChatRef, id, parent string) error

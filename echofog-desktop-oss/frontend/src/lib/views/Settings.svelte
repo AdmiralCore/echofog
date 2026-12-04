@@ -8,6 +8,7 @@
   import { reactionSoundSettings } from '../stores/soundreact.js';
   import { callService, callState } from '../services/call.service.js';
   import { displayName } from '../contact.js';
+  import { ownAvatar, loadAvatar, saveAvatar, pickAvatar, publishProfile } from '../ownprofile.js';
   import { theme } from '../stores/theme.js';
   import { backdropSettings } from '../stores/backdrops.js';
   import { selfId } from '../stores/peers.store.js';
@@ -49,6 +50,27 @@
   import ProtocolCard from '../components/ProtocolCard.svelte';
   import Logs from './Logs.svelte';
   import { t, locale, LANGUAGES } from '../i18n/index.js';
+
+  // the name and the picture the members of the spaces see
+  let avatarInput;
+  let profileError = '';
+  $: loadAvatar($profile);
+  $: avatarSrc = $ownAvatar ? 'data:image/jpeg;base64,' + $ownAvatar : '';
+  async function saveProfile() {
+    profileError = '';
+    try { await publishProfile(App, $profile); } catch (err) { profileError = errText(err); }
+  }
+  async function chooseAvatar(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    try { saveAvatar($profile, await pickAvatar(file)); } catch (err) { profileError = $t(err.message); return; }
+    await saveProfile();
+  }
+  function dropAvatar() {
+    saveAvatar($profile, '');
+    saveProfile();
+  }
 
   const THEMES = [
     { id: 'system', label: 'settings.themeSystem', icon: 'monitor' },
@@ -193,14 +215,21 @@
       {#if shown('profile')}
         <section class="card stack" id="s-profile">
           <div class="idrow">
-            <Avatar id={$profile} name={($displayName || '').trim() || $profile} size={48} />
+            <Avatar id={$profile} name={($displayName || '').trim() || $profile} src={avatarSrc} size={48} />
             <div class="grow">
               <h2>{($displayName || '').trim() || $profile}</h2>
               <p class="small muted">{$t('settings.profileNamed', { name: $profile })}</p>
             </div>
             <Button icon="logout" on:click={signOut}>{$t('settings.signOut')}</Button>
           </div>
-          <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" />
+          <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" on:change={saveProfile} />
+          <div>
+            <input bind:this={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden on:change={chooseAvatar} />
+            <Button on:click={() => avatarInput.click()}>{$t('settings.avatar.pick')}</Button>
+            {#if $ownAvatar}<Button on:click={dropAvatar}>{$t('settings.avatar.remove')}</Button>{/if}
+            <p class="small faint">{$t('settings.profileSpaces')}</p>
+            {#if profileError}<p class="small error" role="alert">{profileError}</p>{/if}
+          </div>
           <div>
             <div class="lbl">{$t($protocolKnown && !$isV2 ? 'settings.yourKey' : 'settings.yourKeyV2')}</div>
             <div class="copybox">

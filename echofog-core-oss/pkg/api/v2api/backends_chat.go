@@ -197,6 +197,9 @@ func canOf(e app.ConvEntry, rights convlog.Rights, hasRights bool, mutedUntil in
 func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) ConversationDTO {
 	out := ConversationDTO{Ref: chatRef(e.Ref), Conv: e.Conv, LastTS: e.LastTS, Unread: e.Unread, MutedUntil: e.MutedUntil, Request: e.Request, Asks: e.Asks,
 		Upgraded: e.Upgraded, Kind: e.Kind, Name: e.Name, PeerID: e.PeerID, PubKey: e.PeerID, Online: e.Online, Blocked: e.Blocked}
+	if len(e.Avatar) > 0 {
+		out.Avatar = base64.StdEncoding.EncodeToString(e.Avatar)
+	}
 	if e.Last != nil {
 		m := p.msg(*e.Last)
 		out.Last = &m
