@@ -61,12 +61,12 @@ func (a *App) SetOwnProfile(ctx context.Context, name string, avatar []byte) err
 	if err := a.cfg.Store.Put([]byte(keyOwnProfile), raw); err != nil {
 		return err
 	}
-	a.contactProfileChanged() // the contacts; the spaces below
 	if same {
 		a.publishMissing(ctx)
 		return nil
 	}
-	a.profileChanged()
+	a.contactProfileChanged() // the contacts
+	a.profileChanged()        // the spaces
 	return nil
 }
 
