@@ -93,10 +93,11 @@
   async function setFromSpaces(on) {
     busy = 'save';
     error = '';
+    fromSpaces = on; // what the switch shows already
     try {
       await App.SetAllowContactFromSpaces(on);
-      fromSpaces = on;
     } catch (err) {
+      fromSpaces = !on; // refused, also by the user in the phone's question
       error = errText(err);
     } finally {
       busy = '';

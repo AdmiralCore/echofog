@@ -8,7 +8,7 @@
   import { reactionSoundSettings } from '../stores/soundreact.js';
   import { callService, callState } from '../services/call.service.js';
   import { displayName } from '../contact.js';
-  import { ownAvatar, loadAvatar, saveAvatar, pickAvatar, publishProfile } from '../ownprofile.js';
+  import { ownAvatar, loadAvatar, saveAvatar, pickAvatar, avatarFromHost, publishProfile } from '../ownprofile.js';
   import { theme } from '../stores/theme.js';
   import { backdropSettings } from '../stores/backdrops.js';
   import { selfId } from '../stores/peers.store.js';
@@ -69,6 +69,16 @@
     e.currentTarget.value = '';
     if (!file) return;
     try { saveAvatar($profile, await pickAvatar(file)); } catch (err) { profileError = $t(err.message); return; }
+    await saveProfile();
+  }
+  // on the phone the host opens the system's picker and hands over the bytes: the page has no file field
+  async function askAvatar() {
+    if (!window.__efandroid?.pickAvatar) { avatarInput.click(); return; }
+    profileError = '';
+    let b64;
+    try { b64 = await avatarFromHost(window.__efandroid); } catch (err) { profileError = $t(err.message); return; }
+    if (b64 === null) return;
+    saveAvatar($profile, b64);
     await saveProfile();
   }
   function dropAvatar() {
@@ -230,12 +240,14 @@
               <h2>{($displayName || '').trim() || $profile}</h2>
               <p class="small muted">{$t('settings.profileNamed', { name: $profile })}</p>
             </div>
-            <Button icon="logout" on:click={signOut}>{$t('settings.signOut')}</Button>
+            {#if offers('signOut')}
+              <Button icon="logout" on:click={signOut}>{$t('settings.signOut')}</Button>
+            {/if}
           </div>
           <Input label={$t('settings.displayName')} bind:value={$displayName} placeholder={$profile} maxlength="64" on:change={saveProfile} />
           <div>
             <input bind:this={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden on:change={chooseAvatar} />
-            <Button on:click={() => avatarInput.click()}>{$t('settings.avatar.pick')}</Button>
+            <Button on:click={askAvatar}>{$t('settings.avatar.pick')}</Button>
             {#if $ownAvatar}<Button on:click={dropAvatar}>{$t('settings.avatar.remove')}</Button>{/if}
             <p class="small faint">{$t('settings.profileSpaces')}</p>
             {#if profileError}<p class="small error" role="alert">{profileError}</p>{/if}

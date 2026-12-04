@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
@@ -62,11 +63,14 @@ public final class MainActivity extends Activity {
     private AccountScreens accounts; // shown instead of the page until there is an account
     private AlertDialog confirming; // the question about a call of the page, while it is shown
     private boolean confirmPending; // a question is being prepared or shown
+    private AvatarPick avatar;
+    private static final int PICK_AVATAR = 2;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         calls.allowCoreThreadTimeOut(true);
+        avatar = new AvatarPick(this::openPicker, getPackageName());
         askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
 
         WebView.setWebContentsDebuggingEnabled(
@@ -278,6 +282,36 @@ public final class MainActivity extends Activity {
         };
     }
 
+    /** The system's picker of one picture: the app gets that file and no access to the others. */
+    private boolean openPicker() {
+        Intent pick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? new Intent(MediaStore.ACTION_PICK_IMAGES)
+                : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("image/*");
+        try {
+            startActivityForResult(pick, PICK_AVATAR);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != PICK_AVATAR) {
+            return;
+        }
+        Uri picked = result == RESULT_OK && data != null ? data.getData() : null;
+        AvatarPick pick = avatar;
+        try {
+            calls.execute(() -> pick.picked(picked == null ? null : picked.toString(),
+                    () -> getContentResolver().openInputStream(picked)));
+        } catch (RejectedExecutionException e) {
+            pick.picked(null, null);
+        }
+    }
+
     /** What the page may ask of the host (Bridge); called on the main thread. */
     private void hostRequest(String name, Bridge.Reply reply) {
         switch (name) {
@@ -299,6 +333,9 @@ public final class MainActivity extends Activity {
                 break;
             case "call.accepted":
                 reply.ok(CallHost.get().accepted());
+                break;
+            case "avatar.pick":
+                avatar.request(reply);
                 break;
             default:
                 break;
@@ -332,6 +369,9 @@ public final class MainActivity extends Activity {
     }
 
     private void closePort() {
+        if (avatar != null) {
+            avatar.drop();
+        }
         if (page != null) {
             CoreHost.get().detach(page);
             page.close();
@@ -431,13 +471,24 @@ public final class MainActivity extends Activity {
             ask(removal(args), answer);
             return;
         }
+        if ("SetAllowContactFromSpaces".equals(method)) { // a switch: only turning it on is asked about
+            if (confirmPending || isFinishing() || !switchedOn(args)) {
+                answer.no(getString(R.string.confirm_cancelled));
+                return;
+            }
+            confirmPending = true;
+            ask(getString(R.string.confirm_from_spaces), answer);
+            return;
+        }
         // a contact comes with its name; the host asks about the link (the first string) and never shows the name.
         // A transfer of ownership is asked about the new owner, the second string.
+        // and of an addition from a space about the member, the second one as well
         boolean transfer = "TransferGroupOwnership".equals(method);
-        boolean two = transfer || "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
+        boolean second = transfer || "AddContactFromSpace".equals(method);
+        boolean two = second || "AddContactByKey".equals(method) || "AcceptMessageRequest".equals(method);
         String value = "RevokeContactLink".equals(method)
                 ? (noArguments(args) ? "" : null)
-                : string(args, two ? 2 : 1, transfer ? 1 : 0);
+                : string(args, two ? 2 : 1, second ? 1 : 0);
         // one question at a time: a script cannot pile dialogs up
         if (value == null || confirmPending || isFinishing()) {
             answer.no(getString(R.string.confirm_cancelled));
@@ -529,8 +580,8 @@ public final class MainActivity extends Activity {
         if ("RemoveBootstrapNode".equals(method)) {
             return getString(R.string.confirm_entry_remove);
         }
-        if ("AcceptMessageRequest".equals(method)) {
-            // the value is the stranger's node ID; the host shows the same eight digits the screens do
+        if ("AcceptMessageRequest".equals(method) || "AddContactFromSpace".equals(method)) {
+            // the value is the node ID of somebody new; the host shows the same eight digits the screens do
             return value.matches("[0-9a-f]{64}") ? getString(R.string.confirm_contact, value.substring(0, 8)) : null;
         }
         if ("RevokeContactLink".equals(method)) {
@@ -555,6 +606,15 @@ public final class MainActivity extends Activity {
         }
         return country.matches("[A-Za-z]{2}")
                 ? getString(R.string.confirm_country, country.toUpperCase(Locale.ROOT)) : null;
+    }
+
+    private static boolean switchedOn(String args) {
+        try {
+            JSONArray list = new JSONArray(args);
+            return list.length() == 1 && Boolean.TRUE.equals(list.get(0));
+        } catch (JSONException e) {
+            return false;
+        }
     }
 
     /** The question about removing a member, [space, member, ban], or null for what says nothing. */

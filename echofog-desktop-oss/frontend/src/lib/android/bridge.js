@@ -124,6 +124,8 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
         route: () => ask('call.route'),
         speaker: (on) => ask(on ? 'call.speaker' : 'call.earpiece'),
       },
+      // the system's picker of one picture: {data} (base64 of the file), {cancelled} or {error}
+      pickAvatar: () => ask('avatar.pick'),
     };
   }
 

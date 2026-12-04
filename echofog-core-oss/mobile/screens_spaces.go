@@ -54,5 +54,10 @@ func (i *instance) spaceMethods() map[string]any {
 		"ChatFollowing":          b.ChatFollowing,
 		"ChatAttachments":        b.ChatAttachments,
 		"RevokeContactLink":      net.RevokeContactLink,
+		// the own profile in the spaces, and who may add this account from them
+		"SetOwnProfile":             b.SetOwnProfile,
+		"AllowContactFromSpaces":    b.AllowContactFromSpaces,
+		"SetAllowContactFromSpaces": b.SetAllowContactFromSpaces,
+		"AddContactFromSpace":       b.AddContactFromSpace,
 	}
 }

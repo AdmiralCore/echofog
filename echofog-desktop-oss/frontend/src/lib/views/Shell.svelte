@@ -167,11 +167,11 @@
   // the members of the spaces see my name and picture: handed over once the core takes them
   const ownProfile = publisher(App, () => $profile);
   async function refresh() {
-    ownProfile.tick();
     try { net = await App.GetNetworkStatus(); netStatus.set(net); } catch (_) { /* keep last */ }
     if (!online) {
       try { entries = await App.GetBootstrapNodes(); } catch (_) { /* node not started */ }
     }
+    ownProfile.tick(netState(net) === 'connected' && net?.peerCount > 0);
   }
 
   let offSounds = () => {};
