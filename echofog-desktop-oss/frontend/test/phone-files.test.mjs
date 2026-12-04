@@ -20,7 +20,7 @@ test('the table of the names the phone lacks follows', () => {
   for (const name of ['AcceptFile', 'CancelFile', 'DeclineFile', 'IsRiskyFile', 'ListFileTransfers']) {
     assert.ok(!listed().includes(name), `${name} is on the phone now`);
   }
-  const table = src('platform.js').split('NAMES_NOT_ON_PHONE = split({')[1];
+  const table = src('platform.js').split('NAMES_NOT_ON_PHONE = split({')[1].replace(/^\s*\/\/.*\r?\n/gm, '');
   const group = (key) => table.match(new RegExp(`\\n  ${key}:\\s*((?:'[^']*'\\s*\\+?\\s*)+)`))[1];
   assert.match(group('fileStore'), /\bPinFile\b/);
   for (const name of ['OpenTransferFile', 'PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile']) {

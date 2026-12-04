@@ -15,5 +15,5 @@ export function failKey(xfer) {
 
 /** Whether this device stopped serving a file it posted in a space. */
 export function withdrawn(xfer, mine) {
-  return false;
+  return !!mine && !!xfer?.group && (!!xfer.cleared || xfer.error === 'expired: nobody took the file');
 }

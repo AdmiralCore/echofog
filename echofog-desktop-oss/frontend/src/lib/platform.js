@@ -2,7 +2,7 @@
 // Android yet" is not shown (E19-5). Take a name out of the list when the phone learns it.
 export const NOT_ON_PHONE = [
   'calls', // calls and voice rooms
-  'files', // sending a file
+  'fileStore', // keeping a received file out of the clean-up
   'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat
   'sounds', // the sound pack of a space
@@ -16,6 +16,9 @@ export const NOT_ON_PHONE = [
   'anon', // the anonymous mode
   'proxy', // a proxy or Tor
 ];
+
+/** True in the Android app. */
+export const onPhone = () => typeof window !== 'undefined' && !!window.__efandroid;
 
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */
 export const offers = (what) => typeof window === 'undefined' || !window.__efandroid || !NOT_ON_PHONE.includes(what);
@@ -41,10 +44,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'StartGroupCall StartNativeScreen StartNativeScreenAudio StartRoomCall StartStream StartWhisper ' +
     'StopScreenShare StopWhisper StreamRewindStatus SubmitCallAnswer SwitchCallRelay ThrowRoomReaction ' +
     'UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream WhisperActive',
-  files:
-    'AcceptFile CancelFile DeclineFile IsRiskyFile ListFileTransfers OfferDroppedFiles ' +
-    'OpenTransferFile PickAndSendFile PickAndSendGroupFile PinFile SendPickedFile SendPickedGroupFile ' +
-    'ShowTransferFile',
+  fileStore:
+    'PinFile',
   saved:
     'ListSavedMessages SaveMessage SaveTextFile UnsaveMessage',
   notify:
@@ -84,11 +85,15 @@ export const NAMES_NOT_ON_PHONE = split({
     'VaultExecuteWithdraw VaultRequestWithdraw',
   host:
     'ChangePassword CheckRecoveryPhrase DeleteProfile ForgetUnlock GetRememberedUnlock Lock Login ' +
-    'Logout Recover Register RememberUnlock TriggerPanicButton',
+    'Logout Recover Register RememberUnlock TriggerPanicButton ' +
+    // choosing, opening and saving a file: the host's own dialogs (E19-PHONE-FILES-1b)
+    'OpenTransferFile PickAndSendFile PickAndSendGroupFile ShowTransferFile',
   desktop:
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
-    'TakeStartLink',
+    'TakeStartLink ' +
+    // files dropped on the window
+    'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
     'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
     'ChatAchievements ChatWrapped ClearMediaCache ConnectionReport ExportLogs GetLogs GetLogsText ' +

@@ -49,7 +49,7 @@ const GATES = [
 for (const [file, what, shape] of GATES) {
   test(`${file} asks before it offers: ${what}`, () => {
     const s = src(file);
-    assert.match(s, /import \{ offers \} from '\.\.\/(\.\.\/)?platform\.js'|import \{ offers \} from '\.\.\/platform\.js'/);
+    assert.match(s, /import \{ offers(, \w+)* \} from '(\.\.\/)+platform\.js'/);
     assert.match(s, shape);
   });
 }
