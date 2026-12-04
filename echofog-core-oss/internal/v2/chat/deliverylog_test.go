@@ -3,11 +3,14 @@ package chat
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
 
 type lines struct {
@@ -74,6 +77,44 @@ func TestADepositIsWrittenWithoutContentOrWholeKeys(t *testing.T) {
 	} {
 		if strings.Contains(got, secret) {
 			t.Fatalf("the journal holds %s:\n%s", name, got)
+		}
+	}
+}
+
+func TestAFailedLetterIsWrittenWithTheReasonItFailedFor(t *testing.T) {
+	w := newWorld(t)
+	out := &lines{}
+	w.tune = func(sc *ServiceConfig) { sc.Log = slog.New(slog.NewTextHandler(out, nil)) }
+	a, b := w.newPeer(), w.newPeer()
+	w.mu.Lock()
+	w.down[b.self.Device] = true
+	w.mailDown = true
+	w.mu.Unlock()
+	id := w.send(a, b, "never arrives")
+	w.tick(a)
+	w.clock.Add(7*24*time.Hour + time.Minute)
+	w.tick(a)
+	a.svc.Wait()
+	var failed string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.Contains(l, "state=failed") && strings.Contains(l, "msg="+hex.EncodeToString(id[:4])) {
+			failed = l
+		}
+	}
+	if !strings.Contains(failed+" ", "reason=expired ") {
+		t.Fatalf("the line of an expired letter %q; journal:\n%s", failed, out.String())
+	}
+}
+
+func TestAMailboxThatRefusesAndOneThatIsSilentAreToldApart(t *testing.T) {
+	for want, err := range map[string]error{
+		"mailbox-refused": mailbox.ErrRefused,
+		"unknown-queue":   mailbox.ErrUnknownQueue,
+		"bad-pow":         mailbox.ErrPowInvalid,
+		"no-answer":       fmt.Errorf("deposit: %w", mailbox.ErrNoAnswer),
+	} {
+		if got := ErrorClass(err); got != want {
+			t.Errorf("%v: %q, want %q", err, got, want)
 		}
 	}
 }
