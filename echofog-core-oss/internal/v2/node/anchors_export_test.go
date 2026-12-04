@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"net/netip"
 
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
@@ -20,6 +21,15 @@ var SetAnchorDialHook = func(r *Runtime, f func(BootstrapTarget) DialOpt) { r.an
 
 // AnchorPool are the anchors the node may choose now.
 var AnchorPool = func(r *Runtime) []AnchorCandidate { return r.anchorPool(func() []AnchorCandidate { return nil })() }
+
+// DialOwnAnchor reaches an anchor of the node as its receiver does, and lets the stream go.
+var DialOwnAnchor = func(ctx context.Context, r *Runtime, device [32]byte) error {
+	c, err := r.ownAnchorDialer().Dial(ctx, device)
+	if err == nil {
+		c.Close()
+	}
+	return err
+}
 
 // MailBatch is how the letters of one answer reach the chat.
 var MailBatch = mailBatch

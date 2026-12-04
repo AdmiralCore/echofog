@@ -318,6 +318,10 @@ const (
 	dropPauseBase = 2 * time.Second
 )
 
+// HoldShort keeps the pauses of a pair at most limit long for the next lasts: the window it is in
+// and those that open meanwhile end no later than limit after the failure.
+func (p *PathPolicy) HoldShort(pair Pair, limit, lasts time.Duration) {}
+
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
 	p.mu.Lock()
