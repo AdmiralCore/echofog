@@ -1,7 +1,8 @@
 // What the Android app cannot do yet is not offered there: a button that could only answer "not available on
 // Android yet" is not shown (E19-5). Take a name out of the list when the phone learns it.
 export const NOT_ON_PHONE = [
-  'calls', // calls and voice rooms
+  'videoCall', // a call with the camera
+  'groupCall', // calls of groups and voice rooms
   'fileStore', // keeping a received file out of the clean-up
   'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat

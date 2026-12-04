@@ -51,7 +51,21 @@ in its own dialog first.
   Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
 - Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
   `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
-  a leaf of a call tree. The microphone and camera of the page are the host's to allow (not done yet).
+  a leaf of a call tree. No call starts without the user's yes on a button of the host: `InviteToCall` is held until
+  the host's dialog is answered; the page's microphone and `JoinRoom` are covered by that yes, by "accept" of an
+  incoming call, or are asked about in a dialog of their own. A yes counts for one call (the one it was said about)
+  and for a minute. The host reads the arguments of the two itself and refuses what is not exactly the plain strings
+  the adapter writes (two for `JoinRoom`, one for `InviteToCall`; no escapes), so that a yes is never spent on a call
+  the host could not name. The host then holds `JoinRoom` until the phone is ready: the microphone permission (asked at the
+  call) and the service of the call; it ends both with `LeaveRoom`, with the page, with the call in the core, with
+  "end" in its notification, or when the media link stays down for a minute. The page gets the microphone only, never
+  the camera yet.
+- The phone rings by itself (a notification with "accept" and "decline" and the host's own screen), while the user
+  stays connected or the window is in front; the page does not ring there. Host requests: `call.accepted` takes the
+  accepted ring once (`callId`, `coordinator`, `from`, `name`, or `null`); `call.route`, `call.speaker` and
+  `call.earpiece` answer `route` (`bluetooth`, `wired`, `earpiece`, `speaker`, or empty outside a call), the last two
+  after moving the sound. There is no request that accepts or starts a call. Events of the host: `call:accept` (ask
+  for `call.accepted`) and `call:hangup` (the user ended the call outside the page: leave it).
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
@@ -59,8 +73,8 @@ nothing. `message:state` (`id`, `state`) comes when a message of ours moves on; 
 `online`) is looked up every 3 s while the app is in front; `group:event` carries `kind` (`requests`,
 `members`, `added`, `removed`, `history`, `look`), `groupId` and, for `removed`, `reason`. `efbridge:resync`
 says events may have been lost (the queue overflowed, or the app came back to the front): the adapter reads
-every chat of `ChatList` again. A screen of a call has to read `GetCallSlots` and `GetCallRoster` after it too (not
-done yet).
+every chat of `ChatList` again, and a screen that listens to `call:resync` gets `roster` (`GetCallRoster`) and `slots`
+(`GetCallSlots`, all that are taken: a slot not among them is free).
 
 Events of calls carry identifiers and flags only, never a text or an address: `call:incoming` and `call:missed`
 (`callId`, `coordinator`, `from`, `timestamp`; only a contact rings), `call:media_slot` (`slot`, `kind`, `peer`,

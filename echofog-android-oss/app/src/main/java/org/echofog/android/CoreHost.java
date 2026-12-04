@@ -126,6 +126,15 @@ final class CoreHost implements Bridge.Core {
         state.window(visible);
     }
 
+    /** A call runs, or not. */
+    void call(boolean running) {
+        state.call(running);
+    }
+
+    boolean windowVisible() {
+        return state.windowVisible();
+    }
+
     /** The foreground service lives, or not. */
     void service(boolean alive) {
         state.service(alive);
@@ -141,7 +150,8 @@ final class CoreHost implements Bridge.Core {
 
             @Override
             public boolean windowVisible() {
-                return state.windowVisible();
+                // a call keeps the core busy by itself, as a window in front does
+                return state.windowVisible() || CallHost.get().gate().inCall();
             }
 
             @Override
@@ -168,6 +178,7 @@ final class CoreHost implements Bridge.Core {
 
     void start(Context from, StartListener listener) {
         context = from.getApplicationContext();
+        CallHost.get().init(context);
         life.start().whenComplete((ok, e) -> {
             if (e != null) {
                 Log.e(TAG, "the core did not start: " + e.getClass().getSimpleName());
@@ -181,6 +192,14 @@ final class CoreHost implements Bridge.Core {
     public String call(String method, String args) throws Exception {
         life.await(START_WAIT_SECONDS);
         return Mobile.call(method, args);
+    }
+
+    /** An event of the host itself for the page, if one is there. */
+    void tell(String json) {
+        Bridge.Page to = page;
+        if (to != null) {
+            to.post(Bridge.event(json));
+        }
     }
 
     void attach(Bridge.Page next) {
@@ -244,6 +263,7 @@ final class CoreHost implements Bridge.Core {
 
             @Override
             public void onEvent(String json) {
+                CallHost.get().event(json);
                 switch (Alerts.of(json, state.windowVisible())) {
                     case MESSAGE:
                         MessageNotice.message(context);

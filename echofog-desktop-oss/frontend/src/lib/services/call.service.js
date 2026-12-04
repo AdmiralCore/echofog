@@ -400,6 +400,12 @@ class CallService {
     // the core notices a broken loopback first, often long before the page does
     EventsOn('call:media_link', ({ up } = {}) => (up ? this.linkUp() : this.link?.lost()));
     EventsOn('call:roster', (r) => this.applyRoster(r));
+    // the phone lost events: the roster and the slots as the core holds them now
+    EventsOn('call:resync', ({ roster, slots } = {}) => {
+      if (!this.pc) return;
+      this.applyRoster(roster);
+      (slots || []).forEach((ev) => this.onSlot(ev));
+    });
     EventsOn('call:stream_announced', (st) => this.onStreamAnnounced(st));
     EventsOn('call:stream_closed', ({ streamId }) => { log.info('call', 'stream closed', { streamId }); this.onStreamClosed(streamId); });
     EventsOn('call:active_speaker', ({ speaker, speaking }) => {

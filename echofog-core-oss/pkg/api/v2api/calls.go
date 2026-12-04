@@ -77,6 +77,16 @@ type CallBackend struct {
 	sender   CallSender
 	upload   int    // declared upstream bandwidth used to size call streams
 	backdrop string // the animated background the others see on our call tile
+	// node names the account of a call member (SetMemberNodes); nil: the roster carries none
+	node func(types.PeerID) (string, bool)
+}
+
+// SetMemberNodes tells the backend whose account a call member (a device) is. The call keeps naming its
+// members by device; the roster carries the account beside each.
+func (b *CallBackend) SetMemberNodes(node func(types.PeerID) (string, bool)) {
+	b.mu.Lock()
+	b.node = node
+	b.mu.Unlock()
 }
 
 // NewCallBackend builds the backend over the call layer.
@@ -218,6 +228,10 @@ func (b *CallBackend) GetCallRoster() dto.CallRosterDTO {
 		r.Members = append(r.Members, m.String())
 	}
 	sort.Strings(r.Members)
+	b.mu.Lock()
+	node := b.node
+	b.mu.Unlock()
+	r.People = callPeople(append([]types.PeerID{b.calls.Self(), s.Coordinator}, s.Members...), node)
 	for p, bd := range s.Backdrops {
 		if r.Backdrops == nil {
 			r.Backdrops = make(map[string]string, len(s.Backdrops))
@@ -225,6 +239,26 @@ func (b *CallBackend) GetCallRoster() dto.CallRosterDTO {
 		r.Backdrops[p.String()] = bd
 	}
 	return r
+}
+
+// callPeople lists whose account each of the call members is: every member ID once, those nobody
+// can name left out.
+func callPeople(members []types.PeerID, node func(types.PeerID) (string, bool)) []dto.CallMemberDTO {
+	if node == nil {
+		return nil
+	}
+	var out []dto.CallMemberDTO
+	seen := make(map[types.PeerID]bool, len(members))
+	for _, m := range members {
+		if seen[m] {
+			continue
+		}
+		seen[m] = true
+		if account, ok := node(m); ok {
+			out = append(out, dto.CallMemberDTO{Peer: m.String(), Node: account})
+		}
+	}
+	return out
 }
 
 // SetCallBackdrop picks the animated background the others see on this node's call tile ("" for

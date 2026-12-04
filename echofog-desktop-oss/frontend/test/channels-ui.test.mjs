@@ -12,7 +12,8 @@ test('the head of a space offers no call: calls belong to its voice rooms', () =
   assert.match(header, /\$: calls = !space;/, 'only a chat keeps the call buttons');
   assert.doesNotMatch(header, /hasRooms/, 'the fallback that rang a whole space is gone');
 
-  const gate = header.match(/\{#if calls\}([\s\S]*?)\{\/if\}/);
+  // (a phone offers the video button, and the calls of a group, only when it can make them)
+  const gate = header.match(/\{#if calls && [^}]*\}([\s\S]*?)\{\/if\}\s*\{\/if\}/);
   assert.ok(gate, 'the call buttons sit behind their own condition');
   assert.match(gate[1], /dispatch\('call', false\)/, 'the phone button is the one behind it');
   assert.match(gate[1], /dispatch\('call', true\)/, 'the video button is the one behind it');

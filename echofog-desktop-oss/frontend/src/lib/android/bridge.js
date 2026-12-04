@@ -16,6 +16,7 @@ const NOTICE_ID = 'android-notice';
 const CHANGE = 'conv:change';
 const FILE = 'file:transfer';
 const RESYNC = 'efbridge:resync'; // events were lost: what is shown is read again
+const CALL_RESYNC = 'call:resync'; // the same for a call: the roster and the slots as the core holds them now
 // a change of more messages than this is not read one by one: the screen reads the chat again
 const CHANGE_LIMIT = 50;
 
@@ -116,6 +117,13 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     win.__efandroid = {
       connection: () => ask('connection'),
       setConnection: (on) => ask(on ? 'connection.ask' : 'connection.off'),
+      // the phone's side of a call: the ring the user accepted, and where the sound goes. There is no request
+      // that accepts a call or starts one: the user does that on the host's own buttons.
+      call: {
+        accepted: () => ask('call.accepted'),
+        route: () => ask('call.route'),
+        speaker: (on) => ask(on ? 'call.speaker' : 'call.earpiece'),
+      },
     };
   }
 
@@ -139,6 +147,13 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     const read = again ? [] : await Promise.all(ids.map((id) => App.ChatMessage(ref, id).catch(() => null)));
     dispatch(CHANGE, { ref, conversation, messages: read.filter(Boolean), reload: again, rev });
   }
+  async function readCallAgain() {
+    if (!listeners.get(CALL_RESYNC)?.size) return;
+    const App = win.go.main.App;
+    const [roster, slots] = await Promise.all([App.GetCallRoster(), App.GetCallSlots()]);
+    dispatch(CALL_RESYNC, { roster, slots: slots || [] });
+  }
+
   // The phone's event of a changed transfer names it and nothing else: the transfers are read by call. Signals
   // that come while a read runs share the next one.
   let wanted = new Set();
@@ -176,7 +191,11 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     try { ev = JSON.parse(json); } catch (_) { return; }
     // only an event that carries the desktop's name has listeners among the screens
     if (typeof ev?.event !== 'string') return;
-    if (ev.event === RESYNC) inTurn(readAgain);
+    if (ev.event === RESYNC) {
+      // a call is not held up by the reading of the chats
+      readCallAgain().catch((err) => console.error('call resync', err));
+      inTurn(readAgain);
+    }
     else if (ev.event === FILE && ev.data && !ev.data.state) fileNews(ev.data.id);
     else if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
     else if (ev.data?.ref) inTurn(() => chatChange(ev.data));

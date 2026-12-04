@@ -72,6 +72,10 @@ public final class Harness extends Instrumentation {
                 case "call":
                     answer.put("out", call(ask.getString("cmd"), ask.optString("args", "{}")));
                     break;
+                case "dial": // a session with the node of a card, as a test's other side gives it
+                    answer.put("out", (String) app().loadClass("mobile.Mobile").getMethod("dial", String.class)
+                            .invoke(null, new JSONObject().put("envelope", ask.getString("card")).toString()));
+                    break;
                 case "seal":
                     seal(ask.getString("phrase"));
                     break;

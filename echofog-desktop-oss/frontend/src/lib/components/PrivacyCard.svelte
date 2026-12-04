@@ -5,7 +5,7 @@
   import { short, when } from '../format.js';
   import { loadChats } from '../stores/chats.js';
   import { isV2 } from '../stores/protocol.js';
-  import { offers } from '../platform.js';
+  import { onPhone } from '../platform.js';
   import Toggle from './ui/Toggle.svelte';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
@@ -17,8 +17,8 @@
   let busy = '';
   let saved = false;
   let receipts = null; // null: the node has no such setting
-  // a node that takes no calls has nothing to choose about them; the choice it keeps is sent back as it was
-  const takesCalls = offers('calls');
+  // the phone rings for contacts only and has no choice of it yet: the choice it keeps is sent back as it was
+  const takesCalls = !onPhone();
 
   async function load() {
     try {
