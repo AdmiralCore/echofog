@@ -85,6 +85,8 @@ type v2Settings struct {
 	// NetClass is the user's network class (SURV-8b): "" automatic (the platform report, else wired),
 	// "wired" or "mobile". It outranks the platform report.
 	NetClass string `json:"net_class,omitempty"`
+	// Volunteer is the voluntary mail server (K10); nil: never turned on.
+	Volunteer *volunteerSetting `json:"volunteer,omitempty"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,

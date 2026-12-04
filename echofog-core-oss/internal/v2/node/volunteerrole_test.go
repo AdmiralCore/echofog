@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -117,5 +118,17 @@ func TestTheMailServerOfAVolunteer(t *testing.T) {
 		if draining != errors.Is(err, mailbox.ErrRefused) {
 			t.Errorf("draining %v: %v", draining, err)
 		}
+	}
+}
+
+// A node that listens nowhere and knows no public address of its own passes only the word of its
+// owner.
+func TestTheSelfCheckOfANodeWithoutAnAddress(t *testing.T) {
+	n := newTestNode(t, cards.Hidden, false, nil, nil)
+	n.start(t)
+	res := n.rt.VolunteerSelfCheck(context.Background(), true)
+	want := []string{node.CheckPublicIP, node.CheckPort, node.CheckOutside}
+	if res.Offer || !slices.Equal(res.Failed, want) {
+		t.Fatalf("%+v", res)
 	}
 }

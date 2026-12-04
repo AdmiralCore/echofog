@@ -286,3 +286,8 @@ func (r *Runtime) watchVolunteers(book *VolunteerBook) {
 		}
 	}
 }
+
+// VolunteerSelfCheck runs the self-check of this node.
+func (r *Runtime) VolunteerSelfCheck(ctx context.Context, alwaysOn bool) SelfCheckResult {
+	return SelfCheckResult{}
+}
