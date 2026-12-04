@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"sort"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -17,6 +18,11 @@ type Receiver interface {
 	Receive(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) bool
 }
 
+// Taker is a Receiver that also tells when what it took could not be written down.
+type Taker interface {
+	Take(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error)
+}
+
 // OnIncoming takes every message chat/2 delivers from an authenticated account and gives it to the
 // part that owns it: a file offer or a voice message to the files, a log event or a sync message to the
 // conversation engine, a join request to the groups. It reports whether the message was one of these,
@@ -27,42 +33,53 @@ type Receiver interface {
 // events are taken from a blocked member as from anybody (dropping them would only make the logs differ);
 // what the member may do in the group is the group's business.
 func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) bool {
+	taken, _ := a.TakeIncoming(ctx, from, pm)
+	return taken
+}
+
+// TakeIncoming is OnIncoming that also tells when the message could not be written down
+// (convlog.ErrStore): it must not be acknowledged, so that it comes again. Every refusal is final.
+func (a *App) TakeIncoming(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) (bool, error) {
 	if pm == nil {
-		return false
+		return false, nil
 	}
 	blocked := a.blockedNode(from)
 	switch pm.GetType() {
 	case chatpb.PersonalMessageType_MSG_TYPE_FILE:
 		if !blocked {
-			_ = a.OnFileOffer(from, pm)
+			if err := a.OnFileOffer(from, pm); errors.Is(err, convlog.ErrStore) {
+				return true, err
+			}
 		}
-		return true
+		return true, nil
 	case chatpb.PersonalMessageType_MSG_TYPE_VOICE:
 		if !blocked {
-			_, _ = a.OnVoice(from, pm)
+			if _, err := a.OnVoice(from, pm); errors.Is(err, convlog.ErrStore) {
+				return true, err
+			}
 		}
-		return true
+		return true, nil
 	}
 	if a.isCallWire(pm) {
-		return a.OnGroupCall(ctx, from, pm)
+		return a.OnGroupCall(ctx, from, pm), nil
 	}
 	if blocked {
 		switch raw := pm.GetConvEvent(); {
 		case len(pm.GetConvSync()) > 0:
-			return true
+			return true, nil
 		case len(raw) > 0:
 			if cid, ok := convlog.PeekConv(raw); !ok || !a.isGroupConv(cid) {
-				return true
+				return true, nil
 			}
 		default:
-			return a.isJoin(pm) // a join request is the blocked contact's own business with us
+			return a.isJoin(pm), nil // a join request is the blocked contact's own business with us
 		}
 	}
 	var fresh *convlog.Conv // the direct chat of a request this message may begin
 	if !blocked {
 		// who may write, and the bounds of message requests (gate.go)
 		if pm, fresh = a.admit(ctx, from, pm); pm == nil {
-			return true
+			return true, nil
 		}
 		a.noteCarrier(from, pm) // before it shows: it may be read at once
 	}
@@ -71,16 +88,22 @@ func (a *App) OnIncoming(ctx context.Context, from [32]byte, pm *chatpb.Personal
 		node = hex.EncodeToString(from[:])
 		a.holdRequest(node)
 	}
-	r, ok := a.cfg.Convs.(Receiver)
-	taken := ok && r.Receive(ctx, from, pm)
+	var taken bool
+	var err error
+	switch r := a.cfg.Convs.(type) {
+	case Taker:
+		taken, err = r.Take(ctx, from, pm)
+	case Receiver:
+		taken = r.Receive(ctx, from, pm)
+	}
 	if fresh != nil {
 		a.settleRequest(node, *fresh)
 		a.trimRequests()
 	}
 	if taken {
-		return true
+		return true, err
 	}
-	return a.OnGroupMessage(ctx, from, pm)
+	return a.OnGroupMessage(ctx, from, pm), nil
 }
 
 func (a *App) isJoin(pm *chatpb.PersonalMessageProto) bool {
@@ -132,8 +155,8 @@ func (a *App) groupOfSender(ctx context.Context, node [32]byte) string {
 func (a *App) ChatEvents(st *ChatStates) chat.Events {
 	return chat.Events{
 		Message: func(in chat.Incoming) error {
-			a.OnIncoming(context.Background(), in.From, in.Message)
-			return nil
+			_, err := a.TakeIncoming(context.Background(), in.From, in.Message)
+			return err
 		},
 		Status: func(id [16]byte, s chat.State) {
 			if st != nil {

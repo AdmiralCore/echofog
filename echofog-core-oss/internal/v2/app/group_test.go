@@ -174,7 +174,7 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 		g.hold = &holder{}
 		g.fileDir = t.TempDir()
 		eng, err := convsync.New(convsync.Config{
-			Pub: g.pub, Sign: sign, Store: newKV(), IDs: ids, Net: engNet{port}, Dir: w,
+			Pub: g.pub, Sign: sign, Store: groupLogStore(newKV()), IDs: ids, Net: engNet{port}, Dir: w,
 			Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 			Now: w.clk.Now,
 		})
@@ -1670,7 +1670,7 @@ func TestAJoinMessageStillQueuedIsNotSentAgain(t *testing.T) {
 	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
 		t.Fatal(err)
 	}
-	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox} {
+	for i, st := range []chat.State{chat.StateWaiting, chat.StateMailbox, chat.StateStale} {
 		at(st)
 		w.clk.off.Store(int64(time.Duration(i+1) * 31 * time.Minute))
 		if n := bob.app.RetryPendingJoins(ctx); n != 0 || w.joinsSent(bob) != 1 {

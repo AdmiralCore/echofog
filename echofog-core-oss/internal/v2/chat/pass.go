@@ -21,6 +21,7 @@ const (
 // Tick works on the outbox items that are due and returns when it is done with them. An account
 // another pass works on is left to that pass.
 func (s *Service) Tick(ctx context.Context) error {
+	s.replay(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for _, to := range s.pick() {
@@ -38,6 +39,7 @@ func (s *Service) Tick(ctx context.Context) error {
 // Dispatch is Tick that does not wait for the network; the runtime calls it on a timer. What finds
 // no free worker stays due. Wait returns when the workers it left are done.
 func (s *Service) Dispatch(ctx context.Context) {
+	s.replay(ctx)
 	for _, to := range s.pick() {
 		select {
 		case s.places <- struct{}{}:

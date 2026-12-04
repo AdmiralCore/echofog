@@ -28,6 +28,8 @@ const (
 type kvStorage struct {
 	kv  store.KV
 	ids *store.IDs
+	// held, when not nil, collects the keys to delete (hold)
+	held [][]byte
 }
 
 var (
@@ -43,8 +45,27 @@ func (s *kvStorage) Set(key, value []byte) error {
 }
 
 func (s *kvStorage) Get(key []byte) ([]byte, error) { return s.kv.Get(key) }
-func (s *kvStorage) Delete(key []byte) error        { return s.kv.Delete(key) }
-func (s *kvStorage) Close()                         {}
+func (s *kvStorage) Delete(key []byte) error {
+	if s.held != nil {
+		s.held = append(s.held, append([]byte(nil), key...))
+		return nil
+	}
+	return s.kv.Delete(key)
+}
+
+// hold keeps the deletes that follow until apply; drop forgets those that apply did not take. The
+// caller holds Crypto.mu, as everybody who deletes does.
+func (s *kvStorage) hold() { s.held = [][]byte{} }
+
+func (s *kvStorage) apply() {
+	for _, k := range s.held {
+		_ = s.kv.Delete(k)
+	}
+	s.held = nil
+}
+
+func (s *kvStorage) drop()  { s.held = nil }
+func (s *kvStorage) Close() {}
 
 func (s *kvStorage) Exists(key []byte) bool {
 	ok, err := s.kv.Has(key)

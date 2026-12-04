@@ -11,6 +11,7 @@ import (
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -324,9 +325,19 @@ func (m *MailboxMail) Deposit(ctx context.Context, node [32]byte, envelope []byt
 	if !ok {
 		return ErrNoMailbox
 	}
-	if !m.Now().Before(t.NotAfter) {
+	err := m.DepositTo(ctx, t, envelope)
+	if errors.Is(err, ErrNoQueue) {
 		m.Dir.Delete(node)
-		return ErrNoMailbox
+		return fmt.Errorf("%w: %w", ErrNoMailbox, err)
+	}
+	return err
+}
+
+// DepositTo hands the envelope to the queue t. A queue that ended or that its relay does not know is
+// ErrNoQueue, one that takes no more for now is ErrQueueFull.
+func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []byte) error {
+	if !m.Now().Before(t.NotAfter) {
+		return ErrNoQueue
 	}
 	if len(envelope) > chatpb.MaxEnvelope {
 		return mailbox.ErrTooLarge
@@ -339,15 +350,22 @@ func (m *MailboxMail) Deposit(ctx context.Context, node [32]byte, envelope []byt
 	for _, via := range m.Via() {
 		st, err := m.Sender.Deposit(ctx, via, mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}, envelope)
 		if err != nil {
-			last = err
+			last = named(err)
 			continue
 		}
 		switch st {
 		case mailbox.StatusStored:
 			return nil
 		case mailbox.StatusUnknownQueue:
-			m.Dir.Delete(node)
-			return ErrNoMailbox
+			return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
+		case mailbox.StatusFull:
+			return ErrQueueFull
+		case mailbox.StatusTooLarge:
+			return mailbox.ErrTooLarge
+		case mailbox.StatusRefused:
+			return mailbox.ErrRefused
+		case mailbox.StatusPowRequired:
+			return mailbox.ErrPowInvalid
 		case mailbox.StatusRelayUnreachable:
 			last = fmt.Errorf("chat: relay unreachable through %x", via[:4])
 		default:
@@ -355,4 +373,20 @@ func (m *MailboxMail) Deposit(ctx context.Context, node [32]byte, envelope []byt
 		}
 	}
 	return last
+}
+
+// named gives an ERROR frame of a relay the name of what it says, so that the journal and the reason
+// of a letter tell the refusals apart.
+func named(err error) error {
+	var re *mailbox.RemoteError
+	if !errors.As(err, &re) {
+		return err
+	}
+	switch re.Code {
+	case mailbox.CodePowInvalid:
+		return fmt.Errorf("%w: %w", mailbox.ErrPowInvalid, err)
+	case uint32(frame.CodeRefused):
+		return fmt.Errorf("%w: %w", mailbox.ErrRefused, err)
+	}
+	return err
 }

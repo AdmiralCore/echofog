@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,8 @@ import (
 )
 
 var (
+	// ErrStore is an event that could not be written: it may be taken another time.
+	ErrStore          = errors.New("the log could not be written")
 	ErrNotParticipant = errors.New("the author does not take part in this conversation")
 	ErrForbidden      = errors.New("not allowed")
 	ErrConvMismatch   = errors.New("the event belongs to another conversation")
@@ -1033,11 +1036,15 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		l.mu.Unlock()
 		l.notify(rch)
 		if err != nil {
-			return id, false, err
+			return id, false, fmt.Errorf("%w: %w", ErrStore, err)
 		}
 		return id, false, aerr
 	}
-	err = t.commit(l.marker(e, false), id.String())
+	if err = t.commit(l.marker(e, false), id.String()); err != nil {
+		// not written: the membership history held in memory must not have it either
+		l.forget(t, e, pos{e.Lamport, id.String()})
+		err = fmt.Errorf("%w: %w", ErrStore, err)
+	}
 	l.release(bc)
 	var ch *Change
 	if err == nil {

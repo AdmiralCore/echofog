@@ -1226,7 +1226,7 @@ func (a *App) stillQueued(r groupRec, to string) bool {
 		return false
 	}
 	st, known := out.Status([16]byte(raw))
-	return known && (st == chat.StateWaiting || st == chat.StateMailbox)
+	return known && (st == chat.StateWaiting || st == chat.StateMailbox || st == chat.StateStale)
 }
 
 // askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and,

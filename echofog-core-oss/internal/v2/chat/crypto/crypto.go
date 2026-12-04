@@ -650,6 +650,12 @@ func (c *Crypto) Start(peer *objects.Prekeys, dl *objects.DeviceList, first []by
 // ErrRejected (one text, AD20) and leaves no trace: no session, no used one-time prekey. An init
 // that was accepted before is ErrDuplicate.
 func (c *Crypto) Accept(sender *objects.Prekeys, dl *objects.DeviceList, init []byte) ([]byte, error) {
+	return c.AcceptPersist(sender, dl, nil, init, nil)
+}
+
+// AcceptPersist is Accept with the plaintext stored through persist before the session is saved and
+// the one-time prekey is used up: when persist fails, the same init can be accepted again.
+func (c *Crypto) AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, id, init []byte, persist PersistFunc) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -689,9 +695,17 @@ func (c *Crypto) Accept(sender *objects.Prekeys, dl *objects.DeviceList, init []
 		return nil, ErrDuplicate
 	}
 	bundle := keymanager.PublicBundle{PeerID: sender.DeviceID, IdentityKey: ik}
+	// the engine uses the one-time prekey up as soon as the init opens: that waits for the text
+	c.keysDB.hold()
+	defer c.keysDB.drop()
 	sess, plain, err := c.eng.Accept(pkt, bundle)
 	if err != nil {
 		return nil, ErrRejected
+	}
+	if persist != nil {
+		if err := persist(sender.DeviceID[:], id, plain); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.keepPrev(sender.DeviceID); err != nil {
 		return nil, err
@@ -700,6 +714,7 @@ func (c *Crypto) Accept(sender *objects.Prekeys, dl *objects.DeviceList, init []
 		return nil, err
 	}
 	c.sm.MarkInitSeen(pkt.EphemeralKey)
+	c.keysDB.apply()
 	if err := c.bind(sender.DeviceID, dl.NodeID); err != nil {
 		return nil, err
 	}
@@ -738,6 +753,11 @@ func (c *Crypto) Encrypt(device [32]byte, plain []byte) ([]byte, error) {
 // Decrypt opens a SecureMessage from the device of an existing session. A failure never touches
 // the session (K8): the session is stored only after the message opened.
 func (c *Crypto) Decrypt(device [32]byte, msg []byte) ([]byte, error) {
+	return c.DecryptPersist(device, nil, msg, nil)
+}
+
+// DecryptPersist is Decrypt with the plaintext stored through persist before the session is saved.
+func (c *Crypto) DecryptPersist(device [32]byte, id, msg []byte, persist PersistFunc) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -762,15 +782,25 @@ func (c *Crypto) Decrypt(device [32]byte, msg []byte) ([]byte, error) {
 			if plain, err = prev.sess.RatchetDecrypt(em); err != nil {
 				continue
 			}
-			if err := c.sm.Save(prevID(device, prev.seq), prev.sess); err != nil {
+			if err := c.save(prevID(device, prev.seq), prev.sess, device, id, plain, persist); err != nil {
 				return nil, err
 			}
 			return plain, nil
 		}
 		return nil, ErrRejected
 	}
-	if err := c.sm.Save(types.PeerID(device), sess); err != nil {
+	if err := c.save(types.PeerID(device), sess, device, id, plain, persist); err != nil {
 		return nil, err
 	}
 	return plain, nil
+}
+
+// save stores the text of a letter and then the session that opened it. c.mu is held.
+func (c *Crypto) save(slot types.PeerID, sess *x3dh.X3DHSession, device [32]byte, id, plain []byte, persist PersistFunc) error {
+	if persist != nil {
+		if err := persist(device[:], id, plain); err != nil {
+			return err
+		}
+	}
+	return c.sm.Save(slot, sess)
 }
