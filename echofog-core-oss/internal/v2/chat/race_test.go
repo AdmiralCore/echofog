@@ -158,11 +158,11 @@ func TestAHealthySessionCarriesTheLettersAndCallsNobody(t *testing.T) {
 	for _, s := range []string{"one", "two", "three"} {
 		id := w.send(a, b, s)
 		w.pass(a, 5*time.Second)
+		a.svc.Wait() // the mailbox may take the letter before the session answers
 		if st := status(a, id); st != StateDelivered {
 			t.Fatalf("%s: %v", s, st)
 		}
 	}
-	a.svc.Wait()
 	if n := w.deposits(b); n != 3 {
 		t.Fatalf("%d deposits, want one of each letter", n)
 	}
@@ -219,8 +219,8 @@ func TestAHangingSessionDoesNotHoldTheLetter(t *testing.T) {
 	id := w.send(a, b, "past the silence")
 	began := time.Now()
 	w.pass(a, 5*time.Second)
-	if took := time.Since(began); took < DirectHedge || took > DirectHedge+2*time.Second {
-		t.Errorf("the letter was in the box after %v, want about %v", took, DirectHedge)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the letter was in the box after %v, want at once", took)
 	}
 	if st := status(a, id); st != StateMailbox {
 		t.Fatalf("status %v", st)
