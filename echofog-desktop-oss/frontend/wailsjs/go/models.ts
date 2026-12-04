@@ -2483,6 +2483,7 @@ export namespace node {
 	export class VoiceClipDTO {
 	    audio?: string;
 	    fetching?: boolean;
+	    failed?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new VoiceClipDTO(source);
@@ -2492,6 +2493,7 @@ export namespace node {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.audio = source["audio"];
 	        this.fetching = source["fetching"];
+	        this.failed = source["failed"];
 	    }
 	}
 	export class VoiceRequest {

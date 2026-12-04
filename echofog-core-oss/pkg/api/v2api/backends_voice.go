@@ -61,7 +61,7 @@ func (b *MsgBackend) ChatSendVoice(ref ChatRef, req VoiceRequest) (ChatMessage, 
 	return b.names().msg(m), nil
 }
 
-// ChatVoiceClip is the audio of a voice message; a clip that is still on its way says so.
+// ChatVoiceClip is the audio of a voice message; a clip that is still on its way, or whose download failed, says so.
 func (b *MsgBackend) ChatVoiceClip(ref ChatRef, id string) (VoiceClipDTO, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
@@ -69,6 +69,8 @@ func (b *MsgBackend) ChatVoiceClip(ref ChatRef, id string) (VoiceClipDTO, error)
 	switch {
 	case errors.Is(err, app.ErrVoiceFetching):
 		return VoiceClipDTO{Fetching: true}, nil
+	case errors.Is(err, app.ErrVoiceFailed):
+		return VoiceClipDTO{Failed: true}, nil
 	case err != nil:
 		return VoiceClipDTO{}, Err(err)
 	}

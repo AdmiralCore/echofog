@@ -474,7 +474,7 @@ type VoiceRequest struct {
 	Thread  string `json:"thread,omitempty"`
 }
 
-// VoiceClipDTO is the clip of a voice message: the audio, or word that it is still on its way.
+// VoiceClipDTO is the clip of a voice message: the audio, or word that it is still on its way or failed to come.
 type VoiceClipDTO struct {
 	Audio    string `json:"audio,omitempty"` // base64: Ogg Opus
 	Fetching bool   `json:"fetching,omitempty"`

@@ -344,7 +344,8 @@ func (a *App) SendVoiceNote(ctx context.Context, ref ChatRef, ogg, levels []byte
 }
 
 // VoiceClip is the clean clip of a voice note of the chat. A clip not yet fetched is asked for and ErrVoiceFetching
-// returned: the transfer says when it is there.
+// returned: the transfer says when it is there. A download that failed returns ErrVoiceFailed; the call after that one
+// tries again.
 func (a *App) VoiceClip(ctx context.Context, ref ChatRef, msgID string) ([]byte, error) {
 	m, err := a.ChatMessage(ctx, ref, msgID)
 	if err != nil {
@@ -362,6 +363,19 @@ func (a *App) VoiceClip(ctx context.Context, ref ChatRef, msgID string) ([]byte,
 		return nil, ErrVoiceGone
 	}
 	dir, state, path := x.rec.Dir, x.rec.State, x.rec.Path
+	if dir == DirIn && state == FileFailed {
+		if x.running { // its fetch is still winding down
+			s.mu.Unlock()
+			return nil, ErrVoiceFetching
+		}
+		// said once: the clip goes back on offer, and asking again fetches it
+		x.rec.State, x.rec.Error = FileOffered, ""
+		a.save(x)
+		t := snap(x)
+		s.mu.Unlock()
+		a.emit(t)
+		return nil, ErrVoiceFailed
+	}
 	if state == FileDone {
 		a.touchLocked(x)
 	}
