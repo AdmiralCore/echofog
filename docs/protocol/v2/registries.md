@@ -260,6 +260,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/chat2/seal` | sealed-sender envelope key | services.md §4 |
 | `echofog/chat2/member-seal` | envelope key of a letter to a member of a space | services.md §4.2.2 |
 | `echofog/chat2/member-letter` | signature input prefix of a letter to a member of a space | services.md §4.2.2 |
+| `echofog/card-hash` | hash of a version of an account card | services.md §4.3 |
 | `echofog/call2/sender-key` | per-sender media key | services.md §9 |
 | `echofog/call2/signal` | signature input prefix of forwarded call signals | services.md §9 |
 | `echofog/call2/epoch` | call epoch secret chain | services.md §9 |

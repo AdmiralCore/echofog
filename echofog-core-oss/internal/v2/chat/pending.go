@@ -186,6 +186,10 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 		return nil, chatpb.StatusDuplicate, false, false
 	}
 
+	if status, transient := s.introduce(l.Node, in.Intro); status != chatpb.StatusOK {
+		return nil, status, transient, false
+	}
+
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node
 	var opened bool // the ratchet opened it: what fails from here on is the disk
@@ -226,6 +230,22 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool) (_ *lett
 	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
+}
+
+// introduce hands the intro of a letter to the directory, before anything else of the letter is
+// checked: a stranger's first letter is verified against the keys it brings.
+func (s *Service) introduce(node [32]byte, in *chatpb.Intro) (status uint32, transient bool) {
+	o, ok := s.cfg.Dir.(Introducer)
+	if in == nil || !ok {
+		return chatpb.StatusOK, false
+	}
+	if err := o.Offer(node, in); err != nil {
+		return chatpb.StatusRefused, !errors.Is(err, ErrBadIntro)
+	}
+	s.mu.Lock()
+	delete(s.resolveCache, node) // an answer made before the introduction is out of date
+	s.mu.Unlock()
+	return chatpb.StatusOK, false
 }
 
 // decrypt opens the body of a letter with the session of its device, making the session for an

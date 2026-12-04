@@ -41,6 +41,9 @@ func OldRelayForTest(c *Config) { c.noBoundRendezvous = true }
 // RelayRegistrationsForTest is how many rendezvous IDs this node's relay holds for a node.
 func (r *Runtime) RelayRegistrationsForTest(n NodeID) int { return r.relaySrv.Registrations(n) }
 
+// HoldsRendezvousForTest says whether a relay this node holds a session with took the ID.
+func (r *Runtime) HoldsRendezvousForTest(id [32]byte) bool { return r.relayc.holds(id) }
+
 // KickReachRegisterForTest asks the register loop to run now.
 func (r *Runtime) KickReachRegisterForTest() { r.relayc.kickRegister() }
 

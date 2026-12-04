@@ -234,7 +234,7 @@ message AddressRequest { bytes nonce = 1; }               // Control.address_req
 
 | Field | Limit |
 |---|---|
-| `card_hash` | absent or 8 bytes: the first bytes of the hash of the version of the sender's card |
+| `card_hash` | absent or 8 bytes: the first bytes of SHA-256("echofog/card-hash" ‖ devices/2 envelope ‖ anchors/1 envelope) of the sender's card, the envelopes as they travel in its intro; prekeys are left out, they change every week and no address with them |
 | `profile.version` | not zero; the highest one a receiver saw counts |
 | `profile.name` | 1..64 characters, no space at the ends, no control characters, line separators or direction overrides |
 | `profile.avatar` | absent or ≤ 16384 bytes, and a JPEG or a WebP by its first bytes |

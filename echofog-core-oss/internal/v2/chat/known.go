@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"google.golang.org/protobuf/proto"
 )
 
 // Reason is what the service tells a Reporter about a send.
@@ -91,6 +93,7 @@ const (
 	persistEvery = time.Hour
 	knownVersion = 1
 	knownRecord  = 'a'
+	introRecord  = 'i'
 )
 
 type freshKey struct{}
@@ -104,11 +107,12 @@ func WithFreshStart(ctx context.Context) context.Context {
 // (docs/protocol/v2/chat-addressing.md). Its mutex covers its own maps only: the book, the link, the DHT and the
 // store are never called with it held.
 type KnownDir struct {
-	cfg  KnownDirConfig
-	mu   sync.Mutex
-	accs map[[32]byte]*acct
-	tick uint64
-	bg   sync.WaitGroup // background refreshes
+	cfg    KnownDirConfig
+	mu     sync.Mutex
+	accs   map[[32]byte]*acct
+	intros map[[32]byte]*introduced
+	tick   uint64
+	bg     sync.WaitGroup // background refreshes
 }
 
 // acct is what is kept for one account.
@@ -156,7 +160,10 @@ func NewKnownDir(cfg KnownDirConfig) (*KnownDir, error) {
 	if cfg.MaxAccounts <= 0 {
 		cfg.MaxAccounts = DefaultKnownAccounts
 	}
-	d := &KnownDir{cfg: cfg, accs: map[[32]byte]*acct{}}
+	d := &KnownDir{cfg: cfg, accs: map[[32]byte]*acct{}, intros: map[[32]byte]*introduced{}}
+	if err := d.loadIntroductions(); err != nil {
+		return nil, err
+	}
 	var es []store.Entry
 	var last []byte
 	for len(es) <= cfg.MaxAccounts { // pages: a scan has its own limit
@@ -761,5 +768,188 @@ func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error
 	case <-ctx.Done():
 		_ = st.CloseWithCode(frame.CodeTimeout, "")
 		return nil, ctx.Err()
+	}
+}
+
+// Introduction is what an account said of itself in an intro (services.md §4.2.1), after its objects
+// were checked.
+type Introduction struct {
+	Anchors  []objects.Anchor
+	Seq      uint64
+	Private  *chatpb.QueueRef
+	Recovery *chatpb.QueueRef
+	Meet     []byte
+	until    time.Time // the end of the anchors object
+}
+
+const (
+	// maxUnverified bounds the introductions kept of accounts that are not contacts.
+	maxUnverified = 200
+	// unverifiedLife is how long one of them is kept.
+	unverifiedLife = 14 * 24 * time.Hour
+)
+
+// ErrBadIntro is an intro whose objects do not hold for the account that sent it.
+var ErrBadIntro = errors.New("chat: the introduction does not hold")
+
+// Introducer is the optional part of a Directory that takes introductions.
+type Introducer interface {
+	Offer(account [32]byte, in *chatpb.Intro) error
+}
+
+// Offer takes the introduction an account sent: every object is checked against that account before
+// anything is kept, then the keys go the way of a bundle (keep). An intro with older anchors than the
+// ones kept changes nothing and is no fault: letters overtake each other. ErrBadIntro is final, any
+// other error is the store.
+func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
+	now := d.cfg.Now()
+	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
+	if err != nil || dl.NodeID != account {
+		return fmt.Errorf("%w: device list", ErrBadIntro)
+	}
+	pk, err := objects.VerifyPrekeys(in.GetPrekeys(), now)
+	if err != nil || !pk.VouchedBy(dl) {
+		return fmt.Errorf("%w: prekeys", ErrBadIntro)
+	}
+	got, err := introduction(in, account, now)
+	if err != nil {
+		return err
+	}
+	if old, ok := d.Introduced(account); ok && got.Seq < old.Seq {
+		return nil
+	}
+	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
+	if kept := d.cfg.Book.DeviceList(account); kept == nil || !pk.VouchedBy(kept) {
+		return fmt.Errorf("%w: the device is not listed", ErrBadIntro)
+	}
+	if !d.keep(account, pk, in.GetPrekeys(), false) {
+		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
+	}
+	raw, err := objects.Marshal(in)
+	if err != nil {
+		return err
+	}
+	val, err := json.Marshal(introRec{At: now.UnixNano(), Intro: raw})
+	if err != nil {
+		return err
+	}
+	if err := d.cfg.KV.Put(introKey(account), append([]byte{knownVersion}, val...)); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.intros[account] = &introduced{at: now, got: got}
+	d.mu.Unlock()
+	d.trimIntroductions(account)
+	return nil
+}
+
+// introduction checks the address part of an intro of account.
+func introduction(in *chatpb.Intro, account [32]byte, now time.Time) (Introduction, error) {
+	an, err := objects.VerifyAnchors(in.GetAnchors(), now, 0)
+	if err != nil || an.NodeID != account {
+		return Introduction{}, fmt.Errorf("%w: anchors", ErrBadIntro)
+	}
+	for _, q := range []*chatpb.QueueRef{in.GetPrivate(), in.GetRecovery()} {
+		if !slices.ContainsFunc(an.List, func(a objects.Anchor) bool { return bytes.Equal(a.Node[:], q.GetAnchor()) }) {
+			return Introduction{}, fmt.Errorf("%w: a queue on a relay that is not an anchor", ErrBadIntro)
+		}
+	}
+	return Introduction{Anchors: an.List, Seq: an.Seq, Private: in.GetPrivate(), Recovery: in.GetRecovery(),
+		Meet: slices.Clone(in.GetMeetSecret()), until: time.Unix(int64(an.NotAfter), 0)}, nil
+}
+
+type introduced struct {
+	at  time.Time
+	got Introduction
+}
+
+type introRec struct {
+	At    int64  `json:"at"`
+	Intro []byte `json:"intro"`
+}
+
+func introKey(account [32]byte) []byte { return append([]byte{introRecord}, account[:]...) }
+
+// Introduced is the introduction kept of an account, while its anchors last.
+func (d *KnownDir) Introduced(account [32]byte) (Introduction, bool) {
+	protected := d.cfg.Protected != nil && d.cfg.Protected(account)
+	now := d.cfg.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	i := d.intros[account]
+	if i == nil || !now.Before(i.got.until) || (!protected && now.Sub(i.at) > unverifiedLife) {
+		return Introduction{}, false
+	}
+	return i.got, true
+}
+
+// trimIntroductions drops the introductions of accounts that are not contacts: those older than
+// unverifiedLife, and the oldest above maxUnverified. What the directory kept of them goes too. keep
+// is never dropped.
+func (d *KnownDir) trimIntroductions(keep [32]byte) {
+	now := d.cfg.Now()
+	d.mu.Lock()
+	all := make(map[[32]byte]time.Time, len(d.intros))
+	for id, i := range d.intros {
+		all[id] = i.at
+	}
+	d.mu.Unlock()
+	var loose, drop [][32]byte
+	for id, at := range all {
+		switch {
+		case id == keep || d.cfg.Protected != nil && d.cfg.Protected(id):
+		case now.Sub(at) > unverifiedLife:
+			drop = append(drop, id)
+		default:
+			loose = append(loose, id)
+		}
+	}
+	room := maxUnverified
+	if d.cfg.Protected == nil || !d.cfg.Protected(keep) {
+		room--
+	}
+	if over := len(loose) - room; over > 0 {
+		slices.SortFunc(loose, func(a, b [32]byte) int { return all[a].Compare(all[b]) })
+		drop = append(drop, loose[:over]...)
+	}
+	d.mu.Lock()
+	for _, id := range drop {
+		delete(d.intros, id)
+		delete(d.accs, id)
+	}
+	d.mu.Unlock()
+	for _, id := range drop {
+		_ = d.cfg.KV.Delete(introKey(id))
+		_ = d.cfg.KV.Delete(append([]byte{knownRecord}, id[:]...))
+	}
+}
+
+// loadIntroductions restores the kept introductions; what no longer verifies is left out.
+func (d *KnownDir) loadIntroductions() error {
+	var last []byte
+	for {
+		page, err := d.cfg.KV.ScanFrom([]byte{introRecord}, last, 500)
+		if err != nil {
+			return err
+		}
+		for _, e := range page {
+			var r introRec
+			in := &chatpb.Intro{}
+			if len(e.Key) != 1+32 || len(e.Value) < 2 || e.Value[0] != knownVersion || json.Unmarshal(e.Value[1:], &r) != nil ||
+				proto.Unmarshal(r.Intro, in) != nil {
+				continue
+			}
+			var id [32]byte
+			copy(id[:], e.Key[1:])
+			got, err := introduction(in, id, d.cfg.Now())
+			if err != nil {
+				continue
+			}
+			d.intros[id] = &introduced{at: time.Unix(0, r.At), got: got}
+		}
+		if len(page) < 500 {
+			return nil
+		}
+		last = page[len(page)-1].Key
 	}
 }
