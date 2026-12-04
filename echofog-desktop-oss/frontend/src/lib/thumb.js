@@ -65,6 +65,8 @@ function jpegSize(s) {
     const mark = s.charCodeAt(i + 1);
     if (mark === 0xff) { i++; continue; }
     if (mark === 0x01 || (mark >= 0xd0 && mark <= 0xd7)) { i += 2; continue; }
+    // below the frames no marker starts a segment: a decoder drops "FF 00" and hunts on inside what a length would skip
+    if (mark < 0xc0) return null;
     const n = u16(s, i + 2);
     if (mark === 0xd8 || mark === 0xd9 || n < 2 || i + 2 + n > s.length) return null;
     if (mark >= 0xc0 && mark <= 0xcf && mark !== 0xc4 && mark !== 0xc8 && mark !== 0xcc) {
