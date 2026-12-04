@@ -547,6 +547,7 @@ const storageMock = (() => {
     OpenDownloadDir: () => { console.info('[mock] open the download folder'); return null; },
   };
 })();
+const mockDrafts = new Map(); // drafts of this page
 const impl = {
   GetProfiles: () => ['demo'],
   AppVersion: () => '0.1.0',
@@ -1696,6 +1697,8 @@ Object.assign(impl, {
     return c.msgs.filter((m) => m.pinned && !m.deleted).sort((a, b) => b.pinnedAt - a.pinnedAt).map((m) => shown(c, m));
   },
   ChatMessage: (ref, id) => { const c = chatOf(ref); return shown(c, find(c, id)); },
+  ChatDraftPut: (d) => { if (d.text || d.replyId) mockDrafts.set(d.key, d); else mockDrafts.delete(d.key); },
+  ChatDrafts: () => [...mockDrafts.values()],
   ChatSend: (ref, req) => {
     const c = chatOf(ref);
     const k = keyOf(ref);

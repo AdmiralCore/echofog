@@ -127,7 +127,7 @@
   }
   $: rail = !bottom && !(wideNav && width >= 980);
   $: showSpaces = !bottom;
-  $: useDrafts($profile); // what is half-written belongs to the profile
+  $: useDrafts($profile, App); // what is half-written belongs to the profile, and its node keeps it
   $: myName = ($displayName || '').trim() || $profile || $t('shell.me');
   $: unread = $listedChats.reduce((n, c) => n + (c.unread || 0), 0);
   $: online = netState(net) === 'connected' && net.peerCount > 0;

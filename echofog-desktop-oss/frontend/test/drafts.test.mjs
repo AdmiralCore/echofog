@@ -120,7 +120,7 @@ test('typed text is saved about half a second later and comes back after another
   const w = open(A);
   await w.type('не отправлено');
   clock.advance(drafts.SAVE_MS - 1);
-  assert.equal(stored(p), '', 'not on every letter');
+  assert.equal(stored(p), '{}', 'not on every letter');
   clock.advance(1);
   assert.match(stored(p), /не отправлено/);
   await w.go(B);

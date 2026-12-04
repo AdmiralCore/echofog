@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { slideXOpen, slideXClose } from '../../motion.js';
   import { thread, closeThread, send, editMessage, react, preview, fetchQuote, setThreadTitle } from '../../stores/chats.js';
-  import { draftOf, keepDraft, sentDraft } from '../../stores/drafts.js';
+  import { draftOf, draftsLoaded, keepDraft, sentDraft } from '../../stores/drafts.js';
   import { me } from '../../stores/session.js';
   import { time } from '../../format.js';
   import { linkify, linkHost } from '../../linkify.js';
@@ -72,6 +72,11 @@
     text = d.text;
     editing = d.editing;
     composer?.resetTone(); // a tone chosen in one thread does not follow into another
+  }
+  // drafts that came from the core late fill an empty field
+  $: $draftsLoaded, adopt();
+  function adopt() {
+    if (key && !text && !editing) ({ text, editing } = draftOf(key));
   }
   // saved as it is typed (after the switch above, so that the key and the field agree)
   $: noteDraft(text, editing);

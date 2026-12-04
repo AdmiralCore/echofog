@@ -1,57 +1,64 @@
 // What is being written in each chat: the text, and the answer or the edit under way (E29-DRAFT-1). It survives
-// switching to another chat and back; the text and the answer are also saved in the page storage under the profile's
-// own key, so they survive a restart. An edit under way lives only in the window. Of an answered message only who
-// wrote it and its ID are saved: no words of it, no attachment, no path.
+// switching to another chat and back; the text and the answer are also kept by the core in the profile's encrypted
+// store, so they survive a restart (E29-DRAFT-1b). Nothing of them is put in the page's storage. An edit under way
+// lives only in the window. Of an answered message only who wrote it and its ID are kept: no words of it, no
+// attachment, no path.
 import { writable } from 'svelte/store';
 
 export const SAVE_MS = 500;
 export const draftLines = writable({}); // chat id -> the first letters of its draft, for the list
+export const draftsLoaded = writable(0); // goes up when the drafts of the profile have arrived from the core
 
-const PREFIX = 'echofog.drafts.'; // + the profile's name; traces.js knows it as a profile's own
-const MAX = 200;
+const OLD_PREFIX = 'echofog.drafts.'; // where an earlier build kept them, in clear
+const MAX = 200; // the core keeps no more
 const LINE = 40;
 const EMPTY = { text: '', replyTo: null, editing: null };
 
 let owner = '';
+let core = null; // { ChatDraftPut, ChatDrafts } of the profile's node
+let turn = 0; // an answer of the core that comes after the window was wiped is of nobody
+let loading = Promise.resolve();
 let drafts = new Map(); // key: '<chat id>', '<chat id>/<channel>' or '<chat id>#<thread root>'
+const dirty = new Set(); // keys changed since the last write
 const gone = new Set(); // chats deleted or left: the field that is still closing must not bring a draft back
 let timer = null;
 let shown = '{}';
 
 const chatOf = (key) => key.split(/[/#]/)[0];
-const refOf = (m) => (m && m.id ? { id: String(m.id), sender: String(m.sender || ''), mine: !!m.mine, text: '' } : null);
+const refOf = (id, sender, mine) => (id ? { id: String(id), sender: String(sender || ''), mine: !!mine, text: '' } : null);
 
-function load(profile) {
-  const out = new Map();
-  if (!profile) return out;
+/** Removes what an earlier build wrote in the page's storage. */
+export function scrubOldDrafts(storage = globalThis.localStorage) {
   try {
-    const saved = JSON.parse(localStorage.getItem(PREFIX + profile) || '{}');
-    for (const [k, d] of Object.entries(saved)) {
-      const text = typeof d?.text === 'string' ? d.text : '';
-      const replyTo = refOf(d?.replyTo);
-      if (text || replyTo) out.set(k, { text, replyTo, editing: null });
-    }
-  } catch (_) { /* nothing readable: start empty */ }
-  return out;
+    const keys = [];
+    for (let i = 0; i < storage.length; i++) keys.push(storage.key(i));
+    for (const k of keys) if (k && k.startsWith(OLD_PREFIX)) storage.removeItem(k);
+  } catch (_) { /* no storage: nothing was written there either */ }
 }
 
-/** Writes what is waiting to be saved. */
+// what the core is told of a key; a draft that is gone, and an edit, are told as empty
+function wire(key) {
+  const d = drafts.get(key);
+  if (!d || d.editing) return { key, text: '' };
+  const r = d.replyTo;
+  return { key, text: d.text, replyId: r?.id ? String(r.id) : '', replySender: String(r?.sender || ''), replyMine: !!r?.mine };
+}
+
+/** Writes what is waiting to be saved; resolves when the core has answered. */
 export function flushDrafts() {
-  if (timer === null) return;
-  clearTimeout(timer);
+  if (timer !== null) clearTimeout(timer);
   timer = null;
-  if (!owner) return;
-  const out = {};
-  for (const [k, d] of drafts) {
-    if (!d.editing) out[k] = { text: d.text, replyTo: refOf(d.replyTo) };
-  }
-  try {
-    if (Object.keys(out).length) localStorage.setItem(PREFIX + owner, JSON.stringify(out));
-    else localStorage.removeItem(PREFIX + owner);
-  } catch (_) { /* a full or refusing storage: the drafts stay in the window */ }
+  if (!owner || !core || !dirty.size) return Promise.resolve();
+  // removals go first: a full store takes a new draft only after one left it
+  const batch = [...dirty].map(wire).sort((a, b) => Number(!!(a.text || a.replyId)) - Number(!!(b.text || b.replyId)));
+  dirty.clear();
+  const to = core;
+  // a refusal (a node just locked, a text too long) leaves the draft in the window
+  return Promise.allSettled(batch.map(async (d) => to.ChatDraftPut(d)));
 }
 
-function changed() {
+function changed(...keys) {
+  for (const k of keys) dirty.add(k);
   publish();
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(flushDrafts, SAVE_MS);
@@ -72,15 +79,48 @@ function publish() {
   draftLines.set(lines);
 }
 
-/** Whose drafts these are: switching writes what waits for the one before and reads the next one's. */
-export function useDrafts(profile) {
-  const next = profile || '';
-  if (next === owner) return;
-  flushDrafts();
-  owner = next;
-  drafts = load(owner);
+/** The window forgets every draft: the profile is locked, left or deleted. Nothing more is written. */
+export function wipeDrafts() {
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
+  turn++;
+  owner = '';
+  core = null;
+  drafts = new Map();
+  dirty.clear();
   gone.clear();
   publish();
+}
+
+/**
+ * Whose drafts these are, and the node that keeps them: reads them from the core. What waits to be written is written
+ * before a lock or a logout (flushDrafts), never here: by now the node may be another profile's.
+ */
+export function useDrafts(profile, api) {
+  const next = profile || '';
+  if (next === owner) return loading;
+  wipeDrafts();
+  if (!next || !api) return Promise.resolve();
+  owner = next;
+  core = api;
+  const mine = turn;
+  loading = (async () => {
+    let list;
+    try {
+      list = await api.ChatDrafts();
+    } catch (_) {
+      return; // no core to keep them (protocol 1): they stay in the window
+    }
+    if (mine !== turn) return;
+    for (const d of list || []) {
+      // what was typed while they were on the way is newer
+      if (!d?.key || drafts.has(d.key) || dirty.has(d.key) || gone.has(chatOf(d.key))) continue;
+      drafts.set(d.key, { text: d.text || '', replyTo: refOf(d.replyId, d.replySender, d.replyMine), editing: null });
+    }
+    publish();
+    draftsLoaded.update((n) => n + 1);
+  })();
+  return loading;
 }
 
 /** The draft of a chat (or of a thread: key '<chat id>#<root id>'). */
@@ -90,18 +130,20 @@ export function draftOf(key) {
 
 /** Keeps the draft of a chat; an empty one is forgotten. Only the text, the answer and the edit are taken. */
 export function keepDraft(key, d) {
-  if (!key || gone.has(chatOf(key))) return;
+  if (!owner || !key || gone.has(chatOf(key))) return;
   const next = { text: d.text || '', replyTo: d.replyTo || null, editing: d.editing || null };
   const had = drafts.get(key);
   if (!next.text && !next.replyTo && !next.editing) {
     if (!had) return;
     drafts.delete(key);
-  } else {
-    if (had && had.text === next.text && had.replyTo === next.replyTo && had.editing === next.editing) return;
-    drafts.set(key, next);
-    if (drafts.size > MAX) drafts.delete(drafts.keys().next().value);
+    return changed(key);
   }
-  changed();
+  if (had && had.text === next.text && had.replyTo === next.replyTo && had.editing === next.editing) return;
+  drafts.set(key, next);
+  if (drafts.size <= MAX) return changed(key);
+  const oldest = drafts.keys().next().value;
+  drafts.delete(oldest);
+  changed(oldest, key);
 }
 
 /** A message went out of this chat's field: its draft goes, unless something else was written there since. */
@@ -109,13 +151,13 @@ export function sentDraft(key, text) {
   if (drafts.get(key)?.text === text) keepDraft(key, EMPTY);
 }
 
-/** A chat deleted or left: its drafts go, its channels' and threads' too. */
+/** A chat deleted or left: its drafts go, its channels' and threads' too (the core drops its own as well). */
 export function dropDrafts(chatId) {
   if (!chatId) return;
   gone.add(chatId);
-  let any = false;
-  for (const k of [...drafts.keys()]) if (chatOf(k) === chatId) any = drafts.delete(k);
-  if (any) changed();
+  const keys = [...drafts.keys()].filter((k) => chatOf(k) === chatId);
+  for (const k of keys) drafts.delete(k);
+  if (keys.length) changed(...keys);
 }
 
 /** The chat is opened (again): its drafts are kept as any other's. */
@@ -123,18 +165,11 @@ export function reviveDrafts(chatId) {
   gone.delete(chatId);
 }
 
-/** A profile is being deleted: nothing of it may be written after this. */
+/** A profile was deleted, its database with it: nothing of it may stay or be written. */
 export function forgetDrafts(profile) {
-  if (!profile || profile !== owner) return;
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
-  owner = '';
-  drafts = new Map();
-  publish();
+  if (profile && profile === owner) wipeDrafts();
 }
 
+scrubOldDrafts();
 // a window closed within the half second still saves
 globalThis.window?.addEventListener?.('pagehide', flushDrafts);
-
-export const draftsLoaded = writable(0);
-export function wipeDrafts() {}

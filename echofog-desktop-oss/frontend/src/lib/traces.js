@@ -8,21 +8,14 @@ export const KEEP_KEYS = new Set([
   'echofog.membersPanel', 'echofog.muted', 'echofog.devices', 'echofog.call.layout', 'echofog.overlay',
 ]);
 
-// what a profile keeps under its own name: deleting another profile leaves it
-const OWN_PREFIXES = ['echofog.drafts.'];
-
-/**
- * Removes every key but the look of the window and what the profiles other than the removed one keep under their own
- * names; returns how many went. A storage that refuses is left as it is.
- */
-export function forgetLocalTraces(storage = globalThis.localStorage, removed = '') {
-  const kept = (k) => KEEP_KEYS.has(k) || (!!removed && OWN_PREFIXES.some((p) => k.startsWith(p) && k !== p + removed));
+/** Removes every key but the look of the window; returns how many went. A storage that refuses is left as it is. */
+export function forgetLocalTraces(storage = globalThis.localStorage) {
   try {
     const keys = [];
     for (let i = 0; i < storage.length; i++) keys.push(storage.key(i));
     let n = 0;
     for (const k of keys) {
-      if (k != null && !kept(k)) {
+      if (k != null && !KEEP_KEYS.has(k)) {
         storage.removeItem(k);
         n++;
       }

@@ -17,7 +17,7 @@
   import { fileError, loadTransfers, pickAndSend, sendPaths } from '../stores/files.js';
   import { savedError } from '../stores/saved.js';
   import { nameOf } from '../stores/people.js';
-  import { draftOf, keepDraft, sentDraft, dropDrafts } from '../stores/drafts.js';
+  import { draftOf, draftsLoaded, keepDraft, sentDraft, dropDrafts } from '../stores/drafts.js';
   import { t, intlLocale } from '../i18n/index.js';
   import Icon from '../components/ui/Icon.svelte';
   import ChatHeader from '../features/chat/ChatHeader.svelte';
@@ -279,6 +279,11 @@
     keepDraft(draftKey(), { text, replyTo, editing });
     shownChannel = $activeChannel;
     ({ text, replyTo, editing } = draftOf(draftKey()));
+  }
+  // drafts that came from the core after the chat was on screen fill its field, if nothing is written there
+  $: $draftsLoaded, adopt();
+  function adopt() {
+    if (!text && !replyTo && !editing) ({ text, replyTo, editing } = draftOf(draftKey()));
   }
   // saved as it is typed (after both switches above, so that the key and the field agree)
   $: noteDraft(text, replyTo, editing);
