@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
@@ -55,6 +56,8 @@ var (
 	ErrSchemaCorrupt = errors.New("store: schema number cannot be read")
 	// ErrNoDir is returned by Open without a directory.
 	ErrNoDir = errors.New("store: no directory")
+	// ErrCloseTimeout is returned by Close when the database did not close in time.
+	ErrCloseTimeout = errors.New("store: close did not finish")
 )
 
 // Options configures a store.
@@ -76,7 +79,11 @@ type Options struct {
 	// MemCapMB is positive (the mobile set wins).
 	Server bool
 
-	// Log receives one warning per repair or migration. Nil is silent.
+	// CloseTimeout bounds Close (see there). Zero or less is defaultCloseTimeout.
+	CloseTimeout time.Duration
+
+	// Log receives one warning per repair or migration, and the errors of the engine. Nil is
+	// silent, except that a Close that did not finish goes to slog.Default.
 	Log *slog.Logger
 }
 
@@ -86,8 +93,15 @@ type Store struct {
 	db   *badger.DB
 	aead cipher.AEAD
 
-	mu     sync.RWMutex
-	closed bool
+	// closing refuses new operations from the first moment of Close: they must not queue behind
+	// an operation that the engine holds.
+	closing atomic.Bool
+	mu      sync.RWMutex
+	closed  bool
+
+	closeTimeout time.Duration
+	log          *slog.Logger
+	engine       *engineLog
 
 	done      chan struct{}
 	wg        sync.WaitGroup
@@ -146,6 +160,8 @@ func Open(opts Options) (*Store, error) {
 	}
 
 	badgerOpts := badgerOptions(opts)
+	engine := &engineLog{log: opts.Log}
+	badgerOpts.Logger = engine
 
 	// A table left unwritten by a killed process makes badger panic on open in a goroutine that
 	// cannot be recovered; repair first, with the size this store was written with.
@@ -198,6 +214,13 @@ func Open(opts Options) (*Store, error) {
 		db:   db,
 		aead: aead,
 		done: make(chan struct{}),
+
+		closeTimeout: opts.CloseTimeout,
+		log:          opts.Log,
+		engine:       engine,
+	}
+	if s.closeTimeout <= 0 {
+		s.closeTimeout = defaultCloseTimeout
 	}
 	s.wg.Add(1)
 	go s.gcLoop()
@@ -218,22 +241,11 @@ func (s *Store) Store(ns string) KV {
 // Dir returns the directory the store lives in.
 func (s *Store) Dir() string { return s.dir }
 
-// Close stops the background work and closes the database. It is idempotent; later operations
-// return ErrClosed.
-func (s *Store) Close() error {
-	s.closeOnce.Do(func() {
-		close(s.done)
-		s.mu.Lock()
-		s.closed = true
-		s.mu.Unlock()
-		s.wg.Wait()
-		s.closeErr = s.db.Close()
-	})
-	return s.closeErr
-}
-
-// open takes the read lock for one operation; it reports false once the store is closed.
+// open takes the read lock for one operation; it reports false once the store is closing.
 func (s *Store) open() bool {
+	if s.closing.Load() {
+		return false
+	}
 	s.mu.RLock()
 	if s.closed {
 		s.mu.RUnlock()
