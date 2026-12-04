@@ -11,11 +11,12 @@ import (
 // useProbe replaces the platform probe for one test and resets the cached result.
 func useProbe(t *testing.T, err error) {
 	t.Helper()
-	old := probeFunc
+	old, oldRefused := probeFunc, refusedFunc
 	probeFunc = func() error { return err }
+	refusedFunc = func() error { return nil }
 	resetForTest()
 	t.Cleanup(func() {
-		probeFunc = old
+		probeFunc, refusedFunc = old, oldRefused
 		resetForTest()
 	})
 }

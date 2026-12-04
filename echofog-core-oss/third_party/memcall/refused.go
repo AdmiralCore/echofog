@@ -3,7 +3,9 @@
 package memcall
 
 import (
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 )
 
@@ -22,10 +24,23 @@ func start(b []byte) *byte {
 	return &b[0]
 }
 
+// withoutAddress turns a platform's refusal to lock b into an error fit for a journal: the size
+// and the reason. The platform files put the address of the region into theirs.
+func withoutAddress(b []byte, err error) error {
+	if err == nil {
+		return nil
+	}
+	reason := "reason unknown"
+	if _, tail, ok := strings.Cut(err.Error(), "[Err: "); ok {
+		reason = strings.TrimSuffix(tail, "]")
+	}
+	return fmt.Errorf("memory lock of %d bytes refused: %s", len(b), reason)
+}
+
 // TryLock locks the pages of b and reports a refusal to the caller. It is for finding out whether
 // locking works; Lock is what holds secrets.
 func TryLock(b []byte) error {
-	return lockPages(b)
+	return withoutAddress(b, lockPages(b))
 }
 
 // Lock locks the pages of b where the system allows it. A refusal is not an error: the region
@@ -33,7 +48,7 @@ func TryLock(b []byte) error {
 // OnRefused are told. memguard panics on an error from here and, under its own locks, never
 // returns from that panic.
 func Lock(b []byte) error {
-	err := lockPages(b)
+	err := withoutAddress(b, lockPages(b))
 
 	refusedMu.Lock()
 	defer refusedMu.Unlock()
@@ -66,6 +81,13 @@ func Unlock(b []byte) error {
 		return nil
 	}
 	return err
+}
+
+// Refused returns the first refusal Lock has met, or nil.
+func Refused() error {
+	refusedMu.Lock()
+	defer refusedMu.Unlock()
+	return refusal
 }
 
 // OnRefused calls fn, in its own goroutine, once Lock has been refused; at once if it already was.

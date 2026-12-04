@@ -70,6 +70,8 @@ func lockFailCases() map[string]func(t *testing.T) {
 		},
 		// the refusal is reported once, lowers the level and puts no value into the log
 		"reported": reportedRefusal,
+		// the budget was used up for a moment before the probe, which then succeeds
+		"before-the-probe": refusedBeforeTheProbe,
 		// the code of protocol v1 on the same path calls the library directly
 		"direct-library-call": func(t *testing.T) {
 			memguard.NewEnclave(make([]byte, 32))
@@ -96,6 +98,42 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
+func refusedBeforeTheProbe(t *testing.T) {
+	var was unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &was); err != nil {
+		t.Fatalf("getrlimit: %v", err)
+	}
+	// only the soft limit: it is put back below
+	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{Max: was.Max}); err != nil {
+		t.Fatalf("setrlimit: %v", err)
+	}
+	page, err := unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
+	if err != nil {
+		t.Fatalf("mmap: %v", err)
+	}
+	if unix.Mlock(page) == nil {
+		t.Skip("this process may lock memory past the limit")
+	}
+	memguard.NewEnclave(make([]byte, 32))
+	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &was); err != nil {
+		t.Fatalf("setrlimit back: %v", err)
+	}
+
+	told := make(chan secret.Status, 4)
+	secret.Observe(func(st secret.Status) { told <- st })
+	if st := secret.Probe(); st.Level != secret.LevelOrdinary || st.Err == nil {
+		t.Fatalf("the level after an earlier refusal is %v, %v", st.Level, st.Err)
+	}
+	select {
+	case <-told:
+	case <-time.After(time.Second):
+		t.Fatal("the observer was not told")
+	}
+	if v := secret.New(make([]byte, 32)); v.Level() != secret.LevelOrdinary {
+		t.Fatalf("a value made after the refusal is %v", v.Level())
+	}
+}
+
 func reportedRefusal(t *testing.T) {
 	const phrase = "abandon ability able about above absent"
 	journal := &lockedBuffer{}
@@ -118,6 +156,10 @@ func reportedRefusal(t *testing.T) {
 	}
 	if st.Level != secret.LevelOrdinary || st.Err == nil || strings.Contains(st.Err.Error(), "abandon") {
 		t.Fatalf("status %v, %v", st.Level, st.Err)
+	}
+	// the node writes this error into its journal with the memory-protection event
+	if msg := st.Err.Error(); strings.Contains(msg, "0x") || !strings.Contains(msg, " bytes") {
+		t.Fatalf("the refusal names more or less than the size and the reason: %q", msg)
 	}
 	deadline := time.Now().Add(time.Second)
 	for secret.Probe().Level != secret.LevelOrdinary {
