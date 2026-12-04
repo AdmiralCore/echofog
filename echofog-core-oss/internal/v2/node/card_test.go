@@ -226,6 +226,46 @@ func TestALinkLetterIsToldWithItsKindAndARevokedQueueIsNotRead(t *testing.T) {
 	}
 }
 
+// After the public link is revoked a letter into its old queue is not taken.
+func TestALetterIntoTheQueueOfARevokedLinkIsNotTaken(t *testing.T) {
+	w := newMailboxWorld(t)
+	a, b := chatOn(t, w, w.m, w.qF), chatOn(t, w, w.f, w.qM)
+	a.intro(t)
+	b.intro(t)
+	raw, err := a.rt.LinkIntro("contact", time.Now().Add(48*time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	li, err := chatpb.ParseLinkIntro(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := [32]byte(a.id.NodeID)
+	if err := b.rt.OfferLink(account, li); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rt.CloseLinkQueue("contact"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "by the old link"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 40*time.Second, "B handed the letter to a mailbox", func() bool {
+		b.rt.RetryChat(nil)
+		st, _ := b.rt.Chat().Status(id)
+		return st == chat.StateMailbox
+	})
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = node.MailboxReceiverTick(a.rt, ctx)
+		cancel()
+	}
+	if a.got("by the old link") {
+		t.Fatal("a letter into the revoked queue was taken")
+	}
+}
+
 // The queue of a space comes with the anchors of this node, and the real card of a group pass leaves
 // room for them in a record.
 func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {

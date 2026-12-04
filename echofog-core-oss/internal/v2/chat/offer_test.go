@@ -192,3 +192,21 @@ func TestAFirstLetterWithAnIntroIsReadWithoutADirectory(t *testing.T) {
 		}
 	}
 }
+
+// A forgotten introduction gives no address, also after a restart of the directory.
+func TestAForgottenIntroductionGivesNoAddress(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.w.newPeer(), e.w.newPeer()
+	d := e.dirFor(a.self.Node)
+	if err := d.Offer(b.self.Node, introOf(t, b, 5)); err != nil {
+		t.Fatal(err)
+	}
+	(&Service{cfg: ServiceConfig{Dir: d}}).ForgetIntro(b.self.Node)
+	if _, ok := d.Introduced(b.self.Node); ok {
+		t.Fatal("still introduced")
+	}
+	d.wait()
+	if _, ok := e.restart(a.self.Node).Introduced(b.self.Node); ok {
+		t.Fatal("introduced again after a restart")
+	}
+}

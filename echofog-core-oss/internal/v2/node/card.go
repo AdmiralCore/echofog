@@ -439,12 +439,17 @@ func (r *Runtime) linkTaken(svc *chat.Service) func(mailbox.QueueRole, string, [
 		if !public {
 			r.endPersonalLink(name)
 		}
-		r.card.mu.Lock()
-		told := r.card.onLink
-		r.card.mu.Unlock()
-		if told != nil {
-			told(from, public)
-		}
+		r.TellLinkLetter(from, public)
+	}
+}
+
+// TellLinkLetter tells who listens (OnLinkLetter) of a letter by a link.
+func (r *Runtime) TellLinkLetter(account [32]byte, public bool) {
+	r.card.mu.Lock()
+	told := r.card.onLink
+	r.card.mu.Unlock()
+	if told != nil {
+		told(account, public)
 	}
 }
 
