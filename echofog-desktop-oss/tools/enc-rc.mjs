@@ -13,7 +13,7 @@ import { SCENARIOS } from './pic-m-sweep.mjs';
 import { score } from './vmaf-compare.mjs';
 import { parseFrameCSV } from './vmaf-lib.mjs';
 import { pictureStats } from './pic-m-ref-lib.mjs';
-import { CELLS, TODAY, benchEnv, configId, matrix, parseTiming, summaryRow } from './enc-rc-lib.mjs';
+import { CELLS, TODAY, benchEnv, configId, matrix, ordered, parseTiming, summaryRow } from './enc-rc-lib.mjs';
 
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
@@ -36,7 +36,7 @@ if (b.status !== 0) { console.error(b.stderr); process.exit(1); }
 let configs = matrix();
 if (ids) configs = ids.split(',').map((id) => configs.find((c) => c.id === id) ?? (() => { throw new Error('unknown id ' + id); })());
 if (scales) configs = configs.flatMap((c) => scales.split(',').map((k) => ({ ...c, keyScale: +k, id: configId({ ...c, keyScale: +k }) })));
-configs.sort((a, b) => (b.id === TODAY) - (a.id === TODAY));
+configs = ordered(configs);
 
 const bench = (test, env) => spawnSync(exe, ['-test.run', `^${test}$`, '-test.v', '-test.count=1'], { cwd, env, encoding: 'utf8', timeout: 180000 });
 const start = Date.now();

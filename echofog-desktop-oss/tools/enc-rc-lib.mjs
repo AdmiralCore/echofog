@@ -73,4 +73,16 @@ export function parseTiming(log) {
   const m = log.match(/TIMING .*?out ([\d.]+) fps, latency p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms.*?found full (\d+)/);
   return m ? { outFps: +m[1], latP50: +m[2], latP95: +m[3], latMax: +m[4], blocked: +m[5] } : null;
 }
-export const ordered = (c) => c;
+
+const VBV_ORDER = ['6f', '1f', '2f', '200'];
+
+/** The order of the runs: P4 without a second pass first, each rate buffer with 3 layers and then 1; the stream of today at the head. */
+export function ordered(configs) {
+  const key = (c) => [c.preset === 'p4' ? 0 : 1, c.multipass, VBV_ORDER.indexOf(c.vbv), c.preset, -c.layers];
+  return [...configs].sort((a, b) => {
+    const x = key(a);
+    const y = key(b);
+    const i = x.findIndex((v, k) => v !== y[k]);
+    return i < 0 ? 0 : x[i] < y[i] ? -1 : 1;
+  });
+}
