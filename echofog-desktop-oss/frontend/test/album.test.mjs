@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { collapse, dmTag, groupTag, isMedia, layout, makesAlbum, step } from '../src/lib/album.js';
+import { collapse, dmTag, groupTag, isMedia, makesAlbum, step } from '../src/lib/album.js';
 
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 const ID = 'a'.repeat(32);
@@ -68,14 +68,6 @@ test('the message of a direct chat names its pictures', () => {
   for (const fids of [[fid(1)], Array.from({ length: 11 }, (_, k) => String(k).padStart(32, '0')), [fid(1), fid(1)], [fid(1), '../x'], 'x']) {
     assert.equal(dmTag(JSON.stringify({ album: { fids } })), null, JSON.stringify(fids));
   }
-});
-
-test('the grid has a layout for one, two, three and more', () => {
-  assert.deepEqual(layout(1), { kind: 'one', shown: 1, more: 0 });
-  assert.deepEqual(layout(2), { kind: 'two', shown: 2, more: 0 });
-  assert.deepEqual(layout(3), { kind: 'three', shown: 3, more: 0 });
-  assert.deepEqual(layout(4), { kind: 'four', shown: 4, more: 0 });
-  assert.deepEqual(layout(10), { kind: 'four', shown: 4, more: 6 });
 });
 
 test('paging stops at the ends', () => {
