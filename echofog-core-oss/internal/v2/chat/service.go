@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	mrand "math/rand/v2"
 	"sync"
 	"time"
@@ -95,6 +96,8 @@ type ServiceConfig struct {
 	Store  store.KV
 	Now    func() time.Time
 	Events Events
+	// Log receives the delivery journal (deliverylog.go); nil means slog.Default.
+	Log *slog.Logger
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through

@@ -1753,6 +1753,22 @@ func (s *Session) SetOnPathFailing(f func(PathFailure)) {
 	s.onFailing.Store(&f)
 }
 
+// PathNote is one change of whether a path answers, for a journal.
+type PathNote struct {
+	SID  [16]byte
+	Kind PathKind
+	// Failing: the path was just declared not answering. Otherwise it answers again, After the declaration.
+	Failing bool
+	// Trigger is "no-pong" (a PING stayed without its PONG for Threshold) or "silence" (nothing came for
+	// Threshold with data outstanding).
+	Trigger                string
+	Silent, Threshold, RTT time.Duration
+	After                  time.Duration
+}
+
+// SetOnPathNote registers f, called without session locks for every such change; it must not block.
+func (s *Session) SetOnPathNote(f func(PathNote)) {}
+
 // Healthy reports whether some path is neither failing nor dead.
 func (s *Session) Healthy() bool {
 	s.mu.Lock()

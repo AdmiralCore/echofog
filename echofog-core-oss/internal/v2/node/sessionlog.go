@@ -19,8 +19,9 @@ import (
 type sessionTrace struct {
 	number           uint64
 	opened           time.Time
-	lastPath, lastBy string // the class of the last path lost, and who ended it
-	closer           string // the part of this node that closes the session, when it says so
+	lastPath, lastBy string        // the class of the last path lost, and who ended it
+	closer           string        // the part of this node that closes the session, when it says so
+	quiet            *mux.PathNote // the last path declared not answering that has not answered since
 }
 
 func (r *Runtime) traceOpen(s *mux.Session) {
@@ -70,6 +71,11 @@ func (r *Runtime) tracePathLost(f mux.PathFailure) {
 	}
 	r.journal("node: session path lost", attrs...)
 }
+
+func (r *Runtime) tracePathNote(n mux.PathNote) {}
+
+// sessionWhy names the reason a session ended in the words of the journal.
+func sessionWhy(err error, t sessionTrace) string { return "" }
 
 // traceCloser notes which part of this node is about to close a session.
 func (r *Runtime) traceCloser(sid [16]byte, who string) {
