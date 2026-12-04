@@ -81,19 +81,16 @@ func TestV2MessageRequestFromAStranger(t *testing.T) {
 	require.Positive(t, reqs[0].Last)
 	require.Less(t, reqs[0].Last, int64(1e11), "seconds, as on protocol 1")
 
-	_, err = b.api.ChatSend(ChatRef{Kind: "dm", ID: aNode}, SendRequest{Text: "рано"})
-	require.Error(t, err)
-	require.NoError(t, b.api.AcceptMessageRequest(aNode, "Новый контакт"))
+	// the answer accepts the request: the contact is mutual from then on
+	_, err = b.api.ChatSend(ChatRef{Kind: "dm", ID: aNode}, SendRequest{Text: "ответ"})
+	require.NoError(t, err)
 	contacts, err := b.api.GetContacts()
 	require.NoError(t, err)
 	require.Len(t, contacts, 1)
-	require.Equal(t, "Новый контакт", contacts[0].Alias)
+	require.Equal(t, aNode, contacts[0].PeerID)
 	reqs, err = b.api.GetMessageRequests()
 	require.NoError(t, err)
 	require.Empty(t, reqs)
-
-	_, err = b.api.ChatSend(ChatRef{Kind: "dm", ID: aNode}, SendRequest{Text: "ответ"})
-	require.NoError(t, err)
 	eventually(t, "a gets the answer", func() bool {
 		page, err := a.api.ChatHistory(ChatRef{Kind: "dm", ID: bNode}, "", 20)
 		if err != nil {
@@ -146,4 +143,6 @@ func TestV2DismissedMessageRequestIsGone(t *testing.T) {
 	for _, r := range rows {
 		require.NotEqual(t, aNode, r.PeerID, "the dismissed chat is gone")
 	}
+	_, err = b.api.ChatSend(ChatRef{Kind: "dm", ID: aNode}, SendRequest{Text: "ответ"})
+	require.Error(t, err, "a dismissed request is not accepted by an answer")
 }
