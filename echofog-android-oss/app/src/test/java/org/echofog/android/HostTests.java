@@ -1305,6 +1305,13 @@ public final class HostTests {
             same(invite.got, new ArrayList<String>(), "before the answer");
             c.gate.userAnswered(c.phone.ticket, true);
             same(invite.got, Arrays.asList("ok"), "after the yes");
+            Waited early = new Waited();
+            c.gate.join("d", early); // a script joins elsewhere while the invitation is on its way
+            same(c.phone.take(), "confirm", "the yes is not for any room");
+            c.gate.pageGone();
+            c.gate.invite("[\"key\"]", new Waited());
+            c.gate.userAnswered(c.phone.ticket, true);
+            c.phone.take();
             c.gate.invited("c");
             c.gate.microphone(OWN, new String[] {AUDIO}, new Waited());
             same(c.phone.take(), "core+ service+", "no second question");
