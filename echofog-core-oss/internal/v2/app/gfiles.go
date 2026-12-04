@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -48,34 +49,20 @@ type attOpts struct {
 // and only if the bytes still have the root that message names.
 type postedAs struct{ name, text, metadata, root string }
 
-// postGroupFile is sendGroupFile that also names the message it wrote; as is nil for a file of the user's own.
-func (a *App) postGroupFile(ctx context.Context, group, channel, thread, path string, silent bool, as *postedAs) (Transfer, convlog.EventID, error) {
+// forwardGroupFile is sendGroupFile that also names the message it wrote; as is nil for a file of the user's own.
+func (a *App) forwardGroupFile(ctx context.Context, group, channel, thread, path string, silent bool, as *postedAs) (Transfer, convlog.EventID, error) {
 	return a.sendAttachment(ctx, group, channel, thread, path, attOpts{silent: silent, as: as})
 }
 
 func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path string, o attOpts) (Transfer, convlog.EventID, error) {
 	var none convlog.EventID
-	if a.cfg.Files == nil {
-		return Transfer{}, none, ErrFilesOff
-	}
-	_, cv, c, _, err := a.grp(group)
+	gate, err := a.groupFileGate(group, channel, thread)
 	if err != nil {
 		return Transfer{}, none, err
-	}
-	l := cv.Log()
-	root, err := parseEvent(thread)
-	if err != nil {
-		return Transfer{}, none, err
-	}
-	if l.Closed(c) {
-		return Transfer{}, none, ErrGroupClosed
-	}
-	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
-		return Transfer{}, none, ErrNoRight
 	}
 	// a file is a message too: the channel's slow mode holds it back the way it holds a message back
-	if root.IsZero() {
-		if err := a.slowWait(cv, c, channel); err != nil {
+	if gate.root.IsZero() {
+		if err := a.slowWait(gate.cv, gate.c, channel); err != nil {
 			return Transfer{}, none, err
 		}
 	}
@@ -84,26 +71,75 @@ func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path s
 	if err != nil {
 		return Transfer{}, none, err
 	}
+	text, meta := o.text, o.metadata
+	switch {
+	case o.as != nil:
+		text, meta = o.as.text, o.as.metadata // as the message had them, an empty caption included
+	case text == "" || o.silent:
+		text = sh.Offer.Name
+	}
+	return a.postGroupFile(ctx, gate, groupFile{path: path, sh: sh, src: src, text: text, meta: meta, reply: o.reply, silent: o.silent})
+}
+
+// fileGate is a place in a group where this node may post a file now (slow mode apart).
+type fileGate struct {
+	cv                     Convs
+	c                      convlog.Conv
+	root                   convlog.EventID
+	group, channel, thread string
+}
+
+func (a *App) groupFileGate(group, channel, thread string) (fileGate, error) {
+	if a.cfg.Files == nil {
+		return fileGate{}, ErrFilesOff
+	}
+	_, cv, c, _, err := a.grp(group)
+	if err != nil {
+		return fileGate{}, err
+	}
+	l := cv.Log()
+	root, err := parseEvent(thread)
+	if err != nil {
+		return fileGate{}, err
+	}
+	if l.Closed(c) {
+		return fileGate{}, ErrGroupClosed
+	}
+	if !l.MayPost(c, l.Self(), channel, !root.IsZero(), true) {
+		return fileGate{}, ErrNoRight
+	}
+	return fileGate{cv: cv, c: c, root: root, group: group, channel: channel, thread: thread}, nil
+}
+
+// groupFile is a prepared file and the message that is to carry it.
+type groupFile struct {
+	path       string
+	sh         files.Share
+	src        io.Closer
+	text, meta string
+	reply      convlog.EventID
+	silent     bool
+}
+
+// postGroupFile writes the message that carries a prepared file, shares the file and sends the message to the
+// members. It owns f.src from here on.
+func (a *App) postGroupFile(ctx context.Context, g fileGate, f groupFile) (Transfer, convlog.EventID, error) {
+	var none, id convlog.EventID
+	sh, l := f.sh, g.cv.Log()
 	fid := sh.Offer.FID
 	sh.Authorize = a.fileAuth(fid)
 	att := &convlog.Attachment{Fid: fid[:], Size: sh.Offer.Size, MerkleRoot: sh.Offer.Root[:], Name: sh.Offer.Name, Mime: sh.Offer.Mime}
 	// the message is made first: a file the log would refuse is never shared
 	var raw []byte
-	var id convlog.EventID
-	switch {
-	case o.as != nil:
-		o.text, o.metadata = o.as.text, o.as.metadata // as the message had them, an empty caption included
-	case o.text == "":
-		o.text = sh.Offer.Name
-	}
-	if o.silent {
-		raw, id, err = l.AppendSilentAttachment(c, channel, att, sh.Offer.Name)
+	var err error
+	if f.silent {
+		raw, id, err = l.AppendSilentAttachment(g.c, g.channel, att, f.text)
 	} else {
-		raw, id, err = l.AppendAttachmentMeta(c, channel, att, o.text, o.metadata, o.reply, root)
+		raw, id, err = l.AppendAttachmentMeta(g.c, g.channel, att, f.text, f.meta, f.reply, g.root)
 	}
 	if err != nil {
-		if src != nil {
-			_ = src.Close()
+		if f.src != nil {
+			_ = f.src.Close()
 		}
 		switch {
 		case errors.Is(err, convlog.ErrClosed):
@@ -113,11 +149,11 @@ func (a *App) sendAttachment(ctx context.Context, group, channel, thread, path s
 		}
 		return Transfer{}, none, rightErr(err)
 	}
-	t, err := a.publish(ctx, sh, src, path, "", group, false, nil, channel, thread)
+	t, err := a.publish(ctx, sh, f.src, f.path, "", g.group, false, nil, g.channel, g.thread)
 	if err != nil {
 		return Transfer{}, none, err
 	}
-	a.publishGroup(ctx, cv, c, raw)
+	a.publishGroup(ctx, g.cv, g.c, raw)
 	return t, id, nil
 }
 

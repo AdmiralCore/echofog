@@ -73,7 +73,7 @@ func (a *App) ChatForward(ctx context.Context, src ChatRef, msgID string, dst Ch
 	}
 	as := &postedAs{name: m.File.Name, text: m.Text, metadata: md, root: m.File.Root}
 	if dst.Kind == KindGroup {
-		_, id, err := a.postGroupFile(ctx, dst.ID, dst.Channel, "", path, false, as)
+		_, id, err := a.forwardGroupFile(ctx, dst.ID, dst.Channel, "", path, false, as)
 		if errors.Is(err, ErrBadFile) {
 			err = ErrForwardNotLocal
 		}

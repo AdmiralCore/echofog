@@ -60,3 +60,27 @@ func TestSlowModeAcceptsAfterItsTerm(t *testing.T) {
 		t.Fatalf("the message after the term: %v", err)
 	}
 }
+
+// The term counts from the member's latest message, not from an older one.
+func TestSlowModeCountsFromTheLatestMessage(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	ch, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{Name: "последнее", SlowSecs: 60})
+	if err != nil {
+		t.Fatalf("a slow channel: %v", err)
+	}
+	w.drain()
+	ref := gref(id, ch.ID)
+	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "раз"}); err != nil {
+		t.Fatalf("the first message: %v", err)
+	}
+	w.clk.off.Add(int64(61 * time.Second))
+	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "два"}); err != nil {
+		t.Fatalf("the message after the term: %v", err)
+	}
+	var se *app.SlowModeError
+	if _, err := bob.app.ChatSend(ctx, ref, app.SendReq{Text: "три"}); !errors.As(err, &se) {
+		t.Fatalf("a message right after the second: %v, want slow mode", err)
+	}
+}

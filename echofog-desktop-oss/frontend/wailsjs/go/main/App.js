@@ -286,8 +286,16 @@ export function OfferDroppedFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
 }
 
+export function PickFiles(arg1, arg2) {
+  return window['go']['main']['App']['PickFiles'](arg1, arg2);
+}
+
 export function SaveSpaceMeta(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveSpaceMeta'](arg1, arg2, arg3);
+}
+
+export function SendPickedAlbum(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['SendPickedAlbum'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function SetGroupLook(arg1, arg2, arg3) {
@@ -764,6 +772,10 @@ export function RemoveGroupMember(arg1, arg2, arg3) {
 
 export function SetReadReceipts(arg1) {
   return window['go']['main']['App']['SetReadReceipts'](arg1);
+}
+
+export function TransferPicture(arg1) {
+  return window['go']['main']['App']['TransferPicture'](arg1);
 }
 
 export function UnbanGroupMember(arg1, arg2) {

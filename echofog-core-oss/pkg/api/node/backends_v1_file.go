@@ -58,6 +58,14 @@ func (n *NodeApi) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, 
 	return n.fileDomain().SendFile(pubKeyHex, path)
 }
 
+func (n *NodeApi) SendAlbum(pubKeyHex string, paths []string, caption string) error {
+	return n.fileDomain().SendAlbum(pubKeyHex, paths, caption)
+}
+
+func (n *NodeApi) SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error {
+	return n.fileDomain().SendGroupAlbum(groupID, channel, thread, paths, caption)
+}
+
 func (n *NodeApi) SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error) {
 	return n.fileDomain().SendGroupFile(groupID, channel, thread, path)
 }

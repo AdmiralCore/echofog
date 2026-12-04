@@ -10,6 +10,7 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Avatar from '../../components/ui/Avatar.svelte';
   import FileCard from '../../components/FileCard.svelte';
+  import AlbumGrid from './AlbumGrid.svelte';
   import InviteCard from './InviteCard.svelte';
   import Doodle from './Doodle.svelte';
   import PhoneCard from './PhoneCard.svelte';
@@ -23,6 +24,7 @@
   import { parseForward } from '../../forward.js';
   import { findGroupLink, onlyGroupLink } from '../../links.js';
   import { useChat, stateOf } from './context.js';
+  import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
   import { reduced as motionOff, pop, DUR } from '../../motion.js';
 
@@ -79,7 +81,7 @@
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => { flashEmoji = ''; }, DUR('--dur-slow'));
     }
-    react(m.id, r.emoji, !r.mine);
+    for (const id of reactionTargets(m, r.emoji, !r.mine)) react(id, r.emoji, !r.mine);
   }
   onDestroy(() => { clearTimeout(stTimer); clearTimeout(flashTimer); });
 
@@ -180,6 +182,7 @@
     </button>
   {/if}
   {#if forwardedFrom}<div class="fwd small faint"><Icon name="reply" size={12} /> {$t('chats.forwardedFrom', { name: forwardedFrom })}</div>{/if}
+  {#if m.album && !m.deleted}<AlbumGrid {m} {conv} />{/if}
   {#if m.deleted}
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}

@@ -68,6 +68,7 @@ every chat of `ChatList` again.
 - `backends_v2_file.go`: AcceptFile, CancelFile, DeclineFile, ListFileTransfers,
   OpenTransferFile→FileTransferPath, PickAndSendFile→SendFile, PickAndSendGroupFile→SendGroupFile,
   SendPickedFile→SendFile, SendPickedGroupFile→SendGroupFile, ShowTransferFile→FileTransferPath
+- `app_album.go`: PickFiles, SendPickedAlbum→SendAlbum/SendGroupAlbum, TransferPicture→FileTransferPath
 - `backends_v2_group.go`: AddGroupMember, ChatCategoriesSetup, ChatChannelMove, ChatChannelPlace,
   ChatChannelRemove, ChatChannelSave, ChatChannels, ChatGroupPhoto, ChatMainChannel, ChatMainChannelSave,
   ChatThreadTitle, ChatThreads, CreateGroup, DeleteGroup, GetGroupInvite, GroupFileOpen→GroupSnapshotImport,

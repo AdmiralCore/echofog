@@ -113,7 +113,9 @@ DHT/relay/выхода; нет — если работает только с л�
 | `GetFileTransfer` | файлы | v1FileBackend | да | 0 | 0 |
 | `ListFileTransfers` | файлы | v1FileBackend | да | 0 | 0 |
 | `OnFileTransfer` | файлы | v1FileBackend | да | 2 | 0 |
+| `SendAlbum` | файлы | v1FileBackend | нет | 0 | 0 |
 | `SendFile` | файлы | v1FileBackend | да | 1 | 0 |
+| `SendGroupAlbum` | файлы | v1FileBackend | нет | 0 | 0 |
 | `SendGroupFile` | файлы | v1FileBackend | да | 0 | 0 |
 | `AddGroupMember` | группы и каналы | v1GroupBackend | да | 0 | 0 |
 | `AllowContactFromSpaces` | группы и каналы | v1GroupBackend | нет | 0 | 0 |
@@ -404,6 +406,11 @@ DHT/relay/выхода; нет — если работает только с л�
 - **`group:event` `message`** идёт только для нового сообщения (`app.ConvChange.Fresh`): правка, удаление, реакция, закреп и ответ на старое
   сообщение приходят в `conv:change`, без уведомления и без роста непрочитанных. Свой выход из группы не даёт `removed`.
 - **Ждут провода (SPEC-FIX-1108, T11.3e-1):** файл в группе и `DeleteGroup` — остаются `ErrV2NotBuilt`/прежним поведением; формат не придуман.
+
+## E29-ALBUM-1: альбомы (только `protocol: 2`)
+
+- **`SendAlbum(pubKey, paths, caption)`** и **`SendGroupAlbum(groupID, channel, thread, paths, caption)`**: 2–10 фото или видео с одной
+  подписью (docs/protocol/v2/album.md). При `protocol: 1` — отказ.
 
 ## T11.3e-1: файл в группе и закрытие группы при `protocol: 2`
 

@@ -28,6 +28,7 @@
   import FindBar from '../features/chat/FindBar.svelte';
   import PinBar from '../features/chat/PinBar.svelte';
   import MessageList from '../features/chat/MessageList.svelte';
+  import { lastEditable } from '../album.js';
   import Composer from '../features/chat/Composer.svelte';
   import { fadeUp, DUR } from '../motion.js';
   import ThreadPanel from '../features/chat/ThreadPanel.svelte';
@@ -179,7 +180,7 @@
   }
 
   function editLast(e) {
-    const mine = [...$messages].reverse().find((m) => m.can.edit && !parseVoice(m)); // the words of a voice message are not edited
+    const mine = lastEditable($messages.filter((m) => !parseVoice(m))); // the words of a voice message are not edited
     if (mine) {
       e.detail.preventDefault();
       startEdit(mine);

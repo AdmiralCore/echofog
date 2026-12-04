@@ -320,6 +320,14 @@ func (f *fakeMsg) OnFileTransfer(cb func(app.Transfer)) func() {
 		f.mu.Unlock()
 	}
 }
+func (f *fakeMsg) SendAlbum(_ context.Context, peer string, paths []string, caption string) (convlog.Message, error) {
+	f.note(fmt.Sprintf("album:%s:%d:%s", peer, len(paths), caption))
+	return convlog.Message{}, f.fail
+}
+func (f *fakeMsg) SendGroupAlbum(_ context.Context, group, channel, thread string, paths []string, caption string) ([]app.Transfer, error) {
+	f.note(fmt.Sprintf("galbum:%s:%s:%s:%d:%s", group, channel, thread, len(paths), caption))
+	return nil, f.fail
+}
 func (f *fakeMsg) SendFile(_ context.Context, peer, path string) (app.Transfer, error) {
 	f.mu.Lock()
 	f.filePeer = peer
@@ -979,3 +987,23 @@ func (f *fakeMsg) ActiveGroupCall(group, room string) (app.GroupCallInfo, bool) 
 func (f *fakeMsg) GroupChannelStats(string) (map[string]app.ChannelStat, error) { return nil, nil }
 
 func (f *fakeMsg) GroupTimeoutUntil(string) (int64, error) { return 0, nil }
+
+func TestV2AlbumsReachTheApp(t *testing.T) {
+	api, f := newMsgApi(t)
+	paths := []string{"/tmp/a.jpg", "/tmp/b.jpg"}
+	require.NoError(t, api.SendAlbum(nodeBob, paths, "подпись"))
+	require.NoError(t, api.SendGroupAlbum(groupID, "news", "t1", paths, "подпись"))
+	require.Contains(t, f.calls, "album:"+nodeBob+":2:подпись")
+	require.Contains(t, f.calls, "galbum:"+groupID+":news:t1:2:подпись")
+	f.fail = app.ErrAlbumSize
+	err := api.SendAlbum(nodeBob, paths, "")
+	require.ErrorContains(t, err, "от 2 до 10")
+	f.fail = app.ErrAlbumKind
+	require.ErrorContains(t, api.SendGroupAlbum(groupID, "", "", paths, ""), "только фото и видео")
+}
+
+func TestAlbumsAreNotOfProtocol1(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV1)
+	require.Error(t, api.SendAlbum(nodeBob, []string{"a.jpg", "b.jpg"}, ""))
+	require.Error(t, api.SendGroupAlbum(groupID, "", "", []string{"a.jpg", "b.jpg"}, ""))
+}
