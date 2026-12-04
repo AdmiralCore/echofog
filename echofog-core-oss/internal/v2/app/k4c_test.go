@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -60,5 +61,58 @@ func TestTheSettingReachesTheContactsAfterAQuitWithinThePause(t *testing.T) {
 	}
 	if n := start().fire(); n != 0 {
 		t.Fatalf("told once more: %d timers", n)
+	}
+}
+
+// midSend is a chat port that runs mid once, in the middle of the first letter.
+type midSend struct {
+	*chatPort
+	mid *func()
+}
+
+func (p midSend) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) ([16]byte, error) {
+	if f := *p.mid; f != nil {
+		*p.mid = nil
+		f()
+	}
+	return p.chatPort.Send(ctx, to, m)
+}
+
+func TestTheSettingSwitchedWhileItIsBeingToldIsStillDue(t *testing.T) {
+	net, a, _ := mutual(t)
+	var mid func()
+	start := func() (*app.App, *timerBox) {
+		t.Helper()
+		cfg, timers := a.cfg, &timerBox{}
+		cfg.ReadAfter, cfg.Chat = timers.after, midSend{cfg.Chat.(*chatPort), &mid}
+		again, err := app.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return again, timers
+	}
+	first, timers := start()
+	if err := first.SetHidePresence(true); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	mid = func() {
+		go func() { done <- first.SetHidePresence(false) }()
+		select { // it gets as far as it can while the letters are going out
+		case err := <-done:
+			done <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	timers.fire()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// closed before the next pause is over
+	again, after := start()
+	again.WatchLinks()
+	after.fire()
+	if got := net.profiles(a.node); len(got) == 0 || got[len(got)-1].GetHidesPresence() {
+		t.Fatalf("the last the contact is told: %v", got)
 	}
 }
