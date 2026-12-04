@@ -23,5 +23,18 @@ Two, each needed on its own:
    still end without an error. `Done` now also remembers the first error and `Finish` returns it;
    `Done` no longer blocks when more workers fail than the channel holds.
 
+## Upstream
+
+Reported upstream: https://github.com/dgraph-io/badger/pull/2355 (open, read on 2026-12-04 at
+head `9965508`). Change 1 is the same line as there. Change 2 is the same behaviour as its change
+to `Throttle`; only the field names and comments differ. The pull request also changes things that
+are not taken here:
+
+- `levels.go`, `subcompact`: a builder that cannot start is finished and closed (memory kept by
+  each retry otherwise);
+- `levels.go`, `compactBuildTables`: when a subcompaction cannot start, wait for the started ones
+  instead of returning while they run;
+- `y/error.go`: `Wrap` keeps the error chain (`%+w`).
+
 Nothing else differs from upstream. To review, diff this directory against the module cache of
 `github.com/dgraph-io/badger/v4@v4.9.0`.
