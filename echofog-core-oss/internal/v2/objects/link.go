@@ -127,7 +127,17 @@ const MaxLinkIntro = 8192
 
 // EncodeLinkIntro builds a link that also carries an intro (objects.md §10.1).
 func EncodeLinkIntro(card, secret, epoch, intro []byte) (string, error) {
-	return EncodeLinkEpoch(card, secret, epoch)
+	if len(intro) == 0 || len(intro) > MaxLinkIntro {
+		return "", badLink("intro of %d bytes", len(intro))
+	}
+	s, err := EncodeLinkEpoch(card, secret, epoch)
+	if err != nil {
+		return "", err
+	}
+	if s += "&i=" + b64.EncodeToString(intro); len(s) > maxLink {
+		return "", badLink("link of %d bytes", len(s))
+	}
+	return s, nil
 }
 
 // WebLink returns the web form of a link: https://<join host>/join/#<link without echofog://>.
@@ -150,7 +160,7 @@ func WebForm(web, link string) string {
 
 // ParseLink parses a link or its web form. It decodes the card but does not verify it (see
 // Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card,
-// s, e, each at most once.
+// s, e, i, each at most once.
 func ParseLink(s string) (*Link, error) {
 	if len(s) > maxLink {
 		return nil, badLink("link of %d bytes", len(s))
@@ -177,8 +187,8 @@ func ParseLink(s string) (*Link, error) {
 	default:
 		return nil, badLink("not an echofog://join link")
 	}
-	var v, card, secret, epoch string
-	var seenV, seenCard, seenS, seenE bool
+	var v, card, secret, epoch, intro string
+	var seenV, seenCard, seenS, seenE, seenI bool
 	order := 0
 	for _, kv := range strings.Split(q, "&") {
 		k, val, _ := strings.Cut(kv, "=")
@@ -204,6 +214,11 @@ func ParseLink(s string) (*Link, error) {
 				return nil, badLink("e twice")
 			}
 			epoch, seenE, rank = val, true, 4
+		case "i":
+			if seenI {
+				return nil, badLink("i twice")
+			}
+			intro, seenI, rank = val, true, 5
 		default:
 			continue
 		}
@@ -256,6 +271,13 @@ func ParseLink(s string) (*Link, error) {
 			return nil, badLink("access generation")
 		}
 		l.Epoch = gen
+	}
+	if seenI {
+		in, err := b64.DecodeString(intro)
+		if err != nil || len(in) == 0 || len(in) > MaxLinkIntro {
+			return nil, badLink("intro")
+		}
+		l.Intro = in
 	}
 	return l, nil
 }
