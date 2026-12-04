@@ -91,7 +91,7 @@
       {#if m.can.edit && !parseVoice(m)}<button class="item" on:click={() => act(chat.startEdit)}><Icon name="edit" size={16} /> {$t('chats.edit')}</button>{/if}
       {#if m.can.pin}<button class="item" on:click={pin}><Icon name="pin" size={16} /> {m.pinned ? $t('chats.unpin') : $t('chats.pin')}</button>{/if}
       {#if !m.deleted}
-        <button class="item" on:click={doCopy}><Icon name="copy" size={16} /> {m.file ? $t('chats.copyName') : $t('chats.copyText')}</button>
+        <button class="item" on:click={doCopy}><Icon name="copy" size={16} /> {m.file && !parseVoice(m) ? $t('chats.copyName') : $t('chats.copyText')}</button>
         {#if !inThread}<button class="item" on:click={save}><Icon name="bookmark" size={16} /> {$savedIds.has(conv.id + '/' + m.id) ? $t('saved.remove') : $t('saved.add')}</button>{/if}
         {#if !m.file && m.text}<button class="item" on:click={saveFile}><Icon name="download" size={16} /> {$t('chats.saveAsFile')}</button>{/if}
       {/if}

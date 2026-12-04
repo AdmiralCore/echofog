@@ -20,6 +20,7 @@
   let playing = false;
   let loading = false;
   let error = '';
+  let failed = false; // the download failed: it can be asked for again
   let pos = 0; // 0..1
   let timer = 0;
   let tries = 0;
@@ -45,6 +46,7 @@
   async function load(at) {
     loading = true;
     error = '';
+    failed = false;
     const r = await voiceClip(conv, m);
     if (gone) return;
     if (r && r.fetching && ++tries < RETRIES) {
@@ -53,6 +55,10 @@
     }
     loading = false;
     tries = 0;
+    if (r && r.failed) {
+      failed = true;
+      return;
+    }
     if (!r || !r.audio) {
       error = r && r.error ? r.error : 'chats.voice.noplay';
       return;
@@ -113,7 +119,10 @@
     </div>
     <span class="vtime">{clockText(shownMs)}</span>
   </div>
-  {#if error}<p class="small danger-text" role="alert">{$t(error)}</p>{/if}
+  {#if failed}
+    <p class="small danger-text" role="alert">{$t('chats.voice.loadfail')}
+      <button type="button" class="vretry" on:click|stopPropagation={() => load(0)} on:dblclick|stopPropagation>{$t('chats.voice.retry')}</button></p>
+  {:else if error}<p class="small danger-text" role="alert">{$t(error)}</p>{/if}
 {/if}
 
 <style>
@@ -123,5 +132,6 @@
   .wave { flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; gap: 1px; cursor: pointer; }
   .bar { flex: 1; min-width: 0; border-radius: 2px; background: currentColor; opacity: .35; }
   .bar.played { opacity: .95; }
+  .vretry { margin-left: 8px; padding: 2px 10px; font-size: 12px; }
   .vtime { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8; }
 </style>

@@ -756,7 +756,7 @@ export async function sendVoice({ chat, audio, levels, replyTo = '', thread: roo
   }
 }
 
-/** The clip of a voice message: { audio } in base64, { fetching } while it comes, or { error } in words. */
+/** The clip of a voice message: { audio } in base64, { fetching } while it comes, { failed }, or { error } in words. */
 export async function voiceClip(conv, m) {
   try {
     return await App.ChatVoiceClip(m.channel ? { ...conv.ref, channel: m.channel } : conv.ref, m.id);
