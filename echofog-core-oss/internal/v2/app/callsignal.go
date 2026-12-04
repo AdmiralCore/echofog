@@ -2,7 +2,8 @@ package app
 
 // The signals of a one-to-one call (services.md 4.3, CallSignal): the caller invites until the other
 // side says it rings, and the called side rings only for a call that is fresh and from a mutual
-// contact. The media of a call is joined by Calls.
+// contact. What anybody else sends takes a place of its own and leaves little. The media of a call is
+// joined by Calls.
 
 import (
 	"context"
@@ -43,11 +44,25 @@ const (
 	// ringFresh is how long ago, by the clock of the relay it lay on, an invitation may have been
 	// stored and still ring.
 	ringFresh = 60 * time.Second
-	// maxCalls bounds the calls remembered.
-	maxCalls = 512
-	// whoNobody is the "who may call me" setting that silences everybody.
-	whoNobody = "nobody"
+	// strangerEvery is how often one account that is no contact is heard; maxStrangers bounds how many
+	// are within that time.
+	strangerEvery = time.Minute
+	maxStrangers  = 64
+	// whoNobody is the "who may call me" setting that silences everybody; whoEveryone is the only one
+	// under which a call of a stranger leaves a missed call.
+	whoNobody   = "nobody"
+	whoEveryone = "everyone"
 )
+
+// The calls remembered are bounded apart: whoever fills one place pushes nothing out of another.
+const (
+	ownCalls     = iota // those this node makes
+	contactCalls        // those of contacts
+	otherCalls          // those of anybody else
+	callPlaces
+)
+
+var maxCalls = [callPlaces]int{ownCalls: 64, contactCalls: 512, otherCalls: maxStrangers}
 
 // ErrNoSuchCall reports an answer to a call that does not ring.
 var ErrNoSuchCall = errors.New("app: no such call")
@@ -72,6 +87,7 @@ type ringCall struct {
 	peer        [32]byte
 	coordinator string
 	out         bool
+	place       int // ownCalls, contactCalls or otherCalls
 	state       CallState
 	stale       bool          // missed only because the invitation was old: a fresh one may still ring
 	answered    chan struct{} // the other side rang: no more invitations
@@ -88,11 +104,15 @@ type Ring struct {
 	mu    sync.Mutex
 	who   func() string
 	calls map[string]*ringCall
-	order []string
-	subs  map[int]func(CallEvent)
-	next  int
-	wg    sync.WaitGroup
-	done  bool
+	order [callPlaces][]string
+	// heard is when each stranger was heard last; strangers counts the invitations of strangers that
+	// left nothing
+	heard     map[[32]byte]time.Time
+	strangers uint64
+	subs      map[int]func(CallEvent)
+	next      int
+	wg        sync.WaitGroup
+	done      bool
 }
 
 // NewRing returns a Ring.
@@ -103,7 +123,7 @@ func NewRing(cfg RingConfig) *Ring {
 	if cfg.After == nil {
 		cfg.After = time.After
 	}
-	return &Ring{cfg: cfg, calls: map[string]*ringCall{}, subs: map[int]func(CallEvent){}}
+	return &Ring{cfg: cfg, calls: map[string]*ringCall{}, heard: map[[32]byte]time.Time{}, subs: map[int]func(CallEvent){}}
 }
 
 // SetWho gives the Ring the user's choice of who may call.
@@ -140,17 +160,42 @@ func (r *Ring) emit(id string, c *ringCall, state CallState) {
 	}
 }
 
-// addLocked remembers a call, forgetting the oldest one when there are too many.
+// addLocked remembers a call, forgetting the oldest one of its place when there are too many.
 func (r *Ring) addLocked(id string, c *ringCall) {
 	r.calls[id] = c
-	r.order = append(r.order, id)
-	if len(r.order) > maxCalls {
-		if old := r.calls[r.order[0]]; old != nil && old.end != nil {
+	order := append(r.order[c.place], id)
+	if len(order) > maxCalls[c.place] {
+		if old := r.calls[order[0]]; old != nil && old.end != nil {
 			old.end()
 		}
-		delete(r.calls, r.order[0])
-		r.order = r.order[1:]
+		delete(r.calls, order[0])
+		order = order[1:]
 	}
+	r.order[c.place] = order
+}
+
+// Strangers is how many invitations of accounts that are no contacts were dropped without a trace.
+func (r *Ring) Strangers() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.strangers
+}
+
+// hearLocked says whether a new call of an account that is no contact leaves a missed call: only when
+// everyone may call, and once in strangerEvery. What does not is counted.
+func (r *Ring) hearLocked(from [32]byte, who string) bool {
+	now := r.cfg.Now()
+	for n, at := range r.heard {
+		if now.Sub(at) >= strangerEvery {
+			delete(r.heard, n)
+		}
+	}
+	if _, lately := r.heard[from]; who != whoEveryone || lately || len(r.heard) >= maxStrangers {
+		r.strangers++
+		return false
+	}
+	r.heard[from] = now
+	return true
 }
 
 func (r *Ring) send(to [32]byte, id string, kind chatpb.CallKind) error {
@@ -166,7 +211,7 @@ func (r *Ring) send(to [32]byte, id string, kind chatpb.CallKind) error {
 func (r *Ring) Start(to [32]byte) (string, error) {
 	id := call.NewInviteSecret()
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &ringCall{peer: to, coordinator: hex.EncodeToString(r.cfg.Coordinator[:]), out: true,
+	c := &ringCall{peer: to, coordinator: hex.EncodeToString(r.cfg.Coordinator[:]), out: true, place: ownCalls,
 		answered: make(chan struct{}), end: cancel}
 	r.mu.Lock()
 	if r.done {
@@ -306,15 +351,26 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 	fresh := !stored.IsZero() && r.cfg.Now().Sub(stored) <= ringFresh
 	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
 	r.mu.Lock()
-	who := r.who
+	ask := r.who
 	r.mu.Unlock()
-	rings := fresh && mutual && (who == nil || who() != whoNobody)
+	who := ""
+	if ask != nil {
+		who = ask()
+	}
+	rings := fresh && mutual && who != whoNobody
 
 	r.mu.Lock()
 	c := r.calls[id]
 	switch {
 	case c == nil:
-		c = &ringCall{peer: from, coordinator: coordinator}
+		c = &ringCall{peer: from, coordinator: coordinator, place: contactCalls}
+		if !mutual {
+			if !r.hearLocked(from, who) {
+				r.mu.Unlock()
+				return
+			}
+			c.place = otherCalls
+		}
 		r.addLocked(id, c)
 	case c.out || c.peer != from:
 		r.mu.Unlock()
@@ -330,7 +386,7 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 	if rings {
 		state = CallIncoming
 	}
-	c.state, c.stale = state, !fresh
+	c.state, c.stale = state, mutual && !fresh
 	r.mu.Unlock()
 	if rings {
 		_ = r.send(from, id, chatpb.CallKind_CALL_KIND_RINGING)
@@ -339,11 +395,15 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 }
 
 func (r *Ring) cancelled(from [32]byte, id string) {
+	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
 	r.mu.Lock()
 	c := r.calls[id]
 	switch {
+	case c == nil && !mutual: // a stranger takes back a call nobody heard of
+		r.mu.Unlock()
+		return
 	case c == nil: // the cancel got here first: the invitation will find the call over
-		c = &ringCall{peer: from}
+		c = &ringCall{peer: from, place: contactCalls}
 		r.addLocked(id, c)
 	case c.out || c.peer != from || c.state != CallIncoming && !(c.state == CallMissed && c.stale):
 		r.mu.Unlock()
