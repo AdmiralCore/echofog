@@ -38,3 +38,6 @@ func removeEmptyMemtables(dir string, log *slog.Logger) error {
 	}
 	return nil
 }
+
+// removeEmptyValueLog does nothing yet.
+func removeEmptyValueLog(string, *slog.Logger) error { return nil }
