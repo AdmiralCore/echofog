@@ -133,6 +133,9 @@ type Config struct {
 	// ReadAfter runs fn after d and returns what cancels it: the pause between two read receipts of a chat
 	// (nil: a timer).
 	ReadAfter func(d time.Duration, fn func()) (stop func())
+	// ProfileAfter runs fn after d and returns what cancels it: the gathering of the changes of the own
+	// profile and the ten minutes between two of its records (nil: a timer).
+	ProfileAfter func(d time.Duration, fn func()) (stop func())
 	// Self is this node's account node ID, to refuse a link to oneself.
 	Self [32]byte
 	// CallPeer is this node's device ID in the call layer: a v2 call names its media coordinator by

@@ -63,6 +63,7 @@ type gWorld struct {
 	pubs       map[[32]byte][32]byte
 	seq        uint64
 	clk        *gclock
+	timers     *gTimers         // the profile timers, on clk
 	toNode     map[[32]byte]int // letters delivered to each node
 	fw         *world           // the files of the nodes, for the fake files/2
 	fileOffers int              // personal file offers sent (a file in a group sends none)
@@ -145,6 +146,7 @@ var groupWorldConfig func(*app.Config)
 func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 	t.Helper()
 	w := &gWorld{t: t, nodes: map[[32]byte]*gNode{}, pubs: map[[32]byte][32]byte{}, clk: &gclock{}, toNode: map[[32]byte]int{}, fw: newWorld()}
+	w.timers = &gTimers{clk: w.clk}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	sk := secret.New(key)
@@ -185,8 +187,9 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 			Mode: app.ModePublic, Version: "0.3.0",
 			Convs: eng, Groups: book, Chat: port, DoorSign: sign, DoorPub: g.pub,
 			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: t.TempDir(),
-			Prefs: convsync.NewPrefs(newKV()),
-			PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) },
+			Prefs:        convsync.NewPrefs(newKV()),
+			PubOf:        func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) },
+			ProfileAfter: w.timers.after,
 		}
 		if groupWorldConfig != nil {
 			groupWorldConfig(&cfg)
