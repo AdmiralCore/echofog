@@ -63,6 +63,9 @@ func TestV2RosterNamesTheAccountOfTheOtherMember(t *testing.T) {
 	eventually(t, "each side names both accounts", func() bool {
 		for _, p := range []*v2Peer{a, b} {
 			got := p.api.GetCallRoster().People
+			for i := range got {
+				got[i].Name, got[i].Avatar = "", "" // who is who; the names are v2_callnames_test.go's
+			}
 			if len(got) != len(want) || !slices.Contains(got, want[0]) || !slices.Contains(got, want[1]) {
 				return false
 			}

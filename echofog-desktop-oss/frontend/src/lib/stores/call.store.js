@@ -1,9 +1,10 @@
 import { callBus, dispatchGroupEvent } from '../callevents.js';
 import { writable, derived, get } from 'svelte/store';
 import { callService, callState } from '../services/call.service.js';
-import { InviteToCall, GetContacts, EndGroupCall } from '@wailsjs/go/main/App';
+import { InviteToCall, GetContacts, EndGroupCall, GetCallRoster } from '@wailsjs/go/main/App';
 import { EventsOn } from '@wailsjs/runtime/runtime';
 import { loadPeerDirectory } from './peers.store.js';
+import { followCallPeople } from './callnodes.js';
 import { tr } from '../i18n/index.js';
 import { callErrorMessage } from '../call-errors.js';
 import { App } from '../api.js';
@@ -187,6 +188,7 @@ export function initCallEvents() {
     if (eventsReady) return;
     eventsReady = true;
     callService.ensureEvents();
+    followCallPeople(callState, () => GetCallRoster());
     try {
         // the invitation we sent moved on: a relay took it, the other side confirmed it, or it expired
         EventsOn('message:state', (ev) => {

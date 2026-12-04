@@ -54,7 +54,7 @@ test('a roster without a member does not forget the ones named before', async ()
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
 test('the roster feeds the names, and my own row in a room is "You" by account', () => {
-  assert.match(src('services/call.service.js'), /rememberCallPeople\(r\.people\)/);
+  assert.match(src('services/call.service.js'), /rememberCallPeople\(r\.people, r\.unknown\)/);
   assert.match(src('features/chat/ChannelRow.svelte'), /\$accountOf\(id\) === \$me\.id/);
 });
 

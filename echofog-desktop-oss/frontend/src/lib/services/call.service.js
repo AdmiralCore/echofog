@@ -435,7 +435,7 @@ class CallService {
     const before = get(callState).members.length;
     const after = (r.members || []).length;
     if (before !== after) log.info('call', 'members changed', { from: before, to: after, coordinator: short(r.coordinator) });
-    rememberCallPeople(r.people);
+    rememberCallPeople(r.people, r.unknown);
     callState.update((s) => ({ ...s, self: r.self || s.self, coordinator: r.coordinator, members: r.members || [] }));
   }
 

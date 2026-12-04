@@ -256,6 +256,7 @@ func (n *NodeApi) startV2Locked() error {
 			account, ok := rt.NodeOfDevice([32]byte(d))
 			return hex.EncodeToString(account[:]), ok
 		})
+		n.AttachV2CallNames(s.ap.CallName)
 		n.AttachV2GroupCalls(s.ap)
 		s.attachDoor()
 		n.AttachClipGate() // the room's switch "clips" gates the export in the call layer (MSG-REWIND-1b)

@@ -1,7 +1,7 @@
 <script>
     import { createEventDispatcher, onMount } from 'svelte';
     import { callService, callState } from '../../services/call.service.js';
-    import { peerName } from '../../stores/peers.store.js';
+    import { peerName, peerAvatar } from '../../stores/peers.store.js';
     import { accountOf } from '../../stores/callnodes.js';
     import Icon from '../ui/Icon.svelte';
     import Avatar from '../ui/Avatar.svelte';
@@ -72,7 +72,7 @@
     aria-label={$peerName(peer)}
 >
     <div class="who">
-        <Avatar id={node} name={$peerName(peer)} size={36} speaking={!!$callState.speaking?.[peer]} />
+        <Avatar id={node} name={$peerName(peer)} src={$peerAvatar(peer)} size={36} speaking={!!$callState.speaking?.[peer]} />
         <div class="who-text">
             <p class="nm">{$peerName(peer)}{#if isHost}<Badge variant="accent" size="sm">{$t('call.host')}</Badge>{/if}</p>
             <p class="id">{node.slice(0, 16)}…</p>

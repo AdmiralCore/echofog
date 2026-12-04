@@ -14,6 +14,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/call/callnet"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -48,6 +49,8 @@ type v2CallBackend struct {
 	backdrop string // the animated background the others see on our call tile
 	// node names the account of a call member (AttachV2CallNodes); nil: the roster carries none
 	node func(types.PeerID) (string, bool)
+	// names says how this device shows an account (AttachV2CallNames, v2_callnames.go)
+	names func(node string) (string, []byte)
 }
 
 var _ callBackend = (*v2CallBackend)(nil)
@@ -270,9 +273,12 @@ func (b *v2CallBackend) GetCallRoster() dto.CallRosterDTO {
 	}
 	sort.Strings(r.Members)
 	b.mu.Lock()
-	node := b.node
+	node, names := b.node, b.names
 	b.mu.Unlock()
 	r.People = callPeople(append([]types.PeerID{b.calls.Self(), s.Coordinator}, s.Members...), node)
+	if node != nil {
+		v2api.NameCallPeople(&r, names)
+	}
 	for p, bd := range s.Backdrops {
 		if r.Backdrops == nil {
 			r.Backdrops = make(map[string]string, len(s.Backdrops))

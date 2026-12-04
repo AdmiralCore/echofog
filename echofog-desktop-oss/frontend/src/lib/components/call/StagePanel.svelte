@@ -3,7 +3,7 @@
     // judge of who is heard; this only shows what it says. Under reduced motion nothing moves: the note appears and goes.
     import { fade } from 'svelte/transition';
     import { callState, callService } from '../../services/call.service.js';
-    import { peerName } from '../../stores/peers.store.js';
+    import { peerName, peerAvatar } from '../../stores/peers.store.js';
     import { peerInfo } from '../../stores/call.store.js';
     import { stageView, handUp, stageNote, raiseHand, giveWord, takeWord, setStage, removeMember } from '../../stores/stage.store.js';
     import { splitRoom, handQueue, withoutList, myStanding, stageOn, MAX_LISTENER_FACES } from '../../stage.js';
@@ -76,7 +76,7 @@
                     {#if hands.length === 0}<span class="muted">{$t('call.stage.handsEmpty')}</span>{/if}
                     {#each hands as h (h.peer)}
                         <span class="chip">
-                            <Avatar id={h.peer} name={$peerName(h.peer)} size={22} />
+                            <Avatar id={h.peer} name={$peerName(h.peer)} src={$peerAvatar(h.peer)} size={22} />
                             <span class="nm">{$peerName(h.peer)}</span>
                             <Button size="sm" variant="primary" disabled={busy} on:click={() => run(() => giveWord(h.peer))}>{$t('call.stage.give')}</Button>
                         </span>
@@ -87,7 +87,7 @@
                         <span class="label">{$t('call.stage.speakers')}</span>
                         {#each onStage as p (p)}
                             <span class="chip">
-                                <Avatar id={p} name={$peerName(p)} size={22} />
+                                <Avatar id={p} name={$peerName(p)} src={$peerAvatar(p)} size={22} />
                                 <span class="nm">{$peerName(p)}</span>
                                 <Button size="sm" variant="ghost" disabled={busy} on:click={() => run(() => takeWord(p))}>{$t('call.stage.take')}</Button>
                             </span>
@@ -112,7 +112,7 @@
                 <span class="faces">
                     {#each faces as p (p)}
                         <span class="face" title={$peerName(p)}>
-                            <Avatar id={p} name={$peerName(p)} size={26} />
+                            <Avatar id={p} name={$peerName(p)} src={$peerAvatar(p)} size={26} />
                             {#if handOf.has(p)}<span class="hd" role="img" aria-label={$t('call.stage.raiseHand')}><Icon name="hand" size={11} stroke={2} /></span>{/if}
                         </span>
                     {/each}

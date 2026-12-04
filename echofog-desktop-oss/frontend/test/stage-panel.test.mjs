@@ -63,7 +63,7 @@ const stubs = {
   './Icon.svelte': { default: spyComponent('icon') },
   'svelte/transition': { fade: () => ({ duration: 0 }) },
   '../../services/call.service.js': { callState: writable({ inCall: true }), callService: { notify: (m) => notes.push(m) } },
-  '../../stores/peers.store.js': { peerName: writable((id) => 'n-' + id.slice(0, 2)), colorFor: () => '#123456', initials: () => 'XX' },
+  '../../stores/peers.store.js': { peerName: writable((id) => 'n-' + id.slice(0, 2)), peerAvatar: writable(() => ''), colorFor: () => '#123456', initials: () => 'XX' },
   '../../stores/call.store.js': { peerInfo: writable({ room: 'r1', chatId: 'g:g1' }) },
   '../../stores/stage.store.js': {
     stageView, handUp, stageNote,
