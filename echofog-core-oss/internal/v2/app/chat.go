@@ -66,10 +66,12 @@ type ConvEntry struct {
 	Request    bool  // a stranger's chat
 	Asks       bool  // a message request waits (see asks)
 	ByLink     bool  // it came by the public link
-	Upgraded   bool
-	Kind       string // "direct" or "group"
-	Name       string
-	PeerID     string
+	// HidesPresence: the other side of a direct chat asks not to be shown as online or last seen
+	HidesPresence bool
+	Upgraded      bool
+	Kind          string // "direct" or "group"
+	Name          string
+	PeerID        string
 	// Avatar is the picture of the other side of a direct chat that is not a contact yet: its profile in a
 	// space both are in (member-profile.md).
 	Avatar []byte

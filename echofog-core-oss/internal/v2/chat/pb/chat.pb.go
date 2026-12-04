@@ -1396,7 +1396,8 @@ type Profile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Version       uint64                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Avatar        []byte                 `protobuf:"bytes,3,opt,name=avatar,proto3" json:"avatar,omitempty"` // JPEG or WebP
+	Avatar        []byte                 `protobuf:"bytes,3,opt,name=avatar,proto3" json:"avatar,omitempty"`                                     // JPEG or WebP
+	HidesPresence bool                   `protobuf:"varint,4,opt,name=hides_presence,json=hidesPresence,proto3" json:"hides_presence,omitempty"` // the sender asks not to be shown as online or last seen
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1450,6 +1451,13 @@ func (x *Profile) GetAvatar() []byte {
 		return x.Avatar
 	}
 	return nil
+}
+
+func (x *Profile) GetHidesPresence() bool {
+	if x != nil {
+		return x.HidesPresence
+	}
+	return false
 }
 
 // CallSignal rings, answers and ends a personal call.
@@ -1922,11 +1930,12 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\x0eAddressRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"B\n" +
 	"\rMailboxQueues\x121\n" +
-	"\x06queues\x18\x01 \x03(\v2\x19.echofog.v2.chat.QueueRefR\x06queues\"O\n" +
+	"\x06queues\x18\x01 \x03(\v2\x19.echofog.v2.chat.QueueRefR\x06queues\"v\n" +
 	"\aProfile\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06avatar\x18\x03 \x01(\fR\x06avatar\"v\n" +
+	"\x06avatar\x18\x03 \x01(\fR\x06avatar\x12%\n" +
+	"\x0ehides_presence\x18\x04 \x01(\bR\rhidesPresence\"v\n" +
 	"\n" +
 	"CallSignal\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x12-\n" +

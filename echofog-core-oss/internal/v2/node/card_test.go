@@ -404,3 +404,35 @@ func TestAnIntroductionWithoutQueuesLeavesTheAnnouncedOne(t *testing.T) {
 		t.Fatalf("addresses: %+v", got)
 	}
 }
+
+// A personal link is told of once however many letters of one answer came into its queue; of the
+// letters of link queues that wait to be opened the oldest go first when there are too many.
+func TestTheLettersOfLinkQueuesThatWait(t *testing.T) {
+	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Chat = true })
+	var told []byte
+	n.rt.OnLinkLetter(func(account [32]byte, _ bool) { told = append(told, account[0]) })
+	introduce := func(name string, from byte) { node.LinkIntroduced(n.rt, [32]byte{from}, []byte(name+string(from))) }
+	fetched := func(name string, from byte) { node.LinkFetched(n.rt, name, []byte(name+string(from))) }
+	for _, from := range []byte{1, 2} {
+		fetched("pass:aa", from)
+		fetched("contact", from+10)
+	}
+	for _, from := range []byte{1, 2} {
+		introduce("pass:aa", from)
+		introduce("contact", from+10)
+	}
+	if !bytes.Equal(told, []byte{1, 11, 12}) {
+		t.Fatalf("told of %v", told)
+	}
+	told = nil
+	fetched("contact", 20)
+	for i := 0; i < 256; i++ { // with the first one, one too many
+		node.LinkFetched(n.rt, "contact", []byte{byte(i), byte(i >> 8), 'x'})
+	}
+	introduce("contact", 20)
+	node.LinkIntroduced(n.rt, [32]byte{30}, []byte{0, 0, 'x'})
+	node.LinkIntroduced(n.rt, [32]byte{31}, []byte{255, 0, 'x'})
+	if !bytes.Equal(told, []byte{30, 31}) {
+		t.Fatalf("after too many: %v", told)
+	}
+}

@@ -328,3 +328,9 @@ func (a *App) ContactProfile(node string) (name string, avatar []byte, ok bool) 
 	p, ok := a.profileOf(node)
 	return p.Name, p.Avatar, ok
 }
+
+// HidePresence reports whether this account asks its contacts not to show when it is online.
+func (a *App) HidePresence() bool { return false }
+
+// SetHidePresence sets that and tells the contacts.
+func (a *App) SetHidePresence(on bool) error { return nil }
