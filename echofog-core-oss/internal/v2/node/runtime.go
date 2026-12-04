@@ -110,6 +110,10 @@ type Config struct {
 	ChatContacts       func() [][32]byte
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
+	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
+	// all; zero keeps mailbox.AnchorLimits.
+	MailboxTotalItems int
+	MailboxTotalBytes int64
 
 	// Store is the persistent store; the runtime opens its own namespaces in it. It does not
 	// close the store: the owner keeps it across runtime restarts. Required.
