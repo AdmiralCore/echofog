@@ -644,9 +644,11 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.roomLifeEnded(room)
 			return
 		case now := <-t.C:
+			m.tickGate.Lock()
 			m.mu.Lock()
 			if m.activeRoom != room {
 				m.mu.Unlock()
+				m.tickGate.Unlock()
 				return
 			}
 			if room.IsCoordinator {
@@ -670,6 +672,7 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 				}
 			}
 			m.unlockAndFlush()
+			m.tickGate.Unlock()
 		}
 	}
 }

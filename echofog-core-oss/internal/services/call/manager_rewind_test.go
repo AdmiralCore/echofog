@@ -56,7 +56,17 @@ type rwClock struct {
 func (c *rwClock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.t.IsZero() {
+		return time.Now() // not frozen yet
+	}
 	return c.t
+}
+
+// freeze stops a clock that still shows the real time: from now on only advance moves it.
+func (c *rwClock) freeze() {
+	c.mu.Lock()
+	c.t = time.Now()
+	c.mu.Unlock()
 }
 
 func (c *rwClock) advance(d time.Duration) {
