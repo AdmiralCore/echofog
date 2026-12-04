@@ -35,3 +35,5 @@ export function atNames(msg, nameOf, people) {
   const ids = msg.mentions || [];
   return [...ids.map(nameOf), ...(people || []).filter((p) => ids.includes(p.id)).map((p) => p.label), ...ids.map((i) => short(i))];
 }
+
+export const withNames = (parts) => parts;
