@@ -467,16 +467,34 @@ func sharedKeys(infos []access.KeyInfo) (keys, contacts []access.KeyInfo) {
 // syncSharedListenersLocked (contactsMu held) installs the contacts keys and the live invitation
 // keys in every shared listener. A set that cannot be installed falls back to the contacts keys
 // alone. A listener that refuses those too is closed, like a contacts listener. A key that cannot
-// be read (it may have been rotated away since the snapshot) leaves the listener as it is: it is
-// the only socket of the node, and the next refresh installs the current set.
+// be read (it may have been rotated away since the snapshot) leaves the listener open: it is the
+// only socket of the node. The update is repeated on a fresh snapshot after a pause, and what
+// still fails is left to the next refresh.
 func (r *Runtime) syncSharedListenersLocked() error {
 	if len(r.sharedLs) == 0 {
 		return nil
 	}
+	for attempt := 1; ; attempt++ {
+		unread, err := r.installSharedKeysLocked()
+		if !unread || attempt == sharedKeyAttempts {
+			return err
+		}
+		time.Sleep(sharedKeyPause)
+	}
+}
+
+const (
+	sharedKeyAttempts = 3
+	sharedKeyPause    = 20 * time.Millisecond
+)
+
+// installSharedKeysLocked installs one snapshot of the keys; unread reports a key of the snapshot
+// that could not be read.
+func (r *Runtime) installSharedKeysLocked() (unread bool, _ error) {
 	all := r.accessMgr.MaskKeys()
 	infos, contacts := sharedKeys(all)
 	if len(contacts) == 0 {
-		return nil
+		return false, nil
 	}
 	if len(infos) < len(all) {
 		r.log.Warn("node: more masking keys than one listener takes", "keys", len(all), "installed", len(infos))
@@ -488,7 +506,7 @@ func (r *Runtime) syncSharedListenersLocked() error {
 		}
 	}
 	if equalAccessPrints(r.sharedPrints, prints) {
-		return nil
+		return false, nil
 	}
 	var errs []error
 	// refused tells a listener that cannot take the set from a set that could not be read
@@ -516,7 +534,8 @@ func (r *Runtime) syncSharedListenersLocked() error {
 		if l == nil {
 			continue
 		}
-		_, err := install(l, infos)
+		refused, err := install(l, infos)
+		unread = unread || (err != nil && !refused)
 		if err == nil {
 			continue
 		}
@@ -525,6 +544,8 @@ func (r *Runtime) syncSharedListenersLocked() error {
 			if refused {
 				_ = l.Close()
 				r.sharedLs[i] = nil
+			} else {
+				unread = true
 			}
 			errs = append(errs, fmt.Errorf("node: shared listener %d contacts keys: %w", i, ferr))
 		}
@@ -532,7 +553,7 @@ func (r *Runtime) syncSharedListenersLocked() error {
 	if len(errs) == 0 {
 		r.sharedPrints = prints
 	}
-	return errors.Join(errs...)
+	return unread, errors.Join(errs...)
 }
 
 func (r *Runtime) openAccessSlotLocked(ctx context.Context, slot int, infos []access.KeyInfo) (*accessSlot, error) {

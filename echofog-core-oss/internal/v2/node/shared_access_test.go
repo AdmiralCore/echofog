@@ -357,31 +357,45 @@ func TestSharedSocketFallsBackToTheContactsKeys(t *testing.T) {
 	}
 }
 
-// A key that is gone by the time its secret is read is not a fault of the socket: it stays open
-// and the next refresh installs the current set.
+// A key that is gone by the time its secret is read is not a fault of the socket: it stays open,
+// the update is repeated, and what still fails is installed by the next refresh.
 func TestSharedSocketSurvivesAKeyRotatedUnderIt(t *testing.T) {
-	mem := &keyedListener{carrierQueue: newCarrierQueue()}
-	server, mgr, _, _ := newSharedAccessNode(t, 4430, mem)
-	ctx := t.Context()
-	var once sync.Once
-	mem.refuse(func(n int) (err error) {
-		once.Do(func() {
-			// no contacts: the rotation removes the old key at once, under the refresh
-			if _, err = mgr.RotateKeys(ctx); err == nil {
-				err = errors.New("refused")
+	for name, times := range map[string]int{"once": 1, "every time": 1 << 20} {
+		t.Run(name, func(t *testing.T) {
+			mem := &keyedListener{carrierQueue: newCarrierQueue()}
+			server, mgr, _, _ := newSharedAccessNode(t, 4430, mem)
+			ctx := t.Context()
+			left := times
+			mem.refuse(func(int) error {
+				if left == 0 {
+					return nil
+				}
+				left--
+				// no contacts: the rotation removes the old key at once, under the refresh
+				if _, err := mgr.RotateKeys(ctx); err != nil {
+					return err
+				}
+				return errors.New("refused")
+			})
+			_, _ = server.rt.MintInvitation(ctx, access.MintOptions{})
+			if closed, _ := mem.state(); closed {
+				t.Fatal("the only socket of the node was closed")
+			}
+			installed := func() bool { return mem.has(keys.AKey(contactsPublics(mgr)[0])) }
+			if times == 1 {
+				if !installed() {
+					t.Fatal("the update was not repeated")
+				}
+				return
+			}
+			mem.refuse(nil)
+			if err := server.rt.RefreshAccess(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !installed() {
+				t.Fatal("the next refresh did not install the current key")
 			}
 		})
-		return err
-	})
-	_, _ = server.rt.MintInvitation(ctx, access.MintOptions{})
-	if closed, _ := mem.state(); closed {
-		t.Fatal("the only socket of the node was closed")
-	}
-	if err := server.rt.RefreshAccess(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !mem.has(keys.AKey(contactsPublics(mgr)[0])) {
-		t.Fatal("the current contacts key is not installed")
 	}
 }
 
