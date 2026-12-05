@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
@@ -30,6 +31,9 @@ var DialOwnAnchor = func(ctx context.Context, r *Runtime, device [32]byte) error
 	}
 	return err
 }
+
+// SetAnchorDialTerm shortens the term of a dial of an anchor of the node.
+var SetAnchorDialTerm = func(r *Runtime, d time.Duration) { r.anchorDialTerm = d }
 
 // NoteFirstSession makes the node one that has had a session.
 var NoteFirstSession = func(r *Runtime) { r.noteFirstSession() }

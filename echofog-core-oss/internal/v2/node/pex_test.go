@@ -24,6 +24,12 @@ import (
 // thirdPartyCard builds a verified public card that belongs to neither of the two test nodes.
 func thirdPartyCard(t *testing.T, name, host string, port uint32) *objects.Card {
 	t.Helper()
+	return thirdPartyCardOf(t, name, host, port, objects.SuiteReality2QUIC)
+}
+
+// thirdPartyCardOf is thirdPartyCard with the suite of its address.
+func thirdPartyCardOf(t *testing.T, name, host string, port, suite uint32) *objects.Card {
+	t.Helper()
 	now := time.Now()
 	seed := func(what string) []byte {
 		h := sha256.Sum256([]byte("node pex test " + name + " " + what))
@@ -58,7 +64,14 @@ func thirdPartyCard(t *testing.T, name, host string, port uint32) *objects.Card 
 		Devices:  devices,
 		Scope:    uint32(objects.ScopePublic),
 		MaskKeys: []*pb.MaskKey{{Key: mask, NotAfter: notAfter}},
-		Addrs:    []*pb.Addr{{Suite: objects.SuiteReality2QUIC, Host: host, Port: port, Mask: 1}},
+		Addrs:    []*pb.Addr{{Suite: suite, Host: host, Port: port, Mask: 1}},
+	}
+	if suite == objects.SuiteReality2TCP {
+		params, err := objects.Marshal(&pb.SuiteParams{Sni: "example.com"})
+		if err != nil {
+			t.Fatalf("suite params: %v", err)
+		}
+		body.Addrs[0].Params = params
 	}
 	env, err := objects.SealCard(device, uint64(now.Unix()), notAfter, body)
 	if err != nil {
