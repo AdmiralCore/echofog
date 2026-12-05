@@ -195,13 +195,18 @@ func TestWholeGate_ALostBaseFrameIsAsBefore(t *testing.T) {
 	assert.Equal(t, int32(1), g.losses.Load())
 }
 
-// A base packet found lost while an upper frame waits lets everything held go.
-func TestWholeGate_ABaseLossLetsTheHeldGo(t *testing.T) {
+// A base packet lost behind an upper frame that waits: the upper frame is still never given in
+// part, what follows goes once its wait is over, and the base loss asks for a keyframe.
+func TestWholeGate_ABaseLossBehindAWaitingFrame(t *testing.T) {
 	g := viewerOfLayers(t, 12, capAll)
 	g.feed(t, func(u gateUnitRaw) bool { return !(u.frame == 7 && u.idx == 1) && !(u.frame == 8 && u.idx == 0) })
+	time.Sleep(pastLossWait)
 	frames, seqs := g.got(t)
-	assert.Len(t, seqs, len(g.units)-2)
+	assert.Zero(t, frames[7])
+	assert.Equal(t, 2, frames[8])
 	assert.NotZero(t, frames[11])
+	assert.Len(t, seqs, len(g.units)-3)
+	assert.Equal(t, int32(1), g.losses.Load())
 }
 
 // A viewer whose layers are cut gets the same: its own numbering stays without holes.

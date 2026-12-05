@@ -135,6 +135,7 @@ type MediaDispatcher struct {
 	renum      map[sourceKey]*capTrack  // ... and how its delivered units are renumbered
 	lastLayer  map[sourceKey]unitLayer  // the layer of the newest unit delivered
 	layerCount map[string]*[2]uint16    // local stream -> packets of layer 0, and of layers 0-1, sent
+	gates      map[sourceKey]*wholeGate // what waits to go to the webview, see wholegate.go
 
 	audioSeq atomic.Uint32
 	dedup    *dedupTable
@@ -535,6 +536,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 		d.unforgetLocked(streamID) // a stream watched again is live again
 	} else {
 		delete(d.watchingStreams, streamID)
+		d.dropGatesLocked(func(k sourceKey) bool { return k.streamID == streamID })
 		d.rx.drop(streamID)
 		d.arrival.drop(streamID)
 	}
@@ -937,12 +939,8 @@ func (d *MediaDispatcher) consume(p *MediaPacket, plain []byte, lay unitLayer) {
 	}
 	d.trackVideoGap(&unit, lay)
 	if lay.marked {
-		d.mu.Lock()
-		ok := d.renumberLocked(sourceKey{p.Kind, p.Broadcaster, p.StreamID}, p.Seq, lay, plain)
-		d.mu.Unlock()
-		if !ok {
-			return
-		}
+		d.throughGate(unit, lay)
+		return
 	}
 	d.consumer.OnLocalVideo(&unit)
 }
@@ -1023,6 +1021,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		d.noteDeliveredLocked(k, lay)
 	case diff > 0:
 		d.lastDelivered[k] = p.Seq
+		upper := upperOnly(d.lastLayer[k], lay)
 		// in a stream whose layers are cut, only some of the units skipped over were sent to us
 		cands, expect := layerGap(last, d.lastLayer[k], p.Seq, lay)
 		d.noteDeliveredLocked(k, lay)
@@ -1035,7 +1034,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 				m = make(map[uint32]*gapGroup)
 				d.missing[k] = m
 			}
-			g := &gapGroup{seqs: cands, expect: expect}
+			g := &gapGroup{seqs: cands, expect: expect, upper: upper}
 			for _, s := range cands {
 				m[s] = g
 				gap = append(gap, s)
@@ -1083,12 +1082,13 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		time.AfterFunc(at, func() { d.nackGap(k, gap) })
 	}
 	time.AfterFunc(wait, func() {
-		still := false
+		still, base := false, false
 		d.mu.Lock()
 		if m := d.missing[k]; m != nil {
 			for _, s := range gap {
-				if _, ok := m[s]; ok {
+				if g, ok := m[s]; ok {
 					still = true
+					base = base || !g.upper
 					delete(m, s)
 					if !d.forgotten[p.StreamID] {
 						d.streamLocked(p.StreamID).LostUnits++
@@ -1101,7 +1101,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 			}
 		}
 		d.mu.Unlock()
-		if still {
+		if still && base { // a frame of an upper layer is left out instead (wholegate.go)
 			d.lim.Log(d.log, slog.LevelWarn, "lost:"+p.StreamID, "Video units lost despite NACKs, asking for a keyframe",
 				"stream", p.StreamID, "broadcaster", calllog.Peer(p.Broadcaster))
 			d.reportVideoLoss(p.StreamID, p.Broadcaster)
@@ -1736,6 +1736,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 			delete(d.lastLayer, k)
 		}
 	}
+	d.dropGatesLocked(func(k sourceKey) bool { return k.streamID == streamID })
 	d.rx.drop(streamID)
 	d.arrival.drop(streamID)
 }
