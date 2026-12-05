@@ -211,6 +211,8 @@ type App struct {
 	handed    map[string]handedRec
 	handRate  map[string]*handBucket // per group, under hmu
 	handQueue map[string][]joinWait  // per group, the join requests that wait; under hmu
+	handRead  int                    // histories read from a log for newcomers; under hmu
+	handHist  map[string]handHistory // per group, the history read last for a newcomer; under hmu
 	reqMu     sync.Mutex             // a join request: the limits counted and the request written
 	fx        fileState
 	st        storageState

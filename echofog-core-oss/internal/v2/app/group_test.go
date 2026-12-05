@@ -1625,17 +1625,17 @@ func TestHandOversAreBoundedPerGroup(t *testing.T) {
 		}
 		return out
 	}
-	first := strangers(30)
-	if got := ask(first); got != 10 {
-		t.Fatalf("%d of 30 newcomers were handed the history within a minute, want 10", got)
+	first := strangers(2 * joinBurst)
+	if got := ask(first); got != joinBurst {
+		t.Fatalf("%d of 60 newcomers were handed the history at once, want 30", got)
 	}
 	// a minute later there is room again: for those who wait, in the order they came
 	w.clk.off.Store(int64(time.Minute))
-	if got := ask(first[29:]); got != 0 {
+	if got := ask(first[len(first)-1:]); got != 0 {
 		t.Error("a repeated request went ahead of those who came before")
 	}
-	if got := ask(first); got != 20 {
-		t.Errorf("%d of 30 served after a minute, want 20", got)
+	if got := ask(first); got != joinBurst+10 {
+		t.Errorf("%d of 60 served after a minute, want 40", got)
 	}
 	if got := ask(strangers(20)); got != 0 {
 		t.Errorf("%d later newcomers went ahead of those who wait", got)

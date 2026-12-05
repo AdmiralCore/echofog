@@ -78,7 +78,7 @@ func (a *App) noteHandedLocked(group string, pub [32]byte, now time.Time) {
 }
 
 // handOrQueue tells whether the history of a group may go to a key now: as often as handedLocked lets
-// it, so that a repeated message costs little, and handOversPerMinute for the whole group, so that new keys,
+// it, so that a repeated message costs little, and by the bucket of the whole group (takeHandOverLocked), so that new keys,
 // which cost nothing to make, do not turn small messages into large answers. A request over that limit
 // waits for its turn (serveJoinQueue), one place for each key.
 func (a *App) handOrQueue(m joinMsg, pub [32]byte, member bool) bool {
@@ -130,6 +130,7 @@ func (a *App) expireJoinsLocked(group string, now time.Time) {
 // as the limit of each group allows now.
 func (a *App) serveJoinQueue(ctx context.Context) {
 	a.hmu.Lock()
+	a.dropOldHistoriesLocked(a.cfg.Clock.Now())
 	groups := make([]string, 0, len(a.handQueue))
 	for g := range a.handQueue {
 		groups = append(groups, g)

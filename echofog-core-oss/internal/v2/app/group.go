@@ -45,8 +45,16 @@ var ErrAdmissionExpired = errors.New("app: nobody answered in time")
 const (
 	// joinRetry is the time between two repeats of a join message while a group waits for an answer.
 	joinRetry = 30 * time.Minute
-	// handOversPerMinute bounds the histories of one group handed over on the word of a join message.
+	// handOversPerMinute and handOverBurst bound the histories of one group handed over on the word of a join message. Such a
+	// message costs its sender a couple of kilobytes and a key made for nothing, and is answered with up to handOverBytes, an
+	// event a letter. The burst lets a link shared with a crowd bring in thirty at once; what comes after waits for the rate, so
+	// that a flood costs the node no more than handOversPerMinute for as long as it lasts, and one burst after a quiet.
 	handOversPerMinute = 10
+	handOverBurst      = 30
+	// handOverCost is the time that earns one hand-over.
+	handOverCost = time.Minute / handOversPerMinute
+	// historyFor is the longest the history read for one newcomer serves the next ones.
+	historyFor = 10 * time.Second
 )
 
 const (
@@ -1356,10 +1364,47 @@ func (a *App) handOver(ctx context.Context, cv Convs, c convlog.Conv, pub [32]by
 	if a.cfg.Chat == nil {
 		return
 	}
-	for _, raw := range cv.Log().Export(c, handOverBytes) {
+	for _, raw := range a.history(cv, c) {
 		a.sendEvent(ctx, pub, raw)
 	}
 	a.hello(ctx, cv, pub)
+}
+
+// handHistory is the history of a group as it was read for a newcomer.
+type handHistory struct {
+	raws [][]byte
+	kept int // the events the log held then
+	at   time.Time
+}
+
+// history is what a newcomer is handed of the group's log. Those who come together share it: it is read again when the log
+// holds another number of events, and after historyFor. What one of them misses, the sync brings.
+func (a *App) history(cv Convs, c convlog.Conv) [][]byte {
+	kept, now := cv.Log().Kept(c), a.cfg.Clock.Now()
+	a.hmu.Lock()
+	h, ok := a.handHist[c.Group]
+	a.hmu.Unlock()
+	if ok && h.kept == kept && now.Sub(h.at) < historyFor {
+		return h.raws
+	}
+	h = handHistory{raws: cv.Log().Export(c, handOverBytes), kept: kept, at: now}
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	if a.handHist == nil {
+		a.handHist = map[string]handHistory{}
+	}
+	a.handHist[c.Group] = h
+	a.handRead++
+	return h.raws
+}
+
+// dropOldHistoriesLocked lets go of the histories nobody will be handed any more. a.hmu is held.
+func (a *App) dropOldHistoriesLocked(now time.Time) {
+	for g, h := range a.handHist {
+		if now.Sub(h.at) >= historyFor {
+			delete(a.handHist, g)
+		}
+	}
 }
 
 // joinAllowed says whether the newcomer pub may still be answered on the word of m: the group is here
@@ -1445,32 +1490,32 @@ func (a *App) forgetHanded(group string, pub [32]byte) {
 	a.hmu.Unlock()
 }
 
-// handBucket counts the hand-overs of one group: handOversPerMinute at once, and as many again in a
-// minute.
+// handBucket is what a group may hand over now, kept as the time that earned it: handOverCost for each hand-over.
 type handBucket struct {
-	left float64
-	at   time.Time
+	earned time.Duration
+	at     time.Time
 }
 
-// takeHandOverLocked takes one hand-over from the group's bucket. a.hmu is held. There is one bucket per
-// group this node keeps.
+// takeHandOverLocked takes one hand-over from the group's bucket: handOverBurst at most are kept, and one more is earned every
+// handOverCost. a.hmu is held. There is one bucket per group this node keeps.
 func (a *App) takeHandOverLocked(group string, now time.Time) bool {
+	const full = handOverBurst * handOverCost
 	if a.handRate == nil {
 		a.handRate = map[string]*handBucket{}
 	}
 	b := a.handRate[group]
 	if b == nil {
-		b = &handBucket{left: handOversPerMinute, at: now}
+		b = &handBucket{earned: full, at: now}
 		a.handRate[group] = b
 	}
 	if d := now.Sub(b.at); d > 0 {
-		b.left = min(handOversPerMinute, b.left+d.Minutes()*handOversPerMinute)
+		b.earned = min(full, b.earned+min(d, full))
 		b.at = now
 	}
-	if b.left < 1 {
+	if b.earned < handOverCost {
 		return false
 	}
-	b.left--
+	b.earned -= handOverCost
 	return true
 }
 
