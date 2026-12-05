@@ -1,6 +1,7 @@
 package convsync
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"slices"
@@ -55,12 +56,17 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 		}
 		a := chat.MemberAddress{Node: NodeOf(pub), SealKey: r.SealKey, KEM: kems[pub]}
 		first := chat.MailTarget{Relay: [32]byte(q.Anchor), Queue: [16]byte(q.Queue), NotAfter: unixTime(q.NotAfter)}
+		for _, m := range r.Anchors {
+			if bytes.Equal(m.Node, q.Anchor) {
+				first.HS = m.HS
+			}
+		}
 		a.Queues = []chat.MailTarget{first}
 		// a queue used on two anchors has the same ID on both (services.md 4.2.1)
 		for _, m := range r.Anchors {
 			if len(m.Node) == 32 && [32]byte(m.Node) != first.Relay {
 				second := first
-				second.Relay = [32]byte(m.Node)
+				second.Relay, second.HS = [32]byte(m.Node), m.HS
 				a.Queues = append(a.Queues, second)
 			}
 		}
