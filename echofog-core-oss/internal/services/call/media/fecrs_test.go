@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/echofog/echofog-core/pkg/videolayer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -281,24 +280,18 @@ func TestRSSenderKeepsUnitsAndClassesApart(t *testing.T) {
 
 	// a layered stream: each frame of these ends with the marker, and its parity says its class
 	s, out = newRSSender(), nil
-	var want []uint8
 	for i, p := range layeredFrames(t, 8) {
 		w := (&MediaPacket{Kind: FrameVideo, Seq: uint32(i + 1), StreamID: "s1", Payload: p}).Encode()
-		got := s.add("s1", uint32(i+1), [][]byte{w}, p, 0.1, now)
-		if len(got) > 0 {
-			m, _, ok := videolayer.Find(p)
-			require.True(t, ok)
-			want = append(want, m.Class())
-		}
-		out = append(out, got...)
+		out = append(out, s.add("s1", uint32(i+1), [][]byte{w}, p, 0.1, now)...)
 	}
 	require.Len(t, out, 8)
-	for i, o := range out {
-		assert.Equal(t, want[i], o.class)
+	var classes []uint8
+	for _, o := range out {
+		classes = append(classes, o.class)
 		assert.True(t, o.layered)
 		assert.Equal(t, o.class, o.payload[0])
 	}
-	assert.Equal(t, []uint8{0, 2, 1, 2, 0, 2, 1, 2}, want)
+	assert.Equal(t, []uint8{0, 2, 1, 2, 0, 2, 1, 2}, classes)
 }
 
 // Units of one class a few apart share a block while its runs last: an eighth run starts a new one.
@@ -418,4 +411,19 @@ func TestRSReceiverWaitsForEnoughAndForgets(t *testing.T) {
 	assert.Error(t, err)
 	r.gc(now.Add(fecKeep + time.Millisecond))
 	assert.Empty(t, r.streams)
+}
+
+// A unit that came in another number of fragments than the parity names is not the block's: nothing is made of it.
+func TestRSReceiverRefusesAUnitOfAnotherShape(t *testing.T) {
+	r, now := newRSReceiver(), time.Now()
+	members, frags := rsBlockOf(rand.New(rand.NewSource(5)), 1, 3)
+	payloads, err := rsEncode(0, members, frags, 1)
+	require.NoError(t, err)
+	for i, count := range []uint8{2, 1} {
+		assert.Empty(t, r.fragment(&MediaPacket{Kind: FrameVideo, Seq: uint32(1 + i), Timestamp: frags[i].ts, StreamID: "s1",
+			FragCount: count, Payload: frags[i].chunk}, now))
+	}
+	out, err := r.parity(&MediaPacket{Kind: FrameVideoRS, Seq: 1, StreamID: "s1", FragCount: 1, Payload: payloads[0]}, pid(9), now)
+	require.NoError(t, err)
+	assert.Empty(t, out)
 }

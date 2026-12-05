@@ -199,8 +199,58 @@ func simRS(frames []frame, ratio float64, ch loss) result {
 	return r.count(missing)
 }
 
-// simSpan is Reed-Solomon over the packets of up to span frames in a row, a block closed early at limit data packets.
-func simSpan(frames []frame, ratio float64, span, limit int, ch loss) result { return result{} }
+// simSpan is Reed-Solomon over the packets of up to span frames in a row, a block closed early at limit data packets:
+// a frame's parity is pooled with its neighbours', and a repair waits for the last frame of the block.
+func simSpan(frames []frame, ratio float64, span, limit int, ch loss) result {
+	var r result
+	missing := make([]int, len(frames))
+	var data []member // the data packets of the open block, as they went
+	first := 0        // the first frame of the open block
+	closeBlock := func() {
+		if len(data) == 0 {
+			return
+		}
+		m := 0
+		if ratio > 0 {
+			m = int(math.Ceil(float64(len(data))*ratio - 1e-9))
+		}
+		lost := 0
+		for range m {
+			if ch.Lost() {
+				lost++
+			}
+		}
+		for _, d := range data {
+			if d.lost {
+				lost++
+			}
+		}
+		if lost > m {
+			for _, d := range data {
+				if d.lost {
+					missing[d.frame]++
+				}
+			}
+		}
+		r.Data, r.Parity, data = r.Data+len(data), r.Parity+m, data[:0]
+	}
+	for i, f := range frames {
+		if i-first >= span {
+			closeBlock()
+		}
+		for range f.packets() {
+			if len(data) == 0 {
+				first = i
+			}
+			data = append(data, member{i, ch.Lost()})
+			if len(data) >= limit {
+				closeBlock()
+			}
+		}
+	}
+	closeBlock()
+	return r.count(missing)
+}
 
 // adaptiveRatio picks the parity of the next second from the loss the viewer saw in the last one.
 func adaptiveRatio(p float64) float64 {
@@ -357,6 +407,15 @@ func main() {
 				{"rs 10%", func(l loss) result { return simRS(frames, 0.10, l) }},
 				{"rs 20%", func(l loss) result { return simRS(frames, 0.20, l) }},
 				{"rs adaptive", func(l loss) result { return simAdaptive(frames, fps, l) }},
+				// one block a frame against one over several frames, within the product's 48 data packets and without it
+				{"rs10 1 frame, 48", func(l loss) result { return simSpan(frames, 0.10, 1, 48, l) }},
+				{"rs10 2 frames, 48", func(l loss) result { return simSpan(frames, 0.10, 2, 48, l) }},
+				{"rs10 4 frames, 48", func(l loss) result { return simSpan(frames, 0.10, 4, 48, l) }},
+				{"rs10 4 frames, 200", func(l loss) result { return simSpan(frames, 0.10, 4, rsBlock, l) }},
+				{"rs20 1 frame, 48", func(l loss) result { return simSpan(frames, 0.20, 1, 48, l) }},
+				{"rs20 2 frames, 48", func(l loss) result { return simSpan(frames, 0.20, 2, 48, l) }},
+				{"rs20 4 frames, 48", func(l loss) result { return simSpan(frames, 0.20, 4, 48, l) }},
+				{"rs20 4 frames, 200", func(l loss) result { return simSpan(frames, 0.20, 4, rsBlock, l) }},
 			} {
 				r := s.run(c.make())
 				fmt.Printf("%s | %s | %s | %.3f | %.1f | %.1f\n", name, c.name, s.name,
