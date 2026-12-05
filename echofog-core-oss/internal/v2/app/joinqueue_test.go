@@ -109,7 +109,7 @@ const droppedLine = `msg="delivery: join request dropped"`
 func TestTheJoinQueueIsBoundedAndTakesAKeyOnce(t *testing.T) {
 	_, _, ask := asStrangers(t)
 	out := journal(t)
-	for range 10 {
+	for range joinBurst {
 		ask(strangerKey(t))
 	}
 	repeated := strangerKey(t)
@@ -136,7 +136,7 @@ func TestTheJoinQueueIsBoundedAndTakesAKeyOnce(t *testing.T) {
 // A request waits ten minutes and no longer.
 func TestAJoinRequestThatWaitedTenMinutesIsDropped(t *testing.T) {
 	w, alice, ask := asStrangers(t)
-	for range 10 {
+	for range joinBurst {
 		ask(strangerKey(t))
 	}
 	late := strangerKey(t)
@@ -213,7 +213,7 @@ func TestAMemberRemovedWhileWaitingNeedsApprovalAgain(t *testing.T) {
 	}
 	w.drain()
 	w.clk.off.Store(int64(20 * time.Minute))
-	for range 10 {
+	for range joinBurst {
 		askAs(t, alice, g.ID, plain.Nonce, strangerKey(t))
 	}
 	askAs(t, alice, g.ID, inv.Nonce, bob.pub) // a member that lost its copy: it waits

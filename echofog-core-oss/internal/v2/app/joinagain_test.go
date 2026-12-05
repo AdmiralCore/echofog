@@ -27,7 +27,7 @@ func (w *gWorld) eventsSent(from *gNode, to [32]byte) int {
 func TestAJoinRequestPutToWaitIsWritten(t *testing.T) {
 	_, _, ask := asStrangers(t)
 	out := journal(t)
-	for range 10 {
+	for range joinBurst {
 		ask(strangerKey(t))
 	}
 	late := strangerKey(t)
