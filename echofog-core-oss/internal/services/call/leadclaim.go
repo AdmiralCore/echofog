@@ -119,11 +119,28 @@ func (m *CallManager) handOverLocked(room *ActiveRoomState, leader types.PeerID,
 	room.Epoch = ours
 }
 
+// spokeLocked notes a signal of the lead taken from the coordinator this node follows. The times it stamps are
+// compared with its own only.
+func spokeLocked(room *ActiveRoomState, env *signaling.CallSignalEnvelope) {
+	if env.Sender != room.Coordinator {
+		return
+	}
+	if room.leadSpoke == nil {
+		room.leadSpoke = map[types.PeerID]int64{}
+	}
+	room.leadSpoke[env.Sender] = max(room.leadSpoke[env.Sender], env.Timestamp)
+}
+
 // handedOverLocked takes the handover of the coordinator this node follows: an election it announces that
 // somebody else won. The member goes there and asks to be taken in.
 func (m *CallManager) handedOverLocked(room *ActiveRoomState, env *signaling.CallSignalEnvelope, leader types.PeerID, now time.Time) bool {
 	if env.Sender != room.Coordinator || room.IsCoordinator {
 		return m.rejectLocked(room, env, "election not announced by its winner or our coordinator", true)
+	}
+	// a handover is good once, and not after its coordinator spoke again as the coordinator
+	key := floodKey{env.Sender, env.MsgID}
+	if room.handovers[key] || env.Timestamp < room.leadSpoke[env.Sender] {
+		return m.rejectLocked(room, env, "an old handover", false)
 	}
 	if leader == (types.PeerID{}) || room.banned[leader] || !m.logLetsLeadLocked(room, leader) {
 		return m.rejectLocked(room, env, "handover to outside the call", true)
@@ -134,6 +151,10 @@ func (m *CallManager) handedOverLocked(room *ActiveRoomState, env *signaling.Cal
 	if leader == m.selfID {
 		return true // we are named: the heartbeat of the coordinator it comes from has told us already
 	}
+	if room.handovers == nil {
+		room.handovers = map[floodKey]bool{}
+	}
+	room.handovers[key] = true
 	m.logger.Info("The coordinator handed the call over", "call_id", calllog.Call(room.CallID), "from", calllog.Peer(env.Sender), "to", calllog.Peer(leader))
 	room.Epoch = env.Epoch // the new coordinator's, as when a coordinator yields
 	m.setCoordinatorLocked(room, leader, env.Epoch, now)

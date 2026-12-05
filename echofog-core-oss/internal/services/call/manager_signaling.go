@@ -206,6 +206,7 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			return m.rejectLocked(room, env, why, false)
 		}
 		m.applyVoiceManifestLocked(room, &manifest, now)
+		spokeLocked(room, env)
 		return true
 
 	case signaling.ActionCoordinatorHeartbeat:
@@ -262,6 +263,7 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			}
 		}
 		room.LastCoordPulse = now
+		spokeLocked(room, env)
 		if from == m.upstreamLocked(room) {
 			room.LastTreePulse = now
 		}
@@ -296,6 +298,7 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			return m.rejectLocked(room, env, why, false)
 		}
 		m.setCoordinatorLocked(room, leader, env.Epoch, now)
+		spokeLocked(room, env)
 		return true
 
 	case signaling.ActionStreamAnnounce:
@@ -595,6 +598,7 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 		if rs.Voice.Epoch > room.Epoch || rs.Voice.Coordinator != room.Coordinator || room.VoiceManifest == nil || !room.joined {
 			m.applyVoiceManifestLocked(room, rs.Voice, now)
 		}
+		spokeLocked(room, env)
 		// A sync adds and moves streams on; it ends none: it may be older than a stream (streamsync.go).
 		// Nor does it bring back one that ended here: only what the coordinator floods does that, as
 		// the floods and the close of a stream keep their order and a sync does not.
