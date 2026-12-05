@@ -35,12 +35,22 @@ const (
 	// keyTellAll: a change of the profile still has to go to every contact; kept so that a quit does not lose it
 	keyTellAll   = "prof/all"
 	profilePause = 30 * time.Second // edits within it make one letter
+	// the profile of one that is no contact yet is held in memory so long, and so many of them
+	earlyFor = 10 * time.Minute
+	maxEarly = 64
 )
 
 // profileState is what the sending of the profile keeps between calls.
 type profileState struct {
 	mu      sync.Mutex // one decision to send at a time
 	pending bool       // a change waits for the pause to end
+	// early are the profiles that came before their senders were added, by node; neither shown nor kept
+	early map[string]earlyProfile
+}
+
+type earlyProfile struct {
+	p  peerProfile
+	at time.Time
 }
 
 type ownVersion struct {
@@ -121,12 +131,14 @@ func (a *App) addStranger(node, alias string) error {
 // nowContact is what follows a stranger that wrote becoming a contact.
 func (a *App) nowContact(node string) {
 	a.unmarkByLink(node)
+	a.applyEarly(node)
 	a.sendProfile(node)
 }
 
 // addedByHand gives the profile to a contact this account added itself. The other side may not have
 // added us yet and then drops it, so it is not noted as sent: its first letter gets it again.
 func (a *App) addedByHand(node string) {
+	a.applyEarly(node)
 	a.chats.prof.mu.Lock()
 	defer a.chats.prof.mu.Unlock()
 	a.sendProfileLocked(node, false)
@@ -338,18 +350,64 @@ func (a *App) contactProfileChanged() {
 }
 
 // takeProfile keeps the profile of a contact, or of one that came by the public link, when it is
-// newer than the one kept. Its form is checked with the message.
+// newer than the one kept. Its form is checked with the message. That of one not added yet is held
+// back: the other side may have added us first.
 func (a *App) takeProfile(from [32]byte, p *chatpb.Profile) {
 	node := hex.EncodeToString(from[:])
-	if len(p.GetAvatar()) > chatpb.MaxAvatar || !validProfile(p) || (a.contactOK(from) != nil && !a.byLink(node)) {
+	if len(p.GetAvatar()) > chatpb.MaxAvatar || !validProfile(p) {
 		return
 	}
+	got := peerProfile{V: p.GetVersion(), Name: p.GetName(), Avatar: p.GetAvatar(), Hides: p.GetHidesPresence()}
+	a.chats.prof.mu.Lock() // before the look at the contacts: adding must not pass between it and the holding
+	defer a.chats.prof.mu.Unlock()
+	if err := a.contactOK(from); err != nil && !a.byLink(node) {
+		if errors.Is(err, ErrNoContact) {
+			a.holdEarly(node, got)
+		}
+		return
+	}
+	a.keepProfile(node, got)
+}
+
+// holdEarly remembers the profile of one that is no contact; the oldest goes when there are too many.
+// The caller holds prof.mu.
+func (a *App) holdEarly(node string, p peerProfile) {
+	st := &a.chats.prof
+	if old, ok := st.early[node]; ok && p.V <= old.p.V {
+		return
+	} else if !ok && len(st.early) >= maxEarly {
+		oldest := ""
+		for n, e := range st.early {
+			if oldest == "" || e.at.Before(st.early[oldest].at) {
+				oldest = n
+			}
+		}
+		delete(st.early, oldest)
+	}
+	if st.early == nil {
+		st.early = map[string]earlyProfile{}
+	}
+	st.early[node] = earlyProfile{p: p, at: a.cfg.Clock.Now()}
+}
+
+// applyEarly keeps the profile that was held for a node that has just been added.
+func (a *App) applyEarly(node string) {
 	a.chats.prof.mu.Lock()
 	defer a.chats.prof.mu.Unlock()
-	if old, ok := a.profileOf(node); ok && p.GetVersion() <= old.V {
+	e, ok := a.chats.prof.early[node]
+	delete(a.chats.prof.early, node)
+	if ok && a.cfg.Clock.Now().Sub(e.at) <= earlyFor {
+		a.keepProfile(node, e.p)
+	}
+}
+
+// keepProfile writes the profile of a node down when it is newer than the one kept; the caller holds
+// prof.mu.
+func (a *App) keepProfile(node string, p peerProfile) {
+	if old, ok := a.profileOf(node); ok && p.V <= old.V {
 		return
 	}
-	raw, err := json.Marshal(peerProfile{V: p.GetVersion(), Name: p.GetName(), Avatar: p.GetAvatar(), Hides: p.GetHidesPresence()})
+	raw, err := json.Marshal(p)
 	if err == nil {
 		err = a.cfg.Store.Put([]byte(keyProfileOf+node), raw)
 	}
