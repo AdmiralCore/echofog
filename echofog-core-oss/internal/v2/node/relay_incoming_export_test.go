@@ -10,6 +10,10 @@ func SetIncomingTimes(wait, every time.Duration) func() {
 	return func() { incomingWait, incomingDropsEvery = w, e }
 }
 
+// SetIncomingDropsEvery sets how often the dropped circuits are written, for nodes made after it,
+// and leaves the wait for a place as it is; the returned function puts the old value back.
+func SetIncomingDropsEvery(every time.Duration) func() { return SetIncomingTimes(incomingWait, every) }
+
 // IncomingPlaces is how many circuit handshakes the node answers at once.
 func IncomingPlaces(r *Runtime) int { return cap(r.relayc.sem) }
 

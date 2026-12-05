@@ -78,3 +78,57 @@ func TestACircuitWaitsForAPlaceAndADroppedOneIsWritten(t *testing.T) {
 	}
 	<-released
 }
+
+// The relay gives up on a target after 1 to 4 s (services.md section 6.3), so a circuit does not
+// wait for a place longer than the shortest of that: when a place comes later, the circuit is gone
+// from the queue and is not answered into nothing.
+func TestACircuitItsRelayGaveUpOnIsNotAnswered(t *testing.T) {
+	t.Cleanup(node.SetIncomingDropsEvery(200 * time.Millisecond))
+	r := newReachRelay(t, func(c *node.Config) {
+		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
+	})
+	journal := &lockedBuffer{}
+	member := func(vis cards.Visibility, log *lockedBuffer) *testNode {
+		n := newTestNodeFull(t, vis, false, nil, nil, func(c *cards.Config) { c.Listeners = nil }, func(c *node.Config) {
+			if log != nil {
+				c.Log = slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelInfo}))
+			}
+		})
+		n.start(t)
+		pair := memcarrier.NewQUIC()
+		r.queue.push(pair.Server)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		before := len(r.rt.Status().Sessions)
+		if _, _, err := n.rt.Session(ctx, r.id.DeviceID, node.DialOpt{Card: r.peerCard(t), Carrier: pair.Client}); err != nil {
+			t.Fatalf("join the anchor: %v", err)
+		}
+		waitFor(t, 10*time.Second, "the anchor holds the session", func() bool { return len(r.rt.Status().Sessions) > before })
+		return n
+	}
+	author := member(cards.Visible, journal)
+	card := author.peerCard(t)
+	sender := member(cards.Hidden, nil)
+
+	free := node.FillIncomingPlaces(author.rt)
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(1500 * time.Millisecond) // past the wait, within the longest deadline of the relay
+		free()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _, err := sender.rt.Session(ctx, author.id.DeviceID, node.DialOpt{Card: card, ViaRelay: true})
+	<-released
+	if err == nil {
+		t.Fatal("a circuit that waited past the shortest deadline of its relay was answered")
+	}
+	waitFor(t, 5*time.Second, "the target writes the circuit as dropped for want of a place", func() bool {
+		return strings.Contains(journal.String(), `msg="relay: incoming dropped" busy=1 declined=0 failed=0`)
+	})
+	time.Sleep(time.Second)
+	if out := journal.String(); strings.Contains(out, "failed=1") {
+		t.Fatalf("the circuit was answered after its relay gave up: %s", out)
+	}
+}
