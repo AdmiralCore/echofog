@@ -177,3 +177,13 @@ func TestParityShare_TheRatesMemoryMovesAlong(t *testing.T) {
 	assert.InDelta(t, 9000, r.from, 1e-6)
 	assert.InDelta(t, 4000, r.probeFrom, 1e-6)
 }
+
+// An encoder at its preset's cap gets the new cap the tick the share moves, down as well as up.
+func TestParityShare_AtTheCapTheEncoderGetsTheNewCapAtOnce(t *testing.T) {
+	less, more := fecRoom{factor: 1.1 / 1.2, cap: 11000}, fecRoom{factor: 1, cap: 12000}
+	r := sendRateState{kbps: less.cap}
+	r.reparity(less, more, 600)
+	assert.Equal(t, more.cap, r.kbps, "the parity went down")
+	r.reparity(more, less, 600)
+	assert.Equal(t, less.cap, r.kbps, "the parity went up")
+}
