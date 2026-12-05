@@ -73,6 +73,7 @@ type punchState struct {
 	relay    [32]byte       // the device of that relay; zero when unknown
 	cardOnce sync.Once      // F2: the peer card is verified once per session, not per PUNCH frame
 	cardIPs  []netip.Addr
+	noAsk    string // why this end asked for no address when it dialed; "" when it asked or answered
 }
 
 func newRelayClient(r *Runtime) *relayClient {
@@ -480,7 +481,12 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	r.keepCircuit(est, circ)
 	c.offerDatagrams(est, circ, hop, target, route.opt)
 	r.noteRoute(card.DeviceID, dec, dest, keep != nil)
-	if punching && est.Session.HasFeature(frame.FeaturePathMigration) {
+	switch {
+	case !punching:
+		r.noteNoDirect(est.Peer.NodeID, r.directOwnRefusal())
+	case !est.Session.HasFeature(frame.FeaturePathMigration):
+		r.noteNoDirect(est.Peer.NodeID, noPathMigration)
+	default:
 		var pa netip.AddrPort
 		if circ != nil {
 			pa = circ.PeerAddr()
@@ -489,7 +495,11 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		if circ != nil {
 			via = circ.RelayDevice()
 		}
-		c.startPunch(est, punch.Initiator, pa, via)
+		var noAsk string
+		if !co.WantAddr {
+			noAsk = notAsked(opt, card, secret, shared)
+		}
+		c.startPunch(est, punch.Initiator, pa, via, noAsk)
 	}
 	return est, nil
 }
@@ -571,22 +581,31 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 			ok, shaken, closed = c.takeCircuit([32]byte(in.Target), inv, in.Source)
 			return ok
 		},
-		func(in relay.Incoming) bool {
+		func(in relay.Incoming) (agreed bool) {
+			why := "called by the meeting secret, which gives no addresses"
+			defer func() {
+				if !agreed && len(in.Source) == 32 {
+					r.noteNoDirect([32]byte(in.Source), why)
+				}
+			}()
 			// No address exchange on the meeting ID: every contact holds the secret.
 			if byMeet {
 				return false
 			}
 			// No address exchange on an invitation ID, nor with a redeemer the user has not accepted.
+			why = "the pass of the call gives no address"
 			if byPass && r.ReachOnly() && (pass.Kind != access.Personal || pass.Pending || !r.directContact(pass.Contact)) {
 				return false
 			}
 			// Whoever the relay names as the caller (the node it authenticated on its session) has to be
 			// one that may learn the address, where the application says who may: the other end is told
 			// it by the relay as soon as this end agrees, whatever happens to the datagrams after.
+			why = peerNotAllowed
 			if !byPass && r.hidesAddress() && !(len(in.Source) == 32 && r.directContact([32]byte(in.Source))) {
 				return false
 			}
-			return r.directOwn()
+			why = r.directOwnRefusal()
+			return why == ""
 		})
 	if shaken != nil {
 		defer shaken()
@@ -691,7 +710,7 @@ type seenPeer struct {
 }
 
 // startPunch registers the punch engine of a relayed session. The initiator also runs it.
-func (c *relayClient) startPunch(est *session.Established, role punch.Role, peerAddr netip.AddrPort, relayDevice [32]byte) *punchState {
+func (c *relayClient) startPunch(est *session.Established, role punch.Role, peerAddr netip.AddrPort, relayDevice [32]byte, noAsk string) *punchState {
 	r := c.r
 	c.mu.Lock()
 	if ps, ok := c.engines[est.Session]; ok {
@@ -702,7 +721,7 @@ func (c *relayClient) startPunch(est *session.Established, role punch.Role, peer
 		seen := c.pendingAddr[est.Session]
 		peerAddr, relayDevice = seen.addr, seen.relay
 	}
-	ps := &punchState{est: est, peerAddr: peerAddr, relay: relayDevice}
+	ps := &punchState{est: est, peerAddr: peerAddr, relay: relayDevice, noAsk: noAsk}
 	ps.eng = punch.New(punch.Config{
 		Role: role, Link: est.Session, Net: &netOnUse{get: func() punch.Net {
 			return r.cfg.PunchNet.Net(DeviceID(est.Peer.DeviceID), role)
@@ -799,36 +818,62 @@ func (c *relayClient) rules(ps *punchState) punch.Rules {
 
 // allowed: punching needs this node's own conditions (directOwn), the feature, a peer that may learn
 // the address, and the peer in the same country (noise3 is confined to one country, D21 rule 2)
-// unless both ends sit behind one NAT.
+// unless both ends sit behind one NAT. A refusal is noted for the journal and the report.
 func (c *relayClient) allowed(ps *punchState) bool {
-	r := c.r
-	if !r.directOwn() || ps.est.Session.GoingAway() || !ps.est.HasFeature(frame.FeaturePathMigration) {
+	if ps.est.Session.GoingAway() {
 		return false
 	}
-	if r.accessMgr != nil && r.barred(ps.est.Peer.NodeID) {
+	why := c.refusal(ps)
+	if why != "" {
+		c.r.noteNoDirect(ps.est.Peer.NodeID, why)
 		return false
+	}
+	c.r.forgetNoDirect(ps.est.Peer.NodeID)
+	return true
+}
+
+// refusal is the first condition that keeps this session from punching, in words; "" when none does.
+func (c *relayClient) refusal(ps *punchState) string {
+	r := c.r
+	if why := r.directOwnRefusal(); why != "" {
+		return why
+	}
+	if !ps.est.HasFeature(frame.FeaturePathMigration) {
+		return noPathMigration
+	}
+	if r.accessMgr != nil && r.barred(ps.est.Peer.NodeID) {
+		return "peer is barred"
 	}
 	// A node without a listener offers its addresses to contacts and members of shared spaces only.
 	if r.hidesAddress() && !r.directContact(ps.est.Peer.NodeID) {
-		return false
+		return peerNotAllowed
 	}
 	rl := c.rules(ps)
 	ip := rl.PeerIP
 	if !ip.IsValid() && len(rl.CardIPs) > 0 {
 		ip = rl.CardIPs[0]
 	}
+	if !ip.IsValid() {
+		if ps.noAsk != "" {
+			return "peer address unknown: " + ps.noAsk
+		}
+		return "peer address unknown"
+	}
 	// The country policy first: a row with udp=false forbids punching even behind one NAT.
 	if !r.udpAllowedTo(ip) {
-		return false
+		return "udp to the peer is closed by the route policy"
 	}
 	if rl.PeerIP.IsValid() && rl.OwnIP.IsValid() && rl.PeerIP.Unmap() == rl.OwnIP.Unmap() {
-		return true
-	}
-	if !ip.IsValid() {
-		return false
+		return ""
 	}
 	pc, ok := r.Country(ip.Unmap())
-	return ok && pc != "" && pc == r.directCountry()
+	switch {
+	case !ok || pc == "":
+		return "peer country unknown"
+	case pc != r.directCountry():
+		return "peer is in another country"
+	}
+	return ""
 }
 
 // onPunch routes PUNCH_OFFER and PUNCH_SYNC to the engine of the session; the answering end creates
@@ -851,7 +896,7 @@ func (c *relayClient) onPunch(sess *mux.Session, f frame.Frame) {
 		if est.Role != session.RoleResponder || est.Kind != mux.PathRelay {
 			return
 		}
-		ps = c.startPunch(est, punch.Responder, netip.AddrPort{}, [32]byte{})
+		ps = c.startPunch(est, punch.Responder, netip.AddrPort{}, [32]byte{}, "")
 	}
 	ps.eng.HandleControl(f)
 }

@@ -3,6 +3,7 @@ package servernode
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -177,6 +178,15 @@ type countingCarrier struct {
 }
 
 func (c *countingCarrier) done() { c.once.Do(c.gate.release) }
+
+// RemoteAddr is that of the wrapped carrier: the runtime reports it to the caller as its observed
+// address and a relay sends it as PEER_ADDR; a wrapper that hides it leaves both empty.
+func (c *countingCarrier) RemoteAddr() net.Addr {
+	if r, ok := c.Carrier.(interface{ RemoteAddr() net.Addr }); ok {
+		return r.RemoteAddr()
+	}
+	return nil
+}
 
 func (c *countingCarrier) Close() error {
 	c.done()

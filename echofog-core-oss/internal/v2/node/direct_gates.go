@@ -28,24 +28,30 @@ type DirectPolicy struct {
 
 // directOwn is every condition that does not depend on the peer. It also decides whether addresses
 // are asked for and given: whatever fails here fails closed.
-func (r *Runtime) directOwn() bool {
+func (r *Runtime) directOwn() bool { return r.directOwnRefusal() == "" }
+
+// directOwnRefusal is the first of those conditions that fails, in words for the journal; "" when
+// all hold.
+func (r *Runtime) directOwnRefusal() string {
 	switch {
 	case !r.punchEnabled():
-		return false
+		return "punching unavailable"
 	case r.egress != nil, r.cfg.DialContext != nil:
 		// behind a proxy, or with sockets opened by somebody else: a datagram beside them would
 		// show the address
-		return false
+		return "behind a proxy"
 	case r.cfg.Cards.Visibility() == cards.Anonymous, r.cfg.Profile.Guard:
-		return false
+		return "anonymous or guard mode"
 	case r.cfg.Profile.LowPower, r.Background() == BackgroundSuspended:
-		return false
+		return "low power or suspended"
 	case r.CallRoute() == route.Relay:
-		return false
+		return "call route is relay"
 	case r.cfg.Direct.Enabled != nil && !r.cfg.Direct.Enabled():
-		return false
+		return "direct connections are switched off"
+	case r.directCountry() == "":
+		return "own country unknown"
 	}
-	return r.directCountry() != ""
+	return ""
 }
 
 // directCountry is the own country by which a direct path is decided (wire.md §1, D21 rule 3): the

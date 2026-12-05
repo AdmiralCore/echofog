@@ -58,6 +58,8 @@ type Status struct {
 	// SocketBuffers is how the kernel buffers of the node's UDP sockets turned out against the 4 MiB
 	// floor (STREAM-FIX-6); a short socket drops datagram bursts before any queue sees them.
 	SocketBuffers sockbuf.Stats
+	// DirectSkipped is why no direct path was tried lately, and for how many peers.
+	DirectSkipped []DirectSkip
 }
 
 // BirthdayStatus is the birthday punch counters of the connection report: counts only.
@@ -99,6 +101,7 @@ func (r *Runtime) Status() Status {
 	st.Birthday.Tried, st.Birthday.OK = r.bd.Stats()
 	st.UDP = r.udpState()
 	st.SocketBuffers = sockbuf.Snapshot()
+	st.DirectSkipped = r.directSkipped()
 	st.Profile.Roles = append([]Role(nil), st.Profile.Roles...)
 	table := r.table
 	r.mu.Unlock()
