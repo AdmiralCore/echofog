@@ -975,8 +975,8 @@ func (s *Server) ForgetNode(node [32]byte) {
 // run carries the circuit until it ends.
 func (s *Server) run(ctx context.Context, c *circuit) {
 	defer c.once.Do(func() { close(c.done) })
-	go s.watch(c)
 	if c.mode == ModeDatagram {
+		go s.watch(c)
 		// Datagrams travel on the sessions (HandleDatagram); the two streams only anchor the
 		// circuit. Nothing may arrive on them.
 		s.anchor(c)
@@ -985,8 +985,17 @@ func (s *Server) run(ctx context.Context, c *circuit) {
 	da, db := c.a.stream.Detach(), c.b.stream.Detach()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); s.splice(c, c.a.peer.Node, da, db, &c.ab) }()
-	go func() { defer wg.Done(); s.splice(c, c.b.peer.Node, db, da, &c.ba) }()
+	var copying atomic.Int32
+	copying.Store(2)
+	ended := func() { // the last direction to end ends the circuit
+		if copying.Add(-1) == 0 {
+			c.once.Do(func() { close(c.done) })
+		}
+		wg.Done()
+	}
+	go func() { defer ended(); s.splice(c, c.a.peer.Node, da, db, &c.ab) }()
+	go func() { defer ended(); s.splice(c, c.b.peer.Node, db, da, &c.ba) }()
+	s.watch(c) // on the goroutine of the circuit: it returns when the circuit is done
 	wg.Wait()
 	_ = da.Close()
 	_ = db.Close()
@@ -1035,12 +1044,18 @@ func (s *Server) kill(c *circuit) {
 	c.b.stream.Reset(frame.CodePathFailed)
 }
 
+// The copy buffer of one direction of a circuit.
+const spliceStart, spliceMax = 4 << 10, 16 << 10
+
 // splice copies bytes from src to dst and nothing else, counting them against the circuit, the
 // sender's day and rate.
 func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached, m *dirMeter) {
-	buf := make([]byte, 16<<10)
+	// Most circuits are idle most of the time, and an anchor holds thousands: a direction starts with
+	// a small buffer and takes the large one once it has filled the small one.
+	buf := make([]byte, spliceStart)
 	for {
 		n, err := src.Read(buf)
+		full := n == len(buf)
 		if n > 0 {
 			m.in.Add(uint64(n))
 			c.last.Store(s.clk.Now().UnixNano())
@@ -1071,6 +1086,9 @@ func (s *Server) splice(c *circuit, sender [32]byte, src, dst *mux.Detached, m *
 				s.kill(c)
 				return
 			}
+		}
+		if full && len(buf) < spliceMax {
+			buf = make([]byte, spliceMax)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {

@@ -21,7 +21,8 @@ func goroutinesOfR() int {
 	return n
 }
 
-// copyBytesOfR is what the live buffers made by the copiers of the relay server hold.
+// copyBytesOfR is what the live buffers made by the copiers of the relay server hold: only what
+// splice allocates itself, not what it calls.
 func copyBytesOfR() int64 {
 	runtime.GC()
 	runtime.GC()
@@ -35,12 +36,13 @@ func copyBytesOfR() int64 {
 		frames := runtime.CallersFrames(r.Stack())
 		for {
 			f, more := frames.Next()
+			if more && strings.HasPrefix(f.Function, "runtime.") {
+				continue
+			}
 			if strings.HasSuffix(f.Function, "relay.(*Server).splice") {
 				total += r.InUseBytes()
 			}
-			if !more {
-				break
-			}
+			break
 		}
 	}
 	return total
@@ -68,8 +70,9 @@ func TestAnIdleCircuitCostsLittle(t *testing.T) {
 	if got := goroutinesOfR() - goroutines; got > 3*circuits {
 		t.Errorf("%d goroutines of R for %d idle circuits, want at most %d", got, circuits, 3*circuits)
 	}
-	if got := copyBytesOfR() - copies; got <= 0 || got > circuits*10<<10 {
-		t.Errorf("%d bytes of copy buffers for %d idle circuits, want at most %d", got, circuits, circuits*10<<10)
+	idle := copyBytesOfR() - copies
+	if idle <= 0 || idle > circuits*10<<10 {
+		t.Errorf("%d bytes of copy buffers for %d idle circuits, want at most %d", idle, circuits, circuits*10<<10)
 	}
 	sent := make([]byte, 200<<10)
 	for i := range sent {
@@ -90,11 +93,11 @@ func TestAnIdleCircuitCostsLittle(t *testing.T) {
 	if !bytes.Equal(got, sent) {
 		t.Fatal("the bytes came out changed")
 	}
-	if grown := copyBytesOfR() - copies; grown <= circuits*8<<10 {
-		t.Errorf("%d bytes of copy buffers after a circuit carried 200 KiB: it did not get the large one", grown)
+	if grown := copyBytesOfR() - copies - idle; grown < spliceMax-spliceStart {
+		t.Errorf("the copy buffers grew by %d bytes when a circuit carried 200 KiB: it did not get the large one", grown)
 	}
-	for _, c := range near {
-		_ = c.Close()
+	for i := range near {
+		_, _ = near[i].Close(), far[i].Close()
 	}
 	waitFor(t, func() bool { return w.srv.ActiveCircuits() == 0 })
 	waitFor(t, func() bool { return goroutinesOfR() <= goroutines })
