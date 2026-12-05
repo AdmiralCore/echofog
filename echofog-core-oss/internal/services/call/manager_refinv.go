@@ -2,6 +2,7 @@ package call
 
 import (
 	"encoding/binary"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -49,6 +50,39 @@ func refWindowFrames(width, height int) int {
 func setRefRecovery(d *media.MediaDispatcher, ann signaling.StreamAnnouncePayload) {
 	d.SetRefWindow(ann.StreamID, refWindowFrames(ann.Width, ann.Height))
 	d.SetRefRecovery(ann.StreamID, ann.RefRecovery)
+}
+
+// refReachesLocked reports whether a recovery frame can answer a child's ref_invalidate if we pass
+// it up now: by the time it reaches the broadcaster, the frames the child has seen and those made
+// while the ask came to us, waits here and goes on are to be inside the encoder's window. With a
+// stream announced at more frames a second than it sends, this errs to a keyframe.
+func (m *CallManager) refReachesLocked(room *ActiveRoomState, from types.PeerID, p signaling.RefInvalidatePayload, now time.Time) bool {
+	up, ok := room.StreamEngine.GetUpstream(p.StreamID, m.selfID)
+	if !ok {
+		return true // nowhere to pass it, nor a keyframe request
+	}
+	ann := room.announces[p.StreamID]
+	fps := ann.FPS
+	if fps <= 0 {
+		fps = 60
+	}
+	trip := m.pathRTTLocked(from) + m.pathRTTLocked(up)
+	if s := room.refUp[p.StreamID]; s != nil {
+		trip += max(0, refUpInterval-now.Sub(s.sent))
+	}
+	step := int64(90_000 / fps)
+	ticks := int64(int32(p.SeenTS-p.AfterTS)) + int64(trip*90_000/time.Second)
+	return ticks <= int64(refWindowFrames(ann.Width, ann.Height))*step+step/2
+}
+
+// pathRTTLocked is the round trip to a peer, 0 when the transport cannot tell.
+func (m *CallManager) pathRTTLocked(peer types.PeerID) time.Duration {
+	if t, ok := m.sender.(transport.PathTimer); ok {
+		if rtt, known := t.PathRTT(peer); known {
+			return rtt
+		}
+	}
+	return 0
 }
 
 // refUpState is what a relay passes up a stream of its children's ref_invalidate.
@@ -175,6 +209,11 @@ func (m *CallManager) handleRefInvalidateLocked(room *ActiveRoomState, from type
 		m.serveRefLocked(room, id, captureRole(ann.MediaType), p, now)
 		return
 	}
+	if !m.refReachesLocked(room, from, p, now) {
+		m.lim.Log(m.logger, slog.LevelInfo, "ref-far:"+id, "Stream event", "event", "ref-too-far", "stream", id, "child", calllog.Peer(from))
+		m.handleKeyframeRequestLocked(room, from, id, now)
+		return
+	}
 	m.mergeRefUpLocked(room, p, now)
 }
 
@@ -220,6 +259,10 @@ func (m *CallManager) flushRefUpLocked(room *ActiveRoomState, id string, s *refU
 func (m *CallManager) refTickLocked(room *ActiveRoomState, now time.Time) {
 	for _, ann := range room.localStreams {
 		m.reannounceRecoveryLocked(room, captureRole(ann.MediaType))
+	}
+	for id, ann := range room.announces {
+		up, ok := room.StreamEngine.GetUpstream(id, m.selfID)
+		room.Dispatcher.SetRefBehindRelay(id, ok && up != ann.Broadcaster)
 	}
 	for id, s := range room.refUp {
 		if _, ok := room.StreamEngine.GetStreamManifest(id); !ok {

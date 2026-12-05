@@ -98,6 +98,12 @@ type PathTeller interface {
 	ActivePath(peer types.PeerID) (id uint64, kind string, ok bool)
 }
 
+// PathTimer is implemented by a transport that can tell the round trip to a peer without touching
+// what PathTeller counts.
+type PathTimer interface {
+	PathRTT(peer types.PeerID) (time.Duration, bool)
+}
+
 // PortGauge is implemented by a transport that knows the queue the node's call media waits in
 // before it reaches the call: how many wait now, and the most since the last call.
 type PortGauge interface {

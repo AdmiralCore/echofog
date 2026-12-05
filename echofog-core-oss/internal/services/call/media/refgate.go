@@ -14,7 +14,9 @@ import (
 // the parent is asked, with ref_invalidate, to have the broadcaster code on without the pictures
 // after the last one had whole: at most once in refAskGap and refAsks times a hole. An ask that
 // would reach the encoder with more newer frames than its window is not made: a keyframe is asked
-// for at once. A recovery frame that refers to nothing newer than that picture, or a keyframe, ends
+// for at once. A viewer behind a relay does not see the hop beyond it: it keeps a wider margin, and
+// past that lets the loss go the way it went without recovery, as it does for refPause after
+// refRefusals waits in a row that it asked in and a keyframe or nothing ended. A recovery frame that refers to nothing newer than that picture, or a keyframe, ends
 // the wait. After max(refMinWait, 2·RTT+100 ms) with neither — or, on a long path, once an answer to
 // the first ask had its time — a keyframe is asked for and the hole is passed as before.
 
@@ -25,6 +27,9 @@ const (
 	refNackMin = 60 * time.Millisecond // the least a NACK is given to repair a loss before an ask
 	refSpare   = 50 * time.Millisecond // what an answer is given over its round trip
 	refFrames  = 14                    // the frames an encoder can leave out, when nothing says
+
+	refRefusals = 2 // asked waits in a row without a recovery frame that stop the asks
+	refPause    = 2 * time.Second
 )
 
 // refNackTime is how long after a hole shows the first ask for it is made: the NACK goes after
@@ -47,6 +52,7 @@ type refWait struct {
 	waiting bool
 	since   time.Time // when the first unit after the hole waited for came
 	keyed   bool      // a keyframe was asked for this wait: its ask would have passed the window
+	old     bool      // this wait goes as one did without recovery: no asks, no keyframe before its end
 	asks    int
 	lastAsk time.Time
 	wake    time.Time // when to look again
@@ -54,6 +60,21 @@ type refWait struct {
 	passing   bool // the hole before the frame passFrame was given up on
 	passFrame uint32
 	gaveUp    time.Time
+
+	refusals    int // asked waits in a row that no recovery frame ended
+	pausedUntil time.Time
+}
+
+// refPath is what a stream's gate goes by to ask for a recovery.
+type refPath struct {
+	rtt    time.Duration // the time a NACK takes to be answered: the round trip to the parent
+	window int           // the frames the stream's encoder can leave out
+	behind bool          // a relay is between the broadcaster and us
+}
+
+// refPathLocked is what the gate of a stream goes by; d.mu must be held.
+func (d *MediaDispatcher) refPathLocked(streamID string) refPath {
+	return refPath{d.rtt[streamID], d.refWindowLocked(streamID), d.refBehind[streamID]}
 }
 
 type refDo int
@@ -120,6 +141,33 @@ func (g *wholeGate) pastWindow(seen uint32, rtt time.Duration, window int) bool 
 	return ticks > int64(window)*int64(g.ref.step)+int64(g.ref.step)/2
 }
 
+// pastMargin reports whether an ask made now, behind a relay, has too little of the window left:
+// what was seen, a round trip and a half of our own hop and a frame more must be inside it.
+func (g *wholeGate) pastMargin(seen uint32, rtt time.Duration, window int) bool {
+	if g.ref.step == 0 {
+		return false // the relay and the encoder judge
+	}
+	ticks := int64(int32(seen-g.ref.after)) + int64(rtt*3/2*90_000/time.Second) + int64(g.ref.step)
+	return ticks >= int64(window)*int64(g.ref.step)
+}
+
+// refAnswered counts what ended a wait that was asked in; g.mu must be held.
+func (d *MediaDispatcher) refAnswered(g *wholeGate, k sourceKey, recovered bool, now time.Time) {
+	if g.ref.asks == 0 {
+		return
+	}
+	g.ref.asks = 0
+	if recovered {
+		g.ref.refusals = 0
+		return
+	}
+	if g.ref.refusals++; g.ref.refusals < refRefusals {
+		return
+	}
+	g.ref.refusals, g.ref.pausedUntil = 0, now.Add(refPause)
+	d.log.Info("Stream event", "event", "ref-pause", "stream", k.streamID, "seconds", int(refPause/time.Second))
+}
+
 // continues reports whether h goes on the frame of the last unit given, right after it.
 func (g *wholeGate) continues(h heldUnit) bool {
 	return g.started && g.last.marked && g.last.frame == h.lay.frame && h.p.Seq == g.lastSeq+1
@@ -164,9 +212,9 @@ func (g *wholeGate) recoveryFrom(i int) int {
 }
 
 // refStep looks at the first hole of the base among what is held, asks for a recovery when it is
-// time to, and says what the gate is to do; g.mu must be held. window is what the stream's encoder
-// can leave out. g.ref.wake is set while a hole waits.
-func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, rtt time.Duration, window int) refStepped {
+// time to, and says what the gate is to do; g.mu must be held. g.ref.wake is set while a hole waits.
+func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, path refPath) refStepped {
+	rtt := path.rtt
 	j := g.baseHole()
 	if j < 0 {
 		g.ref.waiting = false
@@ -184,6 +232,7 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, rtt time.Duration, 
 	now := time.Now()
 	if at := g.held[j].at; !g.ref.waiting || at.After(g.ref.since) {
 		g.ref.waiting, g.ref.since, g.ref.asks, g.ref.keyed = true, at, 0, false
+		g.ref.old = now.Before(g.ref.pausedUntil)
 	}
 	deadline := g.ref.since.Add(max(refMinWait, 2*rtt+100*time.Millisecond, refNackTime(rtt)+rtt+refSpare))
 	if !now.Before(deadline) || len(g.held) > maxHeldUnits {
@@ -194,7 +243,7 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, rtt time.Duration, 
 		return refStepped{do: refHurries}
 	}
 	g.ref.wake = deadline
-	if g.ref.haveAfter && !g.ref.keyed && g.ref.asks < refAsks {
+	if g.ref.haveAfter && !g.ref.keyed && !g.ref.old && g.ref.asks < refAsks {
 		next := g.ref.since.Add(refNackTime(rtt))
 		if !g.ref.lastAsk.IsZero() {
 			if t := g.ref.lastAsk.Add(max(refAskGap, rtt)); t.After(next) {
@@ -203,17 +252,20 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, rtt time.Duration, 
 		}
 		if !now.Before(next) {
 			seen := rtpTime(g.held[len(g.held)-1].p.Payload)
-			if g.pastWindow(seen, rtt, window) {
+			switch {
+			case path.behind && g.pastMargin(seen, rtt, path.window):
+				g.ref.old = true
+			case !path.behind && g.pastWindow(seen, rtt, path.window):
 				g.ref.keyed, g.ref.gaveUp = true, now
 				d.refKeyframe(k, "Too far behind for a recovery frame, asking for a keyframe")
-			} else {
+			default:
 				g.ref.asks++
 				g.ref.lastAsk = now
 				d.askRef(k.streamID, g.ref.after, seen)
 			}
 			next = now.Add(max(refAskGap, rtt))
 		}
-		if !g.ref.keyed && g.ref.asks < refAsks && next.Before(g.ref.wake) {
+		if !g.ref.keyed && !g.ref.old && g.ref.asks < refAsks && next.Before(g.ref.wake) {
 			g.ref.wake = next
 		}
 	}
@@ -242,6 +294,7 @@ func (d *MediaDispatcher) askRef(streamID string, after, seen uint32) {
 // is asked for, and what comes goes on; g.mu must be held.
 func (d *MediaDispatcher) refGiveUp(g *wholeGate, k sourceKey, j int, now time.Time) {
 	h := g.held[j]
+	d.refAnswered(g, k, false, now)
 	again := now.Sub(g.ref.gaveUp) < refMinWait
 	g.ref.passing, g.ref.passFrame, g.ref.waiting = true, h.lay.frame, false
 	g.ref.haveAfter, g.ref.chained, g.ref.run, g.ref.gaveUp = false, false, false, now
@@ -278,6 +331,7 @@ func (d *MediaDispatcher) jump(g *wholeGate, k sourceKey, i int) {
 	}
 	g.lastSeq = h.p.Seq - 1
 	g.skipUpper, g.ref.waiting, g.ref.passing = false, false, false
+	d.refAnswered(g, k, !h.lay.mark.Key, time.Now())
 	d.mu.Lock()
 	if !d.forgotten[k.streamID] {
 		d.streamLocked(k.streamID).RefRecovered++

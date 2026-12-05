@@ -553,6 +553,21 @@ func (t *Transport) PathInfo(peer types.PeerID) (transport.PathInfo, bool) {
 	}, true
 }
 
+// PathRTT implements transport.PathTimer.
+func (t *Transport) PathRTT(peer types.PeerID) (time.Duration, bool) {
+	l, ok := t.tellingLink(peer)
+	if !ok {
+		return 0, false
+	}
+	r, ok := l.(interface{ PathRTT() (time.Duration, bool) })
+	if !ok {
+		return 0, false
+	}
+	return r.PathRTT()
+}
+
+var _ transport.PathTimer = (*Transport)(nil)
+
 // ActivePath implements transport.PathTeller: the path the call's media takes. The call's route
 // picks its kind; the path's ID is the session's active one when that is of the kind, else 0.
 func (t *Transport) ActivePath(peer types.PeerID) (uint64, string, bool) {
