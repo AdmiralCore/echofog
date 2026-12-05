@@ -42,3 +42,32 @@ func TestDeletingTheOpenProfileLeavesNoFilesAndNoKeys(t *testing.T) {
 		t.Fatal("the keys of the deleted profile are still in memory")
 	}
 }
+
+// A deletion refused for the password leaves the open session as it was, keys and files.
+func TestARefusedDeletionKeepsTheKeysOfTheOpenProfile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+
+	app := NewApp()
+	app.ctx = context.Background()
+	app.SelectProfile("kept")
+	if _, err := app.Register("right-pass", ""); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Logout()
+	open := app.getAPI()
+
+	if err := app.DeleteProfile("kept", "typo-pass"); err == nil {
+		t.Fatal("a wrong password deleted the profile")
+	}
+	if !open.KeysInMemory() {
+		t.Fatal("a refused deletion wiped the keys of the open session")
+	}
+	if app.getAPI() != open {
+		t.Fatal("a refused deletion closed the session")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".echofog", "profiles", "kept")); err != nil {
+		t.Fatalf("the profile directory: %v", err)
+	}
+}
