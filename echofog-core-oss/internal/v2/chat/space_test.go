@@ -143,3 +143,21 @@ func TestASilentSessionLeavesTheEventToTheOrdinaryWay(t *testing.T) {
 		t.Fatalf("state %v", st)
 	}
 }
+
+// Known answers from what is kept and from the device over its session, and never asks the DHT.
+func TestKnownNeverAsksTheDHT(t *testing.T) {
+	e := newKenv(t)
+	a, b, c := e.w.newPeer(), e.w.newPeer(), e.w.newPeer()
+	e.know(a, b)
+	e.live[b.self.Device] = true
+	if res, err := e.dirFor(a.self.Node).Known(context.Background(), b.self.Node); err != nil || pickPrekeys(res) == nil {
+		t.Fatalf("a member with a session: %v", err)
+	}
+	if _, err := e.dirFor(a.self.Node).Known(context.Background(), c.self.Node); err == nil {
+		t.Fatal("an unknown account was answered")
+	}
+	e.dirFor(a.self.Node).wait()
+	if n, _ := e.calls(); n != 0 {
+		t.Fatalf("the DHT was asked %d times", n)
+	}
+}
