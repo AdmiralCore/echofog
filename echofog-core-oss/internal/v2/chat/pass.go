@@ -243,12 +243,60 @@ func (s *Service) pick() (normal, short [][32]byte) {
 
 // serve attempts what is due for an account the caller has claimed, in the order it was due.
 func (s *Service) serve(ctx context.Context, to [32]byte) {
-	lookups := map[[32]byte]lookup{} // one lookup per account and pass, not one per item
+	people := s.peopleAhead(to)
 	for _, it := range s.dueOf(to, false) {
+		if it.page() {
+			people.serve(ctx)
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		s.attempt(ctx, it, lookups)
+		if !people.tried[it] {
+			s.attempt(ctx, it, people.lookups)
+		}
+	}
+}
+
+// page says whether the item is of a space or compares conversations: the letters of people go before it.
+func (it *item) page() bool { return it.News || it.Sync }
+
+// fromPerson says whether the item is a letter of a person that has not been tried to an end yet: what the node says
+// of itself, a receipt among it, keeps its place. s.mu is held.
+func (it *item) fromPerson() bool {
+	return !it.page() && !it.Control && !it.Receipt && !it.Recovery && it.State == StateWaiting
+}
+
+// ahead serves the letters of people due for an account while a pass works through its pages: they do not wait for
+// the last of a history.
+type ahead struct {
+	s       *Service
+	to      [32]byte
+	tried   map[*item]bool
+	lookups map[[32]byte]lookup // one lookup per account and pass, not one per item
+}
+
+func (s *Service) peopleAhead(to [32]byte) *ahead {
+	return &ahead{s: s, to: to, tried: map[*item]bool{}, lookups: map[[32]byte]lookup{}}
+}
+
+// serve goes before each page: it attempts as many of the letters due now as go ahead of one in the pace.
+func (a *ahead) serve(ctx context.Context) {
+	var due []*item
+	now := a.s.cfg.Now().UnixNano()
+	a.s.mu.Lock()
+	for _, it := range a.s.items {
+		if it.To == a.to && !it.Space && it.fromPerson() && it.Next <= now && !a.tried[it] {
+			due = append(due, it)
+		}
+	}
+	sortDue(due)
+	a.s.mu.Unlock()
+	for _, it := range due[:min(len(due), pageEvery-1)] {
+		if ctx.Err() != nil {
+			return
+		}
+		a.tried[it] = true
+		a.s.attempt(ctx, it, a.lookups)
 	}
 }
 

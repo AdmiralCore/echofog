@@ -109,7 +109,7 @@ func TestALetterGivenUpWhileItWaitsTakesNoTurn(t *testing.T) {
 	}
 	l.pace.mu.Lock()
 	defer l.pace.mu.Unlock()
-	if n := len(l.pace.turns[[32]byte{1}]); n != DeliverRate*4/5 || len(*streams) != n {
+	if n := len(l.pace.lines[[32]byte{1}].given); n != DeliverRate*4/5 || len(*streams) != n {
 		t.Fatalf("%d turns taken, %d streams", n, len(*streams))
 	}
 }

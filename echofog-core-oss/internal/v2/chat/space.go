@@ -32,6 +32,7 @@ func (s *Service) SendSpace(_ context.Context, to [32]byte, m *chatpb.PersonalMe
 // serveSpace tries the news of a space due for an account the caller has claimed.
 func (s *Service) serveSpace(ctx context.Context, to [32]byte) {
 	silent := false
+	people := s.peopleAhead(to)
 	for _, it := range s.dueOf(to, true) {
 		if ctx.Err() != nil {
 			return
@@ -42,6 +43,7 @@ func (s *Service) serveSpace(ctx context.Context, to [32]byte) {
 			s.mu.Unlock()
 			continue
 		}
+		people.serve(ctx)
 		silent = s.short(ctx, it)
 	}
 }
@@ -86,7 +88,7 @@ func (s *Service) short(ctx context.Context, it *item) (silent bool) {
 	if !it.Sync {
 		ctx = look // the lookup and the answer of an event share the one SpaceWait
 	}
-	send, cancel := context.WithTimeout(ctx, wait)
+	send, cancel := context.WithTimeout(paged(ctx), wait)
 	got := make(chan answer, 1)
 	s.tails.Add(1)
 	go func() {

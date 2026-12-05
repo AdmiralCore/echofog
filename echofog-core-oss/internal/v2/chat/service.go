@@ -291,6 +291,8 @@ type item struct {
 	Call bool `json:"call,omitempty"`
 	// Space: an event or a comparison of a space not yet tried over an open session (space.go).
 	Space bool `json:"space,omitempty"`
+	// News: it was queued as news of a space, and stays a page of one whatever way it takes.
+	News bool `json:"news,omitempty"`
 	// Until, unix nanoseconds, bounds a call signal and an announcement of a room; zero: unbounded.
 	Until int64 `json:"until,omitempty"`
 }
@@ -436,7 +438,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, News: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	if roomAnnouncement(msg.GetMetadata()) {
 		it.Until = now.Add(roomLife).UnixNano()
 	}
