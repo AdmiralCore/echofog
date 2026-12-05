@@ -388,7 +388,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		case mailbox.StatusPowRequired:
 			return mailbox.ErrPowInvalid
 		case mailbox.StatusRelayUnreachable:
-			last = fmt.Errorf("%w through %x", ErrRelayDial, via[:4])
+			last = fmt.Errorf("%w through %x: %w", ErrRelayDial, via[:4], errRelayStatus)
 		default:
 			return fmt.Errorf("chat: the mailbox answered %d", st)
 		}
