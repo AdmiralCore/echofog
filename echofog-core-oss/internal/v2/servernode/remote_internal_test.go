@@ -1,10 +1,13 @@
 package servernode
 
 import (
+	"context"
 	"net"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
 type remoteStub struct{ mux.Carrier }
@@ -28,3 +31,37 @@ func TestCountingCarrierForwardsTheRemoteAddress(t *testing.T) {
 		t.Errorf("a carrier without an address gave %q", got)
 	}
 }
+
+// A ws2 listener without the client-address header of its CDN knows the proxy only, on the public
+// listener and on that of invitations.
+func TestOnlyABehindProxyListenerHidesTheRemoteAddress(t *testing.T) {
+	for name, tc := range map[string]struct {
+		src    node.ListenerSource
+		hidden bool
+	}{
+		"ws2":                   {node.WS2Listener{}, true},
+		"ws2 with the header":   {node.WS2Listener{ClientIPHeader: "CF-Connecting-IP"}, false},
+		"noise3":                {node.Noise3Listener{}, false},
+		"reality2 of the cover": {node.Reality2Listener{}, false},
+	} {
+		l, err := wrapAccess(tc.src, oneCarrier{c: remoteStub{}}, nil, newGate(nil, newTrafficMeter(), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := l.Accept(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := c.(interface{ RemoteAddr() net.Addr }).RemoteAddr()
+		if (got == nil) != tc.hidden {
+			t.Errorf("%s: remote address %v, hidden wanted %v", name, got, tc.hidden)
+		}
+	}
+}
+
+type oneCarrier struct {
+	carrier.Listener
+	c mux.Carrier
+}
+
+func (l oneCarrier) Accept(context.Context) (mux.Carrier, error) { return l.c, nil }

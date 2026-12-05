@@ -815,9 +815,10 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					mk.NotAfter = k.NotAfter
 					n3 = append(n3, mk)
 				}
-				l, err := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower, Windows: windows,
-					ReplayKV: st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+				src := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower, Windows: windows,
+					ReplayKV: st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}
+				l, err := src.Listen(context.Background())
+				return wrapAccess(src, l, err, gate)
 			case "reality2-quic", "reality2-tcp":
 				src := node.Reality2Listener{
 					Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir, Cert: coverCert, ACME: acme,
@@ -831,12 +832,13 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					src.UDPAddr = bind
 				}
 				l, err := src.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+				return wrapAccess(src, l, err, gate)
 			case "ws2":
-				l, err := node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
+				src := node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
 					Masks: masks, Addrs: []string{ws2TokenAddr(cfg.Cover)}, ReplayKV: replayKV,
-					Shape: tlsShape, LowPower: profile.LowPower}.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+					Shape: tlsShape, LowPower: profile.LowPower}
+				l, err := src.Listen(context.Background())
+				return wrapAccess(src, l, err, gate)
 			}
 			return nil, fmt.Errorf("%w: invitation suite %q", ErrConfig, suite)
 		}
