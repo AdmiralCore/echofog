@@ -274,8 +274,8 @@ type Server struct {
 	salt [32]byte
 
 	// mu serialises queue accounting, quota counters and the waiter set. Store I/O happens under
-	// it; a mailbox relay's writes are small and this keeps the quotas exact without a second
-	// consistency mechanism.
+	// it, but for the blob of a deposit (writing.go): the rest is small and this keeps the quotas
+	// exact without a second consistency mechanism.
 	mu        sync.Mutex
 	waiters   map[string][]*waiter
 	waiterNum int
@@ -285,8 +285,12 @@ type Server struct {
 	tokens   float64
 	tokensAt time.Time
 
-	// fwdMu serialises the dedupe check and the deposit of one sealed body.
-	fwdMu sync.Mutex
+	// writing are the item keys of blobs written and not counted yet, under mu.
+	writing map[string]struct{}
+
+	// fwdBusy are the sealed bodies being deposited, under fwdMu.
+	fwdMu   sync.Mutex
+	fwdBusy map[string]chan struct{}
 
 	// dials counts the new connections F made for each sender session in the last minute.
 	dials map[[16]byte][]time.Time
@@ -319,6 +323,7 @@ func New(cfg Config) (*Server, error) {
 		log:     cfg.Log,
 		hs:      cfg.HS,
 		waiters: map[string][]*waiter{},
+		writing: map[string]struct{}{}, fwdBusy: map[string]chan struct{}{},
 		dials:   map[[16]byte][]time.Time{},
 
 		admitted: map[[16]byte]struct{}{},
@@ -822,6 +827,12 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 // ErrPowInvalid (ERROR{0x100} in handler.go). A direct deposit into
 // a public queue is deduplicated by the envelope, so one proof of work buys one slot (services.md 5.2).
 func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
+	return s.deposit(p, m, nil)
+}
+
+// deposit checks a deposit and, with its blob written, counts it; without, it writes the blob and
+// comes back.
+func (s *Server) deposit(p Peer, m Deposit, w *writtenItem) (uint32, []byte, error) {
 	if len(m.Queue) != QueueSize {
 		return StatusUnknownQueue, nil, nil
 	}
@@ -917,18 +928,23 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 		return StatusRefused, nil, nil
 	}
 
-	id := make([]byte, ItemSize)
-	if _, err := io.ReadFull(s.rnd, id); err != nil {
-		s.mu.Unlock()
-		return 0, nil, err
-	}
-	stored := now.UnixNano()
-	expires := s.itemExpiry(stored)
 	itemStoreTTL := s.lim.ItemTTL + storeGrace
-	if err := s.cfg.Store.PutTTL(itemKey(m.Queue, id), encodeItem(stored, m.Blob), itemStoreTTL); err != nil {
+	if w == nil {
+		w = &writtenItem{id: make([]byte, ItemSize), stored: now.UnixNano()}
+		if _, err := io.ReadFull(s.rnd, w.id); err != nil {
+			s.mu.Unlock()
+			return 0, nil, err
+		}
+		key := itemKey(m.Queue, w.id)
+		s.writing[string(key)] = struct{}{}
 		s.mu.Unlock()
-		return 0, nil, err
+		defer s.dropUnkept(m.Queue, w)
+		if err := s.cfg.Store.PutTTL(key, encodeItem(w.stored, m.Blob), itemStoreTTL); err != nil {
+			return 0, nil, err
+		}
+		return s.deposit(p, m, w)
 	}
+	id, expires := w.id, s.itemExpiry(w.stored)
 	indexKey := expiryKey(m.Queue, id, expires, rec.Public)
 	if err := s.cfg.Store.Put(indexKey, expiryIndexValue(int64(len(m.Blob)))); err != nil {
 		_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
@@ -1014,6 +1030,8 @@ func (s *Server) Deposit(p Peer, m Deposit) (uint32, []byte, error) {
 		return 0, nil, err
 	}
 	s.trafficAddLocked(now, uint64(len(m.Blob)))
+	w.kept = true
+	delete(s.writing, string(itemKey(m.Queue, id)))
 	s.mu.Unlock()
 
 	s.notify(string(m.Queue))
@@ -1204,8 +1222,7 @@ func (s *Server) Forward(ctx context.Context, p Peer, m Forward) (uint32, error)
 	sum := sha256.Sum256(m.Sealed)
 	key := dedupeKey(sum[:])
 
-	s.fwdMu.Lock()
-	defer s.fwdMu.Unlock()
+	defer s.lockBody(string(key))()
 	_, err = s.cfg.Store.Get(key)
 	switch {
 	case err == nil:
@@ -1461,6 +1478,9 @@ func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) err
 		}
 		for _, e := range entries {
 			start = e.Key
+			if _, ok := s.writing[string(e.Key)]; ok {
+				continue // not counted: its deposit finds the queue gone and takes it back
+			}
 			id := e.Key[len(prefix):]
 			stored, blob, err := parseItemValue(e.Value)
 			if err != nil {
@@ -1691,6 +1711,9 @@ scan:
 		}
 		for _, e := range entries {
 			start = e.Key
+			if _, ok := s.writing[string(e.Key)]; ok {
+				continue
+			}
 			id := e.Key[len(prefix):]
 			stored, blob, err := parseItemValue(e.Value)
 			if err != nil {
