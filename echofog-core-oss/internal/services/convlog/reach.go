@@ -48,6 +48,8 @@ type Reach struct {
 type ReachMail struct {
 	Node []byte `json:"n"`
 	HS   []byte `json:"h"`
+	// Card is the signed public card of the anchor, absent from most records; the reader verifies it.
+	Card []byte `json:"c,omitempty"`
 }
 
 // ReachBox is the queue of a member for the group.

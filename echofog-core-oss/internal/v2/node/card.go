@@ -507,3 +507,7 @@ func (r *Runtime) endPersonalLink(name string) {
 		r.log.Warn("node: the pass of a used link", "err", err)
 	}
 }
+
+// AnchorCard is the card of the anchor of node ID node that a record of a member may carry. (Stub:
+// the red commit.)
+func (r *Runtime) AnchorCard(node [32]byte) []byte { return nil }

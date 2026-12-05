@@ -300,6 +300,7 @@ message ReachBody {
 message ReachAnchor {
   bytes node = 1; // node ID (32 bytes)
   bytes hs = 2;   // Noise static key (32 bytes)
+  bytes card = 3; // optional: the signed public card (envelope) of the anchor, at most 1536 bytes
 }
 
 // ReachQueue is the queue of a member for one group.

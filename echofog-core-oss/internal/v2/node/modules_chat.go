@@ -397,7 +397,7 @@ func (r *Runtime) relayHandshakeKey(relay [32]byte, card []byte) ([]byte, error)
 
 // namedRelay is the mailbox relay that the record of a member names by node ID and handshake key,
 // when the node holds its card: the way the anchors of a contact are found (targets).
-func (r *Runtime) namedRelay(node [32]byte, hs []byte) ([32]byte, []byte, bool) {
+func (r *Runtime) namedRelay(node [32]byte, hs, offered []byte) ([32]byte, []byte, bool) {
 	if len(hs) != 32 {
 		return [32]byte{}, nil, false
 	}

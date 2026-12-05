@@ -25,6 +25,8 @@ type MailTarget struct {
 	// HS is set where Relay is the node ID of the relay and not its device ID, as in the record of a
 	// member of a space: the handshake key that record names it by. Not kept in a directory.
 	HS []byte
+	// Offered is the card of such a relay as the record carries it, not verified.
+	Offered []byte
 }
 
 // MailDirectory remembers the queue each contact announced.
@@ -328,7 +330,7 @@ type MailboxMail struct {
 	HS func(relay [32]byte, card []byte) ([]byte, error)
 	// Named returns the device ID and the card of the relay of this node ID and handshake key, when
 	// its card is held; nil: nothing is.
-	Named func(node [32]byte, hs []byte) (device [32]byte, card []byte, ok bool)
+	Named func(node [32]byte, hs, offered []byte) (device [32]byte, card []byte, ok bool)
 	Now   func() time.Time
 }
 
@@ -359,7 +361,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	if len(t.HS) > 0 && m.Named != nil {
 		// a deposit is forwarded to a device
-		if device, card, ok := m.Named(t.Relay, t.HS); ok {
+		if device, card, ok := m.Named(t.Relay, t.HS, t.Offered); ok {
 			t.Relay, t.RelayCard = device, card
 		}
 	}

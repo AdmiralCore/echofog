@@ -19,6 +19,11 @@ const (
 	MaxMemberKeysBody = MemberKEMLen + 16
 	// MaxReachAnchors bounds the anchors of a reach record.
 	MaxReachAnchors = 2
+	// MaxAnchorCard bounds the card of an anchor a reach record carries.
+	MaxAnchorCard = 1536
+	// MaxReachBodyWithCards bounds an encoded record with the cards of its anchors; without them it
+	// stays within MaxReachBody.
+	MaxReachBodyWithCards = MaxReachBody + MaxReachAnchors*(MaxAnchorCard+4)
 	// SealKeyLen is the length of the X25519 sealing key of a reach record.
 	SealKeyLen = 32
 

@@ -442,7 +442,7 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	ext, kem := spaceMailOf(rt, c.Group)
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := reachBody(way, ext)
-	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && sameMail(cur, body) {
+	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && sameMail(cur, body, a.staleCard) {
 		return true
 	}
 	raw, _, err := l.AppendReach(c, body)
@@ -470,7 +470,7 @@ func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, 
 	}
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)
-	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && sameMail(cur, body) {
+	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && sameMail(cur, body, a.staleCard) {
 		return
 	}
 	raw, _, err := l.AppendReach(c, body)
@@ -514,7 +514,7 @@ func reachBody(way node.GroupWay, ext convlog.ReachExt) []byte {
 }
 
 // sameMail says whether the record kept names the mail part that body does.
-func sameMail(cur convlog.Reach, body []byte) bool {
+func sameMail(cur convlog.Reach, body []byte, stale func(card []byte) bool) bool {
 	var next convlog.ReachBody
 	if proto.Unmarshal(body, &next) != nil || len(next.Anchors) != len(cur.Anchors) || !bytes.Equal(next.SealKey, cur.SealKey) {
 		return false
@@ -695,3 +695,6 @@ func (a *App) AddByKey(ctx context.Context, key string) (Contact, error) {
 }
 
 var _ node.SpaceWays = (*App)(nil)
+
+// staleCard says whether a card kept in a record is close to its end. (Stub: the red commit.)
+func (a *App) staleCard([]byte) bool { return false }

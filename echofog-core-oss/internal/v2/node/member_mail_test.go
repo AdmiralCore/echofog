@@ -102,14 +102,81 @@ func TestTheCardOfAMemberAnchorIsNotTakenForAnotherHandshakeKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	hs := card.HsKey.Key()
-	if device, _, ok := node.NamedRelay(a.rt, card.NodeID, hs); !ok || device != card.DeviceID {
+	if device, _, ok := node.NamedRelay(a.rt, card.NodeID, hs, nil); !ok || device != card.DeviceID {
 		t.Fatal("the card the record names is not found")
 	}
 	other := bytes.Clone(hs)
 	other[0] ^= 1
 	for _, k := range [][]byte{other, hs[:31], nil} {
-		if _, _, ok := node.NamedRelay(a.rt, card.NodeID, k); ok {
+		if _, _, ok := node.NamedRelay(a.rt, card.NodeID, k, nil); ok {
 			t.Fatalf("the card is taken for the handshake key %x", k)
 		}
+	}
+}
+
+// A writes to B, who is away, and holds no card of the anchor of B: the card the record carries is
+// verified, kept and used.
+func TestALetterToAnAbsentMemberGoesByTheCardItsRecordCarries(t *testing.T) {
+	w := newEntryWorld(t)
+	a, b := memberNode(t, w, w.f), memberNode(t, w, w.m)
+	var (
+		anchors      []objects.Anchor
+		queue        *chatpb.QueueRef
+		sealKey, kem []byte
+	)
+	b.fetch(t, "the queue of the space", func() bool {
+		anchors, queue, sealKey, kem = b.rt.SpaceMail("space-1")
+		return len(anchors) == 1 && queue != nil && len(sealKey) > 0
+	})
+	card := b.rt.AnchorCard(anchors[0].Node)
+	if len(card) == 0 {
+		t.Fatal("B has no card of its anchor to put in the record")
+	}
+	if err := b.rt.SetBackground(node.BackgroundSuspended); err != nil {
+		t.Fatal(err)
+	}
+	to := chat.MemberAddress{Node: [32]byte(b.id.NodeID), SealKey: sealKey, KEM: kem, Queues: []chat.MailTarget{{
+		Relay: anchors[0].Node, HS: anchors[0].HS[:], Offered: card, Queue: [16]byte(queue.GetQueue()),
+		NotAfter: time.Unix(int64(queue.GetNotAfter()), 0)}}}
+	waitFor(t, 20*time.Second, "the letter in the mailbox", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := a.rt.Chat().SendMember(ctx, to, &chatpb.PersonalMessageProto{ConvEvent: []byte("by the card")})
+		if err != nil {
+			t.Log(err)
+		}
+		return err == nil
+	})
+	if err := b.rt.SetBackground(node.BackgroundForeground); err != nil {
+		t.Fatal(err)
+	}
+	node.SetMailboxClientOpts(b.rt, w.dialOpts(t))
+	b.fetch(t, "the letter to a member", func() bool { return b.got("by the card") })
+}
+
+// A card a record carries is taken only for the node and the handshake key it is of.
+func TestACardOfAnotherMemberAnchorIsNotKeptFromARecord(t *testing.T) {
+	w := newEntryWorld(t)
+	a := memberNode(t, w, w.f)
+	card := w.m.publicCard(t)
+	hs := card.HsKey.Key()
+	other := card.NodeID
+	other[0] ^= 1
+	if _, _, ok := node.NamedRelay(a.rt, other, hs, card.Env.Raw); ok {
+		t.Fatal("the card of another node is taken")
+	}
+	if _, _, ok := node.NamedRelay(a.rt, card.NodeID, hs, nil); ok {
+		t.Fatal("a card that was refused is in the book")
+	}
+	broken := bytes.Clone(card.Env.Raw)
+	broken[len(broken)-1] ^= 1
+	if _, _, ok := node.NamedRelay(a.rt, card.NodeID, hs, broken); ok {
+		t.Fatal("a card with a broken signature is taken")
+	}
+	if device, _, ok := node.NamedRelay(a.rt, card.NodeID, hs, card.Env.Raw); !ok || device != card.DeviceID {
+		t.Fatal("the card the record carries is not taken")
+	}
+	if _, _, ok := node.NamedRelay(a.rt, card.NodeID, hs, nil); !ok {
+		t.Fatal("the card taken from a record is not kept")
 	}
 }
