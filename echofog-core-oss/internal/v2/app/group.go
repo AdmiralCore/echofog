@@ -1397,7 +1397,12 @@ func (a *App) joinAllowed(m joinMsg, pub [32]byte) (Convs, convlog.Conv, convlog
 // needsApproval says whether a request by inv waits for a person's decision: the link asks for one
 // and pub is not in the group.
 func needsApproval(cv Convs, c convlog.Conv, inv convlog.Invite, pub [32]byte) bool {
-	return inv.Approval && !cv.Log().Participant(c, types.PeerPubKeyToID(pub))
+	return inv.Approval && !isMember(cv, c, pub)
+}
+
+// isMember says whether pub is in the group.
+func isMember(cv Convs, c convlog.Conv, pub [32]byte) bool {
+	return cv.Log().Participant(c, types.PeerPubKeyToID(pub))
 }
 
 // OnGroupMessage takes a join message of chat/2 (a newcomer's request to the maker of an invitation);
@@ -1426,7 +1431,7 @@ func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.Pers
 	switch {
 	case needsApproval(cv, c, inv, pub):
 		a.noteRequest(c, pub, inv)
-	case a.handOrQueue(m, pub): // a participant too: a device that lost its copy
+	case a.handOrQueue(m, pub, isMember(cv, c, pub)): // a participant too: a device that lost its copy
 		a.handOver(ctx, cv, c, pub)
 	default:
 		a.serveJoinQueue(ctx)
