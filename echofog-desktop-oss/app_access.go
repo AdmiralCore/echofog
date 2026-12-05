@@ -23,6 +23,11 @@ func (a *App) SetAccessMode(mode string) error {
 	return nodeAPI.SetAccessMode(mode)
 }
 
+// windowAccessError is what the window gets of a refused access mode.
+func windowAccessError(err error) error {
+	return err
+}
+
 // RotateAccessSecret makes a new invitation link; the old one lets nobody new in.
 func (a *App) RotateAccessSecret() (string, error) {
 	nodeAPI := a.getAPI()

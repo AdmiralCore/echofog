@@ -17,18 +17,19 @@ const { writable } = await import('./svelte-store-stub.mjs');
 const feat = await import('../src/lib/features.js');
 const { default: texts } = await import('../src/lib/i18n/ns/access.js');
 
-const NO_LISTEN = 'Скрытый режим требует адреса для приглашений в настройках сети';
+// the code of the core (AccessNoListenCode); the bridge of Wails rejects with a plain string
+const NO_LISTEN = 'access-no-listen';
 let refuse = null;
 let status;
 const own = {
   GetSettings: () => Promise.resolve({ directSocket: false, socketBufferMb: 4 }),
   GetContacts: () => Promise.resolve([]),
   GetAccessStatus: () => Promise.resolve(status),
-  SetAccessMode: () => (refuse ? Promise.reject(new Error(refuse)) : Promise.resolve()),
+  SetAccessMode: () => (refuse ? Promise.reject(refuse) : Promise.resolve()),
 };
 const App = new Proxy({}, { get: (_t, k) => own[k] || (() => Promise.resolve(null)) });
 const t = writable((k) => k);
-const api = { App, errText: (e) => e.message, copy: async () => true, openURL() {}, on: () => () => {} };
+const api = { App, errText: (e) => e.message || String(e), copy: async () => true, openURL() {}, on: () => () => {} };
 const stubs = {
   '../api.js': api,
   '../i18n/index.js': { t, locale: writable('system'), lang: writable('en'), LANGUAGES: [] },
@@ -89,6 +90,15 @@ test('without a listen address the reason stands beside the switch and stays', a
   radio(target, 'access.mode.hidden').handlers.click[0]({});
   await settle();
   assert.ok(!has(target, 'access.noListen'), 'gone once the mode is taken');
+});
+
+test('the words of a refusal are not what names it', async () => {
+  refuse = 'Скрытый режим требует адреса для приглашений в настройках сети';
+  const { target } = mount(AccessCard);
+  await settle();
+  radio(target, 'access.mode.hidden').handlers.click[0]({});
+  await settle();
+  assert.ok(has(afterSwitch(target), refuse) && !has(target, 'access.noListen'));
 });
 
 test('another refusal of the mode is shown there as the core words it', async () => {

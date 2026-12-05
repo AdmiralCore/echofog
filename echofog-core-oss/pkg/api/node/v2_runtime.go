@@ -809,6 +809,12 @@ func (n *NodeApi) v2LinkState() v2LinkStatus {
 	return s.keep.Status()
 }
 
+// AccessNoListenCode names ErrAccessNoListen for a screen: stable, whatever the words say.
+const AccessNoListenCode = "access-no-listen"
+
+// ErrAccessNoListen refuses the hidden mode on a node with no address to answer invitations on.
+var ErrAccessNoListen error = &v2UserError{Msg: "Скрытый режим требует адреса для приглашений в настройках сети"}
+
 // v2CheckMode refuses a mode the runtime cannot run in before it is saved: a hidden node needs the
 // address its invitations are answered on.
 func (n *NodeApi) v2CheckMode(m app.Mode) error {
