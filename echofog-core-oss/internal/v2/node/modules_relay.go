@@ -72,6 +72,7 @@ func (r *Runtime) registerRelay() {
 		r.relayForget.Unlock() //nolint:staticcheck // a barrier, not a critical section
 		srv.Handle(ctx, r.relayPeer(p, nil), st)
 	})
+	r.logIncomingDrops()
 	if !serves {
 		return
 	}

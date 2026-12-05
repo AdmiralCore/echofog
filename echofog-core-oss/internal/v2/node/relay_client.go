@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
@@ -30,8 +31,9 @@ type PunchNetwork interface {
 }
 
 const (
-	// maxIncomingCircuits bounds the circuits a node answers at once (INCOMING from its relays).
-	maxIncomingCircuits = 8
+	// maxIncomingCircuits bounds the circuit handshakes a node answers at once (INCOMING from its
+	// relays): a node that a whole space writes to is reached by many in the same moment.
+	maxIncomingCircuits = 32
 	// maxPexRelayHops is how many relay cards from PEX (no session yet) one dial may add.
 	maxPexRelayHops = 3
 )
@@ -41,6 +43,8 @@ const (
 type relayClient struct {
 	r   *Runtime
 	sem chan struct{}
+	// circuits asked of this node that it did not answer, by reason, since the last line of the journal
+	dropped [incomingDropReasons]atomic.Uint64
 
 	mu          sync.Mutex
 	engines     map[*mux.Session]*punchState
@@ -510,17 +514,19 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 	r := c.r
 	est := r.sessionBySID(p.SID)
 	if est == nil || est.Role != session.RoleInitiator {
+		c.dropped[droppedNotARelay].Add(1)
 		st.Reset(frame.CodeRefused)
 		return
 	}
 	var freed sync.Once
-	select {
-	case c.sem <- struct{}{}:
-		defer freed.Do(func() { <-c.sem })
-	default:
+	if !c.takePlace(ctx) {
+		if ctx.Err() == nil {
+			c.dropped[droppedBusy].Add(1)
+		}
 		st.Reset(frame.CodeOverloaded)
 		return
 	}
+	defer freed.Do(func() { <-c.sem })
 	var (
 		pass           access.Info
 		byMeet         bool // the circuit came by the meeting secret of the account
@@ -598,6 +604,7 @@ func (c *relayClient) onIncoming(ctx context.Context, p relay.Peer, st *mux.Stre
 		return
 	}
 	if err != nil || in.Stream == nil {
+		c.countUnanswered(ctx, err)
 		if closed != nil {
 			closed()
 		}
