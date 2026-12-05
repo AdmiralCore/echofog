@@ -16,8 +16,8 @@
   $: plain = $features.vpn ? '' : 'NoVpn';
   $: MODES = ['public', 'hidden'].map((id) => ({ id, label: $t('access.mode.' + id), text: $t('access.mode.' + id + 'Text' + plain) }));
 
-  // the core's words for a node with no address to answer invitations on (it refuses the hidden mode)
-  const NO_LISTEN = 'Скрытый режим требует адреса для приглашений';
+  // the core's code (AccessNoListenCode) for a node with no address to answer invitations on
+  const NO_LISTEN = 'access-no-listen';
 
   let st = null;
   let error = '';
@@ -121,7 +121,7 @@
           <button role="radio" aria-checked={mode === m.id} class:active={mode === m.id} disabled={!!busy} on:click={() => setMode(m.id)}>{m.label}</button>
         {/each}
       </div>
-      {#if refusal}<p class="small error" role="alert">{refusal.includes(NO_LISTEN) ? $t('access.noListen') : refusal}</p>{/if}
+      {#if refusal}<p class="small error" role="alert">{refusal === NO_LISTEN ? $t('access.noListen') : refusal}</p>{/if}
       <p class="small muted">{modeInfo.text}</p>
       {#if st.nextMode}<p class="small warn">{$t('access.restart')}</p>{/if}
     {/if}

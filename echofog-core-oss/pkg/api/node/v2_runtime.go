@@ -823,7 +823,7 @@ func (n *NodeApi) v2CheckMode(m app.Mode) error {
 	}
 	set, err := loadV2Settings(n.v2Dir())
 	if err != nil || set.Listen == "" {
-		return &v2UserError{Msg: "Скрытый режим требует адреса для приглашений в настройках сети"}
+		return ErrAccessNoListen
 	}
 	return nil
 }
