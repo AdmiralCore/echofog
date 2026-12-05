@@ -79,7 +79,11 @@ var hashBlob = sha256.Sum256
 // PowHash is SHA-256("echofog/mailbox2/pow" – queue(16) – SHA-256(blob) – u64(pow)) as required
 // for a deposit to a public queue (services.md §5.2).
 func PowHash(queue, blob []byte, pow uint64) [32]byte {
-	blobHash := hashBlob(blob)
+	return powHash(queue, hashBlob(blob), pow)
+}
+
+// powHash is PowHash of a blob whose hash is at hand: mining hashes a blob once for all its tries.
+func powHash(queue []byte, blobHash [32]byte, pow uint64) [32]byte {
 	h := sha256.New()
 	h.Write([]byte(PowLabel))
 	h.Write(queue)
