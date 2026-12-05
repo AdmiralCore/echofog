@@ -95,6 +95,7 @@ func TestNackWaitsForTheBlockWhileThereIsParity(t *testing.T) {
 	require.Eventually(t, func() bool { _, ok := l.at(7); return ok }, time.Second, 5*time.Millisecond, "the parity was lost")
 	when, _ := l.at(7)
 	assert.GreaterOrEqual(t, when.Sub(gap), parityHold)
+	assert.Less(t, when.Sub(gap), parityHold+50*time.Millisecond, "it does not wait for a retry")
 }
 
 func TestNackNoneForWhatTheParityRepairs(t *testing.T) {
@@ -157,4 +158,65 @@ func TestNackWaitIsAddedToTheLossWait(t *testing.T) {
 	wait, _ = v.lossTimingLocked("s1")
 	v.mu.Unlock()
 	assert.Equal(t, reorderWindow+parityHold-nackDelay, wait)
+}
+
+// A unit lost with its parity is asked for late; the gate gives that NACK as much longer before it asks the
+// broadcaster for a recovery frame, which a resend a round trip later makes needless.
+func TestRefGate_ANackThatWaitsForParityIsGivenItsTime(t *testing.T) {
+	for _, rtt := range []time.Duration{5 * time.Millisecond, 40 * time.Millisecond, 100 * time.Millisecond} {
+		t.Run(rtt.String(), func(t *testing.T) {
+			g, a := refViewer(t, layeredFrames(t, 10))
+			lost := map[uint32][]byte{}
+			for _, u := range g.units {
+				if u.frame == 4 {
+					p, err := Decode(u.raw)
+					require.NoError(t, err)
+					lost[p.Seq] = u.raw
+				}
+			}
+			var once sync.Once
+			g.v.OnVideoNack = func(string, []NackEntry) {
+				once.Do(func() {
+					time.AfterFunc(rtt, func() {
+						for _, raw := range lost {
+							assert.NoError(t, g.v.ProcessIncomingVideo(raw, pid(1)))
+						}
+					})
+				})
+			}
+			g.v.mu.Lock()
+			g.v.sampleRTTLocked("s1", rtt)
+			s := &paritySeen{}
+			s.note(1<<31, 1<<31, time.Now()) // the stream goes with parity, none of it of the lost unit's block
+			g.v.parity = map[string]*paritySeen{"s1": s}
+			g.v.mu.Unlock()
+			g.feed(t, frameLost(4))
+			time.Sleep(pastLossWait)
+			assert.Zero(t, a.count(), "no recovery asked for what the NACK repairs")
+			assert.Zero(t, g.losses.Load())
+			frames, _ := g.got(t)
+			assert.NotZero(t, frames[9], "repaired and given")
+		})
+	}
+}
+
+func parityKept(v *MediaDispatcher) bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.parity["s1"] != nil
+}
+
+func TestNackParityRecordGoesWhenTheParityStops(t *testing.T) {
+	v, _, parity, _ := nackPath(t)
+	give(t, v, parity[0])
+	require.True(t, parityKept(v))
+	require.Eventually(t, func() bool { return !parityKept(v) }, parityRecent+3*time.Second, 50*time.Millisecond)
+}
+
+func TestNackParityRecordGoesWithAForgottenStream(t *testing.T) {
+	v, _, parity, _ := nackPath(t)
+	give(t, v, parity[0])
+	require.True(t, parityKept(v))
+	v.ForgetStream("s1")
+	assert.False(t, parityKept(v))
 }
