@@ -412,3 +412,28 @@ func TestRefGate_OnALongPathTheEarlyKeyframeIsTheOnlyOne(t *testing.T) {
 	assert.Zero(t, a.count())
 	assert.Equal(t, int32(1), g.losses.Load())
 }
+
+// The pause after two refusals is two seconds long: a loss after it is asked about again.
+func TestRefGate_ThePauseOfTheAsksEnds(t *testing.T) {
+	g, a := refViewer(t, keyAt(t, keyAt(t, keyAt(t, layeredFrames(t, 32), 8), 16), 24))
+	g.feed(t, framesBetween(0, 8, 4))
+	require.Eventually(t, func() bool { return a.count() == 1 }, time.Second, 2*time.Millisecond)
+	g.feed(t, framesBetween(8, 16, 12))
+	require.Eventually(t, func() bool { return a.count() == 2 }, time.Second, 2*time.Millisecond)
+	g.feed(t, framesBetween(16, 24, 20))
+	time.Sleep(pastLossWait)
+	require.Equal(t, 2, a.count(), "paused")
+	time.Sleep(2 * time.Second)
+	g.feed(t, framesBetween(24, 32, 28))
+	require.Eventually(t, func() bool { return a.count() == 3 }, time.Second, 2*time.Millisecond)
+}
+
+// The margin behind a relay counts a round trip and a half of our own hop: here 7500 ticks seen,
+// 13500 for the 100 ms and 1500 for a frame pass a window of 14 frames, which a single round trip
+// would not.
+func TestRefGate_TheMarginCountsARoundTripAndAHalf(t *testing.T) {
+	g := &wholeGate{}
+	g.ref.step = 1500
+	assert.True(t, g.pastMargin(tsOf(5), 100*time.Millisecond, 14))
+	assert.False(t, g.pastMargin(tsOf(3), 100*time.Millisecond, 14), "no more than a round trip and a half")
+}
