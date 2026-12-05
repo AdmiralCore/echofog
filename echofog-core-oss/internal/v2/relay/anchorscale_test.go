@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,11 +103,10 @@ func TestAnchorScaleChild(t *testing.T) {
 	}
 	cfg := noise3.ListenerConfig{
 		Keys: []noise3.MaskKey{{Private: sk, NotAfter: time.Now().Add(time.Hour)}}, MaxPendingPerIP: 4096}
-	// The anchor's streams have the window of a server that relays; ECHOFOG_ANCHOR_SCALE_WINDOW (KiB)
-	// tries another one, 0 the default of QUIC.
-	cfg.StreamWindow = quicx.RelayStreamWindow
-	if k, err := strconv.ParseUint(os.Getenv(scaleEnv+"_WINDOW"), 10, 32); err == nil {
-		cfg.StreamWindow = k << 10
+	// The anchor's streams have the windows of a server that relays; ECHOFOG_ANCHOR_SCALE_NOWINDOW
+	// leaves them the defaults of QUIC.
+	if os.Getenv(scaleEnv+"_NOWINDOW") == "" {
+		cfg.Windows = quicx.NewWindowBudget(quicx.RelayWindowBudget(debug.SetMemoryLimit(-1), 2048))
 	}
 	l, err := noise3.Listen("127.0.0.1:0", cfg)
 	if err != nil {

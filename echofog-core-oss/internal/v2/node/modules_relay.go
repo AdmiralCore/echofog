@@ -32,6 +32,9 @@ const anchorPerSession = 256
 // an eighth of them.
 const anchorTotal = 8 * anchorPerSession
 
+// DefaultRelayTotal is how many circuits a server carries in all unless its profile says otherwise.
+const DefaultRelayTotal = anchorTotal
+
 // registerRelay registers relay/2 (T6.1) when the profile allows relaying for others. Otherwise the
 // service is not offered and a peer's CONNECT gets UNSUPPORTED like for any service the node lacks.
 func (r *Runtime) registerRelay() {

@@ -56,9 +56,9 @@ type Config struct {
 	// transport. HTTPAddr is the plain-HTTP listener for http-01 (and the redirect a normal site
 	// has); empty disables it, which leaves tls-alpn-01 only.
 	TCPAddr, UDPAddr, HTTPAddr string
-	// StreamWindow, when set, is the receive window of every QUIC stream, the website's included
-	// (quicx.BoundStreamWindow).
-	StreamWindow uint64
+	// Windows, when set, bounds the receive windows of every QUIC stream, the website's included
+	// (quicx.BoundStreamWindows).
+	Windows *quicx.WindowBudget
 	// MaxPreToken overrides DefaultMaxPreToken.
 	MaxPreToken int
 	// FirstRecordTimeout overrides the 10 s wait for the first TLS record.
@@ -307,9 +307,9 @@ func (n *Node) startHTTP() error {
 
 // quicConfig is the one QUIC configuration of the HTTP/3 website and of the admitted connections:
 // the transport parameters in the server's handshake are the same, so their sizes are too.
-func quicConfig(streamWindow uint64) *quic.Config {
+func quicConfig(windows *quicx.WindowBudget) *quic.Config {
 	c := &quic.Config{EnableDatagrams: true, MaxIncomingStreams: 256}
-	quicx.BoundStreamWindow(c, streamWindow)
+	quicx.BoundStreamWindows(c, windows)
 	return c
 }
 
@@ -323,7 +323,7 @@ func (n *Node) startQUIC(site http.Handler) error {
 		return fmt.Errorf("selfcover: HTTP/3 site socket: %w", err)
 	}
 	n.h3Conn = h3Conn
-	n.h3 = &http3.Server{Handler: site, TLSConfig: n.quicTLS, QUICConfig: quicConfig(n.cfg.StreamWindow)}
+	n.h3 = &http3.Server{Handler: site, TLSConfig: n.quicTLS, QUICConfig: quicConfig(n.cfg.Windows)}
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); _ = n.h3.Serve(h3Conn) }()
 
@@ -336,7 +336,7 @@ func (n *Node) startQUIC(site http.Handler) error {
 	n.ql, err = reality2.Listen(udp, reality2.ListenerConfig{
 		Cover:      reality2.CoverProfile{Group: n.group},
 		ServerTLS:  n.quicTLS,
-		QUICConfig: quicConfig(n.cfg.StreamWindow),
+		QUICConfig: quicConfig(n.cfg.Windows),
 		Masks:      n.cfg.Masks,
 		Addrs:      n.cfg.Addrs,
 		Replay:     n.cfg.Replay,

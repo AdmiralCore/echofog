@@ -149,6 +149,13 @@ type Config struct {
 	// To avoid deadlocks, it is not valid to call other functions on the connection or on streams
 	// in this callback.
 	AllowConnectionWindowIncrease func(conn *Conn, delta uint64) bool
+	// AllowStreamWindowIncrease is called every time the flow controller of a stream attempts to
+	// increase its receive window by delta bytes (EchoFog, ECHOFOG-PATCH.md §6). If set, the caller can
+	// prevent the increase. As above, it must not call functions of the connection or of streams.
+	AllowStreamWindowIncrease func(conn *Conn, id StreamID, delta uint64) bool
+	// StreamCompleted is called when a stream is done both ways and dropped by the connection. It is
+	// not called for the streams still open when the connection closes (EchoFog, ECHOFOG-PATCH.md §6).
+	StreamCompleted func(conn *Conn, id StreamID)
 	// MaxIncomingStreams is the maximum number of concurrent bidirectional streams that a peer is allowed to open.
 	// If not set, it will default to 100.
 	// If set to a negative value, it doesn't allow any bidirectional streams.

@@ -17,10 +17,10 @@ import (
 func TestAnUnreadStreamStopsAtTheWindow(t *testing.T) {
 	mk, pub := newMaskKey(t, time.Now())
 	l, err := Listen("127.0.0.1:0", ListenerConfig{
-		Keys:         []MaskKey{mk},
-		Profile:      mustProfile(t),
-		Rand:         mrand.New(mrand.NewPCG(1, 2)),
-		StreamWindow: quicx.RelayStreamWindow,
+		Keys:    []MaskKey{mk},
+		Profile: mustProfile(t),
+		Rand:    mrand.New(mrand.NewPCG(1, 2)),
+		Windows: quicx.NewWindowBudget(1 << 20),
 	})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
