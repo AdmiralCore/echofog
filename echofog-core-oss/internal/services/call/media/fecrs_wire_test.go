@@ -187,3 +187,21 @@ func TestRSWireCountsTheFirstLoss(t *testing.T) {
 	require.Positive(t, fb.Loss)
 	assert.InDelta(t, 2*fb.Loss, fb.FirstLoss, 1e-9, "four units not there at first, two of them asked for: %+v", fb)
 }
+
+// A fragment of a unit not whole yet is not authenticated: it counts for a block only in the name of the stream's
+// broadcaster.
+func TestRSWireUnfinishedFragmentsInAnotherName(t *testing.T) {
+	b, v, bs, _, viewer := fecPair(t)
+	sent := rsFrames(t, b, 1, 1, 1800)
+	video, _ := sentTo(t, bs, viewer, 2*len(sent)+1)
+	require.Len(t, video, 2)
+	named := *video[0].p
+	named.Broadcaster = pid(5)
+	require.NoError(t, v.ProcessIncomingVideo(named.Encode(), pid(1)))
+	require.NoError(t, v.ProcessIncomingVideo(video[0].data, pid(1)))
+
+	v.fecRx.mu.Lock()
+	defer v.fecRx.mu.Unlock()
+	assert.Contains(t, v.fecRx.streams, sourceKey{FrameVideo, pid(1), "s1"}, "the broadcaster's own is kept")
+	assert.NotContains(t, v.fecRx.streams, sourceKey{FrameVideo, pid(5), "s1"})
+}
