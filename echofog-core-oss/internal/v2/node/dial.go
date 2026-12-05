@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,9 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/service"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
+
+// dialFlightTerm is the longest a dial of a session runs, with its way through the relays.
+const dialFlightTerm = 2 * time.Minute
 
 // Session returns a live session to the peer device, dialing it when the table has none. opt
 // carries the peer card (when the caller already has one), an alternate local identity or a
@@ -112,6 +116,9 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		return nil, Peer{}, ErrClosed
 	}
 	est, err := table.GetReplacing(ctx, local, [32]byte(peer), stale, func(ctx context.Context, extra ...session.DialOption) (*session.Established, error) {
+		// Every caller of the peer waits for the dial that runs: it ends, whatever term its own caller has.
+		ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.dialTerm, dialFlightTerm))
+		defer cancel()
 		// The user opened the link of this node: the grant given on this session accepts it. It is
 		// noted before the session enters the table, as a dial by the way of a space is.
 		byLink := opt.Explicit && opt.Local == nil && len(opt.AccessSecret) > 0 && card.Scope == objects.ScopeInvite

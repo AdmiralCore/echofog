@@ -35,6 +35,9 @@ var DialOwnAnchor = func(ctx context.Context, r *Runtime, device [32]byte) error
 // SetAnchorDialTerm shortens the term of a dial of an anchor of the node.
 var SetAnchorDialTerm = func(r *Runtime, d time.Duration) { r.anchorDialTerm = d }
 
+// SetDialTerm shortens the term of every dial of a session.
+var SetDialTerm = func(r *Runtime, d time.Duration) { r.dialTerm = d }
+
 // NoteFirstSession makes the node one that has had a session.
 var NoteFirstSession = func(r *Runtime) { r.noteFirstSession() }
 

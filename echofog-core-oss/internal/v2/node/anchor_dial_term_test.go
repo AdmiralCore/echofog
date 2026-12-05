@@ -53,3 +53,44 @@ func TestADialOfAnOwnAnchorEndsByItsTerm(t *testing.T) {
 		t.Fatalf("the journal does not tell of the failure: %s", out)
 	}
 }
+
+// The dial of the anchor that another caller began without a term hangs: the receiver still ends by its term, and that dial ends by
+// the term every dial has, so that the next try of the anchor can begin one of its own.
+func TestADialBegunWithoutATermEndsToo(t *testing.T) {
+	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
+		reg := carrier.NewRegistry()
+		reg.RegisterDialer(objects.SuiteReality2TCP, hungDialer{})
+		c.Registry = reg
+	})
+	n.start(t)
+	node.SetAnchorDialTerm(n.rt, 200*time.Millisecond)
+	node.SetDialTerm(n.rt, time.Second)
+	anchor := thirdPartyCardOf(t, "held anchor", "203.0.113.24", 443, objects.SuiteReality2TCP)
+	if err := n.rt.IngestPeerCard(anchor.Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	held := make(chan error, 1)
+	go func() {
+		_, _, err := n.rt.Session(ctx, node.DeviceID(anchor.DeviceID), node.DialOpt{})
+		held <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // the dial without a term is under way
+	own := make(chan error, 1)
+	go func() { own <- node.DialOwnAnchor(context.Background(), n.rt, anchor.DeviceID) }()
+	for _, w := range []struct {
+		name string
+		ch   chan error
+	}{{"the receiver's try", own}, {"the dial without a term", held}} {
+		select {
+		case err := <-w.ch:
+			if err == nil {
+				t.Fatalf("%s: a session with an anchor that cannot be reached", w.name)
+			}
+			t.Logf("%s ended: %v", w.name, err)
+		case <-time.After(4 * time.Second):
+			t.Fatalf("%s did not end", w.name)
+		}
+	}
+}

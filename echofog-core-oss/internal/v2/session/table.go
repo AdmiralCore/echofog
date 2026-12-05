@@ -94,6 +94,9 @@ type flight struct {
 	err  error
 	// waits are the flights that calls inside this one wait on.
 	waits map[*flight]int
+	// cut: a dial inside this one was refused a peer because of a dial outside it, so its failure does not answer a caller of its
+	// own.
+	cut bool
 }
 
 // Table keeps one live session per (local identity, peer device) and coalesces concurrent
@@ -296,6 +299,7 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 	}
 	key := Key{Local: lid, Peer: peer}
 
+	again := false // this call has dialed once more after the failure of a flight that was cut
 	for {
 		t.mu.Lock()
 		if t.closed {
@@ -312,6 +316,7 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 		if f := t.flights[key]; f != nil {
 			outer := t.outerFlights(ctx)
 			if waitsFor(f, outer, map[*flight]bool{}) {
+				cutInside(outer, f)
 				t.mu.Unlock()
 				return nil, ErrDialCycle
 			}
@@ -323,6 +328,10 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 			case <-f.done:
 				t.stopWaiting(outer, f)
 				if f.err != nil {
+					if f.cut && len(outer) == 0 && !again { // set before done was closed
+						again = true
+						continue
+					}
 					return nil, f.err
 				}
 				if sessionUsable(f.est) {
@@ -462,6 +471,17 @@ func waitsFor(f *flight, outer []*flight, seen map[*flight]bool) bool {
 		}
 	}
 	return false
+}
+
+// cutInside marks the flights of outer, innermost first, that are inside the one that keeps them from f: all of them when f is
+// held by the dials of others. The table's lock is held.
+func cutInside(outer []*flight, f *flight) {
+	for _, o := range outer {
+		if o == f {
+			return
+		}
+		o.cut = true
+	}
 }
 
 // Add registers an accepted session. When a live session already exists for the key, the
