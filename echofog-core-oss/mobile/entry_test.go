@@ -208,3 +208,38 @@ func TestANewProcessGoesBackToItsEntryNode(t *testing.T) {
 		t.Fatal("a lost session did not come back")
 	}
 }
+
+// A process a job started in suspended has no session, and its keeper leaves it alone: the fetch
+// dials the entry node itself, before it asks the mailbox. The mailbox here dials nothing, so the
+// session it finds is the one made before it.
+func TestFetchOnceDialsTheEntryNodeBeforeItFetches(t *testing.T) {
+	settle := fetchSettle
+	fetchSettle = 0
+	defer func() { fetchSettle = settle }()
+	host, line := entryHost(t)
+	dir, ss := t.TempDir(), &xorStore{}
+	startApp(t, dir, &fakeCallbacks{}, ss, "")
+	defer func() { _ = Stop() }()
+	call(t, "set_country", `{"country":"de"}`)
+	if joined := call(t, "entry_join", `{"entry":`+quote(line)+`}`)["joined"]; joined != true {
+		t.Fatalf("joined = %v", joined)
+	}
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	startApp(t, dir, &fakeCallbacks{}, ss, `,"background":"suspended"`)
+
+	var none [16]byte
+	asked, connected := false, false
+	fakeFetch(t, func(context.Context, *node.Runtime) error {
+		asked = true
+		_, connected = sessionWith(host, none, 0)
+		return nil
+	})
+	if err := FetchOnce(20); err != nil {
+		t.Fatalf("FetchOnce: %v", err)
+	}
+	if !asked || !connected {
+		t.Fatalf("the mailbox was asked: %v; with a session with the entry node: %v", asked, connected)
+	}
+}
