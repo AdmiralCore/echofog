@@ -230,6 +230,10 @@ func TestFetchOnceDialsTheEntryNodeBeforeItFetches(t *testing.T) {
 	startApp(t, dir, &fakeCallbacks{}, ss, `,"background":"suspended"`)
 
 	var none [16]byte
+	// a dial of the start may still be under way: it is over, and left nothing, before the fetch
+	if _, ok := sessionWith(host, none, 3*time.Second); ok {
+		t.Fatal("a suspended node dialed by itself")
+	}
 	asked, connected := false, false
 	fakeFetch(t, func(context.Context, *node.Runtime) error {
 		asked = true
