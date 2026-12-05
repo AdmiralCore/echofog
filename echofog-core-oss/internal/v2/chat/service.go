@@ -366,6 +366,13 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if err := s.loadSeen(); err != nil {
 		return nil, err
 	}
+	if err := s.scan(anewPrefix, func(e store.Entry) {
+		if len(e.Value) == 32 {
+			s.markFreshLocked([32]byte(e.Value))
+		}
+	}); err != nil {
+		return nil, err
+	}
 	s.loadTalk()
 	s.loadAnnounced()
 	return s, nil
@@ -628,6 +635,9 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
 		s.resizeLocked(it)
 		_ = s.persist(it)
+		if it.Init {
+			_ = s.cfg.Store.Delete(anewKey(it.To)) // the new session is on its way with it
+		}
 		s.mu.Unlock()
 	}
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
@@ -871,12 +881,9 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 	return nil
 }
 
-// forceFresh asks for a new PQXDH session with node on the next attempt. It is called only for a
-// control Reset that arrived inside a message that opened: the device that sent it proved it holds
-// the session, so its request is trusted (services.md 4.4, ЧМ-1).
-func (s *Service) forceFresh(node [32]byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// markFreshLocked notes that the next letter to node starts the session anew. s.mu is held, or the
+// service is not running yet.
+func (s *Service) markFreshLocked(node [32]byte) {
 	if _, known := s.fresh[node]; !known && len(s.fresh) >= maxTrackedDevices {
 		// full: forget an arbitrary entry, never grow
 		for k := range s.fresh {
@@ -885,6 +892,15 @@ func (s *Service) forceFresh(node [32]byte) {
 		}
 	}
 	s.fresh[node] = true
+}
+
+// forceFresh asks for a new PQXDH session with node on the next attempt. It is called only for a
+// control Reset that arrived inside a message that opened: the device that sent it proved it holds
+// the session, so its request is trusted (services.md 4.4, ЧМ-1).
+func (s *Service) forceFresh(node [32]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markFreshLocked(node)
 	for _, it := range s.items {
 		if it.To == node && it.active() && len(it.Env) > 0 {
 			it.Env = nil
