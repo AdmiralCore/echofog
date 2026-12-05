@@ -424,6 +424,8 @@ type Runtime struct {
 	card            cardState // the account card (card.go)
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
+	// anchorDialTerm replaces ownAnchorDialTerm in tests; 0: the built one.
+	anchorDialTerm time.Duration
 	// reachWaiting holds the nonces of the reachability probes of this node. The hooks give a test
 	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
 	volunteerBook   *VolunteerBook

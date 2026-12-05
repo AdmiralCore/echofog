@@ -40,6 +40,9 @@ const (
 	// ownAnchorHold is how long a pair stays so after the last try of the receiver: an anchor that is
 	// the node's no more is not tried, and its pairs fall back to the ordinary backoff.
 	ownAnchorHold = 2 * time.Minute
+	// ownAnchorDialTerm ends a dial of an anchor of the node: the loop that fetches the mail has no term of its own, and every
+	// other dial of the anchor waits for the one that runs.
+	ownAnchorDialTerm = 30 * time.Second
 )
 
 func (r *Runtime) holdAnchorPairs(attempts []carrier.Attempt) {
@@ -66,7 +69,10 @@ type anchorDialer struct {
 }
 
 func (d anchorDialer) Dial(ctx context.Context, device [32]byte) (mailbox.Conn, error) {
-	conn, err := d.dial.Dial(ctx, device)
+	term := cmp.Or(d.r.anchorDialTerm, ownAnchorDialTerm)
+	dctx, cancel := context.WithTimeout(ctx, term)
+	defer cancel()
+	conn, err := d.dial.Dial(dctx, device)
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		d.r.noteAnchorDial(device, err)
 	}
