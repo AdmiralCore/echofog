@@ -255,3 +255,80 @@ func TestAHandoverFromAnotherMemberIsRefused(t *testing.T) {
 	assert.Equal(t, nodes[0].id, coord)
 	assert.Equal(t, e, now)
 }
+
+// A handover is good once, and only as long as its coordinator said nothing later: any member holds a copy of it and
+// could send it again once that coordinator leads anew.
+func TestAHandoverTakenBeforeIsRefusedWhenItComesAgain(t *testing.T) {
+	nodes, signers := callOf(t, 4)
+	v := nodes[1]
+	_, e := roomEpoch(v)
+	env, err := signaling.EncodeSignedSignal(signers[0], signaling.ActionCoordinatorElection, "room-1", nodes[0].id, e+1, nodes[2].id)
+	require.NoError(t, err)
+	require.NoError(t, v.cm.handleIncomingSignaling(env, nodes[0].id))
+	coord, _ := roomEpoch(v)
+	require.Equal(t, nodes[2].id, coord)
+
+	v.cm.mu.Lock()
+	room := v.cm.activeRoom
+	v.cm.setCoordinatorLocked(room, nodes[0].id, e+9, v.cm.now()) // it leads again
+	room.joined = true
+	clear(room.seen) // the memory of floods is long gone
+	v.cm.unlockAndFlush()
+	require.NoError(t, v.cm.handleIncomingSignaling(env, nodes[3].id))
+	coord, now := roomEpoch(v)
+	assert.Equal(t, nodes[0].id, coord, "a handover taken before was taken again")
+	assert.Equal(t, e+9, now)
+}
+
+func TestAHandoverOlderThanTheCoordinatorsHeartbeatIsRefused(t *testing.T) {
+	nodes, signers := callOf(t, 4)
+	v := nodes[1]
+	_, e := roomEpoch(v)
+	old, err := signaling.EncodeSignedSignal(signers[0], signaling.ActionCoordinatorElection, "room-1", nodes[0].id, e+1, nodes[2].id)
+	require.NoError(t, err)
+	time.Sleep(5 * time.Millisecond) // the stamps are in milliseconds
+	sendSigned(t, v.cm, signers[0], nodes[0].id, signaling.ActionCoordinatorHeartbeat, e,
+		signaling.CoordinatorHeartbeatPayload{Coordinator: nodes[0].id, Epoch: e, Members: 4})
+	require.NoError(t, v.cm.handleIncomingSignaling(old, nodes[3].id))
+	coord, now := roomEpoch(v)
+	assert.Equal(t, nodes[0].id, coord, "a handover the coordinator spoke after took the member away")
+	assert.Equal(t, e, now)
+}
+
+// In a call with a door a handover names only an account the group log lets speak.
+func TestDoorHandoverToAnAccountTheLogDropsIsRefused(t *testing.T) {
+	h := newDoorHarness(t)
+	m, nodes := doorRoom(t, h, 3)
+	starter, a, b := nodes[0], nodes[1], nodes[2]
+	joinAsStarter(t, h, starter)
+	h.seat(t, starter, a)
+	bacc := h.seat(t, starter, b)
+	require.Eventually(t, func() bool {
+		a.cm.mu.RLock()
+		defer a.cm.mu.RUnlock()
+		mf := a.cm.activeRoom.VoiceManifest
+		if mf == nil {
+			return false
+		}
+		_, in := mf.Profiles[b.id]
+		return in && a.cm.activeRoom.joined
+	}, testutil.Slow(5*time.Second), 20*time.Millisecond, "b is not in a's manifest")
+	holdTicks(t, m, nodes...)
+	hand := func(e uint64) types.PeerID {
+		env, err := signaling.EncodeSignedSignal(starter.cm.signer, signaling.ActionCoordinatorElection, h.callID, starter.id, e, b.id)
+		require.NoError(t, err)
+		require.NoError(t, a.cm.handleIncomingSignaling(env, starter.id))
+		coord, _ := roomEpoch(a)
+		return coord
+	}
+	_, epoch := roomEpoch(a)
+	h.log.mu.Lock()
+	delete(h.log.members, bacc.node)
+	h.log.mu.Unlock()
+	assert.Equal(t, starter.id, hand(epoch+1), "a handover named an account the log dropped")
+	h.log.mu.Lock()
+	h.log.members[bacc.node] = true
+	h.log.mu.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	assert.Equal(t, b.id, hand(epoch+2), "a handover to a seated member was refused")
+}
