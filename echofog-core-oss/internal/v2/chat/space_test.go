@@ -252,3 +252,55 @@ func TestNoSentLineWithoutASession(t *testing.T) {
 		t.Fatalf("journal:\n%s", got)
 	}
 }
+
+// A session that is silent after a page the worker left is not written to again in that pass: the
+// rest takes the ordinary way.
+func TestAfterAPageLeftTheRestTakesTheOrdinaryWay(t *testing.T) {
+	w := newWorld(t)
+	link := &ways{open: map[[32]byte]bool{}, hang: map[[32]byte]chan struct{}{}}
+	b := w.newPeer()
+	w.tune = func(c *ServiceConfig) { link.linkFake = linkFake{w: w}; c.Link = link }
+	a := w.newPeer()
+	link.from = a
+	link.open[b.self.Device] = true
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{ConvEvent: []byte("hello")}); err != nil {
+		t.Fatal(err)
+	}
+	w.tick(a) // the chat session is started
+	a.svc.Wait()
+	silent := make(chan struct{})
+	link.mu.Lock()
+	link.hang[b.self.Device], link.opened = silent, 0
+	link.mu.Unlock()
+	var ids [][16]byte
+	for i := 0; i < 6; i++ {
+		m := &chatpb.PersonalMessageProto{ConvSync: []byte("page")}
+		if i == 5 {
+			m = &chatpb.PersonalMessageProto{ConvEvent: []byte("event")}
+		}
+		id, err := a.svc.SendSpace(context.Background(), b.self.Node, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	began := time.Now()
+	a.svc.serveSpace(context.Background(), b.self.Node)
+	if d := time.Since(began); d > SpaceWait+2*time.Second {
+		t.Fatalf("the worker was held for %v", d)
+	}
+	if opened, _ := link.counts(); opened != 1 {
+		t.Fatalf("%d sends over the silent session", opened)
+	}
+	link.mu.Lock()
+	link.open[b.self.Device] = false
+	link.mu.Unlock()
+	w.tick(a)
+	close(silent)
+	a.svc.Wait()
+	for i, id := range ids {
+		if st, _ := a.svc.Status(id); st != StateDelivered && st != StateMailbox {
+			t.Fatalf("item %d: state %v", i, st)
+		}
+	}
+}
