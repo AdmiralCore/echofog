@@ -148,6 +148,7 @@ type MediaDispatcher struct {
 	reasm    *reassembler
 	ring     *fragRing
 	fecTx    *rsSender
+	parity   map[string]*paritySeen // what parities told of the streams that come with them (nackwait.go)
 	fecRx    *rsReceiver
 	rx       rxMeters // what the path of each watched stream does, for the broadcaster's rate
 	repeat   audioRepeat
@@ -813,6 +814,7 @@ func (d *MediaDispatcher) processParity(p *MediaPacket, rawBytes []byte, fromPee
 		return nil
 	}
 	d.recoverFragments(p.StreamID, rebuilt)
+	d.noteParity(p, now)
 	return nil
 }
 
@@ -997,12 +999,15 @@ const (
 // lossTimingLocked is how long a stream's gaps wait before they count as lost, and how long
 // before a NACK is repeated; d.mu must be held.
 func (d *MediaDispatcher) lossTimingLocked(streamID string) (wait, retry time.Duration) {
-	rtt, ok := d.rtt[streamID]
-	if !ok {
-		return reorderWindow, nackRetry
+	wait, retry = reorderWindow, nackRetry
+	if rtt, ok := d.rtt[streamID]; ok {
+		wait = min(max(2*rtt+80*time.Millisecond, reorderWindow), maxLossWait)
+		retry = min(max(rtt*6/5+30*time.Millisecond, nackRetry), maxNackRetry)
 	}
-	wait = min(max(2*rtt+80*time.Millisecond, reorderWindow), maxLossWait)
-	retry = min(max(rtt*6/5+30*time.Millisecond, nackRetry), maxNackRetry)
+	if d.parity[streamID].active(time.Now()) {
+		// the first NACK may go that much later (nackwait.go)
+		wait = min(wait+parityHold-nackDelay, maxLossWait)
+	}
 	return wait, retry
 }
 
@@ -1082,6 +1087,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		}
 	}
 	wait, retry := d.lossTimingLocked(p.StreamID)
+	parity := k.kind == FrameVideo && d.parity[p.StreamID].active(time.Now())
 	// the gate of a stream that can recover sees to its base itself (refgate.go)
 	recovers := lay.marked && d.refStreams[p.StreamID]
 	d.mu.Unlock()
@@ -1094,9 +1100,14 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 	if len(gap) == 0 {
 		return
 	}
-	time.AfterFunc(nackDelay, func() { d.nackGap(k, gap) })
+	gapAt := time.Now()
+	ask := func() { d.nackGap(k, gap, gapAt) }
+	time.AfterFunc(nackDelay, ask)
+	if parity {
+		time.AfterFunc(parityHold, ask) // what no parity speaks of by then
+	}
 	for at := retry; at < wait; at += retry {
-		time.AfterFunc(at, func() { d.nackGap(k, gap) })
+		time.AfterFunc(at, ask)
 	}
 	time.AfterFunc(wait, func() {
 		still, base := false, false
@@ -1616,6 +1627,7 @@ func (d *MediaDispatcher) housekeeping() {
 			d.repeat.gc(now)
 			d.ring.expire(now)
 			d.fecRx.gc(now)
+			d.gcParity(now)
 			d.mu.Lock()
 			d.gcLayersLocked(now)
 			for k, a := range d.nackAsked {
@@ -1695,6 +1707,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.markForgottenLocked(streamID)
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
+	delete(d.parity, streamID)
 	d.fecTx.forget(streamID)
 	delete(d.streamAudioSeq, streamID)
 	delete(d.lastForward, streamID)
