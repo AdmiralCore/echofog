@@ -151,17 +151,18 @@ func (m *CallManager) noteFeedbackLocked(room *ActiveRoomState, from types.PeerI
 // reportOf is a report as it came from a child, held to what a report can say.
 func reportOf(r signaling.ViewerFeedback, now time.Time) viewerReport {
 	return viewerReport{fb: media.Feedback{
-		Level:   min(media.Congestion(r.Level), media.PathFlood),
-		Kbps:    min(max(r.Kbps, 0), maxReportKbps),
-		Loss:    min(max(float64(r.Loss), 0), 1),
-		DelayMs: max(r.DelayMs, 0),
+		Level:     min(media.Congestion(r.Level), media.PathFlood),
+		Kbps:      min(max(r.Kbps, 0), maxReportKbps),
+		Loss:      min(max(float64(r.Loss), 0), 1),
+		DelayMs:   max(r.DelayMs, 0),
+		FirstLoss: min(max(float64(r.FirstLoss), 0), 1),
 	}, viewer: r.Viewer, at: now}
 }
 
 // wireReport is a viewer's report as it goes to the parent.
 func wireReport(r viewerReport) signaling.ViewerFeedback {
 	return signaling.ViewerFeedback{Viewer: r.viewer, Level: uint8(r.fb.Level), Kbps: r.fb.Kbps,
-		Loss: float32(r.fb.Loss), DelayMs: r.fb.DelayMs}
+		Loss: float32(r.fb.Loss), DelayMs: r.fb.DelayMs, FirstLoss: float32(r.fb.FirstLoss)}
 }
 
 // freshFeedbackLocked returns the fresh reports of a stream's viewers, forgetting stale ones.

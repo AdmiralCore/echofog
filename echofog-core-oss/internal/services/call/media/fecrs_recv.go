@@ -22,7 +22,7 @@ type rsStream struct {
 }
 
 // rsReceiver keeps recent video fragments and parities per source, and rebuilds what a block misses once it has as
-// many parities. Like fecReceiver it checks nothing it rebuilds: that is the unit's seal.
+// many parities. It checks nothing it rebuilds: that is the unit's seal.
 type rsReceiver struct {
 	mu      sync.Mutex
 	streams map[sourceKey]*rsStream

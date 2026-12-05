@@ -770,6 +770,36 @@ kind(u8) ‖ epoch(u8) ‖ sender(u8) ‖ stream(u8) ‖ gen(u8) ‖ seq(u32) �
   limit comes from the sender's own transport state and can only be lowered by the peer; a sender never
   cuts below 600 bytes, and refuses what does not fit a narrower path. The wire format is unchanged.
 
+#### Interim v1 media: stream video parity
+
+Until media v3 is connected (§9.3, interim v1 media), stream video is repaired by Reed-Solomon parity in v1 media
+packets of `kind` **0x07**. The v1 kinds 0x05 and 0x06 (XOR parities) are not sent and not read; a node that does not
+know 0x07 drops it as malformed, which costs it only the repair.
+
+- **Block.** Whole units of one layer class of one stream: at most 48 data fragments `k` in at most 7 runs, at most
+  16 parities `m`. A unit is never split between blocks. A sender closes a block at the end of a picture (RTP marker
+  or a new timestamp), when the next unit would not fit, or after 100 ms.
+- **Header.** As any v1 media packet: `seq` = the block's first unit, `frag_idx` = parity number `j` (0 … `m`−1),
+  `frag_count` = `m`, `broadcaster` and `stream_id` of the stream.
+- **Payload.** `[class:1][r:1]`, then `r` × `[Δseq:1][units:1][frags_per_unit:1]`, then the parity shard. `class`: 0 key
+  pictures, the base layer and unlayered video, 1 the middle layer, 2 the layers above. A run names `units` units
+  from `seq`+`Δseq` on, each of `frags_per_unit` fragments, all of them. The first `Δseq` is 0, runs ascend and do not
+  overlap, 1 ≤ `r` ≤ 7, `k` ≤ 48.
+- **Shards.** The data shard of a fragment is `[ts:4][len:2][ciphertext]` (its header timestamp, the length of its
+  sealed payload, the payload), padded with zeros to the longest of the block; the parity shard has that length.
+  Data fragments are numbered `i` = 0 … `k`−1 in the order of the runs. Arithmetic is in GF(256) with the polynomial
+  0x11D; parity `j` is the sum over `i` of shard `i` times 1/(`j` ⊕ (128+`i`)). Any `k` of the `k`+`m` give the block.
+- **Share.** A tenth of the block's fragments, rounded up, at least one (fixed for now).
+- **Receivers.** A parity is taken only from the node's current feeder on the stream's tree, and only if its
+  `broadcaster` is the stream's. It is not authenticated by itself: the first copy of a (`block`, `j`) is kept, and a
+  rebuilt fragment is treated as one that came from the parity's sender, authenticated with its unit before it is
+  relayed or played; one that does not authenticate waits for the real fragment.
+- **Relays** forward a parity to their children unchanged, leaving out the classes a child does not get, and repair
+  for themselves with it.
+- **Feedback.** `ViewerFeedback.first_loss` (call.proto, field 6; a share, 0 … 1) is the share of video units that did
+  not come the first time: completed with a fragment rebuilt from parity, or asked for again, each unit once. `loss`
+  keeps its meaning (units asked for). A receiver clamps both to 0 … 1; a node that does not send the field reports 0.
+
 ### 9.3 Batched source authentication
 
 Every member knows `epoch_secret` and could compute anyone's `k_sender`, so the key does not

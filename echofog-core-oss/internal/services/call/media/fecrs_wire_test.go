@@ -88,6 +88,9 @@ func TestRSWireRepairsAViewer(t *testing.T) {
 		_, n := consumer.counts()
 		require.Equal(t, len(sent), n, "size %d", size)
 		assert.Equal(t, uint64(2), v.Stats().Recovered)
+		fb := v.StreamFeedback(FeedbackInterval)["s1"]
+		assert.Positive(t, fb.FirstLoss, "size %d: rebuilt units did not come the first time", size)
+		assert.Zero(t, fb.Loss, "and nobody asked for them")
 		time.Sleep(nackDelay + 30*time.Millisecond)
 		assert.Zero(t, nacks.Load())
 	}
@@ -98,6 +101,7 @@ func TestRSWireRepairsAViewer(t *testing.T) {
 func TestRSWireThroughARelay(t *testing.T) {
 	kid := pid(3)
 	b, r, bs, rs, rc, key := layerTree(t, kid)
+	r.SetStreamWatching("s1", true)
 	sent := rsFrames(t, b, 4, 5, 600)
 	video, parity := sentTo(t, bs, pid(2), len(sent)+4)
 	deliver(t, r, pid(1), video, parity, 2)
@@ -128,6 +132,7 @@ func TestRSWireThroughARelay(t *testing.T) {
 func TestRSWireParityOfStrangers(t *testing.T) {
 	kid := pid(3)
 	b, r, bs, rs, rc, _ := layerTree(t, kid)
+	r.SetStreamWatching("s1", true)
 	sent := rsFrames(t, b, 1, 5, 600)
 	video, parity := sentTo(t, bs, pid(2), len(sent)+1)
 	require.Len(t, parity, 1)

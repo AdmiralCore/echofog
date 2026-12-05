@@ -599,7 +599,7 @@ func TestRoom_KeyframeRequestReachesBroadcaster(t *testing.T) {
 	m.drop = func(t transport.Kind, payload []byte) bool {
 		p, err := media.Decode(payload)
 		// with its parity too, or FEC rebuilds it
-		return t == transport.MediaVideo && err == nil && (p.Seq == 2 || p.Kind == media.FrameVideoFEC)
+		return t == transport.MediaVideo && err == nil && (p.Seq == 2 || p.Kind == media.FrameVideoRS)
 	}
 	m.mu.Unlock()
 	require.NoError(t, b.cm.PublishVideo("s", unit(0, 100))) // seq 1

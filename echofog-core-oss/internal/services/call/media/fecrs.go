@@ -10,8 +10,7 @@ import (
 )
 
 // Reed-Solomon parity for stream video: a block is the video fragments of one frame of one layer class, and as many of
-// them as there are parities may be lost and are rebuilt at once. Not wired into the dispatcher yet: the XOR groups of
-// fec.go are what a stream sends.
+// them as there are parities may be lost and are rebuilt at once (fec.go).
 //
 // A parity is a media packet of kind FrameVideoRS: seq is the block's first unit, the fragment index the parity's
 // number j, the fragment count the block's number of parities. Its payload:
@@ -23,7 +22,8 @@ import (
 // GF(256) with the polynomial 0x11D, and parity j weighs data shard i by 1/(j xor (128+i)): every square part of that
 // Cauchy matrix has an inverse, so any k of the k data and m parity shards give the data back.
 
-// FrameVideoRS is a Reed-Solomon parity of a block of a stream's video fragments. Not sent yet.
+// FrameVideoRS is a Reed-Solomon parity of a block of a stream's video fragments. Older nodes drop it as malformed,
+// which only costs them the repair. (0x05 and 0x06 were XOR parities; nothing sends or reads them.)
 const FrameVideoRS FrameKind = 0x07
 
 const (

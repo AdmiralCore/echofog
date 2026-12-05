@@ -262,7 +262,7 @@ func TestReplayWindow(t *testing.T) {
 	}
 	assert.True(t, wrap.seen(^uint32(0)))
 
-	// parity, which cannot be authenticated alone, is told apart by its lane
+	// parity, which cannot be authenticated alone, is told apart by its number in the block
 	var fec replayWindow
 	assert.True(t, fec.checkFragment(7, 0, now))
 	assert.False(t, fec.checkFragment(7, 0, now))

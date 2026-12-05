@@ -16,14 +16,14 @@ func TestStreamCountsUnitsLostForGoodAndParitySent(t *testing.T) {
 		require.NoError(t, b.BroadcastLocalVideo("s1", rtpH264(seq, seq%5 == 0, 1, 1800)))
 	}
 	require.Eventually(t, func() bool { return len(bs.to(viewer)) == 44 }, time.Second, 5*time.Millisecond, "40 fragments and 4 parities")
-	assert.Equal(t, uint64(fecLanes), b.StreamStats()["s1"].ParitySent)
+	assert.Equal(t, uint64(4), b.StreamStats()["s1"].ParitySent)
 
 	// units 6 and 7 never come, and no parity does: nothing rebuilds them, nobody resends
 	n := 0
 	for _, f := range bs.to(viewer) {
 		p, err := Decode(f.data)
 		require.NoError(t, err)
-		if p.Kind == FrameVideoFEC {
+		if p.Kind == FrameVideoRS {
 			continue
 		}
 		if n++; n >= 11 && n <= 14 {

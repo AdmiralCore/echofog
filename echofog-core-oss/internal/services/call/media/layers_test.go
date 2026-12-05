@@ -109,7 +109,7 @@ func opened(t *testing.T, s *mockSender, to types.PeerID, key []byte) (units [][
 	for _, f := range s.to(to) {
 		p, err := Decode(f.data)
 		require.NoError(t, err)
-		if p.Kind == FrameVideoFEC {
+		if p.Kind == FrameVideoRS {
 			parities[parityClass(p)]++
 			continue
 		}
@@ -130,7 +130,15 @@ func TestLayers_BroadcasterCountsEachLayer(t *testing.T) {
 	for _, p := range layeredFrames(t, 8) {
 		require.NoError(t, b.BroadcastLocalVideo("s1", p))
 	}
-	require.Eventually(t, func() bool { return len(bs.to(pid(2))) >= 18 }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { // 18 fragments of video; the parities between them do not count
+		n := 0
+		for _, f := range bs.to(pid(2)) {
+			if p, err := Decode(f.data); err == nil && p.Kind == FrameVideo {
+				n++
+			}
+		}
+		return n >= 18
+	}, time.Second, 5*time.Millisecond)
 	units, hops, _ := opened(t, bs, pid(2), key)
 	require.Equal(t, 2*3+6*2, len(units))
 	var l0, l1 uint16
@@ -233,7 +241,7 @@ func TestLayers_CappedViewerTellsLeftOutFromLost(t *testing.T) {
 	for _, f := range rs.to(viewer) {
 		p, err := Decode(f.data)
 		require.NoError(t, err)
-		if p.Kind == FrameVideoFEC {
+		if p.Kind == FrameVideoRS {
 			continue // the parities would rebuild it: this is about what is asked for
 		}
 		if videoSeen++; videoSeen == 8 { // the second packet of the third base frame
