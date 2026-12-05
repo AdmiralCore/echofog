@@ -263,3 +263,24 @@ func TestRefInvalidate_ARelaysOwnAskIsMergedWithItsChildrens(t *testing.T) {
 	require.Equal(t, 2, u.sends)
 	assert.Equal(t, uint32(87000), u.sentAfter)
 }
+
+// The app announces a stream before its capture's encoder exists: setting the encoder announces
+// what it can, and taking it away takes that back.
+func TestRefInvalidate_AnEncoderSetLaterIsAnnounced(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 2)
+	b, v := nodes[0].cm, nodes[1].cm
+	q, _ := tree.QualityByID("1080p60")
+	require.NoError(t, b.StartStream("s1", "screen", q))
+	can := func() bool {
+		v.mu.RLock()
+		defer v.mu.RUnlock()
+		_, known := v.activeRoom.announces["s1"]
+		return known && v.activeRoom.Dispatcher.RefRecovery("s1")
+	}
+	require.Eventually(t, func() bool { v.mu.RLock(); defer v.mu.RUnlock(); _, ok := v.activeRoom.announces["s1"]; return ok }, 3*time.Second, 10*time.Millisecond)
+	assert.False(t, can())
+	b.SetLocalEncoder(bridge.RoleScreen, &refEnc{})
+	require.Eventually(t, can, 3*time.Second, 10*time.Millisecond)
+	b.SetLocalEncoder(bridge.RoleScreen, nil)
+	require.Eventually(t, func() bool { return !can() }, 3*time.Second, 10*time.Millisecond)
+}

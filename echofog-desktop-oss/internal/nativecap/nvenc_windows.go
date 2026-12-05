@@ -93,6 +93,10 @@ type nvEncoder struct {
 	layers        int
 	live          atomic.Int32 // the count set while the session runs, 0: layers (layers_set_windows.go)
 
+	rfi atomic.Bool // the driver leaves reference pictures out when asked (nvenc_ref_windows.go)
+	dpb int         // pictures its buffer holds
+	ref refState    // under mu
+
 	fnList nvBuf
 	enc    unsafe.Pointer
 	initP  nvBuf // the initialization parameters (kept for reconfiguring)

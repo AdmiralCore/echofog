@@ -46,7 +46,9 @@ func streamLayers(fps int) int {
 // frameLayer is what a frame says of its layer.
 type frameLayer struct {
 	tid         uint8
-	discardable bool // no slice of the frame is a reference
+	discardable bool   // no slice of the frame is a reference
+	rec         bool   // a recovery frame: it refers to nothing newer than base
+	base        uint32 // an RTP timestamp
 }
 
 // splitLayer reads an access unit's layer and returns the unit without its SVC prefix NAL units.

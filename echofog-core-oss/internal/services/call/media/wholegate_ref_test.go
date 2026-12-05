@@ -272,3 +272,27 @@ func TestRefGate_AStreamJoinedBetweenKeyframesNamesNothing(t *testing.T) {
 	assert.Zero(t, a.count())
 	assert.Equal(t, int32(1), g.losses.Load())
 }
+
+// The packets of the stream's opening keyframe may come in any order: it counts all the same, and
+// the first loss after it can be recovered from.
+func TestRefGate_AnOpeningKeyframeOutOfOrderCounts(t *testing.T) {
+	g, a := refViewer(t, recoveryAt(t, layeredFrames(t, 16), 8, 3))
+	require.Equal(t, 0, g.units[0].frame)
+	require.Equal(t, 0, g.units[1].frame)
+	g.units[0], g.units[1] = g.units[1], g.units[0]
+	g.feed(t, frameLost(4))
+	time.Sleep(pastLossWait)
+	frames, seqs := g.got(t)
+	units := 0
+	for _, u := range g.units {
+		if u.frame == 0 {
+			units++
+		}
+	}
+	assert.Equal(t, units, frames[0], "the whole opening keyframe")
+	assert.Equal(t, uint64(1), g.v.StreamStats()["s1"].RefRecovered)
+	assert.NotZero(t, frames[8])
+	oneAfterAnother(t, seqs)
+	assert.Zero(t, g.losses.Load())
+	assert.Zero(t, a.count(), "the recovery frame came with the rest")
+}
