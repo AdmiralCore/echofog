@@ -1308,6 +1308,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		// get no members' events), so the maker decides, and holds the lifted ban
 		a.noteJoinAsked(id)
 		a.askToJoin(ctx, rec)
+		a.planEarlyAsks(id)
 	}
 	if bannedHere(cv, c) && !a.waitLetBack(ctx, cv, c) {
 		return GroupInfo{}, ErrRemovedHere
@@ -1361,6 +1362,38 @@ func (a *App) handOver(ctx context.Context, cv Convs, c convlog.Conv, pub [32]by
 	a.hello(ctx, cv, pub)
 }
 
+// joinAllowed says whether the newcomer pub may still be answered on the word of m: the group is here
+// and open, the invitation holds and the newcomer is not banned.
+func (a *App) joinAllowed(m joinMsg, pub [32]byte) (Convs, convlog.Conv, convlog.Invite, bool) {
+	var (
+		c   convlog.Conv
+		inv convlog.Invite
+	)
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return nil, c, inv, false
+	}
+	if _, ok := b.rec(m.Group); !ok {
+		return nil, c, inv, false
+	}
+	c = convlog.Group(m.Group)
+	l := cv.Log()
+	if l.Open(c) != nil || !l.Participant(c, l.Self()) || l.Closed(c) {
+		return nil, c, inv, false // a closed group lets nobody in and hands nothing over
+	}
+	inv, ok := l.InviteOf(c, m.Nonce)
+	if !ok || inv.Spent() || inv.Exp <= a.cfg.Clock.Now().Unix() {
+		return nil, c, inv, false
+	}
+	peer := types.PeerPubKeyToID(pub)
+	for _, x := range l.Banned(c) {
+		if x.Peer == peer {
+			return nil, c, inv, false
+		}
+	}
+	return cv, c, inv, true
+}
+
 // OnGroupMessage takes a join message of chat/2 (a newcomer's request to the maker of an invitation);
 // it reports whether the message was one, so that it is not shown as a chat message. Wire it where
 // the runtime takes chat/2 messages, after the conversation engine. Every refusal is silence.
@@ -1369,8 +1402,7 @@ func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.Pers
 	if !strings.HasPrefix(md, joinPrefix) {
 		return false
 	}
-	b, cv, err := a.groupEnv()
-	if err != nil || len(md) > maxJoinMsg {
+	if _, _, err := a.groupEnv(); err != nil || len(md) > maxJoinMsg {
 		return true
 	}
 	var m joinMsg
@@ -1381,35 +1413,17 @@ func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.Pers
 	if !ok || convsync.NodeOf(pub) != from {
 		return true
 	}
-	if _, ok := b.rec(m.Group); !ok {
+	cv, c, inv, ok := a.joinAllowed(m, pub)
+	if !ok {
 		return true
-	}
-	c := convlog.Group(m.Group)
-	l := cv.Log()
-	if l.Open(c) != nil || !l.Participant(c, l.Self()) || l.Closed(c) {
-		return true // a closed group lets nobody in and hands nothing over
-	}
-	inv, ok := l.InviteOf(c, m.Nonce)
-	if !ok || inv.Spent() || inv.Exp <= a.cfg.Clock.Now().Unix() {
-		return true
-	}
-	peer := types.PeerPubKeyToID(pub)
-	for _, x := range l.Banned(c) {
-		if x.Peer == peer {
-			return true
-		}
 	}
 	switch {
-	case l.Participant(c, peer):
-		if a.mayHandOver(m.Group, pub) {
-			a.handOver(ctx, cv, c, pub) // already in: a device that lost its copy
-		}
-	case inv.Approval:
+	case !cv.Log().Participant(c, types.PeerPubKeyToID(pub)) && inv.Approval:
 		a.noteRequest(c, pub, inv)
+	case a.handOrQueue(m, pub): // a participant too: a device that lost its copy
+		a.handOver(ctx, cv, c, pub)
 	default:
-		if a.mayHandOver(m.Group, pub) {
-			a.handOver(ctx, cv, c, pub)
-		}
+		a.serveJoinQueue(ctx)
 	}
 	return true
 }
@@ -1446,34 +1460,6 @@ func (a *App) takeHandOverLocked(group string, now time.Time) bool {
 		return false
 	}
 	b.left--
-	return true
-}
-
-// mayHandOver tells whether the history of a group may go to a key now: once per handOverEvery, so
-// that a repeated message costs nothing, and handOversPerMinute for the whole group, so that new keys,
-// which cost nothing to make, do not turn small messages into large answers. The table is bounded.
-func (a *App) mayHandOver(group string, pub [32]byte) bool {
-	now := a.cfg.Clock.Now()
-	k := group + "/" + hex.EncodeToString(pub[:])
-	a.hmu.Lock()
-	defer a.hmu.Unlock()
-	if a.handed == nil || len(a.handed) >= maxHanded {
-		for key, t := range a.handed {
-			if now.Sub(t) >= handOverEvery {
-				delete(a.handed, key)
-			}
-		}
-		if a.handed == nil || len(a.handed) >= maxHanded {
-			a.handed = map[string]time.Time{}
-		}
-	}
-	if t, ok := a.handed[k]; ok && now.Sub(t) < handOverEvery {
-		return false
-	}
-	if !a.takeHandOverLocked(group, now) {
-		return false // not noted as served: it may ask again
-	}
-	a.handed[k] = now
 	return true
 }
 

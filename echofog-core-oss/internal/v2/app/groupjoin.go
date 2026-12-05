@@ -12,12 +12,14 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 )
 
-// joinAskMin is the least time between two join messages of one group, however they are asked for.
+// joinAskMin is the least time between two join messages of one group, however they are asked for; the
+// first of the early repeats may come 30 % sooner (joinqueue.go).
 const joinAskMin = time.Minute
 
 type joinState struct {
 	mu    sync.Mutex
 	asked map[string]time.Time // group: when its join message went out last
+	early map[string]earlyAsk  // group: the next of its first repeats
 	stop  context.CancelFunc
 	done  chan struct{}
 }
@@ -78,11 +80,11 @@ func (a *App) noteJoinAskedLocked(group string, now time.Time) {
 	a.jr.asked[group] = now
 }
 
-// claimJoinAsk reserves a repeat of a group's join message: at most one in joinAskMin.
-func (a *App) claimJoinAsk(group string, now time.Time) bool {
+// claimJoinAsk reserves a repeat of a group's join message: at most one in least, up to joinAskMin.
+func (a *App) claimJoinAsk(group string, now time.Time, least time.Duration) bool {
 	a.jr.mu.Lock()
 	defer a.jr.mu.Unlock()
-	if t, ok := a.jr.asked[group]; ok && now.Sub(t) < joinAskMin {
+	if t, ok := a.jr.asked[group]; ok && now.Sub(t) < least {
 		return false
 	}
 	a.noteJoinAskedLocked(group, now)
@@ -111,7 +113,7 @@ func (a *App) retryWaiting(ctx context.Context, due bool) int {
 			continue
 		}
 		c := convlog.Group(id)
-		if cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) || !a.claimJoinAsk(id, now) {
+		if cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) || !a.claimJoinAsk(id, now, joinAskMin) {
 			continue
 		}
 		if cur, ok := b.rec(id); !ok || cur.Via != r.Via {
@@ -125,7 +127,8 @@ func (a *App) retryWaiting(ctx context.Context, due bool) int {
 }
 
 // startJoinRetry repeats the join messages of the waiting groups at once and then every half hour or
-// so, until stop.
+// so, until stop; every joinBeat it sends the early repeats that are due and serves the requests of
+// others that wait here.
 func (a *App) startJoinRetry() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -134,15 +137,23 @@ func (a *App) startJoinRetry() {
 	a.jr.mu.Unlock()
 	go func() {
 		defer close(done)
+		beat := time.NewTicker(joinBeat)
+		defer beat.Stop()
 		for {
 			a.MaintainProfiles(ctx)
 			a.retryWaiting(ctx, true)
 			t := time.NewTimer(joinDelay(mrand.Float64()))
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-t.C:
+			for waiting := true; waiting; {
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+					waiting = false
+				case <-beat.C:
+					a.retryEarlyJoins(ctx)
+					a.serveJoinQueue(ctx)
+				}
 			}
 		}
 	}()
