@@ -40,6 +40,8 @@
   import LanCard from '../components/LanCard.svelte';
   import AdvancedCard from '../components/AdvancedCard.svelte';
   import { openLinkDialog } from '../links.js';
+  import { features } from '../features.js';
+  import AccessCard from '../components/AccessCard.svelte';
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
   import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
@@ -104,7 +106,7 @@
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
     { id: 'devguard', g: 'privacy', kw: ['devguard.title', 'devguard.capture'] },
     { id: 'lock', g: 'privacy', kw: ['settings.lockTitle', 'settings.lockHint'] },
-    { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket'] },
+    { id: 'network', g: 'network', kw: ['settings.network', 'settings.networkHint', 'settings.directSocket', 'access.title', 'access.modeLabel', 'access.yourInvite'] },
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
     { id: 'anon', g: 'network', lacks: 'anon', kw: ['anon.title'] },
     { id: 'lan', g: 'network', lacks: 'lan', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
@@ -140,7 +142,11 @@
   let wipeText = '';
   let remembered = null; // this profile opens without its password: the start-with-Windows card says what that changes
 
+  // the names of those who joined by the invitation
+  let contacts = [];
+
   onMount(async () => {
+    App.GetContacts().then((c) => (contacts = c || [])).catch(() => {});
     callService.checkNativeScreen();
     loadHiddenSwitch();
     loadWrappedHidden();
@@ -422,6 +428,9 @@
           <div class="row"><Button variant="primary" on:click={save}>{$t('common.save')}</Button>{#if saved}<span class="small ok" role="status">{$t('settings.savedRestart')}</span>{/if}</div>
         </section>
       {/if}
+
+      <!-- the invitations: here while the VPN is hidden, on its page while it is shown -->
+      {#if shown('network') && !$features.vpn}<div id="s-access"><AccessCard {contacts} /></div>{/if}
 
       {#if shown('links')}
         <section class="card" id="s-links">
