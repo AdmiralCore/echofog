@@ -18,9 +18,11 @@ const (
 )
 
 var (
-	// incomingWait is how long a circuit over maxIncomingCircuits waits for a handshake place. The
-	// relay gives up on it sooner, at its refusal deadline of 1 to 4 s (services.md §6.3).
-	incomingWait = 5 * time.Second
+	// incomingWait is how long a circuit over maxIncomingCircuits waits for a handshake place. A
+	// relay gives up on its target after 1 to 4 s from the CONNECT (services.md §6.3), and the target
+	// is not told which: the wait stays under the shortest of that, with room for the way here, so
+	// that a circuit nobody waits for any more is out of the queue and not answered into nothing.
+	incomingWait = 900 * time.Millisecond
 	// incomingDropsEvery is how often a node writes which circuits it did not answer.
 	incomingDropsEvery = time.Minute
 )
@@ -32,11 +34,16 @@ func (c *relayClient) takePlace(ctx context.Context) bool {
 		return true
 	default:
 	}
-	wait := time.NewTimer(incomingWait)
+	limit, start := incomingWait, time.Now()
+	wait := time.NewTimer(limit)
 	defer wait.Stop()
 	select {
 	case c.sem <- struct{}{}:
-		return true
+		// a place and the end of the wait may come together: the end of the wait counts
+		if time.Since(start) < limit {
+			return true
+		}
+		<-c.sem
 	case <-wait.C:
 	case <-ctx.Done():
 	}
