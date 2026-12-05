@@ -3,12 +3,15 @@ package servernode_test
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +29,13 @@ const cdnHeader = "CF-Connecting-IP"
 // in the client address header, opens a session through it and gives the address the server took
 // for the caller's, with the server's log.
 func behindCDN(t *testing.T, proxy *servernode.WS2ProxySpec, header ...string) (netip.AddrPort, string) {
+	t.Helper()
+	return throughCDN(t, false, proxy, header...)
+}
+
+// throughCDN is behindCDN with a choice of the listener behind the CDN: the public one, or with
+// invited the one of invitations, entered by a fresh invitation link.
+func throughCDN(t *testing.T, invited bool, proxy *servernode.WS2ProxySpec, header ...string) (netip.AddrPort, string) {
 	t.Helper()
 	backend := freeTCPPort(t)
 	target, _ := url.Parse("http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(backend)))
@@ -46,6 +56,11 @@ func behindCDN(t *testing.T, proxy *servernode.WS2ProxySpec, header ...string) (
 	cfg := servernode.DefaultConfig()
 	cfg.Roles = []string{"relay"}
 	cfg.Listen = []servernode.ListenSpec{{Suite: "ws2", Bind: net.JoinHostPort("127.0.0.1", strconv.Itoa(backend)), Advertise: "127.0.0.1"}}
+	if invited {
+		inv := cfg.Listen[0]
+		cfg.InviteListen = &inv
+		cfg.Listen = []servernode.ListenSpec{{Suite: "noise3", Bind: fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), Advertise: "127.0.0.1"}}
+	}
 	cfg.Cover = "127.0.0.1:" + cdnPort
 	cfg.SiteDir = coverSiteDir(t)
 	cfg.CoverCert = writeCertKey(t, "127.0.0.1", t.TempDir())
@@ -55,7 +70,11 @@ func behindCDN(t *testing.T, proxy *servernode.WS2ProxySpec, header ...string) (
 		t.Fatalf("Init: %v", err)
 	}
 	srv, logs := startServer(t, dir)
-	link, err := objects.ParseLink(srv.Status().PublicLink)
+	entry := srv.Status().PublicLink
+	if invited {
+		entry = newInvitation(t, srv, dir)
+	}
+	link, err := objects.ParseLink(entry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +85,7 @@ func behindCDN(t *testing.T, proxy *servernode.WS2ProxySpec, header ...string) (
 	client := ws2Client(t, roots)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, _, err := client.Session(ctx, node.DeviceID(card.DeviceID), node.DialOpt{Card: card}); err != nil {
+	if _, _, err := client.Session(ctx, node.DeviceID(card.DeviceID), node.DialOpt{Card: card, AccessSecret: link.Secret}); err != nil {
 		t.Fatalf("a ws2 session through the CDN: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -78,6 +97,35 @@ func behindCDN(t *testing.T, proxy *servernode.WS2ProxySpec, header ...string) (
 			t.Fatal("the server has no session")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// newInvitation asks the operator API for an invitation and gives its link.
+func newInvitation(t *testing.T, srv *servernode.Server, dir string) string {
+	t.Helper()
+	tok, err := os.ReadFile(filepath.Join(dir, "operator.token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", "http://"+srv.OperatorAddr()+"/v1/invites", strings.NewReader(`{"access":"30d"}`))
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var created struct{ Link string }
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || created.Link == "" {
+		t.Fatalf("create invite: %d, %v", resp.StatusCode, err)
+	}
+	return created.Link
+}
+
+// The listener of invitations takes the proxy setting too.
+func TestWS2InvitationListenerBehindATrustedProxy(t *testing.T) {
+	got, _ := throughCDN(t, true, trusting("127.0.0.0/8"), "8.8.8.8")
+	if !got.IsValid() || got.Addr().String() != "8.8.8.8" {
+		t.Fatalf("the server takes %v for the invited caller's address, want 8.8.8.8", got)
 	}
 }
 
