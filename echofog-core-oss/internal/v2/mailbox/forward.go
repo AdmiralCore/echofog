@@ -73,10 +73,13 @@ func normalizeAuthKey(b []byte) (keys.AKey, error) {
 	return pub, nil
 }
 
+// hashBlob is the hash of a blob as it stands in its proof of work.
+var hashBlob = sha256.Sum256
+
 // PowHash is SHA-256("echofog/mailbox2/pow" – queue(16) – SHA-256(blob) – u64(pow)) as required
 // for a deposit to a public queue (services.md §5.2).
 func PowHash(queue, blob []byte, pow uint64) [32]byte {
-	blobHash := sha256.Sum256(blob)
+	blobHash := hashBlob(blob)
 	h := sha256.New()
 	h.Write([]byte(PowLabel))
 	h.Write(queue)
