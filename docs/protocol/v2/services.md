@@ -713,6 +713,17 @@ outside the call see neither (P8).
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
   an admitted member's epoch at most 1024 ahead (SEC-CALL-2, security.md §4.26).
+- A claim from another coordinator is not taken while the receiver's own is heard (SEC-CALL-3). A member that was
+  admitted takes it only after its coordinator has been silent for half the coordinator watchdog's wait plus
+  `min(r, 3)` election waits, `r` being the claimant's place among the standbys of the manifest the member holds
+  (3 for a claimant not listed). A coordinator that left is silent at once. It probes its coordinator from a quarter
+  of the watchdog's wait. Exception: in a stage whose coordinator names no signer, a member that can sign.
+- A coordinator with members counts another half as `min(members it claims, members this coordinator lost)` and
+  yields only if that is more than its own members, or equal and the claim wins by epoch and device ID. An election
+  claims no members. A coordinator alone in its call judges by epoch and ID as before.
+- **Handover.** `coordinator_election` whose `peer` differs from the sender is taken only from the coordinator the
+  receiver follows: the receiver moves to `peer` at the signal's `epoch` (at most 1024 ahead) and joins it. A
+  coordinator that yields floods it to its members before it goes. `peer` equal to the sender stays an election.
 - Bounds kept by the coordinator and the members: at most 8 streams and 8 stream announcements per broadcaster, at
   most 64 members in a call without a door (a call with a door has its 64 seats, §9.4.6). Past a bound the request
   is dropped and counted; the sender is not disconnected.

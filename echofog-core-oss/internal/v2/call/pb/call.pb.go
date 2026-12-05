@@ -46,7 +46,8 @@ const (
 	Action_ACTION_STREAM_ANNOUNCE       Action = 3
 	Action_ACTION_STREAM_CLOSE          Action = 4
 	Action_ACTION_STREAM_TREE_UPDATE    Action = 5
-	// Flooded, originated by the peer the payload is about.
+	// Flooded, originated by the winner the payload names, or by the coordinator that hands the lead over to the
+	// peer the payload names (services.md 9.1).
 	Action_ACTION_COORDINATOR_ELECTION Action = 6
 	Action_ACTION_VAD_STATE            Action = 7
 	// Join and its signed variants.
@@ -595,7 +596,7 @@ type CallSignal_StreamManifest struct {
 }
 
 type CallSignal_Peer struct {
-	// peer is the payload of coordinator_election (the winner) and parent_lost (the parent).
+	// peer is the payload of coordinator_election (who leads now) and parent_lost (the parent).
 	Peer []byte `protobuf:"bytes,21,opt,name=peer,proto3,oneof"`
 }
 
