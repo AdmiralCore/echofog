@@ -279,25 +279,43 @@ func (s *Service) peopleAhead(to [32]byte) *ahead {
 	return &ahead{s: s, to: to, tried: map[*item]bool{}, lookups: map[[32]byte]lookup{}}
 }
 
-// serve goes before each page: it attempts as many of the letters due now as go ahead of one in the pace.
+// serve goes before each page: it attempts as many of the letters due now as go ahead of one in the pace, each with
+// what the node queued before it to say of itself, an introduction among it. Receipts keep their place.
 func (a *ahead) serve(ctx context.Context) {
-	var due []*item
+	var due, own []*item
 	now := a.s.cfg.Now().UnixNano()
 	a.s.mu.Lock()
 	for _, it := range a.s.items {
-		if it.To == a.to && !it.Space && it.fromPerson() && it.Next <= now && !a.tried[it] {
+		if it.To != a.to || it.Space || !it.active() || it.Next > now || a.tried[it] {
+			continue
+		}
+		switch {
+		case it.fromPerson():
 			due = append(due, it)
+		case !it.page() && it.Control && !it.Receipt && !it.Recovery:
+			own = append(own, it)
 		}
 	}
 	sortDue(due)
+	sortDue(own)
 	a.s.mu.Unlock()
 	for _, it := range due[:min(len(due), pageEvery-1)] {
-		if ctx.Err() != nil {
-			return
+		for _, o := range own {
+			if o.Seq < it.Seq {
+				a.try(ctx, o)
+			}
 		}
-		a.tried[it] = true
-		a.s.attempt(ctx, it, a.lookups)
+		a.try(ctx, it)
 	}
+}
+
+// try attempts the item once in the pass.
+func (a *ahead) try(ctx context.Context, it *item) {
+	if ctx.Err() != nil || a.tried[it] {
+		return
+	}
+	a.tried[it] = true
+	a.s.attempt(ctx, it, a.lookups)
 }
 
 // dueOf is what is due for an account by one of the two ways, in the order it was due.

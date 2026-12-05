@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,8 @@ func longFirstLetter(t *testing.T, news bool) {
 			t.Fatalf("letter %d: status %d", i, code)
 		}
 	}
-	if got := a.texts(); len(got) != 1 || got[0] != long {
+	// the news carries no text
+	if got := slices.DeleteFunc(a.texts(), func(s string) bool { return s == "" }); len(got) != 1 || got[0] != long {
 		t.Fatalf("%d texts", len(got))
 	}
 	if _, ok := e.dirFor(a.self.Node).Introduced(b.self.Node); !ok {
