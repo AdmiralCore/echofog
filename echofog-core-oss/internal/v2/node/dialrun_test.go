@@ -114,6 +114,7 @@ func TestAStaleEntryLineDoesNotCloseThePairForTheCard(t *testing.T) {
 // is paused once, not once per failure.
 func TestADeadPairIsPausedOnceAtTheEndOfTheRun(t *testing.T) {
 	g := newRunRig(t, 1, 443)
+	node.NoteFirstSession(g.a.rt) // a node that never had a session pauses an entry only briefly
 	run, end := g.a.rt.BeginDialRun(g.ctx)
 	g.line(t, run, 1)
 	if err := g.card(t, run); err == nil {

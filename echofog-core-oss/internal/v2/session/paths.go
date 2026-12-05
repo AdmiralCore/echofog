@@ -347,6 +347,15 @@ func (p *PathPolicy) HoldShort(pair Pair, limit, lasts time.Duration) {
 	st.trim(now)
 }
 
+// HoldFirst is HoldShort for a pair that has yet to work for the first time: the failures before do
+// not count, so that the pauses that follow it start from the base again.
+func (p *PathPolicy) HoldFirst(pair Pair, limit, lasts time.Duration) {
+	p.mu.Lock()
+	p.state(pair).failures = 0
+	p.mu.Unlock()
+	p.HoldShort(pair, limit, lasts)
+}
+
 // Succeeded clears the failure count after a carrier to the pair worked.
 func (p *PathPolicy) Succeeded(pair Pair) {
 	p.mu.Lock()

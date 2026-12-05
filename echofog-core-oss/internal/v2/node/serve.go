@@ -186,6 +186,7 @@ func (r *Runtime) takeAccepted(ctx context.Context, local session.LocalIdentity,
 			r.log.Debug("node: access peer card push failed", "err", err)
 		}
 	}
+	r.noteFirstSession()
 	r.ensureServing(kept)
 	r.relayc.sessionReady(kept.Session)
 }
