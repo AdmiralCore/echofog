@@ -703,7 +703,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		return true // a blocked contact does not ring, whatever group it speaks in
 	}
 	now := a.nowT()
-	if w.R != "" && byLetter && (w.K == "call" || w.K == "alive" || w.K == "enter") {
+	if w.R != "" && (w.K == "call" || w.K == "alive" || w.K == "enter") {
 		if at, ok := roomStored(ctx); ok && now.Sub(at) > roomStale {
 			return true // it lay too long: whatever it says of the room is over
 		}

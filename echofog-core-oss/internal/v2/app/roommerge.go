@@ -13,15 +13,14 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
-	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 )
 
 // Voice rooms (call-events.md §2.3, §2.4). Who enters a channel asks the members first and joins the live
 // room that answers; a live room is announced again and again with its age; of two rooms of one channel one
-// gives way. The announcements of rooms go into the queues of the members for the space, and only what came
-// that way decides about merging.
+// gives way. The announcements of rooms go into the queues of the members for the space, and for a room older
+// than roomOld only what came that way decides about merging; a younger one heeds one of a session too.
 
 const (
 	// roomEnterWait is how long who enters a channel waits for a live room to answer.
@@ -59,7 +58,7 @@ const (
 )
 
 // roomStored is when the anchor stored the letter an announcement came in.
-var roomStored = chat.LetterStored
+var roomStored = storedAt
 
 // roomMail writes into the queue of a member for a space and knows who is there; *convsync.Engine does.
 type roomMail interface {
@@ -508,10 +507,11 @@ func (a *App) armBeaconsLocked() {
 }
 
 // otherRoom decides about an announcement of a second room in a channel that has the room g. byLetter says it
-// came in the letter of a member. It returns whether the announced room takes the place of g, and what is to be
+// came in the letter of a member; one that came over a session counts while g is younger than roomOld, for two
+// who enter at once hear of each other that way when a letter cannot be written. It returns whether the announced room takes the place of g, and what is to be
 // told and done. Call with mu held.
 func (a *App) otherRoom(g *gcall, key string, w *callWire, from string, byLetter bool, now time.Time) (replace bool, evs []GroupEvent, post []func()) {
-	if !byLetter || !w.LV {
+	if !w.LV || !byLetter && g.roomAge(now) > roomOld {
 		return false, nil, nil
 	}
 	r := &a.gc.rooms
