@@ -72,11 +72,14 @@ type activeGroup struct {
 // repeat is the announcements again of one conversation.
 type repeat struct {
 	c   convlog.Conv
-	raw []byte // the newest event
-	// own: this node wrote an event of it, and tells every member with a session
+	raw []byte // the newest event of the rounds under way
+	// own: this node wrote one of their events, and tells every member with a session
 	own bool
-	// late: an event came after the first round, so it wants rounds of its own
-	late, told bool
+	// told: the first round is out. next is the newest event that came since: it gets rounds of its
+	// own, and is not in the second of these.
+	told    bool
+	next    []byte
+	nextOwn bool
 }
 
 // newsState is guarded by Engine.mu.
@@ -152,7 +155,11 @@ func (e *Engine) repeatNews(c convlog.Conv, raw []byte, own bool) {
 		return
 	}
 	if r := e.news.again[c.ID]; r != nil {
-		r.raw, r.own, r.late = raw, r.own || own, r.late || r.told
+		if r.told {
+			r.next, r.nextOwn = raw, r.nextOwn || own
+		} else {
+			r.raw, r.own = raw, r.own || own
+		}
 		return
 	}
 	r := &repeat{c: c, raw: raw, own: own}
@@ -195,11 +202,11 @@ func (e *Engine) announceAgain(r *repeat, last bool) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !r.late {
+	if r.next == nil {
 		delete(e.news.again, r.c.ID)
 		return
 	}
-	r.late, r.told = false, false
+	r.raw, r.own, r.told, r.next, r.nextOwn = r.next, r.nextOwn, false, nil, false
 	e.armRepeat(r)
 }
 

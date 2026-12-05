@@ -352,6 +352,8 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		}
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
 		e.markActive(c)
+		// taken from a push: what a comparison brings, as after an announcement, does not come here
+		e.repeatNews(c, raw, false)
 		e.passOn(ctx, c, from, raw)
 	}
 	return nil
