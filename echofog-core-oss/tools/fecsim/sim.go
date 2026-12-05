@@ -199,6 +199,9 @@ func simRS(frames []frame, ratio float64, ch loss) result {
 	return r.count(missing)
 }
 
+// simSpan is Reed-Solomon over the packets of up to span frames in a row, a block closed early at limit data packets.
+func simSpan(frames []frame, ratio float64, span, limit int, ch loss) result { return result{} }
+
 // adaptiveRatio picks the parity of the next second from the loss the viewer saw in the last one.
 func adaptiveRatio(p float64) float64 {
 	switch {

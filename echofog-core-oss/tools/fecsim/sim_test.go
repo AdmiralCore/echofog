@@ -119,3 +119,19 @@ func BenchmarkRSMulAddPacket(b *testing.B) {
 		mulAdd(dst, src, byte(i%254)+2)
 	}
 }
+
+// A block over two frames pools their parity: two losses in the first are repaired, which a block of its own is not.
+// The limit closes a block before its span does.
+func TestSpanPoolsTheParityOfFrames(t *testing.T) {
+	two := []frame{{Bytes: 10 * packetBytes}, {Bytes: 10 * packetBytes}}
+	if r := simSpan(two, 0.1, 1, 48, lose(1, 2)); r.Broken != 1 || r.Parity != 2 || r.Missed != 2 {
+		t.Fatalf("a frame a block: %+v", r)
+	}
+	if r := simSpan(two, 0.1, 2, 48, lose(1, 2)); r.Broken != 0 || r.Parity != 2 || r.Frames != 2 {
+		t.Fatalf("two frames a block: %+v", r)
+	}
+	// limit 15: 15 and 5 data packets, parities 2 and 1; three losses in the first block take both its frames
+	if r := simSpan(two, 0.1, 4, 15, lose(1, 2, 11)); r.Parity != 3 || r.Broken != 2 || r.Missed != 3 {
+		t.Fatalf("closed at the limit: %+v", r)
+	}
+}
