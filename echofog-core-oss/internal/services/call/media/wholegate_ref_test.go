@@ -226,3 +226,49 @@ func TestRefGate_AHoleInsideABaseFrameIsPassedOnce(t *testing.T) {
 	}
 	assert.Equal(t, int32(1), g.losses.Load())
 }
+
+func framesIn(from, to int, lost int) func(gateUnitRaw) bool {
+	return func(u gateUnitRaw) bool { return u.frame >= from && u.frame <= to && u.frame != lost }
+}
+
+// Once a hole in the base was given up on, what follows refers to what was lost: no frame is had
+// whole with what it refers to, nothing is asked for, and no recovery frame is taken until a
+// keyframe has been given.
+func TestRefGate_AfterAGiveUpNothingIsWholeUntilAKeyframe(t *testing.T) {
+	g, a := refViewer(t, recoveryAt(t, layeredFrames(t, 24), 20, 15))
+	g.feed(t, framesIn(0, 15, 4))
+	time.Sleep(pastLossWait)
+	require.Equal(t, int32(1), g.losses.Load())
+	asked := a.count()
+	g.feed(t, framesIn(16, 23, 16))
+	frames, _ := g.got(t)
+	assert.Zero(t, frames[20], "its base refers to the frame lost before")
+	time.Sleep(pastLossWait)
+	assert.Equal(t, asked, a.count(), "nothing to name, nothing asked")
+	assert.Zero(t, g.v.StreamStats()["s1"].RefRecovered)
+	assert.Equal(t, int32(2), g.losses.Load())
+}
+
+// A whole keyframe makes the chain whole again.
+func TestRefGate_AKeyframeAfterAGiveUpRestoresRecovery(t *testing.T) {
+	pkts := remade(t, layeredFrames(t, 20), 8, func(_ *rtp.Packet, m *videolayer.Mark) { m.Key = true })
+	g, _ := refViewer(t, recoveryAt(t, pkts, 16, 11))
+	g.feed(t, framesIn(0, 7, 4))
+	time.Sleep(pastLossWait)
+	g.feed(t, framesIn(8, 19, 12))
+	frames, _ := g.got(t)
+	assert.Zero(t, frames[13])
+	assert.NotZero(t, frames[16])
+	assert.Equal(t, uint64(1), g.v.StreamStats()["s1"].RefRecovered)
+}
+
+// A viewer that came in between keyframes has nothing whole to name until one comes.
+func TestRefGate_AStreamJoinedBetweenKeyframesNamesNothing(t *testing.T) {
+	g, a := refViewer(t, recoveryAt(t, layeredFrames(t, 20), 16, 11))
+	g.feed(t, framesIn(4, 19, 12))
+	frames, _ := g.got(t)
+	assert.Zero(t, frames[16])
+	time.Sleep(pastLossWait)
+	assert.Zero(t, a.count())
+	assert.Equal(t, int32(1), g.losses.Load())
+}
