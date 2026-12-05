@@ -84,10 +84,10 @@ func (s *Service) deliver(ctx context.Context, it *item, device [32]byte, env []
 	return s.cfg.Link.Deliver(ctx, device, env)
 }
 
-// AskAddress asks the account for its current address through its recovery queue, at most once a
-// day: what to do when the meeting secret this node has for it no longer finds it.
+// AskAddress asks the account for its current address through its recovery queue, as often as
+// recover lets it: what to do when the meeting secret this node has for it no longer finds it.
 func (s *Service) AskAddress(ctx context.Context, to [32]byte) {
 	if _, book, ok := s.queues(); ok {
-		s.recover(ctx, book.Addresses(to), to)
+		s.recover(ctx, book.Addresses(to), to, true)
 	}
 }

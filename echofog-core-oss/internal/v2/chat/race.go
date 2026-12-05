@@ -109,8 +109,9 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 	}
 	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
+	shown := shownLocked(it)
 	s.mu.Unlock()
-	s.emitStatus(it.ID, StateMailbox)
+	s.emitStatus(it.ID, shown)
 }
 
 // answered takes the DELIVERED status the device gave for env.
