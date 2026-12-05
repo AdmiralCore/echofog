@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	mrand "math/rand/v2"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -91,6 +92,8 @@ type flight struct {
 	done chan struct{}
 	est  *Established
 	err  error
+	// waits are the flights that calls inside this one wait on.
+	waits map[*flight]int
 }
 
 // Table keeps one live session per (local identity, peer device) and coalesces concurrent
@@ -307,9 +310,18 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 			delete(t.sessions, key)
 		}
 		if f := t.flights[key]; f != nil {
+			outer := t.outerFlights(ctx)
+			if waitsFor(f, outer, map[*flight]bool{}) {
+				t.mu.Unlock()
+				return nil, ErrDialCycle
+			}
+			for _, o := range outer {
+				o.waitOn(f, 1)
+			}
 			t.mu.Unlock()
 			select {
 			case <-f.done:
+				t.stopWaiting(outer, f)
 				if f.err != nil {
 					return nil, f.err
 				}
@@ -319,6 +331,7 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 				// A simultaneous accept replaced the dialed session; take the survivor.
 				continue
 			case <-ctx.Done():
+				t.stopWaiting(outer, f)
 				return nil, ctx.Err()
 			}
 		}
@@ -330,7 +343,7 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 		if t.cfg.Control != nil {
 			opts = append(opts, WithControl(t.cfg.Control))
 		}
-		est, err := open(ctx, opts...)
+		est, err := open(context.WithValue(ctx, flightChainKey{t}, &flightChain{f: f, up: chainOf(ctx, t)}), opts...)
 
 		var kept, loser, dropped *Established
 		if err == nil {
@@ -387,6 +400,68 @@ func (t *Table) get(ctx context.Context, local LocalIdentity, peer [32]byte, sta
 		}
 		return kept, nil
 	}
+}
+
+// A dial that goes through another peer (a relay) asks the table for that peer from inside its own flight. The flights a call is
+// inside travel in its context, and each of them notes what it waits on, so that no dial waits for itself, directly or through the
+// dials of others.
+type flightChainKey struct{ t *Table }
+
+type flightChain struct {
+	f  *flight
+	up *flightChain
+}
+
+func chainOf(ctx context.Context, t *Table) *flightChain {
+	c, _ := ctx.Value(flightChainKey{t}).(*flightChain)
+	return c
+}
+
+// outerFlights are the flights of t that a call with ctx is made inside, nil for a call of its own.
+func (t *Table) outerFlights(ctx context.Context) []*flight {
+	var out []*flight
+	for c := chainOf(ctx, t); c != nil; c = c.up {
+		out = append(out, c.f)
+	}
+	return out
+}
+
+// waitOn counts the calls inside f that wait on other. The table's lock is held.
+func (f *flight) waitOn(other *flight, n int) {
+	if f.waits == nil {
+		f.waits = map[*flight]int{}
+	}
+	if f.waits[other] += n; f.waits[other] <= 0 {
+		delete(f.waits, other)
+	}
+}
+
+func (t *Table) stopWaiting(outer []*flight, f *flight) {
+	if len(outer) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, o := range outer {
+		o.waitOn(f, -1)
+	}
+}
+
+// waitsFor says whether f is one of outer or waits, through any number of flights, on one of them. The table's lock is held.
+func waitsFor(f *flight, outer []*flight, seen map[*flight]bool) bool {
+	if len(outer) == 0 || seen[f] {
+		return false
+	}
+	seen[f] = true
+	if slices.Contains(outer, f) {
+		return true
+	}
+	for next := range f.waits {
+		if waitsFor(next, outer, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // Add registers an accepted session. When a live session already exists for the key, the
