@@ -106,3 +106,14 @@ func TestRelayedPathIsNotObserved(t *testing.T) {
 		t.Fatalf("reports = %d, want 0", r.o.Len())
 	}
 }
+
+// An address without a port (ws2 behind a CDN: the client address header carries none) is not sent
+// back as the observed one.
+func TestHandshakeSendsNoObservedAddressWithoutAPort(t *testing.T) {
+	r := newObsRig(t)
+	ctl := session.NewControl(session.ControlConfig{Observer: r.o})
+	est := observedSession(t, ctl, mux.PathDirect, "10.0.0.2:5000", "192.0.2.9:443", "8.8.8.8:0")
+	if len(est.Observed) != 0 {
+		t.Fatalf("the responder reported %x for an address without a port", est.Observed)
+	}
+}
