@@ -165,3 +165,73 @@ func TestALostPushComesWithinTenSecondsWithTheWindowClosed(t *testing.T) {
 		t.Fatalf("after ten seconds %d of 51 have it", got)
 	}
 }
+
+// with five members and the author gone, each holder has just the PassOn others to tell, so all of
+// them are told: nothing is left to chance.
+func TestThoseWhoTookAPushAnnounceItWhenTheAuthorIsGone(t *testing.T) {
+	c := newCluster(t, 5, 5)
+	c.live = func(a, b [32]byte) bool { return a != b }
+	c.rosterOf(5, nil)
+	c.catchUp(5)
+	c.advance(activeFor + time.Minute)
+	author, lost := c.members[0].a.node, c.members[4].a.node
+	start := c.now
+	c.n.cut = func(_, to [32]byte) bool { return c.now.Equal(start) && to == lost }
+	c.say(0, "and then gone")
+	c.advance(time.Millisecond)
+	if c.texts(4)["and then gone"] {
+		t.Fatal("the push to the last member was not lost")
+	}
+	c.live = func(a, b [32]byte) bool { return a != b && a != author && b != author }
+	c.n.cut = func(from, to [32]byte) bool { return from == author || to == author }
+	c.advance(10 * time.Second)
+	if !c.texts(4)["and then gone"] {
+		t.Fatal("the event did not come within ten seconds without its author")
+	}
+}
+
+// A holder announces an event it took from a push in one cycle of two rounds; who fetched it after
+// an announcement does not announce it, or every announcement would breed more.
+func TestAnEventFetchedAfterAnAnnouncementIsNotAnnouncedAgain(t *testing.T) {
+	c := newCluster(t, 12, 12)
+	c.live = func(a, b [32]byte) bool { return a != b }
+	c.rosterOf(12, nil)
+	c.catchUp(12)
+	c.advance(activeFor + time.Minute)
+	index := map[[32]byte]int{}
+	for i, m := range c.members {
+		index[m.a.node] = i
+	}
+	start := c.now
+	c.n.cut = func(_, to [32]byte) bool { return c.now.Equal(start) && index[to] >= 9 }
+	sent := c.watch()
+	c.say(0, "no avalanche")
+	c.advance(time.Minute)
+	if got := c.holding(12, "no avalanche"); got != 12 {
+		t.Fatalf("%d of 12 have it", got)
+	}
+	told, holders := map[[2]int]int{}, map[int]bool{}
+	for _, w := range *sent {
+		if w.news == nil {
+			continue
+		}
+		if w.from >= 9 {
+			t.Fatalf("member %d, who fetched the event, announced it", w.from)
+		}
+		if w.from != 0 {
+			holders[w.from] = true
+		}
+		told[[2]int{w.from, w.to}]++
+		if d := w.at.Sub(start); d > secondAgain+againSpread+announceGap {
+			t.Fatalf("member %d still announces after %v", w.from, d)
+		}
+	}
+	if len(holders) == 0 {
+		t.Fatal("no holder announced")
+	}
+	for k, n := range told {
+		if n > 2 {
+			t.Fatalf("member %d announced to %d %d times", k[0], k[1], n)
+		}
+	}
+}

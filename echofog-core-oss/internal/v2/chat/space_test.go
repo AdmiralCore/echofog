@@ -161,3 +161,36 @@ func TestKnownNeverAsksTheDHT(t *testing.T) {
 		t.Fatalf("the DHT was asked %d times", n)
 	}
 }
+
+// News of a space has workers of its own: letters of people that hold all of theirs do not hold
+// it back.
+func TestNewsOfASpaceHasWorkersOfItsOwn(t *testing.T) {
+	w := newWorld(t)
+	loud, quiet := w.newPeer(), w.newPeer()
+	dir := &hangDir{known: map[[32]byte]*peer{}, stop: make(chan struct{})}
+	link := &crowd{silent: quiet.self.Device}
+	w.tune = func(c *ServiceConfig) { c.Dir, c.Link, c.Mail = dir, link, nil }
+	a := w.newPeer()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); close(dir.stop); a.svc.Wait() })
+	for i := 0; i < passWorkers+4; i++ {
+		if _, err := a.svc.Send(ctx, [32]byte{0xdd, byte(i)}, text("to somebody far")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.svc.Dispatch(ctx)
+	if n := len(a.svc.places); n != passWorkers {
+		t.Fatalf("%d of %d workers of letters are held", n, passWorkers)
+	}
+	here := [32]byte{0xee}
+	dir.known[here] = loud
+	if _, err := a.svc.SendSpace(ctx, here, &chatpb.PersonalMessageProto{ConvEvent: []byte("event")}); err != nil {
+		t.Fatal(err)
+	}
+	a.svc.Dispatch(ctx)
+	for end := time.Now().Add(time.Second); link.took.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the news waited for the letters")
+		}
+	}
+}
