@@ -113,7 +113,13 @@ func (d mailboxDialer) Dial(ctx context.Context, device [32]byte) (mailbox.Conn,
 	}
 	p, st, err := d.r.Open(ctx, DeviceID(device), service.Mailbox, opt)
 	if err != nil {
-		return nil, err
+		return nil, mailboxDialError{err}
 	}
 	return mailbox.NewStreamConn(st, p.SID, nil), nil
 }
+
+// mailboxDialError is a mailbox relay that was not reached; the journal of delivery takes its class.
+type mailboxDialError struct{ error }
+
+func (e mailboxDialError) Unwrap() error     { return e.error }
+func (e mailboxDialError) DialClass() string { return DialFailureClass(e.error) }

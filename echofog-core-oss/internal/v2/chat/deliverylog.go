@@ -144,6 +144,9 @@ func (s *Service) dlDeposit(it *item, err error) error {
 		if why := depositCauses[class]; why != "" {
 			more = []any{"why", why}
 		}
+		if class == "dial" {
+			more = append(more, "cause", relayCause(err))
+		}
 		s.dlOut(it, "deposit-refused", "mailbox", class, more...)
 	}
 	return err
