@@ -235,3 +235,71 @@ func TestAnEventFetchedAfterAnAnnouncementIsNotAnnouncedAgain(t *testing.T) {
 		}
 	}
 }
+
+// An author tells every member with a session, a holder only PassOn of them in a round.
+func TestAHolderAnnouncesToAFewInARound(t *testing.T) {
+	c := newCluster(t, 20, 20)
+	c.live = func(a, b [32]byte) bool { return a != b }
+	c.rosterOf(20, nil)
+	c.catchUp(20)
+	c.advance(activeFor + time.Minute)
+	sent := c.watch()
+	c.say(0, "to a few")
+	c.advance(time.Minute)
+	type round struct {
+		from int
+		at   time.Time
+	}
+	told := map[round]int{}
+	for _, w := range *sent {
+		if w.news != nil {
+			told[round{w.from, w.at}]++
+		}
+	}
+	author, holders := 0, 0
+	for r, n := range told {
+		if r.from == 0 {
+			author = max(author, n)
+			continue
+		}
+		holders++
+		if n > PassOn {
+			t.Fatalf("holder %d announced to %d members in a round", r.from, n)
+		}
+	}
+	if author != 19 || holders == 0 {
+		t.Fatalf("the author told %d of 19 in a round, %d rounds of holders", author, holders)
+	}
+}
+
+// An event written after the first round of its conversation gets two rounds of its own.
+func TestAnEventAfterTheFirstRoundHasRoundsOfItsOwn(t *testing.T) {
+	c := newCluster(t, 5, 5)
+	c.live = func(a, b [32]byte) bool { return a != b }
+	c.rosterOf(5, nil)
+	c.catchUp(5)
+	c.advance(activeFor + time.Minute)
+	c.say(0, "first")
+	c.advance(firstAgain + againSpread + announceGap) // its first round is out
+	raw, _, err := c.members[0].e.Log().AppendMessage(c.group, "second", 0, "", convlog.EventID{}, convlog.EventID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := c.members[0].e.Log().News(c.group, raw).GetIhave().GetEvent()
+	sent := c.watch()
+	if err := c.members[0].e.Publish(context.Background(), c.group, raw); err != nil {
+		t.Fatal(err)
+	}
+	// the second round of the first event is out by now
+	began := c.now
+	c.advance(time.Minute)
+	rounds := map[time.Time]bool{}
+	for _, w := range *sent {
+		if w.from == 0 && w.news != nil && bytes.Equal(w.news.GetEvent(), second) && w.at.Sub(began) > secondAgain-firstAgain {
+			rounds[w.at] = true
+		}
+	}
+	if len(rounds) != 2 {
+		t.Fatalf("%d rounds of the second event after the first event's were over", len(rounds))
+	}
+}
