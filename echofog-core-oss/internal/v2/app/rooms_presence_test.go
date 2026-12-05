@@ -305,23 +305,29 @@ func TestAnAgeThatGrewTooFastIsNotBelieved(t *testing.T) {
 	}
 }
 
-func TestAnAnnouncementOverASessionMergesNothing(t *testing.T) {
+func TestAnAnnouncementOverASessionLeavesAnOldRoomToLetters(t *testing.T) {
 	w, ns, id := roomTeam(t, 2)
 	alice, bob := ns[0], ns[1]
+	ev, unsub := callEvents(bob)
+	defer unsub()
 	w.cut()
-	enterRoom(t, alice, id)
-	w.later(25 * time.Second)
 	b := enterRoom(t, bob, id)
-	w.mend()
-	mailRound(alice)
-	w.mu.Lock()
-	for i := range w.queue {
-		w.queue[i].letter = false
+	for range 7 {
+		w.later(20 * time.Second)
+		stay(t, id, map[*gNode]app.GroupCallInfo{bob: b})
 	}
-	w.mu.Unlock()
+	w.mend()
+	sendRoomAlive(t, w, alice, bob, id, "call_older", 500, "QQQQQQQQQQQ")
+	asSessions(w)
 	w.drain()
-	if roomOf(t, bob, id).CallID != b.CallID {
-		t.Fatal("a message of a session moved a room")
+	if roomOf(t, bob, id).CallID != b.CallID || len(ev.of("callother")) != 0 {
+		t.Fatalf("a message of a session decided about an old room: %+v", ev.of("callother"))
+	}
+	// the same by letter is told of
+	sendRoomAlive(t, w, alice, bob, id, "call_older", 501, "UUUUUUUUUUU")
+	w.drain()
+	if len(ev.of("callother")) != 1 {
+		t.Fatalf("the letter was not heeded: %+v", ev.of("callother"))
 	}
 }
 

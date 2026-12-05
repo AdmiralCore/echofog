@@ -8,14 +8,20 @@ package chat
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
-// callLife is how long a call signal is tried: as long as a call that nobody answers lasts.
-const callLife = 45 * time.Second
+const (
+	// callLife is how long a call signal is tried: as long as a call that nobody answers lasts.
+	callLife = 45 * time.Second
+	// roomLife is how long an announcement of a room is tried: it speaks of the moment it was made in,
+	// and carries no time its reader could judge it by.
+	roomLife = time.Minute
+)
 
 var errCallOver = errors.New("chat: the time of the call signal is over")
 
@@ -43,12 +49,38 @@ func (s *Service) inviteEnd(callID string, now time.Time) time.Time {
 	return end
 }
 
-// overLocked says whether the item is a call signal whose time is over. s.mu is held.
+// overLocked says whether the item is one of a limited time, a call signal or an announcement of a
+// room, whose time is over. s.mu is held.
 func (s *Service) overLocked(it *item) bool {
-	return it.Call && s.cfg.Now().UnixNano() >= it.Until
+	return it.Until != 0 && s.cfg.Now().UnixNano() >= it.Until
 }
 
-// spent removes a call signal whose time is over and says whether it did, or was gone already.
+// anewPrefix keys the accounts the next letter to which starts the chat session anew.
+const anewPrefix = "anew:"
+
+func anewKey(node [32]byte) []byte { return []byte(anewPrefix + hex.EncodeToString(node[:])) }
+
+// dropOverLocked removes an item whose time is over. One that starts the chat session and is not
+// confirmed takes with it all the recipient could learn the session from: the other letters of the
+// account, and those written later, a restart in between or not, start a new one. s.mu is held.
+func (s *Service) dropOverLocked(it *item) {
+	restart := it.Init && it.active()
+	s.removeLocked(it)
+	if !restart {
+		return
+	}
+	s.markFreshLocked(it.To)
+	_ = s.cfg.Store.Put(anewKey(it.To), it.To[:])
+	for _, o := range s.items {
+		if o.To == it.To && o.active() && len(o.Env) > 0 {
+			o.Env, o.Next = nil, s.cfg.Now().UnixNano()
+			s.resizeLocked(o)
+			_ = s.persist(o)
+		}
+	}
+}
+
+// spent removes an item whose time is over and says whether it did, or was gone already.
 func (s *Service) spent(it *item) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -56,18 +88,21 @@ func (s *Service) spent(it *item) bool {
 		return false
 	}
 	if s.items[it.ID] == it {
-		s.removeLocked(it)
+		s.dropOverLocked(it)
 	}
 	return true
 }
 
-// inTime bounds one try to send the item: that of a call signal ends with its time, and none is
-// made after it.
+// inTime bounds one try to send the item: that of an item of a limited time ends with it, and none is
+// made after it. It does not remove the item: that is for who has the account (attempt, pick).
 func (s *Service) inTime(ctx context.Context, it *item) (context.Context, context.CancelFunc, error) {
-	if !it.Call {
+	if it.Until == 0 {
 		return ctx, func() {}, nil
 	}
-	if s.spent(it) {
+	s.mu.Lock()
+	over := s.overLocked(it)
+	s.mu.Unlock()
+	if over {
 		return ctx, func() {}, errCallOver
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Unix(0, it.Until).Sub(s.cfg.Now()))
