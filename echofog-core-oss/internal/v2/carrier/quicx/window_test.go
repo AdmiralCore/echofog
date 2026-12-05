@@ -169,9 +169,9 @@ func TestAClosedConnectionGivesItsWindowsBack(t *testing.T) {
 func TestStreamsGrowNoFurtherThanTheBudget(t *testing.T) {
 	const total = 256 << 10
 	b := NewWindowBudget(total)
-	from, to := windowPair(t, b)
 	held := 0
 	for range 4 {
+		from, to := windowPair(t, b) // a connection each: what one stream holds does not stall the next
 		out, _ := readStream(t, from, to, 2<<20)
 		held += unread(out, 500*time.Millisecond)
 	}
