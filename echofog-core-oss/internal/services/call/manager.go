@@ -216,6 +216,12 @@ type ActiveRoomState struct {
 	// timedOut remembers members dropped for a network reason and the key epoch they had when
 	// dropped: one taken back in before any rotation still speaks the room's key (mediakey.go)
 	timedOut map[types.PeerID]uint64
+	// takenOver are those left out when this node took the lead: they count among the members it lost.
+	takenOver map[types.PeerID]bool
+	// leadSpoke is, for each coordinator this node took signals of the lead from, the latest time it stamped on
+	// one; handovers are those taken. Both last as long as the room: any member holds a copy of a handover.
+	leadSpoke map[types.PeerID]int64
+	handovers map[floodKey]bool
 	// The newest key handed out, for resends and for a member taken in while others confirm it,
 	// and the members that have not confirmed it yet (mediakey.go)
 	mediaKey          []byte

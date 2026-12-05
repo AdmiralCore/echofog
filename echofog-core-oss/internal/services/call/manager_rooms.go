@@ -306,6 +306,7 @@ func (m *CallManager) removeMemberLocked(room *ActiveRoomState, peer types.PeerI
 		delete(room.memberKX, peer)
 		delete(room.memberSK, peer)
 		delete(room.timedOut, peer)
+		delete(room.takenOver, peer)
 		delete(room.pendingKeys, peer)
 	}
 	m.rebuildVoiceLocked(room, reason == "left" || reason == "kicked")

@@ -26,7 +26,8 @@ enum Action {
   ACTION_STREAM_ANNOUNCE = 3;
   ACTION_STREAM_CLOSE = 4;
   ACTION_STREAM_TREE_UPDATE = 5;
-  // Flooded, originated by the peer the payload is about.
+  // Flooded, originated by the winner the payload names, or by the coordinator that hands the lead over to the
+  // peer the payload names (services.md 9.1).
   ACTION_COORDINATOR_ELECTION = 6;
   ACTION_VAD_STATE = 7;
   // Join and its signed variants.
@@ -96,7 +97,7 @@ message CallSignal {
     // keyframe_request.
     string stream_id = 19;
     StreamManifest stream_manifest = 20;
-    // peer is the payload of coordinator_election (the winner) and parent_lost (the parent).
+    // peer is the payload of coordinator_election (who leads now) and parent_lost (the parent).
     bytes peer = 21;
     VADState vad = 22;
     Join join = 23;

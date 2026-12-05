@@ -74,9 +74,9 @@ func TestRoom_StalledSignalsDoNotSplitTheCall(t *testing.T) {
 }
 
 // If the member takes over anyway (it heard nothing at all for a while), the old coordinator,
-// which hears it, joins it at once and waits for it longer than a coordinator's silence: it must
-// not take the call back alone two seconds later.
-func TestRoom_OldCoordinatorJoinsTheOneThatTookOver(t *testing.T) {
+// which still hears it, keeps its own lead (SEC-CALL-3: it has lost nobody the claim could be made of), and the
+// two become one room once the line is back.
+func TestRoom_ATakeoverTheCoordinatorDoesNotBelieveHealsWithTheLine(t *testing.T) {
 	m := newMesh()
 	nodes, _ := newRoom(t, m, 2)
 	c, p := nodes[0], nodes[1]
@@ -87,13 +87,10 @@ func TestRoom_OldCoordinatorJoinsTheOneThatTookOver(t *testing.T) {
 		s, _ := p.cm.Snapshot()
 		return s.Coordinator == p.id
 	}, 10*time.Second, 50*time.Millisecond, "the member never took over")
-	require.Eventually(t, func() bool {
+	for until := time.Now().Add(6 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
 		s, _ := c.cm.Snapshot()
-		return s.Coordinator == p.id
-	}, 5*time.Second, 50*time.Millisecond, "the old coordinator never heard of the takeover")
-	time.Sleep(4 * time.Second) // the old coordinator used to take the call back alone here
-	s, _ := c.cm.Snapshot()
-	require.Equal(t, p.id, s.Coordinator, "the old coordinator took the call back alone")
+		require.Equal(t, c.id, s.Coordinator, "a member the coordinator still hears took the lead from it")
+	}
 	cut.Store(false)
 	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 10*time.Second, 100*time.Millisecond,
 		"the call stayed split: %v", dumpRoom(nodes, nil))
