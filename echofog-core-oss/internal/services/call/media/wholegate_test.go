@@ -1,6 +1,7 @@
 package media
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -230,4 +231,84 @@ func TestWholeGate_ACleanStreamIsNotHeld(t *testing.T) {
 	_, seqs := g.got(t)
 	assert.Len(t, seqs, len(g.units), "at once, with no wait")
 	oneAfterAnother(t, seqs)
+}
+
+// inPlace checks that what the webview was given, sorted, takes every number once and skips none
+// but missing of them.
+func inPlace(t *testing.T, seqs []uint16, missing int) {
+	t.Helper()
+	s := slices.Clone(seqs)
+	slices.Sort(s)
+	require.Len(t, slices.Compact(slices.Clone(s)), len(s), "no number is given twice")
+	assert.Equal(t, len(s)+missing, int(s[len(s)-1]-s[0])+1, "numbers left empty")
+}
+
+func is(frame, idx int) func(gateUnitRaw) bool {
+	return func(u gateUnitRaw) bool { return u.frame == frame && u.idx == idx }
+}
+
+// takeOut feeds the units from frame from to frame to, without those lost picks, and returns what
+// was kept back.
+func (g *gateViewer) takeOut(t *testing.T, from, to int, lost ...func(gateUnitRaw) bool) (kept []gateUnitRaw) {
+	t.Helper()
+	g.feed(t, func(u gateUnitRaw) bool {
+		if u.frame < from || u.frame > to {
+			return false
+		}
+		for _, l := range lost {
+			if l(u) {
+				kept = append(kept, u)
+				return false
+			}
+		}
+		return true
+	})
+	return kept
+}
+
+func (g *gateViewer) late(t *testing.T, units ...gateUnitRaw) {
+	t.Helper()
+	for _, u := range units {
+		require.NoError(t, g.v.ProcessIncomingVideo(u.raw, pid(1)))
+	}
+}
+
+// A base packet repaired after the upper frame before it was left out takes its own place.
+func TestWholeGate_ALateBaseRepairAfterACutTakesItsPlace(t *testing.T) {
+	g := viewerOfLayers(t, 12, capAll)
+	kept := g.takeOut(t, 0, 11, is(7, 1), is(8, 0))
+	require.Len(t, kept, 2)
+	time.Sleep(pastLossWait)
+	g.late(t, kept[1])
+	frames, seqs := g.got(t)
+	assert.Zero(t, frames[7])
+	assert.Equal(t, 3, frames[8])
+	inPlace(t, seqs, 0)
+}
+
+// The same while the next upper frame is waiting.
+func TestWholeGate_ALateBaseRepairWhileAFrameWaits(t *testing.T) {
+	g := viewerOfLayers(t, 16, capAll)
+	kept := g.takeOut(t, 0, 10, is(7, 1), is(8, 0))
+	time.Sleep(pastLossWait)
+	g.takeOut(t, 11, 15, is(11, 1))
+	g.late(t, kept[1])
+	time.Sleep(pastLossWait)
+	frames, seqs := g.got(t)
+	assert.Zero(t, frames[11])
+	assert.Equal(t, 3, frames[8])
+	inPlace(t, seqs, 0)
+}
+
+// The head of an upper frame lost together with the end of the base frame before it: the frame is
+// left out with its numbers, and the base repair that comes later leaves no hole.
+func TestWholeGate_AFrameThatLostItsHeadWithTheBaseBeforeIt(t *testing.T) {
+	g := viewerOfLayers(t, 12, capAll)
+	kept := g.takeOut(t, 0, 11, is(4, 2), is(5, 0))
+	time.Sleep(pastLossWait)
+	g.late(t, kept...)
+	frames, seqs := g.got(t)
+	assert.Zero(t, frames[5])
+	assert.Equal(t, 3, frames[4])
+	inPlace(t, seqs, 0)
 }
