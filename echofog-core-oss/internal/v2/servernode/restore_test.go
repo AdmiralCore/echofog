@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,29 @@ func readIdentity(t *testing.T, dir string) savedIdentity {
 	return id
 }
 
+// issuedEarlier moves the number of the device list of the profile in dir back by d, as if the
+// server had been set up that long ago.
+func issuedEarlier(t *testing.T, dir string, d time.Duration) {
+	t.Helper()
+	seq := readIdentity(t, dir).DeviceListSeq - uint64(d/time.Second)
+	path := filepath.Join(dir, "server-identity.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["device_list_seq"] = json.RawMessage(strconv.FormatUint(seq, 10))
+	if raw, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // restoreArgs is `v2 restore` into dir with the configuration flags of `v2 init`.
 func restoreArgs(t *testing.T, dir, phraseFile string) []string {
 	t.Helper()
@@ -56,6 +80,7 @@ func phraseFile(t *testing.T, text string) string {
 // starts. The device is new, and its device list is newer than any the lost server published.
 func TestRestoreByPhraseGivesTheSameNodeAndItStarts(t *testing.T) {
 	first, _ := profile(t, false)
+	issuedEarlier(t, first, time.Hour) // both are numbered by the clock: one second would tie them
 	was := readIdentity(t, first)
 
 	dir := filepath.Join(t.TempDir(), "restored")
