@@ -231,6 +231,13 @@ To add invitations to an existing profile, the key `server.json` needs is:
 
 Then publish the same port in the override (see below).
 
+The limits of the relayed circuits, for one session and in all. These are the numbers a server takes
+by itself; add the key to `server.json` only to change them:
+
+```json
+"relay": { "per_session": 256, "total": 2048 }
+```
+
 ### Entry lines, the link and its file
 
 `v2 entry --data /data` prints one permanent line per carrier: `noise3://…` for a noise3 listener
