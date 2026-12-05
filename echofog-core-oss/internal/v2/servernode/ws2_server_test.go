@@ -142,5 +142,20 @@ func TestServerWS2Session(t *testing.T) {
 	if sess == nil {
 		t.Fatal("no session")
 	}
+	// What the server sees is the proxy, not the client, and it has no header to know better: it
+	// takes it for nobody's address (no observed address, no PEER_ADDR, no budget of one address).
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if ss := servernode.Runtime(srv).Status().Sessions; len(ss) > 0 {
+			if ss[0].Remote.IsValid() {
+				t.Fatalf("the server takes %v, the address of the proxy, for the client's", ss[0].Remote)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server has no session")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	_ = sess.Close()
 }
