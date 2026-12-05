@@ -256,6 +256,10 @@ func (r *Runtime) pushPeerCard(card []byte) {
 // Existing noise3 listeners update in place; any other listener is rebuilt because its key set
 // is part of its configuration. A slot without keys is closed (fail closed).
 func (r *Runtime) refreshAccessLocked(ctx context.Context) error {
+	if len(r.cfg.SharedAccessSources) > 0 {
+		// the invitation keys live on the shared listeners (syncSharedListenersLocked)
+		return nil
+	}
 	var errs []error
 	desired := make(map[int][]access.KeyInfo)
 	for _, k := range r.accessMgr.MaskKeys() {
@@ -339,6 +343,9 @@ func (r *Runtime) syncAccessContactsLocked(ctx context.Context) error {
 	}
 	var errs []error
 	if err := r.syncContactListenersLocked(infos); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.syncSharedListenersLocked(); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -431,6 +438,94 @@ func (r *Runtime) syncContactListenersLocked(infos []access.KeyInfo) error {
 	}
 	if len(errs) == 0 {
 		r.contactPrints = prints
+	}
+	return errors.Join(errs...)
+}
+
+// sharedKeys orders the keys of a shared listener and cuts them to what one socket takes: the
+// current contacts key, the previous one, the invitation keys, then older contacts keys. The
+// contacts key comes first so that no number of invitations can push it out.
+func sharedKeys(infos []access.KeyInfo) (keys, contacts []access.KeyInfo) {
+	var invitations []access.KeyInfo
+	for _, k := range infos {
+		if k.Contacts {
+			contacts = append(contacts, k)
+		} else {
+			invitations = append(invitations, k)
+		}
+	}
+	first := min(len(contacts), access.KeysPerListener-access.SharedInvitationKeys)
+	keys = append(keys, contacts[:first]...)
+	keys = append(keys, invitations...)
+	keys = append(keys, contacts[first:]...)
+	if len(keys) > noise3.MaxMaskKeys {
+		keys = keys[:noise3.MaxMaskKeys]
+	}
+	return keys, contacts
+}
+
+// syncSharedListenersLocked (contactsMu held) installs the contacts keys and the live invitation
+// keys in every shared listener. A set a listener cannot take falls back to the contacts keys
+// alone; a listener that cannot take those either is closed, like a contacts listener.
+func (r *Runtime) syncSharedListenersLocked() error {
+	if len(r.sharedLs) == 0 {
+		return nil
+	}
+	all := r.accessMgr.MaskKeys()
+	infos, contacts := sharedKeys(all)
+	if len(contacts) == 0 {
+		return nil
+	}
+	if len(infos) < len(all) {
+		r.log.Warn("node: more masking keys than one listener takes", "keys", len(all), "installed", len(infos))
+	}
+	prints := accessPrints(infos)
+	for i, k := range infos {
+		if d := contactKeyDeadline(k); k.Contacts && !d.IsZero() {
+			prints[i].notAfter = d.Unix()
+		}
+	}
+	if equalAccessPrints(r.sharedPrints, prints) {
+		return nil
+	}
+	var errs []error
+	install := func(l carrier.Listener, set []access.KeyInfo) error {
+		updater, ok := l.(maskKeyUpdater)
+		if !ok {
+			return fmt.Errorf("%w: it cannot replace its keys in place", ErrConfig)
+		}
+		masks, err := r.accessMasks(set)
+		if err != nil {
+			return err
+		}
+		for i := range masks {
+			if set[i].Contacts {
+				masks[i].NotAfter = contactKeyDeadline(set[i])
+			}
+		}
+		err = updater.SetKeys(masks)
+		for i := range masks {
+			masks[i].Private = [32]byte{}
+		}
+		return err
+	}
+	for i, l := range r.sharedLs {
+		if l == nil {
+			continue
+		}
+		err := install(l, infos)
+		if err == nil {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("node: shared listener %d keys: %w", i, err))
+		if ferr := install(l, contacts[:min(len(contacts), noise3.MaxMaskKeys)]); ferr != nil {
+			_ = l.Close()
+			r.sharedLs[i] = nil
+			errs = append(errs, fmt.Errorf("node: shared listener %d contacts keys: %w", i, ferr))
+		}
+	}
+	if len(errs) == 0 {
+		r.sharedPrints = prints
 	}
 	return errors.Join(errs...)
 }
