@@ -550,6 +550,8 @@ func (r *Runtime) installSharedKeysLocked() (unread bool, _ error) {
 			errs = append(errs, fmt.Errorf("node: shared listener %d contacts keys: %w", i, ferr))
 		}
 	}
+	// after a failure the sockets hold something else than the last good set: install again
+	r.sharedPrints = nil
 	if len(errs) == 0 {
 		r.sharedPrints = prints
 	}

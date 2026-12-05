@@ -117,7 +117,7 @@ func (c *shiftClock) advance(d time.Duration) {
 
 // newSharedAccessNode builds a hidden runtime whose one socket, at 127.0.0.1:port, answers contacts
 // and invitations. A nil source binds a real noise3 listener there.
-func newSharedAccessNode(t *testing.T, port int, mem *keyedListener) (*testNode, *access.Manager, *shiftClock, keys.AKey) {
+func newSharedAccessNode(t *testing.T, port int, mem *keyedListener, more ...node.ListenerSource) (*testNode, *access.Manager, *shiftClock, keys.AKey) {
 	t.Helper()
 	tw, err := identity.NewThrowaway()
 	if err != nil {
@@ -156,7 +156,7 @@ func newSharedAccessNode(t *testing.T, port int, mem *keyedListener) (*testNode,
 		src = node.Noise3Listener{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Masks: []noise3.MaskKey{mk}}
 	}
 	rt, err := node.New(node.Config{Account: tw.Account, Device: tw.Device, Cards: builder, Store: st, Access: mgr,
-		SharedAccessSources: []node.ListenerSource{src}, Features: []uint32{uint32(frame.FeatureCardPush)},
+		SharedAccessSources: append([]node.ListenerSource{src}, more...), Features: []uint32{uint32(frame.FeatureCardPush)},
 		Profile: node.Profile{Platform: node.PlatformDesktop}})
 	if err != nil {
 		t.Fatal(err)
@@ -396,6 +396,59 @@ func TestSharedSocketSurvivesAKeyRotatedUnderIt(t *testing.T) {
 				t.Fatal("the next refresh did not install the current key")
 			}
 		})
+	}
+}
+
+// After a refused set the socket holds the contacts keys alone, so a later update that wants the
+// set installed before the refusal must install it again.
+func TestSharedSocketReinstallsAfterARefusedSet(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, _, _, _ := newSharedAccessNode(t, 4430, mem)
+	ctx := t.Context()
+	a, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.refuse(func(n int) error {
+		if n > 2 {
+			return errors.New("refused")
+		}
+		return nil
+	})
+	b, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err == nil || mem.has(a.MaskKey) {
+		t.Fatalf("no fallback: %v", err)
+	}
+	if _, err := server.rt.RevokeAccess(ctx, b.PassID); err != nil {
+		t.Fatal(err)
+	}
+	if !mem.has(a.MaskKey) {
+		t.Fatal("the earlier invitation is not answered again")
+	}
+}
+
+// A set of which one key cannot be read is repeated even though the contacts keys went in.
+func TestSharedSocketRepeatsASetItCouldNotRead(t *testing.T) {
+	first := &keyedListener{carrierQueue: newCarrierQueue()}
+	second := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, mgr, _, _ := newSharedAccessNode(t, 4430, first, second)
+	ctx := t.Context()
+	a, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	first.refuse(func(int) (err error) {
+		// between the two sockets: the second one reads a snapshot that is already stale
+		once.Do(func() { _, err = mgr.Revoke(ctx, a.PassID) })
+		return err
+	})
+	b, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatalf("the update was not repeated: %v", err)
+	}
+	if !second.has(b.MaskKey) || second.has(a.MaskKey) {
+		t.Fatal("the second socket does not hold the current set")
 	}
 }
 
