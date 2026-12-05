@@ -12,6 +12,12 @@ import (
 // A first letter too long to carry the introduction is preceded by a letter of its own that carries
 // it; both arrive through the mailbox and both are confirmed.
 func TestALongFirstLetterIsPrecededByTheIntroduction(t *testing.T) {
+	t.Run("alone", func(t *testing.T) { longFirstLetter(t, false) })
+	// a pass takes the letters of people ahead of the news of a space, each with its introduction before it
+	t.Run("with news of a space due", func(t *testing.T) { longFirstLetter(t, true) })
+}
+
+func longFirstLetter(t *testing.T, news bool) {
 	e := newKenv(t)
 	var b *peer
 	var own *chatpb.Intro
@@ -40,17 +46,24 @@ func TestALongFirstLetterIsPrecededByTheIntroduction(t *testing.T) {
 	e.w.mu.Unlock()
 	long := strings.Repeat("x", chatpb.MaxIntroBucket+1000)
 	id := e.w.send(b, a, long)
+	want := 2
+	if news {
+		if _, err := b.svc.SendSpace(context.Background(), a.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvEvent: []byte("news")}); err != nil {
+			t.Fatal(err)
+		}
+		want = 3
+	}
 	mailOf := func(p *peer) [][]byte {
 		e.w.mu.Lock()
 		defer e.w.mu.Unlock()
 		return append([][]byte(nil), e.w.mail[p.self.Node]...)
 	}
-	eventually(t, "both letters are in the mailbox", func() bool {
+	eventually(t, "the letters are in the mailbox", func() bool {
 		e.w.pass(b, 5*time.Second)
 		e.w.clock.Add(time.Second)
-		return len(mailOf(a)) >= 2
+		return len(mailOf(a)) >= want
 	})
-	for i, env := range mailOf(a)[:2] {
+	for i, env := range mailOf(a)[:want] {
 		if code, _ := a.svc.receive(context.Background(), env, 0); code != chatpb.StatusOK {
 			t.Fatalf("letter %d: status %d", i, code)
 		}

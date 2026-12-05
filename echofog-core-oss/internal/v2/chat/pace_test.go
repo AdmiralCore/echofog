@@ -165,6 +165,23 @@ func TestInAPassTheLettersGoBeforeThePages(t *testing.T) {
 	}
 }
 
+// News of a space that no open session takes is a page on the ordinary way too.
+func TestNewsOnTheOrdinaryWayIsStillAPage(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	l.open[b.self.Device] = false
+	w.mailDown = true
+	n := len(l.marked(0))
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvEvent: []byte("news")}); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	if m := l.marked(n); m != "p" {
+		t.Fatalf("marks %q", m)
+	}
+}
+
 // byHand is a clock that moves when told to.
 type byHand struct {
 	at     time.Time
