@@ -1,0 +1,313 @@
+package node_test
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/access"
+	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
+	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/store"
+
+	"golang.org/x/crypto/curve25519"
+)
+
+// keyedListener is the one socket of a hidden node in memory: it records the key sets it is given.
+type keyedListener struct {
+	*carrierQueue
+	mu   sync.Mutex
+	keys []string
+}
+
+func (l *keyedListener) Listen(context.Context) (carrier.Listener, error) { return l, nil }
+
+func (l *keyedListener) SetKeys(set []noise3.MaskKey) error {
+	var pubs []string
+	for _, k := range set {
+		pub, err := curve25519.X25519(k.Private[:], curve25519.Basepoint)
+		if err != nil {
+			return err
+		}
+		pubs = append(pubs, string(pub))
+	}
+	l.mu.Lock()
+	l.keys = pubs
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *keyedListener) installed() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.keys)
+}
+
+func (l *keyedListener) has(pub keys.AKey) bool {
+	return slices.Contains(l.installed(), string(pub.Key()))
+}
+
+type shiftClock struct {
+	mu    sync.Mutex
+	shift time.Duration
+}
+
+func (c *shiftClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.shift)
+}
+
+func (c *shiftClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.shift += d
+	c.mu.Unlock()
+}
+
+// newSharedAccessNode builds a hidden runtime whose one socket, at 127.0.0.1:port, answers contacts
+// and invitations. A nil source binds a real noise3 listener there.
+func newSharedAccessNode(t *testing.T, port int, mem *keyedListener) (*testNode, *access.Manager, *shiftClock, keys.AKey) {
+	t.Helper()
+	tw, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tw.Destroy)
+	devices, err := tw.DeviceList(1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask := tw.Device.Masking().Public()
+	listener := cards.Listener{Suite: objects.SuiteNoise3, Host: "127.0.0.1", Port: uint32(port), Mask: mask}
+	builder, err := cards.New(cards.Config{Account: tw.Account.Public(), Device: tw.Device, HsKey: tw.Device.Handshake().Public(),
+		L1Suites: []uint32{1, 2}, Role: objects.RoleUser, Listeners: []cards.Listener{listener}, Devices: devices, Visibility: cards.Hidden})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(store.Options{Dir: t.TempDir(), Key: tw.Account.StorageKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	clk := &shiftClock{}
+	mgr, err := access.New(access.Config{KV: st.Store(access.Namespace), Cards: builder, ContactsKey: tw.Device.Masking(),
+		Listeners: []cards.Listener{listener}, SharedListener: true, Clock: clk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Close)
+	var src node.ListenerSource = mem
+	if mem == nil {
+		var mk noise3.MaskKey
+		if err := tw.Device.Masking().WithPrivate(func(b []byte) error { copy(mk.Private[:], b); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		src = node.Noise3Listener{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Masks: []noise3.MaskKey{mk}}
+	}
+	rt, err := node.New(node.Config{Account: tw.Account, Device: tw.Device, Cards: builder, Store: st, Access: mgr,
+		SharedAccessSources: []node.ListenerSource{src}, Features: []uint32{uint32(frame.FeatureCardPush)},
+		Profile: node.Profile{Platform: node.PlatformDesktop}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.Stop(ctx)
+	})
+	n := &testNode{account: tw.Account, device: tw.Device, rt: rt, store: st, builder: builder,
+		id: node.Identity{NodeID: node.NodeID(tw.Account.NodeID()), DeviceID: node.DeviceID(tw.Device.ID())}}
+	n.start(t)
+	return n, mgr, clk, mask
+}
+
+func contactsPublics(mgr *access.Manager) []string {
+	var out []string
+	for _, k := range mgr.ContactsKeys() {
+		out = append(out, string(k.Public))
+	}
+	return out
+}
+
+// addContact makes a contact that has not got the next card yet, so a rotation keeps the old
+// contacts key for the overlap.
+func addContact(t *testing.T, rt *node.Runtime, mgr *access.Manager) {
+	t.Helper()
+	m, err := rt.MintInvitation(t.Context(), access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Redeem(t.Context(), access.RedeemRequest{PassID: m.PassID, Node: [32]byte{1}, Device: [32]byte{2}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A rotated contacts key reaches the one socket; after the overlap the old key is gone.
+func TestSharedSocketFollowsTheContactsKey(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, mgr, clk, device := newSharedAccessNode(t, 4430, mem)
+	ctx := t.Context()
+	addContact(t, server.rt, mgr)
+	minted, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mem.has(device) || !mem.has(minted.MaskKey) {
+		t.Fatal("the socket lacks the contacts key or the invitation key")
+	}
+	rot, err := server.rt.RotateAccessKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := contactsPublics(mgr)
+	if len(now) != 2 || !mem.has(keys.AKey(now[0])) || !mem.has(device) {
+		t.Fatal("during the overlap the socket takes the new and the old contacts key")
+	}
+	if mem.has(minted.MaskKey) || len(rot.Reissued) != 1 || !mem.has(rot.Reissued[0].MaskKey) {
+		t.Fatal("the rotated invitation key did not replace the old one")
+	}
+	clk.advance(31 * 24 * time.Hour)
+	if err := server.rt.RefreshAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if mem.has(device) || !mem.has(keys.AKey(contactsPublics(mgr)[0])) {
+		t.Fatal("after the overlap only the new contacts key stays")
+	}
+}
+
+// Invitations never take the places of the contacts keys: the seventh shares a key.
+func TestSharedSocketKeepsPlacesForTheContactsKeys(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, mgr, _, _ := newSharedAccessNode(t, 4430, mem)
+	ctx := t.Context()
+	addContact(t, server.rt, mgr)
+	distinct := map[string]bool{}
+	for i := 0; i < access.SharedInvitationKeys+1; i++ {
+		m, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		distinct[string(m.MaskKey)] = true
+		if !mem.has(m.MaskKey) {
+			t.Fatalf("invitation %d is not answered", i)
+		}
+	}
+	if len(distinct) != access.SharedInvitationKeys || len(mem.installed()) != access.SharedInvitationKeys+1 {
+		t.Fatalf("%d invitation keys, %d keys on the socket", len(distinct), len(mem.installed()))
+	}
+	// three contacts keys and six invitation keys: the current contacts key and the previous one stay
+	var current string
+	for range 2 {
+		if _, err := server.rt.RotateAccessKeys(ctx); err != nil {
+			t.Fatal(err)
+		}
+		next := contactsPublics(mgr)
+		if current != "" && !mem.has(keys.AKey(current)) {
+			t.Fatal("the previous contacts key was pushed out")
+		}
+		current = next[0]
+		if !mem.has(keys.AKey(current)) {
+			t.Fatal("the current contacts key was pushed out")
+		}
+	}
+	if n := len(mem.installed()); n > noise3.MaxMaskKeys {
+		t.Fatalf("%d keys on one socket", n)
+	}
+}
+
+func loopbackPort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
+}
+
+// On a real socket: a newcomer enters by an invitation on the node's own port; without a pass, with
+// a revoked or an expired invitation there is no answer.
+func TestSharedSocketAdmitsByInvitationOnly(t *testing.T) {
+	server, _, clk, _ := newSharedAccessNode(t, loopbackPort(t), nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	mint := func() (*access.Minted, *objects.Card) {
+		m, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := objects.VerifyCard(m.Card, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m, c
+	}
+	dial := func(c *objects.Card, secret []byte, wait time.Duration) (*testNode, error) {
+		client := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
+			c.Features = []uint32{uint32(frame.FeatureCardPush)}
+			lab := func(netip.Addr) (string, bool) { return "lab", true }
+			c.Country, c.LocalInfo = lab, carrier.LocalInfo{CountryOf: lab, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
+		})
+		client.start(t)
+		dctx, stop := context.WithTimeout(ctx, wait)
+		defer stop()
+		_, _, err := client.rt.Session(dctx, server.id.DeviceID, node.DialOpt{Card: c, AccessSecret: secret})
+		return client, err
+	}
+	m, card := mint()
+	if _, err := dial(card, nil, 3*time.Second); err == nil {
+		t.Fatal("a hidden node answered without a pass")
+	}
+	client, err := dial(card, m.Secret, 20*time.Second)
+	if err != nil {
+		t.Fatalf("a newcomer by invitation: %v", err)
+	}
+	var peer *objects.Card
+	waitFor(t, 10*time.Second, "peer card delivered", func() bool {
+		peer = client.rt.Cards().Peer(server.id.DeviceID)
+		return peer != nil
+	})
+	revoked, rcard := mint()
+	if _, err := server.rt.RevokeAccess(ctx, revoked.PassID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(rcard, revoked.Secret, 3*time.Second); err == nil {
+		t.Fatal("a revoked invitation was answered")
+	}
+	expired, ecard := mint()
+	clk.advance(access.DefaultLinkTTL + time.Hour)
+	if err := server.rt.RefreshAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(ecard, expired.Secret, 3*time.Second); err == nil {
+		t.Fatal("an expired invitation was answered")
+	}
+}
+
+// A revoked invitation's key leaves the socket at once.
+func TestSharedSocketDropsARevokedKey(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, _, _, device := newSharedAccessNode(t, 4430, mem)
+	ctx := t.Context()
+	m, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.rt.RevokeAccess(ctx, m.PassID); err != nil {
+		t.Fatal(err)
+	}
+	if mem.has(m.MaskKey) || !mem.has(device) {
+		t.Fatalf("keys after revoke: %d", len(mem.installed()))
+	}
+}
