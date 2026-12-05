@@ -73,6 +73,7 @@ const (
 	ActionDoorAsk              = pb.Action_ACTION_DOOR_ASK
 	ActionDoorChallenge        = pb.Action_ACTION_DOOR_CHALLENGE
 	ActionDoorManifest         = pb.Action_ACTION_DOOR_MANIFEST
+	ActionRefInvalidate        = pb.Action_ACTION_REF_INVALIDATE
 )
 
 // Errors of the call signalling.
@@ -126,6 +127,7 @@ var actionNames = map[Action]string{
 	ActionDoorAsk:              "door_ask",
 	ActionDoorChallenge:        "door_challenge",
 	ActionDoorManifest:         "door_manifest",
+	ActionRefInvalidate:        "ref_invalidate",
 }
 
 var actionByName = func() map[string]Action {
