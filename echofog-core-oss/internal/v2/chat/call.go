@@ -60,19 +60,28 @@ const anewPrefix = "anew:"
 
 func anewKey(node [32]byte) []byte { return []byte(anewPrefix + hex.EncodeToString(node[:])) }
 
-// dropOverLocked removes an item whose time is over. One that starts the chat session and is not
-// confirmed takes with it all the recipient could learn the session from: the other letters of the
-// account, and those written later, a restart in between or not, start a new one. s.mu is held.
+// dropOverLocked removes an item whose time is over: a call signal, an announcement or a receipt.
+// With one that starts the chat session goes all the recipient could learn the session from, unless
+// its envelope lies in a mailbox. s.mu is held.
 func (s *Service) dropOverLocked(it *item) {
-	restart := it.Init && it.active()
+	lies := len(it.Env) > 0 && s.boxedLocked(it)
 	s.removeLocked(it)
-	if !restart {
+	if !lies {
+		s.startAnewLocked(it)
+	}
+}
+
+// startAnewLocked follows the end of an item that may have started the chat session and is not
+// confirmed: the other letters of the account, and those written later, a restart in between or not,
+// start a new one. s.mu is held.
+func (s *Service) startAnewLocked(it *item) {
+	if !it.Init || !it.active() {
 		return
 	}
 	s.markFreshLocked(it.To)
 	_ = s.cfg.Store.Put(anewKey(it.To), it.To[:])
 	for _, o := range s.items {
-		if o.To == it.To && o.active() && len(o.Env) > 0 {
+		if o != it && o.To == it.To && o.active() && len(o.Env) > 0 {
 			o.Env, o.Next = nil, s.cfg.Now().UnixNano()
 			s.resizeLocked(o)
 			_ = s.persist(o)
