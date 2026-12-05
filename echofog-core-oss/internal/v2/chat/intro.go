@@ -151,7 +151,7 @@ func (s *Service) answerAddressRequest(node [32]byte) {
 }
 
 // noteCard asks node for its address again when a letter names another version of its card than the
-// one we keep (at most once in askEvery, through its recovery queue).
+// one we keep (at most once in askEvery and askPerDay a day, through its recovery queue).
 func (s *Service) noteCard(ctx context.Context, node [32]byte, hash []byte) {
 	k, ok := s.cfg.Dir.(introKeeper)
 	if len(hash) != chatpb.CardHashLen || !ok {
@@ -166,6 +166,6 @@ func (s *Service) noteCard(ctx context.Context, node [32]byte, hash []byte) {
 		return
 	}
 	if all := book.Addresses(node); len(live(all.Recovery, s.cfg.Now())) > 0 {
-		s.recover(ctx, all, node)
+		s.recover(ctx, all, node, false) // a letter that names the card is no reason to hurry
 	}
 }

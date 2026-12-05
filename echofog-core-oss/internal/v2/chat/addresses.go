@@ -50,8 +50,10 @@ const (
 	// DepositEvery is how often the same bytes are deposited again until the receipt comes; the
 	// relay drops a copy it still has.
 	DepositEvery = 24 * time.Hour
-	// askEvery is how often the recovery queue of an account is asked for its address.
-	askEvery = 24 * time.Hour
+	// askEvery is how often the recovery queue of an account is asked for its address while nothing
+	// is heard of it; askPerDay bounds the requests of a day whatever is heard.
+	askEvery  = 10 * time.Minute
+	askPerDay = 20
 	// maxAnchors is how many private queues of an account are written to.
 	maxAnchors = 2
 )
@@ -164,6 +166,8 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	}
 	s.mu.Lock()
 	it.Gone = gone
+	// a letter told as stale that lies in a queue again; one that was elsewhere is told when it moves
+	cleared := stored >= 0 && it.Stale && it.State == StateMailbox && it.active()
 	switch {
 	case stored < 0:
 		it.Why = why
@@ -175,14 +179,19 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		it.Stale, it.Why = false, ""
 	default:
 		it.Second = true
+		it.Stale, it.Why = false, ""
 	}
 	if it.active() && s.items[it.ID] == it {
 		_ = s.persist(it)
 	}
 	recovery := it.Recovery
 	s.mu.Unlock()
+	if cleared {
+		s.emitStatus(it.ID, StateMailbox)
+	}
 	if allGone && !recovery {
-		s.recover(ctx, all, to)
+		s.markStale(to) // whether or not the address may be asked for now
+		s.recover(ctx, all, to, true)
 	}
 	return stored >= 0 || second
 }
@@ -210,24 +219,59 @@ func (s *Service) nextDue(it *item, pause time.Duration) time.Time {
 	return next
 }
 
-// recover is what follows when no private queue of an account is known to its relay any more: its
-// recovery queue is asked for the address, and with none the shared spaces are.
-func (s *Service) recover(ctx context.Context, all PeerAddresses, to [32]byte) {
+// asking is what was asked of the recovery queue of an account.
+type asking struct {
+	at    []time.Time // the requests of the last day, the oldest first
+	mark  []byte      // the mark of the private queues known at the last one
+	heard bool        // a letter of the account came since
+}
+
+// heard notes a letter of an account: it is there, so its address may be asked for at once.
+func (s *Service) heard(from [32]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.asked[from]; a != nil {
+		a.heard = true
+	}
+}
+
+// mayAskLocked counts a request for the address of to, or says that none may be made now: one in
+// askEvery and askPerDay a day. With early the pause ends as soon as a letter of the account or
+// another address of it came after the last request. s.mu is held.
+func (s *Service) mayAskLocked(to [32]byte, mark []byte, early bool) bool {
 	now := s.cfg.Now()
-	if len(live(all.Recovery, now)) == 0 {
+	a := s.asked[to]
+	if a == nil {
+		if len(s.asked) >= maxTrackedDevices {
+			clear(s.asked) // full: it costs a few more requests each
+		}
+		a = &asking{}
+		s.asked[to] = a
+	}
+	a.at = slices.DeleteFunc(a.at, func(t time.Time) bool { return now.Sub(t) >= 24*time.Hour })
+	if n := len(a.at); n > 0 {
+		freed := early && (a.heard || !bytes.Equal(a.mark, mark))
+		if n >= askPerDay || !freed && now.Sub(a.at[n-1]) < askEvery {
+			return false
+		}
+	}
+	a.at, a.mark, a.heard = append(a.at, now), mark, false
+	return true
+}
+
+// recover is what follows when no private queue of an account is known to its relay any more: its
+// recovery queue is asked for the address, and with none the shared spaces are. early lets what was
+// heard of the account since the last request end the pause before the next.
+func (s *Service) recover(ctx context.Context, all PeerAddresses, to [32]byte, early bool) {
+	if len(live(all.Recovery, s.cfg.Now())) == 0 {
 		s.lost(ctx, to)
 		return
 	}
 	s.mu.Lock()
-	at, asked := s.asked[to]
-	if asked && now.Sub(at) < askEvery {
+	if !s.mayAskLocked(to, addressMark(all.Private), early) {
 		s.mu.Unlock()
 		return
 	}
-	if !asked && len(s.asked) >= maxTrackedDevices {
-		clear(s.asked) // full: it costs one more request each
-	}
-	s.asked[to] = now
 	// A session the account has not confirmed may be one it never had: the request, which cannot
 	// count on the letter that started it, then starts its own.
 	unconfirmed := false
@@ -237,7 +281,9 @@ func (s *Service) recover(ctx context.Context, all PeerAddresses, to [32]byte) {
 	s.mu.Unlock()
 	if _, err := s.put(to, addressRequest(), unconfirmed, true); err != nil {
 		s.mu.Lock()
-		delete(s.asked, to) // not queued: the next failure asks again
+		if a := s.asked[to]; a != nil && len(a.at) > 0 {
+			a.at, a.heard = a.at[:len(a.at)-1], true // not queued: the next failure asks again
+		}
 		s.mu.Unlock()
 	}
 }
@@ -268,12 +314,18 @@ func (s *Service) ask(ctx context.Context, it *item, to [32]byte, env []byte) {
 	s.retry(it, StateWaiting)
 }
 
-// lost asks the shared spaces for a newer address and marks the letters of the account: until one
-// is learnt its address is stale.
+// lost is what follows when the recovery queue is gone too: the shared spaces are asked for a newer
+// address.
 func (s *Service) lost(ctx context.Context, to [32]byte) {
 	if r := s.reacher(); r != nil {
 		r.Reach(ctx, to)
 	}
+	s.markStale(to)
+}
+
+// markStale marks the letters of an account none of whose private queues is known: until another
+// address is learnt theirs is stale.
+func (s *Service) markStale(to [32]byte) {
 	var told [][16]byte
 	s.mu.Lock()
 	for _, it := range s.items {

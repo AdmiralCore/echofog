@@ -196,8 +196,8 @@ type Service struct {
 	replayMu sync.Mutex          // one replay of the pending letters at a time
 	replayAt time.Time           // when the pending letters are looked at next
 	lanes    map[[32]byte][]call // letters in the mailbox their account is being called for
-	// asked is when the recovery queue of an account was last asked for its address
-	asked map[[32]byte]time.Time
+	// asked is what was asked of the recovery queues of accounts (addresses.go)
+	asked map[[32]byte]*asking
 	// cameWithIntro are the latest letters whose introduction held (TookIntro)
 	cameWithIntro [][32]byte
 	// announced is the queue each contact was told of (AnnounceQueueTo)
@@ -324,7 +324,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]time.Time{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
 	var after []byte
@@ -518,14 +518,14 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
 	_ = s.persist(it)
-	to, told := it.To, it.Told
+	to, told, shown := it.To, it.Told, shownLocked(it)
 	s.mu.Unlock()
 	if st == StateDelivered && len(told) > 0 {
 		_ = s.cfg.Store.Put(toldKey(to), told) // lost, the introduction goes once more
 	}
 	if changed {
 		s.dlState(it, st)
-		s.emitStatus(it.ID, st)
+		s.emitStatus(it.ID, shown) // a stale address outlasts a pause
 	}
 }
 
@@ -800,6 +800,7 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 
 // dispatch hands an opened letter on. An error means the application did not take it.
 func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
+	s.heard(node)
 	s.noteCard(context.Background(), node, pm.GetCardHash())
 	if c := pm.GetControl(); c != nil {
 		if c.GetMailboxes() != nil {
