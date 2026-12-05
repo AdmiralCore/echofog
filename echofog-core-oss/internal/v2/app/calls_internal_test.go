@@ -47,6 +47,13 @@ func TestMemberCacheWithoutASourceAdmitsNobody(t *testing.T) {
 type dialHost struct {
 	mu       sync.Mutex
 	sessions []node.DeviceID
+	asked    []node.DeviceID
+}
+
+func (h *dialHost) AskDirect(p node.DeviceID) {
+	h.mu.Lock()
+	h.asked = append(h.asked, p)
+	h.mu.Unlock()
 }
 
 func (*dialHost) CallTransport() *callnet.Transport       { return nil }
@@ -63,4 +70,6 @@ func TestPeerConnectorDialsTheDeviceSession(t *testing.T) {
 	c := &Calls{host: h}
 	require.NoError(t, c.connect(context.Background(), types.PeerID{7}))
 	require.Equal(t, []node.DeviceID{{7}}, h.sessions)
+	// a call is a reason to ask for the address of its peer
+	require.Equal(t, []node.DeviceID{{7}}, h.asked)
 }
