@@ -85,7 +85,7 @@ var cases = []struct {
 	{signaling.ActionKeyframeRequest, "s", func() any { return new(string) }},
 	{signaling.ActionKicked, "spam", func() any { return new(string) }},
 	{signaling.ActionNack, signaling.NackPayload{StreamID: "s", Lost: []media.NackEntry{{Seq: 10, Have: 3}, {Seq: 12}}}, func() any { return new(signaling.NackPayload) }},
-	{signaling.ActionStreamFeedback, signaling.StreamFeedbackPayload{StreamID: "s", Reports: []signaling.ViewerFeedback{{Viewer: pid(3), Level: 2, Kbps: 900, Loss: 0.25, DelayMs: 40}}, Layered: true}, func() any { return new(signaling.StreamFeedbackPayload) }},
+	{signaling.ActionStreamFeedback, signaling.StreamFeedbackPayload{StreamID: "s", Reports: []signaling.ViewerFeedback{{Viewer: pid(3), Level: 2, Kbps: 900, Loss: 0.25, DelayMs: 40, FirstLoss: 0.5}}, Layered: true}, func() any { return new(signaling.StreamFeedbackPayload) }},
 	{signaling.ActionStreamWeak, signaling.StreamWeakPayload{StreamID: "s", Weak: []types.PeerID{pid(4), pid(5)}}, func() any { return new(signaling.StreamWeakPayload) }},
 	{signaling.ActionMediaKey, signaling.MediaKeyPayload{KeyEpoch: 4, Eph: bytes.Repeat([]byte{1}, 32), Sealed: bytes.Repeat([]byte{2}, 60), Signers: map[types.PeerID][]byte{pid(2): bytes.Repeat([]byte{3}, 32), pid(3): bytes.Repeat([]byte{4}, 32)}}, func() any { return new(signaling.MediaKeyPayload) }},
 	{signaling.ActionMediaKeyAck, signaling.KeyAckPayload{Epoch: 4}, func() any { return new(signaling.KeyAckPayload) }},

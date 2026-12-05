@@ -321,6 +321,8 @@ message ViewerFeedback {
   int64 kbps = 3;
   float loss = 4;
   int64 delay_ms = 5;
+  // Share of video units that did not come the first time: rebuilt from parity or asked for again, each once.
+  float first_loss = 6;
 }
 
 // StreamWeak mirrors signaling.StreamWeakPayload.

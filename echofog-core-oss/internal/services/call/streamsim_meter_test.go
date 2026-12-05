@@ -172,6 +172,7 @@ func (r *simMeter) window(interval time.Duration) media.Feedback {
 	burst := 0.0
 	if units > 0 {
 		fb.Loss = min(1, lost/units)
+		fb.FirstLoss = fb.Loss // the simulator rebuilds nothing from parity
 	}
 	if r.units >= simFbMinUnits {
 		burst = min(1, r.lost/r.units)

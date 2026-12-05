@@ -147,8 +147,8 @@ type MediaDispatcher struct {
 	dedup    *dedupTable
 	reasm    *reassembler
 	ring     *fragRing
-	fecTx    *fecSender
-	fecRx    *fecReceiver
+	fecTx    *rsSender
+	fecRx    *rsReceiver
 	rx       rxMeters // what the path of each watched stream does, for the broadcaster's rate
 	repeat   audioRepeat
 	// floorSrc reports the datagram floor of the transport (nil: the v1 DatagramBudget). Media seals
@@ -209,8 +209,8 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 		dedup:           newDedupTable(),
 		reasm:           newReassembler(),
 		ring:            newFragRing(),
-		fecTx:           newFECSender(),
-		fecRx:           newFECReceiver(),
+		fecTx:           newRSSender(),
+		fecRx:           newRSReceiver(),
 		stop:            make(chan struct{}),
 	}
 	if sender != nil {
@@ -640,7 +640,7 @@ func (d *MediaDispatcher) ProcessIncomingVideo(rawBytes []byte, fromPeer types.P
 // here from FEC parity and fragments that came from it.
 func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, rebuilt bool) error {
 	p, err := Decode(rawBytes)
-	if err != nil || (p.Kind != FrameVideo && p.Kind != FramePulse && p.Kind != FrameStreamAudio && p.Kind != FrameVideoFEC) {
+	if err != nil || (p.Kind != FrameVideo && p.Kind != FramePulse && p.Kind != FrameStreamAudio && p.Kind != FrameVideoRS) {
 		d.malformed.Add(1)
 		d.logMalformed("video", fromPeer, p, err)
 		return err
@@ -661,11 +661,11 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	if d.stageDenies(p) {
 		return nil // every kind of unit of a listener: the picture, the sound of a stream, the parity (stage.md §6.2 item 1)
 	}
-	if p.Kind == FrameVideoFEC {
+	if p.Kind == FrameVideoRS {
 		// a parity cannot be authenticated by itself: it is taken only from the stream's feeder,
 		// as no other member's must shadow the real one (the first copy of a parity is the one
 		// kept) or rebuild a fragment in its name
-		if !d.fromFeeder(p.StreamID, fromPeer, now) || !d.currentFeeder(p.StreamID, fromPeer) {
+		if !d.fromFeeder(p.StreamID, fromPeer, now) || !d.currentFeeder(p.StreamID, fromPeer) || !d.broadcasts(p.StreamID, p.Broadcaster) {
 			d.outsiders.Add(1)
 			return nil
 		}
@@ -687,6 +687,10 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	watching := d.IsWatchingStream(p.StreamID)
 	plain, raws, ok := d.authenticateUnit(p, rawBytes, watching || p.Kind == FrameStreamAudio, rebuilt, now)
 	if !ok {
+		// a fragment of a unit not whole yet counts for its block too
+		if p.Kind == FrameVideo && !rebuilt && d.broadcasts(p.StreamID, p.Broadcaster) {
+			d.recoverFragments(p.StreamID, d.fecRx.fragment(p, now))
+		}
 		return nil
 	}
 	lay := unitLayer{cap: capAll}
@@ -808,9 +812,7 @@ func (d *MediaDispatcher) processParity(p *MediaPacket, rawBytes []byte, fromPee
 		d.logMalformed("fec", fromPeer, nil, err)
 		return nil
 	}
-	if rebuilt != nil {
-		d.recoverFragments(p.StreamID, []fecRebuilt{{rebuilt, fromPeer}})
-	}
+	d.recoverFragments(p.StreamID, rebuilt)
 	return nil
 }
 
@@ -864,7 +866,11 @@ func (d *MediaDispatcher) authenticateUnit(p *MediaPacket, raw []byte, verify, r
 	if !complete {
 		return nil, nil, false
 	}
-	defer func() { d.reasm.settle(p, ok) }()
+	defer func() {
+		if d.reasm.settle(p, ok) || (ok && rebuilt && p.FragCount == 1) {
+			d.noteRepaired(p)
+		}
+	}()
 	d.mu.RLock()
 	keys := d.openKeysLocked(now)
 	strict := d.requireSigned
@@ -1213,7 +1219,7 @@ func kindName(k FrameKind) string {
 		return "pulse"
 	case FrameStreamAudio:
 		return "streamaudio"
-	case FrameVideoFEC:
+	case FrameVideoRS:
 		return "fec"
 	}
 	return "unknown"
@@ -1296,7 +1302,7 @@ func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte
 	for _, sub := range subs {
 		d.sendVideo(sub, streamID, lay, frags)
 	}
-	for _, par := range d.fecTx.add(streamID, seq, frags, videoBytes, now) {
+	for _, par := range d.fecTx.add(streamID, seq, frags, videoBytes, rsShare, now) {
 		d.sendParity(subs, par, now)
 	}
 	d.markForwarded(streamID, now)
@@ -1344,21 +1350,16 @@ func (d *MediaDispatcher) countLayers(streamID string, seq uint32, pkt []byte) (
 }
 
 // sendParity sends a parity of a local stream to the first hop of its tree.
-func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now time.Time) {
+func (d *MediaDispatcher) sendParity(subs []types.PeerID, par rsOut, now time.Time) {
 	pkt := &MediaPacket{
-		Kind:        FrameVideoFEC,
+		Kind:        FrameVideoRS,
 		Seq:         par.first,
 		Timestamp:   uint32(now.UnixMilli()),
 		Broadcaster: d.selfID,
 		StreamID:    par.streamID,
-		FragIdx:     par.lane, // lanes may start at the same unit: this keeps their parities apart
-		FragCount:   fecLanes,
+		FragIdx:     par.j,
+		FragCount:   par.m,
 		Payload:     par.payload,
-	}
-	if par.layered {
-		// a layered stream's parity says its layer class too: class*fecLanes + lane, out of
-		// fecLanes*fecClasses (an older node takes the index as it is)
-		pkt.FragIdx, pkt.FragCount = par.class*fecLanes+par.lane, fecLanes*fecClasses
 	}
 	raw := pkt.Encode()
 	class := parityClass(pkt)
@@ -1378,7 +1379,6 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 	}
 }
 
-// parityClass is the layer step a parity's group is left out at.
 // parityVideoClass is the queue layer of a parity of the given class: it is cut with its frames.
 func parityVideoClass(class uint8) VideoClass {
 	switch class {
@@ -1414,17 +1414,18 @@ func frameKey(streamID string, u unitLayer) uint64 {
 	return uint64(h.Sum32())<<32 | uint64(u.frame) + 1
 }
 
+// parityClass is the layer step a parity's block is left out at: its payload names the class.
 func parityClass(p *MediaPacket) uint8 {
-	if p.FragCount != fecLanes*fecClasses {
+	if len(p.Payload) == 0 {
 		return capBase
 	}
-	switch p.FragIdx / fecLanes {
-	case 0:
-		return capBase
+	switch p.Payload[0] {
 	case 1:
 		return capMid
+	case 2:
+		return capAll
 	}
-	return capAll
+	return capBase
 }
 
 // parityFor reports whether a parity of this class goes to a child: not when its cap leaves the
@@ -1444,7 +1445,7 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 	if d.streamEngine == nil || d.outbox == nil {
 		return
 	}
-	for _, par := range d.fecTx.flush(now) {
+	for _, par := range d.fecTx.flush(rsShare, now) {
 		if subs := d.streamEngine.GetDownstream(par.streamID, d.selfID); len(subs) > 0 {
 			d.sendParity(subs, par, now)
 		}
@@ -1885,4 +1886,28 @@ func (d *MediaDispatcher) RefRecovery(streamID string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.refStreams[streamID]
+}
+
+// broadcasts says whether id may be the stream's broadcaster: the tree known here names it, or none is.
+func (d *MediaDispatcher) broadcasts(streamID string, id types.PeerID) bool {
+	if d.streamEngine == nil {
+		return true
+	}
+	sm, ok := d.streamEngine.GetStreamManifest(streamID)
+	return !ok || sm.Broadcaster == id
+}
+
+// noteRepaired counts a unit of a watched stream made whole with a fragment rebuilt from parity as one that did not
+// come the first time, unless it was asked for again and so is counted already.
+func (d *MediaDispatcher) noteRepaired(p *MediaPacket) {
+	if p.Kind != FrameVideo {
+		return
+	}
+	d.mu.RLock()
+	_, asked := d.nackAsked[ringKey{p.StreamID, p.Seq}]
+	watching := d.watchingStreams[p.StreamID]
+	d.mu.RUnlock()
+	if !asked && watching {
+		d.rx.repaired(p.StreamID, 1)
+	}
 }

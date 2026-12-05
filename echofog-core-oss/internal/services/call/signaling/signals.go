@@ -240,6 +240,8 @@ type ViewerFeedback struct {
 	Kbps    int          `json:"kbps,omitempty"`
 	Loss    float32      `json:"loss,omitempty"`
 	DelayMs int          `json:"delay_ms,omitempty"`
+	// FirstLoss is the share of units that did not come the first time: rebuilt from parity or asked for again.
+	FirstLoss float32 `json:"first_loss,omitempty"`
 }
 
 // StreamWeakPayload names the viewers of a stream whose path cannot carry it.

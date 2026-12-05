@@ -2292,12 +2292,14 @@ func (x *StreamFeedback) GetLayered() bool {
 
 // ViewerFeedback mirrors signaling.ViewerFeedback.
 type ViewerFeedback struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Viewer        []byte                 `protobuf:"bytes,1,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	Level         uint32                 `protobuf:"varint,2,opt,name=level,proto3" json:"level,omitempty"`
-	Kbps          int64                  `protobuf:"varint,3,opt,name=kbps,proto3" json:"kbps,omitempty"`
-	Loss          float32                `protobuf:"fixed32,4,opt,name=loss,proto3" json:"loss,omitempty"`
-	DelayMs       int64                  `protobuf:"varint,5,opt,name=delay_ms,json=delayMs,proto3" json:"delay_ms,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Viewer  []byte                 `protobuf:"bytes,1,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Level   uint32                 `protobuf:"varint,2,opt,name=level,proto3" json:"level,omitempty"`
+	Kbps    int64                  `protobuf:"varint,3,opt,name=kbps,proto3" json:"kbps,omitempty"`
+	Loss    float32                `protobuf:"fixed32,4,opt,name=loss,proto3" json:"loss,omitempty"`
+	DelayMs int64                  `protobuf:"varint,5,opt,name=delay_ms,json=delayMs,proto3" json:"delay_ms,omitempty"`
+	// Share of video units that did not come the first time: rebuilt from parity or asked for again, each once.
+	FirstLoss     float32 `protobuf:"fixed32,6,opt,name=first_loss,json=firstLoss,proto3" json:"first_loss,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2363,6 +2365,13 @@ func (x *ViewerFeedback) GetLoss() float32 {
 func (x *ViewerFeedback) GetDelayMs() int64 {
 	if x != nil {
 		return x.DelayMs
+	}
+	return 0
+}
+
+func (x *ViewerFeedback) GetFirstLoss() float32 {
+	if x != nil {
+		return x.FirstLoss
 	}
 	return 0
 }
@@ -2829,13 +2838,15 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\x0eStreamFeedback\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x129\n" +
 	"\areports\x18\x02 \x03(\v2\x1f.echofog.v2.call.ViewerFeedbackR\areports\x12\x18\n" +
-	"\alayered\x18\x03 \x01(\bR\alayered\"\x81\x01\n" +
+	"\alayered\x18\x03 \x01(\bR\alayered\"\xa0\x01\n" +
 	"\x0eViewerFeedback\x12\x16\n" +
 	"\x06viewer\x18\x01 \x01(\fR\x06viewer\x12\x14\n" +
 	"\x05level\x18\x02 \x01(\rR\x05level\x12\x12\n" +
 	"\x04kbps\x18\x03 \x01(\x03R\x04kbps\x12\x12\n" +
 	"\x04loss\x18\x04 \x01(\x02R\x04loss\x12\x19\n" +
-	"\bdelay_ms\x18\x05 \x01(\x03R\adelayMs\"=\n" +
+	"\bdelay_ms\x18\x05 \x01(\x03R\adelayMs\x12\x1d\n" +
+	"\n" +
+	"first_loss\x18\x06 \x01(\x02R\tfirstLoss\"=\n" +
 	"\n" +
 	"StreamWeak\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x12\n" +

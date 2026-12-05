@@ -486,7 +486,7 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 		}
 		f := &pb.StreamFeedback{StreamId: v.StreamID, Layered: v.Layered}
 		for _, r := range v.Reports {
-			f.Reports = append(f.Reports, &pb.ViewerFeedback{Viewer: idOpt(r.Viewer), Level: uint32(r.Level), Kbps: int64(r.Kbps), Loss: r.Loss, DelayMs: int64(r.DelayMs)})
+			f.Reports = append(f.Reports, &pb.ViewerFeedback{Viewer: idOpt(r.Viewer), Level: uint32(r.Level), Kbps: int64(r.Kbps), Loss: r.Loss, DelayMs: int64(r.DelayMs), FirstLoss: r.FirstLoss})
 		}
 		m.Payload = &pb.CallSignal_StreamFeedback{StreamFeedback: f}
 	case pb.Action_ACTION_STREAM_WEAK:
@@ -759,7 +759,7 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 			if r.GetLevel() > 255 {
 				return nil, bad("congestion level %d", r.GetLevel())
 			}
-			out.Reports = append(out.Reports, signaling.ViewerFeedback{Viewer: id, Level: uint8(r.GetLevel()), Kbps: int(r.GetKbps()), Loss: r.GetLoss(), DelayMs: int(r.GetDelayMs())})
+			out.Reports = append(out.Reports, signaling.ViewerFeedback{Viewer: id, Level: uint8(r.GetLevel()), Kbps: int(r.GetKbps()), Loss: r.GetLoss(), DelayMs: int(r.GetDelayMs()), FirstLoss: r.GetFirstLoss()})
 		}
 		v = out
 	case pb.Action_ACTION_STREAM_WEAK:
