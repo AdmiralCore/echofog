@@ -163,6 +163,8 @@ func populateConfig(config *Config) *Config {
 		InitialConnectionReceiveWindow:   initialConnectionReceiveWindow,
 		MaxConnectionReceiveWindow:       maxConnectionReceiveWindow,
 		AllowConnectionWindowIncrease:    config.AllowConnectionWindowIncrease,
+		AllowStreamWindowIncrease:        config.AllowStreamWindowIncrease,
+		StreamCompleted:                  config.StreamCompleted,
 		MaxIncomingStreams:               maxIncomingStreams,
 		MaxIncomingUniStreams:            maxIncomingUniStreams,
 		TokenStore:                       config.TokenStore,

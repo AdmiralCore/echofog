@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/quicx"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2/selfcover"
 	"github.com/echofog/echofog-core/internal/v2/carrier/ws2"
@@ -60,6 +61,9 @@ type Reality2Listener struct {
 	// MaxPreToken and FirstRecordTimeout override the reality2-tcp defaults.
 	MaxPreToken        int
 	FirstRecordTimeout time.Duration
+	// Windows, when set, bounds the receive windows of the QUIC streams: a server that relays shares
+	// one budget among its listeners. The streams of reality2-tcp have their own window, of 256 KiB.
+	Windows *quicx.WindowBudget
 	// Now is the injectable clock; nil means time.Now.
 	Now func() time.Time
 	// OnWarn receives the non-fatal findings of the cover (an empty site folder).
@@ -107,7 +111,7 @@ func (r Reality2Listener) Listen(ctx context.Context) (carrier.Listener, error) 
 		Domain: r.Domain, Content: selfcover.Content{Dir: r.SiteDir}, ACME: r.ACME, Cert: r.Cert,
 		KV: carrierKV{r.CertKV}, Masks: r.Masks, Addrs: r.Addrs, Replay: replay,
 		TCPAddr: r.TCPAddr, UDPAddr: r.UDPAddr, HTTPAddr: r.HTTPAddr,
-		MaxPreToken: r.MaxPreToken, FirstRecordTimeout: r.FirstRecordTimeout,
+		MaxPreToken: r.MaxPreToken, FirstRecordTimeout: r.FirstRecordTimeout, Windows: r.Windows,
 		Now: now, OnWarn: r.OnWarn, OnError: r.OnError, OnCert: r.OnCert,
 	})
 	if err != nil {

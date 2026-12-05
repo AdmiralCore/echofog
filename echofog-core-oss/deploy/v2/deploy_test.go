@@ -322,6 +322,10 @@ func TestComposeIsClosed(t *testing.T) {
 	if n.PidsLimit <= 0 || n.MemLimit == "" {
 		t.Errorf("pids_limit %d, mem_limit %q: a server node needs both", n.PidsLimit, n.MemLimit)
 	}
+	// The runtime is told of the limit before the kernel enforces it: 700MiB, about 70 % of 1g.
+	if n.MemLimit != "1g" || n.Environment["GOMEMLIMIT"] != "${ECHOFOG_GOMEMLIMIT:-700MiB}" {
+		t.Errorf("mem_limit %q, GOMEMLIMIT %q: want the soft limit at about 70 %% of 1g", n.MemLimit, n.Environment["GOMEMLIMIT"])
+	}
 	if n.Restart != "unless-stopped" || n.StopGrace == "" {
 		t.Errorf("restart %q, stop_grace_period %q", n.Restart, n.StopGrace)
 	}

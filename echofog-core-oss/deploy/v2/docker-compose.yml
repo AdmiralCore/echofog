@@ -10,6 +10,12 @@ services:
     image: ${ECHOFOG_IMAGE:-ghcr.io/admiralcore/echofog-node:v2-dev}
     restart: unless-stopped
     env_file: .env
+    environment:
+      # The soft memory limit of the node's runtime: about 70 % of the memory the node may use (the
+      # smaller of the machine's and mem_limit). Close to it the garbage collector works harder
+      # instead of letting the heap double, so a burst does not run into mem_limit and get the node
+      # killed. It does not bound what is really in use.
+      GOMEMLIMIT: ${ECHOFOG_GOMEMLIMIT:-700MiB}
     user: "1000:1000"
     read_only: true
     tmpfs:

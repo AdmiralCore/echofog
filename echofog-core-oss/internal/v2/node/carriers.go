@@ -7,6 +7,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
+	"github.com/echofog/echofog-core/internal/v2/carrier/quicx"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2"
 	"github.com/echofog/echofog-core/internal/v2/carrier/ws2"
 	"github.com/echofog/echofog-core/internal/v2/shape"
@@ -36,6 +37,9 @@ type Noise3Listener struct {
 	LowPower bool
 	// MaxDatagramLen is the outer datagram ceiling; zero means packet.MaxDatagramLen.
 	MaxDatagramLen int
+	// Windows, when set, bounds the receive windows of the streams: a server that relays shares one
+	// budget among its listeners.
+	Windows *quicx.WindowBudget
 	// Punch, when set, receives the listener once it is up: hole punching (T6.2) sends junk and Init
 	// datagrams from this listener's socket. Pass the same value as Config.PunchNet.
 	Punch *Noise3Punch
@@ -54,6 +58,7 @@ func (n Noise3Listener) Listen(ctx context.Context) (carrier.Listener, error) {
 		Profile:        n.Profile,
 		LowPower:       n.LowPower,
 		MaxDatagramLen: n.MaxDatagramLen,
+		Windows:        n.Windows,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("node: noise3 listener: %w", err)
