@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/echofog/echofog-core/internal/v2/access"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 )
 
 // A desktop with a real socket answers invitations on it: it issues one and keeps running, hidden
@@ -19,6 +22,8 @@ func TestV2HiddenDesktopWithALiveInvitationRuns(t *testing.T) {
 	p := newV2Peer(t, "hidden")
 	p.other = p
 	p.api.v2h.Listen, p.api.v2h.AccessListener = nil, nil
+	var cfg v2node.Config
+	p.api.v2h.OnConfig = func(c *v2node.Config) { cfg = *c }
 	writeV2NodeJSON(t, p.api, fmt.Sprintf(`{"listen":"127.0.0.1:%d","advertise":"127.0.0.1"}`, port))
 	p.start()
 	require.NoError(t, p.api.SetAccessMode("hidden"))
@@ -35,4 +40,17 @@ func TestV2HiddenDesktopWithALiveInvitationRuns(t *testing.T) {
 	require.NoError(t, p.api.SetAccessMode("public"))
 	require.NoError(t, p.api.SetAccessMode("hidden"), "a restart with live invitations")
 	require.True(t, p.api.V2Running())
+
+	// the invitations leave two places of the socket to the contacts keys: the seventh shares one
+	for i := range 6 {
+		_, err = p.api.CreatePass(PassRequest{Label: fmt.Sprint(i), Days: 7, Devices: 1})
+		require.NoError(t, err)
+	}
+	invitations := 0
+	for _, k := range cfg.Access.MaskKeys() {
+		if !k.Contacts {
+			invitations++
+		}
+	}
+	require.Equal(t, access.SharedInvitationKeys, invitations)
 }

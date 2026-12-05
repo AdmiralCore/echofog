@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -27,23 +28,62 @@ import (
 // keyedListener is the one socket of a hidden node in memory: it records the key sets it is given.
 type keyedListener struct {
 	*carrierQueue
-	mu   sync.Mutex
-	keys []string
+	mu    sync.Mutex
+	keys  []string
+	until map[string]time.Time
+	// reject, when set, may refuse a set before it is taken
+	reject func(n int) error
+	closed bool
+}
+
+func (l *keyedListener) Close() error {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	return l.carrierQueue.Close()
+}
+
+func (l *keyedListener) state() (closed bool, keys int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed, len(l.keys)
+}
+
+func (l *keyedListener) refuse(f func(int) error) {
+	l.mu.Lock()
+	l.reject = f
+	l.mu.Unlock()
+}
+
+func (l *keyedListener) deadline(pub keys.AKey) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.until[string(pub.Key())]
 }
 
 func (l *keyedListener) Listen(context.Context) (carrier.Listener, error) { return l, nil }
 
 func (l *keyedListener) SetKeys(set []noise3.MaskKey) error {
+	l.mu.Lock()
+	reject := l.reject
+	l.mu.Unlock()
+	if reject != nil {
+		if err := reject(len(set)); err != nil {
+			return err
+		}
+	}
 	var pubs []string
+	until := map[string]time.Time{}
 	for _, k := range set {
 		pub, err := curve25519.X25519(k.Private[:], curve25519.Basepoint)
 		if err != nil {
 			return err
 		}
 		pubs = append(pubs, string(pub))
+		until[string(pub)] = k.NotAfter
 	}
 	l.mu.Lock()
-	l.keys = pubs
+	l.keys, l.until = pubs, until
 	l.mu.Unlock()
 	return nil
 }
@@ -177,6 +217,10 @@ func TestSharedSocketFollowsTheContactsKey(t *testing.T) {
 	if mem.has(minted.MaskKey) || len(rot.Reissued) != 1 || !mem.has(rot.Reissued[0].MaskKey) {
 		t.Fatal("the rotated invitation key did not replace the old one")
 	}
+	// the listener itself drops the old key at its deadline, whether or not anything refreshes
+	if d := mem.deadline(device); d.IsZero() || d.After(time.Now().Add(31*24*time.Hour)) {
+		t.Fatalf("the old contacts key has no deadline in the listener: %v", d)
+	}
 	clk.advance(31 * 24 * time.Hour)
 	if err := server.rt.RefreshAccess(ctx); err != nil {
 		t.Fatal(err)
@@ -292,6 +336,52 @@ func TestSharedSocketAdmitsByInvitationOnly(t *testing.T) {
 	}
 	if _, err := dial(ecard, expired.Secret, 3*time.Second); err == nil {
 		t.Fatal("an expired invitation was answered")
+	}
+}
+
+// A set the socket refuses leaves it open with the contacts keys alone.
+func TestSharedSocketFallsBackToTheContactsKeys(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, _, _, device := newSharedAccessNode(t, 4430, mem)
+	mem.refuse(func(n int) error {
+		if n > 1 {
+			return errors.New("refused")
+		}
+		return nil
+	})
+	if _, err := server.rt.MintInvitation(t.Context(), access.MintOptions{}); err == nil {
+		t.Fatal("the refusal is not reported")
+	}
+	if closed, n := mem.state(); closed || n != 1 || !mem.has(device) {
+		t.Fatalf("closed %v, %d keys", closed, n)
+	}
+}
+
+// A key that is gone by the time its secret is read is not a fault of the socket: it stays open
+// and the next refresh installs the current set.
+func TestSharedSocketSurvivesAKeyRotatedUnderIt(t *testing.T) {
+	mem := &keyedListener{carrierQueue: newCarrierQueue()}
+	server, mgr, _, _ := newSharedAccessNode(t, 4430, mem)
+	ctx := t.Context()
+	var once sync.Once
+	mem.refuse(func(n int) (err error) {
+		once.Do(func() {
+			// no contacts: the rotation removes the old key at once, under the refresh
+			if _, err = mgr.RotateKeys(ctx); err == nil {
+				err = errors.New("refused")
+			}
+		})
+		return err
+	})
+	_, _ = server.rt.MintInvitation(ctx, access.MintOptions{})
+	if closed, _ := mem.state(); closed {
+		t.Fatal("the only socket of the node was closed")
+	}
+	if err := server.rt.RefreshAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !mem.has(keys.AKey(contactsPublics(mgr)[0])) {
+		t.Fatal("the current contacts key is not installed")
 	}
 }
 

@@ -465,8 +465,10 @@ func sharedKeys(infos []access.KeyInfo) (keys, contacts []access.KeyInfo) {
 }
 
 // syncSharedListenersLocked (contactsMu held) installs the contacts keys and the live invitation
-// keys in every shared listener. A set a listener cannot take falls back to the contacts keys
-// alone; a listener that cannot take those either is closed, like a contacts listener.
+// keys in every shared listener. A set that cannot be installed falls back to the contacts keys
+// alone. A listener that refuses those too is closed, like a contacts listener. A key that cannot
+// be read (it may have been rotated away since the snapshot) leaves the listener as it is: it is
+// the only socket of the node, and the next refresh installs the current set.
 func (r *Runtime) syncSharedListenersLocked() error {
 	if len(r.sharedLs) == 0 {
 		return nil
@@ -489,14 +491,15 @@ func (r *Runtime) syncSharedListenersLocked() error {
 		return nil
 	}
 	var errs []error
-	install := func(l carrier.Listener, set []access.KeyInfo) error {
+	// refused tells a listener that cannot take the set from a set that could not be read
+	install := func(l carrier.Listener, set []access.KeyInfo) (refused bool, err error) {
 		updater, ok := l.(maskKeyUpdater)
 		if !ok {
-			return fmt.Errorf("%w: it cannot replace its keys in place", ErrConfig)
+			return true, fmt.Errorf("%w: it cannot replace its keys in place", ErrConfig)
 		}
 		masks, err := r.accessMasks(set)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for i := range masks {
 			if set[i].Contacts {
@@ -507,20 +510,22 @@ func (r *Runtime) syncSharedListenersLocked() error {
 		for i := range masks {
 			masks[i].Private = [32]byte{}
 		}
-		return err
+		return err != nil, err
 	}
 	for i, l := range r.sharedLs {
 		if l == nil {
 			continue
 		}
-		err := install(l, infos)
+		_, err := install(l, infos)
 		if err == nil {
 			continue
 		}
 		errs = append(errs, fmt.Errorf("node: shared listener %d keys: %w", i, err))
-		if ferr := install(l, contacts[:min(len(contacts), noise3.MaxMaskKeys)]); ferr != nil {
-			_ = l.Close()
-			r.sharedLs[i] = nil
+		if refused, ferr := install(l, contacts[:min(len(contacts), noise3.MaxMaskKeys)]); ferr != nil {
+			if refused {
+				_ = l.Close()
+				r.sharedLs[i] = nil
+			}
 			errs = append(errs, fmt.Errorf("node: shared listener %d contacts keys: %w", i, ferr))
 		}
 	}
