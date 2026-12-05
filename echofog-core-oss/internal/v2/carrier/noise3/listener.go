@@ -40,6 +40,8 @@ type ListenerConfig struct {
 	TLSConfig *tls.Config
 	// QUICConfig is the inner QUIC configuration; nil means quicx.Noise3QUICConfig.
 	QUICConfig *quic.Config
+	// StreamWindow, when set, is the receive window of every stream (quicx.BoundStreamWindow).
+	StreamWindow uint64
 	// Clock is the injectable time source; nil means the system clock.
 	Clock Clock
 	// Rand draws the random pending-flow eviction; nil uses math/rand/v2. It is not used for

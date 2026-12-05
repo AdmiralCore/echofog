@@ -173,6 +173,20 @@ func Noise3QUICConfig(maxPadding int) (*quic.Config, error) {
 	}, nil
 }
 
+// RelayStreamWindow is the receive window of one stream at the listeners of a node that relays for
+// others. What a circuit's far end does not read stays at the relay, up to this much for each way of
+// each circuit; past it the sender waits. It is also the most a stream sends to the relay in one round
+// trip.
+const RelayStreamWindow = 64 << 10
+
+// BoundStreamWindow makes w bytes the receive window of every stream of c, from the first to the
+// last: quic-go would start at 2 MiB and grow it to 6 MiB. Zero leaves c as it is.
+func BoundStreamWindow(c *quic.Config, w uint64) {
+	if w > 0 {
+		c.InitialStreamReceiveWindow, c.MaxStreamReceiveWindow = w, w
+	}
+}
+
 // Reality2QUICConfig returns the QUIC config of a reality2-quic client: ChromeParrot, so the
 // handshake, transport parameters and Initial packets look like Chrome's (the cover is mirrored
 // from a real Chrome). It is client-only; a listener ignores ChromeParrot and uses a plain
