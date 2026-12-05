@@ -72,13 +72,17 @@ func (m *CallManager) lostLocked(room *ActiveRoomState) int {
 }
 
 // halfLocked judges the claim of another coordinator on a coordinator that has members: the claimant's half is
-// at most as large as the members lost here, whatever it says it leads. It takes the lead if that half is the
-// larger one, or on equal halves by epoch and ID.
+// at most as large as the members lost here, whatever it says it leads, and nothing while the claimant itself is
+// still a member here: it is cut off from nobody until it is dropped for silence, and it repeats its claim. The
+// half takes the lead if it is the larger one, or on equal halves by epoch and ID.
 func (m *CallManager) halfLocked(room *ActiveRoomState, claimant types.PeerID, epoch uint64, said int) bool {
 	if m.unsignedStageLocked(room, claimant) {
 		return m.authorityLocked(room, claimant, epoch)
 	}
 	half := min(said, m.lostLocked(room))
+	if _, heard := room.ConnectedPeers[claimant]; heard {
+		half = 0
+	}
 	switch ours := len(room.ConnectedPeers); {
 	case half > ours:
 		return true

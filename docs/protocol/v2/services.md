@@ -720,7 +720,8 @@ outside the call see neither (P8).
   of the watchdog's wait. Exception: in a stage whose coordinator names no signer, a member that can sign.
 - A coordinator with members counts another half as `min(members it claims, members this coordinator lost)` and
   yields only if that is more than its own members, or equal and the claim wins by epoch and device ID. An election
-  claims no members. A coordinator alone in its call judges by epoch and ID as before.
+  claims no members, and neither does a claimant that is still a member of this coordinator, until it is dropped
+  for silence. A coordinator alone in its call judges by epoch and ID as before.
 - **Handover.** `coordinator_election` whose `peer` differs from the sender is taken only from the coordinator the
   receiver follows: the receiver moves to `peer` at the signal's `epoch` (at most 1024 ahead) and joins it. A
   coordinator that yields floods it to its members before it goes. A handover is taken once in a call, and not if
