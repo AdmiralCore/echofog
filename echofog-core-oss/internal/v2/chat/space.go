@@ -38,7 +38,7 @@ func (s *Service) serveSpace(ctx context.Context, to [32]byte) {
 		}
 		if silent {
 			s.mu.Lock()
-			it.Space = false // one wait for an account that says nothing is enough
+			it.Space = false // one wait for a session that says nothing is enough
 			s.mu.Unlock()
 			continue
 		}
@@ -126,6 +126,6 @@ func (s *Service) short(ctx context.Context, it *item) (silent bool) {
 			defer s.tails.Done()
 			ended(<-got)
 		}()
-		return false
+		return true // the session says nothing for now: the rest takes the ordinary way
 	}
 }
