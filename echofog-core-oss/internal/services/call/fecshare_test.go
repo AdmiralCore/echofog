@@ -2,6 +2,7 @@ package call
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,4 +153,27 @@ func TestParityShare_ARateUnderThePresetKeepsWhatGoesOnThePath(t *testing.T) {
 	hold.fb.Level = media.PathHold
 	require.InDelta(t, 0.20, rg.run(hold), 1e-9)
 	assert.InDelta(t, before/1.2, rg.kbps(t), 1)
+}
+
+// Nor while the node's own queue is behind.
+func TestParityShare_NotRaisedWhileTheOwnQueueIsBehind(t *testing.T) {
+	rg := newShareRig(t)
+	delay := 60 * time.Millisecond
+	rg.room.queueDelay = func() time.Duration { return delay }
+	for i := range 3 {
+		require.Zero(t, rg.run(rg.report(7, 0.02, 5)), "tick %d", i)
+	}
+	delay = 0
+	assert.InDelta(t, 0.20, rg.run(rg.report(7, 0.02, 5)), 1e-9)
+}
+
+// What the rate control remembers of the path is video too: it moves with the rate.
+func TestParityShare_TheRatesMemoryMovesAlong(t *testing.T) {
+	r := &sendRateState{kbps: 6000, ceiling: 9600, carried: 7200, from: 10800, probeFrom: 4800}
+	r.reparity(fecRoom{factor: 1.2, cap: 12000}, fecRoom{factor: 1, cap: 11000}, 600)
+	assert.InDelta(t, 5000, r.kbps, 1e-6)
+	assert.InDelta(t, 8000, r.ceiling, 1e-6)
+	assert.InDelta(t, 6000, r.carried, 1e-6)
+	assert.InDelta(t, 9000, r.from, 1e-6)
+	assert.InDelta(t, 4000, r.probeFrom, 1e-6)
 }
