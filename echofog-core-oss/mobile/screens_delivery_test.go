@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -94,8 +95,19 @@ func TestThePhoneConfirmsWhatItGets(t *testing.T) {
 func TestThePhoneIsToldThatItsMessageArrived(t *testing.T) {
 	_, hostHex, _, cb := pairForReceipts(t)
 	sent := must[msgView](t, "ChatSend", map[string]string{"kind": "dm", "id": hostHex}, map[string]string{"text": "с телефона"})
-	want := messageStateEvent(sent.ID, app.StateDelivered)
-	eventually(t, "the phone's screens are told it arrived", func() bool { return slices.Contains(cb.all(), want) })
+	eventually(t, "the phone's screens are told it arrived, and by whom", func() bool { return toldState(cb, hostHex, sent.ID, app.StateDelivered) })
+}
+
+// toldState reports whether the screens got the desktop's message:state with these fields.
+func toldState(cb *appCallbacks, peer, id, state string) bool {
+	return slices.ContainsFunc(cb.all(), func(j string) bool {
+		var e struct {
+			Event string                `json:"event"`
+			Data  v2api.MessageStateDTO `json:"data"`
+		}
+		return json.Unmarshal([]byte(j), &e) == nil && e.Event == "message:state" &&
+			e.Data.PeerID == peer && e.Data.ID == id && e.Data.State == state
+	})
 }
 
 // The desktop's window learns that its message arrived from the backend's message:state, not by reading the chat

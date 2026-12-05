@@ -460,7 +460,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		a.SubscribeChats(func(c app.ConvChange) {
 			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
 		}),
-		c.States.Watch(func(id, state string) { i.ev.emit(messageStateEvent(id, state)) }),
+		c.States.Watch(func(id, state string) { i.ev.emit(messageStateEvent(v2api.MessageStateDTO{ID: id, State: state})) }),
 		i.watchPresence(),
 	)
 	i.msgs = v2api.NewMsgBackend(a)
