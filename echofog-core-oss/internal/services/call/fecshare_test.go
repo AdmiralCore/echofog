@@ -136,3 +136,20 @@ func TestParityShare_NotRaisedWhileTheQueueGrows(t *testing.T) {
 	}
 	assert.InDelta(t, 0.20, rg.run(rg.report(7, 0.02, 150)), 1e-9, "it stopped growing")
 }
+
+// A rate the path set, not the preset, moves with the share so that what goes on the path stays the same.
+func TestParityShare_ARateUnderThePresetKeepsWhatGoesOnThePath(t *testing.T) {
+	rg := newShareRig(t)
+	for range 4 {
+		rg.run(rg.report(7, 0, 5))
+	}
+	heavy := rg.report(7, 0, 5)
+	heavy.fb.Level = media.PathHeavy
+	rg.run(heavy)
+	before := rg.kbps(t)
+	require.Less(t, before, rigPreset*0.8)
+	hold := rg.report(7, 0.02, 5)
+	hold.fb.Level = media.PathHold
+	require.InDelta(t, 0.20, rg.run(hold), 1e-9)
+	assert.InDelta(t, before/1.2, rg.kbps(t), 1)
+}

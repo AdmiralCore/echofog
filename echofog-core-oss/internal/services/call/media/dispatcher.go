@@ -1695,6 +1695,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.markForgottenLocked(streamID)
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
+	d.fecTx.forget(streamID)
 	delete(d.streamAudioSeq, streamID)
 	delete(d.lastForward, streamID)
 	delete(d.rtt, streamID)

@@ -167,6 +167,8 @@ type ActiveRoomState struct {
 	lastFeedback time.Time
 	// paths holds, for our own streams, each viewer's recent grades and whether it is weak
 	paths map[string]map[types.PeerID]*viewerPath
+	// the parity share of each local stream (fecshare.go)
+	fec map[string]*fecShare
 	// weakKeyframe is when a keyframe a weak viewer asked for was last passed on, by stream
 	weakKeyframe map[string]time.Time
 	// layers holds the temporal layers of each child on each stream we send on (layers.go), and

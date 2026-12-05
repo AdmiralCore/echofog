@@ -296,8 +296,13 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 		}
 	}
 	before := r.kbps
-	r.kbps = r.step(float64(capKbps), floor, level, carried)
+	// the preset less what parity above fecRateParity takes of it
+	was := m.fecRoomLocked(room)
+	r.kbps = r.step(was.cap, min(floor, was.cap), level, carried)
 	m.noteDecisionLocked(r, rateDecision{from: before, to: r.kbps, carried: carried, own: queue, level: level, viewer: viewer})
+	m.fecTickLocked(room, queue, now)
+	set := m.fecRoomLocked(room)
+	r.reparity(was, set, floor)
 	if queue >= pathMild {
 		m.debugOnce("congested", "Upload path congested, lowering the send bitrate",
 			"kbps", int(r.kbps), "cap_kbps", capKbps, "new_drops", newDrops, "backlog", backlog)
@@ -316,7 +321,8 @@ func (m *CallManager) rateTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 	var limits []limit
 	for id, ann := range room.localStreams {
-		share := r.kbps * float64(ann.BitrateKbps) / float64(capKbps)
+		share := r.kbps * float64(ann.BitrateKbps) * room.fec[id].factor() / set.weight
+		share = min(share, float64(ann.BitrateKbps))
 		role := captureRole(ann.MediaType)
 		l := limit{role, uint64(share * 1000), m.encoders[role], nil}
 		if _, ok := l.enc.(ViewerScreens); ok {
