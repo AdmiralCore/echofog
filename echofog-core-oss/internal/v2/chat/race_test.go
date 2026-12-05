@@ -23,7 +23,20 @@ type ways struct {
 	gate   map[[32]byte]chan struct{} // what a call waits for
 	// opened and calls count the sends over an open session and the calls
 	opened, calls int
-	urgent        int // the sends that were marked urgent
+	urgent        int    // the sends that were marked urgent
+	marks         []byte // of each send, in order: 'p' a page, 'l' any other
+}
+
+// markLocked notes how a send was marked. l.mu is held.
+func (l *ways) markLocked(ctx context.Context) {
+	if isUrgent(ctx) {
+		l.urgent++
+	}
+	m := byte('l')
+	if isPaged(ctx) {
+		m = 'p'
+	}
+	l.marks = append(l.marks, m)
 }
 
 func (l *ways) wait(ctx context.Context, ch chan struct{}) error {
@@ -43,9 +56,7 @@ func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (ui
 	open, hang, broken := l.open[device], l.hang[device], l.broken
 	if open {
 		l.opened++
-		if isUrgent(ctx) {
-			l.urgent++
-		}
+		l.markLocked(ctx)
 	}
 	l.mu.Unlock()
 	if !open {
@@ -70,9 +81,7 @@ func (l *ways) Deliver(ctx context.Context, device [32]byte, env []byte) (uint32
 	l.mu.Lock()
 	gate := l.gate[device]
 	l.calls++
-	if isUrgent(ctx) {
-		l.urgent++
-	}
+	l.markLocked(ctx)
 	l.mu.Unlock()
 	if err := l.wait(ctx, gate); err != nil {
 		return 0, err
@@ -84,6 +93,13 @@ func (l *ways) urgentSends() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.urgent
+}
+
+// marked is the marks of the sends made after the first n of them.
+func (l *ways) marked(n int) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return string(l.marks[n:])
 }
 
 func (l *ways) counts() (opened, calls int) {

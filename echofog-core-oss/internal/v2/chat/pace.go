@@ -26,8 +26,33 @@ func urgent(ctx context.Context) context.Context { return context.WithValue(ctx,
 // isUrgent reports whether the DELIVER of ctx does not wait.
 func isUrgent(ctx context.Context) bool { return ctx.Value(urgentKey{}) != nil }
 
+// pageQueue is how many pages of a space may wait for their turns to one device.
+const pageQueue = 256
+
+type pagedKey struct{}
+
+// paged marks a DELIVER of a page or a comparison of a space: the letters of people go before it.
+func paged(ctx context.Context) context.Context { return context.WithValue(ctx, pagedKey{}, true) }
+
+// isPaged reports whether the DELIVER of ctx is a page.
+func isPaged(ctx context.Context) bool { return ctx.Value(pagedKey{}) != nil }
+
+// turn is the place of one DELIVER: ready is closed when it may go.
+type turn struct{ ready chan struct{} }
+
+// ask gives the DELIVER of ctx its place among those to the device; false: it takes none.
+func (p *pacer) ask(context.Context, [32]byte) (*turn, bool) {
+	t := &turn{ready: make(chan struct{})}
+	close(t.ready)
+	return t, true
+}
+
 // pacer gives the DELIVERs to each device their turns, in the order they asked.
 type pacer struct {
+	// now and after are the clock (AD13); nil means the one of the system.
+	now   func() time.Time
+	after func(d time.Duration, f func()) (stop func())
+
 	mu    sync.Mutex
 	turns map[[32]byte][]time.Time // the turns given lately, oldest first
 }
